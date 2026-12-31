@@ -229,13 +229,13 @@ var evictedWriters = map[string]evictedWriter{
 			t.Helper()
 			res, err := e.core.Load().iamWriter.InvalidateAll(ctx,
 				statelog.NewOpID(time.Now(), "invalidate-"+tag), tag)
-			return res.Position, res.Outcome, err
+			return res.Result.Position, res.Result.Outcome, err
 		},
-		// EVERY INVALIDATION MOVES THE ONE GENERATION BY ONE, so the
+		// EVERY INVALIDATION THAT APPLIED IS ONE ROW OF THE TRAIL, so the
 		// control's is the first and the evicted node's would be the second.
 		applied: func(t *testing.T, back *Backends, tag string) bool {
 			want := map[string]int64{"before": 1, "evicted": 2}[tag]
-			return sessionGeneration(t, back) >= want
+			return invalidations(t, back) >= want
 		},
 		evictionSubject: func(node string) string { return iamdomain.EvictionSubject(node).String() },
 		eviction:        iamEviction,
@@ -535,20 +535,16 @@ func envelopeAt(t *testing.T, running *runningLog, seq uint64) statelog.Envelope
 	return env
 }
 
-// sessionGeneration is the identity estate's fleet-wide session generation,
-// which every invalidation moves by one.
-func sessionGeneration(t *testing.T, back *Backends) int64 {
+// invalidations is how many company-wide ends the identity estate's rows hold.
+func invalidations(t *testing.T, back *Backends) (applied int64) {
 	t.Helper()
-	var generation int64
-	err := back.Store.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(t.Context(),
-			`SELECT generation FROM iam_session_generation WHERE singleton = 0`).
-			Scan(&generation)
-	})
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("read the session generation: %v", err)
+	if err := back.Store.Replicated().Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM iam_history WHERE op = ?`,
+			string(iamdomain.OpInvalidate)).Scan(&applied)
+	}); err != nil {
+		t.Fatalf("count the invalidations: %v", err)
 	}
-	return generation
+	return applied
 }
 
 // haltedWriteBudget is the resolution budget ([statelog.WithResolveBudget])

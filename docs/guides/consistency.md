@@ -159,12 +159,11 @@ The refusal's own detail (the broker's words, the record's size, the setting to 
 | `below_floor` | Records this node never applied are gone from the log (on the usage log: removed or aged out, not replaced by a newer one). | No replay can supply the missing state, so the node adopts a peer's snapshot on its own: the position heartbeat requests the rejoin. Come back after the hint (one heartbeat, 15 s), or ask another node meanwhile; see [the join runbook](retention.md#the-join-runbook). |
 | `floor_unknown` | This domain's published trim floor has not been read for four heartbeats (a minute). A read is served the floor this node last read, refreshed at most once a second off the read's path, so a blip of coordination refuses nothing; the refusal names how long ago the floor was last read. Each domain's floor is its own key, so one that cannot be read refuses that domain's reads alone. | Guessing would keep a node serving over a hole it cannot see. It clears the next time the floor is read, so come back after the hint (one heartbeat, 15 s); if it persists, check coordination, or, where one domain alone refuses, its floor row; see [An unreadable trim floor](retention.md#an-unreadable-trim-floor). |
 | `evicted` | This node has been removed from the fleet. | Nothing it holds is authoritative. Readmit it, or route elsewhere. |
-| `maintenance` | This node runs in [maintenance mode](../concepts/object-store.md#maintenance-mode), which publishes nothing, and a `linearizable` read proves the log's end by appending a barrier. | Ask again once the node is back in normal mode. Every other level appends nothing and is still answered. The whole fleet is in that mode while its files are moved, so no other node answers it either. |
-| `wrong_stream` | This node's own log is not the one its rows are keyed to: its checkpoint is past the log's end (a broker restored from an older copy, which keeps the stream's creation instant); or the log holds, at that checkpoint, another record than the one it consumed there (the same restore written past this node's rows); or the stream was deleted and rebuilt (found at boot against the checkpoint, or under a running node by the position heartbeat and by any write at an expectation of zero, from the stream's own creation instant); or a peer re-anchored the log past this node's generation, so it continues from that peer's rows. A position this node derived for the read on another log (a session mark, a barrier) is the same refusal. A **state of this node**, never of the request (a `min_position` naming another domain's log is refused as a bad request instead, above). Each finding refuses the node's **writes** with the same word. | Ask another node meanwhile. A recreated stream or restored broker is an operator's re-anchor, see [Retention](retention.md#re-anchoring-a-recreated-or-restored-log); no wait clears it. A peer's reanchor clears on its own once this node has [adopted](retention.md#a-node-a-peer-re-anchored-past) a snapshot from the new generation. |
+| `wrong_stream` | This node's own log is not the one its rows are keyed to: its checkpoint is past the log's end (a broker restored from an older copy, which keeps the stream's creation instant); or the log holds, at that checkpoint, another record than the one it consumed there (the same restore written past this node's rows); or the stream was deleted and rebuilt (found at boot against the checkpoint, or under a running node by the position heartbeat and by any write at an expectation of zero, from the stream's own creation instant); or a peer re-anchored the log past this node's generation, so it continues from that peer's rows; or this node [had read more](retention.md#a-log-that-ends-before-what-this-node-had-read) than its rows and the log hold now. A position this node derived for the read on another log (a session mark, a barrier) is the same refusal. A **state of this node**, never of the request (a `min_position` naming another domain's log is refused as a bad request instead, above). Each finding refuses the node's **writes** with the same word. | Ask another node meanwhile. A recreated stream or restored broker is an operator's re-anchor, see [Retention](retention.md#re-anchoring-a-recreated-or-restored-log); no wait clears it. A peer's reanchor clears on its own once this node has [adopted](retention.md#a-node-a-peer-re-anchored-past) a snapshot from the new generation. |
 
 Eight are worth coming back to **this** node for: `behind`, `no_quorum`, `broker_stalled`, `broker_unreachable`, `store_unreadable`, `stalled`, `below_floor` and `floor_unknown`. The rest are not: a caller that retried `deferred` would loop forever.
 
-All but four are about **this node** (its copy, its view of the log, its side of a partition), so another data node may serve the same read. The estate's router asks the next data node a read refused for any of them, and answers with the refusal only where no node does better. Asking costs a question per node and no more, because the refusal says what the read already paid for and the router hands it to the next node:
+All but three are about **this node** (its copy, its view of the log, its side of a partition), so another data node may serve the same read. The estate's router asks the next data node a read refused for any of them, and answers with the refusal only where no node does better. Asking costs a question per node and no more, because the refusal says what the read already paid for and the router hands it to the next node:
 
 - a `linearizable` read waits for the records before the barrier the first node appended instead of appending its own (still linearizable, since it was appended after the read began; every node holds another's barrier the moment it decodes it);
 - a position one node waited its whole read budget for is not waited for again (served if the node holds it, `behind` at once if not);
@@ -172,7 +171,7 @@ All but four are about **this node** (its copy, its view of the log, its side of
 
 So a fleet one burst put behind together refuses a read after one barrier and one read budget, not a barrier and two seconds per data node.
 
-Four are about **the whole fleet** and are answered as they come, from the first node that gives them: `log_full` (every node appends its barrier to the one log at the one ceiling), `broker_refused` (the broker that refuses one node's barrier refuses every node's), `broker_stalled` (a log one member stores takes every node's barrier through that member's one write, so its stall holds them all) and `maintenance` (the whole fleet is in that mode while its files are moved).
+Three are about **the whole fleet** and are answered as they come, from the first node that gives them: `log_full` (every node appends its barrier to the one log at the one ceiling), `broker_refused` (the broker that refuses one node's barrier refuses every node's) and `broker_stalled` (a log one member stores takes every node's barrier through that member's one write, so its stall holds them all).
 
 Every refusal is about **one domain's copy**. A node whose tracker copy refuses `stalled` or `below_floor` still answers knowledge-base reads from its own pages, and the estate's router sends a seat's call on the tracker to a data node whose tracker copy is in service while the node's other logs keep answering here ([ADR-0079](https://github.com/crewlet/crewlet/blob/main/adr/0079-a-domains-fault-takes-only-its-own-copy-out-of-service.md); see [how a request reaches the estate](../concepts/scaling.md#how-a-request-reaches-the-estate)).
 ### A write's refusals
@@ -183,14 +182,14 @@ surface that writes to a state log (`/worklet`, `/doclet/pages`, `/chatlet`,
 `/artifacts` with its datastore's `/artifacts/{id}/data`, `/artifact-folders`,
 `/brand`, `/operator/act`, `/iam`, `/auth` and `/assistant`) answers every
 reason `503`, with a `Retry-After` only for the five that clear on their own;
-the other thirteen carry none, because the same write is refused the same
+the other fourteen carry none, because the same write is refused the same
 however often it is sent here.
 
 | Reason | What happened | What to do |
 |---|---|---|
 | `behind` | This node has not yet applied your own previous write, so a decision here would read a state you have already moved. | Wait; it clears on its own. |
 | `below_floor` | This node is below the trim floor, where the retry-at-zero a trimmed anchor needs could overwrite a peer's committed write. | Wait; it catches up or adopts a snapshot on its own. |
-| `floor_unknown` | The trim floor could not be read, and the third value blocks: failing open here is a lost update. | Wait; it clears the next time the floor is read. Where the refusal says that a peer re-anchored the log past this node, it clears once this node has that peer's snapshot, or, if the peer is gone for good, once you [evict it and re-anchor here](retention.md#re-anchoring-a-recreated-or-restored-log). |
+| `floor_unknown` | The trim floor could not be read, and the third value blocks: failing open here is a lost update. Or the broker didn't say where the log ends, or which record it holds at this node's checkpoint, so this node can't tell whether the log still holds what its rows were read from. Or, for an email, this node can't tell yet whether the email log lost records that a node had read. | Wait; it clears the next time the floor and the log are read, and for an email [within half a minute](../concepts/email.md#stopping-it-at-once) of the broker's return. Where the refusal says that a peer re-anchored the log past this node, it clears once this node has that peer's snapshot, or, if the peer is gone for good, once you [evict it and re-anchor here](retention.md#re-anchoring-a-recreated-or-restored-log). |
 | `usage_unknown` | This node could not read the log's usage before an ordinary append, so it could not check the room kept for gate records, and admitting blind could spend it. Nothing was appended. While a cluster's meta group has no leader (`503`, `err_code` 10008), as when a member steps down, the read is asked again for one election, ten seconds; this answer means the election outlasted it. | Wait: it clears the next time the usage reads, once the election ends. Another node may take the write meanwhile, and Gitlet hands a push to the repository's next committer at once. |
 | `eviction_unknown` | This node could not read its own eviction state, and publishing under an eviction nobody can see produces records every node drops. | Wait; it clears when the state reads again. Deliberately not `evicted`, which no wait clears. |
 | `evicted` | This node has been removed from the fleet; nothing it publishes is applied anywhere. | Readmit it, or write through another node. |
@@ -198,24 +197,25 @@ however often it is sent here.
 | `deleted` | The object carries a permanent deletion marker. | It stays deleted. |
 | `abandoned` | The record was written in a generation a reanchor abandoned (one only a node the fleet has since evicted held, or one opened over a restored broker in place of the re-anchored node's own), so it produces rows nowhere. | Nothing to retry: the rows it was decided from are not the fleet's. Look at the object on a node of the new generation first, since a later restore can [make the first record count after all](retention.md#re-anchoring-a-recreated-or-restored-log). If the change isn't there, make it again as a new operation. |
 | `overtaken` | The record was written after a restored reanchor, by a node the move had overtaken before it learned of it, from rows the reanchor did not keep. | The same: look first, and if the change isn't there, make it again under a fresh operation id, on a node on the new generation. |
+| `row_lost` | The record was written before a reanchor that gave records up, and what it builds on was one of them: a message in a room whose creation is lost. | Nothing to retry: [make again what is missing](retention.md#what-goes-with-a-decided-loss), then make this change under a fresh operation id. |
 | `store_unreadable` | This node could not read its own database, where its eviction row is, so it cannot say whether its rows count. The broker may be fine. It happens for a moment while the node starts or takes over another node's snapshot. | Retry after the hint (one heartbeat, 15 s), or ask another node. If it persists, look at the disk under this node's data directory; the refusal's detail in its log carries the database's error. |
 | `log_full` | The log is at the byte ceiling its ordinary appends are held to, and refuses appends rather than dropping records. On a log that keeps a [gate reserve](retention.md#the-gate-reserve) that is the reserve below the broker's own. | [Raise the ceiling](retention.md#changing-a-logs-ceiling), or unblock the trim; `crewlet retention status` names the term. |
 | `record_too_large` | The record is larger than its log takes in one message, whatever room the log has. Three limits reach it, and the detail names the record's size and which one refused it: (a) the log's own declared largest record, which this node refuses before anything is sent and the broker enforces as the stream's `max_msg_size` for a peer on another build: 8 MiB less 4 KiB on the tracker's, the knowledge base's, the usage log's and the code log's (the largest an 8 MiB message carries once signed), 128 KiB on the identity estate's, 2 MiB on the artifacts log's, 1 MiB plus 64 KiB on the artifact datastore's, 2 MiB on Ask Crewlet's, 512 KiB on chat's and 128 KiB on the executor log's; (b) the NATS server's `max_payload`; (c) the file store's per-record limit. | Splitting the change into smaller writes answers all three. Otherwise: raise `max_payload` to 8 MiB on every server of an external NATS cluster, and on the account the engine signs in to where that states a limit of its own. A node refuses to start against a server that holds it to less, so the refusing one is a server it has reconnected to since: a cluster member configured apart from the others, or one restarted with a smaller limit (the embedded broker's is 8 MiB, and nothing changes it). A limit lowered by a live reload is not told to the client: the server closes the connection over the record, and the node [stops itself](deployment.md#an-external-nats-server), unless the client reconnected without reading why; then it reads the lowered limit on the reconnect and the refusals that follow are this one. Nothing raises a log's declared largest record (its gate reserve is sized by it) or the file store's limit, and no ceiling or trim changes them. |
 | `broker_refused` | The broker refused to store the record for a reason it named and this build has no remedy for, such as a sealed stream or a JetStream store with no resources left. The detail carries the broker's code and words. Deliberately **not** this: a record under the write's own operation id still being committed, and a store that closed under a record raft had committed. Each may yet land, so the write answers `unknown` with its operation id instead. | Act on the broker's words; asking again changes nothing. |
 | `skew` | The broker answered a last sequence below an expectation this node formed, which a healthy stream never does. | A store or stream was restored out of step; see [Retention](retention.md#re-anchoring-a-recreated-or-restored-log). |
 | `op_reused` | The write's operation id already names a record on another object: an operation id names one write. Nothing was written. | Send the write under a fresh operation id. |
-| `log_truncated` | The log lost records a peer's rows hold: a broker restored from an older copy, beside a peer whose rows are newer. The `log_truncated` [alarm](../reference/alarms.md) names that peer after a minute. | Settle which history the fleet keeps; see [Retention](retention.md#re-anchoring-a-recreated-or-restored-log). Writes refuse until then, because one made now is one the restored reanchor of that peer would apply nowhere. |
+| `log_truncated` | The log lost records a peer's rows hold: a broker restored from an older copy, beside a peer whose rows are newer. The `log_truncated` [alarm](../reference/alarms.md) names that peer after a minute. Or the log of the agents' email lost a record that a node had read, and email isn't stopped for it yet. | Settle which history the fleet keeps; see [Retention](retention.md#re-anchoring-a-recreated-or-restored-log). Writes refuse until then, because one made now is one the restored reanchor of that peer would apply nowhere. For the email log the engine [stops email by itself](../concepts/email.md#stopping-it-at-once). |
 | `wrong_stream` | The log under this domain's name is not the one this node's rows were derived from; the read refusal of the same name lists every finding. | The remedy that refusal names: an operator's re-anchor, or this node's own adoption where a peer re-anchored past it. |
 | `superseded` | This operation's record landed, and a later record on the same object has since undone or replaced it (an eviction retried under its id after a readmission took the node back), so a retry is not a new write of it. | If you still want the effect, start a new operation under a fresh id. |
 
 A record already durable on the log that a gate then dropped is refused under
-the gate that dropped it (`evicted`, `deleted`, `abandoned` or `overtaken`),
+the gate that dropped it (`evicted`, `deleted`, `abandoned`, `overtaken` or `row_lost`),
 because the gate says why; republishing it writes another record the same gate
 drops.
 
 Eight write reasons have a read twin spelled the same, agreeing with it about
 waiting: `behind`, `deferred`, `below_floor`, `floor_unknown`, `evicted`,
-`log_full`, `broker_refused` and `wrong_stream`. The other ten only a write
+`log_full`, `broker_refused` and `wrong_stream`. The other eleven only a write
 meets:
 
 - `eviction_unknown`: a write's fence reads this node's own eviction rows
@@ -230,8 +230,8 @@ meets:
   never appended.
 - `deleted`: a create that would bring back an object carrying a permanent
   deletion marker. A read of that object finds nothing.
-- `abandoned` and `overtaken`: what became of a record already durable on the
-  log. A read appends only a barrier, which a gate never drops.
+- `abandoned`, `overtaken` and `row_lost`: what became of a record already
+  durable on the log. A read appends only a barrier, which a gate never drops.
 - `record_too_large`: the one record a read appends, a barrier, is a few
   hundred bytes.
 - `skew`: a read forms no expectation.
@@ -282,7 +282,7 @@ them:
    `linearizable` establishes a position past it and still cannot show what it
    would have written.
 3. **What another company's system did.** A level is a statement about this
-   log. A Jira issue that changed a second ago is not in it.
+   log. An issue at a connected tracker that changed a second ago is not in it.
 
 ## Read-your-trigger is a floor, not the mechanism
 
@@ -317,7 +317,7 @@ yet, and finds it by listing or by its id. `search_messages` is half of each:
 which rooms it may rank over is a chat read and carries the chat log's floor,
 while its ranking index is the node's own and carries none, so a seat woken by a
 message may not find it by search yet and finds it by reading the room. A
-vendor's wake (a Slack message, a Jira issue) carries no position, because what
+vendor's wake (a chat message, an issue) carries no position, because what
 changed is in another company's system.
 
 So a seat's `linearizable` reads do not make it see its own trigger. They buy
@@ -334,13 +334,16 @@ node applies, so none of the four levels describes them and none can be asked fo
 level: **every read is answered from the bucket's stream leader** (a key by the
 leader itself, a listing by a pass the leader closes before any row is handed
 over), so it reflects every write acknowledged anywhere in the fleet before it
-began: read-your-writes, whichever node made the write.
+began, but for a moment after a leader was replaced: read-your-writes, whichever node made the write.
 
 It is not `linearizable` in this page's sense, for the reason [How
 `linearizable` actually works](#how-linearizable-actually-works) gives: a leader the others
 replaced goes on answering from its own copy. The store doesn't take such an answer, but it goes
 by a leader's word for a moment, so **an answer can be up to half a second old where a leader was
-replaced within it and doesn't know**. Every write through that leader fails.
+replaced within it and doesn't know**, and about two seconds old where only that leader's link to its
+successor is cut. It may miss what other nodes wrote then. What the node itself wrote only a listing can miss,
+unless an external cluster [has no way to show it](../concepts/coordination.md#the-three-valued-answer).
+Every write through that leader fails.
 [Coordination § What a leader read does not
 promise](../concepts/coordination.md#what-a-leader-read-does-not-promise) says
 why no coordination read pays a barrier to close that window.

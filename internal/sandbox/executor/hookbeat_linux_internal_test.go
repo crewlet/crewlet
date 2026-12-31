@@ -376,7 +376,7 @@ func TestTheScriptsEndAndTheNextJobsClearEndAStopHookLeftAsking(t *testing.T) {
 			if raw, err := os.ReadFile(p.HoldAsking()); err != nil || string(raw) != next {
 				t.Errorf("the next job's ask's mark reads %q (%v), want %q", raw, err, next)
 			}
-			if over := strings.TrimSpace(string(runSh(t, "s=s\ngrokagents() { :; }; grokturn() { :; }\nif "+grokOver(p)+
+			if over := strings.TrimSpace(string(runSh(t, "s=s\ngrokagents() { :; }; grokturn() { :; }; grokreopened() { :; }\nif "+grokOver(p)+
 				"; then echo over; else echo held; fi"))); over != "held" {
 				t.Errorf("the next job's watch says its harness is %s, want held", over)
 			}
@@ -417,7 +417,7 @@ func startedHook(t *testing.T, p Paths) (exited <-chan leftEnd, asks <-chan stru
 		}
 	}
 	hook := exec.Command(helper, append([]string{"-adapter", "grok-hook", "-config", config, "-thread-file", thread}, //nolint:gosec // the build above
-		hookHoldArgs(p, true)...)...)
+		hookHoldArgs(p)...)...)
 	hook.Stdin = strings.NewReader(`{"hook_event_name":"Stop","session_id":"s","reason":"end_turn","backgroundTasks":[]}`)
 	exited = started(t, hook)
 	<-asked

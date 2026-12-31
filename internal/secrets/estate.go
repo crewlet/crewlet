@@ -31,17 +31,16 @@ var ErrReservedName = errors.New(
 
 // estateOwners are the subsystems that keep key material in the store, each
 // under its own first path segment: the identity estate (`iam/`), the OAuth
-// grants of MCP servers (`mcp/`) and integrations (`integration/`), the growth
-// products' renewed tokens (`growth/`), those of installed modules (`module/`), the key
-// push messages are signed under (`push/`) and the keys of agents' email (`email/`),
-// none read back by a person.
+// grants of MCP servers (`mcp/`) and integrations (`integration/`), the
+// renewed tokens of installed modules (`module/`), the key push messages are signed
+// under (`push/`) and the keys of agents' email (`email/`), none read back by a person.
 //
 // A CLOSED SET, so a name is reserved by its first segment rather than by
 // whatever a caller happened to put a slash in. An owner joins it BEFORE it
 // writes its first key: until it does, that key is an ordinary operator row,
 // listed, revealable, deletable by anybody holding the grant, and decrypted
 // into every node's `${VAR}` snapshot.
-var estateOwners = []string{"iam", "mcp", "integration", "growth", "module", "push", "email"}
+var estateOwners = []string{"iam", "mcp", "integration", "module", "push", "email"}
 
 // Reserved reports whether a name is in the engine's own namespace — the
 // question every operator surface asks before it touches a row.
@@ -102,11 +101,9 @@ func CheckEstateName(name string) error {
 // NAMING ANY OF IT: how many rows there are, and how many are sealed under each
 // keyring key.
 //
-// IT EXISTS FOR THE ROTATION. A rekey re-seals these rows with everything else,
-// and the operator retiring the old key needs to know that none is still
-// sealed under it — dropping that key would make the blind-index key
-// unreadable, and every sign-in by address with it. A count per key answers
-// that without naming the engine's rows on an operator's screen.
+// A rekey re-seals these rows with everything else, and a count per key says
+// how many it has left to move, without naming the engine's rows on an
+// operator's screen.
 type EngineKeys struct {
 	Total int            `json:"total"`
 	ByKey map[string]int `json:"by_key,omitempty"`

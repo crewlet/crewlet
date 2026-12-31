@@ -49,14 +49,14 @@ closed catalogue, and the grant is made only by a person who previewed it.**
   write needs Contents at Read and write, since a workflow change is a push),
   the grant merges what the agent lacks of both and says so, so a granted
   request is one the document admits.
-- **An integration's levels are not in the catalogue.** A level at Jira,
-  Datadog, AWS or any other vendor is a role that replaces the agent's role
+- **An integration's levels are not in the catalogue.** A level at a
+  vendor is a role that replaces the agent's role
   there, not one more permission beside it. Administering is not the reason:
   the catalogue holds two administration grants, Contents and Workflows at
   Read and write, which the config entity write applies behind the same
   step-up the Agents tab's save takes for an administration role. An agent
   that needs a level asks in words, and the tool tells it where an
-  administrator sets it: Settings, Integrations, then the integration's Agents
+  administrator sets it: Company › Integrations, then the integration's Agents
   tab.
 - **The request is a decision (ADR-0100).** The tool posts it through
   `comment_on_work_item` on the work item that needs the access, asked of a
@@ -88,7 +88,7 @@ closed catalogue, and the grant is made only by a person who previewed it.**
 **Amended: one permission at an integration, beside the level (ADR-0150).**
 The tool takes a second form, `integration`, `permission`, optional `scope`
 and `hours`, for one permission from that integration's live catalogue (a
-Google Cloud role) held beside the agent's level rather than
+cloud's role) held beside the agent's level rather than
 replacing it. The engine checks it against the live catalogue, stores the
 request and posts a decision of three options, its grant options carrying
 the request's id under the reserved prefix (`grant-r<id>-t` for the

@@ -100,6 +100,7 @@ func newRig(t *testing.T, options ...func(*iamapi.Options)) *rig {
 	for _, apply := range options {
 		apply(&opts)
 	}
+	writer.fleet = opts.Fleet
 	service, err := iamapi.New(opts)
 	if err != nil {
 		t.Fatalf("build the surface: %v", err)
@@ -394,6 +395,9 @@ type fakeWriter struct {
 	// principal is the id of the principal the surface handed the
 	// authority — who the domain decides a person's own mint on.
 	principal string
+
+	// fleet is the clock the surface was built on, which the writer numbers by.
+	fleet fleettime.Clock
 
 	calls   []string
 	created iamdomain.Creation
@@ -738,11 +742,15 @@ func (w *fakeWriter) Revoke(_ context.Context, _, opID, reason string) (
 	return w.did("revoke")
 }
 
-func (w *fakeWriter) InvalidateAll(_ context.Context, opID, _ string) (
-	statelog.Result, error) {
+func (w *fakeWriter) InvalidateAll(ctx context.Context, opID, _ string) (
+	iamdomain.Ended, error) {
 
+	if err := ctx.Err(); err != nil {
+		return iamdomain.Ended{}, err
+	}
 	w.op("invalidate", opID)
-	return w.did("invalidate")
+	result, err := w.did("invalidate")
+	return iamdomain.Ended{Result: result, Unmeasured: !w.fleet.MeasuresNumbers()}, err
 }
 
 func (w *fakeWriter) Remove(_ context.Context, _, opID, reason string) (
@@ -1099,6 +1107,10 @@ func TestAPersonsCreateHandsOutTheirFirstPasswordLink(t *testing.T) {
 	}
 	if got.body["kind"] != string(iam.KindPerson) || got.body["expires_at"] == nil {
 		t.Errorf("the answer is %v, want the kind and the link's expiry", got.body)
+	}
+	if detail, _ := got.body["detail"].(string); !strings.Contains(detail,
+		"Send it to them yourself (Crewlet doesn't email this link).") {
+		t.Errorf("the answer says %q, want who sends the link", detail)
 	}
 
 	machine := newRig(t)

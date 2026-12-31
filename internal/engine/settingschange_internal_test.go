@@ -18,12 +18,10 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/shortcopy"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
@@ -90,20 +88,19 @@ func whyNot(err error) string {
 	return strings.Join(said, " ")
 }
 
-// trace is all that a change leaves behind it: in the settings file and beside it, on the fleet's record, for the node's
-// next start and with whoever runs its engine.
+// trace is all that a change leaves behind it: in the settings file and beside it, on the fleet's record and with whoever
+// runs its engine.
 type trace struct {
 	Holds  string
 	Beside []string
 	Says   coord.NodeAway
 	Stands bool
-	Mode   statelog.MaintenanceMode
 	Told   bool
 }
 
 func (f *toldFleet) trace(t *testing.T, e *Engine) trace {
 	t.Helper()
-	out := f.traceBeside(t, e.id, e.settingsFile, e.starts)
+	out := f.traceBeside(t, e.id, e.settingsFile)
 	_, out.Told = f.goes(e.id)
 	return out
 }
@@ -111,12 +108,12 @@ func (f *toldFleet) trace(t *testing.T, e *Engine) trace {
 // downTrace is the same of a node that n answers for, which ends as somebody has the engine started.
 func (f *toldFleet) downTrace(t *testing.T, n *DownNode) trace {
 	t.Helper()
-	out := f.traceBeside(t, n.id, n.settings, n.starts)
+	out := f.traceBeside(t, n.id, n.settings)
 	out.Told = n.asked.is()
 	return out
 }
 
-func (f *toldFleet) traceBeside(t *testing.T, id string, s *SettingsFile, starts nodestart.Files) trace {
+func (f *toldFleet) traceBeside(t *testing.T, id string, s *SettingsFile) trace {
 	t.Helper()
 	synctest.Wait()
 	out := trace{Holds: holdsNow(t, s)}
@@ -128,9 +125,6 @@ func (f *toldFleet) traceBeside(t *testing.T, id string, s *SettingsFile, starts
 		out.Beside = append(out.Beside, entry.Name())
 	}
 	out.Says, out.Stands = f.says(t, id)
-	if out.Mode, err = starts.AskedMode(); err != nil {
-		t.Fatal(err)
-	}
 	return out
 }
 
@@ -139,15 +133,14 @@ func (f *toldFleet) traceBeside(t *testing.T, id string, s *SettingsFile, starts
 // from writing it, so that a person who has to write it is handed one that the node would start with; and last what the
 // fleet needs the node for. WHATEVER REFUSES IT, nothing was done.
 //
-// Mutations: put any of the steps before the one it follows, or leave it out; tell the node, write the file, or ask for the
-// next start's mode before all is judged.
+// Mutations: put any of the steps before the one it follows, or leave it out; tell the node or write the file before all is
+// judged.
 func TestWhatIsWrongWithAChangeIsSaidInOneOrder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
 		f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
 		e := f.node(t, "node-a", "1", nil)
-		e.askedMode = statelog.ModeMaintenance
 		reserved(e, budgetOf{Committed: 9 * gib, Limit: 90 * gib, Source: jetstream.BudgetServerStore})
 		// file has the node go by one that holds more, whose command line wouldn't go with four turns at once, and which it
 		// wouldn't start with.
@@ -230,11 +223,11 @@ func TestWhatIsWrongWithAChangeIsSaidInOneOrder(t *testing.T) {
 }
 
 // A CHANGE IS THAT, AND THE RESTART IT TAKES: the file holds it, and beside it who asked for what; the record says that
-// the node restarts for them, and whoever runs its engine starts another, as this one was asked to run. What the next
-// start is checked with is what the file comes to hold, and nothing of that check stays there.
+// the node restarts for them, and whoever runs its engine starts another. What the next start is checked with is what the
+// file comes to hold, and nothing of that check stays there.
 //
-// Mutations: restart without the mode that this start was asked for; check the next start with the file as it is; ask it
-// of a text and write another; say nothing of who; leave the checked one there.
+// Mutations: check the next start with the file as it is; ask it of a text and write another; say nothing of who; leave
+// the checked one there.
 func TestAChangeOfItsSettingsRestartsTheNode(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -242,7 +235,7 @@ func TestAChangeOfItsSettingsRestartsTheNode(t *testing.T) {
 		e := f.started(t, "node-a", nil)
 		s := goesBy(t, e, "node: {max_concurrent: 2} # The rack by the door.\n")
 		var checked []string
-		e.askedMode, s.CheckStart = statelog.ModeMaintenance, func(_ context.Context, file string) error {
+		s.CheckStart = func(_ context.Context, file string) error {
 			text, err := os.ReadFile(file)
 			checked = append(checked, string(text))
 			return err
@@ -260,8 +253,8 @@ func TestAChangeOfItsSettingsRestartsTheNode(t *testing.T) {
 		}
 		is := f.trace(t, e)
 		if !is.Stands || is.Says.Reason != coord.AwayRestart || is.Says.By != ada.Name || out.entry == nil ||
-			!is.Says.Since.Equal(out.entry.Since) || is.Mode != statelog.ModeMaintenance || !is.Told || !e.orders.down.is() {
-			t.Errorf("the node, which says %+v, is %+v, want it to restart for ada as it was asked to run", out.entry, is)
+			!is.Says.Since.Equal(out.entry.Since) || !is.Told || !e.orders.down.is() {
+			t.Errorf("the node, which says %+v, is %+v, want it to restart for ada", out.entry, is)
 		}
 		if stays, _ := f.goes("node-a"); stays != nil {
 			t.Errorf("whoever runs its engine is told that it stays down for %+v", stays)
@@ -301,7 +294,6 @@ func TestAChangeThatIsOnlyCheckedLeavesNoTrace(t *testing.T) {
 		e := f.started(t, "node-a", nil)
 		f.started(t, "node-b", nil)
 		goesBy(t, e, "")
-		e.askedMode = statelog.ModeMaintenance
 		c := changes(`{"api": {"external_url": "https://crewlet.example.com"}, "node": {"max_concurrent": 4}}`)
 		c.Check = true
 		before := f.trace(t, e)
@@ -584,15 +576,14 @@ func TestANodeThatStaysForItsLastCopiesChangesNothing(t *testing.T) {
 // time to do without it; what is known of the change is then both. One that restarts for a reason of its own takes the
 // change along. One that is to stay down takes none, which would have it come back.
 //
-// Mutations: refuse the second; forget the first; ask the fleet again; have it go in another mode; start the way down anew;
-// change the settings of a node that is told to stop.
+// Mutations: refuse the second; forget the first; ask the fleet again; start the way down anew; change the settings of a
+// node that is told to stop.
 func TestANodeThatRestartsTakesAChangeAlong(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
 		e, turn := f.working(t, "node-a")
 		s := goesBy(t, e, "node: {max_concurrent: 2, labels: {zone: eu}}\n")
-		e.askedMode = statelog.ModeMaintenance
 		take := func(patch string, more func(*SettingsChange)) coord.NodeAway {
 			t.Helper()
 			c := changes(patch)
@@ -614,19 +605,16 @@ func TestANodeThatRestartsTakesAChangeAlong(t *testing.T) {
 			}
 			return made.Settings
 		}
-		mustTake(t, e, NodeOrder{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada})
+		mustTake(t, e, restart)
 		told, _ := f.says(t, "node-a")
 		time.Sleep(time.Second)
 		f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada) // Which would have to be waited for.
 		first := take(`{"node": {"max_concurrent": 4}}`, nil)
 		second := take(`{"node": {"labels": {"zone": "us"}}}`, func(c *SettingsChange) { c.By = iam.Actor{Name: "bob", Kind: iam.ActorHuman} })
 		for _, entry := range []coord.NodeAway{first, second} {
-			if !entry.Since.Equal(told.Since) || entry.Mode != string(statelog.ModeMaintenance) || entry.Reason != coord.AwayRestart {
+			if !entry.Since.Equal(told.Since) || entry.Reason != coord.AwayRestart {
 				t.Errorf("told %+v, it goes on as %+v", told, entry)
 			}
-		}
-		if mode, err := e.starts.AskedMode(); err != nil || mode != statelog.ModeMaintenance {
-			t.Errorf("its next start runs in %q (%v), want in what it was told last", mode, err)
 		}
 		if got := known(); !slices.Equal(got, []string{"node.labels", "node.max_concurrent"}) {
 			t.Errorf("the change is known for %q, want both", got)
@@ -667,18 +655,16 @@ func TestANodeThatRestartsTakesAChangeAlong(t *testing.T) {
 	})
 }
 
-// A FILE THAT CAN'T BE CHANGED AFTER ALL IS NO ORDER: the node goes on as it did before, whatever that was, and its next
-// start runs as it was to.
+// A FILE THAT CAN'T BE CHANGED AFTER ALL IS NO ORDER: the node goes on as it did before, whatever that was.
 //
-// Mutations: leave the node on the record, or its next start the mode; take a drain or a restart it had been told back with
-// it; tell whoever runs the engine first.
+// Mutations: leave the node on the record; take a drain or a restart it had been told back with it; tell whoever runs the
+// engine first.
 func TestAChangeThatCannotBeMadeAfterAllIsNoOrder(t *testing.T) {
 	t.Parallel()
 	for name, first := range map[string][]NodeOrder{
-		"at work":               nil,
-		"drained":               {drain},
-		"restarting in a mode":  {{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada}},
-		"restarting without it": {restart},
+		"at work":    nil,
+		"drained":    {drain},
+		"restarting": {restart},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -690,7 +676,7 @@ func TestAChangeThatCannotBeMadeAfterAllIsNoOrder(t *testing.T) {
 					mustTake(t, e, order)
 				}
 				edited := holdsNow(t, s) + "# Edited as the next start was checked.\n"
-				e.askedMode, s.CheckStart = statelog.ModeMaintenance, func(context.Context, string) error {
+				s.CheckStart = func(context.Context, string) error {
 					writeSettings(t, s.File.Path(), edited)
 					return nil
 				}

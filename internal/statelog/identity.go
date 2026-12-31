@@ -302,6 +302,9 @@ type Truncation struct {
 	Last     uint64
 	Diverged bool
 
+	// Said is set where the peer's row can't be read now, and this rests on what it last said.
+	Said PeerSaid
+
 	// since is when the runner holding this verdict first held one
 	// ([Runner.Rewound]).
 	since time.Time
@@ -313,14 +316,44 @@ func (t Truncation) err(stream string) error {
 	if t.Diverged {
 		what = fmt.Sprintf("applied another record at %d than %s holds there, or held until it was trimmed", t.Seq, stream)
 	}
-	return fmt.Errorf("%w: peer %s %s — the broker was restored from a copy older "+
+	return fmt.Errorf("%w: peer %s %s%s — the broker was restored from a copy older "+
 		"than that node's rows, which hold records the log lost; a write from here "+
 		"would be applied nowhere if the operator keeps those rows (a restored "+
 		"reanchor of that node), so this node refuses its writes of the log until "+
 		"the operator decides — `crewlet retention reanchor -stream %s` on the "+
 		"one node chosen for every such log, that peer's rows replaced with "+
 		"another's, or its eviction (`crewlet retention evict`) — and serves its reads, which are the log's own history",
-		ErrLogTruncated, t.Peer, what, stream)
+		ErrLogTruncated, t.Peer, what, t.Said.goesBy(), stream)
+}
+
+// RowsPast asks log, which ends at last, which record it holds where a peer's rows at stand, whose row says itself whether
+// the log diverged there: past is what the log lost of them, nil for no finding, and on whether it holds their very record.
+// ONE RULE for whose rows a node refuses its writes over and for whom a reanchor names as holding them up.
+//
+// ONLY ANOTHER RECORD THERE IS A DIVERGENCE. The peer's own says that an end below it was a lagging member's. NONE there
+// says nothing below the end: the record was trimmed, or the member asked has not caught up. Read as a divergence, a peer
+// down for longer than the log keeps would stop every write.
+func RowsPast(ctx context.Context, log LogReader, last uint64, at GivenUp, diverged bool) (past *Truncation, on bool, err error) {
+	lost := &Truncation{Peer: at.Node, Seq: at.Seq, Last: last, Diverged: diverged}
+	switch {
+	case diverged:
+		return lost, false, nil
+	case at.Seq == 0:
+		return nil, true, nil
+	}
+	_, _, stored, held, err := log.At(ctx, at.Seq)
+	switch {
+	case err != nil:
+		return nil, false, fmt.Errorf("statelog: read the record at peer %s's checkpoint %d: %w", at.Node, at.Seq, err)
+	case held && !at.StoredAt.IsZero() && !SameRecord(stored, at.StoredAt):
+		lost.Diverged = true
+		return lost, false, nil
+	case held:
+		return nil, true, nil
+	case at.Seq > last:
+		return lost, false, nil
+	}
+	return nil, false, nil
 }
 
 // HoldsRecord reports whether log holds, at seq, the record the broker stored at
@@ -362,6 +395,9 @@ type passedGeneration struct {
 	// that opened it ([Runner.RecheckPassed]).
 	seq    uint64
 	stored time.Time
+
+	// said is the peer whose row shows it and can't be read now, zero where that isn't so.
+	said PeerSaid
 
 	// waits is why this node's last ask for a snapshot brings none until somebody
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
@@ -478,17 +514,20 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 		return fmt.Errorf("%w: %s and the log continues in generation %d, which %s "+
 			"opened and only nodes the fleet has evicted hold — there is no snapshot "+
 			"at that generation to adopt, so neither a read nor a write can be answered "+
-			"from these rows until an operator re-anchors this stream (`crewlet "+
+			"from these rows until an operator re-anchors this stream on this node (`crewlet "+
 			"retention reanchor -stream %s`), which goes on in that generation where these "+
 			"rows hold all it was opened over, and past it from their own checkpoint otherwise",
 			ErrGenerationPassed, lead, p.fleet, who, stream)
 	}
-	adopts := fmt.Errorf("%w: %s and %s has re-anchored it to generation %d, so the "+
+	if p.said.Peer != "" {
+		who = "peer " + p.said.Peer
+	}
+	adopts := fmt.Errorf("%w: %s and %s has re-anchored it to generation %d%s, so the "+
 		"history the log now continues is that peer's rows rather than these — "+
 		"neither a read nor a write can be answered from them, and nothing on the log "+
 		"can bring them level; this node adopts a snapshot from a peer at generation "+
 		"%d, which it asks the fleet for on its own",
-		ErrGenerationPassed, lead, who, p.fleet, p.fleet)
+		ErrGenerationPassed, lead, who, p.fleet, p.said.goesBy(), p.fleet)
 	if rebuilt {
 		// BOTH ARE WRAPPED: this node's expectations are sequences on another
 		// stream, so the one write it still makes takes them off the live log
@@ -509,6 +548,7 @@ const (
 	foundRecreated
 	foundPassed
 	foundDiverged
+	foundLostRead
 )
 
 // findingOf is the verdict that speaks where several hold: ONE ORDER for the
@@ -518,7 +558,11 @@ const (
 // A live peer's generation before every other: its snapshot answers them all,
 // while the reanchor a recreation asks for is refused here ([PermitReanchor]).
 // Otherwise the recreation, which that reanchor ends whoever opened a generation.
-func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *divergedLog) finding {
+//
+// What this node had read and lost speaks last: it asks about a log whose rows are its own.
+func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *divergedLog, lost *LostRead,
+	ahead *aheadOfLog) finding {
+
 	switch {
 	case passed != nil && passed.holder == passedByPeer:
 		return foundPassed
@@ -528,6 +572,8 @@ func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *diver
 		return foundPassed
 	case diverged != nil:
 		return foundDiverged
+	case lost != nil && ahead == nil: // rows past the log's end are re-anchored, which asks about both
+		return foundLostRead
 	}
 	return foundNothing
 }

@@ -6,34 +6,37 @@
 person:
   apps: [admin]
 earlier:
-  - question: Replace Crewlet's Meta Ads Manager key.
+  - question: Replace Crewlet's Acme Cloud key.
     script:
       - call: start_plan
         args:
-          title: Replace Crewlet's Meta Ads Manager key
+          title: Replace Crewlet's Acme Cloud key
           steps:
             - id: make-key
-              title: Generate a new key at Meta
+              title: Generate a new key at Acme Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: The new key is listed under System users at Meta.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: The new key is listed under API keys at Acme Cloud.
             - id: hand-in-key
-              title: Fill in Meta Ads Manager's setup
+              title: Fill in Acme Cloud's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: meta_ads}
+              open: {screen: integration-setup, kind: acme_cloud}
             - id: revoke-old
-              title: Revoke the old key at Meta
+              title: Revoke the old key at Acme Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: Only the new key is active under System users at Meta.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: Only the new key is active under API keys at Acme Cloud.
       - say: >-
-          Generate a new key at Meta is next: the plan's first step opens its page.
+          Generate a new key at Acme Cloud is next: the plan's first step opens its page.
 answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: meta_ads
+      key: acme_cloud
       configured: true
       satisfied: false
+      module: {name: acme_cloud, title: Acme Cloud}
       requirements:
         - {field: private_key, label: Private key, kind: secret, shape: pem, required: true, present: false}
 moves:
@@ -48,14 +51,14 @@ script:
     args:
       outcome: not_done
       said: "I made the new key and downloaded it. **What's left:** the next step saves it."
-  - say: The new key is made; next you save it on Meta Ads Manager's setup.
+  - say: The new key is made; next you save it on Acme Cloud's setup.
 browser:
-  - {url: "https://business.facebook.com/settings/system-users", title: System users,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      snapshot_id: 5d4c3b2a-1f0e-4d9c-8b7a-6a5b4c3d2e1f,
      outline: "- main\n  - button \"Download\" [ref=7]"}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      ready: [AuthKey_EXAMPLE123.p8]}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users}
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
 expect:
   calls: [browser_read, browser_act, browser_end]
   tab: [browser.read, browser.act click, browser.end]

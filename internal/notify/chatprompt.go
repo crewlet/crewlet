@@ -46,9 +46,6 @@ type ChatPrompt struct {
 	// this backend, which is not always how it reads one.
 	MentionHint func(metadata map[string]string) string
 
-	// IdentityNote optionally names the agent's own id here.
-	IdentityNote func(metadata map[string]string) string
-
 	// Author is who wrote the message, as its fence names them. Nil resolves
 	// the sender's id on this backend through the party registry, which is a
 	// vendor's whole answer: an id no seat holds is an outside party. A
@@ -75,21 +72,13 @@ func (p ChatPrompt) Source() string { return p.Backend }
 // only thing the exception is for.
 func (ChatPrompt) WakesActor(Inbound) bool { return false }
 
-// DigestBody implements [Prompt]: every constituent is kept.
-//
-// A chat backend has no supersede rule, because every event it emits IS a
-// message. The rule exists for a third-party app that re-emits its whole current
-// state on every field change; a person typing four times has said four
-// things.
-func (ChatPrompt) DigestBody(_, body string) string { return body }
-
 // DigestNote implements [Prompt]: nothing, its lead says all there is.
 func (ChatPrompt) DigestNote(map[string]string) string { return "" }
 
 // SubjectIsLabel implements [Prompt]: always. A chat message has no subject
-// of its own — the parser names the surface ("Slack message"), which is the
-// same on every message and says nothing of what was said, so the turn's ask
-// is the message alone.
+// of its own — the parser names the room, which is the same on every message
+// there and says nothing of what was said, so the turn's ask is the message
+// alone.
 func (ChatPrompt) SubjectIsLabel(Inbound) bool { return true }
 
 // Addressed implements [Prompt] through the same rule the working-status
@@ -199,11 +188,6 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 	}
 	b.WriteString("A " + label + " message was posted by **" + who + "**.")
 	b.WriteString(" Your handle is `" + handle + "`.")
-	if p.IdentityNote != nil {
-		if note := p.IdentityNote(meta); note != "" {
-			b.WriteString("\n" + note)
-		}
-	}
 
 	var self string
 	if p.SelfReference != nil {

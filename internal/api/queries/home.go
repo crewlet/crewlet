@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/runanswer"
@@ -435,7 +436,7 @@ func foldRun(last *FeedEntry, entry FeedEntry) bool {
 //
 // ASKED OF EACH HALF ([keptHere]), never read off whether its source is wired:
 // the engine's live sources are wired on every node and answer per request,
-// so a company on Jira or Confluence had the absent half's kinds kept here,
+// so a company on a connection's tracker or wiki had the absent half's kinds kept here,
 // read them, met the half's refusal and refused the whole feed, its schedule
 // runs included. An error is a half this node cannot place yet, answered as
 // such rather than as a feed short of that half.
@@ -654,7 +655,7 @@ func (a *accessChanges) of(ctx context.Context, handle string, asked time.Time) 
 	if !ok {
 		p, found, err := a.reviews.PendingAccessReview(ctx, handle)
 		if err != nil {
-			log.WarnContext(ctx, "decisions_access_review_unread", "agent", handle,
+			log.Log(ctx, logging.UnreadLevel(ctx), "decisions_access_review_unread", "agent", handle,
 				"error", err.Error(), "detail", "this seat's open questions show no access note")
 		}
 		if found && err == nil {
@@ -936,8 +937,6 @@ func newestAnswered(asks []worklet.AnsweredAsk, runs []AnsweredRunAsk, limit int
 	return out, cut
 }
 
-// waitingSince is when a parked run began waiting on its question: when its
-// box was held, or — for a run whose hold was never stamped — its last update.
 // askedAt is when a waiting run raised what it waits on: its held call, or its
 // question.
 func askedAt(run sandbox.PendingRun) time.Time {
@@ -956,14 +955,15 @@ func waitingSinceOf(run sandbox.PendingRun) string {
 	return isoOrEmpty(waitingSince(run))
 }
 
-// waitingSince is when a person began to be waited on by run: its pause, or for
-// a held run, when its question was put (ADR-0213), which no pause marks.
+// waitingSince is when a person began to be waited on by run: when its question was put
+// while its job worked (ADR-0213), whenever the run paused after that, or paused again
+// having gone on in a meet beside it; else its pause, which put it.
 func waitingSince(run sandbox.PendingRun) time.Time {
+	if run.JobHold().Put && !run.AskedAt.IsZero() {
+		return run.AskedAt
+	}
 	if held, ok := run.HeldSince(); ok {
 		return held
-	}
-	if run.AwaitsHeldAnswer(run.LaunchID) && !run.AskedAt.IsZero() {
-		return run.AskedAt
 	}
 	return run.UpdatedAt
 }

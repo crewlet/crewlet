@@ -38,22 +38,16 @@ type RawWebhook struct {
 
 	// Query is what the address carried beyond its path, where a module's
 	// file may read an event from it, WITHOUT the value that proves the
-	// delivery. Absent from every built-in vendor's.
+	// delivery.
 	Query map[string]string `json:"query,omitempty"`
 
 	// BodyRaw is the exact bytes signed. Marshals as base64.
 	BodyRaw []byte `json:"body_raw"`
 
-	// Handle names the seat a per-seat delivery was addressed to. Slack
-	// gives each agent its own app, so the URL path carries the seat and
+	// Handle names the seat a per-seat delivery was addressed to. An
+	// app may give each agent its own, so the URL path carries the seat and
 	// nothing in the body does.
 	Handle string `json:"handle,omitempty"`
-
-	// ForgeAtlassianID is the Atlassian account behind a Forge-relayed
-	// event. Forge strips the actor from the payload it relays and states
-	// it once at the top level, so a transport that only read Body would
-	// attribute every Cloud event to nobody.
-	ForgeAtlassianID string `json:"forge_atlassian_id,omitempty"`
 
 	// Trigger is where on its log the record a FIRST-PARTY delivery was
 	// derived from was committed — the engine's own change feed sets it,
@@ -124,22 +118,15 @@ func (e RawWebhook) SummaryFor(actor string) string {
 // message two agents' apps both receive is two, while a redelivery the fleet
 // already claimed is none.
 type InboundDelivery struct {
-	// Label is what the delivery is filed under: `webhook:<event>` from a
-	// webhook route and `forge:<event>` from the Forge relay.
+	// Label is what the delivery is filed under, `webhook:<connection>`.
 	Label string `json:"label"`
-
-	// Route is the INGRESS that authenticated the delivery, which is not
-	// always the integration it belongs to (the envelope's source): the
-	// Forge relay hands Jira and Confluence events on under its own token,
-	// so a relayed Jira event has source `jira` and route `forge`.
-	Route string `json:"route"`
 
 	// Text is the one-line account a listing shows.
 	Text string `json:"summary"`
 
-	// Recipient is the seat a per-seat delivery was addressed to — a Slack
-	// app's seat. Empty for a company-wide delivery, which the
-	// notification spine routes rather than the URL addresses.
+	// Recipient is the seat a per-seat delivery was addressed to. Empty for a
+	// company-wide delivery, which the notification spine routes rather than
+	// the URL addresses.
 	Recipient string `json:"recipient,omitempty"`
 
 	// DeliveryKey is the provider's own identity for the delivery, the id it

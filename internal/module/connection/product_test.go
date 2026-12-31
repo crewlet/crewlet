@@ -167,12 +167,12 @@ func TestAProductNobodyConnectedAnswersByItsName(t *testing.T) {
 	if ads.Made || ads.RestsOn() != "suite" || ads.Product != "suite_ads" {
 		t.Errorf("it is %+v, on %q (made: %v)", ads.Ref, ads.RestsOn(), ads.Made)
 	}
-	first := ads.Guide().Prepare[0]
+	first := ads.Guide(nil).Prepare[0]
 	if first.Needs != "suite" || first.Title != "Set up Acme Suite first" || first.Text.String() != "Acme Ads works with what Acme Suite is set up with." {
 		t.Errorf("its guide begins with %+v", first)
 	}
-	if slices.ContainsFunc(ads.Base.Guide().Prepare, func(s setup.Step) bool { return s.Needs != "" }) {
-		t.Errorf("the module's own begins with %+v", ads.Base.Guide().Prepare)
+	if slices.ContainsFunc(ads.Base.Guide(nil).Prepare, func(s setup.Step) bool { return s.Needs != "" }) {
+		t.Errorf("the module's own begins with %+v", ads.Base.Guide(nil).Prepare)
 	}
 	other := suiteOf(t, moduletest.Suite(), "integrations: {suite: {}, sms: {base: suite, product: suite_sms}}\n")
 	if of, err := connection.Of(other, "sms"); !errors.Is(err, connection.ErrNone) {
@@ -181,6 +181,28 @@ func TestAProductNobodyConnectedAnswersByItsName(t *testing.T) {
 	none := suiteOf(t, moduletest.Suite(), "")
 	if _, err := connection.Of(none, "suite_ads"); !errors.Is(err, connection.ErrNone) || !slices.Equal(connection.Names(none), []string{"suite"}) {
 		t.Errorf("without a connection to its module it answers %v, of %q", err, connection.Names(none))
+	}
+}
+
+// A PRODUCT'S STEPS SAY WHAT THE COMPANY ANSWERED FOR ITS BASE, in a name to copy as much as
+// among words: the product's own form has no such box, so nothing on the page could fill the
+// place. Mutation: leave it to the form, as an answer of the product's is.
+func TestAProductsStepsAreFilledFromItsBase(t *testing.T) {
+	t.Parallel()
+	definition := strings.Replace(moduletest.Suite(), "hosts: [ads.suite.example.com]\n", "hosts: [ads.suite.example.com]\n"+
+		"company: {steps: [\"In {base.account}, invite **crewlet@{base.account}.example.com** at [Ads](https://ads.suite.example.com/{base.account}).\"]}\n", 1)
+	for account, want := range map[string]string{
+		"{account: acme}": "In acme, invite crewlet@acme.example.com at Ads. https://ads.suite.example.com/acme",
+		"{}":              "In the account of Acme Suite, invite crewlet@the account of Acme Suite.example.com at Ads. ",
+	} {
+		ads, err := connection.Of(suiteOf(t, definition, "integrations: {suite: {settings: "+account+"}}\n"), "suite_ads")
+		if err != nil {
+			t.Fatal(err)
+		}
+		step := ads.Guide(variables{}.read).Prepare[1].Text
+		if got := step.String() + " " + strings.Join(step.URLs(), " "); got != want {
+			t.Errorf("with %s the step is %q, want %q", account, got, want)
+		}
 	}
 }
 
@@ -467,5 +489,42 @@ roles:
 	reads.Records = nil
 	if err := sync(); err == nil || !strings.Contains(err.Error(), "nothing here reads the accounts at") || told["accounts"] != nil {
 		t.Errorf("where nothing reads a ledger the sync ends with %v, and the program is told %+v", err, told["accounts"])
+	}
+}
+
+// WHOSE KEYS GO TO AN ADDRESS is every agent's with a secret of its own stored, whether a person
+// typed it or the engine keeps it, at the connection or at a product that rests on it.
+//
+// Mutations: count the agents that are on; look at what is typed alone, or at the base alone.
+func TestWhoseKeysGoToAnAddress(t *testing.T) {
+	t.Parallel()
+	const agents = "roles:\n  - {name: Ada, integrations: {desk: {enabled: true}}}\n  - {name: Bob}\n"
+	own := connected(t, strings.Replace(moduletest.Desk, "agent:\n", "agent:\n  keeps:\n    hook: {label: Hook, secret: true, make: token}\n", 1),
+		"integrations:\n  desk: {settings: {url: \"https://desk.example.com\"}}\n"+agents)
+	products := strings.Replace(moduletest.Clubs(), "auth:\n  company: {headers: {Authorization: \"Bearer {company.session}\"}}\n",
+		`agent:
+  settings: {token: {kind: secret, label: Token}}
+  check: {get: "{base.url}/api/me", account: {id: id}}
+auth:
+  company: {headers: {Authorization: "Bearer {company.session}"}}
+  agent: {headers: {Authorization: "Bearer {agent.token}"}}
+`, 1)
+	shop := clubOf(t, "club_shop", products, theClub+"roles:\n  - {name: Ada}\n  - {name: Bob}\n")
+	for name, tc := range map[string]struct {
+		c, at   *connection.Connection
+		setting string
+		held    string
+		want    []string
+	}{
+		"nobody has one":           {own, own, "url", "", nil},
+		"one that is typed":        {own, own, "url", own.SecretName("token", "ada"), []string{"ada"}},
+		"one that is off":          {own, own, "url", own.SecretName("token", "bob"), []string{"bob"}},
+		"one that the engine made": {own, own, "url", own.SecretName("hook", "ada"), []string{"ada"}},
+		"no address":               {own, own, "country", own.SecretName("token", "ada"), nil},
+		"at a product":             {shop, shop.Base, "url", shop.SecretName("token", "ada"), []string{"ada"}},
+	} {
+		if got := tc.c.KeysAt(tc.at, tc.setting, variables{tc.held: "stored"}.read); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: the keys of %q go there, want %q", name, got, tc.want)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package prefetch
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -71,11 +72,10 @@ const EmptyThreadHint = "(this thread has no earlier messages)"
 // A different sentence from [EmptyThreadHint]: it tells the seat the trigger is
 // a fragment of a conversation, so go and read it before concluding anything.
 //
-// It covers more than a failed request: maintenance mode starts no chat
-// transport, a self-hosted instance unreachable at boot leaves no chat
-// surface, and a refused token leaves no client. Each renders this rather
-// than nothing, because a seat handed no thread and no instruction to find
-// one is worse off.
+// It covers more than a failed request: a self-hosted instance unreachable at
+// boot leaves no chat surface, and a refused token leaves no client. Each
+// renders this rather than nothing, because a seat handed no thread and no
+// instruction to find one is worse off.
 const UnreadableThreadHint = "(the thread this message is part of could not be read: read it with your chat " +
 	"tools before answering anything that depends on it)"
 
@@ -140,6 +140,7 @@ type threadBlock struct {
 	// shown is every message the block showed but the seat's own. See
 	// [Blocks.ThreadContextShown].
 	shown []ShownMessage
+	heard Heard
 }
 
 // lineMessage is the message a rendered line shows, zero for a line that shows
@@ -321,8 +322,77 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 	return threadBlock{
 		text: b.String(), posts: posts,
 		read: true, stoppedShort: read.StoppedShort,
-		answered: answered, shown: shown,
+		answered: answered, shown: shown, heard: f.heardBefore(r, read, backend),
 	}
+}
+
+// Heard is what a chat thread said before the message that woke the turn, by who
+// said it: the newest messages of each, whole, within [threadMaxChars], the
+// oldest first. For whoever asks later what the turn was asked
+// ([types.Asked]), where a "yes, send it" says nothing without them.
+type Heard struct {
+	// Asker is what [Request.Requester] had said, for whom the turn works; Own
+	// what the seat itself had; and Others what everybody else had, each message
+	// with who said it. Nobody's message that stands in the ask stands here too.
+	Asker, Own, Others string
+}
+
+// heardBefore is what read says before the message that woke the turn, and
+// nothing where it never reached that one.
+func (f *Fetcher) heardBefore(r Request, read notify.Transcript, backend string) Heard {
+	ask := r.Ask.Text()
+	var asker, own, others []string
+	for i := wokenBy(read, r.Message) - 1; i >= 0; i-- {
+		m := read.Messages[i]
+		switch text := strings.TrimSpace(m.Text); {
+		case text == "":
+		case m.Own:
+			own = append(own, text)
+		case strings.Contains(ask, text): // the turn was woken with it as well
+		case r.Requester != "" && f.author(r, m, backend).Seat == r.Requester && writtenFor(read, m, r.WorkingFor):
+			asker = append(asker, text)
+		default:
+			others = append(others, f.speaker(m, backend)+": "+text)
+		}
+	}
+	return Heard{Asker: newestOf(asker), Own: newestOf(own), Others: newestOf(others)}
+}
+
+// newestOf is as many of said as [threadMaxChars] holds, the oldest first, where
+// said has the newest first. That one stays however long it is.
+func newestOf(said []string) string {
+	size := 0
+	for i, text := range said {
+		if size += len(text); i > 0 && size > threadMaxChars {
+			said = said[:i]
+			break
+		}
+	}
+	slices.Reverse(said)
+	return strings.Join(said, "\n\n")
+}
+
+// wokenBy is the place of the message that woke the turn, below zero where the
+// read never reached it.
+func wokenBy(read notify.Transcript, trigger string) int {
+	if trigger == "" || read.StoppedShort {
+		return -1
+	}
+	for i, m := range slices.Backward(read.Messages) {
+		if m.ID == trigger {
+			return i
+		}
+	}
+	return -1
+}
+
+// writtenFor is whether m was written for whom the turn works for
+// ([notify.WorkingForKey]), and never where nobody could say, of any message of
+// the read's or of this one: not for a turn that works for it can't be told whom
+// either, since those may be two.
+func writtenFor(read notify.Transcript, m notify.Message, workingFor *types.WorkingFor) bool {
+	return !read.WorkingForUnread && !m.WorkingForUntold &&
+		notify.WorkingForKey(m.WorkingFor) == notify.WorkingForKey(workingFor)
 }
 
 // waitingMessages marks, by position, the messages waiting for the turn the
@@ -334,33 +404,21 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 // came back. Only those for this turn's carrier ([notify.WorkingForKey]), never
 // the trigger document's, which keeps its post's carrier across an edit made
 // for somebody else; nothing if the read could not say
-// ([notify.Transcript.WorkingForUnread]).
+// ([notify.Transcript.WorkingForUnread]), and no message nobody could say it of
+// ([notify.Message.WorkingForUntold]).
 func waitingMessages(read notify.Transcript, trigger string, workingFor *types.WorkingFor) map[int]bool {
-	if trigger == "" || read.StoppedShort || read.WorkingForUnread {
-		return nil
-	}
-	at := -1
-	for i, m := range read.Messages {
-		if m.ID == trigger {
-			at = i
-		}
-	}
-	if at < 0 {
+	at := wokenBy(read, trigger)
+	if at < 0 || read.Messages[at].SenderID == "" {
 		return nil
 	}
 	writer := read.Messages[at].SenderID
-	if writer == "" {
-		return nil
-	}
-	whom := notify.WorkingForKey(workingFor)
 	out := map[int]bool{}
 	for i := at - 1; i >= 0; i-- {
 		m := read.Messages[i]
 		if m.Own {
 			break
 		}
-		if m.ID != "" && m.ID != trigger && m.SenderID == writer &&
-			notify.WorkingForKey(m.WorkingFor) == whom {
+		if m.ID != "" && m.ID != trigger && m.SenderID == writer && writtenFor(read, m, workingFor) {
 			out[i] = true
 		}
 	}

@@ -46,6 +46,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Button, Combobox, useToast, type ComboboxOption } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/KeyedRefused.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import {
   FolderGlyph,
   FolderPlusGlyph,
@@ -411,6 +413,7 @@ export function MoveDialog({
             </Button>
           </>
         }
+        outcome={<Refused>{creating.refusal}</Refused>}
       >
         <NewFolderFields form={creating} parent={makeIn} onSubmit={() => void createTop()} />
       </Modal>
@@ -442,15 +445,13 @@ export function MoveDialog({
             </Button>
           </>
         }
+        outcome={<KeyedRefused answer={folderGesture.answer} />}
       >
         <p>
           In {chosen.name}, {who === "More people" ? "more people" : who} will see “
           {subject.folder.name}” and the folders in it. A folder never shares what is in it: each
           artifact keeps its own access.
         </p>
-        {folderGesture.answer && folderGesture.answer.kind !== "done" && (
-          <p className="artifact-refusal">{folderGesture.answer.text}</p>
-        )}
       </Modal>
     );
   }
@@ -489,6 +490,7 @@ export function MoveDialog({
           </Button>
         </>
       }
+      outcome={<Refused>{refusal}</Refused>}
     >
       <form
         className="artifacts-move"
@@ -536,7 +538,6 @@ export function MoveDialog({
             There are no folders yet. New folder makes the first one.
           </p>
         )}
-        {refusal && <p className="artifact-refusal">{refusal}</p>}
       </form>
     </Modal>
   );

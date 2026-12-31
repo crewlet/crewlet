@@ -45,9 +45,10 @@
  */
 
 import { useCallback, useEffect, useId, useMemo, useRef, type ReactNode } from "react";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { useScrollEdges } from "~/lib/useScrollEdges.ts";
 import { href, useNavigator, useParam } from "~/app/router.tsx";
-import { avatarLabel, seatAvatarKey, turnHandleKey, turnSeatKey } from "~/app/crumbs.ts";
+import { avatarLabel, emailsKey, seatAvatarKey, turnHandleKey, turnSeatKey } from "~/app/crumbs.ts";
 import { useTab } from "~/app/frame/tabs.ts";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
 import { NotContinuedCallout } from "~/components/NotContinued.tsx";
@@ -62,6 +63,7 @@ import { buildWaterfall, phaseLabel, type Span } from "~/lib/waterfall.ts";
 import { screenScroller } from "~/lib/scroller.ts";
 import { pathOf } from "~/app/frame/objects.ts";
 import type { Coverage } from "~/contract/coverage.ts";
+import { TurnEmail } from "./TurnEmail.tsx";
 import { ToolsTab } from "./trace/Tools.tsx";
 import { useTurnOrdinal } from "./trace/useTurnOrdinal.ts";
 import { browserHolds } from "./trace/holds.ts";
@@ -404,6 +406,12 @@ export interface TurnView {
   /** Which nodes the answer was assembled from — the coverage callout. */
   coverage: Coverage | null;
   /**
+   * The turn held an email of its agent, so what woke it, what it said and
+   * what it did can repeat one: every place that draws those words marks them
+   * ([emailWords]).
+   */
+  emails: boolean;
+  /**
    * Which nodes RAN the turn: the answer's own list (the nodes whose store
    * holds part of it), or the live call's node while none has answered.
    */
@@ -676,6 +684,7 @@ export function useTurnView(turnId: string): TurnView {
     cut,
     attempt,
     coverage: data?.coverage ?? null,
+    emails: events.some((e) => !!e.emails) || phases.some((p) => p.emails !== ""),
     nodes,
     workItem:
       workItem && typeof workItem === "object" && workItem.key !== undefined ? workItem : null,
@@ -1135,6 +1144,13 @@ function TurnBrief({ view, omit }: { view: TurnView; omit?: string }) {
             </Tag>
           )}
           <span className="spacer" />
+          <TurnEmail
+            agent={view.handle}
+            trigger={trigger}
+            conversation={
+              str(view.rec.summary, "conversation_key") || view.phases[0]?.conversationKey || ""
+            }
+          />
           {triggerId && (
             <a className="t-link" href={href(["live", "events", triggerId])}>
               the trigger →
@@ -1148,7 +1164,7 @@ function TurnBrief({ view, omit }: { view: TurnView; omit?: string }) {
             sentences. */}
         {!repeated && woke !== "" && (
           <p className="t-body measure">
-            <EngineLine text={woke} refs={trigger?.refs} />
+            <EngineLine text={woke} refs={trigger?.refs} emails={view.emails} />
           </p>
         )}
         {rest !== "" && (
@@ -1157,7 +1173,7 @@ function TurnBrief({ view, omit }: { view: TurnView; omit?: string }) {
             {/* AN AGENT'S OWN WORDS, which the engine cannot structure: the
                 prose fallback reads what they name (`lib/inlineTokens.ts`). */}
             <p className="t-body measure">
-              <EngineLine text={rest} refs={undefined} />
+              <EngineLine text={rest} refs={undefined} emails={view.emails} />
             </p>
           </>
         )}
@@ -1446,6 +1462,7 @@ function EventList({ events, actor }: { events: EventRecord[]; actor: string }) 
               <EngineLine
                 text={withoutActor(r.event.summary, actor) || r.event.type}
                 refs={r.event.refs}
+                emails={r.event.emails}
               />
               {/* AN ANSWER A DELEGATE GAVE says so, with its rule (ADR-0125). */}
               {delegatedRuleOf(r.event) !== null && (
@@ -1757,6 +1774,8 @@ export function TurnScreen({ turnId }: { turnId: string }) {
   const seatAvatar = view.handle ? badgeOf(view.handle).avatar : null;
   usePageLabels({
     ...(crumb ? { [turnId]: crumb } : {}),
+    // NAMED BY ITS OWN WORDS where no task names it.
+    ...(view.emails && !view.workItem?.key ? { [emailsKey(turnId)]: "1" } : {}),
     ...(role ? { [turnSeatKey(turnId)]: role } : {}),
     ...(view.handle ? { [turnHandleKey(turnId)]: view.handle } : {}),
     ...(view.handle && seatAvatar ? { [seatAvatarKey(view.handle)]: avatarLabel(seatAvatar) } : {}),
@@ -1967,7 +1986,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
             kind="Turn"
             icon="layers"
             identifier={turnId}
-            title={<EngineLine text={title} refs={view.trigger?.refs} />}
+            title={<EngineLine text={title} refs={view.trigger?.refs} emails={view.emails} />}
             status={turnStatus(view, now)}
             facts={turnFacts(view, now)}
           />
@@ -2173,14 +2192,16 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                             title="Turn summary event"
                             actions={<CopyButton text={summaryJSON} title="copy this record" />}
                           >
-                            <CodeBlock
-                              plain
-                              copyable={false}
-                              selectable
-                              language="json"
-                              label="agent_turn_completed, as JSON"
-                              code={summaryJSON}
-                            />
+                            <div {...emailWords(view.emails)}>
+                              <CodeBlock
+                                plain
+                                copyable={false}
+                                selectable
+                                language="json"
+                                label="agent_turn_completed, as JSON"
+                                code={summaryJSON}
+                              />
+                            </div>
                           </Disclosure>
                         )}
                         {rec.completed && (
@@ -2188,14 +2209,16 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                             title="Turn completed event"
                             actions={<CopyButton text={completedJSON} title="copy this record" />}
                           >
-                            <CodeBlock
-                              plain
-                              copyable={false}
-                              selectable
-                              language="json"
-                              label="turn_completed, as JSON"
-                              code={completedJSON}
-                            />
+                            <div {...emailWords(view.emails)}>
+                              <CodeBlock
+                                plain
+                                copyable={false}
+                                selectable
+                                language="json"
+                                label="turn_completed, as JSON"
+                                code={completedJSON}
+                              />
+                            </div>
                           </Disclosure>
                         )}
                       </div>
@@ -2352,7 +2375,7 @@ export function TurnPeek({ turnId }: { turnId: string }) {
         kind="Turn"
         icon="layers"
         identifier={turnId}
-        title={<EngineLine text={title} refs={view.trigger?.refs} />}
+        title={<EngineLine text={title} refs={view.trigger?.refs} emails={view.emails} />}
         status={turnStatus(view, now)}
         facts={turnFacts(view, now, {
           seat: true,

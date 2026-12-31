@@ -435,11 +435,12 @@ func TestAPodThatCannotStartIsRefusedAndRemoved(t *testing.T) {
 // not ready within the start budget or deleted while it starts (seen on the
 // watch, or on the read after a watch expired) is a provider that did not
 // answer, and a watch that expired
-// reads the pod again and goes on from what it says.
+// reads the pod again and goes on from what it says. One that no machine took
+// says so, apart from one that took too long.
 //
 // Mutation: class a pod deleted behind an expired watch as configuration,
-// watch again after a read that found the pod ready, or keep the pod of a
-// start that failed, and this fails.
+// watch again after a read that found the pod ready, keep the pod of a
+// start that failed, or call every late one unplaced, and this fails.
 func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -450,6 +451,13 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 		"not ready within the budget": {func(f *kubeFixture) {
 			f.start = func(corev1.Pod) {}
 		}, sandbox.WhyProviderUnavailable, "not ready within"},
+		"on no machine": {func(f *kubeFixture) {
+			f.start = func(pod corev1.Pod) {
+				f.cluster.SetPod(pod.Name, func(p *corev1.Pod) {
+					p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse}}
+				})
+			}
+		}, sandbox.WhyProviderUnavailable, "no node took it"},
 		"deleted while it starts": {func(f *kubeFixture) {
 			f.start = func(pod corev1.Pod) { f.cluster.Delete(pod.Name) }
 		}, sandbox.WhyProviderUnavailable, "deleted before it was ready"},
@@ -468,6 +476,9 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 				_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-5"})
 				if why, _ := sandbox.WhyOf(err); why != c.why || !strings.Contains(err.Error(), c.said) {
 					t.Fatalf("Create = %v (%s), want %s saying %q", err, why, c.why, c.said)
+				}
+				if errors.Is(err, sandbox.ErrUnplaced) != (name == "on no machine") {
+					t.Errorf("Create = %v, which says that no machine took the pod", err)
 				}
 				if pods := f.cluster.Pods(); len(pods) != 0 {
 					t.Errorf("the failed start left pods %v", pods)

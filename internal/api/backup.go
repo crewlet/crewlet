@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -209,12 +210,11 @@ func badSetting(setting string) refusal {
 		hint: setting + " on this node cannot take a backup; this node's log says why"}
 }
 
-// logGapRetry is how soon a backup a log gap refused may be taken again: AT
-// ONCE, since the next take makes a fresh store copy whose position stands past
-// the records the log no longer holds, so nothing has to happen in between — a
-// second, the smallest wait a Retry-After carries, because zero would tell the
-// caller not to come back at all.
-const logGapRetry = time.Second
+// takenAnew is how soon a backup may be taken again that the next take does better
+// by itself (a log gap, files that began to move): AT ONCE, since nothing has to
+// happen in between — a second, the smallest wait a Retry-After carries, because
+// zero would tell the caller not to come back at all.
+const takenAnew = time.Second
 
 // backupRefusal separates the caller's mistakes and the fleet's states from
 // the engine's failures.
@@ -244,8 +244,8 @@ func backupRefusal(err error) refusal {
 		return refusal{status: http.StatusConflict, code: httpjson.CodeRecordUnverified,
 			hint: "a log this backup replays holds a record signed under a key this " +
 				"node does not hold, which may name a file the backup would not carry; " +
-				"add the key to this node's secrets.keys and restart it, or take the " +
-				"backup from a node that holds it"}
+				"take the backup from a node that holds the key, or give it to this " +
+				"one: " + keyring.Shut}
 	case errors.Is(err, statelog.ErrStreamRecreated):
 		return refusal{status: http.StatusConflict, code: httpjson.CodeLogRecreated,
 			hint: "this node's copy is keyed to an earlier instance of a log that has " +
@@ -262,11 +262,16 @@ func backupRefusal(err error) refusal {
 			code:       httpjson.CodeObjectsUnreachable,
 			retryAfter: httpjson.RetrySeconds(statelog.ElectionRetryHint),
 			hint: "the company's files name objects the object store did not answer for; " +
-				"check that this node reaches the store store.objects names (the S3 " +
-				"bucket, or the data nodes' NATS bucket) and take the backup again"}
+				"check that this node reaches the store they are in (an S3 bucket, or " +
+				"the data nodes' NATS bucket) and take the backup again"}
+	case errors.Is(err, backup.ErrObjectsMoved):
+		return refusal{status: http.StatusServiceUnavailable, code: httpjson.CodeObjectsMoved,
+			retryAfter: httpjson.RetrySeconds(takenAnew),
+			hint: "the company's files began to move to another object store while the backup was taken; " +
+				"take it again, and it copies each file by itself"}
 	case errors.Is(err, backup.ErrLogGap):
 		return refusal{status: http.StatusServiceUnavailable, code: httpjson.CodeLogGap,
-			retryAfter: httpjson.RetrySeconds(logGapRetry),
+			retryAfter: httpjson.RetrySeconds(takenAnew),
 			hint: "a log a restore would replay from the store copy no longer holds every " +
 				"record the copy needs; take the backup again, whose copy stands past them, " +
 				"and if it is refused the same way look for " + statelog.HoldNotRenewedEvent +

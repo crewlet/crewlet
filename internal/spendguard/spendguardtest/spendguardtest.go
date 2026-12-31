@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/spendguard"
 )
 
@@ -118,10 +119,7 @@ func Run[Op any](t *testing.T, h Harness[Op]) {
 }
 
 // Locks is an in-process [spendguard.Leaser]: one holder per resource.
-type Locks struct {
-	mu    sync.Mutex
-	locks map[string]chan struct{}
-}
+type Locks struct{ held keylock.Lock[string] }
 
 // Hold takes resource's lock, waiting while another holds it or until ctx
 // ends; an error took nothing, as [spendguard.Leaser] says.
@@ -129,20 +127,5 @@ func (l *Locks) Hold(ctx context.Context, resource string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	l.mu.Lock()
-	if l.locks == nil {
-		l.locks = map[string]chan struct{}{}
-	}
-	slot := l.locks[resource]
-	if slot == nil {
-		slot = make(chan struct{}, 1)
-		l.locks[resource] = slot
-	}
-	l.mu.Unlock()
-	select {
-	case slot <- struct{}{}:
-		return func() { <-slot }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return l.held.Take(ctx, resource)
 }

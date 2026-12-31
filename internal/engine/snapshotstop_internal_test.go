@@ -142,19 +142,23 @@ func TestATeardownWaitsForACopyLast(t *testing.T) {
 	}
 }
 
-// heldRegister is a register whose positions read, the first thing a take asks,
-// does not return until released, whatever its context says.
+// heldRegister is a register whose listing, the first thing a take asks, does
+// not return until released, whatever its context says.
 type heldRegister struct {
 	fleetRegister
 	asked, release chan struct{}
 	answered       atomic.Bool
 }
 
-func (h *heldRegister) Positions(context.Context) ([]coord.NodePositions, error) {
+func (h *heldRegister) hold() error {
 	close(h.asked)
 	<-h.release
 	h.answered.Store(true)
-	return nil, context.Canceled
+	return context.Canceled
+}
+
+func (h *heldRegister) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
+	return nil, nil, h.hold()
 }
 
 // THE STATE LOG'S STOP DOES NOT WAIT FOR ITS SNAPSHOT LOOP, which would put the

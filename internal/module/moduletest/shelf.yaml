@@ -38,6 +38,7 @@ webhook:
     - Add the address, with the token.
   proof: {kind: token, header: X-Shelf-Token, secret: "{company.hook_token}"}
   id: id
+  at: sent_at
   events:
     - when: {type: page_changed}
       did: A page was changed

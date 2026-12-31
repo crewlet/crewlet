@@ -13,7 +13,7 @@ var chatPrompt = notify.ChatPrompt{
 	Backend: "chat", Label: "Chat",
 	Address: notify.AddressRule{
 		DirectKinds: []string{"D", "G"},
-		Follows:     notify.AddressingFollows(),
+		Follows:     []notify.FollowReason{notify.FollowMention},
 	},
 	Collectives: "`@all` / `@channel` / `@here`",
 	SelfReference: func(m map[string]string) string {
@@ -23,12 +23,6 @@ var chatPrompt = notify.ChatPrompt{
 		return ""
 	},
 	MentionHint: func(map[string]string) string { return "**Mentions:** write `@username`." },
-	IdentityNote: func(m map[string]string) string {
-		if id := m["bot_user_id"]; id != "" {
-			return "Your id is `" + id + "`."
-		}
-		return ""
-	},
 }
 
 // direct builds one message's metadata in a direct conversation, and shared
@@ -57,7 +51,7 @@ func chatNote(mutate func(map[string]string)) notify.Inbound {
 	m := map[string]string{
 		"transport": "chat", "channel": "C1", "ts": "p1",
 		"channel_type": "O", "user": "u-ana",
-		"bot_username": "agent-swe", "bot_user_id": "bot-1",
+		"bot_username":        "agent-swe",
 		notify.RecipientField: "swe",
 	}
 	if mutate != nil {
@@ -75,7 +69,6 @@ func TestTheChatPromptCarriesTheTriageRules(t *testing.T) {
 	for _, want := range []string{
 		"A Chat message was posted by **ana**",
 		"Your handle is `swe`",
-		"Your id is `bot-1`",
 		"## Triage",
 		"`@agent-swe` or `swe`",
 		"`@all` / `@channel` / `@here`",
@@ -216,7 +209,6 @@ func TestAThreadReplyGetsTheThreadBlock(t *testing.T) {
 func TestAnUnresolvedIdentityStillReads(t *testing.T) {
 	bare := chatNote(func(m map[string]string) {
 		delete(m, "bot_username")
-		delete(m, "bot_user_id")
 		m["thread_ts"] = "root-1"
 	})
 
@@ -255,7 +247,7 @@ func TestAKnownColleagueIsAnnotated(t *testing.T) {
 		t.Fatalf("the annotation dropped the platform id:\n%s", got)
 	}
 	// A stranger stays a stranger, with the display name the third-party app gave.
-	plain := chatPrompt.Build(chatNote(nil), notify.NewRegistry(nil, nil))
+	plain := chatPrompt.Build(chatNote(nil), notify.NewRegistry(nil))
 	if !strings.Contains(plain, "posted by **ana**") {
 		t.Fatalf("an unknown sender rendered as %q", plain)
 	}
@@ -279,7 +271,7 @@ func TestTheMessageAChatWakeCarriesIsFenced(t *testing.T) {
 		parties notify.Parties
 		label   string
 	}{
-		"a stranger": {notify.NewRegistry(nil, nil),
+		"a stranger": {notify.NewRegistry(nil),
 			"source=chat_thread trust=external authors=external]"},
 		"a colleague": {func() notify.Parties {
 			r := registry(t)
@@ -315,7 +307,7 @@ func TestTheMessageAChatWakeCarriesIsFenced(t *testing.T) {
 func TestASenderWhoseIDIsTheirHandleIsNamedOnce(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil, "chat")
+	r := notify.NewRegistry(o, "chat")
 	got := chatPrompt.Build(chatNote(func(m map[string]string) {
 		m["user"] = "dana-founder"
 	}), r)
@@ -495,17 +487,9 @@ func TestTheChatIdentityIsTheAnchorTheIndicatorAndTheReplyUse(t *testing.T) {
 	}
 }
 
-// A chat backend has no supersede rule — every event it emits IS a message,
-// and a person typing four times has said four things.
-func TestEveryChatConstituentIsKept(t *testing.T) {
-	for _, kind := range []string{"posted", "post_edited", "anything"} {
-		if got := chatPrompt.DigestBody(kind, "the message"); got != "the message" {
-			t.Fatalf("%s collapsed to %q", kind, got)
-		}
-	}
-	// And nothing a chat backend emits wakes its own actor: the parser
-	// suppresses the echo, and no chat event is an OUTCOME the actor does
-	// not already know about.
+// Nothing a chat backend emits wakes its own actor: the parser suppresses the
+// echo, and no chat event is an OUTCOME the actor does not already know about.
+func TestNoChatEventWakesItsActor(t *testing.T) {
 	for _, kind := range []string{"posted", "post_edited", "reaction_added"} {
 		if chatPrompt.WakesActor(notify.Inbound{Source: chatPrompt.Backend, EventType: kind}) {
 			t.Fatalf("%s wakes its own actor", kind)
@@ -524,16 +508,10 @@ func TestADirectConversationIsRecognised(t *testing.T) {
 			t.Errorf("%q is read as direct", kind)
 		}
 	}
-	// A backend WITH a meaningful prefix uses it as the fallback.
-	prefixed := chatPrompt
-	prefixed.Address.DMPrefix = "D"
-	if !prefixed.Address.IsDirect(map[string]string{notify.ChannelField: "D0123"}) {
-		t.Fatal("the prefix fallback did not fire")
-	}
-	// And a backend with opaque ids must not: it would mark arbitrary
-	// public channels as direct messages.
+	// An id is opaque: read for its spelling, it would mark arbitrary public
+	// channels as direct messages.
 	if chatPrompt.Address.IsDirect(map[string]string{notify.ChannelField: "D0123"}) {
-		t.Fatal("a prefix-less backend used a prefix anyway")
+		t.Fatal("a channel's id was read for whether it is direct")
 	}
 }
 

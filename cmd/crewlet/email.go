@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -26,14 +27,17 @@ import (
 // It goes through a running node: the stop is a record in the coordination store, which on
 // the default topology is inside the engine's own process, and how email stands is what the
 // nodes say. `status` is a client of `GET /email/status`, `stop` and `resume` of
-// `/email/stop`. The switch itself is a change of the settings like any other. `eval` alone
+// `/email/stop`, and `on` and `off` of `PATCH /config` (emailswitch.go). `eval` alone
 // needs no running node, and asks one only for values it stores (emaileval.go).
 
 const emailUsage = `crewlet email: your agents' email
 
 Usage:
   crewlet email status     Whether there is any, why not, what to enter in the DNS, the address
-                           of each system you listed, and how each server stands
+                           of each system you listed, how each server stands, and what is left
+                           of the email budgets
+  crewlet email on         Turn it on in the company's settings, once you were told what is missing
+  crewlet email off        Turn it off there
   crewlet email stop       Stop it on every server at once, whatever the settings say
   crewlet email resume     Lift the stop, which turns nothing on
   crewlet email list       What your agents got and sent, the newest first
@@ -64,7 +68,7 @@ Flags:
   -company PATH        eval: the company whose two models are asked (default ./company.yaml)
   -paid                eval: confirm that paid models are asked
 
-The switch is email.enabled in the company's settings. The node's token comes from
+The switch is ` + emailSwitchPath + ` in the company's settings. The node's token comes from
 ` + apiTokenEnv + `.
 `
 
@@ -73,6 +77,8 @@ func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, std
 	switch sub {
 	case "status":
 		return emailStatus(environ, rest, stdout, stderr)
+	case "on", "off":
+		return emailSwitch(environ, rest, sub == "on", stdout, stderr)
 	case "stop":
 		return emailStop(environ, rest, stdin, stdout, stderr)
 	case "resume":
@@ -97,9 +103,10 @@ func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, std
 // emailStanding is GET /email/status' answer as this command reads it: a shape of its own,
 // as [deadLetterListing] is, held to the engine's by its tests.
 type emailStanding struct {
-	Enabled bool `json:"enabled"`
-	On      bool `json:"on"`
-	Off     []struct {
+	On     bool `json:"on"`
+	Leaves bool `json:"leaves"`
+	Off    []struct {
+		Why  string `json:"why"`
 		Said string `json:"said"`
 		Do   string `json:"do"`
 	} `json:"off"`
@@ -107,10 +114,22 @@ type emailStanding struct {
 	Domain  string        `json:"domain"`
 	Entries []emailEntry  `json:"entries"`
 	Systems []emailSystem `json:"systems"`
-	Nodes   []struct {
+	WayIn   *struct {
+		Answer string    `json:"answer"`
+		Last   time.Time `json:"last"`
+		Said   string    `json:"said"`
+		Do     string    `json:"do"`
+	} `json:"way_in"`
+	// Budgets is nil where the node couldn't read them.
+	Budgets  []emailBudget `json:"budgets"`
+	NoServer string        `json:"no_server"`
+	Nodes    []struct {
 		Node    string    `json:"node"`
+		Server  bool      `json:"server"`
 		Said    bool      `json:"said"`
 		State   string    `json:"state"`
+		Takes   bool      `json:"takes"`
+		Works   bool      `json:"works"`
 		Since   time.Time `json:"since"`
 		Address string    `json:"address"`
 		Tests   []struct {
@@ -119,6 +138,24 @@ type emailStanding struct {
 			Said   string `json:"said"`
 		} `json:"tests"`
 	} `json:"nodes"`
+}
+
+// emailBudget is one window of an email budget as the node answers it.
+type emailBudget struct {
+	Agent    string    `json:"agent"`
+	Counts   string    `json:"counts"`
+	Period   string    `json:"period"`
+	ResetsAt time.Time `json:"resets_at"`
+	Used     int       `json:"used"`
+	Held     int       `json:"held"`
+	Limit    int       `json:"limit"`
+	Left     int       `json:"left"`
+	Shares   []struct {
+		Of      book.Share `json:"of"`
+		Percent int        `json:"percent"`
+		Left    int        `json:"left"`
+	} `json:"shares"`
+	Low string `json:"low"`
 }
 
 // emailSystem is a system of the company's settings, with the address it is to write to.
@@ -135,6 +172,7 @@ type emailEntry struct {
 	Type   string   `json:"type"`
 	Name   string   `json:"name"`
 	Value  string   `json:"value"`
+	Find   string   `json:"find"`
 	Split  []string `json:"split"`
 	Answer string   `json:"answer"`
 	Said   string   `json:"said"`
@@ -210,14 +248,10 @@ func emailStatus(environ config.Source, args []string, stdout, stderr io.Writer)
 }
 
 // renderEmail prints whether there is email and why not, the stop, what belongs into the DNS, the
-// address of each listed system, and each server with what its tests found.
+// address of each listed system, each server with what its tests found, whether other mail servers get
+// in, and what is left of the budgets.
 func renderEmail(w io.Writer, s emailStanding) {
-	taking := 0
-	for _, n := range s.Nodes {
-		if n.State == "open" {
-			taking++
-		}
-	}
+	taking := s.taking()
 	switch {
 	case !s.On:
 		fmt.Fprintln(w, "Your agents have no email.")
@@ -225,41 +259,151 @@ func renderEmail(w io.Writer, s emailStanding) {
 			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(off.Said+" "+off.Do))
 		}
 	case taking == 0:
-		fmt.Fprintln(w, "Email is on, and no server takes any yet: see what its tests say.")
+		fmt.Fprintln(w, "Email is on, and no server takes any now. "+cmp.Or(printed(s.NoServer), "See what its tests say."))
+		if s.works() {
+			written := "waits until the tests below let it leave"
+			if s.Leaves {
+				written = "leaves all the same"
+			}
+			fmt.Fprintf(w, "What was taken before still reaches your agents, and what they write %s.\n", written)
+		}
 	default:
 		fmt.Fprintf(w, "Email is on, and %s.\n", words.Count(taking, "server takes it", "servers take it"))
 	}
 	if s.Stop != nil {
 		fmt.Fprintf(w, "\n%s\n", s.Stop.says())
 	}
+	if s.Domain != "" && len(s.Entries) == 0 {
+		fmt.Fprintln(w, "\nWhat to enter in the DNS comes within a minute: the server that answered has no key yet that your agents' "+
+			"emails are signed with. Ask again then, and look into its log if it stays so.")
+	}
 	renderEntries(w, s.Entries)
 	renderSystems(w, s)
+	renderServers(w, s)
+	renderFromOutside(w, s)
+	renderBudgets(w, s)
+}
+
+// taking is how many servers take email at this moment.
+func (s emailStanding) taking() (servers int) {
+	for _, n := range s.Nodes {
+		if n.Takes {
+			servers++
+		}
+	}
+	return servers
+}
+
+// works is whether a server works on the emails that were taken.
+func (s emailStanding) works() bool {
+	for _, n := range s.Nodes {
+		if n.Works {
+			return true
+		}
+	}
+	return false
+}
+
+// led is the servers that the mail server's name leads to, by their own test of that.
+func (s emailStanding) led() (nodes []string) {
+	for _, n := range s.Nodes {
+		for _, t := range n.Tests {
+			if t.Name == "address" && t.Answer == "yes" {
+				nodes = append(nodes, n.Node)
+			}
+		}
+	}
+	return nodes
+}
+
+// renderServers prints how each server's door stands, and what its tests found. A SERVER THAT
+// `address` SAYS NO TO is asked hardly any other, so the few that stand there aren't all there are.
+// Where the name leads to another one, whatever this one says to do would lead it back.
+func renderServers(w io.Writer, s emailStanding) {
 	if len(s.Nodes) == 0 {
 		return
 	}
 	fmt.Fprintln(w)
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "SERVER\tDOOR\tSINCE\tSENDS FROM")
+	fmt.Fprintln(table, "SERVER\tDOOR\tSINCE\tADDRESS")
 	for _, n := range s.Nodes {
 		door := n.State
-		if !n.Said {
+		switch {
+		case !n.Server:
+			door = "(no mail server)"
+		case !n.Said:
 			door = "(says nothing of email)"
 		}
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", n.Node, door, stampOrDash(n.Since), orDash(n.Address))
 	}
 	_ = table.Flush()
+	led := s.led()
 	for _, n := range s.Nodes {
 		if len(n.Tests) == 0 {
 			continue
 		}
 		fmt.Fprintf(w, "\n%s\n", n.Node)
+		waits, past := n.Server, false
 		for _, t := range n.Tests {
+			not := t.Name == "address" && t.Answer == "no"
+			waits, past = waits && (t.Name == "boxes_25" || not), past || not && len(led) > 0
 			fmt.Fprintf(w, "  %-10s  %s", cmp.Or(emailAnswers[t.Answer], t.Answer), t.Name)
 			if t.Said != "" {
 				fmt.Fprintf(w, ": %s", printed(t.Said))
 			}
 			fmt.Fprintln(w)
 		}
+		switch {
+		case past:
+			fmt.Fprintf(w, "  The mail server's name leads to %s, so nothing has to be mended here but a no of `boxes_25` or `lock`.\n", words.And(led))
+		case waits:
+			fmt.Fprintln(w, "  The other tests follow once `address` says yes.")
+		}
+	}
+}
+
+// renderFromOutside prints whether other mail servers were seen to get in, which is asked only while
+// the settings have email on.
+func renderFromOutside(w io.Writer, s emailStanding) {
+	if s.WayIn == nil {
+		return
+	}
+	fmt.Fprintf(w, "\nFROM OUTSIDE\n  %-10s  %s\n", cmp.Or(emailAnswers[s.WayIn.Answer], printed(s.WayIn.Answer)),
+		strings.TrimSpace(printed(s.WayIn.Said)+" "+printed(s.WayIn.Do)))
+	if !s.WayIn.Last.IsZero() {
+		fmt.Fprintf(w, "  %-10s  The last one came on %s.\n", "", stampOrDash(s.WayIn.Last))
+	}
+}
+
+// renderBudgets prints each budget with what is left of it.
+func renderBudgets(w io.Writer, s emailStanding) {
+	if s.WayIn == nil {
+		return
+	}
+	fmt.Fprintln(w)
+	if s.Budgets == nil {
+		fmt.Fprintln(w, "The email budgets can't be read at the moment.")
+		return
+	}
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	percent, low := map[book.Share]int{}, ""
+	fmt.Fprintln(table, "BUDGET\tUSED\tKEPT\tLIMIT\tLEFT\tFOR OUTSIDERS\tFOR NEW WRITERS\tSTARTS ANEW")
+	for _, b := range s.Budgets {
+		left := map[book.Share]int{}
+		for _, share := range b.Shares {
+			left[share.Of], percent[share.Of] = share.Left, share.Percent
+		}
+		fmt.Fprintf(table, "%s, %s a %s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", cmp.Or(printed(b.Agent), "the company"), printed(b.Counts),
+			printed(b.Period), b.Used, b.Held, b.Limit, b.Left, left[book.ShareOutsiders], left[book.ShareNew], stampOrDash(b.ResetsAt))
+		low = cmp.Or(low, printed(b.Low))
+	}
+	_ = table.Flush()
+	if len(percent) > 0 {
+		fmt.Fprintf(w, "KEPT is for answers still to come. Outsiders have %d%% of each budget together, and those of them whom no "+
+			"agent has answered yet %d%%.\n", percent[book.ShareOutsiders], percent[book.ShareNew])
+	}
+	if low != "" {
+		fmt.Fprintln(w, low)
 	}
 }
 
@@ -272,7 +416,7 @@ var emailAnswers = map[string]string{"cant_tell": "can't tell"}
 func renderEntries(w io.Writer, entries []emailEntry) {
 	const in = "        "
 	for i, e := range entries {
-		value := cmp.Or(printed(e.Value), "(this server's public IPv4 address: its host shows it)")
+		value := cmp.Or(printed(e.Value), "("+printed(e.Find)+")")
 		switch isReverse := e.Type == "PTR"; {
 		case isReverse && (i == 0 || entries[i-1].Type != "PTR"):
 			fmt.Fprintln(w, "\nWHERE YOU RENT THE SERVER, as the reverse name of its address (reverse DNS, rDNS or PTR)")

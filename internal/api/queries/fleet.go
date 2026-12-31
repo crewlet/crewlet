@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -35,6 +36,14 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	if s.FleetNodes != nil {
 		var err error
 		if away, err = s.FleetNodes.Away(ctx); err != nil {
+			return nil, err
+		}
+	}
+	// WHICH OF THEM SOMEBODY REMOVED, or has back, and how far that is.
+	var removals []engine.NodeRemovalView
+	if s.NodeRemovals != nil {
+		var err error
+		if removals, err = s.NodeRemovals.All(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -263,6 +272,9 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	if s.FleetNodes != nil {
 		out["away"] = away
 	}
+	if s.NodeRemovals != nil {
+		out["removals"] = removals
+	}
 	// WHICH MODELS AND TOOL SERVERS SOMETHING IS WRONG WITH, each once, whichever nodes say
 	// so. ABSENT where none has judged them, as a node's own list is.
 	if runs := s.companyRuns(statuses); runs != nil {
@@ -294,6 +306,11 @@ type AwayLister interface {
 	Away(ctx context.Context) ([]engine.AwayNode, error)
 }
 
+// RemovalLister is every removal of a node as the fleet question reads it — see [engine.NodeRemovals.All].
+type RemovalLister interface {
+	All(ctx context.Context) ([]engine.NodeRemovalView, error)
+}
+
 // fleetBroker answers the fleet_broker question.
 //
 // A PRESENCE LISTING THAT FAILED IS AN ERROR, never an empty answer: with no
@@ -317,7 +334,7 @@ func (s Sources) applyStatus(ctx context.Context) map[string]coord.NodeApply {
 	}
 	rows, err := s.Plane.Fleet(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "fleet_apply_status_failed", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_apply_status_failed", "error", err)
 		return nil
 	}
 	out := make(map[string]coord.NodeApply, len(rows))
@@ -339,7 +356,7 @@ func (s Sources) statuses(ctx context.Context, nodes []coord.Lease,
 	}
 	records, err := s.NodeStatuses.NodeStatusRecords(ctx, read)
 	if err != nil {
-		log.WarnContext(ctx, "fleet_node_statuses_failed", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_node_statuses_failed", "error", err)
 		return nil
 	}
 	return coord.LiveNodeStatuses(records, nodes)
@@ -384,7 +401,7 @@ func (s Sources) lastRuns(ctx context.Context) map[string]lastRuns {
 	}
 	kept, err := s.SeatUses.ListSeatBoxUses(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "fleet_last_runs_failed", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_last_runs_failed", "error", err)
 		return nil
 	}
 	out := make(map[string]lastRuns, len(kept))
@@ -412,7 +429,7 @@ func (s Sources) leaseClocks(ctx context.Context, live map[coord.Class][]coord.L
 		}
 		left, err := coord.TimeLeft(ctx, s.Coord, class)
 		if err != nil {
-			log.WarnContext(ctx, "fleet_store_clock_unavailable", "class", string(class), "error", err)
+			log.Log(ctx, logging.UnreadLevel(ctx), "fleet_store_clock_unavailable", "class", string(class), "error", err)
 			continue
 		}
 		out[class] = left
@@ -451,7 +468,7 @@ func (s Sources) activation(ctx context.Context) activationTarget {
 	target, found, err := s.Plane.Target(ctx)
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "fleet_activation_unavailable", "error", err)
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_activation_unavailable", "error", err)
 		return activationTarget{}
 	case !found:
 		return activationTarget{}

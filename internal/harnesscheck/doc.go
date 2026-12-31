@@ -12,30 +12,48 @@
 //
 // WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
 // that is handed its standing instructions as they are written, its repository's
-// and its skill, with nothing kept beside that skill, and those of one it clones,
-// reaches its shell and the seat's tools, takes a person's note, tells in its
+// and its skill, with nothing kept beside that skill, and those of one it clones, is told of no
+// skill of its home whose text was set aside, leaves a person's settings as they were, a field
+// their harness does not know among them, reaches its shell and the seat's tools, takes
+// a person's note, tells in its
 // transcript what a colleague said to it in a meet, is charged what it spent, says
 // where a request of its was lost, a reply broken off here once, and a sub-agent's too
 // where the harness's stream says nothing of that one ([rig.delegates]), answers in its
 // model's words once where a reply was cut short and asked for again, waits for what its
-// memory asks of a turn once it is answered, and is held to its
-// cap; its session, kept with every field its harness wrote and carried into
+// memory asks of a turn once it is answered and says which model refused it, and is held to its
+// cap; that has every tool its harness offers a person's session but those it is
+// refused by name, where it is refused some so ([rig.refused]), each call of one refused
+// where its harness offers it all the same ([rig.refusal]);
+// its session, kept with every field its harness wrote and carried into
 // another box, remembered there, sent whole just short of the point its box says
 // it compacts at and compacted first at that point; where its session is what shows a
 // note was read, one it compacts right after the note came is read by what the next
-// request held; where its harness waits itself for a shell it left running, a held one
-// asks of it at once; an account its provider says
-// is spent, read as one; and, on the engine's host, the doctor's own probes
-// and every kind of call a phase makes, offered only the tools of its harness's
-// own that its profile states (harnessprofile.HostTools), whose web fetch reaches
-// nothing of that host, by its address, by name or by a redirect.
+// request held; a run that leaves work running, a command, or a sub-agent where its harness
+// has one ([rig.leavesAgent]), asks the engine of it at once, ends where it is told to with
+// what its agent had said, whatever its harness tells its agent of a sub-agent that end
+// stopped, and else gives its agent one more turn once the work ended, told of it once; one
+// with fewer than two of its steps left by then keeps the answer it gave, and says so where
+// that sub-agent's never reached its agent, and one that spent them all ends there beside a
+// sub-agent still at work, and waits for its agent's own command though a sub-agent that was
+// done is asked again meanwhile; an account its provider says is spent, read as one; and,
+// on the engine's host, the doctor's own probes and every kind of call a phase makes,
+// offered only the tools of its harness's own that its profile states
+// (harnessprofile.HostTools), whose web fetch reaches nothing of that host, by its
+// address, by name or by a redirect.
 // And a harness whose resume this build models (Claude Code) resumes every recorded
 // session, under every set of its flags, and its first request is held to what the
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
-// a session of its own holds no name the model does not know.
-// What one harness alone does is its runner's suite's, but for ten things: what a run
+// a session of its own, and one of each way its auto mode goes on, holds no name the model
+// does not know.
+// What one harness alone does is its runner's suite's, but for twelve things: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
-// run's directory; what Claude Code loads of a checkout it starts in, a plugin of the
+// run's directory; that Claude Code's own folder, which is the seat's, holds nothing after a run
+// but what the run wrote there, that the next run loads that in another box, with an MCP server
+// `claude mcp add` gave the first, of whose file nothing else is taken, and that Claude Code
+// says itself which setting of it it can't read; that a plugin a run installed is there from
+// the first request of the seat's next run, in another box, by its settings alone, that one
+// takes none of the run's tools, and that one that can't be had is named; what Claude Code
+// loads of a checkout it starts in, a plugin of the
 // checkout's own among it, before and after that changed; how it works in its auto mode, as
 // every run of its here does, where no server reviews a step, itself asking a model or nothing
 // reviewing it, and with that mode off; and, of Hermes, which values it

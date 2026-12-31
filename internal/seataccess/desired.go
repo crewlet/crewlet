@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -47,16 +46,6 @@ func SeatsOf(c *config.Company) []Seat {
 	return out
 }
 
-// OnAt reports whether the seat is on at any of kind's lanes.
-func (s Seat) OnAt(kind integration.Kind) bool {
-	for _, lane := range LanesOf(kind) {
-		if s.Role.SeatAccessEnabled(string(lane)) {
-			return true
-		}
-	}
-	return false
-}
-
 // DesiredOf is what role's block for lane asks for, and whether the block is
 // there at all. An absent block is off (D9), and so is a block whose
 // `enabled` is unset; the document's rules refuse the second on submit.
@@ -70,30 +59,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 	in := role.Integrations
 	var d Desired
 	switch lane {
-	case LaneJira:
-		b := in.Jira
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: strings.TrimSpace(b.ProjectRole)}
-	case LaneConfluence:
-		b := in.Confluence
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: confluenceLevel(b)}
-	case LaneSlack:
-		b := in.Slack
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
-	case LaneGoogleCloud:
-		b := in.GoogleCloud
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault(), Scope: b.Projects, Grants: b.Grants}
 	case LaneSSH:
 		b := in.SSH
 		if b == nil {
@@ -101,65 +66,47 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault()}
 	default:
-		if part, ok := in.Connections[string(lane)]; ok {
-			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants,
-				Identity: IdentityMode(part.Identity)}
-			if len(part.Permissions) > 0 {
-				d.Permissions = Permissions(part.Permissions)
-			}
-			if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
-				d.Level = of.Levels()[0].Value
-			}
-			return d.NormalizedFor(lane), true
-		}
-		// A growth product's seat block, read through config's one shape.
-		a, ok := role.GrowthSeatAccess(string(lane))
+		part, ok := in.Connections[string(lane)]
 		if !ok {
 			return Desired{}, false
 		}
-		d = Desired{Enabled: config.SeatAccessOn(a.On), Level: a.Level, Identity: IdentityMode(a.Identity)}
+		return atConnection(c, lane, part), true
 	}
 	_, d.Scope = role.SeatScope(string(lane))
-	return d.NormalizedFor(lane), true
+	return d.Keyed(), true
+}
+
+// Unchosen is what a block at a connection that says nothing asks for: what an agent with none
+// is turned on with by whoever chooses nothing else for it. [DesiredOf] says none of an absent
+// block, so that who turns the agent on where levels are chosen has to choose one.
+func Unchosen(c *config.Company, lane Lane) Desired {
+	return atConnection(c, lane, config.RoleConnection{})
+}
+
+// atConnection is what a role's part at the connection of lane asks for.
+func atConnection(c *config.Company, lane Lane, part config.RoleConnection) Desired {
+	d := Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants,
+		Identity: IdentityMode(part.Identity)}
+	if len(part.Permissions) > 0 {
+		d.Permissions = Permissions(part.Permissions)
+	}
+	if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
+		d.Level = of.Levels()[0].Value
+	}
+	return d.Keyed()
 }
 
 // SetDesired writes d into role's block for lane, creating the block where it
-// is absent, and leaves every field the setting does not cover as it was. The block's `enabled` is always
-// written, so the document states it.
+// is absent, and leaves every field the setting does not cover as it was. The
+// block's `enabled` is always written, so the document states it.
 func SetDesired(role *config.Role, lane Lane, d Desired) error {
 	if role == nil {
 		return fmt.Errorf("seataccess: no seat to write the %s setting into", lane)
 	}
-	d = d.NormalizedFor(lane)
+	d = d.Keyed()
 	on := d.Enabled
 	in := &role.Integrations
 	switch lane {
-	case LaneJira:
-		if in.Jira == nil {
-			in.Jira = &config.RoleJira{}
-		}
-		in.Jira.Enabled, in.Jira.ProjectRole, in.Jira.Projects = &on, d.Level, d.Scope
-	case LaneConfluence:
-		if in.Confluence == nil {
-			in.Confluence = &config.RoleConfluence{}
-		}
-		in.Confluence.Enabled, in.Confluence.Spaces = &on, d.Scope
-		if strings.Contains(d.Level, ":") {
-			in.Confluence.SpaceRole, in.Confluence.Operations = "", strings.Fields(d.Level)
-		} else {
-			in.Confluence.SpaceRole, in.Confluence.Operations = d.Level, nil
-		}
-	case LaneSlack:
-		if in.Slack == nil {
-			in.Slack = &config.RoleSlack{}
-		}
-		in.Slack.Enabled = &on
-	case LaneGoogleCloud:
-		if in.GoogleCloud == nil {
-			in.GoogleCloud = &config.RoleGoogleCloud{}
-		}
-		in.GoogleCloud.Enabled, in.GoogleCloud.Level, in.GoogleCloud.Projects = &on, d.Level, d.Scope
-		in.GoogleCloud.Grants = d.Grants
 	case LaneSSH:
 		if in.SSH == nil {
 			in.SSH = &config.RoleSSH{}
@@ -184,26 +131,20 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			parts[string(lane)], in.Connections = part, parts
 			return nil
 		}
-		// A DRAFT THAT NAMES NO IDENTITY KEEPS THE ONE WRITTEN: the identity is
-		// set by its own route ([IdentityAsk]), and a level edit must not
-		// quietly put a seat back on the company's.
-		identity := string(d.Identity)
-		if prior, ok := role.GrowthSeatAccess(string(lane)); ok && identity == "" {
-			identity = prior.Identity
-		}
-		if !role.SetGrowthSeatAccess(string(lane), config.GrowthSeatAccess{On: &on, Level: d.Level,
-			Scope: d.Scope, Identity: identity}) {
-			return fmt.Errorf("seataccess: %q is not a lane this build manages", lane)
-		}
+		return fmt.Errorf("seataccess: %q is not a lane this build manages", lane)
 	}
 	return nil
 }
 
-// confluenceLevel is a Confluence block's level: its space role, or its space
-// permissions as sorted `<operation>:<target>` entries.
-func confluenceLevel(b *config.RoleConfluence) string {
-	if role := strings.TrimSpace(b.SpaceRole); role != "" {
-		return role
+// FieldAt is the part of a seat's setting that key of lane's block holds, as [SetDesired]
+// writes each, or "" for a key that is no part of it (whether the seat is on, a module's own
+// answers).
+func FieldAt(lane Lane, key string) RefusalField {
+	if lane == LaneSSH && key == "hosts" {
+		return FieldScope
 	}
-	return strings.Join(normalSet(b.Operations), " ")
+	if part := RefusalField(key); part.Valid() {
+		return part
+	}
+	return ""
 }

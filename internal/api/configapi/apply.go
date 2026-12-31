@@ -96,6 +96,20 @@ type RacedError struct {
 	Stated bool
 }
 
+// RefusedByCompany reports that err is the company's own refusal of the document a
+// write makes, which stands until somebody changes a setting. Every other failure
+// is of the write: another landed first, or a store that did not answer.
+func RefusedByCompany(err error) bool {
+	var invalid *ValidationError
+	var patch *PatchError
+	var entity *EntityError
+	var held *SeatHeldError
+	var withheld *WithheldError
+	var tooLarge *DocumentTooLargeError
+	return errors.As(err, &invalid) || errors.As(err, &patch) || errors.As(err, &entity) ||
+		errors.As(err, &held) || errors.As(err, &withheld) || errors.As(err, &tooLarge)
+}
+
 // Status is the status a [RacedError] is refused with: 412 where the request
 // stated the revision it lost in its If-Match header ([RacedError.Stated]),
 // and 409 where it stated none.
@@ -258,6 +272,14 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (Applied, error) 
 		return Applied{}, err
 	}
 	return s.commit(ctx, prepared, req.Summary)
+}
+
+// CheckApply is a dry run of [Service.Apply] from inside this process: nil, or the refusal that
+// Apply would answer with before it stores anything. For a caller with something to write
+// first, which must not be left behind by a document that is refused.
+func (s *Service) CheckApply(ctx context.Context, req ApplyRequest) error {
+	_, err := s.prepare(ctx, patchDraft(req, nil))
+	return err
 }
 
 // base is the active revision a write is built on, opened.
@@ -574,7 +596,7 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 		company: company, prior: b.prior,
 		document: document, warnings: warnings, derived: derived, by: d.by,
 		source: cmp.Or(d.source, revisionSource), pointed: cur.pointed,
-		held: s.heldWarnings(b.prior), stated: d.stated,
+		held: s.heldWarnings(ctx, b.prior), stated: d.stated,
 	}
 	if found {
 		p.base, p.baseUnsealed, p.baseFleet = active, b.unsealed, cur.fleet
@@ -814,6 +836,9 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 	if err != nil {
 		return Applied{}, err
 	}
+	if err = StartConnections(ctx, s.statuses, p.prior, p.company); err != nil {
+		return Applied{}, err
+	}
 	r := store.Revision{
 		ParentID: p.base.ID, Source: p.source, CreatedBy: by.Name,
 		CreatedByKind: by.Kind, OperatorID: by.OperatorID,
@@ -890,6 +915,7 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 			"detail", "the fleet is running this revision; this node's history "+
 				"shows the activation once its reconciler meets the pointer")
 	}
+	s.endConnections(ctx, p)
 	s.nudge(ctx, id, summary, p.source, by)
 	log.InfoContext(ctx, "config_revision_written",
 		"revision", id, "epoch", published.Epoch, "by", by.Name,
@@ -903,8 +929,8 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 // authoredRules is what a document a caller WROTE is held to: every rule
 // [config.Company.Validate] holds, and those on what the write changes, judged
 // against the revision it replaces ([config.Company.ValidateChange]), so a
-// charter or a person's account that was at fault before is a warning on the
-// answer rather than a refusal of the write.
+// charter, a person's account or a credential's place that was at fault before is a
+// warning on the answer rather than a refusal of the write.
 func authoredRules(next, prior *config.Company) error {
 	return errors.Join(next.Validate(), next.ValidateHost(processEUID()), next.ValidateChange(prior))
 }
@@ -1166,12 +1192,17 @@ func (s *Service) Reload(ctx context.Context, summary string, by iam.Actor,
 //
 // READ AS A WRITE'S OWN ARE ([Service.warnings]), the cross-tier ones
 // included: read off the document alone, a cross-tier warning the active
-// revision already carries would be answered as one every write introduces.
-func (s *Service) heldWarnings(prior *config.Company) []config.Warning {
+// revision already carries would be answered as one every write introduces. Its
+// modules are read too, for what they alone say (which connection is the
+// company's chat), into a copy: what else is asked of prior is asked of the
+// document. One this node can't read says nothing, as in the write.
+func (s *Service) heldWarnings(ctx context.Context, prior *config.Company) []config.Warning {
 	if prior == nil {
 		return nil
 	}
-	return s.warnings(prior)
+	held := *prior
+	_ = held.AttachModules(ctx, s.modules)
+	return s.warnings(&held)
 }
 
 // checkedWarnings are a prepared write's warnings, as its dry run answers them.

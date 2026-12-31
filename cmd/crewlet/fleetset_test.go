@@ -23,13 +23,14 @@ import (
 )
 
 // A SETTING IS SENT AS IT WAS TYPED: what reads as JSON as that, so that a number is one and null takes the setting out of
-// the file, a size as its bytes, and anything else as the words it is. The node is named once at the terminal and twice in
-// the request. What it makes of the change is printed: each setting that moves, only the warnings that the change brings, and
-// what the node does.
+// the file, a size as its bytes, and anything else as the words it is, and so is a number for a setting that is a text. The
+// node is named once at the terminal and twice in the request. What it makes of the change is printed: each setting that
+// moves, only the warnings that the change brings, and what the node does.
 //
-// Mutations: send words for numbers, or the other way round, or a size for a setting that counts no bytes; make a check a
-// change; drop a flag; print a warning that was so before; say of a check, or of no change, that the node restarts, or of one
-// that is down; or of a change that somebody has to have it keep that being at work is enough.
+// Mutations: send words for numbers, or the other way round, or a size for a setting that counts no bytes; send the quotes,
+// or null as a word; make a check a change; drop a flag; print a warning that was so before; say of a check, or of no change,
+// that the node restarts, or of one that is down; or of a change that somebody has to have it keep that being at work is
+// enough.
 func TestASettingIsSentAsItWasTyped(t *testing.T) {
 	t.Parallel()
 	var answer, asked, sent, media string
@@ -71,6 +72,9 @@ func TestASettingIsSentAsItWasTyped(t *testing.T) {
 			`{"node": "node-b", ` + moves + `, "away": null}`, "node-b would change that and restart.\n"},
 		{[]string{conf, "stream.store_max_bytes=1.5GiB", "store.max_db_bytes=2 KiB", "node.id=4GiB", "-check"}, "&dry_run=true",
 			`{"settings":{"node":{"id":"4GiB"},"store":{"max_db_bytes":2048},"stream":{"store_max_bytes":1610612736}}}`,
+			`{"node": "node-b", ` + moves + `, "away": null}`, "node-b would change that and restart.\n"},
+		{[]string{conf, "node.id=2026", "node.managed_by=null", `api.external_url="true"`, "logging.level=true", "-check"}, "&dry_run=true",
+			`{"settings":{"api":{"external_url":"true"},"logging":{"level":"true"},"node":{"id":"2026","managed_by":null}}}`,
 			`{"node": "node-b", ` + moves + `, "away": null}`, "node-b would change that and restart.\n"},
 		{[]string{`node.roles=["data","seats"]`, "logging.level=debug", "node.managed_by=", "api.external_url=https://a.example/?b=c",
 			"-now", "-force", conf}, "&force=true&now=true",
@@ -438,11 +442,10 @@ func TestAChangeIsKeptAtTheTerminal(t *testing.T) {
 
 // A NODE KEEPS WHAT IT GETS TO WORK WITH AND COMES BACK FROM WHAT IT DOESN'T, changed at the terminal, while the comments and
 // everything else in its file stay as somebody wrote them. A check of a change leaves the file alone, and so does one that a
-// procedure or a flag of the node stands in the way of, or that the installed program wouldn't start with. The mode that
-// somebody has it run in is another's to end.
+// procedure or a flag of the node stands in the way of, or that the installed program wouldn't start with.
 //
 // Mutations: change the file for a check; restart the node for what it has already; answer before the node is at work; check
-// the next start with the file as it is; have it start as its command line says.
+// the next start with the file as it is.
 func TestANodeIsChangedAtTheTerminal(t *testing.T) {
 	// Which takes a node that nobody else reaches, and the program alone knows that.
 	node := runsNode(t, "-dev-principal", "ada")
@@ -488,9 +491,6 @@ func TestANodeIsChangedAtTheTerminal(t *testing.T) {
 		t.Errorf("the same again = %v, said %q", err, said)
 	}
 
-	if said, err := node.told("restart", "-mode", "maintenance", "-wait"); err != nil || !strings.Contains(said, "cli-test is back.") {
-		t.Fatalf("a restart in maintenance = %v, said %q", err, said)
-	}
 	// Right in itself, and nothing that a start gets past: another program has that port.
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -503,10 +503,6 @@ func TestANodeIsChangedAtTheTerminal(t *testing.T) {
 	}
 	if is, now := theChange(t, node.cfg); is.State != settingsfile.ChangePutBack || now != kept {
 		t.Errorf("the change is %+v, and the file holds\n%s", is, now)
-	}
-	// The start it was told of, the one that failed at the change, and the one after that.
-	if asked := strings.Count(node.out.String(), `"msg":"start_mode_asked"`); asked != 3 {
-		t.Errorf("%d of its starts were asked to run in maintenance, want the three since somebody asked for it", asked)
 	}
 	node.ends("was changed at the terminal")
 }

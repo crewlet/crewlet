@@ -53,13 +53,20 @@ type listedEmail struct {
 		Name    string `json:"name"`
 		Seat    string `json:"seat"`
 		Proof   string `json:"proof"`
+		Doubt   string `json:"doubt"`
 	} `json:"party"`
 	Subject  string    `json:"subject"`
 	At       time.Time `json:"at"`
+	Due      time.Time `json:"due"`
+	Tries    int       `json:"tries"`
 	AnswerBy time.Time `json:"answer_by"`
 	Late     bool      `json:"late"`
 	Size     int64     `json:"size"`
 }
+
+// isNote reports a line that is no letter, an automatic reply or a notice that an email didn't
+// arrive: why says what it is, and nothing is kept of who wrote it, what about, and what it says.
+func (m listedEmail) isNote() bool { return m.Kind == "automatic" || m.Kind == "returned" }
 
 // emailPage is one page of a list.
 type emailPage struct {
@@ -104,13 +111,18 @@ func (m listedEmail) render(w io.Writer) {
 			name = "" // of what is left of it
 		}
 	}
-	if m.Out {
+	switch {
+	case m.Out:
 		line("to", m.with())
-	} else {
+	case !m.isNote():
 		line("from", m.with())
+		line("", printed(m.Party.Doubt))
 	}
 	line("subject", printed(m.Subject))
 	line("why", printed(cmp.Or(m.Said, m.Reason)))
+	if m.State == "waiting" && (m.Tries > 0 || m.Reason != "") { // or it may leave at any moment
+		line("next", "a try, not before "+stampOrDash(m.Due))
+	}
 	line("ref", printed(m.Ref))
 	if !m.AnswerBy.IsZero() {
 		by := stampOrDash(m.AnswerBy)
@@ -242,10 +254,12 @@ func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) e
 		return printAnswer(stdout, raw)
 	}
 	var one struct {
-		Email    listedEmail `json:"email"`
-		Text     string      `json:"text"`
-		Order    string      `json:"order"`
-		Original bool        `json:"original"`
+		Email      listedEmail `json:"email"`
+		Text       string      `json:"text"`
+		Unseen     int         `json:"unseen"`
+		UnseenText string      `json:"unseen_text"`
+		Order      string      `json:"order"`
+		Original   bool        `json:"original"`
 	}
 	if err := json.Unmarshal(raw, &one); err != nil {
 		return fmt.Errorf("the node's answer about an email is not the shape this build reads: %w", err)
@@ -264,8 +278,16 @@ func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) e
 		fmt.Fprintln(stdout, "\nIt is Crewlet's own sentence, which says that no answer came.")
 	case one.Original:
 		fmt.Fprintln(stdout, "\nNobody could read what it says.")
-	default:
+	case !one.Email.isNote():
 		fmt.Fprintln(stdout, "\nNothing is kept of what it says.")
+	}
+	if one.Unseen > 0 {
+		fmt.Fprintf(stdout, "\n%s taken out of it", counted(one.Unseen, "sign that nobody sees was", "signs that nobody sees were"))
+		if one.UnseenText != "" {
+			fmt.Fprintf(stdout, ". They say:\n%s", quoted(one.UnseenText, columns(stdout)))
+		} else {
+			fmt.Fprintln(stdout, ".")
+		}
 	}
 	if one.Original {
 		fmt.Fprintf(stdout, "\nThe email as it is: crewlet email show %s -original FILE\n", printed(one.Email.ID))
@@ -394,10 +416,12 @@ func (c *nodeClient) saveOriginal(ctx context.Context, path, file string) (err e
 const eraseWait = time.Minute
 
 func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	var address, older *string
+	var address, thread, one, older *string
 	var waiting, all, yes *bool
 	client, err := nodeClientFor(environ, args, "email erase", stderr, func(fs *flag.FlagSet) {
 		address = fs.String("address", "", "erase every email to and from this address")
+		thread = fs.String("thread", "", "erase every email of one conversation, by its id")
+		one = fs.String("id", "", "erase one email, by its id")
 		older = fs.String("older-than", "", "erase every email from before this day or time, but for those that somebody still waits for")
 		waiting = fs.Bool("waiting", false, "erase what waits to go out, while email is off")
 		all = fs.Bool("all", false, "erase every email, while email is off")
@@ -415,6 +439,8 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 		}
 	}
 	name(*address != "", "address", *address, " to and from "+printed(*address))
+	name(*thread != "", "thread", *thread, " of conversation "+printed(*thread))
+	name(*one != "", "id", *one, " with the id "+printed(*one))
 	if *older != "" {
 		than, err := emailDate(strings.TrimSpace(*older))
 		if err != nil {
@@ -426,17 +452,19 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 	name(*waiting, "waiting", true, " that still wait to go out")
 	name(*all, "all", true, ", which are all there are")
 	if named != 1 {
-		return errors.New("say what to erase, one thing at a time: -address ADDRESS, -older-than DAY, or while email is off -waiting or -all")
+		return errors.New("say what to erase, one thing at a time: -address ADDRESS, -thread ID, -id ID, -older-than DAY, " +
+			"or while email is off -waiting or -all")
 	}
 	ctx, erased, uncounted := context.Background(), 0, 0
 	var stays []string
 	for {
 		var found struct {
-			Emails int       `json:"emails"`
-			More   bool      `json:"more"`
-			Agents []string  `json:"agents"`
-			Oldest time.Time `json:"oldest"`
-			Newest time.Time `json:"newest"`
+			Emails     int       `json:"emails"`
+			More       bool      `json:"more"`
+			Unanswered int       `json:"unanswered"`
+			Agents     []string  `json:"agents"`
+			Oldest     time.Time `json:"oldest"`
+			Newest     time.Time `json:"newest"`
 		}
 		if err := client.patiently(eraseWait).postKeyed(ctx, "/email/erase?dry_run=true", "", body, &found); err != nil {
 			return before(err, erased)
@@ -451,6 +479,10 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 			}
 			fmt.Fprintf(stdout, "This erases %s%s, from %s to %s, of %s.\n", count, what, stampOrDash(found.Oldest),
 				stampOrDash(found.Newest), printed(strings.Join(found.Agents, ", ")))
+			if found.Unanswered > 0 {
+				fmt.Fprintf(stdout, "Somebody still waits for an answer to %d of them, and gets none, and no word that there is none.\n",
+					found.Unanswered)
+			}
 			if err := agree(stdin, stdout, "Nothing brings them back. Erase them?", *yes); err != nil {
 				return err
 			}

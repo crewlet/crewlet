@@ -18,6 +18,7 @@
 
 import { useId, useState } from "react";
 import { Button, ReadingPaneTitle, Stack, Text } from "@crewlethq/ui";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { DECISION_QUESTION_MAX_BYTES } from "~/contract/work.ts";
 import { utf8Bytes } from "~/lib/format.ts";
 import { renderTokens } from "~/lib/markdown.ts";
@@ -36,16 +37,19 @@ function pastCap(question: string): boolean {
 export function RunQuestion({
   question,
   as = "pane",
+  emails,
 }: {
   question: string;
   as?: "pane" | "dialog";
+  /** What the run holds of its agent's emails, which its question can repeat ([emailWords]). */
+  emails?: string | undefined;
 }) {
   const id = useId();
   const [whole, setWhole] = useState(false);
   const long = pastCap(question);
   const body = (
     <Text variant="inherit" id={id} clamp={long && !whole ? 3 : undefined}>
-      {renderTokens(question, "question", "text", true)}
+      <span {...emailWords(emails)}>{renderTokens(question, "question", "text", true)}</span>
     </Text>
   );
   const title =
@@ -85,9 +89,12 @@ export function RunQuestion({
 export function RunQuestionNotice({
   question,
   empty = "",
+  emails,
 }: {
   question: string | undefined;
   empty?: string;
+  /** As [RunQuestion]'s. */
+  emails?: string | undefined;
 }) {
   const id = useId();
   const [whole, setWhole] = useState(false);
@@ -97,7 +104,7 @@ export function RunQuestionNotice({
   return (
     <>
       <Text variant="inherit" id={id} clamp={long && !whole ? 3 : undefined}>
-        {renderTokens(said, "question", "checked")}
+        <span {...emailWords(emails)}>{renderTokens(said, "question", "checked")}</span>
       </Text>
       {long && (
         <Button
@@ -123,15 +130,18 @@ export function RunQuestionLine({
   question,
   empty = "",
   quoted = false,
+  emails,
 }: {
   question: string | undefined;
   empty?: string;
   /** Between quote marks, drawn inside the cut so they travel with the words. */
   quoted?: boolean;
+  /** As [RunQuestion]'s. */
+  emails?: string | undefined;
 }) {
   const said = (question ?? "").trim();
   if (!said) return <>{empty}</>;
-  const words = quoted ? `“${said}”` : said;
+  const words = <span {...emailWords(emails)}>{quoted ? `“${said}”` : said}</span>;
   return pastCap(said) ? (
     <Text variant="inherit" truncate>
       {words}

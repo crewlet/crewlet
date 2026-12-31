@@ -4,13 +4,16 @@
  * refusal the routes answer reads in the reader's words.
  */
 
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import type { IntegrationRow } from "~/contract/integrations.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { RestError } from "~/protocol/rest.ts";
-import { accessApi, isStale, placedRefusal, refusalWords } from "./api.ts";
+import { accessApi, isStale, placedRefusal, refusalWords, useAccess } from "./api.ts";
 import { PAGER, pagerAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
 });
 
@@ -41,13 +44,6 @@ test("a save sends the draft alone, conditional on the revision as an entity tag
   });
 });
 
-test("an install asks for a fresh link and answers it", async () => {
-  const calls = stub(200, { url: "https://slack.com/oauth/v2/authorize?state=one-use" });
-  const link = await accessApi.install("slack", "pm", "slack");
-  expect(calls.at(-1)!.url).toContain("/setup/integrations/slack/access/seats/pm/slack/install");
-  expect(link.url).toBe("https://slack.com/oauth/v2/authorize?state=one-use");
-});
-
 test("a trip is begun by its name, and answers the page to leave from", async () => {
   const calls = stub(200, { url: "https://crewlet.example.com/trips/desk/go?state=one-use" });
   const page = await accessApi.trip("desk", "pm", "desk", "create");
@@ -63,7 +59,6 @@ test("each refusal the access routes answer reads in the reader's words", async 
     ["revision_advanced", /Somebody changed these agents/],
     ["pass_in_flight", /A sync is running/],
     ["seat_still_on", /Turn this agent off and save/],
-    ["credential_external", /Rotate it where it was issued/],
     ["config_managed", /managed by the operator through each agent's Seat object/],
   ] as const) {
     stub(409, { error: code, message: "refused" });
@@ -73,15 +68,29 @@ test("each refusal the access routes answer reads in the reader's words", async 
   }
 });
 
-test("a refusal says the vendor's reason, then its remedy", async () => {
-  stub(409, {
-    error: "install_refused",
-    message: "Slack refused the install",
-    detail: "Slack refused the install",
-    hint: "approve the app in Slack's admin settings",
+// THE REASON FOR THIS ONE REFUSAL, not the sentence its code always has, which says that
+// something is wrong and never what. Mutation: read `err.sentence` first.
+test("a refusal says its own reason, then its remedy", async () => {
+  const save = () => accessApi.save("pager", {}, "rev-7").catch((e: unknown) => e);
+  stub(400, {
+    error: "validation_error",
+    message: "This change is not valid. The detail names what to fix.",
+    detail: '"shop" is no project at Pager: it has to be a whole path.',
   });
-  const err = await accessApi.install("slack", "pm", "slack").catch((e: unknown) => e);
-  expect(refusalWords(err)).toMatch(/\. Approve the app in Slack's admin settings\.$/);
+  expect(refusalWords(await save())).toBe(
+    '"shop" is no project at Pager: it has to be a whole path.',
+  );
+  stub(409, {
+    error: "vendor_refused",
+    message: "The app refused this.",
+    detail: "Pager refused the page",
+    hint: "allow Crewlet in Pager's admin settings",
+  });
+  expect(refusalWords(await save())).toBe(
+    "Pager refused the page. Allow Crewlet in Pager's admin settings.",
+  );
+  stub(503, { error: "unavailable", message: "This could not be answered right now" });
+  expect(refusalWords(await save())).toBe("This could not be answered right now.");
 });
 
 test("Keep states the revision it read, and the other seat actions state none", async () => {
@@ -103,14 +112,21 @@ test("a refusal about one seat's control says which, in the reader's words", () 
       null,
       true,
     );
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira", field: "scope" }))).toEqual({
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots", field: "scope" }))).toEqual({
     seat: "qa",
-    lane: "jira",
+    lane: "robots",
     field: "scope",
     words: "Choose a project.",
   });
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira" }))).toBeNull();
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira", field: "colour" }))).toBeNull();
+  // THE DOCUMENT'S OWN REFUSAL of what somebody typed is said there too.
+  expect(
+    placedRefusal(
+      refusal({ error: "validation_error", seat: "qa", lane: "robots", field: "scope" }),
+    ),
+  ).toMatchObject({ seat: "qa", lane: "robots", field: "scope" });
+  expect(placedRefusal(refusal({ error: "validation_error" }))).toBeNull();
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots" }))).toBeNull();
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots", field: "colour" }))).toBeNull();
   expect(placedRefusal(new RestError(409, { error: "revision_advanced" }, null, true))).toBeNull();
   expect(placedRefusal(new Error("offline"))).toBeNull();
 });
@@ -126,7 +142,7 @@ test("a refusal something in front of the engine wrote is placed nowhere, and sa
     detail: "Choose a project",
     hint: "ask the gateway's owner",
     seat: "qa",
-    lane: "jira",
+    lane: "robots",
     field: "scope",
   });
   expect(placedRefusal(gateway)).toBeNull();
@@ -150,27 +166,131 @@ test("only the engine's revision_advanced is a save somebody else made in betwee
   expect(isStale(new RestError(409, { error: "revision_advanced" }))).toBe(false);
 });
 
-test("an identity is handed in to its own route, and given up with a DELETE there", async () => {
-  const calls = stub(200, {
-    verdict: { outcome: "works", summary: "Works." },
-    access: pagerAnswer(),
-  });
-  await accessApi.identity("storefront", "growth", "storefront", {
-    way: "handed_in",
-    value: "a-token",
-  });
-  const keep = calls.at(-1)!;
-  expect(keep.url).toContain(
-    "/setup/integrations/storefront/access/seats/growth/storefront/identity",
+// WHAT A SAVE ANSWERED STANDS OVER EVERY READ BEGUN BEFORE IT, landed or on its way, though the
+// dialog took hold of `adopt` before either: such a read says what the save has changed.
+// Mutation: adopt over the answer that `adopt` was made with, or read nothing again.
+test("a save's answer stands until a read made after it lands", async () => {
+  const waiting: ((revision: string) => Promise<void>)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          waiting.push((revision) =>
+            act(async () => {
+              resolve(
+                new Response(JSON.stringify({ ...pagerAnswer(), revision }), {
+                  status: 200,
+                  headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+                }),
+              );
+            }),
+          );
+        }),
+    ),
   );
-  expect(keep.init.method).toBe("POST");
-  expect(JSON.parse(String(keep.init.body))).toEqual({
-    way: "handed_in",
-    value: "a-token",
+  const { result } = renderHook(() => useAccess("pager", undefined));
+  const shown = () => result.current.data?.revision;
+  await waiting[0]!("rev-7");
+  await waitFor(() => expect(shown()).toBe("rev-7"));
+
+  const { adopt } = result.current;
+  await act(async () => void result.current.reload({ quiet: true }));
+  await waiting[1]!("rev-7, read again");
+  await waitFor(() => expect(shown()).toBe("rev-7, read again"));
+  await act(async () => void result.current.reload({ quiet: true }));
+  act(() => adopt({ ...pagerAnswer(), revision: "rev-8" }));
+  expect(shown()).toBe("rev-8");
+  await waiting[2]!("rev-7, late");
+  expect(shown()).toBe("rev-8");
+  expect(waiting).toHaveLength(4);
+  await waiting[3]!("rev-9");
+  await waitFor(() => expect(shown()).toBe("rev-9"));
+});
+
+// A PASS THAT ENDED HAS THE ACCESS READ AGAIN, whoever ran it: a tab left open would say "Next
+// sync" for as long as nobody comes back to it, though the sync has been. The row's own first
+// arrival is no pass, and the first pass of a new connection is one.
+// Mutations: read it again only while a sync runs, or only where a pass had been before.
+test("a pass that ended has the access read again", async () => {
+  const calls = stub(200, pagerAnswer());
+  const row = (at?: string): IntegrationRow => ({
+    key: "pager",
+    configured: true,
+    reconcile: { phase: "ready", last_attempt_at: at },
   });
-  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY.
-  await accessApi.useCompany("meta_ads", "growth", "meta_ads");
-  const drop = calls.at(-1)!;
-  expect(drop.url).toContain("/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity");
-  expect(drop.init.method).toBe("DELETE");
+  const { result, rerender } = renderHook(({ at }) => useAccess("pager", at), {
+    initialProps: { at: undefined as IntegrationRow | undefined },
+  });
+  await waitFor(() => expect(result.current.data).not.toBeNull());
+  const read = calls.length;
+  rerender({ at: row() });
+  rerender({ at: row() });
+  expect(calls).toHaveLength(read);
+  await act(async () => rerender({ at: row("2026-03-01T12:00:00Z") }));
+  expect(calls).toHaveLength(read + 1);
+  await act(async () => rerender({ at: row("2026-03-01T12:00:00Z") }));
+  expect(calls).toHaveLength(read + 1);
+  await act(async () => rerender({ at: row("2026-03-01T12:01:30Z") }));
+  expect(calls).toHaveLength(read + 2);
+});
+
+// THE ROW'S WORD HOLDS UNTIL THE ANSWER IS READ AGAIN, both ways: a disconnect locks at once
+// though the app is slow to answer, and a connection made after it is free at once.
+// Mutation: take the row's word for good, and an answer read later no longer counts; read
+// nothing again, and the agents' own rows stay as they were.
+test("a change of the row's disconnect holds at once and has the access read again", async () => {
+  const waiting: ((disconnecting: boolean) => Promise<void>)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          waiting.push(async (disconnecting) => {
+            await act(async () => {
+              resolve(
+                new Response(JSON.stringify({ ...pagerAnswer(), disconnecting }), {
+                  status: 200,
+                  headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
+                }),
+              );
+            });
+          });
+        }),
+    ),
+  );
+  const row = (disconnecting?: boolean): IntegrationRow => ({
+    key: "pager",
+    configured: true,
+    reconcile: disconnecting === undefined ? null : { phase: "ready", disconnecting },
+  });
+  const { result, rerender } = renderHook(({ at }) => useAccess("pager", at), {
+    initialProps: { at: row(false) },
+  });
+  const held = () => result.current.data?.disconnecting;
+  await waiting[0]!(false);
+  await waitFor(() => expect(held()).toBe(false));
+  expect(waiting).toHaveLength(1);
+
+  rerender({ at: row(true) });
+  expect(held()).toBe(true);
+  expect(waiting).toHaveLength(2);
+  await waiting[1]!(true);
+  expect(held()).toBe(true);
+
+  rerender({ at: row(false) });
+  expect(held()).toBe(false);
+  expect(waiting).toHaveLength(3);
+  // SOMEBODY DISCONNECTED IT AGAIN before the row said so: the newer answer counts.
+  await waiting[2]!(false);
+  await act(async () => void result.current.reload({ quiet: true }));
+  await waiting[3]!(true);
+  expect(held()).toBe(true);
+
+  // A ROW THAT CANNOT SAY decides nothing, and has it asked.
+  rerender({ at: row() });
+  expect(held()).toBe(true);
+  expect(waiting).toHaveLength(5);
+  await waiting[4]!(false);
+  expect(held()).toBe(false);
 });

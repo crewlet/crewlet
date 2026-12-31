@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/jsonobject"
 )
 
 // Claude Code loads the plugins a checkout's settings enable, and a skill folder's
@@ -240,83 +242,29 @@ func claudeTrusted(raw []byte, dir string, trust bool) ([]byte, bool, error) {
 	if raw = bytes.TrimSpace(bomless(raw)); len(raw) == 0 {
 		raw = []byte("{}")
 	}
-	top, err := objectMembers(raw)
+	top, err := jsonobject.Members(raw)
 	if err != nil {
 		return nil, false, err
 	}
-	projects, at, err := memberObject(top, "projects")
+	projects, at, err := jsonobject.Object(top, "projects")
 	if err != nil {
 		return nil, false, err
 	}
-	entry, in, err := memberObject(projects, dir)
+	entry, in, err := jsonobject.Object(projects, dir)
 	if err != nil {
 		return nil, false, err
 	}
-	i := lastMember(entry, claudeTrustKey)
+	i := jsonobject.Last(entry, claudeTrustKey)
 	switch {
-	case trust && i >= 0 && string(entry[i].value) == "true", !trust && i < 0:
+	case trust && i >= 0 && string(entry[i].Value) == "true", !trust && i < 0:
 		return nil, false, nil
 	case !trust:
 		entry = append(entry[:i:i], entry[i+1:]...)
 	case i >= 0:
-		entry[i].value = json.RawMessage("true")
+		entry[i].Value = json.RawMessage("true")
 	default:
-		entry = append(entry, jsonMember{key: claudeTrustKey, value: json.RawMessage("true")})
+		entry = append(entry, jsonobject.Member{Key: claudeTrustKey, Value: json.RawMessage("true")})
 	}
-	projects = setMember(projects, in, dir, entry)
-	return joinMembers(setMember(top, at, "projects", projects)), true, nil
-}
-
-// lastMember is the index of the last of members called key, the one a reader keeps, -1
-// for none.
-func lastMember(members []jsonMember, key string) int {
-	at := -1
-	for i, m := range members {
-		if m.key == key {
-			at = i
-		}
-	}
-	return at
-}
-
-// memberObject is the members of the object members hold under key, and its index
-// there, -1 for none.
-func memberObject(members []jsonMember, key string) ([]jsonMember, int, error) {
-	at := lastMember(members, key)
-	if at < 0 {
-		return nil, at, nil
-	}
-	held, err := objectMembers(members[at].value)
-	if err != nil {
-		return nil, at, fmt.Errorf("its %q: %w", key, err)
-	}
-	return held, at, nil
-}
-
-// setMember is members with the object of held under key, at its index at, or last
-// where that is -1.
-func setMember(members []jsonMember, at int, key string, held []jsonMember) []jsonMember {
-	m := jsonMember{key: key, value: joinMembers(held)}
-	if at < 0 {
-		return append(members, m)
-	}
-	members[at] = m
-	return members
-}
-
-// joinMembers is the JSON object of members, each value as it was read.
-func joinMembers(members []jsonMember) []byte {
-	var b bytes.Buffer
-	b.WriteByte('{')
-	for i, m := range members {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		key, _ := json.Marshal(m.key)
-		b.Write(key)
-		b.WriteByte(':')
-		b.Write(m.value)
-	}
-	b.WriteByte('}')
-	return b.Bytes()
+	projects = jsonobject.Set(projects, in, dir, entry)
+	return jsonobject.Join(jsonobject.Set(top, at, "projects", projects)), true, nil
 }

@@ -76,7 +76,13 @@ func (s *shelf) published(t *testing.T, version string, edits ...string) string 
 		t.Fatal(err)
 	}
 	text := strings.NewReplacer(append(edits, "version: 1.4.0", "version: "+version)...).Replace(string(definition))
-	archive, err := pack.Write(pack.Files{Definition: []byte(text), Logo: []byte("<svg/>"), Readme: []byte("# T\n"), Licence: []byte("MIT\n")})
+	return s.packed(t, version, pack.Files{Definition: []byte(text)})
+}
+
+func (s *shelf) packed(t *testing.T, version string, files pack.Files) string {
+	t.Helper()
+	files.Logo, files.Readme, files.Licence = []byte("<svg/>"), []byte("# T\n"), []byte("MIT\n")
+	archive, err := pack.Write(files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +109,7 @@ func built(t *testing.T, s *shelf, at time.Time, versions ...string) *storeindex
 	for _, v := range versions {
 		entry += "  " + v + ": {published: 2026-12-14, digest: \"" + s.published(t, v) + "\"}\n"
 	}
-	index, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(entry)}}, s, at)
+	index, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(entry)}}, s, programs{}, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +170,7 @@ func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
 		"list it under versions":         "publisher: Acme\nsource: " + source + ":1.4.0\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
 		"field licence not found in typ": "publisher: Acme\nlicence: MIT\nsource: " + source + "\nversions: {1.4.0: {published: 2026-12-14, digest: \"" + digest + "\"}}\n",
 	} {
-		_, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, monday)
+		_, err := storeindex.Build(t.Context(), fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}, s, programs{}, monday)
 		if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "tracker") {
 			t.Errorf("%q says %v", says, err)
 		}
@@ -431,18 +437,11 @@ func TestKeysAreReadAsOpenSSLWritesThem(t *testing.T) {
 	}
 }
 
-// AN ENGINE WITHOUT A KEY ASKS NOBODY for a list it could not check, and the
-// file it ships always reads.
-func TestAnEngineWithoutAKeyReadsNoList(t *testing.T) {
+// THE FILE OF KEYS READS, AND HOLDS ONE: a node doesn't start on a file that
+// can't be read, and without a key it could take no list.
+func TestTheEngineShipsAKeyForTheStoresList(t *testing.T) {
 	t.Parallel()
-	if _, err := storeindex.Keys(); err != nil {
-		t.Errorf("the keys this engine ships: %v", err)
-	}
-	r, err := storeindex.NewReader("registry.example.com/acme/store", nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Read(t.Context()); !errors.Is(err, storeindex.ErrNone) {
-		t.Errorf("without a key: %v", err)
+	if keys, err := storeindex.Keys(); err != nil || len(keys) == 0 {
+		t.Errorf("the engine ships %d keys (%v)", len(keys), err)
 	}
 }

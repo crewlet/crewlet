@@ -23,11 +23,14 @@ const (
 
 	// RowsOtherStream is a log whose stream was deleted and built again.
 	RowsOtherStream RowsStanding = "other_stream"
+
+	// RowsUnread is a node whose row in the register can't be read, so nobody can say how far its rows reach.
+	RowsUnread RowsStanding = "unread"
 )
 
 // RowsStandings is every [RowsStanding] this build names.
 func RowsStandings() []RowsStanding {
-	return []RowsStanding{RowsWithin, RowsPastEnd, RowsOtherHistory, RowsOtherStream}
+	return []RowsStanding{RowsWithin, RowsPastEnd, RowsOtherHistory, RowsOtherStream, RowsUnread}
 }
 
 // Valid reports whether s is one of them.
@@ -35,12 +38,17 @@ func (s RowsStanding) Valid() bool { return slices.Contains(RowsStandings(), s) 
 
 // RowsReach is how far one node's rows reach on a log that lost records some
 // node's rows hold. Furthest marks the one that reaches furthest of those that
-// hold them: re-anchoring any other gives up what only it holds.
+// hold them: re-anchoring any other gives up what only it holds. Nobody is while a
+// node stands [RowsUnread], since that one may reach further.
 type RowsReach struct {
 	NodeID   string       `json:"node_id"`
 	Seq      uint64       `json:"seq"`
 	Rows     RowsStanding `json:"rows"`
 	Furthest bool         `json:"furthest"`
+
+	// Read is how far the node had read where its rows end below that now, as after its database was replaced. A
+	// SNAPSHOT OF ITS OWN MAY HOLD THAT, so nobody is Furthest who reaches less.
+	Read uint64 `json:"read,omitempty"` //wiregate:absent-is-zero a node whose rows hold all it had read
 }
 
 // reach is one node's checkpoint, as whose rows reach furthest is decided.
@@ -81,7 +89,7 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 		}
 	}
 	var out []RowsReach
-	first := -1
+	first, read := -1, uint64(0)
 	for _, row := range in.Register {
 		at, runs := row.Domains[d.Domain]
 		at = at.Judged()
@@ -101,16 +109,30 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 		case found || pastEnd(at.Seq, d.LastSeq):
 			node.Rows = RowsPastEnd
 		}
+		if s := at.Stood; s.Generation == at.Generation && s.Seq > at.Seq &&
+			(at.Seq == 0 || SameRecord(s.StreamCreatedAt, at.StreamCreatedAt)) {
+			node.Read = at.Stood.Seq
+			read = max(read, node.Read)
+		}
 		out = append(out, node)
 		if node.Rows != RowsWithin && (first < 0 ||
 			reach{node.NodeID, node.Seq}.further(reach{out[first].NodeID, out[first].Seq})) {
 			first = len(out) - 1
 		}
 	}
-	if first < 0 {
-		return nil
+	unread := false
+	for _, id := range in.Unread {
+		if !slices.ContainsFunc(d.Tombstones, func(t Tombstone) bool { return t.NodeID == id }) {
+			out, unread = append(out, RowsReach{NodeID: id, Rows: RowsUnread}), true
+		}
 	}
-	out[first].Furthest = true
+	switch {
+	case unread: // It may be the one that holds what the log lost, by what its row last said even the only one.
+	case first < 0:
+		return nil
+	default:
+		out[first].Furthest = out[first].Seq >= read
+	}
 	slices.SortFunc(out, func(a, b RowsReach) int { return cmp.Compare(a.NodeID, b.NodeID) })
 	return out
 }

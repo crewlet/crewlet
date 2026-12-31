@@ -1776,6 +1776,12 @@ func TestAPlacementRefusalIsWaitedOutWhateverItsReason(t *testing.T) {
 			}
 		})
 	}
+	// A CONSUMER'S HAS A CODE OF ITS OWN, and words that sound like a limit.
+	consumer := &jetstream.APIError{ErrorCode: errCodeNoConsumerPeers, Code: 503, Description: "insufficient resources"}
+	if !Unplaceable(consumer) || OutOfCapacity(consumer) {
+		t.Errorf("a consumer that has no server yet is waited out: %t, and a ceiling refused: %t",
+			Unplaceable(consumer), OutOfCapacity(consumer))
+	}
 }
 
 // AND NEITHER PREDICATE FIRES ON AN ERROR THAT IS NOT THE BROKER'S ANSWER.
@@ -1785,8 +1791,6 @@ func TestNeitherRefusalPredicateFiresOnAnOrdinaryError(t *testing.T) {
 		errors.New("insufficient storage resources available"),
 		context.DeadlineExceeded,
 		nats.ErrNoResponders,
-		&jetstream.APIError{ErrorCode: 10023, Code: 503,
-			Description: "insufficient resources"},
 	} {
 		if OutOfCapacity(err) {
 			t.Errorf("%v was read as a ceiling the broker refused", err)
@@ -1892,6 +1896,34 @@ func TestTheNoApplicableLimitClauseNamesTheClassAndNotTheCapacityLever(t *testin
 	}
 }
 
+// A CONSUMER THAT THE BROKER REFUSED SAYS WHAT SOMEBODY CAN DO ABOUT IT, and
+// for which stream: the broker's own words name neither. No other error gets
+// any of these.
+//
+// Mutations: say nothing where a stream has too few servers; say it of a
+// stream that can be placed nowhere.
+func TestAConsumersRefusalSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	for code, want := range map[jetstream.ErrorCode]string{
+		errCodeMaxConsumers:    "limits { default_max_consumers: -1 }",
+		errCodeNoConsumerPeers: "start the broker's servers that are away, or add one",
+	} {
+		said := ConsumerRefusal("ORDERS", fmt.Errorf("create it: %w", &jetstream.APIError{ErrorCode: code}))
+		if !strings.HasPrefix(said, " — ORDERS ") || !strings.Contains(said, want) {
+			t.Errorf("refused with %d it says %q, want ORDERS and %q", code, said, want)
+		}
+	}
+	for name, err := range map[string]error{
+		"a stream placed nowhere": &jetstream.APIError{ErrorCode: errCodeNoPeers, Code: 400},
+		"nobody answered":         context.DeadlineExceeded,
+		"none":                    nil,
+	} {
+		if said := ConsumerRefusal("ORDERS", err); said != "" {
+			t.Errorf("%s: it says %q, want nothing", name, said)
+		}
+	}
+}
+
 // A CREATE THE BROKER REFUSED ON THE REQUEST ALONE IS NOT READ BACK, and one a
 // peer's race can explain still is.
 //
@@ -1908,6 +1940,7 @@ func TestOnlyARefusalNoRaceCanProduceSkipsTheReadBack(t *testing.T) {
 	t.Parallel()
 	for name, err := range map[string]error{
 		"no suitable peers":       &jetstream.APIError{ErrorCode: errCodeNoPeers, Code: 400},
+		"none for a consumer":     &jetstream.APIError{ErrorCode: errCodeNoConsumerPeers, Code: 503},
 		"no room in the file":     &jetstream.APIError{ErrorCode: errCodeOutOfStore, Code: 500},
 		"no room in memory":       &jetstream.APIError{ErrorCode: errCodeOutOfMemory, Code: 500},
 		"no applicable limit":     &jetstream.APIError{ErrorCode: errCodeNoLimits, Code: 400},

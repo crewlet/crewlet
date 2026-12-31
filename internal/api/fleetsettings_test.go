@@ -28,6 +28,19 @@ type fakeFleetSettings struct {
 	changed engine.FleetSettingsChanged
 	refuses error
 	asked   []engine.FleetSettingsChange
+	comes   engine.StoreGivenUp // what it comes to that a store is given up
+	gone    []storeGone
+}
+
+// storeGone is a store that somebody gives up, or asks about.
+type storeGone struct {
+	store string
+	check bool
+}
+
+func (f *fakeFleetSettings) GiveUp(_ context.Context, store string, check bool) (engine.StoreGivenUp, error) {
+	f.gone = append(f.gone, storeGone{store, check})
+	return f.comes, f.refuses
 }
 
 func (f *fakeFleetSettings) Said(context.Context) (engine.FleetSettingsSaid, error) {
@@ -53,11 +66,13 @@ func changesTheFleet(t *testing.T, seam *fakeFleetSettings) (*api.App, *operateA
 // Mutations: say it of a node's own setting; leave out one that nobody set; name nobody, or somebody where nobody ever
 // changed anything; answer nothing where the store can't be read, or don't say that it can't; let a cache keep the answer;
 // leave out the entity tag, by which Ask Crewlet's change is of what the person was shown, or give one where nobody knows
-// what is set; take a class for a word of the description, or answer everything to one that there isn't.
+// what is set; take a class for a word of the description, or answer everything to one that there isn't; leave out where the
+// company's files are, or say it unread.
 func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 	t.Parallel()
 	since := clock.Add(-time.Minute)
 	seam := &fakeFleetSettings{said: engine.FleetSettingsSaid{Tag: "7", By: "ada", At: clock,
+		Files: engine.FilesSaid{In: "nats", Also: []string{}, GivenUp: []string{}, Waits: "node-c is away"},
 		Settings: map[string]engine.FleetSettingSaid{
 			"stream.replicas": {Value: 3, Looked: true, Is: json.RawMessage("1"), Streams: 50, Done: 12, Since: &since,
 				Waits: "node-c is away", HoldsMore: true},
@@ -91,6 +106,10 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 	if _, said := body["fleet_error"]; said {
 		t.Errorf("a store that was read is said to be unread: %v", body["fleet_error"])
 	}
+	if want := map[string]any{"in": "nats", "also": []any{}, "next": "", "given_up": []any{}, "count": nil, "met": false, "since": nil,
+		"waits": "node-c is away", "goes_by": false, "pass": nil, "emptying": nil}; !reflect.DeepEqual(body["files"], want) {
+		t.Errorf("where the company's files are is answered as %v, want %v", body["files"], want)
+	}
 	if want := map[string]any{
 		"stream.replicas": map[string]any{"value": 3.0, "looked": true, "is": 1.0, "streams": 50.0, "done": 12.0, "met": false,
 			"since": "2026-06-14T11:59:00Z", "waits": "node-c is away", "holds_more": true},
@@ -106,7 +125,7 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 			all++
 		}
 	}
-	for query, want := range map[string]int{"?class=fleet": all, "?class=fleet&q=replicas": 1, "?class=fleet&q=max_concurrent": 0} {
+	for query, want := range map[string]int{"?class=fleet": all, "?class=fleet&q=event_retention": 1, "?class=fleet&q=max_concurrent": 0} {
 		var answer struct{ Settings []struct{ Class string } }
 		if rec := send(t, a, http.MethodGet, "/fleet/settings"+query); json.Unmarshal(rec.Body.Bytes(), &answer) != nil ||
 			len(answer.Settings) != want || slices.ContainsFunc(answer.Settings, func(s struct{ Class string }) bool { return s.Class != "fleet" }) {
@@ -130,6 +149,9 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 		strings.Contains(why, "no leader") {
 		t.Errorf("with the store unread, the fleet's are answered as %v (%v) and %q, want null and why", fleet, fleets, why)
 	}
+	if files, said := body["files"]; files != nil || !said {
+		t.Errorf("with the store unread, where the company's files are is answered as %v, want null", files)
+	}
 }
 
 // A CHANGE FOR THE WHOLE FLEET REACHES THE ENGINE AS IT WAS ASKED FOR, whoever asks and from which answer, and whether it is
@@ -138,18 +160,19 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 //
 // Mutations: read the patch into floats; make a check a change; leave the tag out, or its quotes in; answer 200 to a change
 // that is on its way, or 202 to one that does nothing; record a check, or what changes nothing; leave a value out of the
-// record, or say null for none.
+// record, or say null for none; leave out what becomes of the company's files, or whether whoever asks may move them.
 func TestAChangeForTheWholeFleetIsAskedForAsItWasSent(t *testing.T) {
 	t.Parallel()
 	seam := &fakeFleetSettings{}
 	a, audit := changesTheFleet(t, seam)
 	const gone = "Events and dead letters older than 24 hours are deleted at once, and nothing brings them back."
+	const files = "The company's files stay in the broker's own bucket."
 	how := config.RuleOf("stream.replicas").How
 	moves := []config.SettingMove{
 		{Path: "stream.event_retention_hours", SettingRule: config.RuleOf("stream.event_retention_hours"), Before: 72.5},
 		{Path: "stream.replicas", SettingRule: config.RuleOf("stream.replicas"), After: 3}}
 	warnings := []config.CheckedWarning{{Warning: config.Warning{Path: "stream.replicas", Message: "one server runs"}, Introduced: true}}
-	made := engine.FleetSettingsChanged{Moves: moves, Deletes: gone, Warnings: warnings, Tag: "8"}
+	made := engine.FleetSettingsChanged{Moves: moves, Deletes: gone, Files: files, Warnings: warnings, Tag: "8"}
 	nothing := engine.FleetSettingsChanged{Moves: []config.SettingMove{}, Warnings: []config.CheckedWarning{}, Tag: "7"}
 	by := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}
 	const patch = `{"stream": {"replicas": 9007199254740993, "event_retention_hours": null}}`
@@ -169,14 +192,15 @@ func TestAChangeForTheWholeFleetIsAskedForAsItWasSent(t *testing.T) {
 	} {
 		seam.changed, seam.asked, audit.records = tc.out, nil, nil
 		rec, body := patchSettings(t, a, "/fleet/settings"+tc.query, `{"settings": `+patch+`}`, tc.header)
-		if want := []engine.FleetSettingsChange{{Patch: json.RawMessage(patch), Base: tc.base, Check: tc.check, By: by}}; !reflect.DeepEqual(seam.asked, want) {
+		if want := []engine.FleetSettingsChange{{Patch: json.RawMessage(patch), Base: tc.base, Check: tc.check, Trusted: true, By: by}}; !reflect.DeepEqual(
+			seam.asked, want) {
 			t.Errorf("%q with %v has the engine asked %+v, want %+v", tc.query, tc.header, seam.asked, want)
 		}
-		want := map[string]any{"changed": false, "moves": []any{}, "deletes": "", "warnings": []any{}, "tag": "7"}
+		want := map[string]any{"changed": false, "moves": []any{}, "deletes": "", "files": "", "warnings": []any{}, "tag": "7"}
 		if len(tc.out.Moves) > 0 {
-			want = map[string]any{"changed": true, "tag": "8", "deletes": gone,
-				"moves": []any{map[string]any{"path": "stream.event_retention_hours", "class": "fleet", "how": how, "before": 72.5},
-					map[string]any{"path": "stream.replicas", "class": "fleet", "how": how, "after": 3.0}},
+			want = map[string]any{"changed": true, "tag": "8", "deletes": gone, "files": files,
+				"moves": []any{map[string]any{"path": "stream.event_retention_hours", "class": "fleet", "how": how, "person": false, "before": 72.5},
+					map[string]any{"path": "stream.replicas", "class": "fleet", "how": how, "person": false, "after": 3.0}},
 				"warnings": []any{map[string]any{"path": "stream.replicas", "message": "one server runs", "introduced": true}}}
 		}
 		said, _ := body["warnings"].([]any)

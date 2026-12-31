@@ -52,13 +52,13 @@ describe("placeProblems", () => {
     const index = placeProblems(sent, {
       problems: [
         problem(["units", 0, "roles", 1, "goal"]),
-        problem(["units", 0, "children", 0, "roles", 0, "integrations", "jira", "scope"]),
+        problem(["units", 0, "children", 0, "roles", 0, "integrations", "desk", "scope"]),
         problem(["units", 1]),
       ],
     });
     expect(index.byNode.get("seat:dev")?.map((p) => p.field)).toEqual([["goal"]]);
     expect(index.byNode.get("seat:sre")?.[0]).toMatchObject({
-      field: ["integrations", "jira", "scope"],
+      field: ["integrations", "desk", "scope"],
       link: null,
       severity: "problem",
     });
@@ -126,7 +126,7 @@ describe("placeProblems", () => {
     const { sent } = sentFixture();
     const index = placeProblems(sent, {
       problems: [
-        problem(["integrations", "jira", "url"]),
+        problem(["integrations", "desk", "url"]),
         problem(["scheduling", "tick_seconds"]),
         problem(["providers", "llm"]),
         problem(null, { message: "yaml: line 3: could not parse" }),

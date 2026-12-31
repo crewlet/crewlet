@@ -50,8 +50,8 @@ func (o *ownAsks) OwnAsks(_ context.Context, asker, person string, limit int,
 // A TURN WITH A PERSON LISTS THE SEAT'S OPEN ASKS TO THEM (ADR-0124): each with
 // its item, its question, its age and the call that withdraws it, for the
 // people among the turn's senders, never an agent colleague or a sender the
-// roster does not hold, at most [prefetch.MaxOpenAsksListed] across the turn
-// with the rest counted.
+// roster does not hold, a colleague's namesake included, at most
+// [prefetch.MaxOpenAsksListed] across the turn with the rest counted.
 //
 // Mutation: drop the human-seat filter and the block reads the agent's asks
 // too; drop the cap and the block lists all twelve.
@@ -64,15 +64,16 @@ func TestATurnWithAPersonListsTheSeatsOpenAsksToThem(t *testing.T) {
 			{Name: "Quality", DeclaredHandle: "qa"},
 			{Name: "Ana Lind", DeclaredHandle: "ana", Kind: org.KindHuman},
 			{Name: "Bo Reyes", DeclaredHandle: "bo", Kind: org.KindHuman},
+			{Name: "Cy Novak", DeclaredHandle: "cy", Kind: org.KindHuman},
 		},
 	}}}
 	o.Normalize()
-	asks := &ownAsks{open: map[string]int{"ana": 12, "bo": 1, "qa": 4}}
+	asks := &ownAsks{open: map[string]int{"ana": 12, "bo": 1, "qa": 4, "cy": 2}}
 	r := prefetch.Request{Seat: o.Role("lead"), Org: o,
 		Boundary: provenance.NewBoundary(),
 		Senders: []prefetch.Subject{
 			{Handle: "ana", Name: "Ana Lind"}, {Handle: "qa", Name: "Quality"},
-			{Handle: "ana", Name: "Ana Lind"}, {ExternalID: "U9", Platform: "chat", Name: "Stranger"},
+			{Handle: "ana", Name: "Ana Lind"}, {ExternalID: "U9", Platform: "chat", Name: "Cy Novak"},
 			{Handle: "bo", Name: "Bo Reyes"},
 		}}
 	got := fetch(t, prefetch.Sources{Asks: asks, Fleet: fleettime.New(nil, nil)}, r).OpenAsks

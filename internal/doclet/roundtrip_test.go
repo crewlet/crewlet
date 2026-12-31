@@ -34,6 +34,7 @@ type roundTrip struct {
 	t       *testing.T
 	db      store.ReplicatedHandle
 	log     *js.DomainLog
+	broker  *statelogtest.BrokerAnswers // the log as this node's writes append to it
 	store   *doclet.Store
 	applier *doclet.Applier
 	reader  *doclet.Reader
@@ -182,8 +183,9 @@ func newRoundTripReserving(t *testing.T, log *js.DomainLog, db store.ReplicatedH
 		t.Fatalf("build the gate reserve: %v", err)
 	}
 	signer, verifier := testSigner(t, doclet.Domain{}), testVerifier(t, doclet.Domain{})
+	broker := &statelogtest.BrokerAnswers{Appender: log}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
-		Domain: doclet.Domain{}, Spec: doclet.Domain{}.Stream(), Log: log,
+		Domain: doclet.Domain{}, Spec: doclet.Domain{}.Stream(), Log: broker,
 		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Rows: rows, Fence: fence, Signer: signer,
 		Gates: doclet.NewGates(db.Reader()), Waiter: waiter, Voids: waiter, Identity: waiter,
@@ -226,7 +228,7 @@ func newRoundTripReserving(t *testing.T, log *js.DomainLog, db store.ReplicatedH
 		t.Fatalf("build the reader: %v", err)
 	}
 	r := &roundTrip{
-		t: t, db: db, log: log, store: kb,
+		t: t, db: db, log: log, broker: broker, store: kb,
 		applier: doclet.NewApplier(nil, nil),
 		reader:  reader, waiter: waiter,
 		signer: signer, verifier: verifier,
@@ -372,6 +374,7 @@ func (r *roundTrip) get(ref string) doclet.Detail {
 // Voided voids nothing: this harness never re-anchors, so no generation is
 // ever abandoned.
 func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) MayLeaveOut(uint32) bool                             { return false }
 
 // testWaiter is this node's own applier as the publisher and the reader see
 // it.

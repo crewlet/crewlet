@@ -11,7 +11,7 @@ Names marked **read directly** are read by the engine or CLI. Everything else is
 | Variable | Description | Where to get it |
 |----------|-------------|-----------------|
 | `CREWLET_NODE_ID` | This process's identity, when `node.id` is unset in the Tier A file. Labels every log line, health payload and config-apply event. Must be **stable across restarts**; defaults to `node-0` | Your orchestrator (Kubernetes pod name / StatefulSet ordinal, or the host name) |
-| `TURSO_GO_CACHE_DIR` | Read directly by the `turso` driver (and prepared by the engine): where its embedded ~20 MB native library is extracted and loaded from, and where the engine keeps [dictation](../guides/dictation.md)'s recognizer library when it downloads it. Default `os.UserCacheDir()` (`~/.cache` on Linux). In an ephemeral container point it at a writable, persistent path, or every restart re-extracts. See [Deployment § The store](../guides/deployment.md#the-store) | — |
+| `TURSO_GO_CACHE_DIR` | Read directly by the `turso` driver (and prepared by the engine): where its embedded ~20 MB native library is extracted and loaded from, and where the engine keeps [dictation](../guides/dictation.md)'s recognizer library when it downloads it, and the [programs of installed modules](../getting-started/configuration.md#a-modules-program) once compiled. Default `os.UserCacheDir()` (`~/.cache` on Linux). In an ephemeral container point it at a writable, persistent path, or every restart extracts and compiles again. See [Deployment § The store](../guides/deployment.md#the-store) | — |
 | `CREWLET_API_TOKEN_FOUNDER` | Bearer token for the founder API identity (`api.auth.tokens`) | Generate one: `openssl rand -hex 32` |
 | `ANTHROPIC_API_KEY` | The key a Claude Code entry under `auth.mode: api-key` is signed in with when it names no `auth.api_key`: read through the [secret store](../concepts/secret-store.md) first, then the environment, and put in the harness's own key variable (this one). **Only under that mode, and only when the field names nothing.** An entry whose `auth.api_key` reference resolves to nothing runs on no key, and a subscription entry never gets it, so a stray export cannot move a plan-billed seat onto metered billing | Anthropic Console |
 | `CODEX_API_KEY` | The key a Codex entry under `auth.mode: api-key` is signed in with when it names no `auth.api_key`: read through the [secret store](../concepts/secret-store.md) first, then the environment, and put in the harness's own key variable (this one). `codex exec` signs its requests with it and, with only `OPENAI_API_KEY` set, sends no `Authorization` header. **Only under that mode, and only when the field names nothing.** An entry whose `auth.api_key` reference resolves to nothing runs on no key, and a subscription entry never gets it. An OpenAI key kept under another name is named there: `api_key: "${OPENAI_API_KEY}"` | OpenAI dashboard |
@@ -21,11 +21,12 @@ Names marked **read directly** are read by the engine or CLI. Everything else is
 | `CREWLET_LLM_CLI_<KEY>_CREDENTIALS` | Conventional name for a `providers.llm` entry's exported credential bundle (`<KEY>` is the `providers.llm` key upper-cased, non-alphanumerics folded to `_`). Restored into the provider's credential directory (every file in one write; a part-way restore is finished by the next reader) whenever the engine builds a company to run (at boot and at every apply it publishes) into a directory holding no login, or over a login installed before the bundle's, by the install record the bundle carries (the newest login wins), and by `crewlet llm list`, `status`, `export` and `doctor` before they look. Never restored after `crewlet llm logout` until a login, `-from-host` or `import` writes one again; a fresh state directory has no logout record, so removing this secret retires the bundle. Overridden by `auth.credential_bundle`. | `crewlet llm export <key> -secret-store` |
 | `CREWLET_SANDBOX_LOCAL_HOME` | Read directly by the [`local` sandbox backend](../concepts/code-sandbox.md#local-sandboxes): the box root, under which per-box homes are created (a seat's under `boxes/`). Default `~/.crewlet/sandboxes`. Overridden per provider by `providers.sandbox.local.state_dir`. On a read-only root filesystem point either at a volume of its own ([Where a box writes](../guides/deployment.md#where-a-box-writes)). | — |
 | `CREWLET_NOTE_HELPER_DIR` | Read directly by the executor at each launch: a directory holding the [note helper](../concepts/code-sandbox.md)'s builds, `notehelper-linux-amd64` and `notehelper-linux-arm64`, and on macOS `notehelper-darwin-<arch>` for its `direct` boxes, and, while set, the only place looked. Unset, the engine looks beside its own executable, where a release archive and `make crewlet` put them, then in `/usr/local/share/crewlet`, where the image does. An engine that finds no build for a box's platform refuses the run, naming where it looked | A release archive carries them; `make notehelper` in a checkout builds them, for an engine `make crewlet` or `make install` stamps from the same tree |
+| `CREWLET_KUBERNETES_NODE` | Read directly by the engine of a [mail server](../concepts/email.md#on-kubernetes) in a pod: the Kubernetes node that the pod is on. The test `lock` and the alarm `email_lock_open` name it, since what they find is wrong with that node's Linux. Unset, they name the Linux alone | The pod's own `spec.nodeName`, by a `fieldRef` in its `env` |
 | `CREWLET_API_TOKEN` | Read directly by every CLI command that talks to a running node, reads included, as the bearer token to send. Each names that node with `-api`, defaulting to the `api.host:port` of its `-config`. A command that reads or writes the fleet's secret store (a company `${VAR}` it resolves included) goes through a node only while this node's engine runs or `-api` names one ([Where a command reads the company's values](cli.md#where-a-command-reads-the-companys-values)); with this node's engine stopped, on a solo node or an external broker, it reaches the store itself and sends no token. It is the **only** source: no fallback to the Tier A file's own `api.auth.tokens`, since a write by whichever entry came first landed under a name nobody chose. Never a flag value, since a token on a command line lands in shell history and `ps`. [`crewlet gitlet credential`](cli.md#crewlet-gitlet-credential) answers it to git as the password, so a person's git reaches [Gitlet](../concepts/gitlet.md) with their own token and no prompt; `crewlet gitlet export` and `crewlet gitlet import` hand it to the git they run the same way | The value of one of the node's `api.auth.tokens`, or a machine token from `crewlet iam token` (`-login` for your own, the one `crewlet iam` command that reads no token: it signs in as you). A command that reads stored values through a node reveals each one, which takes one of the `api.auth.tokens`: a machine token is refused a reveal. |
 | `CREWLET_REGISTRY_USER` | Read directly by [`crewlet module push`](cli.md#crewlet-module-push) and [`store`](cli.md#crewlet-module-store): the user they sign in to the container registry as | Your account at the registry |
 | `CREWLET_REGISTRY_TOKEN` | Read directly by [`crewlet module push`](cli.md#crewlet-module-push) and [`store`](cli.md#crewlet-module-store): the token of that user, which may write packages. No node reads it | The registry's settings, such as a GitHub token with `write:packages` |
 | `CREWLET_STORE_SIGNING_KEY` | Read directly by [`crewlet module store`](cli.md#crewlet-module-store): the private key it signs a store's list with. No node reads it | `openssl genpkey -algorithm ed25519` |
-| `CREWLET_OPERATOR` | Read directly by the CLI as the operator it records when it writes or reads the stores itself rather than through a node: a revision `crewlet config import` writes locally or `crewlet config rekey` writes; a secret `crewlet secrets set`, `crewlet llm login`, `crewlet llm export -secret-store` or a provisioner's `-secret-store` run writes to the fleet's store directly with this node's engine stopped (through a running node the row records the token's identity instead), where a name past 64 bytes, a login's width, is refused naming the variable; and the `secret_revealed` line `crewlet secrets get -reveal` writes to its own log, whichever way it read the value. Falls back to `USER`, then `LOGNAME`, then `unknown` | Your own name or a CI job id |
+| `CREWLET_OPERATOR` | Read directly by the CLI as the operator it records when it writes or reads the stores itself rather than through a node: a revision `crewlet config import` writes locally; a secret `crewlet secrets set`, `crewlet llm login` or `crewlet llm export -secret-store` writes to the fleet's store directly with this node's engine stopped (through a running node the row records the token's identity instead), where a name past 64 bytes, a login's width, is refused naming the variable; and the `secret_revealed` line `crewlet secrets get -reveal` writes to its own log, whichever way it read the value. Falls back to `USER`, then `LOGNAME`, then `unknown` | Your own name or a CI job id |
 
 ---
 
@@ -44,55 +45,6 @@ Read directly by the engine and the CLI. Each describes the **invocation**, not 
 | `NO_COLOR` | Any non-empty value suppresses colour, following the [no-color.org](https://no-color.org) convention. It overrides `auto` but **not** an explicit `CREWLET_LOG_COLOR=always`, which is an instruction rather than initiative | — |
 
 `TERM=dumb` also disables colour. None of the three colour levers reach a log file: a file is never a terminal, so a `console`-format file is never coloured and always carries the full date.
-
----
-
-## Slack
-
-| Variable | Description | Where to get it |
-|----------|-------------|-----------------|
-| `SLACK_BOT_TOKEN_<HANDLE>` | Bot User OAuth Token (`xoxb-...`) | Sealed by the engine when a person approves the agent's install from the Agents tab, or Slack app > OAuth & Permissions for an app created by hand |
-| `SLACK_SIGNING_SECRET_<HANDLE>` | Signing Secret | Sealed by the engine when it creates the agent's app, or Slack app > Basic Information for an app created by hand |
-| `SLACK_APP_CONFIG_TOKEN` | The app-configuration token pair the engine creates and keeps agents' apps with, as one sealed value. Enter the *refresh* token (`xoxe-1-...`) once on Slack's connect form; the engine rotates it before it expires and seals each new pair back under this name before using it, since Slack's refresh token works once. | [api.slack.com/apps](https://api.slack.com/apps) > Your App Configuration Tokens (once) |
-
-`<HANDLE>` is the seat's handle in uppercase, with every character a variable name refuses as `_` (e.g., `SLACK_BOT_TOKEN_SENIOR_ENGINEER`). The engine derives these names; a seat's block does not choose them.
-
----
-
-## Jira
-
-| Variable | Description | Where to get it |
-|----------|-------------|-----------------|
-| `JIRA_URL` | Your Jira instance URL (`integrations.jira.url`, and the `JIRA_URL` the shared `atlassian` MCP server reads) | e.g., `https://company.atlassian.net` |
-| `JIRA_ADMIN_TOKEN` | Admin or service-account API token (`integrations.jira.token`) | Atlassian account > API tokens |
-| `JIRA_ADMIN_EMAIL` | That account's email, for Cloud Basic Auth (`integrations.jira.email`) | Your Atlassian account email |
-| `JIRA_WEBHOOK_SECRET` | HMAC secret for Data Center webhooks (`integrations.jira.webhook_secret`); Cloud relays through the Forge app instead | Set when creating the Jira webhook |
-| `JIRA_SITE_URL` | The human-clickable site base, as the `jira_base_url` [skill variable](../concepts/tool-skills.md#skill-variables) | e.g., `https://company.atlassian.net` |
-
-### Per-agent Atlassian credentials
-
-Each seat's own Atlassian account covers Jira and Confluence alike, on the shared `atlassian` MCP server's `mcp_env` entry.
-
-| Variable | Description |
-|----------|-------------|
-| `ATLASSIAN_EMAIL_<SEAT>` | The seat's Atlassian account email (`mcp_env.atlassian.JIRA_USERNAME` and `CONFLUENCE_USERNAME`, e.g. `ATLASSIAN_EMAIL_CTO`) |
-| `ATLASSIAN_TOKEN_<SEAT>` | That account's API token (`mcp_env.atlassian.JIRA_API_TOKEN` and `CONFLUENCE_API_TOKEN`, e.g. `ATLASSIAN_TOKEN_CTO`). The knowledge search runs as the seat when it holds one |
-| `ATLASSIAN_FOUNDER_ACCOUNT_ID` | A human seat's Atlassian account id (`contact.atlassian_account_id`) |
-
----
-
-## Confluence
-
-| Variable | Description | Where to get it |
-|----------|-------------|-----------------|
-| `CONFLUENCE_URL` | Your Confluence instance URL (`integrations.confluence.url`) | e.g., `https://company.atlassian.net/wiki` |
-| `CONFLUENCE_ADMIN_TOKEN` | Admin or service-account API token (`integrations.confluence.token`), what the tool-skill sync runs on | Atlassian account > API tokens |
-| `CONFLUENCE_ADMIN_EMAIL` | That account's email, for Cloud Basic Auth (`integrations.confluence.email`) | Your Atlassian account email |
-| `CONFLUENCE_SITE_URL` | The human-clickable wiki base, as the `confluence_base_url` [skill variable](../concepts/tool-skills.md#skill-variables) | e.g., `https://company.atlassian.net/wiki` |
-| `CONFLUENCE_WEBHOOK_SECRET` | HMAC secret for Data Center webhooks (`integrations.confluence.webhook_secret`) | Set when creating the webhook |
-| `CONFLUENCE_WEBHOOK_TOKEN` | Shared token every **Cloud** hook carries in its URL (`integrations.confluence.webhook_token`), compared constant-time by `/webhooks/confluence/{event}`. Confluence Cloud signs nothing, so this is the whole authentication: treat it as a signing key. | Minted by `crewlet confluence provision`; `-recreate-webhooks` rotates it |
-
-Per-agent Confluence credentials go through `role.mcp_env` on the `atlassian` MCP server (`CONFLUENCE_USERNAME` / `CONFLUENCE_API_TOKEN`), the `ATLASSIAN_EMAIL_<SEAT>` and `ATLASSIAN_TOKEN_<SEAT>` pair above.
 
 ---
 
@@ -144,14 +96,14 @@ Four more `stream:` fields have no `${VAR}` convention because they are disk pat
 
 The keyring lives in Tier A (`crewlet.yaml`) and is the sole root of trust: the DB holds only the encrypted document, never the key, and the key is required for **every** config read. `crewlet validate` refuses a Tier A file without one, and a node refuses to start. The `${VAR}` references *inside* the config still resolve from the environment at construction time, behind the secret store below, which is consulted first. See [Configuration § Secrets](../concepts/configuration.md#secrets).
 
-A keyring lets you retire the per-secret env vars on this page (`ANTHROPIC_API_KEY`, `ATLASSIAN_TOKEN_<SEAT>`, `SLACK_BOT_TOKEN_<ROLE>`, `*_WEBHOOK_SECRET`, and the rest) two ways:
+A keyring lets you retire the per-secret env vars on this page (`ANTHROPIC_API_KEY`, a tool server's key, and the rest) two ways:
 
-- **[Secret store](../concepts/secret-store.md)** *(recommended)*: keep the `${VAR}` references in the config and store the values in the encrypted store (`crewlet secrets set`, or `-secret-store` on a provisioning CLI). The engine consults it **ahead of** the process environment, so a name it answers need not be exported. Rotation is a write of one record, and it reaches every node.
-- **Literal values in the encrypted config**: set them via `PUT /config` or import a `company.yaml` with literals. Simpler, but every rotation writes a new immutable revision that archives the superseded secret, and one credential referenced from two places (a Slack bot token is both `role.integrations.slack.bot_token` and `role.mcp_env.slack.SLACK_MCP_XOXB_TOKEN`) becomes two literals that must change together.
+- **[Secret store](../concepts/secret-store.md)** *(recommended)*: keep the `${VAR}` references in the config and store the values in the encrypted store (`crewlet secrets set`). The engine consults it **ahead of** the process environment, so a name it answers need not be exported. Rotation is a write of one record, and it reaches every node.
+- **Literal values in the encrypted config**: set them via `PUT /config` or import a `company.yaml` with literals. Simpler, but every rotation writes a new immutable revision that archives the superseded secret, and one credential referenced from two places (a key that a model's entry and a tool server both read) becomes two literals that must change together.
 
 Either way, `${VAR}` references the store does not answer still resolve from the environment.
 
-**Those are the only two sources. The engine does not read a `.env` file.** `crewlet … provision -env-file PATH` writes one for an operator to `source`, and the values reach the engine only once in the process environment, so an `-env-file` run that recorded something tells you to source it and restart: on its `Next:` line for Slack, and in the note naming the minted secret for Jira and Confluence. A dotenv loader would be a third source able to override the Tier A keyring that opens the store. `-secret-store` needs no file and no restart: the values land in the fleet's encrypted store, and `POST /config/reload` to a node that is up makes a running fleet re-read them; a stopped node reads them when it starts ([where a command reads the company's values](cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped, and a running fleet never needs it.
+**Those are the only two sources. The engine does not read a `.env` file.** A dotenv loader would be a third source able to override the Tier A keyring that opens the store. A value in the secret store needs no file and no restart: `POST /config/reload` to a node that is up makes a running fleet re-read them; a stopped node reads them when it starts ([where a command reads the company's values](cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped, and a running fleet never needs it.
 
 **Nothing in Tier A can move into the store**, `CREWLET_SECRET_KEY_<ID>` above all. Tier A locates and decrypts the store, so it is always env- or file-sourced and resolves with the store switched off.
 

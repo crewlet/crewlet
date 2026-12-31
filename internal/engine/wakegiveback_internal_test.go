@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1194,6 +1195,52 @@ func TestAMessageGivenBackAgainTellsOfTheFirstRunAndTheLast(t *testing.T) {
 	_, told := r.keeps(ctx, r.dispatcher(), asked)
 	if len(told) != 2 || told[0].Turn != "run-a" || told[1].Turn != "run-c" || told[1].StoppedBy != "pm" {
 		t.Errorf("its own turn is told %+v, want run-a, then run-c stopped by pm", told)
+	}
+}
+
+// THE LEDGER TAKES THE WIDEST RECORD AN ENDING WRITES: the first and the last run that
+// left a message unanswered, every field of each as wide as the engine writes it. An
+// ending whose record it refuses is tried again for ever, with the seat's messages
+// waiting behind it. The size is the one [coord.MaxLedgerDetailBytes] states.
+//
+// A FIELD THIS CASE DOES NOT KNOW FAILS IT, for whoever adds one to say how wide it is.
+//
+// Mutation: hold a completion's detail to 128 bytes, or keep every run in withEarlierRun.
+func TestTheLedgerTakesTheWidestRecordOfEarlierRuns(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	turnID := uuid.Max.String()
+	widest := map[string]string{
+		"Turn": turnID, "GaveTo": turnID, "StoppedBy": strings.Repeat("a", iam.MaxLogin),
+		"Outcome": string(slices.MaxFunc(executorkeep.Outcomes, func(a, b executorkeep.Outcome) int {
+			return cmp.Compare(len(a), len(b))
+		})),
+	}
+	var run steer.EarlierRun
+	for field, value := range reflect.ValueOf(&run).Elem().Fields() {
+		wide, known := widest[field.Name]
+		if !known {
+			t.Fatalf("an earlier run's %s is not said here at its widest", field.Name)
+		}
+		value.SetString(wide)
+	}
+
+	r := newRouterRig(t)
+	runs := withEarlierRun(withEarlierRun(withEarlierRun(nil, run), run), run)
+	ident := runIdentity{turn: steer.Turn{AgentHandle: "swe", TurnID: run.Turn}}
+	if _, err := r.runs.markGivenBack(ctx, ident, []givenBackMark{{trigger: "msg-1", runs: runs}}); err != nil {
+		t.Fatalf("the ledger refused the widest record of earlier runs: %v", err)
+	}
+	key := givenBackKey("msg-1", "")
+	by, err := r.ledger.WorkedBy(ctx, "swe", []string{key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := coord.TextBytes(by[key]); got != 431 {
+		t.Errorf("the widest record takes %d bytes as stored, want the 431 coord.MaxLedgerDetailBytes states", got)
+	}
+	if got := earlierRunsIn(by[key]); !slices.Equal(got, runs) {
+		t.Errorf("the record reads back as %+v, want %+v", got, runs)
 	}
 }
 

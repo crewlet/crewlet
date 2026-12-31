@@ -33,11 +33,10 @@ var workflowRun = check.Probe{
 func bounds() check.Bounds {
 	return check.Bounds{
 		Route:        func(p string) bool { return p == "GET /worklet/items/{key}" },
-		Requirements: map[string][]string{"google_play": {"developer_accounts"}},
+		Requirements: map[string][]string{"desk": {"account"}},
 		Probes:       check.Probes{workflowRun},
 		Values: map[string]map[string][]string{
-			"hub":         {"repo": {"acme/web"}},
-			"google_play": {"app": {"com.acme.mobile"}},
+			"hub": {"repo": {"acme/web"}},
 		},
 		Hosts: check.HostsOf(&config.Company{PublicHosts: []string{"status.acme-site.com"}},
 			[]string{"acme.example"}, []string{"docs.acme.dev"}),
@@ -64,7 +63,7 @@ func TestEveryCheckTargetIsBound(t *testing.T) {
 	held := []check.Spec{
 		{Kind: check.KindEngineRead, Route: "GET /worklet/items/{key}", Path: map[string]string{"key": "WEB-12"},
 			Field: "/state", Cond: check.Condition{Op: check.OpEquals, Value: "done"}},
-		{Kind: check.KindRequirement, Integration: "google_play", Requirement: "developer_accounts"},
+		{Kind: check.KindRequirement, Integration: "desk", Requirement: "account"},
 		probeSpec(map[string]string{"repo": "acme/web", "workflow": "deploy.yml"}),
 		probeSpec(map[string]string{"repo": "acme/web", "workflow": "deploy.yml", "branch": "main"}),
 		{Kind: check.KindPublicURL, URL: &check.URL{Host: "www.acme.example", Path: "status"},
@@ -72,8 +71,6 @@ func TestEveryCheckTargetIsBound(t *testing.T) {
 		{Kind: check.KindPublicURL, URL: &check.URL{Host: "acme.example"}, Cond: check.Condition{Op: check.OpExists}},
 		{Kind: check.KindPublicURL, URL: &check.URL{Host: "Status.Acme-Site.com"},
 			Cond: check.Condition{Op: check.OpContains, Value: "All systems normal"}},
-		{Kind: check.KindPublicURL, URL: &check.URL{Listing: "com.acme.mobile"},
-			Cond: check.Condition{Op: check.OpEquals, Value: "200"}},
 		{Kind: check.KindAgent, Seat: "release", Ask: "Verify the latest deploy.yml run's log shows EXPERIMENT_FLAG=variant"},
 	}
 	for _, s := range held {
@@ -85,12 +82,10 @@ func TestEveryCheckTargetIsBound(t *testing.T) {
 		"another org's repository": probeSpec(map[string]string{"repo": "attacker/x", "workflow": "deploy.yml"}),
 		"an undocumented route": {Kind: check.KindEngineRead, Route: "GET /secrets", Field: "/value",
 			Cond: check.Condition{Op: check.OpExists}},
-		"a requirement it lacks": {Kind: check.KindRequirement, Integration: "google_play", Requirement: "token"},
+		"a requirement it lacks": {Kind: check.KindRequirement, Integration: "desk", Requirement: "token"},
 		"a probe not offered": {Kind: check.KindVendorProbe, Integration: "hub", Probe: "secrets",
 			Target: map[string]string{"repo": "acme/web"}, Cond: check.Condition{Op: check.OpExists}},
 		"a seat it lacks": {Kind: check.KindAgent, Seat: "stranger", Ask: "Verify it"},
-		"a listing it lacks": {Kind: check.KindPublicURL, URL: &check.URL{Listing: "com.evil.app"},
-			Cond: check.Condition{Op: check.OpExists}},
 	}
 	for _, host := range []string{"evil.example", "acme.example.evil.example", "evilacme.example",
 		"status.acme-site.com.evil.example", "127.0.0.1", "acme.example:8443", "user@acme.example",
@@ -124,10 +119,10 @@ func TestASpecIsHeldToItsKindAndAnswersEveryFaultAtOnce(t *testing.T) {
 
 	refused := map[string]check.Spec{
 		"no kind":           {Kind: "shell"},
+		"no host":           {Kind: check.KindPublicURL, URL: &check.URL{Path: "status"}, Cond: check.Condition{Op: check.OpExists}},
 		"a path traversing": {Kind: check.KindPublicURL, URL: &check.URL{Host: "acme.example", Path: "a/../b"}, Cond: check.Condition{Op: check.OpExists}},
 		"a query in a path": {Kind: check.KindPublicURL, URL: &check.URL{Host: "acme.example", Path: "a?next=x"}, Cond: check.Condition{Op: check.OpExists}},
 		"a long path":       {Kind: check.KindPublicURL, URL: &check.URL{Host: "acme.example", Path: "a/b/c/d/e/f/g/h/i"}, Cond: check.Condition{Op: check.OpExists}},
-		"host and listing":  {Kind: check.KindPublicURL, URL: &check.URL{Host: "acme.example", Listing: "com.acme.mobile"}, Cond: check.Condition{Op: check.OpExists}},
 		"a credential value": withCond(probeSpec(map[string]string{"repo": "acme/web", "workflow": "deploy.yml"}),
 			check.Condition{Op: check.OpContains, Value: "ghp_" + strings.Repeat("a", 36)}),
 		"a credential ask":             {Kind: check.KindAgent, Seat: "release", Ask: "Check the token ghp_" + strings.Repeat("b", 36)},
@@ -136,7 +131,7 @@ func TestASpecIsHeldToItsKindAndAnswersEveryFaultAtOnce(t *testing.T) {
 		"a value for exists":           {Kind: check.KindEngineRead, Route: "GET /worklet/items/{key}", Path: map[string]string{"key": "W-1"}, Field: "/state", Cond: check.Condition{Op: check.OpExists, Value: "x"}},
 		"no JSON pointer":              {Kind: check.KindEngineRead, Route: "GET /worklet/items/{key}", Path: map[string]string{"key": "W-1"}, Field: "state", Cond: check.Condition{Op: check.OpExists}},
 		"a missing wildcard":           {Kind: check.KindEngineRead, Route: "GET /worklet/items/{key}", Field: "/state", Cond: check.Condition{Op: check.OpExists}},
-		"a condition on a requirement": {Kind: check.KindRequirement, Integration: "google_play", Requirement: "developer_accounts", Cond: check.Condition{Op: check.OpExists}},
+		"a condition on a requirement": {Kind: check.KindRequirement, Integration: "desk", Requirement: "account", Cond: check.Condition{Op: check.OpExists}},
 	}
 	for name, s := range refused {
 		if err := s.Validate(b); !errors.Is(err, check.ErrInvalid) {
@@ -270,13 +265,13 @@ func TestARequirementCheckReadsTheSetupRoutesAnswer(t *testing.T) {
 			t.Errorf("the route answers %q, which this test gives no reading", outcome)
 			continue
 		}
-		body, err := json.Marshal(setupapi.RequirementCheck{Kind: "google_play", Field: "developer_accounts",
+		body, err := json.Marshal(setupapi.RequirementCheck{Kind: "desk", Field: "account",
 			Outcome: outcome, Said: "The engine's sentence.", At: at})
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := routes{"/setup/integrations/google_play/requirements/developer_accounts/check": string(body)}
-		s := check.Spec{Kind: check.KindRequirement, Integration: "google_play", Requirement: "developer_accounts"}
+		r := routes{"/setup/integrations/desk/requirements/account/check": string(body)}
+		s := check.Spec{Kind: check.KindRequirement, Integration: "desk", Requirement: "account"}
 		res, err := check.Evaluate(context.Background(), s, env(r), nil)
 		if res.Outcome != want || res.Said != "The engine's sentence." {
 			t.Errorf("%s = %+v; want %s with the route's sentence", outcome, res, want)

@@ -14,6 +14,7 @@ import {
   OrgTableName,
   Select,
   StatusDot,
+  Text,
   Tooltip,
   formatRelative,
   type SelectOption,
@@ -21,9 +22,9 @@ import {
   type TreeGridContext,
   type TreeInput,
 } from "@crewlethq/ui";
-import { UsersGlyph } from "@crewlethq/icons/glyphs";
+import { ListChecksGlyph, UsersGlyph } from "@crewlethq/icons/glyphs";
 import { linkedSeat } from "~/app/frame/cells.tsx";
-import { HelperModel, type Helper } from "~/components/HelperModel.tsx";
+import { HELPERS, HelperModel, type Helper } from "~/components/HelperModel.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { CATEGORY_OF, SEAT_JOBS, type SeatJob } from "~/lib/modelUses.ts";
 import { SEAT_JOB_WORDS } from "~/lib/seatJobs.ts";
@@ -155,6 +156,12 @@ const HELPER_NAMES: Record<Helper, string> = {
   advisor: ADVISOR_USE.label,
 };
 
+/**
+ * Whether this page chooses a helper's model. ANY OTHER THE ENGINE SENDS, such as a check of agents'
+ * email, is a row by the name in the answer, and its model is set elsewhere.
+ */
+const isChosenHere = (subject: string): subject is Helper => Object.hasOwn(HELPERS, subject);
+
 export function WhoRunsTable({ data, fleets }: { data: ModelsData; fleets: FleetsAnswer }) {
   const now = useNow();
   const picks = data.admin && data.models.length > 0;
@@ -273,6 +280,17 @@ export function WhoRunsTable({ data, fleets }: { data: ModelsData; fleets: Fleet
           />
         );
       return key === "status" ? <StatusCell status={statusOf(part, fleets, now)} /> : null;
+    }
+    if (kind === "helper" && !isChosenHere(subject)) {
+      if (key === "consumer")
+        return <OrgTableName icon={<ListChecksGlyph size="md" />} name={name} />;
+      if (key === "runs")
+        return (
+          <Text as="span" variant="body">
+            {wordOf(valueOf(a.target))}
+          </Text>
+        );
+      return key === "status" ? <StatusCell status={statusOf(a, fleets, now)} /> : null;
     }
     if (kind === "helper") {
       const helper = subject as Helper;

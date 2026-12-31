@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -75,11 +76,6 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 			State: long, Used: &used, ResetsAt: widestInstant, Seen: widestInstant, SeenAgo: math.MinInt64,
 			ResetsIn: &resetsIn, Read: true})
 	}
-	growth := &coord.GrowthSignals{}
-	for range 4 * coord.MaxGrowthSignals {
-		growth.Deprecations = append(growth.Deprecations, coord.GrowthDeprecation{Product: long, Version: long,
-			Retires: widestInstant, Since: widestInstant})
-	}
 	reads := &coord.HarnessReads{Version: math.MaxInt}
 	for i := range widestHarnessKeys {
 		reads.Keys = append(reads.Keys, fmt.Sprintf("%0*d", secrets.MaxStreamKeyIDBytes, i))
@@ -115,9 +111,13 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		alarms.Runs = append(alarms.Runs, coord.AlarmRun{Kind: long, Entry: long, Since: widestInstant, Stands: true,
 			Settled: true})
 	}
-	mail := &coord.MailStatus{Carries: math.MinInt, State: coord.MailState(long), Since: widestInstant, Address: long}
+	mail := &coord.MailStatus{Carries: math.MinInt, State: coord.MailState(long), Since: widestInstant, Works: true, Sends: true, Address: long}
 	for range 4 * coord.MaxMailTests {
-		mail.Tests = append(mail.Tests, coord.MailTest{Name: long, Answer: coord.MailAnswer(long), Said: long})
+		mail.Tests = append(mail.Tests, coord.MailTest{Name: long, Answer: coord.MailAnswer(long), Said: long, Asked: widestInstant})
+	}
+	files := &coord.FilesStatus{Version: math.MaxUint64, Puts: math.MinInt, Signed: fleettime.StoredDeadline(widestInstant)}
+	for range 4 * coord.MaxObjectBackends {
+		files.Unopened = append(files.Unopened, coord.UnopenedStore{At: math.MinInt, Why: long})
 	}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
@@ -126,11 +126,11 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 			Bucket: long, Region: long, Endpoint: long, RestsOnCopies: math.MaxInt},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
 		Clock:          &coord.RefusedClock{Connection: long, Ahead: math.MinInt64, Since: widestInstant},
-		Growth:         growth,
 		Machine:        reading,
 		Errors:         errs,
 		Alarms:         alarms,
 		Mail:           mail,
+		Files:          files,
 		HarnessReads:   reads,
 		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
@@ -150,16 +150,15 @@ const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyI
 
 // EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it: a node's
 // own row with every runner cell, infra text and server at what its writer keeps, an
-// MCP row with every count, text and note at its most, a model row likewise, a growth
-// row of a full list, a machine row of every volume holding every thing and every
+// MCP row with every count, text and note at its most, a model row likewise, a machine row of every volume holding every thing and every
 // box it may name, a row of the boxes on Kubernetes under every bound a quota has, an
 // error row of every name it may hold and an alarm row of every run. Each text is at
 // exactly its bound AS STORED, so the whole row is held to the sum, under
 // coord.MaxNodeStatusRowBytes; an MCP row past it only by its unlisted keys, which are
 // cut by count.
 //
-// Mutation: raise MaxGrowthSignals to 69, and the growth row is refused
-// (16,606 bytes).
+// Mutation: raise MaxMCPErrorBytes to sixteen kibibytes, and the MCP row is
+// refused.
 func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 	t.Parallel()
 	rows, err := widestRecord(0).Rows()
@@ -187,7 +186,6 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"an MCP error":        {len(read.MCP[0].Error), coord.MaxMCPErrorBytes},
 		"a sit-out's words":   {len(read.Models[0].SittingOut.Said), coord.MaxModelSaidBytes},
 		"a refused clock":     {len(read.Clock.Connection), coord.MaxClockConnectionBytes},
-		"a growth product":    {len(read.Growth.Deprecations[0].Product), coord.MaxGrowthSignalBytes},
 		"an infra address":    {len(read.Infra.Address), coord.MaxInfraText},
 		"a runner cell's fix": {len(read.Runners.Container.Fix), coord.MaxModelSaidBytes},
 		"a volume's mount":    {len(read.Machine.Volumes[0].Mount), coord.MaxMachineNameBytes},
@@ -204,6 +202,8 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"a mail test's name":  {len(read.Mail.Tests[0].Name), coord.MaxMailWordBytes},
 		"a mail test's words": {len(read.Mail.Tests[0].Said), coord.MaxMailSaidBytes},
 		"a mail address":      {len(read.Mail.Address), coord.MaxMailAddressBytes},
+		"an unopened store":   {len(read.Files.Unopened[0].Why), coord.MaxUnopenedWhyBytes},
+		"the unopened stores": {len(read.Files.Unopened), coord.MaxObjectBackends},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])
@@ -490,12 +490,12 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 	t.Parallel()
 	for _, k := range []coord.NodeStatusRowKey{
 		{Class: coord.NodeStatusOwn, Node: "n1"},
-		{Class: coord.NodeStatusGrowth, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMachine, Node: "pod.example.com"},
 		{Class: coord.NodeStatusBoxPods, Node: "pod.example.com"},
 		{Class: coord.NodeStatusErrors, Node: "pod.example.com"},
 		{Class: coord.NodeStatusAlarms, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMail, Node: "pod.example.com"},
+		{Class: coord.NodeStatusFiles, Node: "pod.example.com"},
 		{Class: coord.NodeStatusRefusedClock, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: coord.ConnectionServer("desk", "search")},

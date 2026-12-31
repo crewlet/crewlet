@@ -230,7 +230,8 @@ const (
 // ended; put the engine's note to an agent at work; count a note heard before
 // its turn is over, or delivered before it takes one; leave SIGTERM, pi's
 // shutdown or the engine's silence unheeded; leave the listener behind; end a
-// run on the engine's silence with its work still running.
+// run on the engine's silence with its work still running, or a rest on a note
+// the run can't answer.
 func TestAPiRunAtRestAsksAndNeverOutlivesItsRun(t *testing.T) {
 	t.Parallel()
 	report := func(work string, said string) string {
@@ -268,6 +269,10 @@ func TestAPiRunAtRestAsksAndNeverOutlivesItsRun(t *testing.T) {
 		"a person's note first, and the engine's turned away meanwhile": {nil, `[{"jobs":` + piJobA + `},{"rest":true},{"note":true},
 			{"word":{"do":"say","say":"WORK RUNS","said":1}},{"note":false},{"turn":true},{"rest":true}]`,
 			[]string{piHelperStarted, report(piJobA, "0"), working(piJobA, "0"), `{"rested":"person","listeners":0}`, `{"line":{"given":false}}`, report(piJobA, "0")}},
+		"a person's note that waits as the rest begins": {nil, `[{"jobs":` + piJobA + `},{"note":true},{"rest":true}]`,
+			[]string{piHelperStarted, report(piJobA, "0"), working(piJobA, "0"), `{"rested":"person","listeners":0}`}},
+		"a person's note the run can't answer": {0, `[{"jobs":` + piJobA + `},{"rest":true},{"came":true},{"word":{"do":"end","why":"finished"}}]`,
+			[]string{piHelperStarted, strings.Replace(report(piJobA, "0"), `}}}`, `,"steps_left":0}}}`, 1), `{"closed":true}`, piEnded}},
 		"the last job's end is reported, and the engine heard": {nil, `[{"jobs":` + piJobA + `},{"rest":true},{"jobs":[]},{"tick":1000},
 			{"word":{"do":"say","say":"IT FINISHED","said":1}}]`,
 			[]string{piHelperStarted, report(piJobA, "0"), report(`[]`, "0"), working(`[]`, "0"), `{"line":{"given":true}}`,

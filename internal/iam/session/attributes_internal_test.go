@@ -25,16 +25,16 @@ func TestAttributesOutOfPlaceAreMalformedEvenSigned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lineage := uuid.Must(uuid.NewV7())
+	lineage, keys := uuid.Must(uuid.NewV7()), signer.keys.Get()
 	fixed := Bearer{
-		KeyTag: signer.activeTag, Generation: 1, Lineage: lineage,
+		KeyTag: keys.Active, Generation: 1, Lineage: lineage,
 		Person: "token:ops", StartPosition: 9,
 		AbsoluteExpiresAt: fleettime.StoredDeadline(time.Unix(2_000_000_000, 0).UTC()),
 		IdleExpiresAt:     fleettime.StoredDeadline(time.Unix(2_000_000_000, 0).UTC()),
 	}.payload()
 	signed := func(attrs ...string) string {
 		payload := strings.Join(append([]string{fixed}, attrs...), ".")
-		return payload + "." + sign(signer.keys[signer.activeTag], payload)
+		return payload + "." + sign(keys.ByTag[keys.Active], payload)
 	}
 	for name, value := range map[string]string{
 		"two scopes":           signed(scopeEnrolment, scopeEnrolment),

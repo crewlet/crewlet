@@ -1,7 +1,9 @@
 package connection
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +19,8 @@ import (
 
 var log = logging.Get("module.connection")
 
-// Chat is a connection to the company's chat: the engine shows there that an agent works
+// Chat is a connection to an app that people talk on, whether or not the company named it as
+// its chat: the engine shows there that an agent works
 // ([notify.StatusPoster]), and reads there what was said before ([notify.ThreadReader]).
 //
 // NOTHING OF IT FAILS A TURN. What goes wrong costs the indicator, or a look back, which
@@ -32,6 +35,25 @@ var (
 	_ notify.ThreadReader = (*Chat)(nil)
 )
 
+// Messages are how links to the messages of an app that people talk on are drawn
+// ([module.Chat.Forms]), and none for any other. WHERE THEY ARE MAY BE WHAT THE APP SAID TO AN
+// AGENT, and two agents may be in two workspaces: each place counts once.
+func (c *Connection) Messages(read Lookup) (base string, forms []module.Form) {
+	if c.Module.Jobs.Chat == nil {
+		return "", nil
+	}
+	for _, agent := range slices.Sorted(maps.Keys(c.agents())) {
+		at, own := c.Module.Jobs.Chat.Forms(c.values(read, agent))
+		base = cmp.Or(base, at)
+		for _, form := range own {
+			if !slices.Contains(forms, form) {
+				forms = append(forms, form)
+			}
+		}
+	}
+	return base, forms
+}
+
 // ChatOptions is what a [Chat] sends and reads with.
 type ChatOptions struct {
 	Sender *call.Caller
@@ -40,6 +62,9 @@ type ChatOptions struct {
 	// Agents is who each agent of the company's is at the connection, and false until this
 	// node has read it.
 	Agents func() ([]deliver.Agent, bool)
+
+	// Email says that the company has email, by which people outside it give its agents work.
+	Email bool
 }
 
 // NewChat is the chat that c is a connection to, whose module does that job
@@ -93,8 +118,11 @@ func (c *Chat) send(ctx context.Context, r *module.Request, agent string, args m
 }
 
 // ReadThread implements [notify.ThreadReader], as the agent that was woken in the thread.
+//
+// WHAT ANOTHER OF THE COMPANY'S AGENTS WROTE THERE SAYS NOTHING OF WHOM FOR, in a company with
+// email ([notify.Message.WorkingForUntold]): an outsider's words may be in it, which the app doesn't know.
 func (c *Chat) ReadThread(ctx context.Context, handle, channel, root string) (notify.Transcript, bool) {
-	own, known := c.accounts(handle)
+	own, another, known := c.accounts(handle)
 	if !known {
 		// UNREAD, or the agent would be shown its own words as somebody else's.
 		return notify.Transcript{}, false
@@ -109,7 +137,8 @@ func (c *Chat) ReadThread(ctx context.Context, handle, channel, root string) (no
 	first := notify.Message{}
 	var rest []notify.Message
 	for _, m := range answer.Messages {
-		said := notify.Message{ID: m.ID, SenderID: m.By, SenderName: m.Name, Text: body(m), Own: own(m.By)}
+		said := notify.Message{ID: m.ID, SenderID: m.By, SenderName: m.Name, Text: body(m), Own: own(m.By),
+			WorkingForUntold: c.with.Email && another(m.By)}
 		switch {
 		case m.ID == root:
 			first = said
@@ -124,17 +153,23 @@ func (c *Chat) ReadThread(ctx context.Context, handle, channel, root string) (no
 	return out, true
 }
 
-// accounts tells by which of the accounts in a thread the agent wrote itself, and is false
-// until this node has read who it is there.
-func (c *Chat) accounts(handle string) (own func(account string) bool, known bool) {
+// accounts tells by which of the accounts in a thread the agent wrote itself, and by which another of
+// the company's agents did. It is false until this node has read who it is there.
+func (c *Chat) accounts(handle string) (own, another func(account string) bool, known bool) {
 	agents, read := c.with.Agents()
 	i := slices.IndexFunc(agents, func(a deliver.Agent) bool { return a.Handle == handle })
 	if !read || i < 0 || len(agents[i].IDs) == 0 {
-		return nil, false
+		return nil, nil, false
 	}
-	people := c.of.Module.People
+	people := c.of.Module.KnowsPeople()
 	as := org.PeopleApp{IgnoreCase: people != nil && people.IgnoreCase}
-	return func(account string) bool { return slices.Contains(agents[i].IDs, as.Fold(account)) }, true
+	own = func(account string) bool { return slices.Contains(agents[i].IDs, as.Fold(account)) }
+	another = func(account string) bool {
+		return !own(account) && slices.ContainsFunc(agents, func(a deliver.Agent) bool {
+			return slices.Contains(a.IDs, as.Fold(account))
+		})
+	}
+	return own, another, true
 }
 
 // body is what m says, with the files that came with it by their names: a turn cannot open

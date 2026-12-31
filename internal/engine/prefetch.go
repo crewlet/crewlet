@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -117,7 +119,7 @@ func linkedEntriesOf(ctx context.Context, work taskReads, seat string, item *typ
 // epoch: a prefetch resolved against a revision the turn is not running would
 // surface another company's chart.
 func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
-	task string, ask prefetch.Ask, boundary provenance.Boundary,
+	task string, ask prefetch.Ask, boundary provenance.Boundary, requester string,
 	workingFor *types.WorkingFor, readsAtlas bool, item *types.WorkItem,
 ) prefetch.Blocks {
 	seat := company.Org.AgentSeatByHandle(req.Handle)
@@ -144,7 +146,8 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 		// AND WHICH MESSAGE IN IT WOKE THE TURN, so the block can say which
 		// shown messages were waiting for it
 		// ([prefetch.Blocks.ThreadContextAnswered], workedthrough.go).
-		Message: triggerMessageOf(req.Ask()),
+		Message:   triggerMessageOf(req.Ask()),
+		Requester: requester,
 		// WHOM THIS TURN WORKS FOR, its own carrier, from which its ceiling
 		// is composed: never re-derived from the notification, whose message
 		// keeps its post's carrier across an edit made for somebody else.
@@ -165,7 +168,7 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 	blocks := e.prefetcher(company).Fetch(ctx, r)
 	took := time.Since(began)
 	e.countPrefetch(blocks)
-	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, blocks,
+	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, emailsWoken(req.Events), blocks,
 		began.UTC(), took)
 	return blocks
 }
@@ -186,7 +189,7 @@ func (e *Engine) countPrefetch(b prefetch.Blocks) {
 //
 // Best effort: a turn must not fail because its telemetry could not publish.
 func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
-	agentID, runID, workKey string, b prefetch.Blocks,
+	agentID, runID, workKey string, held executorkeep.EmailHeld, b prefetch.Blocks,
 	startedAt time.Time, took time.Duration,
 ) {
 	if e.backends == nil || e.backends.Queue == nil {
@@ -216,7 +219,7 @@ func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
 	if ev == nil {
 		return
 	}
-	e.publishEvent(ctx, ev, seat.Name)
+	e.publishEvent(ctx, ev, seat.Name, held)
 }
 
 // turnAsk is what a turn was ASKED ([prefetch.Request.Ask]), the text alone of
@@ -359,10 +362,14 @@ func sendersOf(registry *notify.Registry, evs []*events.Event) []prefetch.Subjec
 		seen = map[prefetch.Subject]bool{}
 	)
 	add := func(s prefetch.Subject) {
-		if !s.Valid() || seen[s] {
+		// A NAME IS NO PART OF WHO THEY ARE: an app may give it on one event and
+		// not on the next.
+		who := s
+		who.Name = ""
+		if !s.Valid() || seen[who] {
 			return
 		}
-		seen[s] = true
+		seen[who] = true
 		out = append(out, s)
 	}
 	for _, n := range notificationsIn(evs) {
@@ -397,17 +404,15 @@ func subjectsOf(registry *notify.Registry, ev *types.ExternalNotification) []pre
 func subjectOf(registry *notify.Registry, source, sender string, metadata map[string]string,
 	writer *types.NotificationWriter) prefetch.Subject {
 
-	external := strings.TrimSpace(metadata[notify.ActorField])
-	if external == "" {
-		// Every parser stamps the actor, but an engine-authored
-		// notification has none — the sender field is then all there is.
-		external = strings.TrimSpace(sender)
-	}
+	external := notify.CausedBy(sender, metadata)
 	if writer != nil {
 		return writerSubject(registry, source, sender, external, *writer)
 	}
 	subject := prefetch.Subject{
-		ExternalID: external, Platform: source, Name: strings.TrimSpace(sender),
+		ExternalID: external, Platform: source,
+		// WHAT THE APP CALLS THEM where it says so, else its sender. A LABEL ONLY: a
+		// stranger may go by a colleague's name, so a seat is found by the account below.
+		Name: cmp.Or(strings.TrimSpace(metadata[notify.ActorNameField]), strings.TrimSpace(sender)),
 	}
 	if registry != nil && external != "" {
 		if party, ok := registry.ByExternalID(source, external); ok {

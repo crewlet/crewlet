@@ -337,6 +337,12 @@ type sessionTotals interface {
 	TotalsRestored(version string) bool
 }
 
+// straggler is a decoder whose runner's enforcer stops the run's sub-agents at its cap
+// while the main agent's last request there is still out: how many more those made before
+// their stop landed, none of them an overrun ([sandbox.RequestCount.Straggling]), 0 where
+// the main agent gave no answer within the cap.
+type straggler interface{ straggling() int }
+
 // spendGapper is a decoder that knows where its run's spend could not be read
 // whole: a record it could not read, a read past its bound, a usage it was
 // never handed ([sandbox.Result.SpendGap]). Optional: one that cannot miss any
@@ -807,7 +813,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.MeetTold(), p.System(),
 		p.BaseResult(),
 		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
-		p.MCPConfig(), p.MCPConfigFresh(),
+		p.MCPConfig(), p.MCPConfigFresh(), p.MCPServers(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(), p.SessionAsked(),
 		p.CountRecord(), p.CountRecord() + ".next", p.Over(), p.RunSkillsUnchanged(),
@@ -1708,11 +1714,14 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		unheld    string
 		inFlight  int
 		undecided int
-		gap       types.SpendGap
-		gapWhy    types.SpendGapWhy
-		subagents types.SubagentGap
-		shells    []string
-		more      int
+		// straggling is what the end of a run at rest lets past its cap, the stream's
+		// beside it ([straggler]).
+		straggling = handle.Straggling
+		gap        types.SpendGap
+		gapWhy     types.SpendGapWhy
+		subagents  types.SubagentGap
+		shells     []string
+		more       int
 		// review is [decodedStream.review].
 		review sandbox.Review
 		lost   lostSigns
@@ -1752,7 +1761,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		review = streamed.review
 		window, limits, ended, begun = streamed.window, streamed.limits, streamed.ended, streamed.begun
 		requests, main = streamed.requests, streamed.main
-		unheld, inFlight = streamed.unheld, streamed.inFlight
+		unheld, inFlight, straggling = streamed.unheld, streamed.inFlight, straggling+streamed.straggling
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
 		noneAnswered, told, storeBehind = streamed.noneAnswered, streamed.told, streamed.storeBehind
 		replies = streamed.replies
@@ -1873,12 +1882,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			}
 		}
 	}
-	// AND ONE WHOSE CAPPED RUN RECORDS EACH REQUEST AS IT IS SENT
-	// ([firingsBeside]), counted as its live count and its hook count it; such
-	// a request with no step states no spend, so the spend is judged off the
-	// count before it ([silentZero]).
+	// AND ONE WHOSE BOX RECORDS EACH REQUEST AS IT IS SENT ([firingsBeside]),
+	// counted as its live count and its hook count it; such a request with no
+	// step states no spend, so the spend is judged off the count before it
+	// ([silentZero]).
 	charged := requests
-	if fb, ok := r.harness.(firingsBeside); ok && handle.TurnCap > 0 {
+	if fb, ok := r.harness.(firingsBeside); ok {
 		got, reason, err := collectedFirings(ctx, box, fb, sandbox.RequestCount{Requests: requests, Main: main,
 			InFlight: inFlight, Undecided: undecided})
 		if err != nil {
@@ -1887,7 +1896,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if reason != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: reason})
-			if unheld == "" {
+			if handle.TurnCap > 0 && unheld == "" {
 				unheld = uncountedCap(handle.TurnCap, reason)
 			}
 		}
@@ -2263,6 +2272,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	if handle.InPasses {
 		count, unheld, doubted = turn, turnUnheld, 0
 	}
+	count.Straggling = straggling
 	result.RoundCapped = result.StoppedAtCap
 	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the run's cap was
 	// not held (unheld, above), and the transcript says the count is unknown.
@@ -2336,17 +2346,17 @@ type capJudgment struct {
 
 // capVerdict is the one verdict on a run whose count shows more model
 // requests than the cap its launch handed it ([sandbox.RunHandle.TurnCap]),
-// past false for a run within it or with none. THE ENGINE'S CAP over THE
-// ENGINE'S COUNT, off the stream ([Decoder.Requests]) or the record, store or
-// firings that replace it, never what the box says of either: the count bounds
-// a harness whose own enforcer died or ignored its cap, never a shell that
-// rewrites what it counts (docs/concepts/code-sandbox.md, "What ends a run").
-// A run past it is NEVER A SUCCESS: past by no more than its runner's
-// in-flight requests ([Decoder.InFlight]), with its enforcer's stop in its
-// stream (stopped), it collects as stopped at its cap; else as past it
+// past false for a run within it or with none ([sandbox.RequestCount.Within]).
+// THE ENGINE'S CAP over THE ENGINE'S COUNT, off the stream ([Decoder.Requests])
+// or the record, store or firings that replace it, never what the box says of
+// either: the count bounds a harness whose own enforcer died or ignored its cap,
+// never a shell that rewrites what it counts (docs/concepts/code-sandbox.md,
+// "What ends a run"). A run past it is NEVER A SUCCESS: past by no more than its
+// runner's in-flight requests ([Decoder.InFlight]), with its enforcer's stop in
+// its stream (stopped), it collects as stopped at its cap; else as past it
 // ([sandbox.RequestCount.Exceeds], the launching node's watch's predicate too).
 func capVerdict(turnCap int, count sandbox.RequestCount, stopped bool) (capJudgment, bool) {
-	if turnCap <= 0 || count.Requests <= turnCap {
+	if count.Within(turnCap) {
 		return capJudgment{}, false
 	}
 	if stopped && !count.Exceeds(turnCap) {
@@ -2791,6 +2801,8 @@ type decodedStream struct {
 	// unheld is why what holds the run to its cap never ran
 	// ([enforcerReporter]), "" where it ran.
 	unheld string
+	// straggling is the stream's ([straggler]).
+	straggling int
 	// inFlight is the requests the runner's enforcer cannot stop
 	// ([Decoder.InFlight]); undecided the skipped lines that may hold a
 	// request the count could not read ([Decoder.Undecided]).
@@ -2836,11 +2848,33 @@ type decodedStream struct {
 // to read and the bound it was past. The line itself is not held: a stand-in
 // reads it again from the same open ([streamLast.resultLine]).
 type streamLast struct {
+	lineAt
+	seed  maphash.Seed
+	bound int
+	// end is the line the run ended on ([streamLast.settle]).
+	end lineAt
+}
+
+// lineAt is where a line stood, with its bytes' hash or the size of one too long to read.
+type lineAt struct {
 	off, n  int64
 	sum     uint64
-	seed    maphash.Seed
 	skipped int64
-	bound   int
+}
+
+// endPasser is a decoder whose stream may go on past the line its run ended on: whether
+// the newest line is such an end, or ends what came after one ([streamLast]). OPTIONAL.
+type endPasser interface{ atEnd() (ended, passed bool) }
+
+// settle keeps the last line as the one the run ended on, or has that one back in place
+// of a last line of what the stream went on to.
+func (l *streamLast) settle(ended, passed bool) {
+	switch {
+	case ended:
+		l.end = l.lineAt
+	case passed:
+		l.lineAt = l.end
+	}
 }
 
 // mark makes line, from off in the stream, the last line.

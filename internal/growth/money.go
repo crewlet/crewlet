@@ -74,36 +74,6 @@ func FormatAmount(micros int64, digits int) (string, error) {
 	return fmt.Sprintf("%s%d.%0*d", sign, whole, digits, f), nil
 }
 
-// FromMinor is an amount in a currency's minor units (cents, yen) in micros,
-// for a currency with digits minor digits. Overflow is an error.
-func FromMinor(minor int64, digits int) (int64, error) {
-	if digits < 0 || digits > 6 {
-		return 0, ErrDigits
-	}
-	scale := pow10(6 - digits)
-	if minor > (1<<63-1)/scale || minor < -(1<<63-1)/scale {
-		return 0, fmt.Errorf("%w: %d minor units overflow", ErrAmount, minor)
-	}
-	return minor * scale, nil
-}
-
-// ToMinor is micros in a currency's minor units, rounded down: the amount a
-// vendor that counts in minor units is sent, never more than was allowed.
-func ToMinor(micros int64, digits int) (int64, error) {
-	if digits < 0 || digits > 6 {
-		return 0, ErrDigits
-	}
-	return floorDiv(micros, pow10(6-digits)), nil
-}
-
-func floorDiv(a, b int64) int64 {
-	q := a / b
-	if (a%b != 0) && ((a < 0) != (b < 0)) {
-		q--
-	}
-	return q
-}
-
 // currencyCode is an ISO 4217 alphabetic code's shape.
 var currencyCode = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Z]{3}$`) })
 

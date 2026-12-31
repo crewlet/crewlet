@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -145,7 +146,7 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 	held, err := l.standing.SessionStanding(ctx, raw)
 	switch {
 	case err != nil:
-		log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
 			"error", err)
 		return iam.Principal{}, iam.Unknown
 	case !held.Live(l.guard.sessionClock()):
@@ -159,7 +160,7 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 		// FRESHNESS here, by the session table's two facts: a person's
 		// session meets them in the table below, and this one meets none.
 		if held.Vouch.Lag > statelog.StallGrace || held.Vouch.Deferred {
-			log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
+			log.Log(ctx, logging.UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
 				"lag", held.Vouch.Lag, "unread_record", held.Vouch.Deferred)
 			return iam.Principal{}, iam.Unknown
 		}
@@ -174,7 +175,7 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 	switch v.Answer(need) {
 	case session.AnswerServe:
 	case session.AnswerUnavailable:
-		log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
 			"row", string(v.Row), "detail", v.Detail, "error", errText(v.Err))
 		return iam.Principal{}, iam.Unknown
 	default:
@@ -189,7 +190,7 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 	switch binding.Answer() {
 	case session.AnswerServe:
 	case session.AnswerUnavailable:
-		log.Log(ctx, UnreadLevel(ctx), "api_lineage_seat_unavailable", "lineage", name,
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_lineage_seat_unavailable", "lineage", name,
 			"seat", v.Person.Seat, "detail", binding.Detail, "error", errText(binding.Err))
 		return iam.Principal{}, iam.Unknown
 	default:
@@ -209,7 +210,7 @@ func (l *Lineages) machineToken(ctx context.Context, name string) (iam.Principal
 	// which the request that minted the ticket proved — see [TokenDirectory].
 	row, err := t.directory.MachineToken(ctx, credential.Token{ID: id})
 	if err != nil {
-		log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
 			"error", err)
 		return iam.Principal{}, iam.Unknown
 	}
@@ -217,7 +218,7 @@ func (l *Lineages) machineToken(ctx context.Context, name string) (iam.Principal
 	switch check.Answer {
 	case credential.TokenValid:
 	case credential.TokenUnknown:
-		log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
+		log.Log(ctx, logging.UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
 			"detail", check.Detail)
 		return iam.Principal{}, iam.Unknown
 	default:

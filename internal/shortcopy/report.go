@@ -3,6 +3,7 @@ package shortcopy
 import (
 	"cmp"
 	"maps"
+	"path/filepath"
 	"slices"
 	"time"
 )
@@ -15,8 +16,24 @@ const unclearFor = 5 * settledFor
 // SetAside is the old blocks of a copy that this member took anew.
 type SetAside struct {
 	Stream, Dir string
-	// Goes is the earliest they are removed ([keepFor]).
+	// Goes is the earliest they are removed ([keepFor]). Zero where nobody does but a person ([OldBlocks]).
 	Goes time.Time
+}
+
+// OldBlocks is [Watch.SetAside] of a node that runs alone, by its files: all that is set aside but what whole copies held.
+//
+// WITHOUT A DATE. No look there finds a stream's copies whole, and where the fleet was lost during a refill the new copy holds less
+// than the old blocks do. So they stay, one that was never finished or can't be read too, until a person removes them.
+func OldBlocks(storeDir string) []SetAside {
+	dirs, _ := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
+	untold, _ := untoldIn(storeDir)
+	var out []SetAside
+	for _, dir := range dirs {
+		if !slices.ContainsFunc(untold, func(a *aside) bool { return a.dir == dir }) {
+			out = append(out, SetAside{Stream: filepath.Base(filepath.Dir(dir)), Dir: dir})
+		}
+	}
+	return out
 }
 
 // Uncompared is this member's own copy of a stream where nobody could tell for [unclearFor] whether it is whole.
@@ -83,7 +100,8 @@ func (r *record) untolds(now time.Time) {
 		_, short := reported[of.stream]
 		mine := r.own[of.stream]
 		unnamed := len(mine.members) == 1 && mine.copies > 1
-		return short || r.proofs[of].stands() || !unnamed && !slices.Contains(mine.members, of.against)
+		return short || r.proofs[of.pair][of.against].stands() || !unnamed && !slices.Contains(mine.members, of.against) ||
+			mine.dropsOnAcks && r.doubtOf(of.stream, r.self) == doubtNone // Another one vouched for it.
 	})
 	if !r.runs[r.self].crashed {
 		return
@@ -94,17 +112,19 @@ func (r *record) untolds(now time.Time) {
 		}
 		for _, member := range mine.members {
 			of := versus{pair{stream, r.self}, member}
-			if _, seen := r.untold[of]; !seen && member != r.self && !r.proofs[of].stands() {
+			told := r.proofs[of.pair][of.against].stands() || mine.dropsOnAcks && r.doubtOf(stream, r.self) == doubtNone
+			if _, seen := r.untold[of]; !seen && member != r.self && !told {
 				r.untold[of] = now
 			}
 		}
 	}
 }
 
-// uncomparedSince is what [Watch.Uncompared] says at now, but of no copy that is no longer written, which stream_writes_stopped tells of.
+// uncomparedSince is what [Watch.Uncompared] says at now, but of no copy that a closer look has proven whole since the last look, and of
+// none that is no longer written, which stream_writes_stopped tells of.
 func (r *record) uncomparedSince(now time.Time) (out []Uncompared) {
 	for of, since := range r.untold {
-		if now.Sub(since) >= unclearFor && r.own[of.stream].writes != writingStopped {
+		if now.Sub(since) >= unclearFor && !r.proofs[of.pair][of.against].stands() && r.own[of.stream].writes != writingStopped {
 			out = append(out, Uncompared{Stream: of.stream, Beside: r.names.of(of.against), Since: since, Why: r.whyUnclear(of.stream, of.against, now)})
 		}
 	}
@@ -114,8 +134,33 @@ func (r *record) uncomparedSince(now time.Time) (out []Uncompared) {
 	return out
 }
 
-// whyUnclear is what keeps this member's copy of stream from being held against member's.
+// whyUnclear is what keeps this member's copy of stream from being held against member's, or from being proven by it.
 func (r *record) whyUnclear(stream string, member peerID, now time.Time) string {
+	why := r.whyGone(stream, member, now)
+	switch {
+	case why != "":
+		return why
+	case !r.own[stream].dropsOnAcks:
+		return "no look could tell yet"
+	case r.doubtOf(stream, member) == doubtShort:
+		return r.names.member(member) + "'s copy was found short itself"
+	case r.doubtOf(stream, member) == doubtCrashed:
+		for _, m := range slices.Sorted(slices.Values(r.groups[stream])) {
+			if why = r.whyGone(stream, m, now); why != "" && m != r.self {
+				return why + ", and may hold what the copies that are there have lost"
+			}
+		}
+		for _, m := range slices.Sorted(slices.Values(r.groups[stream])) {
+			if m != r.self && r.lacks(stream, m) {
+				return r.names.member(m) + "'s copy was found short, and none is proven before that one is refilled"
+			}
+		}
+	}
+	return "it is not proven whole yet, which clears by itself once the mail lets up, or a disk or the network between the nodes is slow"
+}
+
+// whyGone is why member's copy of stream can't be looked at ([record.there]), or nothing where it can.
+func (r *record) whyGone(stream string, member peerID, now time.Time) string {
 	switch said := r.said[member]; {
 	case r.away(member, now) && now.Sub(said.at) > 2*lookEvery:
 		return r.names.member(member) + " is stopped or can't be reached"
@@ -123,8 +168,6 @@ func (r *record) whyUnclear(stream string, member peerID, now time.Time) string 
 		return r.names.member(member) + "'s broker switched its streams off"
 	case said.copies[stream].writes == writingStopped:
 		return r.names.member(member) + "'s broker no longer writes its copy"
-	case r.own[stream].dropsOnAcks:
-		return "mail is read there too fast for the looks to tell, or a disk or the network between the nodes is slow"
 	}
-	return "no look could tell yet"
+	return ""
 }

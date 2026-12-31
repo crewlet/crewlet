@@ -1,6 +1,6 @@
 // Package mailtext reads what every part of the engine's email has to read alike of a message:
-// its header lines, its addresses, its character sets, the links in its text, and what of a text
-// a person sees.
+// its header lines, its addresses, its character sets, the links in its text, what of a text
+// a person sees, and the codes in which mail servers say why they did not take it.
 //
 // ONE READER, because two that disagree are a hole. One part proves who wrote a
 // message, another counts what that writer sent, a third answers them. A line that
@@ -18,6 +18,8 @@
 // [MaxHeader] bytes, since checking a signature takes time that grows with them.
 // [SplitHeader] hands out the same lines byte for byte, which is what a signature is over.
 //
+// What the engine writes into a line of its own is [OneLine] of it.
+//
 // # Addresses
 //
 // An [Address] is a name of letters, digits and the signs RFC 5321 allows without
@@ -27,7 +29,8 @@
 // address look like another. The domain is kept in lower case. The name keeps its
 // case, which some servers mind when they are written to; [Address.Key] is what two
 // spellings of one address have in common, and what the engine counts by. [Registered] is
-// the domain whose owner has the names below it too.
+// the domain whose owner has the names below it too. A line with one that is refused is refused
+// whole, and of a broken line of receivers [LastAddress] says whom it ends in.
 //
 // # Character sets
 //
@@ -47,6 +50,23 @@
 // # What a person sees
 //
 // An agent writes down what it read, and not the JSON or the page that it came in. So whoever
-// looks for its words in what a program answered reads that by [Shown]. [IsUnseen] are the signs
-// that no program shows, and [IsNeeded] the ones among them that stand there for a reason.
+// looks for its words in what a program answered reads that by [Shown]. Which signs nobody sees, and
+// where a text needs one all the same, is internal/unseen's to say.
+//
+// # The engine's own remarks
+//
+// In a copy of an email, and in a question about one, the engine says something of its own beside words
+// of others. It stands between [MarkOpen] and [MarkShut], and those words are [Unmarked].
+//
+// # The words of an agent's email
+//
+// They have one form from the start, the subject that of [OneLine] and the text that of
+// [PlainText]. The rules for what must not leave, the check, the book and the finished email all have
+// them in it: two that each clean a text in a way of their own would read two texts.
+//
+// # Status codes
+//
+// A mail server that refuses a message, and the notice of one that could not deliver it, say
+// why in the same codes (RFC 3463), which [CutStatus] reads. [FailureOf] is the little of them
+// that the engine goes by: many a server gives a code that means something else, or none.
 package mailtext

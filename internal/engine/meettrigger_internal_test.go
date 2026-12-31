@@ -40,7 +40,7 @@ func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
 	if login, _ := credentialRequesterOf(evs, evs, nil, "swe"); login != "" {
 		t.Errorf("a meet's message is a credential's, %q", login)
 	}
-	if got := workingForIn(evs); got != carrier {
+	if got := workingForIn(evs, "swe"); got != carrier {
 		t.Errorf("it is worked for %+v, want the caller's carrier", got)
 	}
 	if got, basis := workItemOfEvent(ev); got == nil || *got != *item || basis != types.BasisCalledBy {
@@ -122,7 +122,7 @@ func TestWhatAPersonSaysInAMeetIsTheirsForItsCallersWork(t *testing.T) {
 			t.Errorf("%s's message is asked by seat %q, login %q with apps %v; want %q, %q and none", tc.from, got, login,
 				apps, tc.seat, tc.open)
 		}
-		if got := workingForIn(evs); got != carrier {
+		if got := workingForIn(evs, "swe"); got != carrier {
 			t.Errorf("%s's message is worked for %+v, want the caller's carrier", tc.from, got)
 		}
 		if got, basis := workItemOfEvent(ev); got == nil || *got != *item || basis != types.BasisCalledBy {

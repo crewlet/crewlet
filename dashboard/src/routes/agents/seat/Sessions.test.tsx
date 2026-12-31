@@ -128,6 +128,30 @@ test("a session's row reads what it was asked as words, how it ended and its har
   expect(when.getAttribute("title")).toMatch(/2026/);
 });
 
+// WITHHELD IS NOT MISSING: what a turn that held an email was asked is not sent
+// to who may not read it, and the row says so rather than that nobody recorded
+// it. To who may read it, a turn that nobody recorded an ask of says just that.
+// Mutation: say the same of all, or go by the turn's emails alone.
+test("a session out of an email says that what it was asked is not shown", () => {
+  for (const [emails, withheld, said] of [
+    ["email", true, "What it was asked is not shown."],
+    ["email", false, "Nothing it was asked was recorded."],
+    [undefined, true, "Nothing it was asked was recorded."],
+  ] as const) {
+    render(
+      <Router>
+        <SessionSummary
+          row={session({ ask_excerpt: "", ...(emails ? { emails } : {}) })}
+          withheld={withheld}
+          now={NOW}
+        />
+      </Router>,
+    );
+    expect(screen.getByText(said), `${emails}, ${withheld}`).toBeTruthy();
+    cleanup();
+  }
+});
+
 // A TURN WITH NO ENDING HAS NOT ENDED — it runs, or its end was lost and the
 // engine has yet to say so — and an outcome drawn for it would be one nobody
 // recorded.
@@ -547,14 +571,14 @@ test("a reply owed on several surfaces names every one", () => {
   const owed = {
     outcome: "completed" as const,
     delivered_to: "chatlet",
-    delivered_also: ["jira", "github"],
+    delivered_also: ["desk", "github"],
   };
   const { unmount } = render(
     <Router>
       <SessionAccount row={session({ ending: { ...owed, delivered: true } })} />
     </Router>,
   );
-  expect(screen.getByText("Its reply was delivered on chatlet, jira and github.")).toBeTruthy();
+  expect(screen.getByText("Its reply was delivered on chatlet, desk and github.")).toBeTruthy();
   unmount();
 
   render(
@@ -563,7 +587,7 @@ test("a reply owed on several surfaces names every one", () => {
     </Router>,
   );
   expect(
-    screen.getByText("Its reply did not reach each party waiting on chatlet, jira and github."),
+    screen.getByText("Its reply did not reach each party waiting on chatlet, desk and github."),
   ).toBeTruthy();
 });
 

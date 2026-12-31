@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -76,6 +77,13 @@ func TestEveryFormOfAnAnswerIsToldAgainInItsOwnWords(t *testing.T) {
 			asked: Asked{Question: question, By: "founder", Held: held(sandbox.HeldOnce, &ledgerCommit{marked: true})},
 			says:  []string{"founder allowed it this once.", "may have taken effect"},
 			never: []string{"ALREADY RAN", "was not made"}},
+		"a call denied with a note": {asked: Asked{Question: question, Chosen: "Chosen option: Deny (`deny`).", Answer: "Ask me on Monday.",
+			By: "founder", ByKind: iam.ActorHuman, Held: held(sandbox.HeldDeny, &ledgerCommit{})},
+			says: []string{"founder denied it.", "They said: Ask me on Monday."}, never: []string{"Chosen option"}},
+		"a step allowed": {asked: Asked{Question: "May cto run `make`?", Chosen: "Chosen option: Allow once (`once`).", By: "founder"},
+			says: []string{"founder answered: Chosen option: Allow once (`once`)."}},
+		"a step allowed with a note": {asked: Asked{Question: "May cto run `make`?", Chosen: "Chosen option: Allow once (`once`).",
+			Answer: "Not twice.", By: "founder"}, says: []string{"founder answered: Chosen option: Allow once (`once`).\n\nNot twice."}},
 		"a call made, its result opened again": {
 			asked:  Asked{Question: question, By: "founder", Held: held(sandbox.HeldAlways, &ledgerCommit{})},
 			result: &sandbox.HeldResult{Output: "closed #7"},
@@ -113,6 +121,12 @@ func TestEveryFormOfAnAnswerIsToldAgainInItsOwnWords(t *testing.T) {
 			lead := asked.lead()
 			if lead == nil || lead.Kind != sandbox.LeadKindAnswer || lead.Answer == nil {
 				t.Fatalf("the answer's lead is %+v, want an answer lead", lead)
+			}
+			if lead.Answer.Chosen != asked.Chosen || lead.Answer.Words != asked.Answer {
+				t.Errorf("the lead keeps the choice %q and the words %q, want %q and %q", lead.Answer.Chosen, lead.Answer.Words, asked.Chosen, asked.Answer)
+			}
+			if lead.Answer.By != asked.By || lead.Answer.ByKind != asked.ByKind {
+				t.Errorf("the lead says that %q gave it, which is %q, want %q and %q", lead.Answer.By, lead.Answer.ByKind, asked.By, asked.ByKind)
 			}
 			told := answerAgain(lead.Kind, *lead.Answer, tc.result, answerAt{}, provenance.NewBoundary())
 			for _, want := range tc.says {

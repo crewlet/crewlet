@@ -28,7 +28,7 @@ type Question struct {
 
 // Answer is what a model said to a [Question].
 type Answer struct {
-	// Look is who answered, and the word. Its Prompt is set here and not by the [Ask].
+	// Look is who answered, and the word.
 	Look email.Look
 	// Quote is the sentence that the model objects to, in the model's own spelling.
 	Quote string `untrusted:"fence"`
@@ -38,11 +38,10 @@ type Answer struct {
 // is: whether that is an answer is judged here.
 type Ask func(ctx context.Context, q Question) (Answer, error)
 
-// put asks one question of the prompt called version. THE ONE PLACE WHERE AN ANSWER BECOMES
-// A WORD: with an error, or with anything the question did not offer, the look has none.
-func put(ctx context.Context, ask Ask, q Question, version string) (Answer, error) {
+// put asks one question. THE ONE PLACE WHERE AN ANSWER BECOMES A WORD: with an error, or with
+// anything the question did not offer, the look has none.
+func put(ctx context.Context, ask Ask, q Question) (Answer, error) {
 	a, err := ask(ctx, q)
-	a.Look.Prompt = version
 	if err == nil && !slices.Contains(q.Words, a.Look.Word) {
 		err = ErrNoWord
 	}

@@ -29,20 +29,25 @@ func searchCorpus(t *testing.T, docs map[string][2]string) *doclet.Searcher {
 func searchStore(t *testing.T, docs map[string][2]string) (*doclet.Searcher, *store.DB) {
 	t.Helper()
 	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
-	estate := storetest.ReplicatedDB(t, db.Replicated())
 	for id, doc := range docs {
-		if _, err := estate.SQL().ExecContext(t.Context(), `
-			INSERT INTO pages_heads (id, container, parent_id, title, title_norm, body,
-			                         status, author, edit_version, created_at,
-			                         updated_at, version, scoped_through, document)
-			VALUES (?, ?, '', ?, lower(?), ?, 'published', '', 1, 0, 0, 1, 0, '{}')`,
-			id, doc[0], doc[1], doc[1], "how we deploy: "+doc[1]); err != nil {
-			t.Fatalf("insert page %s: %v", id, err)
-		}
+		insertPage(t, db, id, doc[0], doc[1])
 	}
 	return doclet.NewSearcher(doclet.SearcherOptions{
 		Index: sweptIndex(t, db), SkillsContainer: func() string { return "SKILLS" },
 	}), db
+}
+
+// insertPage has db hold a published page.
+func insertPage(t *testing.T, db *store.DB, id, container, title string) {
+	t.Helper()
+	if _, err := storetest.ReplicatedDB(t, db.Replicated()).SQL().ExecContext(t.Context(), `
+		INSERT INTO pages_heads (id, container, parent_id, title, title_norm, body,
+		                         status, author, edit_version, created_at,
+		                         updated_at, version, scoped_through, document)
+		VALUES (?, ?, '', ?, lower(?), ?, 'published', '', 1, 0, 0, 1, 0, '{}')`,
+		id, container, title, title, "how we deploy: "+title); err != nil {
+		t.Fatalf("insert page %s: %v", id, err)
+	}
 }
 
 // sweptIndex is an index over db that has finished its first pass, before which a
@@ -174,5 +179,41 @@ func TestASearchThatRanAnswersTheSameEitherWay(t *testing.T) {
 	}
 	if got := s.Search(t.Context(), q); !reflect.DeepEqual(got, answered) || len(got.Hits) != 5 {
 		t.Fatalf("searched %+v, want what Answer answered %+v", got, answered)
+	}
+}
+
+// THE SEARCH IS OPEN ONCE THE PAGES ARE INDEXED, whatever is left to do for the work items, of which it reads none: a node says until
+// then that it is still building, and the dashboard's search is refused for it.
+//
+// Mutation: ask the index for every corpus it covers.
+func TestThePageSearchWaitsForNoWorkItem(t *testing.T) {
+	t.Parallel()
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	t.Cleanup(func() { _ = db.Close() })
+	insertPage(t, db, "eng-00", "ENG", "Deploy runbook")
+	if _, err := storetest.ReplicatedDB(t, db.Replicated()).SQL().ExecContext(t.Context(), `
+		INSERT INTO tracker_tasks (id, key, project_key, root_id, type, title, status, status_group, priority, rank, document,
+		                           version, created_at, updated_at)
+		VALUES ('t.one', 'ENG-1', 'ENG', 't.one', 'task', 'Deploy on Friday', 'todo', 'not_started', 'low', 'a0', '{}', 1, 0, 0)`); err != nil {
+		t.Fatalf("insert the work item: %v", err)
+	}
+	index := search.NewIndexer(db, db.Replicated().Reader())
+	s := doclet.NewSearcher(doclet.SearcherOptions{Index: index})
+	if !s.Building(t.Context()) {
+		t.Fatal("an index that was never swept says that it is built")
+	}
+	for !index.ReadyFor(string(search.SourcePage)) {
+		if _, err := index.Sweep(t.Context()); err != nil {
+			t.Fatalf("index sweep: %v", err)
+		}
+	}
+	if index.ReadyFor(string(search.SourceTask)) {
+		t.Fatal("the premise: the first lap over the work items is over as soon as the one over the pages")
+	}
+	if s.Building(t.Context()) {
+		t.Error("every page is indexed, and the search waits for the work items")
+	}
+	if answer := s.Search(t.Context(), knowledge.Query{Text: "deploy", Limit: 5}); len(answer.Hits) != 1 || !answer.Coverage.Complete {
+		t.Errorf("answered %+v, want the page, and that every page was searched", answer)
 	}
 }

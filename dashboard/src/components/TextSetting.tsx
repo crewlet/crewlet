@@ -15,6 +15,7 @@ import type { ReactNode } from "react";
 import { SettingEditor } from "~/components/SettingEditor.tsx";
 import type { SettingRow } from "~/contract/settings.ts";
 import {
+  choiceDraft,
   draftTarget,
   openDraft,
   sameValue,
@@ -50,6 +51,8 @@ export function TextSetting({
   offWords = "Off",
   valueWords = "Another space",
   hint,
+  applied,
+  choiceHints = {},
   placeholder,
   choices,
   switchWords = { on: "On", off: "Off" },
@@ -71,6 +74,10 @@ export function TextSetting({
   valueWords?: string;
   /** A short line under the field, where the control alone does not say what the value does. */
   hint?: string;
+  /** What the save's toast says once this node applied it, in place of saying only that. */
+  applied?: string;
+  /** What a value of a `choice` does, by the value, for one whose name alone does not say. */
+  choiceHints?: Readonly<Record<string, string>>;
   /** What an empty text field shows. */
   placeholder?: string;
   /** Values a list offers to pick from, beside what is typed: the spaces there are. */
@@ -115,8 +122,13 @@ export function TextSetting({
         open: () => {
           const draft = openDraft(row);
           // A FIELD WITH NO CHOICE OF MODES opens on its text, empty for the
-          // default.
-          if (draft.mode === "default" && !row.has_off && row.kind !== "switch") {
+          // default. A choice opens on its default, which is one of its own.
+          if (
+            draft.mode === "default" &&
+            !row.has_off &&
+            row.kind !== "switch" &&
+            row.kind !== "choice"
+          ) {
             return { mode: "value", value: row.kind === "containers" ? [] : "" };
           }
           return draft;
@@ -137,6 +149,7 @@ export function TextSetting({
           ),
         served: (target) => settingServed(row, target),
         hint,
+        applied,
         field: ({ id, describedBy, state, set, error, busy }) => {
           switch (row.kind) {
             case "zone":
@@ -169,14 +182,13 @@ export function TextSetting({
                   aria-describedby={describedBy}
                   disabled={busy}
                   error={error}
-                  value={state.mode === "value" ? String(state.value) : ""}
-                  options={[
-                    { value: "", label: `Default (${defaultWords})` },
-                    ...(row.choices ?? []).map((c) => ({ value: c.value, label: c.title })),
-                  ]}
-                  onChange={(next) =>
-                    set(next === "" ? { mode: "default" } : { mode: "value", value: String(next) })
-                  }
+                  value={String(state.mode === "value" ? state.value : row.default)}
+                  options={(row.choices ?? []).map((c) => ({
+                    value: c.value,
+                    label: c.value === row.default ? `${c.title} (default)` : c.title,
+                    ...(choiceHints[c.value] ? { description: choiceHints[c.value] } : {}),
+                  }))}
+                  onChange={(next) => set(choiceDraft(row, String(next)))}
                 />
               );
             case "containers":

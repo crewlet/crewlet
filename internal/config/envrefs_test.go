@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -27,10 +28,10 @@ providers:
       auth: {mode: api-key, api_key: sk-a-literal-key}
       env: {ROTATED_KEY: "${ROTATED_KEY}"}
 integrations:
-  jira:
-    url: https://jira.example.com
-    webhook_secret: "${JIRA_HOOK}"
-    token: "${JIRA_TOKEN}"
+  ssh:
+    provisioning:
+      certificate_authority: "${SSH_CA}"
+      next_certificate_authority: "${SSH_CA_NEXT}"
 mcp_servers:
   - name: notion
     command: notion-mcp
@@ -42,11 +43,8 @@ roles:
     llm: zulu
     mcp_env:
       notion: {NOTION_TOKEN: "${NOTION_TOKEN}"}
-    integrations:
-      slack:
-        enabled: false
-        bot_token: "${SLACK_BOT_TOKEN_CEO}"
-        signing_secret: "${SLACK_SIGNING_CEO}"
+    sandbox:
+      env: {REGISTRY_TOKEN: "${REGISTRY_TOKEN_CEO}"}
 `
 
 func referenceCompany(t *testing.T) *Company {
@@ -66,13 +64,12 @@ func TestEveryReferenceIsReportedAtItsOwnPath(t *testing.T) {
 	t.Parallel()
 	got := References(referenceCompany(t))
 	want := []Reference{
-		{Path: "integrations.jira.token", Name: "JIRA_TOKEN"},
-		{Path: "integrations.jira.webhook_secret", Name: "JIRA_HOOK"},
+		{Path: "integrations.ssh.provisioning.certificate_authority", Name: "SSH_CA"},
+		{Path: "integrations.ssh.provisioning.next_certificate_authority", Name: "SSH_CA_NEXT"},
 		{Path: "mcp_servers[0].env.NOTION_TOKEN", Name: "NOTION_TOKEN"},
 		{Path: "providers.llm.zulu.env.ROTATED_KEY", Name: "ROTATED_KEY"},
-		{Path: "roles[0].integrations.slack.bot_token", Name: "SLACK_BOT_TOKEN_CEO"},
-		{Path: "roles[0].integrations.slack.signing_secret", Name: "SLACK_SIGNING_CEO"},
 		{Path: "roles[0].mcp_env.notion.NOTION_TOKEN", Name: "NOTION_TOKEN"},
+		{Path: "roles[0].sandbox.env.REGISTRY_TOKEN", Name: "REGISTRY_TOKEN_CEO"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("References mismatch\n got %v\nwant %v", got, want)
@@ -88,6 +85,18 @@ func TestALiteralIsNotAReference(t *testing.T) {
 		if strings.HasPrefix(ref.Path, "providers.llm.zulu.auth.api_key") {
 			t.Errorf("a literal api key was reported as a reference to %q", ref.Name)
 		}
+	}
+}
+
+// EACH NAME THAT IS ASKED ABOUT COMES WITH EVERY PATH THAT READS IT, in their order; one that nothing reads isn't there.
+//
+// Mutations: answer for names that nobody asked about; keep one path of each.
+func TestEachNameComesWithWhateverReadsIt(t *testing.T) {
+	t.Parallel()
+	refs := []Reference{{Path: "a.key", Name: "KEY"}, {Path: "b", Name: "OTHER"}, {Path: "c", Name: "KEY"}}
+	want := map[string][]string{"KEY": {"a.key", "c"}}
+	if got := ReadBy(refs, []string{"KEY", "NOBODYS"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("they are read by %v, want %v", got, want)
 	}
 }
 

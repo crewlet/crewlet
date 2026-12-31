@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -86,6 +87,32 @@ func TestAPageWakeFencesWhatSomebodyWrote(t *testing.T) {
 	}
 }
 
+// A BURST KEEPS THE NOTE OF EACH SAVE, which its writer wrote once and no later update has.
+//
+// Mutation: say of a save's note that it is the whole text, which comes again ([notify.BodyWholeField]).
+func TestABurstKeepsTheNoteOfEachSave(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	page := r.write(author("jane"), doclet.NewPage{Title: "Runbook", Body: "prose", Watchers: []string{"carla"}})
+	notes := []string{"Step 3 needs the new key.", "And step 4 goes."}
+	burst := make([]types.ExternalNotification, len(notes))
+	for i, note := range notes {
+		if _, err := r.store.SavePage(t.Context(), author("jane"), page.Page.ID,
+			doclet.Save{BaseVersion: page.Page.Version + i, Body: ptr("steps, without: " + note), Message: note}); err != nil {
+			t.Fatalf("save: %v", err)
+		}
+		in := r.route(r.lastRecord(), nil)[0].Inbound
+		burst[i] = types.ExternalNotification{NotificationSource: in.Source, SourceEventType: in.EventType, Sender: in.Sender,
+			Body: in.Body, SalientBody: &in.Body, Metadata: in.Metadata}
+	}
+	merged, ok := notify.Coalesce(notify.NewPrompts(doclet.Prompt{}), burst, nil)
+	for _, note := range notes {
+		if !ok || !strings.Contains(merged.Body, note) || !strings.Contains(*merged.SalientBody, note) {
+			t.Errorf("a burst (merged: %t) doesn't have %q, in what the turn reads or in what it is asked:\n%s", ok, note, merged.Body)
+		}
+	}
+}
+
 // chart is a registry answering the knowledge base's source by handle, as the
 // engine's own does, with jane a person and everybody else an agent.
 func chart(t *testing.T, handles ...string) *notify.Registry {
@@ -99,5 +126,5 @@ func chart(t *testing.T, handles ...string) *notify.Registry {
 		o.Roles = append(o.Roles, role)
 	}
 	o.Normalize()
-	return notify.NewRegistry(o, nil, doclet.Source)
+	return notify.NewRegistry(o, doclet.Source)
 }

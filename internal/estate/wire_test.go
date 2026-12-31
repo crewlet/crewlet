@@ -61,6 +61,9 @@ var carriedByServer = map[string]string{
 
 	"worklet.PlaceResult.Unplaced": "carried beside the result as a wire error, in placedTask",
 
+	"worklet.Watch.WrittenFor": "for the watch duty alone, which reads its own node's rows " +
+		"(engine.watchTickHere): an item's detail says nothing of it",
+
 	"worklet.Provenance.Written": "the asking turn's own set: a holder that runs the write " +
 		"answers what it committed to in reply.Written, and the router adds it there",
 
@@ -72,10 +75,6 @@ var carriedByServer = map[string]string{
 
 	"knowledge.Result.Refused": "set only by a module's wiki, whose search runs on the " +
 		"asking node and never answers the estate's knowledge.search",
-	"knowledge.Result.VendorStatus": "set only by the Confluence searcher, which runs on the " +
-		"asking node; knowledge.search answers from Doclet's index, which refuses no credential",
-	"knowledge.Result.VendorSelf": "set only by the Confluence searcher, which runs on the " +
-		"asking node; knowledge.search answers from Doclet's index, which refuses no credential",
 
 	"email.Arrival.Original": "the asking node stores the email itself, sealed, and names the " +
 		"file beside the arrival, in emailTakeArgs",

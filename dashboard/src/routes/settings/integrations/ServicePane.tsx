@@ -19,9 +19,10 @@
  *    service has no inbound edge to count.
  *  - THE SETTINGS. The engine's own rows of what the company document sets
  *    for each service, read only by an Admin: Worklet's inbox horizon
- *    (`limits`), Doclet's `knowledge` block (`settings`) and Chatlet's message
- *    horizon (`limits`), each beside its default and changed in place on the
- *    one write path (`components/SettingEditor.tsx`).
+ *    (`limits`), Doclet's `knowledge` block (`settings`), Chatlet's message
+ *    horizon (`limits`) and which app does each one's job (`settings`), each
+ *    beside its default and changed in place on the one write path
+ *    (`components/SettingEditor.tsx`).
  *  - CHATLET COUNTS NOTHING: the rooms it answers for are the reader's own
  *    seat's, never the company's, so its page names no count and no roster,
  *    only what it gives and the way in, which is offered to a holder of Chatlet
@@ -33,9 +34,10 @@
  *    Gitlet, and an Admin's way to Gitlet's own settings, where the code
  *    log's retention and the rest of `code` are read.
  *
- * A service the company runs elsewhere says what replaces it and what
- * running it here would mean, with no control: switching is not offered yet.
- * Gitlet is never run elsewhere: GitHub and GitLab are apps a seat
+ * A service the company runs elsewhere, or not at all, says what replaces it
+ * and what running it here would mean, with the row that brings it back: None is
+ * chosen on that row, and an app's own page is there only while one is connected.
+ * Gitlet is never run elsewhere: another code host is an app a seat
  * calls, never a host the engine runs in its place, so Gitlet off says that
  * Crewlet hosts none of the company's code rather than naming a replacement.
  */
@@ -76,7 +78,7 @@ import { workloadWords } from "~/lib/flow.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { FeedRow, ServiceMark, ServiceState } from "./parts.tsx";
-import type { BuiltInService, Model } from "./model.ts";
+import type { BuiltInService } from "./model.ts";
 
 /** What a service gives the company: what running it here would give, or what Chatlet gives. */
 const GIVES: Record<BuiltInService["key"], string[]> = {
@@ -134,21 +136,19 @@ const HOLDS: Record<BuiltInService["key"], string> = {
   gitlet: "repositories",
 };
 
+/** The job each service does, as the row that gives it to one names it. */
+const JOB_OF = { worklet: "tracker", doclet: "knowledge", chat: "chat" } as const;
+
 /** What replaces a service the company does not run here. */
-function Elsewhere({ service, model }: { service: BuiltInService; model: Model | null }) {
+function Elsewhere({ service }: { service: BuiltInService }) {
   const by = service.replacedBy;
   const what = HOLDS[service.key];
-  const connection = by?.connection === undefined ? undefined : model?.byKey.get(by.connection);
-  // THE SENTENCE NAMES THE CONNECTION THE APP RIDES: Jira and Confluence
-  // through the one Atlassian integration, a chat vendor as itself. A vendor
-  // nobody named (the `viewer` answer tells it to a holder of Chatlet) is
-  // still a vendor's chat, said in words.
+  // A VENDOR NOBODY NAMED (the `viewer` answer tells it to a holder of the
+  // service it stands in for) is still a vendor's, said in words.
   // GITLET OFF NAMES NOTHING IN ITS PLACE (see the file's doc).
   if (service.key === "gitlet") return <GitletOff service={service} />;
   const how =
-    service.key === "chat"
-      ? `Your agents talk on ${by?.name}`
-      : `Your agents work in ${by?.name} through the Atlassian integration`;
+    service.key === "chat" ? `Your agents talk on ${by?.name}` : `Your agents work in ${by?.name}`;
   return (
     <div className="int-service-off">
       <Callout
@@ -165,22 +165,18 @@ function Elsewhere({ service, model }: { service: BuiltInService; model: Model |
           : `The company document leaves ${service.name} out and names nothing in its place.`}
       </Callout>
       <Gives service={service} would />
-      <p className="t-caption">
-        The company document decides which system holds the company&apos;s {what}, so this page
-        offers no switch: moving them is a change to plan, not a toggle.
-      </p>
-      {by?.line !== undefined && (
+      <SettingsTable aria-label={`${service.name} settings`}>
+        <JobSetting job={JOB_OF[service.key]} area={service.name} />
+      </SettingsTable>
+      {by?.connection !== undefined && (
         <div className="int-row-start">
           <ButtonLink
             size="small"
             variant="secondary"
-            href={href(["company", "integrations", by.line])}
+            href={href(["company", "integrations", by.connection])}
           >
             Open {by.name}
           </ButtonLink>
-          {connection && !connection.configured ? (
-            <span className="t-caption">{connection.entry.name} is not connected.</span>
-          ) : null}
         </div>
       )}
     </div>
@@ -208,16 +204,16 @@ function Gives({ service, would }: { service: BuiltInService; would: boolean }) 
 
 /**
  * Gitlet off: Crewlet hosts none of the company's code. NEVER "nothing does
- * this": a company on GitHub or GitLab keeps its code there, and its agents
- * reach it through those integrations, with Gitlet on or off.
+ * this": a company on another code host keeps its code there, and its agents
+ * reach it through that integration, with Gitlet on or off.
  */
 function GitletOff({ service }: { service: BuiltInService }) {
   return (
     <div className="int-service-off">
       <Callout variant="neutral" title="Crewlet hosts none of your company's code">
         The company document leaves {service.name} off, so its repositories live elsewhere, if
-        anywhere. Your agents reach GitHub and GitLab through their own integrations, with{" "}
-        {service.name} on or off.
+        anywhere. Your agents reach another code host through its integration, with {service.name}{" "}
+        on or off.
       </Callout>
       <Gives service={service} would />
       <p className="t-caption">
@@ -365,7 +361,7 @@ function ServiceTabs({
   );
 }
 
-export function ServicePane({ service, model }: { service: BuiltInService; model: Model | null }) {
+export function ServicePane({ service }: { service: BuiltInService }) {
   const head: Head = (line, actions, facts) => (
     <ObjectHeader
       kind="Built into Crewlet"
@@ -383,7 +379,7 @@ export function ServicePane({ service, model }: { service: BuiltInService; model
     return (
       <div className="int-detail">
         {head(service.sentence)}
-        <Elsewhere service={service} model={model} />
+        <Elsewhere service={service} />
       </div>
     );
   }
@@ -812,6 +808,7 @@ function ChatPane({ service, head }: { service: BuiltInService; head: Head }) {
       <section aria-label={`${service.name} settings`}>
         <h3 className="t-label">Settings</h3>
         <SettingsTable aria-label={`${service.name} settings`}>
+          <JobSetting job="chat" area="Chatlet" />
           {horizon ? (
             <LimitSetting
               cap={horizon}

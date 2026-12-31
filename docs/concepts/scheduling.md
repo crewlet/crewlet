@@ -3,7 +3,7 @@
 The **Scheduler** (`internal/schedule`) lets an agent, or a whole unit, own
 **recurring work** without an external cron emitting webhooks into the engine
 (a QA smoke-test pipeline every morning, an async standup at 9:30, a weekly
-Confluence audit), all declared in the YAML org config.
+audit of the wiki), all declared in the YAML org config.
 
 Schedules hang off a **role** (a `roles:` entry's `schedules`) or a **unit** (a
 `units:` entry's `schedules`), share one [`Schedule`](#the-schedule-model) model
@@ -190,7 +190,7 @@ under.
 | `target` | Runner(s) | Use it for |
 |----------|-----------|------------|
 | `each` (**default**) | every **direct** role of the unit | async standups, "everyone files their own status" |
-| `lead` | the unit's effective lead (`org.Organization.EffectiveLead`) | gather-and-post standups, weekly reports, "review overnight Jira for the team" |
+| `lead` | the unit's effective lead (`org.Organization.EffectiveLead`) | gather-and-post standups, weekly reports, "review overnight issues for the team" |
 
 These are the only two unit targets. There is no "specific role" target: that
 is what a **role schedule** is, so to run a recurring task as one person, put a
@@ -206,7 +206,7 @@ member never blocks the others and none continues another's session. It
 resolves **direct** roles only, never descendant units.
 
 A standup is just a scheduled task: the runner does any fan-in with the tools it
-has (a meet, Slack reads, the roster). There is no "standup" primitive; the
+has (a meet, the chat, the roster). There is no "standup" primitive; the
 same shape covers retros, sprint kickoffs, demo-prep, on-call handoffs and
 [manager 1:1s](one-on-ones.md) (an `each` schedule where each report calls its
 manager into a meet).
@@ -708,11 +708,26 @@ outlives the node and the turn that set it
   and never with more apps than that turn held for them, or nobody but the seat
   where that turn worked for nobody. Nothing the task says widens it. One set in
   work for an outsider who wrote an [email](email.md) stays theirs, and [asks
-  nobody](agent-runtime.md#a-turn-that-asks-nobody).
+  nobody](agent-runtime.md#a-turn-that-asks-nobody); one set in work that came
+  with their words [keeps that](email.md#whose-words-came-with-the-work).
 - **It continues its turn's conversation.** A fire continues the conversation of
   the turn that set it, so it picks up where that turn left off; one set from a
   turn of no conversation keys one of its own, `followup/<seat>/<id>`
   ([Conversation Sessions](conversation-sessions.md#schedules)).
+- **It takes along who asked for it.** The turn it wakes knows whose order the
+  turn that set it worked on, in their own words, and what the agent had said to
+  them, so the [check of an email](email.md#writing-first) that it writes goes by
+  that order and not by the agent's note to itself. In work that came with [an
+  outsider's words](email.md#whose-words-came-with-the-work), once one of your
+  people has written to the agent, a follow-up that it plans there and that fires
+  once may write to somebody first too. One that recurs may not, nor one that it
+  plans in the outsider's own conversation.
+- **One planned in a turn that held an email holds it too.** Its task can repeat
+  the email, so `list_followups` lists it only for a turn that
+  [may see that email](email.md#in-chat), and a person without the right to the
+  agent's email sees when it fires and not its task. It counts towards the ten
+  all the same, and the refusal of an eleventh says so. The turn it wakes begins
+  as one that holds the email.
 - **It is on its turn's work item.** A fire's turn is charged to the item the turn
   that set it was on, or to none where that turn was on none
   ([Which work a turn is on](turn-engine.md#which-work-a-turn-is-on)). Like any
@@ -800,6 +815,7 @@ Every other wake comes from a change, so a turn that did not start the work (sea
   - A seat the organisation no longer holds is worked for as a stranger; a write whose record carries no apps has none.
   - An agent's assignment or filing in a turn somebody woke is worked for that somebody; the history row keeps whom (`working_for`).
   - Work the seat filed for itself is its own, unless filed in a turn for somebody; its own take of an item counts only when made for somebody, so a take-back on its own initiative still works for whoever assigned it before.
+  - An item that an agent wrote on at work with an outsider's words is still worked for whom it is for, but the turn [writes to nobody first](email.md#whose-words-came-with-the-work) until one of the company's people writes on it.
 
 The wake is a `work_pickup` naming the item, its status and why it was chosen, stamped with the instant of the change its key names and filed under the item's Worklet conversation (`work:task:<id>`, the key every wake about the item carries), so the turn continues the item's session; the turn is [charged to the item](turn-engine.md#which-work-a-turn-is-on). It carries that change's log position (`trigger_position`), so the turn reads the item no older, and its completion moves the seat's
 [seen-through mark](event-system.md#inbox-batching--coalescing) on the item, so queued state notices the turn read past start no turn
@@ -853,6 +869,6 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 ## Out of scope
 
-- **Multi-platform delivery.** The runner owns its outbound surfaces (Slack channel, Jira project), so delivery routing is the agent's job.
+- **Multi-platform delivery.** The runner owns its outbound surfaces (a chat channel, a project), so delivery routing is the agent's job.
 - **Script-only monitors.** A cheap monitor runs as a low-budget role; the scheduler always dispatches to an agent turn.
 - **An agent editing the company's schedules.** A seat schedules turns of its own only, as [follow-ups](#a-seats-follow-ups); the schedules in the company document are its people's.

@@ -83,7 +83,7 @@ type Bootstrap struct {
 	Operate Operate `yaml:"operate,omitempty" json:"operate,omitzero"`
 
 	// PlatformMail is the mail hook the engine's own mail goes to
-	// (platformmail.go). Unset, the engine sends no mail.
+	// (platformmail.go). Unset, the engine mails nobody a link.
 	PlatformMail PlatformMail `yaml:"platform_mail,omitempty" json:"platform_mail,omitzero"`
 }
 
@@ -324,7 +324,6 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Coordination.validate(field("coordination")))
 	p.wrap(b.API.validate(field("api"), b.ServesAPI(), b.Profile("").RunsIngress()))
 	p.wrap(b.Secrets.validate(field("secrets")))
-	p.wrap(b.API.Auth.OIDC.validateKeyring(field("secrets"), b.Secrets))
 	p.wrap(b.Logging.validate(field("logging")))
 	p.wrap(b.Artifacts.validate(field("artifacts")))
 	p.wrap(b.Backup.validate(field("backup"), b.Store, b.Stream.TrackerRetention, b.Operate))
@@ -595,13 +594,9 @@ func (b *Bootstrap) clustered() bool {
 func (b *Bootstrap) validateTopology() error {
 	var p problems
 
-	// THE KEYRING IS REQUIRED ON EVERY NODE, whatever its roles or broker: every
-	// state-log record is signed and verified under it, since the broker's
-	// admission vouches for a connection, never a record (ADR-0031), and an
-	// embedded fleet's broker admits only keys derived from it (ADR-0094). A node
-	// WITHOUT data needs it as much: the company document is authenticated by its
-	// seal, a seats node mints per-run tokens, and estate requests are signed
-	// under it (internal/signedask).
+	// REQUIRED ON EVERY NODE, whatever its roles or broker: they open the fleet's
+	// own keys, which every node seals and signs under (internal/fleetkeys), and
+	// an embedded fleet's broker admits only keys derived from them (ADR-0094).
 	if len(b.Secrets.Keys) == 0 && b.Secrets.Vault == nil {
 		p.add(field("secrets.keys"), ErrMissing,
 			"required on every node, and every node in a fleet needs the same "+
@@ -2142,20 +2137,24 @@ func (c *Coordination) LeaseTTL() time.Duration {
 // (enc:v1:<id>:...) parses.
 var secretKeyIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// Secrets is the Tier A keyring every node of a fleet holds.
-//
-// The SOLE ROOT OF TRUST: the store holds only ciphertext. REQUIRED ON EVERY NODE
-// ([Bootstrap.Validate]) because more than credentials rest on it: state-log
-// records, the company document's seal, session cookies, per-run tokens and an
-// embedded fleet's broker credentials (ADR-0094). No default: an invented key is
-// one no other node holds.
-type Secrets struct {
-	// ActiveKeyID names the key that seals new writes; it must name one of Keys.
-	ActiveKeyID string `yaml:"active_key_id,omitempty" json:"active_key_id,omitempty" desc:"Which key seals new writes."`
+// MaxSecretKeyID is the longest id of a key in the file. The record of each of the
+// fleet's keys has room for a seal under one of that name (internal/coord's
+// MaxFleetKeySealBytes), which internal/fleetkeys' tests hold the two to.
+const MaxSecretKeyID = 255
 
-	// Keys is the keyring. Several entries support online rotation: the active
-	// key seals, every key decrypts.
-	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keyring; several entries support online rotation. Required on every node, here or wrapped in Vault (vault); an embedded fleet's broker credentials are derived from it beside everything else it signs."`
+// Secrets is the Tier A keyring: the keys that a person holds.
+//
+// They open the fleet's own keys, which its nodes make and which seal and sign
+// everything else (internal/fleetkeys), and an embedded fleet's broker credentials
+// are derived from them (ADR-0094). REQUIRED ON EVERY NODE ([Bootstrap.Validate]).
+// No default: an invented key is one no other node holds.
+type Secrets struct {
+	// ActiveKeyID names the one of Keys that this node shows the fleet's broker.
+	ActiveKeyID string `yaml:"active_key_id,omitempty" json:"active_key_id,omitempty" desc:"Which of the keys this node signs in to the other nodes with. They accept each of the others too."`
+
+	// Keys are the keys: several while one takes the place of another, since each
+	// opens the fleet's own.
+	Keys []SecretKey `yaml:"keys,omitempty" json:"keys,omitempty" desc:"The keys that you hold. They open the fleet's own keys, which its nodes make and which seal and sign everything, and they let a node in at an embedded fleet's broker. Several while one takes the place of another. Required on every node, here or wrapped in Vault (vault)."`
 
 	// Vault keeps Keys wrapped in Vault instead ([SecretsVault]); the two are
 	// one keyring's two sources, so a node names one.
@@ -2164,13 +2163,9 @@ type Secrets struct {
 
 // SecretKey is one key in the keyring.
 type SecretKey struct {
-	// ID is stamped into every envelope this key seals (enc:v1:<id>:...) and kept
-	// across a rotation so old ciphertext still names a live key.
-	//
-	// AT MOST [secrets.MaxStreamKeyIDBytes], the longest id a sealed stream's
-	// header names: an id no header can name refuses the whole keyring at a
-	// node's first executor-session capture, long after validation passed it.
-	ID string `yaml:"id" json:"id" js:"required;pattern=^[A-Za-z0-9._-]+$;maxlen=255" desc:"Stable key id, colon-free so the envelope parses, at most 255 characters so a sealed stream's header can name it."`
+	// ID names the key in every envelope that it seals (enc:v1:<id>:...), so a
+	// key keeps it. At most [MaxSecretKeyID].
+	ID string `yaml:"id" json:"id" js:"required;pattern=^[A-Za-z0-9._-]+$;maxlen=255" desc:"Names the key in whatever it seals, so it has to stay. Without a colon, and at most 255 characters."`
 
 	// Material is a base64-encoded 32-byte key, or a ${VAR} reference to one.
 	Material string `secret:"true" yaml:"material" json:"material" js:"required" desc:"base64(32 bytes), or a ${VAR} reference to it."`
@@ -2185,7 +2180,7 @@ func (s *Secrets) validate(path Path) error {
 		}
 		if s.ActiveKeyID == "" {
 			p.add(at(path, "active_key_id"), ErrMissing,
-				"required with vault: one of the wrapped entries has to seal new writes")
+				"required with vault: this node signs in to the others with one of the wrapped keys")
 		}
 		p.wrap(s.Vault.validate(at(path, "vault")))
 		return p.err()
@@ -2200,18 +2195,16 @@ func (s *Secrets) validate(path Path) error {
 			p.add(at(kp, "id"), ErrUnknownValue,
 				"%q must contain only letters, digits, '.', '_' or '-': it is "+
 					"stamped into every envelope this key seals", k.ID)
-		case len(k.ID) > secrets.MaxStreamKeyIDBytes:
+		case len(k.ID) > MaxSecretKeyID:
 			p.add(at(kp, "id"), ErrOutOfRange,
-				"the id is %d characters and at most %d are allowed: a sealed "+
-					"stream's header names its key in one length byte", len(k.ID),
-				secrets.MaxStreamKeyIDBytes)
+				"the id is %d characters and at most %d are allowed", len(k.ID), MaxSecretKeyID)
 		}
 		if k.Material == "" {
 			p.add(at(kp, "material"), ErrMissing,
 				"key material must not be empty (generate one with `crewlet secrets keygen`)")
 		} else if _, err := secrets.DecodeKey(k.Material); err != nil {
-			// THE CIPHER'S OWN CHECK, through the one decoder and the one
-			// sentence [Secrets.Cipher] refuses with, so validation refuses
+			// THE BOOT'S OWN CHECK, through the one decoder and the one
+			// sentence [Secrets.Keyring] refuses with, so validation refuses
 			// exactly what the boot would.
 			p.add(at(kp, "material"), ErrShape, keyMaterialProblem, k.ID, err)
 		}
@@ -2222,7 +2215,7 @@ func (s *Secrets) validate(path Path) error {
 	}
 	if len(s.Keys) > 0 && s.ActiveKeyID == "" {
 		p.add(at(path, "active_key_id"), ErrMissing,
-			"required once keys is set: one key has to seal new writes")
+			"required once keys is set: this node signs in to the others with one of them")
 	}
 	if s.ActiveKeyID != "" {
 		if _, ok := ids[s.ActiveKeyID]; !ok {
@@ -2234,16 +2227,15 @@ func (s *Secrets) validate(path Path) error {
 }
 
 // Enabled reports whether this value carries a keyring at all; false answers
-// only a value built in code, which [Secrets.Cipher] refuses.
+// only a value built in code, which [Secrets.Keyring] refuses.
 func (s *Secrets) Enabled() bool { return len(s.Keys) > 0 }
 
-// TokenMaterial is this keyring as a per-run token issuer reads it.
-//
-// ONE BUILDER FOR EVERY ISSUER (OTLP receiver, MCP bridge, CLI signer). The
-// material is ALREADY RESOLVED: Tier A expands its document before decoding, so
-// two nodes spelling one key differently (`${K}`, the literal) derive the same
-// signing key.
-func (s *Secrets) TokenMaterial() (runtoken.Material, error) {
+// BrokerMaterial is what an embedded fleet's broker credentials are derived from
+// (ADR-0094), and nothing else is: whatever a node signs is under the fleet's own
+// keys (internal/fleetkeys). ALREADY RESOLVED: Tier A expands its document before
+// decoding, so two nodes spelling one key differently (`${K}`, the literal)
+// derive the same.
+func (s *Secrets) BrokerMaterial() (runtoken.Material, error) {
 	if s == nil {
 		return runtoken.Material{}, nil
 	}
@@ -2260,23 +2252,9 @@ func (s *Secrets) TokenMaterial() (runtoken.Material, error) {
 	return out, nil
 }
 
-// Cipher builds the sealing cipher this Tier A configures.
-//
-// AN EMPTY KEYRING IS REFUSED where built, not at every caller: a nil cipher
-// would be the one way to reach plaintext (a revision written in the clear). An
-// unusable keyring fails too: key material that is not 32 bytes of base64 would
-// seal the next revision under a key nobody can reproduce.
-func (s *Secrets) Cipher() (secrets.Cipher, error) {
-	ring, err := s.Keyring()
-	if err != nil {
-		return nil, err
-	}
-	return secrets.NewCipher(ring)
-}
-
-// Keyring is the decoded keyring [Secrets.Cipher] seals under, for a caller that
-// derives a key from it ([secrets.Keyring.Derive]): one decoding, so the two
-// never disagree about which key is active.
+// Keyring is these keys, decoded: what the fleet's own are sealed under. NONE IS
+// REFUSED, and so is one that is not 32 bytes of base64, which nobody could
+// reproduce.
 func (s *Secrets) Keyring() (secrets.Keyring, error) {
 	if s.Vault != nil {
 		return secrets.Keyring{}, errNotUnwrapped()
@@ -2311,7 +2289,7 @@ func errNotUnwrapped() error {
 }
 
 // keyMaterialProblem is the ONE sentence unusable key material is refused with,
-// by [Secrets.validate] and [Secrets.Cipher] alike. Its arguments are the key's
+// by [Secrets.validate] and [Secrets.Keyring] alike. Its arguments are the key's
 // id and [secrets.DecodeKey]'s error, neither carrying the material.
 const keyMaterialProblem = "key %q: %v (generate one with `crewlet secrets keygen`)"
 

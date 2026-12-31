@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"net"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -27,18 +30,28 @@ const asksOnce = `say {"ask":{"kind":"txt","name":"example.com."}}` + "\nhear\n"
 type holding struct {
 	mailproof.Resolver
 	asked, answers chan struct{}
+	// holdsOn has it hold an answer for longer than a question may take, and until it is let alone.
+	holdsOn bool
 }
 
-func held() holding { return holding{dns(nil), make(chan struct{}), make(chan struct{})} }
+func held() holding {
+	return holding{Resolver: dns(nil), asked: make(chan struct{}), answers: make(chan struct{})}
+}
 
 func (h holding) LookupTXT(ctx context.Context, name string) ([]string, error) {
-	h.asked <- struct{}{}
-	select {
-	case <-h.answers:
-	case <-ctx.Done():
-		return nil, errSilent
+	if h.holdsOn {
+		ctx = context.WithoutCancel(ctx)
 	}
-	return h.Resolver.LookupTXT(ctx, name)
+	// WHETHER ANYBODY LISTENS IS NO MATTER: a test hears of the questions it counts, and there can be more.
+	for asked := h.asked; ; asked = nil {
+		select {
+		case asked <- struct{}{}:
+		case <-h.answers:
+			return h.Resolver.LookupTXT(ctx, name)
+		case <-ctx.Done():
+			return nil, errSilent
+		}
+	}
 }
 
 // proves begins a proof by a script, which came has the end of.
@@ -244,14 +257,7 @@ func TestACallLeavesNothingOpen(t *testing.T) {
 		}
 	}
 	talks() // whose process stays
-	descriptors := func() int {
-		all, err := os.ReadDir("/proc/self/fd")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(all)
-	}
-	before := descriptors()
+	before := descriptors(t)
 	for range 4 {
 		if _, err := s.Prove(t.Context(), envelope(), email); err != nil {
 			t.Error(err)
@@ -267,9 +273,32 @@ func TestACallLeavesNothingOpen(t *testing.T) {
 		there.hears()
 		talks()
 	}
-	if after := descriptors(); after > before {
-		t.Errorf("sixteen calls leave %d descriptors open", after-before)
+	var left map[string]string
+	for range 1000 { // the last is closed a moment after its process is told to have ended
+		left = descriptors(t)
+		if maps.DeleteFunc(left, func(fd, what string) bool { return before[fd] == what }); len(left) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond) //fixedwait:liveness
 	}
+	t.Errorf("sixteen calls leave open: %v", left)
+}
+
+// descriptors is what this process has open, by the number of each.
+func descriptors(t *testing.T) map[string]string {
+	t.Helper()
+	const all = "/proc/self/fd/"
+	fds, err := os.ReadDir(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := map[string]string{}
+	for _, fd := range fds {
+		if what, err := os.Readlink(all + fd.Name()); err == nil { // the one that read the folder is closed
+			open[fd.Name()] = what
+		}
+	}
+	return open
 }
 
 // A process has nothing more to do for somebody who has gone, and goes with him.
@@ -288,7 +317,10 @@ func TestACallThatIsOverTakesItsProcessWithIt(t *testing.T) {
 	}
 }
 
-// A SERVER THAT CLOSES LEAVES NOTHING BEHIND, and takes nothing any more.
+// A SERVER THAT CLOSES LEAVES NOTHING BEHIND, and takes nothing any more. What it was given is over all
+// the same, as a login at the company's relay, which lets in only so many at once.
+//
+// Mutation: leave a relay's connection open where no process had anything of it.
 func TestAClosedServerIsOver(t *testing.T) {
 	h := held()
 	s := played(t, Options{Names: h})
@@ -318,6 +350,14 @@ func TestAClosedServerIsOver(t *testing.T) {
 	}
 	if n, err := mine.Read(make([]byte, 1)); n > 0 || err == nil {
 		t.Errorf("its connection is still open (%d bytes, %v)", n, err)
+	}
+	near, relay := net.Pipe()
+	if _, err := s.Carry(t.Context(), near, smtptalk.Delivery{}); !errors.Is(err, ErrClosed) {
+		t.Errorf("an email for the relay comes to %v", err)
+	}
+	_ = relay.SetReadDeadline(time.Now()) // An end is there by now, or there is none.
+	if _, err := relay.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("the relay's connection is still open (%v)", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Error(err)
@@ -368,6 +408,9 @@ func TestTwoEmailsAreWorkedOnAtOnce(t *testing.T) {
 // asks, so one that waits for them is worked on no more, and has no place.
 func TestAProofThatWaitsForTheDNSHoldsUpNobody(t *testing.T) {
 	h := held()
+	h.holdsOn = true // on a busy machine the first one's time is over before the fifth has begun
+	answer := sync.OnceFunc(func() { close(h.answers) })
+	defer answer()
 	s := played(t, Options{Names: h})
 	ctx, end := context.WithTimeout(t.Context(), time.Minute) // else this would hang where they do hold one
 	defer end()
@@ -388,7 +431,7 @@ func TestAProofThatWaitsForTheDNSHoldsUpNobody(t *testing.T) {
 			t.Errorf("while five proofs wait for the DNS, a %s is %v", job, err)
 		}
 	}
-	close(h.answers)
+	answer()
 	for range 5 {
 		if err := <-came; err != nil {
 			t.Errorf("one that waited is %v", err)

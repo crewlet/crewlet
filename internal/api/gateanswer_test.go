@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -86,12 +87,24 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 		return engine.GateResult{Node: "node-4", OpID: gesture, Domains: domains}
 	}
 	at := appliedOn(1, logs[1], gesture, "evict", "node-4").Position
+	givesUp := result(engine.DomainGate{
+		Outcome: statelog.OutcomeApplied, Position: at, GivesUp: &statelog.HeldRecord{
+			StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Generation: 1, Seq: 4633,
+			StoredAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)}})
+	givesUp.ReadKnown = &engine.ReadKnown{Report: time.Date(2026, 9, 21, 12, 0, 5, 0, time.UTC)}
+	wentOn := result(engine.DomainGate{
+		Outcome: statelog.OutcomeApplied, Position: at, WentOn: &statelog.PeerShown{
+			Stream: logs[1].Stream().Name, Peer: "node-4", At: coord.DomainPosition{Generation: 1},
+			Said: time.Date(2026, 9, 21, 12, 0, 5, 0, time.UTC)}})
+	wentOn.ReadKnown = &engine.ReadKnown{Unread: true}
 	return map[string]engine.GateResult{
 		"applied": result(engine.DomainGate{
 			Outcome: statelog.OutcomeApplied, Position: at}),
 		"pending": result(engine.DomainGate{
 			Outcome: statelog.OutcomePending, Position: at}),
-		"unknown": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
+		"gives_up":         givesUp,
+		"gives_up_went_on": wentOn,
+		"unknown":          result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
 		"unvouched": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown,
 			Unvouched: true}),
 		"log_full": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),
@@ -111,7 +124,6 @@ func gateRefusalScenarios() map[string]error {
 	return map[string]error{
 		"eviction_refused":      fmt.Errorf("engine: evict node node-4: %w", live),
 		"eviction_refused_away": fmt.Errorf("engine: evict node node-4: %w", away),
-		"not_publishing":        engine.NotPublishing("an eviction", statelog.ModeMaintenance),
 		"eviction_unjudged": &engine.GateUnjudged{Node: "node-4",
 			Err: errors.New("list the live nodes: coordination is unreachable")},
 		"readmission_unjudged": fmt.Errorf("engine: readmit node node-4: %w",
@@ -303,7 +315,6 @@ func TestEveryGateRefusalCarriesItsActions(t *testing.T) {
 		"eviction_refused_away": {statelog.GateWait, statelog.GateForce},
 		"eviction_unjudged":     {statelog.GateRetrySameOp, statelog.GateForce},
 		"readmission_refused":   {statelog.GateWait},
-		"not_publishing":        {statelog.GateWait},
 		// WHATEVER A JUDGEMENT COULD NOT READ — a log's bound or the
 		// fleet's register — is asked again, here or through another node.
 		"readmission_unjudged":          {statelog.GateRetrySameOp, statelog.GateOtherNode},

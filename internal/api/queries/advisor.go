@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -138,15 +139,16 @@ func (s Sources) atlasFindings(ctx context.Context, answer advisor.Answer, now t
 	report, running, err := s.Atlas.AtlasSources(ctx, now)
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "advisor_atlas_sources_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_atlas_sources_unread", "error", err.Error())
 		ev.SourcesUnread = true
 	case !running:
 		ev.SourcesUnread = true
 	}
 	ev.Interval = time.Duration(report.RefreshIntervalSeconds) * time.Second
+	company, _ := s.Company()
 	for _, source := range report.Sources {
 		ev.Sources = append(ev.Sources, advisor.AtlasSource{Kind: string(source.Kind),
-			Name: cmp.Or(source.Title, advisor.SurfaceName(source.Kind)), LastCompleteAt: source.LastCompleteAt})
+			Name: cmp.Or(source.Title, advisor.SurfaceName(company, source.Kind)), LastCompleteAt: source.LastCompleteAt})
 	}
 	return advisor.WithAtlas(answer, ev)
 }
@@ -159,7 +161,7 @@ func (s Sources) heldConversations(ctx context.Context) ([]notice.Notice, bool) 
 	}
 	holds, err := s.Holds.ListConversationHolds(ctx)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_conversation_holds_unread", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_conversation_holds_unread", "error", err.Error())
 		return nil, false
 	}
 	handles := s.seatHandles()
@@ -178,7 +180,7 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 	window.Level = statelog.ReadStale
 	work, err := s.Work.WorkPatterns(ctx, window)
 	if err != nil {
-		log.WarnContext(ctx, "advisor_work_patterns_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_work_patterns_unreadable", "error", err.Error())
 		ev.WorkUnread = true
 	}
 	ev.Work = work
@@ -186,7 +188,7 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		ev.CodeHosts = s.DelegatedCode.Connected()
 	}
 	if ev.Ledger, err = s.advisorLedger(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_turn_ledger_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_turn_ledger_unreadable", "error", err.Error())
 		ev.LedgerUnread = true
 	}
 	if s.AlarmsEvaluated == nil || !s.AlarmsEvaluated() {
@@ -195,68 +197,68 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		ev.Backup = backupEvidence(s.latestAlarms())
 	}
 	if ev.Own, err = s.ownBackups(ctx); err != nil {
-		log.WarnContext(ctx, "advisor_own_backups_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_own_backups_unreadable", "error", err.Error())
 		ev.OwnUnread = true
 	}
 	if ev.Gone, err = s.goneNodes(ctx); err != nil {
-		log.WarnContext(ctx, "advisor_gone_nodes_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_gone_nodes_unreadable", "error", err.Error())
 		ev.GoneUnread = true
 	}
 	if ev.Defects, err = s.untoldDefects(ctx); err != nil {
-		log.WarnContext(ctx, "advisor_engine_defects_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_engine_defects_unreadable", "error", err.Error())
 		ev.DefectsUnread = true
 	}
 	if ev.Errors, ev.ErrorsSilent, err = s.recurringErrors(ctx); err != nil {
-		log.WarnContext(ctx, "advisor_engine_errors_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_engine_errors_unreadable", "error", err.Error())
 		ev.ErrorsUnread = true
 	}
 	if ev.Alarms, err = s.standingAlarms(ctx); err != nil {
-		log.WarnContext(ctx, "advisor_fleet_alarms_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_fleet_alarms_unreadable", "error", err.Error())
 		ev.FleetAlarmsUnread = true
 	}
 	if ev.Paused, err = s.pausedSeats(ctx, company); err != nil {
-		log.WarnContext(ctx, "advisor_seat_pauses_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_seat_pauses_unreadable", "error", err.Error())
 		ev.PausesUnread = true
 	}
 	if ev.Runs, err = s.endedRuns(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_runs_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_runs_unreadable", "error", err.Error())
 		ev.RunsUnread = true
 	}
 	if ev.Stops, err = s.budgetStops(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_budget_stops_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_budget_stops_unreadable", "error", err.Error())
 		ev.StopsUnread = true
 	}
 	if ev.Merges, err = s.uncheckedMerges(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_merges_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_merges_unreadable", "error", err.Error())
 		ev.MergesUnread = true
 	}
 	ev.Waiting = s.waitingWakes()
 	if ev.Fires, err = s.scheduleFires(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_schedule_fires_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_schedule_fires_unreadable", "error", err.Error())
 		ev.FiresUnread = true
 	}
 	if ev.Episodes, ev.EpisodesUntil, err = s.alarmEpisodes(ctx); err != nil {
-		log.WarnContext(ctx, "advisor_alarm_episodes_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_alarm_episodes_unreadable", "error", err.Error())
 		ev.EpisodesUnread = true
 	}
 	if ev.Flow, err = s.flowHours(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_flow_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_flow_unreadable", "error", err.Error())
 		ev.FlowUnread = true
 	}
 	if ev.Skips, err = s.scheduleSkips(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_schedule_skips_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_schedule_skips_unreadable", "error", err.Error())
 		ev.SkipsUnread = true
 	}
 	if ev.Unlinked, err = s.outsideUnlinked(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_assistant_answers_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_assistant_answers_unreadable", "error", err.Error())
 		ev.UnlinkedUnread = true
 	}
 	if ev.Failures, err = s.failedTurns(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_failed_turns_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_failed_turns_unreadable", "error", err.Error())
 		ev.FailuresUnread = true
 	}
 	if ev.Marks, err = s.markedSteps(ctx, now); err != nil {
-		log.WarnContext(ctx, "advisor_step_marks_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_step_marks_unreadable", "error", err.Error())
 		ev.MarksUnread = true
 	}
 	// THE STAFFING CLASSES' EXACT READS, a week and two, over whole days.
@@ -265,12 +267,12 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		into **advisor.Staffing
 	}{{advisor.AddSeatDays, &ev.StaffingWeek}, {advisor.RemoveSeatDays, &ev.StaffingFortnight}} {
 		if *read.into, err = s.advisorStaffing(ctx, company, now, read.days); err != nil {
-			log.WarnContext(ctx, "advisor_staffing_unreadable", "days", read.days, "error", err.Error())
+			log.Log(ctx, logging.UnreadLevel(ctx), "advisor_staffing_unreadable", "days", read.days, "error", err.Error())
 			ev.StaffingUnread, *read.into = true, nil
 		}
 	}
 	if ev.Capacity, err = s.advisorCapacityOf(ctx, company, now, advisor.LedgerDays); err != nil {
-		log.WarnContext(ctx, "advisor_capacity_unreadable", "error", err.Error())
+		log.Log(ctx, logging.UnreadLevel(ctx), "advisor_capacity_unreadable", "error", err.Error())
 		ev.CapacityUnread, ev.Capacity = true, nil
 	}
 	return ev

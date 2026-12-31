@@ -89,6 +89,7 @@ type TrackerReader interface {
 		loc *time.Location) (worklet.AnsweredAnswer, error)
 	TurnPlaces(ctx context.Context, runs []string,
 		fresh statelog.Freshness) (map[string]worklet.TurnPlace, error)
+	SameTree(ctx context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error)
 }
 
 // TrackerWriter is the tracker's write side, as ONE actor — see [Actor].
@@ -409,7 +410,7 @@ type Backend struct {
 	People PeopleHalf
 
 	// Ends is the identity log's two ending writes ([IdentityEnder]), nil until
-	// the core runtime is up and where the node publishes nothing.
+	// the core runtime is up.
 	Ends IdentityEnder
 
 	// Opens is the identity log's two writes a sign-in makes ([IdentityOpener]),
@@ -420,8 +421,7 @@ type Backend struct {
 	Changes PeopleChanger
 
 	// Artifacts is the artifacts estate, run from boot by every data node
-	// ([ArtifactsHalf]): each side nil until the core runtime is up, and the
-	// writer nil where the node publishes nothing.
+	// ([ArtifactsHalf]): each side nil until the core runtime is up.
 	Artifacts ArtifactsHalf
 
 	// ArtifactData is the artifact datastore, which every data node runs
@@ -429,8 +429,7 @@ type Backend struct {
 	ArtifactData ArtifactDataHalf
 
 	// Executor is the executor log, run from boot by every data node
-	// ([ExecutorHalf]): its writer only while the node publishes, each side
-	// nil until the core runtime is up.
+	// ([ExecutorHalf]): each side nil until the core runtime is up.
 	Executor ExecutorHalf
 
 	// Access is the access log, which every data node runs from boot, on the
@@ -609,16 +608,16 @@ var (
 	}
 )
 
-// Served is which halves a data node's copy runs natively, as a seat's
-// admission asks it ([Router.Serves]).
+// Served is which of Worklet, Doclet and Chatlet a data node answers for, as a
+// seat's admission asks it ([Router.Serves]).
 type Served struct {
 	Tracker bool
 	Pages   bool
 
-	// Chat is the engine's own chat. FALSE ON A COPY WHOSE COMPANY KEEPS NO
-	// CHATLET, which serves no chat operation either — so a seat whose
-	// company does waits for a copy that answers true rather than attaching
-	// to one whose every chat call would be answered "not here".
+	// Chat is the engine's own chat. Every data node holds all three once it has
+	// met its company, so each is false only before that — and a seat waits for a
+	// copy that answers true rather than attaching to one whose every call would
+	// be answered "not here".
 	Chat bool
 }
 

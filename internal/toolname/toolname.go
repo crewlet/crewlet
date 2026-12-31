@@ -247,10 +247,12 @@ const (
 // The tools of an agent's own email. They are here because the words an email wakes its
 // agent with (internal/emailwake), below the builtins, name them, and the prompt does.
 const (
-	// SendEmail answers whoever wrote the agent an email.
+	// SendEmail answers whoever wrote the agent an email, or writes to somebody first.
 	SendEmail = "send_email"
 	// ReadEmail reads the conversation that email is part of.
 	ReadEmail = "read_email"
+	// ListEmails lists the agent's conversations by email.
+	ListEmails = "list_emails"
 	// CloseEmail says that an email needs no answer.
 	CloseEmail = "close_email"
 	// SignUpEmail gives the agent an address to sign up at a site with, and what the site

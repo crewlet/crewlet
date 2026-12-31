@@ -1,11 +1,19 @@
 // Package storeindex reads the list of modules a company can browse: one
-// signed file in a container registry, read when somebody opens the page.
+// signed file in a container registry, read when somebody opens a page that
+// shows some of it.
 //
 // # It lists, and installs nothing
 //
 // A module is installed by its package's address and digest, which the
 // company's settings hold. So an installed module works with the index gone,
 // and going back to an older revision never reads it.
+//
+// # A list holds what this engine can run
+//
+// [Build] holds every listed version to what a node does: an install's reader,
+// and the compiler of its program. The store's own check runs it, and so does the
+// engine's CI (`make listed-modules`), where a [Refusal] is a change that would
+// stop a module companies have, seen before it is merged.
 //
 // # The signature is over the list, and the list names every digest
 //

@@ -20,6 +20,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -859,6 +860,38 @@ var iamKeyedArgs = map[string][]string{
 	"cancel-invite":     {"cancel-invite", "inv-1"},
 }
 
+// SIGNING EVERYONE OUT OUTLASTS THE NODE'S WAIT for its clock, and says that there is one: given
+// up on before, a command reports an end as unanswered that the node goes on to make.
+//
+// Mutations: give it the limit every other call has; say nothing while it waits.
+func TestSigningEveryoneOutOutlastsTheNodesWait(t *testing.T) {
+	t.Parallel()
+	cfg := bootstrapWithKeyring(t, "k1")
+	boot, err := config.LoadBootstrap(cfg, config.EnvOnly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sub, want := range map[string]time.Duration{"invalidate-all": iamapi.MeasureWait + apiTimeout, "revoke": apiTimeout} {
+		client, err := newIAMClient(tokenEnviron("a-tier-a-token"), boot, "http://localhost:1", sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if client.http.Timeout != want {
+			t.Errorf("iam %s gives the node %v, want %v", sub, client.http.Timeout, want)
+		}
+	}
+	node := newFakeKeyedNode(t)
+	node.status, node.body = http.StatusOK, map[string]any{"outcome": "applied"}
+	var out, errs bytes.Buffer
+	if err := runIAM(tokenEnviron("a-tier-a-token"), []string{"invalidate-all", "-config", cfg, "-api", node.server.URL},
+		nil, &out, &errs); err != nil {
+		t.Fatal(err)
+	}
+	if said := errs.String(); !strings.Contains(said, statelog.Spoken(iamapi.MeasureWait)) {
+		t.Errorf("the command said %q, want how long it can take", said)
+	}
+}
+
 // A 2xx WHOSE OUTCOME THIS BUILD CANNOT READ FAILS, NAMING THE RETRY, on every
 // keyed iam write, as a table and as -json, before anything of the answer is
 // printed.
@@ -1437,7 +1470,8 @@ func TestAnIamInviteAndCreateTakeTheSeatTheOperatorNamed(t *testing.T) {
 	for _, want := range []string{"p-1", "login lead, on seat platform-lead",
 		"applied at p (op " + personOp + ")", "password link for p-1",
 		"https://crewlet.example.com/dashboard#/reset/c-1.f1rst",
-		"shown once", "-op-id " + personOp} {
+		"shown once", "Send it to them yourself (Crewlet doesn't email this link).",
+		"-op-id " + personOp} {
 		if !strings.Contains(printed, want) {
 			t.Errorf("the person's create printed no %q:\n%s", want, printed)
 		}
@@ -1803,10 +1837,10 @@ func TestIamSeatsSaysWhoHoldsEachSeat(t *testing.T) {
 			strings.Contains(none, "no vacant") {
 			t.Errorf("iam %v over no human seat printed %q", args, none)
 		}
-		if !strings.Contains(none, "Org chart › Edit org") ||
+		if !strings.Contains(none, "Company › Structure") ||
 			strings.Contains(none, "Agents ›") {
 			t.Errorf("iam %v over no human seat named the builder as %q, "+
-				"want Org chart › Edit org", args, none)
+				"want Company › Structure", args, none)
 		}
 	}
 
@@ -1945,25 +1979,6 @@ func TestAListingsMoreLineIsACommandThatRuns(t *testing.T) {
 			t.Errorf("following %q asked the node for\n  %s\nwant the first "+
 				"page's own listing from the cursor:\n  %s", more, got,
 				want.Encode())
-		}
-	}
-}
-
-// A NEXT-PAGE LINE SURVIVES BEING PASTED INTO A SHELL. A value with nothing a
-// shell reads specially is printed as it is; anything else is single-quoted,
-// a quote inside it included. Mutation: print every value bare and the
-// spaced and quoted rows fail.
-func TestANextPageLineQuotesWhatAShellWouldSplit(t *testing.T) {
-	for value, want := range map[string]string{
-		"jane.doe":             "jane.doe",
-		"2026-06-01T00:00:00Z": "2026-06-01T00:00:00Z",
-		"ci:release":           "ci:release",
-		"two words":            "'two words'",
-		"it's":                 `'it'\''s'`,
-		"":                     "''",
-	} {
-		if got := shellWord(value); got != want {
-			t.Errorf("shellWord(%q) = %s, want %s", value, got, want)
 		}
 	}
 }

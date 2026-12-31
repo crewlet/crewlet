@@ -24,8 +24,7 @@ type convergedPass struct {
 	findings []integration.Finding
 }
 
-func (p *convergedPass) Kind() integration.Kind  { return p.kind }
-func (*convergedPass) Needs() *setup.Requirement { return nil }
+func (p *convergedPass) Kind() integration.Kind { return p.kind }
 
 func (p *convergedPass) Run(ctx context.Context, _ setup.PassInput) ([]integration.Finding, error) {
 	// A CANCELLED PASS IS A FAULT, not health: the suite drives this case,
@@ -49,7 +48,7 @@ func TestTheAdapterMeetsTheContract(t *testing.T) {
 	var pass *convergedPass
 	adapter := func(findings ...integration.Finding) func(integrationtest.TB) integration.Reconciler {
 		return func(integrationtest.TB) integration.Reconciler {
-			pass = &convergedPass{kind: integration.KindJira, findings: findings}
+			pass = &convergedPass{kind: integration.KindSSH, findings: findings}
 			e := sealingNode(t)
 			e.epoch.current.Store(companyFor(t, `
 name: Acme

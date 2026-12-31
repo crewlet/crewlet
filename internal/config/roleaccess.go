@@ -16,9 +16,7 @@ import (
 // internal/seataccess reads these as desired state.
 //
 // THE SEAT'S CREDENTIALS ARE NOT HERE: the engine seals each under a derived name
-// (seataccess.SinkName) and binds it to the seat's tool server, so no writer can point it at a
-// variable anything else reads (D4). The vendor vocabularies below are RESTATED, not imported,
-// because config is the leaf every vendor package depends on; a test holds the two to one set.
+// (seataccess.SinkName), so no writer can point it at a variable anything else reads (D4).
 
 // SeatAccessOn reports a block's stored setting: on only where it says so.
 //
@@ -28,10 +26,17 @@ import (
 // on).
 func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 
+// SeatAccessEnabled reports whether the seat is on at lane: its block is
+// there and says `enabled: true`.
+func (r *Role) SeatAccessEnabled(lane string) bool {
+	on, _ := r.seatEnabled(lane)
+	return SeatAccessOn(on)
+}
+
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return []string{"ssh"}
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -39,26 +44,8 @@ func SeatAccessLanes() []string {
 // block. The one place a lane's scope is read from the document.
 func (r *Role) SeatScope(lane string) (string, []string) {
 	in := r.Integrations
-	switch lane {
-	case "jira":
-		if in.Jira != nil {
-			return "projects", in.Jira.Projects
-		}
-	case "confluence":
-		if in.Confluence != nil {
-			return "spaces", in.Confluence.Spaces
-		}
-	case "google_cloud":
-		if in.GoogleCloud != nil {
-			return "projects", in.GoogleCloud.Projects
-		}
-	case "ssh":
-		if in.SSH != nil {
-			return "hosts", in.SSH.Hosts
-		}
-	}
-	if s := r.growthSeatOf(lane); s != nil {
-		return s.seatScopeKey(), s.SeatAccess().Scope
+	if lane == "ssh" && in.SSH != nil {
+		return "hosts", in.SSH.Hosts
 	}
 	if part, ok := in.Connections[lane]; ok {
 		return "scope", part.Scope
@@ -71,27 +58,29 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 // vendor declares the same (seataccess.LaneSpec.ScopeRequired), and a test
 // holds the two equal.
 func SeatScopeRequired(lane string) bool {
-	return slices.Contains(scopeRequiredLanes, lane) || isGrowthSeat(lane)
+	return slices.Contains(scopeRequiredLanes, lane)
 }
 
 // scopeRequiredLanes is every lane whose agents must name a scope entry:
-// Google Cloud's, whose roles are granted per project and so on none without
-// one, and SSH's, whose certificates name one principal per host. Every growth
-// product's is required too: its engine refuses a call outside the seat's scope.
-var scopeRequiredLanes = []string{"google_cloud", "ssh"}
+// SSH's, whose certificates name one principal per host.
+var scopeRequiredLanes = []string{"ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
-// where required says the lane needs one.
-func checkScopeChosen(p *problems, here Path, role *Role, lane string, required func(string) bool) {
-	if !required(lane) {
+// where required says the lane needs one, and what the app and an entry are called.
+func checkScopeChosen(p *problems, here Path, role *Role, lane string,
+	required func(string) (app, one string, required bool)) {
+
+	app, one, needed := required(lane)
+	if !needed {
 		return
 	}
 	key, entries := role.SeatScope(lane)
 	if len(entries) > 0 {
 		return
 	}
-	p.add(at(here, key), ErrMissing, "required: choose at least one entry for this agent at %s. "+
-		"An agent turned on with none can reach nothing", lane)
+	p.addSaying(at(here, key), ErrMissing,
+		"Choose at least one "+one+" for "+role.Name+" at "+app+" first: an agent turned on with none can reach nothing there.",
+		"required: choose at least one entry for this agent at %s. An agent turned on with none can reach nothing", lane)
 }
 
 // seatLanes is every lane the seat may hold a block for: the engine's own, then
@@ -131,31 +120,8 @@ func (r *Role) turnOff(lane string) bool {
 // lanes is kept, nil where the seat carries no block for it: the one place a
 // lane names its block, for the rule that reads it and for [Role.turnOff].
 func (r *Role) seatEnabledField(lane string) **bool {
-	in := &r.Integrations
-	switch lane {
-	case "jira":
-		if in.Jira != nil {
-			return &in.Jira.Enabled
-		}
-	case "confluence":
-		if in.Confluence != nil {
-			return &in.Confluence.Enabled
-		}
-	case "slack":
-		if in.Slack != nil {
-			return &in.Slack.Enabled
-		}
-	case "google_cloud":
-		if in.GoogleCloud != nil {
-			return &in.GoogleCloud.Enabled
-		}
-	case "ssh":
-		if in.SSH != nil {
-			return &in.SSH.Enabled
-		}
-	}
-	if s := r.growthSeatOf(lane); s != nil {
-		return s.seatEnabled()
+	if in := &r.Integrations; lane == "ssh" && in.SSH != nil {
+		return &in.SSH.Enabled
 	}
 	return nil
 }
@@ -165,9 +131,9 @@ func (r *Role) seatEnabledField(lane string) **bool {
 // each once.
 //
 // A disconnect that dropped only the company's block would write a document its own rules
-// refuse, since an agent on at Jira, Confluence or SSH needs the company's
-// connection ([Company.connected]). The engine turns those agents off at the vendor; this says
-// the same in the document, in the same revision.
+// refuse, since an agent on at an integration needs the company's connection
+// ([Company.connected]). The engine turns those agents off at the vendor; this says the same
+// in the document, in the same revision.
 //
 // OFF, NEVER REMOVED: the block keeps what the agent was given, so connecting again and
 // turning it on restores it. ONLY THE LANES THIS CHANGE DISCONNECTED: a seat already on at a
@@ -194,45 +160,3 @@ const (
 	PermissionRead  = module.PermissionRead
 	PermissionWrite = module.PermissionWrite
 )
-
-// RoleJira is a seat's access to Jira, through its Atlassian account.
-type RoleJira struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has Jira access. Off removes its project roles and its token's Jira scopes, and keeps the account."`
-
-	// ProjectRole is a project role id as the site's `GET /rest/api/3/role`
-	// returns it (D8). What the role may do is each project's permission
-	// scheme's, not the seat's. Empty is product access only: the account
-	// has Jira and holds no project role, so the site's permission schemes
-	// alone decide what it sees.
-	ProjectRole string `yaml:"project_role,omitempty" json:"project_role,omitempty" desc:"Jira project role id (GET /rest/api/3/role); empty is product access only."`
-
-	// Projects are the project keys the role is held in. Each must be a
-	// project the company document names, and a list needs a ProjectRole.
-	// A key is compared as Jira matches it ([JiraProjectKey]), so `ops` is
-	// `OPS`.
-	Projects []string `yaml:"projects,omitempty" json:"projects,omitempty" desc:"Jira project keys this agent holds the role in."`
-}
-
-// RoleConfluence is a seat's access to Confluence, through its Atlassian
-// account.
-type RoleConfluence struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has Confluence access. Off removes its space access and its token's Confluence scopes, and keeps the account."`
-
-	// SpaceRole is a space role id from the site's space roles (role-based
-	// access, a beta at Atlassian).
-	SpaceRole string `yaml:"space_role,omitempty" json:"space_role,omitempty" desc:"Confluence space role id, where the site has role-based access; with operations also empty, product access only."`
-
-	// Operations are Confluence's space permissions by operation, as
-	// `<operation>:<target>` (`read:space`, `create:page`), for a site whose
-	// role-based access is off (D8). At most one of SpaceRole and Operations;
-	// neither is product access only: the account has Confluence, and the
-	// site's and each space's permissions alone decide what it sees.
-	Operations []string `yaml:"operations,omitempty" json:"operations,omitempty" desc:"Confluence space permissions as operation:target, where the site has no space roles."`
-
-	// Spaces are the space keys the role or permissions are held in. Each
-	// must be a space the company document names, and a list needs a
-	// SpaceRole or Operations. A key is compared as Confluence matches it
-	// ([ConfluenceSpaceKey]): a global space's in any case, a personal
-	// space's `~` key exactly as written.
-	Spaces []string `yaml:"spaces,omitempty" json:"spaces,omitempty" desc:"Confluence space keys this agent holds the role in."`
-}

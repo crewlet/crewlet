@@ -18,7 +18,7 @@ import (
 // consults both. The companion holds what a surface gives an agent as a BOT
 // (a chat bot's user id, an app's bot login); the transport's own
 // namespace holds the rest: people's ids and an agent's account where there
-// is no bot (Jira account id), never an address a message is
+// is no bot, never an address a message is
 // written with. Kept apart because different owners write them on different
 // schedules, each withdrawing only what it wrote. DERIVED, since a per-backend
 // table misses the backend nobody added. TWO UNDERSCORES, as no connection's
@@ -40,7 +40,7 @@ func BotNamespace(transport string) string { return transport + botSuffix }
 // both seats in a boot log line.
 func (r *Registry) Register(namespace, externalID, handle string) error {
 	namespace = strings.TrimSpace(namespace)
-	externalID = r.account(namespace, strings.TrimSpace(externalID))
+	externalID = r.AccountID(namespace, strings.TrimSpace(externalID))
 	if namespace == "" {
 		return fmt.Errorf("notify: cannot register %q under an empty namespace", externalID)
 	}
@@ -106,7 +106,7 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 	if namespace == "" || externalID == "" || expected == "" {
 		return false
 	}
-	externalID = r.account(namespace, externalID)
+	externalID = r.AccountID(namespace, externalID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.external[namespace][externalID] != expected {
@@ -124,6 +124,8 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 type Account struct {
 	IDs  []string
 	Name string
+
+	On, Lost bool // as [deliver.Agent] has them
 }
 
 // Accounts is who each agent is at each connection of the company, by the
@@ -148,9 +150,10 @@ func (r *Registry) SetAccounts(all Accounts) {
 			if party, ok := r.ByHandle(handle); !ok || party.Human {
 				continue
 			}
-			account := Account{Name: agents[handle].Name}
+			account := agents[handle]
+			account.IDs = nil // those that are this one's alone
 			for _, id := range agents[handle].IDs {
-				id = r.account(connection, id)
+				id = r.AccountID(connection, id)
 				if _, taken := owners[connection][id]; taken {
 					continue
 				}
@@ -194,14 +197,29 @@ func (r *Registry) AgentsOn(connection string) ([]deliver.Agent, bool) {
 			continue
 		}
 		account := accounts[party.Handle] // set whole and never edited
-		out = append(out, deliver.Agent{Handle: party.Handle, IDs: account.IDs, Name: account.Name})
+		out = append(out, deliver.Agent{Handle: party.Handle, IDs: account.IDs, Name: account.Name, On: account.On, Lost: account.Lost})
 	}
 	return out, true
 }
 
-// account is the one spelling an id has in this registry: two that differ in case
+// PeopleOn is the account of each person of the company's who wrote one down for that
+// connection, in order. Whoever may not be reached is a stranger there ([Standing]).
+func (r *Registry) PeopleOn(connection string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []string
+	for id, handle := range r.external[connection] {
+		if party, ok := r.ByHandle(handle); ok && party.Human {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// AccountID is the one spelling an id has in this registry: two that differ in case
 // are one account where the app's module says so ([org.PeopleApp]).
-func (r *Registry) account(namespace, externalID string) string {
+func (r *Registry) AccountID(namespace, externalID string) string {
 	return r.apps[namespace].Fold(externalID)
 }
 
@@ -221,7 +239,7 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	if r.handles[transport] {
 		return r.ByHandle(externalID)
 	}
-	externalID = r.account(transport, externalID)
+	externalID = r.AccountID(transport, externalID)
 	r.mu.RLock()
 	handle, ok := r.accountIDs[transport][externalID]
 	if !ok {
@@ -237,52 +255,6 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	return r.ByHandle(handle)
 }
 
-// ExternalID is the id a seat is known by in a namespace: the reverse of
-// [Registry.ByExternalID], which is what a writer reads to withdraw the id it
-// registered for a seat. Empty when the seat has none there. It is the id an
-// event names the sender by, never an address: a Slack person's is a `U…`
-// user id, which no message spells out. On a namespace whose ids are seat
-// handles it is the handle, for a seat the registry holds.
-func (r *Registry) ExternalID(namespace, handle string) string {
-	if r.handles[namespace] {
-		if _, ok := r.ByHandle(handle); ok {
-			return handle
-		}
-		return ""
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.reverse[namespace][handle]
-}
-
-// Knows reports whether an external id belongs to any party in this company.
-//
-// The question a mention filter asks. A comment naming five people on a
-// shared tracker must fan out only to the ones who are seats here — without
-// the check, every outsider mentioned anywhere becomes a delivery attempt.
-// Both namespaces, for the same reason [ByExternalID] consults both, and a
-// handle namespace by the handle, as [ByExternalID] answers it.
-func (r *Registry) Knows(namespace, externalID string) bool {
-	if namespace == "" || externalID == "" {
-		return false
-	}
-	if r.handles[namespace] {
-		_, ok := r.ByHandle(externalID)
-		return ok
-	}
-	externalID = r.account(namespace, externalID)
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if _, ok := r.external[namespace][externalID]; ok {
-		return true
-	}
-	if _, ok := r.external[BotNamespace(namespace)][externalID]; ok {
-		return true
-	}
-	_, ok := r.accountIDs[namespace][externalID]
-	return ok
-}
-
 // Namespaces lists the namespaces holding at least one mapping, sorted.
 func (r *Registry) Namespaces() []string {
 	r.mu.RLock()
@@ -295,14 +267,6 @@ func (r *Registry) Namespaces() []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// Identities is every mapping in a namespace, external id to handle. A copy,
-// so a caller iterating it cannot be racing a transport's registration.
-func (r *Registry) Identities(namespace string) map[string]string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return maps.Clone(r.external[namespace])
 }
 
 // Conflict is one identity a reconcile refused to move.
@@ -380,8 +344,8 @@ func (r *Registry) ReconcileHumanContacts(o *org.Organization, lookup org.EnvLoo
 	seats := standing.Seats(o)
 	if o != nil {
 		for role := range o.AllRoles() {
-			if !role.IsHuman() || role.Contact == nil {
-				continue
+			if !role.IsHuman() {
+				continue // one with no contact has a standing all the same
 			}
 			handle := role.Handle()
 			if handle == "" {

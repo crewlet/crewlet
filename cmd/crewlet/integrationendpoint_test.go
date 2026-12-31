@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // A REGISTRATION IS JUDGED AGAINST THE ADDRESS A VENDOR REACHES, never the one a
@@ -25,15 +26,9 @@ import (
 // own cases; only the wiring can hand it the wrong address. Both directions.
 func TestARegistrationIsJudgedAgainstTheVendorsAddress(t *testing.T) {
 	t.Parallel()
-	company, err := config.ParseCompany([]byte(companyYAML))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	// A SURFACE TO HAVE A ROW. Slack's request URL is the one a person
-	// types at the vendor, so nothing re-points it and this comparison is
-	// the only thing that can say it moved.
-	company.Integrations.Slack = &config.Slack{}
-	e := testEngineWith(t, engine.Options{Company: company})
+	// A CONNECTION TO HAVE A ROW. The engine is not started, so no pass points
+	// it back.
+	e := testEngineWith(t, engine.Options{Company: moduletest.CompanyAtDesk(t, companyYAML)})
 
 	boot := bootstrapFor(t, reservePort(t))
 	const vendors = "https://hooks.example.com"
@@ -60,12 +55,16 @@ func TestARegistrationIsJudgedAgainstTheVendorsAddress(t *testing.T) {
 		{"registered where vendors reach this deployment", vendors, true},
 		{"registered on the person's address, which answers webhooks 404", boot.API.ExternalBase(), false},
 	} {
+		held, _, err := statuses.LoadIntegration(t.Context(), "desk")
+		if err != nil {
+			t.Fatalf("%s: read the status to write over: %v", tc.name, err)
+		}
 		if err := statuses.SaveIntegration(t.Context(), integration.State{
-			Kind: integration.KindSlack, Endpoint: tc.endpoint,
+			Kind: "desk", Endpoint: tc.endpoint, Version: held.Version,
 		}); err != nil {
 			t.Fatalf("%s: record the endpoint: %v", tc.name, err)
 		}
-		row := integrationRow(t, getJSON(t, admin+"/integrations"), "slack")
+		row := integrationRow(t, getJSON(t, admin+"/integrations"), "desk")
 		if got := row["endpoint"]; got != tc.endpoint {
 			t.Fatalf("%s: endpoint = %v, want the recorded %q", tc.name, got, tc.endpoint)
 		}

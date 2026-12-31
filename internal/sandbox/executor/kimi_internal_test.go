@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
@@ -198,15 +201,24 @@ func TestAKimiRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 // never past it: a goal that never completes, at a cap of 3, its session
 // cancelled as the third request began (`crewlet.turn_cap`), made one request
 // more, aborted in a goal turn that ended interrupted (measured on 2.7.2).
-// That one is the cap's in-flight allowance and no more: a stream without the
-// driver's line, or with a request beyond it, is past the cap.
+// That one is the cap's in-flight allowance and no more, but for one of each
+// sub-agent the line says was stopped: a stream without the driver's line, or
+// with a request beyond it, is past the cap.
 //
 // Mutation: count no request in flight, read the interrupted turn as a plain
-// failure, or allow two — a case fails.
+// failure, allow two, or none for a sub-agent stopped, and a case fails.
 func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 	raw := kimiFixture(t, "2.7.2", "goal-capped.stream.jsonl")
-	beyond := `{"type":"turn.updated","turn_id":"t_beyond","step":{"index":1,"outcome":"interrupted",` +
-		`"finish_reason":"interrupted"},"agent_id":"main"}` + "\n"
+	const line = `{"type":"crewlet.turn_cap","requests":3}`
+	beyond := func(n int) string {
+		var made strings.Builder
+		for i := range n {
+			fmt.Fprintf(&made, `{"type":"turn.updated","turn_id":"t_beyond_%d","step":{"index":1,"outcome":"interrupted",`+
+				`"finish_reason":"interrupted"},"agent_id":"main"}`+"\n", i)
+		}
+		return strings.Replace(string(raw), `{"type":"crewlet.end"`, made.String()+`{"type":"crewlet.end"`, 1)
+	}
+	stopped := strings.Replace(line, "}", `,"stopped":1}`, 1)
 	for _, c := range []struct {
 		name     string
 		stream   string
@@ -214,8 +226,10 @@ func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 		exceeded bool
 	}{
 		{"as recorded", string(raw), 4, false},
-		{"without the driver's line", strings.Replace(string(raw), `{"type":"crewlet.turn_cap","requests":3}`+"\n", "", 1), 4, true},
-		{"a request beyond the allowance", strings.Replace(string(raw), `{"type":"crewlet.end"`, beyond+`{"type":"crewlet.end"`, 1), 5, true},
+		{"without the driver's line", strings.Replace(string(raw), line+"\n", "", 1), 4, true},
+		{"a request beyond the allowance", beyond(1), 5, true},
+		{"one beside a stopped sub-agent", strings.Replace(beyond(1), line, stopped, 1), 5, false},
+		{"two beside it", strings.Replace(beyond(2), line, stopped, 1), 6, true},
 	} {
 		dec := &kimiEvents{}
 		if err := eachLine(strings.NewReader(c.stream), dec, maxLineBytes); err != nil {
@@ -237,36 +251,57 @@ func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 	}
 }
 
-// A KIMI RUN WHOSE CAP CUT A SUB-AGENT AT WORK WAS STOPPED AT ITS CAP, though its
-// main agent's last turn ended beside the cancel: the recorded run's, two
-// sub-agents in the background and a cap of five, reached as one still worked.
-// With none cut, such a run is the success its last turn says.
+// A KIMI RUN WHOSE CAP LEFT A SUB-AGENT UNREAD IS THE SUCCESS ITS LAST TURN SAYS, that
+// sub-agent marked cut: its main agent made its last allowed request and answered, and a
+// turn the driver refused is none of its steps. Recorded: one still worked there and was
+// stopped, or ended with no request left (2.11.1); one was cut there by a driver that did
+// not say so, or was read before it (2.7.2).
 //
-// Mutation: read the last turn's outcome alone.
-func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
+// Mutations, each red: read the run as stopped at its cap off the driver's line, or off
+// the sub-agent cut there; mark none; count or answer with a refused turn; let nothing
+// past the cap for the one stopped, or for one stopped later, or let it where the main
+// agent's own turn was cut.
+func TestAKimiRunWhoseCapCutASubAgentKeepsItsAnswer(t *testing.T) {
 	t.Parallel()
-	raw := string(kimiFixture(t, "2.7.2", "subagents/bgtwocapped.stream.jsonl"))
-	if strings.Contains(raw, `"type":"turn.ended","agentId":"agent-1"`) || !strings.Contains(raw, `"type":"crewlet.turn_cap"`) {
-		t.Fatal("the record's cap cut no sub-agent")
-	}
-	dec := &kimiEvents{}
-	if err := eachLine(strings.NewReader(raw), dec, maxLineBytes); err != nil {
-		t.Fatal(err)
-	}
-	if res := dec.Result(); res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap") ||
-		!strings.Contains(res.Error, "sub-agent still at work") || strings.Contains(res.Error, "cancel") || res.Text == "" {
-		t.Errorf("result = %+v, want it ended at its cap, its answer kept, no cancel named", res)
-	}
-	if gap := dec.subagentGap(); gap != types.SubagentCut || !dec.subagentWorked() {
-		t.Errorf("its sub-agents are marked %q, one cut at work %v; want cut, true", gap, dec.subagentWorked())
-	}
-	// The run whose sub-agent was read before its cap: no sub-agent is cut.
-	heard := &kimiEvents{}
-	if err := eachLine(strings.NewReader(string(kimiFixture(t, "2.7.2", "subagents/readcapped.stream.jsonl"))), heard, maxLineBytes); err != nil {
-		t.Fatal(err)
-	}
-	if res := heard.Result(); !heard.capped || !res.Success || res.StoppedAtCap || heard.subagentGap() != "" {
-		t.Errorf("with none cut: result = %+v, capped %v, marked %q, want a success", res, heard.capped, heard.subagentGap())
+	for _, c := range []struct {
+		file, answer string
+		requests     int
+		gap          types.SubagentGap
+		worked       bool
+		stopped      int
+	}{
+		{"subagents/kimi-code-2.11.1/cutatcap.jsonl", "check-answer-leave", 3, types.SubagentCut, true, 1},
+		{"subagents/kimi-code-2.11.1/unheard.jsonl", "check-answer-leave", 4, types.SubagentCut, false, 1},
+		{"kimi/2.7.2/subagents/bgtwocapped.stream.jsonl", "MAIN-DONE", 0, types.SubagentCut, true, 0},
+		{"kimi/2.7.2/subagents/readcapped.stream.jsonl", "", 0, "", false, 0},
+	} {
+		raw, err := os.ReadFile(filepath.Join("testdata", c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := &kimiEvents{}
+		if err := eachLine(bytes.NewReader(raw), dec, maxLineBytes); err != nil {
+			t.Fatal(err)
+		}
+		if res := dec.Result(); !dec.capped || !res.Success || res.StoppedAtCap || c.answer != "" && res.Text != c.answer {
+			t.Errorf("%s: result = %+v, capped %v; want the success its answer is, %q", c.file, res, dec.capped, c.answer)
+		}
+		if n := dec.Requests(); c.requests > 0 && n != c.requests {
+			t.Errorf("%s: %d requests counted, want the %d its cap allowed", c.file, n, c.requests)
+		}
+		if gap, worked := dec.subagentGap(), dec.subagentWorked(); gap != c.gap || worked != c.worked {
+			t.Errorf("%s: its sub-agents are marked %q, one cut at work %v; want %q, %v", c.file, gap, worked, c.gap, c.worked)
+		}
+		if n := dec.straggling(); n != c.stopped {
+			t.Errorf("%s: a run that answered is let %d requests past its cap, want one for each of the %d stopped", c.file, n, c.stopped)
+		}
+		dec.Line([]byte(`{"type":"crewlet.turn_cap","requests":4,"stopped":2}`))
+		if n := dec.straggling(); n != 2 {
+			t.Errorf("%s: a second stopped there, it is let %d requests past its cap, want 2", c.file, n)
+		}
+		if dec.last.Outcome = "interrupted"; dec.straggling() != 0 {
+			t.Errorf("%s: one whose last turn was cut is let %d past it, want none", c.file, dec.straggling())
+		}
 	}
 }
 
@@ -560,70 +595,77 @@ func TestAKimiRunIsPinnedToItsHomeAndItsEntrysRoute(t *testing.T) {
 	}
 }
 
-// A KIMI RUN IS OFFERED THE GOAL TOOLS ONLY UNDER A TURN CAP: Kimi continues a
-// goal with no bound of its own, so an uncapped run's profile lists none of
-// them, and its settings name no cap; a capped run's lists them all and hands
-// the driver its cap, which holds the goal's turns to it.
+// A KIMI RUN IS OFFERED EVERY TOOL KIMI HAS BUT THOSE THIS BUILD NAMES: its profile
+// lists none of its own, which is every one and every MCP server's, and names those it is
+// refused, which the driver posts for every agent of the session (its settings). The two
+// that ask the person at a terminal and the swarm always; the web tools where the run's web
+// is denied; and, where it has no turn cap, the goal tools, a goal having no bound of its
+// own, while a capped run hands the driver its cap, which holds a goal's turns to it.
 //
-// Mutation: list a goal tool on an uncapped run, leave one off a capped run, or
-// drop the settings' turnCap — the case fails.
-func TestAKimiRunIsOfferedTheGoalToolsOnlyUnderATurnCap(t *testing.T) {
-	for _, turnCap := range []int{0, 7} {
+// Mutation: list the profile's tools, drop a name or a condition, name one in only one of
+// the two places, or drop the settings' turnCap: red.
+func TestAKimiRunIsOfferedEveryToolButThoseRefusedByName(t *testing.T) {
+	always, web := []string{"AskUserQuestion", "ExitPlanMode", "AgentSwarm"}, []string{"FetchURL", "WebSearch"}
+	goals := []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"}
+	for _, c := range []struct {
+		webDenied bool
+		turnCap   int
+		want      []string
+	}{
+		{false, 7, always},
+		{true, 7, slices.Concat(always, web)},
+		{false, 0, slices.Concat(always, goals)},
+		{true, 0, slices.Concat(always, web, goals)},
+	} {
 		box := sandbox.NewFakeSandbox("b")
 		paths := PathsFor(box)
-		req := sandbox.RunRequest{System: "S", Limits: sandbox.Limits{MaxTurns: turnCap}}
+		req := sandbox.RunRequest{System: "S", WebDenied: c.webDenied, Limits: sandbox.Limits{MaxTurns: c.turnCap}}
 		if _, err := (Kimi{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
 			t.Fatal(err)
 		}
 		var settings kimiSettings
 		readJSON(t, box, paths.KimiSettings(), &settings)
-		if settings.TurnCap != turnCap {
-			t.Errorf("cap %d: settings' turnCap = %d", turnCap, settings.TurnCap)
+		if settings.TurnCap != c.turnCap || !slices.Equal(settings.DisabledTools, c.want) {
+			t.Errorf("web denied %v, cap %d: the driver is handed the cap %d and refuses %q, want %q",
+				c.webDenied, c.turnCap, settings.TurnCap, settings.DisabledTools, c.want)
 		}
-		profile, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+settings.Profile+".md")
-		if err != nil {
-			t.Fatal(err)
+		said := kimiFrontmatter(t, box, paths, settings.Profile)
+		if _, listed := said["tools"]; listed {
+			t.Errorf("web denied %v, cap %d: the profile lists the run's tools: %v", c.webDenied, c.turnCap, said)
 		}
-		for _, tool := range kimiGoalTools {
-			if listed := strings.Contains(string(profile), "  - "+tool+"\n"); listed != (turnCap > 0) {
-				t.Errorf("cap %d: the profile lists %s %v:\n%s", turnCap, tool, listed, profile)
-			}
+		var denied []string
+		for _, name := range said["disallowedTools"].([]any) {
+			denied = append(denied, name.(string))
+		}
+		if !slices.Equal(denied, c.want) {
+			t.Errorf("web denied %v, cap %d: the profile refuses %q, want %q", c.webDenied, c.turnCap, denied, c.want)
 		}
 	}
 }
 
-// A WEB-DENIED KIMI RUN HAS NO WEB TOOL AND NO WEB SERVICE: its profile's
-// allowlist leaves out FetchURL and WebSearch, its settings have the driver
-// disable both for the session (every agent of it, a subagent included), and
-// the web services' variables are unset even where the entry set them. A run
-// that keeps the web has both tools, no such setting, and the entry's services.
+// kimiFrontmatter is what the run's profile says before its body.
+func kimiFrontmatter(t *testing.T, box sandbox.Sandbox, paths Paths, profile string) map[string]any {
+	t.Helper()
+	raw, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+profile+".md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(strings.TrimPrefix(string(raw), "---\n"), "\n---\n")
+	var said map[string]any
+	if err = yaml.Unmarshal([]byte(head), &said); err != nil {
+		t.Fatalf("the profile's frontmatter: %v\n%s", err, raw)
+	}
+	return said
+}
+
+// A WEB-DENIED KIMI RUN HAS NO WEB SERVICE: the web services' variables are unset even
+// where the entry set them, and stay a run's that keeps the web.
 //
-// Mutation: list a web tool under denial, drop the settings' webDenied, or keep
-// an entry's web service under denial — the case fails.
-func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
+// Mutation: keep an entry's web service under denial: red.
+func TestAWebDeniedKimiRunHasNoWebService(t *testing.T) {
 	for _, denied := range []bool{true, false} {
-		box := sandbox.NewFakeSandbox("b")
-		paths := PathsFor(box)
-		req := sandbox.RunRequest{System: "S", WebDenied: denied,
-			Env: map[string]string{"KIMI_WEB_SEARCH_BASE_URL": "https://search.example.com", "KIMI_WEB_SEARCH_API_KEY": "k"}}
-		if _, err := (Kimi{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
-			t.Fatal(err)
-		}
-		var settings kimiSettings
-		readJSON(t, box, paths.KimiSettings(), &settings)
-		if settings.WebDenied != denied {
-			t.Errorf("denied %v: settings' webDenied = %v", denied, settings.WebDenied)
-		}
-		profile, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+settings.Profile+".md")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tool := range kimiWebTools {
-			if listed := strings.Contains(string(profile), "  - "+tool+"\n"); listed == denied {
-				t.Errorf("denied %v: the profile lists %s %v:\n%s", denied, tool, listed, profile)
-			}
-		}
-		off := kimiRoutingOff(req)
+		off := kimiRoutingOff(sandbox.RunRequest{WebDenied: denied,
+			Env: map[string]string{"KIMI_WEB_SEARCH_BASE_URL": "https://search.example.com", "KIMI_WEB_SEARCH_API_KEY": "k"}})
 		for _, name := range []string{"KIMI_WEB_SEARCH_BASE_URL", "KIMI_WEB_SEARCH_API_KEY"} {
 			if unset := slices.Contains(off, name); unset != denied {
 				t.Errorf("denied %v: the entry's %s unset %v", denied, name, unset)
@@ -632,25 +674,23 @@ func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
 	}
 }
 
-// KIMI'S CONFIG IS ITS RUN'S OWN: a profile of a name no other run has, its
-// allowlist every default tool but the two that ask a person and AgentSwarm,
-// and every MCP server's tools; Kimi's prompt first and the run's text after
-// it, told of notes only where it reads them; the run's MCP servers in the
-// home's file with their bearer, the engine's wait, their own start bound
-// (which a home's `[mcp] startup_timeout_ms` would cut) and no deferral; the
-// driver and what it imports, where it resolves; settings naming the profile,
-// model, notes route, report and servers.
+// KIMI'S CONFIG IS ITS RUN'S OWN: a profile of a name no other run has; Kimi's
+// prompt first and the run's text after it, told of notes only where it reads
+// them; the run's MCP servers in the home's file with their bearer, the engine's
+// wait, their own start bound (which a home's `[mcp] startup_timeout_ms` would
+// cut) and no deferral; the driver and what it imports, where it resolves;
+// settings naming the profile, model, notes route, report and servers.
 //
-// Mutation: put the text before ${base_prompt}, list AskUserQuestion or
-// AgentSwarm, defer the bridge, drop its start bound, name a key-signed run's
-// model in the session, drop the guard's servers or the hold client: red.
+// Mutation: put the text before ${base_prompt}, defer the bridge, drop its
+// start bound, name a key-signed run's model in the session, drop the guard's
+// servers or the hold client: red.
 func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
 	req := sandbox.RunRequest{System: "STANDING ${cwd}", Model: "kimi-code/kimi-for-coding", Effort: "high",
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
 			URL: "http://engine:1/mcp", Headers: map[string]string{"Authorization": "Bearer t"},
-			CallTimeout: 600e9}},
+			CallTimeout: 600e9, AlwaysLoaded: true}},
 		Steer: sandbox.SteerWiring{Server: "crewlet", Tool: "steer_take", URL: "http://engine:1/mcp/steer"}}
 	got, err := (Kimi{}).WriteConfig(t.Context(), box, req, Session{}, paths)
 	if err != nil || got != paths.KimiSettings() {
@@ -670,10 +710,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(profile)
-	if !strings.Contains(text, "name: "+settings.Profile+"\n") || !strings.Contains(text, `  - "mcp__*"`) ||
-		strings.Contains(text, "AskUserQuestion") || strings.Contains(text, "ExitPlanMode") ||
-		strings.Contains(text, "AgentSwarm") ||
-		!strings.Contains(text, "  - Bash\n") {
+	if !strings.Contains(text, "name: "+settings.Profile+"\n") {
 		t.Errorf("profile:\n%s", text)
 	}
 	body := text[strings.Index(text, "\n---\n")+5:]
@@ -683,7 +720,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	var mcp struct {
 		Servers map[string]map[string]any `json:"mcpServers"`
 	}
-	readJSON(t, box, paths.KimiMCPConfig(), &mcp)
+	readJSON(t, box, paths.LaunchedSettings(), &mcp)
 	bridge := mcp.Servers["crewlet"]
 	if bridge["url"] != "http://engine:1/mcp" || bridge["deferred"] != false || bridge["toolTimeoutMs"] != float64(600000) ||
 		bridge["startupTimeoutMs"] != float64(kimiServerStartMs) || settings.ServerStartMs != kimiServerStartMs ||

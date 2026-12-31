@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -84,6 +85,32 @@ func TestABackendThatIgnoresChecksumsGetsNoDirectUploads(t *testing.T) {
 		if !errors.Is(err, objstore.ErrDirectUnavailable) {
 			t.Errorf("a provider ignoring %s signed a put: %v", name, err)
 		}
+	}
+}
+
+// THE PROBE'S ERROR HOLDS NO SIGNED ADDRESS, which net/http's own quotes
+// whole: a node that doesn't start logs it, and whoever reads that log could
+// put to the bucket until the address expires.
+//
+// Mutation: say what the client said as it is.
+func TestAProbeThatBreaksOffSaysNoSignedAddress(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("X-Amz-Signature") {
+			panic(http.ErrAbortHandler) // The connection ends without an answer.
+		}
+		srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	config := fakeConfig(srv, "acme/")
+	config.Endpoint = front.URL
+	_, err := s3obj.Open(t.Context(), config)
+	if err == nil || !strings.Contains(err.Error(), "the probe's put: ") {
+		t.Fatalf("the premise: %v", err)
+	}
+	if said := err.Error(); strings.Contains(said, "X-Amz-") || strings.Contains(said, front.URL) {
+		t.Errorf("it says the address: %s", said)
 	}
 }
 

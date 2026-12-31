@@ -1,7 +1,9 @@
 package doclet_test
 
 import (
+	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1305,6 +1307,88 @@ func TestAKeyedRetryIsAnsweredWithWhatTheOperationWrote(t *testing.T) {
 	case resaved.Revision != saved.Revision:
 		t.Errorf("the retried save answered revision %d, want its first "+
 			"copy's %d", resaved.Revision, saved.Revision)
+	}
+}
+
+// A WRITE THAT LANDED AS ANOTHER COPY AND IS NOT APPLIED HERE YET SHOWS NO TEXT. The row this node
+// holds is what stood before it. Beside the write's own revision it would read as what the write
+// left, and the next save would go by it.
+//
+// Mutations: read the row whatever the outcome; or for a page alone, or a remark alone.
+func TestAPendingWriteOfAnotherCopyShowsNothingOfTheRowBefore(t *testing.T) {
+	t.Parallel()
+	for name, write := range map[string]func(ctx context.Context, s *doclet.Store, by doclet.Actor,
+		page, remark string) (any, doclet.Written, error){
+		"a save": func(ctx context.Context, s *doclet.Store, by doclet.Actor, page, _ string) (any, doclet.Written, error) {
+			w, err := s.SavePage(ctx, by, page, doclet.Save{BaseVersion: 1, Body: ptr("revised")})
+			return w.Page, w, err
+		},
+		"a rename": func(ctx context.Context, s *doclet.Store, by doclet.Actor, page, _ string) (any, doclet.Written, error) {
+			w, err := s.Rename(ctx, by, page, "Deploy runbook", false)
+			return w.Page, w, err
+		},
+		"a retitle": func(ctx context.Context, s *doclet.Store, by doclet.Actor, page, _ string) (any, doclet.Written, error) {
+			w, err := s.Rename(ctx, by, page, "RUNBOOK", false)
+			return w.Page, w, err
+		},
+		"a trash": func(ctx context.Context, s *doclet.Store, by doclet.Actor, page, _ string) (any, doclet.Written, error) {
+			w, err := s.Trash(ctx, by, page)
+			return w.Page, w, err
+		},
+		"a remark's edit": func(ctx context.Context, s *doclet.Store, by doclet.Actor, page, remark string) (any, doclet.Written, error) {
+			said, w, err := s.EditComment(ctx, by, page, remark, "step 4 is stale")
+			return said, w, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRoundTrip(t)
+			page := r.write(author("ana"), doclet.NewPage{Title: "Runbook", Body: "prose"}).Page
+			remark, _, err := r.store.Comment(t.Context(), author("ana"), page.ID, doclet.NewComment{Body: "step 3 is stale"})
+			if err != nil {
+				t.Fatalf("comment: %v", err)
+			}
+			r.drain()
+			r.holdApplier()
+			ctx, by := statelog.WithResolveBudget(t.Context(), 100*time.Millisecond), keyedAuthor("ana")
+			// THE OTHER COPY LANDS between this one's decision and its append.
+			r.broker.Replicated.Store(true)
+			r.broker.Before(func() {
+				if _, w, err := write(ctx, r.store, by, page.ID, remark.ID); err != nil || w.Outcome.Collapsed {
+					t.Errorf("the other copy: %+v, %v", w.Outcome, err)
+				}
+			})
+			shown, got, err := write(ctx, r.store, by, page.ID, remark.ID)
+			if err != nil || !got.Outcome.Collapsed || got.Outcome.Outcome != statelog.OutcomePending {
+				t.Fatalf("the premise: it lands as another copy that isn't applied here yet, got %+v, %v", got.Outcome, err)
+			}
+			var want any = doclet.Page{ID: page.ID}
+			if name == "a remark's edit" {
+				want = doclet.Comment{V: doclet.DocumentVersion, ID: remark.ID, PageID: page.ID}
+			}
+			if !reflect.DeepEqual(shown, want) {
+				t.Errorf("it shows %+v, want the id alone", shown)
+			}
+			if got.Revision == 0 {
+				t.Error("it says no revision, want the one that the record on the log has")
+			}
+			if name != "a save" {
+				return
+			}
+			// THE NEXT SAVE, BY WHAT THIS ONE ANSWERED, writes over nothing it has not seen: neither
+			// while the row is behind nor after.
+			next := doclet.Save{BaseVersion: got.Page.Version, Body: ptr("prose, and a line")}
+			if _, err := r.store.SavePage(ctx, author("ana"), page.ID, next); err == nil {
+				t.Error("a save by the answer's version was taken while the page's row was behind")
+			}
+			r.drain()
+			if _, err := r.store.SavePage(ctx, author("ana"), page.ID, next); err == nil {
+				t.Error("a save by the answer's version was taken")
+			}
+			if held := r.get(page.ID).Page; held.Body != "revised" || held.Version != 2 {
+				t.Errorf("the page reads %q at version %d, want what the first save wrote", held.Body, held.Version)
+			}
+		})
 	}
 }
 

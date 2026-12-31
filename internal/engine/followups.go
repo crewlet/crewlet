@@ -9,7 +9,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
@@ -32,14 +34,45 @@ func (e *Engine) followUpReaders(ctx context.Context) string {
 }
 
 // followUpAsRead is n as every node the executor log counts reads it, or why it
-// may not be set yet. While one of them does not read a follow-up's work item
-// ([executordomain.FollowUpItemNeeds]) n is set NAMING NONE, never
-// refused: a rolling upgrade then costs its fires their charge, where a refusal
-// would cost the seat the follow-up.
+// may not be set yet. While one of them does not read a follow-up's order
+// ([executordomain.FollowUpAskedNeeds]) or its work item
+// ([executordomain.FollowUpItemNeeds]) n is set WITHOUT IT, never refused: a
+// rolling upgrade then costs its fires their charge, and the check of an email
+// they write the order, where a refusal would cost the seat the follow-up. WHAT IT HOLDS
+// OF EMAILS AND WHOSE WORDS IT CAME WITH ARE NEVER LEFT OUT, so such a one waits until every
+// node reads that: without the first every turn of the seat would be shown the task, and
+// without the second it would write first to whomever an outsider had named. A person's word that
+// goes along with such a one is left out as its order is: its turn then asks for it once more.
 func (e *Engine) followUpAsRead(ctx context.Context, n executordomain.NewFollowUp) (executordomain.NewFollowUp,
 	string) {
+	// THE WIDEST SET ANSWERS FOR ALL, so an upgraded fleet is read once.
+	if n.Asked.Freed {
+		why := e.executorRecordReaders(ctx, executordomain.FollowUpFreedNeeds(), "a person's word that a follow-up takes along")
+		if why == "" {
+			return n, ""
+		}
+		log.InfoContext(ctx, "followup_persons_word_left_out", "handle", n.Handle, "followup", n.ID.String(),
+			"turn", n.Turn, "reason", why,
+			"detail", "the turn that this follow-up wakes asks once more before it writes to somebody first")
+		n.Asked.Freed = false
+	}
+	if executorkeep.EmailOf(n.ConversationKey).With(n.Emails) != executorkeep.EmailNone {
+		return n, e.executorRecordReaders(ctx, executordomain.FollowUpEmailsNeeds(), "a follow-up planned out of an email")
+	}
+	if n.WorkingFor != nil && n.WorkingFor.WordsOf != "" {
+		return n, e.executorRecordReaders(ctx, executordomain.FollowUpWordsNeeds(), "whose words a follow-up came with")
+	}
+	if n.Asked != (types.Asked{}) {
+		why := e.executorRecordReaders(ctx, executordomain.FollowUpAskedNeeds(), "who asked for a follow-up")
+		if why == "" {
+			return n, ""
+		}
+		log.InfoContext(ctx, "followup_order_left_out", "handle", n.Handle, "followup", n.ID.String(),
+			"turn", n.Turn, "reason", why,
+			"detail", "the check of an email that this follow-up writes is told that nobody knows who asked")
+		n.Asked = types.Asked{}
+	}
 	if n.WorkItem != nil {
-		// THE WIDER SET ANSWERS FOR BOTH, so an upgraded fleet is read once.
 		why := e.executorRecordReaders(ctx, executordomain.FollowUpItemNeeds(), "a follow-up's work item")
 		if why == "" {
 			return n, ""

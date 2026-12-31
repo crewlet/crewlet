@@ -382,8 +382,7 @@ func (t *getWorkItem) Name() string { return GetWorkItemTool }
 func (t *getWorkItem) Description() string { return t.DescriptionAmong(nil) }
 
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the edit a version makes conditional named where the reader holds it, which
-// a surface serving the reads alone, as a node in maintenance does, does not
+// the edit a version makes conditional is named only where the reader holds it
 // (ADR-0214).
 func (t *getWorkItem) DescriptionAmong(offered []string) string {
 	return "Read one work item: its description, links, recent comments and history. A comment ending " +

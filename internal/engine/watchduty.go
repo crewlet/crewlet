@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -131,14 +130,15 @@ func watchesPickedUp(c *Company) bool {
 		c.Config.TrackerBackendFor() == config.TrackerWorklet
 }
 
-// watchTickHere is a tick over this node's own tracker but its reads, false
-// where it holds none it may write, or no coordination store for the runs.
+// watchTickHere is a tick over this node's own copy of Worklet but its reads, false
+// where the company does not use it, where the node has none it may write, or no
+// coordination store for the runs.
 func (e *Engine) watchTickHere(now func() time.Time, rnd *rand.Rand) (watchTick, bool) {
-	n, w := e.native.Load(), e.TrackerWriter()
-	if n == nil || n.trackerReader == nil || w == nil || e.backends == nil || e.backends.Fleet == nil {
+	r, w := e.usedTracker()
+	if r == nil || w == nil || e.backends == nil || e.backends.Fleet == nil {
 		return watchTick{}, false
 	}
-	return watchTick{reader: n.trackerReader, writer: w, runs: e.backends.Fleet, now: now,
+	return watchTick{reader: r, writer: w, runs: e.backends.Fleet, now: now,
 		fleet: e.FleetTime(), rand: rnd}, true
 }
 
@@ -154,8 +154,8 @@ type watchReader interface {
 // watchWriter is what the duty writes to the tracker, as the engine itself.
 type watchWriter interface {
 	RecordWatch(ctx context.Context, opID string, rec worklet.WatchRecord) (worklet.WriteResult, error)
-	UpdateTask(ctx context.Context, opID, id, project string, ifMatch uint64, patch worklet.TaskPatch,
-		kind worklet.ChangeKind, notify *worklet.Notify) (worklet.WriteResult, error)
+	WakeFromWatch(ctx context.Context, opID string, item worklet.Task, by worklet.Watch, said string,
+		at time.Time) (worklet.WriteResult, error)
 }
 
 // watchTick is one tick's parts.
@@ -163,7 +163,7 @@ type watchTick struct {
 	reader watchReader
 	writer watchWriter
 	runs   coord.WatchRuns
-	reads  func(ctx context.Context, seat string) (reads.Reads, error)
+	reads  func(ctx context.Context) (reads.Reads, error)
 	now    func() time.Time
 	// fleet is the fleet's time a watch's end and next run are judged on: the
 	// duty moves between nodes (watch.Duty.Fleet).
@@ -176,7 +176,7 @@ type watchTick struct {
 func (t watchTick) run(ctx context.Context) (watch.Tally, int, error) {
 	tracker := &watchTracker{reader: t.reader, writer: t.writer, now: t.now, listed: map[string]bool{}}
 	d := watch.Duty{Watches: tracker, Schedule: watchSchedule{runs: t.runs},
-		Check:   &watchEvaluator{reads: t.reads, now: t.now, held: map[string]seatReads{}},
+		Check:   &watchEvaluator{reads: sync.OnceValues(func() (reads.Reads, error) { return t.reads(ctx) }), now: t.now},
 		Limited: watchRateLimited, Now: t.now, Fleet: t.fleet, Rand: t.rand}
 	tally, err := d.Tick(ctx)
 	if !tracker.whole {
@@ -248,16 +248,14 @@ func (t *watchTracker) RecordWatch(ctx context.Context, opID string, rec worklet
 	return watchWriteLanded(res, err, "record watch "+rec.Watch+"'s "+string(rec.Event))
 }
 
-// Wake moves item's start to now with said as its wait's words.
-func (t *watchTracker) Wake(ctx context.Context, opID, item, said string) error {
-	d, err := t.reader.Task(ctx, item, worklet.DetailWants{}, watchStale)
+// Wake moves the start of w's item to now with said as its wait's words.
+func (t *watchTracker) Wake(ctx context.Context, opID string, w worklet.Watch, said string) error {
+	d, err := t.reader.Task(ctx, w.Task, worklet.DetailWants{}, watchStale)
 	if err != nil {
-		return fmt.Errorf("engine: read item %s to wake it: %w", item, err)
+		return fmt.Errorf("engine: read item %s to wake it: %w", w.Task, err)
 	}
-	now := t.now().UTC()
-	res, err := t.writer.UpdateTask(ctx, opID, d.Task.ID, d.Task.Project, worklet.NoIfMatch,
-		worklet.TaskPatch{StartAt: &now, WaitReason: &said}, worklet.ChangeFields, nil)
-	return watchWriteLanded(res, err, "wake item "+item)
+	res, err := t.writer.WakeFromWatch(ctx, opID, d.Task, w, said, t.now().UTC())
+	return watchWriteLanded(res, err, "wake item "+w.Task)
 }
 
 // watchWriteLanded is a write's error, or one for a write nobody can say
@@ -299,46 +297,30 @@ func (s watchSchedule) DropRun(ctx context.Context, id string) error {
 	return s.runs.DeleteWatchRun(ctx, id)
 }
 
-// seatReads is one seat's reads in a tick, or why there are none.
-type seatReads struct {
-	reads reads.Reads
-	err   error
-}
-
-// watchEvaluator is [watch.Evaluator] with each seat's reads built once a
-// tick. The duty asks it one watch at a time, so its map takes no lock.
+// watchEvaluator is [watch.Evaluator] over one tick's reads, built at its first
+// check.
 type watchEvaluator struct {
-	reads func(ctx context.Context, seat string) (reads.Reads, error)
+	reads func() (reads.Reads, error)
 	now   func() time.Time
-	held  map[string]seatReads
 }
 
-func (v *watchEvaluator) Evaluate(ctx context.Context, seat string, s check.Spec,
-	baseline *check.Result) (check.Result, error) {
-
-	r, ok := v.held[seat]
-	if !ok {
-		r.reads, r.err = v.reads(ctx, seat)
-		v.held[seat] = r
-	}
-	if r.err != nil {
+func (v *watchEvaluator) Evaluate(ctx context.Context, s check.Spec, baseline *check.Result) (check.Result, error) {
+	r, err := v.reads()
+	if err != nil {
 		return check.Result{Outcome: check.OutcomeError, Said: "The engine could not read what this check " +
-			"reads with."}, r.err
+			"reads with."}, err
 	}
 	// THE GUARDED FETCH, Env.Fetch left nil: a public address only, each
 	// redirect held to the company's hosts again (ADR-0072).
-	return check.Evaluate(ctx, s, check.Env{Probes: r.reads.Probes, Probers: r.reads.Probers,
-		Hosts: r.reads.Bounds.Hosts, Now: v.now}, baseline)
+	return check.Evaluate(ctx, s, check.Env{Probes: r.Probes, Probers: r.Probers,
+		Hosts: r.Bounds.Hosts, Now: v.now}, baseline)
 }
 
-// watchRateLimited reports a vendor holding the engine to its rate: a
-// module's vendor asking to wait, or a 429 from a vendor
-// whose client keeps the status.
+// watchRateLimited reports a vendor holding the engine to its rate: a module's
+// vendor asking to wait.
 func watchRateLimited(err error) bool {
-	if no, ok := errors.AsType[*call.Error](err); ok && no.Outcome == module.Busy {
-		return true
-	}
-	return googleauth.Status(err) == http.StatusTooManyRequests
+	no, ok := errors.AsType[*call.Error](err)
+	return ok && no.Outcome == module.Busy
 }
 
 // ---- watch_work_item's side --------------------------------------------- //
@@ -347,11 +329,10 @@ func watchRateLimited(err error) bool {
 // no tracker of its own to write: the estate router carries no watch read or
 // write, so such a node offers no watch tool rather than one that fails.
 func (e *Engine) workWatches() func(builtin.Actor) builtin.WorkWatcher {
-	n, w := e.native.Load(), e.TrackerWriter()
-	if n == nil || n.trackerReader == nil || w == nil {
+	reader, w := e.Tracker(), e.TrackerWriter()
+	if reader == nil || w == nil {
 		return nil
 	}
-	reader := n.trackerReader
 	return func(actor builtin.Actor) builtin.WorkWatcher {
 		return workWatcher{engine: e, actor: actor, reader: reader,
 			writer: w.As(actor.Handle, actor.Kind, actor.Provenance())}
@@ -372,9 +353,9 @@ var _ builtin.WorkWatcher = workWatcher{}
 var watchToolRead = statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}
 
 // WatchBounds are the company's values and the probes the engine's
-// credentials hold for the actor's seat.
+// credentials hold.
 func (w workWatcher) WatchBounds(ctx context.Context) (check.Bounds, error) {
-	r, err := w.engine.checkReads()(ctx, w.actor.Handle, true)
+	r, err := w.engine.checkReads()(ctx, true)
 	if err != nil {
 		return check.Bounds{}, err
 	}

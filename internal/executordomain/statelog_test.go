@@ -32,6 +32,8 @@ func TestTheExecutorDomainIsACertifiedDomain(t *testing.T) {
 			Applier: executordomain.NewApplier(),
 			Record:  executordomain.MutationRecord{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0073), so a fresh store already has them.
 			Encode: encodeSuiteRecord,
@@ -241,6 +243,18 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		h.LeftOut.AddSized("memory/"+id+".sqlite", executorkeep.LeftStoreRefused, 8<<10)
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.LeftOut.Files.Config":
+		h := harnessOf(id)
+		h.LeftOut.Name(executorkeep.FileChange{Path: ".claude/hooks/" + id + ".bin",
+			Kind: executorkeep.FileConfig}.Left(executorkeep.LeftNotText, 0))
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.LeftOut.Files.Entry":
+		h := harnessOf(id)
+		h.LeftOut.Name(executorkeep.LeftOut{Path: ".claude/settings.json", Entry: "env." + strings.ToUpper(id),
+			Why: executorkeep.LeftHoldsSecret})
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.AsOf":
 		h := harnessOf(id)
 		h.AsOf = suiteStamped
@@ -289,6 +303,17 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		}
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id), wide
+	case "HarnessFiles.Put.Kind config":
+		h := harnessOf(id)
+		h.Put[0].Kind = executorkeep.FileConfig
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.Unmerged.Kind config":
+		h, left := harnessOf(id), "echo "+id
+		h.Unmerged = []executordomain.HarnessUnmerged{{Path: "hooks/" + id + ".sh", Kind: executorkeep.FileConfig,
+			Digest: executorkeep.FileDigest(left), Size: int64(len(left)), Content: left, Turn: h.Turn.Turn}}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -341,6 +366,10 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// retains the capture rather than weigh its launch at the bound.
 		c := captureOf(id, 1)
 		c.PlainBytes = 9 << 20
+		op, scope, payload = executordomain.OpCapture, seatScope(id), c
+	case "Capture.Emails":
+		c := captureOf(id, 1)
+		c.Emails = executorkeep.EmailOfMany
 		op, scope, payload = executordomain.OpCapture, seatScope(id), c
 	case "End.Ending.SpentSessions":
 		// A TURN WHOSE LAUNCH SPENT ITS SESSION, naming how: an older build
@@ -438,6 +467,38 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
 			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
 			WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"}}
+	case "FollowUpSet.Asked":
+		// A FOLLOW-UP NAMING ITS ORDER: an older build retains the record rather
+		// than hold a row whose emails are checked against no order.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
+			Asked: types.Asked{Order: "jane, in chat: Yes, tomorrow.", Proposed: "Shall I check it tomorrow?"}}
+	case "FollowUpSet.WorkingFor.WordsOf":
+		// A FOLLOW-UP OF WORK THAT CAME WITH AN OUTSIDER'S WORDS: an older build
+		// retains the record rather than hold a row that says nothing of them.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody,
+				WordsOf: types.EmailConversation(uuid.NewSHA1(uuid.Nil, []byte("carrying")))}}
+	case "FollowUpSet.Asked.Freed":
+		// A FOLLOW-UP THAT TAKES A PERSON'S WORD ALONG: an older build retains the record
+		// rather than hold a row that is one word short of every other node's.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
+			Asked: types.Asked{Order: "jane, in chat: Yes, tomorrow.", Freed: true}}
+	case "FollowUpSet.Emails":
+		// A FOLLOW-UP PLANNED OUT OF AN EMAIL: an older build retains the record rather
+		// than show its task to a turn that may not see the email.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
+			Emails: executorkeep.EmailOfMany}
 	case "RecordEnvelope.Op followup_cancel":
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpCancel, seatScope(id)
 		payload = executordomain.FollowUpCancel{Handle: id, ID: suiteFollowUp(id)}
@@ -470,12 +531,29 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
 		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, WorkItem: "worklet:t-1"}
+	case "Begin.Emails":
+		// A TURN THAT AN EMAIL'S WORDS REACHED, from its first record on: an older build
+		// retains each record that says so rather than show the turn to every other.
+		op, scope = executordomain.OpBegin, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.Begin{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Emails: executorkeep.EmailOfSite}
+	case "End.Emails":
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}, Emails: executorkeep.EmailOfSite}
 	case "End.WorkedFor":
 		// A TURN THAT SAYS WHOM IT WORKED FOR.
 		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
 		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Ending:    executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
 			WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead"}}
+	case "End.WorkedFor.WordsOf":
+		// AND WHOSE WORDS CAME WITH THAT WORK: an older build retains the end rather than
+		// keep a session that seems to have none, which any colleague's work may go on with.
+		op, scope = executordomain.OpEnd, executordomain.ScopeSet{Subject: true}
+		payload = executordomain.End{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Ending:    executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+			WorkedFor: &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "lead", WordsOf: string(bobsThread)}}
 	case "End.Ending.Unkept.Loss":
 		// A TURN WHOSE NEWEST CAPTURE WAS NOT KEPT, naming why in the one
 		// vocabulary: an older build retains the end rather than say it bare.

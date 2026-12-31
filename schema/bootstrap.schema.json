@@ -1217,6 +1217,21 @@
             }
           ],
           "description": "The port at which this node takes the agents' email. 0 = 25, the only one that other mail servers come to. Another one is for a machine whose firewall leads port 25 to it, where Crewlet may not open a port below 1024 itself."
+        },
+        "trusted_proxies": {
+          "description": "The addresses that a load balancer in front of this node connects from, where it is a proxy that puts a PROXY line (version 1 or 2) before every connection: each an IP address or a network, such as 192.0.2.4 or 192.0.2.0/28. The writer's address is then the one in the line. Nobody else's line is believed, and a proxy that is named here and sends none brings no email. Leave it out where nothing in front of this node hides who connects.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": [
@@ -1626,7 +1641,7 @@
               "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
             }
           ],
-          "description": "The S3 API's base URL: http or https, a host, and a port of 1..65535 if it has one; empty is Amazon S3's own for the region. At most 2048 characters.",
+          "description": "The S3 API's base URL: http or https, a host, a port of 1..65535 if it has one, and no user name or password; empty is Amazon S3's own for the region. At most 2048 characters.",
           "type": [
             "string",
             "number",
@@ -1708,7 +1723,7 @@
               "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
             }
           ],
-          "description": "Stable key id, colon-free so the envelope parses, at most 255 characters so a sealed stream's header can name it.",
+          "description": "Names the key in whatever it seals, so it has to stay. Without a colon, and at most 255 characters.",
           "type": [
             "string",
             "number",
@@ -1740,7 +1755,7 @@
       "additionalProperties": false,
       "properties": {
         "active_key_id": {
-          "description": "Which key seals new writes.",
+          "description": "Which of the keys this node signs in to the other nodes with. They accept each of the others too.",
           "type": [
             "string",
             "number",
@@ -1749,7 +1764,7 @@
           ]
         },
         "keys": {
-          "description": "The keyring; several entries support online rotation. Required on every node, here or wrapped in Vault (vault); an embedded fleet's broker credentials are derived from it beside everything else it signs.",
+          "description": "The keys that you hold. They open the fleet's own keys, which its nodes make and which seal and sign everything, and they let a node in at an embedded fleet's broker. Several while one takes the place of another. Required on every node, here or wrapped in Vault (vault).",
           "items": {
             "$ref": "#/$defs/SecretKey"
           },
@@ -2947,7 +2962,7 @@
       }
     },
     {
-      "$comment": "every node needs secrets.keys, or secrets.vault holding them wrapped: every state-log record is signed under it.",
+      "$comment": "every node needs secrets.keys, or secrets.vault holding them wrapped: they open the fleet's own keys.",
       "anyOf": [
         {
           "properties": {

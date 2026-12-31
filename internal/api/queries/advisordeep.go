@@ -85,7 +85,7 @@ func (r advisorAsks) Answer(ctx context.Context, name string, params map[string]
 func handedOver(answer any) any {
 	switch a := answer.(type) {
 	case MCPStatusAnswer:
-		a.Approvals, a.Builtin, a.Agents = []MCPApproval{}, []BuiltinGroup{}, []MCPAgentTools{}
+		a.Approvals, a.EmailsWithheld, a.Builtin, a.Agents = []MCPApproval{}, "", []BuiltinGroup{}, []MCPAgentTools{}
 		a.Servers = slices.Clone(a.Servers)
 		for i := range a.Servers {
 			if a.Servers[i].OAuth != nil {

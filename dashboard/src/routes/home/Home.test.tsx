@@ -527,6 +527,7 @@ describe("the decisions", () => {
     const theirs = {
       turn_id: "turn-9",
       launch_id: "q9",
+      asked_in: "q9",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -1011,6 +1012,7 @@ describe("the decisions", () => {
     const parked = {
       turn_id: "turn-7",
       launch_id: "q7",
+      asked_in: "q7",
       agent_handle: "cto",
       status: "awaiting_clarification",
       question_waits: true,
@@ -1033,6 +1035,7 @@ describe("the decisions", () => {
       ...parked,
       turn_id: "turn-8",
       launch_id: "q8",
+      asked_in: "q8",
       question:
         "Which retry ceiling? The API allows five. " +
         "The client used three, and the gateway retries twice on its own before either. ".repeat(4),

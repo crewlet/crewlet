@@ -10,8 +10,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -29,7 +31,7 @@ func depotNodes(t *testing.T) (a, b *Engine, shelves *moduletest.Shelves) {
 	t.Helper()
 	shelves = &moduletest.Shelves{}
 	shelves.Make("pasted-1")
-	a, _ = sealingEngine(t, "https://jira.example.com")
+	a, _ = sealingEngine(t, "https://desk.example.com")
 	a.UseConfigWriter(&reloadingWriter{})
 	a.backends.Coord, a.testNode = coordmem.New(), "node-a"
 	b = &Engine{backends: a.backends, cipher: a.cipher, testNode: "node-b"}
@@ -221,6 +223,47 @@ func TestADisconnectDropsWhatAModuleRenewed(t *testing.T) {
 	})
 }
 
+// ONE THAT ENDS BETWEEN THE TWO KEEPS WHAT ITS MODULE RENEWED: the connection's sealed values
+// have gone, and what was renewed is asked about on its own.
+//
+// Mutation: drop the renewed without asking, and it goes.
+func TestATeardownAsksAgainBeforeWhatAModuleRenewedGoes(t *testing.T) {
+	t.Parallel()
+	a, _, _ := depotNodes(t)
+	if err := listShelves(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	seal, err := a.sealer(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const left = "MODULE_DESK__TOKEN__LEFT"
+	if err := seal.Record(t.Context(), left, "pat-1"); err != nil {
+		t.Fatal(err)
+	}
+	held := func(name string) bool {
+		t.Helper()
+		rows, err := a.Backends().Fleet.SecretValues(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(rows, func(row coord.SecretRecord) bool { return row.Name == name })
+	}
+	over := false
+	still := func(context.Context) error {
+		if over {
+			return integration.ErrMoved
+		}
+		over = !held(left)
+		return nil
+	}
+	pass, _ := a.connectionPass("desk")
+	_, err = pass.(setup.Teardowner).Teardown(t.Context(), setup.TeardownInput{By: testParty, Still: still})
+	if !errors.Is(err, integration.ErrMoved) || held(left) || !held(depotRow) {
+		t.Errorf("the teardown says %v; the sealed value is there: %t, the renewed: %t", err, held(left), held(depotRow))
+	}
+}
+
 func dropsRenewed(t *testing.T, disconnect func(a *Engine) error) {
 	t.Helper()
 	a, _, _ := depotNodes(t)
@@ -239,9 +282,15 @@ func dropsRenewed(t *testing.T, disconnect func(a *Engine) error) {
 	}
 	names := func() []string {
 		t.Helper()
-		held, err := estate.Names(t.Context(), module.RenewedOwner)
+		rows, err := a.Backends().Fleet.SecretValues(t.Context())
 		if err != nil {
 			t.Fatal(err)
+		}
+		var held []string
+		for _, row := range rows {
+			if strings.HasPrefix(row.Name, module.RenewedOwner+"/") {
+				held = append(held, row.Name)
+			}
 		}
 		slices.Sort(held)
 		return held

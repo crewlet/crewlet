@@ -326,21 +326,22 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 type Index struct {
 	// Last is the stream's last sequence ([Leader.SubjectsSince]).
 	Last uint64
-	// Settled is a leader that lately heard from EVERY other member ([heardFrom]). A member that
-	// answers it leads no more, so whoever answers as the stream's leader now is this one.
-	// While one is away nobody can say so: a leader that was replaced while its disk hung
-	// goes on answering as one, for as long as that lasts.
-	//
-	// It can't see a member taken OUT of the group while it hangs, which no answer names any
-	// more. The engine refuses to remove one that holds a live presence, unless it is forced.
-	Settled bool
-	// Direct is a stream that lets any member answer a read from its own copy (allow_direct).
-	Direct bool
+	// Newest is the subject of the stream's newest message, for a [Pass.Mark]: empty where it
+	// was not asked for ([Leader.IndexAndNewest]), did not come in time or was removed.
+	Newest string
+	// Made is which stream it is of, by its name's: one made anew counts from one again.
+	Made time.Time
+	// By is the leader that answered, empty for a server alone.
+	By string
 }
 
 // indexOf is what the leader said of itself in info.
 func indexOf(info *server.JSApiStreamInfoResponse) Index {
-	return Index{Last: info.State.LastSeq, Settled: settled(info.Cluster), Direct: info.Config.AllowDirect}
+	index := Index{Last: info.State.LastSeq, Made: madeAt(info)}
+	if info.Cluster != nil {
+		index.By = info.Cluster.Leader
+	}
+	return index
 }
 
 // Index is [Leader.SubjectsSince] with what the leader said of itself.
@@ -459,12 +460,11 @@ func leads(cluster *server.ClusterInfo) bool {
 	return hears > (len(cluster.Replicas)+1)/2
 }
 
-// settled reports whether the leader that gave cluster had heard from every other member
-// of its group ([Index.Settled]).
-func settled(cluster *server.ClusterInfo) bool {
-	return cluster == nil || !slices.ContainsFunc(cluster.Replicas,
-		func(peer *server.PeerInfo) bool { return !heardFrom(peer) })
-}
+// madeAt is which of the streams that had one name info is of, by the instant the BROKER made it:
+// every copy of a stream says the same one, and no update moves it. Not the instant its creator
+// stamped (ADR-0083), which an update can add: a leader that was cut off before then names none,
+// so one stream would look like two.
+func madeAt(info *server.JSApiStreamInfoResponse) time.Time { return info.Created }
 
 // heardFrom reports whether the leader that gave peer had heard from it within [heardWithin]
 // and since its own election, at which it forgets what it heard before (nats-server
@@ -535,6 +535,14 @@ func clientsInfo(reply *nats.Msg) (*jetstream.StreamInfo, error) {
 	return resp.StreamInfo, nil
 }
 
+// ledInfo is [clientsInfo] by a leader that still led as it answered ([led]).
+func ledInfo(reply *nats.Msg) (*jetstream.StreamInfo, error) {
+	if _, err := led(reply); err != nil {
+		return nil, err
+	}
+	return clientsInfo(reply)
+}
+
 // LookupStream is [LookupStreamWith] at the production cadences, which no topology changes.
 func LookupStream(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
 	return LookupStreamWith(ctx, jsprovision.Clustered(false).Timing(), js, name)
@@ -547,6 +555,13 @@ func LookupStream(ctx context.Context, js jetstream.JetStream, name string) (*je
 // client's own Stream, whose handle holds the first answer: a member whose copy stopped while it led
 // gives one that names no leader, or a refusal.
 func LookupStreamWith(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
+	return lookup(ctx, t, js, name, clientsInfo)
+}
+
+// lookup is [LookupStreamWith], its answers taken by read.
+func lookup(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
+	read func(*nats.Msg) (*jetstream.StreamInfo, error)) (*jetstream.StreamInfo, error) {
+
 	leader, err := NewLeader(js, name)
 	if err != nil {
 		return nil, err
@@ -555,7 +570,7 @@ func LookupStreamWith(ctx context.Context, t jsprovision.Timing, js jetstream.Je
 		t = t.On(Renewing(nc))
 	}
 	info, err := jsprovision.ReadWith(ctx, t, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		return heard(ctx, leader.conn, leader.info, nil, clientsInfo)
+		return heard(ctx, leader.conn, leader.info, nil, read)
 	}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's info from its leader: %w", name, err)

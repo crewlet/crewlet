@@ -55,7 +55,7 @@ import { lookOf, type AgentAvatar } from "~/lib/avatar.ts";
 import { kindOf } from "./model/operations.ts";
 import { keyOfHandle } from "./chartModel.ts";
 import { placeDerivation, type CheckedDocument, type PlacedDerivation } from "./model/document.ts";
-import { COMPANY_KEY, isMintedKey, type NodeKey } from "./model/keys.ts";
+import { COMPANY_KEY, type NodeKey } from "./model/keys.ts";
 import {
   allSeats,
   allUnits,
@@ -203,53 +203,16 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 // Integrations
 // ---------------------------------------------------------------------------
 
-/** The tools a seat or unit field depends on, as the company document names their blocks. */
-export type Tool =
-  "slack" | "jira" | "confluence" | "atlassian" | "google_cloud" | "ssh" | "google_play";
-
-/** How each tool is named on screen. */
-export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
-  slack: "Slack",
-  jira: "Jira",
-  confluence: "Confluence",
-  atlassian: "Atlassian",
-  google_cloud: "Google Cloud",
-  ssh: "SSH",
-  google_play: "Google Play",
-};
-
 /**
- * Whether the company has connected a tool: its `integrations.<tool>` block
- * is present.
- *
- * PRESENCE, NOT `enabled`, which is the reading the builder's operations use
- * too (`model/seatSettings.ts` writes a setting only into a block that is there
- * and never creates one). A block with `enabled` off is still the company's
- * settings for that tool, and a seat's field under it is what applies when the
- * tool is switched on. A field for a tool with no
- * block at all would read as a working setting and do nothing, so the editor
- * says the tool is not connected instead of offering it.
- */
-export function isConnected(company: CompanyDocument, tool: Tool): boolean {
-  return isRecord(getPath(company, ["integrations", tool]));
-}
-
-/**
- * The backend a company's tracker or knowledge base runs on, derived as the
- * engine derives it (`config.Company.TrackerBackendFor` and
- * `KnowledgeBackendFor`): the backend the document names, else the vendor
- * whose block is connected, else the engine's own.
- *
- * NOT `isConnected`: a seat's or a unit's `project` and `space` are
- * vendor-neutral, so they mean something on Worklet and Doclet (the
- * defaults, which need no block at all), and only a company that runs NONE
- * has nothing for them to name.
+ * The backend a company's tracker or knowledge base runs on, as the engine reads
+ * it (`config.Company.TrackerBackendFor` and `KnowledgeBackendFor`): the one the
+ * document names, else the engine's own. A seat's or a unit's `project` and
+ * `space` mean something on each but `none`.
  */
 export function backendFor(company: CompanyDocument, axis: "tracker" | "knowledge"): string {
   const named = getPath(company, [axis, "backend"]);
   if (typeof named === "string" && named !== "") return named;
-  if (axis === "tracker") return isConnected(company, "jira") ? "jira" : "worklet";
-  return isConnected(company, "confluence") ? "confluence" : "doclet";
+  return axis === "tracker" ? "worklet" : "doclet";
 }
 
 /**
@@ -373,55 +336,6 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
   );
 }
 
-/**
- * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`): Google Cloud's own,
- * and Atlassian's two products over its one account. A seat is enrolled with a
- * vendor by having one of them on. Its
- * `mcp_env` says nothing about it: the engine seals each account's credential
- * under a name of its own and refuses one written there for a managed
- * integration.
- */
-const VENDOR_LANES = {
-  atlassian: ["jira", "confluence"],
-  google_cloud: ["google_cloud"],
-} as const;
-
-/**
- * What exists at the vendors for a seat, by name, never by value: its own
- * Slack app, and the Atlassian and Google Cloud accounts it is enrolled for.
- * Each stays when the seat is deleted or stops being an agent,
- * until somebody decommissions it.
- *
- * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
- * made anything for it anywhere. And an account is named only where the seat
- * is enrolled for it (see [VENDOR_LANES]) and the company provisions it,
- * because the engine creates accounts for those seats only; naming one for
- * every seat of a company that connected the tool sends somebody to
- * decommission an account that does not exist.
- *
- * GOOGLE CLOUD'S SERVICE ACCOUNT STAYS: the engine disables it when the seat
- * goes, and deletes it only when somebody removes it on the Agents tab.
- *
- * NOTHING FOR SSH: a seat holds only certificates the engine signs for minutes,
- * and nothing is made on a server for it, so nothing is left to decommission.
- */
-export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[] {
-  if (isMintedKey(seat.key)) return [];
-  const company = state.draft.company;
-  const enrolled = (vendor: keyof typeof VENDOR_LANES) =>
-    VENDOR_LANES[vendor].some(
-      (lane) => getPath(seat.data, ["integrations", lane, "enabled"]) === true,
-    );
-  const out: string[] = [];
-  if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
-  if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
-  if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {
-    out.push("its Google Cloud service account");
-  }
-  return out;
-}
-
 /** What a seat has at the installed modules it is on at. */
 export interface ModuleAccounts {
   /** What a person made there, and so only a person deletes. */
@@ -431,8 +345,7 @@ export interface ModuleAccounts {
 }
 
 /**
- * A seat's accounts at installed modules, the built-in apps' being
- * [vendorIdentities]'s. `installed` is undefined where the list of modules was
+ * A seat's accounts at installed modules. `installed` is undefined where the list of modules was
  * not read, and an account is then named with nothing claimed: a module whose
  * agents use the company's own credential gives them none.
  */

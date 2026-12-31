@@ -29,6 +29,9 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -42,8 +45,8 @@ import (
 // ([drainProbeSocketFD]), and the parent signals it and watches from outside.
 //
 // The model holds the turn in flight, answering only when the parent says so,
-// which makes the drain observable. It is a real turn on the real path: a signed
-// Jira delivery through to [heldHarness], the call of the turn's reviewer.
+// which makes the drain observable. It is a real turn on the real path: a connected
+// app's signed delivery through to [heldHarness], the call of the turn's reviewer.
 const (
 	drainProbeEnv     = "CREWLET_RUN_DRAIN_PROBE"
 	drainProbeArgsEnv = "CREWLET_RUN_DRAIN_PROBE_ARGS"
@@ -168,7 +171,7 @@ func TestASignalledNodeDrainsWithItsProbesUp(t *testing.T) {
 	// the one budget here that matters.
 	client := drainProbeClient(t)
 	model := newHeldHarness(t)
-	forge := newAccountForge(t)
+	desk := newDesk(t)
 	// THE NODE'S PORT, HELD: see [drainProbeSocketFD].
 	port, socket := reserveNodeSocket(t)
 	base := "http://127.0.0.1:" + strconv.Itoa(port)
@@ -208,27 +211,24 @@ api:
 `, filepath.Join(dir, "crewlet.db"), filepath.Join(dir, "stream"), brokertest.StoreMaxBytes,
 		testKeyMaterial(t), port, port, drainProbeToken))
 	company := writeFile(t, dir, "company.yaml", fmt.Sprintf(`name: Acme
+modules:
+  desk: {version: 1.0.0, digest: %q}
 providers:
   sandbox: {fake: true}
   llm:
 %s
 %s
 integrations:
-  jira:
-    url: %s
-    token: jira-org
-    webhook_secret: %s
+  desk:
+    settings: {url: %q, key: desk-key, signing_secret: %q, triage: ceo}
 roles:
   - name: CEO
     handle: ceo
     llm: [held, coder]
-    mcp_env:
-      jira:
-        JIRA_PERSONAL_TOKEN: jira-ceo
 turn_engine:
   max_iterations: 1
-`, model.entry("held", filepath.Join(dir, "llm")), unreachableCoder("coder", filepath.Join(dir, "coder")),
-		forge.URL, drainProbeSecret))
+`, signedDesk(t, dir), model.entry("held", filepath.Join(dir, "llm")),
+		unreachableCoder("coder", filepath.Join(dir, "coder")), desk.URL, drainProbeSecret))
 
 	node := startNodeChild(t, "TestASignalledNodeDrainsWithItsProbesUp", socket,
 		[]string{"-config", boot, "-company", company, "-log-format", "json"})
@@ -565,47 +565,44 @@ func unreachableCoder(key, stateDir string) string {
         binary: %q`, key, stateDir, filepath.Join(stateDir, "no-cli-here"))
 }
 
-// newAccountForge is a Jira that answers whose account a token is, the one thing the
-// engine reads a seat's credential for, and that nobody watches an issue. That is what
-// makes an issue assigned to ceo-bot wake the seat holding that credential.
-func newAccountForge(t *testing.T) *httptest.Server {
+// signedDesk puts the made-up support desk's package in the folder of a node whose store
+// is in dir, and returns its digest. The company writes its signing secret down, which
+// [moduletest.Desk] has the engine make, so that this process can sign with it.
+func signedDesk(t *testing.T, dir string) string {
 	t.Helper()
-	accounts := map[string]string{"Bearer jira-org": "ops-bot", "Bearer jira-ceo": "ceo-bot"}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		account := accounts[r.Header.Get("Authorization")]
+	definition := strings.NewReplacer(
+		"    signing_secret: {secret: true, make: token}\n", "",
+		"\n    audit_key:", "\n    signing_secret: {kind: secret, label: Signing secret}\n    audit_key:",
+	).Replace(moduletest.Desk)
+	archive, err := pack.Write(pack.Files{Definition: []byte(definition), Logo: []byte("<svg/>"),
+		Readme: []byte("# Desk\n"), Licence: []byte("MIT\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, _, _, err := (&modulekeep.Packages{Dir: modulekeep.Dir(filepath.Join(dir, "crewlet.db"))}).Add(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return digest
+}
+
+// newDesk is the support desk itself, which says whose key it is asked with.
+func newDesk(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case account != "" && strings.HasSuffix(r.URL.Path, "/myself"):
-			_, _ = io.WriteString(w, `{"name":"`+account+`"}`)
-		case account != "" && strings.HasSuffix(r.URL.Path, "/watchers"):
-			_, _ = io.WriteString(w, `{"watchers":[]}`)
-		default:
-			http.NotFound(w, r)
-		}
+		_, _ = io.WriteString(w, `{"team":{"name":"Acme"}}`)
 	}))
 	t.Cleanup(server.Close)
 	return server
 }
 
-// deliver posts one signed Jira delivery assigning an issue to the seat, and
-// returns the status it got. Each id is a distinct delivery, so the fleet's
+// deliver posts one signed delivery of a ticket nobody owns, which is the seat's to
+// triage, and returns the status it got. Each id is a distinct delivery, so the fleet's
 // dedupe cannot be what answers the second one.
 func deliver(t *testing.T, client *http.Client, base, id string) int {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{
-		"webhookEvent": "jira:issue_updated",
-		"timestamp":    time.Now().UnixMilli(),
-		"user":         map[string]any{"name": "human-dev", "displayName": "A developer"},
-		"issue": map[string]any{
-			"id": "10042", "key": "ENG-42",
-			"fields": map[string]any{
-				"summary":     "Fix the login redirect",
-				"description": "the redirect loops on staging",
-				"project":     map[string]any{"key": "ENG", "name": "Engineering"},
-				"assignee":    map[string]any{"name": "ceo-bot", "displayName": "CEO"},
-			},
-		},
-	})
+	body, err := json.Marshal(map[string]any{"type": "ticket", "ticket": map[string]any{"id": id}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,13 +610,13 @@ func deliver(t *testing.T, client *http.Client, base, id string) int {
 	mac.Write(body)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-		base+"/webhooks/jira", bytes.NewReader(body))
+		base+"/webhooks/desk", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Atlassian-Webhook-Identifier", id)
-	req.Header.Set("X-Hub-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	req.Header.Set("X-Desk-Delivery", id)
+	req.Header.Set("X-Desk-Signature", hex.EncodeToString(mac.Sum(nil)))
 	res, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("delivering %s: %v", id, err)

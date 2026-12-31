@@ -36,7 +36,7 @@ func drawn(t *testing.T, args map[string]any) *plan.Plan {
       note: {about: What the customer reads, optional: true}
     asks: {for: admin, to: "refund ticket {args.ticket}", final: true}
     post: "{company.url}/api/refunds"
-    json: {ticket: "{args.ticket}", note: "{args.note}"}
+    json: {ticket: "{args.ticket}", amount: "{args.amount}", items: "{args.line_items}", note: "{args.note}"}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +106,7 @@ func TestAnAllowedCallIsKnownByWhatItSends(t *testing.T) {
 		"another account":    func(p *plan.Plan) { p.Account.Name = "Other GmbH" },
 		"another connection": func(p *plan.Plan) { p.Connection = "desk_us" },
 		"another agent":      func(p *plan.Plan) { p.Agent = "ada" },
+		"another tool":       func(p *plan.Plan) { p.Tool = "desk_eu_close" },
 		"another version":    func(p *plan.Plan) { p.Version = "1.0.1" },
 		"another reason to ask": func(p *plan.Plan) {
 			p.Class = growth.ClassPublic
@@ -350,6 +351,11 @@ func TestAProgramsPlanIsRecorded(t *testing.T) {
 		if err := kept.Validate(); err != nil || kept.Changes[0].Label != "" || kept.Changes[0].After != "Released" {
 			t.Errorf("under the label %q the log has %+v, %v", label, kept.Changes[0], err)
 		}
+	}
+	// WORDS THAT STOOD THERE ARE WORDS, though what takes their place is a name.
+	r = planned(t, func(p *ask.Plan) { p.Changes[0].Fields[0].Before = "Waiting for Ana" }).Record()
+	if c := accessdomain.GrowthOf(growth.StepAsked, r).Changes[0]; !c.Text || strings.Contains(c.Before, "Ana") {
+		t.Errorf("words that stood there are kept as %+v", c)
 	}
 	// A WORD THAT COULD BE A NAME IS STILL WHAT WAS PUBLISHED.
 	r = planned(t, func(p *ask.Plan) { p.Changes[1].Text = "Thanks" }).Record()

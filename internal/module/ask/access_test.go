@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -221,6 +222,17 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 	if offer.Levels[0].Label != "r1" || offer.Levels[1].Label != "Second role" || offer.Where != "" || offer.VendorAccount != "Acme Inc" {
 		t.Errorf("the offer reads %+v", offer)
 	}
+	long := strings.Repeat("e", maxFact+5)
+	b.program[string(DoOptions)] = says(`{"levels":[{"value":"r1"}],"scope":{"entries":[{"value":"shop","label":"Acme\nShop\u200b",
+		"detail":"com.acme\n.shop","group":"`+long+`"},{"value":"blog","label":"`+long+`"}]}}`, nil)
+	if offer, err = b.Offer(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// AS A LEVEL'S LABEL: on one line, and cut.
+	if shop, blog := offer.Scope.Entries[0], offer.Scope.Entries[1]; shop.Label != "Acme Shop" || shop.Detail != "com.acme .shop" ||
+		len([]rune(shop.Group)) != maxTitle || len([]rune(blog.Label)) != maxFact {
+		t.Errorf("the scope reads %+v", offer.Scope)
+	}
 	b.program[string(DoOptions)] = says(`{"levels":[{"value":"r1"}],"grants":[{"value":"logs","in_level":"r2"}]}`, nil)
 	if _, err := b.Offer(t.Context()); err == nil {
 		t.Error("a grant in a level that is not listed is taken")
@@ -394,6 +406,33 @@ func TestAPassKeepsTimeForItsChanges(t *testing.T) {
 		}
 		cancel()
 	}
+}
+
+// TestAFormHasAllOfItsTime holds that the look at one agent for somebody at a form has the
+// whole of what they wait, and a pass's look half of it. Mutation: ask for both alike.
+func TestAFormHasAllOfItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := benchOf(t, []byte(moduletest.Robots))
+		b.now = time.Now
+		var asked json.RawMessage
+		b.program[string(DoAccounts)] = says(`{"agents":{"ada":{"there":false}}}`, &asked)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		_, form := b.Account(ctx, ada())
+		has := func() time.Duration {
+			var q Question
+			if err := json.Unmarshal(asked, &q); err != nil {
+				t.Fatal(err)
+			}
+			return q.Until.Sub(q.Now)
+		}
+		if got := has(); form != nil || got != 10*time.Second {
+			t.Errorf("a form has %s, %v", got, form)
+		}
+		if _, err := b.Accounts(ctx, []Member{ada()}); err != nil || has() != 5*time.Second {
+			t.Errorf("a pass has %s, %v", has(), err)
+		}
+	})
 }
 
 // TestPermissionsAreJudgedByTheDefinition holds what an account has, and what can't be

@@ -64,6 +64,7 @@ import type {
   MachineMemory,
   MachinePressure,
   MachineShare,
+  NodeRemoval,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
 } from "../contract/fleet.ts";
@@ -155,6 +156,12 @@ import type {
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { ChangesAnswer } from "../contract/changes.ts";
+import type {
+  EmailMessageAnswer,
+  EmailsAnswer,
+  EmailShareOf,
+  EmailStatusAnswer,
+} from "../contract/email.ts";
 import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
@@ -253,6 +260,11 @@ export interface FeedRow {
    *  on each live row naming it, and the event log narrows to one meet
    *  (`meet=`). Absent on every event that is not a meet's. */
   meet_id?: string;
+  /** What the event's turn held of its agent's emails, absent where it held
+   *  none. A reader who may not read those is sent the row without its words,
+   *  its type's name in their place; what is drawn of one that has them is
+   *  marked as an email's words (`emailWords`). */
+  emails?: string;
   /**
    * The filterable dimensions the store promoted out of the payload — present
    * on a row read from history (`events`), absent on a live one. A listing
@@ -296,6 +308,8 @@ export interface EventRecord {
   topic: string;
   payload?: Record<string, unknown>;
   tags?: Record<string, string>;
+  /** What its turn held of its agent's emails — see [FeedRow.emails]. */
+  emails?: string;
   /**
    * Whether the work this event reports failed, derived SERVER-SIDE from the
    * event type plus the stored `failed` tag (store.EventRecord.Failed). It has
@@ -342,6 +356,9 @@ export interface EventsPage {
   exhausted: boolean;
   /** Which nodes the page was merged from; a node that did not answer is named. */
   coverage?: Coverage;
+  /** Why rows of it come without their words: their turn held emails this
+   *  reader may not read. The engine's own sentence, absent where none does. */
+  emails_withheld?: string;
 }
 
 export interface TraceAnswer {
@@ -356,6 +373,8 @@ export interface TraceAnswer {
   truncated: boolean;
   /** Which nodes the trace was assembled from. */
   coverage?: Coverage;
+  /** See [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -371,6 +390,9 @@ export interface ErrorInfo {
    *  the company's model entries and carries what a vendor or a tool wrote
    *  (`livestate.Reach.Config`). */
   detail?: string;
+  /** What the turn that failed held of its agent's emails, which its words can
+   *  repeat — see [FeedRow.emails]. */
+  emails?: string;
   phase: string;
   turn_id: string;
   at: string;
@@ -618,9 +640,8 @@ export interface Paused {
  * condition for as long as the limit lasts, moved only by what says it began
  * or ended, never by the turns and probes in between.
  *
- * It reaches every reader, so it names no `providers.llm` entry: which are
- * spent and which carries a seat is the company's configuration, an admin's to
- * read on Settings, Models.
+ * It names no `providers.llm` entry: which are spent and which carries a seat is
+ * read on Settings › Models & Fleets.
  */
 export interface ProviderLimit {
   /** Whether the seat waits for the limit (every model refused) rather than
@@ -671,7 +692,7 @@ export interface LiveCall {
    * a reader who may read that seat's trail: an admin, or the seat's lead.
    * Everybody else is sent the call's STATUS with every one of these keys
    * absent, every body version zero and [body_withheld] set — so each is
-   * optional here, and a screen draws a withheld one as "not shown to you",
+   * optional here, and a screen draws a withheld one as hidden (lib/access.ts),
    * never as an empty prompt.
    */
   trigger?: Record<string, unknown> | null;
@@ -785,6 +806,9 @@ export interface LiveCall {
    * Absent (or false) on a call sent whole.
    */
   body_withheld?: boolean;
+  /** What its turn holds of its agent's emails — see [FeedRow.emails]. The body
+   *  of such a call is sent to who may read those as well, and to nobody else. */
+  emails?: string;
 }
 
 /** A live call's heavy-field versions, keyed as `LIVE_CALL_DETAIL` is. */
@@ -807,6 +831,8 @@ export interface LiveCallAnswer {
    *  another call, and otherwise brings only the heavy fields it holds at a
    *  newer version (`Store.applyLiveCall`). */
   live_call_seq: number;
+  /** Why a call of it comes without its words — see [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 /** One calendar window of one scope's token counter — the day, the ISO week or
@@ -982,8 +1008,14 @@ export interface ExecutorEntry {
   paused_at?: string;
   /** The engine withheld the run's body (`task`) from this reader. */
   body_withheld?: boolean;
-  /** The job the run is on, which an answer to its question names. */
+  /** What the run holds of its agent's emails — see [LiveCall.emails]. */
+  emails?: string;
+  /** The job the run is on. */
   launch_id?: string;
+  /** The job that asked the question waiting on a person, which an answer names:
+   *  `launch_id`, or an earlier one a meet carried the run on from. Absent
+   *  where none waits. */
+  asked_in?: string;
   /**
    * The tool call its question is about, where the run asks to make one: it
    * is answered through `POST /mcp-approvals/{id}`, never `answer_executor`.
@@ -1012,11 +1044,12 @@ export type ExecutorStatus =
   | "finishing";
 
 /** One executor's durable row, as the `executors` query answers it. */
-/** A file a take of a run's harness memory left out, and why (the engine's
- *  `executorkeep.LeftOutReason`); `size` is its bytes, null for one nobody
- *  sized. */
+/** A file a take of a run's harness memory left out, or one entry of it
+ *  (`entry`, by its name), and why (the engine's `executorkeep.LeftOutReason`);
+ *  `size` is its bytes, null for one nobody sized. */
 export interface MemoryLeftOutFile {
   path: string;
+  entry?: string;
   why: string;
   size: number | null;
 }
@@ -1053,10 +1086,14 @@ export interface ExecutorRow {
    *  record's own key. See `adr/0017`. */
   turn_id: string;
   /** The launch the row holds NOW — a turn can launch more than one — and
-   *  what `executor_tail` is asked by. On a parked executor it names the
-   *  question it waits on, which `answer_executor` answers by. Empty on an
-   *  executor the live projection knows of before its durable row is read. */
+   *  what `executor_tail` is asked by. Empty on an executor the live
+   *  projection knows of before its durable row is read. */
   launch_id?: string;
+  /** The launch that asked the question it holds, which `answer_executor`
+   *  answers by: `launch_id`, or an earlier one a meet carried the executor on
+   *  from while the question waits. One name for as long as it does. Empty
+   *  where `launch_id` is. */
+  asked_in?: string;
   /** The unit of work behind that run. Absent on a turn with no ledgerable
    *  trigger, and on a live entry whose durable row has not been read yet. */
   work_key?: string;
@@ -1249,6 +1286,12 @@ export interface ExecutorRow {
   bridge_calls_told?: ToldCall[];
   /** The engine withheld this run's body from this reader — see [task_description]. */
   body_withheld?: boolean;
+  /**
+   * What the run holds of its agent's emails, "" for none — see
+   * [LiveCall.emails]. A reader of the seat's trail who may not read those is
+   * sent the run's calls by their tools alone, with what became of each.
+   */
+  emails?: string;
 }
 
 /** Calls a run's record dropped from the middle of its log, by identity. */
@@ -1676,6 +1719,15 @@ export interface BudgetsAnswer {
    * nobody measured, and a screen draws no figure.
    */
   assistant: { counted: boolean; windows: BudgetWindow[] };
+  /**
+   * The ceiling on what checking the company's emails spends
+   * (`email.checks.token_budget`), and the parts of it that all outsiders have
+   * together and those of them no agent has answered yet, the larger first.
+   */
+  email_checks: {
+    windows: BudgetWindow[];
+    shares: { of: EmailShareOf; percent: number; windows: BudgetWindow[] }[];
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1776,25 +1828,18 @@ export interface ConfigRole {
   [key: string]: unknown;
 }
 
-/**
- * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: a Slack member ID and an Atlassian account ID.
- */
-export type HumanContactKey = "slack_user_id" | "atlassian_account_id";
-
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
-export type HumanContact = { [K in HumanContactKey]?: string } & {
+export type HumanContact = {
   /** The account at each connection to an installed module, by the connection. */
   accounts?: Record<string, string>;
 };
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
- * the chat app it speaks as and the accounts it acts as. Its project and
- * space are not here — they are [ConfigRole]'s own `project` and `space`.
+ * the accounts it acts as, by integration. Its project and space are not here:
+ * they are [ConfigRole]'s own `project` and `space`.
  */
 export interface ConfigRoleIntegrations {
-  slack?: { bot_token?: string; signing_secret?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -2125,23 +2170,31 @@ export interface Derived {
   /** Depth first, parents before children: the authored unit tree's order. */
   units: DerivedUnit[] | null;
   /**
-   * Every setting of the company's integrations that holds a seat's handle.
-   * Carried by the guarded config answers alone, and absent when there is none.
+   * Every setting outside the chart that names a seat or a unit, filled in or
+   * not. Carried by the guarded config answers alone, and absent when there is
+   * none.
    */
   seat_settings?: SeatSetting[];
 }
 
-/** One setting that holds a seat's handle: where it is written, never what it holds. */
+/** One setting that names a seat or a unit: where it is written, never what it holds. */
 export interface SeatSetting {
-  /** The keys down to the answer: from the company, or from each seat with `per_seat`. */
-  path: string[];
+  /** The segments down to the answer: from the company, or from each seat with `per_seat`. */
+  path: (string | number)[];
   /** Every seat has an answer of its own. */
   per_seat: boolean;
-  /** The integration, as a person reads it: `Desk (desk_eu)` for a second account. */
-  integration: string;
+  /** What the setting is of, as a person reads it: `Desk (desk_eu)`, `Tool server docs`. */
+  subject: string;
   label: string;
-  /** It may be left without an answer. */
-  optional: boolean;
+  /** Whom it takes: a seat of one kind or of either by its handle, or a unit by its key or name. */
+  holds: "agent" | "human" | "seat" | "unit";
+  /** An answer of several names. */
+  list: boolean;
+  /**
+   * How many names it is left with for one to go with nobody asked who takes
+   * over: 0 where it may be without an answer.
+   */
+  needs: number;
   /** The words for the answer `none`, where the setting takes it. */
   none?: string;
 }
@@ -2653,6 +2706,19 @@ export interface FleetCompanyAlarm {
 /** One of [OBJECTS_STATES]. */
 export type ObjectsState = (typeof OBJECTS_STATES)[number];
 
+/**
+ * Another company's collector in the place where this company's works, which deletes nothing there
+ * for as long: what it doesn't know may be the other's file.
+ */
+export interface ObjectsHeld {
+  /** When it was last there. */
+  left: string;
+  /** When this company's deletes again, unless it comes back. */
+  until: string;
+  /** Whether both work there now, rather than one after the other. */
+  beside: boolean;
+}
+
 /** One collection pass: what the store held, and what no row named any more. */
 export interface ObjectCollect {
   at: string;
@@ -2663,6 +2729,10 @@ export interface ObjectCollect {
   aged: number;
   deleted: number;
   referenced: number;
+  /** Objects that no row names, which it left there for the sake of `held`. */
+  kept: number;
+  /** Another company's collector that works in the same place; absent where none does. */
+  held?: ObjectsHeld;
   /** Uploads begun more than a day ago and never finished, abandoned. */
   abandoned: number;
   /** Why the pass stopped judging; absent when it ran in full. Its counts stand either way. */
@@ -2780,10 +2850,18 @@ export interface RetentionReport {
   read_level?: ReadLevel;
   snapshots: RetentionSnapshot[];
   replica: RetentionReplica;
-  /** The old blocks of stream copies the node's broker took anew. Absent when it keeps none. */
-  set_aside?: { stream: string; dir: string; kept_until: string }[];
+  /** The old blocks of stream copies the node's broker took anew. Absent when it keeps none, `kept_until` where it runs alone. */
+  set_aside?: { stream: string; dir: string; kept_until?: string }[];
   /** The copies nobody could tell of for ten minutes whether they are whole. Absent when there is none. */
   uncompared?: { stream: string; beside: string; since: string; why: string }[];
+  /** What the node keeps of copies that were whole beside its broker's own files, in one sum. Absent when it keeps none. */
+  last_whole?: {
+    streams: number;
+    bytes: number;
+    dirs: string[];
+    kept_until?: string;
+    given_up: number;
+  };
   alarms: RetentionAlarm[];
 }
 
@@ -2832,11 +2910,17 @@ export interface RetentionDomain {
    *  which finding is behind a `wrong_stream`. ABSENT while it serves them. */
   not_ready?: RetentionRefusal;
   /** Why it refuses this domain's WRITES while serving its reads — a peer's
-   *  rows hold records the log lost (`log_truncated`). */
+   *  rows hold records the log lost (`log_truncated`) or, on the log of emails,
+   *  email isn't stopped yet for what it lost, or the node can't tell whether
+   *  it lost any (`floor_unknown`). */
   writes_refused?: RetentionRefusal;
   /** While the answering node finds that the log lost records some node's rows
    *  hold: how far each node's rows reach on it. ABSENT otherwise. */
   lost_records?: RetentionRowsReach[];
+  /** What the answering node left out because it builds on what a re-anchor gave
+   *  up, by the generation that was opened after it was written, the newest
+   *  first. ABSENT where nothing was. */
+  left_out?: RetentionLeftOut[];
   /** The sentence a blocked trim leads with. */
   prose?: string;
   /** The snapshot loop's OWN skip reason — a different problem from a blocked
@@ -2860,14 +2944,31 @@ export interface RetentionDomain {
   backup_at?: string;
 }
 
+/** The changes left out that were made before one generation was opened, and the newest of them. */
+export interface RetentionLeftOut {
+  generation: number;
+  count: number;
+  newest: {
+    seq: number;
+    kind: string;
+    subject: string;
+    writer?: string;
+    op_id?: string;
+    stored_at: string;
+  };
+}
+
 /** How far one node's rows reach on a log that lost records. */
 export interface RetentionRowsReach {
   node_id: string;
   seq: number;
   /** Kept open, so a standing a newer node names is shown rather than dropped. */
   rows: RetentionRowsStanding | (string & {});
-  /** The one that reaches furthest of those holding what the log lost. */
+  /** The one that reaches furthest of those holding what the log lost. No node
+   *  is while another had read further than that one's rows reach, or stands `unread`. */
   furthest: boolean;
+  /** How far the node had read, where its rows hold less now. ABSENT elsewhere. */
+  read?: number;
 }
 
 /** Why the answering node refuses a domain. */
@@ -2915,9 +3016,16 @@ export interface RetentionNode {
   /** What it does where it takes no work and still runs or comes back, or that
    *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
   away?: RetentionNodeAway;
+  /** How far somebody's removal of it is, ABSENT for a node that nobody removed.
+   *  The engine refuses to readmit it by itself: it is had back whole. */
+  removal?: NodeRemoval["step"];
   /** ABSENT for a node that is live and has never reported, which renders as
-   *  "counted, no position yet" rather than as a node at position zero. */
+   *  "counted, no position yet" rather than as a node at position zero, and
+   *  for one whose row can't be read. */
   at?: string;
+  /** Its row in the positions register can't be read, damaged or a newer
+   *  build's: nobody can tell where it stands. ABSENT otherwise. */
+  row_unreadable?: boolean;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
 }
@@ -3041,6 +3149,9 @@ export interface RetentionGateResult {
   op_id: string;
   /** Whether every log holds the record durably (`applied` or `pending`). */
   complete: boolean;
+  /** As of when it is known what the evicted node had read, or that it isn't,
+   *  in a sentence. Absent on a readmission. */
+  gives_up?: string;
   domains: RetentionGateDomain[];
 }
 
@@ -3067,6 +3178,9 @@ export interface RetentionGateDomain {
   /** Where the record is durable — ABSENT for `unknown`, which has none: a
    *  zero position would read as a record at the log's origin. */
   position?: { stream: string; generation: number; seq: number };
+  /** What the evicted node had read of this log that the log doesn't hold,
+   *  and its eviction gives up, in a sentence. Absent where there is none. */
+  gives_up?: string;
   /** Why the log gave no outcome, and the refusal's name (`log_full`,
    *  `evicted`, …) where it was a refusal. */
   error?: string;
@@ -3174,6 +3288,8 @@ export interface FleetAnswer {
   unmanned_roles: string[];
   /** The nodes that take no work now, in the order they were told. */
   away: AwayNode[];
+  /** Those that somebody removed, and hasn't had back all the way, in the order of that. */
+  removals: NodeRemoval[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -3275,7 +3391,7 @@ export interface KnowledgeAnswer {
 // Worklet and Doclet
 // ---------------------------------------------------------------------------
 //
-// These are the engine's OWN backends. A company on Jira or Confluence has
+// These are the engine's OWN backends. A company on other apps has
 // none of these questions registered at all, and the screens say so rather
 // than drawing an empty board. Every field here is the Go type's own JSON
 // tag; the wire shape is the `worklet` and `doclet` packages' own types (for
@@ -4718,13 +4834,11 @@ export interface PageDetail {
  */
 export type { LogPosition };
 export type {
-  SetupCaution,
   SetupRequirement,
   SetupRequirementKind,
   SetupSeatState,
   SetupStep,
   SetupToolState,
-  SetupTrouble,
   SetupVerdict,
   SetupVerdictFact,
   SetupVerdictWarning,
@@ -5780,6 +5894,8 @@ export interface PhasesPage {
   exhausted: boolean;
   /** Which nodes the page was merged from. */
   coverage?: Coverage;
+  /** See [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 /** Every stored event of one RUN of a turn, ordered oldest first. */
@@ -5832,6 +5948,8 @@ export interface TurnAnswer {
    *  is held by the data node keeping its events in custody, which never ran
    *  it. Empty when no answering node held any of its events yet. */
   nodes: string[];
+  /** See [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 /**
@@ -6353,6 +6471,8 @@ export interface AgentAnswer {
   llm_history: EventRecord[];
   /** The engine withheld this seat's trail from this reader. */
   body_withheld?: boolean;
+  /** Why its phases and calls come without some words — see [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
   /** Pass back as `before` to page further into the record. */
   next: string;
   /** Which data nodes the history came from — a seat's history is kept by
@@ -6450,15 +6570,21 @@ export interface SetupRun {
   ended_at?: string;
   findings?: ReconcileFinding[];
   error?: string;
+  /** What `error` comes to in a person's words, where the engine knows. */
+  problem?: string;
   report?: ReconcileStatus;
+  /** Since when each pass of the loop's found the same, where several share this row. */
+  since?: string;
+  /** What started it, and the person who did, where one did. */
+  cause?: "provision" | "check" | "save" | "access" | "loop";
+  by?: string;
 }
 
 export interface SetupListing {
   tools: SetupToolState[];
   /**
    * Where a THIRD-PARTY APP reaches this deployment: the address every
-   * webhook, Slack request URL and app manifest on this screen is
-   * built on. The public listener's `api.public.external_url` where
+   * webhook address on this screen is built on. The public listener's `api.public.external_url` where
    * `api.public` is configured, and `api.external_url` otherwise —
    * `config_path` names which key it was read from, since there are two once
    * a public listener is set (the engine's `config.API.WebhookBase` and
@@ -6505,13 +6631,17 @@ export interface SecretRow {
   /** Whether no reveal answers the value: one stored from Settings › MCP &
    *  tools, which the engine reads for its `${VAR}` and never hands back. */
   write_only: boolean;
+  /** The setup of an integration that this key was made for and nobody has finished: the
+   *  connection it would make, what that is to, and what a person reads for it. Null for a
+   *  key of no such setup, and absent where the node could not read the settings. */
+  made_for?: { connection: string; title: string; name: string } | null;
 }
 
 /**
  * One `${VAR}` the active company document names, and the field that names it.
  *
  * `GET /config/references` answers a list of these. `path` is the operator's
- * own spelling of the field — `roles[0].integrations.slack.bot_token` — so it
+ * own spelling of the field — `roles[0].mcp_env.notes.NOTES_API_TOKEN` — so it
  * is something they can find, and a credential with several readers appears
  * once per reader.
  */
@@ -7356,6 +7486,9 @@ export interface TurnRow {
   models?: string;
   summary?: string;
   trigger?: string;
+  /** Whether the turn held emails of its agent, which its `summary` and what
+   *  failed of it can repeat: a reader who may not read those is sent neither. */
+  emails?: boolean;
   /** What started the turn: the object its earliest trigger named and why it
    *  reached the seat. Absent where no record names one, and withheld from a
    *  reader without the object's app. */
@@ -7399,7 +7532,7 @@ export interface TurnOrigin {
  *  spelling every stored record keeps, and no screen shows it
  *  (`lib/work.ts`'s `WORKLET_ITEM_BACKEND`). */
 export interface TurnWorkItem {
-  backend: "native" | "jira" | (string & {});
+  backend: "native" | (string & {});
   id: string;
   key: string;
   project: string;
@@ -7416,6 +7549,8 @@ export interface TurnsAnswer {
   next: string | null;
   /** Which nodes the page was merged from. */
   coverage?: Coverage;
+  /** Why turns of it come without what they say — see [EventsPage.emails_withheld]. */
+  emails_withheld?: string;
 }
 
 /** Who the engine resolved this caller to — see `lib/viewer.ts`. */
@@ -7490,9 +7625,9 @@ export interface Viewer {
 /** A vendor's app in a Crewlet service's place, as the viewer's `chat_vendor`, `tracker_vendor` and
  *  `knowledge_vendor` name it. */
 export interface ServiceVendor {
-  /** Its line on Company › Integrations: `slack`, or a connection's own name. */
+  /** Its line on Company › Integrations: the connection's name. */
   name: string;
-  /** What a person calls it (Slack). */
+  /** What a person calls it. */
   title: string;
 }
 
@@ -7853,6 +7988,9 @@ export interface AnsweredRunAsk {
   launch_id: string;
   /** The seat whose executor asked. */
   agent_handle: string;
+  /** What the run held of its agent's emails, which its question can repeat — see
+   *  [EventRecord.emails]. */
+  emails?: string;
   /** The question: the title of what the executor asked. */
   question: string;
   /** What the question says beside its title, as Markdown. Always sent, ""
@@ -9442,7 +9580,7 @@ export interface QueryMap {
   live_call: LiveCallAnswer;
   events: EventsPage;
   event_series: EventSeries;
-  event: EventRecord & { coverage: Coverage };
+  event: EventRecord & { coverage: Coverage; emails_withheld?: string };
   trace: TraceAnswer;
   turn: TurnAnswer;
   turns: TurnsAnswer;
@@ -9475,13 +9613,18 @@ export interface QueryMap {
   mcp_servers_status: McpServersStatusAnswer | McpMemberServersStatusAnswer;
   backups: BackupsAnswer;
   budgets: BudgetsAnswer;
+  /** How agents' email stands. */
+  email_status: EmailStatusAnswer;
+  /** What an agent got and sent by email, the newest first, and one of them with its text. */
+  email_messages: EmailsAnswer;
+  email_message: EmailMessageAnswer;
   schedules: SchedulesAnswer;
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;
   link_hosts: LinkHostsAnswer;
   /** What whatever runs the engine tells every member, open ones only. */
   operator_notices: OperatorNoticesAnswer;
-  executors: { runs: ExecutorRow[] };
+  executors: { runs: ExecutorRow[]; emails_withheld?: string };
   executor_tail: ExecutorTailAnswer;
   /** What state a launch's browser is in, with no word of the page — decided
    *  as a watch of it is, so its leads' and an admin's alone. */

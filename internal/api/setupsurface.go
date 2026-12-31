@@ -1,10 +1,8 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"net/http"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
@@ -13,12 +11,11 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
-	"github.com/crewlet/crewlet/internal/slack"
 )
 
 // NewSetupSurface builds a node's setup surface (`/setup`) over its engine, the
 // Tier A it runs under, the config surface it writes the company document
-// through, the keyring every node holds, and the fleet's Slack install links.
+// through, and the keyring every node holds.
 //
 // ONE CONSTRUCTION FOR EVERY CALLER, as [NewHumanSurfaces] is: `crewlet run`
 // and the fleet suite both build the surface here, so a seam it requires is
@@ -26,15 +23,11 @@ import (
 // other. Each such miss used to surface only as [setupapi.New] refusing by
 // name at run time, in the one suite that builds a fleet.
 func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *configapi.Service,
-	cipher secrets.Cipher, installs *slack.Installs) (*setupapi.Service, error) {
+	cipher secrets.Cipher) (*setupapi.Service, error) {
 
-	switch {
-	case boot == nil || e == nil || configSurface == nil || cipher == nil:
+	if boot == nil || e == nil || configSurface == nil || cipher == nil {
 		return nil, errors.New("api: the setup surface needs the Tier A file, the engine, " +
 			"the config surface and the keyring")
-	case installs == nil:
-		return nil, errors.New("api: the setup surface needs the fleet's Slack install " +
-			"links: an agent's Slack app is installed through one")
 	}
 	// The fleet's integration status, which both the reconcile loop and a
 	// pass run from the dashboard write.
@@ -54,18 +47,13 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// every node holds, since Tier A refuses a file without it.
 		Secrets: e.SetupSecrets(fleetStore),
 		// WHAT EACH AGENT MAY DO AT EACH VENDOR: the Agents tab's answer,
-		// plan and sync, over the engine's own plan, ledger and lease, and
-		// each agent's Slack install link.
-		Access: e.SeatAccessAPI(configSurface.FleetCompany).
-			UseSlackInstalls(slackInstallLink(installs), slack.AwaitsInstall),
+		// plan and sync, over the engine's own plan, ledger and lease.
+		Access: e.SeatAccessAPI(configSurface.FleetCompany),
 		// THIS NODE'S resolution chain, so a requirement can say whether
 		// a ${VAR} actually resolved rather than only whether somebody
 		// wrote one down. That gap is the silent outage the whole
 		// secret_usable family exists to surface.
 		Resolve: e.LookupSecret,
-		// The engine's one reader of a url-named site's cloud id, so a
-		// write's lookup is the one the node's route then reuses.
-		CloudIDs: e.AtlassianCloudIDs(),
 		// What a module's connection has, which its pages may be one for each of.
 		OnAtlas: e.OnAtlas,
 		// WHERE A VENDOR REACHES THIS DEPLOYMENT (the public listener's
@@ -83,19 +71,14 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// a pass writes its findings to. That last one is the SAME row the
 		// reconcile loop writes: a pass an operator ran and a tick that
 		// ran a minute later must not disagree about an integration.
-		Passes: e.SetupRunner(),
-		Sink:   e.SetupSink,
-		Status: status,
+		Passes:   e.SetupRunner(),
+		Sink:     e.SetupSink,
+		Status:   status,
+		NextLook: e.NextLook,
 		// AND THE CHECK A PERSON CAN MAKE BEFORE ANY OF THAT: one
-		// read-only identity call per vendor, with a credential typed and
-		// not yet stored, and what an installed module asks for its own.
-		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(),
+		// read-only call to the vendor, with a credential typed and not yet
+		// stored, made as its module says.
 		Means: connection.Means{Asker: e.ModuleAsker, SignedIn: e.ModuleSignIn},
-		// WHICH SLACK APP EACH AGENT IS. Named nowhere in the company
-		// document, because the app is what issues the token; the
-		// running transport learned it from Slack when it wired the
-		// seat, and this is the only process that holds it.
-		SlackApps: e.SlackApps,
 		// AN INTEGRATION'S CONSENT GRANT, signed in by a person at the
 		// vendor and kept by the engine (ADR-0178).
 		Consents: consentSignIns{e: e},
@@ -113,7 +96,6 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		SSHTests: e.Backends().Fleet,
 		// Test connection and the SSH audit, over this node's access log.
 		SSH: e.SSHAccess(),
-		// App Store analytics, turned on with an Admin key pasted once.
 	})
 	if err != nil {
 		return nil, err
@@ -121,23 +103,4 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 	// Choosing a request's grant option saves it through this surface (ADR-0118).
 	e.UseGrantSaver(surface.SaveRequestedGrant)
 	return surface, nil
-}
-
-// slackInstallLink is Slack's install-link mint as the Agents tab's install
-// action takes it: Slack's own refusals given in the access routes' terms, so
-// the route answers each with Slack's reason and remedy.
-func slackInstallLink(installs *slack.Installs) func(context.Context, string, string) (string, error) {
-	return func(ctx context.Context, handle, appID string) (string, error) {
-		url, err := installs.Link(ctx, handle, appID)
-		var refusal *slack.InstallRefusal
-		switch {
-		case errors.As(err, &refusal):
-			return "", &setupapi.AccessRefusal{Status: refusal.Status, Reason: refusal.Reason,
-				Remedy: refusal.Remedy, RetryAfter: refusal.RetryAfter}
-		case errors.Is(err, slack.ErrNoBaseURL):
-			return "", &setupapi.AccessRefusal{Status: http.StatusConflict, Reason: err.Error(),
-				Remedy: "set the address a vendor reaches this deployment on, and restart"}
-		}
-		return url, err
-	}
 }

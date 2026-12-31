@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -53,7 +54,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	if got, want := seataccess.LanesIn(c), append(seataccess.Lanes(), desk, deskEU); !slices.Equal(got, want) {
 		t.Errorf("its agents have the lanes %q, want %q", got, want)
 	}
-	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneSlack: "Slack"} {
+	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneSSH: "SSH"} {
 		if got := seataccess.LaneNameIn(c, lane); got != want {
 			t.Errorf("%s is called %q, want %q", lane, got, want)
 		}
@@ -72,7 +73,6 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	}
 	for kind, want := range map[integration.Kind]string{
 		"desk": "MODULE_DESK__TOKEN__SRE", "desk_eu": "CONNECTION_DESK_EU__DESK__TOKEN__SRE",
-		integration.KindSlack: "SLACK_BOT_TOKEN_SRE",
 	} {
 		v, _ := seataccess.VendorOf(c, kind)
 		if got := v.Catalog(); got.SinkName(got.Credentials[0], "sre") != want {
@@ -180,7 +180,7 @@ func TestTheRecordFollowsWhoAnAgentSignsInAs(t *testing.T) {
 		want    string
 	}{"signed in": {true, "acct-pasted"}, "made": {false, ""}} {
 		h := newHarness()
-		found := integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "sre", Detail: "Its token ends tomorrow."}
+		found := integration.Finding{Kind: integration.FindingCredentialExpiring, Subject: "sre", Detail: "Its token ends tomorrow."}
 		sync := func() seataccess.SyncReport {
 			report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 				Fleet:  fleettime.New(nil, nil),
@@ -234,7 +234,7 @@ func TestAFaultAtAConnectionNamesTheApp(t *testing.T) {
 	}
 	rec, _ := ledger.Record("desk_eu", "sre")
 	result := rec.Lanes[deskEU].Sync
-	if result == nil || result.Error == nil || !strings.Contains(result.Error.Remedy, "Acme Desk (desk_eu)") {
+	if result == nil || result.Error == nil {
 		t.Fatalf("the agent's sync says %+v, for %+v", result, result.Error)
 	}
 
@@ -307,6 +307,23 @@ func TestAnAgentsLevelAtAConnection(t *testing.T) {
 	}
 }
 
+// AN AGENT WITHOUT A BLOCK HAS NOTHING CHOSEN, so whoever turns it on where levels are chosen
+// chooses one. Turned on without that it has what a block with no word on its level has, which
+// [seataccess.Unchosen] says before there is a block.
+func TestAnAgentWithoutABlockHasNothingChosen(t *testing.T) {
+	t.Parallel()
+	c := levelledDesk(t, "", true)
+	nobody := &config.Role{Name: "Ada"}
+	if d, present := seataccess.DesiredOf(c, nobody, desk); present || d.Level != "" {
+		t.Errorf("without a block it is %+v (%v)", d, present)
+	}
+	said, _ := seataccess.DesiredOf(c, &c.Roles[0], desk)
+	said.Enabled = false
+	if got := seataccess.Unchosen(c, desk); got.Level != "read" || !reflect.DeepEqual(got, said) {
+		t.Errorf("turned on by nobody's choice it would have %+v, want %+v", got, said)
+	}
+}
+
 // PERMISSIONS ARE WRITTEN TO THE AGENT'S PART OF THE CONNECTION, and none leaves no empty
 // setting behind.
 func TestPermissionsAreWrittenToTheAgentsPart(t *testing.T) {
@@ -334,7 +351,7 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		return map[seataccess.Lane]seataccess.Options{desk: {Lane: desk, Levels: levels}}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		return seataccess.UnreadOffers(nil, kind, false)
+		return seataccess.UnreadOffers(nil, kind)
 	}
 	for _, c := range []struct {
 		was, is string

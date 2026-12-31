@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
@@ -25,6 +26,8 @@ func setEveryField(t *testing.T, v reflect.Value) {
 		t.Fatalf("a payload holds a %s no test can set: build it by hand here", v.Type())
 	case v.Type() == reflect.TypeFor[time.Time]():
 		v.Set(reflect.ValueOf(monday))
+	case v.Type() == reflect.TypeFor[executorkeep.FileKind]():
+		v.SetString(string(executorkeep.FileConfig)) // the one kind with a field's row of its own
 	case v.Kind() == reflect.String:
 		v.SetString("x")
 	case v.Kind() == reflect.Bool:
@@ -79,10 +82,22 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 		return part(OpCapture, with, capture)
 	}
 	keptOn := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, KeptOn: "node-a"}
+	workedOn := ending(seat, conversation, turn, "", completed)
+	workedOn.WorkItem, workedOn.WorkedFor = "jira:A-1", everyFieldOf[*executorkeep.WorkedFor](t)
+	wordless, whom := workedOn, *workedOn.WorkedFor
+	whom.WordsOf, wordless.WorkedFor = "", &whom
 	late := everyFieldOf[HarnessFiles](t)
 	harness := late
 	harness.AsOf = time.Time{}
-	onWork := everyFieldOf[FollowUpSet](t)
+	freed := everyFieldOf[FollowUpSet](t)
+	emailed := freed
+	emailed.Asked.Freed = false
+	withWords := emailed
+	withWords.Emails = executorkeep.EmailNone
+	asked := withWords
+	asked.WorkingFor = asked.WorkingFor.WithoutWords()
+	onWork := asked
+	onWork.Asked = types.Asked{}
 	onNone := onWork
 	onNone.WorkItem = nil
 
@@ -101,6 +116,10 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 		})}},
 		"an end naming the node that kept its box": {KeptOnEndNeeds(), [][]string{part(OpEnd,
 			ending(seat, conversation, turn, "", keptOn), ending(seat, conversation, turn, "", completed))}},
+		"an end naming whom its turn worked for": {WorkedForEndNeeds(), [][]string{part(OpEnd, wordless,
+			ending(seat, conversation, turn, "", completed))}},
+		"an end naming whose words came with that": {WordsEndNeeds(), [][]string{part(OpEnd, workedOn,
+			ending(seat, conversation, turn, "", completed))}},
 		"a seat's harness files": {HarnessRecordNeeds(), [][]string{
 			whole(HarnessSubject(seat, "claude-code"), OpHarnessApply, harness),
 			whole(HarnessSubject(seat, "claude-code"), OpHarnessRemove, harness),
@@ -123,6 +142,26 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 		}},
 		"a follow-up naming its work item": {FollowUpItemNeeds(), [][]string{
 			whole(SeatSubject(seat), OpFollowUpSet, onWork),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up naming its order": {FollowUpAskedNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, asked),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up naming whose words it came with": {FollowUpWordsNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, withWords),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up planned out of an email": {FollowUpEmailsNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, emailed),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up that takes a person's word along": {FollowUpFreedNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, freed),
 			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
 			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
 		}},

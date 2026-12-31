@@ -33,7 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/provision"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -292,9 +292,8 @@ func TestAnAwkwardNameIsEscapedIntoThePath(t *testing.T) {
 
 // A MISSING SECRET COMES BACK AS THE SENTINEL, not as a generic refusal.
 //
-// The provisioning sink treats absence as "mint one" and any other error as
-// "stop"; collapsing the two would have a node it cannot reach look exactly
-// like a credential nobody set, and the run would rotate the lot.
+// Collapsing the two would have a node the command cannot reach look exactly
+// like a credential nobody set.
 func TestAMissingSecretIsTheNotFoundSentinel(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
@@ -331,9 +330,8 @@ func TestA404WithoutTheBodyIsReportedAsAMissingSurface(t *testing.T) {
 // named for what it is. A node without the ingress role binds api.port for
 // its probes alone ([api.Probes]), and its router answers every other
 // path `no_route` — never `not_found`, the one this client reads as "no such
-// secret" — so it is not taken for a store holding nothing, which the
-// provisioning sink would answer by minting a value it could never write. And
-// it is not told it is "not a Crewlet node" either: it is one, missing a role.
+// secret" — so it is not taken for a store holding nothing. And it is not told
+// it is "not a Crewlet node" either: it is one, missing a role.
 func TestTheRoutersOwn404IsAMissingSurfaceNotAMissingSecret(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(asEngine(httpjson.Mux(http.NewServeMux())))
@@ -389,24 +387,22 @@ func TestTheNodesHintIsCarriedIntoTheError(t *testing.T) {
 	}
 }
 
-// THE REKEY KEY ID TRAVELS, so the node can refuse a mismatch. A CLI whose
-// Tier A names a different active key than the node's is rekeying onto a key
-// the fleet will not seal with, and silent success there reports a rotation
-// that did not happen.
-func TestRekeySendsTheKeyIDItExpects(t *testing.T) {
+// WHICH KEY A REKEY MOVES TO IS THE NODE'S TO SAY: the command names none, and
+// tells the one in the answer.
+func TestARekeyIsToTheKeyTheNodeSays(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"moved":["A","B"],"engine_keys_moved":3,` +
+	node.body = `{"key_id":"k2","moved":["A","B"],"engine_keys_moved":3,` +
 		`"identity":{"people":2,"values":5}}`
 
-	moved, err := node.client(t).Rekey(t.Context(), "key-2")
+	moved, err := node.client(t).Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("rekey: %v", err)
 	}
-	if node.last.query != "key_id=key-2" {
-		t.Errorf("query = %q, want the expected key to travel", node.last.query)
+	if node.last.query != "" {
+		t.Errorf("query = %q, want none", node.last.query)
 	}
-	if strings.Join(moved.Moved, ",") != "A,B" || moved.EngineKeys != 3 ||
+	if strings.Join(moved.Moved, ",") != "A,B" || moved.Under != "k2" || moved.EngineKeys != 3 ||
 		moved.Identity == nil || moved.Identity.People != 2 || moved.Identity.Values != 5 {
 		t.Errorf("moved = %+v, want what the node reported, the identity "+
 			"estate's half included", moved)
@@ -462,21 +458,29 @@ func (f *passCountedFleet) SecretValues(ctx context.Context) ([]coord.SecretReco
 // A LISTING AND A REKEY'S DRY RUN READ THE STORE ONCE, through a node and with
 // the engine stopped alike: the names and the counts of what no command names
 // come from one pass, so neither is carried across the link twice and the
-// count a key is retired on describes the same store as the names beside it.
+// counts describe the same store as the names beside them.
 // Mutation: read the rows and the counts with two calls, and each asks twice.
 func TestAListingAndADryRunReadTheStoreOnce(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"secrets":[{"name":"TOKEN","key_id":"k1"}],"engine_keys":{"total":1,"by_key":{"k1":1}}}`
-	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	node.body = `{"secrets":[{"name":"TOKEN","key_id":"k1"}],"active_key_id":"k2",` +
+		`"engine_keys":{"total":1,"by_key":{"k1":1}}}`
 	fleet := &passCountedFleet{Fleet: coordmem.NewFleet()}
-	store := fleetsecrets.New(fleet, cipher)
-	if err := store.Set(t.Context(), "TOKEN", "v", secrets.Author{Name: "sam", Kind: "operator"},
-		secrets.SourceCLI, time.Now().UTC()); err != nil {
-		t.Fatal(err)
+	var store *fleetsecrets.Store
+	for _, active := range []string{"k1", "k2"} {
+		cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: active, Keys: map[string][]byte{
+			"k1": make([]byte, 32), "k2": bytes.Repeat([]byte{2}, 32)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store = fleetsecrets.New(fleet, cipher)
+		if active == "k1" {
+			err = store.Set(t.Context(), "TOKEN", "v", secrets.Author{Name: "sam", Kind: "operator"},
+				secrets.SourceCLI, time.Now().UTC())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, way := range []struct {
 		in     string
@@ -491,7 +495,7 @@ func TestAListingAndADryRunReadTheStoreOnce(t *testing.T) {
 	} {
 		for what, read := range map[string]func(io.Writer) error{
 			"a listing": func(out io.Writer) error { return listSecrets(t.Context(), way.target, out) },
-			"a dry run": func(out io.Writer) error { return rekeySecrets(t.Context(), way.target, "k2", true, out) },
+			"a dry run": func(out io.Writer) error { return rekeySecrets(t.Context(), way.target, true, out) },
 		} {
 			way.reset()
 			var out strings.Builder
@@ -505,60 +509,42 @@ func TestAListingAndADryRunReadTheStoreOnce(t *testing.T) {
 	}
 }
 
-// A LISTING SAYS HOW MUCH A ROTATION HAS TO MOVE THAT NO COMMAND NAMES, from
-// the counts the node carries beside the names — the engine's keys and the
-// identity estate's values, and names none of it, nor the assistant's values,
-// which a rotation waits out and the wait-out says so. A node that runs no
-// identity or assistant estate says so with a null, which reads back as nil
-// rather than as an estate with nothing in it.
+// A LISTING SAYS HOW MUCH A REKEY MOVES THAT NO COMMAND NAMES, from the counts
+// the node carries beside the names — the engine's keys, the identity estate's
+// values and the access log's commands, naming none of them — and the key that it
+// moves them to. A node that runs no identity estate says so with a null, which
+// reads back as nil rather than as an estate with nothing in it.
 func TestAListingCountsWhatNoCommandNames(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"secrets":[],"engine_keys":{"total":4,"by_key":{"k1":3,"k2":1}},` +
+	node.body = `{"secrets":[],"active_key_id":"k2","engine_keys":{"total":4,"by_key":{"k1":3,"k2":1}},` +
 		`"identity_values":{"people":{"k1":5,"k2":2},"invitations":{"k1":1}},` +
-		`"assistant_values":{"values":{"k1":7,"k2":4}},` +
-		`"executor_values":{"values":{"k1":6,"k2":1}},` +
-		`"waiting_memory_values":{"values":{"k1":3,"k2":8}}}`
+		`"access_values":{"values":{"k1":6,"k2":1}}}`
 	inventory, err := node.client(t).Inventory(t.Context())
 	if err != nil {
 		t.Fatalf("Inventory: %v", err)
 	}
 	held := inventory.Held
-	if held.Keys.Total != 4 || held.Keys.StaleUnder("k2") != 3 {
-		t.Errorf("the count reads %+v, want 4 with 3 under a key other than k2",
-			held.Keys)
+	if inventory.Active != "k2" || held.Keys.Total != 4 || held.Keys.StaleUnder("k2") != 3 {
+		t.Errorf("the count reads %+v with %q in use, want 4 with 3 under a key other than k2",
+			held.Keys, inventory.Active)
 	}
-	if held.Identity == nil || held.Identity.Outside("k2") != 5 ||
-		held.Identity.InvitationsOutside("k2") != 1 {
-		t.Errorf("the identity estate reads %+v, want 5 values and 1 invitation "+
-			"under a key other than k2", held.Identity)
+	if held.Identity == nil || held.Identity.Outside("k2") != 5 {
+		t.Errorf("the identity estate reads %+v, want 5 values under a key other than k2", held.Identity)
 	}
-
-	if held.Assistant == nil || held.Assistant.Outside("k2") != 7 {
-		t.Errorf("the assistant's values read %+v, want 7 under a key other than k2",
-			held.Assistant)
-	}
-	if held.Executor == nil || held.Executor.Outside("k2") != 6 {
-		t.Errorf("the executor sessions read %+v, want 6 under a key other than k2",
-			held.Executor)
-	}
-	if held.Waiting == nil || held.Waiting.Outside("k2") != 3 {
-		t.Errorf("the harness memory that waits reads %+v, want 3 under a key other than k2", held.Waiting)
+	if held.Access == nil || held.Access.Outside("k2") != 6 {
+		t.Errorf("the access log's commands read %+v, want 6 under a key other than k2", held.Access)
 	}
 	var out strings.Builder
-	waitOut(&out, held, "k2")
-	if !strings.Contains(out.String(), "7 values in Ask Crewlet conversations") ||
-		!strings.Contains(out.String(), "6 executor sessions") ||
-		!strings.Contains(out.String(), "the harness memory of 3 jobs waits") ||
-		!strings.Contains(out.String(), "1 outstanding invitations") {
-		t.Errorf("the rotation's wait-out said %q, want the conversations, the "+
-			"sessions and the invitation still under another key", out.String())
+	target := &secretTarget{secretBackend: node.client(t), throughNode: true, where: "the node"}
+	if err := rekeySecrets(t.Context(), target, true, &out); err != nil || !strings.Contains(out.String(),
+		"0 secrets, 3 engine keys, 5 personal values and 6 SSH commands would be re-sealed under k2") {
+		t.Errorf("a dry run said %q (%v), want each of them counted", out.String(), err)
 	}
 
-	node.body = `{"secrets":[],"engine_keys":{"total":0},"identity_values":null,` +
-		`"assistant_values":null,"executor_values":null}`
+	node.body = `{"secrets":[],"engine_keys":{"total":0},"identity_values":null,"access_values":null}`
 	if inventory, err = node.client(t).Inventory(t.Context()); err != nil ||
-		inventory.Held.Identity != nil || inventory.Held.Assistant != nil || inventory.Held.Executor != nil {
+		inventory.Held.Identity != nil || inventory.Held.Access != nil {
 		t.Errorf("a node with no identity estate read back as %+v (%v)", inventory.Held, err)
 	}
 }
@@ -615,7 +601,7 @@ func TestUnsetReportsWhetherARowWent(t *testing.T) {
 func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"removed":true,"read_by":["integrations.jira.token"],` +
+	node.body = `{"removed":true,"read_by":["integrations.desk.settings.key"],` +
 		`"reload":{"revision_id":"r-9","epoch":12}}`
 	cfg := bootstrapWithKeyring(t, "k1")
 
@@ -640,6 +626,54 @@ func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 	}
 }
 
+// A VALUE THAT THE FILES' BUCKET IS REACHED WITH SAYS SO, whatever else reads it: that nothing the company reads names it isn't the whole of it, and
+// a re-activation has no part in it. Of any other nothing is said of the files.
+//
+// Mutations, each red: drop what reads it; say it of every value; say that nothing reads this one; leave the re-activation out.
+func TestASecretOfTheFilesBucketSaysWhatNeedsIt(t *testing.T) {
+	t.Parallel()
+	const inBucket, reload = `"store.objects.s3.secret_access_key"`, `{"revision_id":"r-9","epoch":12}`
+	applied := &configapi.Reloaded{RevisionID: "r-9", Epoch: 12}
+	for name, tc := range map[string]struct {
+		sub, body  string
+		says, less []string
+	}{
+		"set": {"set", `{"read_by":[` + inBucket + `],"reload":null}`, []string{filesSecretNote}, []string{secretsUnreadNote}},
+		"set, for a model too": {"set", `{"read_by":["providers.llm.main.auth.api_key",` + inBucket + `],"reload":` + reload + `}`,
+			[]string{reloadNote(applied), filesSecretNote}, nil},
+		"set, for a model alone": {"set", `{"read_by":["providers.llm.main.auth.api_key"],"reload":` + reload + `}`,
+			[]string{reloadNote(applied)}, []string{filesSecretNote}},
+		"unset": {"unset", `{"removed":true,"read_by":[` + inBucket + `],"reload":null}`, []string{filesSecretRemovalNote}, []string{secretsUnreadRemovalNote}},
+		"unset, for a model too": {"unset", `{"removed":true,"read_by":["providers.llm.main.auth.api_key",` + inBucket + `],"reload":` + reload + `}`,
+			[]string{removalReloadNote(applied), filesSecretRemovalNote}, nil},
+		"unset, for nothing": {"unset", `{"removed":true,"read_by":[],"reload":null}`, []string{secretsUnreadRemovalNote}, []string{filesSecretRemovalNote}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := newFakeSecretsNode(t)
+			node.body = tc.body
+			args := []string{"secrets", tc.sub, "FILES_KEY", "-config", bootstrapWithKeyring(t, "k1"), "-api", node.server.URL}
+			if tc.sub == "set" {
+				args = append(args, "-value", "example-secret")
+			}
+			var out, errs bytes.Buffer
+			if err := runIn(invocation{environ: tokenEnviron("ops-token")}, args, &out, &errs); err != nil {
+				t.Fatalf("%v\n%s", err, errs.String())
+			}
+			for _, want := range tc.says {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("it says %q, want %q in it", out.String(), want)
+				}
+			}
+			for _, not := range tc.less {
+				if strings.Contains(out.String(), not) {
+					t.Errorf("it says %q, with %q in it", out.String(), not)
+				}
+			}
+		})
+	}
+}
+
 // THE WHOLE COMMAND GOES THROUGH THE NODE when -api names one, and never
 // touches this machine's database.
 //
@@ -650,7 +684,7 @@ func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 func TestTheCommandWritesThroughTheNamedNode(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"read_by":["integrations.jira.token"],"reload":{"revision_id":"r-9","epoch":12}}`
+	node.body = `{"read_by":["integrations.desk.settings.key"],"reload":{"revision_id":"r-9","epoch":12}}`
 	cfg := bootstrapWithKeyring(t, "k1")
 
 	var out, errs bytes.Buffer
@@ -696,15 +730,12 @@ func TestTheCommandWritesThroughTheNamedNode(t *testing.T) {
 // A MACHINE THAT IS NOT A NODE RUNS `crewlet secrets` THROUGH -api WITH NO TIER A
 // FILE, and creates nothing there.
 //
-// Through a named node this command seals and opens nothing (the node does both,
-// under its own keyring), so requiring a Tier A file carrying a keyring, in
+// Through a named node this command seals and opens nothing, a rekey included
+// (the node does both), so requiring a Tier A file carrying a keyring, in
 // practice a copy of a node's, sent an operator on a laptop to fetch one to take a
 // listing. With no file nothing names a store on this machine, so nothing is
-// opened or created on it. rekey alone is still refused without the file, before
-// it asks the node anything: it judges the rows against the key it expects to
-// re-seal under, which is Tier A's, and its real pass sends that key so a node
-// sealing under another refuses it. With no -api either there is no store to
-// reach, so the run is refused naming both ways to one (a rekey's only -config).
+// opened or created on it. With no -api either there is no store to reach, so the
+// run is refused naming both ways to one.
 func TestTheSecretsCommandReachesANamedNodeWithNoTierAHere(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
@@ -734,6 +765,10 @@ func TestTheSecretsCommandReachesANamedNodeWithNoTierAHere(t *testing.T) {
 			http.MethodGet, "/secrets/GH_TOKEN", "reveal=true", "tok-new"},
 		{[]string{"unset", "GH_TOKEN"}, `{"removed":true}`,
 			http.MethodDelete, "/secrets/GH_TOKEN", "", "removed GH_TOKEN"},
+		{[]string{"rekey", "-dry-run"}, `{"active_key_id":"k2","secrets":[{"name":"GH_TOKEN","key_id":"k1"}]}`,
+			http.MethodGet, "/secrets", "", "GH_TOKEN (sealed under k1)"},
+		{[]string{"rekey"}, `{"key_id":"k2","moved":["GH_TOKEN"]}`,
+			http.MethodPost, "/secrets/rekey", "", "re-sealed 1 secrets under k2"},
 	} {
 		out, err := secretsVia(step.answer, append(step.args, "-api", node.server.URL)...)
 		if err != nil {
@@ -751,24 +786,12 @@ func TestTheSecretsCommandReachesANamedNodeWithNoTierAHere(t *testing.T) {
 	}
 
 	asked := node.requests
-	_, err := secretsVia(`{}`, "rekey", "-api", node.server.URL)
-	if err == nil || !strings.Contains(err.Error(), "-config") ||
-		!strings.Contains(err.Error(), "secrets.active_key_id") {
-		t.Errorf("a rekey with no Tier A to name its key was not refused naming "+
-			"-config and the key it reads there: %v", err)
-	}
-	_, err = secretsVia(`{}`, "list")
-	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-config") ||
-		!strings.Contains(err.Error(), "-api URL") {
-		t.Errorf("a run with neither a Tier A file nor -api was not refused naming "+
-			"both: %v", err)
-	}
-	_, err = secretsVia(`{}`, "rekey", "-dry-run")
-	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-config") ||
-		!strings.Contains(err.Error(), "secrets.active_key_id") ||
-		strings.Contains(err.Error(), "-api URL naming") {
-		t.Errorf("a rekey with neither a Tier A file nor -api was not refused naming "+
-			"-config alone, and the key it reads there: %v", err)
+	for _, command := range []string{"list", "rekey"} {
+		_, err := secretsVia(`{}`, command)
+		if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-config") ||
+			!strings.Contains(err.Error(), "-api URL") {
+			t.Errorf("%s with neither a Tier A file nor -api was not refused naming both: %v", command, err)
+		}
 	}
 	if node.requests != asked {
 		t.Errorf("the node was sent %d requests by runs refused before they reach "+
@@ -896,7 +919,7 @@ func TestARekeyOfThousandsOfSecretsIsReadWhole(t *testing.T) {
 		t.Fatalf("the premise: a rekey answer of %d bytes is within a row answer's bound",
 			len(node.body))
 	}
-	moved, err := node.client(t).Rekey(t.Context(), "k2")
+	moved, err := node.client(t).Rekey(t.Context())
 	if err != nil {
 		t.Fatalf("a rekey that moved %d rows was refused: %v", len(names), err)
 	}
@@ -926,7 +949,7 @@ func TestASetOfValuesIsReadInRequestsOfTheNodesSize(t *testing.T) {
 	}
 	node := newRevealNode(t, held)
 	client, err := newSecretsClient(tokenEnviron("ops-token"), bootWithAPI(t, "127.0.0.1", 1, ""),
-		node.server.URL, storeRun{command: "crewlet jira provision", reveals: true})
+		node.server.URL, storeRun{command: "crewlet llm status", reveals: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -968,7 +991,7 @@ func TestARefusedBatchFailsTheWholeRead(t *testing.T) {
 	node := newRevealNode(t, map[string]string{"A": "a"})
 	node.refuse = http.StatusForbidden
 	client, err := newSecretsClient(tokenEnviron("ops-token"), bootWithAPI(t, "127.0.0.1", 1, ""),
-		node.server.URL, storeRun{command: "crewlet jira provision", reveals: true})
+		node.server.URL, storeRun{command: "crewlet llm status", reveals: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1010,9 +1033,6 @@ type nodeCompany struct {
 	mu      sync.Mutex
 	reads   map[string][]string
 	reloads []string
-	// refuse is what each reload answers in turn before they land, for a
-	// case about a re-activation that fails and is retried.
-	refuse []error
 }
 
 func (c *nodeCompany) Reads(_ context.Context, names []string) (map[string][]string, error) {
@@ -1027,16 +1047,15 @@ func (c *nodeCompany) Reads(_ context.Context, names []string) (map[string][]str
 	return out, nil
 }
 
+func (*nodeCompany) SetupKeys(context.Context, []string) (map[string]connection.Setup, error) {
+	return nil, nil
+}
+
 func (c *nodeCompany) Reload(_ context.Context, summary string, _ iam.Actor,
 	_ string) (configapi.Applied, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reloads = append(c.reloads, summary)
-	if len(c.refuse) > 0 {
-		err := c.refuse[0]
-		c.refuse = c.refuse[1:]
-		return configapi.Applied{}, err
-	}
 	return configapi.Applied{RevisionID: "r-" + strconv.Itoa(len(c.reloads)),
 		Epoch: int64(100 + len(c.reloads))}, nil
 }
@@ -1047,7 +1066,7 @@ func secretsNodeReading(t *testing.T, fleet coord.Fleet, cipher secrets.Cipher,
 	c *nodeCompany) *secretsClient {
 	t.Helper()
 	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil), Fleet: fleet,
-		Cipher: cipher, ActiveKeyID: "k1", Config: c})
+		Cipher: cipher, Config: c})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1055,24 +1074,6 @@ func secretsNodeReading(t *testing.T, fleet coord.Fleet, cipher secrets.Cipher,
 	if err := svc.Routes(mux); err != nil {
 		t.Fatal(err)
 	}
-	// AND THE RE-ACTIVATION, as the config surface answers it, over the
-	// same company: what a provisioning run's flush sends.
-	mux.HandleFunc("POST /config/reload", func(w http.ResponseWriter, r *http.Request) {
-		applied, err := c.Reload(r.Context(), r.Header.Get("X-Summary"), iam.Actor{}, "")
-		var raced *configapi.RacedError
-		var invalid *configapi.ValidationError
-		switch {
-		case errors.As(err, &raced):
-			httpjson.Fail(w, http.StatusConflict, httpjson.CodeRevisionAdvanced)
-		case errors.As(err, &invalid):
-			httpjson.Fail(w, http.StatusBadRequest, httpjson.CodeValidationError)
-		case err != nil:
-			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
-		default:
-			httpjson.Write(w, http.StatusCreated, map[string]any{
-				"revision_id": applied.RevisionID, "epoch": applied.Epoch})
-		}
-	})
 	caller := iam.Principal{
 		ID:    uuid.NewSHA1(auth.TokenNamespace, []byte("ops")),
 		Login: iam.TokenLogin("ops"), Kind: iam.KindMachine,
@@ -1145,15 +1146,15 @@ func TestAValueSetWithTheEngineStoppedAtTheLimitIsReadBackThroughANode(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	cipher, err := boot.Secrets.Cipher()
-	if err != nil {
-		t.Fatal(err)
-	}
 	fs, err := engine.OpenFleetStore(t.Context(), boot)
 	if err != nil {
 		t.Fatalf("open the fleet's store as the engine does: %v", err)
 	}
 	defer fs.Close()
+	cipher, err := secrets.NewCipher(fs.Keys.Sealing())
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	client := secretsNodeOver(t, fs.Fleet, cipher)
 	if got, err := client.Get(t.Context(), "BIG"); err != nil || got != value {
@@ -1251,148 +1252,6 @@ func TestSettingSeveralSecretsIsOneActivation(t *testing.T) {
 	}
 	if len(company.reloads) != 1 {
 		t.Errorf("a refused set re-activated: %q", company.reloads)
-	}
-}
-
-// A PROVISIONING RUN THROUGH A NODE RE-ACTIVATES ONCE, HOWEVER MANY VALUES IT
-// MINTS, AND SEALS NOTHING TWICE.
-//
-// Each minted credential is sealed the moment it exists (the sink's contract:
-// a token live at the vendor and recorded nowhere cannot be revoked), with its
-// re-activation deferred; the run's flush re-activates once, and seals nothing,
-// so a value rotated while the run went on is not written back over.
-func TestAProvisioningRunThroughANodeReactivatesOnce(t *testing.T) {
-	t.Parallel()
-	names := []string{"JIRA_TOKEN_CEO", "JIRA_TOKEN_QA", "JIRA_TOKEN_SWE"}
-	company := &nodeCompany{reads: map[string][]string{}}
-	for _, name := range names {
-		company.reads[name] = []string{"roles.integrations.jira.token"}
-	}
-	client, sink := nodeSinkOver(t, company)
-	for _, name := range names {
-		if err := sink.Record(t.Context(), name, "tok-"+name); err != nil {
-			t.Fatalf("record %s: %v", name, err)
-		}
-	}
-	if len(company.reloads) != 0 {
-		t.Fatalf("a recorded value re-activated before the run ended: %q", company.reloads)
-	}
-	held, err := client.Values(t.Context(), names)
-	if err != nil || len(held) != len(names) {
-		t.Fatalf("the minted values are not durable before the flush: (%v, %v)", held, err)
-	}
-	// SOMEBODY ROTATES ONE meanwhile, and the flush must not undo it.
-	if _, err := client.Set(t.Context(), "JIRA_TOKEN_QA", "tok-rotated", secrets.Author{},
-		secrets.SourceCLI, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	reloadsBefore := len(company.reloads)
-	if err := sink.Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(company.reloads) - reloadsBefore; got != 1 {
-		t.Errorf("the flush made %d re-activations, want ONE for the whole run", got)
-	}
-	if held, _ := client.Values(t.Context(), []string{"JIRA_TOKEN_QA"}); held["JIRA_TOKEN_QA"] != "tok-rotated" {
-		t.Errorf("the flush wrote back over a rotation: %q", held["JIRA_TOKEN_QA"])
-	}
-	if step := sink.NextStep(); !strings.Contains(step, "re-activated the company once") {
-		t.Errorf("next step = %q", step)
-	}
-	if err := sink.Flush(t.Context()); err != nil || len(company.reloads)-reloadsBefore != 1 {
-		t.Errorf("a second flush with nothing new re-activated: %q (%v)", company.reloads, err)
-	}
-}
-
-// nodeSinkOver is a provisioning run's sink through one node's /secrets and
-// its re-activation, waiting nothing between retries, beside the node's
-// client.
-func nodeSinkOver(t *testing.T, company *nodeCompany) (*secretsClient, *nodeSecretSink) {
-	t.Helper()
-	sum := make([]byte, 32)
-	sum[0] = 3
-	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1",
-		Keys: map[string][]byte{"k1": sum}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := secretsNodeReading(t, coordmem.NewFleet(), cipher, company)
-	target := &secretTarget{secretBackend: client, throughNode: true, where: "the node"}
-	store := sinkStore{target: target,
-		values: &storedValues{values: map[string]string{}, held: map[string]bool{}}}
-	return client, &nodeSecretSink{SecretStoreSink: provision.NewSecretStoreSink(store, hostAuthor()),
-		reload: client.Reload, retries: []time.Duration{0, 0}}
-}
-
-// A RUN THAT DIES BEFORE ITS FLUSH LEAVES ITS VALUES SEALED AND INACTIVE until
-// the company is next re-activated: nothing that runs reads them before.
-func TestARunThatDiesBeforeItsFlushLeavesItsValuesSealedAndInactive(t *testing.T) {
-	t.Parallel()
-	company := &nodeCompany{reads: map[string][]string{
-		"JIRA_TOKEN_A": {"roles[0].integrations.jira.token"},
-		"JIRA_TOKEN_B": {"roles[1].integrations.jira.token"},
-	}}
-	client, died := nodeSinkOver(t, company)
-	for _, name := range []string{"JIRA_TOKEN_A", "JIRA_TOKEN_B"} {
-		if err := died.Record(t.Context(), name, "tok-"+name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// THE PROCESS DIES HERE: no flush.
-	held, err := client.Values(t.Context(), []string{"JIRA_TOKEN_A", "JIRA_TOKEN_B"})
-	if err != nil || len(held) != 2 {
-		t.Fatalf("the values of a run that died = (%v, %v), want both sealed", held, err)
-	}
-	if len(company.reloads) != 0 {
-		t.Fatalf("a run that never flushed re-activated: %q", company.reloads)
-	}
-	// THE NEXT RE-ACTIVATION, whoever makes it, is what the company reads
-	// them at.
-	if _, err := client.Reload(t.Context(), "reload"); err != nil || len(company.reloads) != 1 {
-		t.Errorf("a reload after the run died = %v, reloads %q", err, company.reloads)
-	}
-}
-
-// A FLUSH WHOSE RE-ACTIVATION FAILS NEVER ROLLS THE RUN BACK.
-//
-// The values are sealed and the accounts exist: an error from Flush would have
-// the run revoke and delete good credentials. A transient failure is retried;
-// a refusal is said in the next step, with the reload to make, and Flush
-// answers no error.
-func TestAFailedFlushRevokesNothing(t *testing.T) {
-	t.Parallel()
-	company := &nodeCompany{reads: map[string][]string{"TOKEN": {"roles[0].x"}},
-		refuse: []error{&configapi.RacedError{Base: "r-1", Current: "r-2"}}}
-	_, sink := nodeSinkOver(t, company)
-	if err := sink.Record(t.Context(), "TOKEN", "v"); err != nil {
-		t.Fatal(err)
-	}
-	if err := sink.Flush(t.Context()); err != nil {
-		t.Fatalf("a flush that lost one race = %v, want it retried", err)
-	}
-	if len(company.reloads) != 2 || !strings.Contains(sink.NextStep(), "re-activated the company once") {
-		t.Errorf("reloads = %q, next step %q, want the raced one and its retry", company.reloads,
-			sink.NextStep())
-	}
-
-	refused := &nodeCompany{reads: map[string][]string{"TOKEN": {"roles[0].x"}},
-		refuse: []error{&configapi.ValidationError{Err: errors.New("seat x names no model")}}}
-	client, sink := nodeSinkOver(t, refused)
-	if err := sink.Record(t.Context(), "TOKEN", "v"); err != nil {
-		t.Fatal(err)
-	}
-	if err := sink.Flush(t.Context()); err != nil {
-		t.Fatalf("a refused re-activation failed the flush (%v): the run would roll back", err)
-	}
-	if len(refused.reloads) != 1 {
-		t.Errorf("a refusal was retried %d times", len(refused.reloads))
-	}
-	if step := sink.NextStep(); !strings.Contains(step, "NOT re-activated") ||
-		!strings.Contains(step, "POST /config/reload") {
-		t.Errorf("next step = %q, want the reload left to make", step)
-	}
-	if held, _ := client.Values(t.Context(), []string{"TOKEN"}); held["TOKEN"] != "v" {
-		t.Errorf("a refused flush left %v, want the value sealed", held)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -44,10 +45,48 @@ func passing(kv jetstream.KeyValue,
 	return passKV{settledBucket: kv.(settledBucket), change: change, passes: new(atomic.Int32)}
 }
 
-// losing is kv whose passes never deliver key: one written again before its turn.
+// losing is kv whose passes never deliver key, which nobody wrote again: what no pass over the
+// leader's copy does.
 func losing(kv jetstream.KeyValue, key string) passKV {
 	return passing(kv, func(_ int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error) {
 		delete(latest, key)
+		return latest, nil
+	})
+}
+
+// rewritten is kv whose passes miss key because it is written again before its turn: the value
+// it held, or its marker, is stored once more and the pass has neither.
+func rewritten(ctx context.Context, t *testing.T, kv jetstream.KeyValue, key string) passKV {
+	return passing(kv, func(_ int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error) {
+		var err error
+		switch was := latest[key]; {
+		case was == nil:
+			t.Errorf("premise: the pass did not deliver %q, which was to be written again", key)
+		case was.Operation() == jetstream.KeyValuePut:
+			_, err = kv.Put(ctx, key, was.Value())
+		case was.Operation() == jetstream.KeyValueDelete:
+			err = kv.Delete(ctx, key)
+		default:
+			err = kv.Purge(ctx, key)
+		}
+		delete(latest, key)
+		return latest, err
+	})
+}
+
+// aging is f's budgets, one of whose scopes goes with every pass, in this order, without a
+// marker, as a message past its bucket's age does: the index named it, and the pass has it no more.
+func aging(ctx context.Context, t *testing.T, f *FleetStore, scopes ...string) passKV {
+	return passing(f.budgets, func(nth int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error) {
+		if int(nth) > len(scopes) {
+			return latest, nil
+		}
+		scope := scopes[nth-1]
+		if latest[encodeKey(scope)] == nil {
+			t.Errorf("premise: the pass did not deliver %q, which was to go", scope)
+		}
+		removeEveryMessage(ctx, t, f, scope)
+		delete(latest, encodeKey(scope))
 		return latest, nil
 	})
 }
@@ -88,21 +127,95 @@ func scopesOf(t *testing.T, latest map[string]jetstream.KeyValueEntry) map[strin
 // A BUCKET'S PASS HANDS ON THE REVISION IT MUST REACH: over a copy that ends before it, as that of
 // a leader that was replaced does, the pass is lost.
 //
-// Mutation: leave the pass's UpTo or its Prove unset in passUnder, and it is red.
+// Mutation: in passOf leave UpTo unset.
 func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
 	t.Parallel()
 	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	putBudget(t.Context(), t, f.budgets, "a", 1)
-	_, index, err := keysUnder(t.Context(), f.js, f.budgets, jetstream.AllKeys)
+	_, index, err := keysUnder(t.Context(), f.js, f.budgets, jetstream.AllKeys, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	bucket := f.budgets.(settledBucket)
-	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, jsapi.Index{Last: index.Last}); err != nil {
+	from := jsapi.Index{Last: index.Last}
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, from); err != nil {
 		t.Errorf("a pass over a copy that ends where it must = %v", err)
 	}
-	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, jsapi.Index{Last: index.Last + 1}); !errors.Is(err, jsapi.ErrPassLost) {
-		t.Errorf("a pass over a copy that ends one before = %v, want it lost", err)
+	from.Last++
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, from); !errors.Is(err, jsapi.ErrLedBefore) {
+		t.Errorf("a pass over a copy that ends one before = %v, want it lost for that", err)
+	}
+}
+
+// A LISTING OF SOME OF A BUCKET'S KEYS LEARNS THE BUCKET'S NEWEST MESSAGE beside its index, and its
+// pass is shown its copy's end by it: every tick of a node that lists a few keys else waits for a
+// heartbeat. One of the whole bucket meets that message by itself and asks for nothing more.
+//
+// Mutation: in indexUnder ask for it always, or never, or by the index's filter; in passOf hand it
+// on to nobody.
+func TestAListingOfSomeKeysLearnsTheBucketsNewestMessage(t *testing.T) {
+	t.Parallel()
+	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	for _, scope := range []string{"a", "b", "c"} {
+		putBudget(t.Context(), t, f.budgets, scope, 1)
+	}
+	a, b, newest := encodeKey("a"), encodeKey("b"), bucketSubjects(f.budgets)+encodeKey("c")
+	for _, tc := range []struct {
+		keys, names []string
+		newest      string
+	}{
+		{[]string{a}, []string{a}, newest},
+		{[]string{a, b}, []string{a, b}, newest},
+		{[]string{jetstream.AllKeys}, []string{a, b, encodeKey("c")}, ""},
+	} {
+		names, index, err := indexUnder(t.Context(), f.js, f.budgets, tc.keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(names)
+		slices.Sort(tc.names)
+		if !slices.Equal(names, tc.names) || index.Newest != tc.newest {
+			t.Errorf("the index under %q named %q and the newest message on %q, want %q and %q", tc.keys, names, index.Newest, tc.names, tc.newest)
+		}
+		if pass := f.budgets.(settledBucket).passOf(tc.keys, false, index); pass.Mark != tc.newest || pass.UpTo != index.Last {
+			t.Errorf("the pass under %q goes to %d and is shown it by %q, want %d and %q", tc.keys, pass.UpTo, pass.Mark, index.Last, tc.newest)
+		}
+	}
+}
+
+// NO LARGE VALUE IS READ ALONG ACROSS A LINK to show a pass its copy's end: megabytes nobody
+// asked for, and a pass of small ones would be taken for lost while they cross. A message that
+// the keys asked for cover is met anyway, whatever the pass is told of it.
+//
+// Mutation: in passOf leave the mark as the index names it, or drop it for headers too.
+func TestNoLargeValueIsReadAlongAcrossALink(t *testing.T) {
+	t.Parallel()
+	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	near := f.runs.(settledBucket)
+	across := near
+	across.pace = AcrossLink.pace()
+	claims, claim, run := coord.DocumentFilter(coord.SessionClaimClass), coord.SessionClaimKey("session"), encodeKey("run")
+	for _, tc := range []struct {
+		name         string
+		over         settledBucket
+		keys, newest string
+		headers      bool
+		read         bool
+	}{
+		{"claims, and a run is the newest", across, claims, run, false, false},
+		{"claims' headers, and a run is the newest", across, claims, run, true, true},
+		{"claims, and a run is the newest, in process", near, claims, run, false, true},
+		{"claims, and a claim is the newest", across, claims, claim, false, true},
+		{"runs, and a claim is the newest", across, runRecordKeys, claim, false, true},
+		{"runs, and a run is the newest", across, runRecordKeys, run, false, false},
+	} {
+		newest, want := bucketSubjects(f.runs)+tc.newest, ""
+		if tc.read {
+			want = newest
+		}
+		if got := tc.over.passOf([]string{tc.keys}, tc.headers, jsapi.Index{Last: 9, Newest: newest}).Mark; got != want {
+			t.Errorf("%s: the pass reads %q along, want %q", tc.name, got, want)
+		}
 	}
 }
 
@@ -162,6 +275,64 @@ func TestAPassThatDidNotComeToItsEndIsMadeAgain(t *testing.T) {
 			read.of.said.wholly.Do(func() { said = false })
 			if want := tc.reads > 0; said != want {
 				t.Errorf("the log says that every key was read by itself: %t, want %t", said, want)
+			}
+		})
+	}
+}
+
+// A KEY THAT A PASS MISSED IS READ BY ITSELF though nobody wrote it again, and is in the listing: the
+// answer shows how far its copy reaches, so it needs no second pass.
+//
+// Mutation: in certify leave out what the pass did not deliver.
+func TestAKeyThatAPassMissedIsReadByItself(t *testing.T) {
+	t.Parallel()
+	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+	want := map[string]int{"a": 1, "b": 2}
+	for scope, used := range want {
+		putBudget(t.Context(), t, f.budgets, scope, used)
+	}
+	kv := passing(f.budgets, func(_ int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error) {
+		delete(latest, encodeKey("a"))
+		return latest, nil
+	})
+	got, err := listScopes(t.Context(), f, kv)
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("listed %v, %v; want %v", got, err, want)
+	}
+	if n := kv.passes.Load(); n != 1 {
+		t.Errorf("the listing made %d passes, want 1", n)
+	}
+}
+
+// A LISTING WHOSE PASSES ARE LOST READS EVERY KEY BY ITSELF, whatever they were lost to, a server that
+// led before among it: that one answers for as long as its disk hangs, and no pass would be whole until
+// then. Each key's answer shows how far its copy reaches, so it needs no pass to be sure of.
+//
+// Mutations: in answerUnder make passes until one is whole; take what a lost one delivered.
+func TestAListingWhosePassesAreLostReadsEveryKeyByItself(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		why    error
+		passes int32
+	}{
+		"lost":                          {jsapi.ErrPassLost, jsapi.PassesMost},
+		"lost to a server led before":   {fmt.Errorf("%w: %w", jsapi.ErrPassLost, jsapi.ErrLedBefore), jsapi.PassesMost},
+		"the server makes no such pass": {jsapi.ErrOtherCopy, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
+			want := map[string]int{"a": 1, "b": 2}
+			for scope, used := range want {
+				putBudget(t.Context(), t, f.budgets, scope, used)
+			}
+			kv := failing(f.budgets, 1<<30, tc.why)
+			got, err := listScopes(t.Context(), f, kv)
+			if err != nil || !maps.Equal(got, want) {
+				t.Errorf("listed %v, %v; want %v", got, err, want)
+			}
+			if n := kv.passes.Load(); n != tc.passes {
+				t.Errorf("the listing made %d passes, want %d", n, tc.passes)
 			}
 		})
 	}
@@ -239,7 +410,7 @@ func TestAListingAsksItsLeaderForSoManyKeysAtATime(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			go func() {
-				found, err := read.each(ctx, keys, read.led)
+				found, err := read.each(ctx, keys, 0)
 				done <- answer{found, err}
 			}()
 			// ONE ASKED AGAIN, held for longer than a read waits, is the key it was.
@@ -301,7 +472,7 @@ func TestARunIsAskedForByItselfAcrossALink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	go func() {
-		found, err := read.each(ctx, keys, read.led)
+		found, err := read.each(ctx, keys, 0)
 		if err == nil && len(found) != len(keys) {
 			err = fmt.Errorf("%d of %d keys were read", len(found), len(keys))
 		}
@@ -406,59 +577,32 @@ func TestWhatAWatchAlreadyKnowsIsNoNews(t *testing.T) {
 	}
 }
 
-// A READ-BACK TAKES NOTHING OLDER WHERE NOTHING CAN PROVE IT, on a broker of somebody else's with a
-// member away: the record was just stored, so whoever takes itself for the leader and holds the one
-// before it is not to be believed. Any other read there has no better word, and takes it.
+// WHAT A LISTING READS BY ITSELF REACHES AS FAR AS ITS PASS DID, though the node went by an earlier end
+// a moment before: a leader that was replaced answers for the key with what it held, and is held to the
+// listing's own index.
 //
-// Mutation: in [leaderReader.proven] fall back on [leaderReader.led] for every read.
-func TestAReadBackThatNothingProvesTakesNothingOlder(t *testing.T) {
+// Mutation: in [leaderReader.each] leave out the revision that the pass reached.
+func TestAListingsOwnReadIsHeldToItsIndex(t *testing.T) {
 	t.Parallel()
 	ns, nc := embeddedServer(t)
-	f := openFleetForTest(t, nc, "others")
-	before, err := f.budgets.Put(t.Context(), "k", []byte("before"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	revision, err := f.budgets.Put(t.Context(), "k", []byte("stored"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, subject := bucketStream(f.budgets), bucketSubjects(f.budgets)+"k"
-	old, err := json.Marshal(server.JSApiMsgGetResponse{
-		Message: &server.StoredMsg{Subject: subject, Sequence: before, Data: []byte("before")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for question, answer := range map[string]func(*jsapitest.Read) error{
-		jsapitest.StreamInfo(stream): func(asked *jsapitest.Read) error {
-			return asked.Changed(func(info *server.StreamInfo) {
-				info.Cluster = &server.ClusterInfo{Name: "theirs", Leader: "a", Replicas: []*server.PeerInfo{
-					{Name: "b", Current: true, Active: time.Millisecond}, {Name: "c", Offline: true, Active: time.Hour}}}
-			})
-		},
-		jsapitest.MsgGet(stream):         func(asked *jsapitest.Read) error { return nc.Publish(asked.Reply(), old) },
-		"$JS.API.DIRECT.GET." + stream:   func(asked *jsapitest.Read) error { return asked.Refuse(server.NewJSNoMessageFoundError()) },
-		jsapitest.ConsumerCreate(stream): func(asked *jsapitest.Read) error { return nc.Publish(asked.Reply(), []byte(`{"config":{}}`)) },
-	} {
-		held := jsapitest.Hold(t, ns, question)
-		go func() {
-			for {
-				asked, err := held.Next(t.Context())
-				if err != nil {
-					return
-				}
-				_ = answer(asked)
-			}
-		}()
-	}
+	f, peer := openFleetForTest(t, nc, "listed"), openFleetForTest(t, nc, "listed")
+	putBudget(t.Context(), t, f.budgets, "a", 1)
+	old := oldLeaderOf(t, ns, f.budgets, encodeKey("a"))
 	read, err := newLeaderReader(f.js, f.budgets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kve, err := read.since(t.Context(), "k", revision); !errors.Is(err, jsapi.ErrOtherCopy) {
-		t.Errorf("read back at %d = %v, %v; want it said that another copy may have answered", revision, kve, err)
+	// AN END THAT NO TIME ENDS, the one from before the other node's write: sent an hour from now, it is
+	// gone by for as long as the case runs.
+	read.of.proof.Wrote(1, time.Now().Add(time.Hour))
+	putBudget(t.Context(), t, peer.budgets, "a", 2)
+	old.left.Store(1 << 30)
+	found, err := answerUnder(t.Context(), f.js, read, losing(f.budgets, encodeKey("a")), []string{jetstream.AllKeys}, "the budgets", false)
+	old.left.Store(0)
+	if err != nil {
+		t.Fatalf("the listing = %v", err)
 	}
-	if kve, err := read.last(t.Context(), "k"); err != nil || kve.Revision() != before {
-		t.Errorf("any other read = %v, %v; want what whoever leads there says", kve, err)
+	if got := scopesOf(t, found.latest); !maps.Equal(got, map[string]int{"a": 2}) {
+		t.Errorf("listed %v, want a at the 2 that another node wrote", got)
 	}
 }

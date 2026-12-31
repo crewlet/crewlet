@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -51,11 +52,11 @@ func policyOf(rec *httptest.ResponseRecorder) map[string]string {
 
 // A PERSON WHO OPENS A NODE THAT SERVES NOTHING GETS A PAGE that says what it is at and asks
 // again by itself, and a program the refusal it can read. Where nobody can do anything about it
-// the page runs nothing, under a policy that allows its own style alone, and says no more than
-// /health does, whoever asks.
+// the page only loads itself again, under a policy that allows its own style and that script and
+// lets it ask nobody, and says no more than /health does, whoever asks.
 //
 // Mutation: answer a person with the JSON, or a program with the page; ask again into the
-// moment the next engine takes the listener over; print the error, or run the script, there.
+// moment the next engine takes the listener over; print the error, or run the token's script, there.
 func TestAPersonWhoOpensANodeThatServesNothingGetsAPage(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -66,27 +67,28 @@ func TestAPersonWhoOpensANodeThatServesNothingGetsAPage(t *testing.T) {
 		stopped := stoppedNode(t, threeListeners(), &fakeDownNode{})
 		stopping.Stopping()
 		ending.Stopping()
-		landing := "/webhooks/slack/oauth?code=c"
+		landing := "/webhooks/mcp-oauth?code=c"
 		page := func(listener http.Handler, path, says, asks, retry string) {
 			t.Helper()
 			rec := opened(listener, path, "secret")
 			got, header := rec.Body.String(), rec.Header()
 			if rec.Code != http.StatusServiceUnavailable || !strings.Contains(got, says) ||
-				!strings.Contains(got, `<meta http-equiv="refresh" content="`+asks+`">`) || strings.Contains(got, "<noscript>") ||
+				!strings.Contains(got, `<html lang="en" data-refresh="`+asks+`">`) ||
+				!strings.Contains(got, `<noscript><meta http-equiv="refresh" content="`+asks+`"></noscript>`) ||
 				!strings.Contains(got, "core-1") || !strings.HasPrefix(header.Get("Content-Type"), "text/html") ||
 				header.Get("Retry-After") != retry || header.Get("Cache-Control") != "no-store" {
 				t.Errorf("GET %s = %d (%v)\n%s\nwant a 503 page saying %q that asks again in %s s and a Retry-After of %s",
 					path, rec.Code, header, got, says, asks, retry)
 			}
 			styles, scripts := pagepolicy.InlineBlocks(rec.Body.Bytes())
-			if len(styles) != 1 || len(scripts) != 0 || strings.Contains(got, "store.path") || strings.Contains(got, "<form") {
-				t.Fatalf("the page holds %d styles and %d scripts, want its one style and nothing of the error or to do:\n%s",
+			if len(styles) != 1 || len(scripts) != 1 || strings.Contains(got, "store.path") || strings.Contains(got, "<form") {
+				t.Fatalf("the page holds %d styles and %d scripts, want one of each and nothing of the error or to do:\n%s",
 					len(styles), len(scripts), got)
 			}
 			policy := policyOf(rec)
-			if policy["default-src"] != "'none'" || policy["script-src"] != "'none'" || policy["connect-src"] != "" ||
+			if policy["default-src"] != "'none'" || policy["script-src"] != pagepolicy.Hash(scripts[0]) || policy["connect-src"] != "" ||
 				policy["style-src"] != pagepolicy.Hash(styles[0]) {
-				t.Errorf("the page is served under %v, want its own style and nothing else", policy)
+				t.Errorf("the page is served under %v, want its own style and script and nothing else", policy)
 			}
 		}
 		page(starting.Handler(), "/", "Crewlet is starting", "10", "10")
@@ -377,7 +379,7 @@ func (d *driver) wants(js, want string) {
 // each press; ask the page's own address.
 func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 	chromiumtest.Each(t, func(t *testing.T, chrome string) {
-		const title, landing = `page.document.title`, "/webhooks/slack/oauth?code=c"
+		const title, landing = `page.document.title`, "/webhooks/mcp-oauth?code=c"
 		node := &fakeDownNode{asked: make(chan struct{}), refuse: engine.ErrNodeStopping}
 		at := newFront(standInTold(t, closedPosture(), node).Handler())
 		d := drive(t, chrome, at)
@@ -435,7 +437,7 @@ func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 
 		serving := http.NewServeMux()
 		serving.Handle("GET /{$}", http.RedirectHandler("/dashboard", http.StatusFound))
-		serving.HandleFunc("GET /webhooks/slack/oauth", func(w http.ResponseWriter, _ *http.Request) {
+		serving.HandleFunc("GET /webhooks/mcp-oauth", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = io.WriteString(w, "<title>landed</title>")
 		})
@@ -462,6 +464,37 @@ func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 	})
 }
 
+// WHOEVER OPENS A PAGE OF THE DASHBOARD AS THE NODE STARTS GETS IT, once the node serves, at the
+// address they opened: each has a #, at which a meta refresh loads nothing. Every Chromium, since
+// what a page's own address loads is the browser's to say. The page waits a second here in place
+// of its ten.
+//
+// Mutation: ask again with the meta refresh, outside its noscript.
+func TestAPageOpenedAsTheNodeStartsOpensByItself(t *testing.T) {
+	chromiumtest.Each(t, func(t *testing.T, chrome string) {
+		const address = "/dashboard#/company/integrations"
+		starting := bootFor(t, closedPosture()).Handler()
+		at := newFront(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := httptest.NewRecorder()
+			starting.ServeHTTP(rec, r)
+			maps.Copy(w.Header(), rec.Header())
+			w.WriteHeader(rec.Code)
+			_, _ = io.WriteString(w, soon.ReplaceAllString(rec.Body.String(), `${1}"1"`))
+		}))
+		d := drive(t, chrome, at)
+		d.does(`page = window.open("` + address + `")`)
+		d.wants(`page.document.title`, "Crewlet is starting")
+		at.serve(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, "<title>serves</title>")
+		}))
+		d.wants(`page.document.title + " " + page.location.pathname + page.location.hash`, "serves "+address)
+	})
+}
+
+// soon is each place a page says after how many seconds it loads again.
+var soon = regexp.MustCompile(`(data-refresh=|http-equiv="refresh" content=)"\d+"`)
+
 // NOBODY ELSE ON THE HOST GETS THE TOKEN where a proxy serves the node below a path of its own,
 // whichever address the page was opened at. The newest Chromium alone, since where the node's own
 // paths begin is arithmetic the page does.
@@ -479,7 +512,7 @@ func TestAFailedNodesPageTellsTheNodeAlone(t *testing.T) {
 		boot.ServeHTTP(w, r)
 	})
 	d := drive(t, chromiumtest.Newest(t), host)
-	for i, address := range []string{"/crewlet", "/crewlet/", "/crewlet/dashboard", "/crewlet/webhooks/slack/oauth"} {
+	for i, address := range []string{"/crewlet", "/crewlet/", "/crewlet/dashboard", "/crewlet/webhooks/mcp-oauth"} {
 		d.does(`page = window.open("` + address + `")`)
 		d.wants(`page.location.pathname + " " + text("label")`, address+" API token")
 		d.does(`$("#bearer").value = "secret"; $("#token").requestSubmit()`)

@@ -57,11 +57,11 @@ export function runAskTexts(
  * AN ANSWER NAMES THE QUESTION IT ANSWERS (`answer_executor{launch_id}`), the one
  * the reader saw, so an executor that moved on to another question refuses it
  * rather than taking it as an answer to that one. A live entry the screen
- * read before the executor's durable row carries no launch yet, and an answer
+ * read before the executor's durable row does not name it yet, and an answer
  * pressed then would name nothing.
  */
-export function unanswerable(run: Pick<ExecutorRow, "launch_id">): string | undefined {
-  return run.launch_id ? undefined : "Reading the executor’s question first.";
+export function unanswerable(run: Pick<ExecutorRow, "asked_in">): string | undefined {
+  return run.asked_in ? undefined : "Reading the executor’s question first.";
 }
 
 /**
@@ -103,6 +103,7 @@ function fromLiveBox(box: ExecutorEntry): ExecutorRow {
     ...(box.decision ? { decision: box.decision } : {}),
     ...(box.questions ? { questions: box.questions } : {}),
     ...(box.body_withheld ? { body_withheld: true } : {}),
+    ...(box.emails ? { emails: box.emails } : {}),
     audience: box.audience ?? "",
     // THE PROJECTION HOLDS NO RESOLUTION: who the question is put to is on
     // the durable row alone, which replaces this entry once it is read.

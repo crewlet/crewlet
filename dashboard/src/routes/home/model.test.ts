@@ -327,7 +327,7 @@ describe("the figures", () => {
       row: { role: "SWE", turns: [{ work_item: { backend, id: "t-1", key: "ENG-1" } }] } as never,
     });
     const onItem = on("native");
-    const theirs = on("jira");
+    const theirs = on("desk");
     const between = { row: { role: "DevRel" } as never };
     const configurer = { configWrite: true, acts: [] };
     const reassigner = { configWrite: false, acts: ["update_work_item"] };

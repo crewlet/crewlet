@@ -215,7 +215,7 @@ func toRecord(m Meet) (coord.Meet, error) {
 	for _, p := range m.Participants {
 		stored := coord.MeetParticipant{Seat: p.Seat, Run: p.Run, Needed: p.Needed, State: string(p.State),
 			How:    string(p.How),
-			Reason: string(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID,
+			Reason: string(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID, Session: p.Session,
 			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, Done: p.Done, Unread: p.Unread, At: p.At}
 		if p.ClaimedBy != nil {
 			claim := coord.MeetClaim(*p.ClaimedBy)
@@ -271,7 +271,7 @@ func fromRecord(rec coord.Meet) (Meet, error) {
 	for _, p := range rec.Participants {
 		read := Participant{Seat: p.Seat, Run: p.Run, Needed: p.Needed, State: State(p.State),
 			How:    How(p.How),
-			Reason: Reason(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID,
+			Reason: Reason(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID, Session: p.Session,
 			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, Done: p.Done, Unread: p.Unread, At: p.At}
 		if p.ClaimedBy != nil {
 			claim := Claim(*p.ClaimedBy)

@@ -936,7 +936,7 @@ test("where the company runs no Worklet, the auxiliary calls join the side colum
         withDerived({
           timezone: "UTC",
           roles: [{ name: "CEO", handle: "ceo" }],
-          services: { tracker: "jira", knowledge: "doclet", chat: "chatlet", code: "none" },
+          services: { tracker: "vendor", knowledge: "doclet", chat: "chatlet", code: "none" },
         }),
       ),
   );

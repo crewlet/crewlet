@@ -145,6 +145,11 @@ type Installed struct {
 type Offer struct {
 	Module Module `json:"module"`
 
+	// Publisher is who made it, by the store's list, whichever of the listed
+	// versions it is. It is empty where the list doesn't have this package, and
+	// null where this node has no list to ask.
+	Publisher *string `json:"publisher"`
+
 	// Installed is the version installed under the same name, and null for
 	// none.
 	Installed *Module `json:"installed"`
@@ -290,6 +295,21 @@ func (s *Service) listed(ctx context.Context, name string) (config.Module, *modu
 	return m, d, err
 }
 
+// publisher is [Offer.Publisher] of the package with that digest.
+func (s *Service) publisher(ctx context.Context, digest string) *string {
+	listing, err := s.Store.Read(ctx)
+	if err != nil {
+		return nil // The page of the store says why.
+	}
+	var by string
+	for _, e := range listing.Modules {
+		if slices.ContainsFunc(e.Versions, func(v storeindex.Version) bool { return v.Digest == digest }) {
+			by = e.Publisher
+		}
+	}
+	return &by
+}
+
 // maxLook bounds the look's body, one address.
 const maxLook = 4 << 10
 
@@ -353,7 +373,7 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, as string, m co
 		return
 	}
 	name := cmp.Or(as, d.Name)
-	offer := Offer{Module: s.moduleOf(r.Context(), name, m, d)}
+	offer := Offer{Module: s.moduleOf(r.Context(), name, m, d), Publisher: s.publisher(r.Context(), m.Digest)}
 	var stale, needed []config.Answer
 	if company := s.Company(); company != nil {
 		stale, needed = company.Refit(name, d)

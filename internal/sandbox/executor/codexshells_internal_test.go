@@ -43,9 +43,16 @@ func codexPackedRollout(t *testing.T, name string) [][]byte {
 }
 
 // codexShellsAdded is what a Codex run's script adds to its stream for its
-// shells ([codexShells]), its session sid's rollout main and its sub-agents'
-// rollouts children in its home, the script's awk being awk.
+// shells ([codexShells]), over the rollouts of [codexAdded].
 func codexShellsAdded(t *testing.T, awk boxAwk, sid string, main [][]byte, children ...[][]byte) []byte {
+	t.Helper()
+	return codexAdded(t, awk, codexShells, sid, main, children...)
+}
+
+// codexAdded is what part of a Codex run's script adds to its stream, its
+// session sid's rollout main and its sub-agents' rollouts children in its
+// home, the script's awk being awk.
+func codexAdded(t *testing.T, awk boxAwk, part func(Paths) string, sid string, main [][]byte, children ...[][]byte) []byte {
 	t.Helper()
 	dir := "/.codex/sessions/2026/12/16/"
 	files := map[string]string{dir + "rollout-2026-12-16T22-19-32-" + sid + ".jsonl": string(bytes.Join(main, nil))}
@@ -62,7 +69,7 @@ func codexShellsAdded(t *testing.T, awk boxAwk, sid string, main [][]byte, child
 		t.Fatal(err)
 	}
 	r := p.Home + dir + "rollout-2026-12-16T22-19-32-" + sid + ".jsonl"
-	return runSh(t, awk.with(unreadRecordShell+codexNamed+"sid="+sid+"\nbefore=0\nr="+r+"\n"+codexShells(p)))
+	return runSh(t, awk.with(unreadRecordShell+codexNamed+codexOwn+"sid="+sid+"\nbefore=0\nr="+r+"\n"+part(p)))
 }
 
 // codexShellFinished is rollout with its shell's end (exit -1, after the last
@@ -217,6 +224,61 @@ func TestACodexRunNamesTheShellsItsProgramsLeftRunning(t *testing.T) {
 						t.Errorf("%s: the run names shells %q (and %d more) off %q; want %q", tc.name, got.ShellsStopped,
 							got.ShellsStoppedMore, added, tc.want)
 					}
+				}
+			})
+		})
+	}
+}
+
+// A COMMAND THE MAIN AGENT STARTED IS NONE OF ITS SUB-AGENT'S, whose rollout opens with a
+// copy of the call and of its result, never of its end (v2, 0.180.0's own models): one that
+// ended by itself is not named for the copy, and the one the sub-agent left is.
+//
+// Mutation: read the sub-agent's rollout whole, and the main agent's is named.
+func TestACodexRunNamesNoShellForASubAgentsCopyOfItsCall(t *testing.T) {
+	t.Parallel()
+	read := func(kind string) [][]byte {
+		raw, err := os.ReadFile(filepath.Join("testdata", "codex", "0.180.0", "copied", "left."+kind+".rollout.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.SplitAfter(raw, []byte("\n"))
+	}
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+		added := codexShellsAdded(t, awk, "0b5e0000-0000-4000-8000-000000000001", read("main"), read("subagent"))
+		if got := decodeAll(&codexEvents{}, added); !slices.Equal(got.ShellsStopped, []string{"sleep 1000"}) || got.ShellsStoppedMore != 0 {
+			t.Errorf("the run names shells %q (and %d more) off %q; want the one its sub-agent left", got.ShellsStopped,
+				got.ShellsStoppedMore, added)
+		}
+	})
+}
+
+// A SUB-AGENT'S OWN LINES ARE THOSE FROM THE ORDINAL ITS FIRST ONE STATES: what comes before
+// is its caller's, copied. A rollout that states none, a v1 one's or the run's, is its own.
+//
+// Mutations, each red: keep its caller's; drop the first of its own; compare the ordinals as
+// words; read one off a line's text.
+func TestTheLinesOfASubAgentsRolloutAreItsOwn(t *testing.T) {
+	t.Parallel()
+	line := func(ordinal, rest string) string {
+		return `{"timestamp":"2026-12-29T12:37:52.610Z","ordinal":` + ordinal + `,"type":` + rest + "}\n"
+	}
+	meta := func(rest string) string { return line("0", `"session_meta","payload":{"id":"kid"`+rest+`}`) }
+	quoted := line("9", `"response_item","payload":{"text":"{\"timestamp\":\"t\",\"ordinal\":12,\"subagent_history_start_ordinal\":1"}`)
+	for name, c := range map[string]struct{ first, copied, own string }{
+		"a copy":     {meta(`,"subagent_history_start_ordinal":10`), line("2", `"a"`) + quoted, line("10", `"b"`) + line("100", `"c"`)},
+		"no copy":    {meta(""), "", line("2", `"a"`) + quoted},
+		"unnumbered": {meta(`,"subagent_history_start_ordinal":10`), "", "{\"torn\":1}\n" + line("11", `"b"`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rollout := filepath.Join(t.TempDir(), "rollout.jsonl")
+			if err := os.WriteFile(rollout, []byte(c.first+c.copied+c.own), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+				if got := string(runSh(t, awk.with(codexOwn+"codexown "+shellword.Quote(rollout)))); got != c.first+c.own {
+					t.Errorf("its own lines read as\n%s\nwant\n%s", got, c.first+c.own)
 				}
 			})
 		})

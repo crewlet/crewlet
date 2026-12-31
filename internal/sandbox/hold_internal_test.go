@@ -429,6 +429,65 @@ func TestAnAgentThatCannotAnswerIsNotAsked(t *testing.T) {
 	}
 }
 
+// A SPENT CAP WAITS FOR NO SUB-AGENT: its next request would take the run past the
+// cap, which fails it whatever its agent answered, so the run ends as its agent rests,
+// a shell it keeps beside it too. With a step left it is waited for, and with none a
+// shell alone still is, unless its end wakes a sub-agent. Ended while one could still
+// ask a model, for whatever reason, the run is let two requests past its cap for each;
+// and two while it waits at a spent cap, and ever after, for one its box did not list.
+//
+// Mutations, each red: wait with none left; end with one left, with no cap, or in a turn;
+// end the shell alone; wait for a shell that wakes one, a kind this build does not know,
+// or a shell with a sub-agent the choice left out; say anything but a person's question
+// where one waits; let requests through for this end alone, for shells, or for a run held
+// with a step left; let none through one that waits, or once its shell is over.
+func TestASpentCapWaitsForNoSubAgent(t *testing.T) {
+	t.Parallel()
+	unknown := HeldWork{ID: "w1", Kind: WorkUnknown}
+	unasked := RunHold{Unanswered: holdAsks}
+	kept := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0))
+	for name, c := range map[string]struct {
+		hold    RunHold
+		report  HoldReport
+		do      HoldDo
+		why     HoldWhy
+		asking  int
+		waiting int
+	}{
+		"none left":     {report: HoldReport{Work: []HeldWork{subWork}}, do: HoldStop, why: WhySpent, asking: 1},
+		"one left":      {report: HoldReport{Work: []HeldWork{subWork}, StepsLeft: 1}, do: HoldWait, waiting: 1},
+		"no cap":        {hold: unasked, report: atRest(0, subWork), do: HoldWait, waiting: 1},
+		"in its turn":   {report: HoldReport{Work: []HeldWork{subWork}, Working: true}, do: HoldWait},
+		"kept, a shell": {hold: kept, report: HoldReport{Work: []HeldWork{shellWork}}, do: HoldWait, asking: 1, waiting: 1},
+		"kept, both":    {hold: kept, report: HoldReport{Work: []HeldWork{shellWork, subWork}}, do: HoldStop, why: WhySpent, asking: 1},
+		"kept, a shell that wakes one": {hold: kept, report: HoldReport{Work: []HeldWork{shellWork},
+			Wakes: map[string]bool{"s1": true}}, do: HoldStop, why: WhySpent, asking: 1},
+		"kept, one left beside such a shell": {hold: kept, report: HoldReport{Work: []HeldWork{shellWork},
+			Wakes: map[string]bool{"s1": true}, StepsLeft: 1}, do: HoldWait, waiting: 1},
+		"of a kind not known": {report: HoldReport{Work: []HeldWork{unknown}}, do: HoldStop, why: WhySpent, asking: 1},
+		"the shell alone chosen": {hold: RunHold{}.Choose(HoldKeepOpen, []string{"s1"}, 0, holdAt(0)),
+			report: HoldReport{Work: []HeldWork{shellWork, subWork, otherSub}}, do: HoldStop, why: WhySpent, asking: 2},
+		"a person asked": {hold: PendingRun{LaunchID: "job", Hold: &RunHold{Launch: "job"}, Question: "which branch?"}.JobHold(),
+			report: HoldReport{Work: []HeldWork{subWork}}, do: HoldStop, why: WhyAsked, asking: 1},
+		"the end chosen": {hold: RunHold{}.Choose(HoldEnd, nil, 0, holdAt(0)), report: atRest(0, subWork, shellWork),
+			do: HoldStop, why: WhyChosen, asking: 1},
+		"shells alone": {report: HoldReport{Work: []HeldWork{shellWork}}, do: HoldStop, why: WhyDefault},
+	} {
+		h, _ := wantHold(t, c.hold, c.report, time.Minute, c.do, c.why)
+		if h.Ended != c.why || h.Stragglers != c.asking || h.Straggling() != 2*c.asking || len(h.HeldFor) != c.waiting {
+			t.Errorf("%s: the row says %+v, %d requests let past the cap; want its end %q with %d still asking, held for %d",
+				name, h, h.Straggling(), c.why, c.asking, c.waiting)
+		}
+		if again, _ := h.Next(atRest(0), testCheck, holdAt(2*time.Minute)); c.do == HoldStop && !reflect.DeepEqual(again, h) {
+			t.Errorf("%s: a report after its end leaves the row %+v, want %+v", name, again, h)
+		}
+	}
+	waited, _ := wantHold(t, kept, HoldReport{Work: []HeldWork{shellWork}}, time.Minute, HoldWait, "")
+	if h, _ := wantHold(t, waited, HoldReport{}, 2*time.Minute, HoldStop, WhyFinished); h.Straggling() != 2 {
+		t.Errorf("its shell over, a run that waited at its spent cap is let %d requests past it, want 2", h.Straggling())
+	}
+}
+
 // THE AGENT'S OWN WAIT SHORTENS THE CHECK AND NEVER PUTS IT OFF.
 func TestAnAgentsOwnWaitNeverPutsTheCheckOff(t *testing.T) {
 	for own, due := range map[time.Duration]time.Duration{10 * time.Minute: 10 * time.Minute, 5 * time.Hour: testCheck} {

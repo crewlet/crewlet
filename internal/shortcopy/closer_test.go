@@ -1,7 +1,6 @@
 package shortcopy
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,10 +15,16 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// mail is member's copy of a mailbox that got a thousand letters and holds msgs of them.
+// mail is member's copy of a mailbox that got a thousand letters and holds msgs of them, counted at rest: it meets any
+// that holds as many.
 func mail(member string, msgs uint64) streamCopy {
-	return with(held(member, msgs, 1, 1000), func(c *streamCopy) { c.dropsOnAcks, c.leader = true, idOf("b") })
+	return with(held(member, msgs, 1, 1000), func(c *streamCopy) {
+		c.dropsOnAcks, c.leader, c.place, c.readers = true, idOf("b"), place{1, 2000}, "r"
+	})
 }
+
+// atWork is c counted while its member still had drops to apply, so that it meets no other.
+func atWork(c streamCopy) streamCopy { c.place = place{}; return c }
 
 // looksLong has r look at mine and another's copy for as long as one look at a mailbox's takes, from at on.
 func looksLong(r *record, mine, other streamCopy, at time.Time) {
@@ -30,46 +35,39 @@ func looksLong(r *record, mine, other streamCopy, at time.Time) {
 	}
 }
 
-// ONE ASKING TELLS NOTHING OF A MAILBOX'S COPY, so a look at one in doubt goes on for ten seconds, and it lacks
-// letters where fewer than one in four of those that could tell showed it whole. A HANDFUL CALLS NO COPY WHOLE, as slow
-// answers are, unless all but one or two did. One that breaks off begins anew.
+// ONE ASKING SHOWS NO LOSS OF A MAILBOX'S COPY, so a look at one in doubt goes on for ten seconds, and it lacks letters
+// where fewer than one in four of those that could tell showed nothing missing. HOWEVER MANY SHOWED THAT, IT IS WHOLE BY
+// ONE ALONE THAT MET THE OTHER, and the look is over with that. One that breaks off begins anew.
 //
-// Mutation: decide by the first asking or the last; let one whole one do, or one in ten, or two of four, or ask for all; count those that
-// can't tell; or go on with one that broke off.
+// Mutation: decide by the first asking or the last; call it short at one in four, or whole by any share; go on past a
+// meeting; count those that can't tell; or go on with one that broke off.
 func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 	t.Parallel()
-	whole, short, untell := verdict{compared: true}, verdict{compared: true, missing: 6, settles: true}, verdict{compared: true, hides: true}
-	open := verdict{compared: true, open: true}
+	level, short := verdict{compared: true, hides: true, level: true}, verdict{compared: true, missing: 6, settles: true, hides: true}
+	untell, open := verdict{compared: true, hides: true}, verdict{compared: true, open: true}
+	met := verdict{compared: true, level: true, readers: "r"}
+	whole := verdict{compared: true, readers: "r"}
 	of := versus{pair{"S", idOf("c")}, idOf("a")}
-	outOf := func(answers, wholes, shorts int) []verdict {
-		return slices.Concat(slices.Repeat([]verdict{whole}, wholes), slices.Repeat([]verdict{short}, shorts), slices.Repeat([]verdict{untell}, answers-wholes-shorts))
+	outOf := func(levels, shorts int) []verdict {
+		return slices.Concat(slices.Repeat([]verdict{level}, levels), slices.Repeat([]verdict{short}, shorts), slices.Repeat([]verdict{untell}, 40-levels-shorts))
 	}
 	for name, tc := range map[string]struct {
 		looks []verdict
-		every time.Duration
 		gap   int
 		want  verdict
 		over  bool
 	}{
-		"whole":                           {looks: outOf(40, 40, 0), want: whole, over: true},
-		"short":                           {looks: outOf(40, 0, 40), want: short, over: true},
-		"whole at ten of forty":           {looks: outOf(40, 10, 30), want: open, over: true},
-		"whole at twelve of forty":        {looks: outOf(40, 12, 28), want: whole, over: true},
-		"whole at three of thirteen":      {looks: outOf(40, 3, 10), want: short, over: true},
-		"whole at three of 24":            {looks: outOf(40, 3, 21), want: short, over: true},
-		"short once, and never whole":     {looks: outOf(40, 0, 1), want: short, over: true},
-		"whole once, and never short":     {looks: outOf(40, 1, 0), want: open, over: true},
-		"whole at two of four":            {looks: outOf(40, 2, 2), want: open, over: true},
-		"whole at three of six":           {looks: outOf(40, 3, 3), want: whole, over: true},
-		"none could tell":                 {looks: outOf(40, 0, 0), want: open, over: true},
-		"it broke off after half of it":   {looks: outOf(40, 0, 40), gap: 20},
-		"slow, and whole at one of four":  {looks: outOf(10, 1, 3), every: time.Second, want: open, over: true},
-		"slow, and whole at one of five":  {looks: outOf(10, 1, 4), every: time.Second, want: short, over: true},
-		"slow, and whole at two of four":  {looks: outOf(10, 2, 2), every: time.Second, want: open, over: true},
-		"slow, and whole at four of five": {looks: outOf(10, 4, 1), every: time.Second, want: whole, over: true},
-		"slow, and whole at both":         {looks: outOf(10, 2, 0), every: time.Second, want: whole, over: true},
+		"nothing missing at any":        {looks: outOf(40, 0), want: open, over: true},
+		"short":                         {looks: outOf(0, 40), want: short, over: true},
+		"level at ten of forty":         {looks: outOf(10, 30), want: open, over: true},
+		"level at nine of forty":        {looks: outOf(9, 31), want: short, over: true},
+		"level at three of thirteen":    {looks: outOf(3, 10), want: short, over: true},
+		"short once, and never level":   {looks: outOf(0, 1), want: short, over: true},
+		"level once, and never short":   {looks: outOf(1, 0), want: open, over: true},
+		"none could tell":               {looks: outOf(0, 0), want: open, over: true},
+		"it broke off after half of it": {looks: outOf(0, 40), gap: 20},
 	} {
-		r, now, every := recordOf("a"), time.Now(), cmp.Or(tc.every, closeEvery)
+		r, now := recordOf("a"), time.Now()
 		for i, v := range tc.looks {
 			if i > 0 && i == tc.gap {
 				now = now.Add(closeGap)
@@ -77,10 +75,21 @@ func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 			if got, over := r.looksCloser(of, v, now); over {
 				t.Errorf("%s: over after %d askings: %+v", name, i+1, got)
 			}
-			now = now.Add(every)
+			now = now.Add(closeEvery)
 		}
+		tc.want.hides = false
 		if got, over := r.looksCloser(of, untell, now); over != tc.over || got != tc.want {
 			t.Errorf("%s: %+v, over: %t; want %+v, %t", name, got, over, tc.want, tc.over)
+		}
+	}
+	for name, before := range map[string][]verdict{"at once": nil, "after nine that showed it short": slices.Repeat([]verdict{short}, 9)} {
+		r, now := recordOf("a"), time.Now()
+		for _, v := range before {
+			r.looksCloser(of, v, now)
+			now = now.Add(closeEvery)
+		}
+		if got, over := r.looksCloser(of, met, now); !over || got != whole || len(r.closer) > 0 {
+			t.Errorf("they meet %s: %+v, over: %t, looking on: %t; want it whole and over", name, got, over, len(r.closer) > 0)
 		}
 	}
 }
@@ -135,8 +144,9 @@ func TestAMailboxCopyFoundShortStaysThatUntilProven(t *testing.T) {
 		for i, msgs := range []uint64{short, whole} {
 			r.hears(c.member, string(c.member)+"1", copies(mail("c", msgs), false), at)
 			r.look(copies(mail("a", whole), false), copies(mail("c", msgs), false), at)
-			if want := []fullness{copyUnseen, copyWhole}[i]; r.told(c) != want || len(r.closer) > 0 {
-				t.Errorf("%s: proven, and at one look with %d letters: %q, looked at more closely: %t; want %q", name, msgs, r.told(c), len(r.closer) > 0, want)
+			_, doubted := r.closer[versus{c, r.self}]
+			if want := []fullness{copyUnseen, copyWhole}[i]; r.told(c) != want || doubted {
+				t.Errorf("%s: proven, and at one look with %d letters: %q, looked at more closely: %t; want %q", name, msgs, r.told(c), doubted, want)
 			}
 		}
 	}
@@ -195,16 +205,16 @@ func TestALookGoesOnWhereAnswersAreSlow(t *testing.T) {
 	t.Parallel()
 	r, now, of := recordOf("a"), time.Now(), versus{pair{"S", idOf("c")}, idOf("a")}
 	for d := time.Duration(0); d < closeFor; d += 2 * time.Second {
-		if _, over := r.looksCloser(of, verdict{compared: true}, now.Add(d)); over {
+		if _, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(d)); over {
 			t.Fatalf("over after %v", d)
 		}
 	}
-	if got, over := r.looksCloser(of, verdict{compared: true}, now.Add(closeFor)); !over || !got.whole() {
-		t.Errorf("with an answer every two seconds it is over after ten: %t, and says %+v; want it whole", over, got)
+	if got, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(closeFor)); !over || got.missing != 1 {
+		t.Errorf("with an answer every two seconds it is over after ten: %t, and says %+v; want it short", over, got)
 	}
 }
 
-// WHERE NO LOOK CAN TELL OF A COPY NOBODY WAITS FOR IT PAST TWO MINUTES, though each shows it whole at a single asking: it is
+// WHERE NO LOOK CAN TELL OF A COPY NOBODY WAITS FOR IT PAST TWO MINUTES, though each shows nothing missing at a single asking: it is
 // one that can't be compared then, as any other. One that was found short stays that, and is no more than likely to be,
 // so whoever is refused for it is offered a way past.
 //
@@ -229,7 +239,7 @@ func TestACopyThatNoLookCanTellOfIsNotWaitedForLong(t *testing.T) {
 					for d := time.Duration(0); d <= closeFor; d += closeEvery {
 						theirs := untell
 						if d == 0 {
-							theirs = mail("c", 990)
+							theirs = atWork(mail("c", 990))
 						}
 						w.record.before = copies(mail("a", 990), false)
 						w.record.hears(c.member, "", copies(theirs, false), time.Now())
@@ -264,8 +274,8 @@ func TestACloserAnswerJudgesOnlyWhatIsInQuestion(t *testing.T) {
 	r.hears(c.member, "C1", theirs, now)
 	r.closerAsked[c.member] = question{at: now, own: mine}
 	w.answeredCloser(c.member, mine, theirs, now)
-	if l := r.closer[versus{pair{"S", r.self}, c.member}]; l.whole != 1 {
-		t.Errorf("the look at this member's own copy is %+v, want one that showed it whole", l)
+	if l := r.closer[versus{pair{"S", r.self}, c.member}]; l.level != 1 {
+		t.Errorf("the look at this member's own copy is %+v, want one that showed nothing missing", l)
 	}
 	if r.told(c) != copyWhole {
 		t.Errorf("by that answer the other's copy, which is in no question, counts as %q", r.told(c))
@@ -297,29 +307,29 @@ func TestAMomentsDifferenceMakesNoOtherCopyTheFullest(t *testing.T) {
 	}
 }
 
-// NOBODY WAITS FOR A WHOLE COPY PAST TWO MINUTES, also where one asking in five calls it short, and A SHORT ONE HOLDS
-// as long as it is short, also where some call it whole: by the shares that three real members showed at 87 to 474
-// letters a second. One found short by an answer is no exception.
+// NOBODY WAITS FOR A WHOLE COPY PAST TWO MINUTES, also where one asking in five calls it short and one in ten meets it.
+// A SHORT ONE HOLDS as long as it is short, and is never whole, however many askings show nothing missing: as many as show
+// a whole one so, by the shares that three real members showed at 87 to 474 letters a second, or nearly all, as while a
+// mailbox is read empty.
 //
-// Mutation: judge by single askings; ask for more whole ones than a busy mailbox shows; or for fewer than a short
-// copy does.
+// Mutation: judge by single askings, or by any share; ask for more meetings than a busy mailbox shows.
 func TestTheSharesOfWrongAskingsDecideNothing(t *testing.T) {
 	t.Parallel()
 	const runs = 200
 	for name, tc := range map[string]struct {
-		sure, short      float64 // Of all askings.
-		crashed, lacking bool
-		whole            bool
+		meets, level, short float64 // Of all askings.
+		crashed, lacking    bool
+		want                fullness
 	}{
-		"whole, after a crash, at 87 a second":  {0.55, 0.06, true, false, true},
-		"whole, after a crash, at 474 a second": {0.27, 0.18, true, false, true},
-		"whole, called short, never crashed":    {0.29, 0.18, false, true, true},
-		"whole, called short, after a crash":    {0.27, 0.18, true, true, true},
-		"16 letters short":                      {0.0064, 0.90, true, false, false},
-		"6 letters short":                       {0.0245, 0.80, true, false, false},
-		"6 letters short, never crashed":        {0.0245, 0.80, false, true, false},
-		"4 letters short":                       {0.032, 0.515, true, false, false},
-		"4 letters short, never crashed":        {0.032, 0.515, false, true, false},
+		"whole, after a crash, at 87 a second":  {0.20, 0.35, 0.06, true, false, copyWhole},
+		"whole, after a crash, at 474 a second": {0.10, 0.17, 0.18, true, false, copyWhole},
+		"whole, called short, never crashed":    {0.10, 0.19, 0.18, false, true, copyWhole},
+		"whole, called short, after a crash":    {0.10, 0.17, 0.18, true, true, copyWhole},
+		"16 letters short":                      {0, 0.0064, 0.90, true, false, copyLacking},
+		"4 letters short":                       {0, 0.032, 0.515, true, false, copyLacking},
+		"4 letters short, never crashed":        {0, 0.032, 0.515, false, true, copyLacking},
+		"short, and read empty":                 {0, 0.90, 0.05, true, false, copyUnseen},
+		"called short, and read empty":          {0, 0.90, 0.05, true, true, copyLacking},
 	} {
 		rng, wrong, longest := rand.New(rand.NewPCG(1, 2)), 0, time.Duration(0)
 		for range runs {
@@ -329,19 +339,22 @@ func TestTheSharesOfWrongAskingsDecideNothing(t *testing.T) {
 				r.weighed(c, copyLacking, lack{Missing: 1, Messages: 990, Last: 1000})
 			}
 			for d := time.Duration(0); d <= settledFor && r.told(c) != copyWhole; d += closeEvery {
-				msgs, before := uint64(990), mail("a", 990)
+				theirs, before := atWork(mail("c", 990)), mail("a", 990)
 				switch x := rng.Float64(); {
-				case x < tc.short:
-					msgs = 980
-				case x < 1-tc.sure:
+				case x < tc.meets:
+					theirs = mail("c", 990)
+				case x < tc.meets+tc.level:
+				case x < tc.meets+tc.level+tc.short:
+					theirs = atWork(mail("c", 980))
+				default:
 					before = mail("a", 995) // Five letters were dropped here meanwhile, which may hide a loss.
 				}
 				r.before = copies(before, false)
-				r.hears(c.member, "c1", copies(mail("c", msgs), false), began.Add(d))
-				r.look(copies(mail("a", 990), false), copies(mail("c", msgs), false), began.Add(d))
+				r.hears(c.member, "c1", copies(theirs, false), began.Add(d))
+				r.look(copies(mail("a", 990), false), copies(theirs, false), began.Add(d))
 				longest = max(longest, d)
 			}
-			if (r.told(c) == copyWhole) != tc.whole || !tc.whole && r.told(c) != copyLacking {
+			if r.told(c) != tc.want {
 				wrong++
 			}
 		}
@@ -353,7 +366,7 @@ func TestTheSharesOfWrongAskingsDecideNothing(t *testing.T) {
 }
 
 // WHAT WAS ANSWERED ONCE HOLDS: a member that is told of a short copy isn't told a moment later that it can go, since
-// that one shows no loss just then. Where its member never crashed one longer look that finds it whole ends that.
+// that one shows no loss just then. Where its member never crashed one meeting with another copy ends that.
 //
 // Mutation: forget what an asking found; or have it end as one that a longer look found, or that crashed.
 func TestAnAnswerThatACopyIsShortHolds(t *testing.T) {
@@ -363,7 +376,7 @@ func TestAnAnswerThatACopyIsShortHolds(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				w := answering(t, func(time.Duration) streamCopy { return mail("a", 990) }, func(after time.Duration) map[string]report {
-					c := mail("c", 990)
+					c := atWork(mail("c", 990)) // Nothing missing, but it meets none.
 					if after < 5*time.Second {
 						c = mail("c", 980)
 					}
@@ -411,7 +424,7 @@ func TestAMailboxCopyProvenWholeIsWaitedForNoMore(t *testing.T) {
 				w.record.said[c.member] = report{at: now, came: now.Add(-45 * time.Second)}
 				if proven {
 					w.record.full["S"] = map[peerID]fullness{c.member: copyWhole}
-					w.record.proofs[versus{c, w.record.self}] = proof{since: now.Add(-staysFor), last: now}
+					w.record.notes(versus{c, w.record.self}, proof{since: now.Add(-staysFor), last: now})
 				}
 				got, err := w.OthersLack(t.Context())
 				if err != nil {
@@ -423,6 +436,26 @@ func TestAMailboxCopyProvenWholeIsWaitedForNoMore(t *testing.T) {
 			})
 		})
 	}
+}
+
+// WHAT A STOP FINDS SHORT IS SHORT BESIDE THE COPY OF THE ONE THAT WANTS TO STOP, so a meeting with that one counts
+// ([record.shortBeside]).
+//
+// Mutation: note it beside nobody.
+func TestWhatAStopFindsShortIsShortBesideItsOwnCopy(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := answering(t, func(time.Duration) streamCopy { return mail("a", 990) }, func(time.Duration) map[string]report {
+			return map[string]report{"b": {copies: copies(mail("b", 990), false)}, "c": {copies: copies(mail("c", 940), false)}}
+		})
+		got, err := w.OthersLack(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if is := w.record.lacked[pair{"S", idOf("c")}]; !slices.Equal(got.Lacking["S"], []string{"c"}) || is.Beside != w.record.self {
+			t.Errorf("%+v, and c's copy lacks %+v; want it short beside this member's", got, is)
+		}
+	})
 }
 
 // ONE QUESTION AT A TIME IS ON ITS WAY TO A MEMBER, or an answer would be held against this member's copies as they were after
@@ -462,7 +495,8 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 	mine, theirs := with(mail("a", 990), func(c *streamCopy) { c.group = "S-1" }), with(mail("c", 990), func(c *streamCopy) { c.group = "S-1" })
 	asks, asked := systemOf(t)
 	w := &Watch{ns: ownCopy{&mine}, storeDir: t.TempDir(), system: asks, stopped: writesAll, record: recordOf("a"), answers: "in", closer: make(chan struct{}, 1)}
-	from := &server.ServerInfo{Name: "c", ID: "C1", Time: time.Now()} // It says of no clean stop.
+	from := &server.ServerInfo{Name: "c", ID: "C1", Time: time.Now()}                                           // It says of no clean stop.
+	log := server.RaftzGroup{State: server.Follower.String(), PTerm: 1, PIndex: 70, Committed: 70, Applied: 69} // Never at rest.
 	hears := func(end string, v any) {
 		t.Helper()
 		body, err := json.Marshal(v)
@@ -482,7 +516,14 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 			s.Config = nil // It wasn't asked for.
 		}
 		s.Cluster.Replicas = append(s.Cluster.Replicas, &server.PeerInfo{Name: "a", Peer: string(idOf("a"))})
+		place := func() {
+			if end == closerSaid {
+				hears(placeSaid+"S-1", map[string]any{"server": from, "data": server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {"S-1": log}}})
+			}
+		}
+		place()
 		hears(end, server.ServerAPIJszResponse{Server: from, Data: counted})
+		place()
 	}
 	of := versus{pair{"S", idOf("c")}, idOf("a")}
 	w.record.before = copies(mine, false)
@@ -495,7 +536,7 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 	hears(writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: &server.HealthStatus{StatusCode: 200, Status: "ok"}})
 	answers(countsSaid)
 	first, heard := found()
-	if first.whole != 1 {
+	if first.level != 1 {
 		t.Fatalf("the regular answer of a mailbox that came back from a crash began %+v, want a look with one whole", first)
 	}
 	ctx, stop := context.WithCancel(t.Context())
@@ -509,8 +550,9 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 	defer giveUp()
 	isAsked := func(after string) {
 		t.Helper()
-		for questions := asked(); !slices.Equal(questions, []string{"$SYS.REQ.SERVER.C1.JSZ "}); questions = asked() { // Of its own accord.
-			if len(questions) > 0 || waits.Err() != nil {
+		want := []string{"$SYS.REQ.SERVER.C1.RAFTZ S-1", "$SYS.REQ.SERVER.C1.JSZ ", "$SYS.REQ.SERVER.C1.RAFTZ S-1"}
+		for questions := []string{}; !slices.Equal(questions, want); questions = append(questions, asked()...) { // Of its own accord.
+			if !slices.Equal(questions, want[:min(len(questions), len(want))]) || waits.Err() != nil {
 				t.Fatalf("after %s it asks %q", after, questions)
 			}
 		}
@@ -519,7 +561,7 @@ func TestACloserLookGoesOnByItself(t *testing.T) {
 		isAsked(fmt.Sprintf("%d answers", i))
 		answers(closerSaid)
 		l, at := found()
-		if l.whole != 2+i || !at.Equal(heard) {
+		if l.level != 2+i || !at.Equal(heard) {
 			t.Errorf("after %d answers more the look is %+v, and the member was last heard from anew: %t", i+1, l, !at.Equal(heard))
 		}
 	}

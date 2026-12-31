@@ -946,7 +946,7 @@ function ChecksSection({
               )}
               <button
                 type="button"
-                className="t-link code-merge-check__details"
+                className="t-link"
                 ref={(b) => {
                   if (b) details.current.set(attemptKey(r), b);
                 }}
@@ -1246,6 +1246,7 @@ function OverrideDialog({
           </WriteButton>
         </>
       }
+      outcome={<MergeRefusalNote write={write} />}
     >
       <Callout variant="warning">
         It merges now, directly, whatever its gate still waits on.{held ? ` ${held}` : ""} Your
@@ -1258,7 +1259,6 @@ function OverrideDialog({
         rows={3}
         onChange={(event) => setReason(event.target.value)}
       />
-      <MergeRefusalNote write={write} />
     </Modal>
   );
 }

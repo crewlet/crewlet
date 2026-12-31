@@ -127,7 +127,7 @@ func TestThePlansReadFencesEveryHarnessWrittenField(t *testing.T) {
 // types the plans answer; every member it declares is a key some answer sends
 // (a required one on every answer) and every key sent is declared. Fixtures
 // cover a files session read past its bound with a pending reset, a session
-// not kept, and the plans of a runner keeping them in its record and of one
+// not kept of a turn whose emails this reader may not read, and the plans of a runner keeping them in its record and of one
 // keeping none, with a plan call's file. The kinds are the engine's.
 //
 // Mutation: rename a JSON key on either side, add one, or add a kind on one
@@ -142,11 +142,12 @@ func TestTheSessionPlansPanelReadsWhatTheAnswerSends(t *testing.T) {
 	read.PlansReset = executordomain.PlanReset{Position: statelog.Position{Stream: stream, Generation: 1, Seq: 9},
 		ByKind: "person", By: "ana.diaz", At: time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)}
 	unkept := executordomain.Session{Handle: "ana", Turn: uuid.NewString(), Harness: executor.ClaudeCodeName,
-		EndedAt: read.EndedAt, Ending: read.Ending}
+		EndedAt: read.EndedAt, Ending: read.Ending, Emails: executorkeep.EmailWritten}
 	s := sessionSources(t, &stubSessions{rows: []executordomain.Session{read, unkept}}, store)
 	var answers, plans, files, resets, bounds []map[string]any
 	for _, turn := range []string{read.Turn, unkept.Turn} {
-		got, err := askAsSeat(t, s, "ana", "executor_session_plans", map[string]any{"turn_id": turn})
+		// AS WHO SITS IN THE SEAT, whose trail it is and whose agent's emails aren't.
+		got, err := askHolding(t, s, "ana", "executor_session_plans", map[string]any{"turn_id": turn})
 		if err != nil {
 			t.Fatal(err)
 		}

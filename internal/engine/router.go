@@ -212,24 +212,6 @@ func (g engineGit) Git() (estate.GitServer, bool) {
 	return gitHalf{reads: n.gitReads, writes: n.gitletHost, previews: n.mergePreviews}, true
 }
 
-// estateEnvelopes signs and verifies every envelope the estate's router and
-// server exchange, under the fleet keyring state-log records are signed under
-// (ADR-0031), with the estate's own domains. ONE PER NODE, built in [New] and
-// handed to both halves: a node that signed requests it could not verify the
-// answers to would believe nothing. It fails only on a bootstrap
-// [config.Bootstrap.Validate] already refuses.
-func estateEnvelopes(boot *config.Bootstrap) (*estate.Envelopes, error) {
-	records, err := recordKeyring(boot)
-	if err != nil {
-		return nil, fmt.Errorf("engine: the estate's envelopes: %w", err)
-	}
-	envelopes, err := estate.NewEnvelopes(records)
-	if err != nil {
-		return nil, fmt.Errorf("engine: the estate's envelopes: %w", err)
-	}
-	return envelopes, nil
-}
-
 // newLocalEstate is this data node's own copy, as the router answers from it.
 func newLocalEstate(e *Engine) *localEstate {
 	return &localEstate{e: e, now: time.Now,
@@ -326,6 +308,39 @@ func (e *Engine) copyOutOfService(ctx context.Context, domains ...string) (strin
 		}
 	}
 	return "", false
+}
+
+// copyUnanswered is [Engine.copyOutOfService] for a copy that doesn't answer requests now
+// ([copyVerdict.answers]): one with records of its log still to apply, or that nobody could judge.
+func (e *Engine) copyUnanswered(ctx context.Context, domains ...string) (string, bool) {
+	if e == nil || e.local == nil {
+		return "", false
+	}
+	c := e.core.Load()
+	if c == nil || c.log == nil {
+		return "", false
+	}
+	verdict := e.local.verdict(ctx, c)
+	for _, domain := range domains {
+		if !verdict.answers(domain) {
+			return domain, true
+		}
+	}
+	return "", false
+}
+
+// copyOutForEviction is whether this node's copy of domain is out of service because its log
+// has this node evicted ([statelog.RefuseEvicted]).
+func (e *Engine) copyOutForEviction(ctx context.Context, domain string) bool {
+	if e == nil || e.local == nil {
+		return false
+	}
+	c := e.core.Load()
+	if c == nil || c.log == nil {
+		return false
+	}
+	verdict := e.local.verdict(ctx, c)
+	return !verdict.shut && verdict.domains[domain].wrong && verdict.domains[domain].why == statelog.RefuseEvicted
 }
 
 // verdict is the copy's verdict, read again once older than [servingRecheck].
@@ -476,8 +491,6 @@ func (l *localEstate) refresh(ctx context.Context, c *core, done chan struct{}) 
 // native halves where the company keeps them (n is nil before one). USAGE
 // ROWS ARE THE CORE'S ([HoldsEstate]), never the native runtime's: a company on
 // vendors hosting no code has none, so usage screens would get endless 503s.
-// WRITES ONLY WHILE THIS NODE PUBLISHES: in maintenance mode every writer, the
-// core's included, is absent ([Engine.writeSide]) and a write answers "not here".
 // [estate.Backend.Current] is [Engine.admits], read per operation since a
 // backend outlives its posture: a node behind the company's configuration is
 // asked last, so its epoch's chart, units, scope and code limits answer only
@@ -487,7 +500,11 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 		Usage: usage.Reader{Estate: e.usageEstate()}, Current: e.admits,
 		Reached: e.WaitReached, Beyond: e.beyondEnd,
 		Admits: func(ctx context.Context) bool {
-			ok, refusal := c.log.Established(ctx, true)
+			// IN HALF THE ASKER'S TIME, so that a no reaches it, and leaves time to ask the next
+			// node: one that says nothing is taken for gone, and asked last by every read.
+			asked, cancel := halfOf(ctx)
+			defer cancel()
+			ok, refusal := c.log.Established(asked, true)
 			if !ok && refusal != "" {
 				log.DebugContext(ctx, "seat_admission_withheld", "reason", string(refusal))
 			}
@@ -501,68 +518,46 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 		b.Identity = c.iamReader
 		b.People = estate.PeopleHalf{Reader: c.iamReader, Fleet: e.FleetTime()}
 	}
-	publishes := e.mode.Publishes()
-	if publishes && c.iamWriter != nil {
+	if c.iamWriter != nil {
 		b.Ends, b.Opens = c.iamWriter, c.iamWriter
 		b.Changes = peopleChanges{writer: c.iamWriter, rows: c.iamReader, fleet: e.FleetTime()}
 	}
 	// THE ARTIFACTS ESTATE, run on every data node from boot, so a node without
 	// `data` reaches it through any data node. Set only where both sides are
-	// (a typed nil reads as present); its WRITER only while this node publishes.
+	// (a typed nil reads as present).
 	if c.artifactsReader != nil && c.artifactsWriter != nil {
-		b.Artifacts = estate.ArtifactsHalf{Reader: c.artifactsReader}
-		if publishes {
-			b.Artifacts.Writer = c.artifactsWriter
-		}
+		b.Artifacts = estate.ArtifactsHalf{Reader: c.artifactsReader, Writer: c.artifactsWriter}
 	}
 	// AND ITS DATASTORE, run beside it on every data node.
 	if c.artifactDataReader != nil && c.artifactDataWriter != nil {
-		b.ArtifactData = estate.ArtifactDataHalf{Reader: c.artifactDataReader}
-		if publishes {
-			b.ArtifactData.Writer = c.artifactDataWriter
-		}
+		b.ArtifactData = estate.ArtifactDataHalf{Reader: c.artifactDataReader, Writer: c.artifactDataWriter}
 	}
 	// AND THE SEATS' EXECUTOR SESSIONS, likewise from boot: a seat's box runs
 	// wherever its seat is held, and what it did is recorded and read back at
 	// the next launch through whichever data node answers (ADR-0073).
 	if c.executorReader != nil && c.executorWriter != nil {
-		b.Executor = estate.ExecutorHalf{Reader: c.executorReader, Evicted: e.answersEvicted}
-		if publishes {
-			b.Executor.Writer = c.executorWriter
-		}
+		b.Executor = estate.ExecutorHalf{Reader: c.executorReader, Writer: c.executorWriter, Evicted: e.answersEvicted}
 	}
 	// AND THE ACCESS LOG, on the executor log's terms: a turn is dispatched
 	// and told wherever its seat is held (ADR-0103).
 	if c.accessReader != nil && c.accessWriter != nil {
-		b.Access = estate.AccessHalf{Reader: c.accessReader}
-		if publishes {
-			b.Access.Writer = c.accessWriter
-		}
+		b.Access = estate.AccessHalf{Reader: c.accessReader, Writer: c.accessWriter}
 	}
 	// AND THE ATLAS LOG, read and written by whichever node asks (ADR-0126):
 	// a person's write reaches the operator's catalogue on any node serving
-	// the API, and is made by a data node that publishes.
+	// the API, and is made by a data node.
 	if c.atlasReader != nil && c.atlasWriter != nil {
-		b.Atlas = estate.AtlasHalf{Reader: c.atlasReader}
-		if publishes {
-			b.Atlas.Writer = c.atlasWriter
-		}
+		b.Atlas = estate.AtlasHalf{Reader: c.atlasReader, Writer: c.atlasWriter}
 	}
 	// AND THE ADVISOR LOG, on the atlas log's terms: the duty and a person's
-	// decision write through a data node that publishes, from any node.
+	// decision write through a data node, from any node.
 	if c.advisorReader != nil && c.advisorWriter != nil {
-		b.Advisor = estate.AdvisorHalf{Reader: c.advisorReader}
-		if publishes {
-			b.Advisor.Writer = c.advisorWriter
-		}
+		b.Advisor = estate.AdvisorHalf{Reader: c.advisorReader, Writer: c.advisorWriter}
 	}
 	// AND THE EMAIL LOG, with email on or off: what came before email was turned
 	// off is still read and erased, from any node.
 	if rows, err := e.emailRows(); err == nil {
-		b.Email = estate.EmailHalf{Reader: rows}
-		if publishes {
-			b.Email.Writer = rows
-		}
+		b.Email = estate.EmailHalf{Reader: rows, Writer: rows}
 	}
 	if n == nil {
 		return b
@@ -605,11 +600,8 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	if w.chat != nil {
 		b.ChatWriter = w.chat
 	}
-	// THE CODE HALF where the runtime runs code: the reader always, every writer
-	// and the lifecycle store only where this node publishes. Nil in a
-	// maintenance mode, gitlet.Served refuses those as a node that ran nothing,
-	// so the router asks the next data node with the same push id or operation.
-	if n.built.runsCode() {
+	// THE CODE HALF where the runtime runs code.
+	if n.built == config.CodeGitlet {
 		b.Code = gitlet.Served{Committer: w.committer, ChangeWriter: w.changes, ChecksWriter: w.checks,
 			Reader: n.codeReader, Store: w.code, Marks: w.marks}
 	}

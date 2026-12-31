@@ -758,7 +758,8 @@ type CodeExpunged struct {
 	// already reading one finishes, then the code-retention duty's next
 	// pass, which removes their rows, and the collector's next, which deletes
 	// the bytes. A versioned S3 bucket keeps a deleted object's old version
-	// past it for as long as its own rules say.
+	// past it for as long as its own rules say, and nothing is deleted from one
+	// that another company may keep files in too.
 	StoreUntil time.Time `json:"store_until"`
 }
 

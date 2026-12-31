@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -30,39 +32,31 @@ func PassQuiet(messageBytes int, pace time.Duration) time.Duration {
 	return PassIdle + Sending(messageBytes, pace)
 }
 
-// Passes has one make a pass until one comes to its end. one says whether the leader had heard
-// from every other member before the pass it made ([Index.Settled]), and why it was lost.
+// Passes has one make a pass until one comes to its end.
 //
 // A PASS THAT DID NOT COME TO ITS END IS THROWN AWAY and another made, on an index of its own,
-// which waits an election out. After [PassesMost] otherwise reads what the passes did not, given
-// their number and the last one's end; without it that end is the answer. BUT NOT WHILE A LEADER
-// BEFORE THIS ONE MAY STILL ANSWER ([Index]): only a pass held to the index's end tells its copy
-// from the leader's. More of them are made then, for as long as a read of the leader is asked
-// ([Leader.asked]), which cuts none that is under way.
+// which waits an election out. After [PassesMost], and at once where the server makes no such pass
+// ([ErrOtherCopy]), otherwise reads what the passes did not, given their number and the last one's
+// end.
 //
-// A SERVER THAT MAKES NO SUCH PASS ([ErrOtherCopy]) is not asked for more than [PassesMost]: held
-// to one, a reading would find nothing for as long as a member is away.
-func (l *Leader) Passes(ctx context.Context, one func() (settled bool, err error),
-	otherwise func(made int, last error) error) error {
-
+// WITH NO OTHER WAY TO READ (nil) more passes are made, for as long as a read of the leader is
+// asked ([Leader.asked]), which cuts none that is under way: a server that led before and answers
+// too ([ErrLedBefore]) loses each in which it is heard beside the leader.
+func (l *Leader) Passes(ctx context.Context, one func() error, otherwise func(made int, last error) error) error {
 	making, cancel := context.WithTimeout(ctx, l.asked(ctx))
 	defer cancel()
 	for made := 1; ; made++ {
-		settled, err := one()
+		err := one()
 		lost, other := errors.Is(err, ErrPassLost), errors.Is(err, ErrOtherCopy)
-		again := made < PassesMost || !settled
-		if other {
-			again = made < PassesMost && !settled
-		}
 		switch {
 		case !lost && !other:
 			return err
-		case !again && otherwise == nil:
-			return fmt.Errorf("after %d passes: %w", made, err)
-		case !again:
+		case otherwise != nil && (other || made >= PassesMost):
 			return otherwise(made, err)
+		case other:
+			return err
 		case made >= PassesMost:
-			if ended := BetweenPasses(making); ended != nil {
+			if ended := pause(making); ended != nil {
 				return fmt.Errorf("%w after %d passes, the last: %w", ended, made, err)
 			}
 		}
@@ -80,7 +74,7 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 
 // Messages is every message under p's filters from sequence from on, in stream order, most of
 // them at the most (0 is all), as the leader holds them: none that was stored before the call is
-// missing, whichever member it is asked through. p's UpTo and Prove are filled in here.
+// missing, whichever member it is asked through. p's UpTo is filled in here.
 //
 // ONE THAT WAS REMOVED JUST BEFORE CAN BE AMONG THEM, while a member is away: a removal has no
 // sequence, so the copy of a leader that was replaced doesn't show that it lacks one.
@@ -89,14 +83,14 @@ func (l *Leader) asked(ctx context.Context) time.Duration {
 func (l *Leader) Messages(ctx context.Context, p Pass, from uint64, most int) ([]Delivery, error) {
 	p.from, p.most = max(from, 1), most
 	var found []Delivery
-	if err := l.Passes(ctx, func() (bool, error) {
+	if err := l.Passes(ctx, func() error {
 		found = nil
 		index, held, err := l.holds(ctx, p.Filters)
 		if err != nil || !held || index.Last < p.from {
-			return true, err
+			return err
 		}
-		p.UpTo, p.Prove = index.Last, !index.Settled
-		return index.Settled, l.over(ctx, p, func(d Delivery) { found = append(found, d) })
+		p.UpTo = index.Last
+		return l.over(ctx, server.DeliverByStartSequence, p, func(d Delivery) { found = append(found, d) })
 	}, nil); err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's messages from its leader: %w", l.stream, err)
 	}

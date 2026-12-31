@@ -834,7 +834,7 @@
 // stages (redact.StreamHeldBytes); a string's class held, and a unit kept as
 // text's copies of its runs; two JSON rewrites; the archive's and the spool's
 // readers and writers; a unit's two ways; and the plan, a sixteenth of the
-// plaintext. About 213 MiB at the bound and
+// plaintext. About 219 MiB at the bound and
 // [scrubLongestMax], 16 MiB of it the plan and 11 MiB that value, near nothing
 // in a real session. A test holds it at a smaller bound, and
 // BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both
@@ -1228,8 +1228,10 @@ package executor
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strconv"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -1240,8 +1242,9 @@ import (
 // and a local backend runs many boxes on one filesystem — a shared
 // /home/user/.crewlet would have every run reading its neighbour's marker.
 // Box is the box's id ([sandbox.Sandbox.ID]), naming its entry in a shared
-// hold ([holdHomeAt]), since its home's path is every container's alike.
-type Paths struct{ Home, Box string }
+// hold ([holdHomeAt]), since its home's path is every container's alike. Real is
+// the home by its other path, "" for none ([sandbox.RealHome]).
+type Paths struct{ Home, Box, Real string }
 
 // PathsFor returns the artefact paths for a box.
 func PathsFor(box sandbox.Sandbox) Paths {
@@ -1249,7 +1252,25 @@ func PathsFor(box sandbox.Sandbox) Paths {
 	if box != nil {
 		id = box.ID()
 	}
-	return Paths{Home: sandbox.BoxHome(box), Box: id}
+	return Paths{Home: sandbox.BoxHome(box), Box: id, Real: sandbox.RealHome(box)}
+}
+
+// kept is text, one of the box's, as the seat keeps it: naming the home by no path, since the next
+// box's may be another ([executorkeep.WithoutHome]).
+func (p Paths) kept(text string) string { return executorkeep.WithoutHome(text, p.Home, p.Real) }
+
+// laid is text, one the seat keeps, as the box is given it.
+func (p Paths) laid(text string) string { return executorkeep.WithHome(text, p.Home) }
+
+// scrubbed is values, what a take scrubs of a box's texts, and each as a kept text would hold it.
+func (p Paths) scrubbed(values []string) []string {
+	out := slices.Clone(values)
+	for _, v := range values {
+		if kept := p.kept(v); kept != v {
+			out = append(out, kept)
+		}
+	}
+	return out
 }
 
 // WorkDir is the side directory for the detached artefacts.

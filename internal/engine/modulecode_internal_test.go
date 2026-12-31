@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -21,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue/memory"
-	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // withForge is a revision of e's company that has the made-up forge installed, its package
@@ -97,10 +97,11 @@ func TestAProgramThatLooksAsTheAgentsIsToldWhoIsOnNow(t *testing.T) {
 		told     string
 		nothing  bool
 	}{
-		{"with one account", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}}, "ada", false},
-		{"with both", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "ada bo", false},
-		{"with one of them off", false, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "bo", false},
-		{"with both off", false, false, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}}}, "", true},
+		{"with one account", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}, On: true}}, "ada", false},
+		{"with both", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}, On: true}, "bo": {IDs: []string{"U-2"}, On: true}}, "ada bo", false},
+		{"with one of them off", false, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}, On: true}, "bo": {IDs: []string{"U-2"}, On: true}}, "bo", false},
+		{"with one of them not on there", true, true, map[string]notify.Account{"ada": {IDs: []string{"U-1"}}, "bo": {IDs: []string{"U-2"}, On: true}}, "bo", false},
+		{"with both off", false, false, map[string]notify.Account{"ada": {IDs: []string{"U-1"}, On: true}, "bo": {IDs: []string{"U-2"}, On: true}}, "", true},
 	} {
 		e.epoch.current.Store(withForge(t, e, company(c.ada, c.bo), definition))
 		e.notify.accounts = notify.Accounts{"forge": c.accounts}
@@ -110,6 +111,42 @@ func TestAProgramThatLooksAsTheAgentsIsToldWhoIsOnNow(t *testing.T) {
 		if got := strings.Join(told, " "); got != c.told || errors.Is(err, integration.ErrNotConfigured) != c.nothing || !c.nothing && err != nil {
 			t.Errorf("%s the program is told of %q (%v), want %q", c.when, got, err, c.told)
 		}
+	}
+}
+
+// AN APP BEING DISCONNECTED IS NOT READ FOR THE ATLAS, from the press on, a read under
+// way included: a vendor that is away would be waited for part by part.
+//
+// Mutation: ask whether it stays once, as the source is made, and the second part is asked.
+func TestAnAppBeingDisconnectedIsNotReadForTheAtlas(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	store, err := e.IntegrationStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	(&standInHost{Program: asktest.Program{"atlas": func(ctx context.Context, _ asktest.Question) (any, error) {
+		// The press, while the first part is being read.
+		asked++
+		return map[string]any{"entries": []any{}}, store.SaveIntegration(ctx, integration.State{Kind: "forge", Disconnecting: true})
+	}}}).on(e)
+	definition := strings.Replace(moduletest.Forge, "      holds: [{kind: repository}]\n",
+		"      holds: [{kind: repository}]\n    teams: {by: program, label: Teams, needs: Read teams, holds: [{kind: service}]}\n", 1)
+	e.epoch.current.Store(withForge(t, e, "integrations: {forge: {settings: {group: acme}}}\n", definition))
+	source := e.connectionSources()[0]
+	for _, when := range []string{"while it is read", "from then on"} {
+		_, err = source.Collect(t.Context(), collect.Input{Config: e.Company().Config, Now: time.Now().UTC()})
+		if !errors.Is(err, collect.ErrLeaving) || asked != 1 {
+			t.Errorf("%s the read ends with %v after %d parts asked, want it left after the first", when, err, asked)
+		}
+	}
+	code, err := source.(collect.CodeHost).OpenCode(t.Context(), collect.Input{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := code.Repositories(t.Context()); !errors.Is(err, collect.ErrLeaving) {
+		t.Errorf("its repositories are listed: %v", err)
 	}
 }
 
@@ -131,7 +168,7 @@ func TestTheCodeHostsAreTheRevisions(t *testing.T) {
 	if err := q.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	e.backends.Queue, e.mode = q, statelog.ModeNormal
+	e.backends.Queue = q
 	if err := e.startInbound(t.Context(), e.Company()); err != nil {
 		t.Fatal(err)
 	}
@@ -208,16 +245,51 @@ func TestLinksToAModulesAppAreDrawnAsItSays(t *testing.T) {
 		at := "https://" + group + ".forge.example.com"
 		return ModuleLinks{Title: "Acme Forge", Logo: logo, Owners: []string{group}, Base: at, Forms: []module.Form{
 			{Address: at + "/{repository}/issues/{number}", Shown: "{repository}#{number}"},
-			{Address: at + "/{repository}/changes/{number}", Shown: "{repository}!{number}"},
+			{Address: at + "/{repository}/changes/{number}", Shown: "{repository}!{number}", Change: true},
 			{Address: at + "/{repository}/commits/{commit}", Shown: "{repository}@{commit}"},
 			{Address: at + "/{repository}", Shown: "{repository}"},
 		}}
 	}
 	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", "<svg/>"), of("acme-labs", "<svg/>")}; !reflect.DeepEqual(got, want) {
-		t.Errorf("links are drawn as\n%q\nwant\n%q", got, want)
+		t.Errorf("links are drawn as\n%+v\nwant\n%+v", got, want)
+	}
+	// THE APP IS THERE ONCE, whichever of its connections has links.
+	if got, want := e.ModuleApps(t.Context()), map[string]ModuleApp{"forge": {Title: "Acme Forge", Logo: "<svg/>"}}; !maps.Equal(got, want) {
+		t.Errorf("the apps are %+v, want %+v", got, want)
 	}
 	e.modules = node()
+	if got, want := e.ModuleApps(t.Context()), map[string]ModuleApp{"forge": {Title: "Acme Forge"}}; !maps.Equal(got, want) {
+		t.Errorf("without the package, the apps are %+v, want %+v", got, want)
+	}
 	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", ""), of("acme-labs", "")}; !reflect.DeepEqual(got, want) {
-		t.Errorf("without the package, links are drawn as\n%q\nwant\n%q", got, want)
+		t.Errorf("without the package, links are drawn as\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// A MODULE'S PRODUCT IS AN APP OF ITS OWN, by its own title and beside the module, and an
+// app needs no links to be known by its own.
+func TestAProductIsAnAppByItsOwnTitle(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, suite_ads: {base: suite}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
+		t.Fatal(err)
+	}
+	e := connectedEngine(t, "")
+	e.modules = &modulekeep.Packages{Dir: filepath.Join(t.TempDir(), "modules"), Log: slog.New(slog.DiscardHandler)}
+	company, err := NewCompanyWith(cfg, e.resolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.epoch.current.Store(company)
+	if links := e.ModuleLinks(t.Context()); len(links) != 0 {
+		t.Fatalf("the suite has the links %+v, and this test is of apps without any", links)
+	}
+	want := map[string]ModuleApp{"suite": {Title: "Acme Suite"}, "suite_ads": {Title: "Acme Ads"}}
+	if got := e.ModuleApps(t.Context()); !maps.Equal(got, want) {
+		t.Errorf("the apps are %+v, want %+v", got, want)
 	}
 }

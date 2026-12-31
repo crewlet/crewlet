@@ -8,8 +8,8 @@ import (
 )
 
 // WHO CAN'T ANSWER AN EMAIL IS TOLD NOTHING ABOUT IT, and who can hears before the first word
-// what the check will ask: that a promise needs a source, what never leaves, and what the
-// engine writes itself. Every round that the check asks for keeps somebody waiting.
+// what the check will ask: that a promise needs a source, what never leaves, whom it may write to
+// first, and what the engine writes itself. Every round that the check asks for keeps somebody waiting.
 //
 // Mutation: render the section whatever the run is offered, gate it on what a surface merely
 // holds, or leave one of the rules out.
@@ -29,7 +29,8 @@ func TestTheRulesOfEmailAreToldToWhoCanAnswerOne(t *testing.T) {
 			t.Errorf("%s: the rules are told %v, want %v", name, ok, tc.told)
 		}
 		for _, rule := range []string{"`" + toolname.SendEmail + "`", "`" + toolname.CloseEmail + "`", "plain text", "bears out",
-			"password", "advertisement", "company's plans", "a person's to decide", "AI agent of the company"} {
+			"password", "advertisement", "company's plans", "a person's to decide", "AI agent of the company",
+			"the company's own work needs it", "never to win a customer", "who asked you for it"} {
 			if tc.told && !strings.Contains(text, rule) {
 				t.Errorf("%s: the section says nothing of %q:\n%s", name, rule, text)
 			}

@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/setup/setuptest"
 )
@@ -71,6 +73,79 @@ roles:
 	}
 	if says := form["token"].ValueProblem("${SHARED}"); !strings.Contains(says, "paste it here") {
 		t.Errorf("a name typed for the token says %q", says)
+	}
+}
+
+// THE FORM OF AN AGENT THAT IS OFF SAYS WHAT SAVING IT GIVES, and what of that is chosen
+// elsewhere: the module's first level where nobody chose one, the document's word where it has
+// one, and what is still missing where nothing can be reached without it. One that is on has its
+// access already, and a module with nothing to choose has nothing to say.
+//
+// ONE THAT CAN'T BE ON LIKE THAT IS HELD: a save would be refused, by the document for want of
+// a reach and by the vendor's account for want of a level.
+//
+// Mutations: say it of an agent that is on; name the first level where the document has another;
+// hold nobody.
+func TestWhatSavingAnAgentsFormTurnsItOnWith(t *testing.T) {
+	t.Parallel()
+	const reaches, required = "one: project, empty: every project}", "one: project, required: true}"
+	robots, narrowed := moduletest.Pasted(), strings.Replace(moduletest.Pasted(), reaches, required, 1)
+	before, rest, _ := strings.Cut(narrowed, "    levels:\n")
+	_, after, _ := strings.Cut(rest, "    scope:")
+	listed := before + "    levels: program\n    scope:" + after
+	levelled := strings.Replace(robots, "    scope: {label: Projects, "+reaches+"\n", "", 1)
+	for name, c := range map[string]struct {
+		file, block, says, choose string
+		held                      bool
+	}{
+		"nothing chosen":                  {levelled, "", "Saving turns Ada on at View.", "another level", false},
+		"nothing chosen, and a scope":     {robots, "", "Saving turns Ada on at View for every project.", "another level and its projects", false},
+		"a level and a scope chosen":      {robots, "enabled: false, level: admin, scope: [p2, p1]", "Saving turns Ada on at Admin for p1 and p2.", "another level and its projects", false},
+		"nothing chosen, and it has to":   {narrowed, "", "With no project chosen, Ada can't be turned on at Acme Robots.", "Ada's projects", true},
+		"a scope chosen where it has to":  {narrowed, "enabled: false, scope: [p1]", "Saving turns Ada on at View for p1.", "another level and its projects", false},
+		"the vendor's levels":             {listed, "", "With no level and no project chosen, Ada can't be turned on at Acme Robots.", "Ada's level and projects", true},
+		"one of the vendor's levels":      {listed, "enabled: false, level: owner, scope: [p1]", "Saving turns Ada on at owner for p1.", "another level and its projects", false},
+		"no permissions":                  {moduletest.Hub, "", "Saving turns Ada on with no permissions for every repository the app is installed on.", "its permissions and its repositories", false},
+		"permissions chosen":              {moduletest.Hub, "enabled: false, permissions: {issues: write}", "Saving turns Ada on with Issues: Read and write for every repository the app is installed on.", "its permissions and its repositories", false},
+		"on":                              {robots, "enabled: true", "", "", false},
+		"a module with nothing to choose": {moduletest.Desk, "", "", "", false},
+	} {
+		role := "{name: Ada}"
+		if c.block != "" {
+			role = "{name: Ada, integrations: {desk: {" + c.block + "}}}"
+		}
+		got := connected(t, c.file, "integrations: {desk: {}}\nroles: ["+role+"]\n").TurnsOn("ada")
+		if want := (connection.TurnsOn{Says: c.says, Choose: c.choose, Held: c.held}); (got != nil) != (c.says != "") || got != nil && *got != want {
+			t.Errorf("%s: it says %+v, want %+v", name, got, want)
+		}
+	}
+}
+
+// WHAT THE MODULE'S FILE DOES NOT NAME HAS THE NAME CREWLET KNEW LAST, on the form and in what a
+// test of it says. The names are read for such a one alone, as each form of the company is made.
+//
+// Mutations: say its id; read the names whatever the form is about.
+func TestAnAgentsFormNamesWhatTheVendorListed(t *testing.T) {
+	t.Parallel()
+	before, rest, _ := strings.Cut(moduletest.Pasted(), "    levels:\n")
+	_, after, _ := strings.Cut(rest, "    scope:")
+	listed := before + "    levels: program\n    scope:" + after
+	names := seataccess.Options{UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager"}},
+		ScopeNames: map[string]string{"p1": "Storefront"}}
+	for name, c := range map[string]struct {
+		file, block, says string
+		asked             bool
+	}{
+		"both the vendor's":        {listed, "level: r7, scope: [p1]", "Saving turns Ada on at Release manager for Storefront.", true},
+		"never named":              {listed, "level: r8, scope: [p2]", "Saving turns Ada on at r8 for p2.", true},
+		"the file's level, no one": {moduletest.Pasted(), "level: admin", "Saving turns Ada on at Admin for every project.", false},
+	} {
+		of := connected(t, c.file, "integrations: {desk: {}}\nroles: [{name: Ada, integrations: {desk: {enabled: false, "+c.block+"}}}]\n")
+		asked := false
+		of.LastNamed = func() seataccess.Options { asked = true; return names }
+		if got := of.TurnsOn("ada"); got == nil || got.Says != c.says || asked != c.asked {
+			t.Errorf("%s: it says %+v and asked for names: %v, want %q and %v", name, got, asked, c.says, c.asked)
+		}
 	}
 }
 

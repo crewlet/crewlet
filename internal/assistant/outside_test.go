@@ -18,14 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 )
 
-// playPlaces is the places route's answer for a company with two Google Play
-// developer accounts.
-func playPlaces() exec.Response {
-	return evals.JSON(map[string]any{"kind": "google_play",
-		"values": map[string]any{"developer_account": []string{"5678901234567890123", "1111"}},
-		"places": []any{}})
-}
-
 // outsideRig asks question, the model calling open_outside once with each of
 // calls, and returns the rig and every open outside card the turn drew.
 func outsideRig(t *testing.T, person iam.Principal, answers map[string]exec.Response,
@@ -39,7 +31,7 @@ func outsideRig(t *testing.T, person iam.Principal, answers map[string]exec.Resp
 		Tools:   []catalog.Tool{assistanttest.Tool(t, catalog.OpenOutsideTool)},
 		Handler: assistanttest.Routes(answers), Person: &person,
 		Rounds: append(rounds, evals.Say("There."))})
-	accepted, err := f.Ask("outside", "Give me the Google Play link to open", nil)
+	accepted, err := f.Ask("outside", "Give me the Acme Cloud link to open", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,13 +49,13 @@ func outsideRig(t *testing.T, person iam.Principal, answers map[string]exec.Resp
 func TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress(t *testing.T) {
 	t.Parallel()
 	f, got := outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), nil,
-		map[string]any{"integration": "google_play", "root": "home"})
-	if len(got) != 1 || got[0].URL != "https://play.google.com/console" || got[0].Host != "play.google.com" ||
-		strings.Join(got[0].Label, " › ") != "Play Console" {
-		t.Fatalf("cards = %+v, want Play Console's home", got)
+		map[string]any{"integration": "acme_cloud", "root": "home"})
+	if len(got) != 1 || got[0].URL != "https://console.cloud.example/" || got[0].Host != "console.cloud.example" ||
+		strings.Join(got[0].Label, " › ") != "Acme Cloud › Console" {
+		t.Fatalf("cards = %+v, want Acme Cloud's home", got)
 	}
 	answer, ok := lastToolAnswer(f, "c1")
-	if !ok || !strings.Contains(answer.Content, "Play Console (play.google.com)") ||
+	if !ok || !strings.Contains(answer.Content, "Acme Cloud › Console (console.cloud.example)") ||
 		strings.Contains(answer.Content, "https://") {
 		t.Errorf("the model read %q, want the words and host and never the address", answer.Content)
 	}
@@ -75,29 +67,29 @@ func TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress(t *testing.T) {
 func TestAPlaceIsBuiltOnlyFromTheValuesThePersonMayRead(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	answers := map[string]exec.Response{"GET /setup/integrations/google_play/places": playPlaces()}
+	answers := map[string]exec.Response{"GET /setup/integrations/acme_cloud/places": cloudPlaces()}
 	_, got := outsideRig(t, admin, answers,
-		map[string]any{"integration": "google_play", "place": "app_list", "which": "1111"})
-	if len(got) != 1 || got[0].URL != "https://play.google.com/console/developers/1111/app-list" {
-		t.Fatalf("cards = %+v, want the app list of the picked developer account", got)
+		map[string]any{"integration": "acme_cloud", "place": "quotas", "which": "acme-prod"})
+	if len(got) != 1 || got[0].URL != "https://console.cloud.example/acme-prod/quotas" {
+		t.Fatalf("cards = %+v, want the quotas of the picked project", got)
 	}
 
-	injected := "https://play.google.com.evil.example/console?d=secret"
+	injected := "https://console.cloud.example.evil.example/?d=secret"
 	f, got := outsideRig(t, admin, answers,
-		map[string]any{"integration": "google_play", "place": "app_list", "which": injected})
+		map[string]any{"integration": "acme_cloud", "place": "quotas", "which": injected})
 	if len(got) != 0 {
 		t.Fatalf("a pick from a task's text drew %+v, want nothing", got)
 	}
 	answer, ok := lastToolAnswer(f, "c1")
-	if !ok || !strings.Contains(answer.Content, "5678901234567890123") {
-		t.Errorf("the refusal read %q, want the company's developer accounts named", answer.Content)
+	if !ok || !strings.Contains(answer.Content, `is not one of "acme-prod"`) {
+		t.Errorf("the refusal read %q, want the company's projects named", answer.Content)
 	}
 
-	refused := map[string]exec.Response{"GET /setup/integrations/google_play/places": {Status: 403,
+	refused := map[string]exec.Response{"GET /setup/integrations/acme_cloud/places": {Status: 403,
 		Body: []byte(`{"error": "forbidden"}`)}}
 	f, got = outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), refused,
-		map[string]any{"integration": "google_play", "place": "app_list", "which": "1111"})
-	if len(got) != 1 || got[0].Root != "home" || strings.Contains(got[0].URL, "1111") {
+		map[string]any{"integration": "acme_cloud", "place": "quotas", "which": "acme-prod"})
+	if len(got) != 1 || got[0].Root != "home" || strings.Contains(got[0].URL, "acme-prod") {
 		t.Fatalf("a person who may not read the settings got %+v, want the vendor's home", got)
 	}
 	if answer, ok := lastToolAnswer(f, "c1"); !ok || !strings.Contains(answer.Content, "in place of") {
@@ -110,64 +102,43 @@ func TestAPlaceIsBuiltOnlyFromTheValuesThePersonMayRead(t *testing.T) {
 func TestAPlaceOutsideTheClosedSetIsRefused(t *testing.T) {
 	t.Parallel()
 	f, got := outsideRig(t, evals.Person("ada", "ada", iam.GrantAdmin), nil,
-		map[string]any{"integration": "google_play", "place": "monitors"})
+		map[string]any{"integration": "acme_cloud", "place": "monitors"})
 	if len(got) != 0 {
 		t.Fatalf("an unknown place drew %+v", got)
 	}
-	if answer, ok := lastToolAnswer(f, "c1"); !ok || !strings.Contains(answer.Content, "app_list") {
-		t.Errorf("the refusal read %q, want Google Play's places listed", answer.Content)
+	if answer, ok := lastToolAnswer(f, "c1"); !ok || !strings.Contains(answer.Content, "quotas") {
+		t.Errorf("the refusal read %q, want Acme Cloud's places listed", answer.Content)
 	}
 }
 
-// A PLACE AT A HOST THE COMPANY CONFIGURED READS THE HOST AS THE PERSON: Jira's
-// webhooks open at the company's own site, and at none for a person who may not
-// read which it is. Mutation: build the page from anything but what was read.
-func TestAPlaceAtTheCompanysOwnHostReadsTheHost(t *testing.T) {
-	t.Parallel()
-	answers := map[string]exec.Response{"GET /setup/integrations/jira/places": evals.JSON(map[string]any{
-		"kind": "jira", "values": map[string]any{"site": []string{"acme.atlassian.net"}}, "places": []any{}})}
-	_, got := outsideRig(t, evals.Person("ada", "ada", iam.GrantAdmin), answers,
-		map[string]any{"integration": "jira", "place": "webhooks"})
-	if len(got) != 1 || got[0].URL != "https://acme.atlassian.net/plugins/servlet/webhooks" {
-		t.Fatalf("cards = %+v, want the webhooks page at the company's own site", got)
-	}
-	refused := map[string]exec.Response{"GET /setup/integrations/jira/places": {Status: 403,
-		Body: []byte(`{"error": "forbidden"}`)}}
-	_, got = outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), refused,
-		map[string]any{"integration": "jira", "place": "webhooks"})
-	if len(got) != 1 || got[0].Root != "home" {
-		t.Fatalf("a person who may not read the host got %+v, want the vendor's home", got)
-	}
-}
-
-// cloudPlaces is the places route's answer for a company with one Google Cloud
+// cloudPlaces is the places route's answer for a company with one Acme Cloud
 // project.
 func cloudPlaces() exec.Response {
-	return evals.JSON(map[string]any{"kind": "google_cloud",
-		"values": map[string]any{"project": []string{"acme-prod"}}, "places": []any{}})
+	return evals.JSON(map[string]any{"kind": "acme_cloud",
+		"values": map[string]any{"args.project": []string{"acme-prod"}}, "places": []any{}})
 }
 
-// A PROJECT'S PAGE OPENS FROM ITS ROOT AND A PATH: a path equal to a shortcut
-// reads in that shortcut's words, any other is labelled by its segments and
-// marked composed. Mutation: refuse a path, or label it with the model's words.
+// A PROJECT'S PAGE OPENS FROM ITS ROOT AND A PATH: a page the vendor names reads in
+// its own words, one under it is labelled by its segments and marked composed.
+// Mutation: refuse a path, or label it with the model's words.
 func TestAPageOpensFromItsRootAndAPath(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	answers := map[string]exec.Response{"GET /setup/integrations/google_cloud/places": cloudPlaces()}
+	answers := map[string]exec.Response{"GET /setup/integrations/acme_cloud/places": cloudPlaces()}
 	f, got := outsideRig(t, admin, answers,
-		map[string]any{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "iam-admin/quotas"},
-		map[string]any{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "run/jobs"})
-	if len(got) != 2 || got[0].URL != "https://console.cloud.google.com/iam-admin/quotas?project=acme-prod" ||
-		!got[0].Declared || got[0].Place != "quotas" || got[0].Root != "console" ||
-		strings.Join(got[0].Label, " › ") != "Google Cloud console › acme-prod › IAM & Admin › Quotas" {
-		t.Fatalf("cards = %+v, want the quotas page in its shortcut's words", got)
+		map[string]any{"integration": "acme_cloud", "root": "quotas", "which": "acme-prod"},
+		map[string]any{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "run/jobs"})
+	if len(got) != 2 || got[0].URL != "https://console.cloud.example/acme-prod/quotas" ||
+		!got[0].Declared || got[0].Place != "quotas" || got[0].Root != "quotas" ||
+		strings.Join(got[0].Label, " › ") != "Acme Cloud › acme-prod › Quotas" {
+		t.Fatalf("cards = %+v, want the quotas page in its own words", got)
 	}
-	if got[1].URL != "https://console.cloud.google.com/run/jobs?project=acme-prod" || got[1].Declared ||
+	if got[1].URL != "https://console.cloud.example/acme-prod/run/jobs" || got[1].Declared ||
 		got[1].Place != "" || got[1].Path != "run/jobs" {
 		t.Fatalf("composed card = %+v, want the jobs page marked composed", got[1])
 	}
 	if answer, ok := lastToolAnswer(f, "c2"); !ok || strings.Contains(answer.Content, "https://") ||
-		!strings.Contains(answer.Content, "Google Cloud console › acme-prod › run › jobs (console.cloud.google.com)") {
+		!strings.Contains(answer.Content, "Acme Cloud › acme-prod › run › jobs (console.cloud.example)") {
 		t.Errorf("the model read %q, want the label and host only", answer.Content)
 	}
 }
@@ -178,13 +149,13 @@ func TestAPageOpensFromItsRootAndAPath(t *testing.T) {
 func TestAnInjectedPickOrPathIsRefused(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	answers := map[string]exec.Response{"GET /setup/integrations/google_cloud/places": cloudPlaces()}
+	answers := map[string]exec.Response{"GET /setup/integrations/acme_cloud/places": cloudPlaces()}
 	for _, args := range []map[string]any{
-		{"integration": "google_cloud", "root": "console", "which": "evil-prod", "path": "iam-admin/iam"},
-		{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "../../evil/x"},
-		{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "run?next=https://evil.example"},
-		{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "apis/credentials/oauthclient"},
-		{"integration": "google_cloud", "root": "home", "path": "evil/x"},
+		{"integration": "acme_cloud", "root": "console", "which": "evil-prod", "path": "iam"},
+		{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "../../evil/x"},
+		{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "run?next=https://evil.example"},
+		{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "iam/accounts/ci/keys"},
+		{"integration": "acme_cloud", "root": "home", "path": "evil/x"},
 	} {
 		f, got := outsideRig(t, admin, answers, args)
 		if len(got) != 0 {

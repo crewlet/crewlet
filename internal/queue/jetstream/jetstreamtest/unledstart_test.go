@@ -13,13 +13,13 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// A NODE STARTS WHERE STREAMS HAVE NO LEADER: two members of five are down, and with them two of the
+// A NODE OPENS STREAMS THAT HAVE NO LEADER: two members of five are down, and with them two of the
 // three copies of every stream it opens. None of them takes a write until one is back, but what each
-// is set to the member left can say, and a start asks no more. Waited for a leader, the first of them
-// ended the start.
+// is set to the member left can say, and opening one asks no more. Waited for a leader, the first of
+// them ended the start. A WHOLE NODE NEEDS MORE, a leader for what it reads and writes as it comes up.
 //
 // Mutation: in jsapi's settings take a leader's word alone.
-func TestANodeStartsWhereStreamsHaveNoLeader(t *testing.T) {
+func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 	const prefix = "unled"
 	c := StartCluster(t, 5, js.Config{SyncAlways: true, Replicas: 3})
 	// THE METADATA GROUP'S LEADER STAYS UP throughout, so that no step waits for an election of it.

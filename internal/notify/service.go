@@ -3,6 +3,7 @@ package notify
 import (
 	"github.com/google/uuid"
 
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -113,30 +114,10 @@ type Routed struct {
 	Bounded bool
 }
 
-// Recipient is an addressee, in any of the forms a third-party app can name one.
-//
-// SEVERAL forms rather than one, because third-party apps genuinely differ
-// in what they put in a payload and a parser must not have to invent what
-// it does not know: a tracker names an account id, a code host a username,
-// a chat backend a user id, and only the engine's own producers know a
-// handle.
-// [Service] tries them in order.
+// Recipient is an addressee: a seat, by its handle. An app's own account id or an
+// address is none: whose it is, the parser says, and it knows by the seat's handle.
 type Recipient struct {
-	// Handle is the seat's own identity, when the producer knew it.
 	Handle string
-
-	// Role is an exact role name, which subscriptions and schedules use.
-	Role string
-
-	// Email is a plus-address or a declared address.
-	Email string
-
-	// ExternalIDs are the third-party app's own identifiers, tried in the order
-	// given within the notification's own source namespace. A slice
-	// because a payload often carries several candidates — an assignee
-	// id, a reporter login — and which one names a colleague is not
-	// something the parser can tell.
-	ExternalIDs []string
 }
 
 // Valve is the shared per-seat notification rate limiter.
@@ -188,6 +169,19 @@ type Options struct {
 	// never consulted.
 	Valve     Valve
 	RateLimit func() int
+
+	// WordsBetween is whose words from outside the company were in the work that the agent
+	// handle did between from and to, as [types.WorkingFor.WordsOf] spells them: "" for none,
+	// and [types.WordsUntold] where that can't be told, which a nil one answers. kept is false
+	// where no run of then is known, and of what is said of that. From the zero instant, which
+	// asks of all it did until then, the runs answer that are not over yet.
+	//
+	// ASKED OF EVERY VENDOR'S NOTICE THAT AN AGENT CAUSED (ADR-0109): the app that sends it
+	// doesn't know whom the agent worked for, and the engine's own runs do. AND OF ONE THAT
+	// NAMES NOBODY, for the handle "", whose words can't be told. AS IT IS DELIVERED, since
+	// the run that wrote is then most often still there, and ONCE, so the turn, the run it
+	// may join and the partition go by one answer.
+	WordsBetween func(ctx context.Context, handle string, from, to time.Time) (of string, kept bool)
 
 	// Admits gates the tick on the config posture. Nil is always.
 	Admits Admitter
@@ -244,6 +238,7 @@ type Service struct {
 	parsers  map[string]Parser
 	valve    Valve
 	limit    func() int
+	words    func(ctx context.Context, handle string, from, to time.Time) (string, bool)
 	admits   Admitter
 	now      func() time.Time
 	observe  func(ctx context.Context, source string, w types.RawWebhook)
@@ -307,6 +302,7 @@ func New(opts Options) (*Service, error) {
 		parsers:  make(map[string]Parser, len(opts.Parsers)),
 		valve:    opts.Valve,
 		limit:    opts.RateLimit,
+		words:    opts.WordsBetween,
 		admits:   opts.Admits,
 		now:      opts.Now,
 		observe:  opts.Observe,
@@ -371,7 +367,7 @@ func (s *Service) Register(p Parser, prompt Prompt) error {
 // enables, and a caller holding a copy taken at construction would keep
 // rendering (and merging) with the third-party apps the process started
 // with. The second reader is the inbox coalescer, whose per-integration
-// supersede rules are exactly what a stale copy would drop.
+// notes ([Prompt.DigestNote]) are exactly what a stale copy would drop.
 //
 // A VALUE, and [Prompts.With] copies on write, so what the caller gets cannot
 // change underneath it mid-delivery.
@@ -716,10 +712,12 @@ func nodeFault(ctx context.Context, errs []error) bool {
 // deliver resolves one recipient and wakes them, or records why not.
 func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, ev *events.Event,
 	trigger string, r Routed, paced bool) error {
-	party, ok := s.resolve(reg, r)
+	party, ok := Party{}, false
+	if reg != nil { // nil on a node that holds no company
+		party, ok = reg.ByHandle(r.To.Handle)
+	}
 	if !ok {
-		log.WarnContext(ctx, "notification_undeliverable", "source", r.Source,
-			"handle", r.To.Handle, "email", r.To.Email)
+		log.WarnContext(ctx, "notification_undeliverable", "source", r.Source, "handle", r.To.Handle)
 		s.skip(ctx, r.Source, r.To.Handle, ReasonNoSeat, nil)
 		return nil
 	}
@@ -823,17 +821,19 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	// fenced under it before the prompt renders it ([Render]), and the turn
 	// that reads the trigger moves those fences onto its own token.
 	r.Fence = provenance.NewBoundary()
+	r.SentFor = s.sentFor(ctx, reg, r, party, ev.Timestamp)
 
 	out := types.ExternalNotification{
 		NotificationSource: r.Source,
 		SourceEventType:    r.EventType,
-		RecipientEmail:     r.To.Email,
 		Agent:              party.AgentID.String(),
 		Sender:             r.Sender,
 		SenderName:         senderName(reg, r.Inbound),
 		Writer:             r.Writer,
+		SentFor:            r.SentFor,
 		Subject:            r.Subject,
 		SubjectRefs:        r.SubjectRefs,
+		SubjectFromOutside: r.SubjectFromOutside,
 		Body:               Render(prompt, r.Inbound, reg),
 		FenceBoundary:      string(r.Fence),
 		SalientBody:        &salient,
@@ -874,6 +874,8 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	wake := events.New(out, events.TraceContext{
 		TraceID: ev.TraceID, ParentSpanID: ev.SpanID,
 	})
+	// AND WHAT IT HOLDS OF AN AGENT'S EMAILS, which its delivery says.
+	wake.Emails = ev.Emails
 	// THE DERIVED ID — see [Routed.WakeID]. It REPLACES the random one
 	// events.New minted rather than riding beside it, because the id is
 	// what the inbox and the fleet completion ledger key on, and a second
@@ -929,6 +931,49 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	return nil
 }
 
+// sentFor is the work that a vendor's notice r, received at receipt, came out of, where an outsider's words were in
+// that or may have been ([types.ExternalNotification.SentFor]): of the company's own agent that caused it, and of to,
+// whom it wakes, where it names nobody who did.
+//
+// WHAT AN AGENT'S OWN ACT CAME TO (a check that failed on its push) wakes that agent, and doesn't say when it
+// acted: any run it had until then may have. Often that run is gone, and then its turn starts as its own work.
+//
+// ONE THAT NAMES NOBODY may hold anybody's words, an agent's that it wrote for somebody outside among them, so it
+// can't be told whose they are. An ACCOUNT the company doesn't know is somebody: that turn is held as a stranger's,
+// which is harder, and which it is only without a carrier.
+func (s *Service) sentFor(ctx context.Context, reg *Registry, r Routed, to Party, receipt time.Time) *types.WorkingFor {
+	wrote := agentBehind(reg, r.Inbound)
+	if wrote == "" && (r.Writer != nil || CausedBy(r.Sender, r.Metadata) != "") {
+		return nil
+	}
+	own := wrote == to.Handle
+	from, until := r.Sequenced.Written(receipt, own || r.Comment != nil)
+	if own {
+		from = time.Time{}
+	}
+	words, kept := types.WordsUntold, true
+	if s.words != nil {
+		words, kept = s.words(ctx, wrote, from, until)
+	}
+	if !kept && own {
+		return nil
+	}
+	return types.WithWords(nil, cmp.Or(wrote, to.Handle), words)
+}
+
+// agentBehind is the agent seat that caused a vendor's notice ([CausedBy]): "" for a person, for anybody
+// the company doesn't know, and on a notice of the engine's own, whose writer carries whom it was written for.
+func agentBehind(reg *Registry, in Inbound) string {
+	if reg == nil || in.Writer != nil {
+		return ""
+	}
+	party, ok := reg.ByExternalID(in.Source, CausedBy(in.Sender, in.Metadata))
+	if !ok || party.Human {
+		return ""
+	}
+	return party.Handle
+}
+
 // DeliveryWakeID is the id of the wake delivery makes for the seat handle
 // where its parser derived none ([Routed.WakeID]): the same on every node, on
 // every redelivery of the delivery and on every replay of its copy, so the
@@ -970,39 +1015,6 @@ func (s *Service) held(ctx context.Context, ev *events.Event, r Routed, party Pa
 		return fmt.Errorf("notify: record %s's held wake: %w", party.Handle, err)
 	}
 	return nil
-}
-
-// resolve runs the recipient cascade.
-//
-// Handle, then role, then email, then the third-party app's own ids, most
-// specific first, because each later form is a guess the earlier one did
-// not need to make. A handle names a seat exactly; an external id names one
-// only if somebody registered it.
-func (s *Service) resolve(reg *Registry, r Routed) (Party, bool) {
-	if reg == nil {
-		return Party{}, false
-	}
-	if h := r.To.Handle; h != "" {
-		if p, ok := reg.ByHandle(h); ok {
-			return p, true
-		}
-	}
-	if n := r.To.Role; n != "" {
-		if p, ok := reg.ByRole(n); ok {
-			return p, true
-		}
-	}
-	if e := r.To.Email; e != "" {
-		if p, ok := reg.ByEmail(e); ok {
-			return p, true
-		}
-	}
-	for _, id := range r.To.ExternalIDs {
-		if p, ok := reg.ByExternalID(r.Source, id); ok {
-			return p, true
-		}
-	}
-	return Party{}, false
 }
 
 // errValveRefused is a paced wake the rate valve refused even once its window

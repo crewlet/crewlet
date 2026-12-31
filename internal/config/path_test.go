@@ -18,7 +18,7 @@ func TestAPathRendersAsTheAuthoredSpelling(t *testing.T) {
 	}{
 		{nil, ""},
 		{field("name"), "name"},
-		{field("integrations.jira.token"), "integrations.jira.token"},
+		{field("integrations.ssh.enabled"), "integrations.ssh.enabled"},
 		{at(idx(field("units"), 0), "roles"), "units[0].roles"},
 		{at(idx(at(idx(field("units"), 2), "children"), 1), "lead"), "units[2].children[1].lead"},
 		{at(entry(field("providers.llm"), "claude-3.5"), "model"), "providers.llm.claude-3.5.model"},
@@ -78,10 +78,10 @@ func TestAnUnreadableKeyIsReportedAtItsMaterial(t *testing.T) {
 		{ID: "k1", Material: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 		{ID: "k2", Material: "not base64!"},
 	}}
-	_, err := s.Cipher()
+	_, err := s.Keyring()
 	var f *Fault
 	if !errors.As(err, &f) {
-		t.Fatalf("Cipher() = %v, want a fault", err)
+		t.Fatalf("Keyring() = %v, want a fault", err)
 	}
 	if want := (Path{"secrets", "keys", 1, "material"}); !reflect.DeepEqual(f.Path, want) {
 		t.Errorf("path = %#v (%s), want %#v", f.Path, f.Path, want)
@@ -109,7 +109,7 @@ func flatten(err error) []error {
 // the path the engine built.
 func TestAPathRoundTripsThroughJSON(t *testing.T) {
 	t.Parallel()
-	want := Path{"units", 2, "roles", 0, "mcp_env", "jira.cloud"}
+	want := Path{"units", 2, "roles", 0, "mcp_env", "tracker.cloud"}
 	raw, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)

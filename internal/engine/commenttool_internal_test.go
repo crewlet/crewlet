@@ -31,10 +31,9 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/org"
@@ -49,18 +48,21 @@ import (
 )
 
 // sweptTrackers is what a company's document says of each tracker it can run
-// on: Worklet, Jira and none.
-var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration string }{
-	config.TrackerWorklet: {tracker: "tracker: {backend: worklet}\n"},
-	config.TrackerJira: {tracker: "tracker: {backend: jira}\n",
-		integration: "  jira:\n    url: https://acme.atlassian.net\n    token: \"${JIRA_ORG_TOKEN}\"\n"},
-	config.TrackerNone: {tracker: "tracker: {backend: none}\n"},
+// on: Worklet, an app's module and none.
+var sweptTrackers = map[config.TrackerBackend]struct{ module, integration string }{
+	config.TrackerWorklet: {},
+	"desk": {module: "  desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: \"" + sweptDesk + "\"}\n",
+		integration: "  desk: {settings: {url: \"https://desk.example.com\"}}\n"},
+	config.TrackerNone: {},
 }
+
+// sweptDesk is what the desk's package is pinned by, beside the robots'.
+const sweptDesk = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
-// managed by ana, a person, who so leads it. It is granted Google Cloud,
-// which takes grants beside a level, and Google Play at read.
+// managed by ana, a person, who so leads it. It is on the made-up robots,
+// which take grants beside a level.
 func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	on := sweptTrackers[tracker]
 	chain, fallback := "zulu", ""
@@ -69,7 +71,10 @@ func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	}
 	return `
 name: Acme
-` + on.tracker + `providers:
+modules:
+  robots: {source: ghcr.io/acme/crewlet-robots, version: 1.0.0, digest: "` + moduletest.Digest + `"}
+` + on.module + `tracker: {backend: ` + string(tracker) + `}
+providers:
   sandbox: {fake: true}
   llm:
     zulu:
@@ -77,27 +82,17 @@ name: Acme
       model: claude-sonnet-5
       run_in: container
 ` + fallback + `integrations:
-` + on.integration + `  google_cloud:
-    enabled: true
-    provisioning:
-      identity_project: acme-crewlet-id
-      provider: ` + gcpProvider + `
-      federation_key: "${` + googlecloud.FederationKeySecret + `}"
-  google_play:
-    enabled: true
+` + on.integration + `  robots: {}
 roles:
   - name: Ana
     handle: ana
     kind: human
     manages: [web]
-    contact:
-      slack_user_id: U0ANA
   - name: Web
     handle: web
     llm: ` + chain + `
     integrations:
-      google_cloud: {enabled: true, projects: [acme-prod]}
-      google_play: {enabled: true, level: read, apps: ["com.acme.app"]}
+      robots: {enabled: true, scope: [acme-prod]}
 `
 }
 
@@ -232,7 +227,14 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	mux.Handle(mcpbridge.BrowserPattern, bridge.BrowserHandler())
 	serving.Store(mux)
 
-	c, err := NewCompany(parseCompany(t, sweptCompany(tracker, box.laterAsks)))
+	cfg, err := config.ParseCompanyDocument([]byte(sweptCompany(tracker, box.laterAsks)))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Robots, sweptDesk: moduletest.Backlog()}); err != nil {
+		t.Fatalf("the robots: %v", err)
+	}
+	c, err := NewCompany(cfg)
 	if err != nil {
 		t.Fatalf("NewCompany: %v", err)
 	}
@@ -256,6 +258,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	}
 	c.Models = launchable
 	e, runners := launchRigRunners(t, c, bridge)
+	(&standInHost{}).on(e)
 	jobs := runners["claude-code"]
 	jobs.HoldAsks, runners["opencode"].HoldAsks = box.asks, box.laterAsks
 	provider, err := c.catalogue.Provider(sandbox.Container)
@@ -273,7 +276,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 
 	// A NODE WITHOUT `data`, its halves the company's: what equip registers
 	// is then the router's tools for what the company runs, and no other.
-	e.router, e.mode = sweptRouter(t), statelog.ModeNormal
+	e.router = sweptRouter(t)
 	e.backends.Fleet, e.backends.Coord = coordmemory.NewFleet(), coordmemory.New()
 	// AND TAKING UPLOADS, as every node with its stores does, so the
 	// artifact tools are among what it registers.
@@ -289,14 +292,14 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatalf("equip: %v", err)
 	}
 
-	// ITS Google Cloud ACCOUNT ACTIVE, as a sync records it, so its line says
-	// how a permission Google Cloud refuses is asked for.
+	// ITS ACCOUNT AT THE ROBOTS ACTIVE, as a sync records it, so its line says
+	// how a permission they refuse is asked for.
 	ledger, err := e.seatAccessReads()
 	if err != nil {
 		t.Fatalf("the seat access ledger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGoogleCloud, Handle: "web",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: "robots", Handle: "web",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{"robots": {
 			Observed: seataccess.Observed{Exists: true, Enabled: true}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -372,7 +375,7 @@ func lineWith(text, words string) string {
 // reads them.
 const (
 	sweptAccess     = "Your access's opening"
-	sweptGrant      = "Your access's Google Cloud line"
+	sweptGrant      = "Your access's line on the robots"
 	sweptEscalation = "the escalation section"
 	sweptAsk        = "the ask section"
 	sweptBrowser    = "the browser paragraph"
@@ -425,7 +428,7 @@ func TestARunOfAnEmailsTurnReadsNoWayToAskAPerson(t *testing.T) {
 // A RUN IS TOLD OF COMMENT_ON_WORK_ITEM AND REQUEST_ACCESS ONLY WHERE ITS
 // COMPANY RUNS WORKLET, which alone offers them, and of no tool it is not
 // listed (ADR-0214). A browser seat's run, launched by a node equipped as every
-// node is, of a company on Jira or none reads neither in any text it is handed,
+// node is, of a company on an app's tracker or none reads neither in any text it is handed,
 // any tool its bridge lists, or the refusal of a call that asks a person,
 // withdraws, offers a grant or reaches above its level; it reads what it holds
 // instead. A Worklet run reads each in each place that names it, every section
@@ -446,7 +449,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
 				sweptAccess:     lineWith(access, "What you can reach with your own credentials now."),
-				sweptGrant:      lineWith(access, "- Google Cloud (acme-prod): "),
+				sweptGrant:      lineWith(access, "- Acme Robots (acme-prod): "),
 				sweptEscalation: section(run.job.System, "## When a decision is not yours to make"),
 				sweptAsk:        section(run.job.System, "## When you need a person's answer"),
 				sweptBrowser:    lineWith(run.job.System, "can take control of your browser"),
@@ -480,7 +483,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				said[tool.Name+"'s description"], said[tool.Name+"'s arguments"] = tool.Description, string(schema)
 			}
 			for _, tool := range []string{builtin.AskAndWaitTool, builtin.CommentOnPageTool, builtin.WithdrawAskTool,
-				builtin.CommentOnArtifactTool, "google_play_read", builtin.WaitForBrowserTool} {
+				builtin.CommentOnArtifactTool, builtin.WaitForBrowserTool} {
 				if !slices.Contains(names, tool) {
 					t.Fatalf("the premise: the run's bridge lists no %s: %v", tool, names)
 				}
@@ -500,8 +503,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 					"role": "release owner", "options": []any{
 						map[string]any{"id": "grant-admin", "label": "Admin", "detail": "Ship it as an admin."},
 						map[string]any{"id": "hold", "label": "Hold", "detail": "Ship it next week."}}},
-				"google_play_read": {"operation": "androidpublisher.edits.testers.update",
-					"path": map[string]any{"packageName": "com.acme.app", "editId": "1", "track": "beta"}},
 			} {
 				res, err := run.box.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 				if err != nil {
@@ -516,7 +517,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				builtin.CommentOnPageTool:     "`asks` is true and this names a person (",
 				builtin.CommentOnArtifactTool: "`asks` is true and this names a person (",
 				builtin.AskAndWaitTool:        "which only an access request the engine builds may use",
-				"google_play_read":            "is operate-class, which google_play_read does not make",
 			} {
 				if !strings.Contains(said[tool+"'s refusal"], refused) {
 					t.Fatalf("the premise: %s was not refused as the case asks: %q", tool, said[tool+"'s refusal"])
@@ -542,9 +542,8 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				builtin.CommentOnWorkTool: {sweptEscalation, sweptAsk, sweptBrowser,
 					builtin.AskAndWaitTool + "'s description", builtin.CommentOnPageTool + "'s description",
 					builtin.WithdrawAskTool + "'s description", builtin.CommentOnPageTool + "'s refusal",
-					builtin.CommentOnArtifactTool + "'s refusal", "google_play_read's refusal"},
-				builtin.RequestAccessTool: {sweptAccess, sweptGrant, builtin.AskAndWaitTool + "'s refusal",
-					"google_play_read's refusal"},
+					builtin.CommentOnArtifactTool + "'s refusal"},
+				builtin.RequestAccessTool: {sweptAccess, sweptGrant, builtin.AskAndWaitTool + "'s refusal"},
 			}
 			instead := map[string]string{
 				sweptAccess:  "ask one for more in a message.",
@@ -553,7 +552,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				sweptBrowser: "To have one act in it, ask them with a message, then wait",
 				builtin.AskAndWaitTool + "'s refusal": "give the option another id, or ask an administrator " +
 					"for access in a message",
-				"google_play_read's refusal": ", in words: they set it under Settings",
 				builtin.CommentOnPageTool + "'s refusal": "A comment here asks agents only: ask a person in a " +
 					"message, or with `" + builtin.AskAndWaitTool + "`",
 				builtin.CommentOnArtifactTool + "'s refusal": "A comment here asks agents only: ask a person in a " +

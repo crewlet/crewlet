@@ -529,7 +529,7 @@ func TestEstablishedRefusesEachSideForItsOwnReason(t *testing.T) {
 	}
 }
 
-// HEALTH IS TWENTY-ONE FIELDS, DECLARED ONCE.
+// HEALTH IS TWENTY-THREE FIELDS, DECLARED ONCE.
 //
 // Copied per reader, it becomes lists that disagree, and the fields most
 // likely dropped are the NILABLE ones, which carry "unknown" rather than
@@ -537,12 +537,13 @@ func TestEstablishedRefusesEachSideForItsOwnReason(t *testing.T) {
 // Some are read by none of the four: Identity is the sentence a `wrong_stream`
 // refusal names, KeyedTo and ConsumedAt are what the floor is judged by, and they
 // take it as judged. OpenerLost is read through AheadOfLog, as LastSeq is, and
-// GoneBelow in FirstSeq's place.
+// GoneBelow in FirstSeq's place. Unjudged keeps a snapshot from being taken and
+// kept, and readiness doesn't ask it: such rows serve as their donor's do.
 func TestHealthCarriesEveryFieldItsContractsCite(t *testing.T) {
 	t.Parallel()
 	typ := reflect.TypeFor[statelog.Health]()
-	if got := typ.NumField(); got != 21 {
-		t.Fatalf("Health has %d fields, want 21 — this struct is cited from the "+
+	if got := typ.NumField(); got != 23 {
+		t.Fatalf("Health has %d fields, want 23 — this struct is cited from the "+
 			"framework's contracts, the readiness gate, the operator surface and "+
 			"the register's heartbeat, and a field added here without a reason "+
 			"is a field one of them will not know about", got)

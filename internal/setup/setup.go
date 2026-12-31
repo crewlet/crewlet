@@ -34,8 +34,10 @@
 //
 // # The write order is the whole of writing
 //
-// A submission seals the credential, then points the config at it with a
-// ${VAR}, then advances the epoch ([Write]). Pointer first leaves a route
+// A submission is checked as the document it leads to, then seals the
+// credential, then points the config at it with a ${VAR}, then advances the
+// epoch ([Writer.Write]). Unchecked, a refused save leaves its credential behind.
+// Pointer first leaves a route
 // refusing every delivery; a value alone reaches no running seat, because a
 // ${VAR} resolves from a snapshot taken at apply time. A rotation changes no
 // pointer and still ends in a reload held to the revision the submission read,
@@ -58,8 +60,8 @@
 //
 // # An outside step's output
 //
-// Some values are printed by a block a person runs at the vendor (Google
-// Cloud's provider), drawn from what is saved
+// Some values are printed by a block a person runs at the vendor (a
+// module's script), drawn from what is saved
 // ([PublicView.DrawnFrom]) with a key the first save mints. Such a value
 // ([Requirement.PrintedBy]) is Required, so the setup stays unfinished until
 // it is pasted, and never holds a save of the answers before it: a form that
@@ -85,7 +87,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -136,11 +137,6 @@ const (
 	// surface rejects on every submission.
 	KindToggle Kind = "toggle"
 
-	// KindAddIdentity is a step a person takes at the vendor, never a value
-	// the document holds: adding an identity Crewlet made, by its email, at a
-	// role ([Requirement.Identity]). Nothing is submitted for it.
-	KindAddIdentity Kind = "add_identity"
-
 	// KindConsent is a sign-in a person makes at the vendor, never a value
 	// the document holds: its control starts the integration's consent
 	// sign-in (`POST /setup/integrations/{kind}/consent`, ADR-0178), and the
@@ -155,14 +151,13 @@ const (
 
 // Kinds is every kind, in no significant order.
 var Kinds = []Kind{
-	KindSecret, KindURL, KindID, KindChoice, KindText, KindHandle, KindEmail, KindToggle, KindAddIdentity, KindConsent,
-	KindRedirect,
+	KindSecret, KindURL, KindID, KindChoice, KindText, KindHandle, KindEmail, KindToggle, KindConsent, KindRedirect,
 }
 
-// AtVendor reports whether k is a step a person takes at the vendor (an
-// identity added, a sign-in, an address registered): the document holds no
-// value for it, so nothing is submitted for it and no save waits on it.
-func (k Kind) AtVendor() bool { return k == KindAddIdentity || k == KindConsent || k == KindRedirect }
+// AtVendor reports whether k is a step a person takes at the vendor (a
+// sign-in, an address registered): the document holds no value for it, so
+// nothing is submitted for it and no save waits on it.
+func (k Kind) AtVendor() bool { return k == KindConsent || k == KindRedirect }
 
 // RedirectStep is a [KindRedirect] requirement's address: URL, "" where the
 // engine has no public address, and Key, the Tier A setting URL is built on,
@@ -171,10 +166,6 @@ type RedirectStep struct {
 	URL string `json:"url"`
 	Key string `json:"key"`
 }
-
-// GroupSignIn is [Requirement.Group] for the Google sign-in client, asked on
-// the Google page apart from the connection.
-const GroupSignIn = "sign_in"
 
 // FillRedirects gives every [KindRedirect] requirement in reqs the engine's
 // sign-in callback url and the setting key it is built on: the running
@@ -185,29 +176,6 @@ func FillRedirects(reqs []Requirement, url, key string) {
 			reqs[i].Redirect = &RedirectStep{URL: url, Key: key}
 		}
 	}
-}
-
-// IdentityStep is a [KindAddIdentity] requirement's step: the email a person
-// adds at the vendor, the role it needs, and where.
-type IdentityStep struct {
-	Email string `json:"email"`
-	// Role is the vendor's own role ID and its name.
-	Role IdentityRole `json:"role"`
-	// Where is how to reach the vendor's page for it, the page linked.
-	Where vendortext.Text `json:"where"`
-	// Level is "company" for the company's own identity, "seat" for one
-	// seat's, which Seat then names.
-	Level string `json:"level"`
-	Seat  string `json:"seat,omitempty"`
-	// State is "present" where the engine saw the identity hold the role,
-	// "missing" where it saw it not, and "unknown" before it has looked.
-	State string `json:"state"`
-}
-
-// IdentityRole is a vendor role an identity is added at.
-type IdentityRole struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
 }
 
 // Valid reports whether k is a kind this build knows.
@@ -283,24 +251,8 @@ type Requirement struct {
 	// ordering, not VISIBILITY: the form is the same one in both directions.
 	//
 	// NOT the same as Required: a connect field can be optional to the
-	// integration (Slack works with an app that a person made) and still be what you
-	// are asked for when you press Connect.
+	// integration and still be what you are asked for when you press Connect.
 	Connect bool `json:"connect,omitempty"`
-
-	// Shared marks a value that is ONE value across every surface of its
-	// tool, so the form asks for it once and writes it to all of them.
-	//
-	// Atlassian is why: Jira and Confluence are two config blocks but one
-	// account and site (email, API token, cloud id, link address), and asking
-	// twice invites two answers to one question.
-	//
-	// NOT "has the same field name": Jira's and Confluence's `url` are
-	// different addresses, which is why this is declared, not inferred.
-	Shared bool `json:"shared,omitempty"`
-
-	// Group is the form a field is asked in where an integration has more
-	// than one: "" its connection, [GroupSignIn] the Google sign-in client.
-	Group string `json:"group,omitempty"`
 
 	// Hidden marks a value the form writes without asking for it.
 	//
@@ -349,18 +301,32 @@ type Requirement struct {
 	// holds a save (the package doc's "An outside step's output").
 	PrintedBy string `json:"printed_by,omitempty"`
 
-	// Identity is a [KindAddIdentity] requirement's step, nil for any other
-	// kind.
-	Identity *IdentityStep `json:"identity,omitempty"`
-
 	// Redirect is a [KindRedirect] requirement's address, nil for any other
 	// kind and until [FillRedirects] runs.
 	Redirect *RedirectStep `json:"redirect,omitempty"`
+
+	// Before is what a person does before they can sign in at a [KindConsent],
+	// as a sentence without its full stop, and empty once they can.
+	Before string `json:"before,omitempty"`
+
+	// SentTo are the fields of the same list that hold an address this credential is sent to.
+	// One that is stored was given for the address beside it, so another takes it again ([Moved]).
+	SentTo []string `json:"sent_to,omitempty"`
+
+	// KeysOf are the agents, by name, that have a secret of their own stored which is sent to the
+	// address in this field: they follow it wherever it goes ([TakesKeys]).
+	KeysOf []string `json:"keys_of,omitempty"`
 
 	// Checkable reports that this value, a credential or not, can be checked
 	// at the vendor before it is stored, with a read-only call, so a form
 	// offers a Test control for it. See [Probe].
 	Checkable bool `json:"checkable,omitempty"`
+
+	// CheckWhen is the answer to another field, or to this one, under which a form
+	// offers this field's Test, for one that is asked for under others too: a name
+	// that is tested alone until a choice asks for a key, which is tested then. Nil
+	// is wherever it is asked.
+	CheckWhen *Gate `json:"check_when,omitempty"`
 
 	// CheckNote is, for a credential that cannot be checked ahead, when the
 	// vendor proves it (a signing secret, by its first signed delivery). A
@@ -406,6 +372,12 @@ type Requirement struct {
 	// checks, in words rather than as a regular expression.
 	Format string `json:"format,omitempty"`
 
+	// Pattern is Format for a browser: a regular expression for the `u` flag
+	// that the whole value has to match, so the form marks a wrong one as its
+	// field is left. Empty for a rule no browser can be given, which the save
+	// judges alone, as it judges every value again.
+	Pattern string `json:"pattern,omitempty"`
+
 	// Example is a value as the vendor writes one, which an empty box shows.
 	Example string `json:"example,omitempty"`
 
@@ -434,13 +406,12 @@ type Requirement struct {
 	// Seat is the handle a per-seat requirement belongs to, empty for a
 	// company-wide one.
 	//
-	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide
-	// path is absolute (`integrations.slack.app_config_token`); a per-seat
-	// one is RELATIVE TO THE SEAT (`integrations.slack.bot_token`),
-	// because a seat is addressed by its handle rather than by its
-	// position, and a merge patch cannot reach a list element without
-	// replacing the whole list. So a per-seat write goes through the
-	// entity route instead, where the handle IS the address.
+	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide path is
+	// absolute (`integrations.desk.token`); a per-seat one is RELATIVE TO THE
+	// SEAT (`integrations.desk.token`), because a seat is addressed by
+	// its handle rather than by its position, and a merge patch cannot reach a
+	// list element without replacing the whole list. So a per-seat write goes
+	// through the entity route instead, where the handle IS the address.
 	Seat string `json:"seat,omitempty"`
 
 	// Stored is what the config document holds at ConfigPath right now: a
@@ -460,9 +431,8 @@ type Requirement struct {
 	// is NOT a credential.
 	//
 	// A REFERENCE IS NOT AN ADDRESS, and a form builds links from these
-	// values: the per-organization Atlassian API keys link, built from the
-	// literal "${ATLASSIAN_ORG_ID}", opened a page for an organization of that
-	// name.
+	// values: a link to an organization's own page, built from the literal
+	// "${DESK_ORG}", opens one for an organization of that name.
 	//
 	// NEVER SET FOR A CREDENTIAL. [FillEffective] is the only writer: a
 	// secret's resolved value has no path onto this wire.
@@ -525,7 +495,7 @@ func FillEffective(reqs []Requirement, resolve func(string) (string, bool)) {
 // for plain settings, already readable through GET /config.
 //
 // A CREDENTIAL'S REFERENCE IS NOT THE CREDENTIAL, and is the one thing a
-// secret field may carry back: `${JIRA_TOKEN}` is a NAME, already visible
+// secret field may carry back: `${DESK_TOKEN}` is a NAME, already visible
 // there. A LITERAL in the same position never leaves. A METHOD ON THE TYPE, so
 // no caller can serialise a Requirement any other way.
 func (r Requirement) MarshalJSON() ([]byte, error) {
@@ -748,7 +718,7 @@ func PointerFor(kind integration.Kind, r Requirement, current string) (name stri
 		}
 		return derived, true, nil
 	}
-	if existing, ok := provision.SoleVar(current); ok {
+	if existing, ok := envref.Whole(current); ok {
 		return existing, false, nil
 	}
 	return "", false, &ErrLiteralInConfig{Path: r.ConfigPath}
@@ -836,10 +806,8 @@ func (k Kind) Tight() bool {
 // the store, anything else as written.
 //
 // For the DERIVATIONS a form makes from a value rather than for the value
-// itself. Jira's and Confluence's forms decide which deployment they are
-// looking at from the site address, and a reference is not an address: read
-// literally, `${JIRA_URL}` has no `.atlassian.net` in it, so a Cloud site
-// configured through the store was offered a Data Center's fields.
+// itself: a reference is not an address, so nothing can be read off
+// `${DESK_URL}` as it is written.
 func Deref(value string, resolve func(string) (string, bool)) string {
 	value = strings.TrimSpace(value)
 	name, isRef := envref.Whole(value)

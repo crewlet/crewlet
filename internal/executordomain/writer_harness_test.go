@@ -894,7 +894,7 @@ func TestTheFilesAHarnessLoadsTakeTheSetsRoomFirst(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
-	part := strings.Repeat("p", 900<<10)
+	part := strings.Repeat("p", 700<<10)
 	archived := skill("skills/.archive/old/SKILL.md", part)
 	archived.Unloaded = true
 	res := applyTurn(t, harnessWriter(t, n, objects), turnOf(newTurnID(), archived,
@@ -910,6 +910,68 @@ func TestTheFilesAHarnessLoadsTakeTheSetsRoomFirst(t *testing.T) {
 	}
 	if !slices.Equal(kept, []string{"skills/live1/SKILL.md", "skills/live2/SKILL.md"}) {
 		t.Errorf("the set keeps %q; want both live skills", kept)
+	}
+}
+
+// A SKILL IS KEPT WHOLE OR NOT AT ALL where the set runs out of room: a run's change to one
+// that does not fit is named file by file, what the set held of the skill stands, a stored file
+// gives its room only where that lets in the whole of it, and the next skill finds the room it
+// did not take.
+//
+// Mutations, each red: judge each file of a skill by itself; count the files of one left out;
+// know a skill by the files the turn changed alone.
+func TestASkillIsKeptWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	const old, page, run = "skills/.archive/old/SKILL.md", "skills/b/SKILL.md", "skills/b/run.sh"
+	part := func(kib int) string { return strings.Repeat("p", kib<<10) }
+	changed := change(run, executorkeep.WholeFile, some("was\n"), some("is\n"))
+	changed.Kind = executorkeep.FileSkill
+	const over = executorkeep.LeftOverSet
+	for name, c := range map[string]struct {
+		notes int // KiB of the seat's notes beside its skills
+		left  map[string]executorkeep.LeftOutReason
+		kept  []string
+	}{
+		"no room even evicting": {900, map[string]executorkeep.LeftOutReason{"skills/b/a.md": over, run: over, "skills/b/z.md": over},
+			[]string{old, "skills/a/SKILL.md", "skills/a/data.md", page, run, "skills/c/SKILL.md", "skills/c/data.md"}},
+		"room once one is evicted": {800, map[string]executorkeep.LeftOutReason{old: executorkeep.LeftEvicted, "skills/c/SKILL.md": over,
+			"skills/c/data.md": over}, []string{"skills/a/SKILL.md", "skills/a/data.md", page, "skills/b/a.md", run, "skills/b/z.md"}},
+	} {
+		n := newWriteNode(t, openExecutorLog(t), "node-a")
+		objects, _ := sessionStore(t, "k1")
+		w := harnessWriter(t, n, objects)
+		applyTurn(t, w, turnOf(newTurnID(), memory("memory/notes.md", nil, some(part(c.notes))),
+			unloadedOf(skill(old, part(100))), skill(page, "b\n"), skill(run, "was\n")))
+		n.drain()
+		res := applyTurn(t, w, turnOf(newTurnID(), skill("skills/a/SKILL.md", "a\n"), skill("skills/a/data.md", part(400)),
+			skill("skills/b/a.md", part(400)), changed, skill("skills/b/z.md", part(400)),
+			skill("skills/c/SKILL.md", "c\n"), skill("skills/c/data.md", part(300))))
+		left := map[string]executorkeep.LeftOutReason{}
+		for _, f := range res.LeftOut.Files {
+			left[f.Path] = f.Why
+		}
+		if !maps.Equal(left, c.left) {
+			t.Errorf("%s: the apply left out %v; want %v", name, left, c.left)
+		}
+		var kept []string
+		set := harnessSet(t, n)
+		for _, f := range set.Files {
+			if f.Kind == executorkeep.FileSkill {
+				kept = append(kept, f.Path)
+			}
+		}
+		slices.Sort(kept)
+		slices.Sort(c.kept)
+		if !slices.Equal(kept, c.kept) {
+			t.Errorf("%s: the set keeps %q; want %q", name, kept, c.kept)
+		}
+		want := "is\n"
+		if c.left[run] != "" {
+			want = "was\n"
+		}
+		if f, _ := fileIn(set, run); f.Content != want {
+			t.Errorf("%s: the set holds the skill's script as %q; want %q, with the rest of it", name, f.Content, want)
+		}
 	}
 }
 
@@ -966,9 +1028,9 @@ func TestANewerFileEvictsTheOldestStoredUnloadedOnes(t *testing.T) {
 			gone: []string{"global/observations/_inbox/a.md"},
 		},
 		"a live skill, archived ones": {
-			earlier: [][]executorkeep.FileChange{{unloadedOf(skill("skills/.archive/z/SKILL.md", part(900)))},
-				{unloadedOf(skill("skills/.archive/a/SKILL.md", part(900)))}},
-			last: skill("skills/live/SKILL.md", part(900)),
+			earlier: [][]executorkeep.FileChange{{unloadedOf(skill("skills/.archive/z/SKILL.md", part(700)))},
+				{unloadedOf(skill("skills/.archive/a/SKILL.md", part(700)))}},
+			last: skill("skills/live/SKILL.md", part(700)),
 			left: []executorkeep.LeftOut{{Path: "skills/.archive/z/SKILL.md", Why: executorkeep.LeftEvicted}},
 			kept: map[string]bool{"skills/.archive/a/SKILL.md": true, "skills/live/SKILL.md": false},
 			gone: []string{"skills/.archive/z/SKILL.md"},

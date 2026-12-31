@@ -100,16 +100,16 @@ func holds(t testing.TB, message string) bool {
 func TestOurOwnProofAcceptsWhatWeSign(t *testing.T) {
 	t.Parallel()
 	for name, message := range map[string][]byte{
-		"an answer":  compose(t, house, letter(email.KindAnswer), "Plan B costs €49.\n\n\n  Two  blanks,\tand a tab. \n\n"),
+		"an answer":  compose(t, house, letter(email.KindAnswer), "Plan B costs €49.\n\n\n  Two  blanks,\tand a tab."),
 		"a sentence": compose(t, house, letter(email.KindSentence), "I can't help with this by email."),
-		"a long one": compose(t, house, letter(email.KindFirst), strings.Repeat("Größe und Preis = zwei Dinge. ", 3_000)),
+		"a long one": compose(t, house, letter(email.KindFirst), strings.Repeat("Größe und Preis = zwei Dinge. ", 3_000)+"Ende."),
 	} {
 		signed := sign(t, message, time.Now())
 		if !bytes.HasSuffix(signed, message) {
 			t.Errorf("%s: signing changed the email", name)
 		}
 		result := proof(t, listed, signed)
-		if result.Proven != mailproof.Yes || result.Both != mailproof.Yes || result.Domain != "agents.example.com" {
+		if result.Proven != mailproof.Yes || result.Both != mailproof.Yes || result.Writer.Domain() != "agents.example.com" {
 			t.Errorf("%s: %+v", name, result)
 		}
 		// From an address that the domain doesn't list, the signature alone proves it, and it
@@ -198,7 +198,7 @@ func TestASignatureOutlivesTheWay(t *testing.T) {
 	t.Parallel()
 	m := letter(email.KindAnswer)
 	m.Subject = "Plan B, order 4711 and the broken lamp that arrived on Tuesday in a box without a lid or a bill"
-	signed := sign(t, compose(t, house, m, "one\ttab,  two blanks\n\nand an end "), time.Now())
+	signed := sign(t, compose(t, house, m, "one\ttab,  two blanks\n\nand an end"), time.Now())
 	head, body, _ := strings.Cut(string(signed), "\r\n\r\n")
 	for what, changed := range map[string]string{
 		"on one line each": regexp.MustCompile(`\r\n[ \t]+`).ReplaceAllString(head, " ") + "\r\n\r\n" + body,

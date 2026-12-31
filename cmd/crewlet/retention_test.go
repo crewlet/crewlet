@@ -139,7 +139,7 @@ func newFakeRetentionNode(t *testing.T) *fakeRetentionNode {
 				result := engine.GateResult{Node: r.PathValue("node"), OpID: opID,
 					Domains: everyLogApplied(logs, opID, verb, r.PathValue("node"))}
 				if n.gateResult != nil {
-					result.Domains = n.gateResult.Domains
+					result.Domains, result.ReadKnown = n.gateResult.Domains, n.gateResult.ReadKnown
 				}
 				// THE ROUTE'S OWN RENDERER, never a copy of it here: the copy
 				// this replaced claimed it "cannot drift" and already sent a
@@ -304,6 +304,20 @@ func TestRetentionStatusLeadsWithTheBlockingTermInProse(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("the report never mentions %q:\n%s", want, stdout)
 		}
+	}
+}
+
+// A NODE WHOSE ROW CAN'T BE READ IS SAID SO in its last column, but for one that is evicted, which says that: "no position yet" would have
+// somebody wait for it.
+func TestANodesLastColumnSaysThatItsRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	x := retentionNode{NodeID: "node-x", Counted: true, RowUnreadable: true}
+	if got := noteOrStamp(x); got != "row can't be read" {
+		t.Errorf("node-x's last column says %q", got)
+	}
+	x.Evicted = &retentionEviction{By: "ops", Effective: true}
+	if got := noteOrStamp(x); !strings.HasPrefix(got, "evicted by ops") {
+		t.Errorf("evicted, node-x's last column says %q", got)
 	}
 }
 
@@ -789,6 +803,27 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 			"had taken effect:\n%s", stdout)
 	}
 
+	// WHAT AN EVICTION GIVES UP IS SAID to whoever evicts. Mutation: leave the
+	// node's sentence out of what the command prints.
+	node.gateResult = &engine.GateResult{Domains: []engine.DomainGate{{
+		Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", OpID: gesture + ".evict.tracker",
+		Outcome: statelog.OutcomeApplied, Position: applied.Position,
+		GivesUp: &statelog.HeldRecord{StreamCreatedAt: time.Now(), Generation: 1, Seq: 4633}}}}
+	for want, known := range map[string]*engine.ReadKnown{
+		"known by its report of 2026-09-21T12:00:00Z": {Report: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)},
+		"node-4 has no report of what it had read":    {},
+		"What node-4 had read couldn't be looked up":  {Unread: true},
+		"as much as this node knows of what that row last said, at 2026-09-21T12:00:00Z": {Unread: true,
+			Report: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)},
+	} {
+		node.gateResult.ReadKnown = known
+		if stdout, _, err = cli(t, "retention", "evict", "node-4", base,
+			"-confirm", "node-4", "-op-id", gesture); err != nil || !strings.Contains(stdout, want) ||
+			!strings.Contains(stdout, "node-4 had read CREWLET_TRACKER_LOG up to record 4633 of generation 1") {
+			t.Errorf("the eviction doesn't say what is given up with it, %q among it (%v):\n%s", want, err, stdout)
+		}
+	}
+
 	// A FULL LOG IS NOT OFFERED THE SAME COMMAND AGAIN, and says what makes
 	// room instead — as this command's own verb, which the node's sentence
 	// no longer spells, because the dashboard renders it too.
@@ -924,9 +959,10 @@ func TestARefusedEvictionNamesTheFlagThatForcesIt(t *testing.T) {
 
 // THE LIVE COLUMN READS `no` ONLY OF A NODE THAT IS GONE, which is what a refused eviction has
 // somebody wait for: one that is only away says what it does, whatever the lease its killed
-// process left, and one the node asked couldn't look for says neither.
+// process left, one that somebody removed says so, and one the node asked couldn't look for says neither.
 //
-// Mutation: print the lease alone; print it where nobody could read who is there.
+// Mutation: print the lease alone; print it where nobody could read who is there; call a removed node stopped, or one
+// whose removal isn't over removed.
 func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 	t.Parallel()
 	node := newFakeRetentionNode(t)
@@ -942,7 +978,11 @@ func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 	failing.NodeID, failing.Live = "node-9", false
 	failing.Away = &statelog.NodeAwayReport{Reason: coord.AwayRestart, State: coord.AwayFailed,
 		Failed: &statelog.NodeFailedReport{Tries: 3, Since: report.At}}
-	report.Nodes = append(report.Nodes, drained, starting, failing)
+	stopped := &statelog.NodeAwayReport{Reason: coord.AwayStop, State: coord.AwayStopped}
+	removed, leaving := drained, drained
+	removed.NodeID, removed.Away, removed.Removal = "node-3", stopped, coord.RemovalOut
+	leaving.NodeID, leaving.Away, leaving.Removal = "node-5", stopped, coord.RemovalLeaves
+	report.Nodes = append(report.Nodes, drained, starting, failing, removed, leaving)
 	node.report = report
 	const unread = "could not read which nodes are live or away"
 	for _, tc := range []struct {
@@ -950,9 +990,10 @@ func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 		lives  map[string]string
 	}{
 		{false, map[string]string{"node-1": "yes", "node-4": "no", "node-7": "yes",
-			"node-2": "drained", "node-8": "starting", "node-9": "can't run its engine"}},
+			"node-2": "drained", "node-8": "starting", "node-9": "can't run its engine",
+			"node-3": "removed", "node-5": "stopped"}},
 		{true, map[string]string{"node-1": "?", "node-4": "?", "node-7": "?",
-			"node-2": "?", "node-8": "?", "node-9": "?"}},
+			"node-2": "?", "node-8": "?", "node-9": "?", "node-3": "removed", "node-5": "?"}},
 	} {
 		report.PresenceReadable = !tc.unread
 		stdout, _, err := cli(t, "retention", "status", base)
@@ -975,11 +1016,10 @@ func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 // A REFUSAL'S `wait` SAYS WHAT THAT REFUSAL WAITS ON, NOT WHAT ITS VERB USUALLY
 // DOES.
 //
-// Three refusals carry `wait`, each for something different; rendered by the
-// verb, `not_publishing` was sent to a lease or position unrelated to the
-// mode it was waiting out. Each is rendered here by the route's own
-// renderer from the engine's own error, so the codes this command switches on are
-// the codes a node sends, and a refusal with no `wait` gets none of their lines.
+// Each refusal that carries `wait` waits for something else. Each is rendered
+// here by the route's own renderer from the engine's own error, so the codes this
+// command switches on are the codes a node sends, and a refusal with no `wait`
+// gets none of their lines.
 //
 // A 503 GATE REFUSAL IS THE NODE'S ANSWER, not "this node cannot serve that": a
 // readmission whose register nobody could read is the judgement's own answer, and
@@ -993,7 +1033,6 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 	advice := map[string]string{
 		"eviction_refused":    "LIVE column in `crewlet retention status`",
 		"readmission_refused": "says when it has caught up",
-		"not_publishing":      "it is in maintenance mode",
 	}
 	for _, c := range []struct {
 		name, verb, code string
@@ -1010,13 +1049,6 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 			fmt.Errorf("engine: readmit node node-4: %w", &engine.ReadmissionUnjudged{
 				Node: "node-4",
 				Err:  errors.New("read the positions register: coordination is unreachable")})},
-		// THE ENGINE'S OWN ERROR, whose told sentence is the detail this
-		// command prints: a hand-built ErrNotPublishing told nothing, so
-		// the line the operator reads was never exercised.
-		{"an eviction in maintenance mode", "evict", "not_publishing",
-			engine.NotPublishing("an eviction", statelog.ModeMaintenance)},
-		{"a readmission in maintenance mode", "readmit", "not_publishing",
-			engine.NotPublishing("a readmission", statelog.ModeMaintenance)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			node.mu.Lock()
@@ -1040,8 +1072,7 @@ func TestAGateRefusalsWaitNamesWhatItWaitsOn(t *testing.T) {
 			}
 			// The node capitalises the sentence, so it is matched from its
 			// second letter.
-			if told, ok := statelog.Tell(c.err); ok && c.code == "not_publishing" &&
-				!strings.Contains(said, told[1:]) {
+			if told, ok := statelog.Tell(c.err); ok && !strings.Contains(said, told[1:]) {
 				t.Errorf("the refusal never prints the engine's own sentence %q:\n%s",
 					told, said)
 			}
@@ -1391,15 +1422,17 @@ func TestRetentionStatusSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
 		}
 		return stdout
 	}
-	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "NOT COMPARED") {
+	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "LAST WHOLE") || strings.Contains(out, "NOT COMPARED") {
 		t.Errorf("a node that has nothing to say of its broker's copies says it:\n%s", out)
 	}
 	at := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
-	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: at}}
+	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: &at}, {Stream: "OLD", Dir: "/data/set-aside/OLD/1"}}
 	node.report.Uncompared = []statelog.UncomparedReport{{Stream: "POST", Beside: "node-2", Since: at, Why: "member node-2 is stopped"}}
+	node.report.LastWhole = &statelog.LastWholeReport{Streams: 2, Bytes: 3 << 30, Dirs: []string{"/data/last-whole", "/data/set-aside"}, KeptUntil: &at, GivenUp: 1}
 	out := strings.Join(strings.Fields(status()), " ")
-	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z",
-		"WHY POST node-2 2031-04-02T03:14:00Z member node-2 is stopped"} {
+	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z OLD /data/set-aside/OLD/1 - LAST WHOLE",
+		"WHY POST node-2 2031-04-02T03:14:00Z member node-2 is stopped",
+		"KEPT AT LEAST UNTIL 2 stream(s) 3.0 GiB 1 /data/last-whole, /data/set-aside 2031-04-02T03:14:00Z"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("it doesn't say %q:\n%s", want, out)
 		}

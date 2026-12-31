@@ -26,8 +26,7 @@ type settingsRequest struct {
 // company's document holds as written, never a credential, a minted value or
 // a step taken at the vendor.
 func Settable(r setup.Requirement) bool {
-	return r.Kind != setup.KindSecret && !r.Mintable && !r.Kind.AtVendor() && r.PrintedBy == "" &&
-		r.Group == ""
+	return r.Kind != setup.KindSecret && !r.Mintable && !r.Kind.AtVendor() && r.PrintedBy == ""
 }
 
 // settings serves the settings route: the inputs route's write, held to values
@@ -69,6 +68,12 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+	}
+	// THE AGENTS' KEYS FOLLOW THE ADDRESS, so another one is no plain setting while they have any.
+	if at := s.takesKeys(req.Values, state.Requirements); at != nil {
+		refuseValue(w, &setup.ValueError{Field: at.Field, ConfigPath: at.ConfigPath,
+			Problem: "This address is where the agents' keys are sent. Change it on " + state.Module.Title + "'s page."})
+		return
 	}
 	s.writeInputs(w, r, fc, state, inputsRequest{IfMatch: req.IfMatch, Summary: req.Summary,
 		Values: req.Values})

@@ -16,9 +16,9 @@ import (
 // A node's status record is rows of the node status bucket, each under a key
 // of its class ([coord.NodeStatusRowKey]): `node_status.<node>`,
 // `mcp_status.<node>.<server>`, `model_status.<node>.<entry>`,
-// `growth_status.<node>`, `machine_status.<node>`, `box_pods_status.<node>`,
-// `error_status.<node>`, `alarm_status.<node>`, `mail_status.<node>` and
-// `clock_status.<node>`, each class declared at [coord.MaxNodeStatusRowBytes] and read at
+// `machine_status.<node>`, `box_pods_status.<node>`,
+// `error_status.<node>`, `alarm_status.<node>`, `mail_status.<node>`,
+// `files_status.<node>` and `clock_status.<node>`, each class declared at [coord.MaxNodeStatusRowBytes] and read at
 // the term ([nodeStatusHolding]). A node writes only under its own name, and the node is
 // stamped from the key. The bucket's age, the apply status's, removes a dead node's rows
 // (coord's nodestatusrecord.go).
@@ -136,7 +136,7 @@ func (f *FleetStore) removeNodeStatusEntry(ctx context.Context, kve jetstream.Ke
 	if epoch, ok := coord.NodeStatusRowEpoch(kve.Value()); ok && epoch > through {
 		return nil
 	}
-	err := f.nodeStatus.Purge(ctx, kve.Key(), jetstream.LastRevision(kve.Revision()))
+	err := f.nodeStatus.Purge(ctx, kve.Key(), lastRevision(kve.Revision()))
 	switch {
 	case err == nil:
 		return nil

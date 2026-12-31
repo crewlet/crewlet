@@ -1,6 +1,7 @@
 package email_test
 
 import (
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -113,5 +114,40 @@ func TestAnEmailOfOursHasOneMessageID(t *testing.T) {
 	}
 	if other := email.MessageID(uuid.MustParse("019b5f7e-6c00-7abc-8def-0123456789ac"), "agents.example.com"); other == got {
 		t.Error("two emails have one id")
+	}
+}
+
+// ALL THAT IS KEPT OF WHAT AN EMAIL SAYS TAKES ROOM. What counts for nothing fills the space that a
+// company gives its emails, and no limit sees it.
+//
+// Mutation: leave a field out of the size, or add one that nobody counts.
+func TestAllThatAnEmailSaysTakesRoom(t *testing.T) {
+	t.Parallel()
+	const word = "seven b"
+	body, kept := email.Body{Sources: make([]email.Source, 2)}, int64(0)
+	var fill func(v reflect.Value)
+	fill = func(v reflect.Value) {
+		switch k := v.Kind(); {
+		case k == reflect.Struct:
+			for i := range v.NumField() {
+				fill(v.Field(i))
+			}
+		case k == reflect.String:
+			v.SetString(word)
+			kept += int64(len(word))
+		case k == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8:
+			v.SetBytes([]byte(word))
+			kept += int64(len(word))
+		case k == reflect.Slice:
+			for i := range v.Len() {
+				fill(v.Index(i))
+			}
+		case k != reflect.Bool:
+			t.Fatalf("this case doesn't know how many bytes a %s has", v.Type())
+		}
+	}
+	fill(reflect.ValueOf(&body).Elem())
+	if got := body.Size(); got != kept {
+		t.Errorf("an email that says %d bytes takes room for %d: %+v", kept, got, body)
 	}
 }

@@ -107,7 +107,7 @@ func (r executorRecords) Capture(ctx context.Context, c sandbox.CaptureRecord) (
 		// row, which outlives it: a launch continuing the session after its
 		// turn ended has no run record to read them from.
 		ContextTokens: stamp.ContextTokens, Interrupted: stamp.Interrupted, Trimmed: stamp.Trimmed,
-		ShedPlans: stamp.ShedPlans,
+		ShedPlans: stamp.ShedPlans, Emails: c.Emails,
 	}
 	if c.ReadThrough > 0 {
 		// THE TURN'S FIRST READ, as its first launch froze it: the log
@@ -156,7 +156,7 @@ func (r executorRecords) Begin(ctx context.Context, b sandbox.BeginRecord) (sand
 	res, err := r.log.Begin(ctx, call, executordomain.NewBegin{Handle: b.Handle, Turn: b.Turn,
 		ConversationKey: b.ConversationKey, WorkKey: b.WorkKey,
 		ReadThrough: statelog.Unpack(executordomain.Domain{}.Stream().Name, b.ReadThrough),
-		Absorbs:     b.Absorbs, BaseTurn: b.BaseTurn, BaseObject: b.BaseObject})
+		Absorbs:     b.Absorbs, BaseTurn: b.BaseTurn, BaseObject: b.BaseObject, Emails: b.Emails})
 	switch {
 	case err == nil && res.Outcome == statelog.OutcomeApplied:
 		return sandbox.BeginAnswer{Log: sandbox.LogLanded, Held: res.Held, Why: res.Why}, nil
@@ -191,7 +191,7 @@ func (r executorRecords) End(ctx context.Context, e sandbox.EndRecord) (sandbox.
 	call := executordomain.Call{By: sandboxAuthor, OpID: executordomain.EndOpID(e.Minted, e.Handle, e.Turn)}
 	res, err := r.log.End(ctx, call, executordomain.NewEnd{Handle: e.Handle, Turn: e.Turn,
 		ConversationKey: e.ConversationKey, WorkKey: e.WorkKey, Ask: e.Ask, Ending: e.Ending,
-		WorkItem: e.WorkItem, WorkedFor: e.WorkedFor, Served: e.Served})
+		WorkItem: e.WorkItem, WorkedFor: e.WorkedFor, Served: e.Served, Emails: e.Emails})
 	switch {
 	case err == nil && res.Outcome == statelog.OutcomeApplied:
 		return sandbox.LogLanded, nil
@@ -236,7 +236,7 @@ func (k executorKeep) Policy(ctx context.Context) (sandbox.SessionPolicy, error)
 	policy.MediaApart, policy.MediaUnread, policy.MediaBelow = media.apart, media.unread, media.below
 	policy.KeptBound, policy.KeptBelow = media.kept, media.keptBelow
 	policy.PlainRead, policy.KeptOnRead, policy.BoxArchiveRead = media.plain, media.keptOn, media.boxArchive
-	policy.ShedRead, policy.WorkedForRead = media.shed, media.workedFor
+	policy.ShedRead, policy.WorkedForRead, policy.WordsRead = media.shed, media.workedFor, media.words
 	return policy, nil
 }
 
@@ -286,8 +286,9 @@ type mediaAnswer struct {
 	// sealed box's records (executordomain.BoxArchiveNeeds), and shed a
 	// capture naming the plan files its pack shed
 	// (executordomain.ShedCaptureNeeds), and workedFor an end naming whom its
-	// turn worked for (executordomain.WorkedForEndNeeds), whatever the rest answer.
-	plain, keptOn, boxArchive, shed, workedFor bool
+	// turn worked for (executordomain.WorkedForEndNeeds), and words whose words came
+	// with that (executordomain.WordsEndNeeds), whatever the rest answer.
+	plain, keptOn, boxArchive, shed, workedFor, words bool
 
 	// harness is whether every log reader reads a record of a seat's
 	// harness files (executordomain.HarnessRecordNeeds), which a take of
@@ -380,6 +381,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 		a.boxArchive = readers.Read(executordomain.BoxArchiveNeeds()...)
 		a.shed = readers.Read(executordomain.ShedCaptureNeeds()...)
 		a.workedFor = readers.Read(executordomain.WorkedForEndNeeds()...)
+		a.words = readers.Read(executordomain.WordsEndNeeds()...)
 		a.harness = harness(executordomain.HarnessRecordNeeds(), "a seat's harness files")
 		a.late = harness(executordomain.HarnessLateRecordNeeds(), "harness memory that waited")
 		return a
@@ -411,7 +413,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 type mediaReads struct {
 	held    []coord.Lease
 	stamps  []coord.CaptureStampRecord
-	retired []coord.NodeRetirement
+	removed []coord.NodeRemoval
 
 	// counted is the nodes the executor log counts as the trim does
 	// ([statelog.CountedSet]), and says each one's record of what it reads
@@ -420,6 +422,10 @@ type mediaReads struct {
 	says    []coord.RecordReads
 }
 
+// mediaNodeRecords is what the media gate goes by of the nodes' records, and nothing beside: each takes of the
+// one room that all its reads have.
+var mediaNodeRecords = coord.NodeRecordsRead{Positions: true, Unread: true, CaptureStamps: true, Removals: true}
+
 // readMediaReaders reads [mediaReads] on room, or names what could not be read.
 func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, error) {
 	var read mediaReads
@@ -427,12 +433,12 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 	if read.held, err = e.backends.Coord.ListLive(room, coord.ClassNode); err != nil {
 		return read, "the live nodes could not be listed", err
 	}
-	nodes, err := e.backends.Fleet.NodeRecords(room)
+	nodes, err := e.backends.Fleet.NodeRecords(room, mediaNodeRecords)
 	if err != nil {
 		return read, "the position register could not be read", err
 	}
-	read.stamps, read.retired = nodes.CaptureStamps, nodes.Retirements
-	tombs, _ := logTombstones(room, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0)
+	read.stamps, read.removed = nodes.CaptureStamps, nodes.Removals
+	tombs, _ := logTombstones(room, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0, nil)
 	// THE LOG'S CLOCK AGES ITS TOMBSTONES (ADR-0210); unread, it uncounts
 	// nobody, the side that holds a writer back.
 	var clock coord.LogReading
@@ -442,7 +448,10 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 	if err = room.Err(); err != nil {
 		return read, "the executor log's evictions could not be read", err
 	}
-	read.counted = statelog.CountedSet(clock, reportedPositions(nodes.Positions, executordomain.Domain{}.Name()),
+	// A NODE WHOSE ROW CAN'T BE READ COUNTS ON THE LOG until it is evicted there, and is judged as every other: by its
+	// own record of what it reads, which stands apart from that row.
+	rows := slices.Concat(nodes.Positions, mayHoldEveryLog(idsOf(nodes.Unread)))
+	read.counted = statelog.CountedSet(clock, reportedPositions(rows, executordomain.Domain{}.Name()),
 		presencesOf(dataNodesOf(read.held)), tombs)
 	if read.says, err = e.saidReads(room, executordomain.Domain{}.Name(), read.counted); err != nil {
 		return read, "what each node reads on the executor log could not be read", err
@@ -529,8 +538,8 @@ func mediaReadersUnread(ctx, room context.Context, what string, err error) strin
 // live node whose presence said its status, at its word over it (zero where it
 // names no version); this node at its own build's. A presence that carried no
 // status this beat (its hook overran, internal/seat's sweep) leaves the record
-// standing, or, with none, the node unsaid. A retirement standing against a
-// record takes the node out. A node that recorded nothing and is not live is a
+// standing, or, with none, the node unsaid. One that was removed, and recorded
+// nothing since, is out. A node that recorded nothing and is not live is a
 // build before the record, unreleased, and not looked for (ADR-0073's
 // amendment, "Mid-upgrade").
 func stampReaders(self string, read mediaReads) (map[string]int, []string) {
@@ -539,9 +548,9 @@ func stampReaders(self string, read mediaReads) (map[string]int, []string) {
 	for _, r := range read.stamps {
 		out[r.NodeID], stored[r.NodeID] = r.CaptureStampVersion, r.StoredAt
 	}
-	for _, r := range read.retired {
-		if r.Stands(stored[r.NodeID]) {
-			delete(out, r.NodeID)
+	for _, r := range read.removed {
+		if r.Gone(stored[r.Node]) {
+			delete(out, r.Node)
 		}
 	}
 	var unsaid []string
@@ -825,7 +834,7 @@ func (e *Engine) runEnded(ctx context.Context, turnID string) bool {
 func runTurnEnd(run sandbox.PendingRun, ending executorkeep.Ending) sandbox.TurnEnd {
 	end := sandbox.TurnEnd{Handle: run.AgentHandle, TurnID: run.TurnID,
 		ConversationKey: run.ConversationKey, WorkKey: run.WorkKey, WorkSince: run.WorkSince,
-		Ask: run.TaskDescription, Ending: ending}
+		Ask: run.TaskDescription, Ending: ending, Emails: run.Emails}
 	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(run)
 	return end
 }
@@ -835,7 +844,7 @@ func runTurnEnd(run sandbox.PendingRun, ending executorkeep.Ending) sandbox.Turn
 // then abandoned, so no row is left to owe it on.
 func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
 	end := sandbox.TurnEnd{Handle: tel.handle, TurnID: tel.runID, ConversationKey: tel.convKey,
-		WorkKey: tel.workKey, WorkSince: tel.workSince, Ask: tel.title, Ending: ending}
+		WorkKey: tel.workKey, WorkSince: tel.workSince, Ask: tel.title, Ending: ending, Emails: tel.emails}
 	end.WorkItem, end.WorkedFor = sandbox.WorkedOn(sandbox.PendingRun{AgentHandle: tel.handle,
 		WorkItem: tel.workItem, WorkingFor: tel.workingFor, Requester: tel.requester,
 		RequesterLogin: tel.requesterLogin, RequesterApps: tel.requesterApps})

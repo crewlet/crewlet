@@ -23,19 +23,17 @@
  * drawn: the configuration document keeps them, and the builder preserves
  * every key it does not model.
  *
- * A FIELD FOR A TOOL IS DRAWN ONLY WHERE THE TOOL IS: an unconnected tool is
- * named as not in use instead of offering a setting that does nothing. A seat's
- * code access is drawn only where Gitlet reads it (`code.backend: gitlet`),
- * since a code host an integration connects has its own access, which its
- * Agents tab on the Integrations screen sets. A project and a
- * space are NOT a tool's: they are the seat's or unit's own `project` and
- * `space`, naming a container on whichever tracker and knowledge base the
- * company runs — the engine's own by default — so they are drawn unless the
- * company runs none.
+ * A FIELD FOR A TOOL IS DRAWN ONLY WHERE THE TOOL IS. A seat's code access is
+ * drawn only where Gitlet reads it (`code.backend: gitlet`), since a code host
+ * an integration connects has its own access, which its Agents tab on the
+ * Integrations screen sets. A project and a space are NOT a tool's: they are
+ * the seat's or unit's own `project` and `space`, naming a container on
+ * whichever tracker and knowledge base the company runs — the engine's own by
+ * default — so they are drawn unless the company runs none.
  *
  * NO CREDENTIAL IS RENDERED. Tool credentials appear as server and variable
- * names, a seat's chat app blocks as the settings a person writes (a channel,
- * a username), and nothing else of theirs.
+ * names, the integrations an agent is on at as their names, and nothing else
+ * of theirs.
  *
  * THE ENGINE'S PROBLEMS SIT BESIDE THE FIELDS THEY NAME, placed through the
  * same path index the check's answer was placed with; whatever names no
@@ -61,7 +59,7 @@ import {
   fleetRoom,
   standAlone,
 } from "~/lib/fleets.ts";
-import { appAccounts, type AppAccount } from "~/lib/connectedApps.ts";
+import { appAccounts, connectionNamed, type AppAccount } from "~/lib/connectedApps.ts";
 import { sandboxWords } from "~/routes/agents/seat/profile.ts";
 import { ModuleLogo } from "~/components/AppMark.tsx";
 import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
@@ -69,16 +67,12 @@ import { VendorWords } from "~/ui/VendorWords.tsx";
 import { useViewer } from "~/lib/viewer.ts";
 import { useHumanSeats } from "~/lib/directory.ts";
 import { SeatHolding, canManagePeople, useSeatGesture } from "~/components/people.tsx";
-import { TOOL_TONE, toolRollup } from "~/lib/toolState.ts";
-import {
-  INTEGRATION_TOOLS,
-  INTEGRATION_TOOL_NAMES,
-  type IntegrationTool,
-} from "~/contract/integrations.ts";
+import { INTEGRATION_TOOLS, INTEGRATION_TOOL_NAMES } from "~/contract/integrations.ts";
+import { MODELS_PAGE } from "~/contract/models.ts";
+import type { ModuleRow } from "~/contract/modules.ts";
 import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
-import type { HumanContactKey } from "~/protocol/index.ts";
-import { VendorMark, type Vendor } from "@crewlethq/icons";
+import { VendorMark } from "@crewlethq/icons";
 import { CREWLET_CHARACTER_GEOMETRY } from "@crewlethq/icons/characters";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
 import {
@@ -114,9 +108,9 @@ import {
 import {
   acknowledgementChoice,
   EditorSection,
+  settingPlace,
   NodeProblems,
   ReadOnlyFact,
-  Refusal,
   ScreenLink,
   IDENTITY_FIXED,
   IDENTITY_HELP,
@@ -139,23 +133,20 @@ import {
   suggestAvatar,
 } from "./model/draft.ts";
 import { mintHandle } from "./model/identity.ts";
-import { getPath, isRecord, jsonEqual } from "./model/json.ts";
+import { isRecord, jsonEqual } from "./model/json.ts";
 import { COMPANY_KEY, isMintedKey, mintKey, type NodeKey } from "./model/keys.ts";
 import { kindOf, withoutMasked, type EditPartIntent } from "./model/operations.ts";
 import type { PlacedProblem } from "./model/problems.ts";
 import { recordIntent } from "./model/reducer.ts";
 import { lanesOn, outsideScope, scopeLimit } from "./model/scope.ts";
-import { CONTACT_IDENTITIES } from "./model/templates.ts";
 import { settingsNaming, settingSubject } from "./model/seatSettings.ts";
 import {
   PHASE_MODEL_FIELDS,
-  TOOL_NAMES,
   backendFor,
   currentCheck,
   derivedSeatOf,
   derivedUnitOf,
   identityProblemOf,
-  isConnected,
   nameOfHandle,
   providerOrder,
   readsCodeAccess,
@@ -178,7 +169,6 @@ import {
   ListInput,
   NODE_HUE_NAMES,
   Tabs,
-  Tag,
   TagsInput,
   VisuallyHidden,
   tabId,
@@ -186,6 +176,7 @@ import {
   type TabsMarker,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { TagsInputOption } from "@crewlethq/ui";
 import { withProblems } from "~/ui/Problems.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
@@ -537,6 +528,7 @@ function EditorShell({
           </>
         }
         footerStart={disabled ? reason : undefined}
+        outcome={<Refused>{refusal}</Refused>}
       >
         <HelperOnFocus.Provider value>
           <div className="node-editor">
@@ -566,7 +558,6 @@ function EditorShell({
                 : {})}
             >
               {readOnly && <Callout variant="neutral">Read-only right now.</Callout>}
-              <Refusal message={refusal} />
               <NodeProblems problems={problems} />
               {active ? active.content : children}
             </div>
@@ -1198,6 +1189,7 @@ function SeatEditor({
   const minted = isMintedKey(key);
   const human = kindOf(data) === "human";
   const handle = handleOf(seat);
+  const gesture = useSeatGesture(useViewer().grants);
   const served = useServedLook();
   const { initial, form, set, dirty } = useForm<SeatForm>(
     () => seatForm(data, served(handle)),
@@ -1416,7 +1408,11 @@ function SeatEditor({
           content: (
             <>
               {identity}
-              <SeatHolder seat={{ handle, name: data.name }} minted={minted} />
+              <SeatHolder
+                seat={{ handle, name: data.name }}
+                minted={minted}
+                onGesture={gesture.open}
+              />
               {persona}
             </>
           ),
@@ -1429,49 +1425,40 @@ function SeatEditor({
             <>
               {/* OPTIONAL, AND SAID SO: a person who works only through the
                   dashboard has no other system's account to declare, and the
-                  engine admits a human seat with none — warning only where it
-                  costs something, on a company talking on Slack. Not "how agents mention them": on the engine's own
-                  chat an agent mentions a person by their seat. */}
-              <EditorSection
-                title="Contact identities"
-                hint={`The accounts other systems know the person by (a chat vendor's, a code host's or the tracker's), so agents there can reach them and their activity there is attributed to them. Optional: with none, the person is reached through the dashboard only.${keyLimit ? ` ${keyLimit}` : ""}`}
-              >
-                {errorFor(["contact"]) && (
-                  <Callout variant="danger" role="alert">
-                    {errorFor(["contact"])}
-                  </Callout>
-                )}
-                <div className="builder-pair">
-                  {CONTACT_IDENTITIES.map(({ key: identity, label }) => (
-                    <ConfigField
-                      key={identity}
-                      label={label}
-                      mark={<VendorMark vendor={CONTACT_VENDOR[identity]} size="sm" />}
-                      kind="id"
-                      value={form.contact[identity]}
-                      onChange={(value) => set({ contact: { ...form.contact, [identity]: value } })}
-                      required={false}
-                      disabled={disabled || keyLimit !== null}
-                    />
-                  ))}
-                  {accounts.map(({ connection, label, logo, people }) => (
-                    <ConfigField
-                      key={connection}
-                      label={label}
-                      mark={<ModuleLogo logo={logo} size={14} />}
-                      kind="id"
-                      value={form.accounts[connection] ?? ""}
-                      onChange={(value) =>
-                        set({ accounts: { ...form.accounts, [connection]: value } })
-                      }
-                      required={false}
-                      disabled={disabled || keyLimit !== null}
-                      help={people?.hint.length ? <VendorWords text={people.hint} /> : undefined}
-                      error={errorFor(accountPath(connection))}
-                    />
-                  ))}
-                </div>
-              </EditorSection>
+                  engine admits a human seat with none. Not "how agents mention
+                  them": on the engine's own chat an agent mentions a person by
+                  their seat. AND ONLY WHERE AN APP ASKS: with none connected
+                  there is no account to name. */}
+              {(accounts.length > 0 || errorFor(["contact"])) && (
+                <EditorSection
+                  title="Contact identities"
+                  hint={`The accounts other systems know the person by (a chat vendor's, a code host's or the tracker's), so agents there can reach them and their activity there is attributed to them. Optional: with none, the person is reached through the dashboard only.${keyLimit ? ` ${keyLimit}` : ""}`}
+                >
+                  {errorFor(["contact"]) && (
+                    <Callout variant="danger" role="alert">
+                      {errorFor(["contact"])}
+                    </Callout>
+                  )}
+                  <div className="builder-pair">
+                    {accounts.map(({ connection, label, logo, people }) => (
+                      <ConfigField
+                        key={connection}
+                        label={label}
+                        mark={<ModuleLogo logo={logo} size={14} />}
+                        kind="id"
+                        value={form.accounts[connection] ?? ""}
+                        onChange={(value) =>
+                          set({ accounts: { ...form.accounts, [connection]: value } })
+                        }
+                        required={false}
+                        disabled={disabled || keyLimit !== null}
+                        help={people?.hint.length ? <VendorWords text={people.hint} /> : undefined}
+                        error={errorFor(accountPath(connection))}
+                      />
+                    ))}
+                  </div>
+                </EditorSection>
+              )}
               <EditorSection title="Availability">
                 <ConfigField
                   label="Working hours"
@@ -1607,11 +1594,18 @@ function SeatEditor({
                   />
                 </EditorSection>
               )}
-              {accessLimit === null ? (
-                <IntegrationsSection data={data} />
-              ) : (
-                <HeldAccess data={data} reason={accessLimit} />
-              )}
+              <OnForAgent
+                data={data}
+                installed={installed}
+                hint={accessLimit ?? "Changed on each integration's own page, on its Agents tab."}
+                aside={
+                  accessLimit === null && (
+                    <ScreenLink to="integrations" standalone>
+                      Open Integrations
+                    </ScreenLink>
+                  )
+                }
+              />
             </>
           ),
         },
@@ -1636,46 +1630,55 @@ function SeatEditor({
       ];
 
   return (
-    <EditorShell
-      title={form.name.trim() || (human ? "Person" : "Agent")}
-      subtitle={subtitle}
-      icon={
-        look ? (
-          <AvatarPicker
-            name={form.name || "this seat"}
-            value={{ character: look.character, hue: look.color }}
-            onChange={(next) =>
-              set({ avatar: { character: next.character as AvatarCharacter, color: next.hue } })
-            }
-            characters={AVATAR_CHARACTERS}
-            disabled={disabled}
-          />
-        ) : (
-          <NodeGlyph kind={human ? "human" : "agent"} size="md" />
-        )
-      }
-      name={data.name || "this seat"}
-      dirty={dirty}
-      blocked={blocked}
-      blockedPath={
-        form.name.trim() === "" ? ["name"] : handleProblem !== null ? ["handle"] : ["token_budget"]
-      }
-      readOnly={api.readOnly}
-      refusal={refusal}
-      problems={rest}
-      placed={placedOn(api, key)}
-      changed={changedPaths(parts)}
-      tabs={tabs}
-      initialTab={
-        section === "reports" || section === "project"
-          ? "work"
-          : section === "model" || section === "advanced"
-            ? section
-            : undefined
-      }
-      onApply={() => apply(parts)}
-      onClose={onClose}
-    />
+    <>
+      <EditorShell
+        title={form.name.trim() || (human ? "Person" : "Agent")}
+        subtitle={subtitle}
+        icon={
+          look ? (
+            <AvatarPicker
+              name={form.name || "this seat"}
+              value={{ character: look.character, hue: look.color }}
+              onChange={(next) =>
+                set({ avatar: { character: next.character as AvatarCharacter, color: next.hue } })
+              }
+              characters={AVATAR_CHARACTERS}
+              disabled={disabled}
+            />
+          ) : (
+            <NodeGlyph kind={human ? "human" : "agent"} size="md" />
+          )
+        }
+        name={data.name || "this seat"}
+        dirty={dirty}
+        blocked={blocked}
+        blockedPath={
+          form.name.trim() === ""
+            ? ["name"]
+            : handleProblem !== null
+              ? ["handle"]
+              : ["token_budget"]
+        }
+        readOnly={api.readOnly}
+        refusal={refusal}
+        problems={rest}
+        placed={placedOn(api, key)}
+        changed={changedPaths(parts)}
+        tabs={tabs}
+        initialTab={
+          section === "reports" || section === "project"
+            ? "work"
+            : section === "model" || section === "advanced"
+              ? section
+              : undefined
+        }
+        onApply={() => apply(parts)}
+        onClose={onClose}
+      />
+      {/* BESIDE THE EDITOR, NEVER IN ITS FORM: a dialog of its own hands its submit up
+          to the form it is drawn in, which applied this one and closed both. */}
+      {gesture.dialog}
+    </>
   );
 }
 
@@ -1762,7 +1765,7 @@ function HandleFact({
           title={`Replace ${handleLabel(handle)}`}
           hint={`This is a new seat: a new mailbox, new memory and a new agent id. ${seat.data.name || "This seat"}'s work, memory and history stay with ${handleLabel(handle)}, which stops running once the change is saved. The new seat takes its place and fields, and every lead, manages entry and integration setting naming ${handleLabel(handle)} moves to it.`}
         >
-          <Refusal message={refusal} />
+          <Refused>{refusal}</Refused>
           {uncarried.length > 0 && (
             <Callout variant="warning">
               These credentials do not carry over: {uncarried.join(", ")}. {handleLabel(handle)}{" "}
@@ -1810,11 +1813,18 @@ function HandleFact({
  * since the directory knows only the seats a saved revision declares, and says
  * so instead of offering a gesture the engine would refuse.
  */
-function SeatHolder({ seat, minted }: { seat: { handle: string; name: string }; minted: boolean }) {
+function SeatHolder({
+  seat,
+  minted,
+  onGesture,
+}: {
+  seat: { handle: string; name: string };
+  minted: boolean;
+  onGesture: ReturnType<typeof useSeatGesture>["open"];
+}) {
   const viewer = useViewer();
   const reads = !viewer.asking && !viewer.anonymous;
   const seats = useHumanSeats(reads && !minted);
-  const gesture = useSeatGesture(viewer.grants);
   if (!reads) return null;
   return (
     <EditorSection title="Person">
@@ -1826,10 +1836,9 @@ function SeatHolder({ seat, minted }: { seat: { handle: string; name: string }; 
           seats={seats}
           manages={canManagePeople(viewer.grants)}
           you={viewer.handle === seat.handle}
-          onGesture={gesture.open}
+          onGesture={onGesture}
         />
       )}
-      {gesture.dialog}
     </EditorSection>
   );
 }
@@ -2034,7 +2043,7 @@ function ModelSection({
                   ? `Empty runs on the default fleet, ${home.name}.`
                   : unpinned
                     ? `Empty runs on ${unpinned}, the default.`
-                    : "No model provider yet. Add one under Settings, Models."
+                    : `No model provider yet. Add one under ${MODELS_PAGE}.`
             }
             error={withProblems(chainError ?? fleetChainProblem(chain, fleets))}
           >
@@ -2151,95 +2160,54 @@ function ceilingHelp(period: BudgetWindow, typed: string): string {
 }
 
 /**
- * What a unit's lead reads of an agent's integrations: the ones it is on, and
- * who changes that. Their draft holds no company settings, so whether the
- * company connected a tool is unknown here and never said.
+ * The integrations an agent is on, each by its mark and name. Which they are is
+ * changed on each integration's own page, so this lists them and `hint` says who
+ * may. A lead's draft holds no company settings, so an app a module connects goes
+ * by its connection's name there.
  */
-function HeldAccess({ data, reason }: { data: ConfigRole; reason: string }) {
+function OnForAgent({
+  data,
+  installed,
+  hint,
+  aside,
+}: {
+  data: ConfigRole;
+  installed: readonly ModuleRow[] | undefined;
+  hint: string;
+  aside?: ReactNode;
+}) {
+  const { state } = useBuilder();
   const lanes = lanesOn(data);
-  const tools = (Object.keys(INTEGRATION_TOOLS) as (keyof typeof INTEGRATION_TOOLS)[]).filter(
-    (tool) => (INTEGRATION_TOOLS[tool] as readonly string[]).some((l) => lanes.includes(l)),
+  const tools = (Object.keys(INTEGRATION_TOOLS) as (keyof typeof INTEGRATION_TOOLS)[]).map(
+    (tool) => ({ tool, surfaces: INTEGRATION_TOOLS[tool] as readonly string[] }),
   );
+  const connected = lanes.filter((lane) => !tools.some((t) => t.surfaces.includes(lane)));
   return (
-    <EditorSection title="On for this agent" hint={reason}>
-      {tools.length === 0 ? (
+    <EditorSection title="On for this agent" hint={hint} aside={aside}>
+      {lanes.length === 0 ? (
         <p className="builder-note muted">This agent is on at no integration.</p>
       ) : (
         <ul className="node-editor-held" aria-label="Integrations this agent is on at">
-          {tools.map((tool) => (
-            <li key={tool}>
-              <VendorMark vendor={INTEGRATION_VENDORS[tool]} size="sm" />
-              {INTEGRATION_TOOL_NAMES[tool]}
-            </li>
-          ))}
+          {tools
+            .filter((t) => t.surfaces.some((surface) => lanes.includes(surface)))
+            .map(({ tool }) => (
+              <li key={tool}>
+                <VendorMark vendor={INTEGRATION_VENDORS[tool]} size="sm" />
+                {INTEGRATION_TOOL_NAMES[tool]}
+              </li>
+            ))}
+          {connected.map((lane) => {
+            const app = connectionNamed(state.draft.company, installed, lane);
+            return (
+              <li key={lane}>
+                <ModuleLogo logo={app.logo} size="sm" />
+                {app.title}
+              </li>
+            );
+          })}
         </ul>
       )}
     </EditorSection>
-  );
-}
-
-function IntegrationsSection({ data }: { data: ConfigRole }) {
-  const { state } = useBuilder();
-  const company = state.draft.company;
-  const slack = getPath(data, ["integrations", "slack"]);
-
-  const integrations = useQuery("integrations", undefined, {});
-  const tools = integrations.data?.tools;
-  const connected = isConnected(company, "slack");
-
-  return (
-    <>
-      {connected && (
-        <SlackCard tools={tools}>
-          <p className="builder-note muted">
-            {isRecord(slack)
-              ? "This seat speaks as its own Slack app, in its unit's channel, whose credentials are set from Integrations."
-              : "This seat has no Slack app of its own."}{" "}
-            <ScreenLink to="integrations">Open Integrations</ScreenLink>
-          </p>
-        </SlackCard>
-      )}
-
-      {/* A TOOL THE COMPANY DOES NOT USE IS ONE LINE, not a section: its mark
-          drained of colour, its name, and the way to connect it. */}
-      {!connected && (
-        <p className="node-editor-unused">
-          <span className="node-editor-unused-marks" aria-hidden="true">
-            <VendorMark vendor="slack" size="sm" muted />
-          </span>
-          <span>{`${TOOL_NAMES.slack}: not in use.`}</span>
-          <ScreenLink to="integrations">Open Integrations</ScreenLink>
-        </p>
-      )}
-    </>
-  );
-}
-
-/**
- * Slack's card, where it is connected: its own mark, its name, and its
- * company-wide state in the Integrations screen's words and tone.
- */
-function SlackCard({
-  tools,
-  children,
-}: {
-  tools: readonly IntegrationTool[] | undefined;
-  children: ReactNode;
-}) {
-  const rollup = toolRollup(tools, "slack");
-  return (
-    <section className="node-editor-card" aria-label={TOOL_NAMES.slack}>
-      <div className="node-editor-card-head">
-        <VendorMark vendor="slack" size="lg" />
-        <span className="node-editor-card-name">{TOOL_NAMES.slack}</span>
-        {rollup && (
-          <Tag size="xs" variant={TOOL_TONE[rollup.state] ?? "neutral"} appearance="soft">
-            {rollup.label}
-          </Tag>
-        )}
-      </div>
-      {children}
-    </section>
   );
 }
 
@@ -2277,12 +2245,6 @@ function DeleteNode({
     </EditorSection>
   );
 }
-
-/** The mark each contact identity is drawn with. */
-const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
-  slack_user_id: "slack",
-  atlassian_account_id: "atlassian",
-};
 
 /** The executor box's own keys this section edits; the rest stay the document's. */
 const BOX_KEYS = new Set([
@@ -2443,7 +2405,7 @@ function DocumentFacts({ data, handle }: { data: ConfigRole; handle: string }) {
       key: `${holder} ${setting.path.join(".")}`,
       label: settingSubject(setting),
       value: owner?.kind === "seat" ? `This seat, for ${owner.node.data.name}` : "This seat",
-      reason: "Set it in Integrations.",
+      reason: `Set it in ${settingPlace(setting.path).name}.`,
     });
   }
   if (facts.length === 0) return null;

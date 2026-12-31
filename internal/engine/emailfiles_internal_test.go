@@ -118,11 +118,10 @@ func (b *electingBucket) Usage(ctx context.Context) (objstore.Usage, error) {
 	})
 }
 
-// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Every step of every email asks how much room there
-// is, and a bucket answers nothing before it has a leader again: each step would then wait for as
-// long as its caller can, and fail, also the one that says that an answer has arrived, which would
-// be sent once more. One of them waits for two seconds, once a minute, and all go by the room that
-// was read last. Where none ever was, each waits as long as it can.
+// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Nearly every decision about one asks how much room there
+// is, and a bucket answers nothing before it has a leader again: each would then wait for as long as
+// its caller can, and fail. One of them waits for two seconds, once a minute, and all go by the room
+// that was read last. Where none ever was, each waits as long as it can.
 //
 // Mutation: ask without a time of its own in Engine.roomForEmail, ask again at every call after one
 // that failed, or have the others wait for the one that asks.
@@ -231,7 +230,7 @@ func TestAFullSpaceSaysLaterAndDeletesNothing(t *testing.T) {
 	holdStorageTo(t, e, &most)
 	take := func(n int, state email.State, limit string) {
 		t.Helper()
-		if s, err := b.Take(t.Context(), sized(t, n)); err != nil || s.State != state || s.Room.Limit != limit {
+		if s, err := takeEmail(t, b, sized(t, n)); err != nil || s.State != state || s.Room.Limit != limit {
 			t.Errorf("email %d stands %q for %q, %v; want %q for %q", n, s.State, s.Room.Limit, err, state, limit)
 		}
 	}
@@ -276,12 +275,12 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 	a.Subject, a.MessageID, a.Copy = "My numbat", "echidna@wombat.example", "The cassowary is late."
 	raw := "Received: from koala\r\n\r\nThe cassowary is late."
 	a.Original, a.Size = strings.NewReader(raw), int64(len(raw))
-	in, err := b.Take(t.Context(), a)
+	in, err := takeEmail(t, b, a)
 	if err != nil || in.State != email.StateAccepted {
 		t.Fatalf("take it: %+v, %v", in, err)
 	}
 	out, err := b.Write(t.Context(), email.Draft{ID: uuid.New(), Answers: in.ID, Given: []uuid.UUID{in.ID}, Agent: "swe",
-		Body: email.Body{Text: "Dear Jane, the kookaburra laughs.", Order: "say that the wallaby is well",
+		Body: email.Body{Text: "Dear Jane, the kookaburra laughs.", Order: "say that the wallaby is well", Forwarded: "> And the numbat?", Proposed: "Or the possum?",
 			Bytes: []byte("To: <jane.quokka@wombat.example>"), Sources: []email.Source{{Tool: "read_page", Text: "of the bilby"}}}})
 	if err != nil || out.State != email.StateChecking {
 		t.Fatalf("write the answer: %+v, %v", out, err)
@@ -289,15 +288,21 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 	if _, err := e.Objects().Put(t.Context(), strings.NewReader("a file in the clear"), 19, objstore.PutMeta{}); err != nil {
 		t.Fatal(err)
 	}
+	// STOPPED FIRST: a running node writes on behind the walk, which then misses what it wrote.
+	e.Stop(context.Background())
 	// is what is there to be found, so that a disk nobody can read proves nothing.
 	is := map[string]bool{"a file in the clear": false, in.ID.String(): false, out.ID.String(): false}
-	clear := []string{"quokka", "wombat", "Platypus", "bandicoot", "numbat", "echidna", "cassowary", "koala", "kookaburra", "wallaby", "bilby"}
+	clear := []string{"quokka", "wombat", "Platypus", "bandicoot", "numbat", "echidna", "cassowary", "koala", "kookaburra", "wallaby", "bilby", "possum"}
 	files := 0
 	if err := filepath.WalkDir(disk, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return err
 		}
 		held, err := os.ReadFile(path)
+		if name, temporary := strings.CutSuffix(path, ".tmp"); temporary && errors.Is(err, fs.ErrNotExist) {
+			// Renamed since the walk listed it, as a broker may once it has stopped ([copyStoppedBroker]).
+			held, err = os.ReadFile(name)
+		}
 		if err != nil {
 			return err
 		}

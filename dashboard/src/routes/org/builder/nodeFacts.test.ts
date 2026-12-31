@@ -21,7 +21,6 @@ import {
   derivedUnitOf,
   homeUnitOf,
   identityProblemOf,
-  isConnected,
   isWorking,
   moduleAccounts,
   nameOfHandle,
@@ -31,11 +30,9 @@ import {
   referenceNames,
   seatLabels,
   takenIdentities,
-  TOOL_NAMES,
   toolCredentialNames,
   unitsLedBy,
   unpinnedProvider,
-  vendorIdentities,
 } from "./nodeFacts.ts";
 import { DESK, SUITE, withSuites } from "~/routes/settings/integrations/moduleFixtures.ts";
 import { keyedState, recheck } from "./testState.ts";
@@ -145,19 +142,11 @@ describe("the engine's answers about a node", () => {
   });
 });
 
-describe("integrations", () => {
-  test("a tool is connected when its block is present, whatever it holds", () => {
-    const company = fixtureCompany();
-    expect(isConnected({ integrations: { google_cloud: {} } }, "google_cloud")).toBe(true);
-    expect(isConnected(company, "slack")).toBe(false);
-    expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
-  });
-
+describe("code access", () => {
   // GITLET ALONE READS A SEAT'S CODE ACCESS: a company with other apps
   // connected and no Gitlet has nothing a tier sets.
   test("a seat's code access is read only where the company runs Gitlet", () => {
-    const apps: CompanyDocument = { integrations: { jira: { enabled: true } } };
-    expect(isConnected(apps, "jira")).toBe(true);
+    const apps: CompanyDocument = { integrations: { ssh: { enabled: true } } };
     expect(readsCodeAccess(apps)).toBe(false);
     expect(readsCodeAccess({ ...apps, code: { backend: "gitlet" } })).toBe(true);
     expect(readsCodeAccess({ code: { backend: "gitlet" } })).toBe(true);
@@ -190,96 +179,12 @@ describe("credentials", () => {
   test("only a whole reference is a name; a mask and a partial reference are not", () => {
     expect(
       referenceNames({
-        bot_token: "${SLACK_BOT}",
+        token: "${WIKI_TOKEN}",
         signing_secret: "__redacted__",
         header: "Bearer ${PARTIAL}",
-        nested: [{ key: " ${PADDED} " }, "${SLACK_BOT}"],
+        nested: [{ key: " ${PADDED} " }, "${WIKI_TOKEN}"],
       }),
-    ).toEqual(["PADDED", "SLACK_BOT"]);
-  });
-
-  // An account exists at a provisioning vendor only for a seat that is on
-  // there in its own `roles[].integrations` block, at a company that
-  // provisions it; a credential in `mcp_env` enrols nobody. A
-  // seat this draft created has nothing.
-  test("a vendor account is named only for an enrolled, saved seat", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      atlassian: { org_id: "acme" },
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
-    };
-    doc.units![0]!.roles![1]!.integrations = {
-      confluence: { enabled: true },
-    };
-    doc.units![1]!.roles![0]!.integrations = { google_cloud: { enabled: true, level: "operator" } };
-    // The engine refuses a seat key in mcp_env, so it names no account.
-    doc.units![0]!.children![0]!.roles![0]!.mcp_env = { jira: { JIRA_API_TOKEN: "${SRE_JIRA}" } };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = { jira: { enabled: false } };
-    const state = keyedState(doc);
-    const seat = (key: string) => {
-      const found = locate(state.draft, key);
-      if (found?.kind !== "seat") throw new Error(key);
-      return found.node;
-    };
-    expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
-    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([
-      "its Google Cloud service account",
-    ]);
-    // Connected tools, a block that is off and a stale credential: no enrolment.
-    expect(vendorIdentities(state, seat("seat:sre"))).toEqual([]);
-
-    const added = builderReducer(state, {
-      type: "record",
-      intent: {
-        type: "addSeat",
-        key: "new:qa",
-        placement: { parent: "unit:sales", after: null },
-        data: {
-          name: "QA",
-          handle: "qa",
-          integrations: { slack: { bot_token: "${QA_SLACK_BOT}" } },
-        },
-      },
-    });
-    const qa = locate(added.draft, "new:qa");
-    expect(qa?.kind === "seat" && vendorIdentities(added, qa.node)).toEqual([]);
-  });
-
-  // A GOOGLE CLOUD SERVICE ACCOUNT OUTLIVES ITS SEAT: the engine disables it
-  // when the seat goes and deletes it only when somebody removes it, so a seat
-  // enrolled at Google Cloud names it. One not enrolled names nothing.
-  test("a Google Cloud seat names its service account to decommission", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      google_cloud: {
-        enabled: true,
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-          provider:
-            "projects/123456789/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine",
-        },
-      },
-    };
-    const role = doc.units![0]!.children![0]!.roles![0]!;
-    role.integrations = {
-      google_cloud: { enabled: true, level: "viewer", projects: ["acme-prod"] },
-    };
-    const on = keyedState(doc);
-    const sre = locate(on.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(TOOL_NAMES.google_cloud).toBe("Google Cloud");
-    expect(vendorIdentities(on, sre.node)).toEqual(["its Google Cloud service account"]);
-    role.integrations = { google_cloud: { enabled: false, level: "viewer", projects: [] } };
-    const off = keyedState(doc);
-    const offSeat = locate(off.draft, "seat:sre");
-    if (offSeat?.kind !== "seat") throw new Error("seat:sre");
-    expect(vendorIdentities(off, offSeat.node)).toEqual([]);
+    ).toEqual(["PADDED", "WIKI_TOKEN"]);
   });
 
   // AN SSH SEAT LEAVES NOTHING BEHIND: it holds only certificates the engine
@@ -298,8 +203,7 @@ describe("credentials", () => {
     const on = keyedState(doc);
     const sre = locate(on.draft, "seat:sre");
     if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(TOOL_NAMES.ssh).toBe("SSH");
-    expect(vendorIdentities(on, sre.node)).toEqual([]);
+    expect(moduleAccounts(on, sre.node, [])).toEqual({ left: [], turnedOff: [] });
   });
 
   // AT AN INSTALLED MODULE, what a person made for a seat stays and what its
@@ -323,14 +227,15 @@ describe("credentials", () => {
     const role = company.units![0]!.children![0]!.roles![0]!;
     const on = { enabled: true };
     role.integrations = { desk: on, meter: on, meter_eu: on, ledger: on } as never;
-    const asks = { ...DESK.asks, secrets: [{ name: "token", label: "Token", agents: true }] };
+    const token = { name: "token", label: "Token", agents: true, optional: false };
+    const asks = { ...DESK.asks, secrets: [token] };
     const installed = [
       { name: "desk", title: "Acme Desk", asks },
       { name: "meter", title: "Meter", asks: { ...DESK.asks, accounts: true } },
       {
         name: "ledger",
         title: "Ledger",
-        asks: { ...DESK.asks, secrets: [{ name: "key", label: "Key", agents: false }] },
+        asks: { ...DESK.asks, secrets: [{ ...token, name: "key", label: "Key", agents: false }] },
       },
     ];
     const at = (list?: typeof installed) => {

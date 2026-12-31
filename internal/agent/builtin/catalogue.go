@@ -4,7 +4,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -59,15 +58,12 @@ const (
 	GroupColleagues Group = "colleagues"
 	// GroupMemory is the agent's own sessions and follow-ups, and skills.
 	GroupMemory Group = "memory"
-	// GroupGrowth is every growth product's tools (internal/growth), filed
-	// from its catalog.
-	GroupGrowth Group = "growth"
 )
 
-// Groups are the thirteen, in the order the catalogue shows them.
+// Groups are the twelve, in the order the catalogue shows them.
 var Groups = []Group{
 	GroupWork, GroupProjects, GroupKnowledge, GroupChat, GroupEmail, GroupArtifacts,
-	GroupCode, GroupHealth, GroupAtlas, GroupServers, GroupGrowth, GroupColleagues, GroupMemory,
+	GroupCode, GroupHealth, GroupAtlas, GroupServers, GroupColleagues, GroupMemory,
 }
 
 // Valid reports whether g is a group this build files tools under.
@@ -96,8 +92,6 @@ var groupWords = map[Group]struct{ label, description string }{
 		"The company's atlas: what it runs on, how sure the atlas is of each entry, and what depends on what."},
 	GroupServers: {"Servers",
 		"The company's servers over SSH: allowlisted reads, and commands a person or a delegate approves first."},
-	GroupGrowth: {"Growth",
-		"The company's ad, store and earnings accounts: reads, recorded changes, and acts an administrator approves first."},
 	GroupColleagues: {"Colleagues",
 		"Finding a colleague, and asking another agent a question."},
 	GroupMemory: {"Memory and skills",
@@ -186,21 +180,14 @@ const (
 	// GateDelegate names an agent an enabled delegation rule names
 	// ([authz.ClassAdmin] with [authz.SeatGrantDelegate]).
 	GateDelegate Gate = "delegated_decisions"
-	// GateGrowthRead names an agent on a growth product's lane at read or
-	// above ([authz.ClassAdmin] with the product's [authz.GrowthSeatGrant]).
-	GateGrowthRead Gate = "growth_read"
-	// GateGrowthOperate names one at operate or above.
-	GateGrowthOperate Gate = "growth_operate"
-	// GateGrowthAdminister names one at administer.
-	GateGrowthAdminister Gate = "growth_administer"
 )
 
-// Gates are the twenty-one, in declaration order.
+// Gates are the eighteen, in declaration order.
 var Gates = []Gate{
 	GateEverybody, GateSelf, GateWorklet, GateWorkletAsked, GateProjectLead,
 	GateDoclet, GateChatlet, GateArtifacts, GateGitlet, GateAtlas, GateArtifactViewer,
 	GateArtifactEditor, GateArtifactOwner, GateArtifactCommenter, GateHealthTools, GateSSHRead,
-	GateSSHOperate, GateDelegate, GateGrowthRead, GateGrowthOperate, GateGrowthAdminister,
+	GateSSHOperate, GateDelegate,
 }
 
 // Valid reports whether g is a gate this build names.
@@ -210,10 +197,6 @@ func (g Gate) Valid() bool { return slices.Contains(Gates, g) }
 type Filing struct {
 	Group Group
 	Gate  Gate
-	// Vendor is the vendor permission the tool needs, the zero value for one
-	// the engine's own estates serve or one calling its vendor on a credential
-	// the engine alone holds (a growth tool, ADR-0170).
-	Vendor VendorNeed
 	// Rank orders the tools of one group: reads before writes, the
 	// everyday before the rare.
 	Rank int
@@ -225,76 +208,75 @@ type Filing struct {
 // Keyed on the tool's name, as the authority table and [annotationsFor] are:
 // one tool type serving two surfaces shares it.
 var filed = []struct {
-	tool   string
-	group  Group
-	gate   Gate
-	vendor VendorNeed
+	tool  string
+	group Group
+	gate  Gate
 }{
-	{ListWorkItemsTool, GroupWork, GateWorklet, reachesNoVendor},
-	{GetWorkItemTool, GroupWork, GateWorkletAsked, reachesNoVendor},
-	{SearchWorkItemsTool, GroupWork, GateWorklet, reachesNoVendor},
-	{worklet.GetWorkCatalogueTool, GroupWork, GateWorklet, reachesNoVendor},
-	{worklet.TaskActivityTool, GroupWork, GateWorklet, reachesNoVendor},
-	{worklet.MyWorkTool, GroupWork, GateWorklet, reachesNoVendor},
-	{CreateWorkItemTool, GroupWork, GateWorklet, reachesNoVendor},
-	{UpdateWorkItemTool, GroupWork, GateWorklet, reachesNoVendor},
-	{CommentOnWorkTool, GroupWork, GateWorkletAsked, reachesNoVendor},
+	{ListWorkItemsTool, GroupWork, GateWorklet},
+	{GetWorkItemTool, GroupWork, GateWorkletAsked},
+	{SearchWorkItemsTool, GroupWork, GateWorklet},
+	{worklet.GetWorkCatalogueTool, GroupWork, GateWorklet},
+	{worklet.TaskActivityTool, GroupWork, GateWorklet},
+	{worklet.MyWorkTool, GroupWork, GateWorklet},
+	{CreateWorkItemTool, GroupWork, GateWorklet},
+	{UpdateWorkItemTool, GroupWork, GateWorklet},
+	{CommentOnWorkTool, GroupWork, GateWorkletAsked},
 	// A seat's own question, as its sessions are its own.
-	{WithdrawAskTool, GroupWork, GateSelf, reachesNoVendor},
-	{RequestAccessTool, GroupWork, GateSelf, reachesNoVendor},
-	{ReviewDelegatedTool, GroupWork, GateDelegate, reachesNoVendor},
-	{MergeWorkItemTool, GroupWork, GateWorklet, reachesNoVendor},
-	{worklet.MoveWorkItemTool, GroupWork, GateProjectLead, reachesNoVendor},
-	{worklet.WatchWorkItemTool, GroupWork, GateWorklet, reachesNoVendor},
+	{WithdrawAskTool, GroupWork, GateSelf},
+	{RequestAccessTool, GroupWork, GateSelf},
+	{ReviewDelegatedTool, GroupWork, GateDelegate},
+	{MergeWorkItemTool, GroupWork, GateWorklet},
+	{worklet.MoveWorkItemTool, GroupWork, GateProjectLead},
+	{worklet.WatchWorkItemTool, GroupWork, GateWorklet},
 
-	{worklet.ListProjectsTool, GroupProjects, GateWorklet, reachesNoVendor},
-	{worklet.DescribeProjectTool, GroupProjects, GateWorklet, reachesNoVendor},
-	{worklet.WriteProjectTool, GroupProjects, GateWorklet, reachesNoVendor},
-	{worklet.ListProjectFilesTool, GroupProjects, GateWorklet, reachesNoVendor},
-	{worklet.ReadProjectFileTool, GroupProjects, GateWorklet, reachesNoVendor},
-	{worklet.WriteProjectFileTool, GroupProjects, GateWorklet, reachesNoVendor},
-	{worklet.RemoveProjectFileTool, GroupProjects, GateProjectLead, reachesNoVendor},
+	{worklet.ListProjectsTool, GroupProjects, GateWorklet},
+	{worklet.DescribeProjectTool, GroupProjects, GateWorklet},
+	{worklet.WriteProjectTool, GroupProjects, GateWorklet},
+	{worklet.ListProjectFilesTool, GroupProjects, GateWorklet},
+	{worklet.ReadProjectFileTool, GroupProjects, GateWorklet},
+	{worklet.WriteProjectFileTool, GroupProjects, GateWorklet},
+	{worklet.RemoveProjectFileTool, GroupProjects, GateProjectLead},
 
-	{SearchKnowledgeTool, GroupKnowledge, GateDoclet, searchesConfluence},
-	{ListPagesTool, GroupKnowledge, GateDoclet, reachesNoVendor},
-	{GetPageTool, GroupKnowledge, GateDoclet, reachesNoVendor},
-	{WritePageTool, GroupKnowledge, GateDoclet, reachesNoVendor},
-	{SavePageTool, GroupKnowledge, GateDoclet, reachesNoVendor},
-	{CommentOnPageTool, GroupKnowledge, GateDoclet, reachesNoVendor},
+	{SearchKnowledgeTool, GroupKnowledge, GateDoclet},
+	{ListPagesTool, GroupKnowledge, GateDoclet},
+	{GetPageTool, GroupKnowledge, GateDoclet},
+	{WritePageTool, GroupKnowledge, GateDoclet},
+	{SavePageTool, GroupKnowledge, GateDoclet},
+	{CommentOnPageTool, GroupKnowledge, GateDoclet},
 
-	{ListChannelsTool, GroupChat, GateChatlet, reachesNoVendor},
-	{ReadChannelTool, GroupChat, GateChatlet, reachesNoVendor},
-	{SearchMessagesTool, GroupChat, GateChatlet, reachesNoVendor},
-	{PostMessageTool, GroupChat, GateChatlet, reachesNoVendor},
-	{ReplyInThreadTool, GroupChat, GateChatlet, reachesNoVendor},
-	{SendDMTool, GroupChat, GateChatlet, reachesNoVendor},
-	{ReactToMessageTool, GroupChat, GateChatlet, reachesNoVendor},
-	{JoinChannelTool, GroupChat, GateChatlet, reachesNoVendor},
-	{LeaveChannelTool, GroupChat, GateChatlet, reachesNoVendor},
+	{ListChannelsTool, GroupChat, GateChatlet},
+	{ReadChannelTool, GroupChat, GateChatlet},
+	{SearchMessagesTool, GroupChat, GateChatlet},
+	{PostMessageTool, GroupChat, GateChatlet},
+	{ReplyInThreadTool, GroupChat, GateChatlet},
+	{SendDMTool, GroupChat, GateChatlet},
+	{ReactToMessageTool, GroupChat, GateChatlet},
+	{JoinChannelTool, GroupChat, GateChatlet},
+	{LeaveChannelTool, GroupChat, GateChatlet},
 
-	{ListArtifactsTool, GroupArtifacts, GateEverybody, reachesNoVendor},
-	{GetArtifactTool, GroupArtifacts, GateArtifactViewer, reachesNoVendor},
-	{RenderArtifactTool, GroupArtifacts, GateArtifactViewer, reachesNoVendor},
-	{ArtifactFormatTool, GroupArtifacts, GateEverybody, reachesNoVendor},
-	{CompanyBrandTool, GroupArtifacts, GateEverybody, reachesNoVendor},
-	{DashboardSourcesTool, GroupArtifacts, GateEverybody, reachesNoVendor},
-	{ReadArtifactDataTool, GroupArtifacts, GateArtifactViewer, reachesNoVendor},
-	{QueryArtifactDataTool, GroupArtifacts, GateArtifactViewer, reachesNoVendor},
-	{CreateArtifactTool, GroupArtifacts, GateArtifacts, reachesNoVendor},
-	{PublishArtifactTool, GroupArtifacts, GateArtifactEditor, reachesNoVendor},
-	{UpdateArtifactTool, GroupArtifacts, GateArtifactEditor, reachesNoVendor},
-	{ShareArtifactTool, GroupArtifacts, GateArtifactOwner, reachesNoVendor},
-	{UnshareArtifactTool, GroupArtifacts, GateArtifactOwner, reachesNoVendor},
-	{UploadArtifactAssetTool, GroupArtifacts, GateArtifactEditor, reachesNoVendor},
-	{CreateArtifactFolderTool, GroupArtifacts, GateArtifacts, reachesNoVendor},
-	{MoveArtifactTool, GroupArtifacts, GateArtifactEditor, reachesNoVendor},
-	{ListArtifactCommentsTool, GroupArtifacts, GateArtifactViewer, reachesNoVendor},
-	{CommentOnArtifactTool, GroupArtifacts, GateArtifactCommenter, reachesNoVendor},
-	{ResolveArtifactCommentTool, GroupArtifacts, GateArtifactCommenter, reachesNoVendor},
-	{EditArtifactCommentTool, GroupArtifacts, GateArtifactCommenter, reachesNoVendor},
-	{RemoveArtifactCommentTool, GroupArtifacts, GateArtifactCommenter, reachesNoVendor},
-	{WriteArtifactDataTool, GroupArtifacts, GateArtifactViewer, reachesNoVendor},
-	{SetArtifactSchemaTool, GroupArtifacts, GateArtifactEditor, reachesNoVendor},
+	{ListArtifactsTool, GroupArtifacts, GateEverybody},
+	{GetArtifactTool, GroupArtifacts, GateArtifactViewer},
+	{RenderArtifactTool, GroupArtifacts, GateArtifactViewer},
+	{ArtifactFormatTool, GroupArtifacts, GateEverybody},
+	{CompanyBrandTool, GroupArtifacts, GateEverybody},
+	{DashboardSourcesTool, GroupArtifacts, GateEverybody},
+	{ReadArtifactDataTool, GroupArtifacts, GateArtifactViewer},
+	{QueryArtifactDataTool, GroupArtifacts, GateArtifactViewer},
+	{CreateArtifactTool, GroupArtifacts, GateArtifacts},
+	{PublishArtifactTool, GroupArtifacts, GateArtifactEditor},
+	{UpdateArtifactTool, GroupArtifacts, GateArtifactEditor},
+	{ShareArtifactTool, GroupArtifacts, GateArtifactOwner},
+	{UnshareArtifactTool, GroupArtifacts, GateArtifactOwner},
+	{UploadArtifactAssetTool, GroupArtifacts, GateArtifactEditor},
+	{CreateArtifactFolderTool, GroupArtifacts, GateArtifacts},
+	{MoveArtifactTool, GroupArtifacts, GateArtifactEditor},
+	{ListArtifactCommentsTool, GroupArtifacts, GateArtifactViewer},
+	{CommentOnArtifactTool, GroupArtifacts, GateArtifactCommenter},
+	{ResolveArtifactCommentTool, GroupArtifacts, GateArtifactCommenter},
+	{EditArtifactCommentTool, GroupArtifacts, GateArtifactCommenter},
+	{RemoveArtifactCommentTool, GroupArtifacts, GateArtifactCommenter},
+	{WriteArtifactDataTool, GroupArtifacts, GateArtifactViewer},
+	{SetArtifactSchemaTool, GroupArtifacts, GateArtifactEditor},
 
 	// Gitlet's tools take the app (ADR-0110), which every seat holds and a
 	// woken turn holds to its requester's (ADR-0109); what a seat may do to a
@@ -302,76 +284,77 @@ var filed = []struct {
 	// and its requester, never a role's permission. Reads first, then writes.
 	// Not the three a person alone makes (code_report_check,
 	// code_purge_unreachable, code_import_repo): their rows bar every agent.
-	{CodeListReposTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeGetRepoTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeResolveTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeReadTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeSearchTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeDiffTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeCompareTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeLandedInTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeLogTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeBlameTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeListChangesTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeGetChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeGetCheckFailuresTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeCommitFilesTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeRevertTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeCherryPickTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeCreateBranchTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeDeleteBranchTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeCreateTagTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeDeleteTagTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeCreateRepoTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeUpdateRepoTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeDeleteRepoTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeRestoreRepoTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeProtectBranchTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeOpenChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeUpdateChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeCloseChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeRequestReviewTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeReviewChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeCommentOnChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeDeleteCommentTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeResolveFindingTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeApplySuggestionsTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeRebaseChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeMergeChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeDequeueChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeRevertChangeTool, GroupCode, GateGitlet, reachesNoVendor},
-	{CodeRerunChecksTool, GroupCode, GateGitlet, reachesNoVendor},
+	{CodeListReposTool, GroupCode, GateGitlet},
+	{CodeGetRepoTool, GroupCode, GateGitlet},
+	{CodeResolveTool, GroupCode, GateGitlet},
+	{CodeReadTool, GroupCode, GateGitlet},
+	{CodeSearchTool, GroupCode, GateGitlet},
+	{CodeDiffTool, GroupCode, GateGitlet},
+	{CodeCompareTool, GroupCode, GateGitlet},
+	{CodeLandedInTool, GroupCode, GateGitlet},
+	{CodeLogTool, GroupCode, GateGitlet},
+	{CodeBlameTool, GroupCode, GateGitlet},
+	{CodeListChangesTool, GroupCode, GateGitlet},
+	{CodeGetChangeTool, GroupCode, GateGitlet},
+	{CodeGetCheckFailuresTool, GroupCode, GateGitlet},
+	{CodeCommitFilesTool, GroupCode, GateGitlet},
+	{CodeRevertTool, GroupCode, GateGitlet},
+	{CodeCherryPickTool, GroupCode, GateGitlet},
+	{CodeCreateBranchTool, GroupCode, GateGitlet},
+	{CodeDeleteBranchTool, GroupCode, GateGitlet},
+	{CodeCreateTagTool, GroupCode, GateGitlet},
+	{CodeDeleteTagTool, GroupCode, GateGitlet},
+	{CodeCreateRepoTool, GroupCode, GateGitlet},
+	{CodeUpdateRepoTool, GroupCode, GateGitlet},
+	{CodeDeleteRepoTool, GroupCode, GateGitlet},
+	{CodeRestoreRepoTool, GroupCode, GateGitlet},
+	{CodeProtectBranchTool, GroupCode, GateGitlet},
+	{CodeOpenChangeTool, GroupCode, GateGitlet},
+	{CodeUpdateChangeTool, GroupCode, GateGitlet},
+	{CodeCloseChangeTool, GroupCode, GateGitlet},
+	{CodeRequestReviewTool, GroupCode, GateGitlet},
+	{CodeReviewChangeTool, GroupCode, GateGitlet},
+	{CodeCommentOnChangeTool, GroupCode, GateGitlet},
+	{CodeDeleteCommentTool, GroupCode, GateGitlet},
+	{CodeResolveFindingTool, GroupCode, GateGitlet},
+	{CodeApplySuggestionsTool, GroupCode, GateGitlet},
+	{CodeRebaseChangeTool, GroupCode, GateGitlet},
+	{CodeMergeChangeTool, GroupCode, GateGitlet},
+	{CodeDequeueChangeTool, GroupCode, GateGitlet},
+	{CodeRevertChangeTool, GroupCode, GateGitlet},
+	{CodeRerunChecksTool, GroupCode, GateGitlet},
 	// Held for a delegate or a person: any agent may ask; carrying it out is
 	// that approver's credential's (release.go).
-	{AskToMergeTool, GroupCode, GateEverybody, reachesNoVendor},
-	{AskToDeployTool, GroupCode, GateEverybody, reachesNoVendor},
+	{AskToMergeTool, GroupCode, GateEverybody},
+	{AskToDeployTool, GroupCode, GateEverybody},
 
-	{FleetHealthTool, GroupHealth, GateHealthTools, reachesNoVendor},
-	{CodeStatusTool, GroupHealth, GateHealthTools, reachesNoVendor},
+	{FleetHealthTool, GroupHealth, GateHealthTools},
+	{CodeStatusTool, GroupHealth, GateHealthTools},
 
-	{AtlasSearchTool, GroupAtlas, GateAtlas, reachesNoVendor},
-	{AtlasGetTool, GroupAtlas, GateAtlas, reachesNoVendor},
-	{AtlasTraceTool, GroupAtlas, GateAtlas, reachesNoVendor},
-	{AtlasRecordTool, GroupAtlas, GateAtlas, reachesNoVendor},
-	{AtlasDisputeTool, GroupAtlas, GateAtlas, reachesNoVendor},
+	{AtlasSearchTool, GroupAtlas, GateAtlas},
+	{AtlasGetTool, GroupAtlas, GateAtlas},
+	{AtlasTraceTool, GroupAtlas, GateAtlas},
+	{AtlasRecordTool, GroupAtlas, GateAtlas},
+	{AtlasDisputeTool, GroupAtlas, GateAtlas},
 
-	{SSHReadTool, GroupServers, GateSSHRead, reachesNoVendor},
-	{SSHOperateTool, GroupServers, GateSSHOperate, reachesNoVendor},
-	{SSHAskOperateTool, GroupServers, GateSSHOperate, reachesNoVendor},
+	{SSHReadTool, GroupServers, GateSSHRead},
+	{SSHOperateTool, GroupServers, GateSSHOperate},
+	{SSHAskOperateTool, GroupServers, GateSSHOperate},
 
-	{LookupColleagueTool, GroupColleagues, GateEverybody, reachesNoVendor},
+	{LookupColleagueTool, GroupColleagues, GateEverybody},
 
-	{ReadEmailTool, GroupEmail, GateSelf, reachesNoVendor},
-	{SendEmailTool, GroupEmail, GateSelf, reachesNoVendor},
-	{CloseEmailTool, GroupEmail, GateSelf, reachesNoVendor},
-	{SignUpEmailTool, GroupEmail, GateSelf, reachesNoVendor},
+	{ListEmailsTool, GroupEmail, GateSelf},
+	{ReadEmailTool, GroupEmail, GateSelf},
+	{SendEmailTool, GroupEmail, GateSelf},
+	{CloseEmailTool, GroupEmail, GateSelf},
+	{SignUpEmailTool, GroupEmail, GateSelf},
 
-	{ListSessionsTool, GroupMemory, GateSelf, reachesNoVendor},
-	{ReadSessionTool, GroupMemory, GateSelf, reachesNoVendor},
-	{ListFollowUpsTool, GroupMemory, GateSelf, reachesNoVendor},
-	{ScheduleFollowUpTool, GroupMemory, GateSelf, reachesNoVendor},
-	{CancelFollowUpTool, GroupMemory, GateSelf, reachesNoVendor},
-	{LoadToolSkillTool, GroupMemory, GateSelf, reachesNoVendor},
+	{ListSessionsTool, GroupMemory, GateSelf},
+	{ReadSessionTool, GroupMemory, GateSelf},
+	{ListFollowUpsTool, GroupMemory, GateSelf},
+	{ScheduleFollowUpTool, GroupMemory, GateSelf},
+	{CancelFollowUpTool, GroupMemory, GateSelf},
+	{LoadToolSkillTool, GroupMemory, GateSelf},
 }
 
 // filings indexes [filed] by tool, once.
@@ -379,7 +362,7 @@ var filings = sync.OnceValue(func() map[string]Filing {
 	out := make(map[string]Filing, len(filed))
 	ranks := map[Group]int{}
 	for _, f := range filed {
-		out[f.tool] = Filing{Group: f.group, Gate: f.gate, Rank: ranks[f.group], Vendor: f.vendor}
+		out[f.tool] = Filing{Group: f.group, Gate: f.gate, Rank: ranks[f.group]}
 		ranks[f.group]++
 	}
 	return out
@@ -389,52 +372,15 @@ var filings = sync.OnceValue(func() map[string]Filing {
 // false for a tool the catalogue does not list: an MCP server's, or a verb
 // only the operator's surface offers.
 func FilingOf(tool string) (Filing, bool) {
-	if f, ok := filings()[tool]; ok {
-		return f, true
-	}
-	return growthFiling(tool)
-}
-
-// growthGates are the gates by the least level a growth tool's class needs.
-var growthGates = map[growth.Level]Gate{
-	growth.LevelRead: GateGrowthRead, growth.LevelOperate: GateGrowthOperate,
-	growth.LevelAdminister: GateGrowthAdminister,
-}
-
-// growthFiling is a growth tool's filing among the registered catalogs, false
-// for a tool none lists.
-func growthFiling(tool string) (Filing, bool) { return growthFilingIn(growth.Catalogs(), tool) }
-
-// growthFilingIn is tool's filing among catalogs: gated by its class's level,
-// ranked by its place in the one growth group, catalog after catalog as
-// [Catalogued] lists them. It needs no vendor permission: the engine alone
-// holds a growth credential (ADR-0170), so no seat grant explains a refusal.
-func growthFilingIn(catalogs []growth.Catalog, tool string) (Filing, bool) {
-	rank := 0
-	for _, c := range catalogs {
-		for _, t := range c.Tools {
-			if t.Name == tool {
-				return Filing{Group: GroupGrowth, Gate: growthGates[t.Class.Level()], Rank: rank}, true
-			}
-			rank++
-		}
-	}
-	return Filing{}, false
+	f, ok := filings()[tool]
+	return f, ok
 }
 
 // Catalogued is every tool the catalogue lists, in its order: group by group,
-// each group's tools by rank, the growth tools in their catalogs' order.
+// each group's tools by rank.
 func Catalogued() []string {
 	out := make([]string, 0, len(filed))
 	for _, g := range Groups {
-		if g == GroupGrowth {
-			for _, c := range growth.Catalogs() {
-				for _, t := range c.Tools {
-					out = append(out, t.Name)
-				}
-			}
-			continue
-		}
 		for _, f := range filed {
 			if f.group == g {
 				out = append(out, f.tool)

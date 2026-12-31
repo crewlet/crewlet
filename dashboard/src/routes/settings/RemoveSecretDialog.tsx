@@ -24,10 +24,12 @@
 import { useState } from "react";
 import { Button, Callout, ResourceName, type ConsequenceItem } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { KeyGlyph } from "@crewlethq/icons/glyphs";
-import { pathSegment, rest } from "~/protocol/index.ts";
+import { pathSegment, rest, type SecretRow } from "~/protocol/index.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { reloadFailure } from "./secretReload.ts";
+import { setupKeyIsFor, setupKeyMayGo, setupKeyWasRun } from "./setupKey.ts";
 
 export function RemoveSecretDialog({
   name,
@@ -35,12 +37,15 @@ export function RemoveSecretDialog({
   paths,
   /** Why the reference index is unknown, when it is. */
   unknown,
+  /** The unfinished setup it was made for, or null. */
+  setup,
   onClose,
   onDone,
 }: {
   name: string;
   paths: string[] | null;
   unknown: string | null;
+  setup: SecretRow["made_for"];
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -142,7 +147,13 @@ export function RemoveSecretDialog({
           ...(unknown ? [{ kind: "fact" as const, key: "why", text: unknown }] : []),
           acknowledgement("Remove it without knowing what points at it"),
         ]
-      : [{ kind: "fact", key: "unused", tone: "info", text: "Nothing uses it." }];
+      : setup
+        ? [
+            { kind: "fact", key: "for", tone: "info", text: setupKeyIsFor(setup) },
+            { kind: "fact", key: "may-go", tone: "info", text: setupKeyMayGo(setup) },
+            { kind: "fact", key: "was-run", tone: "warning", text: setupKeyWasRun(setup) },
+          ]
+        : [{ kind: "fact", key: "unused", tone: "info", text: "Nothing uses it." }];
 
   return (
     <ConfirmModal
@@ -170,12 +181,7 @@ export function RemoveSecretDialog({
       confirmDisabledReason={
         referenced ? "Tick Remove it anyway to remove it." : "Tick the box to remove it."
       }
-    >
-      {error && (
-        <Callout variant="danger" role="alert">
-          <span>{error}</span>
-        </Callout>
-      )}
-    </ConfirmModal>
+      outcome={<Refused>{error}</Refused>}
+    />
   );
 }

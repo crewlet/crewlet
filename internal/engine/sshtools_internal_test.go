@@ -36,6 +36,16 @@ roles:
     integrations: {ssh: {enabled: %s, level: operate, hosts: [%s]}}
 `
 
+// sshHostKey is a server's public host key line.
+func sshHostKey(t *testing.T) string {
+	t.Helper()
+	key, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+}
+
 // TURNING SSH OFF STOPS ISSUANCE AT ONCE: reach is read off the running
 // document at every call, so with the integration off, the seat off, or the
 // host taken from the seat, a read and an operate command are refused as
@@ -44,11 +54,7 @@ roles:
 // Mutation: read the reach once when the deps are built, and every case runs.
 func TestTurningSSHOffStopsIssuanceAtOnce(t *testing.T) {
 	t.Parallel()
-	key, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public())
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+	line := sshHostKey(t)
 	for name, doc := range map[string]string{
 		"the integration off":    fmt.Sprintf(sshToolsDoc, "false", line, line, "true", "api-1"),
 		"the seat off":           fmt.Sprintf(sshToolsDoc, "true", line, line, "false", "api-1"),
@@ -104,7 +110,7 @@ func TestAHandOnWakesATurnWorkingForWhoeverItCarried(t *testing.T) {
 		"any other wake": {[]*events.Event{events.New(types.ExternalNotification{
 			NotificationSource: "slack"}, events.TraceContext{})}, nil},
 	} {
-		if got := workingForIn(tc.evs); !reflect.DeepEqual(got, tc.want) {
+		if got := workingForIn(tc.evs, "swe"); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: the turn works for %+v, want %+v", name, got, tc.want)
 		}
 	}

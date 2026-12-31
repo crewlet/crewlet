@@ -17,7 +17,7 @@ var (
 		email.StateChecked:  {book.VerbTake},                                               // no room, no word, or nobody waits
 		email.StateAccepted: {book.VerbTake, book.VerbEnd},                                 // the word "fine", or its wake was let go
 		email.StateHeld:     {book.VerbTake, book.VerbEnd},                                 // to postmaster, from a system, or of one no longer listed
-		email.StateHanded:   {book.VerbEnd, book.VerbWrite},                                // its agent was woken, or answers
+		email.StateHanded:   {book.VerbEnd, book.VerbWrite, book.VerbClaim},                // its agent was woken, or answers; or its answer is checked once more
 		email.StateAnswered: {book.VerbClaim},                                              // the first try to deliver an answer
 		email.StateClosed:   {book.VerbTake, book.VerbEnd, book.VerbClaim, book.VerbClose}, // born so, the sentence, or none needed
 	}
@@ -27,8 +27,8 @@ var (
 		email.StateStopped:     {book.VerbEnd, book.VerbClaim},
 		email.StateWaiting:     {book.VerbTake, book.VerbEnd, book.VerbClaim, book.VerbAhead},
 		email.StateDelivered:   {book.VerbEnd},
-		email.StateUndelivered: {book.VerbEnd, book.VerbClaim},
-		email.StateUnsure:      {book.VerbEnd, book.VerbClaim},
+		email.StateUndelivered: {book.VerbEnd, book.VerbClaim, book.VerbTake}, // the last one with a notice that it came back
+		email.StateUnsure:      {book.VerbEnd, book.VerbClaim, book.VerbTake}, // the same, while another copy may have arrived
 		email.StateDropped:     {book.VerbEnd, book.VerbClaim, book.VerbClose},
 	}
 )
@@ -96,12 +96,19 @@ func TestNothingChangesSidesOrPassesItsCheck(t *testing.T) {
 	}
 }
 
-// What is at rest stays there until it is deleted. Four exceptions: an agent that changes
+// What is at rest stays there until it is deleted. Five exceptions: an agent that changes
 // its mind and answers, what comes again and is judged again, a state whose agent is told of
-// it, and an email that the book hands over once, whose wake was let go.
+// it, an email that the book hands over once, whose wake was let go, and one that a mail
+// server took and sends back.
 func TestWhatIsAtRestStaysThere(t *testing.T) {
 	t.Parallel()
 	for _, a := range book.Arrows() {
+		if a.By == book.VerbTake && (a.To == email.StateUndelivered || a.To == email.StateUnsure) {
+			if a.From != email.StateDelivered && a.From != email.StateUnsure && a.From != email.StateWaiting {
+				t.Errorf("one that is %q comes back, and no copy of it has left", a.From)
+			}
+			continue
+		}
 		switch a.From {
 		case email.StateRefused, email.StateHeld, email.StateAnswered, email.StateDelivered:
 			if a.By != book.VerbDelete {

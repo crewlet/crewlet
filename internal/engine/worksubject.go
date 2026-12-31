@@ -5,7 +5,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
-	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -16,8 +15,8 @@ import (
 //
 //  1. TRIGGER: the wake names it — a Worklet wake, a pickup (ADR-0112), a
 //     follow-up (ADR-0212), a wake on a change implementing one (ADR-0097), a
-//     vendor's issue webhook, a connected app's event about one.
-//  2. CALLED_BY: a seat a meet's call started inherits the caller's item.
+//     connected app's event about one.
+//  2. CALLED_BY: a seat a meet's call started inherits the item it is met on.
 //  3. RESUME: the parked executor's row recorded it.
 //  4. SOLE_WRITE: its writes committed to exactly one, which only its end can
 //     say ([completedWorkItem]); 1-3 resolve at dispatch and stamp every event.
@@ -33,17 +32,16 @@ type workItemNamer interface {
 }
 
 // workItemNamers are the sources of the engine's own whose wakes can name an item,
-// by source: a fixed set rather than this node's routed prompts, because a wake
-// was routed by whichever node took the webhook, and an integration disconnected
-// since does not change which issue it was about. A connected app's wakes name
-// theirs in one way ([notify.ModuleWorkItem]), for the same reason read without
-// asking for the connection.
+// by source. A connected app's wakes name theirs in one way
+// ([notify.ModuleWorkItem]), read without asking for the connection: a wake was
+// routed by whichever node took the delivery, and one disconnected since does not
+// change which issue it was about.
 var workItemNamers = func() map[string]workItemNamer {
 	namers := map[string]workItemNamer{}
 	for _, source := range []interface {
 		workItemNamer
 		Source() string
-	}{worklet.Prompt{}, gitlet.Prompt{}, jira.Prompt{}} {
+	}{worklet.Prompt{}, gitlet.Prompt{}} {
 		namers[source.Source()] = source
 	}
 	return namers
@@ -95,9 +93,9 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 		item := *task.FollowUp.WorkItem
 		return &item, types.BasisTrigger
 	}
-	// A MEET'S START is charged to its caller's item: a meet held on a task is
-	// work on it. A COPY: the event is shared with every reader of this
-	// delivery.
+	// A MEET'S START is charged to the item its seat is met on: the caller's, or the
+	// one of the session of the seat's the meet is about (meettopic.go). A COPY: the
+	// event is shared with every reader of this delivery.
 	if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
 		if start.Message.WorkItem == nil || start.Message.WorkItem.ID == "" {
 			return nil, ""
@@ -105,7 +103,7 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 		item := *start.Message.WorkItem
 		return &item, types.BasisCalledBy
 	}
-	// A MEET'S MESSAGE is work on the item the meet is about, the caller's.
+	// A MEET'S MESSAGE is work on the item its reader is met on, as its start is.
 	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
 		if msg.WorkItem == nil || msg.WorkItem.ID == "" {
 			return nil, ""

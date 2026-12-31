@@ -254,6 +254,7 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     labels: {
       "mail.host": "Address email is taken at",
       "mail.port": "Email port",
+      "mail.trusted_proxies": "Load balancers that name the writer",
     },
   },
   {
@@ -281,7 +282,7 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     title: "Encryption keys",
     labels: {
       "secrets.keys": "Keys",
-      "secrets.active_key_id": "Key that new secrets are sealed with",
+      "secrets.active_key_id": "Key this server signs in to the others with",
       "secrets.vault.address": "Vault’s address",
       "secrets.vault.ca_file": "Vault’s CA certificates",
       "secrets.vault.auth_mount": "Vault’s sign-in mount",
@@ -456,6 +457,11 @@ function entryWords(entry: unknown): string {
   return typeof id === "string" && id !== "" ? id : JSON.stringify(entry);
 }
 
+/** What a value is called where the file's own word for it says little, by its setting. */
+const CALLED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "store.objects.backend": { nats: "Inside the fleet", s3: "In an S3 bucket" },
+};
+
 /** A value of a setting in words. An `undefined` one is nobody's: the file doesn't give it. */
 export function settingWords(path: string, value: unknown): string {
   if (value === undefined || value === null) return "Not set";
@@ -463,6 +469,8 @@ export function settingWords(path: string, value: unknown): string {
   if (typeof value === "number") return amountWords(path, value);
   if (typeof value === "string") {
     if (value === "") return "Empty";
+    const called = CALLED[path]?.[value];
+    if (called) return called;
     if (value === REDACTED) return HIDDEN_VALUE;
     const seconds = settingUnit(path) === "duration" ? goSeconds(value) : null;
     return seconds === null ? value : fmtSetting(seconds);

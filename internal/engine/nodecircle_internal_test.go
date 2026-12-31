@@ -7,7 +7,6 @@ import (
 	"hash/fnv"
 	"maps"
 	"math/rand/v2"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/brokerleave"
 	"github.com/crewlet/crewlet/internal/brokerleave/brokerleavetest"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
@@ -259,7 +257,7 @@ func (f *trio) ends(id string, orderly bool) {
 func (f *trio) standsIn(id string, stopped bool) {
 	n, at := f.nodes[id], time.Now().UTC()
 	n.stands = newDownNode(id, id+":stand-in", id+":"+strconv.Itoa(n.boots), coord.NodeFailure{Error: "no such key", Version: "v1", Tries: 3,
-		Since: at, NextTry: at.Add(100 * time.Hour)}, awayTTL, nodestart.Beside(filepath.Join(f.t.TempDir(), "crewlet.db")), into(f.toldFleet).reach)
+		Since: at, NextTry: at.Add(100 * time.Hour)}, awayTTL, into(f.toldFleet).reach)
 	if stopped {
 		n.stands.stoppedBy(*whoStopped(ordered(id, "1", coord.AwayStop)))
 	}
@@ -705,7 +703,7 @@ func (f *trio) movesOn(n *trioNode) {
 				return
 			}
 			f.keepsLast(n, order.reason == coord.AwayStop)
-			if !order.hurried && !order.forced {
+			if !order.unjudged {
 				f.mayGo(n, order.reason == coord.AwayStop)
 			}
 		}()

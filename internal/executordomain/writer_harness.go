@@ -714,7 +714,8 @@ func (w harnessPlans) planHarness(ctx context.Context, c Call, from harnessPlann
 			storedStays[crowded] = true
 		}
 		noRoom[crowded] = true
-		losses.holds = losses.holds || planner.leftFor(planner.changes[crowded], executorkeep.LeftNoRoom).HoldsRemovals()
+		lost := planner.changes[crowded]
+		losses.holds = losses.holds || lost.Left(planner.leftFor(lost, executorkeep.LeftNoRoom), 0).Holds()
 		if len(noRoom)+len(storedStays) == marks {
 			return nil, HarnessFiles{}, fmt.Errorf("executordomain: planning %s's %s files: %q crowds the "+
 				"record again with nothing newly left out, so planning again would loop", from.snap.set.Handle,
@@ -1272,8 +1273,8 @@ func (p *harnessPlanner) loseFor(f executorkeep.FileChange, why executorkeep.Lef
 	if _, known := p.losses.files[f.Path]; known {
 		return
 	}
-	p.losses.files[f.Path] = executorkeep.LeftOut{Path: f.Path, Why: why, Size: size}
-	p.losses.holds = p.losses.holds || !f.Removed() && why.HoldsRemovals()
+	p.losses.files[f.Path] = f.Left(why, size)
+	p.losses.holds = p.losses.holds || !f.Removed() && f.Left(why, size).Holds()
 	p.losses.grew = true
 }
 
@@ -1450,7 +1451,7 @@ func (p *harnessPlanner) together(t HarnessTurn) {
 		for i, f := range p.leftOut.Files {
 			if f.Why == executorkeep.LeftRebuilt && at.Holds(f.Path) {
 				p.leftOut.Files[i].Why = why
-				if why.HoldsRemovals() && !p.losses.holds {
+				if p.leftOut.Files[i].Holds() && !p.losses.holds {
 					p.losses.holds, p.losses.grew = true, true
 				}
 			}
@@ -1628,8 +1629,12 @@ func (p *harnessPlanner) leave(path string, why executorkeep.LeftOutReason) {
 // leaveSized is leave of a file of size bytes, 0 for one not sized
 // ([executorkeep.LeftOut.Size]).
 func (p *harnessPlanner) leaveSized(path string, why executorkeep.LeftOutReason, size int64) {
-	p.leftOut.AddSized(path, why, size)
-	if p.stored(path) == nil {
+	kind, was := p.changes[path].Kind, p.stored(path)
+	if kind == "" && was != nil {
+		kind = was.Kind
+	}
+	p.leftOut.Name(executorkeep.FileChange{Path: path, Kind: kind}.Left(why, size))
+	if was == nil {
 		p.goneMark(path)
 	}
 }
@@ -1838,12 +1843,12 @@ func (p *harnessPlanner) overtaken(f executorkeep.FileChange, m executorkeep.Mer
 	if m.Content == nil {
 		p.leaveSized(f.Path, why, size)
 	} else {
-		p.leftOut.AddSized(f.Path, why, size)
+		p.leftOut.Name(f.Left(why, size))
 	}
 	if _, index := p.format(f.Format).(executorkeep.Index); m.OvertakenText && !index && !f.StateFile {
 		p.lostText[f.Path] = true
 	}
-	if m.OvertakenText && why.HoldsRemovals() && !p.losses.holds {
+	if m.OvertakenText && f.Left(why, size).Holds() && !p.losses.holds {
 		p.losses.holds, p.losses.grew = true, true
 	}
 }
@@ -2223,20 +2228,21 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 	return nil
 }
 
-// bound leaves out each planned file the set's bounds have no room for once
-// every removal has freed its own ([executorkeep.LeftOverSet]), filling in
-// [executorkeep.FileRank]'s order, each rank by path. A file with no room takes
-// that of stored files its harness never loads, then, where nothing writes it
-// again, of those a harness does ([executorkeep.WrittenAgain]), oldest first, the
-// ones the turn changed last, since a consolidation may rewrite every one, and each
-// named ([executorkeep.LeftEvicted]), where that makes room, as the harness's own
-// home ages. No other loaded file is displaced, nor one whose removal is held. OF THE
-// UNLOADED, one written since a late turn's filing goes last, and only for a file its
-// harness loads: in order the late one had come first. ANY OTHER FILE THE TURN CHANGED
-// KEEPS ITS STORED COPY'S ROOM until its own place, or a new file before it takes it
-// and the change is lost for a file with no room itself. Turn is the turn's changes.
+// bound leaves out each planned file the set's bounds have no room for once every
+// removal has freed its own ([executorkeep.LeftOverSet]), in [executorkeep.FileRank]'s
+// order, each rank by path, a skill whole or not at all ([executorkeep.KeptAsOne]). A file
+// with no room takes that of stored files its harness never loads, then, where nothing
+// writes it again, of those a harness does ([executorkeep.WrittenAgain]), oldest first, the
+// ones the turn changed last, since a consolidation may rewrite every one, and each named
+// ([executorkeep.LeftEvicted]), where that makes room, as the harness's own home ages. No
+// other loaded file is displaced, nor one whose removal is held. OF THE UNLOADED, one written
+// since a late turn's filing goes last, and only for a file its harness loads: in order the
+// late one had come first. ANY OTHER FILE THE TURN CHANGED KEEPS ITS STORED COPY'S ROOM until
+// its own place, or a new file before it takes it and the change is lost for a file with no
+// room itself. Turn is the turn's changes.
 func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
-	kept, stores, files, keyed := int64(0), int64(0), 0, 0
+	var set executorkeep.SetRoom
+	stores := int64(0)
 	removed := map[string]bool{}
 	for _, path := range p.removes {
 		removed[path] = true
@@ -2251,12 +2257,10 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	}
 	// room counts f, stored, toward the set's bounds, or where by is -1 no more.
 	room := func(f *HarnessFile, by int) {
-		files += by
 		if f.Binary {
 			stores += int64(by) * f.Size
-			return
 		}
-		kept, keyed = kept+int64(by)*f.KeptBytes, keyed+by*keyedOf(f.Entries)
+		set.Add(f.Kind, f.room(), by)
 	}
 	again := func(path string) bool { return executorkeep.WrittenAgain(p.kept, path) }
 	// since reports whether a turn filed after a late one wrote f, or a person did: BY
@@ -2296,57 +2300,59 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 	rewritten = append(rewritten, changedAgain...)
 	ranked := slices.Clone(p.puts)
 	slices.SortStableFunc(ranked, func(a, b plannedPut) int {
-		return executorkeep.FileRank(a.store != nil, again(a.path), a.unloaded) -
-			executorkeep.FileRank(b.store != nil, again(b.path), b.unloaded)
+		return executorkeep.FileRank(a.kind, a.store != nil, again(a.path), a.unloaded) -
+			executorkeep.FileRank(b.kind, b.store != nil, again(b.path), b.unloaded)
 	})
-	// over reports whether a file of cost and n keyed entries is past the
-	// set's bounds once displaced have gone: a store's cost against the stores'
-	// bound, a text file's against the text's.
-	over := func(cost int64, n int, displaced []HarnessFile, store bool) bool {
-		b, f, k := kept, files, keyed
-		for _, e := range displaced {
-			b, f, k = b-e.KeptBytes, f-1, k-keyedOf(e.Entries)
+	// over reports whether one, kept as one, is past the set's bounds once displaced have
+	// gone: a store's bytes against the stores' bound, all else against the set's.
+	over := func(one []plannedPut, displaced []HarnessFile) bool {
+		left := set
+		for i := range displaced {
+			left.Add(displaced[i].Kind, displaced[i].room(), -1)
 		}
-		if store {
-			return stores+cost > executorkeep.HarnessStoresMaxBytes || f+1 > executorkeep.HarnessSetMaxFiles
-		}
-		return b+cost > executorkeep.HarnessSetMaxBytes || f+1 > executorkeep.HarnessSetMaxFiles ||
-			k+n > executorkeep.HarnessSetMaxEntries
+		return slices.ContainsFunc(one, func(put plannedPut) bool {
+			if put.store != nil && stores+put.cost() > executorkeep.HarnessStoresMaxBytes ||
+				!left.Fits(put.kind, put.room()) {
+				return true
+			}
+			left.Add(put.kind, put.room(), 1)
+			return false
+		})
 	}
-	left := map[string]bool{}
-	for _, put := range ranked {
-		if left[put.path] {
-			continue // its room went to a file ranked before it
-		}
-		cost, store := put.cost(), put.store != nil
-		n := 0
-		for _, g := range put.entries {
-			for _, k := range g.Keys {
-				if k != "" {
-					n++
-				}
+	// counted counts the stored copies of one, or where by is -1 no more.
+	counted := func(one []plannedPut, by int) {
+		for _, put := range one {
+			if was := p.stored(put.path); was != nil {
+				room(was, by)
 			}
 		}
-		was := p.stored(put.path)
-		if was != nil {
-			room(was, -1)
+	}
+	left := map[string]bool{}
+	for _, one := range executorkeep.KeptAsOne(ranked, func(put plannedPut) (string, executorkeep.FileKind) {
+		return put.path, put.kind
+	}, func(path string) bool { return planned[path] || p.storedSkill(path) != nil }) {
+		first := one[0]
+		if left[first.path] {
+			continue // its room went to a file ranked before it
 		}
-		if over(cost, n, nil, store) {
+		store := first.store != nil
+		counted(one, -1)
+		if over(one, nil) {
 			// EVICTED ONLY WHERE THAT MAKES ROOM: a file past what every one
 			// it may displace frees stays out, and they all stay.
 			displaced := slices.Clone(evictable)
-			if !put.unloaded {
+			if !first.unloaded {
 				displaced = append(displaced, newer...)
 			}
-			if !put.unloaded && !again(put.path) {
+			if !first.unloaded && !again(first.path) {
 				displaced = append(displaced, rewritten...)
 			}
 			displaced = slices.DeleteFunc(displaced, func(f HarnessFile) bool { return left[f.Path] })
 			at := 1
-			for at < len(displaced) && over(cost, n, displaced[:at], store) {
+			for at < len(displaced) && over(one, displaced[:at]) {
 				at++
 			}
-			if at <= len(displaced) && !over(cost, n, displaced[:at], store) {
+			if at <= len(displaced) && !over(one, displaced[:at]) {
 				for _, f := range displaced[:at] {
 					room(&f, -1)
 					p.removes = append(p.removes, f.Path)
@@ -2356,40 +2362,59 @@ func (p *harnessPlanner) bound(turn []executorkeep.FileChange) {
 				}
 			}
 		}
-		if over(cost, n, nil, store) {
-			if was != nil {
-				room(was, 1)
-			}
+		if over(one, nil) {
+			counted(one, 1)
 			size := int64(0)
 			if store {
-				size = cost
+				size = first.cost()
 			}
-			p.lose(changes[put.path], executorkeep.LeftOverSet, size)
-			left[put.path] = true
+			for _, put := range one {
+				p.lose(changes[put.path], executorkeep.LeftOverSet, size)
+				left[put.path] = true
+			}
 			if store {
 				break // PLANNED AGAIN without it and what goes with it, whose room others have then
 			}
 			continue
 		}
 		if store {
-			stores, files = stores+cost, files+1
-		} else {
-			kept, files, keyed = kept+cost, files+1, keyed+n
+			stores += first.cost()
+		}
+		for _, put := range one {
+			set.Add(put.kind, put.room(), 1)
 		}
 	}
 	p.puts = slices.DeleteFunc(p.puts, func(put plannedPut) bool { return left[put.path] })
 }
 
-// keyedOf is how many of a file's entries are keyed: what the set's entry
-// bound counts.
-func keyedOf(entries []HarnessEntry) int {
-	n := 0
-	for _, e := range entries {
+// room is what f, stored, takes of its set's bounds: of its entries, the keyed.
+func (f *HarnessFile) room() executorkeep.Room {
+	if f.Binary {
+		return executorkeep.Room{Files: 1}
+	}
+	of := executorkeep.Room{Files: 1, Bytes: f.KeptBytes}
+	for _, e := range f.Entries {
 		if e.Key != "" {
-			n++
+			of.Entries++
 		}
 	}
-	return n
+	return of
+}
+
+// room is what the put takes of its set's bounds: of its entries, the keyed.
+func (put *plannedPut) room() executorkeep.Room {
+	if put.store != nil {
+		return executorkeep.Room{Files: 1}
+	}
+	of := executorkeep.Room{Files: 1, Bytes: put.cost()}
+	for _, g := range put.entries {
+		for _, k := range g.Keys {
+			if k != "" {
+				of.Entries++
+			}
+		}
+	}
+	return of
 }
 
 // finish applies the index rule: every file the set keeps after the change

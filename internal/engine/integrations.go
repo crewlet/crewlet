@@ -4,12 +4,13 @@ import (
 	"context"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 
 	"github.com/crewlet/crewlet/internal/setup"
+
+	"github.com/google/uuid"
 )
 
 // integrationDutyName is the fleet singleton the reconcile loop claims.
@@ -57,36 +58,12 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		return
 	}
 
-	// Each surface's pass, paired with the seam that removes the surface.
-	drop := e.disconnectors()
-	regs := make([]integration.Registration, 0, len(integration.Kinds))
-	converged := map[integration.Kind]bool{}
-	for _, pass := range e.setupPasses() {
-		converged[pass.Kind()] = true
-		regs = append(regs, integration.Registration{
-			Reconciler:   &passConverger{pass: pass, engine: e},
-			Disconnector: drop[pass.Kind()],
-		})
-	}
-	// TEARDOWN ONLY for a kind with no pass (none in this build): its block can
-	// still be disconnected, and with no registration that intent would sit on
-	// the fleet row for ever.
-	for _, kind := range integration.Kinds {
-		if converged[kind] {
-			continue
-		}
-		regs = append(regs, integration.Registration{
-			Only: kind, Disconnector: drop[kind],
-		})
-	}
-
 	worker, err := integration.New(integration.Options{
-		Registrations: regs,
+		Registrations: e.ownSurfaces(),
 		Connections:   e.connectionPasses,
 		Store:         store,
-		// Endpoint, SettledInterval and Configured read the
-		// applied revision per pass, never a value captured now: an apply can
-		// change it.
+		// Endpoint and SettledInterval read the applied revision per pass,
+		// never a value captured now: an apply can change it.
 		Endpoint: func() string {
 			// Empty where this node cannot say, which the worker reads as
 			// missing. The VENDORS' address, never the one a person reaches:
@@ -96,13 +73,7 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		// How long a converged surface is trusted: the only thing that finds
 		// access revoked by hand at the vendor, so a shortened interval must
 		// take effect at once.
-		SettledInterval: func() time.Duration {
-			company := e.Company()
-			if company == nil {
-				return 0
-			}
-			return company.Config.Integrations.CheckInterval()
-		},
+		SettledInterval: e.checkInterval,
 		ClaimDuty: integration.DutyFunc(
 			e.workerDuty(integrationDutyName, integrationDutyTTL)),
 		// THE ONE GUARD every writer at a surface takes, held by the worker
@@ -114,18 +85,6 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		// has moved past would converge vendors to a replaced revision, so its
 		// lease lapses to a peer holding the current one.
 		Admits: integration.AdmitsFunc(e.admits),
-		// What the document still declares, for the teardown-only surfaces
-		// that have no pass to answer it. See [integration.Options].Configured.
-		Configured: func(kind integration.Kind) bool {
-			company := e.Company()
-			if company == nil {
-				// No active revision is a node that cannot say, not "declares
-				// nothing": forgetting every row on it would delete the
-				// fleet's status during a boot.
-				return true
-			}
-			return company.Config.DeclaresIntegration(kind.String())
-		},
 	})
 	if err != nil {
 		// NOT FATAL: the company still runs every seat, and the loop is only
@@ -141,19 +100,22 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 	worker.Start(context.WithoutCancel(ctx))
 }
 
-// Converges reports whether a reconcile pass converges this surface: this
-// build's own, read from [Engine.setupPasses] rather than the runner, which is
-// nil on a node with no coordination store, or one of the company's connections
-// to an installed module. It tells a surface awaiting its first report from one
-// that will never get one.
-func (e *Engine) Converges(kind integration.Kind) bool {
-	for _, pass := range e.setupPasses() {
-		if pass.Kind() == kind {
-			return true
-		}
+// checkInterval is how long the applied revision trusts a converged surface, 0 where
+// there is none yet.
+func (e *Engine) checkInterval() time.Duration {
+	company := e.Company()
+	if company == nil {
+		return 0
 	}
-	_, connected := e.connectionPass(kind)
-	return connected
+	return company.Config.Integrations.CheckInterval()
+}
+
+// NextLook is when the loop looks at an integration again that a pass left as state: the
+// company's own interval and a grant's lapse count, whoever ran that pass, a node without
+// a loop included.
+func (e *Engine) NextLook(state integration.State, now time.Time) time.Time {
+	schedule := integration.Schedule{Settled: e.checkInterval()}.WithDefaults()
+	return integration.DueAt(now, schedule.Next(state.Report, state.Attempts), e.lapse(state.Kind, now))
 }
 
 // Integrations exposes the reconcile loop, exported as [Engine.Maintenance]
@@ -198,12 +160,6 @@ func (e *Engine) stopIntegrations() {
 	}
 }
 
-// confluenceBaseURL is the REST base this node reads the wiki on, resolved
-// ([config.Confluence.ResolvedBaseURL]).
-func confluenceBaseURL(cfg *config.Confluence, env *config.Resolver) string {
-	return cfg.ResolvedBaseURL(env.Value)
-}
-
 // passConverger runs a [setup.Pass] as the loop's reconciler, so the loop and
 // the dashboard's button run ONE implementation per surface and cannot
 // disagree about its state. It supplies the sink and the webhook base
@@ -215,16 +171,19 @@ type passConverger struct {
 
 func (c *passConverger) Kind() integration.Kind { return c.pass.Kind() }
 
-// DueBy is when the kind's next pass is due at the latest, on the loop's own
-// clock now: as long from now as the fleet's time leaves before its earliest
-// live grant leaves an agent's credential ([seataccess.NextExpiry]), so a
-// grant never outlives its expiry waiting for the settled interval.
-func (c *passConverger) DueBy(now time.Time) time.Time {
-	company := c.engine.Company()
+// DueBy is when the kind's next pass is due at the latest ([Engine.lapse]).
+func (c *passConverger) DueBy(now time.Time) time.Time { return c.engine.lapse(c.pass.Kind(), now) }
+
+// lapse is when something of kind's lapses next, on the caller's own clock now: as long
+// from now as the fleet's time leaves before its earliest live grant leaves an agent's
+// credential ([seataccess.NextExpiry]), so a grant never outlives its expiry waiting for
+// the settled interval. Zero is nothing.
+func (e *Engine) lapse(kind integration.Kind, now time.Time) time.Time {
+	company := e.Company()
 	if company == nil {
 		return time.Time{}
 	}
-	due, ok := seataccess.NextExpiry(company.Config, c.pass.Kind(), c.engine.FleetTime())
+	due, ok := seataccess.NextExpiry(company.Config, kind, e.FleetTime())
 	if !ok {
 		return time.Time{}
 	}
@@ -238,7 +197,7 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 	// integration status on its way out. Checked here, the one frame the loop
 	// reaches every [setup.Pass] through, and in [setup.Runner.Execute] for
 	// the dashboard's; each vendor's own Reconcile checks too (its conformance
-	// harness drives it). The passes in setuppass.go carry none: seven copies
+	// harness drives it). The passes themselves carry none: a copy each
 	// of a rule with two homes.
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -266,38 +225,12 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 	// claim is NOT reentrant, so it would answer not-held on every tick, while
 	// the coord lease IS reentrant for its owner, which makes the mistake easy.
 	// ctx is the guard's, bounded by [setup.PassDeadline] inside the lease.
-	findings, err := c.pass.Run(ctx, setup.PassInput{
+	return c.engine.SetupRunner().Converge(ctx, c.pass, setup.PassInput{
 		Sink:           sink,
 		By:             loopActor(),
 		WebhookBase:    c.engine.webhookBase,
 		WebhookBaseKey: c.engine.webhookBaseKey,
-	})
-	if err != nil {
-		return nil, err
-	}
-	// AND WHAT THIS NODE'S WIRING COULD NOT RESOLVE, which no vendor pass
-	// sees: a seat's tracker account, read with the seat's own
-	// credential by the engine. This visit is the retry
-	// ([Engine.resolveRouting]), and the finding keeps the visits coming and
-	// the card from reading ready over a seat that receives nothing.
-	return append(findings,
-		c.engine.resolveRouting(ctx, c.pass.Kind(), reported(findings))...), nil
-}
-
-// reported is the set of seats the surface's own pass already said something
-// about. ONE CAUSE, ONE FINDING: the pass and this node's wiring resolve the
-// same seats with the same credential, so one failed lookup would be two
-// findings disagreeing about who acts (an admin, or the engine). The pass's
-// wins, carrying the vendor's words; the wiring adds only the seats it said
-// nothing about.
-func reported(findings []integration.Finding) map[string]bool {
-	seen := make(map[string]bool, len(findings))
-	for _, f := range findings {
-		if f.Subject != "" {
-			seen[f.Subject] = true
-		}
-	}
-	return seen
+	}, uuid.NewString())
 }
 
 // loopActor is who the loop's writes are attributed to, so an audit row says a

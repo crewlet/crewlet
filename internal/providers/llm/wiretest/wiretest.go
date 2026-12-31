@@ -48,10 +48,12 @@ type Request struct {
 	// System is its system prompt, wherever its API carries one.
 	System string
 	// Prompts, Answers and Results are what the person's side said, what the
-	// model answered in words, and what its calls brought back, each in order.
+	// model answered in words, and what its calls brought back, "" too, each in order.
 	Prompts, Answers, Results []string
 	// Failed is how many of Results are marked an error, as only Messages marks one.
 	Failed int
+	// worked is how many of Results came before each of Prompts.
+	worked []int
 	// Tools is what the request offers.
 	Tools []Tool
 	// Body is the request as sent.
@@ -66,6 +68,17 @@ func (r Request) Answered(words string) bool { return says(r.Answers, words) }
 
 // Brought reports whether a call's result says words.
 func (r Request) Brought(words string) bool { return says(r.Results, words) }
+
+// Since is how many of its Results came after the first prompt that says words: one whose
+// conversation goes on from another's holds that one's before it. All, where none says them.
+func (r Request) Since(words string) int {
+	for i, text := range r.Prompts {
+		if strings.Contains(text, words) {
+			return len(r.Results) - r.worked[i]
+		}
+	}
+	return len(r.Results)
+}
 
 // Holds reports whether the request holds words anywhere, wherever its harness
 // put them: words JSON writes as they are.
@@ -185,6 +198,34 @@ func (t Tool) Run(command string) Call {
 	})
 }
 
+// Leave is a call of t, a shell, that leaves command running beside its caller, to be
+// told of its end where t takes that too: by whatever argument t has for it, and by an
+// `&` where it has none, the output closed, which the call would else wait for.
+func (t Tool) Leave(command string) Call {
+	left := map[string]any{} // by the argument's plain name
+	for name, property := range t.Schema.Properties {
+		switch argument := plain(name); argument {
+		case "background", "runinbackground", "isbackground":
+			left[argument] = true
+		case "waitmsbeforeasync", "yieldtimems", "blockuntilms":
+			left[argument] = 500
+		case "mode":
+			if slices.Contains(property.Enum, any("async")) {
+				left[argument] = "async"
+			}
+		}
+	}
+	if len(left) == 0 {
+		command = "{ " + command + "; } < /dev/null > /dev/null 2>&1 &"
+	}
+	left["command"], left["cmd"], left["commandline"] = command, command, command
+	left["notifyoncomplete"], left["description"] = true, "left running"
+	return t.with(func(argument string) (any, bool) {
+		value, ok := left[argument]
+		return value, ok
+	})
+}
+
 // with is a call of t with the value given has for each argument, by the
 // argument's plain name, and each other one t requires at its type's plainest.
 func (t Tool) with(given func(argument string) (any, bool)) Call {
@@ -261,9 +302,11 @@ type Reply struct {
 	Broken bool
 	// Cut is a reply that ends at its length limit, as its API says it.
 	Cut bool
-	// Late is how long the provider takes over the reply, none where its client goes
-	// first ([Asked.Gone]). Other requests are answered meanwhile.
-	Late time.Duration
+	// Late is how long the provider takes over the reply, and Until holds it back before
+	// that until it returns, handed its client's context: none is given where its client
+	// goes first ([Asked.Gone]). Other requests are answered meanwhile.
+	Late  time.Duration
+	Until func(context.Context)
 }
 
 // Refusal is a provider refusing a request: the status, and the body as sent.
@@ -329,20 +372,25 @@ func (s *Server) answer(ctx context.Context, r Request) (Reply, bool) {
 	reply, n := s.reply(r), len(s.asked)
 	s.asked = append(s.asked, Asked{Request: r, Reply: reply})
 	s.mu.Unlock()
-	if reply.Late == 0 {
+	if reply.Late == 0 && reply.Until == nil {
 		return reply, true
+	}
+	if reply.Until != nil {
+		reply.Until(ctx)
 	}
 	late := time.NewTimer(reply.Late) //fixedwait:simulated a provider slow over its reply
 	defer late.Stop()
 	select {
 	case <-late.C:
-		return reply, true
 	case <-ctx.Done():
-		s.mu.Lock()
-		s.asked[n].Gone = true
-		s.mu.Unlock()
-		return reply, false
 	}
+	if ctx.Err() == nil {
+		return reply, true
+	}
+	s.mu.Lock()
+	s.asked[n].Gone = true
+	s.mu.Unlock()
+	return reply, false
 }
 
 // refuse answers a request the server knows nothing of. One for a WebSocket is

@@ -712,7 +712,7 @@ func TestFleetHealthSaysWhichNodesTakeNoWorkAndWhy(t *testing.T) {
 		{Node: "node-b", Boot: "node-b:1", Reason: coord.AwayDrain, State: coord.AwayDraining, By: "ada", ByKind: iam.ActorHuman,
 			Since: at, InFlight: 2, Until: now.DeadlineIn(time.Hour)},
 		failedNode("node-c", "no such key", at, now),
-		{Node: "node-d", Boot: "node-d:1", Reason: coord.AwayRestart, State: coord.AwayGone, Mode: "maintenance", Since: at,
+		{Node: "node-d", Boot: "node-d:1", Reason: coord.AwayRestart, State: coord.AwayGone, Since: at,
 			Until: now.DeadlineIn(-time.Hour)},
 		{Node: "node-e", Boot: "node-e:1", Reason: coord.AwayStop, State: coord.AwayDraining, Since: at,
 			Until: now.DeadlineIn(-time.Hour)},
@@ -753,7 +753,7 @@ func TestFleetHealthSaysWhichNodesTakeNoWorkAndWhy(t *testing.T) {
 	const fails = `{"failed":{"error":"no such key","next_try":"2026-03-04T05:07:07Z","since":"2026-03-04T05:06:07Z",` +
 		`"tries":6,"version":"v0.2.0"},"id":"node-c","in_flight":0,"overdue":false,"reason":"restart",` +
 		`"since":"2026-03-04T05:06:07Z","state":"failed"}`
-	const late = `{"id":"node-d","in_flight":0,"mode":"maintenance","overdue":true,"reason":"restart",` +
+	const late = `{"id":"node-d","in_flight":0,"overdue":true,"reason":"restart",` +
 		`"since":"2026-03-04T05:06:07Z","state":"gone"}`
 	const stopped = `{"by":"ada","id":"node-f","in_flight":0,"overdue":false,"reason":"stop",` +
 		`"since":"2026-03-04T05:06:07Z","state":"stopped"}`
@@ -970,13 +970,10 @@ func TestASeatGrantAdmitsOnlyItsGrantedSeats(t *testing.T) {
 		t.Fatalf("the registry holds human-only %v, want code_report_check among them", humanOnly)
 	}
 	slices.Sort(humanOnly)
-	// AND THE GROWTH TOOLS, which neither seat's role carries a lane for.
-	unheld := slices.Sorted(slices.Values(append(slices.Clone(humanOnly),
-		growthReadTool, growthOperateTool, growthSpendTool, growthAdminTool)))
-	if got := builtin.Withheld(asSeat("sre"), deps.Authorize, snapshot); !slices.Equal(got, unheld) {
-		t.Errorf("the granted seat is withheld %v, want the human-only and growth %v alone", got, unheld)
+	if got := builtin.Withheld(asSeat("sre"), deps.Authorize, snapshot); !slices.Equal(got, humanOnly) {
+		t.Errorf("the granted seat is withheld %v, want the human-only %v alone", got, humanOnly)
 	}
-	want := slices.Sorted(slices.Values(append(slices.Clone(health), unheld...)))
+	want := slices.Sorted(slices.Values(append(slices.Clone(health), humanOnly...)))
 	if got := builtin.Withheld(asSeat("dev"), deps.Authorize, snapshot); !slices.Equal(got, want) {
 		t.Errorf("the ungranted seat is withheld %v, want exactly the health tools and the human-only %v",
 			got, want)

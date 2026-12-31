@@ -23,7 +23,7 @@ func (n *node) linearizable() *gitlet.Reader {
 		n.t.Fatalf("build the read index: %v", err)
 	}
 	authority, err := statelog.NewReader(statelog.ReaderDeps{
-		Domain: gitlet.Domain{}, Spec: gitlet.Domain{}.Stream(), Mode: statelog.ModeNormal,
+		Domain: gitlet.Domain{}, Spec: gitlet.Domain{}.Stream(),
 		DB: n.db, Index: index, Waiter: n.waiter,
 		Health: func() (statelog.Health, error) {
 			at := n.waiter.Reached()

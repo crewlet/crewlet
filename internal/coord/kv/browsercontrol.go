@@ -218,14 +218,14 @@ func (s *Store) AnswerBrowserControl(ctx context.Context, launch uuid.UUID, owne
 }
 
 // endedAt answers an end that wrote launch's tombstone at revision, read back
-// from the leader by that revision, as a claim reads back its start
+// from the leader and held to that revision, as a claim reads back its start
 // ([Store.claimedAt]): the stamp on it is the end's instant.
 func (s *Store) endedAt(ctx context.Context, launch uuid.UUID, revision uint64) (coord.BrowserControl, bool,
 	error) {
 
 	resource := coord.BrowserControlResource(launch)
 	l := s.laneFor(resource)
-	kve, err := l.read.since(ctx, encodeResource(resource), revision)
+	kve, err := l.read.last(ctx, encodeResource(resource))
 	switch {
 	case errors.Is(err, jetstream.ErrKeyNotFound) || err == nil && kve.Revision() != revision:
 		// A later take replaced the tombstone already, carrying its end.

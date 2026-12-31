@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -282,13 +283,27 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, stepUp}},
 		{"readmitting a node", "POST", "/worklet/retention/readmit/n1?confirm=n1", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, stepUp}},
-		// ADMITTED AS A 400: no node named.
-		{"retiring a node", "POST", "/worklet/retention/retire", "",
+		// ADMITTED AS A 400: the node isn't named twice.
+		{"removing a node for good", "POST", "/fleet/remove/n1", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"what removing a node comes to", "POST", "/fleet/remove/n1?dry_run=true", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		{"having a removed node back", "POST", "/fleet/readmit/n1", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		// ADMITTED AS A 400: no store is named.
+		{"giving up an object store", "POST", "/objects/give-up", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"what giving one up comes to", "POST", "/objects/give-up?dry_run=true&store=nats", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
 		{"the value a reanchor must echo", "GET",
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
 		{"re-anchoring a log", "POST", "/worklet/retention/reanchor", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"the snapshot a node would go back to", "GET",
+			"/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
+		{"going back to a node's own snapshot", "POST", "/worklet/retention/adopt-snapshot", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 		// THE RECORDS NO NODE COULD READ are the deployment's to read,
 		// whatever app a caller holds: a read, so a stale proof is served.
@@ -494,6 +509,10 @@ func (postureReads) Reads(context.Context, []string) (map[string][]string, error
 	return map[string][]string{}, nil
 }
 
+func (postureReads) SetupKeys(context.Context, []string) (map[string]connection.Setup, error) {
+	return nil, nil
+}
+
 func (postureReads) Reload(context.Context, string, iam.Actor, string) (configapi.Applied, error) {
 	return configapi.Applied{}, errors.New("posture matrix: nothing reads a secret here")
 }
@@ -509,7 +528,7 @@ func postureSecrets(t *testing.T) *secretsapi.Service {
 		t.Fatalf("NewCipher: %v", err)
 	}
 	svc, err := secretsapi.New(secretsapi.Options{Clock: fleettime.New(nil, nil),
-		Fleet: coordmemory.NewFleet(), Cipher: cipher, ActiveKeyID: "k1",
+		Fleet: coordmemory.NewFleet(), Cipher: cipher,
 		Config: postureReads{},
 	})
 	if err != nil {

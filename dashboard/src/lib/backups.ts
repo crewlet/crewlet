@@ -336,12 +336,16 @@ export function takenBytes(manifest: TakenBackup): number {
 const FLEET_REFUSALS = new Map<string, string>([
   ["objects_unreachable", "The object store did not answer for the company's files."],
   [
+    "objects_moved",
+    "The company's files began to move to another object store while the backup was taken; take the backup again.",
+  ],
+  [
     "record_unreadable",
     "A log this backup replays holds a record a newer build wrote; take the backup from a node running that build.",
   ],
   [
     "record_unverified",
-    "A log this backup replays holds a record signed under a key this node does not hold; add the key to its secrets.keys and restart it, or take the backup from a node that holds it.",
+    "A log this backup replays holds a record signed under a key this node does not hold; take the backup from a node that holds it.",
   ],
   [
     "log_recreated",

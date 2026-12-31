@@ -42,20 +42,20 @@ function addressShown(text: string) {
 }
 
 const users = {
-  integration: "google_play",
+  integration: "acme_shop",
   place: "users",
   root: "home",
-  path: "developers/users-and-permissions",
+  path: "users",
   declared: true,
-  label: ["Play Console", "Users and permissions"],
-  url: "https://play.google.com/console/developers/users-and-permissions",
-  host: "play.google.com",
+  label: ["Shop console", "Users and permissions"],
+  url: "https://console.shop.example.com/users",
+  host: "console.shop.example.com",
 };
 
 test("a vendor page opens only in a new tab, named in the vendor's words with its host", () => {
   draw({ type: "open_outside", open_outside: users });
-  expect(screen.getByText("Play Console › Users and permissions")).toBeTruthy();
-  expect(addressShown("play.google.com/console/developers/users-and-permissions")).toBeTruthy();
+  expect(screen.getByText("Shop console › Users and permissions")).toBeTruthy();
+  expect(addressShown("console.shop.example.com/users")).toBeTruthy();
   expect(screen.queryByText(/^Page at /)).toBeNull();
   const open = screen.getByRole("link", { name: /Open in new tab/ });
   expect(open.getAttribute("href")).toBe(users.url);
@@ -67,8 +67,8 @@ test("a vendor page opens only in a new tab, named in the vendor's words with it
 
 test("an address that is not https at the host the card names opens nothing", () => {
   for (const url of [
-    "http://play.google.com/console",
-    "https://play.google.com.evil.example/console",
+    "http://console.shop.example.com/console",
+    "https://console.shop.example.com.evil.example/console",
     "javascript:alert(1)",
   ]) {
     draw({ type: "open_outside", open_outside: { ...users, url } });
@@ -97,16 +97,16 @@ test("a composed page is marked as a page at its host, with the whole path shown
 
 test("a declared query is opened but never shown as the page's address", () => {
   const console = {
-    integration: "google_cloud",
+    integration: "cloud",
     root: "console",
     path: "apis/library",
     declared: false,
-    label: ["Google Cloud console", "acme-prod", "apis", "library"],
-    url: "https://console.cloud.google.com/apis/library?project=acme-prod",
-    host: "console.cloud.google.com",
+    label: ["Acme Cloud console", "acme-prod", "apis", "library"],
+    url: "https://console.cloud.example/apis/library?project=acme-prod",
+    host: "console.cloud.example",
   };
   draw({ type: "open_outside", open_outside: console });
-  expect(addressShown("console.cloud.google.com/apis/library")).toBeTruthy();
+  expect(addressShown("console.cloud.example/apis/library")).toBeTruthy();
   expect(screen.queryByText(/project=/)).toBeNull();
   expect(screen.getByRole("link", { name: /Open in new tab/ }).getAttribute("href")).toBe(
     console.url,

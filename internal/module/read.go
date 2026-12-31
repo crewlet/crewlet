@@ -61,12 +61,14 @@ type reader struct {
 	problems []Problem
 
 	// file is the product's it reads, whose module's own reader is base. products are
-	// the names of its products that a module's own file has, and askedToo is that one of
-	// them has the program asked something.
-	file     string
-	base     *reader
-	products []named
-	askedToo bool
+	// the names of its products that a module's own file has, askedToo is that one of them
+	// has the program asked something, and peopleToo that one's events name the people whom
+	// the module knows.
+	file      string
+	base      *reader
+	products  []named
+	askedToo  bool
+	peopleToo bool
 
 	// values is every value a place can name, by whose it is ([reader.declareAll]).
 	values map[half]map[string]*held
@@ -99,6 +101,10 @@ type reader struct {
 	hosts []at
 	auths []at
 	tools []at
+
+	// hostsSaid is that the file has a list of hosts, and hostRefused that an entry of it
+	// was refused, so that a request's host may be the one.
+	hostsSaid, hostRefused bool
 
 	// accounts are the places that name an account, addressed those that
 	// name the agent a delivery's address is of, and proof the webhook's.
@@ -452,4 +458,23 @@ func (a at) isMapping() bool {
 func (a at) unquoted() bool {
 	n := a.node
 	return n.Kind == yaml.MappingNode && n.Style&yaml.FlowStyle != 0 && len(n.Content) == 2 && n.Content[1].Tag == "!!null"
+}
+
+// lostQuotes is a place that stands without its quotes where a mapping may, as
+// `text: {args.words}` does in a JSON body: a mapping of `args.words` to nothing, which would
+// go out as an object. A key that is meant so is written with its null.
+func (a at) lostQuotes() (string, bool) {
+	if !a.unquoted() || a.node.Content[1].Value != "" {
+		return "", false
+	}
+	place := a.node.Content[0].Value
+	return place, strings.Contains(place, ".")
+}
+
+// onLine is a, said to stand on another line of the file. Zero leaves it where it is.
+func (a at) onLine(line int) at {
+	if line > 0 {
+		a.node = &yaml.Node{Line: line}
+	}
+	return a
 }

@@ -21,11 +21,14 @@ import (
 
 func on() *bool { v := true; return &v }
 
-// playWords are a fixed-level vendor's words, as its catalog hands them.
-var playWords = capability.Words{Levels: []seataccess.Level{
-	{ID: "read", Name: "Read", Note: "Reads servers."},
-	{ID: "operate", Name: "Operate", Note: "Everything Read does, plus halting a rollout."},
-	{ID: "administer", Name: "Administer", Note: "Everything Operate does, plus creating servers."},
+// robotsDigest is the package the robots are installed from.
+const robotsDigest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+
+// robotsWords are the robots' levels, as their catalog hands them.
+var robotsWords = capability.Words{Fixed: []seataccess.Level{
+	{ID: "view", Name: "View", Note: "Reads projects."},
+	{ID: "build", Name: "Build", Note: "Everything View does, plus starting a build."},
+	{ID: "admin", Name: "Admin", Note: "Everything Build does, plus managing members."},
 }}
 
 // hubOffers is a code hub whose module gives each agent an app, with the four
@@ -36,33 +39,41 @@ var hubOffers = func() string {
 		"      workflows: {label: Workflows, only: write}\n" + moduletest.Hub[to:]
 }()
 
-// company is one with a code hub, Google Play and Google Cloud connected and an
+// company is one with a code hub, robots and SSH connected and an
 // SRE seat on at the first two.
 func company() *config.Company {
 	c := &config.Company{
 		Name:     "Example",
 		Mission:  "Ship it.",
 		Policies: []string{"Only the SRE operates production.", "Every change is reviewed."},
-		Modules:  map[string]config.Module{"hub": {Source: "ghcr.io/acme/crewlet-hub", Version: "1.0.0", Digest: moduletest.Digest}},
+		Modules: map[string]config.Module{"hub": {Source: "ghcr.io/acme/crewlet-hub", Version: "1.0.0", Digest: moduletest.Digest},
+			"robots": {Source: "ghcr.io/acme/crewlet-robots", Version: "1.0.0", Digest: robotsDigest}},
 		Integrations: config.Integrations{
-			GooglePlay: &config.GooglePlay{}, GoogleCloud: &config.GoogleCloud{},
-			Connections: map[string]config.Connection{"hub": {}},
+			SSH:         &config.SSH{},
+			Connections: map[string]config.Connection{"hub": {}, "robots": {}},
 		},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{
-				GooglePlay: &config.RoleGooglePlay{Enabled: on(), Level: "operate"},
 				Connections: map[string]config.RoleConnection{"hub": {Enabled: on(), Scope: []string{"acme/web", "acme/api"},
 					Permissions: map[string]config.PermissionLevel{
 						"contents": config.PermissionWrite, "checks": config.PermissionRead, "statuses": config.PermissionRead,
-					}}},
+					}},
+					"robots": {Enabled: on(), Level: "build"}},
 			},
 		}},
 	}
-	if err := c.AttachModules(context.Background(), moduletest.Packages{moduletest.Digest: hubOffers}); err != nil {
+	if err := c.AttachModules(context.Background(), moduletest.Packages{moduletest.Digest: hubOffers, robotsDigest: moduletest.Robots}); err != nil {
 		panic(err)
 	}
 	return c
+}
+
+// atLevel puts the SRE of c at level on the robots.
+func atLevel(c *config.Company, level string) {
+	part := c.Roles[0].Integrations.Connections["robots"]
+	part.Level = level
+	c.Roles[0].Integrations.Connections["robots"] = part
 }
 
 // narrowed has the SRE of c work in repos alone at the hub.
@@ -80,26 +91,42 @@ func input(c *config.Company) capability.Input {
 		Observed: map[seataccess.Lane]seataccess.Observed{
 			"hub": {Exists: true, Enabled: true,
 				Ceiling: seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead}},
-			seataccess.LaneGooglePlay: {Exists: true, Enabled: true,
-				Credential: &seataccess.Credential{Variable: "PLAY_SEAT_SRE", MintedAt: time.Unix(1, 0)}},
+			"robots": {Exists: true, Enabled: true,
+				Credential: &seataccess.Credential{Variable: "ROBOTS_SEAT_SRE", MintedAt: time.Unix(1, 0)}},
 		},
 		Words: map[seataccess.Lane]capability.Words{
-			seataccess.LaneGooglePlay: playWords,
+			"robots": robotsWords,
 		},
 		Tools: []capability.ToolServer{{Server: "sentry", Allow: []string{"list_issues"},
 			Approve: []string{"resolve_issue"}}},
 	}
 }
 
+// A LEVEL ITS VENDOR DOES NOT LIST NOW IS READ BY THE NAME IT HAD LAST: an offer has it apart
+// from the levels it lists, and an agent's snapshot is worded from both.
+//
+// Mutation: word an offer by what it lists alone, and the id is all there is to read.
+func TestALevelNoLongerListedKeepsItsName(t *testing.T) {
+	t.Parallel()
+	in := input(company())
+	atLevel(in.Company, "r7")
+	in.Words["robots"] = capability.OfferedWords(in.Company, "robots", seataccess.Options{Lane: "robots",
+		UnlistedLevels: []seataccess.Level{{ID: "r7", Name: "Release manager", Note: "It ships."}}})
+	robots := capability.Take(in).Integrations[1]
+	if robots.Level != "r7" || robots.LevelName != "Release manager" || robots.LevelNote != "It ships." {
+		t.Errorf("the level reads %q, %q, %q", robots.Level, robots.LevelName, robots.LevelNote)
+	}
+}
+
 func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	t.Parallel()
 	s := capability.Take(input(company()))
-	if len(s.Integrations) != 2 || s.Integrations[0].Lane != "google_play" || s.Integrations[1].Lane != "hub" {
-		t.Fatalf("integrations = %+v, want play then the hub", s.Integrations)
+	if len(s.Integrations) != 2 || s.Integrations[0].Lane != "hub" || s.Integrations[1].Lane != "robots" {
+		t.Fatalf("integrations = %+v, want the hub then the robots", s.Integrations)
 	}
-	play, hub := s.Integrations[0], s.Integrations[1]
-	if !play.On || play.Level != "operate" || play.LevelName != "Operate" || play.LevelNote == "" {
-		t.Errorf("google play = %+v", play)
+	hub, robots := s.Integrations[0], s.Integrations[1]
+	if !robots.On || robots.Level != "build" || robots.LevelName != "Build" || robots.LevelNote == "" {
+		t.Errorf("robots = %+v", robots)
 	}
 	if hub.Pending != "statuses:read" || hub.Permissions["statuses"] != "" || hub.Permissions["contents"] != "write" {
 		t.Errorf("hub = %+v, want statuses pending and not in effect", hub)
@@ -107,22 +134,22 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	if !slices.Equal(hub.Scope, []string{"acme/api", "acme/web"}) {
 		t.Errorf("hub scope = %v, want sorted", hub.Scope)
 	}
-	if !slices.Equal(s.NotGranted, []string{"google_cloud"}) {
+	if !slices.Equal(s.NotGranted, []string{"ssh"}) {
 		t.Errorf("not granted = %v", s.NotGranted)
 	}
 	text := capability.YourAccess(s, nil)
 	for _, want := range []string{
 		"## Your access",
 		"Crewlet holds each to the grant an administrator sets for you, whatever a vendor's own settings say",
-		"- Google Play: Operate. Everything Read does, plus halting a rollout. Your Crewlet grant " +
-			"sets this; an administrator changes it under Settings, Integrations, Google Play, Agents.",
+		"- Acme Robots: Build. Everything View does, plus starting a build. Your Crewlet grant " +
+			"sets this; an administrator changes it under Company › Integrations › Acme Robots › Agents.",
 		"- Acme Hub (acme/api, acme/web): Checks Read-only, Contents Read and write.",
 		"Requested in your Crewlet grant and not in effect yet, until an owner " +
 			"accepts the app's new permissions at Acme Hub: Commit statuses Read-only.",
 		"Not in your Crewlet grant: Workflows. Your Crewlet grant sets this; an administrator " +
-			"changes it under Settings, Integrations, Acme Hub, Agents.",
-		"- Not in your Crewlet grant: Google Cloud. An administrator grants an integration under " +
-			"Settings, Integrations, then its Agents tab.",
+			"changes it under Company › Integrations › Acme Hub › Agents.",
+		"- Not in your Crewlet grant: SSH. An administrator grants an integration under " +
+			"Company › Integrations, then the integration's Agents tab.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Your access lacks %q:\n%s", want, text)
@@ -145,7 +172,7 @@ func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
 		"statuses": config.PermissionRead, "workflows": config.PermissionWrite}
 	in.Observed["hub"] = hub
 	held := capability.Take(in)
-	if got := held.Integrations[1].AppHolds; !maps.Equal(got, map[string]string{"checks": "read", "workflows": "write"}) {
+	if got := held.Integrations[0].AppHolds; !maps.Equal(got, map[string]string{"checks": "read", "workflows": "write"}) {
 		t.Fatalf("app holds = %v, want checks read-only and workflows", got)
 	}
 	if text := capability.YourAccess(held, nil); !strings.Contains(text,
@@ -260,11 +287,11 @@ func TestYourAccessIsByteStableWhileAccessIs(t *testing.T) {
 			narrowed(c, "acme/api", "acme/web", "acme/api")
 		},
 		func(_ *config.Company, in *capability.Input) {
-			play := in.Observed[seataccess.LaneGooglePlay]
-			play.Credential = &seataccess.Credential{Variable: "PLAY_SEAT_SRE", MintedAt: time.Unix(9_999, 0)}
-			play.CreatedAt, play.ChangedByHandAt = time.Unix(5, 0), time.Unix(6, 0)
-			play.Retired = []seataccess.Retired{{Label: "old-token", Since: time.Unix(2, 0)}}
-			in.Observed[seataccess.LaneGooglePlay] = play
+			robots := in.Observed["robots"]
+			robots.Credential = &seataccess.Credential{Variable: "ROBOTS_SEAT_SRE", MintedAt: time.Unix(9_999, 0)}
+			robots.CreatedAt, robots.ChangedByHandAt = time.Unix(5, 0), time.Unix(6, 0)
+			robots.Retired = []seataccess.Retired{{Label: "old-token", Since: time.Unix(2, 0)}}
+			in.Observed["robots"] = robots
 		},
 	}
 	for i, change := range same {
@@ -277,7 +304,7 @@ func TestYourAccessIsByteStableWhileAccessIs(t *testing.T) {
 		}
 	}
 	c := company()
-	c.Roles[0].Integrations.GooglePlay.Level = "administer"
+	atLevel(c, "admin")
 	moved := capability.Take(input(c))
 	if moved.Digest() == base.Digest() || capability.YourAccess(moved, nil) == capability.YourAccess(base, nil) {
 		t.Errorf("a level change left the digest and the section as they were")
@@ -315,8 +342,8 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 			return "${" + s + "}"
 		}
 		c := company()
-		c.Integrations.GoogleCloud.Provisioning = &config.GoogleCloudProvisioning{FederationKey: plant()}
-		c.Integrations.Jira = &config.Jira{WebhookSecret: ref()}
+		c.Integrations.SSH.Provisioning = &config.SSHProvisioning{CertificateAuthority: plant()}
+		c.Integrations.Connections = map[string]config.Connection{"desk": {Settings: map[string]any{"key": ref()}}}
 		c.SkillVariables = map[string]string{"TOKEN": plant()}
 		c.MCPServers = []config.MCPServer{{Name: "sentry", Env: map[string]string{"KEY": plant()},
 			Headers: map[string]string{"Authorization": ref()}}}
@@ -329,10 +356,10 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 		c.Roles[0].Sandbox = &config.RoleSandbox{Env: map[string]string{"X": plant()},
 			Setup: []config.SandboxSetupStep{{Name: "sre-tools", Files: map[string]string{"/a": plant()}}}}
 		in := input(c)
-		play := in.Observed[seataccess.LaneGooglePlay]
-		play.Credential = &seataccess.Credential{Variable: plant(), Others: []string{plant()}, By: plant()}
-		play.Retired = []seataccess.Retired{{Label: plant()}}
-		in.Observed[seataccess.LaneGooglePlay] = play
+		robots := in.Observed["robots"]
+		robots.Credential = &seataccess.Credential{Variable: plant(), Others: []string{plant()}, By: plant()}
+		robots.Retired = []seataccess.Retired{{Label: plant()}}
+		in.Observed["robots"] = robots
 
 		s := capability.Take(in)
 		rendered := string(s.JSON()) + capability.YourAccess(s, nil) +
@@ -349,10 +376,10 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 	}
 }
 
-// told is the snapshot the SRE was last told, with play at level.
+// told is the snapshot the SRE was last told, with the robots at level.
 func told(level string) capability.Snapshot {
 	c := company()
-	c.Roles[0].Integrations.GooglePlay.Level = level
+	atLevel(c, level)
 	return capability.Take(input(c))
 }
 
@@ -360,13 +387,13 @@ func told(level string) capability.Snapshot {
 // revisions that cancel out before the seat's next turn are no change.
 func TestARevertIsToldAsAChangeBack(t *testing.T) {
 	t.Parallel()
-	changes := capability.Diff(told("administer"), told("operate"))
+	changes := capability.Diff(told("admin"), told("build"))
 	if len(changes) != 1 || changes[0].Kind != capability.ChangeLevel ||
-		changes[0].Line != "Google Play: your Crewlet grant now sets your level to Operate (was "+
-			"Administer). Everything Read does, plus halting a rollout." {
-		t.Fatalf("changes = %+v, want the level back to Operate", changes)
+		changes[0].Line != "Acme Robots: your Crewlet grant now sets your level to Build (was "+
+			"Admin). Everything View does, plus starting a build." {
+		t.Fatalf("changes = %+v, want the level back to Build", changes)
 	}
-	if changes := capability.Diff(told("operate"), told("operate")); len(changes) != 0 {
+	if changes := capability.Diff(told("build"), told("build")); len(changes) != 0 {
 		t.Errorf("revisions that cancel out were told: %+v", changes)
 	}
 }
@@ -376,9 +403,9 @@ func TestARotationIsNoChange(t *testing.T) {
 	t.Parallel()
 	before := capability.Take(input(company()))
 	in := input(company())
-	play := in.Observed[seataccess.LaneGooglePlay]
-	play.Credential = &seataccess.Credential{Variable: "PLAY_SEAT_SRE", MintedAt: time.Unix(86_400, 0)}
-	in.Observed[seataccess.LaneGooglePlay] = play
+	robots := in.Observed["robots"]
+	robots.Credential = &seataccess.Credential{Variable: "ROBOTS_SEAT_SRE", MintedAt: time.Unix(86_400, 0)}
+	in.Observed["robots"] = robots
 	after := capability.Take(in)
 	if changes := capability.Diff(before, after); len(changes) != 0 || before.Digest() != after.Digest() {
 		t.Errorf("a rotation was a change: %+v", changes)
@@ -397,8 +424,6 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 		lines = append(lines, ch.Line)
 	}
 	want := []string{
-		"Google Cloud: you now have your own account at Viewer.",
-		"Google Play: no longer in your Crewlet grant.",
 		"Acme Hub: your Crewlet grant no longer gives Checks (was Read-only).",
 		"Acme Hub: your Crewlet grant now gives Contents Read-only (was Read and write).",
 		"Acme Hub: your Crewlet grant now lets you work in acme/docs.",
@@ -406,6 +431,8 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 		"Acme Hub: Workflows Read and write is in your Crewlet grant and not in effect yet: an " +
 			"owner has to accept the app's new permissions at Acme Hub.",
 		"Acme Hub: Commit statuses Read-only is now in effect.",
+		"Acme Robots: no longer in your Crewlet grant.",
+		"SSH: you now have your own account at Read.",
 		"New tool server: linear.",
 		"sentry: 1 tool now needs a person's approval before each call (list_issues).",
 		`Policy added: "Deploys need a person's approval."`,
@@ -422,8 +449,8 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 func everyKind() (before, after capability.Snapshot) {
 	before = capability.Take(input(company()))
 	c := company()
-	c.Roles[0].Integrations.GooglePlay.Enabled = nil
-	c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer"}
+	delete(c.Roles[0].Integrations.Connections, "robots")
+	c.Roles[0].Integrations.SSH = &config.RoleSSH{Enabled: on(), Level: "read"}
 	narrowed(c, "acme/api", "acme/docs")
 	c.Roles[0].Integrations.Connections["hub"].Permissions["contents"] = config.PermissionRead
 	delete(c.Roles[0].Integrations.Connections["hub"].Permissions, "checks")
@@ -435,7 +462,7 @@ func everyKind() (before, after capability.Snapshot) {
 	hub.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
 		"statuses": config.PermissionRead}
 	in.Observed["hub"] = hub
-	in.Observed[seataccess.LaneGoogleCloud] = seataccess.Observed{Exists: true, Enabled: true}
+	in.Observed[seataccess.LaneSSH] = seataccess.Observed{Exists: true, Enabled: true}
 	in.Tools = []capability.ToolServer{{Server: "sentry", Approve: []string{"list_issues", "resolve_issue"}},
 		{Server: "linear", Allow: []string{"search"}}}
 	return before, capability.Take(in)
@@ -469,14 +496,14 @@ func TestTheChangesBlockIsBounded(t *testing.T) {
 
 func TestATermOfAChangeIsWhatANoteNamesItBy(t *testing.T) {
 	t.Parallel()
-	level := capability.Change{Kind: capability.ChangeLevel, Vendor: "Google Play", Lane: "google_play",
-		From: "Operate", To: "Administer"}
-	if got := level.Terms(); !slices.Equal(got, []string{"Google Play", "google_play", "Operate", "Administer"}) {
+	level := capability.Change{Kind: capability.ChangeLevel, Vendor: "Acme Robots", Lane: "robots",
+		From: "Build", To: "Admin"}
+	if got := level.Terms(); !slices.Equal(got, []string{"Acme Robots", "robots", "Build", "Admin"}) {
 		t.Errorf("level terms = %v", got)
 	}
-	scope := capability.Change{Kind: capability.ChangeScopeRemoved, Vendor: "Google Cloud",
-		Lane: "google_cloud", Items: []string{"prod-1"}}
-	if got := scope.Terms(); !slices.Equal(got, []string{"Google Cloud", "google_cloud", "prod-1"}) {
+	scope := capability.Change{Kind: capability.ChangeScopeRemoved, Vendor: "SSH",
+		Lane: "ssh", Items: []string{"web-1"}}
+	if got := scope.Terms(); !slices.Equal(got, []string{"SSH", "web-1"}) {
 		t.Errorf("scope terms = %v", got)
 	}
 	if got := (capability.Change{Kind: capability.ChangePolicyAdded, Vendor: "Policy"}).Terms(); got != nil {
@@ -575,7 +602,7 @@ func TestAnAudienceIsOneThisBuildWordsLinesFor(t *testing.T) {
 					t.Errorf("a change was worded for audience %q", a)
 				}
 			}()
-			capability.DiffFor(told("administer"), told("operate"), a)
+			capability.DiffFor(told("admin"), told("build"), a)
 		}()
 	}
 }
@@ -587,13 +614,13 @@ func TestAnAudienceIsOneThisBuildWordsLinesFor(t *testing.T) {
 // Mutation: hand a person the seat's own line and they read "your level".
 func TestAPersonReadsAChangeAboutTheSeat(t *testing.T) {
 	t.Parallel()
-	seat := capability.DiffFor(told("administer"), told("operate"), capability.ForSeat)
-	person := capability.DiffFor(told("administer"), told("operate"), capability.ForPerson)
+	seat := capability.DiffFor(told("admin"), told("build"), capability.ForSeat)
+	person := capability.DiffFor(told("admin"), told("build"), capability.ForPerson)
 	if len(seat) != 1 || len(person) != 1 || seat[0].Kind != person[0].Kind {
 		t.Fatalf("the two audiences were told %+v and %+v, want one change each", seat, person)
 	}
-	if !strings.Contains(seat[0].Line, "your Crewlet grant now sets your level to Operate (was Administer)") ||
-		!strings.Contains(person[0].Line, "its Crewlet grant now sets its level to Operate (was Administer)") {
+	if !strings.Contains(seat[0].Line, "your Crewlet grant now sets your level to Build (was Admin)") ||
+		!strings.Contains(person[0].Line, "its Crewlet grant now sets its level to Build (was Admin)") {
 		t.Errorf("the seat reads %q and a person %q", seat[0].Line, person[0].Line)
 	}
 	before, after := everyKind()

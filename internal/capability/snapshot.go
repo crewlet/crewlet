@@ -43,9 +43,11 @@ const (
 // Words is how one lane's grants read in its vendor's own terms: its levels,
 // its permissions and the names of its scope entries.
 type Words struct {
-	Levels      []seataccess.Level
-	Permissions []seataccess.PermissionSpec
-	ScopeNames  map[string]string
+	// Fixed is the levels as this build or the file of a module words them, and Named
+	// as the vendor's side did, which goes first and is somebody else's words.
+	Fixed, Named []seataccess.Level
+	Permissions  []seataccess.PermissionSpec
+	ScopeNames   map[string]string
 }
 
 // WordsOf is lane's words as c's build and modules know them with no session: the
@@ -55,7 +57,7 @@ type Words struct {
 // ([OfferedWords]).
 func WordsOf(c *config.Company, kind integration.Kind, lane seataccess.Lane) Words {
 	var w Words
-	w.Levels, _ = seataccess.KnownLevels(c, kind, lane)
+	w.Fixed, _ = seataccess.KnownLevels(c, kind, lane)
 	if v, ok := seataccess.VendorOf(c, kind); ok {
 		if spec, ok := v.Catalog().Lane(lane); ok {
 			w.Permissions = spec.Permissions
@@ -70,7 +72,9 @@ func WordsOf(c *config.Company, kind integration.Kind, lane seataccess.Lane) Wor
 func RecordedWords(c *config.Company, kind integration.Kind, lane seataccess.Lane, rec *seataccess.GrantWords) Words {
 	w := WordsOf(c, kind, lane)
 	if rec != nil {
-		w.Levels = append(slices.Clone(rec.Levels), w.Levels...)
+		if rec.Level != nil {
+			w.Named = []seataccess.Level{*rec.Level}
+		}
 		w.ScopeNames = maps.Clone(rec.ScopeNames)
 	}
 	return w
@@ -80,7 +84,7 @@ func RecordedWords(c *config.Company, kind integration.Kind, lane seataccess.Lan
 // ahead of the ones this build fixes.
 func OfferedWords(c *config.Company, kind integration.Kind, offer seataccess.Options) Words {
 	w := WordsOf(c, kind, offer.Lane)
-	w.Levels = append(slices.Clone(offer.Levels), w.Levels...)
+	w.Named = slices.Concat(offer.Levels, offer.UnlistedLevels)
 	w.ScopeNames = maps.Clone(offer.ScopeNames)
 	if len(offer.Permissions) > 0 {
 		w.Permissions = offer.Permissions
@@ -177,8 +181,13 @@ type Integration struct {
 	Shared bool `json:"shared"`
 
 	Level     string `json:"level,omitempty"`
-	LevelName string `json:"level_name,omitempty"`
-	LevelNote string `json:"level_note,omitempty"`
+	LevelName string `json:"level_name,omitempty" untrusted:"name"`
+	LevelNote string `json:"level_note,omitempty" untrusted:"fence"`
+
+	// LevelFixed is whether LevelName and LevelNote are this build's own words or an
+	// installed module's file's. Any other the vendor's side chose, and a line quotes
+	// them ([Integration.levelSaid]).
+	LevelFixed bool `json:"level_fixed"`
 
 	// Permissions is the permissions in effect, by key; PermissionNames
 	// every permission the vendor offers, by key, so a renderer can say
@@ -193,7 +202,7 @@ type Integration struct {
 	AppHolds map[string]string `json:"app_holds,omitempty"`
 
 	Scope       []string          `json:"scope,omitempty"`
-	ScopeLabels map[string]string `json:"scope_labels,omitempty"`
+	ScopeLabels map[string]string `json:"scope_labels,omitempty" untrusted:"name"`
 
 	// ScopeMore is how many scope entries past the shown ones the seat
 	// holds, and ScopeDigest the digest of the whole scope, both set only
@@ -216,9 +225,15 @@ type Integration struct {
 
 	// Grants is each permission the seat's credential holds beside its
 	// level, as the last sync read it back, in the vendor's own name with
-	// where it applies and when it lapses: `Origin Write on example.com
+	// where it applies and when it lapses: `"Origin Write" on example.com
 	// until 2026-11-15 18:00 UTC`. Sorted.
-	Grants []string `json:"grants,omitempty"`
+	Grants []string `json:"grants,omitempty" untrusted:"name"`
+
+	// GrantsMore is how many grants past the shown ones the credential holds, and
+	// GrantsDigest the digest of them all, each with its whole scope and without when
+	// it lapses, set only where a grant is folded ([MaxGrants]) or its scope is.
+	GrantsMore   int    `json:"grants_more"`
+	GrantsDigest string `json:"grants_digest,omitempty"`
 }
 
 // HostCommands is the read commands one SSH host's allowlist admits, in its
@@ -283,7 +298,7 @@ func Take(in Input) Snapshot {
 	role := roleOf(c, in.Handle)
 	for _, lane := range seataccess.LanesIn(c) {
 		kind := lane.Kind()
-		if !laneConnected(c, lane) {
+		if !c.SeatAccessConnected(string(lane.Kind())) {
 			continue
 		}
 		if !lane.Valid() {
@@ -325,18 +340,6 @@ func roleOf(c *config.Company, handle string) *config.Role {
 	return nil
 }
 
-// laneConnected reports whether the company connects lane at all: Jira and
-// Confluence each by its own block, every other lane by its kind's.
-func laneConnected(c *config.Company, lane seataccess.Lane) bool {
-	switch lane {
-	case seataccess.LaneJira:
-		return c.Integrations.Jira != nil
-	case seataccess.LaneConfluence:
-		return c.Integrations.Confluence != nil
-	}
-	return c.SeatAccessConnected(string(lane.Kind()))
-}
-
 // integrationOf is one granted lane.
 func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desired,
 	have seataccess.Observed, words Words) Integration {
@@ -355,7 +358,7 @@ func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desi
 			out.GrantTerms = &spec.GrantTerms
 		}
 	}
-	out.LevelName, out.LevelNote = levelWords(want.Level, words.Levels)
+	out.LevelName, out.LevelNote, out.LevelFixed = levelWords(want.Level, words)
 	if len(words.Permissions) > 0 {
 		out.PermissionNames = make(map[string]string, len(words.Permissions))
 		for _, p := range words.Permissions {
@@ -389,7 +392,7 @@ func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desi
 	if lane == seataccess.LaneSSH {
 		out.Commands = hostCommands(c, want.Scope)
 	}
-	out.Grants = grantLines(want.Grants, have.Grants)
+	out.Grants, out.GrantsMore, out.GrantsDigest = grantLines(want.Grants, have.Grants)
 	for _, entry := range want.Scope {
 		if name := strings.TrimSpace(words.ScopeNames[entry]); name != "" && name != entry {
 			if out.ScopeLabels == nil {
@@ -403,14 +406,28 @@ func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desi
 
 // grantLines is each grant the credential holds (have), with when the stored
 // grant giving it (want) lapses and what one change it was asked for: what the
-// seat can use now, never what is stored and not applied yet.
-func grantLines(want, have []seataccess.Grant) []string {
-	var out []string
+// seat can use now, never what is stored and not applied yet. Each name is within its
+// bounds before it is quoted, so a cut never opens a quote. Where one's scope is folded,
+// digest is of them all, and more how many are left out as they read like another.
+func grantLines(want, have []seataccess.Grant) (lines []string, more int, digest string) {
+	var whole []string
+	folded := false
 	for _, g := range seataccess.NormalGrants(have) {
-		line := g.Permission
-		if len(g.Scope) > 0 {
-			line += " on " + strings.Join(g.Scope, ", ")
+		key := seataccess.GrantKey(g)
+		if len(whole) > 0 && whole[len(whole)-1] == key {
+			continue // held twice, and one grant
 		}
+		whole = append(whole, key)
+		permission := shortened(g.Permission)
+		line := seataccess.SaidID(permission)
+		scope, past, _ := fold(shortenAll(g.Scope), 0, "", MaxScope)
+		if len(scope) > 0 {
+			line += " on " + scopeList(scope, nil)
+		}
+		if past > 0 {
+			line += fmt.Sprintf(", and %d more", past)
+		}
+		folded = folded || past > 0
 		var lapse *fleettime.Lapse
 		permanent, target := false, ""
 		for _, w := range want {
@@ -429,35 +446,27 @@ func grantLines(want, have []seataccess.Grant) []string {
 		if !permanent && target != "" {
 			line += ", for one change to " + target
 		}
-		out = append(out, line)
+		lines = append(lines, line)
 	}
-	return out
+	if !folded {
+		return lines, 0, ""
+	}
+	told := sortedSet(lines)
+	return told, len(lines) - len(told), listDigest(whole)
 }
 
-// levelWords is a stored level's name and note in the vendor's words: the
-// level it is, or the names of each level of a set; the id where the words
-// hold none.
-func levelWords(level string, levels []seataccess.Level) (name, note string) {
-	if level == "" {
-		return "", ""
-	}
-	// THE VENDOR'S OWN READING of a stored level: one level, or a set of
-	// them where the lane grants several ([seataccess.Options.LevelsOf]).
-	found, ok := seataccess.Options{Levels: levels}.LevelsOf(level)
-	if !ok {
-		found, ok = seataccess.Options{Levels: levels, Multiple: true}.LevelsOf(level)
-	}
+// levelWords is a stored level's name and note as words has them, or its id where
+// they hold none, and whether they are the ones the build or a module's file fixes.
+func levelWords(level string, words Words) (name, note string, fixed bool) {
+	own, _, known := seataccess.Options{Levels: words.Fixed}.Level(level)
+	named, _, told := seataccess.Options{Levels: words.Named}.Level(level)
 	switch {
-	case !ok:
-		return level, ""
-	case len(found) == 1:
-		return found[0].Name, found[0].Note
+	case told:
+		return named.Name, named.Note, known && named.Name == own.Name && named.Note == own.Note
+	case known:
+		return own.Name, own.Note, true
 	}
-	names := make([]string, 0, len(found))
-	for _, l := range found {
-		names = append(names, l.Name)
-	}
-	return strings.Join(names, ", "), ""
+	return level, "", false
 }
 
 // toolServers is the seat's servers, each list sorted and deduplicated.
@@ -636,18 +645,19 @@ func (s Snapshot) JSON() []byte {
 // Digest is `sha256:` and the hex SHA-256 of the access s holds: s at its
 // coarsest level ([Snapshot.at]), so a shortened snapshot digests as a whole
 // one does, with the fields [Diff] never compares cleared. The vendor's names
-// for levels, permissions and scope entries, a level's note, an SSH host's
-// read commands, what the seat's app holds, whose account it is, a module's
-// name and the integrations not granted are said beside the access and are
-// never a change: one moving tells no change, asks for no review and leaves a
-// pending one as it was measured ([Snapshot.JSON] keeps them, for the turn to
-// say).
+// for levels, permissions and scope entries, a level's note and whose words both
+// are, an SSH host's read commands, what the seat's app holds, whose account it is,
+// when a grant lapses, a module's name and words for its grants, and the
+// integrations not granted are said beside the access and are never a change: one
+// moving tells no change, asks for no review and leaves a pending one as it was
+// measured ([Snapshot.JSON] keeps them, for the turn to say).
 func (s Snapshot) Digest() string {
 	access := s.at(2)
 	access.NotGranted = []string{}
 	for i := range access.Integrations {
 		in := &access.Integrations[i]
 		in.LevelName, in.LevelNote, in.PermissionNames, in.ScopeLabels = "", "", nil, nil
+		in.LevelFixed = false
 		in.Commands, in.AppHolds, in.Shared = nil, nil, false
 	}
 	return digestOf(access.JSON())

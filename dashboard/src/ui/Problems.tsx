@@ -29,7 +29,8 @@
  */
 
 import type { ReactNode } from "react";
-import { InlineCode, peelPunctuation, type InlineCodeTone } from "@crewlethq/ui";
+import { InlineCode, peelPunctuation, VendorUI, type InlineCodeTone } from "@crewlethq/ui";
+import { DOCS_PAGE, docsHref } from "~/lib/docsSite.ts";
 import { fmtDateTime, fmtDateTimeFull } from "~/lib/format.ts";
 
 /** One problem: where it is, and what to do about it. */
@@ -132,9 +133,9 @@ const inlinePath = new RegExp(INLINE_PATH, "g");
 
 // What gets its own face inside a sentence, in the order they are tried.
 //
-// A NAMED LINK AND A BACKTICK COME FIRST, because they are what an author
-// wrote deliberately and every other pattern would claim a piece of what is
-// inside them. Then a bare URL, which contains characters the rest would
+// A NAMED LINK, A BACKTICK AND A NAME IN BOLD COME FIRST, because they are what
+// an author wrote deliberately and every other pattern would claim a piece of
+// what is inside them. Then a bare URL, which contains characters the rest would
 // split. The rest are recognised rather than marked up: an instant, a config
 // path, a route, a quoted value and a variable's name are what the engine's
 // own sentences are full of, and asking every message to annotate them would
@@ -147,6 +148,10 @@ const inlinePath = new RegExp(INLINE_PATH, "g");
 // is ([fmtDateTime]), with the whole of it in its title. Tried before a route,
 // which never starts with a digit, and after a URL, which may carry one.
 //
+// A PAGE OF THE DOCS IS NAMED BY ITS FILE (`docs/guides/backup.md`), which is a
+// link to where it is published. Tried before a route, which would take the
+// middle of it.
+//
 // A VARIABLE'S NAME IS UPPER SNAKE CASE WITH AN UNDERSCORE
 // (`GITLAB_TOKEN_SRE`), so an acronym ("API") stays prose. It is tried
 // after a path, whose last key may be one (`mcp_env.tracker.API_TOKEN`), so the
@@ -154,8 +159,10 @@ const inlinePath = new RegExp(INLINE_PATH, "g");
 const token = new RegExp(
   String.raw`\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|` +
     "`([^`]+)`|" +
+    String.raw`\*\*([^*\s](?:[^*]*[^*\s])?)\*\*|` +
     String.raw`(https?:\/\/[^\s,)]+[^\s,.)])|` +
     String.raw`\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))|` +
+    `(${DOCS_PAGE})|` +
     String.raw`(\$\{[A-Za-z0-9_]+\})|(\/[a-z0-9-]+(?:\/[a-z0-9{}_-]+)+)|("[^"]*")|` +
     `(${INLINE_PATH})|` +
     String.raw`(\b[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)+\b)`,
@@ -165,12 +172,13 @@ const token = new RegExp(
 /**
  * marked renders a sentence with its values, paths and links picked out.
  *
- * TWO THINGS AN AUTHOR MARKS and seven the renderer recognises. A link the
- * words carry, `[Create a token](https://…)`, and a literal in backticks are
- * written deliberately, because only the person writing the sentence knows
- * where the link belongs in it and which word is a value. Everything else is
- * found: a bare URL, an instant, a config path, a route, a `${VAR}`, a
- * variable's bare name and a quoted value are what these sentences are full
+ * THREE THINGS AN AUTHOR MARKS and eight the renderer recognises. A link the
+ * words carry, `[Create a token](https://…)`, a literal in backticks and a name
+ * on a vendor's screen, `**Settings > API keys**` (as a module's program writes
+ * one), are written deliberately, because only the person writing the sentence
+ * knows where the link belongs in it and which word is a value. Everything else is
+ * found: a bare URL, an instant, a page of the docs, a config path, a route, a
+ * `${VAR}`, a variable's bare name and a quoted value are what these sentences are full
  * of, and asking every one of them to annotate those would be asking every
  * author to remember. An instant is drawn in the reader's zone as a <time>
  * whose title is the whole of it, the rest as code or links.
@@ -191,14 +199,29 @@ export function marked(text: string, tone: InlineCodeTone = "default"): ReactNod
     const at = m.index ?? 0;
     // A match inside the punctuation the last chip took is part of that chip's sentence.
     if (at < last) continue;
-    const [whole, linked, href, ticked, url, instant, ref, route, quoted, path, name] = m;
+    const [
+      whole,
+      linked,
+      href,
+      ticked,
+      screen,
+      url,
+      instant,
+      page,
+      ref,
+      route,
+      quoted,
+      path,
+      name,
+    ] = m;
     // A CHIP TAKES THE PUNCTUATION AROUND IT (`peelPunctuation`), as a
     // markdown code span does: the kit then keeps the full stop or comma on
     // the chip's line and its ground hugs it, where the chip's inset beside a
-    // bare "," read as a space before it ("backup_floor: operator ,"). A link
-    // and an instant are not chips, so the words around them stay as written.
+    // bare "," read as a space before it ("backup_floor: operator ,"). A link,
+    // a vendor's name and an instant are not such chips, so the words around
+    // them stay as written.
     const peeled =
-      (linked && href) || url || instant
+      (linked && href) || screen || url || instant || page
         ? null
         : peelPunctuation(text.slice(last, at), text.slice(at + whole.length));
     const lead = peeled ? peeled.before : text.slice(last, at);
@@ -219,6 +242,8 @@ export function marked(text: string, tone: InlineCodeTone = "default"): ReactNod
           {ticked}
         </InlineCode>,
       );
+    } else if (screen) {
+      out.push(<VendorUI key={key++} path={screen.split(" > ")} />);
     } else if (url) {
       out.push(
         <a key={key++} className="prose-link" href={url} target="_blank" rel="noreferrer">
@@ -230,6 +255,18 @@ export function marked(text: string, tone: InlineCodeTone = "default"): ReactNod
         <time key={key++} dateTime={instant} title={fmtDateTimeFull(instant)}>
           {fmtDateTime(instant)}
         </time>,
+      );
+    } else if (page) {
+      out.push(
+        <a
+          key={key++}
+          className="prose-link"
+          href={docsHref(page)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {page}
+        </a>,
       );
     } else if (ref || name) {
       out.push(

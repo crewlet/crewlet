@@ -80,8 +80,8 @@ type statusRecordWriter struct {
 
 // statusRowsMoved asks the writer for a pass now, where it runs: what a
 // model row carries moved (the work in flight on an entry), this node read its
-// machine or the boxes on Kubernetes for the first time, or those no longer, or its
-// door for email moved.
+// machine or the boxes on Kubernetes for the first time, or those no longer, its
+// door for email moved, or it is further with where the company's files are.
 func (e *Engine) statusRowsMoved() {
 	e.statusRecords.mu.Lock()
 	w := e.statusRecords.writer
@@ -162,30 +162,32 @@ func (e *Engine) removeStatusRecord(ctx context.Context) {
 // probe's last finding, what the node's file says it runs on, and the runs of its seats
 // waiting for an operator, off the executor coordinator's memory: what every data node raises
 // executor_resume_blocked from, since this node may hold no data and judge only what it
-// measures of itself ([Engine.executorReading]); what its growth products met at their
-// vendors, and its clock where an app refuses what it signs by that, both read by every
-// node's notices; which harness memory that waits it can open;
+// measures of itself ([Engine.executorReading]); its clock where an app
+// refuses what it signs by that, read by every node's notices; which harness memory that waits it can open;
 // where its backup schedule stands; what its machine is doing, as its meter last read it; on
 // the node that counts them, what the boxes on Kubernetes use together; what it logged at
 // error within the last hour; on a data node, the alarms about the company's models and
-// tool servers; and its part in the company's email.
+// tool servers; its part in the company's email; and how far it is with where the
+// company's files are.
 func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
-	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
-	// a clean stop deletes the record.
-	e.keepReadings(ctx, e.Company())
-	mcpRows := e.mcpStatus(ctx)
-	// AND EACH INSTANCE'S OUTAGE, which a restart would otherwise date anew.
-	e.keepMCPDown(ctx)
-	return coord.NodeStatusRecord{
-		MCP: mcpRows, Models: e.modelStatus(ctx), Runners: e.runnerStatus(),
-		Infra: NodeInfra(e.boot), ResumesBlocked: e.resumesBlocked(), Growth: e.growthSignalRows(),
+	is := coord.NodeStatusRecord{
+		Runners: e.runnerStatus(),
+		Infra:   NodeInfra(e.backends.Over(e.boot)), ResumesBlocked: e.resumesBlocked(),
 		Clock:        e.refusedClock(),
 		HarnessReads: e.harnessReads(),
 		Backups:      e.backupStatus(),
 		Machine:      e.machine.latest.Load(), BoxPods: e.boxPods.Load(),
 		Errors: e.errorRows(), Alarms: e.AlarmRuns(),
-		Mail: e.mailStatus(),
+		Mail: e.mailStatus(), Files: e.filesStatus(),
 	}
+	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
+	// a clean stop deletes the record.
+	e.keepReadings(ctx, e.Company())
+	is.MCP = e.mcpStatus(ctx)
+	// AND EACH INSTANCE'S OUTAGE, which a restart would otherwise date anew.
+	e.keepMCPDown(ctx)
+	is.Models = e.modelStatus(ctx)
+	return is
 }
 
 // writtenRow is one row as this node last wrote it: its fingerprint
@@ -366,12 +368,13 @@ func (w *statusRecordWriter) remove(ctx context.Context) {
 // rowFingerprints is what decides whether each row moved, by its key: its
 // wire form with each model's last answer, every span measured as of the
 // build (a window's time left, a wait, the ages of its answer, its failure,
-// its readings, its homes and its work in flight, a reading's time left) and
-// the record's own instant left out, since the first moves on every call a
-// model answers and the rest on every pass. A row not rewritten keeps the
-// spans and the stamp of one write, which a reader judges together
-// ([coord.ModelStatus.SitOutLeft], [coord.ModelStatus.LimitAge]). Its epoch
-// is in it, so a pass that finds the presence epoch moved writes every row.
+// its readings, its homes and its work in flight, a reading's time left), when
+// each test of a mail server was asked and the record's own instant left out,
+// since the first moves on every call a model answers and the rest by
+// themselves. A row not rewritten keeps the spans and the stamp of one write,
+// which a reader judges together ([coord.ModelStatus.SitOutLeft],
+// [coord.ModelStatus.LimitAge]). Its epoch is in it, so a pass that finds the
+// presence epoch moved writes every row.
 func rowFingerprints(r coord.NodeStatusRecord) map[coord.NodeStatusRowKey][]byte {
 	r.At = time.Time{}
 	if len(r.Models) > 0 {
@@ -404,6 +407,14 @@ func rowFingerprints(r coord.NodeStatusRecord) map[coord.NodeStatusRowKey][]byte
 			}
 		}
 		r.Models = models
+	}
+	if r.Mail != nil {
+		still := *r.Mail
+		still.Tests = slices.Clone(still.Tests)
+		for i := range still.Tests {
+			still.Tests[i].Asked = time.Time{}
+		}
+		r.Mail = &still
 	}
 	out := map[coord.NodeStatusRowKey][]byte{}
 	// A record that does not encode is one [coord.NodeStatusRecord.Rows]

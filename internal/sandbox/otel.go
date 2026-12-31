@@ -321,9 +321,9 @@ const otelBoxEndpointVar = "OTEL_EXPORTER_OTLP_ENDPOINT"
 
 // BuildOtelReceiver is THE construction path, called by every engine. The
 // launching node mints and whichever node the box exports to verifies, so all
-// build from the same environment and Tier A keyring (material; never the
-// database, which an endpoint reachable without other credentials must not
-// depend on). A keyring that cannot sign for the fleet is refused: a
+// build from the same environment and the fleet's keys (as this node holds them
+// in memory; never the database, which an endpoint reachable without other
+// credentials must not depend on). A ring that cannot sign for the fleet is refused: a
 // per-process key would answer 401 at every other node, config looking whole.
 //
 // hostURL (loopback, [OtelReceiverOptions.HostURL]; "" for none) is taken ONLY
@@ -331,7 +331,7 @@ const otelBoxEndpointVar = "OTEL_EXPORTER_OTLP_ENDPOINT"
 // drops, it would turn on exports that go nowhere and pull boxes off a fleet
 // address ([OtelReceiverURLVar]) that forwards. With neither, it builds none;
 // [ParseBoxURL] refuses an undialable address. Tokens live [OtelTokenTTL].
-func BuildOtelReceiver(env func(string) string, material runtoken.Material,
+func BuildOtelReceiver(env func(string) string, material runtoken.Source,
 	hostURL string, clock fleettime.Clock,
 ) (*OtelReceiver, error) {
 	if env == nil {

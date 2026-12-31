@@ -1,10 +1,15 @@
 package webhooks_test
 
 import (
+	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/api/webhooks"
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // The scheme-by-scheme checks. They go through the ROUTES rather than through
@@ -12,33 +17,33 @@ import (
 // delivery is accepted / refused", and a unit test of the HMAC would pass
 // happily while the handler read the wrong header.
 
-func TestTheAtlassianSignatureShape(t *testing.T) {
+func TestTheSignaturesShape(t *testing.T) {
 	t.Parallel()
-	body := []byte(`{"action":"opened"}`)
-	digest := hexMAC("jira-secret", body)
+	stamp := "t=" + strconv.FormatInt(pinned.Unix(), 10) + ","
+	digest := strings.TrimPrefix(signed(commentBody)["X-Tracker-Signature"], stamp+"v1=")
 	cases := []struct {
 		name      string
 		signature string
 		want      int
 	}{
-		{"the real thing", "sha256=" + digest, http.StatusOK},
+		{"the real thing", stamp + "v1=" + digest, http.StatusOK},
 		// Hex is case-insensitive as an encoding, and the digest is
 		// decoded before it is compared — so a provider that spelled it
 		// in uppercase is arithmetically correct and must be accepted. A
 		// string comparison would refuse it.
-		{"uppercase hex", "sha256=" + strings.ToUpper(digest), http.StatusOK},
-		{"no prefix", digest, http.StatusUnauthorized},
-		{"the wrong prefix", "sha1=" + digest, http.StatusUnauthorized},
-		{"not hex at all", "sha256=" + strings.Repeat("z", 64), http.StatusUnauthorized},
-		{"truncated", "sha256=" + digest[:32], http.StatusUnauthorized},
+		{"uppercase hex", stamp + "v1=" + strings.ToUpper(digest), http.StatusOK},
+		{"no part's name", stamp + digest, http.StatusUnauthorized},
+		{"the wrong part", stamp + "v0=" + digest, http.StatusUnauthorized},
+		{"not hex at all", stamp + "v1=" + strings.Repeat("z", 64), http.StatusUnauthorized},
+		{"truncated", stamp + "v1=" + digest[:32], http.StatusUnauthorized},
 		{"empty", "", http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := newEdge(t)
-			res := e.post(t, "/webhooks/jira", body, map[string]string{
-				"X-Hub-Signature": tc.signature,
+			res := e.post(t, "/webhooks/tracker", commentBody, map[string]string{
+				"X-Tracker-Signature": tc.signature,
 			})
 			if res.Code != tc.want {
 				t.Errorf("got %d, want %d", res.Code, tc.want)
@@ -52,11 +57,7 @@ func TestASignatureOverADifferentBodyIsRefused(t *testing.T) {
 	// The one mistake a shape check cannot catch: a signature that is
 	// perfectly well formed, made with the right key, over something else.
 	e := newEdge(t)
-	signed := []byte(`{"action":"opened"}`)
-	swapped := []byte(`{"action":"closed"}`)
-	res := e.post(t, "/webhooks/jira", swapped, map[string]string{
-		"X-Hub-Signature": "sha256=" + hexMAC("jira-secret", signed),
-	})
+	res := e.post(t, "/webhooks/tracker", []byte(`{"action":"closed"}`), signed([]byte(`{"action":"opened"}`)))
 	if res.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", res.Code)
 	}
@@ -68,20 +69,14 @@ func TestAHeaderTheClientMadeUpCannotBecomeA500(t *testing.T) {
 	// shape would turn an unauthenticated request into a crash rather than
 	// a 401 — which is a denial of service anyone can reach.
 	e := newEdge(t)
-	body := []byte(`{}`)
+	stamp := "t=" + strconv.FormatInt(pinned.Unix(), 10) + ","
 	for _, signature := range []string{
-		"\xff\xfe", strings.Repeat("A", 10000), "sha256=", "v0=", "%%%",
-		"sha256=" + strings.Repeat("0", 63), "sha256=" + strings.Repeat("0", 65),
+		"\xff\xfe", strings.Repeat("A", 10000), "v1=", "t=,v1=", "%%%", ",,,", stamp + "v1=",
+		stamp + "v1=" + strings.Repeat("0", 63), stamp + "v1=" + strings.Repeat("0", 65),
 	} {
-		for _, route := range []struct{ path, header string }{
-			{"/webhooks/jira", "X-Hub-Signature"},
-			{"/webhooks/confluence", "X-Hub-Signature"},
-		} {
-			res := e.post(t, route.path, body, map[string]string{route.header: signature})
-			if res.Code != http.StatusUnauthorized {
-				t.Errorf("%s with signature %q got %d, want 401",
-					route.path, signature, res.Code)
-			}
+		res := e.post(t, "/webhooks/tracker", []byte(`{}`), map[string]string{"X-Tracker-Signature": signature})
+		if res.Code != http.StatusUnauthorized {
+			t.Errorf("signature %q got %d, want 401", signature, res.Code)
 		}
 	}
 }
@@ -91,7 +86,7 @@ func TestASignedTimestampBoundsTheReplay(t *testing.T) {
 	// Without the window a captured delivery replays forever, correctly
 	// signed. A FUTURE stamp is as suspect as an old one: it is what a
 	// replay looks like against a node whose clock ran slow.
-	body := []byte(`{"type":"event_callback","event_id":"E1","event":{"type":"message"}}`)
+	body := []byte(trackerComment)
 	cases := []struct {
 		name string
 		at   time.Time
@@ -104,10 +99,10 @@ func TestASignedTimestampBoundsTheReplay(t *testing.T) {
 		{"a day old", pinned.Add(-24 * time.Hour), http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
-		t.Run("slack/"+tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := newEdge(t)
-			res := e.post(t, "/webhooks/slack/ceo", body, slackDelivery(body, "slack-secret", tc.at))
+			e := newEdge(t, oneTracker(t).option)
+			res := e.post(t, "/webhooks/tracker", body, trackerDelivery(body, tc.at, "d-1"))
 			if res.Code != tc.want {
 				t.Errorf("got %d, want %d", res.Code, tc.want)
 			}
@@ -115,37 +110,40 @@ func TestASignedTimestampBoundsTheReplay(t *testing.T) {
 	}
 }
 
-func TestASlackTimestampThatIsNotANumberIsRefused(t *testing.T) {
+func TestATimestampThatIsNotANumberIsRefused(t *testing.T) {
 	t.Parallel()
-	e := newEdge(t)
-	body := []byte(`{"type":"event_callback"}`)
-	headers := slackDelivery(body, "slack-secret", pinned)
+	e := newEdge(t, oneTracker(t).option)
+	body := []byte(trackerComment)
+	headers := trackerDelivery(body, pinned, "d-1")
 	// Re-signed with the bad stamp, so the only thing wrong is the stamp.
-	headers["X-Slack-Request-Timestamp"] = "not-a-number"
-	signed := append([]byte("v0:not-a-number:"), body...)
-	headers["X-Slack-Signature"] = "v0=" + hexMAC("slack-secret", signed)
+	headers["X-Tracker-Signature"] = "t=not-a-number,v1=" + hexMAC(trackerSecret, append([]byte("not-a-number."), body...))
 
-	if got := e.post(t, "/webhooks/slack/ceo", body, headers).Code; got != http.StatusUnauthorized {
+	if got := e.post(t, "/webhooks/tracker", body, headers).Code; got != http.StatusUnauthorized {
 		t.Errorf("got %d, want 401 — an unparseable stamp bounds nothing", got)
 	}
 }
 
-func TestJiraAndConfluenceAreOneScheme(t *testing.T) {
+// EACH CONNECTION HAS ITS OWN SECRET, or anyone holding one app's could forge
+// another's deliveries.
+func TestOneConnectionsSecretOpensNoOther(t *testing.T) {
 	t.Parallel()
-	// Two copies of one signature check is how they come to disagree, and
-	// the disagreement is silent because each half stays self-consistent.
-	e := newEdge(t)
-	body := []byte(`{"webhookEvent":"jira:issue_created","issue":{"key":"OPS-1"}}`)
-	if got := e.post(t, "/webhooks/jira", body, atlassianDelivery(body, "jira-secret")).Code; got != http.StatusOK {
-		t.Errorf("jira got %d", got)
+	first, second := oneTracker(t), oneTracker(t)
+	e := newEdge(t, func(o *webhooks.Options) {
+		first.option(o)
+		o.Modules.Definition = func(name string) (*module.Definition, bool) {
+			return first.made["tracker"], name == "tracker" || name == "tracker_2"
+		}
+		o.Modules.Place = func(_ context.Context, connection, agent, place string) (string, bool, error) {
+			if connection == "tracker_2" {
+				return "another-connections-own-secret", true, nil
+			}
+			return second.places[agent+"/"+place], true, nil
+		}
+	})
+	if got := e.post(t, "/webhooks/tracker", commentBody, signed(commentBody)).Code; got != http.StatusOK {
+		t.Errorf("its own connection's delivery got %d", got)
 	}
-	page := []byte(`{"event":"page_updated","page":{"title":"Runbook"}}`)
-	if got := e.post(t, "/webhooks/confluence", page, atlassianDelivery(page, "conf-secret")).Code; got != http.StatusOK {
-		t.Errorf("confluence got %d", got)
-	}
-	// Each has its OWN secret, or anyone holding one integration's credential
-	// could forge the other's deliveries.
-	if got := e.post(t, "/webhooks/confluence", page, atlassianDelivery(page, "jira-secret")).Code; got != http.StatusUnauthorized {
-		t.Errorf("a Jira-signed Confluence delivery got %d, want 401", got)
+	if got := e.post(t, "/webhooks/tracker_2", commentBody, signed(commentBody)).Code; got != http.StatusUnauthorized {
+		t.Errorf("a delivery signed with the first connection's secret got %d at the second, want 401", got)
 	}
 }

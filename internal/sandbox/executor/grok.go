@@ -212,7 +212,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	line(`cd %s || { echo 'crewlet: the box home could not be entered' >&2; exit 1; }`, q(paths.Home))
 	// THE GUARD, in the run's directory and environment, before Grok starts.
 	b.WriteString(grokGuard(paths))
-	b.WriteString(launchedStands(paths.GrokConfig(), paths.GrokConfigBox(), paths))
+	b.WriteString(launchedStands(paths.grokSettings(), paths))
 	line(`ownhome; grokguard || exit 1`)
 	// THE CHECKOUTS IN THE WORKSPACE ([Grok.checkoutHome]).
 	line(`mkdir -p %s || exit 1`, q(paths.GrokHome()))
@@ -224,6 +224,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(grokAgents(paths))
 	b.WriteString(grokTurns(paths))
 	b.WriteString(sinceShell(openCodeClock))
+	b.WriteString(serversReady(paths, paths.GrokNoteHelper(), req.MCPServers))
 	watch, unwatch := overWatch(paths, grokOver(paths), overInterrupt)
 	line(`ownhome`)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
@@ -231,12 +232,14 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(grokFlushSkipped(paths))
 	b.WriteString(holdStops(paths))
 	line(`grokput; trap - EXIT TERM INT HUP`)
+	b.WriteString(serversSaid(paths, req.MCPServers))
 	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.
 	b.WriteString(grokMemoryWritten(paths))
 	b.WriteString(grokShells(paths))
 	b.WriteString(grokAgentsEnded())
 	line(`! grokturn | grep -qF '"outcome":"Completed"' || printf '\n%%s\n' %s`, q(`{"type":"`+grokTurnDone+`"}`))
 	line(`[ -z "$over" ] || printf '\n%%s\n' %s`, q(`{"type":"`+grokOverEvent+`"}`))
+	b.WriteString(grokSaidLine(paths))
 	b.WriteString(grokDaemonUsage(paths))
 	b.WriteString(grokNode(paths))
 	b.WriteString(grokMainRecord(paths))
@@ -249,7 +252,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 // back over the run's once grok has exited, by its script or the next run's
 // clear ([putBackHome]).
 func grokPutBackConfig(paths Paths) string {
-	return putBackHome(paths.GrokConfig(), paths.GrokConfigBox(), paths.Box)
+	return paths.grokSettings().putBack()
 }
 
 // grokNode is the part of a run's script, and of a pack made on demand, that
@@ -989,11 +992,28 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if session.ID == "" || (session.Continues && session.Fresh == "") {
 		return "", errors.New("executor: a Grok Build run names no session to name its MCP servers for")
 	}
-	// THE BOX'S OWN SETTINGS HELD FIRST, before any other write, and the run's
+	notes, loads := req.Steer.Set(), req.SkillLoads.Set()
+	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
+	// the checkouts in the workspace theirs ([Grok.checkoutHome]),
+	// with the nested hook; a box with none starts without them, its gate
+	// saying so, unless notes or loads need it. BEFORE THE
+	// HOLD, which may give a dead run's back by it ([homeSettings.settle]).
+	nested := true
+	noHelper := writeNoteHelper(ctx, box, paths.GrokNoteHelper())
+	if errors.Is(noHelper, errNoHelperBuild) && !notes && !loads && req.Hold == "" {
+		nested = false
+	} else if noHelper != nil {
+		return "", noHelper
+	}
+	served, err := runServers(ctx, box, paths, paths.GrokNoteHelper(), noHelper, false, req.MCPServers)
+	if err != nil {
+		return "", err
+	}
+	// THE BOX'S OWN SETTINGS HELD FIRST, before any other write to the home, and the run's
 	// tables laid into the held bytes, the box's own however another run
 	// holding the file left it ([holdHomeAt]); the launch puts them back where
 	// the run does not start ([Runner.putBackUnstarted]).
-	boxOwn, err := holdHomeBytes(ctx, box, paths.GrokConfig(), paths.GrokConfigBox())
+	boxOwn, err := holdHomeBytes(ctx, box, paths.grokSettings())
 	if err != nil {
 		return "", err
 	}
@@ -1012,7 +1032,6 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err = writeGrokRules(ctx, box, paths.WorkDir(), paths.GrokRules(), g.system(req, req.MCPServers, nonce)); err != nil {
 		return "", err
 	}
-	notes, loads := req.Steer.Set(), req.SkillLoads.Set()
 	if err = grokSkillsSwitchedOff(boxOwn, req.Skills, paths); err != nil {
 		return "", err
 	}
@@ -1026,17 +1045,6 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	if err = box.WriteFile(ctx, paths.GrokConfigOurs(), []byte(record.String())); err != nil {
 		return "", fmt.Errorf("executor: recording the Grok Build run's own MCP servers: %w", err)
-	}
-	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts in the workspace theirs ([Grok.checkoutHome]),
-	// with the nested hook; a box with none starts without them, its gate
-	// saying so, unless notes or loads need it.
-	nested := true
-	if err = writeNoteHelper(ctx, box, paths.GrokNoteHelper()); errors.Is(err, errNoHelperBuild) && !notes && !loads &&
-		req.Hold == "" {
-		nested = false
-	} else if err != nil {
-		return "", err
 	}
 	launch := g.checkoutHome(paths).launchConfig(paths, grokCheckouts(paths), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.GrokCheckoutLaunch(), launch); err != nil {
@@ -1057,7 +1065,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	hold := req.Hold != ""
 	contract := grokHooks(paths, notes, loads, hold, req.Limits.MaxTurns, req.Skills)
-	own, err := grokConfig(req.MCPServers, nonce, paths.GrokRules(), contract+grokNestedHook(paths, nested),
+	own, err := grokConfig(served, nonce, paths.GrokRules(), contract+grokNestedHook(paths, nested),
 		memory)
 	if err != nil {
 		return "", err
@@ -1068,7 +1076,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	// THE CONTRACT HOOKS' IDS APART FROM THE NESTED HOOK'S: only the former's
 	// loss refuses a run ([grokGuard]).
-	ownContract, err := grokConfig(req.MCPServers, nonce, paths.GrokRules(), contract, memory)
+	ownContract, err := grokConfig(served, nonce, paths.GrokRules(), contract, memory)
 	if err != nil {
 		return "", err
 	}
@@ -1077,10 +1085,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", err
 	}
 	nestedIDs := slices.DeleteFunc(slices.Clone(all), func(id string) bool { return slices.Contains(ids, id) })
-	if err = box.WriteFile(ctx, paths.GrokConfig(), config); err != nil {
-		return "", fmt.Errorf("executor: writing Grok Build's settings: %w", err)
-	}
-	if err = recordLaunched(ctx, box, paths, config); err != nil {
+	if err = installLaunched(ctx, box, paths.grokSettings(), paths, config); err != nil {
 		return "", err
 	}
 	if notes || loads || hold {
@@ -1109,7 +1114,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		}
 		// THE FRESH SESSION'S SETTINGS NAME THE RULES DIRECTORY ITS FILE IS
 		// MOVED INTO ([grokSessionGate]), the run's own.
-		freshOwn, ferr := grokConfig(f.MCPServers, freshNonce, paths.GrokRules(),
+		freshOwn, ferr := grokConfig(freshServers(f.MCPServers, served), freshNonce, paths.GrokRules(),
 			grokHooks(paths, notes, loads, hold, req.Limits.MaxTurns, req.Skills)+grokNestedHook(paths, nested), memory)
 		if ferr != nil {
 			return "", ferr
@@ -1198,7 +1203,7 @@ func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.
 // of them while a run runs, nor its sessions and login.
 func (Grok) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
-		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokCheckoutLaunch(),
+		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokSaid(), p.GrokCheckoutLaunch(),
 		p.GrokDaemonStart(), p.GrokDaemonStart()+".next", p.GrokHelper(), p.GrokMemoryTemp(),
 		p.GrokConfigOurs(), p.GrokRecord()+".read")
 }

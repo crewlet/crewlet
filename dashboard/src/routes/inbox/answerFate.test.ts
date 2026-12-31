@@ -10,7 +10,8 @@ import { answerFate, closedAt, type GivenAnswer } from "./answerFate.ts";
  *
  * Mutation: answer `taken` for a run still waiting, and the first case fails;
  * ignore `declined_answers`, and the person is never told to answer again;
- * read a held run's answer as taken before its agent has it.
+ * read a held run's answer as taken before its agent has it; name the question
+ * by the job the run holds, and a meet it goes on in reads as another question.
  */
 test("an answer's fate is the run record's, not the press's", () => {
   const given: GivenAnswer = {
@@ -21,6 +22,7 @@ test("an answer's fate is the run record's, not the press's", () => {
   const run = (over: Record<string, unknown>) => ({
     status: "awaiting_clarification" as const,
     launch_id: "q1",
+    asked_in: "q1",
     declined_answers: [] as string[],
     question_waits: true,
     answer_taken: false,
@@ -49,13 +51,17 @@ test("an answer's fate is the run record's, not the press's", () => {
   expect(
     answerFate(given, past({ status: "running", answer_ids: ["a1"], answer_taken: true }), true),
   ).toBe("taken");
+  // GONE ON IN A MEET beside its question, and parked on it again after: the job is
+  // another, the question the one that was answered.
+  expect(answerFate(given, run({ status: "running", launch_id: "q2" }), true)).toBe("sent");
+  expect(answerFate(given, run({ launch_id: "q2" }), true)).toBe("sent");
   // GONE, never seen holding the answer: the run ended, and the record cannot
   // say whether it took the answer first.
   expect(answerFate(given, undefined, true)).toBe("ended");
   expect(answerFate(given, undefined, true, true)).toBe("taken");
   expect(answerFate(given, undefined, false)).toBe("sent");
   expect(answerFate(given, run({ declined_answers: ["a1"] }), true)).toBe("declined");
-  expect(answerFate(given, run({ launch_id: "q2" }), true)).toBe("overtaken");
+  expect(answerFate(given, run({ launch_id: "q2", asked_in: "q2" }), true)).toBe("overtaken");
   // ANOTHER PERSON'S ANSWER LET GO is not this one's.
   expect(answerFate(given, run({ declined_answers: ["a0"] }), true)).toBe("sent");
 });
@@ -79,6 +85,7 @@ test("an executor whose ending is decided is over, whatever its status says", ()
   const ended = {
     status: "resumed" as const,
     launch_id: "q1",
+    asked_in: "q1",
     declined_answers: [] as string[],
     ending: { at: "2026-11-02T10:00:00Z", reason: "resume_broken", stopped_by: "" },
     question_waits: false,
@@ -114,6 +121,7 @@ test("a reply too long for the executor closed its question with no answer", () 
   const closed = {
     status: "answered" as const,
     launch_id: "q1",
+    asked_in: "q1",
     declined_answers: [] as string[],
     answer_ids: ["r1", "r2"],
     answer_refused: { messages: 2, bytes: 600 << 10, max_bytes: 512 << 10 },

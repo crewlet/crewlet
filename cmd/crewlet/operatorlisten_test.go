@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -42,12 +41,7 @@ func TestAListeningAssistantIsToldWhenAnApplyChangesItsTools(t *testing.T) {
 		t.Fatalf("the premise: a company with a tracker and no knowledge base is offered %v", listed)
 	}
 
-	wiki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"results":[],"size":0}`))
-	}))
-	t.Cleanup(wiki.Close)
-	if err := n.settle(n.put(companyYAML + confluenceKnowledgeYAML(wiki.URL))); err != nil {
+	if err := n.settle(n.put(companyYAML)); err != nil {
 		t.Fatalf("the knowledge base: %v", err)
 	}
 	told(t, changed, "the revision that added a knowledge base")
@@ -72,19 +66,14 @@ const noKnowledgeYAML = `knowledge:
   backend: none
 `
 
-// confluenceKnowledgeYAML keeps the company's knowledge base on the
-// Confluence at url, appended to [companyYAML]: an address nothing outside
-// this test serves is Data Center, which signs its deliveries, and the
-// credentials are literals so the node's searcher is built from the document
-// alone.
-func confluenceKnowledgeYAML(url string) string {
-	return `integrations:
-  confluence:
-    url: ` + url + `
-    token: a-confluence-token-for-the-org
-    webhook_secret: a-confluence-webhook-secret-long-enough
-`
-}
+// startsAndEnds is the smallest program that a node takes, which compiles one before a company
+// installs its module: a memory, and a _start that does nothing.
+const startsAndEnds = "\x00asm\x01\x00\x00\x00" +
+	"\x01\x04\x01\x60\x00\x00" + // the type of a function from nothing to nothing
+	"\x03\x02\x01\x00" + // one function of it
+	"\x05\x03\x01\x00\x01" + // a memory of a page
+	"\x07\x13\x02\x06_start\x00\x00\x06memory\x02\x00" + // both exported
+	"\x0a\x04\x01\x02\x00\x0b" // the function's body, empty
 
 // A PEER'S REBUILD REACHES AN ASSISTANT LISTENING HERE, through the engine's
 // own queue. An assistant's listing may reach any ingress node, so a node that

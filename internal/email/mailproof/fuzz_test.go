@@ -4,13 +4,16 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"mime"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // asRead is what a reader takes from a message, as far as a signature in the relaxed form
@@ -92,8 +95,8 @@ func FuzzCheck(f *testing.F) {
 		if held && !slices.ContainsFunc(signed, func(s []byte) bool { return asRead(s, open) == asRead(message, open) }) {
 			t.Fatalf("a signature holds over what was not signed, and only %q is said to be unproven: %q", r.Unproven, message)
 		}
-		if of := "." + r.Domain; r.Proven == mailproof.Yes && (!listed || !strings.HasSuffix(of, ".lister.example")) && (!held || !strings.HasSuffix(of, ".signer.example")) {
-			t.Fatalf("%q is proven, and it signed and listed nothing: %+v", r.Domain, r)
+		if of := "." + r.Writer.Domain(); r.Proven == mailproof.Yes && (!listed || !strings.HasSuffix(of, ".lister.example")) && (!held || !strings.HasSuffix(of, ".signer.example")) {
+			t.Fatalf("%q is proven, and it signed and listed nothing: %+v", r.Writer.Domain(), r)
 		}
 		if r.Proven == mailproof.Unknown || r.Both == mailproof.Unknown {
 			t.Fatalf("nobody can tell, with a DNS that always answers: %+v", r)
@@ -101,10 +104,25 @@ func FuzzCheck(f *testing.F) {
 	})
 }
 
+// Whatever a stranger calls himself, the result holds ([check]). A name that is another one where it
+// is cleaned again would have the process that read it taken for a liar.
+func FuzzWritersName(f *testing.F) {
+	f.Add("Ada \u27e6Lovelace\u27e7\x00 \u301a\u200d\u301b\u2028")
+	f.Add("\u0639\u0644\u06cc\u200c\u0631\u0636\u0627 \u0600\u0661 \u2764\ufe0f\u200d\U0001f525 1\ufe0f\u20e3")
+	f.Add(strings.Repeat("\u0915\u094d\u200d", 40) + "\u0937")
+	f.Add(strings.Repeat("a", 248) + "\U0001f469\u200d\U0001f467")
+	f.Fuzz(func(t *testing.T, name string) {
+		r := check(t, dns(nil), from(""), "From: "+mime.BEncoding.Encode("utf-8", name)+" <ada@example.com>\r\n\r\n")
+		if unseen.In(r.Name).Needless != "" || strings.ContainsFunc(r.Name, func(c rune) bool { return unicode.IsControl(c) || mailtext.Unmarked(c) != c }) {
+			t.Errorf("%+q is called %+q", name, r.Name)
+		}
+	})
+}
+
 // A result comes from a process that has read what a stranger wrote. Whatever it says,
 // asking whether that can be so ends, and what passes has a sum that its parts come to.
 func FuzzValid(f *testing.F) {
-	f.Add([]byte(`{"writer":"ada@example.com","proven":"yes","domain":"example.com","both":"no","spf":{"verdict":"none","aligned":"no"},` +
+	f.Add([]byte(`{"writer":"ada@example.com","proven":"yes","both":"no","spf":{"verdict":"none","aligned":"no"},` +
 		`"signatures":[{"domain":"mail.example.com","verdict":"pass","aligned":"yes"}],"dmarc":{"domain":"example.com","policy":"reject"}}`))
 	f.Add([]byte(`{"proven":"unknown","reason":"private_client","both":"unknown"}`))
 	f.Fuzz(func(t *testing.T, text []byte) {
@@ -114,7 +132,7 @@ func FuzzValid(f *testing.F) {
 		}
 		proofs := append(slices.Clone(r.Signatures), r.SPF)
 		proven := slices.ContainsFunc(proofs, func(p mailproof.Proof) bool { return p.Verdict == mailproof.VerdictPass && p.Aligned == mailproof.Yes })
-		if (r.Proven == mailproof.Yes) != proven || proven != (r.Domain != "") || proven && r.Domain != r.Writer.Domain() {
+		if (r.Proven == mailproof.Yes) != proven || proven && r.Writer.IsZero() {
 			t.Fatalf("%s passes", text)
 		}
 	})

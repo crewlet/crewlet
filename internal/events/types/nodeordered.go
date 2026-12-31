@@ -7,9 +7,15 @@ import (
 
 func init() { events.Register[NodeOrdered]() }
 
+// What a person has the fleet do with a node, beside what the node is told to do itself.
+const (
+	NodeRemove  = "remove"
+	NodeReadmit = "readmit"
+)
+
 // NodeOrdered is one node told to restart, to drain, to stop or to start by a person, or to
-// change its settings file and restart with that, through whichever node took the request,
-// refused ones included.
+// change its settings file and restart with that, or one that a person removed or had back,
+// through whichever node took the request, refused ones included.
 //
 // ITS OWN EVENT, as a backup's is ([BackupRequested]): a REST verb, whose only other
 // record says who is away now and is gone once the node is back.
@@ -23,16 +29,18 @@ type NodeOrdered struct {
 	// Ordered is the node that was told, and the envelope's `node` the one that took
 	// the request.
 	Ordered string `json:"ordered_node"`
-	// Action is what it was told: `restart`, `drain`, `stop`, `start`, `change`, or to `keep` the change that it tries.
+	// Action is what it was told: `restart`, `drain`, `stop`, `start`, `change`, or to `keep` the change that it tries;
+	// or what became of it: [NodeRemove] or [NodeReadmit].
 	Action string `json:"action"`
 	// Settings is the path of each setting that a `change` names, or that one which is kept moved, and never a value.
 	Settings []string `json:"settings,omitempty"`
-	// Mode is what the next start was to run as, empty where the order named none.
-	Mode string `json:"mode,omitempty"`
 	// Now is a node told not to wait for the work it ran, and Force one sent although
 	// another was away or the fleet's broker needed it.
 	Now   bool `json:"now"`
 	Force bool `json:"force"`
+	// WithoutRoles and WithoutCopies are what whoever had it removed gave up for that, if only it had any.
+	WithoutRoles  bool `json:"without_roles"`
+	WithoutCopies bool `json:"without_copies"`
 
 	// Remote is the client address the order came from.
 	Remote string `json:"remote,omitempty"`
@@ -56,6 +64,12 @@ func (e NodeOrdered) Actor() string { return e.ActorName }
 // SummaryFor says what the node was told, and what became of it where it does not do it.
 func (e NodeOrdered) SummaryFor(actor string) string {
 	said := "told " + e.Ordered + " to " + e.Action
+	switch e.Action {
+	case NodeRemove:
+		said = "had " + e.Ordered + " removed from the fleet"
+	case NodeReadmit:
+		said = "had " + e.Ordered + " back in the fleet"
+	}
 	if len(e.Settings) > 0 {
 		paths := make([]words.Said, len(e.Settings))
 		for i, path := range e.Settings {
@@ -63,14 +77,21 @@ func (e NodeOrdered) SummaryFor(actor string) string {
 		}
 		said += " " + words.AndMore(paths, settingsSaid)
 	}
-	if e.Mode != "" {
-		said += " in " + e.Mode + " mode"
-	}
 	if e.Now {
 		said += " without waiting for its work"
 	}
 	if e.Force {
 		said += ", forced"
+	}
+	var without []words.Said
+	if e.WithoutRoles {
+		without = append(without, "any role")
+	}
+	if e.WithoutCopies {
+		without = append(without, "any data")
+	}
+	if len(without) > 0 {
+		said += ", giving up " + words.And(without) + " that only it had"
 	}
 	if e.Outcome != AuditApplied {
 		said += ": " + outcomeWords(e.Outcome, e.Refusal)

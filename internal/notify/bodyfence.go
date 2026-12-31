@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -46,6 +47,17 @@ const (
 	// roster no longer holds their handle. Never stamped by a vendor: an
 	// account somewhere else carries no kind this engine can vouch for.
 	BodyAuthorKindField = "body_author_kind"
+
+	// BodySaidField is "true" where a module's event is a comment or a message that
+	// its actor has just written ([Commented]), which a merge keeps for each of its
+	// messages. ABSENT OF A TEXT THAT MAY BE OLDER, such as a ticket's: whoever wrote
+	// that may have been at other work then.
+	BodySaidField = "body_said"
+
+	// BodyWholeField is "true" where the body is the whole text of what the event
+	// is about, as an app sends a ticket's with each of its events: a merge shows
+	// the last of them alone, as the text is by then ([shownBy]).
+	BodyWholeField = "body_whole"
 )
 
 // Commented is a parser's declaration ([Inbound.Comment]) of an event that is a
@@ -53,11 +65,17 @@ const (
 // or meta names no author who is also the actor. WHO CAUSED AN EVENT IS NOT
 // ALWAYS WHO WROTE ITS WORDS, and a run is told its actor wrote them.
 func Commented(meta map[string]string, body, on string) *types.NotificationComment {
-	author := strings.TrimSpace(meta[BodyAuthorField])
-	if strings.TrimSpace(body) == "" || author == "" || author != strings.TrimSpace(meta[ActorField]) {
+	if strings.TrimSpace(body) == "" || !actorWrote("", meta) {
 		return nil
 	}
 	return &types.NotificationComment{On: on}
+}
+
+// actorWrote reports whether whoever caused the notice of sender and meta ([CausedBy])
+// is the one party who wrote its body ([BodyAuthorField]).
+func actorWrote(sender string, meta map[string]string) bool {
+	author := strings.TrimSpace(meta[BodyAuthorField])
+	return author != "" && author == CausedBy(sender, meta)
 }
 
 // Happening is a parser's statement ([Inbound.Happened]) of an event that is more
@@ -99,7 +117,7 @@ func HappeningAt(commit, did string, facts ...types.NotificationFact) *types.Not
 		return Happening(did, facts...)
 	}
 	stated := Happening(did, slices.Insert(slices.Clone(facts), min(1, len(facts)),
-		types.NotificationFact{Label: "Commit", Value: commit[:shortCommit]})...)
+		types.NotificationFact{Label: module.CommitFact, Value: commit[:shortCommit]})...)
 	if stated != nil {
 		stated.Commit = commit
 	}
@@ -197,8 +215,8 @@ func SalientLabels(prompts Prompts, n types.ExternalNotification, parties Partie
 // constituent's writers at the LEAST trust any of them earns — a stranger's
 // line in a burst of colleagues' makes the whole of it `external` — under the
 // surface they share, or an integration's notification where they differ.
-// Every constituent counts, the ones the merge's supersede rule left out of the
-// text included, which can only lower the trust.
+// Every constituent counts, the ones whose words a later one shows included,
+// which can only lower the trust.
 func SalientLabel(prompts Prompts, n types.ExternalNotification, parties Parties,
 	self string) provenance.Label {
 	return provenance.Merge(SalientLabels(prompts, n, parties, self)...)

@@ -1973,7 +1973,7 @@ test("a turn's task is addressed by its id, and another tracker's item not at al
   expect(turnAddress(worklet)).toBe("t-dup");
   expect(turnAddress({ ...worklet, id: "" })).toBe("ENG-7");
   for (const other of [
-    { backend: "jira", id: "10042", key: "ENG-7" },
+    { backend: "desk", id: "10042", key: "ENG-7" },
     { backend: "desk", id: "i-7", key: "desk/ENG-7" },
     null,
     undefined,

@@ -202,7 +202,8 @@ func qwenKeptNotesStream(t *testing.T, notes []qwenNote, background map[string]a
 // answer nor transcript, whether the note was taken at rest as a prompt of
 // its own or drained into the brief's turn, which the block ends there
 // (hook-blocked.updates.jsonl is such a drained block, recorded on 0.28.4).
-// The kept note's turn is the run's last.
+// The drained one's run had said nothing, so its answer is what the turn on
+// the sub-agent the engine's end stopped says (CANCEL-HEARD).
 //
 // Mutations: give no answer back, or keep the notice: red.
 func TestAPersonsQwenNoteAHookKeepsLeavesTheAnswerAsItWas(t *testing.T) {
@@ -223,7 +224,7 @@ func TestAPersonsQwenNoteAHookKeepsLeavesTheAnswerAsItWas(t *testing.T) {
 			[]string{`{"do":"hold"}`, `working {"do":"hold"}`, end}, "Final answer."},
 		{"drained into the brief's turn", qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text},
 			map[string]any{"launched": []string{"c1"}, "blockDrain": true, "asks": agent}, []string{"QWEN_FAKE_AWAIT_NOTES=1"},
-			[]string{end}, ""},
+			[]string{end}, "CANCEL-HEARD"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -245,12 +246,12 @@ func TestAPersonsQwenNoteAHookKeepsLeavesTheAnswerAsItWas(t *testing.T) {
 // The run fails saying so where no reply of the main agent's followed before
 // the engine's end: none at all, or only the turn telling of a sub-agent that
 // end stopped, which is teardown. It succeeds where the engine's note's turn
-// replied, or a sub-agent's own end was told in a turn: its report names the
+// replied, past that end too, or a sub-agent's own end was told in a turn: its report names the
 // cut either way, first, so a hook's long name cut short in the report leaves
 // it, and a note taken at rest, a turn of its own, cuts nothing.
 //
 // Mutations: read no cut, name it last, let no later reply carry the work on,
-// count a reply past the engine's end, or none to a sub-agent's notice: red.
+// count every reply past the engine's end, or none, or none to a sub-agent's notice: red.
 func TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn(t *testing.T) {
 	t.Parallel()
 	const text = "## A note from eve, sent while this turn was running\nuse staging"
@@ -269,6 +270,8 @@ func TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn(t *testing
 			[]string{end}, false},
 		{"the engine's note after", map[string]any{"launched": []string{"c1"}, "blockDrain": true, "asks": agent},
 			[]string{`{"do":"say","say":"HOLD-NOTE-1","said":1}`, "@1 " + end}, true},
+		{"the engine's note under way as it ended the run", map[string]any{"launched": []string{"c1"}, "blockDrain": true, "asks": agent,
+			"slowMs": 2000, "cancelQuiet": true}, []string{`{"do":"say","say":"HOLD-NOTE-1","said":1}`, "working " + end}, true},
 		{"a sub-agent's own end told after", map[string]any{"launched": []string{"c1"}, "blockDrain": true,
 			"asks": []map[string]any{agent[0], {"tasks": []any{qwenTask("agent", "c1", "completed")},
 				"turns": []map[string]any{{"toolUseId": "c1", "text": "c1 found it.", "reason": "end_turn"}}}, {"tasks": []any{}}}},

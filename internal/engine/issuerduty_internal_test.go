@@ -220,17 +220,19 @@ func TestASignInNobodyAsksAboutIsUnknownAtTheCookiesCheck(t *testing.T) {
 	}
 }
 
-// ONE NODE ASKS THE ISSUER, and only one that writes: it gives the lease back once it
-// writes nothing, or the duty wants it no more.
+// ONE NODE ASKS THE ISSUER, and only one that can tell who is signed in: it gives the
+// lease back once its identity copy is out of service, or the duty wants it no more.
 //
-// Mutation: claim it whatever the node's mode, or keep it once unfit or unwanted.
-func TestTheLeaseOnAskingTheIssuerIsAWritingNodes(t *testing.T) {
+// Mutation: claim it whatever the node's copy is, or keep it once unfit or unwanted.
+func TestTheLeaseOnAskingTheIssuerIsAFitNodes(t *testing.T) {
 	t.Parallel()
 	ctx, backend := t.Context(), coordmemory.New()
-	idle := dutyMember(t, backend, "a", statelog.ModeMaintenance)
-	holder, peer := dutyMember(t, backend, "b", statelog.ModeNormal), dutyMember(t, backend, "c", statelog.ModeNormal)
-	if held, err := idle.issuerCheckClaim()(ctx, true); err != nil || held {
-		t.Errorf("a node in maintenance holds the lease %t (%v)", held, err)
+	unfit, out := dutyMember(t, backend, "a")
+	out(true)
+	holder, out := dutyMember(t, backend, "b")
+	peer, _ := dutyMember(t, backend, "c")
+	if held, err := unfit.issuerCheckClaim()(ctx, true); err != nil || held {
+		t.Errorf("a node whose identity copy is out of service holds the lease %t (%v)", held, err)
 	}
 	claim := holder.issuerCheckClaim()
 	if held, err := claim(ctx, true); err != nil || !held {
@@ -248,9 +250,9 @@ func TestTheLeaseOnAskingTheIssuerIsAWritingNodes(t *testing.T) {
 	if held, err := claim(ctx, true); err != nil || !held {
 		t.Fatalf("wanting it again it holds the lease %t (%v)", held, err)
 	}
-	holder.mode = statelog.ModeMaintenance
+	out(true)
 	if held, err := claim(ctx, true); err != nil || held {
-		t.Errorf("a holder that writes nothing any more holds it still: %t (%v)", held, err)
+		t.Errorf("a holder whose identity copy is out of service holds it still: %t (%v)", held, err)
 	}
 	if lease, err := backend.Get(ctx, coord.WorkerResource(issuerCheckDutyName)); err != nil || lease != nil {
 		t.Errorf("the lease was not given back: %+v, %v", lease, err)

@@ -17,7 +17,7 @@ import {
   longDescription,
   mcpData,
   wordingChange,
-} from "../fixtures.ts";
+} from "../testkit.ts";
 import { DriftDialog } from "./DriftDialog.tsx";
 
 let detail: ServerDetail = { ...LINEAR_DETAIL, changes: LINEAR_CHANGES };
@@ -163,7 +163,11 @@ test("each decision is sent by the digest of the definition reviewed", async () 
   );
 });
 
-// A DEFINITION SWAPPED SINCE THE REVIEW is refused, said, and read again.
+/** What the open dialog says on its foot. */
+const foot = () => document.querySelector(".modal-outcome")!.textContent;
+
+// A DEFINITION SWAPPED SINCE THE REVIEW is refused, said where it was decided
+// until another tool is looked at, and read again. Mutation: say it in a toast.
 test("a decision refused as stale says so and reads the changes again", async () => {
   vi.mocked(reviewChanges).mockResolvedValue({
     kind: "refused",
@@ -175,9 +179,11 @@ test("a decision refused as stale says so and reads the changes again", async ()
   mount();
   fireEvent.click(screen.getByRole("button", { name: "Accept change" }));
   await afterMicrotasks();
-  expect(screen.getAllByText(/changed again since it was reviewed/).length).toBeGreaterThan(0);
+  expect(foot()).toMatch(/changed again since it was reviewed/);
   expect(reload).toHaveBeenCalled();
   expect(onDone).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /export_board/ }));
+  expect(foot()).toBe("");
 });
 
 test("a server with nothing changed says so", () => {
@@ -484,11 +490,8 @@ test("a decision written in part says what was decided and what was not", async 
   fireEvent.click(screen.getByRole("button", { name: "Accept 2 wording changes" }));
   fireEvent.click(screen.getByRole("button", { name: "Accept 2 changes" }));
   await afterMicrotasks();
-  expect(screen.getAllByText("1 change decided, 1 change not").length).toBeGreaterThan(0);
-  expect(
-    screen.getAllByText(/Accepted: list_issues\. Not decided: list_teams\./).length,
-  ).toBeGreaterThan(0);
-  expect(screen.queryByText("Nothing was changed")).toBeNull();
+  expect(foot()).toMatch(/^1 change decided, 1 change notAccepted: list_issues\./);
+  expect(foot()).toMatch(/Not decided: list_teams\./);
   expect(reload).toHaveBeenCalled();
   expect(onDone).toHaveBeenCalled();
 });

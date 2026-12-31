@@ -390,7 +390,7 @@ func TestTheProtocolReCheckGivesBackOnlyANewClaim(t *testing.T) {
 			}
 
 			want := leaseValue{Resource: seat, Owner: "new:1", Epoch: lease.Epoch}
-			got, err := s.settle(ctx, s.leases, seat, want, 0, opts, newerProtocol, tc.fresh)
+			got, err := s.settle(ctx, s.leases, seat, want, opts, newerProtocol, tc.fresh)
 			if err != nil || got.lease != nil || got.refused != coord.RefusedProtocol {
 				t.Fatalf("settle beside a lower-protocol node = (%v, %q, %v), want a refusal %q",
 					got.lease, got.refused, err, coord.RefusedProtocol)

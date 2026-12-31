@@ -40,7 +40,7 @@ func TestTheFullestIsNoLie(t *testing.T) {
 	}
 	proof := proving{Received: mostReceived, Result: &mailproof.Result{
 		Writer: writer, Name: strings.Repeat(`"`, 254), Shown: longAddress(t, "shown"), Sender: longAddress(t, "sender"), ReplyTo: longAddress(t, "reply"),
-		Proven: mailproof.Yes, Domain: writer.Domain(), Both: mailproof.No, Unproven: mailproof.Lines,
+		Proven: mailproof.Yes, Both: mailproof.No, Unproven: mailproof.Lines,
 		SPF: mailproof.Proof{Domain: longName("c"), Verdict: mailproof.VerdictSoftFail, Aligned: mailproof.No},
 		Signatures: []mailproof.Proof{{Domain: writer.Domain(), Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes},
 			fails("d"), fails("e"), fails("f"), fails("g")},
@@ -52,7 +52,7 @@ func TestTheFullestIsNoLie(t *testing.T) {
 
 	full := mailread.Message{
 		Text: "\u27e6subject\u27e7 Hello\n\n\u27e6text\u27e7\n" + strings.Repeat("\u20ac", 30_000),
-		Header: mailread.Header{MessageID: strings.Repeat("m", 900), Date: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC), Subject: strings.Repeat(`"`, 900),
+		Header: mailread.Header{MessageID: strings.Repeat("m", 900), More: true, ToUnread: true, CcUnread: true, Date: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC), Subject: strings.Repeat(`"`, 900),
 			AutoSubmitted: "auto-replied", Precedence: "bulk", ListID: "<list.example.com>", ListUnsubscribe: "<https://example.com/>"},
 	}
 	for n := range mailread.MaxIDs {
@@ -84,7 +84,7 @@ func TestTheFullestIsNoLie(t *testing.T) {
 	}
 
 	cipher := slices.MaxFunc(slices.Concat(tls.CipherSuites(), tls.InsecureCipherSuites()), func(a, b *tls.CipherSuite) int { return cmp.Compare(len(a.Name), len(b.Name)) })
-	mail := talking{What: askedMail, Helo: strings.Repeat(`"`, smtptalk.MaxHelo), Encryption: "TLS 1.2 " + cipher.Name, Address: longAddress(t, "ada")}
+	mail := talking{What: askedMail, Helo: strings.Repeat(`"`, mailtext.MaxHelo), Encryption: "TLS 1.2 " + cipher.Name, Address: longAddress(t, "ada")}
 
 	for name, c := range map[string]struct {
 		said, to any

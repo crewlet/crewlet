@@ -881,39 +881,29 @@ roles:
 	}
 }
 
-// A NODE THAT DOES NOT RUN THE ROOMS ARMS NO DUTY — AND NEITHER DOES ONE THAT
-// MAY NOT PUBLISH.
+// A NODE THAT DOES NOT RUN THE ROOMS ARMS NO DUTY.
 //
 // The gate is the store, decided once at boot, not the policy: armed without
 // it, the loop would read absent tables hourly for the life of the process.
-//
-// And it is the write side's store ([Engine.writeSide]), never the runtime's:
-// a node in maintenance mode publishes nothing, so that the company's files can
-// be moved with nothing adding to them. Every other gate on that path is a
-// caller's, so this case holds the duty's.
 func TestTheChatPruneIsArmedOnlyWhereTheRoomsAre(t *testing.T) {
 	t.Parallel()
 	node, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	t.Cleanup(func() { _ = node.Close() })
-	// rooms is a data node running the chat domain, in the given mode: its
-	// core holds the logs, and its native half the chat store.
-	rooms := func(mode statelog.MaintenanceMode) *Engine {
-		e := &Engine{mode: mode, backends: &Backends{Store: node}}
+	// rooms is a data node running the chat domain: its core holds the logs,
+	// and its native half the chat store.
+	rooms := func() *Engine {
+		e := &Engine{backends: &Backends{Store: node}}
 		e.core.Store(&core{nodeID: "node-a", log: &stateLog{db: node}})
 		e.native.Store(&native{chat: &chatlet.Store{}})
 		return e
 	}
-	noChat := &Engine{mode: statelog.ModeNormal}
-	noChat.native.Store(&native{})
 	// A data node running no workers never claims the duty, so arms none:
 	// armed, it would warn every tick about a horizon it could never enforce.
-	noWorkers := rooms(statelog.ModeNormal)
+	noWorkers := rooms()
 	noWorkers.profile = placement.NodeProfile{
 		Roles: placement.Roles(placement.RoleData, placement.RoleSeats)}
 	for name, e := range map[string]*Engine{
 		"an engine with no native backends": {},
-		"a node running no chat domain":     noChat,
-		"a node in maintenance mode":        rooms(statelog.ModeMaintenance),
 		"a data node that runs no workers":  noWorkers,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -921,8 +911,8 @@ func TestTheChatPruneIsArmedOnlyWhereTheRoomsAre(t *testing.T) {
 			e.startChatRetention(t.Context())
 			if e.chatPrune != nil {
 				e.stopChatRetention()
-				t.Fatal("a chat prune duty was armed on a node that has no rooms, " +
-					"may not publish into them or never claims the duty")
+				t.Fatal("a chat prune duty was armed on a node that has no rooms " +
+					"or never claims the duty")
 			}
 			// The teardown is a no-op, not a nil dereference: the boot
 			// path's failure arm reaches it unarmed.
@@ -930,12 +920,12 @@ func TestTheChatPruneIsArmedOnlyWhereTheRoomsAre(t *testing.T) {
 		})
 	}
 
-	// The control: the same node, publishing, arms it, or every case above
-	// would pass on a duty never armed anywhere.
-	e := rooms(statelog.ModeNormal)
+	// The control: a node that has them arms it, or every case above would
+	// pass on a duty never armed anywhere.
+	e := rooms()
 	e.startChatRetention(t.Context())
 	if e.chatPrune == nil {
-		t.Fatal("a publishing node running the chat domain armed no prune duty")
+		t.Fatal("a data node running the chat domain armed no prune duty")
 	}
 	e.stopChatRetention()
 	if e.chatPrune != nil {

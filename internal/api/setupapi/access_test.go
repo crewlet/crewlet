@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -36,13 +37,15 @@ type fakeAccess struct {
 	mu sync.Mutex
 	// options are what each lane offers.
 	options []seataccess.Options
+	// shown is [setupapi.AccessQuery.Shown] of each answer asked for, in order.
+	shown []bool
+	// lastNamed is what the ledger has of a connection's names.
+	lastNamed seataccess.Options
 	// observed is what the vendor shows, by handle and lane.
 	observed map[string]map[seataccess.Lane]seataccess.Observed
 	// stepUp is what every plan answers.
 	stepUp bool
-	// outcomes are the last sync's outcome per seat, on every lane, and
-	// waitingOn the step a seat's lanes wait on a person for.
-	outcomes  map[string]seataccess.Outcome
+	// waitingOn is the step a seat's lanes wait on a person for, by handle.
 	waitingOn map[string]seataccess.StepVerb
 	// trip is the one that a seat of waitingOn waits for, by handle. way, landed and
 	// tripErr are what its program answers, and setOuts and cameBack what it is asked,
@@ -63,18 +66,23 @@ type fakeAccess struct {
 	// that stops answering after a save landed; answerErr fails every one.
 	unreadAfterSync bool
 	answerErr       error
-	syncs           []setupapi.AccessSync
-	plans           []seataccess.Draft
-	// identityOffered is the lanes whose vendor offers a seat its own
-	// identity; identities every identity ask, and identityErr what each
-	// answers.
-	identityOffered map[seataccess.Lane]bool
-	identities      []seataccess.IdentityAsk
-	identityErr     error
+	// asked, where a case sets it, is run by a read before it answers.
+	asked func()
+	syncs []setupapi.AccessSync
+	plans []seataccess.Draft
 	// requests are the agents' stored grant requests, by id, and grants
 	// every grant change a save recorded.
 	requests map[string]seataccess.GrantRequest
 	grants   []seataccess.GrantChange
+}
+
+func (f *fakeAccess) LastNamed(context.Context, *config.Company, integration.Kind) (seataccess.Options, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.asked != nil {
+		f.asked()
+	}
+	return f.lastNamed, f.answerErr
 }
 
 func (f *fakeAccess) GrantRequest(_ context.Context, id string) (seataccess.GrantRequest, error) {
@@ -110,6 +118,10 @@ func (f *fakeAccess) RecordGrants(_ context.Context, _ integration.Kind, _ iam.A
 func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seataccess.Answer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.shown = append(f.shown, q.Shown)
+	if f.asked != nil {
+		f.asked()
+	}
 	if f.unreadAfterSync && len(f.syncs) > 0 {
 		return seataccess.Answer{}, errors.New("the ledger did not answer")
 	}
@@ -130,20 +142,12 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 		for _, lane := range seataccess.LanesOf(q.Kind) {
 			la := seataccess.LaneAnswer{Desired: desiredOf(r, lane),
 				Observed: f.observed[seat.Handle][lane], Plan: []seataccess.Step{}}
-			if outcome, ok := f.outcomes[seat.Handle]; ok {
-				la.Sync = &seataccess.SyncResult{Outcome: outcome}
-			}
 			if verb, ok := f.waitingOn[seat.Handle]; ok {
 				la.Sync = &seataccess.SyncResult{Outcome: seataccess.OutcomeWaiting,
 					Error: &seataccess.Failure{Step: verb, Said: "Delete it at the vendor.", Actor: seataccess.ByYou}}
 				if trip, ok := f.trip[seat.Handle]; ok {
 					la.Sync.Error.Trip = &trip
 				}
-			}
-			if f.identityOffered[lane] {
-				mode := modeOf(q.Kind, lane, la.Desired)
-				la.Identity = &seataccess.IdentityAnswer{Offered: true, Mode: mode,
-					Status: seataccess.IdentityCompanys}
 			}
 			seat.Lanes[lane] = la
 		}
@@ -189,16 +193,6 @@ func (f *fakeAccess) Sync(_ context.Context, req setupapi.AccessSync) error {
 	return f.syncErr
 }
 
-func (f *fakeAccess) InstallLink(_ context.Context, _ setupapi.AccessQuery,
-	handle string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.outcomes[handle] != seataccess.OutcomeWaiting {
-		return "", setupapi.ErrNotAwaitingInstall
-	}
-	return "https://slack.com/oauth/v2/authorize?state=fake-" + handle, nil
-}
-
 func (f *fakeAccess) SetOut(_ context.Context, q setupapi.AccessQuery, t trips.Trip, state string) (trips.Way, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -221,6 +215,13 @@ func (f *fakeAccess) lastSync(t *testing.T) setupapi.AccessSync {
 		t.Fatal("no sync was asked for")
 	}
 	return f.syncs[len(f.syncs)-1]
+}
+
+// agentsSyncs are the syncs of agents, without those of the company's own saves.
+func (f *fakeAccess) agentsSyncs() []setupapi.AccessSync {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(f.syncs), func(s setupapi.AccessSync) bool { return s.Company })
 }
 
 // robots is a module that makes each agent an account at a level, so its Agents
@@ -266,13 +267,16 @@ func newAccessSurface(t *testing.T) *surface {
 //
 // The answer names the revision it was read at, in its body and as its entity
 // tag, which is what a save sends back as If-Match. A kind that manages no
-// account per agent is refused by name, and Jira is pointed at Atlassian.
+// account per agent is refused by name.
 func TestTheAgentsTabReadsAtTheFleetsRevision(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	res := s.do(t, http.MethodGet, "/setup/integrations/robots/access", "", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("GET = %d: %s", res.Code, res.Body)
+	}
+	if !slices.Equal(s.access.shown, []bool{true}) {
+		t.Errorf("the tab's read asked for answers shown %v, want one that waits for no app", s.access.shown)
 	}
 	var answer seataccess.Answer
 	if err := json.Unmarshal(res.Body.Bytes(), &answer); err != nil {
@@ -287,9 +291,7 @@ func TestTheAgentsTabReadsAtTheFleetsRevision(t *testing.T) {
 		t.Errorf("seats = %+v, want the two agents and not the person", answer.Seats)
 	}
 	for path, want := range map[string]httpjson.Code{
-		"/setup/integrations/jira/access":   httpjson.CodeNoSeatAccess,
-		"/setup/integrations/nope/access":   httpjson.CodeNoSeatAccess,
-		"/setup/integrations/linear/access": httpjson.CodeNoSeatAccess,
+		"/setup/integrations/nope/access": httpjson.CodeNoSeatAccess,
 	} {
 		res := s.do(t, http.MethodGet, path, "", nil)
 		if res.Code != http.StatusNotFound || decode(t, res)["error"] != string(want) {
@@ -331,6 +333,10 @@ func TestASaveIsOneRevisionThenASync(t *testing.T) {
 		if !got.Enabled || got.Level != "view" {
 			t.Errorf("the CTO's block = %+v, want on at view", got)
 		}
+	}
+	// What the save is judged against waits for the app; the answer that only shows it doesn't.
+	if !slices.Equal(s.access.shown, []bool{false, true}) {
+		t.Errorf("a save asked for answers shown %v, want the one it judges by waited for", s.access.shown)
 	}
 	sync := s.access.lastSync(t)
 	if sync.Kind != robotsKind || sync.Revision != after.ID || len(sync.Asks) != 0 {
@@ -381,11 +387,11 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 		Subject: "robot accounts", Title: "Robots with no seat",
 		Detail: "Crewlet made 1 robot matching no seat"}
 	pass := &recordingPass{kind: robotsKind, findings: []integration.Finding{note}}
-	status, _ := s.withPass(t, pass)
+	status, runner := s.withPass(t, pass)
 	var recorded atomic.Int64
 	status.onSave = func(integration.State) { recorded.Add(1) }
 
-	followed := func(what string) {
+	followed := func(what string, cause setup.Cause) {
 		t.Helper()
 		pass.mu.Lock()
 		before := len(pass.calls)
@@ -411,6 +417,9 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 			t.Errorf("%s: the status row holds %+v after %d writes, want what the check found, "+
 				"written once", what, row.Findings, recorded.Load()-saves)
 		}
+		if run := runner.Recent(robotsKind)[0]; run.Cause != cause || run.By == "" || run.By != sync.By.Name {
+			t.Errorf("%s: its pass was started by %q for %q, want %q for %q", what, run.By, run.Cause, sync.By.Name, cause)
+		}
 	}
 
 	base := s.active(t).ID
@@ -420,13 +429,13 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", res.Code, res.Body)
 	}
-	followed("a save")
+	followed("a save", setup.CauseSave)
 
 	res = s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/retry", `{}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("retry = %d: %s", res.Code, res.Body)
 	}
-	followed("a retry")
+	followed("a retry", setup.CauseAccess)
 
 	res = s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/keep", `{}`,
 		map[string]string{"If-Match": `"` + s.active(t).ID + `"`})
@@ -436,7 +445,7 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 	if sync := s.access.lastSync(t); !sync.AfterSave || !slices.Equal(sync.Handles, []string{"sre-lead"}) {
 		t.Errorf("the keep's sync = %+v, want the kept seat's, after its revision applies", sync)
 	}
-	followed("a keep")
+	followed("a keep", setup.CauseSave)
 }
 
 // A DRAFT NAMES ONLY WHAT THE TAB OFFERS.
@@ -452,7 +461,7 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 	for body, want := range map[string]httpjson.Code{
 		`{"seats": {"owner": {"robots": {"enabled": true}}}}`:                         httpjson.CodeNoSuchSeat,
 		`{"seats": {"nobody": {"robots": {"enabled": true}}}}`:                        httpjson.CodeNoSuchSeat,
-		`{"seats": {"cto": {"jira": {"enabled": true}}}}`:                             httpjson.CodeNoSeatAccess,
+		`{"seats": {"cto": {"nope": {"enabled": true}}}}`:                             httpjson.CodeNoSeatAccess,
 		`{"seats": {"cto": {"robots": {"enabled": true, "level": "root"}}}}`:          httpjson.CodeAccessNotOffered,
 		`{"seats": {"cto": {"robots": {"enabled": true, "variable": "ROBOTS_KEY"}}}}`: httpjson.CodeInvalidBody,
 		`{"seats": {"cto": {"robots": {"enabled": true}}}, "sink": "${ROBOTS_KEY}"}`:  httpjson.CodeInvalidBody,
@@ -468,9 +477,9 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 	}
 }
 
-// WHO AN AGENT WORKS AS IS SAVED WITH THE REST where the lane's own changes make its account, by
-// an administrator, and written only where somebody said it. Elsewhere it has a route of its own.
-func TestWhoAnAgentWorksAsIsSavedWhereNothingIsHandedIn(t *testing.T) {
+// WHO AN AGENT WORKS AS IS SAVED WITH THE REST, by an administrator, and written only where
+// somebody said it. A lane that offers no choice refuses one.
+func TestWhoAnAgentWorksAsIsSavedWithTheRest(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
 	put := func(who iam.Principal, body string) *httptest.ResponseRecorder {
@@ -485,8 +494,8 @@ func TestWhoAnAgentWorksAsIsSavedWhereNothingIsHandedIn(t *testing.T) {
 	as := func(identity string) string {
 		return `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "view", "identity": "` + identity + `"}}}}`
 	}
-	if res := put(jane, as("company")); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "is not set by a save") {
-		t.Errorf("where a person hands an identity in, a save of one = %d %s", res.Code, res.Body)
+	if res := put(jane, as("company")); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "is not chosen here") {
+		t.Errorf("a save of one where none is chosen = %d %s", res.Code, res.Body)
 	}
 	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, sharedDigest, 1))
 	s.access.options = slices.Clone(robotsOptions)
@@ -642,7 +651,7 @@ func TestTheSeatActions(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"seats/cto/robots/explode", "seats/cto/jira/retry"} {
+	for _, path := range []string{"seats/cto/robots/explode", "seats/cto/nope/retry"} {
 		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/"+path, "", nil)
 		if res.Code != http.StatusNotFound {
 			t.Errorf("POST %s = %d, want 404", path, res.Code)
@@ -709,7 +718,7 @@ func TestARaiseIsAskedOfAPersonAndALoweringOfNobody(t *testing.T) {
 // change is made instead, and a rotation, which writes none, still runs.
 func TestTheOperatorsDocumentIsReadOnlyHere(t *testing.T) {
 	t.Parallel()
-	s := newManagedSurface(t, nil, fixtureWebhookBase, "operator")
+	s := newManagedSurface(t, "operator")
 	s.access.options = robotsOptions
 	s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
 		"sre-lead": {robots: {Exists: true, Enabled: true, Level: "view"}},
@@ -737,98 +746,4 @@ func TestTheOperatorsDocumentIsReadOnlyHere(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Errorf("a rotation on the operator's document = %d %s, want it run", res.Code, res.Body)
 	}
-}
-
-// A CREDENTIAL HANDED IN FROM OUTSIDE CREWLET IS NOT ROTATED HERE: the engine
-// binds it and never writes it, so the refusal says where it is rotated.
-func TestAnExternalCredentialIsNotRotated(t *testing.T) {
-	t.Parallel()
-	s := newAccessSurface(t)
-	s.access.options = []seataccess.Options{{Lane: robots,
-		Managed: seataccess.ManagedExternal}}
-	res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/rotate",
-		"", nil)
-	if res.Code != http.StatusConflict ||
-		decode(t, res)["error"] != string(httpjson.CodeCredentialExternal) {
-		t.Errorf("rotating a handed-in credential = %d %s", res.Code, res.Body)
-	}
-	if len(s.access.syncs) != 0 {
-		t.Error("a refused rotation reached the sync")
-	}
-}
-
-// slackCompany is a company with Slack connected and two agents on it: the CTO
-// on, whose app waits for its install, and the SRE lead on and installed.
-const slackCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"slack": {}},
-  "roles": [
-    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_TOKEN_SRE_LEAD}",
-       "signing_secret": "${SLACK_SIGNING_SECRET_SRE_LEAD}"}}},
-    {"name": "CTO", "handle": "cto", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_TOKEN_CTO}",
-       "signing_secret": "${SLACK_SIGNING_SECRET_CTO}"}}}
-  ]
-}`
-
-// A SLACK INSTALL LINK IS MINTED ONLY WHILE THE APP WAITS FOR ITS INSTALL, is
-// never cached, and is never part of the tab.
-func TestASlackInstallLinkIsMintedOnlyWhileWaiting(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.access.outcomes = map[string]seataccess.Outcome{"cto": seataccess.OutcomeWaiting,
-		"sre-lead": seataccess.OutcomeOK}
-	s.seedDocument(t, slackCompany)
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/access/seats/cto/slack/install",
-		"", nil)
-	if res.Code != http.StatusOK || !strings.HasPrefix(decode(t, res)["url"].(string),
-		"https://slack.com/") || res.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("an install link for a waiting app = %d %s %v", res.Code, res.Body, res.Header())
-	}
-	res = s.do(t, http.MethodPost, "/setup/integrations/slack/access/seats/sre-lead/slack/install",
-		"", nil)
-	if res.Code != http.StatusConflict {
-		t.Errorf("an install link for an installed app = %d %s, want 409", res.Code, res.Body)
-	}
-	tab := s.do(t, http.MethodGet, "/setup/integrations/slack/access", "", nil)
-	if strings.Contains(tab.Body.String(), "oauth") {
-		t.Errorf("the tab carries an install link: %s", tab.Body)
-	}
-}
-
-// modeOf is who signs d on lane, as the engine reads it: the lane's own rule,
-// so an own-only lane is always the seat's own.
-func modeOf(kind integration.Kind, lane seataccess.Lane, d seataccess.Desired) seataccess.IdentityMode {
-	if v, ok := seataccess.Lookup(kind); ok {
-		if spec, ok := v.Catalog().Lane(lane); ok && spec.Identity.Offered() {
-			return spec.Identity.ModeOf(d)
-		}
-	}
-	if d.Identity != "" {
-		return d.Identity
-	}
-	return seataccess.IdentityCompany
-}
-
-func (f *fakeAccess) Identity(_ context.Context, q setupapi.AccessQuery, handle string, lane seataccess.Lane,
-	ask seataccess.IdentityAsk, _ iam.Actor) (seataccess.IdentityCheck, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.identities = append(f.identities, ask)
-	if f.identityErr != nil {
-		return seataccess.IdentityCheck{}, f.identityErr
-	}
-	for r := range q.Company.EachRole() {
-		if r.Seat().Handle() == handle && modeOf(q.Kind, lane, desiredOf(r, lane)) != map[bool]seataccess.IdentityMode{
-			true: seataccess.IdentityOwn, false: seataccess.IdentityCompany}[ask.Keep] {
-			return seataccess.IdentityCheck{}, errors.New("the engine was asked before the document said so")
-		}
-	}
-	if ask.Drop {
-		return seataccess.IdentityCheck{Status: seataccess.IdentityCompanys, Said: "Calls go as the company's."}, nil
-	}
-	return seataccess.IdentityCheck{Status: seataccess.IdentityReady, ID: "TESTKEY001", Role: "Marketing",
-		Team: "main", Said: "Key TESTKEY001 works.", Reads: []seataccess.IdentityRead{{Label: "Sign in", OK: true}}}, nil
 }

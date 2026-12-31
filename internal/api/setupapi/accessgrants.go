@@ -140,7 +140,7 @@ func (s *Service) accessRequest(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	case err != nil:
-		s.accessFault(w, r, req.Kind, "setup_access_request_unread", err)
+		s.accessUnread(w, r, req.Kind, "setup_access_request_unread", err)
 		return
 	}
 	httpjson.Write(w, http.StatusOK, req)

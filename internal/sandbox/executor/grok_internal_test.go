@@ -109,12 +109,15 @@ func grokWithRecord(stream, record []byte) []byte {
 // A GROK RUN'S ANSWER IS ITS MAIN SESSION'S, OFF ITS RECORD, NEVER THE STREAM'S
 // LAST WORDS: the stream carries a subagent's words untagged, and a
 // background one's can stand last (measured on 2.0.15). The record's last
-// words after the run's brief stand, a wake turn's included; a brief of the
-// run's starts the answer over and a hook's answer does not.
+// words after the run's brief stand, a wake turn's included. A brief of the
+// run's starts the answer over, and neither a hook's answer nor a notice of
+// Grok's own does: an ended command's stands last in a run interrupted before
+// the turn on it (measured on 2.0.15 and 2.0.30).
 //
 // Mutations, each red: read the answer off the stream where a record follows;
 // start the answer over on a hook's line or on Grok's notice of a finished
-// subagent; keep an answer a later call took back.
+// subagent or command; take a brief for a notice by its words; forget a cut
+// sub-agent at a notice; keep an answer a later call took back.
 func TestAGrokRunsAnswerIsItsMainSessionsRecord(t *testing.T) {
 	t.Parallel()
 	stream := grokFixture(t, "subagent-bg.stream.jsonl")
@@ -132,9 +135,149 @@ func TestAGrokRunsAnswerIsItsMainSessionsRecord(t *testing.T) {
 	if got := (Grok{}).Parse(grokWithRecord(stream, append(append([]byte(nil), record...), brief...))); got.Success {
 		t.Errorf("answer %q stood past a new brief of the run's", got.Text)
 	}
+	ended := []byte(grokCommandEnded + "\n")
+	if got := (Grok{}).Parse(grokWithRecord(stream, append(append([]byte(nil), record...), ended...))); !got.Success ||
+		got.Text != "MAIN-WAKE" {
+		t.Errorf("answer %q (%q) past Grok's notice of an ended command, want the one before it", got.Text, got.Error)
+	}
+	posing := []byte(`{"user":{"content":[{"text":{"text":"<system_notification>\nis how this file begins: say why."}}]}}` + "\n")
+	if got := (Grok{}).Parse(grokWithRecord(stream, append(append([]byte(nil), record...), posing...))); got.Success {
+		t.Errorf("answer %q stood past a brief that opens as Grok's notices do", got.Text)
+	}
+	cut := append(subagentLines(t, Grok{}, "2.0.15", "cut"), grokCommandEnded)
+	if gap, _ := subagentsOf(Grok{}, cut); gap != types.SubagentCut {
+		t.Errorf("a sub-agent cut short is marked %q once a command's end is told after it, want %q", gap, types.SubagentCut)
+	}
 	call := []byte(`{"assistant":{"content":[{"text":{"text":"Looking."}},{"toolCall":{"toolCallId":"c","toolName":"Shell","argsJson":"{}"}}]}}` + "\n")
 	if got := (Grok{}).Parse(grokWithRecord(stream, append(append([]byte(nil), record...), call...))); got.Success {
 		t.Errorf("answer %q stood past a later call", got.Text)
+	}
+}
+
+// grokCommandEnded is Grok's own notice that a background command ended, as the helper
+// exports one of 2.0.30's.
+const grokCommandEnded = `{"user":{"content":[{"text":{"text":"<system-reminder>\nBackground task \"252374\" completed ` +
+	`(exit code: 0).\nDescription: left running | Duration: 1.1s\nUse Await(\"252374\") to see the full output.\n` +
+	`</system-reminder>"}}]},"own":true}`
+
+// A GROK RUN THE ENGINE ENDED ANSWERS WITH THE WORDS IT WAS ENDED ON, which its Stop hook
+// kept: its record goes on past them, with a notice of work that ended since and the turn
+// Grok may have opened on it. That turn's outcome is not the run's, nor is one's before it:
+// the hook fires for no turn that failed or was capped (measured on 2.0.15 and 2.0.31). Grok
+// cuts a message it tells a hook at 32,768 characters, so one it cut is read whole off the
+// record. A run nobody ended is judged and answers as its stream and record say.
+//
+// Mutations, each red: take the record's last words whatever the hook kept; take the kept
+// ones where the engine ended nothing; leave a cut one cut; complete one with another
+// message, or with the first that opens as it does; fail the run on a turn that failed or
+// was capped; report that one's limit; say nothing where it was ended on no words.
+func TestAGrokRunTheEngineEndedAnswersWithTheWordsItWasEndedOn(t *testing.T) {
+	t.Parallel()
+	quoted := func(text string) string {
+		raw, err := json.Marshal(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	said := func(text string) string {
+		return `{"assistant":{"content":[{"text":{"text":` + quoted(text) + `}}]}}` + "\n"
+	}
+	const (
+		mark   = "4096\nchosen\n"
+		brief  = `{"user":{"content":[{"text":{"text":"Do the task."}}]}}` + "\n"
+		notice = grokCommandEnded + "\n"
+		call   = `{"assistant":{"content":[{"toolCall":{"toolCallId":"c","toolName":"Shell","argsJson":"{}"}}]}}` + "\n"
+	)
+	long := strings.Repeat("a long answer, ", 3000) + "and its end."
+	cut := long[:32768] + fmt.Sprintf("… [+%d chars]", len(long)-32768)
+	const (
+		refused = `{"type":"error","message":"a turn the agent ran after the prompt failed: API error (status 402 Payment Required)"}` + "\n"
+		capped  = `{"type":"max_turns_reached"}` + "\n" + `{"type":"end","stopReason":"max_turn_requests","sessionId":"s"}` + "\n"
+	)
+	for name, tc := range map[string]struct {
+		ended, kept, record string // the engine's mark, the words its hook kept, the session's record
+		stream              string // what the stream ends with beside the signalled run's
+		alone               bool   // Grok left before the script ended it
+		want, fails         string // the answer, or the start of what the run fails on
+	}{
+		"nothing since":                 {ended: mark, kept: quoted("First."), record: brief + said("First."), want: "First."},
+		"a notice since":                {ended: mark, kept: quoted("First."), record: brief + said("First.") + notice, want: "First."},
+		"a turn since, cut at its call": {ended: mark, kept: quoted("First."), record: brief + said("First.") + notice + call, want: "First."},
+		"a turn since, answered":        {ended: mark, kept: quoted("First."), record: brief + said("First.") + notice + said("Second."), want: "First."},
+		"a turn since, refused": {ended: mark, kept: quoted("First."), record: brief + said("First.") + notice, stream: refused,
+			want: "First."},
+		"a turn since, capped": {ended: mark, kept: quoted("First."), record: brief + said("First.") + notice + call, stream: capped,
+			want: "First."},
+		"a turn since, capped, and Grok gone at it": {ended: mark, kept: quoted("First."), record: brief + said("First.") + notice + call,
+			stream: capped, alone: true, want: "First."},
+		"a turn refused before it": {ended: mark, kept: quoted("Second."), record: brief + notice + said("Second."), stream: refused,
+			want: "Second."},
+		"a long answer, and a turn since": {ended: mark, kept: quoted(cut), record: brief + said(long) + notice + said("Second."), want: long},
+		"a long answer told twice, the second its own": {ended: mark, kept: quoted(cut),
+			record: brief + said(long+" Not yet.") + notice + said(long) + notice, want: long},
+		"a long answer the record is short of": {ended: mark, kept: quoted(cut), record: brief + said("Second."), want: cut},
+		"ended by nobody":                      {kept: quoted("First."), record: brief + said("First.") + notice + said("Second."), want: "Second."},
+		"ended by nobody, its last turn refused": {kept: quoted("First."), record: brief + said("First.") + notice, stream: refused,
+			fails: "a turn the agent ran after the prompt failed"},
+		"ended by nobody, its last turn capped": {kept: quoted("First."), record: brief + said("First.") + notice + call, stream: capped,
+			fails: "the run reached its turn cap"},
+		"ended on no words":  {ended: mark, kept: quoted(""), record: brief + said("First.") + notice, stream: refused, want: "First."},
+		"its words not kept": {ended: mark, record: brief + said("First."), want: "First."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := museScriptHome(t, nil)
+			for path, body := range map[string]string{p.HoldEnded(): tc.ended, p.GrokSaid(): tc.kept} {
+				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stream := append(grokFixture(t, "signalled-idle.stream.jsonl"), "\n"+tc.stream...)
+			if !tc.alone {
+				stream = append(stream, "{\"type\":\""+grokOverEvent+"\"}\n"...)
+			}
+			stream = append(stream, runSh(t, grokSaidLine(p))...)
+			got := Grok{}.Parse(grokWithRecord(stream, []byte(tc.record)))
+			if tc.fails != "" {
+				if got.Success || !strings.HasPrefix(got.Error, tc.fails) {
+					t.Errorf("the run ends with success %v and %q, want a failure that opens %q", got.Success, got.Error, tc.fails)
+				}
+				return
+			}
+			if !got.Success || got.Text != tc.want || got.StoppedAtCap || got.Limits != "" {
+				t.Errorf("the run answers %.60q of %d (%q, stopped at its cap %v, limited by %q), want %.60q of %d", got.Text, len(got.Text),
+					got.Error, got.StoppedAtCap, got.Limits, tc.want, len(tc.want))
+			}
+		})
+	}
+}
+
+// A SUB-AGENT HEARD ONLY PAST THE WORDS A GROK RUN WAS ENDED ON IS CUT: Grok handed its end
+// over in a turn it opened past them, whose reply is no answer of the run's. One the answer
+// itself followed was heard, whatever the run had said before in the same words.
+//
+// Mutations, each red: hear it by a reply past the words; hear none once words like them
+// came.
+func TestASubagentHeardPastAGrokRunsAnswerIsCut(t *testing.T) {
+	t.Parallel()
+	lines := subagentLines(t, Grok{}, "2.0.15", "bg")
+	first, last := `{"text":{"text":"MAIN-DONE"}}`, `{"text":{"text":"MAIN-HEARD"}}`
+	if n := len(lines) - 1; strings.Contains(lines[n], first) {
+		lines[n] = strings.Replace(lines[n], first, last, 1)
+	} else {
+		t.Fatalf("the recording ends with %q, not the reply that heard its sub-agent", lines[n])
+	}
+	mark := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"crewlet.main_record"`) })
+	for said, want := range map[string]types.SubagentGap{"MAIN-DONE": types.SubagentCut, "MAIN-HEARD": ""} {
+		ended := slices.Insert(slices.Clone(lines), mark, `{"type":"`+grokSaidEvent+`","said":"`+said+`"}`)
+		if gap, _ := subagentsOf(Grok{}, ended); gap != want {
+			t.Errorf("a run ended on %q marks %q, want %q", said, gap, want)
+		}
+	}
+	twice := slices.Insert(slices.Clone(subagentLines(t, Grok{}, "2.0.15", "bg")), mark, `{"type":"`+grokSaidEvent+`","said":"MAIN-DONE"}`)
+	if gap, _ := subagentsOf(Grok{}, twice); gap != "" {
+		t.Errorf("a run ended on words it had said before marks %q, want none", gap)
 	}
 }
 
@@ -387,6 +530,137 @@ func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	if code, out := run("export", store, dir+"/out.jsonl/x.jsonl"); code != 3 ||
 		!strings.Contains(out, "crewlet: the helper failed: ") {
 		t.Errorf("an export under a file exit %d, saying %q: want 3 and the helper's reason", code, out)
+	}
+}
+
+// grokStoreSays adds messages, as Grok stores one, to the end of the conversation the store
+// at path holds: each a blob, listed last by the root its manifest names. The store is one
+// 2.0.15 left, and nothing reads a blob's id as its content's.
+func grokStoreSays(t *testing.T, node, path string, messages ...string) {
+	t.Helper()
+	const script = `import { DatabaseSync } from 'node:sqlite'
+import { createHash } from 'node:crypto'
+const [path, ...messages] = process.argv.slice(1)
+const db = new DatabaseSync(path)
+const text = (v) => typeof v === 'string' ? v : Buffer.from(v).toString('utf8')
+const key = 'agentKv:blob:' + JSON.parse(text(db.prepare("select value from ItemTable where key = 'agentHost:sessionManifest'").get().value)).latestRootBlobIdHex
+let root = Buffer.from(db.prepare('select value from cursorDiskKV where key = ?').get(key).value)
+for (const m of messages) {
+  const id = createHash('sha256').update(m).digest()
+  db.prepare('insert or replace into cursorDiskKV(key, value) values (?, ?)').run('agentKv:blob:' + id.toString('hex'), Buffer.from(m))
+  root = Buffer.concat([root, Buffer.from([0x0a, 0x20]), id])
+}
+db.prepare('update cursorDiskKV set value = ? where key = ?').run(root, key)`
+	args := append([]string{"--no-warnings", "--input-type=module", "-e", script, path}, messages...)
+	if out, err := exec.Command(node, args...).CombinedOutput(); err != nil { //nolint:gosec // the test's own script
+		t.Fatalf("adding to %s: %v %s", path, err, out)
+	}
+}
+
+// THE HELPER TELLS A PROMPT GROK WROTE ITSELF FROM ONE IT WAS HANDED by the frame a brief
+// and a Stop hook's feedback stand in whole, and never by words it knows: a sub-agent's
+// notice and a compaction's summary off real 2.0.15 stores, and the notice of a command's
+// end 2.0.30 leaves, which each ends or begins as it likes. A sub-agent whose end the main
+// agent has yet to answer is owed through any of Grok's own, and only a new brief of the
+// run's, whatever that opens with, leaves an earlier run's behind.
+//
+// Mutations, each red: mark none; mark every prompt; mark one by the opening of a
+// sub-agent's notice or of a summary; mark a hook's feedback; read a brief behind Grok's
+// reminder beside it as Grok's; forget what is owed at a notice of Grok's; keep it past a
+// brief that opens as one of them.
+func TestTheGrokHelperTellsGroksOwnPromptsByTheirFrame(t *testing.T) {
+	t.Parallel()
+	node, dir := filepath.Join(grokNodeRuntime(t), "build", "node", "bin", "node"), t.TempDir()
+	for _, name := range []string{"over", "compacted", "notes"} {
+		untar(t, grokFixture(t, name+".session.tgz"), dir)
+	}
+	user := func(parts ...string) string {
+		content := make([]map[string]string, len(parts))
+		for i, p := range parts {
+			content[i] = map[string]string{"type": "text", "text": p}
+		}
+		raw, err := json.Marshal(map[string]any{"role": "user", "content": content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	const (
+		ended    = "<system-reminder>\nBackground task \"252374\" completed (exit code: 0).\nDescription: left running\n</system-reminder>"
+		reopened = "<system_reminder>\nThis session was reopened.\n</system_reminder>"
+		done     = `{"role":"assistant","content":[{"type":"text","text":"MAIN-DONE"}]}`
+	)
+	store := func(name string) string { return filepath.Join(dir, name) }
+	compacted := store("11111111-2222-4333-8444-00000000a010/session.sqlite")
+	for _, tc := range []struct {
+		name, store string
+		says        []string
+		own, others []string // the openings of the record's prompts, Grok's own and not
+		over        bool     // whether nothing is owed the main agent
+	}{
+		{name: "a sub-agent's notice", store: store("heard.sqlite"), own: []string{"<system_notification>"},
+			others: []string{"MAINBRIEF"}, over: true},
+		{name: "a compaction's summary", store: compacted, own: []string{grokSummaryOpen}, others: []string{"Second task.", "Third task."}, over: true},
+		{name: "a hook's feedback", store: store("11111111-2222-4333-8444-00000000a003/session.sqlite"), others: []string{"Do the task."}, over: true},
+		{name: "a command's notice, a sub-agent's end owed", store: store("owed.sqlite"), says: []string{user(ended), done},
+			own: []string{"<system-reminder>"}, others: []string{"MAINBRIEF"}},
+		{name: "a command's notice, nothing owed", store: store("heard.sqlite"), says: []string{user(ended), done},
+			own: []string{"<system_notification>", "<system-reminder>"}, others: []string{"MAINBRIEF"}, over: true},
+		{name: "a command's notice yet to be answered", store: store("heard.sqlite"), says: []string{user(ended)},
+			own: []string{"<system_notification>", "<system-reminder>"}, others: []string{"MAINBRIEF"}},
+		{name: "a new brief that opens as a notice", store: store("owed.sqlite"),
+			says:   []string{user(reopened, "<user_query>\n<system_notification> is how it begins\n</user_query>"), done},
+			others: []string{"MAINBRIEF", "<system_notification> is"}, over: true},
+		{name: "a hook's feedback, a sub-agent's end owed", store: store("owed.sqlite"),
+			says:   []string{user("<user_query>\n" + grokFeedbackOpen + "\n- Go on.\n\n</user_query>"), done},
+			others: []string{"MAINBRIEF", grokFeedbackOpen}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			at := t.TempDir()
+			copied, record := filepath.Join(at, "session.sqlite"), filepath.Join(at, "out.jsonl")
+			raw, err := os.ReadFile(tc.store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(copied, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if len(tc.says) > 0 {
+				grokStoreSays(t, node, copied, tc.says...)
+			}
+			if code, out := grokHelperRun(t, node, "export", copied, record); code != 0 {
+				t.Fatalf("export exit %d: %s", code, out)
+			}
+			raw, err = os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var own, others []string
+			for line := range bytes.Lines(raw) {
+				var l grokRecordLine
+				if err := json.Unmarshal(line, &l); err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case l.User == nil || l.Hook != "":
+				case l.Own:
+					own = append(own, l.User.Content[0].words())
+				default:
+					others = append(others, l.User.Content[0].words())
+				}
+			}
+			opens := func(prompts, want []string) bool {
+				return slices.EqualFunc(prompts, want, strings.HasPrefix)
+			}
+			if !opens(own, tc.own) || !opens(others, tc.others) {
+				t.Errorf("the record's prompts are Grok's own %.90q and others %.90q, want ones opening %q and %q", own, others, tc.own, tc.others)
+			}
+			code, out := grokHelperRun(t, node, "over", copied, grokFeedbackOpen)
+			if want := map[bool]int{true: 0, false: 1}[tc.over]; code != want {
+				t.Errorf("over exit %d (%s), want %d", code, out, want)
+			}
+		})
 	}
 }
 
@@ -643,6 +917,38 @@ func grokDaemonCharged(t *testing.T, stream string, added []byte) (sandbox.Resul
 func grokDaemonGap(t *testing.T, stream string, added []byte) (types.SpendGap, types.SpendGapWhy) {
 	t.Helper()
 	return gapOf(&grokEvents{}, stream+string(added))
+}
+
+// A LAUNCH NOTES THE SIZE OF GROK'S OWN LOG, so a Stop hook reads the run's lines of it and
+// no earlier run's: 0 where none is there yet, and nothing where it is no plain file, which
+// the hook then goes without. The daemon logs are measured whichever it is.
+//
+// Mutations: the log left out; one not there yet left out; a link measured; one that
+// cannot be measured failing the daemon logs' own.
+func TestALaunchNotesTheSizeOfGroksOwnLog(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lay  func(log string) error
+		want string
+	}{
+		"an earlier run's": {func(log string) error { return os.WriteFile(log, []byte("{}\n"), 0o600) }, "3 unified.jsonl\n"},
+		"none yet":         {func(string) error { return nil }, "0 unified.jsonl\n"},
+		"a link":           {func(log string) error { return os.Symlink("/dev/null", log) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := museScriptHome(t, map[string]string{".grok/logs/other.log": ""})
+			if err := c.lay(p.GrokLog()); err != nil {
+				t.Fatal(err)
+			}
+			if gsz := string(runSh(t, grokRunStart(p)+`printf '%s' "$gsz"`)); gsz != "1" {
+				t.Errorf("the daemon logs were measured %q, want 1", gsz)
+			}
+			if got, err := os.ReadFile(p.GrokDaemonStart()); err != nil || string(got) != c.want {
+				t.Errorf("the launch noted %q (%v), want %q", got, err, c.want)
+			}
+		})
+	}
 }
 
 // grokStream is a run's stream as 2.0.15 prints it, its one turn's `usage`
@@ -924,7 +1230,7 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 		if got := readBox(t, box, paths.GrokRules()+"/"+grokRuleName); strings.TrimSpace(got) != system {
 			t.Errorf("launch %d's rule file is %q, want %q", i+1, got, system)
 		}
-		config := readBox(t, box, paths.GrokConfig())
+		config := readBox(t, box, paths.LaunchedSettings())
 		if !strings.Contains(config, "extra_rule_dirs") || !strings.Contains(config, paths.GrokRules()) {
 			t.Errorf("launch %d's settings name no rules directory:\n%s", i+1, config)
 		}
@@ -1110,7 +1416,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		settings := map[string]any{}
-		if _, err := toml.Decode(readBox(t, box, p.GrokConfig()), &settings); err != nil {
+		if _, err := toml.Decode(readBox(t, box, p.LaunchedSettings()), &settings); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		flat := flatSettings(t, settings)

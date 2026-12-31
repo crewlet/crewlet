@@ -298,14 +298,14 @@ The agent seat that owns an [atlas](atlas.md) entry is woken when the entry drif
 
 ### Email wakes
 
-An [email](email.md#an-email-wakes-its-agent) that the checks let in is a row of the company's book of emails, and so is one that an agent wrote. Every mail server whose door is open reads the rows that are due and publishes the wake on `crewlet.notifications.inbound` as a delivery of source `email`, the alarms' route ([ADR-0012](../../adr/0012-a-wake-is-derived-not-published.md)).
+An [email](email.md#an-email-wakes-its-agent) that the checks let in is a row of the company's book of emails, and so is one that an agent wrote. Every mail server on which [that is safe](email.md#a-servers-tests), behind a shut door too, reads the rows that are due and publishes the wake on `crewlet.notifications.inbound` as a delivery of source `email`, the alarms' route ([ADR-0012](../../adr/0012-a-wake-is-derived-not-published.md)).
 
 - **The row is the record, and says when it is due**: at once, and again after 1, 4 and 12 hours for an email that somebody waits for an answer to and no turn has worked. So a publish that the broker refused is made again a minute later, and one that got lost by the hour. An email of a [listed system or site](email.md#systems-and-sign-ups) is handed over once, and so is what became of one of the agent's own.
 - **One wake an email.** Its id is the email's own, so a copy from another server or of a later hour collapses into the wake it already made. What an agent is told of an email of its own has an id made of that email, where it stands and how often other words were asked for, since one email can have several things to tell.
-- **One conversation per thread** (`email:<thread>`). An outsider's wake names the engine as its writer, which states it [for them](#inbox-batching--coalescing), and waits with the background. A colleague's is theirs, and rides [the priority lane](#a-person-waiting-goes-first-the-priority-lane) as a chat message of theirs does.
-- **It waits in the book, not in the inbox.** While its agent is paused no wake is published, and an agent gets the emails of outsiders whom nobody has answered yet three at a time, so a burst of strangers fills no inbox.
+- **One conversation per thread** (`email:<thread>`). An outsider's wake names the engine as its writer, which states it [for them](#inbox-batching--coalescing), and waits with the background. A colleague's is theirs, and rides [the priority lane](#a-person-waiting-goes-first-the-priority-lane) as a chat message of theirs does. The engine also states what became of an email the agent wrote: for the other side where it was an answer, and for [whoever asked for it](email.md#an-email-wakes-its-agent) where it answered nobody.
+- **It waits in the book, not in the inbox.** While its agent is paused no wake is published, and an agent gets the emails of the outsiders at one domain three at a time, and those of all writers nobody has answered yet three at a time as well, so a burst fills no inbox.
 - **Never read by a run under way.** It says nothing that a run could take as a message about its work, so it waits for the run of its thread and is a turn of its own.
-- **Asked for once more before its turn starts.** The dispatcher asks the book, and an email that got the fixed sentence, was erased or needs nothing more is acked without a turn (`email_wake_over`). So is one of a system or a site that the company lists no more, and one of a colleague whose seat is somebody else's by now, or nobody's: that wake names their account, and the dispatcher asks whose the seat is, which it can on a node without the company's data too. Where the book can't be read the turn runs, since what it writes goes through the book again.
+- **Asked for once more before its turn starts.** The dispatcher asks the book, and an email that got the fixed sentence or ended without it, was erased or needs nothing more is acked without a turn (`email_wake_over`). So is one of a system or a site that the company lists no more, and one that is work for a colleague, who wrote or had asked for the email it tells of, whose seat is somebody else's by now, or nobody's, or who may not act any more: that wake names their account, if they have one, and the dispatcher asks whose the seat is, which it can on a node without the company's data too. Where the book can't be read the turn runs, since what it writes goes through the book again.
 - **It waits aside while its turn can't start**: while email is off, or nobody can tell whether a colleague still is one. It spends no delivery, and the seat's other mail goes on (`email_wake_waits`, and `rule` `email` on `crewlet.seat.wakes.routed`). Its node hands it back as soon as email is on again, and once a minute. A seat's inbox keeps 64 messages aside and is held past that. So where there is no room each of them is let go (`email_wake_let_go`) and starts nothing, and the book sends it again: by itself where somebody waits for an answer, and otherwise five minutes after it has heard of it. One that it can't hear of stays at the head of the inbox and is tried again as the seat's lease is renewed, for one of its deliveries each time.
 - **It carries the text**, and [none of it is sealed](email.md#what-is-kept).
 
@@ -319,13 +319,13 @@ A [module](https://github.com/crewlet/crewlet/issues/3722) is an integration tha
     - By the last try, after ten minutes without any answer, or where the app refuses, the event is routed by what the delivery itself says (`module_event_unfetched`). The log has `module_fetch_down` once such a time without answers begins to count, and `module_fetch_restored` once it is over.
 - **One event may come in several copies.** Where each agent is an app of its own, the vendor sends a copy to every agent's address that may hear of the event, and one more to the company's, if there is one. A copy at an agent's address wakes that agent, if the event names it. The company's copy wakes everybody the event names, also an agent that has no address of its own or whose address isn't sent this event.
 - **Each agent is woken once by an event**, by whichever copy comes first. The copies are known by `webhook.id` in the module's file, so that has to be the app's own id of the event, the same at every address, as GitHub's `X-GitHub-Delivery` is. An id that differs by address wakes an agent twice. An event the app sends again later has its id too, so it doesn't wake an agent that has dealt with it.
-- **Who is in a conversation** is remembered for a module that asks for it, in the records Slack's threads use and as long: 90 days from the last event that named the agent or that it caused. An event's `follows` says otherwise of the agent that caused it: `false`, for an act that hands a thing over, such as a comment on a page, or a shorter while such as `168h`. Whoever it names is remembered all the same. An agent somebody waited for still owes an answer to what follows. One that only spoke hears it and owes nothing, or agents in one conversation would answer each other for ever.
+- **Who is in a conversation** is remembered for a module that asks for it, in records of its own for 90 days from the last event that named the agent or that it caused. An event's `follows` says otherwise of the agent that caused it: `false`, for an act that hands a thing over, such as a comment on a page, or a shorter while such as `168h`. Whoever it names is remembered all the same. An agent somebody waited for still owes an answer to what follows. One that only spoke hears it and owes nothing, or agents in one conversation would answer each other for ever.
 - **Who each agent is at the app** every node knows. The sync that signs in as an agent records the account it finds, and every node watches those records, so an event is routed alike wherever it arrives, from the moment the agent's credential is saved. A node that has just started and has not read them yet hands a delivery back for another node to route (`inbound_deferred`, `reason=unread_accounts`).
-- **Who a person is at the app** is what their [seat says](humans-in-the-org.md#human-seat-fields). An event whose writer or sender is found there names that colleague, and any other is a stranger.
+- **Who a person is at the app** is what their [seat says](humans-in-the-org.md#human-seat-fields). An event whose writer or sender is found there names that colleague, and any other is a stranger. An agent is told of a stranger that the company doesn't know them, with their account and the name the module gives for it, both in quotes: they chose that name, and it may be a colleague's. An event wakes no person. One that names a person, such as the assignee of an issue, has reached somebody all the same, so the agent that the file keeps for want of anybody (`otherwise`), such as the unit's lead, isn't woken.
 - **Whose a project or a page space is** the org chart says. An event wakes the lead of the unit or seat that owns the one it names, where the file says so, and nobody where two leads could be meant. That lead hears of this event and is not in the conversation by it, or one that hands a page on would be woken by all that is done to it.
 - **What the run is on** is the item the event is about, where the file names it by its id: the run is [charged to it](turn-engine.md#which-work-a-turn-is-on). An id past 200 bytes names none, since one cut short would be another item's.
-- **A message in the company's chat** is one there as on Slack, where the module is [that chat](../getting-started/configuration.md#a-chat-from-a-module). Its conversation is the thread it stands in or begins, and a direct message's is its whole channel. A run at work on the conversation is handed the message as its writer's words, where any other event is told as something that happened.
-- **An event that names nobody who acted is capped.** It may be the agent's own doing, and nothing can tell: an agent that edits a page, is woken by the edit and edits again would never stop. Such events wake one agent at most 20 times a day about one thing, and 200 times a day for one connection. What is past that is recorded as skipped, with the reason `woken often enough today by events that name nobody`. A day is the counter's, from midnight UTC.
+- **A message in the company's chat** wakes as a chat message, where the module is [that chat](../getting-started/configuration.md#a-chat-from-a-module). Its conversation is the thread it stands in or begins, and a direct message's is its whole channel. A run at work on the conversation is handed the message as its writer's words, where any other event is told as something that happened.
+- **An event that names nobody who acted is capped.** It may be the agent's own doing, and nothing can tell: an agent that edits a page, is woken by the edit and edits again would never stop. Such events wake one agent at most 20 times a day about one thing, and 200 times a day for one connection. What is past that is recorded as skipped, with the reason `woken often enough today by events that name nobody`. A day is the counter's, from midnight UTC. Nothing can tell whose words such an event brings either, so in a company with email its turn [writes to nobody first](email.md#whose-words-came-with-the-work).
 - **An event can tell the engine something too, or that alone.** Where the module [hosts the company's code](../guides/delegated-decisions.md#a-code-host-from-a-module), a change that merged or was closed settles the tasks waiting on it at once, and not when the engine looks next. Where it is the company's [wiki](../getting-started/configuration.md#knowledge), a page that was changed is read back at once if it may hold a [tool skill](tool-skills.md#a-modules-wiki). An event that only tells wakes nobody.
 - **A coordination store that does not answer** costs different things. The cap lets the event through. Who is in the conversation counts as nobody, while the agents the event names are still woken. A setting that can't be read, such as the agent who gets what nobody owns, sends the delivery back for another node to route (`inbound_deferred`, `reason=unread_setting`).
 
@@ -336,10 +336,10 @@ A `meet_message` is one wake per member joined in the meet when the message is n
 1. **Not in it.** The member left or declined since: settled unrun.
 2. **Held.** A person paused the seat, the company is held, or no model can run it: the seat leaves the meet with that reason. A pause this node has not read yet leaves it undecided.
 3. **Listening.** A run of the seat waiting in the meet hears it: a held wait call is handed it in the seat's node, and a run parked on the meet is carried on by it in its own session ([below](#a-run-waits-in-a-meet)). Settled under that run; a closing message takes the meet off its row in the same write.
-4. **A run of the seat in the meet** reads it as a note at its next step: for a run's key, the run its turn id names and no other, which leaves `ended` where it is gone or ending, and never reaches rule 5; for the seat's own place, a run whose row names the meet and that is not in it as a run of its own; a run on the meet's work (its conversation or its work item) joins the meet with the note. A run there that reads no note now leaves the seat `busy_on_work`, since a second run on the work would duplicate it; one that waits on its own calls reads it in its next job.
-5. **Room.** With none, a turn of its own starts in the session the seat has for the meet's work, on the call's item and for whom the caller works, decided by the checks a call decides the seat by (a person holding that conversation, the seat's budget and models, its room, which the turn holds from here). At its cap, or where a check refuses, the seat leaves the meet with why.
+4. **A run of the seat in the meet** reads it as a note at its next step: for a run's key, the run its turn id names and no other, which leaves `ended` where it is gone or ending, and never reaches rule 5; for the seat's own place, a run whose row names the meet and that is not in it as a run of its own; a run on the meet's work (its conversation or its work item) joins the meet with the note. One of these that waits for a person's answer is [carried on with it](#a-run-waits-in-a-meet) beside its question, and one just answered reads it in the job its answer opens; where the seat has no slot, no budget or no room for that job, it leaves with why. One that waits on its own calls reads it in its next job. Any other run there that reads no note now leaves the seat `busy_on_work`, since a second run on the work would duplicate it.
+5. **Room.** With none, a turn of its own starts in the session the seat has for the meet's work, on the call's item and for whom the caller works, decided by the checks a call decides the seat by (a person holding that conversation, the seat's budget and models, its room, which the turn holds from here). At its cap, or where a check refuses, the seat leaves the meet with why. So it does, as `ended`, where that session is one of another conversation that the meet's work [may not go on in](meets.md#calling-a-meet) by then.
 
-A decision settles the delivery: it is recorded worked, under the run that took it or `meet:<id>`. One left undecided stops the seat's inbox until this node can decide its mail, and **a message waits aside, stopping nothing, only where nobody could be told it was missed, or the run's next job is about to open**. A seat that leaves, or a message a run's record has [no room for](code-sandbox.md#notes-to-a-running-run), is told to the rest as the engine's own message in the meet. The engine's own message has no writer to tell, and a member's last one before a close has nobody left in the meet: where the run cannot take either (its record has no room, or its job is being collected and did not ask to wait in the meet), it waits for the run's next job, its next wait in a meet, or its end. So does a message for a run that another one already carries on, or that waits on its own calls; the seat's other mail goes on meanwhile. While the meet's record or the run's does not answer, a message is offered again behind the seat's other mail, within its [delivery budget](#delivery-semantics); it can then come after a later one of the same meet, and each carries its number. The engine's own messages, and a closed meet's, reach a run already in it or nobody: no turn starts and no seat leaves to hear the engine. A member's message decided after the close finds the run the meet's record names, since the close takes the meet off the run's row. A meet's closing message takes the meet off the run's row in the write that hands it over.
+A decision settles the delivery: it is recorded worked, under the run that took it or `meet:<id>`. One left undecided stops the seat's inbox until this node can decide its mail, and **a message waits aside, stopping nothing, only where nobody could be told it was missed, or the run's next job is about to open**. A seat that leaves, or a message a run's record has [no room for](code-sandbox.md#notes-to-a-running-run), is told to the rest as the engine's own message in the meet. The engine's own message has no writer to tell, and a member's last one before a close has nobody left in the meet: where the run cannot take either (its record has no room, or its job is being collected and did not ask to wait in the meet), it waits for the run's next job, its next wait in a meet, or its end. So does a message for a run that another one already carries on, or that waits on its own calls; the seat's other mail goes on meanwhile. While the meet's record or the run's does not answer, a message is offered again behind the seat's other mail, within its [delivery budget](#delivery-semantics); it can then come after a later one of the same meet, and each carries its number. The engine's own messages, and a closed meet's, reach a run already in it or nobody: no turn starts and no seat leaves to hear the engine. A run that waits for a person, or was just answered, hears of them only that the meet closed, and only where it is the one that posts the outcome; from any other the meet is taken off. A member's message decided after the close finds the run the meet's record names, since the close takes the meet off the run's row. A meet's closing message takes the meet off the run's row in the write that hands it over.
 
 **What a person says in a meet** ([`steer_meet`](meets.md#steering-a-meet)) is delivered by the same rules, one `meet_message` per member joined, naming its writer's kind (`from_kind`) and no turn. The node the person reached numbers it on the record and publishes it with its row. No turn wrote it, so nobody would say it again: the same request sent again is the same message, and publishes its row and its wakes once more under the ids they had. A turn it starts works for whom the meet's caller works for, one hop past the caller. A member that could not take it is told back on the meet's page.
 
@@ -347,12 +347,13 @@ A decision settles the delivery: it is recorded worked, under the run that took 
 
 #### A run waits in a meet
 
-A run joined in an open meet waits for its next message in one of two ways:
+A run joined in an open meet waits for its next message in one of three ways:
 
 - **Held**: the wait call is held for at most 4 minutes, under the tightest harness's park and the prompt cache. It returns the messages handed to it (one from each other seat at most), or early, for other mail its model has not been handed, so a listening run still hears its requester and its lead. Mail a hook handed over ends no later wait, though the run's record calls it unread until the job's session [shows it taken](code-sandbox.md#notes-to-a-running-run). Any other message ends one wait that begins with it, and another only once the run was handed mail since: nothing says when a model took what a poll queued in its box, or that no step will hand a message over. It also returns, with the closing word, when the meet's record says the meet closed, which is written before the word is sent; when the seat is out of the meet; and at its bound with nothing, saying what every other member is doing and whom the meet waits for, each off the row of that member's run. A message handed to a call cut on the way is filed as the run's note, once.
 - **Parked**: the run ends its turn on an ask put to nobody. It holds no slot and spends nothing until the meet's next message, or other mail for it, carries it on in its own session. What comes between the ask and the park counts too, except a comment or an event the job can still read. A run asking to park while a message of the meet has not reached it is held instead: the message ends its call, where a parked run would never be carried on for one filed before it stopped.
+- **On its question to a person** ([Meets](meets.md#a-run-that-waits-for-a-person)): parked there, it is carried on by a member's next message as one parked in the meet is, once a slot is claimed for it, and its question stays put. The job this opens parks on the question again when it ends, announcing nothing, so a park in the meet asks nothing more. A message its last job never read carries it on at once. A job that fails there leaves its meets (`busy_on_work`), and the run waits for its person alone.
 
-A wait is a place on the meet's record, and any message ends it, so a meet is stuck only once every seat in it waits. A wait that would leave nobody able to speak is refused (`everyone_waits`): another seat must be called, or joined and [not done with the outcome](meets.md#ending-a-meet), with no live wait and a run that holds its slot and waits on nothing else. Where none is, a person a message asked for an answer keeps the wait open until four minutes from that message, held in its call and never parked. The record's compare-and-set decides it, so of the last two seats to wait at once, exactly one is refused. Where the one refused is itself what the meet waits for, the refusal says so (`awaited`). A meet left with nobody but waiting members that are not done tells each of them so.
+A wait is a place on the meet's record, and any message ends it, so a meet is stuck only once every seat in it waits. A wait that would leave nobody able to speak is refused (`everyone_waits`): another seat must be called, or joined and [not done with the outcome](meets.md#ending-a-meet), with no live wait and a run that holds its slot and waits on nothing else, or that something was said to since it began to wait for a person. Where none is, a person a message asked for an answer keeps the wait open until four minutes from that message, held in its call and never parked. The record's compare-and-set decides it, so of the last two seats to wait at once, exactly one is refused. Where the one refused is itself what the meet waits for, the refusal says so (`awaited`). A meet left with nobody but waiting members that are not done tells each of them so.
 
 **A message ends a wait as it is sent, not as it arrives.** The record keeps the number of the last message said to each joined seat until its run is known to have been handed it, which its own waits and its calls toward the meet's end say. So a seat that speaks and then waits is not refused while the others' calls are still returning, and nobody is refused a wait that a message on its way to it will end. What a run has not been handed is what no delivery has settled in the completion ledger, or what its row still holds for a step of its job.
 
@@ -388,13 +389,13 @@ So a trigger aimed at a seat nobody is running yet **waits** instead of vanishin
 - during boot and during a rollout, where seats are claimed a few per sweep and the rest are briefly unowned;
 - for a seat whose placement no live node matches (a role pinned to a node that is down, or carrying a label nobody has). The sweep reports those as `seats_unplaceable`; their work accumulates and drains the moment a matching node appears.
 
-When the resolved target is a **[human seat](humans-in-the-org.md)**, the event is skipped: a human has no mailbox and no turn to wake, and on a vendor's surface the engine never sends as itself. These internal events route to agents only; the human is notified natively by the PM tool / Slack where the work lives (and agents reach humans through their own colleague-surface tools with an @-mention). Inbound external-surface webhooks addressed to a human are likewise recorded as an info-level skip, not an undeliverable warning.
+When the resolved target is a **[human seat](humans-in-the-org.md)**, the event is skipped: a human has no mailbox and no turn to wake, and on a vendor's surface the engine never sends as itself. These internal events route to agents only; the human is notified natively by the app where the work lives (and agents reach humans through their own colleague-surface tools with an @-mention). Inbound external-surface webhooks addressed to a human are likewise recorded as an info-level skip, not an undeliverable warning.
 
 ---
 
 ## Inbox Batching & Coalescing
 
-An agent turn takes minutes; webhooks arrive in seconds. Unbatched, ten comments on one Jira issue arriving mid-turn would drain as **ten sequential full turns**: 10× LLM cost, each seeing one comment alone. Inbox delivery is therefore **batched per conversation**.
+An agent turn takes minutes; webhooks arrive in seconds. Unbatched, ten comments on one issue arriving mid-turn would drain as **ten sequential full turns**: 10× LLM cost, each seeing one comment alone. Inbox delivery is therefore **batched per conversation**.
 
 **The buffer is the broker backlog**, with no in-memory layer (events held in memory after their broker message was acked would be lost on a crash). The inbox consume loop changes how the backlog is *drained*:
 
@@ -403,8 +404,8 @@ flowchart TD
     BACKLOG["The subscription's backlog (the buffer)<br/>inbox: [c1 POC-7] [c2 POC-7] [c3 thread-A] [c4 POC-7]"]
     DRAIN["1. DRAIN — collect everything available<br/>(+ optional linger window)"]
     PART["2. PARTITION by partition key,<br/>preserving arrival order"]
-    P1["[c1, c2, c4] — jira:POC-7"]
-    P2["[c3] — slack:C9:1718.001"]
+    P1["[c1, c2, c4] — acme_tracker:POC-7"]
+    P2["[c3] — chat:C9:1718.001"]
     T1["3. one digest turn<br/>4. ack c1, c2, c4"]
     T2["3. normal single-event turn<br/>4. ack c3"]
     BACKLOG --> DRAIN --> PART
@@ -478,15 +479,15 @@ Every queued line ends: a seat leaving the node takes its lines down, a node sto
 
 **One turn works for one writer.** The node partitions a drain by the stamped key and by who wrote each message (`notify.KeyOf`): one person's ten messages in a thread are one digest turn; a colleague's or stranger's message in that thread is a turn of its own. A turn is worked for the one principal who woke it, held to the apps they use ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)); mixing writers would hand one the other's apps or read a person's words as a stranger's. The writer is read from fields every producer sends (a first-party notice's writer, the parser-stamped actor, else the sender). Chatlet's wakes state their writer like other first-party sources, so a Chatlet message partitions on its seat.
 
-**And for one whom**: an agent's write on Worklet, Doclet, Chatlet or Gitlet carries whoever the writing turn worked for (`NotificationWriter.WorkingFor`), and so does what the engine itself says of work, carrying whom that is for: an item whose blocker ended, a change that conflicts or may be merged, one the merge queue removed. So does an email, which the engine states for the outsider who wrote it. The turn it wakes works for them, and the partition keys on the whole (`seat:cto for seat:ada`, `system for seat:ada`, an outsider by their email's thread), so one agent's writes for two people are two turns, for every wake that asks something of the seat.
+**And for one whom**: an agent's write on Worklet, Doclet, Chatlet or Gitlet carries whoever the writing turn worked for (`NotificationWriter.WorkingFor`), and so does what the engine itself says of work, carrying whom that is for: an item whose blocker ended, a change that conflicts or may be merged, one the merge queue removed. So does an email, which the engine states for the outsider who wrote it. The turn it wakes works for them, and the partition keys on the whole (`seat:cto for seat:ada`, `system for seat:ada`, an outsider by their email's thread) and on [whose words came with that work](email.md#whose-words-came-with-the-work), in a vendor's app too, so one agent's writes for two people are two turns, for every wake that asks something of the seat.
 
 The one exception is the seen-through mark above, which keys on the thread, never the writer: absorption only drops a wake, whatever its writer or carrier ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md#amendment-a-requester-rides-on-what-a-seat-writes), [ADR-0120](../../adr/0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). The two reads that match a message to a turn also take whom it was written for: a turn records as worked through only its writer's waiting messages for the same whom, and a parked run's answer must be written for whom the run works for, under the run's pin. The writer split is in memory only: the stamped key, which a merged event carries and a parked run's batch is matched against, stays the thread's.
 
 **Partition keys** (`notify.Prompt.PartitionKey`, namespaced by source) are derived by pure logic from webhook metadata via the per-source `notify.Prompt` classes that build prompts:
 
-- Jira: the issue (`jira:POC-7`). Confluence: the page. An installed module: the conversation its file names.
+- An installed module: the conversation its file names, such as the issue (`acme_tracker:POC-7`) or the page.
 - Worklet: the task's **id** (`work:task:<id>`), never its key, which two tasks can share (a counter restored beside newer work) and which changes on a cross-project move.
-- Slack: the **whole channel for top-level DM and group-DM messages** (`channel_type` `im`/`mpim`, or a `D`-prefixed channel id when the variant omits the field), so rapid top-level DM messages are one batch; a DM *thread reply* keeps its thread key so the merged trigger never carries the wrong reply target. Elsewhere channel + thread root (`slack:C9:1718.001`): a top-level channel message keys on its own `ts` so replies join it, while unrelated asks in a shared channel never merge.
+- Chat: the **whole channel for top-level direct messages**, so rapid ones are one batch; a direct message's *thread reply* keeps its thread key so the merged trigger never carries the wrong reply target. Elsewhere channel + thread root (`chat:C9:1718.001`): a top-level channel message keys on its own id so replies join it, while unrelated asks in a shared channel never merge. [A module's chat](../getting-started/configuration.md#a-chat-from-a-module) keys as its file says.
 - A schedule's fire: its **schedule's conversation**, `schedule/<scope>/<scope id>/<name>` with each part escaped as a URL path segment (`notify.ScheduleConversation`), the scheduler's own stamp. Fires that waited in a seat's inbox together reach it together and run once, as the latest (see [Scheduling](scheduling.md#fires-that-wait-in-a-seats-inbox)).
 - A work pickup: the item's conversation (`work:task:<id>`), one conversation with the item's other wakes.
 - An email: its thread (`email:<thread>`). What an agent is told of an email of its own is a partition by itself.
@@ -496,7 +497,7 @@ The one exception is the seen-through mark above, which keys on the thread, neve
 
 **The scheduler stamps an identity too**: a fire carries its schedule's conversation as both keys, so each fire's turn continues the session the schedule's last fire left on that seat ([Scheduling](scheduling.md#each-fire-continues-the-last-fires-session)). Nobody can reply into it, so `notify.Derived` refuses it like the fallback, and a fire is never offered to a parked run as the answer to the schedule's last question.
 
-For every source but chat the two keys are the same string (an issue key, page id, monitor id, task id). **Chat differs, only for a direct message**: a DM is one conversation however threaded, so its identity is the bare channel (`slack:D1`) while a thread reply partitions on its thread (`slack:D1:1718.001`); in a shared channel a thread IS the conversation. The rule: **a partition key is always the identity or a finer cut of it**, so every event in a partition carries one identity and the turn's executor-log rows are keyed once.
+For every source but chat the two keys are the same string (an issue key, page id, monitor id, task id). **Chat differs, only for a direct message**: a DM is one conversation however threaded, so its identity is the bare channel (`chat:D1`) while a thread reply partitions on its thread (`chat:D1:1718.001`); in a shared channel a thread IS the conversation. The rule: **a partition key is always the identity or a finer cut of it**, so every event in a partition carries one identity and the turn's executor-log rows are keyed once.
 
 A notification Worklet, Doclet or Chatlet raised also carries `trigger_position`: where on its log the causing change was committed, as a position token (`<stream>@<generation>:<sequence>`). The turn it wakes hands that position to its node's read-your-writes floors before its first read, so whatever the seat then reads from that domain (a Worklet list or item, a page or listing of pages, a room, a thread or a mention list), on whichever node answers, is no older than the change. Ranked searches are the exception: they read an index each node builds behind its own rows, carry no floor, and may miss a change made a moment ago (see [Read-your-trigger](../guides/consistency.md#read-your-trigger-is-a-floor-not-the-mechanism)). A vendor's notification carries none.
 
@@ -530,12 +531,12 @@ Creating an inbox subscription is idempotent per seat, keyed by the seat's agent
 
 **A removed seat's subscriptions are retired, not kept.** `DeleteSubscription`'s caller is the maintenance duty: once a seat has been absent from the active revision for 24 hours, its executor is ended and its inbox and sandbox control subscription are deleted with their mail. The walk that creates inboxes records each seat in the coordination store first (a removed handle is gone from the org the names derive from), and each sweep also lists the seat mailboxes the broker holds, so one that escaped that record is still found. See [Seat Ownership § The removed seat](seat-ownership.md#the-removed-seat).
 
-**The digest trigger.** `internal/notify`'s coalescer merges a multi-event partition into ONE notification: a chronological digest of the earlier messages, then the **latest** constituent's full enriched body, so per-source scaffolding (triage guidance, what to read before deciding) renders once and points at the latest state. Two noise filters:
+**The digest trigger.** `internal/notify`'s coalescer merges a multi-event partition into ONE notification: a chronological digest of the earlier messages, then the **latest** constituent's full enriched body, so per-source scaffolding (triage guidance, what to read before deciding) renders once and points at the latest state. A text that a later message has too is shown there alone, and its own line says so:
 
-- Per-source supersede rules (`notify.Prompt.DigestBody`): e.g. Jira `issue_updated` bodies and stale full descriptions collapse to their event lead.
-- A source-agnostic **same-sender duplicate dedupe**: a constituent whose effective body is byte-identical to a later message from the same sender collapses to a marker. It is the backstop: a supersede rule fires first where one exists (a code host's lifecycle events collapse to their lead). Two different people each saying "+1" both survive.
+- **A ticket's whole text**, which an app sends again with each event on it ([`whole`](../reference/module-format.md#events) in a module's file), as the last message that has it brings it.
+- **The same words of the same sender**, byte for byte. Two different people each saying "+1" both survive.
 
-Comments and messages always keep their text, each inside the [fence](agent-runtime.md#text-somebody-else-wrote) its own delivery put it in, moved onto the digest's one token.
+Every other text stays, each inside the [fence](agent-runtime.md#text-somebody-else-wrote) its own delivery put it in, moved onto the digest's one token. Where two messages have the same words and only the earlier says that who acted wrote them, the turn is asked by that one, so a ticket that somebody opens and then assigns stays theirs.
 
 The merged event carries:
 
@@ -552,7 +553,7 @@ A `NotificationsCoalesced` telemetry event records each merge for the dashboard 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `notification_coalesce_window_seconds` | `0` (range `0`–`60`) | Linger after the first pending event before dispatching. `0` adds **no latency** and still coalesces the busy case (backlog accumulated during a turn drains together). A positive window (5–15 s) also absorbs bursts while the agent is idle (a human typing several messages, a Jira comment+status+assign webhook cluster). |
+| `notification_coalesce_window_seconds` | `0` (range `0`–`60`) | Linger after the first pending event before dispatching. `0` adds **no latency** and still coalesces the busy case (backlog accumulated during a turn drains together). A positive window (5–15 s) also absorbs bursts while the agent is idle (a human typing several messages, a tracker's comment, status and assignment arriving together). |
 | `notification_coalesce_max_batch` | `20` (range `1`–`100`) | Events collected into one **drain**, before partitioning; bounds a digest and the drain, which must fit the ack budget alongside a whole turn. A drain also ends at 8 MiB, whatever the cap. A larger backlog arrives as successive capped drains, and a drain spanning several conversations shares the cap: 24 events over 4 conversations at `20` is two drains, so 8 turns rather than 4. Raise it for seats serving several busy threads at once. The `100` ceiling is the digest's: the trigger is re-sent to the model every round of the tool loop. |
 
 With the window at `0`, an idle-agent burst worst-cases at **two** turns (the first message wakes the agent; everything arriving during that turn coalesces into one follow-up per conversation), never N.
@@ -614,10 +615,15 @@ backup_requested           # a POST /backup that began copying: dir, whether
 fleet_settings_changed     # a change of what the whole fleet has one value of,
                            # refused ones included: each setting with what it was
                            # and is to be, the outcome and the refusal
+object_store_given_up      # an object store that is gone for good, so that the
+                           # company's files go on without it, refused ones
+                           # included: which one, the outcome and the refusal
 node_ordered               # a node told to restart, to drain, to stop, to start or to
-                           # change its settings, refused orders included: which node
+                           # change its settings, removed from the fleet or had back,
+                           # refused orders included: which node
                            # (ordered_node), the action, the settings by path, its
-                           # mode, now and force, the outcome and the refusal
+                           # mode, now and force, what a removal was to go without,
+                           # the outcome and the refusal
 code_repair_requested      # a POST /gitlet/repair: how many damaged copies
                            # of repositories the Gitlet nodes repair for it
                            # (copies), the outcome and the refusal
@@ -1302,9 +1308,8 @@ statelog_record_tampered        # a record whose signature fails under a key
 
 # webhook: inbound_delivery — one delivery presented to one seat, counted
 #          once across the fleet, from a webhook route. The ONE type whose rows do not carry its name: each is
-#          filed under the delivery's own label (webhook:<event>,
-#          forge:<event>) with the provider's exact bytes as
-#          the payload, because that is what an operator matches against
+#          filed under the connection it arrived at (webhook:<connection>)
+#          with the provider's exact bytes as the payload, because that is what an operator matches against
 #          their provider's console. Published rather than written, so a
 #          stateless node's socket reaches a data node through custody
 ```
@@ -1462,6 +1467,10 @@ type Event struct {
     // The node that first published the event, stamped by the queue.
     Node string
 
+    // What the turn or the run it is about held of its agent's emails when
+    // it was published, empty for none.
+    Emails executorkeep.EmailHeld
+
     // Data is the typed body, non-nil when Type is registered in this
     // build. Marshalled flat into the same JSON object as the envelope.
     Data Payload
@@ -1493,6 +1502,18 @@ is additive: an older build keeps an unknown key verbatim and writes it back. No
 payload may declare a field named `node`: the envelope drops
 a colliding one.
 
+**`emails` says that the event can repeat an email.** Everything a turn or its
+run publishes carries what it held of its agent's [emails](email.md#in-chat) by
+then: `written` for one that it only wrote, `email:<thread>` for those of one
+conversation, `email` for several and `site` for what a
+[site](email.md#systems-and-sign-ups) sent. An event kept for thirty days
+outlives the row of its turn, so it says that itself, and the event store keeps
+it among the row's tags. A reader without the right to that agent's email is
+shown its type, how the turn went and none of its words
+([Who can read it](email.md#who-can-read-it)). Which of an event's fields stay is
+a list in the code, so a field that nobody put there is left out. No payload may
+declare a field named `emails` either.
+
 `Data` is the typed half: each registered event type is a Go type with its
 own fields, its own `Summary()` ("who did what", in a person's words) and
 an `Actor()` (role, then source, then agent id, then `system`). A type whose
@@ -1512,7 +1533,7 @@ Changes are additive-only: new fields get defaults, existing fields are never re
 
 **The queue stamps an event's `timestamp` as it publishes it**, when the event names none: the publishing node's reading of the [fleet's time](../guides/deployment.md#every-machines-clock), at its latest edge, held to 10 seconds and never waiting for a measure, so events two nodes publish order within 20 seconds of the fleet's time. A node's measured stamps never step back: a later measure that puts the fleet's time earlier stamps the instant already stamped, at most 20 seconds ahead of the fleet's time. A node that has not measured stamps its own clock, with no order promised against its measured stamps, and counts the event on `crewlet.event_instants.unmeasured`. An event that names an instant keeps it: a relayed event keeps its first publisher's, and a producer that publishes one event more than once (a retry through a broker outage, a copy to two topics) fixes its instant as it builds it, so every copy is the one row the event store keys on its instant and id ([ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md#an-events-instant)).
 
-**Twenty seconds is the worst case.** A healthy measure errs by a few milliseconds on a LAN (measured: about 1 ms on a member, 3 to 4 ms on a leaf, on one host) and by about seconds across regions, where NTP holds clocks within a millisecond. So **a wake takes the instant its change's sequencer gave it**, never a node's reading: a Slack, Jira, Confluence or module's delivery wakes under the instant the app gave what it announces (Slack's message `ts`, Jira's and Confluence's `timestamp`, a code host's comment's or review's creation), held between its receipt less the app's retry window and its receipt; a change on the engine's own Worklet, Doclet, Chatlet, Gitlet or artifacts wakes under its log's broker instant, which orders the domain's rows. Two replies of one thread are read as their app or log ordered them, whichever node received each; two replies whose app gives whole seconds, in one second, are read in arrival order. Only events minted on several nodes with no sequencer (the scheduler, a code host's event that adds to no thread) order within the band.
+**Twenty seconds is the worst case.** A healthy measure errs by a few milliseconds on a LAN (measured: about 1 ms on a member, 3 to 4 ms on a leaf, on one host) and by about seconds across regions, where NTP holds clocks within a millisecond. So **a wake takes the instant its change's sequencer gave it**, never a node's reading: a module's delivery wakes under the instant the app gave what it announces (a chat message's own, a tracker's `timestamp`, a code host's comment's or review's creation), held between its receipt less the app's retry window, or how far back the app is asked to send again where that is longer ([`missed.horizon`](../reference/module-format.md#webhook)), and its receipt; a change on the engine's own Worklet, Doclet, Chatlet, Gitlet or artifacts wakes under its log's broker instant, which orders the domain's rows. Two replies of one thread are read as their app or log ordered them, whichever node received each; two replies whose app gives whole seconds, in one second, are read in arrival order. Only events minted on several nodes with no sequencer (the scheduler, a delivery whose app gives no instant) order within the band.
 
 ---
 
@@ -1651,7 +1672,7 @@ Events carry **OpenTelemetry-compatible trace context** (W3C Trace Context forma
 
 ```mermaid
 flowchart TD
-    W["Slack webhook: the edge opens the root span"] --> N["notification service resolves the seat,<br/>publishes the wake to its inbox"]
+    W["A webhook: the edge opens the root span"] --> N["notification service resolves the seat,<br/>publishes the wake to its inbox"]
     N --> E["dispatcher restores the trace;<br/>the turn opens agent.turn as its child"]
     E --> A["agent_phase_started / agent_phase_completed"]
     E --> B["an MCP tool call that posts the reply"]
@@ -1686,7 +1707,7 @@ the span above. A turn does not republish its trigger's span id as its own: that
 would make every event in a turn look like the same span and collapse the
 dashboard's tree onto the wake that started it.
 
-**When a delivery addressed to somebody is dropped** (its payload cannot be read, its source was disconnected, nothing parses its source, its parser refuses the payload, no seat matches its recipient, the routing gate refuses it, or the rate valve is shut) a `NotificationSkipped` event is emitted with the reason, visible in the trace. Its `reason` is always one of a fixed set of phrases, so a reader can match it exactly; what the gate said about this delivery (the parser's error, for a refused payload) is in `detail`. A chat parser's own filtering is **not** a skip: an agent's own post, a thread reply the seat does not follow, a system post or a deleted one concerns nobody, so it is logged at debug (`slack_event_skipped`) rather than recorded, which would bury the drops that matter under a busy channel's ordinary traffic.
+**When a delivery addressed to somebody is dropped** (its payload cannot be read, its source was disconnected, nothing parses its source, its parser refuses the payload, no seat matches its recipient, the routing gate refuses it, or the rate valve is shut) a `NotificationSkipped` event is emitted with the reason, visible in the trace. Its `reason` is always one of a fixed set of phrases, so a reader can match it exactly; what the gate said about this delivery (the parser's error, for a refused payload) is in `detail`. A chat parser's own filtering is **not** a skip: an agent's own post, a thread reply the seat does not follow, a system post or a deleted one concerns nobody, so it is not recorded, which would bury the drops that matter under a busy channel's ordinary traffic.
 
 The dashboard groups events by `trace_id` into collapsible trace trees. See [Deployment — Tracing](../guides/deployment.md#tracing) for OTLP export configuration.
 
@@ -1737,20 +1758,19 @@ The JetStream backend runs both on **core NATS** publish and subscribe, outside 
 
 Two communication systems, and the first has two implementations.
 
-### Channels (the engine's own, or Slack)
+### Channels (the engine's own, or a vendor's)
 
 Org-wide announcements, department coordination and team discussions happen in
 channels: one room per unit, plus whatever the company opens. [`chat.backend`](chatlet.md) picks the product that
-holds them, and it is exclusive: one live chat
-home, or a person replies where the agents are not reading.
+holds them, and it is exactly one. An agent that is named in another connected app answers there.
 
 - **Org-wide**: announcements (via an `#announcements` channel)
 - **Department**: leads-only coordination (via the department's `channel`)
 - **Team**: team coordination and DACI discussion (via the unit's `channel`)
 
-On a **vendor** backend the rooms are Slack channels: agents post
-with their own MCP tools, and the notification service routes what arrives (a
-Slack webhook) to agent inboxes.
+On a **vendor** backend the rooms are the channels of [the module's app](../getting-started/configuration.md#a-chat-from-a-module): agents post
+with its tools, as their own accounts there, and the notification service routes what arrives (a
+webhook) to agent inboxes.
 
 On Chatlet the rooms are the engine's own, and the path is
 shorter in one way: a message is a
@@ -1764,10 +1784,10 @@ Live exchanges between agent seats about one piece of work ([Meets](meets.md)). 
 
 A called seat's turn starts from `meet_start`, and each message reaches each addressee as one `meet_message` wake on its inbox: ordinary deliveries, durable and routed to the seat's owner, the start covered by the [completion ledger](seat-ownership.md#the-completion-ledger). Nothing is queued for a seat that cannot take a message: the seat is recorded declined or left with its reason, and the sender is told.
 
-| Aspect | External Channels (Slack) | Meets |
+| Aspect | A vendor's channels | Meets |
 |---|---|---|
-| **Lifetime** | Permanent (Slack workspace) | Until closed, or an hour idle; the record is kept seven days after |
+| **Lifetime** | Permanent, at the vendor | Until closed, or an hour idle; the record is kept seven days after |
 | **Backend** | The chat vendor's API + the notification service | Agent inbox topics + the coordination store's `meets` slot |
-| **Persistence** | Yes (Slack history) | The record yes, words only as events |
+| **Persistence** | Yes, the vendor's history | The record yes, words only as events |
 | **Visibility** | The team sees it | Its members; the outcome is posted where the work lives |
 | **Use case** | Broadcasting, team coordination | Settling a question live |

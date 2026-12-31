@@ -51,7 +51,7 @@ func TestTheHookCountsEveryRecordedMuseSessionsStepsAsTheEngineDoes(t *testing.T
 		record, pointer := filepath.Join(dir, "session.jsonl"), filepath.Join(dir, "pointer")
 		write(t, record, string(raw))
 		write(t, pointer, record+"\n0\n")
-		if n, err := newMuseStepCount(pointer, filepath.Join(dir, "children")).made(); n != want || err != nil {
+		if n, _, err := newMuseStepCount(pointer, filepath.Join(dir, "child-lines")).made(); n != want || err != nil {
 			t.Errorf("%s: the hook counted %d (%v), want its %d steps", name, n, err, want)
 		}
 	}

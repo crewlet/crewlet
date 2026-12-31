@@ -34,8 +34,9 @@ func shellRun(t *testing.T, sh boxShell, script string) string {
 //
 // Mutations, each red: judge Claude Code by its result, or by its task list,
 // alone; judge Copilot idle whatever its sub-agents do, or take an end no turn
-// has followed as heard, or miss that one given more work began again, or ended,
-// or take a request of a main agent yet to be handed an answer for one with it.
+// has followed as heard, or wait for one whose prompt was refused, or miss that one
+// given more work began again, or ended, or take a request of a main agent yet to be
+// handed an answer for one with it.
 func TestARunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 	t.Parallel()
 	for _, run := range []struct {
@@ -54,6 +55,7 @@ func TestARunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 		{"copilot", "copilot-1.0.129/wf", "51 "},
 		{"copilot", "copilot-1.0.129/foreground", "77 78 79 80 "},
 		{"copilot", "copilot-1.0.129/noresult", "29 30 31 32 33 38 39 40 41 "},
+		{"copilot", "copilot-1.0.129/unheardboth", "37 38 39 40 41 42 "},
 		{executor.ClaudeCodeName, "claude-code-2.1.310/default", ""},
 		{executor.ClaudeCodeName, "claude-code-2.1.310/ceiling", ""},
 	} {
@@ -144,6 +146,53 @@ func TestACopilotRunIsNotOverWithWorkJustGiven(t *testing.T) {
 		}
 		if got := shellRun(t, sh, "if "+executor.OverConditions(p)["copilot"]+"; then echo over; else echo on; fi"); got != "on\n" {
 			t.Errorf("the run is %q with its sub-agent yet to take up its work, want on", strings.TrimSpace(got))
+		}
+	})
+}
+
+// A COPILOT RUN THE ENGINE ENDED IS OVER WHATEVER ITS STREAM SAYS IS OWED: Copilot may
+// stay with nothing running, after a prompt a hook refused (measured on 1.0.129), so its
+// extension marks the end. Never as its main agent works, nor by a mark still being
+// written. Recorded: the engine's end with a sub-agent at work, whose answer nobody took.
+//
+// Mutations, each red: leave the mark out; take an empty one; take a marked run for over
+// whatever its main agent does.
+func TestACopilotRunTheEngineEndedIsOver(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "subagents", "copilot-1.0.129", "ended.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(string(raw), "\n")
+	asks := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, `{"type":"model.call_start"`) })
+	cancelled := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"cancelled":true`) })
+	if asks < 0 || cancelled < asks || !strings.Contains(strings.Join(lines[asks:cancelled], ""), `{"type":"assistant.idle"`) {
+		t.Fatalf("the record's main agent asks at line %d and rests before its sub-agent is cancelled at %d", asks+1, cancelled+1)
+	}
+	ended := strings.Join(lines[:cancelled+1], "")
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for name, c := range map[string]struct {
+			stream string
+			mark   []byte // nil for none
+			want   string
+		}{
+			"no mark":                   {ended, nil, "on"},
+			"a mark still empty":        {ended, []byte{}, "on"},
+			"the engine's end":          {ended, []byte("ended\n"), "over"},
+			"the agent asking after it": {ended + lines[asks], []byte("ended\n"), "on"},
+		} {
+			p := boxPaths(t)
+			if err := os.WriteFile(p.Result(), []byte(c.stream), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.mark != nil {
+				if err := os.WriteFile(p.HoldEnded(), c.mark, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := shellRun(t, sh, "if "+executor.OverConditions(p)["copilot"]+"; then echo over; else echo on; fi"); got != c.want+"\n" {
+				t.Errorf("%s: the run is %q, want %s", name, strings.TrimSpace(got), c.want)
+			}
 		}
 	})
 }

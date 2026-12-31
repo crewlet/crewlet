@@ -214,7 +214,7 @@ func TestEveryFlagThatGivesASettingIsSaidTo(t *testing.T) {
 		"log-file":   {"-log-file=/var/log/crewlet.log", "logging.file.path", `"/var/log/crewlet.log"`},
 		"debug":      {"-debug", "logging.level", `"debug"`},
 	}
-	none := []string{"check", "company", "config", "dev-principal", "import-company", "mode"}
+	none := []string{"check", "company", "config", "dev-principal", "import-company"}
 	flags, err := parseNodeFlags("run", nil, t.Output())
 	if err != nil {
 		t.Fatal(err)

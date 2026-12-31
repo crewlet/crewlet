@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -286,7 +287,7 @@ func (s *Service) createKey(w http.ResponseWriter, r *http.Request) (key, seed s
 func (s *Service) unavailable(w http.ResponseWriter, r *http.Request,
 	what string, err error) {
 
-	log.Log(r.Context(), auth.UnreadLevel(r.Context()), "api_iam_read_failed",
+	log.Log(r.Context(), logging.UnreadLevel(r.Context()), "api_iam_read_failed",
 		"what", what, "error", err)
 	auth.UnavailableIdentity(w, err)
 }

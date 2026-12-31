@@ -103,9 +103,6 @@ var trustDoors = map[string]trustDoor{
 	"internal/doclet/search.go:HitLabel": {hosted, []string{
 		"internal/doclet.TestANativeHitIsAColleaguesPageWithNobodyNamed",
 	}},
-	"internal/confluence/search.go:HitLabel": {vendor, []string{
-		"internal/confluence.TestASeatWithItsOwnCredentialSearchesUnscoped",
-	}},
 	"internal/module/connection/knowledge.go:Search": {vendor, []string{
 		"internal/module/connection.TestASearchShowsNoSkillAndNothingOutsideTheScope",
 	}},
@@ -211,6 +208,10 @@ var trustDoors = map[string]trustDoor{
 	"internal/notehelper/checkoutrepoconfig.go:list": {vendor, []string{
 		"internal/notehelper.TestTheListFencesTheRepositoriesWords",
 	}},
+	// What a Codex run's sub-agent answered, as the turn that hears of it is told.
+	"internal/notehelper/codexhanded.go:words": {vendor, []string{
+		"internal/notehelper.TestAMessageHandsOverWhatEachSubAgentAnswered",
+	}},
 	"internal/gitlet/query/page.go:init": {vendor, []string{
 		"internal/agent/builtin.TestAGitAnswerFitsOneToolAnswer",
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
@@ -294,6 +295,11 @@ var trustDoors = map[string]trustDoor{
 	"internal/engine/runsaround.go:aroundOf": {vendor, []string{
 		"internal/engine.TestARunIsShownItsOwnSeatsRunsWhole",
 	}},
+	// A COLLEAGUE'S ENDED SESSIONS, as a run that may meet them about one is
+	// shown them (ADR-0176): by the same rule.
+	"internal/engine/seatsessions.go:endedAround": {vendor, []string{
+		"internal/engine.TestARunIsShownAColleaguesSessionsAMeetCanBeAbout",
+	}},
 	// A FOLLOW-UP'S TASK, as its fire's brief hands it back to the seat that
 	// scheduled it (ADR-0212): its own model's earlier words, so the rule for
 	// a kept session (ExecutorSession), read at the least trust.
@@ -334,6 +340,16 @@ var trustDoors = map[string]trustDoor{
 	"internal/assistant/recall.go:recallPage": {either, []string{
 		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
 		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
+	}},
+	// An agent's list of its conversations by email: with whom, and about what.
+	"internal/agent/builtin/emaillist.go:CallForTurn": {vendor, []string{
+		"internal/agent/builtin.TestTheListOfConversationsSaysWhoseWordsItHolds",
+	}},
+	// What an agent wrote first and by whose order, in the wake of what came of it. Either can hold a
+	// stranger's words.
+	"internal/emailwake/prompt.go:fenced": {vendor, []string{
+		"internal/emailwake.TestAnAnswerToAFirstEmailBringsWhatTheAgentWrote",
+		"internal/emailwake.TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt",
 	}},
 	// AN EMAIL, as the model that checks it reads it (ADR-3915): one that came in, whose writer is
 	// outside the engine whoever he is, and one an agent wrote, with the order and what it read,

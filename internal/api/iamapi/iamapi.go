@@ -191,7 +191,7 @@ type Writer interface {
 	// this surface makes: nobody links an account for somebody else
 	// (ADR-0185, [iamdomain.Writer.SetIssuerLink]).
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
-	InvalidateAll(ctx context.Context, opID, reason string) (statelog.Result, error)
+	InvalidateAll(ctx context.Context, opID, reason string) (iamdomain.Ended, error)
 	Remove(ctx context.Context, personID, opID, reason string) (statelog.Result, error)
 }
 
@@ -446,11 +446,9 @@ func (s *Service) writerFor(ctx context.Context) (Writer, bool) {
 // open opens one sealed value into something a screen can render, and whether
 // it did.
 //
-// A VALUE THAT DOES NOT OPEN IS NOT AN OUTAGE: it is ciphertext this node's
-// keyring holds no key for — dropped from the ring before the values were
-// moved off it, or a restore under a different keyring — and the person is
-// still somebody this node knows. So it renders as sealed, is logged, and
-// never takes the listing down over one row.
+// A VALUE THAT DOES NOT OPEN IS NOT AN OUTAGE: it is under one of the fleet's
+// keys that this node can't open, and the person is still somebody it knows. So
+// it renders as sealed, is logged, and never takes the listing down over one row.
 func (s *Service) open(ctx context.Context, personID string,
 	field iamdomain.Field, sealed []byte) (string, bool) {
 

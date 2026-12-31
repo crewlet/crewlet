@@ -61,7 +61,7 @@ func TestOnlyAWakeOwedToAPersonRidesThePriorityLane(t *testing.T) {
 					Backend: "chat", Label: "Chat",
 					Address: notify.AddressRule{
 						DirectKinds: []string{"D"},
-						Follows:     notify.AddressingFollows(),
+						Follows:     []notify.FollowReason{notify.FollowMention},
 					},
 				})
 			})
@@ -147,7 +147,7 @@ func TestAPersonsWaitingMessageIsAnnouncedToItsSeat(t *testing.T) {
 	h := newService(t, func(o *notify.Options, _ *harness) {
 		o.Prompts = o.Prompts.With(notify.ChatPrompt{
 			Backend: "chat", Label: "Chat",
-			Address: notify.AddressRule{DirectKinds: []string{"D"}, Follows: notify.AddressingFollows()},
+			Address: notify.AddressRule{DirectKinds: []string{"D"}, Follows: []notify.FollowReason{notify.FollowMention}},
 		})
 	})
 	var (
@@ -230,7 +230,7 @@ func TestASourcesLaneRuleKeepsAPersonsChangeOffTheLane(t *testing.T) {
 	h := newService(t, func(o *notify.Options, _ *harness) {
 		o.Prompts = o.Prompts.With(quietPrompt{notify.ChatPrompt{
 			Backend: "chat", Label: "Chat",
-			Address: notify.AddressRule{DirectKinds: []string{"D"}, Follows: notify.AddressingFollows()},
+			Address: notify.AddressRule{DirectKinds: []string{"D"}, Follows: []notify.FollowReason{notify.FollowMention}},
 		}})
 	})
 	r := to(notify.Recipient{Handle: "engineering-lead"}, "assigned to you")

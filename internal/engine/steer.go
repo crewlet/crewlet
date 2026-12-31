@@ -113,7 +113,7 @@ type endedTurn struct {
 // record is signed under. The keyring is required on every node, so this fails
 // only on a bootstrap [config.Bootstrap.Validate] would already have refused.
 // Its guard counts the ids it holds where held binds it.
-func newSteerDesk(node string, ring recordseal.Keyring, held signedask.Meter) (*steerDesk, error) {
+func newSteerDesk(node string, ring recordseal.Source, held signedask.Meter) (*steerDesk, error) {
 	wire, err := signedask.New[steer.Request, steer.Reply](steer.Channel, ring, steer.ClockAllowance)
 	if err != nil {
 		return nil, fmt.Errorf("engine: the steer channel's envelopes: %w", err)
@@ -454,8 +454,7 @@ func (d *steerDesk) unverified(ctx context.Context, admitted signedask.Admission
 	// person steering is told only that the note was not taken.
 	log.WarnContext(ctx, "steer_request_refused", "disposition", string(admitted.Disposition),
 		"turn_id", turnID, "held_keys", d.wire.HeldKeys(),
-		"detail", admitted.Why+"; nothing was offered. Add the key the fleet "+
-			"signs with to this node's secrets.keys")
+		"detail", admitted.Why+". Nothing was offered")
 	return d.wire.SealReply(steer.Reply{
 		Version: steer.WireVersion, Request: admitted.ID, TurnID: turnID,
 		Unverified: &steer.Unverified{Node: d.node, HeldKeys: d.wire.HeldKeys()},

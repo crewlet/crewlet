@@ -86,6 +86,9 @@ type TurnRow struct {
 	// names none.
 	CapturedAt time.Time
 
+	// Emails is what the turn, and so its session, holds of its agent's emails.
+	Emails EmailHeld
+
 	// WentOn says the turn's end said it went on past the session the row
 	// names ([Ending.WentOn]), held to the row's place against the last word it
 	// named ([Ending.LastWord]): false where the row holds that last word, and

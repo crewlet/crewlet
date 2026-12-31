@@ -53,9 +53,9 @@ type Join func(ctx context.Context) (system *nats.Conn, leave func(), err error)
 
 // BeforeStart empties the copies known to be short, for a member called self whose server
 // starts right after: the stream's leader then fills them (the package doc has the rule).
-// Where a copy stays as it is, the alarm says why. It fails no start, and answers whether the
-// store's last run ended with a clean stop, which that server tells the others ([Begun]).
-func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean bool) {
+// Where a copy stays as it is, the alarm says why. It fails no start, and answers how the
+// store's last run ended, which that server tells the others ([Begun]).
+func BeforeStart(ctx context.Context, storeDir, self string, join Join) (last Ended) {
 	log := logging.Get("shortcopy")
 	unread := func(err error) {
 		if err != nil {
@@ -63,8 +63,10 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 				"detail", "what this member knew of its short copies can't be read or cleaned up; they are found again within a minute of its start")
 		}
 	}
+	copiesBlocks(storeDir, roomLeft) // What others need there, nobody knows yet.
+	unread(removeState(storeDir, aloneFile))
 	unread(finishHalves(storeDir))
-	kept, err := setAsideIn(storeDir, func(string) bool { return true }, time.Now())
+	kept, err := setAsideIn(storeDir, nil, func(string) bool { return true }, time.Now())
 	unread(err)
 	short, err := readKnown(storeDir)
 	unread(err)
@@ -81,8 +83,12 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 	}
 	stopped, err := readList(storeDir)
 	unread(err)
-	if clean = endedCleanly(storeDir, stopped); stopped == nil {
+	if last.Clean = endedCleanly(storeDir, stopped); stopped == nil {
 		stopped = &stopList{}
+	}
+	if last.Clean {
+		last.Run = stopped.Run
+		last.Differed = strings.Join(slices.DeleteFunc(slices.Sorted(maps.Keys(stopped.Copies)), func(stream string) bool { return !stopped.Copies[stream].Differs }), " ")
 	}
 	for stream, was := range stopped.Copies {
 		k, isKnown := short[stream]
@@ -108,11 +114,11 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 		unnoted(writeKnown(storeDir, short))
 	}
 	if len(short) == 0 {
-		return clean
+		return last
 	}
 	left := fill(storeDir, idOf(self), short, kept, ask(ctx, idOf(self), short, join), time.Now())
 	unnoted(writeKnown(storeDir, left))
-	return clean
+	return last
 }
 
 // found is what asking the others said of one short copy.
@@ -358,6 +364,8 @@ type raftLog struct {
 	Term       uint64 `json:"term"`
 	PTerm      uint64 `json:"pterm"`
 	PIndex     uint64 `json:"pindex"`
+	Committed  uint64 `json:"committed"`
+	Applied    uint64 `json:"applied"`
 	CatchingUp bool   `json:"catching_up"`
 }
 
@@ -365,15 +373,15 @@ type raftLog struct {
 // log failed is closed for a moment before.
 func (l raftLog) runs() bool { return l.State != "" && l.State != server.Closed.String() }
 
-// askLog asks whom about group, and logIn reads the answer to that: the group's name, and what the
-// server from says of it. False is an answer to another question, or one that says nothing.
-func askLog(system *nats.Conn, whom, inbox, group string) error {
-	return askServer(system, logsAsked, whom, inbox+logSaid+group,
+// askLog asks whom about group, and logIn reads the answer to that, whose subject has the group's name behind said: the
+// name, and what the server from says of it. False is an answer to another question, or one that says nothing.
+func askLog(system *nats.Conn, whom, inbox, said, group string) error {
+	return askServer(system, logsAsked, whom, inbox+said+group,
 		server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: group})
 }
 
-func logIn(m *nats.Msg) (from server.ServerInfo, group string, log raftLog, ok bool) {
-	_, group, is := strings.Cut(m.Subject, logSaid)
+func logIn(m *nats.Msg, said string) (from server.ServerInfo, group string, log raftLog, ok bool) {
+	_, group, is := strings.Cut(m.Subject, said)
 	var resp struct {
 		Server *server.ServerInfo            `json:"server"`
 		Data   map[string]map[string]raftLog `json:"data"`
@@ -446,7 +454,7 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 	}
 	for _, k := range short {
 		if err == nil {
-			err = askLog(system, everyServer, in, k.Group)
+			err = askLog(system, everyServer, in, logSaid, k.Group)
 		}
 	}
 	for err == nil && !got.all(self, short) {
@@ -462,7 +470,7 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 }
 
 func (a answers) take(m *nats.Msg) {
-	if from, group, log, ok := logIn(m); ok {
+	if from, group, log, ok := logIn(m, logSaid); ok {
 		a.logged(idOf(from.Name), group, log)
 		return
 	}
@@ -500,7 +508,7 @@ func (a answers) take(m *nats.Msg) {
 			a.copies[member] = held
 		}
 		now := time.Now()
-		is := runOf(from.Server.Metadata, from.Server.Time, now)
+		is := runOf(from.Server.ID, from.Server.Metadata, from.Server.Time, now)
 		a.settling[member] = is.crashed && now.Sub(is.began) < settledFor || is.crashed && is.began.IsZero()
 	}
 }
@@ -587,7 +595,7 @@ func (k known) judge(self peerID, before, now answers) found {
 	for _, m := range leader.members {
 		n := noted{Name: now.names[m], Copy: copies[m].fullness(judge(copies[m], leader), copyUnseen)}
 		if n.Copy == copyLacking {
-			n.Lack = lackOf(judge(copies[m], leader), leader)
+			n.Lack = lackOf(judge(copies[m], leader), copies[m], leader)
 		}
 		f.members[m] = n
 	}
@@ -600,18 +608,18 @@ func (k known) judge(self peerID, before, now answers) found {
 // member's log has to go as far as the leader's did at the look before, head, its stream
 // as far as last, and nobody may hold what the leader lacks.
 func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog, now answers) string {
-	copies, full := now.of(k.Stream), map[peerID]fullness{}
+	copies, full, doubted := now.of(k.Stream), map[peerID]fullness{}, map[peerID]bool{}
 	for member, m := range k.Members {
-		full[member] = m.Copy
+		full[member], doubted[member] = m.Copy, m.Lack.Unlikely || member == k.Member
 		if c, v := copies[member], judge(copies[member], k.mine(self)); c.writes == writingStopped || v.missing > 0 {
-			full[member] = c.fullness(v, m.Copy) // It lacks what even this copy held, or stands still.
+			full[member], doubted[member] = c.fullness(v, m.Copy), false // It lacks what even this copy held, or stands still.
 		}
 	}
 	others := slices.DeleteFunc(slices.Clone(leader.members), func(m peerID) bool { return m == self || m == leader.member })
 	for _, member := range others { // First what waits for a person ([record.holdsUp]).
 		c, answered := copies[member]
 		_, logged := now.logs[member][k.Group]
-		start, restart := again(copyFirst(member, full, func(other peerID) bool { return copies[other].group != "" }))
+		start, restart := again(copyFirst(member, full, doubted[member], func(other peerID) bool { return copies[other].group != "" }))
 		switch {
 		case now.off[member]:
 			return now.names.member(member) + "'s broker switched its streams off: " + restart

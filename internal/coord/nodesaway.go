@@ -49,10 +49,6 @@ type NodeAway struct {
 	Reason AwayReason `json:"reason"`
 	State  AwayState  `json:"state"`
 
-	// Mode is what a restart's next start runs as (statelog.MaintenanceMode),
-	// empty for one that goes on as its command line says.
-	Mode string `json:"mode,omitempty"`
-
 	// By, ByKind and OperatorID are who asked, as [SeatPause.By]'s are, and
 	// empty where nobody did ([NodeAway.Ordered]): the node was stopped or
 	// started by what runs it, or its engine failed.
@@ -83,6 +79,14 @@ type NodeAway struct {
 	// Trying is how long its engine has been starting: each start since it last ran, for
 	// as long as that one said so, added up by the clocks of the processes themselves.
 	Trying time.Duration `json:"trying,omitempty"`
+
+	// Roles is what the node does as it takes work, comma-separated, as its presence says it: this does while it
+	// holds none. Empty where no engine of it has said so, or it is stopped.
+	Roles string `json:"roles,omitempty"`
+
+	// Files is how far the node is with where the company's files are, as its status says it while
+	// it takes work: files go through it while it takes none as well. Nil unless its engine runs.
+	Files *FilesStatus `json:"files,omitempty"`
 
 	// Until is when the entry lapses unless its node writes it again.
 	Until fleettime.Deadline `json:"until"`
@@ -280,9 +284,6 @@ const (
 	// maxAwayVersionBytes is past the longest version a build of this engine has.
 	maxAwayVersionBytes = 64
 
-	// maxAwayModeBytes is past the longest start mode's name.
-	maxAwayModeBytes = 16
-
 	// OverdueKept is how long a restart that never came back stays on the record
 	// once it has lapsed. It holds nobody up; it says to whoever looks for the node
 	// what became of it, for the day somebody may be asleep.
@@ -314,8 +315,8 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: %q is no reason", ErrInvalidNodesAway, n.Reason)
 	case !n.State.Valid():
 		return fmt.Errorf("%w: %q is no state", ErrInvalidNodesAway, n.State)
-	case !plainWithin(n.Mode, maxAwayModeBytes):
-		return fmt.Errorf("%w: its mode takes more than %d plain bytes", ErrInvalidNodesAway, maxAwayModeBytes)
+	case !plainWithin(n.Roles, MaxNodeRolesBytes):
+		return fmt.Errorf("%w: its roles take more than %d plain bytes", ErrInvalidNodesAway, MaxNodeRolesBytes)
 	case n.ByKind != "" && !n.ByKind.Valid():
 		return fmt.Errorf("%w: %q is no kind of author", ErrInvalidNodesAway, n.ByKind)
 	case n.InFlight < 0:
@@ -334,9 +335,11 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: it doesn't say what keeps %s's engine from running", ErrInvalidNodesAway, n.Node)
 	case n.Failed != nil && n.Waits != "":
 		return fmt.Errorf("%w: %s has nothing left to wait for once its engine failed", ErrInvalidNodesAway, n.Node)
+	case n.Files != nil && (!n.Runs() || n.Failed != nil):
+		return fmt.Errorf("%w: %s runs no engine that files could go through", ErrInvalidNodesAway, n.Node)
 	case n.stopped() && (n.Reason != AwayStop || !n.Ordered()):
 		return fmt.Errorf("%w: it doesn't say who stopped %s", ErrInvalidNodesAway, n.Node)
-	case n.stopped() && (n.Mode != "" || n.InFlight != 0 || n.Waits != "" || n.Failed != nil || n.Trying != 0):
+	case n.stopped() && (n.Roles != "" || n.InFlight != 0 || n.Waits != "" || n.Failed != nil || n.Trying != 0):
 		return fmt.Errorf("%w: %s is stopped, so it neither works, nor waits, nor starts", ErrInvalidNodesAway, n.Node)
 	}
 	if n.Failed != nil {
@@ -462,6 +465,10 @@ func (a NodesAway) held(stopped bool) (nodes, most int, are string) {
 func (a NodesAway) With(entry NodeAway, now fleettime.Clock) (NodesAway, error) {
 	if err := entry.Validate(); err != nil {
 		return a, err
+	}
+	if entry.Files != nil {
+		files := fitFiles(*entry.Files, MaxAwayUnopenedWhyBytes)
+		entry.Files = &files
 	}
 	out := a.trimmed(now, "")
 	if i := slices.IndexFunc(out.Nodes, func(n NodeAway) bool { return n.Node == entry.Node }); i >= 0 {

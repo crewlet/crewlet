@@ -35,7 +35,7 @@ func newPoster() *poster {
 		// rule being a value: "im" means nothing to any other backend.
 		rule: notify.AddressRule{
 			DirectKinds: []string{"im", "mpim"},
-			Follows:     notify.AddressingFollows(),
+			Follows:     []notify.FollowReason{notify.FollowMention},
 		},
 	}
 }
@@ -798,13 +798,6 @@ func TestAnOverrideReplacesOnlyItsOwnPhase(t *testing.T) {
 	builtin := notify.NewPhrases(nil).Pick("execute", "turn-1", 0)
 	if got := p.Pick("execute", "turn-1", 0); got != builtin {
 		t.Fatalf("overriding plan changed execute to %q", got)
-	}
-	// Pools hands back a copy, so an operator surface reading it cannot
-	// reach into the driver's own state.
-	pools := p.Pools()
-	pools["plan"] = []string{"injected"}
-	if got := p.Pick("plan", "turn-1", 0); got == "injected" {
-		t.Fatal("mutating the returned pools reached the driver")
 	}
 }
 

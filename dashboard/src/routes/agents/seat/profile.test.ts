@@ -16,6 +16,7 @@ import {
   fortnight,
   lastTurnEnded,
   liveRow,
+  mayReadMail,
   mayReadRecord,
   mayReadTrail,
   seatRun,
@@ -50,10 +51,11 @@ const window_ = (period: BudgetWindow["period"], used: number, limit?: number): 
 });
 
 describe("the tabs", () => {
-  // FOUR TABS, and a person's are the agent's without Activity, which holds
-  // the runtime's turns and memory: a human seat is never spawned.
+  // FIVE TABS, and a person's are the agent's without Activity, which holds
+  // the runtime's turns and memory, and without Mail: a human seat is never
+  // spawned, and a person's email is their own.
   test("a person has no runtime tab, and every tab of theirs is an agent's too", () => {
-    expect(AGENT_TABS).toEqual(["overview", "work", "activity", "settings"]);
+    expect(AGENT_TABS).toEqual(["overview", "work", "activity", "mail", "settings"]);
     expect(HUMAN_TABS).toEqual(["overview", "work", "settings"]);
     for (const tab of HUMAN_TABS) expect(AGENT_TABS).toContain(tab);
   });
@@ -69,11 +71,24 @@ describe("the tabs", () => {
       chat: true,
       code,
     });
-    expect(seatTabs(true, runs(true, false))).toEqual(["overview", "work", "settings"]);
-    expect(seatTabs(true, runs(false, true))).toEqual(["overview", "work", "settings"]);
-    expect(seatTabs(true, runs(false, false))).toEqual(["overview", "settings"]);
-    expect(seatTabs(false, runs(true, true))).toEqual(AGENT_TABS);
-    expect(seatTabs(false, runs(false, false))).toEqual(["overview", "activity", "settings"]);
+    expect(seatTabs(true, runs(true, false), true)).toEqual(["overview", "work", "settings"]);
+    expect(seatTabs(true, runs(false, true), true)).toEqual(["overview", "work", "settings"]);
+    expect(seatTabs(true, runs(false, false), true)).toEqual(["overview", "settings"]);
+    expect(seatTabs(false, runs(true, true), true)).toEqual(AGENT_TABS);
+    expect(seatTabs(false, runs(false, false), false)).toEqual([
+      "overview",
+      "activity",
+      "settings",
+    ]);
+  });
+
+  // MAIL IS DRAWN FOR WHO MAY READ IT, and by nothing else on the page.
+  // Mutation: drop `mail` from the filter, and everybody is told that this
+  // agent has email they may not read.
+  test("Mail is left out for a reader who is not shown it", () => {
+    const all = { tracker: true, knowledge: true, chat: true, code: true };
+    expect(seatTabs(false, all, true)).toContain("mail");
+    expect(seatTabs(false, all, false)).not.toContain("mail");
   });
 
   // A SECTION'S WORD LANDS ON THE TAB HOLDING IT: a link pasted from before
@@ -525,6 +540,17 @@ describe("mayReadTrail", () => {
   test("is not a colleague's who leads it not, nor nobody's", () => {
     expect(mayReadTrail({ handle: "bo", admin: false }, led, "agent")).toBe(false);
     expect(mayReadTrail({ handle: "", admin: false }, led, "agent")).toBe(false);
+  });
+
+  // AN AGENT'S EMAIL IS FOR THE SAME PEOPLE, and not for whoever is in its own
+  // seat: they get what the checks let through and nothing else.
+  // Mutation: read mayReadMail off mayReadTrail.
+  test("an agent's email is its lead's and an admin's, and not its own", () => {
+    const reads = (handle: string, admin = false) => mayReadMail({ handle, admin }, led, "agent");
+    expect(reads("ana")).toBe(true);
+    expect(reads("", true)).toBe(true);
+    for (const nobody of ["bo", "", "agent"]) expect(reads(nobody), nobody).toBe(false);
+    expect(mayReadTrail({ handle: "agent", admin: false }, led, "agent")).toBe(true);
   });
 });
 

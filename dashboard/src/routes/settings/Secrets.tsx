@@ -56,6 +56,7 @@ import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { SecretDialog } from "./SecretDialog.tsx";
 import { RemoveSecretDialog } from "./RemoveSecretDialog.tsx";
 import { readReferenceIndex } from "./secretReferences.ts";
+import { setupKeyIsFor, setupKeyMayGo, setupKeyWasRun, waitsFor } from "./setupKey.ts";
 import { fmtDateTime, plural, tsKey } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { throughOf } from "~/lib/attribution.ts";
@@ -280,6 +281,7 @@ function CredentialBody({
           {children}
         </Card>
       );
+  const setup = waitsFor(row, paths);
 
   return (
     <>
@@ -295,6 +297,12 @@ function CredentialBody({
               {unknown && <span className="t-caption">{unknown}</span>}
             </span>
           </Callout>
+        ) : setup ? (
+          <div className="col gap-2">
+            <p className="t-body">Nothing yet. {setupKeyIsFor(setup)}</p>
+            <p className="t-body">{setupKeyMayGo(setup)}</p>
+            <p className="t-body">{setupKeyWasRun(setup)}</p>
+          </div>
         ) : paths.length === 0 ? (
           <p className="t-body">Nothing uses it.</p>
         ) : (
@@ -420,10 +428,11 @@ export function Secrets({ name }: { name?: string }) {
   const list = useMemo(() => rows ?? [], [rows]);
   // THE NAMES NO FIELD POINTS AT, or null where the reference check did not
   // answer — a count of "nothing reads these" from a check that never ran
-  // would be the one figure on this screen that is a guess.
+  // would be the one figure on this screen that is a guess. A key made for a
+  // setup nobody has finished is not among them: that setup needs it.
   const unread = list.some((r) => readersOf(r.name) === null)
     ? null
-    : list.filter((r) => readersOf(r.name)?.length === 0).length;
+    : list.filter((r) => readersOf(r.name)?.length === 0 && !r.made_for).length;
 
   // THE ORDER `[` AND `]` WALK, published from the rows this screen holds so
   // the stepper walks the list as the reader sorted it.
@@ -519,7 +528,7 @@ export function Secrets({ name }: { name?: string }) {
             <StatCard
               label="Distinct key ids"
               value={new Set(list.map((r) => r.key_id)).size}
-              sub="a rekey moves every value onto a new one"
+              sub="a rekey moves every value onto the one in use"
             />
           </StatGroup>
         </Card>
@@ -583,7 +592,7 @@ export function Secrets({ name }: { name?: string }) {
                 // count: -1 rather than 0, so "not known" never sits among
                 // the rows nothing reads.
                 sortValue: (s) => readersOf(s.name)?.length ?? -1,
-                cell: (s) => <Readers paths={readersOf(s.name)} />,
+                cell: (s) => <Readers row={s} paths={readersOf(s.name)} />,
               },
               {
                 key: "source",
@@ -604,7 +613,7 @@ export function Secrets({ name }: { name?: string }) {
                 key: "key",
                 header: "Key id",
                 shrink: true,
-                // First to go: one id covers every row until a rekey, so the
+                // First to go: as a rule one id covers every row, so the
                 // column repeats itself down the list.
                 drop: 1,
                 sortValue: (s) => s.key_id,
@@ -704,6 +713,10 @@ export function Secrets({ name }: { name?: string }) {
       {removing && (
         <RemoveSecretDialog
           name={removing}
+          setup={waitsFor(
+            list.find((r) => r.name === removing),
+            readersOf(removing),
+          )}
           paths={readersOf(removing)}
           unknown={unknown}
           onClose={() => setRemoving(null)}
@@ -718,18 +731,26 @@ export function Secrets({ name }: { name?: string }) {
 }
 
 /**
- * How many config fields read this name, and which.
+ * How many config fields read this name, and which, or the setup it waits for.
  *
  * The paths ride the title rather than the cell: a name with four readers
  * would make the row four lines tall in a table whose job is to be scanned,
  * and the peek and the removal confirmation are where the list has to be read
  * anyway.
  */
-function Readers({ paths }: { paths: string[] | null }) {
+function Readers({ row, paths }: { row: SecretRow; paths: string[] | null }) {
   if (paths === null) {
     return (
       <span className="muted" title="The active configuration could not be read.">
         not known
+      </span>
+    );
+  }
+  const setup = waitsFor(row, paths);
+  if (setup) {
+    return (
+      <span className="muted" title={setupKeyIsFor(setup)}>
+        Setup of {setup.name}
       </span>
     );
   }

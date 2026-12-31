@@ -91,7 +91,9 @@
 // (`AccessSync.Then`, `Service.recheck`), run through the held pass
 // (`runHeld`) and recorded through the loop's fold while the integration still
 // reads as syncing. Without it the integration's issues, notes and card stay as
-// the last pass left them until somebody presses Check now. One agent's lane
+// the last pass left them until somebody presses Check now. A save of the
+// company's own answers at a module has no seat to sync, and starts one that is
+// that pass alone (`AccessSync.Company`). One agent's lane
 // (`accessview.go`) is the Agents tab's answer narrowed and worded by
 // `seataccess.ViewOf`, for a reader showing one agent's access, Ask Crewlet's
 // `get_seat_access` among them.
@@ -107,6 +109,7 @@
 package setupapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -115,9 +118,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/module/connection"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -126,19 +129,12 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/trips"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/googlegrowth"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
@@ -146,7 +142,6 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/slack"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -172,6 +167,15 @@ const MaxBody = 64 << 10
 // out.
 const RetryBusy = disconnectRetryFor
 
+// Secrets is the sealed store as these routes use it: what [setup.Writer]
+// writes, and the read and removal the SSH authority takes. Nothing read is
+// answered to anybody.
+type Secrets interface {
+	setup.Secrets
+	Resolve(ctx context.Context, name string) (string, error)
+	Unset(ctx context.Context, name string) (bool, error)
+}
+
 // Options wire the service.
 //
 // Every field but Now is required and [New] refuses a missing one by name: a
@@ -183,18 +187,11 @@ type Options struct {
 	Config *configapi.Service
 
 	// Secrets seals a submitted credential under the fleet keyring.
-	Secrets setup.Secrets
+	Secrets Secrets
 
 	// Resolve turns a ${VAR} name into what this process resolved, through the
 	// engine's own chain.
 	Resolve func(string) (string, bool)
-
-	// CloudIDs reads the cloud id of a Cloud site a Jira or Confluence block
-	// names by url: the engine's one reader, so a write's lookup is the one
-	// the node's Forge route then reuses.
-	CloudIDs interface {
-		Resolve(ctx context.Context, site string) (string, error)
-	}
 
 	// WebhookBase is where a third-party app reaches this deployment, without
 	// its trailing slash: [config.API.WebhookBase] (`api.public.external_url`
@@ -224,13 +221,6 @@ type Options struct {
 	// Passes are the third-party apps this build can provision over the API.
 	Passes *setup.Runner
 
-	// Probes check a typed credential at its vendor before anything stores it,
-	// one per integration kind: what answers
-	// POST /setup/integrations/{kind}/verify. [New] refuses a set missing any
-	// kind in [integration.Kinds], since a missing probe is a Test button that
-	// fails on that form.
-	Probes map[integration.Kind]setup.Probe
-
 	// Means are what a look at the values typed into a module's form is made with: what
 	// asks its program, for one whose check that makes, and who signed in at its vendor.
 	Means connection.Means
@@ -238,11 +228,6 @@ type Options struct {
 	// OnAtlas is what a connection to a module has on the atlas, for the pages its
 	// module names one of for each. Nil where the atlas is not there to read.
 	OnAtlas func(ctx context.Context, c *connection.Connection) (connection.OnAtlas, error)
-
-	// Drawers redraw a live view from what a form holds, for the kinds whose
-	// requirements carry one: what answers POST
-	// /setup/integrations/{kind}/draw. Nil draws none.
-	Drawers map[integration.Kind]setup.Drawer
 
 	// Sink builds the recorder a pass writes minted credentials through, under
 	// the party the pass runs for.
@@ -252,12 +237,9 @@ type Options struct {
 	// reconcile loop writes, so the two cannot disagree.
 	Status Status
 
-	// SlackApps is which Slack app each agent seat authenticates as, by handle.
-	// A live fact from the engine and the only source: the company document
-	// names no app, since the app issues the token. It returns nil where no
-	// Slack transport runs, so the roster says only where the credential
-	// lives, which is what it can prove.
-	SlackApps func() map[string]string
+	// NextLook is when the reconcile loop looks again at an integration that a pass
+	// left as it is given, now: the company in force sets the interval.
+	NextLook func(state integration.State, now time.Time) time.Time
 
 	// Consents starts, reads and gives up an integration's consent grant
 	// (consent.go). Nil answers those routes 501.
@@ -265,8 +247,7 @@ type Options struct {
 
 	// StateCipher seals a trip's state, and MUST be the fleet's own
 	// keyring, the same on every node: where the begin and the callback land on
-	// different nodes, any other refuses every completion. Required; config
-	// refuses to serve the API without `secrets.keys`. A per-process fallback
+	// different nodes, any other refuses every completion. Required. A per-process fallback
 	// would let a node begin a trip and then fail to seal what it brings back,
 	// which an app may give out once.
 	StateCipher secrets.Cipher
@@ -318,29 +299,23 @@ type StateClaims interface {
 
 // Service serves /setup.
 type Service struct {
-	config   *configapi.Service
-	writer   setup.Writer
-	resolve  func(string) (string, bool)
-	cloudIDs interface {
-		Resolve(ctx context.Context, site string) (string, error)
-	}
+	config  *configapi.Service
+	writer  setup.Writer
+	resolve func(string) (string, bool)
 	// webhookBase and webhookBaseKey are the vendor's address and the Tier
 	// A key it is read from. See [Options.WebhookBase].
 	webhookBase, webhookBaseKey string
-	// slackApps is which Slack app each seat authenticates as, from the
-	// engine. See [Options.SlackApps].
-	slackApps func() map[string]string
-	consents  ConsentSignIns
-	secrets   setup.Secrets
-	passes    *setup.Runner
+	consents                    ConsentSignIns
+	secrets                     Secrets
+	passes                      *setup.Runner
 	// access is the engine's per-seat access. See [Options.Access].
 	access  Access
-	probes  map[integration.Kind]setup.Probe
 	means   connection.Means
 	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
-	drawers map[integration.Kind]setup.Drawer
 	sink    sinkFactory
 	status  Status
+	// nextLook is [Options.NextLook].
+	nextLook func(integration.State, time.Time) time.Time
 	// sshTests is [Options.SSHTests].
 	sshTests SSHTests
 	// ssh is [Options.SSH].
@@ -348,8 +323,8 @@ type Service struct {
 	clock func() time.Time
 	fleet fleettime.Clock
 	trips *trips.Pages
-	// stepChecks is the node's budget for one requirement's check.
-	stepChecks *costlimit.Limiter
+	// checks are the checks people asked for that are on their way ([Service.Stop]).
+	checks checks
 
 	// guard decides every route and the credential write one adds. No chart: no
 	// verb here asks a relation.
@@ -366,14 +341,12 @@ func New(opts Options) (*Service, error) {
 		{"Config", opts.Config == nil},
 		{"Secrets", opts.Secrets == nil},
 		{"Resolve", opts.Resolve == nil},
-		{"CloudIDs", opts.CloudIDs == nil},
 		{"Passes", opts.Passes == nil},
-		{"Probes", opts.Probes == nil},
 		{"Means.Asker", opts.Means.Asker == nil},
 		{"Means.SignedIn", opts.Means.SignedIn == nil},
 		{"Sink", opts.Sink == nil},
 		{"Status", opts.Status == nil},
-		{"SlackApps", opts.SlackApps == nil},
+		{"NextLook", opts.NextLook == nil},
 		{"StateCipher", opts.StateCipher == nil},
 		{"StateClaims", opts.StateClaims == nil},
 		{"Access", opts.Access == nil},
@@ -391,11 +364,6 @@ func New(opts Options) (*Service, error) {
 			"built beside the engine, which supplies every one of them",
 			strings.Join(missing, ", "))
 	}
-	if gaps := probesComplete(opts.Probes); len(gaps) > 0 {
-		return nil, fmt.Errorf("setupapi: Options.Probes has no probe for %s: "+
-			"every integration this build sets up takes a credential a person "+
-			"types, and its Test button needs one", strings.Join(gaps, ", "))
-	}
 	// Defaulted here, not at each use: an unguarded call as a person comes back
 	// from an app would panic before what they brought was sealed.
 	now := opts.Now
@@ -405,7 +373,6 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		config:         opts.Config,
 		resolve:        opts.Resolve,
-		cloudIDs:       opts.CloudIDs,
 		webhookBase:    opts.WebhookBase,
 		webhookBaseKey: opts.WebhookBaseKey,
 		secrets:        opts.Secrets,
@@ -413,17 +380,14 @@ func New(opts Options) (*Service, error) {
 		access:         opts.Access,
 		sshTests:       opts.SSHTests,
 		ssh:            opts.SSH,
-		probes:         maps.Clone(opts.Probes),
 		means:          opts.Means,
 		onAtlas:        opts.OnAtlas,
-		drawers:        maps.Clone(opts.Drawers),
 		sink:           opts.Sink,
 		status:         opts.Status,
-		slackApps:      opts.SlackApps,
+		nextLook:       opts.NextLook,
 		consents:       opts.Consents,
 		clock:          now,
 		fleet:          opts.FleetTime,
-		stepChecks:     newStepCheckLimiter(now),
 		guard:          authz.ContextGuard(authz.NoChart{}, opts.FleetTime),
 		writer: setup.Writer{
 			Secrets: opts.Secrets,
@@ -522,18 +486,6 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// remove, restore), so it rewrites.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}",
 		authz.EffectRewrites, s.accessAct)
-	// A Slack app's install link, minted on request and never stored: the one
-	// seat action that answers something other than the tab.
-	post("POST /setup/integrations/slack/access/seats/{handle}/{lane}/install",
-		authz.EffectCreates, s.accessInstall)
-	// A credential a person created at the vendor, checked and sealed for one
-	// agent.
-	// An agent's own identity at the vendor (accessidentity.go): kept, or given
-	// up for the company's. Each may seal or clear a credential.
-	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity",
-		authz.EffectRewrites, s.accessIdentity)
-	mount("DELETE /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity", authz.ActionSetupConnect,
-		s.accessIdentity)
 	// A trip to the app for an agent's account (accesstrip.go). Its two pages judge
 	// for themselves who is on them, so the guard leaves them alone.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/trip",
@@ -593,10 +545,17 @@ func (c configWriter) Apply(
 	return applied.RevisionID, applied.Epoch, err
 }
 
-// Authorize is [configapi.Service.Authorize], so /setup refuses exactly the
-// credentials /config does, before any side effect.
-func (c configWriter) Authorize(by iam.Actor) error {
-	return c.svc.Authorize(by)
+// Check and CheckSeat are [configapi.Service.CheckApply] and
+// [configapi.Service.CheckApplyEntity], so /setup refuses exactly what /config
+// does, before any side effect.
+func (c configWriter) Check(ctx context.Context, patch []byte, by iam.Actor, expect string) error {
+	return c.svc.CheckApply(ctx, configapi.ApplyRequest{Patch: patch, By: by, Expect: expect})
+}
+
+func (c configWriter) CheckSeat(ctx context.Context, handle string, body []byte, by iam.Actor, expect string) error {
+	return c.svc.CheckApplyEntity(ctx, configapi.ApplyEntityRequest{
+		Kind: "roles", ID: handle, Body: body, By: by, Expect: expect,
+	})
 }
 
 // StillStands is [configapi.Service.StillStands].
@@ -665,11 +624,6 @@ type ToolState struct {
 	// can act here, by handle in roster order ([agentsWaiting]).
 	AgentsWaiting []string `json:"agents_waiting"`
 
-	// FormComplete is whether every box the dialog draws is answered (the
-	// company block's requirements and every seat's).
-	// An agent at a connected module has a form of its own.
-	FormComplete bool `json:"form_complete"`
-
 	// InboundPath is where this app's deliveries arrive, PublicURL that path on
 	// the address apps reach this deployment at. Empty with no inbound route or
 	// no base.
@@ -680,34 +634,8 @@ type ToolState struct {
 	// app, so the screen offers the button only where something is behind it.
 	CanProvision bool `json:"can_provision"`
 
-	// SeatsRequired is whether an agent acts here only through its own app,
-	// so one turned on without it is waiting (Slack).
-	// Elsewhere a seat credential upgrades a working app, so an empty roster is a choice.
-	SeatsRequired bool `json:"seats_required,omitempty"`
-
-	// ManagePath is what a person clicks at the app to delete one agent's app,
-	// once a seat's ManageURL has opened it. The same for every seat, so stated
-	// once. Empty where the engine removes what it made, which is every app but
-	// the two whose per-agent apps only their owner can delete.
-	ManagePath string `json:"manage_path,omitempty"`
-
-	// HeldBy is the Crewlet service the document declares in this surface's
-	// place ("doclet" for Confluence, "worklet" for Jira), or the connection it
-	// names there, so its block cannot be written beside it; empty where it can.
-	// The connect form leaves such a surface out and says why, by HeldByTitle and
-	// by what the place is, HeldAs (`tracker`, `knowledge`), rather than meeting
-	// the validator's conflict.
-	HeldBy      string `json:"held_by,omitempty"`
-	HeldByTitle string `json:"held_by_title,omitempty"`
-	HeldAs      string `json:"held_as,omitempty"`
-
-	// NeedsOperator is the transient administrator credential the pass asks for
-	// on every run, or null. Never stored.
-	NeedsOperator *setup.Requirement `json:"needs_operator,omitempty"`
-
-	// Seats are the per-seat requirement lists for an app whose credentials
-	// live on the seat, not the company. Slack is the one: each agent has its
-	// own bot token and signing secret, and a submission names its seat.
+	// Seats are the agents of an app each has credentials of its own at. At a
+	// connected module each has a form, and a submission names its seat.
 	Seats []SeatState `json:"seats,omitempty"`
 }
 
@@ -724,30 +652,8 @@ type SeatState struct {
 	InboundPath string `json:"inbound_path,omitempty"`
 	PublicURL   string `json:"public_url,omitempty"`
 
-	// Manifest is the app definition this seat's own app is created from, ready
-	// to paste, for an app whose seats a person builds by hand. The engine's
-	// own, byte for byte what the reconcile loop creates apps from: a wrong
-	// scope, event or request URL yields a bot that reports success and sees an
-	// empty workspace. Empty with no public address (the request URL is built
-	// from it) or no manifest for the app.
-	Manifest string `json:"manifest,omitempty"`
-
-	// ManifestNote is why there is no manifest when there could have been one.
-	// A silent absence is the worst answer, since the field help tells an
-	// operator to paste one: a role name past Slack's app-name cap, or no
-	// public address, would leave an instruction pointing at nothing.
-	ManifestNote string `json:"manifest_note,omitempty"`
-
-	// Secrets names, sorted, the variables this seat's own credentials live in.
-	// Names, never values, as [setup.Requirement.SecretName]. It is what a
-	// disconnect leaves behind: walking only company-level requirements never
-	// named a seat's own minted token.
-	Secrets []string `json:"secrets,omitempty"`
-
 	// Present is whether this seat has started: something is written for it,
-	// working or not. Explicit because the roll-up once indexed
-	// `Requirements[0]`, which only Slack fills, and panicked when a second app
-	// grew a roster.
+	// working or not.
 	Present bool `json:"present"`
 
 	// Enrolled is a seat turned on for this integration, holding anything or
@@ -757,15 +663,8 @@ type SeatState struct {
 	Enrolled bool `json:"enrolled,omitempty"`
 
 	// Detail is the roster's one line under a seat's name: where its credential
-	// is kept, or what is missing. Only Slack has a per-seat inbound path to
-	// show; "no inbound path yet" on every other app said nothing about whether
-	// the agent can act as itself.
+	// is kept, or what is missing.
 	Detail string `json:"detail,omitempty"`
-
-	// ManageURL is where a person DELETES what this seat holds at the app, when
-	// the engine cannot: the disconnect dialog hands over a link rather than
-	// claim to have finished.
-	ManageURL string `json:"manage_url,omitempty"`
 
 	// Module is what a connected module has for this agent, nil at an
 	// integration this build has itself.
@@ -817,15 +716,15 @@ func (s *Service) companyFor(w http.ResponseWriter, r *http.Request, hint string
 			map[string]string{"hint": hint})
 	case configapi.RefuseUnreadable(w, err):
 	case errors.Is(err, coord.ErrUnavailable):
-		log.WarnContext(r.Context(), "setup_company_unavailable", "error", err.Error())
+		log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_company_unavailable", "error", err.Error())
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
 			httpjson.Detail{"reason": "the fleet's activation could not be read " +
 				"from the coordination store"})
-	case operator.AnswerCondition(r.Context(), w, log, "setup_company_unavailable", err, nil):
+	case operator.AnswerUnread(r.Context(), w, log, "setup_company_unavailable", err, nil):
 		// Any other condition of the node (a store busy or closed, a request
 		// out of time) is told as one, never as the engine having broken.
 	default:
-		log.ErrorContext(r.Context(), "setup_company_unread", "error", err.Error())
+		log.Log(r.Context(), logging.UnreadFaultLevel(r.Context()), "setup_company_unread", "error", err.Error())
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 	}
 	return fleetCompany{}, false
@@ -844,11 +743,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	}
 	tools := make([]ToolState, 0, len(kinds))
 	for _, kind := range kinds {
-		state, ok := s.state(fc.company, fc.roster, kind)
-		if !ok {
-			continue
+		if state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind); ok {
+			tools = append(tools, state)
 		}
-		tools = append(tools, withLoopFindings(state, s.loopFindings(r.Context(), kind)))
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
 		"tools": tools,
@@ -884,7 +781,7 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 	if kind == integration.KindSSH {
 		servers, err := s.sshServers(r.Context(), fc.company, fc.revision)
 		if err != nil {
-			log.WarnContext(r.Context(), "setup_ssh_tests_unavailable", "error", err.Error())
+			log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_ssh_tests_unavailable", "error", err.Error())
 			httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds,
 				httpjson.Detail{"reason": "the servers' latest tests could not be read from the coordination store"})
 			return
@@ -900,7 +797,9 @@ func (s *Service) one(w http.ResponseWriter, r *http.Request) {
 // state builds one tool's answer, or reports that this build has no setup for
 // it. An explicit absence, not an empty requirement list, which would answer
 // "nothing is missing" under a Connect button collecting nothing.
-func (s *Service) state(company *config.Company, roster *org.Organization,
+//
+// WHO IS SIGNED IN IS PART OF IT, so that no answer can be silent about that.
+func (s *Service) state(ctx context.Context, company *config.Company, roster *org.Organization,
 	kind integration.Kind,
 ) (ToolState, bool) {
 	var c *connection.Connection
@@ -910,72 +809,21 @@ func (s *Service) state(company *config.Company, roster *org.Organization,
 			return ToolState{}, false
 		}
 	}
-	return s.stateOf(company, roster, kind, c)
+	return s.stateOf(ctx, company, roster, kind, c)
 }
 
 // stateOf is [Service.state] of c where kind is a connection to a module, which
 // the document may not hold yet.
-func (s *Service) stateOf(company *config.Company, roster *org.Organization, kind integration.Kind,
+func (s *Service) stateOf(ctx context.Context, company *config.Company, roster *org.Organization, kind integration.Kind,
 	c *connection.Connection,
 ) (ToolState, bool) {
 	var reqs []setup.Requirement
 	var seats []SeatState
 	var configured, enabled bool
 	var guide setup.Guide
-	var managePath, heldBy, heldByTitle, heldAs string
 	var of *ModuleState
-	inbound := inboundPath(kind)
+	var inbound string
 	switch kind {
-	case integration.KindJira:
-		block := company.Integrations.Jira
-		reqs = jira.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
-		// No Forge app id is asked for: webhook administration
-		// (/rest/webhooks/1.0/webhook) takes an API token on both
-		// deployments; only the dynamic webhook API needs a Connect or OAuth
-		// app. The route and config field stay as the fallback if Atlassian
-		// retires the admin API.
-		seats = atlassianSeats(roster, s.resolve, atlassian.ProductJira, "Jira", block != nil, false)
-		if heldBy, heldByTitle = string(company.JiraHeldBy()), company.JiraHeldByTitle(); heldBy != "" {
-			heldAs = "tracker"
-		}
-		// The Atlassian blocks have no `enabled` field: presence is the
-		// switch, so a disconnect removes the block and enabled tracks
-		// configured.
-		configured, enabled = block != nil, block != nil
-	case integration.KindConfluence:
-		block := company.Integrations.Confluence
-		reqs = confluence.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
-		seats = atlassianSeats(roster, s.resolve, atlassian.ProductConfluence, "Confluence", block != nil, false)
-		if heldBy, heldByTitle = string(company.ConfluenceHeldBy()), company.ConfluenceHeldByTitle(); heldBy != "" {
-			heldAs = "knowledge"
-		}
-		configured, enabled = block != nil, block != nil
-	case integration.KindAtlassian:
-		block := company.Integrations.Atlassian
-		guide = atlassian.Guide(block)
-		reqs = atlassian.Requirements(block, s.resolve)
-		seats = atlassianSeats(roster, s.resolve, atlassian.ProductAny, "Atlassian",
-			block != nil, s.passes.Serves(kind))
-		configured, enabled = block != nil, block != nil
-	case integration.KindMetaAds:
-		// No roster: no seat holds a token (ADR-0170).
-		block := company.Integrations.MetaAds
-		guide = metaads.Guide()
-		reqs = metaads.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
-	case integration.KindGoogleCloud:
-		// No roster: the token is issued at use, never named
-		// in the document.
-		block := company.Integrations.GoogleCloud
-		guide = googlecloud.Guide()
-		reqs = append(googlecloud.Requirements(company.Name, block, s.resolve),
-			googlegrowth.SignInClient(block, s.resolve)...)
-		// THE KEY ALONE IS NOT A CONNECTION ANYBODY STARTED: the form makes it
-		// when it opens (MintFirst), and a form opened and closed is nothing
-		// to pause or finish.
-		configured = block.Started()
-		enabled = block != nil && block.Enabled
 	case integration.KindSSH:
 		// No roster; certificates are issued at use, never named in the
 		// document.
@@ -984,45 +832,24 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = sshint.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
-	case integration.KindGooglePlay:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes, and publishing is
-		// held for an administrator.
-		block := company.Integrations.GooglePlay
-		guide = googleplay.Guide()
-		reqs = googleplay.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindSlack:
-		// The only per-seat vendor: the company block authenticates
-		// nothing; every agent has its own Slack app.
-		block := company.Integrations.Slack
-		guide = slack.Guide()
-		reqs = append(slack.CompanyRequirements(block, s.resolve), workingStatus(company.Chat))
-		seats = slackSeats(roster, s.resolve, s.apps(), s.webhookBase, s.webhookBaseKey)
-		managePath = slack.ManagePath()
-		// Configured when any seat is: the block is optional settings.
-		for _, seat := range seats {
-			if len(seat.Requirements) > 0 && seat.Requirements[0].Present {
-				configured, enabled = true, true
-				break
-			}
-		}
 	default:
 		if c == nil {
 			return ToolState{}, false
 		}
-		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
+		c.LastNamed = sync.OnceValue(func() seataccess.Options { return s.lastNamed(ctx, company, kind) })
+		guide, reqs = c.Guide(s.resolve), c.Requirements("", s.resolve)
 		if chat := c.Module.Jobs.Chat; chat != nil && chat.Status != nil {
 			reqs = append(reqs, workingStatus(company.Chat))
 		}
 		seats = s.moduleSeats(roster, c)
+		s.keysOf(company, roster, c, reqs)
 		configured, enabled = c.Made, c.Made
 		inbound = c.Pasted("")
 		of = &ModuleState{
 			Name: c.Installed, Product: c.Product, Base: c.RestsOn(),
 			Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
-			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve), of: c,
+			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve),
+			CanBe: company.UsesLeft(string(kind), c.Module), of: c,
 		}
 	}
 	// A handle field is a picker and needs the roster to pick from; without it
@@ -1034,42 +861,23 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	// The engine's own addresses and the state of what a step connects first,
 	// which no vendor's requirements can read off the document.
 	setup.FillRedirects(reqs, s.signInCallback(), s.webhookBaseKey)
+	s.fillConsents(ctx, kind, reqs)
 	for i, step := range guide.Prepare {
 		if step.Needs != "" {
-			connected := s.connected(company, roster, step.Needs)
+			connected := s.connected(ctx, company, roster, step.Needs)
 			guide.Prepare[i].Connected, guide.Prepare[i].NeedsName = &connected, seataccess.KindNameIn(company, step.Needs)
 		}
 	}
 	setup.MarkDone(guide.Prepare, reqs)
 
-	satisfied := len(setup.Outstanding(reqs)) == 0
-	// Whether this dialog has a box left to fill, the one question Continue
-	// can answer (the form edits the company block and the seat credentials).
-	formComplete := satisfied
-	for _, seat := range seats {
-		if seat.Module == nil && len(setup.Outstanding(seat.Requirements)) > 0 {
-			formComplete = false
-			break
-		}
-	}
-	// The app where the roster is the integration: each Slack agent posts
-	// as itself.
-	seatsRequired := kind == integration.KindSlack
 	state := ToolState{
 		Kind: kind, Module: of, Configured: configured, Enabled: enabled, Guide: guide,
 		Requirements:  reqs,
 		Seats:         seats,
-		Satisfied:     satisfied,
-		AgentsWaiting: agentsWaiting(seats, seatsRequired || of != nil, nil),
-		FormComplete:  formComplete,
+		Satisfied:     len(setup.Outstanding(reqs)) == 0,
+		AgentsWaiting: agentsWaiting(seats, of != nil, nil),
 		InboundPath:   inbound,
 		CanProvision:  s.passes.Serves(kind),
-		SeatsRequired: seatsRequired,
-		ManagePath:    managePath,
-		HeldBy:        heldBy,
-		HeldByTitle:   heldByTitle,
-		HeldAs:        heldAs,
-		NeedsOperator: s.passes.Needs(kind),
 	}
 	if base := s.webhookBase; base != "" && state.InboundPath != "" {
 		state.PublicURL = base + state.InboundPath
@@ -1086,92 +894,27 @@ func (s *Service) signInCallback() string {
 	return s.consents.SignInCallback()
 }
 
+// lastNamed is [Access.LastNamed] for the words of kind's forms. One that can't be read
+// now costs them a name and not the form: they have the id then.
+func (s *Service) lastNamed(ctx context.Context, company *config.Company, kind integration.Kind) seataccess.Options {
+	names, err := s.access.LastNamed(ctx, company, kind)
+	if err != nil {
+		log.Log(ctx, logging.UnreadLevel(ctx), "setup_names_unread", "kind", kind, "error", err.Error())
+	}
+	return names
+}
+
 // connected reports whether kind is connected as a step needing it reads it:
 // on, with nothing it requires outstanding.
-func (s *Service) connected(company *config.Company, roster *org.Organization, kind integration.Kind) bool {
-	state, ok := s.state(company, roster, kind)
+func (s *Service) connected(ctx context.Context, company *config.Company, roster *org.Organization, kind integration.Kind) bool {
+	state, ok := s.state(ctx, company, roster, kind)
 	return ok && state.Enabled && state.Satisfied
 }
 
-// atlassianSeats is the roster of agents on one of Atlassian's three surfaces,
-// whose seats each hold a credential. Configured says whether the company
-// declares the surface at all: without it a seat whose `${VAR}` resolved was
-// satisfied on a surface the company does not have.
-func atlassianSeats(roster *org.Organization, resolve func(string) (string, bool),
-	product atlassian.Product, app string, configured, provisions bool,
-) []SeatState {
-	out := []SeatState{}
-	for role := range roster.AllRoles() {
-		// Through the seat, as slackSeats does: the handle defaults from the
-		// name and "is this a person" is the org model's question.
-		seat := role
-		if !seat.IsAgent() {
-			continue
-		}
-		state := SeatState{Handle: seat.Handle(), Name: role.Name, Requirements: []setup.Requirement{}}
-		stored, where := atlassianCredential(product, role)
-		state.Present = stored != ""
-		state.Secrets = atlassianSecretNames(product, role)
-		switch {
-		case !configured:
-			// No integration, so nothing is satisfied: nothing reads what the
-			// seat holds. Said first as the larger fact; the operator needs a
-			// sentence about the integration, not a variable.
-			state.Detail = "waiting for " + app + " to be connected: this " +
-				"company declares no " + app + " integration, so nothing " +
-				"reads what this agent holds for it"
-		case stored == "":
-			// What happens next: the reconcile loop creates the account where
-			// this build has a pass; where the app issues no credential on a
-			// provisioner's behalf the next step is a person's. A seat opts in
-			// by being turned on (D9), which the pass cannot do: the plan is
-			// built from seats whose `integrations.<lane>` says `enabled: true`,
-			// so "created on the next sync" is promised only to a seat a sync
-			// will look at.
-			if provisions {
-				state.Detail = "not on " + app + " yet: turn this agent on at " +
-					app + " on the integration's Agents tab, and the next sync " +
-					"creates its account"
-				break
-			}
-			state.Detail = "no " + app + " credential yet, and " + app +
-				" issues none on request: add one to this seat's mcp_env.atlassian"
-		default:
-			// Resolved, not merely written down: a ${VAR} naming a secret the
-			// store lacks reads as configured elsewhere while the agent
-			// authenticates with nothing.
-			if _, ok := setup.Resolution(stored, resolve); ok != nil && !*ok {
-				// Unless the engine is about to fill it: on a provisioned app a
-				// named variable with nothing behind it is a seat that opted in
-				// and is waiting (it puts the seat in the plan; the pass seals
-				// the credential under that name). Reporting a fault would read
-				// doing the right thing as a mistake.
-				if provisions {
-					state.Detail = "waiting for the next sync to create the account " +
-						"and seal " + where
-					break
-				}
-				state.Detail = where + " did not resolve, so this agent authenticates with nothing"
-				break
-			}
-			state.Satisfied = true
-			state.Detail = where
-			// Who this agent is at Atlassian says more than where its credential
-			// is kept, which is the same for every agent. Recorded, not derived:
-			// Atlassian assigns the address, and the pass writes it on the seat.
-			if who := setup.Deref(atlassian.SeatEmail(role.MCPEnv), resolve); who != "" {
-				state.Detail = who
-			}
-		}
-		out = append(out, state)
-	}
-	return out
-}
-
-// withLoopFindings un-satisfies the seats the reconcile loop has a finding
-// about: [atlassianSeats] only knows a credential is sealed where the app
-// looks, so a key deleted at the vendor leaves the pointer resolving while
-// every call is refused, and only the loop has asked the vendor.
+// withLoopFindings un-satisfies the seats the reconcile loop has a finding about:
+// the roster only knows that a credential is there, so a key deleted at the
+// vendor leaves the pointer resolving while every call is refused, and only the
+// loop has asked the vendor.
 //
 // Advisories are skipped on the finding's own verdict (phase-ready), not a list
 // of kinds. A kind this build cannot name is not skipped: a newer peer can
@@ -1195,11 +938,11 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 	// From the seats as configured: an unconfirmed seat is nobody's step.
 	named := map[string]bool{}
 	for handle, f := range faults {
-		if _, actor := f.Kind.Verdict(); actor != integration.ActorEngine && actor != integration.ActorProvider {
+		if _, actor := f.Kind.Verdict(); actor != integration.ActorEngine {
 			named[handle] = true
 		}
 	}
-	state.AgentsWaiting = agentsWaiting(state.Seats, state.SeatsRequired || state.Module != nil, named)
+	state.AgentsWaiting = agentsWaiting(state.Seats, state.Module != nil, named)
 	seats := make([]SeatState, 0, len(state.Seats))
 	for _, seat := range state.Seats {
 		if f, named := faults[seat.Handle]; named {
@@ -1260,7 +1003,7 @@ func (s *Service) loopFindings(ctx context.Context, kind integration.Kind) loopF
 		state, err = s.status.LoadFindings(ctx, state)
 	}
 	if err != nil {
-		log.WarnContext(ctx, "setup_roster_without_loop_findings",
+		log.Log(ctx, logging.UnreadLevel(ctx), "setup_roster_without_loop_findings",
 			"integration", kind.String(), "error", err.Error(),
 			"detail", "the roster confirms no seat the loop's findings may name until they can be read again")
 		return loopFound{unsure: unsureUnread}
@@ -1275,228 +1018,24 @@ func (s *Service) loopFindings(ctx context.Context, kind integration.Kind) loopF
 	return found
 }
 
-// stillUsedBySibling reports the credential names this disconnect must not call
-// orphaned because a surface that is staying still reads them: Jira and
-// Confluence share the `mcp_env.atlassian` token and address.
-//
-// A card disconnects jira, confluence, then the organization, and each request
-// only asks (the block leaves the document when the loop finishes), so "still
-// in the document" holds for all three and none would name the shared
-// credential. A sibling itself disconnecting is therefore not a user (the fleet
-// row's phase). A row this node cannot read is a live sibling: over-naming
-// costs a question, under-naming costs the product.
-func (s *Service) stillUsedBySibling(
-	ctx context.Context, kind integration.Kind, company *config.Company,
-	roster *org.Organization,
-) func(string) bool {
-	keep := map[string]bool{}
-	for _, sibling := range atlassianSiblings[kind] {
-		if !s.surfaceStaying(ctx, sibling, company) {
-			continue
-		}
-		for _, name := range atlassianSeatVars(roster, sibling) {
-			keep[name] = true
-		}
-	}
-	if len(keep) == 0 {
-		return func(string) bool { return false }
-	}
-	return func(name string) bool { return keep[name] }
-}
-
-// atlassianSiblings is which other surfaces read a credential this one would
-// otherwise report orphaned. The organization is listed against the products,
-// not the reverse: `integrations.atlassian` provisions a seat's account, and a
-// company removing it while keeping Jira leaves every seat authenticating with
-// the token it has.
-var atlassianSiblings = map[integration.Kind][]integration.Kind{
-	integration.KindJira:       {integration.KindConfluence},
-	integration.KindConfluence: {integration.KindJira},
-	integration.KindAtlassian:  {integration.KindJira, integration.KindConfluence},
-}
-
-// surfaceStaying reports a surface this company still declares and has not
-// asked to disconnect.
-func (s *Service) surfaceStaying(
-	ctx context.Context, kind integration.Kind, company *config.Company,
-) bool {
-	if company == nil {
-		return false
-	}
-	var declared bool
-	switch kind {
-	case integration.KindJira:
-		declared = company.Integrations.Jira != nil
-	case integration.KindConfluence:
-		declared = company.Integrations.Confluence != nil
-	case integration.KindAtlassian:
-		declared = company.Integrations.Atlassian != nil
-	}
-	if !declared {
-		return false
-	}
-	state, err := s.currentState(ctx, kind)
-	if err != nil {
-		// Unreadable is a live sibling ([Service.stillUsedBySibling]).
-		log.WarnContext(ctx, "setup_sibling_phase_unreadable",
-			"integration", kind.String(), "error", err.Error(),
-			"detail", "a shared Atlassian credential is treated as still in "+
-				"use, so it is not reported orphaned")
-		return true
-	}
-	// The intent, not the phase ([integration.State.TearingDown]): the flag is
-	// written on Disconnect and the phase follows only after a pass, so the phase
-	// would read the gap as a staying sibling.
-	return !state.TearingDown()
-}
-
-// atlassianSeatVars is every `${VAR}` one Atlassian surface reads a seat's
-// credential out of, across every seat.
-func atlassianSeatVars(roster *org.Organization, kind integration.Kind) []string {
-	product := atlassian.ProductAny
-	switch kind {
-	case integration.KindJira:
-		product = atlassian.ProductJira
-	case integration.KindConfluence:
-		product = atlassian.ProductConfluence
-	}
-	var out []string
-	for role := range roster.AllRoles() {
-		out = append(out, atlassianSecretNames(product, role)...)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
 // orphanedSecrets is every credential this company would still hold in its
 // secret store after this integration is disconnected. Named, never deleted:
 // the store is the company's and a value may be shared with another deployment.
 //
-// Seats' own credentials count (a pass's minted token, Atlassian's address
-// slot, Slack's per-seat secrets), not only company-level requirements. Only
-// what is stored is named: a requirement nobody set is a list nobody can act on.
+// Only what is stored is named: a requirement nobody set is a list nobody can act
+// on. An agent's own go with its connection ([ToolState.left]).
 func orphanedSecrets(kind integration.Kind, state ToolState) []string {
 	out := []string{}
-	add := func(reqs []setup.Requirement) {
-		for _, req := range reqs {
-			if req.Kind != setup.KindSecret || !req.Present {
-				continue
-			}
-			if name, _, err := setup.PointerFor(kind, req, req.Stored); err == nil {
-				out = append(out, name)
-			}
+	for _, req := range state.Requirements {
+		if req.Kind != setup.KindSecret || !req.Present {
+			continue
 		}
-	}
-	add(state.Requirements)
-	for _, seat := range state.Seats {
-		if seat.Module != nil {
-			continue // deleted with the connection ([ToolState.left])
-		}
-		// A per-seat form's fields (Slack's) and the mcp_env slots every
-		// other app seals into.
-		add(seat.Requirements)
-		out = append(out, seat.Secrets...)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
-// atlassianSecretNames is the variables one seat's Atlassian credential lives
-// in, through provision.SoleVar: a literal rather than a whole `${VAR}` names
-// nothing, having no store row to orphan. Two per seat, since the pass seals the
-// address Atlassian assigns beside the token, and a disconnect orphans both.
-func atlassianSecretNames(product atlassian.Product, role *org.Role) []string {
-	token := atlassian.CredentialOf(product, role, verbatim).Token
-	var out []string
-	for _, value := range []string{token, atlassian.SeatEmail(role.MCPEnv)} {
-		if name, ok := provision.SoleVar(value); ok {
+		if name, _, err := setup.PointerFor(kind, req, req.Stored); err == nil {
 			out = append(out, name)
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-// atlassianCredential is the credential a seat holds and where, both empty when
-// it holds none, through the one reader all three surfaces share
-// ([atlassian.CredentialOf]: the engine's sealed names first, then `mcp_env`);
-// per-surface lists drifted (a seat with `mcp_env.atlassian.JIRA_API_TOKEN` was
-// configured under Jira and credential-less under Confluence). Unresolved: the
-// roster reports where a credential is declared and resolves it separately.
-func atlassianCredential(product atlassian.Product, role *org.Role) (stored, where string) {
-	cred := atlassian.CredentialOf(product, role, verbatim)
-	if cred.Token == "" {
-		return "", ""
-	}
-	if _, at := atlassian.CredentialAt(product, role.MCPEnv, verbatim); at != "" {
-		return cred.Token, "mcp_env." + at
-	}
-	return cred.Token, "the engine's sealed credential"
-}
-
-// verbatim is the resolver [atlassian.CredentialAt] takes when the caller
-// wants the reference rather than the value.
-func verbatim(v string) string { return v }
-
-// discoverSite fills in the Atlassian address a submission left blank, only when
-// the surface is Jira or Confluence, neither submission nor document names an
-// address, and the company has an organization key to ask with. A typed site is
-// a decision, never overridden.
-//
-// It returns a sentence when the organization could not be read, since writing
-// the block anyway would be refused as a validation error against a field the
-// operator deliberately left empty.
-func (s *Service) discoverSite(
-	ctx context.Context, company *config.Company, kind integration.Kind,
-	reqs []setup.Requirement, values map[string]string,
-) string {
-	if kind != integration.KindJira && kind != integration.KindConfluence {
-		return ""
-	}
-	if named(values, reqs) {
-		return ""
-	}
-	org := company.Integrations.Atlassian
-	if org == nil {
-		return ""
-	}
-	// Both through the resolver, which takes the variable's name (the store is
-	// keyed on what is inside the braces): the whole reference resolves nothing,
-	// silently, and an unresolved org id asked Atlassian about an organization
-	// literally named "${ATLASSIAN_ORG_ID}".
-	key := setup.Deref(org.APIKey, s.resolve)
-	orgID := setup.Deref(org.OrgID, s.resolve)
-	if orgID == "" || key == "" {
-		return ""
-	}
-	site, err := atlassian.NewClient(atlassian.ClientOptions{}).
-		DiscoverSite(ctx, key, orgID)
-	if err != nil {
-		return "the Atlassian organization could not be read, so the site this " +
-			"integration works in is not known and none was given: " + err.Error()
-	}
-	values["cloud_id"] = site.CloudID
-	values["site_url"] = site.HostURL
-	if kind == integration.KindConfluence {
-		values["site_url"] = site.HostURL + "/wiki"
-	}
-	return ""
-}
-
-// named reports whether an address is already known, from the submission or
-// from what the company already holds.
-func named(values map[string]string, reqs []setup.Requirement) bool {
-	for _, field := range []string{"url", "cloud_id"} {
-		if strings.TrimSpace(values[field]) != "" {
-			return true
-		}
-		for _, r := range reqs {
-			if r.Field == field && strings.TrimSpace(r.Stored) != "" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // seatChoices fills every handle requirement, in place, with the company's
@@ -1505,8 +1044,7 @@ func named(values map[string]string, reqs []setup.Requirement) bool {
 func seatChoices(roster *org.Organization, reqs []setup.Requirement) {
 	var choices []setup.Choice
 	for role := range roster.AllRoles() {
-		// Through the seat, as slackSeats does, so the identity rule has one
-		// implementation.
+		// Through the seat, so the identity rule has one implementation.
 		seat := role
 		if !seat.IsAgent() {
 			continue
@@ -1526,91 +1064,6 @@ func seatChoices(roster *org.Organization, reqs []setup.Requirement) {
 		if reqs[i].Kind == setup.KindHandle {
 			reqs[i].Choices = append(slices.Clone(reqs[i].Choices), choices...)
 		}
-	}
-}
-
-// apps is which Slack app each seat authenticates as, or nil where no Slack
-// transport is running.
-func (s *Service) apps() map[string]string { return s.slackApps() }
-
-// slackSeats is every agent seat's own Slack setup, not only configured ones:
-// the list is what a form renders from, so omitting seats with no app would
-// leave no way to give them one. Humans are excluded; the engine neither
-// provisions nor holds a token for a person's Slack account.
-func slackSeats(roster *org.Organization,
-	resolve func(string) (string, bool),
-	apps map[string]string, webhookBase, webhookBaseKey string,
-) []SeatState {
-	// What is built from this is pasted into Slack, which is why the address is
-	// Tier A: as Tier B a verbatim `${PUBLIC_URL}/webhooks/slack/sre-lead` in a
-	// manifest was refused by Slack with nothing naming the cause. Tier A
-	// resolves before it decodes, so it is never a reference.
-	base := webhookBase
-	out := []SeatState{}
-	for role := range roster.AllRoles() {
-		// Through the seat, which owns the identity rule.
-		seat := role
-		if !seat.IsAgent() {
-			continue
-		}
-		handle := seat.Handle()
-		reqs := slack.Requirements(handle, role, resolve)
-		setup.FillEffective(reqs, resolve)
-		state := SeatState{
-			Handle: handle, Name: role.Name,
-			Requirements: reqs,
-			Present:      len(reqs) > 0 && reqs[0].Present,
-			Enrolled:     !role.Slack.IsZero(),
-			Satisfied:    len(setup.Outstanding(reqs)) == 0,
-			InboundPath:  "/webhooks/slack/" + handle,
-		}
-		// Which app this agent is: the running transport's answer, learned
-		// from the vendor, since the document names none. Unknown (the seat may
-		// not have come up, or no engine is beside this API), it falls back to
-		// the credential's address, which is provable.
-		if app := apps[handle]; app != "" {
-			state.Detail = "App " + app
-			// The page it is deleted from, handed over by a disconnect: Slack's
-			// delete needs an app-configuration token an operator may lack.
-			state.ManageURL = slack.ManageURL(app)
-		} else {
-			state.Detail = "integrations.slack.bot_token"
-		}
-		// The manifest, and where there is none, why. One without a request URL
-		// receives nothing, so it waits for a public address. A refusal (Slack
-		// caps an app name) is one seat's problem, not a reason to fail the
-		// roster, but never silent: the field help tells an operator to paste
-		// one.
-		switch manifest, err := slack.ManifestJSON(role.Name, handle, base); {
-		case base == "":
-			state.ManifestNote = "no manifest yet: set `" + webhookBaseKey +
-				"` in this node's Tier A file to the address this agent's " +
-				"app delivers to, and restart the node"
-		case err != nil:
-			state.ManifestNote = err.Error()
-		default:
-			state.Manifest = manifest
-		}
-		if base != "" {
-			state.PublicURL = base + state.InboundPath
-		}
-		out = append(out, state)
-	}
-	return out
-}
-
-// inboundPath is where a third-party app's deliveries arrive, for the surfaces
-// this build serves setup for; a test holds it to the integrations answer's.
-func inboundPath(kind integration.Kind) string {
-	switch kind {
-	case integration.KindJira:
-		return "/webhooks/jira"
-	case integration.KindConfluence:
-		// The Data Center route; Cloud registers one hook per event under
-		// this prefix, so the surface shows the base.
-		return "/webhooks/confluence"
-	default:
-		return ""
 	}
 }
 
@@ -1657,9 +1110,9 @@ type inputsRequest struct {
 // the inputs and the settings routes send.
 func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCompany, state ToolState,
 	req inputsRequest) {
-	kind, company := state.Kind, fc.company
+	kind := state.Kind
 	// A submission is for a seat or the company, each with its own requirement
-	// list (Slack's credentials live on the seat).
+	// list (an agent at a connected module has a form of its own).
 	against := state.Requirements
 	if req.Seat != "" {
 		found := false
@@ -1677,6 +1130,13 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		}
 	}
 
+	// WHO SAVES AN AGENT'S OWN FORM TURNS IT ON THERE, below, as a save of its access does.
+	// The company's own stays open: a teardown may wait for the very value it changes.
+	if req.Seat != "" && !s.accessStays(w, r, AccessQuery{Kind: kind, Company: fc.company, Roster: fc.roster,
+		Revision: fc.revision}) {
+		return
+	}
+
 	values := map[string]string{}
 	for field, value := range req.Values {
 		values[field] = value
@@ -1686,8 +1146,12 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		// that is off, the next pass forgets it.
 		values[connection.OnField] = "true"
 	}
+	generate, ok := s.keepAuthority(w, r, kind, against, values, req.Generate)
+	if !ok {
+		return
+	}
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := mintInto(values, against, req.Generate); err != nil {
+	if err := mintInto(values, against, generate); err != nil {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 			"detail": err.Error(),
 		})
@@ -1715,32 +1179,20 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		})
 		return
 	}
+	if refused := s.moved(values, against); refused != nil {
+		refuseValue(w, refused)
+		return
+	}
 	// A credential in the submission is `secrets.write` on top of the route's
 	// `setup.connect`, decided before anything is sealed.
-	if carriesCredential(values, against) && !s.mayWriteCredentials(w, r) {
+	// So is another address for what the agents sign in with.
+	if (carriesCredential(values, against) || s.takesKeys(values, against) != nil) && !s.mayWriteCredentials(w, r) {
 		return
 	}
 
 	if !s.vetted(w, r, state, req.Seat, values, against) {
 		return
 	}
-	if err := s.setAside(r, state, req.Seat, values); err != nil {
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": err.Error()})
-		return
-	}
-
-	// The site, where the organization knows it and the submission does not.
-	// Config refuses Jira and Confluence with neither url nor cloud_id, and the
-	// discovering pass only fills an existing block, so a blank connect would be
-	// rejected first. Asking here lands the address in the same write as the
-	// credentials, valid the moment the block exists.
-	if note := s.discoverSite(r.Context(), company, kind, against, values); note != "" {
-		httpjson.FailWith(w, http.StatusBadGateway, httpjson.CodeInvalidInput, map[string]string{
-			"detail": note,
-		})
-		return
-	}
-
 	summary := auditSummary(kind, req.Summary)
 	// On the revision the requirements were read from where the caller named
 	// none: the write lands on that document or is refused as stale.
@@ -1751,6 +1203,7 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	result, err := s.writer.Write(r.Context(), against, setup.Submission{
 		Kind: kind, Values: values, Seat: req.Seat,
 		Summary: summary, By: attributionOf(r), Expect: expect,
+		Before: func(context.Context) error { return s.setAside(r, state, req.Seat, values) },
 	})
 	if err != nil {
 		s.refuse(w, r, err, result)
@@ -1763,11 +1216,16 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		"kind", kind, "revision", result.RevisionID, "epoch", result.Epoch,
 		"secrets", strings.Join(result.Secrets, ","), "reloaded", result.Reloaded,
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-	if state.Module != nil && req.Seat != "" {
-		// THE AGENT SIGNS IN NOW, so who it is there, or why the vendor refuses
-		// it, is on its row while the person still looks at it.
-		s.startSync(r.Context(), AccessSync{Kind: kind, Revision: result.RevisionID, By: attributionOf(r),
-			Handles: []string{req.Seat}, AfterSave: true})
+	if state.Module != nil {
+		// WHAT WAS SAVED IS TRIED NOW, so who the agent is there, or why the vendor
+		// refuses it or the company, is on the page while the person still looks at
+		// it. The loop's own pass can come minutes later: it looks at every
+		// connection in turn.
+		sync := AccessSync{Kind: kind, Revision: result.RevisionID, By: attributionOf(r), Company: true, AfterSave: true}
+		if req.Seat != "" {
+			sync.Company, sync.Handles = false, []string{req.Seat}
+		}
+		s.startSync(r.Context(), sync)
 	}
 
 	after, afterErr := s.readCompany(r.Context())
@@ -1775,61 +1233,27 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// only a person can move. A pass-registered hook is re-stamped every tick;
 	// a hand-made registration keeps the old address while the surface reports
 	// ready, and the first symptom is an agent that stopped replying. Keyed on
-	// the ingress, not on a pass running: Slack's Request URL has no write API
-	// ([ingress]).
-	if ingress(kind, state) == integration.IngressOperator {
+	// the ingress, not on a pass running ([ToolState.ingress]).
+	if state.ingress() == integration.IngressOperator {
 		s.recordEndpoint(r.Context(), kind, state.installed(), s.webhookBase)
 	}
 	// The state the write left, read back; if that fails the write still
 	// landed, so the answer carries the state it was decided on.
 	fresh := state
 	if afterErr == nil {
-		if refreshed, ok := s.state(after.company, after.roster, kind); ok {
-			fresh = withLoopFindings(refreshed, s.loopFindings(r.Context(), kind))
+		if refreshed, ok := s.stateFor(r.Context(), after.company, after.roster, kind); ok {
+			fresh = refreshed
 		}
 	} else {
-		log.WarnContext(r.Context(), "setup_state_unread", "kind", kind,
+		log.Log(r.Context(), logging.UnreadLevel(r.Context()), "setup_state_unread", "kind", kind,
 			"revision", result.RevisionID, "error", afterErr.Error(),
 			"detail", "the write landed; its answer carries the state read before it")
 	}
-	answer := map[string]any{
+	httpjson.Write(w, http.StatusCreated, map[string]any{
 		"revision_id": result.RevisionID, "epoch": result.Epoch,
 		"wrote_secrets": result.Secrets, "reloaded": result.Reloaded,
 		"state": fresh,
-	}
-	if afterErr == nil {
-		if held := s.forgeHeld(r.Context(), after.company, kind); held != "" {
-			answer["forge_held"] = held
-		}
-	}
-	httpjson.Write(w, http.StatusCreated, answer)
-}
-
-// forgeHeld is the sentence for a Jira or Confluence write that leaves the
-// Forge relay refusing that product's events while an app id is set: a block
-// with no address yet, or a url-named site whose cloud id cannot be read now.
-// Reading it here is the lookup a new connection starts with. Empty otherwise.
-func (s *Service) forgeHeld(ctx context.Context, company *config.Company, kind integration.Kind) string {
-	if company == nil || (kind != integration.KindJira && kind != integration.KindConfluence) {
-		return ""
-	}
-	value := func(v string) string { return setup.Deref(v, s.resolve) }
-	if strings.TrimSpace(value(company.Integrations.ForgeAppID)) == "" {
-		return ""
-	}
-	product := string(kind)
-	relay := company.Integrations.ForgeRelay(value)
-	for _, hold := range relay.Held {
-		if hold.Product == product {
-			return hold.Reason
-		}
-	}
-	if site, ok := relay.Lookups[product]; ok {
-		if _, err := s.cloudIDs.Resolve(ctx, site); err != nil {
-			return config.ForgeLookupHold(product, err).Reason
-		}
-	}
-	return ""
+	})
 }
 
 // disconnect serves DELETE /setup/integrations/{kind}.
@@ -1866,17 +1290,14 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// Nor is one queued, or forced, that the document will refuse: a product
 	// works only with the connection to its module that it rests on.
 	if resting := company.RestOn(string(kind)); len(resting) > 0 {
-		names := make([]string, len(resting))
-		for i, name := range resting {
-			names[i] = seataccess.KindNameIn(company, integration.Kind(name))
-		}
+		names := words.And(seataccess.KindNamesIn(company, resting))
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
-			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + strings.Join(names, ", "),
-			"hint":   "disconnect " + words.And(resting) + " first",
+			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + names,
+			"hint":   "disconnect " + names + " first",
 		})
 		return
 	}
-	// Nor one that the company named as its tracker, or its knowledge base.
+	// Nor one that the company named as its tracker, its knowledge base or its chat.
 	if uses := company.UsesOf(string(kind)); len(uses) > 0 {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
 			"detail": seataccess.KindNameIn(company, kind) + " is the company's " + uses[0].As + ", so it can't be disconnected",
@@ -1901,9 +1322,16 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// from a `${VAR}` in the document, and both paths end with that block gone
 	// (force within this request, the 202 path when teardown finishes).
 	orphaned := orphanedSecrets(kind, state)
-	orphaned = slices.DeleteFunc(orphaned, s.stillUsedBySibling(r.Context(), kind, company, fc.roster))
+	var found []string
 	if req.Force {
-		orphaned = append(orphaned, state.left()...) // no teardown runs
+		var named []string
+		named, found = state.left(s.resolve) // no teardown runs
+		for _, name := range named {
+			// A KEY A TEXT TO RUN CARRIES is on the form and kept for the connection too.
+			if !slices.Contains(orphaned, name) {
+				orphaned = append(orphaned, name)
+			}
+		}
 	}
 
 	// Asked for, not done here: the block carries the credential the teardown
@@ -1952,15 +1380,20 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, err, setup.Result{})
 		return
 	}
-	// Forced, so what the app still holds is the operator's to remove. The
-	// status row goes with the block, or it would report an unconfigured
-	// surface. Under the surface's own guard: a reconcile tick that ran its pass
-	// just before would write the row straight back, and the forced-away surface
-	// would reappear healthy with no block and nothing to remove it.
-	s.forgetUnderGuard(r.Context(), kind)
+	// Forced, so what the app still holds is the operator's to remove. Its
+	// status went with the block ([configapi.Service.Disconnect]), and no pass
+	// that is running there writes it back.
 	log.InfoContext(r.Context(), "setup_disconnected",
 		"kind", kind, "revision", applied.RevisionID, "seats_off", applied.SeatsOff,
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
+	// AFTER THE BLOCK IS GONE, so a disconnect that was refused loses nothing. One
+	// that the store keeps is named with the rest.
+	for _, name := range found {
+		if _, err := s.secrets.Unset(context.WithoutCancel(r.Context()), name); err != nil {
+			log.WarnContext(r.Context(), "setup_disconnect_value_kept", "kind", kind, "name", name, "error", err.Error())
+			orphaned = append(orphaned, name)
+		}
+	}
 	seatsOff := applied.SeatsOff
 	if seatsOff == nil {
 		seatsOff = []string{}
@@ -1974,7 +1407,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		// Named, not deleted (`crewlet secrets unset`).
 		"orphaned_secrets": orphaned,
 	}
-	// A consent grant given up with the block, and what Google was asked.
+	// A consent grant given up with the block, and what its vendor was asked.
 	if applied.Consent != nil {
 		answer["oauth"] = applied.Consent
 	}
@@ -1982,7 +1415,12 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 // refuse maps a write failure onto this surface's answers.
-func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, partial setup.Result) {
+//
+// draft is what an access save was to change, none for any other write: a document refused for
+// one setting of it says which, so that the tab marks that control ([draftFault]).
+func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, partial setup.Result,
+	draft ...accessChange) {
+
 	var literal *setup.ErrLiteralInConfig
 	var stale *setup.ErrStaleBase
 	var raced *configapi.RacedError
@@ -1993,6 +1431,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 	var seal *setup.SealError
 	var value *setup.ValueError
 	var entity *configapi.EntityError
+	var kept *keepError
 	// The names sealed before the write failed ([setup.Result] carries them),
 	// on every arm below, empty for a refusal before anything was written: the
 	// values are in the fleet's store whatever became of the document, a retry
@@ -2011,6 +1450,8 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		configapi.RefuseManaged(w, managed)
 	case errors.As(err, &value):
 		refuseValue(w, value)
+	case errors.As(err, &kept):
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": kept.Error()})
 	case errors.As(err, &literal):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeLiteralInConfig, map[string]string{
 			"path": literal.Path,
@@ -2046,10 +1487,15 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		// The config surface's structure (located problems, derived hierarchy),
 		// so a screen reads one shape whichever surface refused.
 		fields := with(configapi.RefusalFields(err))
-		fields["detail"] = invalid.Err.Error()
-		fields["hint"] = "the values are checked as the whole company document they " +
-			"produce, so a field that is fine on its own is still refused " +
-			"when it leaves the company invalid"
+		said, plain := inPlain(invalid.Err)
+		fields["detail"] = said
+		if !plain {
+			// ONLY WHERE THE DOCUMENT IS SPOKEN OF, which whoever sent the values never saw.
+			fields["hint"] = "the values are checked as the whole company document they " +
+				"produce, so a field that is fine on its own is still refused " +
+				"when it leaves the company invalid"
+		}
+		maps.Copy(fields, draftFault(invalid.Err, draft))
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeValidationError, fields)
 	case errors.As(err, &patchErr):
 		// validation_error, not invalid_patch: the caller submitted values and
@@ -2079,6 +1525,7 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		log.WarnContext(r.Context(), "setup_write_unknown", "revision", unanswered.Stored,
 			"error", err.Error(), "secrets", strings.Join(partial.Secrets, ","))
 		configapi.RefuseActivationUnknown(w, unanswered, sealed)
+	case configapi.RefuseStatusKept(w, err, sealed):
 	case configapi.RefuseUnreadableWith(w, err, sealed):
 		// A revision this node cannot open, met by the apply's own read (a
 		// disconnect with no If-Match racing a pointer move): the config
@@ -2129,6 +1576,23 @@ func (s *Service) refuse(w http.ResponseWriter, r *http.Request, err error, part
 		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeInternalError,
 			with(httpjson.Detail{}))
 	}
+}
+
+// inPlain is what is wrong with a refused document, a line for each problem: in a
+// person's words where its rule has some ([config.Problem.Said]), since whoever sent
+// the values wrote no document, and as `crewlet validate` says it where it has none.
+// plain is whether each had some.
+func inPlain(refused error) (said string, plain bool) {
+	var lines []string
+	plain = true
+	for _, p := range config.Problems(refused) {
+		plain = plain && p.Said != ""
+		// SEVERAL PROBLEMS CAN BE ONE LINE that names each of them.
+		if line := cmp.Or(p.Said, p.Message); !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n"), plain && len(lines) > 0
 }
 
 // attributionOf is who a write on this request is attributed to (author, kind,
@@ -2196,10 +1660,10 @@ var errSurfaceBusy = errors.New("setupapi: this surface is being written at")
 // moment from finishing.
 const disconnectRetryFor = 3 * time.Second
 
-// disconnectRetryEvery is the retry cadence: six attempts per window, enough to
-// catch a pass finishing, few enough that a dozen operators pressing Disconnect
-// are no load.
-const disconnectRetryEvery = 500 * time.Millisecond
+// surfaceRetryEvery is how often a disconnect or a check asks again for a surface
+// that another writer holds: soon enough to catch a pass finishing, seldom enough
+// that a dozen people pressing at once are no load.
+const surfaceRetryEvery = 500 * time.Millisecond
 
 // markDisconnecting records the intent on the fleet row, so the loop picks it
 // up and the screen stops showing a connected integration. The row is written
@@ -2223,7 +1687,7 @@ func (s *Service) markDisconnecting(
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(disconnectRetryEvery):
+		case <-time.After(surfaceRetryEvery):
 		}
 		if _, release, held, err = s.passes.Hold(ctx, kind); err != nil {
 			return fmt.Errorf(
@@ -2251,29 +1715,12 @@ func (s *Service) markDisconnecting(
 	// Through the package that owns the row ([integration.AskTeardown]), which
 	// also records who asked ([integration.State.RequestedBy]) for the teardown's
 	// writes.
-	return s.status.RecordPass(ctx,
-		integration.AskTeardown(state, kind, removeSeats, by))
-}
-
-// forgetUnderGuard removes a surface's status row with every other writer
-// excluded. A failed guard is not a failed disconnect: the block is already
-// gone, so the row is merely stale and the loop's sweep removes it later;
-// refusing would report failure for work that succeeded.
-func (s *Service) forgetUnderGuard(ctx context.Context, kind integration.Kind) {
-	_, release, held, err := s.passes.Hold(ctx, kind)
-	if err != nil || !held {
-		log.WarnContext(ctx, "setup_status_not_forgotten",
-			"integration", kind, "error", errorOrBusy(err),
-			"detail", "another writer holds this surface, so its row is left "+
-				"for the reconcile loop to sweep once the block is gone")
-		return
+	err = s.status.RecordPass(ctx, integration.AskTeardown(state, kind, removeSeats, by))
+	if errors.Is(err, integration.ErrMoved) {
+		return fmt.Errorf("%w: %s changed as the disconnect was asked for, so it was "+
+			"not started; look at it again: %w", errSurfaceBusy, kind, err)
 	}
-	defer release()
-
-	if err := s.status.ForgetIntegration(ctx, kind); err != nil {
-		log.WarnContext(ctx, "setup_status_not_forgotten",
-			"integration", kind, "error", err)
-	}
+	return err
 }
 
 // authorOf is a party as the secret store records an author.
@@ -2282,17 +1729,16 @@ func authorOf(by iam.Actor) secrets.Author {
 }
 
 // stateFor is [Service.state] with the loop's per-seat findings folded in
-// ([withLoopFindings]). Every single-surface answer uses it, so a roster read
-// alone cannot disagree with the one in the list.
+// ([withLoopFindings]). Every answer that carries a state uses it, the list's
+// too, so no two of them can disagree about one surface.
 func (s *Service) stateFor(
 	ctx context.Context, company *config.Company, roster *org.Organization,
 	kind integration.Kind,
 ) (ToolState, bool) {
-	state, ok := s.state(company, roster, kind)
+	state, ok := s.state(ctx, company, roster, kind)
 	if !ok {
 		return state, false
 	}
-	s.fillConsents(ctx, kind, state.Requirements)
 	return withLoopFindings(state, s.loopFindings(ctx, kind)), true
 }
 
@@ -2322,7 +1768,7 @@ func (s *Service) asked(w http.ResponseWriter, r *http.Request, fc fleetCompany)
 			"problems": config.Problems(err), "detail": err.Error()})
 		return ToolState{}, false
 	}
-	return s.stateOf(fc.company, fc.roster, kind, c)
+	return s.stateOf(r.Context(), fc.company, fc.roster, kind, c)
 }
 
 // refuseValue answers a value its field refuses, before anything was written

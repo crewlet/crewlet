@@ -69,6 +69,8 @@ type node struct {
 	id  string
 	db  store.ReplicatedHandle
 	log *js.DomainLog
+	// answers is the log as the publisher appends to it, whose answers a case can lose.
+	answers *statelogtest.BrokerAnswers
 	// records is the log read back as BODIES, each signed frame opened under
 	// [testRing], as the framework's loop decodes it: the raw log answers frames.
 	records statelog.VerifiedLog
@@ -252,8 +254,9 @@ func nodeOn(t testing.TB, log *js.DomainLog, id string) *node {
 		t.Fatalf("build the gate reserve: %v", err)
 	}
 	records := statelog.VerifiedLog{Log: log, Verifier: testVerifier(t)}
+	answers := &statelogtest.BrokerAnswers{Appender: log}
 	pub, err := statelog.NewPublisher(statelog.Deps{
-		Domain: gitlet.Domain{}, Spec: gitlet.Domain{}.Stream(), Log: log,
+		Domain: gitlet.Domain{}, Spec: gitlet.Domain{}.Stream(), Log: answers,
 		Signer: testSigner(t), Standings: log, Peers: statelogtest.NoPeers, Records: records,
 		Rows: rows, Fence: fence, Gates: gitlet.NewGates(db.Reader()),
 		Waiter: waiter, Voids: waiter, Identity: waiter, NodeID: id,
@@ -270,7 +273,7 @@ func nodeOn(t testing.TB, log *js.DomainLog, id string) *node {
 		t.Fatalf("build the read authority: %v", err)
 	}
 	n := &node{
-		t: t, id: id, db: db, log: log, records: records, applier: gitlet.NewApplier(nil), pub: pub,
+		t: t, id: id, db: db, log: log, answers: answers, records: records, applier: gitlet.NewApplier(nil), pub: pub,
 		waiter: waiter, authority: authority, reserve: reserve, nodeDB: dbNode,
 		scratch: gitlet.ScratchOf(config.Code{RemoteCredentials: forgeCredentials}),
 		people:  &directory{grants: map[string][]iam.Grant{}},
@@ -615,6 +618,7 @@ func (w *testWaiter) Truncated() error      { return nil }
 
 // Voided voids nothing: no generation is ever abandoned here.
 func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) MayLeaveOut(uint32) bool                             { return false }
 
 func (w *testWaiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {

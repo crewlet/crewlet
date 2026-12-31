@@ -5,8 +5,8 @@
 //
 // What an integration of the engine's answers in Go, a program answers in JSON, in
 // the same terms: the agents' accounts, one step of a change to one, a check, a part
-// of the atlas, a thread of the company's chat, its tracker's projects, its wiki's
-// pages, a tool's call. So the engine keeps all it decides for either kind, and code
+// of the atlas, a thread of its chat, its tracker's projects, its wiki's pages, a
+// tool's call. So the engine keeps all it decides for either kind, and code
 // that is written for the one kind moves to the other nearly as it stands. Why the
 // program decides and the engine acts, and what else was tried, is ADR-3846.
 //
@@ -105,7 +105,9 @@
 // A program that crashed, was too slow, broke the protocol or answered in another
 // shape is a [host.RunError]. Where a change may have left by then, that is wrapped in
 // an [Unfinished], and whoever asked looks before asking again. A refusal a person has
-// to do something about is no failure: it is an answer ([Refused]).
+// to do something about is no failure: it is an answer ([Refused]). One that this node had
+// not begun with by then has asked for nothing ([host.Unready]), and somebody who waits
+// for an answer looks at that first ([Asker.Ready]).
 //
 // EVERY WORD IN AN ANSWER IS SOMEBODY ELSE'S. It is cut to a length and freed of what
 // nobody sees as it is read, and each field that holds one says so ("untrusted").

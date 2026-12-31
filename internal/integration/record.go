@@ -203,6 +203,15 @@ func personOwed(f Finding) bool {
 	return actor.WaitsOnAPerson()
 }
 
+// PersonHolds reports whether something in findings waits on a person before the integration
+// works. An advisory holds nothing up.
+func PersonHolds(findings []Finding) bool {
+	return slices.ContainsFunc(findings, func(f Finding) bool {
+		phase, actor := f.Kind.Verdict()
+		return phase != PhaseReady && actor.WaitsOnAPerson()
+	})
+}
+
 // names reports whether f names what it is about.
 func names(f Finding) bool { return f.Subject != "" || len(f.Subjects) > 0 }
 
@@ -336,7 +345,7 @@ func encodeRecord(v any) ([]byte, error) {
 
 // encodeStatus is state's status as stored, within
 // [coord.MaxIntegrationStatusBytes], and whether its text was cut to fit:
-// its fault halved first, then its report's sentence, then the report's link
+// its fault halved first, then what that comes to, then its report's sentence, then the report's link
 // dropped. The address is kept exact, since a reader compares it with the one in
 // force, and internal/config bounds it (MaxExternalURLLength).
 func encodeStatus(state State) ([]byte, bool, error) {
@@ -352,6 +361,8 @@ func encodeStatus(state State) ([]byte, bool, error) {
 		switch {
 		case state.LastError != "":
 			state.LastError = halved(state.LastError)
+		case state.LastProblem != "":
+			state.LastProblem = halved(state.LastProblem)
 		case state.Report.Detail != "":
 			state.Report.Detail = halved(state.Report.Detail)
 		case state.Report.ActionURL != "":

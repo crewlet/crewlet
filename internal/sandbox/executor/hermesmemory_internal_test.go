@@ -164,9 +164,9 @@ func TestHermesNamesASkillAsItsFrontmatterDoes(t *testing.T) {
 func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 	t.Parallel()
 	skill := sandbox.Skill{Name: "deploy", Description: "how to deploy", Body: "Run make deploy.\n"}
-	installed, err := hermesInstalls(sandbox.RunRequest{Skills: []sandbox.Skill{skill}})
+	installed, err := skillInstalls(hermesSkillsDir)(sandbox.RunRequest{Skills: []sandbox.Skill{skill}})
 	if err != nil || len(installed) != 1 {
-		t.Fatalf("hermesInstalls = %v, %v", keysOf(installed), err)
+		t.Fatalf("skillInstalls = %v, %v", keysOf(installed), err)
 	}
 	dir := path.Join(hermesSkillsDir, skill.Listed())
 	t.Run("installed", func(t *testing.T) {
@@ -215,9 +215,9 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		large := sandbox.Skill{Name: "large", Description: "a long one",
 			Body: strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1)}
 		req := sandbox.RunRequest{Skills: []sandbox.Skill{large}, Memory: &sandbox.HarnessMemory{}}
-		files, err := hermesInstalls(req)
+		files, err := skillInstalls(hermesSkillsDir)(req)
 		if err != nil || len(files) != 1 {
-			t.Fatalf("hermesInstalls = %v, %v", keysOf(files), err)
+			t.Fatalf("skillInstalls = %v, %v", keysOf(files), err)
 		}
 		writeHermesSkills(t, box, large)
 		if _, err = r.restoreMemory(ctx, box, paths, req, noSetup); err != nil {
@@ -1050,10 +1050,12 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 }
 
 // A LINK THE BOX'S SETUP LEFT IN A SKILL'S PLACE STANDS AT EVERY LAUNCH, and
-// what it leads to with it: no digest is kept of a link, so the setup is not
-// known, the scope is left alone, and no clear takes the link for a run's.
+// what it leads to with it: a run may load that skill, so one of the seat's by
+// the same name elsewhere, which would hide it, is left out as the launch's, and
+// the seat's others go beside it.
 //
-// Mutation, red: list a setup without the link it holds.
+// Mutations, each red: list a setup without the link it holds; judge no name by a
+// link; judge a linked file inside a skill as one more skill.
 func TestALinkTheSetupLeftInASkillsPlaceStands(t *testing.T) {
 	t.Parallel()
 	r, box, home := hermesMemoryBox(t)
@@ -1061,6 +1063,7 @@ func TestALinkTheSetupLeftInASkillsPlaceStands(t *testing.T) {
 	put(t, theirs, "SKILL.md", hermesSkill("linked"))
 	put(t, home, "skills/placed/SKILL.md", hermesSkill("placed"))
 	link(t, theirs, filepath.Join(home, "skills", "linked"))
+	link(t, theirs, filepath.Join(home, "skills", "placed", "refs"))
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 		{Path: "skills/stored/SKILL.md", Content: hermesSkill("stored")}}}
 	src := sandbox.MemorySetup{Made: true}
@@ -1072,10 +1075,16 @@ func TestALinkTheSetupLeftInASkillsPlaceStands(t *testing.T) {
 		if readBoxFile(theirs, "SKILL.md") != hermesSkill("linked") || readBoxFile(home, "skills/placed/SKILL.md") != hermesSkill("placed") {
 			t.Errorf("the %s launch changed what the setup left", launch)
 		}
+		if readBoxFile(home, "skills/stored/SKILL.md") != hermesSkill("stored") {
+			t.Errorf("the %s launch did not put the seat's skill beside the link", launch)
+		}
+		put(t, home, "skills/hides/SKILL.md", hermesSkill("linked"))
+		put(t, home, "skills/new/SKILL.md", hermesSkill("refs"))
 		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
-		if why := leftByPath(take)[hermesSkillsDir]; err != nil || len(take.Changes) != 0 || why != executorkeep.LeftSetupUnknown {
-			t.Errorf("the take after the %s launch changes %v and names the scope %q (%v), want none and %q", launch,
-				keysOf(changesByPath(take)), why, err, executorkeep.LeftSetupUnknown)
+		if got := takenPaths(take); err != nil || !slices.Equal(got, []string{"skills/new/SKILL.md"}) ||
+			!slices.Equal(take.LeftOut.Files, []executorkeep.LeftOut{{Path: "skills/hides/SKILL.md", Why: executorkeep.LeftDelivered}}) {
+			t.Errorf("the take after the %s launch changes %v and leaves out %+v (%v), want the new skill alone, and the one "+
+				"that takes the linked one's name named", launch, got, take.LeftOut, err)
 		}
 	}
 }

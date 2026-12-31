@@ -199,8 +199,8 @@ func TestACreateWaitsOutTheLeadersInFlightAnswer(t *testing.T) {
 func TestABucketSettledAgainKeepsOneHolding(t *testing.T) {
 	t.Parallel()
 	once := settled(nil, named{bucket: "runs"}, InProcess, false, runsHolding)
-	if again := settled(nil, once, InProcess, false, runsHolding); !again.(settledBucket).holding.same(runsHolding) {
-		t.Errorf("settled again with its own holding, the handle holds %+v", again.(settledBucket).holding)
+	if again := settled(nil, once, InProcess, false, runsHolding); !again.holding.same(runsHolding) {
+		t.Errorf("settled again with its own holding, the handle holds %+v", again.holding)
 	}
 	defer func() {
 		if recover() == nil {

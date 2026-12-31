@@ -72,7 +72,6 @@ func serveMarkup(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /iam/people", answer(people))
 	mux.HandleFunc("GET /fleet/broker", answer(whole))
 	mux.HandleFunc("GET /fleet", answer(fleet))
-	mux.HandleFunc("POST /objects/migrate", answer(whole))
 	// One page of the code listing, with no next page, for both `gitlet
 	// status` and the listing `gitlet verify` reads its floor from.
 	mux.HandleFunc("GET /gitlet/repos", answer(whole))
@@ -123,9 +122,6 @@ func jsonOutputs(t *testing.T) map[string]struct {
 		"fleetBrokerList": {args: []string{"fleet", "broker", "list", "-json", node},
 			want: []string{markupText}, node: true},
 		"objectsStatus": {args: []string{"objects", "status", "-json", node},
-			want: []string{markupText}, node: true},
-		"objectsMigrate": {args: []string{"objects", "migrate", "-to", "s3",
-			"-target", "/etc/crewlet/s3.yaml", "-json", node},
 			want: []string{markupText}, node: true},
 		"gitletStatus": {args: []string{"gitlet", "status", "-json", node},
 			want: []string{markupText}, node: true},

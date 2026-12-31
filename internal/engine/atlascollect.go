@@ -36,9 +36,9 @@ const atlasCollectDutyName = collect.DutyName
 // peer read the same vendor beside it.
 const atlasCollectDutyTTL = collect.VisitDeadline + 2*collect.Tick
 
-// startAtlasCollect arms the duty on a data node that publishes, the holder
-// of the atlas log's writer; a node without one, or without a coordination
-// store, runs no loop and says so once. Registration is static and the
+// startAtlasCollect arms the duty on a data node, the holder of the atlas
+// log's writer; a node without one, or without a coordination store, runs no
+// loop and says so once. Registration is static and the
 // document read per tick: connected integrations move under a running loop,
 // and a source whose block is gone answers [integration.ErrNotConfigured].
 func (e *Engine) startAtlasCollect(ctx context.Context) {
@@ -50,7 +50,7 @@ func (e *Engine) startAtlasCollect(ctx context.Context) {
 	reader, writer, ok := e.atlasLogSides()
 	if !ok {
 		log.InfoContext(ctx, "atlas_collect_idle",
-			"detail", "this node holds no atlas log it publishes to, so a data node reads the vendors for the atlas")
+			"detail", "this node holds no atlas log, so a data node reads the vendors for the atlas")
 		return
 	}
 	store, err := collect.NewCoordStore(e.backends.Fleet)
@@ -106,11 +106,11 @@ func (e *Engine) startAtlasCollect(ctx context.Context) {
 	worker.Start(context.WithoutCancel(ctx))
 }
 
-// atlasSources is every registered vendor and the company's servers. The SSH
-// source is built here, not registered, so each command it runs goes through
-// this node's runner onto the access log.
+// atlasSources is the engine's own source, the company's servers, each command of which
+// goes through this node's runner onto the access log. What a connection's module reads
+// is beside it ([Engine.connectionSources]).
 func (e *Engine) atlasSources() []collect.Source {
-	return append(collect.Registered(), sshint.NewAtlasSource(e.sshRun()))
+	return []collect.Source{sshint.NewAtlasSource(e.sshRun())}
 }
 
 // connectionSources is what the program of each connection's module reads for the
@@ -122,7 +122,7 @@ func (e *Engine) connectionSources() []collect.Source {
 	for _, name := range slices.Sorted(maps.Keys(e.connectedModules())) {
 		c, err := e.connection(name)
 		if err == nil && len(c.Module.Atlas.Parts) == 0 {
-			out = append(out, atlasread.Source(c, nil, nil))
+			out = append(out, atlasread.Source(c, nil, nil, nil))
 			continue
 		}
 		var by sender
@@ -137,9 +137,30 @@ func (e *Engine) connectionSources() []collect.Source {
 		if hostsCode(c.Module) {
 			code = e.moduleCodeHost(c, by)
 		}
-		out = append(out, atlasread.Source(c, by.asker, code))
+		out = append(out, atlasread.Source(c, by.asker, code, e.atlasStays(c.Name)))
 	}
 	return out
+}
+
+// atlasStays is [collect.ErrLeaving] from the press that disconnects the connection
+// called name, as the access routes refuse from there on, and an error where the
+// fleet's record cannot say.
+func (e *Engine) atlasStays(name string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		kind := integration.Kind(name)
+		store, err := e.IntegrationStore()
+		if err != nil {
+			return err
+		}
+		state, _, err := store.LoadIntegration(ctx, kind)
+		if err != nil {
+			return fmt.Errorf("whether %s is being disconnected: %w", name, err)
+		}
+		if company := e.Company(); company != nil && seataccess.Disconnecting(company.Config, kind, state) {
+			return collect.ErrLeaving
+		}
+		return nil
+	}
 }
 
 // atlasForges reads the files of the repositories a forge hosts and Gitlet

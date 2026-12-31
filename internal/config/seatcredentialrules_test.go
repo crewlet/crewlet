@@ -1,179 +1,79 @@
-package config
+package config_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/config"
 )
 
-// slackServer is a per-seat Slack tool server, so a seat's mcp_env.slack names
-// a server the document declares.
-// slackEngine is a Slack block holding the app-configuration token the engine
-// creates agents' apps with, which is what makes Slack the engine's.
-const slackEngine = "integrations:\n  slack: {app_config_token: \"${SLACK_APP_CONFIG_TOKEN}\"}\n"
-
-const slackServer = `
-mcp_servers:
-  - {name: slack, command: slack-mcp-server, shared: false}
-  - {name: weather, command: weather-mcp, shared: false}
-`
-
-// EVERY SEAT BLOCK SAYS WHETHER THE AGENT IS ON (D9: off until turned on).
+// EVERY SEAT BLOCK SAYS WHETHER THE AGENT IS ON: it is off until turned on.
 func TestASeatBlockWithoutEnabledIsRefused(t *testing.T) {
 	t.Parallel()
-	err := rejects(t, `
-name: Acme
+	err := connected(t, `integrations: {stripe: {settings: {account: acme, secret_key: "${STRIPE_KEY}", live: true}}}
 roles:
-  - {name: SRE, handle: sre, integrations: {jira: {project_role: "10101"}}}
-`, "roles[0].integrations.jira.enabled")
-	if !errors.Is(err, ErrMissing) {
-		t.Fatalf("want ErrMissing, got %v", err)
-	}
-}
-
-// D4b, BOTH MODES: where the engine provisions the integration, a seat names
-// no credential for it in mcp_env; where it does not, the seat's own variable
-// is how the credential arrives.
-func TestAnMCPEnvCredentialFollowsTheIntegrationsMode(t *testing.T) {
-	t.Parallel()
-	seat := `
-roles:
-  - {name: SRE, handle: sre, integrations: {slack: {enabled: true}}, mcp_env: {slack: {SLACK_MCP_XOXB_TOKEN: "${SRE_SLACK}"}}}
-`
-	err := rejects(t, "name: Acme\n"+slackEngine+slackServer+seat,
-		"roles[0].mcp_env.slack.SLACK_MCP_XOXB_TOKEN")
-	if !strings.Contains(err.Error(), "provisions slack") {
-		t.Fatalf("the refusal must say the engine provisions slack: %v", err)
-	}
-	for _, external := range []string{"", "integrations:\n  slack: {}\n"} {
-		// NO BLOCK, OR A BLOCK WITHOUT THE AUTHORITY: an operator renders one
-		// for apps made by hand.
-		if _, err := ParseCompany([]byte("name: Acme\n" + external + slackServer + seat)); err != nil {
-			t.Fatalf("an external Slack credential in mcp_env was refused: %v", err)
-		}
-	}
-	// A UNIT'S BLOCK IS EVERY MEMBER'S, so in engine mode it names none.
-	rejects(t, "name: Acme\n"+slackEngine+slackServer+`
-units:
-  - name: Ops
-    id: ops
-    mcp_env: {slack: {SLACK_MCP_XOXB_TOKEN: "${OPS_SLACK}"}}
-    roles: [{name: SRE, handle: sre}]
-`, "units[0].mcp_env.slack.SLACK_MCP_XOXB_TOKEN")
-}
-
-// D4a, BOTH MODES: a role credential position names only the seat's own sealed
-// name where the engine provisions, and never anybody's sealed name where it
-// does not.
-func TestARoleCredentialPositionFollowsTheIntegrationsMode(t *testing.T) {
-	t.Parallel()
-	engine := "name: Acme\n" + slackEngine + "roles:\n  - name: SRE\n    handle: sre\n" +
-		"    integrations: {slack: {enabled: true, bot_token: %q}}\n"
-	rejects(t, strings.Replace(engine, "%q", `"${SOME_TOKEN}"`, 1), "roles[0].integrations.slack.bot_token")
-	if _, err := ParseCompany([]byte(strings.Replace(engine, "%q", `"${SLACK_BOT_TOKEN_SRE}"`, 1))); err != nil {
-		t.Fatalf("the seat's own sealed name was refused in engine mode: %v", err)
-	}
-	external := `
-name: Acme
-roles:
-  - {name: CTO, handle: cto}
-  - name: SRE
-    handle: sre
-    integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}"}}
-`
-	err := rejects(t, external, "roles[1].integrations.slack.bot_token")
-	if !strings.Contains(err.Error(), "engine's own name") {
-		t.Fatalf("the refusal must say the name is the engine's: %v", err)
-	}
-	if _, err := ParseCompany([]byte(strings.Replace(external, "${SLACK_BOT_TOKEN_CTO}", "${SRE_OWN_SLACK}", 1))); err != nil {
-		t.Fatalf("an exclusive external variable was refused: %v", err)
+  - {name: Ada, integrations: {ssh: {level: read}, stripe: {settings: {nickname: ada-bot}}}}
+`, true).Validate()
+	if got := moduleFaults(err); !errors.Is(err, config.ErrMissing) ||
+		!slices.Equal(got, []string{"roles[0].integrations.ssh.enabled", "roles[0].integrations.stripe.enabled"}) {
+		t.Fatalf("refused at %q (%v), want both blocks' enabled", got, err)
 	}
 }
 
 // A SEAT'S CREDENTIAL HAS ONE READER: shared with another seat, refused.
 func TestASeatCredentialSharedWithAnotherSeatIsRefused(t *testing.T) {
 	t.Parallel()
-	err := rejects(t, "name: Acme\n"+slackServer+`
+	err := connected(t, `mcp_servers:
+  - {name: weather, command: weather-mcp, shared: false}
 roles:
-  - {name: SRE, handle: sre, mcp_env: {weather: {KEY: "${WEATHER_KEY}"}}}
-  - {name: CTO, handle: cto, mcp_env: {weather: {KEY: "${WEATHER_KEY}"}}}
-`, "roles[1]")
-	if !strings.Contains(err.Error(), `also named by seat "sre"`) {
-		t.Fatalf("the refusal must name the other seat: %v", err)
+  - {name: Ada, mcp_env: {weather: {KEY: "${WEATHER_KEY}"}}}
+  - {name: Bob, mcp_env: {weather: {KEY: "${WEATHER_KEY}"}}}
+`, true).Validate()
+	if got := moduleFaults(err); !slices.Equal(got, []string{"roles[0]", "roles[1]"}) ||
+		!strings.Contains(err.Error(), `also named by seat "ada"`) {
+		t.Fatalf("refused at %q: %v, want each seat told of the other", got, err)
 	}
 }
 
-// ANYWHERE IN A SEAT: its own sealed names are readable; another seat's, or a
-// company credential, are not.
-func TestASeatReadsOnlyItsOwnSealedNames(t *testing.T) {
+// ANYWHERE IN A SEAT its own sealed names are readable, and a company
+// credential is not. Another seat's are TestAnAgentsSecretAtAModuleIsItsOwn's.
+func TestASeatReadsNoCompanyCredential(t *testing.T) {
 	t.Parallel()
-	doc := `
-name: Acme
-integrations:
-  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_HOOK}"}
+	reading := func(name string) error {
+		return connected(t, `integrations: {stripe: {settings: {account: acme, secret_key: "${STRIPE_KEY}", live: true}}}
 roles:
-  - {name: CTO, handle: cto}
-  - name: SRE
-    handle: sre
-    sandbox: {env: {CHAT_TOKEN: %q}}
-`
-	if _, err := ParseCompany([]byte(strings.Replace(doc, "%q", `"${SLACK_BOT_TOKEN_SRE}"`, 1))); err != nil {
-		t.Fatalf("a seat's own sealed name was refused in its sandbox: %v", err)
+  - name: Ada
+    integrations: {stripe: {enabled: true, settings: {nickname: ada-bot}}}
+    sandbox: {env: {CHAT_TOKEN: "${`+name+`}"}}
+`, true).Validate()
 	}
-	err := rejects(t, strings.Replace(doc, "%q", `"${SLACK_BOT_TOKEN_CTO}"`, 1), "roles[1]")
-	if !strings.Contains(err.Error(), "seat cto's own credential") {
-		t.Fatalf("the refusal must name the seat whose credential it is: %v", err)
+	if err := reading("MODULE_STRIPE__TOKEN__ADA"); err != nil {
+		t.Errorf("a seat's own sealed name was refused in its sandbox: %v", err)
 	}
-	err = rejects(t, strings.Replace(doc, "%q", `"${JIRA_HOOK}"`, 1), "roles[1]")
-	if !strings.Contains(err.Error(), "company integration's credential") {
-		t.Fatalf("the refusal must say it is the company's: %v", err)
+	err := reading("STRIPE_KEY")
+	if got := moduleFaults(err); !slices.Equal(got, []string{"roles[0]"}) ||
+		!strings.Contains(err.Error(), "company integration's credential") {
+		t.Errorf("refused at %q: %v, want it said to be the company's", got, err)
 	}
 }
 
-// THE ENGINE BINDS A SEAT'S IDENTITY TO ITS OWN SEALED NAME where it
-// provisions, and a seat that is off holds no identity.
-func TestTheOrgModelBindsASeatsIdentityByMode(t *testing.T) {
-	t.Parallel()
-	doc := `
-name: Acme
-integrations:
-  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
-roles:
-  - {name: SRE, handle: sre, integrations: {slack: {enabled: true}}}
-  - {name: CTO, handle: cto, integrations: {slack: {enabled: false}}}
-`
-	c := parsedDoc(t, doc)
-	o, err := c.Organization()
-	if err != nil {
-		t.Fatalf("Organization: %v", err)
-	}
-	sre := o.AgentSeatByHandle("sre")
-	if sre.Slack.BotToken != "${SLACK_BOT_TOKEN_SRE}" || sre.Slack.SigningSecret != "${SLACK_SIGNING_SECRET_SRE}" {
-		t.Errorf("sre's Slack identity = %+v, want its own sealed names", sre.Slack)
-	}
-	if cto := o.AgentSeatByHandle("cto"); cto.Slack.BotToken != "" {
-		t.Errorf("an agent that is off holds a Slack identity: %+v", cto.Slack)
-	}
-}
-
-// seatSignInDoc is a company whose agent SRE runs its executor on chain, over
-// the entries in llm, with its Slack lane on and box.
-func seatSignInDoc(llm, chain, box string) string {
-	return `
-name: Acme
-integrations:
-  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
+// signingIn is a company whose agent Ada runs its executor on chain, over the
+// entries in llm, is on at Stripe and has box.
+func signingIn(t *testing.T, llm, chain, box string) *config.Company {
+	t.Helper()
+	return connected(t, `integrations: {stripe: {settings: {account: acme, secret_key: "${STRIPE_KEY}", live: true}}}
 providers:
   sandbox: {local: {}, default_run_in: direct}
   llm:
-` + llm + `
+`+llm+`
 roles:
-  - name: SRE
-    handle: sre
-    llm: ` + chain + `
-    integrations: {slack: {enabled: true}}
+  - name: Ada
+    llm: `+chain+`
+    integrations: {stripe: {enabled: true, settings: {nickname: ada-bot}}}
     sandbox:
-` + box
+`+box, true)
 }
 
 // copilotEntry is a GitHub Copilot CLI entry, which signs in by GITHUB_TOKEN.
@@ -184,39 +84,36 @@ const copilotEntry = `    cp:
       env: {GITHUB_TOKEN: "${COPILOT_KEY}"}
 `
 
-// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN:
-// GITHUB_TOKEN set to the seat's own token is refused, in its env or a setup
-// step's, where a member of its executor chain is Copilot, which signs in by
-// that name. The same line beside an entry signed
-// in by another name, and the seat's own model key under the same name, pass.
-// Mutation: drop validateSeatSignIns from validateSeatAccess, and every
-// refusal here is accepted.
+// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN: GITHUB_TOKEN set
+// to the seat's own token is refused, in its env or a setup step's, where a
+// member of its executor chain is Copilot, which signs in by that name. The
+// same line beside an entry signed in by another name, and the seat's own model
+// key under the same name, pass.
+//
+// Mutation: drop validateSeatSignIns from validateSeatAccess, and every refusal
+// here is accepted.
 func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
 	t.Parallel()
-	const line = `GITHUB_TOKEN: "${SLACK_BOT_TOKEN_SRE}"`
-	claude := `    cc:
+	const line = `GITHUB_TOKEN: "${MODULE_STRIPE__TOKEN__ADA}"`
+	const claude = `    cc:
       harness: claude-code
       model: sonnet
       auth: {mode: api-key, api_key: "${ANTHROPIC_KEY}"}
 `
-	const slackServerWords = "Give this agent the slack MCP server instead"
-	for _, tc := range []struct {
-		name, llm, chain, box, path, server string
-	}{
-		{name: "in its env", llm: copilotEntry, chain: "cp", server: slackServerWords,
+	for _, tc := range []struct{ name, llm, chain, box, path string }{
+		{name: "in its env", llm: copilotEntry, chain: "cp",
 			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.GITHUB_TOKEN"},
-		{name: "in a setup step's env", llm: copilotEntry, chain: "cp", server: slackServerWords,
+		{name: "in a setup step's env", llm: copilotEntry, chain: "cp",
 			box:  "      setup: [{name: gh, env: {" + line + "}}]\n",
 			path: "roles[0].sandbox.setup[0].env.GITHUB_TOKEN"},
 		{name: "beside a fallback member", llm: claude + copilotEntry, chain: "[cc, cp]",
-			server: slackServerWords, box: "      env: {" + line + "}\n",
-			path: "roles[0].sandbox.env.GITHUB_TOKEN"},
+			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.GITHUB_TOKEN"},
 	} {
-		err := rejects(t, seatSignInDoc(tc.llm, tc.chain, tc.box), tc.path)
-		if !errors.Is(err, ErrConflict) ||
+		err := signingIn(t, tc.llm, tc.chain, tc.box).Validate()
+		if got := moduleFaults(err); !slices.Equal(got, []string{tc.path}) || !errors.Is(err, config.ErrConflict) ||
 			!strings.Contains(err.Error(), "is also how providers.llm.cp, the copilot harness") ||
-			!strings.Contains(err.Error(), tc.server) {
-			t.Errorf("%s: %v, want a conflict naming the entry and %q", tc.name, err, tc.server)
+			!strings.Contains(err.Error(), "Give this agent the stripe tools instead") {
+			t.Errorf("%s: refused at %q: %v, want a conflict naming the entry and the app", tc.name, got, err)
 		}
 	}
 
@@ -228,9 +125,9 @@ func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
       env: {OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"}
 `, box: "      env: {" + line + "}\n"},
 		{name: "the seat's own model key", llm: copilotEntry,
-			box: `      env: {GITHUB_TOKEN: "${SRE_COPILOT_KEY}"}` + "\n"},
+			box: `      env: {GITHUB_TOKEN: "${ADA_COPILOT_KEY}"}` + "\n"},
 	} {
-		if _, err := ParseCompany([]byte(seatSignInDoc(tc.llm, "cp", tc.box))); err != nil {
+		if err := signingIn(t, tc.llm, "cp", tc.box).Validate(); err != nil {
 			t.Errorf("%s was refused: %v", tc.name, err)
 		}
 	}

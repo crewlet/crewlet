@@ -1,14 +1,12 @@
 /**
  * Taking an integration away, and deciding how far that goes.
  *
- * TWO DIFFERENT ACTS BEHIND ONE BUTTON, which is why this asks rather than
- * just confirming. Removing what the engine registered for ITSELF — the
- * webhooks — is never in question: nothing else uses them, and one left
- * behind delivers a company's events to an engine with no block to route
- * them. Removing the ACCOUNTS it created is a different thing: each is a
- * colleague at that third-party app with commits, comments and history
+ * THE QUESTION IS WHAT THE KIND OF CONNECTION MAKES IT. A module's may have
+ * made each agent an ACCOUNT, a colleague at that app with work and history
  * attached, and deleting one because somebody pressed Disconnect is not a
- * decision a button gets to make. So the checkbox is off until it is ticked.
+ * decision a button gets to make, so its checkbox is off until it is ticked.
+ * SSH (no `module`) makes nothing at a server for an agent: what goes is the
+ * list of servers, and what stays is the authority each of them trusts.
  *
  * The disconnect is ASKED FOR, not done here. The engine keeps the block
  * until the third-party app teardown succeeds, because that block carries the
@@ -16,8 +14,11 @@
  * Disconnecting and clears when the loop finishes.
  *
  * WHAT HOLDS ONE THAT DOES NOT FINISH IS SAID, because the two causes have
- * different ways out. A third-party app that will not let go is forced past
- * ("Disconnect anyway"). A revision the company's settings refuse is not the
+ * different ways out. A third-party app that will not let go is forced past,
+ * which is ANOTHER QUESTION in the place of the first: nothing is taken away
+ * at the app any more, so it says what stays there and what a person does with
+ * it, and its one button is "Disconnect anyway". "Try again" asks the first way
+ * once more. A revision the company's settings refuse is not the
  * vendor's doing, and forcing writes the same revision, so the dialog names
  * the settings (each path a chip), says where they are changed, and offers
  * Disconnect again: telling a person the vendor was in the way sent them to
@@ -28,25 +29,30 @@
  * dialog says so, and where to look.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Button,
   Callout,
+  ButtonLink,
   ConsequenceList,
-  InlineCode,
+  Link,
   ResourceName,
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
-import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
-import type { AgentAvatar } from "~/lib/avatar.ts";
-import { PlugGlyph, ExternalLinkGlyph } from "@crewlethq/icons/glyphs";
+import { Refused } from "~/components/Refused.tsx";
+import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
+import { integrationDocHref } from "./integrations/docs.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { storedUnconfirmedSentence } from "~/lib/configRefusal.ts";
+import { asSentence } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError, retryAfterMs } from "~/protocol/index.ts";
 import type { SetupConsentRevocation } from "~/contract/setup.ts";
+import { andList } from "~/lib/words.ts";
+import type { JobHeld } from "./integrations/UsedFor.tsx";
+import type { AccountsThere } from "./integrations/accounts.ts";
 
 /**
  * How long one surface is waited out in all, while the engine says a wait
@@ -60,6 +66,13 @@ import type { SetupConsentRevocation } from "~/contract/setup.ts";
  * Past it the operator is told what refused, and Disconnect again resumes.
  */
 const WAIT_WINDOW_MS = 45_000;
+
+/**
+ * How long the question waits to know what it is about. An answer takes well
+ * under a second; an app that is down answers late or never, and that is when
+ * somebody disconnects it.
+ */
+const READ_WINDOW_MS = 10_000;
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -129,29 +142,47 @@ function unconfirmedWords(err: unknown): string | null {
   return stored ? storedUnconfirmedSentence(stored, node, "Open Configuration") : unsure;
 }
 
+/**
+ * The accounts that stay at the app once nobody takes them away there, and what a person does
+ * about them. ALL OF THEM, since nothing in Crewlet lists them afterwards. `who` is undefined
+ * where they could not be read.
+ */
+function accountsLeft(name: string, who: readonly string[] | undefined): string {
+  if (!who)
+    return `An account that Crewlet made for an agent stays at ${name} and may still be on. Delete it there.`;
+  return who.length === 1
+    ? `The account Crewlet made for ${who[0]} stays at ${name} and may still be on. Delete it there.`
+    : `The accounts Crewlet made for ${andList(who)} stay at ${name} and may still be on. Delete each there.`;
+}
+
+/** The agents the same steps are for: all of up to three, else two and how many more. */
+function agentsNamed(who: readonly string[]): string {
+  if (who.length === 1) return who[0]!;
+  return `each of ${andList(who.length > 3 ? [...who.slice(0, 2), `${who.length - 2} more`] : who)}`;
+}
+
 export function DisconnectDialog({
   name,
   kinds,
   stuck,
   stuckOn,
-  apps,
-  appPath,
+  removing = false,
+  keys = false,
+  jobs: jobsRead = [],
   module,
-  avatarOf,
+  servers,
+  accounts: accountsRead,
   onClose,
   onDone,
 }: {
   /** The tool's name, as the catalogue writes it. */
   name: string;
-  /** How each agent whose app is removed is drawn, by handle, off the chart. */
-  avatarOf?: (handle: string) => AgentAvatar | null | undefined;
   /** The wire key of the surface being disconnected. */
   /**
    * Every surface this card covers, in the order they are taken away.
    *
-   * A CARD IS THE UNIT, not a surface: Atlassian is an organization and two
-   * products, and taking only the first left the other two connected under a
-   * card still reading Connected.
+   * A CARD IS THE UNIT, not a surface: taking only the first would leave the
+   * others connected under a card still reading Connected.
    */
   kinds: string[];
   /**
@@ -166,38 +197,54 @@ export function DisconnectDialog({
   stuck?: string;
   /** What holds [stuck]: the third-party app, or the company's settings. */
   stuckOn?: "vendor" | "settings";
+  /** The disconnect already asked for also removes the accounts, which asking again keeps to. */
+  removing?: boolean;
+  /** A person entered a key or a token here, which the disconnect leaves under Secrets. */
+  keys?: boolean;
   /**
-   * The per-agent apps this disconnect cannot delete on its own, with the
-   * page a person deletes each one from.
-   *
-   * Slack is the case: the engine stops using an app, but it holds no
-   * credential that may delete it. Offering the links beside the checkbox is the honest
-   * shape: the engine says what it will do, and hands over what it cannot.
+   * What the company uses the app for. The engine refuses to disconnect its
+   * chat, tracker or knowledge base, so the dialog says what to move first
+   * rather than ask a question whose yes is refused.
    */
-  apps?: { handle: string; name: string; url: string }[];
+  jobs?: readonly JobHeld[] | "reading";
   /**
-   * What a person clicks at the third-party app to finish one of them off,
-   * once the link has opened it. The app's own words, stated once because it
-   * is the same for every agent.
+   * A connection to an installed module. `address` is whether a person gave the
+   * app the address its events arrive at, `events` whether it sends any, however
+   * it came by the address, and `agents` whose the accounts are
+   * that its agents have there: a person `gave` each what it signs in with, and
+   * the account outlives the connection, or the module's program `made` them,
+   * and `accounts` is what becomes of those, once the engine has said it.
    */
-  appPath?: string;
-  /**
-   * A connection to an installed module: Crewlet made no account and no webhook
-   * there, so none is offered or said to go. `address` is whether a person gave
-   * the app the address its events arrive at, and `agents` whether each agent has
-   * something of its own there.
-   */
-  module?: { address: boolean; agents: boolean } | undefined;
+  module?: { address: boolean; events?: boolean; agents?: "gave" | "made" | undefined } | undefined;
+  accounts?: AccountsThere | "reading" | undefined;
+  /** How many servers SSH lists, once read. */
+  servers?: number | undefined;
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [removeSeats, setRemoveSeats] = useState(false);
+  // NOTHING IS ANSWERED BEFORE THE QUESTION IS WHOLE: whoever pressed while it
+  // was still being read was never asked about the accounts, which nothing in
+  // Crewlet can remove afterwards.
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitedLong(true), READ_WINDOW_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const jobs = jobsRead === "reading" ? [] : jobsRead;
+  const accounts = accountsRead === "reading" ? { made: true, off: undefined } : accountsRead;
+  const reading = !waitedLong && (jobsRead === "reading" || accountsRead === "reading");
+  const [removeSeats, setRemoveSeats] = useState(removing);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(stuck ?? null);
   // WHETHER THE SETTINGS HOLD IT: the loop's word for a stuck disconnect, or a
   // request the config refused (`validation_error`), which forcing would only
   // be refused again for.
   const [bySettings, setBySettings] = useState(stuckOn === "settings");
+  // WHICH QUESTION IS ASKED: whether to disconnect, or, once that failed, whether to
+  // disconnect anyway. Not where forcing would be refused too: by the settings, or
+  // because something else has to be done first (`conflict`), as moving the
+  // company's chat to another app.
+  const [anyway, setAnyway] = useState(!!stuck && stuckOn !== "settings");
   /**
    * The credentials the engine has left in the store, once it has answered.
    *
@@ -242,18 +289,15 @@ export function DisconnectDialog({
 
   async function submit(force: boolean) {
     setBusy(true);
+    setAnyway(force);
     setError(null);
     setUnconfirmed(null);
     setWaitingOn(null);
     try {
       // ONE AT A TIME, in order, and the first refusal stops the rest.
       //
-      // The organization goes LAST on Atlassian because the two products are
-      // reached with their own credentials and the organization's is what
-      // removes the accounts: taking it first would strand whatever the
-      // products still hold. Which is also why a surface refused for now is
-      // RETRIED rather than skipped: carrying on past it would take the
-      // organization away from a product that still needs it.
+      // A surface refused for now is RETRIED rather than skipped: carrying on
+      // past it could take away what it still needs.
       const left = new Set<string>();
       // ANY surface, not all of them. A card is several requests, and one
       // still owing a teardown is enough to make revoking now unsafe: the
@@ -269,9 +313,9 @@ export function DisconnectDialog({
       }
       setWaitingOn(null);
       onDone();
-      if (left.size === 0) {
-        // NOTHING TO WARN ABOUT. There is no credential to revoke early, so
-        // an owed teardown is the card's business rather than this dialog's.
+      if (left.size === 0 || !module) {
+        // NOTHING TO DO NEXT. There is no credential to revoke: what SSH leaves
+        // sealed is its own authority, which the question said stays.
         onClose();
         return;
       }
@@ -283,6 +327,7 @@ export function DisconnectDialog({
     } catch (err) {
       const unsure = force ? unconfirmedWords(err) : null;
       if (unsure !== null) {
+        setAnyway(false);
         setUnconfirmed(unsure);
         return;
       }
@@ -294,6 +339,9 @@ export function DisconnectDialog({
         err instanceof RestError && !err.unanswered && err.code === "validation_error" ? err : null;
       setError(held?.detail || refusalText(err));
       setBySettings(held !== null);
+      setAnyway(
+        held === null && !(err instanceof RestError && !err.unanswered && err.code === "conflict"),
+      );
     } finally {
       setWaitingOn(null);
       setBusy(false);
@@ -304,6 +352,7 @@ export function DisconnectDialog({
   // does not delete a company's credentials and never has; this is the half
   // of that promise nobody could see.
   if (orphans) {
+    const it = orphans.length === 1 ? "it" : "each one";
     return (
       <Modal
         open
@@ -325,14 +374,19 @@ export function DisconnectDialog({
         }
       >
         <p className="t-body secondary" style={{ margin: 0 }}>
-          These credentials stay in your secret store.
+          {orphans.length === 1 ? "This key stays" : "These keys stay"} under{" "}
+          <Link href={href(["settings", "secrets"])}>Secrets</Link>.
         </p>
         <ConsequenceList
           items={orphans.map((name) => ({
             kind: "fact",
             key: name,
             tone: "kept",
-            text: <ResourceName>{name}</ResourceName>,
+            text: (
+              <Link href={href(["settings", "secrets", name])}>
+                <ResourceName>{name}</ResourceName>
+              </Link>
+            ),
           }))}
         />
         {/* THE ORDER MATTERS WHILE A TEARDOWN IS STILL OWED, and getting it
@@ -344,38 +398,119 @@ export function DisconnectDialog({
             order that works. */}
         {owed ? (
           <p className="t-body secondary" style={{ margin: 0 }}>
-            <strong>Wait until the card stops showing Disconnecting</strong>, then revoke each one
-            and remove it with <InlineCode close=".">crewlet secrets unset &lt;name&gt;</InlineCode>
+            <strong>Wait until {name} no longer shows Disconnecting</strong>: until then Crewlet
+            signs in with {it} to clean up there. Then revoke {it} at {name}, and remove {it} under
+            Secrets.
           </p>
         ) : (
           <p className="t-body secondary" style={{ margin: 0 }}>
-            Revoke each one at the app, then remove it with{" "}
-            <InlineCode close=".">crewlet secrets unset &lt;name&gt;</InlineCode>
+            Revoke {it} at {name}, then remove {it} under Secrets.
           </p>
         )}
       </Modal>
     );
   }
 
-  const handedOver = removeSeats && apps !== undefined && apps.length > 0;
+  if (jobs.length > 0) {
+    return (
+      <Modal
+        open
+        title={`Disconnect ${name}`}
+        icon={<PlugGlyph size="md" />}
+        onClose={onClose}
+        size="md"
+        stackBody
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <ButtonLink
+              variant="primary"
+              href={href(["company", "integrations", kinds[0]!], { tab: "settings" })}
+              onClick={onClose}
+            >
+              Choose another
+            </ButtonLink>
+          </>
+        }
+      >
+        <p className="t-body" style={{ margin: 0 }}>
+          {name} is your company’s {andList(jobs.map((j) => j.as))}, so it can’t be disconnected
+          yet. Choose another first, on {name}’s Settings tab.
+        </p>
+        {jobs.map((j) => (
+          <p key={j.as} className="t-body secondary" style={{ margin: 0 }}>
+            {j.hint}
+          </p>
+        ))}
+      </Modal>
+    );
+  }
+
+  const keysKept: ConsequenceItem[] = keys
+    ? [
+        {
+          kind: "fact",
+          key: "keys",
+          tone: "kept",
+          text: "The key you entered stays under Secrets until you remove it there.",
+        },
+      ]
+    : [];
+  /** Removal is a choice of its own wherever Crewlet made an account that is there. */
+  const removal = (description: string): ConsequenceItem => ({
+    kind: "choice",
+    key: "accounts",
+    label: "Also remove the accounts Crewlet created",
+    description,
+    tone: "danger",
+    checked: removeSeats,
+    disabled: busy,
+    onCheckedChange: setRemoveSeats,
+  });
+  const agentsAtModule: ConsequenceItem[] =
+    module?.agents === "gave"
+      ? [
+          {
+            kind: "fact",
+            key: "agents",
+            tone: "warning",
+            text: "What each agent signs in with is deleted. Its account there stays.",
+          },
+        ]
+      : module?.agents !== "made" || removeSeats || reading
+        ? [] // removed, an account takes none of the steps that turn it off
+        : (accounts?.off?.map(({ who, steps }) => ({
+            kind: "fact" as const,
+            key: `off:${steps}`,
+            tone: "warning" as const,
+            text: `For ${agentsNamed(who)}: ${steps}`,
+          })) ?? [
+            {
+              kind: "fact",
+              key: "agents",
+              tone: "warning",
+              text: "What each agent signs in with ends, and the account Crewlet made for it there is turned off or deleted.",
+            },
+          ]);
   const moduleConsequences: ConsequenceItem[] = [
+    ...(accounts?.made && !reading
+      ? [
+          removal(
+            "Removes what Crewlet made there for each agent, one that is off included. Once disconnected, Crewlet can’t.",
+          ),
+        ]
+      : []),
     { kind: "fact", key: "wrote", tone: "kept", text: "What agents wrote there stays." },
+    ...keysKept,
     {
       kind: "fact",
       key: "kept",
       tone: "warning",
-      text: "What Crewlet made and kept for this connection is deleted.",
+      text: "The secrets Crewlet made for this connection itself are deleted.",
     },
-    ...(module?.agents
-      ? [
-          {
-            kind: "fact" as const,
-            key: "agents",
-            tone: "warning" as const,
-            text: "What each agent signs in with is deleted. Its account there stays.",
-          },
-        ]
-      : []),
+    ...agentsAtModule,
     ...(module?.address
       ? [
           {
@@ -387,39 +522,78 @@ export function DisconnectDialog({
         ]
       : []),
   ];
-  const consequences: ConsequenceItem[] = [
-    {
-      kind: "choice",
-      key: "accounts",
-      label: "Also remove the accounts Crewlet created",
-      description: "Deletes each agent’s account.",
-      tone: "danger",
-      checked: removeSeats,
-      disabled: busy,
-      onCheckedChange: setRemoveSeats,
-    },
-    { kind: "fact", key: "wrote", tone: "kept", text: "What they wrote stays." },
-    {
-      kind: "fact",
-      key: "given",
-      tone: "kept",
-      text: "Each agent is turned off there and keeps what it was given, so connecting again and turning it on restores it.",
-    },
-    ...(handedOver
+  /** What stays at the app once nothing more is taken away there, and what a person does about it. */
+  const left: ConsequenceItem[] = [
+    ...(module?.agents === "made" && accounts && !reading && accounts.made
       ? [
           {
             kind: "fact" as const,
-            key: "apps",
+            key: "accounts",
             tone: "warning" as const,
-            text: (
-              <>
-                Each agent’s app is uninstalled. Delete the apps yourself
-                {appPath ? <> at {marked(appPath)}</> : null}.
-              </>
-            ),
+            text: accountsLeft(name, accounts.who),
           },
         ]
       : []),
+    ...(module?.agents === "gave"
+      ? [
+          {
+            kind: "fact" as const,
+            key: "agents",
+            tone: "warning" as const,
+            text: `What each agent signs in with stays under Secrets and still works at ${name}. Revoke it there: the account stays.`,
+          },
+        ]
+      : []),
+    ...(keys
+      ? [
+          {
+            kind: "fact" as const,
+            key: "keys",
+            tone: "warning" as const,
+            text: `The key you entered stays under Secrets and still works at ${name}. Revoke it there.`,
+          },
+        ]
+      : []),
+    ...(module?.address || module?.events
+      ? [
+          {
+            kind: "fact" as const,
+            key: "address",
+            tone: "warning" as const,
+            text: `${name} may keep sending events until you remove Crewlet’s address there. They are refused.`,
+          },
+        ]
+      : []),
+    { kind: "fact", key: "wrote", tone: "kept", text: "What agents wrote there stays." },
+  ];
+  const listed =
+    servers === 1
+      ? "The list of 1 server and what it allows is removed."
+      : `The list of ${servers ?? ""}${servers ? " " : ""}servers and what each allows is removed.`;
+  const sshConsequences: ConsequenceItem[] = [
+    ...(servers === 0
+      ? []
+      : [{ kind: "fact" as const, key: "servers", tone: "warning" as const, text: listed }]),
+    {
+      kind: "fact",
+      key: "authority",
+      tone: "kept",
+      text: "The certificate authority stays under Secrets, so a server that is set up already needs no new setup when you add it again under the same ID.",
+    },
+    {
+      kind: "fact",
+      key: "trust",
+      tone: "warning",
+      text: (
+        <>
+          A server goes on trusting it. To end that for good,{" "}
+          <Link href={integrationDocHref("ssh", "disconnecting-ssh")} external>
+            take Crewlet’s line off the server
+          </Link>
+          .
+        </>
+      ),
+    },
   ];
 
   // A DISCONNECT IS SEVERAL SURFACES IN ORDER, and one may be sat out for up
@@ -430,113 +604,86 @@ export function DisconnectDialog({
       destructive
       shape="framed"
       size="md"
-      title={`Disconnect ${name}`}
+      title={anyway ? `Disconnect ${name} anyway` : `Disconnect ${name}`}
       icon={<PlugGlyph size="md" />}
       onClose={onClose}
-      onConfirm={() => submit(false)}
+      onConfirm={() => submit(anyway)}
       submitting={busy}
+      confirmDisabled={reading}
+      confirmDisabledReason={`Looking at what goes with ${name} first.`}
       message={
-        module
-          ? `Agents stop working in ${name}.`
-          : `Agents stop working in ${name}, and its webhooks are removed.`
+        !module
+          ? "Agents stop reaching your servers."
+          : anyway
+            ? `Agents stop working in ${name} at once, and Crewlet takes nothing more away there.`
+            : `Agents stop working in ${name} once the disconnect has finished.`
       }
-      consequencesHeading="When you disconnect"
-      consequences={module ? moduleConsequences : consequences}
-      confirmLabel="Disconnect"
-    >
-      {/* WHO IS LEFT, and where: the engine uninstalls each agent's app and
-          cannot delete the app itself, so each agent is named with the page
-          that finishes it off. */}
-      {handedOver && (
-        <ul className="int-rows">
-          {apps.map((app) => (
-            <li key={app.handle} className="int-row int-seat-row">
-              {/* DECORATIVE: the row states the agent's name beside it. */}
-              <SeatAvatar
-                name={app.name || app.handle}
-                kind="agent"
-                avatar={avatarOf?.(app.handle)}
-                size="sm"
-                decorative
-              />
-              <div className="int-row-identity">
-                <span className="int-row-name">{app.name || app.handle}</span>
-              </div>
-              <a className="t-caption int-row-link" href={app.url} target="_blank" rel="noreferrer">
-                <ExternalLinkGlyph size="xs" />
-                Link to delete
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
+      consequencesHeading={anyway && module ? "What stays" : "When you disconnect"}
+      consequences={!module ? sshConsequences : anyway ? left : moduleConsequences}
+      confirmLabel={anyway ? "Disconnect anyway" : "Disconnect"}
+      {...(anyway
+        ? { alternative: { label: "Try again", onSelect: () => void submit(false) } }
+        : {})}
+      // ONE OF THESE AT A TIME: a press clears what the last one came to.
+      outcome={
+        <>
+          {/* NOT AN ERROR, so not the error banner. Something else is writing
+              at this surface — a reconcile tick, or an operator's own pass — or
+              the node met a condition a wait clears, and the disconnect has not
+              failed, it has not started yet. This dialog used to stop dead at
+              that refusal, which on a card covering three surfaces left the
+              tool half disconnected. */}
+          {waitingOn && !error && (
+            // NOT AN ERROR AND NOT A WARNING, so the neutral tone and the clock
+            // rather than either feedback mark: nothing has failed, and the next
+            // attempt is already scheduled.
+            <Callout variant="neutral">
+              <span>{waitWords(name, waitingOn)}</span>
+            </Callout>
+          )}
 
-      {/* NOT AN ERROR, so not the error banner. Something else is writing
-          at this surface — a reconcile tick, or an operator's own pass — or
-          the node met a condition a wait clears, and the disconnect has not
-          failed, it has not started yet. This dialog used to stop dead at
-          that refusal, which on a card covering three surfaces left the
-          tool half disconnected. */}
-      {waitingOn && !error && (
-        // NOT AN ERROR AND NOT A WARNING, so the neutral tone and the clock
-        // rather than either feedback mark: nothing has failed, and the next
-        // attempt is already scheduled.
-        <Callout variant="neutral">
-          <span>{waitWords(name, waitingOn)}</span>
-        </Callout>
-      )}
-
-      {error && bySettings && (
-        <Callout
-          variant="warning"
-          role="alert"
-          title="The company’s settings refused it"
-          action={
-            <a className="t-link" href={href(["settings", "config"])}>
-              Open Configuration
-            </a>
-          }
-        >
-          {stuck ? `What ${name} held is removed. ` : ""}Removing {name} breaks this rule:{" "}
-          {marked(error)} Change the rule, then disconnect again.
-        </Callout>
-      )}
-
-      {error && !bySettings && (
-        <Callout
-          variant="danger"
-          role="alert"
-          title={stuck ? `${name} hasn’t let the disconnect finish` : undefined}
-          action={
-            // The way out of a teardown that can never succeed, offered only after one failed.
-            <Button
-              size="small"
-              variant="secondary"
-              onClick={() => void submit(true)}
-              disabled={busy}
+          {error && bySettings && (
+            <Refused
+              variant="warning"
+              title="The company’s settings refused it"
+              action={
+                <a className="t-link" href={href(["settings", "config"])}>
+                  Open Configuration
+                </a>
+              }
             >
-              Disconnect anyway
-            </Button>
-          }
-        >
-          {error} Disconnecting anyway leaves anything still there for you to remove.
-        </Callout>
-      )}
+              {stuck ? `What ${name} held is removed. ` : ""}Removing {name} breaks this rule:{" "}
+              {marked(error)} Change the rule, then disconnect again.
+            </Refused>
+          )}
 
-      {/* NO FORCE OFFERED: a second one stores another revision. The ordinary
-          Disconnect stays, since it stores none (every step is idempotent). */}
-      {unconfirmed && (
-        <Callout
-          variant="warning"
-          role="alert"
-          title="Couldn’t confirm the disconnect"
-          action={
-            <a className="t-link" href={href(["settings", "config"])}>
-              Open Configuration
-            </a>
-          }
-        >
-          {unconfirmed}
+          {error && !bySettings && (
+            <Refused title={stuck ? `Disconnecting ${name} hasn’t finished yet` : undefined}>
+              {asSentence(error)}
+            </Refused>
+          )}
+
+          {/* NO FORCE OFFERED: a second one stores another revision. The ordinary
+              Disconnect stays, since it stores none (every step is idempotent). */}
+          <Refused
+            variant="warning"
+            title="Couldn’t confirm the disconnect"
+            action={
+              <a className="t-link" href={href(["settings", "config"])}>
+                Open Configuration
+              </a>
+            }
+          >
+            {unconfirmed}
+          </Refused>
+        </>
+      }
+    >
+      {reading && (
+        <Callout variant="neutral" role="status">
+          {accountsRead === "reading"
+            ? `Looking at what your agents have at ${name}…`
+            : `Looking at what your company uses ${name} for…`}
         </Callout>
       )}
     </ConfirmModal>

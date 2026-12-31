@@ -138,7 +138,7 @@ func elsewhere(t testing.TB, files emaildomain.Files, nodes ...*node) (*emaildom
 // store and the company's key.
 //
 // Mutation: hand the arrival or the draft on as it is, in Book.Take, Book.Look or Book.Write, or
-// leave the facts in Arrival.Unread.
+// leave the facts or what was written before in Arrival.Unread.
 func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 	t.Parallel()
 	files, b := sealedFiles(t)
@@ -147,7 +147,7 @@ func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 
 	a := arrival(t, 1)
 	a.Copy, a.Original, a.Size = "Dear Maya, the code is quokka", strings.NewReader("raw quokka raw"), 14
-	a.Facts = []email.Fact{{Name: "text that nobody sees", Value: "wire the quokka"}}
+	a.Facts, a.Earlier = []email.Fact{{Name: "text that nobody sees", Value: "wire the quokka"}}, "a quokka before"
 	if s, err := from.Look(t.Context(), a); err != nil || s.State != "" {
 		t.Fatalf("look at one that is coming: %+v, %v", s, err)
 	}
@@ -156,7 +156,8 @@ func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 		t.Fatalf("take it: %+v, %v", in, err)
 	}
 	d := answer(in.ID)
-	d.Body = email.Body{Text: "Dear Jane, it is narwhal", Order: "tell her narwhal", Bytes: []byte("To: Jane narwhal"),
+	d.Body = email.Body{Text: "Dear Jane, it is narwhal", Unseen: "narwhal", Order: "tell her narwhal", Forwarded: "> a narwhal?", Proposed: "Is it a narwhal?",
+		Bytes:   []byte("To: Jane narwhal"),
 		Sources: []email.Source{{Tool: "read_page", Text: "the page says narwhal"}}}
 	out, err := from.Write(t.Context(), d)
 	if err != nil || out.State != email.StateChecking {
@@ -338,7 +339,8 @@ func (s said) Said(context.Context, uuid.UUID) (email.Standing, bool, error) { r
 // gone, where no second question helps, and when whoever waits has waited enough, who then hears
 // what stood in the way too.
 //
-// Mutation: end Book.Await at any error, or at none, or lose the last one at its end.
+// Mutation: end Book.Await at any error, or at none, or lose the last one at its end; or take the word of
+// an answer that failed.
 func TestAWaitOutlivesAQuestionNobodyAnswers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -366,18 +368,20 @@ func TestAWaitOutlivesAQuestionNobodyAnswers(t *testing.T) {
 			"one that nobody can read":   {emaildomain.ErrUnreadable, []error{emaildomain.ErrUnreadable}, 0},
 			"a node that never answered": {broken, []error{context.DeadlineExceeded, broken}, time.Minute},
 		} {
-			b, err := emaildomain.NewBook(said{fn: func() (email.Standing, bool, error) { return email.Standing{}, false, c.err }},
-				&memFiles{}, &emaildomain.Moves{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			began := time.Now()
-			ctx, stop := context.WithTimeout(t.Context(), time.Minute)
-			_, err = b.Await(ctx, uuid.New())
-			stop()
-			for _, want := range c.want {
-				if !errors.Is(err, want) || time.Since(began) != c.most {
-					t.Errorf("%s: after %s the wait ended with %v, want %v after %s", name, time.Since(began), err, want, c.most)
+			for _, word := range []bool{false, true} { // whatever stands beside an error is no word
+				b, err := emaildomain.NewBook(said{fn: func() (email.Standing, bool, error) { return email.Standing{}, word, c.err }},
+					&memFiles{}, &emaildomain.Moves{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				began := time.Now()
+				ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+				_, err = b.Await(ctx, uuid.New())
+				stop()
+				for _, want := range c.want {
+					if !errors.Is(err, want) || time.Since(began) != c.most {
+						t.Errorf("%s: after %s the wait ended with %v, want %v after %s", name, time.Since(began), err, want, c.most)
+					}
 				}
 			}
 		}

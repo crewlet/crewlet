@@ -57,7 +57,7 @@ func didNotStart(run PendingRun, result Result) bool {
 	return result.NotStarted && !result.ModelUnreached && !result.reached() &&
 		sessionSpent(run, result) == "" && !result.OutOfMemory && result.JobEnd == "" &&
 		!result.Unbridged && !result.TurnCapExceeded &&
-		run.Stop == nil && run.Lost == nil && !run.asked()
+		run.Stop == nil && run.Lost == nil && !run.askedItself()
 }
 
 // startedIn is the session the row's job ran in, or was to: a harness that

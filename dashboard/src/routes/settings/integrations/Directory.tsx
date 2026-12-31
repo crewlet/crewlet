@@ -5,24 +5,17 @@
  * # Grouped by need, Crewlet's own service first
  *
  * Chat, Work tracking, Docs and knowledge, Code, Cloud and
- * Infrastructure, then the apps a company grows with: Mobile apps
- * and Advertising (`categories.ts`). Each of
+ * Infrastructure, and Advertising (`categories.ts`). Each of
  * Crewlet's own services opens its group (Chatlet, Worklet, Doclet, Gitlet), so
  * the built-in answer to a need sits beside the apps that answer it in its
  * place, with In use or Not in use on its line. Each names Crewlet beside
- * it as its maker, the way Jira names Atlassian. ATLASSIAN IS LISTED BY
- * PRODUCT: it is one connection that serves two needs, so Jira sits under work
- * tracking and Confluence under docs, each with its own product's state, and
- * both open the one Atlassian page, since it is one key and one account per
- * agent.
+ * it as its maker.
  *
  * # The address is the route
  *
- * `#/company/integrations/{kind}` selects a line: an app's key, a surface
- * (`jira`, `confluence`, the `forge` relay and `atlassian` select Jira's
- * line, on the Atlassian page), a service (`worklet`, `doclet`, `chat`,
- * `gitlet`), or `google`, the connection every Google product shares; an
- * app's tab and form are its query (`address.ts`).
+ * `#/company/integrations/{kind}` selects a line: an app's key, a service
+ * (`worklet`, `doclet`, `chat`, `gitlet`) or `email`, the agents' own
+ * addresses; an app's tab and form are its query (`address.ts`).
  * The bare address shows what the company has active, and `store` everything
  * it can add (`store/Store.tsx`).
  *
@@ -62,7 +55,6 @@ import {
   type DirectoryGroup,
 } from "@crewlethq/ui";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
-import { VendorMark } from "@crewlethq/icons";
 import { ChevronLeftGlyph, KeyGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
 import { href, useRoute } from "~/app/router.tsx";
 import { useFillScreen } from "~/app/fill.tsx";
@@ -87,29 +79,24 @@ import {
 } from "./model.ts";
 import { NewConnection } from "./Another.tsx";
 import { AppPane } from "./AppPane.tsx";
-import { SHOWN, entryOf, type Group, type Line } from "./categories.ts";
+import { NotHere } from "./NotHere.tsx";
+import { DIRECTORY, entryOf, type Group } from "./categories.ts";
 import { active, Landing } from "./Landing.tsx";
 import { ServicePane } from "./ServicePane.tsx";
 import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
-import { GOOGLE, connectionTo } from "./address.ts";
-import { googlePlace } from "./google.ts";
-import { GooglePane, googleWords } from "./GooglePane.tsx";
+import { connectionTo } from "./address.ts";
+import { EmailPane } from "./email/EmailPane.tsx";
+import { emailListed, useEmail } from "./email/use.ts";
+import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailDot, EmailMark } from "./email/words.tsx";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
-import { STORE, storeHref } from "./store/modules.ts";
+import { STORE, storeHref, useShelf } from "./store/modules.ts";
 import { EntryMark } from "./EntryMark.tsx";
 import { Store } from "./store/Store.tsx";
 import type { ModuleRow } from "~/contract/modules.ts";
 
-/** Which line a route segment selects: Atlassian and its relay select Jira's. */
-function selects(line: Line, kind: string | undefined): boolean {
-  if (!kind) return false;
-  if (line.key === kind) return true;
-  return line.key === "jira" && (kind === "atlassian" || kind === "forge");
-}
-
 /**
  * The directory's groups as the list draws them: each line's mark, its name
- * (and its maker's, for a product), its state, and whether it is the one open.
+ * (and its maker's, for a service), its state, and whether it is the one open.
  */
 export function directoryGroups(
   shown: readonly Group[],
@@ -117,19 +104,17 @@ export function directoryGroups(
     kind,
     model,
     services,
-    catalog = CATALOG,
   }: {
     kind?: string | undefined;
     model: Model | null;
     services: BuiltInService[];
-    catalog?: readonly Entry[];
   },
 ): DirectoryGroup[] {
   return shown.map((group) => ({
     key: group.key,
     label: group.label,
     items: group.lines.map((line) => {
-      const selected = selects(line, kind);
+      const selected = line.key === kind;
       const itemHref = href(["company", "integrations", line.key]);
       if (line.kind === "service") {
         const s = services.find((x) => x.key === line.key)!;
@@ -143,41 +128,33 @@ export function directoryGroups(
           status: <ServiceDot service={s} />,
         };
       }
-      if (line.kind === "google") {
-        const words = model ? googleWords(googlePlace(model)) : null;
+      if (line.kind === "email") {
         return {
           key: line.key,
           href: itemHref,
           selected,
-          mark: <VendorMark vendor="google" size="md" />,
-          label: "Google",
-          ...(words ? { status: <StatusDot tone={words.tone}>{words.label}</StatusDot> } : {}),
+          mark: <EmailMark size="md" />,
+          label: EMAIL_NAME,
+          hint: "Crewlet",
+          ...(model?.email ? { status: <EmailDot reading={model.email} /> } : {}),
         };
       }
-      const app = entryOf(line, catalog)!;
+      const app = entryOf(line)!;
       const appTool = model?.byKey.get(app.key);
-      // A PRODUCT'S STATE IS ITS OWN: Jira says nothing while only
-      // Confluence is connected.
-      const on =
-        appTool &&
-        (line.kind === "product"
-          ? appTool.sections.some((s) => s.tool.key === line.key && s.tool.configured)
-          : appTool.configured);
-      const words = appTool && on ? BUCKET_WORDS[appTool.bucket] : undefined;
+      const words = appTool?.configured ? BUCKET_WORDS[appTool.bucket] : undefined;
       return {
         key: line.key,
         href: itemHref,
         selected,
         mark: <EntryMark entry={app} size="md" />,
-        label: line.kind === "product" ? line.name : app.name,
-        ...(line.kind === "product" ? { hint: app.name } : {}),
+        label: app.name,
         ...(words ? { status: <StatusDot tone={words.tone}>{words.label}</StatusDot> } : {}),
       };
     }),
   }));
 }
 
-/** The groups of an Admin's list: each line in use, and a group with one left. */
+/** The groups of an Admin's list: each line in use, email set up, and a group with one left. */
 export function groupsInUse(
   shown: readonly Group[],
   model: Model,
@@ -187,13 +164,16 @@ export function groupsInUse(
     .map((group) => ({
       ...group,
       lines: group.lines.filter((line) =>
-        line.kind === "google"
-          ? googleWords(googlePlace(model)) !== null
+        line.kind === "email"
+          ? model.email !== undefined && emailListed(model.email)
           : active(line, model, services),
       ),
     }))
     .filter((group) => group.lines.length > 0);
 }
+
+/** A module's name in the list, which cuts a long one: whole on pointing at it. */
+const Name = ({ children }: { children: string }) => <span title={children}>{children}</span>;
 
 /**
  * `groups` with the modules installed, last under their category: each
@@ -215,7 +195,7 @@ export function withModules(
         href: href(["company", "integrations", t.entry.key]),
         selected: t.entry.key === kind,
         mark: <EntryMark entry={t.entry} size="md" />,
-        label: t.entry.name,
+        label: <Name>{t.entry.name}</Name>,
         status: (
           <StatusDot tone={BUCKET_WORDS[t.bucket].tone}>{BUCKET_WORDS[t.bucket].label}</StatusDot>
         ),
@@ -230,7 +210,7 @@ export function withModules(
           href: storeHref(m.name),
           selected: m.name === module || m.name === kind,
           mark: <ModuleLogo logo={m.logo} size={16} />,
-          label: m.title,
+          label: <Name>{m.title}</Name>,
           status: <StatusDot tone="neutral">Not set up</StatusDot>,
         },
       })),
@@ -274,8 +254,11 @@ export function Integrations({
  * A reader without Admin never builds one.
  */
 function AdminPage({ kind, module }: { kind?: string | undefined; module?: string | undefined }) {
-  const model = useIntegrations();
-  if (model.loading) return <Skeleton variant="text" rows={8} label="Loading integrations" />;
+  // EMAIL'S PAGE RESTS ON ANSWERS OF ITS OWN, so it and its stop stand while the apps' can't be read.
+  const alone = kind === EMAIL;
+  const model = { ...useIntegrations(), email: useEmail(alone) };
+  if (model.loading && !alone)
+    return <Skeleton variant="text" rows={8} label="Loading integrations" />;
   return (
     <>
       {model.managed !== null && <Callout variant="neutral">{model.managed}</Callout>}
@@ -284,7 +267,7 @@ function AdminPage({ kind, module }: { kind?: string | undefined; module?: strin
           {authorityWords("Reading the integrations' setup state", model.refused)}
         </Callout>
       )}
-      <QueryState error={model.error} refusal={model.refusal} loading={false}>
+      <QueryState error={model.error} refusal={model.refusal} loading={false} held={alone}>
         <Directory kind={kind} module={module} model={model} />
       </QueryState>
     </>
@@ -309,17 +292,16 @@ function Directory({
   const service = services.find((s) => s.key === kind);
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
-  const product = SHOWN.flatMap((g) => g.lines).find(
-    (l): l is Extract<Line, { kind: "product" }> => l.kind === "product" && l.key === kind,
-  );
   // THE CRUMB NAMES WHAT THE PAGE IS ABOUT, not the segment.
-  const google = kind === GOOGLE;
-  const crumb = google
-    ? "Google"
-    : store
-      ? "Store"
-      : (service?.name ?? product?.name ?? entry?.name ?? tool?.entry.name);
-  const title = installed?.find((m) => m.name === module)?.title;
+  const crumb = store
+    ? "Store"
+    : kind === EMAIL
+      ? EMAIL_NAME
+      : (service?.name ?? entry?.name ?? tool?.entry.name);
+  const shelf = useShelf(store && model !== null);
+  const title = [...(installed ?? []), ...(shelf.data?.modules ?? [])].find(
+    (m) => m.name === module,
+  )?.title;
   usePageLabels(
     useMemo(
       () => ({
@@ -334,25 +316,32 @@ function Directory({
   // THE SCREEN'S WIDTH, the question the kit's one-pane rule answers.
   const onePane = useScreenBelow(PHONE_BREAKPOINT);
   const groups = useMemo(() => {
-    if (!model) return directoryGroups(SHOWN, { kind, model, services });
-    const inUse = directoryGroups(groupsInUse(SHOWN, model, services), { kind, model, services });
+    if (!model) return directoryGroups(DIRECTORY, { kind, model, services });
+    const inUse = directoryGroups(groupsInUse(DIRECTORY, model, services), {
+      kind,
+      model,
+      services,
+    });
     return withModules(inUse, installed ?? [], model.tools, { kind, module });
   }, [kind, model, services, installed, module]);
 
   let pane: ReactNode;
-  const cloud = model?.byKey.get("google_cloud");
   if (store) {
     pane = model ? (
-      <Store name={module} model={model} services={services} modules={model.modules} />
+      <Store
+        name={module}
+        model={model}
+        services={services}
+        modules={model.modules}
+        shelf={shelf}
+      />
     ) : (
       <AdminNote />
     );
   } else if (service) {
-    pane = <ServicePane key={service.key} service={service} model={model} />;
-  } else if (google && model && cloud) {
-    pane = <GooglePane model={model} onDisconnect={() => disconnect(cloud)} />;
-  } else if (google && !model) {
-    pane = <GoogleHeld />;
+    pane = <ServicePane key={service.key} service={service} />;
+  } else if (kind === EMAIL) {
+    pane = model?.email ? <EmailPane reading={model.email} /> : <EmailHeld />;
   } else if (tool && model) {
     pane = (
       <AppPane
@@ -367,7 +356,17 @@ function Directory({
   } else if (entry) {
     pane = <HeldPane key={entry.key} entry={entry} />;
   } else if (kind) {
-    pane = <p className="t-caption">This build serves no integration called “{kind}”.</p>;
+    // WITHOUT ADMIN nobody is told what is connected, so not that this isn't either.
+    pane = model ? (
+      <NotHere
+        kind={kind}
+        modules={model.modules}
+        rows={model.rows}
+        drawn={(name) => toolFor(model, name) !== undefined}
+      />
+    ) : (
+      <AdminNote />
+    );
   } else {
     pane = <Landing model={model} services={services} note={<AdminNote />} />;
   }
@@ -458,16 +457,16 @@ function HeldPane({ entry }: { entry: Entry }) {
   );
 }
 
-/** The Google page for a reader without Admin. */
-function GoogleHeld() {
+/** Email's page for a reader without Admin. */
+function EmailHeld() {
   return (
     <>
       <ObjectHeader
-        kind="Integration"
+        kind="Built into Crewlet"
         icon="plug"
-        mark={<VendorMark vendor="google" size={36} />}
-        title="Google"
-        description="One connection for every Google product your agents use."
+        mark={<EmailMark size={36} />}
+        title={EMAIL_NAME}
+        description={EMAIL_LINE}
       />
       <AdminNote />
     </>

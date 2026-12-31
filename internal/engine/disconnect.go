@@ -3,10 +3,12 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provision"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -19,18 +21,17 @@ type ConfigWriter interface {
 	// as one revision recorded as by's, and answers the seats it turned off.
 	// The block alone is not a disconnect: the document refuses an agent
 	// turned on at an integration the company has not connected.
+	//
+	// still is asked over the document the write replaces, and its error
+	// refuses it ([integration.TeardownRequest.Stands]). A document that refuses to be
+	// without the block is [integration.ErrBlockNotRemoved], and other writes that
+	// kept landing first are [integration.ErrDisconnectUnavailable].
 	Disconnect(ctx context.Context, kind integration.Kind, summary string,
-		by iam.Actor) (seatsOff []string, err error)
-
-	// Apply merges patch into the active revision and activates it as by's:
-	// a field a pass discovered, recorded on the company's own block.
-	Apply(ctx context.Context, patch []byte, summary string, by iam.Actor) error
+		by iam.Actor, still func(context.Context) error) (seatsOff []string, err error)
 
 	// Seat reads one seat's whole entity as JSON, and SetSeat writes it
-	// back under the same handle. Separate from Apply because a merge patch
-	// replaces an array wholesale: patching `roles` would delete every other
-	// seat, while the entity route addresses a seat by its handle. Slack's
-	// teardown removes a seat's block here.
+	// back under the same handle: one seat, never a merge patch, which
+	// replaces an array wholesale and would delete every other seat.
 	Seat(ctx context.Context, handle string) ([]byte, error)
 	SetSeat(ctx context.Context, handle string, body []byte, summary string,
 		by iam.Actor) error
@@ -73,9 +74,8 @@ type vendorDisconnect struct {
 
 // teardown is the one method a disconnect calls, declared where it is called.
 //
-// Narrower than [setup.Teardowner], which is a [setup.Pass] too, so that
-// Slack's step, which has no vendor to reconcile against, needs no Run or
-// Needs that nothing would call. Every real pass still satisfies this.
+// Narrower than [setup.Teardowner], which is a [setup.Pass] too and has a Run
+// and a Needs that nothing here calls.
 type teardown interface {
 	Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error)
 }
@@ -88,7 +88,7 @@ func (d vendorDisconnect) Disconnect(
 	// the intent), so the loop has no name of its own to fall back to.
 	by := req.By
 	var removed provision.Removed
-	err := d.engine.dropBlock(ctx, d.kind, by, func(ctx context.Context) error {
+	err := d.engine.dropBlock(ctx, d.kind, by, req.Still, func(ctx context.Context) error {
 		// THE SEATS FIRST, while the block still holds the credentials their
 		// vendor authenticates with: turned off, revoked, and removed where
 		// asked, read from the ledger rather than the document so an account
@@ -96,31 +96,34 @@ func (d vendorDisconnect) Disconnect(
 		if err := d.engine.tearDownSeatAccess(ctx, d.kind, by, req.RemoveSeats); err != nil {
 			return err
 		}
+		// EACH STEP READS THE CONNECTION AS IT IS NOW, so one made since would
+		// be signed in to and taken apart.
+		if err := req.Still(ctx); err != nil {
+			return err
+		}
 		if d.pass == nil {
-			// No kind in this build reaches this (Slack's step is
-			// [slackTeardown]); kept so a kind added with a read-only pass
-			// still HAS a disconnector, or its intent sits on the row for
-			// ever.
+			// A kind whose pass only reads: it still HAS a disconnector, or
+			// its intent sits on the row for ever.
 			return nil
 		}
 		var err error
 		removed, err = d.pass.Teardown(ctx, setup.TeardownInput{
-			RemoveSeats: req.RemoveSeats, By: by,
+			RemoveSeats: req.RemoveSeats, By: by, Still: req.Still,
 		})
 		if err != nil {
 			return err
 		}
 		// Deleted here and in no vendor package: [Engine.forgetRemoved].
-		return d.engine.forgetRemoved(ctx, d.kind, removed, by)
+		return d.engine.forgetRemoved(ctx, d.kind, removed, by, req.Still)
 	})
 	return removed, err
 }
 
 // forgetRemoved deletes the sealed values whose accounts a teardown removed.
 //
-// The one writer of that deletion ([provision.TokenSink.Forget]), never a
-// vendor package: a credential left sealed keeps the tracker's identity
-// cache, keyed on the CREDENTIAL, on an account that is gone.
+// The one writer of that deletion ([refreshingSink.ForgetWhile]), never a
+// vendor package: a credential left sealed goes on resolving for an account that
+// is gone.
 //
 // Run before [Engine.dropBlock] drops the block, whose `${VAR}`s every name
 // came from. A failure, an unbuildable sink included (an engine without its
@@ -129,18 +132,18 @@ func (d vendorDisconnect) Disconnect(
 // credentials still sealed.
 func (e *Engine) forgetRemoved(
 	ctx context.Context, kind integration.Kind, removed provision.Removed,
-	by iam.Actor,
+	by iam.Actor, still func(context.Context) error,
 ) error {
 	names := removed.Secrets()
 	if len(names) == 0 {
 		return nil
 	}
-	sink, err := e.SetupSink(by)
+	seal, err := e.sealer(by)
 	if err != nil {
-		return fmt.Errorf("engine: %s teardown: %w", kind, err)
+		return err
 	}
-	if err := sink.Forget(ctx, names...); err != nil {
-		return fmt.Errorf("engine: %s teardown: %w", kind, err)
+	if err := seal.ForgetWhile(ctx, still, func(name string) bool { return slices.Contains(names, name) }); err != nil {
+		return err
 	}
 	log.InfoContext(ctx, "removed_credentials_deleted",
 		"integration", kind.String(), "accounts", removed.Handles(), "secrets", names)
@@ -148,10 +151,10 @@ func (e *Engine) forgetRemoved(
 }
 
 // dropBlock runs the third-party app step and then removes the block, in that
-// order, recording the removal as by's.
+// order, recording the removal as by's. still is [integration.TeardownRequest.Still].
 func (e *Engine) dropBlock(
 	ctx context.Context, kind integration.Kind, by iam.Actor,
-	vendor func(context.Context) error,
+	still, vendor func(context.Context) error,
 ) error {
 	// BOTH PRECONDITIONS BEFORE THE VENDOR IS TOUCHED. Each is something
 	// THIS NODE lacks, so each answers "not yet": the row is left alone, no
@@ -182,7 +185,8 @@ func (e *Engine) dropBlock(
 	// THE SETTINGS WILL REFUSE IT, and a teardown would have taken away what the
 	// products that rest on this connection sign in with.
 	if resting := e.Company().Config.RestOn(string(kind)); len(resting) > 0 {
-		return fmt.Errorf("%w: disconnect what rests on it first: %s", integration.ErrBlockNotRemoved, words.And(resting))
+		return fmt.Errorf("%w: disconnect what rests on it first: %s", integration.ErrBlockNotRemoved,
+			words.And(seataccess.KindNamesIn(e.Company().Config, resting)))
 	}
 	if uses := e.Company().Config.UsesOf(string(kind)); len(uses) > 0 {
 		return fmt.Errorf("%w: it is the company's %s: change %s first", integration.ErrBlockNotRemoved, uses[0].As, uses[0].Setting)
@@ -194,17 +198,18 @@ func (e *Engine) dropBlock(
 	// ErrDisconnectUnavailable on every tick for ever. As in
 	// `passConverger.Reconcile`.
 	if err := vendor(ctx); err != nil {
+		// NAMED HERE ALONE, for every step of it.
 		return fmt.Errorf("engine: %s teardown: %w", kind, err)
 	}
 	// THE BLOCK AND THE AGENTS ON THROUGH IT, in one revision: the document
 	// refuses agents turned on at an integration the company no longer has,
 	// so dropping the block alone could never finish while one was on.
-	seatsOff, err := writer.Disconnect(ctx, kind, "disconnect "+string(kind), by)
+	seatsOff, err := writer.Disconnect(ctx, kind, "disconnect "+string(kind), by, still)
 	if err != nil {
 		// The vendor work is durable, so a retry re-runs a teardown with
 		// nothing left to remove and tries the block again: every teardown
 		// is safe to repeat.
-		return fmt.Errorf("%w: remove the %s block: %w", integration.ErrBlockNotRemoved, kind, err)
+		return fmt.Errorf("remove the %s block: %w", kind, err)
 	}
 	if len(seatsOff) > 0 {
 		log.InfoContext(ctx, "disconnect_seats_turned_off",
@@ -226,12 +231,6 @@ func (e *Engine) disconnectors() map[integration.Kind]integration.Disconnector {
 			tearers[pass.Kind()] = tearer
 		}
 	}
-	// THE ONE STEP THAT IS NOT A PASS'S. Slack's pass removes nothing at
-	// Slack (a person deletes an app), so it is no Teardowner, yet every
-	// seat holds a sealed bot token and signing secret on the company
-	// document for a disconnect to remove. Registered by name, the only
-	// such entry.
-	tearers[integration.KindSlack] = slackTeardown{engine: e}
 	out := map[integration.Kind]integration.Disconnector{}
 	for _, kind := range integration.Kinds {
 		out[kind] = vendorDisconnect{engine: e, kind: kind, pass: tearers[kind]}

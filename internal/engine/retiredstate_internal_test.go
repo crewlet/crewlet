@@ -94,6 +94,16 @@ func TestANodeWhoseOwnPresenceSaysNothingYetSettlesARetiredState(t *testing.T) {
 	}
 }
 
+// blindPresence is a lease store that cannot list the presence leases.
+type blindPresence struct{ coord.Backend }
+
+func (b blindPresence) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
+	if class == coord.ClassNode {
+		return nil, errors.New("coordination timed out")
+	}
+	return b.Backend.ListLive(ctx, class)
+}
+
 // A FLEET THAT CANNOT BE READ SETTLES NOTHING: the error is the answer, and
 // the run keeps waiting.
 func TestAnUnreadableFleetSettlesNoParkedRun(t *testing.T) {
@@ -197,7 +207,7 @@ func TestAParkedRunIsSettledWhenItsItemEndsWhileItWaits(t *testing.T) {
 			Task: worklet.Task{Assignee: "ops", Status: worklet.StatusInProgress},
 			History: []worklet.HistoryEntry{{Kind: string(worklet.ChangeAssignee), At: after,
 				Fields: map[string]any{"assignee": map[string]any{"from": "app", "to": "ops"}}}}}}},
-		{name: "on another tracker", item: &types.WorkItem{Backend: types.WorkJira, ID: "10042"},
+		{name: "on another tracker", item: &types.WorkItem{Backend: "desk", ID: "10042"},
 			tasks: finished(worklet.StatusDone, after, "")},
 		{name: "on no item", tasks: finished(worklet.StatusDone, after, "")},
 		{name: "unreadable", item: worklet7, tasks: taskErr{errors.New("no copy serves")}, fails: true},

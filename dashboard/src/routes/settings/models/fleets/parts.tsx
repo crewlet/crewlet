@@ -27,6 +27,7 @@ import { DEFAULT_FLEET, fleetRef } from "~/lib/fleets.ts";
 import { listed } from "~/lib/format.ts";
 import { seatBadge } from "~/ui/SeatAvatar.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { Fleet, FleetAssignment, FleetMember, FleetsAnswer } from "~/protocol/fleets.ts";
 import type { ModelsData } from "../data.ts";
 import { HealthOneLine } from "../parts.tsx";
@@ -69,7 +70,10 @@ export function ServingFaces({
     const helper = HELPERS[h];
     if (helper) return { id: h, name: helper.name, kind: "agent", src: helper.mark };
     const s = data.seats.find((x) => x.handle === h);
-    return s ? { id: h, ...seatBadge(s.name || h, s.kind, s.avatar) } : { id: h, name: h };
+    if (s) return { id: h, ...seatBadge(s.name || h, s.kind, s.avatar) };
+    // ANOTHER HELPER, such as a check of agents' email, by the name in the engine's answer.
+    const other = data.fleets?.assignments.find((a) => a.kind === "helper" && a.subject === h);
+    return { id: h, name: other?.name ?? h };
   });
   const names = listed(members.map((m) => m.name));
   const said = unlisted > 0 ? `${names}, and ${unnamed(unlisted)}` : names;
@@ -279,13 +283,8 @@ export function RemoveMemberConfirm({
         });
       }}
       onClose={onClose}
-    >
-      {refused ? (
-        <Callout variant="danger" title="Not removed" live="polite">
-          {refused}
-        </Callout>
-      ) : null}
-    </ConfirmModal>
+      outcome={<Refused>{refused}</Refused>}
+    />
   );
 }
 
@@ -397,12 +396,7 @@ export function DeleteFleetConfirm({
       destructive
       onConfirm={remove}
       onClose={onClose}
-    >
-      {refused ? (
-        <Callout variant="danger" title="Not deleted" live="polite">
-          {refused}
-        </Callout>
-      ) : null}
-    </ConfirmModal>
+      outcome={<Refused>{refused}</Refused>}
+    />
   );
 }

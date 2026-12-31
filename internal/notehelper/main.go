@@ -196,7 +196,8 @@
 // (checkoutrepoconfig.go), or a start in a checkout (copilotstart.go:
 // checkout-start prints it if its config loads, copilot-held judges it mid-run,
 // copilot-untrust ends its trust; claudestart.go: claude-sign-in, claude-change,
-// claude-distrust, claude-plugins). It keeps what it handed in state/launched.json, for
+// claude-distrust, claude-plugins; claudelaunch.go: claude-launch, every start's).
+// It keeps what it handed in state/launched.json, for
 // copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
@@ -248,8 +249,7 @@
 // history too) to the run's text, every other line byte for byte, its line
 // count kept, by a rename over the file. A rollout recording none, which
 // resumed would hand the model no standing instructions at all, is refused, and
-// the run starts a session of its own, as Kimi Code's, Grok Build's and
-// Hermes's runners renew theirs or start fresh.
+// the run starts a session of its own.
 //
 // # The Codex bridge check
 //
@@ -276,13 +276,13 @@
 //
 // # A rollout a person's Codex compressed
 //
-// Codex 0.171.0 behind its local_thread_store_compression feature, a
-// person's own opt-in the runner leaves as it finds it, compresses at its
-// start each rollout untouched for 7 days to `<name>.zst` beside it, and
-// writes it plain again before appending to it. The gate's cut and renew,
-// the run's start in the rollout and every pack read the plain file before
-// Codex runs, so codex-materialize writes plain, first, every compressed
-// rollout of the thread under -sessions as Codex would ([materializeRollout]).
+// Codex 0.171.0 behind its local_thread_store_compression feature, a person's
+// opt-in left as it is, compresses at its start each rollout untouched for 7
+// days to `<name>.zst` beside it, and writes it plain again before appending
+// to it. The gate's cut and renew, the run's start in the rollout and every
+// pack read the plain file before Codex runs, so codex-materialize writes
+// plain, first, every compressed rollout of the thread under -sessions as
+// Codex would ([materializeRollout]).
 //
 // # Exit
 //
@@ -292,17 +292,18 @@
 // codex-renew where it renewed none, codex-sign-in, codex-bridge and
 // codex-resume where the run may not start or it cannot tell, codex-settle,
 // codex-end-work and codex-memories where they cannot tell what still runs,
-// copies-retake where it could not look, codex-hold and hermes-hold 3 where the
-// harness's server is gone with the work the run held or cannot be dialled or
-// joined, hold-stdio 1 where it cannot tell the plugin the run ends,
-// codex-materialize where a compressed rollout is left, agy-save where it wrote
-// no store, repo-config where it printed no trust. A route that refuses the
-// helper (401 or 404: its token no longer resolves, or no such route) ends only
-// what that route is for, logged: the notes route its polls, the skill route
-// its reports. -interrupt-once exits 0 once
-// it interrupted the turn in flight, 3 where none was, 1 where it cannot tell;
-// codex-alive 0 where a dial is taken, 3 where it is refused or the socket is
-// gone, 1 where it cannot tell. Errors go to stderr, the run's error stream.
+// copies-retake where it could not look, settings-back where it could not tell
+// (10 for a copy to change, 11 for one to go), muse-approved where Muse Code
+// saved no approval, codex-hold and hermes-hold 3 where the harness's server
+// is gone with the work the run held or takes no dial, hold-stdio 1 where it
+// cannot tell the plugin the run ends, codex-materialize where a compressed
+// rollout is left, agy-save where it wrote no store, repo-config where it
+// printed no trust. A route that refuses the helper (401 or 404: its token no
+// longer resolves, or no such route) ends only what that route is for, logged:
+// the notes route its polls, the skill route its reports. -interrupt-once
+// exits 0 once it interrupted the turn in flight, 3 where none was, 1 where it
+// cannot tell; codex-alive 0 where a dial is taken, 3 where it is refused or
+// the socket is gone, 1 where it cannot tell. Errors go to stderr.
 //
 // # Its builds
 //
@@ -310,10 +311,10 @@
 // release archives carry the builds beside the binary, the image under
 // /usr/local/share/crewlet, and the engine reads the one for a box's arch at
 // each launch (./helperbuild has the recipe, internal/sandbox/executor where
-// it looks). Beyond the standard library it links what #1818's ruling forbids
-// hand-rolling: golang.org/x/net/websocket, github.com/klauspost/compress/zstd
-// and gopkg.in/yaml.v3; and what runs a harness for the engine, which a box
-// with no network does here (boxrun.go).
+// it looks). Beyond the standard library it links what #1818 forbids
+// hand-rolling: golang.org/x/net/websocket, github.com/klauspost/compress/zstd,
+// gopkg.in/yaml.v3 and github.com/BurntSushi/toml, and boxrun.go's harness
+// run.
 package main
 
 import (
@@ -404,15 +405,25 @@ type flags struct {
 	// claude-memory's: the hook event it fires at, left its look before the run.
 	event string
 	// repo-config's: the harness whose config it digests, and a directory of
-	// the checkout.
+	// the checkout; settings-back's: the harness whose settings file it settles.
 	harness, dir string
+	// settings-back's: the start of the records' names of the file's runs, the mark that the
+	// home had none, the file as it stands, copied, and the file itself, beside kept,
+	// the home's own as held, home, the box's own, say, what to call the file, and out.
+	base, none, now, file string
+	// settings-kept's and settings-left's: the records of what every launch wrote there, and,
+	// settings-back's too, those of the box's own.
+	wrote, mine, half string
+	// muse-approved's: the plugin whose approval it takes from now into kept.
+	plugin string
 	// codex-settle's: read the run's sub-agents once rather than until none
-	// works, the lines of -rollout an earlier run wrote, and the file holding
-	// the threads it last found undelivered. once is codex-memories' too: look
-	// once rather than until the memory is written.
-	once        bool
-	after       int
-	undelivered string
+	// works, the lines of -rollout an earlier run wrote, the file keeping whose
+	// results the run's turns were handed, and the one for the brief of the turn that
+	// hands over more. after and handed are codex-hold's too, and once codex-memories':
+	// look once rather than until the memory is written.
+	once             bool
+	after            int
+	handed, followUp string
 	// codex-hold's, hermes-hold's and hold-stdio's: the variable holding the
 	// hold route, the record of its tries, where what the engine says is kept,
 	// the last of it the run's agent was given, the run's cap and the turns it
@@ -422,24 +433,31 @@ type flags struct {
 	holdEnv, tries, say  string
 	said, limit, turns   int
 	working, tells, deaf bool
-	// hermes-hold's: the file the runner's plugin says the run's state in.
+	// hermes-hold's: the file the runner's plugin says the run's state in; and agy's
+	// one-shots': the directory its hooks do ([agyState]).
 	state string
+	// agy-over's: how many commands agy runs, and whether to take the run's end.
+	shells int
+	take   bool
+	// agy-copies': the run directory, thread being the run's conversation.
+	run string
 	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
 	// route; the hook's limit in its harness, in seconds; the file naming the
 	// turn's beat; the file marked as the engine ends the run, and the
 	// harness's stdout, whose size the mark records ([markEnded]); the file
 	// naming the main record and its lines at the launch; the file marked
 	// while a Stop is in flight; the nonces the beat and the hook are named by
-	// ([procMark]); and where the run's requests are counted ([hookLeft]),
-	// agy's PreInvocation firings among them ([agyFired]), home the box's own.
+	// ([procMark]); and where the run's requests are counted ([capSteps]), home the
+	// box's own. log is grok-hook's, Grok's own, with stream and daemonStart
+	// ([grokNotices]).
 	holdFile                string
 	hookSeconds             int
 	beat, ended, report     string
 	pointer, asking         string
 	beatNonce, askingNonce  string
-	stream, children, fired string
+	stream, childLines      string
 	daemonStart, daemonLogs string
-	home                    string
+	home, log               string
 }
 
 // run is the whole program: the exit status for args, the environment

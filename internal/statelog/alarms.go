@@ -110,8 +110,8 @@ const (
 	// ObjectsHeadroomAlarmFraction is how little of the nats object bucket's
 	// byte reservation may remain before an operator is told: twice a log's,
 	// derived from [HeadroomAlarmFraction]: where the broker has no more room
-	// for it, the way out is `crewlet objects migrate --to s3`, which copies
-	// every file first. A full bucket refuses only uploads.
+	// for it, the way out is another store, where every file has to be copied
+	// first. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
 	// EmailSystemStoppedWindow is how long the alarm about a listed system's stopped
@@ -120,9 +120,9 @@ const (
 	EmailSystemStoppedWindow = 24 * time.Hour
 
 	// EmailSpaceAlarmFraction is how much of the room for the files of agents'
-	// emails may be used, or of the half that new writers have, before an operator
-	// is told: four fifths, as of the bucket ([ObjectsHeadroomAlarmFraction]),
-	// since what makes room is the same.
+	// emails may be used, or of the part of it that some of those who write have
+	// ([EmailSpace]), before an operator is told: four fifths, as of the bucket
+	// ([ObjectsHeadroomAlarmFraction]), since what makes room is the same.
 	EmailSpaceAlarmFraction = 1 - ObjectsHeadroomAlarmFraction
 
 	// EmailNotTakenAlarm is for how long nobody may reach the agents by email
@@ -130,6 +130,12 @@ const (
 	// asked every minute and are over soon after a restart, and other mail servers
 	// that came meanwhile come again within half an hour.
 	EmailNotTakenAlarm = 5 * time.Minute
+
+	// EmailMovingAlarm is the same while the company's mail servers hear different
+	// things of where the mail server's name leads. AN HOUR: a DNS server goes on
+	// saying an entry that was changed for as long as that allowed, which is no
+	// longer at most providers, and nobody can hurry it. Nobody has measured it.
+	EmailMovingAlarm = time.Hour
 
 	// EmailLateAlarm is for how long an email may wait for a step that a mail
 	// server could take before an operator is told: [DeferralGrace], which a
@@ -197,6 +203,11 @@ const (
 	// person is told. HALF AN HOUR: a copy of a full log of 100 GB takes a quarter of an hour on a gigabit link,
 	// and a server that restarts is back long before.
 	FleetSettingAlarmAfter = 30 * time.Minute
+
+	// FilesLeftAlarmAfter is how long past its time what the company's files left behind may still be there before a
+	// person is told what keeps them. TWENTY-SIX HOURS: an upload that began there right before that time counts as one
+	// under way for a day, and what holds the deletion up is looked at again every hour.
+	FilesLeftAlarmAfter = 26 * time.Hour
 
 	// PoolWaitAlarm is how long a caller may queue for a database connection
 	// before the pool is the problem: already half a dashboard query's budget.
@@ -350,6 +361,8 @@ const (
 	KindPoolStarved         Kind = "pool_starved"
 	KindCensusDrift         Kind = "census_drift"
 	KindObjectsMissing      Kind = "objects_missing"
+	KindObjectStoreShared   Kind = "object_store_shared"
+	KindFilesLeftBehind     Kind = "files_left_behind"
 
 	KindObjectsBucketNearCeiling Kind = "objects_bucket_near_ceiling"
 	KindEmailSpaceNearLimit      Kind = "email_space_near_limit"
@@ -423,9 +436,17 @@ const (
 	KindMCPToolsChanged      Kind = "mcp_tools_changed"
 
 	// The node kinds, each about ONE other node of the fleet ([PerEntryKinds]).
-	KindNodeGone    Kind = "node_gone"
-	KindNodeFailing Kind = "node_failing"
+	KindNodeGone         Kind = "node_gone"
+	KindNodeFailing      Kind = "node_failing"
+	KindNodeRemovalWaits Kind = "node_removal_waits"
 )
+
+// EmailSpace is how many bytes the files of some agents' emails take, and how many they may.
+// Whose says in words of whom they are, for whoever has only a part of the room.
+type EmailSpace struct {
+	Whose           string
+	Bytes, MaxBytes int64
+}
 
 // Reading is everything an alarm evaluation looks at, gathered once per tick.
 //
@@ -446,6 +467,10 @@ type Reading struct {
 	// long the checkpoint has been frozen while it owed work, whichever is
 	// larger. A log Stopped names is left out of it.
 	ApplyLag time.Duration
+	// ApplyLagUnread is that one of those logs could not be asked how far it goes, as while it has
+	// no leader: this node may be further behind than ApplyLag, so what stood goes on standing
+	// ([Unjudged]).
+	ApplyLagUnread bool
 
 	// Stopped is the stop one log's applier stays at until somebody acts
 	// ([Runner.Halted]), nil while it runs or its stop needs nobody. Per DOMAIN:
@@ -637,6 +662,19 @@ type Reading struct {
 	// gated record's reason: no threshold makes an unopenable file acceptable.
 	ObjectsMissing int
 
+	// ObjectsBeside is when another company's collector was last in the object
+	// store that this company's works in too, zero where none does: on the node
+	// that holds the collector's duty alone, as ObjectsMissing is.
+	ObjectsBeside time.Time
+
+	// FilesLeftFor is how long past its time what the company's files left in
+	// the broker's own bucket is still there, FilesLeftBytes how much it is, and
+	// FilesLeftWaits what keeps it: on the node that moves
+	// the files alone, zero where nothing is overdue.
+	FilesLeftFor   time.Duration
+	FilesLeftBytes int64
+	FilesLeftWaits string
+
 	// ObjectsBucketBytes is how many bytes the nats object bucket holds, and
 	// ObjectsBucketMaxBytes the reservation the broker holds it to, as the
 	// collector's duty holder last read them: zero on every other node and on a
@@ -644,39 +682,45 @@ type Reading struct {
 	// never "full".
 	ObjectsBucketBytes, ObjectsBucketMaxBytes int64
 
-	// EmailSpaceBytes is how many bytes the files of all emails take,
-	// EmailSpaceNewBytes those of new writers among them, and EmailSpaceMaxBytes
-	// what all may, new writers half of it. ...LargestBytes is what the largest
-	// takes and ...LargestOf the agent it is of, unless that has left. As the
-	// collector's duty holder last read them: zero on every other node and while
-	// the company's agents have no email.
-	EmailSpaceBytes, EmailSpaceNewBytes, EmailSpaceMaxBytes int64
-	EmailSpaceLargestBytes                                  int64
-	EmailSpaceLargestOf                                     string
+	// EmailSpace is how much room the files of agents' emails take: all of them
+	// first, and then those of each who have a part of the room together.
+	// ...LargestBytes is what the largest takes and ...LargestOf the agent it is
+	// of, unless that has left. As the collector's duty holder last read them:
+	// nothing on every other node and while the company's agents have no email.
+	EmailSpace             []EmailSpace
+	EmailSpaceLargestBytes int64
+	EmailSpaceLargestOf    string
 
 	// EmailLockOpen is what a process got past that opens emails on this mail
 	// server, and on which Linux, empty where every one is locked in.
 	EmailLockOpen string
 
-	// EmailShutFor is for how long none of the company's servers has taken email,
-	// though it is on, and EmailShutWhy what this one's tests say of that, or that no
-	// live node is a mail server, in whole sentences. EmailHiddenFor is for how long
-	// everybody who connected to this server's port for email came from an address
-	// inside a network, whom it turns away, and EmailHidden how many did. EmailShutFor
-	// is zero on a node that is no mail server while a live one is, and on a mail
-	// server that nobody meant to be one while a live one was meant.
+	// EmailShutFor is for how long none of the company's servers has taken email, or
+	// had room for a stranger's, though it is on, and EmailShutWhy what this one's
+	// tests say of that, or that no live node is a mail server, in whole sentences.
+	// A server that the mail server's name has left takes none, whatever its door does.
+	// EmailHiddenFor is for how long this server has turned away whoever came, since
+	// nobody can tell who that is, EmailHidden how many that were and EmailHiddenWhy
+	// what hides them.
+	// EmailShutFor is zero on a node that is no mail server while a live one is, and on
+	// a mail server that the name doesn't lead to while it leads to another live one,
+	// unless that one has heard otherwise itself for [EmailMovingAlarm].
 	EmailShutFor   time.Duration
 	EmailShutWhy   string
 	EmailHiddenFor time.Duration
 	EmailHidden    int
+	EmailHiddenWhy string
 
 	// EmailHeldBack is why this mail server sends none of the agents' emails
-	// though it takes what comes in, in whole sentences, and empty where it
-	// sends. EmailLateStep is the step that an email has waited longest for of
-	// those that this server could take: "agents", "checks" or "deliveries".
+	// though it works on them, in whole sentences, and empty where it sends or
+	// the mail server's name leads to another live one, which is to send them.
+	// EmailLateStep is the step that an email has waited longest for of those
+	// that this server could take: "agents", "checks" or "deliveries".
 	// EmailLateFor is how long, EmailLateCount how many wait for that step and
 	// EmailLateWhy what keeps the server from it, empty where it knows nothing.
-	// All of them are zero on a node that is no mail server at work.
+	// Where no server works on emails, the mail servers that are meant to say
+	// what is late, and which of their tests keeps them from it. All of them
+	// are zero on every other node.
 	EmailHeldBack               string
 	EmailLateStep, EmailLateWhy string
 	EmailLateFor                time.Duration
@@ -738,7 +782,8 @@ type Reading struct {
 	// messages of than another member, as internal/shortcopy judged it;
 	// ShortCopyStream the one missing the most, ShortCopyMissing how many,
 	// ShortCopyMember who holds them, ShortCopyWhole every member known to hold the
-	// stream whole, ShortCopyFor how long it has stood, ShortCopyRefill where its
+	// stream whole, ShortCopyAlike those whose copies are alike where none counts as whole yet,
+	// ShortCopyFor how long it has stood, ShortCopyRefill where its
 	// refill stands, where it says, and ShortCopyHalt how the sentence goes on that says
 	// the stream takes no writes now. Zero where there is none.
 	ShortCopies      int
@@ -746,6 +791,7 @@ type Reading struct {
 	ShortCopyMember  string
 	ShortCopyMissing uint64
 	ShortCopyWhole   []string
+	ShortCopyAlike   []string
 	ShortCopyFor     time.Duration
 	ShortCopyRefill  string
 	ShortCopyHalt    string
@@ -915,6 +961,9 @@ type Reading struct {
 	CodeChecksBacklogMore   bool
 	CodeChecksBacklogOldest time.Duration
 	CodeChecksBacklogCheck  string
+	// CodeChecksUnread is that nobody could count them, as while the code log has no leader: what
+	// stood goes on standing ([Unjudged]).
+	CodeChecksUnread bool
 
 	// CodeMergeRateOver is how many merge queues this node is the home of were
 	// asked to land more changes within CodeMergeRateWindow (internal/gitlet's
@@ -1003,6 +1052,12 @@ type Reading struct {
 	// every data node.
 	Nodes   []NodeCondition
 	NodesAt time.Time
+
+	// NodeRemovals is each node that somebody removed, or took back, and that waits for somebody, and
+	// NodeRemovalsAt the instant they were gathered. A zero one could not tell, and evaluates no alarm of them. Read
+	// from the fleet's record of its removals, so that it too reads the same on every data node.
+	NodeRemovals   []NodeRemovalCondition
+	NodeRemovalsAt time.Time
 }
 
 // FeedDeadLetter is one dead letter as the alarm reads it: a record a log's wake
@@ -1024,6 +1079,9 @@ type FleetSettingWaits struct {
 	Streams, Done int
 	For           time.Duration
 	Waits         string
+	// Files is whether it says where the company's files are to be, which no stream has: Want is the store, and For how long they haven't
+	// come any nearer to it.
+	Files bool
 }
 
 // FleetSettingNotSet is one that a node's own file gives, nobody has set for the fleet, and the streams don't have:
@@ -1032,6 +1090,8 @@ type FleetSettingNotSet struct {
 	Path, File, Has string
 	With, Streams   int
 	Set             string
+	// Files is whether it says where the company's files are: File is the store that the node's file names, and Has the one that they are in.
+	Files bool
 }
 
 // FeedOutage is one change feed that holds no consumer.
@@ -1310,6 +1370,9 @@ type rule struct {
 	// standing: a wider condition than fires, so a reading hovering at the
 	// raise threshold does not flap.
 	stays func(Reading) (string, bool)
+	// unread, where set, reports that what a node-wide condition is judged by could not be read,
+	// so an alarm that is up stands ([Unjudged]).
+	unread func(Reading) bool
 	// remedy is what an operator does about it.
 	remedy string
 	// onNode, where set, ends an alarm's remedy with figures of the node it
@@ -1325,6 +1388,9 @@ type rule struct {
 	// against what the report raises per log by a test in both directions: a
 	// flag nothing checked would be the second opinion the table prevents.
 	perLog bool
+	// ofStream marks one of those judged by what the log's stream says: unread, it says
+	// nothing, and what stood on that log stands ([ReportInputs.unheard]).
+	ofStream bool
 	// each marks a condition about one of a [family], evaluated once for each of
 	// them and listed under the kind's one alarm ([Alarm.Entries]). fires is
 	// unused.
@@ -1377,6 +1443,7 @@ var table = []rule{
 			return fmt.Sprintf("this node is %s behind the log", spoken(r.ApplyLag)),
 				r.ApplyLag > StallGrace
 		},
+		unread: func(r Reading) bool { return r.ApplyLagUnread },
 		remedy: "Check this node's applier: `crewlet retention status` names the " +
 			"domain and its position. A node that is behind keeps the seats it " +
 			"holds and claims no new ones. Only if its position stops moving for " +
@@ -1439,7 +1506,7 @@ var table = []rule{
 			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
 			"if its own rows end within that log and `log_stopped` does not name that log " +
 			"there: stop the other node, " + MoveAside + " and start it " +
-			"again, which gives up what only its rows hold. Otherwise the command refuses there, and `-force` gives up what only " +
+			"again, which gives up what only its rows hold. " + AsksOnce + ". Otherwise the command refuses there, and `-force` gives up what only " +
 			"the other node holds. Only the usage days are re-anchored on each data " +
 			"node, as their line says. To give up a node's newer rows, while " +
 			"another data node still serves the log, stop it, " + MoveAside +
@@ -1481,7 +1548,8 @@ var table = []rule{
 		title: "A data log is almost full",
 		person: "A data log is close to its size limit, and once full it refuses new changes. " +
 			"Raise its limit or unblock its cleanup.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if r.HeadroomFraction == nil {
 				return "", false
@@ -1496,8 +1564,8 @@ var table = []rule{
 			"advancing (`crewlet retention status` names the term holding it). " +
 			"A full log refuses writes; it does not drop records. On a log " +
 			"that claims identity the top of the ceiling is kept for gate " +
-			"records, so if the term is a node that is gone, `crewlet " +
-			"retention evict` still lands and unpins the trim.",
+			"records, so if the term is a node that is gone for good, removing " +
+			"it (`crewlet fleet remove`) still unpins the trim.",
 	},
 	{
 		// The forward-looking half of the headroom alarm, with a different
@@ -1511,7 +1579,8 @@ var table = []rule{
 		person: "At its current rate a data log fills before its cleanup may remove anything, " +
 			"and then refuses new changes. " +
 			"Raise its size limit.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if r.LogBytesPerDay == nil || r.LogMaxBytes == 0 || r.ReplayWindow <= 0 {
 				return "", false
@@ -1586,7 +1655,8 @@ var table = []rule{
 		title: "Log cleanup is stuck",
 		person: "A data log's cleanup has stalled, so the log keeps growing toward its size limit. " +
 			"Fix what is holding it.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if detail, stuck := r.TrimStuck.said(); stuck {
 				return detail, true
@@ -1814,11 +1884,12 @@ var table = []rule{
 		},
 		remedy: "Each entry is a wake nobody has had; `crewlet feeds dead-letters` " +
 			"lists them by id, each with its record and why no node read it. Bring a " +
-			"node that can read the records up — the build they need, or the keyring: " +
-			"a key in `secrets.keys` on every node and a restart — and the first node " +
+			"node that can read the records up — the build they need, or the key: a node " +
+			"without it names in its warning `fleet_key_shut` what its `secrets.keys` " +
+			"needs — and the first node " +
 			"whose feed starts able to read an entry derives its wake, once, and drops " +
 			"the entry. A record no build reads needs a build that fixes it. An entry no " +
-			"node will ever read, such as one sealed under a key retired from every node, " +
+			"node will ever read, such as one under a key that the fleet lost, " +
 			"is given up with `crewlet feeds discard <id> -confirm <id>`, its wake lost for good " +
 			"(`crewlet.tracker.feed.dead_letter_discarded`). An entry nothing replays " +
 			"or discards expires after `stream.event_retention_hours` and its wake is " +
@@ -1963,7 +2034,8 @@ var table = []rule{
 		person: "A data log handles more than twice the reads it was sized for, " +
 			"so its size limit may be too small. " +
 			"Resize that log.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			// A declared zero fires on the first barrier: such a log was sized
 			// with no barrier bytes, so any is a reader nobody counted.
@@ -2002,6 +2074,37 @@ var table = []rule{
 			"status` names them, and what was found of each.",
 	},
 	{
+		kind:  KindObjectStoreShared,
+		title: "Another company uses your file storage",
+		person: "Another Crewlet company, or a copy of this one, keeps its files in the same place. " +
+			"Give one of them a place of its own.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("another company's collector works in this company's object store, and was last there at %s",
+				r.ObjectsBeside.UTC().Format(time.RFC3339)), !r.ObjectsBeside.IsZero()
+		},
+		remedy: "Meanwhile neither deletes anything there, since a file that one of them doesn't know may be the other's, and " +
+			"what nothing uses any more is kept. Find out which company it is: one whose `store.objects.s3` names the same " +
+			"bucket and prefix, or one that was started from a copy of this one's disks. Have one of the two keep its files in a " +
+			"bucket or a prefix of its own, with `crewlet fleet set`, which moves them there while it works. Delete nothing from " +
+			"the old place by hand: thirty days after that one was last there, the other removes what it left (see " +
+			"docs/concepts/object-store.md).",
+	},
+	{
+		kind:  KindFilesLeftBehind,
+		title: "Old copies of moved files can't be deleted",
+		person: "Your files were moved, but their old copies still take up space on your servers. " +
+			"Clear what keeps them from being deleted.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("what the company's files left in the broker's own bucket (%s) is still there, %s past its time: %s",
+				BytesSaid(r.FilesLeftBytes), spoken(r.FilesLeftFor), r.FilesLeftWaits), r.FilesLeftFor >= FilesLeftAlarmAfter
+		},
+		remedy: "No file waits for it, and Crewlet deletes it by itself within an hour of nothing keeping it there. Where " +
+			"the alarm names what isn't the company's, take that out of the bucket, such as with `nats object rm " +
+			"crewlet_files <name>`. Where only a newer build can read what is there, upgrade the servers. `crewlet fleet " +
+			"settings` shows how much is left and what keeps it. See docs/concepts/object-store.md, Moving the files to a " +
+			"bucket.",
+	},
+	{
 		kind:  KindObjectsBucketNearCeiling,
 		title: "File storage is almost full",
 		person: "Uploads will be refused once file storage is full. " +
@@ -2016,8 +2119,8 @@ var table = []rule{
 		// (natsobj.FullRemedy).
 		remedy: "Once the bucket is full every upload is refused. Give it more room with " +
 			"`crewlet fleet set store.objects.nats_max_bytes=<size>`, while the company works: " +
-			"`-check` says beforehand whether the broker has it. Or move the files to an S3-compatible bucket with `crewlet " +
-			"objects migrate -to s3` (see docs/concepts/object-store.md), or let the collector " +
+			"`-check` says beforehand whether the broker has it. Or move the files to an S3-compatible bucket, likewise with " +
+			"`crewlet fleet set store.objects.backend=s3 …` (see docs/concepts/object-store.md), or let the collector " +
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
 	},
 	{
@@ -2026,48 +2129,54 @@ var table = []rule{
 		person: "Once it is full, whoever writes to an agent has to try again later. " +
 			"Give file storage more room.",
 		fires: func(r Reading) (string, bool) {
-			used := EmailSpaceAlarmFraction * float64(r.EmailSpaceMaxBytes)
-			detail := fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
-				"writers %s of their half; the largest takes %s", BytesSaid(r.EmailSpaceBytes),
-				BytesSaid(r.EmailSpaceMaxBytes), BytesSaid(r.EmailSpaceNewBytes), BytesSaid(r.EmailSpaceLargestBytes))
+			detail, full := "", false
+			for i, s := range r.EmailSpace {
+				of := "the files of agents' emails take %s of the %s they may"
+				if i > 0 {
+					of = ", those of " + s.Whose + " %s of %s"
+				}
+				detail += fmt.Sprintf(of, BytesSaid(s.Bytes), BytesSaid(s.MaxBytes))
+				full = full || s.MaxBytes > 0 && float64(s.Bytes) >= EmailSpaceAlarmFraction*float64(s.MaxBytes)
+			}
+			detail += "; the largest takes " + BytesSaid(r.EmailSpaceLargestBytes)
 			if r.EmailSpaceLargestOf != "" {
 				detail += " and is an email of " + r.EmailSpaceLargestOf
 			}
-			return detail, r.EmailSpaceMaxBytes > 0 &&
-				(float64(r.EmailSpaceBytes) >= used || float64(r.EmailSpaceNewBytes) >= used/2)
+			return detail, full
 		},
 		remedy: "Once the room is full every new email is answered with \"try again later\", and an agent " +
-			"cannot save an answer; past their half, new writers are. The room is a fifth of the file " +
+			"cannot save an answer. Where outsiders have used up their part of it, or writers no agent has " +
+			"answered yet theirs, that is so for them alone. The room is a fifth of the file " +
 			"store. Give that more with `crewlet fleet set store.objects.nats_max_bytes=<size>`, while the " +
 			"company works, or have whatever runs the engine raise the company's `max_storage_bytes` " +
 			"where that is less. On an S3-compatible " +
 			"bucket without that limit the room is 10 GiB, and a limit sets it (see docs/concepts/email.md). " +
 			"Nothing is deleted to make room: an email goes a year after it came, and one that reached " +
-			"nobody after thirty days. `crewlet email list -largest` shows which emails take the most, and " +
+			"nobody after 37 days. `crewlet email list -largest` shows which emails take the most, and " +
 			"`crewlet email erase` gives room back at once.",
 	},
 	{
 		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
 		kind:  KindEmailNotTaken,
-		title: "Your agents get no email",
-		person: "People who write to your agents get no answer, because no server takes their emails. " +
+		title: "Emails to your agents don't arrive",
+		person: "People who write to your agents get no answer for now, because their emails don't arrive. " +
 			"Do what the details say.",
 		fires: func(r Reading) (string, bool) {
 			if r.EmailShutFor > EmailNotTakenAlarm {
-				return fmt.Sprintf("no server has taken an email for the agents for %s, though email is on. %s",
+				return fmt.Sprintf("emails to the agents have not come in for %s, though email is on. %s",
 					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
 			}
-			return fmt.Sprintf("everybody who connected to this mail server for %s, %d in all, came from an address "+
-				"inside a network and was turned away: something in front of it hides who they are",
-				spoken(r.EmailHiddenFor), r.EmailHidden), r.EmailHiddenFor > EmailNotTakenAlarm
+			return fmt.Sprintf("this mail server has turned %d connection(s) away for %s, since nobody can tell whose they are. %s",
+				r.EmailHidden, spoken(r.EmailHiddenFor), r.EmailHiddenWhy), r.EmailHiddenFor > EmailNotTakenAlarm
 		},
-		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
-			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
-			"each server found and what to do about it. Where it is hidden who connects, have the load " +
-			"balancer or the router hand connections on with the address they came from: without that " +
-			"nobody can tell who sent an email, so none is taken. A program of your own that only looks " +
-			"whether the port is open counts too, until the first mail server comes, and needs nothing done " +
-			"(see docs/concepts/email.md).",
+		remedy: "An email that your servers didn't take isn't lost yet: other mail servers keep it and come again, for a " +
+			"day or more, before they tell its writer that it didn't arrive. Where the mail server's name leads to a " +
+			"server that isn't yours, that one decides what becomes of it. `crewlet email status` says what each " +
+			"test of each server found and what to do about it. Where it is hidden who connects nobody can tell who " +
+			"sent an email, so none is taken: have the load balancer or the router hand connections on with " +
+			"the address they came from. One that can't do that has to say it in the PROXY protocol, and " +
+			"its address has to stand in the server's `mail.trusted_proxies`: turn on whichever of the two " +
+			"is missing (see docs/concepts/email.md).",
 	},
 	{
 		// What got past is the kernel's fault or somebody's who changed this machine, and
@@ -2110,13 +2219,15 @@ var table = []rule{
 			return fmt.Sprintf("%d email(s) of the company wait %s, the first of them for %s. %s",
 				r.EmailLateCount, step, spoken(r.EmailLateFor), why), r.EmailLateFor > EmailLateAlarm
 		},
-		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended, and " +
-			"whoever has no answer a day after they wrote gets a fixed sentence, as soon as one of the " +
-			"company's mail servers may send. A server whose address or DNS " +
-			"entries don't fit sends nothing, and the company's other mail servers go on: `crewlet email " +
-			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
-			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +
-			"another one. For anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
+		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended. An " +
+			"answer that a check has let leave is kept however long that takes, and after more than a day " +
+			"it is checked once more before it goes. Whoever has none a day after they wrote, or one that " +
+			"nobody can read, gets a fixed sentence. A server whose address or DNS " +
+			"entries don't fit sends nothing. Nor does one that no DNS server answers, unless it sends " +
+			"through a relay. The company's other mail servers go on: `crewlet email status` says what each " +
+			"test found and what to do. A checking model that can't be asked holds up every email that an " +
+			"agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names another one. For " +
+			"anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
 	},
 	{
 		// ONE IS ENOUGH: nobody at a system reads a refusal, so whoever runs the company is the
@@ -2170,7 +2281,7 @@ var table = []rule{
 		remedy: "The `harness_memory_still_waits` and `harness_memory_passed_over` lines name each seat and " +
 			"why. An upgrade left unfinished: finish it, since nothing is applied while a node reads " +
 			"records older than these. A key it is sealed under that no node holds, which this alarm " +
-			"names: put it back in `secrets.keys`, the same on every node. An executor log that refuses " +
+			"names: the nodes' warning `fleet_key_shut` says what their `secrets.keys` need. An executor log that refuses " +
 			"writes has an alarm of its own. What waits is applied within a quarter of an hour once it can " +
 			"be. Until then what its seat learns next waits behind it, except behind what is over a day old " +
 			"and no live node was found able to open for an hour: past the seat's or the company's bound a " +
@@ -2299,6 +2410,8 @@ var table = []rule{
 				"%s, for %s", r.ShortCopies, lacks, spoken(r.ShortCopyFor))
 			if len(r.ShortCopyWhole) > 0 {
 				says += "; held whole by " + words.And(r.ShortCopyWhole)
+			} else if len(r.ShortCopyAlike) > 1 {
+				says += "; the copies of " + words.And(r.ShortCopyAlike) + " are alike, and count as whole once none is short any more"
 			}
 			if r.ShortCopyRefill != "" {
 				says += "; " + r.ShortCopyRefill
@@ -2471,7 +2584,7 @@ var table = []rule{
 			"step downloads from, a node a rolling upgrade has yet to reach, or the node that keeps the box or has yet " +
 			"to keep it. A node that went silent is waited for until host_grace_seconds are over, which the detail " +
 			"counts down. Where that node runs and doesn't answer, check the network between the two and restart it; where its engine doesn't " +
-			"start, its log says why. Stopped (`crewlet fleet stop`), or evicted (`crewlet retention evict`), it is " +
+			"start, its log says why. Stopped (`crewlet fleet stop`), or removed (`crewlet fleet remove`), it is " +
 			"waited for no longer and the turn starts in a new box. The node looks again every five " +
 			"minutes at most, spending no delivery, and the turn runs once all of it answers. The " +
 			"wait ends once the box is almost seven days old. See docs/concepts/code-sandbox.md, A restore that fails " +
@@ -2594,7 +2707,10 @@ var table = []rule{
 				if s.For >= FleetSettingAlarmAfter {
 					text := fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of them for %s", s.Done, s.Streams,
 						s.Want, s.Path, spoken(s.For))
-					if s.Streams == 1 {
+					switch {
+					case s.Files:
+						text = fmt.Sprintf("the company's files are to be in %s, and for %s they haven't come any nearer", s.Want, spoken(s.For))
+					case s.Streams == 1:
 						text = fmt.Sprintf("%s asks for %s, and for %s its stream hasn't come to it", s.Path, s.Want, spoken(s.For))
 					}
 					said = append(said, text+prefixed(": ", s.Waits))
@@ -2605,8 +2721,11 @@ var table = []rule{
 		remedy: "Crewlet goes on trying by itself, and the streams work with what they have. Where the alarm names " +
 			"a server that is away, start it, or take it out of the fleet for good. Where it names one that has too " +
 			"little room, give the volume under that server's stream.store_dir more, or raise its " +
-			"stream.store_max_bytes. To take the change back, set what the streams had before, " +
-			"such as `crewlet fleet set stream.replicas=1`. `crewlet fleet settings` shows how far each setting " +
+			"stream.store_max_bytes. Where the broker has fewer servers than each stream is to have copies, add one, " +
+			"or have as many copies as there are servers, such as `crewlet fleet set stream.replicas=2`. Where it is the " +
+			"company's files that wait, a server that can't use their store says why, and nothing goes there before " +
+			"all of them can; a file that no store gives back whole is to be restored, uploaded again or deleted. To " +
+			"take a change back, set what was there before. `crewlet fleet settings` shows how far each setting " +
 			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
 	},
 	{
@@ -2626,13 +2745,19 @@ var table = []rule{
 				}
 				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %s %s: `crewlet fleet set %s` sets it "+
 					"for %s", s.File, s.Path, have, s.Has, s.Set, whom)
+				if s.Files {
+					said[i] = fmt.Sprintf("this node's settings file names %s for the company's files, and they are in %s: `crewlet fleet "+
+						"set %s` moves them there", s.File, s.Has, s.Set)
+				}
 			}
 			return strings.Join(said, "; "), len(said) > 0
 		},
 		remedy: "What a node's file gives here is what a stream is made with, and counts for none that is there. " +
 			"Run the command that the alarm names, and the fleet brings every stream to it while the company " +
-			"works; or take the setting out of the file, where the streams are to stay as they are. See " +
-			"docs/guides/node-settings.md, Settings of the whole fleet.",
+			"works; or take the setting out of the file, where the streams are to stay as they are. Where it is " +
+			"the store of the company's files, keep its two credentials under the names in the command first, or " +
+			"under others that you name there (`crewlet secrets set`). See docs/guides/node-settings.md, Settings of " +
+			"the whole fleet.",
 	},
 	{
 		// The threshold is the node's own budget, measured: the number that
@@ -2810,6 +2935,7 @@ var table = []rule{
 					count, r.CodeChecksBacklogCheck, spoken(r.CodeChecksBacklogOldest)),
 				r.CodeChecksBacklog > 0
 		},
+		unread: func(r Reading) bool { return r.CodeChecksUnread },
 		remedy: "A queued attempt waits for a Gitlet node that runs checks to " +
 			"claim it, so the backlog is no Gitlet node claiming: the fleet's Gitlet " +
 			"nodes gone, stopped or failing their checks' boxes, none setting " +
@@ -2908,7 +3034,7 @@ var table = []rule{
 			return AlarmEntry{Detail: expiryDetail(m, left), Since: m.ExpiresAt.Add(-CredentialNoticeDays * day)},
 				!m.ExpiresAt.IsZero() && left <= CredentialNoticeDays*day && left > CredentialWarningDays*day
 		}),
-		remedy: modelRemedy("Rotate the credential before it expires: Settings › Models & Fleets › the " +
+		remedy: modelRemedy("Rotate the credential before it expires: " + words.ModelsPage + " › the " +
 			"entry › Rotate tests the new value before it replaces the old one, and the " +
 			"models that read it switch to it at once."),
 	},
@@ -2923,7 +3049,7 @@ var table = []rule{
 			return AlarmEntry{Detail: expiryDetail(m, left), Since: m.ExpiresAt.Add(-CredentialWarningDays * day)},
 				!m.ExpiresAt.IsZero() && left <= CredentialWarningDays*day && left > 0
 		}),
-		remedy: modelRemedy("Rotate the credential now: Settings › Models & Fleets › the entry › " +
+		remedy: modelRemedy("Rotate the credential now: " + words.ModelsPage + " › the entry › " +
 			"Rotate. Once it expires every seat on the model is refused."),
 	},
 	{
@@ -2951,7 +3077,7 @@ var table = []rule{
 			}
 			return AlarmEntry{}, false
 		}),
-		remedy: modelRemedy("Give the model a credential that signs in: Settings › Models & Fleets › " +
+		remedy: modelRemedy("Give the model a credential that signs in: " + words.ModelsPage + " › " +
 			"the entry › Rotate for a token or a key, or sign the harness in on each node " +
 			"the alarm names (`crewlet llm login <key>`) for a host login. Every call on it is refused " +
 			"until then, and its seats fall back to the next entry in their chain if " +
@@ -2973,8 +3099,8 @@ var table = []rule{
 		}),
 		remedy: modelRemedy("Nothing, if the plan's limit is expected: the engine reads the " +
 			"plan's status on its own and brings the model back when the plan resets or is " +
-			"raised, and its seats fall back meanwhile. To check now, Settings › Models & " +
-			"Fleets › the entry › Retry reads the plan (or asks the vendor once where the plan " +
+			"raised, and its seats fall back meanwhile. To check now, " + words.ModelsPage +
+			" › the entry › Retry reads the plan (or asks the vendor once where the plan " +
 			"cannot be read), and Clear stops every node sitting it out."),
 	},
 	{
@@ -2996,7 +3122,7 @@ var table = []rule{
 		}),
 		remedy: modelRemedy("Seats are not working. Add a fallback entry to their chain " +
 			"(a model on another sign-in), raise the plan, or wait for the reset the " +
-			"vendor named; Settings › Models & Fleets › the entry › Retry reads the plan now."),
+			"vendor named; " + words.ModelsPage + " › the entry › Retry reads the plan now."),
 	},
 	{
 		// A mirror not brought level for longer than its own refresh promise (the
@@ -3094,9 +3220,9 @@ var table = []rule{
 			"(`disk_full`), mounted read-only (`disk_read_only`) or failing to " +
 			"read or write (`disk_failed`) is the host's: make room on it, " +
 			"remount it read-write or replace it. A process at its limit of " +
-			"open files (`open_files_exhausted`) needs the limit raised. Nodes " +
-			"holding different keys (`fleet_keys_differ`) need the same " +
-			"`secrets.keys` on every node, and nodes running different builds " +
+			"open files (`open_files_exhausted`) needs the limit raised. A node " +
+			"without one of the fleet's keys (`fleet_keys_differ`) names in its warning " +
+			"`fleet_key_shut` what its `secrets.keys` needs, and nodes running different builds " +
 			"(`fleet_builds_differ`) need the upgrade finished. The run waits " +
 			"rather than ends, so the review of its finished job is not thrown " +
 			"away: the next attempt after the fix resumes it, and the alarm " +
@@ -3168,8 +3294,8 @@ var table = []rule{
 				"provisioning pass mints%s", s.Server, spoken(now.Sub(s.WaitingSince)), noted(s.Wait)),
 				Since: s.WaitingSince, Seat: s.Wait.Seat}, true
 		}),
-		remedy: mcpRemedy("Open the integration that mints the agent's credential (Settings › " +
-			"Integrations): its last pass says what it is waiting for. The instance starts " +
+		remedy: mcpRemedy("Open the integration that mints the agent's credential (" +
+			words.IntegrationsPage + "): its last pass says what it is waiting for. The instance starts " +
 			"once the credential is sealed and reaches its node; until then that agent is " +
 			"offered none of the server's tools."),
 	},
@@ -3318,9 +3444,8 @@ var table = []rule{
 		remedy: "Look at the node's machine: whether it is on and reaches the others, whether what " +
 			"runs the engine there has given up on starting it, and what the engine's own log " +
 			"there says last. Once it runs again it catches up by itself. If it isn't coming " +
-			"back, remove it for good: " +
-			"`crewlet fleet broker remove` where the message broker counts it as a member, then " +
-			"`crewlet retention evict`, which lets every log go of what it keeps for the node.",
+			"back, have the others do without it for good with `crewlet fleet remove`: the message " +
+			"broker counts it no more then, and every log lets go of what it keeps for the node.",
 	},
 	{
 		kind:  KindNodeFailing,
@@ -3337,6 +3462,25 @@ var table = []rule{
 			"`stream.tracker_retention.rejoin_window` if it takes that long. Once what is wrong " +
 			"is put right, `crewlet fleet start` has the engine started at once instead of at " +
 			"its next try.",
+	},
+	{
+		kind:  KindNodeRemovalWaits,
+		title: "A server can't leave or come back",
+		person: "The company works on, but a server that was removed, or taken back, gets no further until somebody helps. " +
+			"Its details say what to do.",
+		each: removals.each(func(n NodeRemovalCondition, _ time.Time) (AlarmEntry, bool) {
+			return AlarmEntry{Detail: n.said(), Since: n.Since}, n.waits()
+		}),
+		remedy: "Crewlet goes on by itself as soon as what the line names is there. A server that is away or " +
+			"stopped: start it, or remove that one first. The server itself, where it is down and it alone may have " +
+			"something: start it, so that the others can be given that. One that runs and asks about more than a log " +
+			"holds: re-anchor that log on it, or stop it to go without that. A removal that nobody has taken on: put " +
+			"right what it names there, or add a server if the company already has several or an external broker. " +
+			"If the server that was removed is lost for good, `crewlet fleet remove " +
+			"<node> -without-copies` says what was there alone, and goes on without that once `-confirm <node>` is " +
+			"added. A role that no other server has: give one that role, or go on without it in the same way with " +
+			"`-without-roles`. `crewlet fleet readmit <node>` takes the removal back, and `crewlet fleet removals` " +
+			"shows how far each has come. See docs/guides/fleet.md, Removing a node.",
 	},
 }
 
@@ -3506,7 +3650,7 @@ const day = 24 * time.Hour
 // modelRemedy is a model alarm's remedy, ending with the two places a person
 // reads the entry from: the page and the doctor.
 func modelRemedy(what string) string {
-	return what + " Settings › Models & Fleets names the entry, and `crewlet llm doctor <key>` " +
+	return what + " " + words.ModelsPage + " names the entry, and `crewlet llm doctor <key>` " +
 		"checks it end to end on a node."
 }
 
@@ -3739,21 +3883,27 @@ func (rule rule) alarm(r Reading, detail string) Alarm {
 	return Alarm{Kind: rule.kind, Title: rule.title, Person: rule.person, Detail: detail, Remedy: remedy}
 }
 
-// AlarmRef names the instances of a per-entry kind an evaluation could not
-// judge: one entry's, or every entry's where Entry is empty.
+// AlarmRef names the instances of a kind an evaluation could not judge: of a
+// per-entry one an entry's, or every entry's where Entry is empty; of a per-log
+// one Domain's log's.
 type AlarmRef struct {
-	Kind  Kind
-	Entry string
+	Kind   Kind
+	Entry  string
+	Domain string
 }
 
-// Unjudged is every per-entry instance r cannot judge, which [Tracker.Observe]
-// keeps as it stands rather than clearing: a kind whose rows r did not gather
-// at all, and a row a rule cannot read ([MCPServerCondition.ChangesUnread]) or
-// not judge yet ([NodeCondition.unheard]). A source unread at a boot or a stop
-// is not a condition cleared, so a standing alarm is not raised again after it.
+// Unjudged is every instance r cannot judge, which [Tracker.Observe] keeps as it
+// stands rather than clearing: a kind whose rows r did not gather at all, a row a
+// rule cannot read ([MCPServerCondition.ChangesUnread]) or not judge yet
+// ([NodeCondition.unheard]), and a node-wide condition whose figures nobody could
+// read ([Reading.ApplyLagUnread]). A source unread, at a boot or a stop too, is
+// not a condition cleared, so a standing alarm is not raised again after it.
 func Unjudged(r Reading) []AlarmRef {
 	var out []AlarmRef
 	for _, rule := range table {
+		if rule.unread != nil && rule.unread(r) {
+			out = append(out, AlarmRef{Kind: rule.kind})
+		}
 		if rule.each == nil {
 			continue
 		}

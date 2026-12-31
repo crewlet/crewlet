@@ -17,20 +17,12 @@ import (
 
 // A REFUSED CREDENTIAL IS NOT A WAIT.
 //
-// Every pass failure used to fold into activating/engine with the detail "the
-// last pass could not read this integration", on the reasoning that almost
-// every fault is a third-party app briefly unreachable. That reasoning is exactly
-// backwards for a refusal: the third-party app answered, and it will answer the same
-// way on every subsequent pass until a person changes the credential. The
-// screen told an operator the engine was working on it while the only action
-// that could fix it was theirs, and the dashboard drew it in the neutral tone
-// it reserves for work in flight.
+// The app answered, and will answer the same way on every later pass until a
+// person changes the credential, so a pass reports the refusal as a finding and
+// never as its fault: a fault reads as "the engine is working on it".
 func TestARefusedCredentialIsTheOperatorsToFix(t *testing.T) {
 	now := time.Now().UTC()
-	refused := fmt.Errorf("jira: GET /rest/api/3/myself: %w",
-		Reject(errors.New("401: Client must be authenticated"), 401))
-
-	got, forget := Observe(State{}, KindJira, nil, refused, now)
+	got, forget := Observe(State{}, "desk", []Finding{{Kind: FindingCredentialRejected}}, nil, now)
 	if forget {
 		t.Fatal("a refused credential forgot the surface; that is reserved for a block that left the company")
 	}
@@ -45,40 +37,69 @@ func TestARefusedCredentialIsTheOperatorsToFix(t *testing.T) {
 	if len(got.Findings) != 1 || got.Findings[0].Kind != FindingCredentialRejected {
 		t.Errorf("findings = %+v, want one %q", got.Findings, FindingCredentialRejected)
 	}
-	if got.LastError == "" {
-		t.Error("the third-party app's own words were dropped; they are what says which credential and why")
-	}
 }
 
 // And a fault that is NOT a refusal keeps the wait, because that reasoning
 // still holds: an unreachable third-party app clears without anybody doing anything.
 func TestAnUnreachableVendorIsStillAWait(t *testing.T) {
 	now := time.Now().UTC()
-	got, _ := Observe(State{}, KindJira, nil, errors.New("dial tcp: i/o timeout"), now)
+	got, _ := Observe(State{}, "desk", nil, errors.New("dial tcp: i/o timeout"), now)
 	if got.Report.Phase != PhaseActivating || got.Report.Actor != ActorEngine {
 		t.Errorf("phase/actor = %q/%q, want %q/%q: a transport fault is still the engine's to retry",
 			got.Report.Phase, got.Report.Actor, PhaseActivating, ActorEngine)
 	}
 }
 
-// The status rule is one rule, and the statuses that are NOT refusals matter
-// as much as the ones that are: a rate limit and a 5xx both clear on their
-// own, and reporting either as the operator's job sends somebody to rotate a
-// working credential.
-func TestOnlyAuthStatusesAreRefusals(t *testing.T) {
-	base := errors.New("boom")
-	for _, status := range []int{401, 403} {
-		if !errors.Is(Reject(base, status), ErrCredentialRejected) {
-			t.Errorf("status %d was not treated as a refusal", status)
+// WHAT A FAULT COMES TO IS KEPT BESIDE IT, where whoever met it says that, and goes with
+// it. Mutation: leave the sentence of the last fault where the next has none.
+func TestAFaultKeepsWhatItComesTo(t *testing.T) {
+	now := time.Now().UTC()
+	refused := errors.New(`Get "https://desk.example.com/api": dial tcp 192.0.2.1:443: connection refused`)
+	plain := fmt.Errorf("desk: %w", &Plain{Says: "Acme Desk could not be reached.", Err: refused})
+	said, _ := Observe(State{}, "desk", nil, plain, now)
+	if said.LastProblem != "Acme Desk could not be reached." || !strings.Contains(said.LastError, refused.Error()) {
+		t.Errorf("it keeps %q beside %q", said.LastProblem, said.LastError)
+	}
+	leaving, _ := ObserveTeardown(State{}, "desk", plain, now)
+	if leaving.LastProblem != said.LastProblem {
+		t.Errorf("a teardown keeps %q", leaving.LastProblem)
+	}
+	for name, err := range map[string]error{"another fault": refused, "no fault": nil} {
+		if next, _ := Observe(said, "desk", nil, err, now); next.LastProblem != "" || (next.LastError != "") != (err != nil) {
+			t.Errorf("after %s it still says %q beside %q", name, next.LastProblem, next.LastError)
 		}
 	}
-	for _, status := range []int{0, 404, 429, 500, 502, 503} {
-		if errors.Is(Reject(base, status), ErrCredentialRejected) {
-			t.Errorf("status %d was treated as a refusal, but it clears on its own", status)
+}
+
+// AN APP THAT GAVE NO ANSWER IS TOLD FROM ONE THAT ANSWERED, by what the fault says of
+// itself and never by its words, until a pass gets one. A disconnect stays that.
+// Mutation: keep the mark of the last pass, or read it on a teardown's label.
+func TestAnAppThatGaveNoAnswerIsSaidToBeOutOfReach(t *testing.T) {
+	now := time.Now().UTC()
+	silent := fmt.Errorf("desk: %w", &Plain{Says: "Acme Desk could not be reached.", Err: errors.New("dial tcp"), Unreached: true})
+	away, _ := Observe(State{}, "desk", nil, silent, now)
+	if !away.Unreached || away.Label() != "Can't be reached" {
+		t.Errorf("no answer: unreached %v, %q", away.Unreached, away.Label())
+	}
+	told := &Plain{Says: "Acme Desk could not be reached.", Err: errors.New("HTTP 503")}
+	for name, c := range map[string]struct {
+		err   error
+		label string
+	}{
+		"an answer in the same words": {told, "Trying again"},
+		"a fault nobody put in words": {errors.New("dial tcp"), "Trying again"},
+		"a pass that ends well":       {nil, "Connected"},
+	} {
+		if next, _ := Observe(away, "desk", nil, c.err, now); next.Unreached || next.Label() != c.label {
+			t.Errorf("after %s: unreached %v, %q, want %q", name, next.Unreached, next.Label(), c.label)
 		}
 	}
-	if Reject(nil, 401) != nil {
-		t.Error("Reject invented an error out of nil")
+	leaving, _ := ObserveTeardown(away, "desk", silent, now)
+	if !leaving.Unreached || leaving.Label() != "Disconnecting" {
+		t.Errorf("a disconnect: unreached %v, %q", leaving.Unreached, leaving.Label())
+	}
+	if asked := AskTeardown(away, "desk", false, iam.Actor{}); asked.Unreached {
+		t.Error("a disconnect just asked for still says what the last pass met")
 	}
 }
 
@@ -94,7 +115,7 @@ func TestATeardownThatFailsKeepsTheSurfaceDisconnecting(t *testing.T) {
 	now := time.Now().UTC()
 	start := State{Disconnecting: true, RemoveSeats: true}
 
-	got, forget := ObserveTeardown(start, KindJira, errors.New("jira: 403 on delete"), now)
+	got, forget := ObserveTeardown(start, "desk", errors.New("desk: 403 on delete"), now)
 	if forget {
 		t.Fatal("a failed teardown forgot the row; the third-party app still holds what it registered")
 	}
@@ -119,7 +140,7 @@ func TestATeardownThatFailsKeepsTheSurfaceDisconnecting(t *testing.T) {
 // reconcile, and the caller removes the block in the same step.
 func TestATeardownThatSucceedsForgetsTheSurface(t *testing.T) {
 	now := time.Now().UTC()
-	got, forget := ObserveTeardown(State{Disconnecting: true}, KindJira, nil, now)
+	got, forget := ObserveTeardown(State{Disconnecting: true}, "desk", nil, now)
 	if !forget {
 		t.Fatal("a finished teardown kept the row, so the screen would still show it")
 	}
@@ -150,8 +171,8 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 //
 // The findings on a row are statements about a world the operator is
 // dismantling, and an actor is not owed a step in it. Measured: pressing
-// Disconnect on Confluence left the card carrying that pass's "re-enable it at
-// Confluence: this pass will not" underneath the word Disconnecting — so the one
+// Disconnect on a desk left the card carrying that pass's "re-enable it at
+// the desk: this pass will not" underneath the word Disconnecting — so the one
 // thing on the screen told the operator they had work to do at a third-party
 // app they had just asked to be let go of.
 //
@@ -160,23 +181,23 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 func TestAskingForATeardownDropsWhatTheLastPassFound(t *testing.T) {
 	t.Parallel()
 	settled := State{
-		Kind: KindConfluence,
+		Kind: "shelf",
 		Findings: []Finding{{
 			Kind:   FindingApprovalRequired,
-			Detail: "re-enable it at Confluence: this pass will not",
+			Detail: "re-enable it at Acme Shelf: this pass will not",
 		}},
 		LastError:     "the last pass could not read the organization",
 		Attempts:      4,
 		NextAttemptAt: time.Now().Add(9 * time.Minute),
 		Report: Report{
 			Phase: PhaseDegraded, Actor: ActorAdmin,
-			Detail: "re-enable it at Confluence: this pass will not",
+			Detail: "re-enable it at Acme Shelf: this pass will not",
 		},
 	}
 
 	asker := iam.Actor{Name: "ana.admin", Kind: iam.ActorOperator,
 		OperatorID: "pat:0192f00d-0000-7000-8000-00000000000a"}
-	got := AskTeardown(settled, KindConfluence, true, asker)
+	got := AskTeardown(settled, "shelf", true, asker)
 
 	if len(got.Findings) != 0 {
 		t.Errorf("findings = %+v, which describe a world being taken apart", got.Findings)
@@ -240,7 +261,7 @@ func TestAPassOfAnySizeIsLoggedWholeInLinearWork(t *testing.T) {
 		findings = append(findings, Finding{Kind: FindingApprovalRequired, Seat: true,
 			Subject: fmt.Sprintf("agent-%06d", i), Detail: strings.Repeat("d", MaxDetailLength+100)})
 	}
-	l := logWhole(t.Context(), KindJira, findings, nil)
+	l := logWhole(t.Context(), "desk", findings, nil)
 	cut := 0
 	for _, c := range l.cut[1:] {
 		if c {
@@ -283,12 +304,12 @@ func TestWhatARowShortensIsLoggedWhole(t *testing.T) {
 			Subjects:  []string{strings.Repeat("s", 600) + "SUBJ-TAIL"},
 			ActionURL: "https://example.com/" + strings.Repeat("u", 3000) + "URL-TAIL"},
 	}
-	// ENOUGH OF THE VENDOR'S OWN, each past the bound, that the record cuts them.
+	// ENOUGH OF THE ENGINE'S OWN, each past the bound, that the record cuts them.
 	for i := range 300 {
-		findings = append(findings, Finding{Kind: FindingGrantPending, Subject: fmt.Sprintf("seat-%03d", i),
+		findings = append(findings, Finding{Kind: FindingIngressPending, Subject: fmt.Sprintf("seat-%03d", i),
 			Remedy: strings.Repeat("v", 600) + fmt.Sprintf("DROPPED-TAIL-%03d", i)})
 	}
-	LogWhole(t.Context(), KindJira, findings, fault)
+	LogWhole(t.Context(), "desk", findings, fault)
 
 	got := out.String()
 	lines := func(event, tail string) int {

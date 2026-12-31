@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -233,23 +234,25 @@ func (s *Service) References(ctx context.Context) ([]config.Reference, store.Rev
 // answer one question.
 func (s *Service) Reads(ctx context.Context, names []string) (map[string][]string, error) {
 	refs, _, err := s.References(ctx)
+	if err != nil && !errors.Is(err, ErrNoActiveRevision) {
+		return nil, err
+	}
+	return config.ReadBy(refs, names), nil
+}
+
+// SetupKeys is each of names that is a key made for the setup of an integration
+// nobody has finished, and which ([connection.SetupKeys]): what the listing of
+// secrets says of a key that no path reads. With nothing active nothing is
+// installed, so there is none.
+func (s *Service) SetupKeys(ctx context.Context, names []string) (map[string]connection.Setup, error) {
+	company, _, err := s.activeCompany(ctx)
 	if errors.Is(err, ErrNoActiveRevision) {
-		return map[string][]string{}, nil
+		return map[string]connection.Setup{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	asked := make(map[string]bool, len(names))
-	for _, name := range names {
-		asked[name] = true
-	}
-	out := map[string][]string{}
-	for _, ref := range refs {
-		if asked[ref.Name] {
-			out[ref.Name] = append(out[ref.Name], ref.Path)
-		}
-	}
-	return out, nil
+	return connection.SetupKeys(company, names)
 }
 
 // ActiveRevision is the id of the fleet's revision ([Service.current]),

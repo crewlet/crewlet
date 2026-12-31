@@ -16,7 +16,7 @@ import (
 )
 
 // verify serves POST /setup/integrations/{kind}/verify: a typed value checked
-// at its vendor, through the integration's own probe, and nothing stored (no
+// at its vendor, through its module's own check, and nothing stored (no
 // value, pointer, revision or finding: one from a value nobody saved would
 // describe a company that does not exist). The value is any field its
 // requirement declares Checkable, a credential or a connection a block printed.
@@ -33,7 +33,6 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	company := fc.company
 	state, ok := s.asked(w, r, fc)
 	if !ok {
 		return
@@ -94,6 +93,15 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	typed := with(req.Values, target.Field, req.Value)
+	if refused := s.moved(typed, against); refused != nil {
+		refuseValue(w, refused)
+		return
+	}
+	if s.takesKeys(typed, against) != nil && !s.mayWriteCredentials(w, r) {
+		return
+	}
+
 	// A FIELD NOTHING CAN CHECK AHEAD answers its own sentence, and no
 	// vendor is asked: see [setup.Requirement.CheckNote].
 	if !target.Checkable {
@@ -101,12 +109,6 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	typed := map[string]string{target.Field: req.Value}
-	for field, value := range req.Values {
-		if field != target.Field {
-			typed[field] = value
-		}
-	}
 	// EVERY TYPED REFERENCE IS RESOLVED HERE, and one naming nothing is the
 	// request's fault, named: checked as the literal text `${NAME}`, a
 	// vendor would refuse it and the person would rotate a key that may
@@ -123,42 +125,27 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		}
 		typed[field] = resolved
 	}
-	// THE SITE, where only the Atlassian organization knows it. The same
-	// discovery a submission makes, so a token is checked at the site it
-	// would be saved for. It reads the organization and writes nothing.
-	if note := s.discoverSite(r.Context(), company, kind, against, typed); note != "" {
-		s.answerVerdict(w, r, kind, req.Seat, target.Field, setup.Unreachable(
-			"The Atlassian organization could not be read, so there is no site to check this against."))
-		return
-	}
 
-	probe := s.probes[kind]
-	if state.Module != nil {
-		probe = state.Module.of.Probe(req.Seat, s.resolve, s.means)
-	}
-	if probe == nil {
-		// [New] refuses a probe set missing a kind, so this is unreachable
-		// short of a kind added to the switch in [Service.state] and not to
-		// [integration.Kinds].
+	if state.Module == nil {
+		// UNREACHABLE while no integration of the engine's own has a field
+		// that is [setup.Requirement.Checkable]: only a module checks one.
 		log.ErrorContext(r.Context(), "setup_probe_missing", "kind", kind)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), setup.VerifyBudget)
 	defer cancel()
-	verdict, err := probe(ctx, setup.Check{
+	verdict, err := state.Module.of.Probe(req.Seat, s.resolve, s.means)(ctx, setup.Check{
 		Field: target.Field,
 		Value: s.formValues(typed, against),
-		// Nil-safe on a company with no Atlassian block, which declared
-		// nothing.
-		Declared: company.Integrations.Atlassian.Declared(),
-		Company:  company.Name,
 	})
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 			"detail": err.Error(),
 		})
+		return
+	case refuseUnready(w, err):
 		return
 	case err != nil:
 		log.ErrorContext(r.Context(), "setup_probe_failed",
@@ -173,6 +160,41 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.answerVerdict(w, r, kind, req.Seat, target.Field, verdict)
+}
+
+// with is values and the one of field.
+func with(values map[string]string, field, value string) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, values)
+	out[field] = value
+	return out
+}
+
+// moved is [setup.Moved] over what a person typed: the first stored credential
+// that it would take to another address. A Test asks it as a save does, so
+// neither sends one there.
+func (s *Service) moved(typed map[string]string, against []setup.Requirement) *setup.ValueError {
+	was, now := s.beforeAndAfter(typed, against)
+	return setup.Moved(against, typed, was, now)
+}
+
+// takesKeys is [setup.TakesKeys] over the same.
+func (s *Service) takesKeys(typed map[string]string, against []setup.Requirement) *setup.Requirement {
+	was, now := s.beforeAndAfter(typed, against)
+	return setup.TakesKeys(against, was, now)
+}
+
+// beforeAndAfter is what each field holds now, and with what was typed.
+func (s *Service) beforeAndAfter(typed map[string]string, against []setup.Requirement) (was, now func(string) string) {
+	read := make(map[string]string, len(typed))
+	for field, value := range typed {
+		// A reference to nothing leads nowhere known, so it is another address.
+		read[field], _ = s.dereference(value)
+		if read[field] == "" {
+			read[field] = value
+		}
+	}
+	return s.formValues(nil, against), s.formValues(read, against)
 }
 
 // answerVerdict writes a verdict and logs that a check was made.
@@ -221,7 +243,9 @@ func checkedField(kind integration.Kind, seat, field, value string,
 		}
 		return setup.Requirement{}, field + " is not something a check can be made of."
 	}
-	if strings.TrimSpace(value) == "" {
+	// AN OPTIONAL ANSWER MAY BE LEFT OUT OF A CHECK, as it may of a save. A secret that is
+	// stored may not: its box is empty on a form that has one, and the check is of the box.
+	if strings.TrimSpace(value) == "" && (target.Required || target.Kind == setup.KindSecret && target.Present) {
 		return setup.Requirement{}, "Enter the value to check."
 	}
 	// THE REST OF THE FORM IS HELD TO THE SAME LIST, the way a submission's
@@ -275,39 +299,28 @@ func (s *Service) dereference(value string) (resolved, missing string) {
 
 // formValues is [setup.Check.Value] over one request: what was typed, else
 // what the document holds (a whole `${VAR}` read through this node's
-// chain), else the field's default.
+// chain), else the field's default. A field sent empty was emptied, so what
+// the document holds is not read for it; a secret's box is empty until
+// somebody replaces it.
 //
 // THROUGH [setup.Deref] FOR THE STORED HALF, the rule the form's own links
 // are drawn by, so the address a check is made against is the address the
 // form displayed.
 func (s *Service) formValues(typed map[string]string, against []setup.Requirement) func(string) string {
 	return func(field string) string {
-		if value := strings.TrimSpace(typed[field]); value != "" {
+		value, sent := typed[field]
+		if value = strings.TrimSpace(value); value != "" {
 			return value
 		}
 		for _, r := range against {
 			if r.Field != field {
 				continue
 			}
-			if stored := setup.Deref(r.Stored, s.resolve); stored != "" {
+			if stored := setup.Deref(r.Stored, s.resolve); stored != "" && (!sent || r.Kind == setup.KindSecret) {
 				return stored
 			}
 			return strings.TrimSpace(r.Default)
 		}
 		return ""
 	}
-}
-
-// probesComplete reports the integration kinds a probe set leaves out.
-//
-// EVERY KIND THIS BUILD SETS UP HAS A CREDENTIAL A PERSON TYPES, so a set
-// missing one is a Test button that answers 500 on that integration's form.
-func probesComplete(probes map[integration.Kind]setup.Probe) []string {
-	var missing []string
-	for _, kind := range integration.Kinds {
-		if probes[kind] == nil {
-			missing = append(missing, string(kind))
-		}
-	}
-	return missing
 }

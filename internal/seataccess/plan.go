@@ -134,9 +134,8 @@ func walk(
 		gone = gone || in.Have[lane].CredentialGone
 	}
 	if cred == nil && !gone {
-		// A CREDENTIAL SEALED OUTSIDE THE SYNC (a Slack bot
-		// token from the install landing) is the
-		// account's all the same, and is never minted over.
+		// A CREDENTIAL SEALED OUTSIDE THE SYNC (what a person brought back from
+		// a trip) is the account's all the same, and is never minted over.
 		for _, lane := range lanes {
 			if c := in.Have[lane].Credential; c != nil && in.Have[lane].Exists {
 				cred = c
@@ -145,7 +144,7 @@ func walk(
 		}
 	}
 	for i, lane := range lanes {
-		want := in.Want[lane].NormalizedFor(lane)
+		want := in.Want[lane].Keyed()
 		have := in.Have[lane]
 		switch {
 		case removed:
@@ -164,11 +163,7 @@ func walk(
 		var applied *Desired
 		if in.Record != nil {
 			if rec, ok := in.Record.Lanes[lane]; ok && rec.Applied != nil {
-				// A RECORD WRITTEN BEFORE KEYS WERE SPELLED AS THE VENDOR
-				// MATCHES THEM compares under the same spelling as the
-				// document, so a case alone is never read as drift.
-				a := rec.Applied.NormalizedFor(lane)
-				applied = &a
+				applied = rec.Applied
 			}
 		}
 		var ops []planned

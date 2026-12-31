@@ -26,19 +26,11 @@ import (
 // feeds, chart apply, trim): each is a copy it does not keep or a job a data
 // node does for the whole fleet.
 
-// remoteNative is a stateless node's native runtime: which halves the company
-// runs natively, reached through the router. Written once, like [native],
-// before it is published.
+// remoteNative is a stateless node's native runtime: every service is reached
+// through the router. Written once, like [native], before it is published.
 type remoteNative struct {
-	// tracker, wiki and chat are the halves this company runs natively; a
-	// half run on a vendor is not served from here at all.
-	tracker bool
-	wiki    bool
-	chat    bool
-
-	// built is the choices the three are derived from, which a later
-	// activation is compared against — see [native.built].
-	built builtWith
+	// built is the git host of the company that started it, as [native.built] is.
+	built config.CodeBackend
 }
 
 // startRemote brings up a stateless node's native runtime, over the router
@@ -48,15 +40,10 @@ func (e *Engine) startRemote(c *Company) error {
 		return errors.New("engine: this node holds no data and has no router " +
 			"to reach a node that does")
 	}
-	// THE HALVES DERIVED FROM THE CHOICES, so the two cannot disagree.
-	built := builtFrom(c.Config)
-	e.remote.Store(&remoteNative{
-		tracker: built.runsTracker(), wiki: built.runsWiki(), chat: built.runsChat(),
-		built: built,
-	})
+	built := c.Config.CodeBackendFor()
+	e.remote.Store(&remoteNative{built: built})
 	log.Info("native_backends_remote", "node", e.id,
-		"tracker", built.runsTracker(), "knowledge", built.runsWiki(), "chat", built.runsChat(),
-		"code", built.runsCode(),
+		"code", built == config.CodeGitlet,
 		"detail", "this node holds no data: its seats read and write "+
 			"Worklet, Doclet, Chatlet and Gitlet through a data node")
 	return nil
@@ -73,7 +60,7 @@ func (e *Engine) startRemote(c *Company) error {
 // reading is how one comes to count a stateless node and wait for ever on a
 // position it never publishes. The trim and the eviction gate list the store
 // on their duty ticks, as a heartbeat-old roster must not decide what they do;
-// whether a node runs at all is another question ([Engine.runningNow]).
+// whether a node runs at all is another question ([nodeSight.there]).
 func (e *Engine) dataRoster(context.Context) ([]string, error) {
 	return presenceRoster{view: e.dataView}.LiveDataNodes()
 }
@@ -289,11 +276,6 @@ func (e *Engine) stopKeeper(ctx context.Context) {
 // who to ask. BEFORE the native runtime stops, as the search slices go first:
 // a leaving node stops being asked before it stops being able to answer, so
 // the next request goes to a peer rather than waiting out its budget here.
-//
-// AND BEFORE THE ADMISSION IS WITHDRAWN ([Engine.withdraw]), with every other
-// state-log publisher: a peer's routed write and a linearizable read's barrier
-// are appended through this node's publishers, and one appended after the
-// admission is a write a capacity coordinator was told nobody was making.
 func (e *Engine) stopServingEstate(ctx context.Context) {
 	if e.stopEstate == nil {
 		return

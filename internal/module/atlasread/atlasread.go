@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -34,9 +35,15 @@ var log = logging.Get("module.atlasread")
 
 // Source is what the program of c's module reads for the atlas: the parts its file has,
 // and the files of the repositories that h, where c hosts the company's code, hands over.
-// h is nil for any other.
-func Source(c *connection.Connection, asker *ask.Asker, h *connection.CodeHost) collect.Source {
-	s := source{of: c, asker: asker}
+// h is nil for any other. stays is asked before each request, and its error ends the
+// read ([collect.ErrLeaving] where c is being disconnected); nil never ends one.
+func Source(c *connection.Connection, asker *ask.Asker, h *connection.CodeHost,
+	stays func(context.Context) error) collect.Source {
+
+	if stays == nil {
+		stays = func(context.Context) error { return nil }
+	}
+	s := source{of: c, asker: asker, stays: stays}
 	if h != nil && c.Module.Jobs.CodeHost.Files {
 		return &codeSource{source: s, host: h}
 	}
@@ -46,6 +53,7 @@ func Source(c *connection.Connection, asker *ask.Asker, h *connection.CodeHost) 
 type source struct {
 	of    *connection.Connection
 	asker *ask.Asker
+	stays func(context.Context) error
 }
 
 func (s *source) Kind() integration.Kind { return integration.Kind(s.of.Name) }
@@ -64,6 +72,9 @@ func (s *source) Collect(ctx context.Context, in collect.Input) (collect.Read, e
 	var failed []error
 	for i := range parts {
 		p := &parts[i]
+		if err := s.stays(ctx); err != nil {
+			return collect.Read{}, fmt.Errorf("%s: %w", s.of.Name, err)
+		}
 		answer, err := s.asker.Atlas(ctx, p)
 		if ctx.Err() != nil {
 			return collect.Read{}, ctx.Err()
@@ -83,7 +94,13 @@ func (s *source) Collect(ctx context.Context, in collect.Input) (collect.Read, e
 				failed = append(failed, fmt.Errorf("%s: %w", p.Label, err))
 				left.Detail, left.Optional = "The module's program gave no answer. It is asked again at the next read.", false
 			}
-			log.WarnContext(ctx, "module_atlas_part_unread", "connection", s.of.Name, "part", p.Name, "error", err.Error())
+			level := slog.LevelWarn
+			if left.Optional {
+				// REFUSED AS THE COMPANY LEFT IT: it need not allow the part, and is told
+				// so where the atlas is read, not at every read.
+				level = slog.LevelDebug
+			}
+			log.Log(ctx, level, "module_atlas_part_unread", "connection", s.of.Name, "part", p.Name, "error", err.Error())
 			b.Unread(left)
 			continue
 		}

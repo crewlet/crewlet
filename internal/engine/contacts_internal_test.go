@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -32,7 +34,7 @@ func TestAnEpochResolvesItsRosterThroughTheResolverItWasBuiltWith(t *testing.T) 
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
-	cfg, err := config.ParseCompany([]byte(`
+	cfg := moduletest.CompanyAtDesk(t, `
 name: Acme
 roles:
   - name: CEO
@@ -42,11 +44,9 @@ roles:
     handle: founder
     kind: human
     contact:
-      slack_user_id: ${` + variable + `}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+      accounts:
+        desk: ${`+variable+`}
+`)
 	built, err := NewCompanyWith(cfg, config.NewResolver(config.MapSource{variable: "U0HANDED"}))
 	if err != nil {
 		t.Fatalf("NewCompanyWith: %v", err)
@@ -120,11 +120,11 @@ func (s *promptRecorder) first() string {
 // routing still mentions them. Each subtest is a different seam over one chart.
 func TestTheEnginesChartSeamsResolveThroughItsOwnChain(t *testing.T) {
 	t.Parallel()
-	const slack = "CREWLET_ENGINE_TEST_FOUNDER_SLACK"
-	if _, set := os.LookupEnv(slack); set {
-		t.Fatalf("the premise: %s is set in no process", slack)
+	const account = "CREWLET_ENGINE_TEST_FOUNDER_ACCOUNT"
+	if _, set := os.LookupEnv(account); set {
+		t.Fatalf("the premise: %s is set in no process", account)
 	}
-	cfg, err := config.ParseCompany([]byte(`
+	cfg := moduletest.CompanyAtDesk(t, `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -139,17 +139,15 @@ roles:
     handle: founder
     kind: human
     contact:
-      slack_user_id: ${` + slack + `}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+      accounts:
+        desk: ${`+account+`}
+`)
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)
 	e, err := New(t.Context(), Options{Bootstrap: &b, Company: cfg,
-		Environment: config.MapSource{slack: "U0HANDED"}})
+		Environment: config.MapSource{account: "U0HANDED"}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -185,22 +183,22 @@ roles:
 	})
 }
 
-// A RUNNER'S ROSTER KNOWS WHICH CHAT THE COMPANY RUNS: on Chatlet a person is
-// mentioned by their seat's handle, on `none` they have no account to mention.
-// Read off the prompt, because [Company.RunnerFor] hands the epoch's backend
-// to the roster, which cannot see it alone.
-func TestARunnersRosterKnowsWhichChatTheCompanyRuns(t *testing.T) {
+// A RUNNER'S ROSTER KNOWS WHETHER ITS AGENT WRITES ON CHATLET: there a person is
+// mentioned by their seat's handle, elsewhere this one has no account to mention.
+// Read off the prompt, because [Company.RunnerFor] hands what the epoch was equipped
+// with to the roster, which cannot see it alone.
+func TestARunnersRosterKnowsWhetherItsAgentWritesOnChatlet(t *testing.T) {
 	t.Parallel()
-	for backend, want := range map[string]string{
-		"chatlet": "  - Chat: @founder",
-		"none":    "nobody to @-mention",
+	for writes, want := range map[bool]string{
+		true:  "  - Chat: @founder",
+		false: "nobody to @-mention",
 	} {
-		t.Run(backend, func(t *testing.T) {
+		t.Run(strconv.FormatBool(writes), func(t *testing.T) {
 			t.Parallel()
 			cfg, err := config.ParseCompany([]byte(`
 name: Acme
 chat:
-  backend: ` + backend + `
+  backend: chatlet
 roles:
   - name: CEO
     handle: ceo
@@ -216,9 +214,9 @@ roles:
 			if err != nil {
 				t.Fatalf("NewCompany: %v", err)
 			}
+			c.chatlet = writes
 			if prompt := leadPrompt(t, c); !strings.Contains(prompt, want) {
-				t.Errorf("on %s chat the CEO's prompt never says %q about its "+
-					"human report:\n%s", backend, want, prompt)
+				t.Errorf("the CEO's prompt never says %q about its human report:\n%s", want, prompt)
 			}
 		})
 	}

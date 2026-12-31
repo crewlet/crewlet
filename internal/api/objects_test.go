@@ -77,8 +77,13 @@ func renderObjectsScenarios(t *testing.T) []byte {
 		SweepError: "s3obj: list the uploads under \"acme/\": AccessDenied",
 		At:         objectsAt}
 	skipped.Status.Audit = collect.AuditReport{}
+	held := clean
+	held.Status.Collect = collect.CollectionReport{Completed: true, Listed: 1840, Aged: 1702, Referenced: 1690,
+		Kept: 12, At: objectsAt, Held: &collect.Held{Left: objectsAt.Add(-20 * time.Minute),
+			Until: objectsAt.Add(collect.QuietFor - 20*time.Minute), Beside: true}}
 	blocks := map[string]queries.FleetObjects{
 		"reported":    queries.RenderObjects(clean),
+		"held":        queries.RenderObjects(held),
 		"missing":     queries.RenderObjects(missing),
 		"failed":      queries.RenderObjects(failed),
 		"skipped":     queries.RenderObjects(skipped),

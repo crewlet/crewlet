@@ -46,7 +46,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h := newApplyHarness(t, probeDomain{})
 			h.fetch.offerFramed(1, []byte("not a frame"))
 			return halted(t, h, statelog.ErrStopped)
-		}, "Check first that this node's `secrets.keys`"},
+		}, "Find what wrote the record"},
 		{statelog.StopUnreadable, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.fetch.offerFramed(1, probeSeal([]byte("not an envelope")))
@@ -588,8 +588,11 @@ func TestEveryStopCauseHasWords(t *testing.T) {
 		}
 		halt := statelog.Halt{Cause: cause, At: statelog.Position{Stream: probeStream, Generation: 1, Seq: 7}}
 		fired := statelog.Evaluate(statelog.Reading{Stopped: &halt})
-		if len(fired) != 1 || !strings.Contains(fired[0].Detail, halt.At.String()) ||
-			strings.Contains(fired[0].Detail, "%") {
+		where := halt.At.String()
+		if cause == statelog.StopReadBefore {
+			where = halt.At.Stream // its rows read on, so a position would be another by the next beat
+		}
+		if len(fired) != 1 || !strings.Contains(fired[0].Detail, where) || strings.Contains(fired[0].Detail, "%") {
 			t.Errorf("a halt over %q says %+v", cause, fired)
 		}
 		if named := strings.Contains(fired[0].Detail, "statelog_applier_stopped"); named != (cause == "") {

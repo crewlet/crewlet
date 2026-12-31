@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/netip"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -19,10 +18,17 @@ import (
 // Talk is what answers for one connection. It is a [smtptalk.Door], so it is asked one
 // question at a time, and in their order.
 type Talk struct {
+	// HangUp has the client told goodbye, and comes back at once. Whoever took the connection sets it
+	// before the first question. The door calls it for a stranger who says nothing while others find
+	// no room, so without it nobody gives way.
+	HangUp func()
+
 	door    *Door
 	client  netip.Addr
 	network email.Network
 	place   *place // among the connections, and nil outside of the talk
+	hidden  bool   // the client's address is one inside a network
+	silent  bool   // it is in, and has begun no message yet
 	wrong   int    // how many addresses that aren't there it named
 
 	// The company's settings as they were when the message under way began, so that all
@@ -34,12 +40,17 @@ type Talk struct {
 	to   []recipient
 }
 
-// End gives back what the talk holds. No question of a [smtptalk.Door] says that a talk is
-// over, and one whose process died asks none any more.
+// End gives back what the talk holds, and counts one that brought nothing. No question of a
+// [smtptalk.Door] says that a talk is over, and one whose process died asks none any more.
 func (t *Talk) End() {
 	if t.place != nil {
 		t.place.leave()
 		t.place = nil
+	}
+	if t.silent {
+		t.silent = false
+		defer func() { t.door.reportPanic(panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover())) }()
+		t.door.asks.Count(Silent)
 	}
 }
 
@@ -100,13 +111,32 @@ func (d *Door) open(ctx context.Context) verdict {
 	return verdict{}
 }
 
-// Connect is asked before the greeting.
+// Connect is asked before the greeting. A yes is not counted yet: whether somebody has come to bring
+// an email his first message says ([Talk.Mail]).
 func (t *Talk) Connect(ctx context.Context, client netip.Addr) (said smtptalk.Answer) {
 	defer t.contain(&said)
 	ctx, stop := soon(ctx)
 	defer stop()
 	t.begin()
-	return t.say(t.connect(ctx, client))
+	if v := t.connect(ctx, client); v.stands() {
+		return t.say(v)
+	}
+	t.silent = true
+	t.place.waits(t.HangUp)
+	return goodClient
+}
+
+// Nameless is what is said in place of [Talk.Connect] to whomever a load balancer brings that has to
+// say who it is, and didn't. Nobody can tell who writes, so nothing is asked.
+func (t *Talk) Nameless() smtptalk.Answer { return t.unknown(NoProxyLine) }
+
+// Unlisted is the same for whomever one brings that says who it is, and that nobody has listed.
+func (t *Talk) Unlisted() smtptalk.Answer { return t.unknown(UnlistedProxy) }
+
+func (t *Talk) unknown(o Outcome) (said smtptalk.Answer) {
+	defer t.contain(&said)
+	t.begin()
+	return t.say(verdict{Outcome: o})
 }
 
 func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
@@ -114,30 +144,42 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 	if v := d.open(ctx); v.stands() {
 		return v
 	}
-	if !httpx.Public(client) {
-		return verdict{Outcome: PrivateClient}
-	}
-	t.client, t.network = client.Unmap(), email.NetworkOf(client)
-	if d.pace.Take(t.network.Wide.String(), t.network.Near.String(), 1) != nil {
+	t.client, t.network, t.hidden = client.Unmap(), email.NetworkOf(client), !httpx.Public(client)
+	// The pace is for strangers. Whoever comes from inside brings nothing anyway, and is mostly a
+	// load balancer that looks every few seconds whether this server is well.
+	if !t.hidden && d.pace.Take(t.network.Wide.String(), t.network.Near.String(), 1) != nil {
 		return verdict{Outcome: NetworkBusy}
 	}
 	var full bool
 	switch t.place, full = d.connections.enter(t.network); {
+	case t.place != nil:
+		return verdict{}
+	case t.hidden: // All who come through one load balancer share its places, so it isn't this one who has too many.
+		return verdict{Outcome: PrivateClient}
 	case full:
 		return verdict{Outcome: Busy}
-	case t.place == nil:
-		return verdict{Outcome: NetworkBusy}
 	}
-	return verdict{Outcome: Open}
+	return verdict{Outcome: NetworkBusy}
 }
 
-// Mail is asked at MAIL FROM, which begins a message.
+// Mail is asked at MAIL FROM, which begins a message. THE FIRST ONE SAYS THAT A MAIL SERVER HAS COME,
+// so only here is somebody turned away whose address nobody can tell, and it is known that one was.
 func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	t.place.speaks()
+	defer t.place.waits(t.HangUp)
 	ctx, stop := soon(ctx)
 	defer stop()
 	t.begin()
 	t.helo, t.from, t.to = envelope.Helo, envelope.From, nil
+	first := t.silent
+	t.silent = false
+	if t.hidden {
+		return t.say(verdict{Outcome: PrivateClient})
+	}
+	if first {
+		t.door.asks.Count(Open)
+	}
 	if v := t.door.stillOpen(ctx); v.stands() {
 		return t.say(v)
 	}
@@ -147,6 +189,8 @@ func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtpt
 // Rcpt is asked at each RCPT TO, and is the last question before the text.
 func (t *Talk) Rcpt(ctx context.Context, to mailtext.Address) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	t.place.speaks()
+	defer t.place.waits(t.HangUp)
 	ctx, stop := soon(ctx)
 	defer stop()
 	target, v := t.recipient(ctx, to)
@@ -175,7 +219,7 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 	switch {
 	case errors.Is(err, email.ErrNobody):
 		return none, verdict{Outcome: NoSuchAddress}
-	case err == nil && (target == none || !strings.EqualFold(to.Domain(), t.domain)):
+	case err == nil && (target == none || to.Domain() != t.domain):
 		// NOTHING IS PASSED ON FOR OTHERS, whatever is said of their address. It is no no for
 		// good, since the domain may have been changed a moment ago.
 		err = errors.New("an address that is none of the company's is said to be one, or stands for nobody")
@@ -233,9 +277,7 @@ func (t *Talk) isNotice() bool { return len(t.to) > 0 && t.to[0].target.Returned
 // Message is handed the text.
 func (t *Talk) Message(ctx context.Context, _ smtptalk.Envelope, message io.Reader) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	t.place.speaks()
+	defer t.place.waits(t.HangUp)
 	return t.say(t.message(ctx, message))
 }
-
-// Unheard says that the client did not hear the last answer. There is nothing to take
-// back: what is in the book stays there, and whoever brings the message again hears it.
-func (t *Talk) Unheard(context.Context) {}

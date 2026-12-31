@@ -50,9 +50,12 @@ type calls struct {
 
 	asks    atomic.Int64
 	wrote   atomic.Bool // a request left that may have changed something
+	heard   atomic.Bool // the vendor answered one, whatever it said
 	held    held
 	brought brought
 	keeping sync.Mutex // held while something is sealed
+
+	silence silence
 }
 
 var _ protocol.Calls = (*calls)(nil)
@@ -84,8 +87,15 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	room := &room{of: &c.held}
 	passed.Writing, passed.Room = func() error { return c.writing(r.As) }, room.hold
 	passed.Brought = func(place string) (string, bool) { return c.brought.of(passed.Agent, place) }
+	ended := c.silence.asking(r)
 	answer, err := c.asker.Sender.Pass(ctx, passed)
-	if no, ok := errors.AsType[*call.Error](err); c.may.busy != nil {
+	ended(err)
+	c.silence.answered(r, answer, err)
+	no, ok := errors.AsType[*call.Error](err)
+	if err == nil || ok && no.Status != 0 {
+		c.heard.Store(true)
+	}
+	if c.may.busy != nil {
 		switch {
 		case ok && no.Outcome == module.Busy:
 			c.may.busy.asked(no.Wait)
@@ -210,8 +220,11 @@ func (b *brought) add(agent, place, value string) {
 func (c *calls) writing(as string) error {
 	switch {
 	case !c.may.writes:
-		return protocol.Refusal(fmt.Sprintf("the question %q only looks, and this request may change something. "+
-			"If it only reads, list it under program.reads in the module's definition", c.do))
+		// The advice is on a change first: a write listed as a read is one that nobody is
+		// asked about and nothing counts.
+		return protocol.Refusal(fmt.Sprintf("the question %q only looks, and this request may change something at the app. "+
+			"A change belongs in a tool that says writes: true, in the writes of a plan, or in a question that asks for one. "+
+			"Only a request that changes nothing there goes under program.reads in the module's definition", c.do))
 	case c.may.own && !c.asker.Sender.SignsForAgent(as):
 		return protocol.Refusal(fmt.Sprintf("the question %q changes something in the agent's own name, and %q does not "+
 			"sign with anything of the agent's", c.do, as))

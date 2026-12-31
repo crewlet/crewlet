@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +18,8 @@ import (
 // runs the note helper's claude-hook at each Stop, whose words say what is this
 // harness's alone (internal/notehelper's claudehook.go). It reads the run's
 // stream, where `--include-hook-events` has Claude Code write what each hook
-// answered. The run's script ends the harness where the engine ended the run with
-// a sub-agent still at work ([claudeEnds]).
+// answered. Once the engine ends the run, the script ends the harness inside that
+// hook ([claudeEnds]).
 
 // claudeHoldPluginName is that plugin's name, one of the run's own
 // ([sandbox.SkillNamespace]).
@@ -43,6 +44,9 @@ const claudeShellMost = 24 * time.Hour
 // A THOUSAND is past what a hold reaches, a note per piece of work and one a
 // check; the note helper holds every hook but the run's own to the eight.
 const claudeBlockCap = 1000
+
+// claudeBlockCapVar is the variable Claude Code reads that number from.
+const claudeBlockCapVar = "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP"
 
 // ClaudeHoldPlugin is the plugin holding the hook that asks.
 func (p Paths) ClaudeHoldPlugin() string { return p.WorkDir() + "/claude-hold" }
@@ -85,20 +89,15 @@ func writeClaudeHold(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 		return err
 	}
 	stream := ClaudeCode{}.Output(paths).Stdout
-	words := append([]string{paths.ClaudeNoteHelper(), "-adapter", "claude-hook", "-config", paths.ClaudeTakeConfig(),
-		"-stream", stream, "-report", stream, "-out", paths.ClaudeSaid()}, hookHoldArgs(paths, true)...)
-	words = append(words, hookCapArgs(req.Limits.MaxTurns)...)
-	quoted := make([]string, len(words))
-	for i, w := range words {
-		quoted[i] = shellword.Quote(w)
-	}
+	args := slices.Concat([]string{"-adapter", "claude-hook", "-config", paths.ClaudeTakeConfig(),
+		"-stream", stream, "-report", stream, "-out", paths.ClaudeSaid()}, hookHoldArgs(paths), hookCapArgs(req.Limits.MaxTurns))
 	files := map[string]any{
 		paths.ClaudeTakeConfig(): json.RawMessage(take),
 		paths.ClaudeHoldPlugin() + "/.claude-plugin/plugin.json": claudeSkillsManifest{Name: claudeHoldPluginName,
 			Description: "Asks what to do with work this run leaves running."},
 		paths.ClaudeHoldPlugin() + "/hooks/hooks.json": map[string]any{"hooks": map[string]any{claudeEventFinish: []any{
-			map[string]any{"hooks": []claudeCommandHook{{Type: "command", Command: strings.Join(quoted, " "),
-				Timeout: hookHoldSeconds}}}}}},
+			map[string]any{"hooks": []claudeCommandHook{claudeExecHook(time.Duration(hookHoldSeconds)*time.Second,
+				paths.ClaudeNoteHelper(), args...)}}}}},
 	}
 	if f := freshSessionWiring(req, session); f != nil {
 		fresh, ferr := hookTakeConfig(f.MCPServers, f.Steer, sandbox.SkillWiring{}, "")
@@ -137,12 +136,12 @@ if ! at %[2]s; then heldwhy="this box runs Claude Code $n, older than %[3]s, the
 elif [ ! -x %[4]s ]; then heldwhy='this box has no build of the program that asks'
 elif [ -s %[5]s ]; then heldwhy=$(cat %[5]s)
 else heldwhy=; set -- "$@" --plugin-dir %[6]s --include-hook-events
-  %[8]s || export CLAUDE_CODE_STOP_HOOK_BLOCK_CAP=%[7]d
+  %[8]s || export %[9]s=%[7]d
 fi
 [ -z "$heldwhy" ] || printf 'crewlet: the run does not ask what to do with work it leaves running: %%s. Its sub-agents are waited for and its shells end with it\n' "$heldwhy" >&2
 `, claudeShellMost.Milliseconds(), floorArgs(claudeHoldFloor), claudeHoldFloor, q(paths.ClaudeNoteHelper()),
 		q(paths.ClaudeHooksOffBy()), q(paths.ClaudeHoldPlugin()), claudeBlockCap,
-		sizePast("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP", claudeBlockCap-1))
+		sizePast(claudeBlockCapVar, claudeBlockCap-1), claudeBlockCapVar)
 }
 
 // claudeHoldRoute is the part of it, once the session is decided, that hands a
@@ -164,13 +163,14 @@ const claudeHeldLooks = 30
 // claudeEnds is [overWatch]'s condition and stop, and what the script reads of
 // them after, for a run that asks (hold) and one that does not.
 //
-// ASKED, TWO ENDS: the engine's, marked by the hook where a sub-agent still runs
-// ([Paths.HoldEnded]), is a SIGTERM inside that hook, on which Claude Code
-// prints the result and leaves with 143 (2.1.310 and 2.1.358; after the hook, or
-// on SIGINT, 2.1.310 may print none); and today's, its shells alone, which waits
-// while the hook asks or its agent has a turn ([claudeHeldLooks]). ONLY THE FIRST
-// WITH ITS RESULT IS A RUN THAT ENDED WELL: a 143 with no mark is somebody
-// else's signal, and one with no result after the last request lost its answer.
+// ASKED, TWO ENDS: the engine's, marked by the hook ([Paths.HoldEnded]), is a
+// SIGTERM inside that hook, on which Claude Code stops what still runs, prints the
+// result and leaves with 143 (2.1.310 and 2.1.358; after the hook, or on SIGINT,
+// 2.1.310 may print none); and that of a run whose hook asked nothing, its shells
+// alone, which waits while the hook asks or its agent has a turn
+// ([claudeHeldLooks]). ONLY THE FIRST WITH ITS RESULT IS A RUN THAT ENDED WELL: a
+// 143 with no mark is somebody else's signal, and one with no result after the last
+// request lost its answer.
 func claudeEnds(paths Paths, hold bool) (watch, after string) {
 	over := claudeOver(paths)
 	if !hold {
@@ -204,12 +204,11 @@ func claudeAnswered(paths Paths) string {
 // a success with no text (2.1.310 and 2.1.358).
 const claudePreventedReason = "stop_hook_prevented"
 
-// claudeSaid is the shell's word for whether the run's last result is one such,
-// whose text the hook kept ([Paths.ClaudeSaid]).
+// claudeSaid is the shell's word for whether the run's result is one such, whose text
+// the hook kept ([Paths.ClaudeSaid]).
 func claudeSaid(paths Paths) string {
-	return fmt.Sprintf(`[ -s %s ] && grep %s %s | sed -n '$p' | grep -q '"terminal_reason":"%s"'`,
-		shellword.Quote(paths.ClaudeSaid()), claudeResultLine,
-		shellword.Quote(ClaudeCode{}.Output(paths).Stdout), claudePreventedReason)
+	return fmt.Sprintf(`[ -s %s ] && %s`, shellword.Quote(paths.ClaudeSaid()),
+		claudeResults(paths, `exit !(last ~ /"terminal_reason":"`+claudePreventedReason+`"/)`))
 }
 
 // shellLimiter is a harness that ends a background shell on a bound of its own:

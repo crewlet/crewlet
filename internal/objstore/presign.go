@@ -101,11 +101,21 @@ type Presigner interface {
 const noPresign = "this backend streams every upload through the engine " +
 	"(the broker's own bucket is reachable by the fleet alone)"
 
+// shutSaid is what [Store.DirectUpload] says while this node doesn't reach the
+// backend that new objects go into. NOT WHY: anybody reads health, and why may
+// name the bucket and quote its provider.
+const shutSaid = "this node does not reach the object store that new files go into; " +
+	"its log says why"
+
 // DirectUpload reports whether this store can hand a client a presigned put,
 // and why not where it cannot: the reason health reports beside
 // `objects.direct_upload`.
 func (s *Store) DirectUpload() (bool, string) {
-	p, ok := s.backend.(Presigner)
+	in := s.keeping.Kept().In
+	if in.Shut != nil {
+		return false, shutSaid
+	}
+	p, ok := in.Backend.(Presigner)
 	if !ok {
 		return false, noPresign
 	}
@@ -128,7 +138,13 @@ func (s *Store) PresignPut(ctx context.Context, k Key, r PresignRequest) (Presig
 	if err := s.checkPresign(k, r); err != nil {
 		return Presigned{}, err
 	}
-	p, ok := s.backend.(Presigner)
+	into, done := s.keeping.Putting()
+	defer done()
+	if into.Shut != nil {
+		// IT MAY WELL OFFER ONE, once this node reaches it.
+		return Presigned{}, untaken(ctx, into.Shut)
+	}
+	p, ok := into.Backend.(Presigner)
 	if !ok {
 		return Presigned{}, fmt.Errorf("%w: %s", ErrDirectUnavailable, noPresign)
 	}
@@ -139,6 +155,7 @@ func (s *Store) PresignPut(ctx context.Context, k Key, r PresignRequest) (Presig
 	if err != nil {
 		return Presigned{}, fmt.Errorf("objstore: presign a put of %s: %w", k, err)
 	}
+	s.keeping.Signed(into.Name, signed.Expires)
 	return signed, nil
 }
 
@@ -181,16 +198,19 @@ type Reserver interface {
 	Usage(ctx context.Context) (Usage, error)
 }
 
-// Usage answers how much of the backend's byte reservation its objects take,
-// and false where the backend holds none.
+// Usage answers how much of a backend's byte reservation its objects take, and
+// false where none that they are in holds one.
 func (s *Store) Usage(ctx context.Context) (Usage, bool, error) {
-	r, ok := s.backend.(Reserver)
-	if !ok {
-		return Usage{}, false, nil
+	for _, p := range s.keeping.Kept().each() {
+		r, ok := p.Backend.(Reserver)
+		if !ok {
+			continue
+		}
+		u, err := r.Usage(ctx)
+		if err != nil {
+			return Usage{}, true, fmt.Errorf("objstore: read the backend's usage: %w", err)
+		}
+		return u, true, nil
 	}
-	u, err := r.Usage(ctx)
-	if err != nil {
-		return Usage{}, true, fmt.Errorf("objstore: read the backend's usage: %w", err)
-	}
-	return u, true, nil
+	return Usage{}, false, nil
 }

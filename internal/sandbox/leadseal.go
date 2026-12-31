@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -40,8 +41,8 @@ var ErrLeadKindUnknown = errors.New("sandbox: the lead is of a kind this build d
 // job, its place among the turn's launches, the kind and the round, NEVER WHERE
 // IT IS KEPT: kept as sealed beside the run's record ([leadsPart]) and never
 // resealed, so a later build's keys in it survive and a lead under a key this
-// node lacks is kept for a node that holds it. SAFE FOR CONCURRENT USE: both
-// halves are immutable once built.
+// node lacks is kept for a node that holds it. SAFE FOR CONCURRENT USE, as both
+// halves are.
 type LeadSeal struct {
 	signer   *recordseal.Signer
 	verifier *recordseal.Verifier
@@ -49,7 +50,7 @@ type LeadSeal struct {
 
 // NewLeadSeal builds both halves over the fleet keyring, refusing one that could
 // not seal (no active key) or open (no key at all), by the field to set.
-func NewLeadSeal(ring recordseal.Keyring) (*LeadSeal, error) {
+func NewLeadSeal(ring recordseal.Source) (*LeadSeal, error) {
 	signer, err := recordseal.NewSigner(LeadSealDomain, ring)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: the seal on the leads a run keeps: %w", err)
@@ -161,8 +162,7 @@ func (s *LeadSeal) Open(turnID string, kept KeptLead) (Lead, error) {
 	switch verdict {
 	case recordseal.Verified:
 	case recordseal.KeyUnknown:
-		return Lead{}, fmt.Errorf("%w (it holds %s): add the key the fleet sealed it under to secrets.keys",
-			ErrLeadKeyUnknown, words.And(s.verifier.KeyIDs()))
+		return Lead{}, fmt.Errorf("%w (it holds %s): %s", ErrLeadKeyUnknown, words.And(s.verifier.KeyIDs()), keyring.Shut)
 	default:
 		return Lead{}, fmt.Errorf("%w: the frame does not verify under the key it names", ErrLeadUnopened)
 	}

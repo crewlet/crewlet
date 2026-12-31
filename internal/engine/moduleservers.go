@@ -101,12 +101,11 @@ func (e *Engine) moduleServerFindings(ctx context.Context, c *connection.Connect
 	if c.Module.Agent == nil || len(c.Module.Agent.Servers) == 0 {
 		return nil
 	}
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{MCP: true})
+	_, live, err := e.liveStatuses(ctx, coord.NodeStatusRead{MCP: true})
 	if err != nil {
 		log.WarnContext(ctx, "module_servers_unread", "connection", c.Name, "error", err)
 		return nil
 	}
-	live := coord.LiveNodeStatuses(records, leases)
 	return e.serversOf(c, slices.Collect(maps.Values(live)))
 }
 

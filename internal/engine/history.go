@@ -12,12 +12,10 @@ import (
 // history questions from its own event store, and asks every live data node
 // when it is asked one (ADR-0021).
 //
-// Every data node answers, in maintenance too: its store alone holds its events
-// and the custody batches it keeps for nodes without `data`, so a silent one is
-// a gap in every history screen, and maintenance is the window an operator is
-// investigating. Answering is not publishing — the scatter rides the broker's
-// ephemeral request and reply, writing no stream or record — so the
-// maintenance gate has nothing here to stop.
+// Every data node answers: its store alone holds its events and the custody
+// batches it keeps for nodes without `data`, so a silent one is a gap in every
+// history screen. The scatter rides the broker's ephemeral request and reply,
+// writing no stream or record.
 
 // historyPartial and historyComplete are the history counter's `coverage`
 // values, spelled once for the writer and the alarm's reader.

@@ -2,7 +2,9 @@ package shortcopy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,6 +53,11 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 	had990 := func(b fullness) known {
 		return known{Stream: "S", Group: "S-1", Held: &counts{Messages: 990, First: 11, Last: 1000}, Members: groupIs(map[string]fullness{"b": b, "c": copyLacking})}
 	}
+	// c was called short, and is the one that this copy is short beside, or held more since than the one it was short beside.
+	beside, unlikely := known1, known1
+	beside.Member, beside.Members = idOf("c"), groupIs(map[string]fullness{"c": copyLacking})
+	unlikely.Members = groupIs(map[string]fullness{"c": copyLacking})
+	unlikely.Members[idOf("c")] = noted{Name: "c", Copy: copyLacking, Lack: lack{Missing: 8, Beside: idOf("a"), Unlikely: true}}
 	noting := func(b, c fullness) known {
 		k := known1
 		k.Members = groupIs(map[string]fullness{"b": b, "c": c})
@@ -67,7 +74,13 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 		why      string
 		gone     bool
 	}{
-		"both others whole":        {b: whole, c: third, logB: led, logC: follows},
+		"both others whole": {b: whole, c: third, logB: led, logC: follows},
+		"a member away that this copy was short beside, itself called short": {k: beside, b: whole, logB: led,
+			why: "member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
+		"a member away whose find is unlikely": {k: unlikely, b: whole, logB: led,
+			why: "member c is stopped or can't be reached: copy its stream.store_dir, then start it"},
+		"a member whose find is unlikely lacks more than this one, and its log isn't told": {k: unlikely, b: whole, c: held("c", 150, 117, 266), logB: led,
+			why: "member c is stopped or can't be reached: start it"},
 		"the third as short":       {b: whole, c: short, logB: led, logC: follows},
 		"the third further by now": {b: whole, c: held("c", 270, 1, 270), logB: led, logC: log(follows, func(l *raftLog) { l.PIndex = 44 }), why: "can't be told"},
 		// Its stream ends where the leader's does: the write is in the leader's log alone.
@@ -254,6 +267,31 @@ func TestAnAnswerWithoutStreamsIsNotSilence(t *testing.T) {
 	}
 }
 
+// THE ANSWER ON A LOG REACHES THE LOOK THAT ASKED FOR IT, or no copy is ever filled at a start: without it every leader
+// seems just elected.
+//
+// Mutation: ask for the answer under a subject that the look doesn't listen for.
+func TestAStartHearsWhereTheLogsStand(t *testing.T) {
+	t.Parallel()
+	system, _ := systemOf(t)
+	from := &server.ServerInfo{Name: "b", ID: "B"}
+	sub, err := system.Subscribe(fmt.Sprintf(logsAsked, "*"), func(m *nats.Msg) {
+		body, _ := json.Marshal(groupSays(from, "S-1", server.Leader.String()))
+		_ = m.Respond(body)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	got, err := look(t.Context(), system, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, names{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log := got.logs[idOf("b")]["S-1"]; log.State != server.Leader.String() {
+		t.Errorf("the look heard %+v of the logs, want b leading", got.logs)
+	}
+}
+
 // stoppedCopyOf is a stopped member's copy of S with its raft log.
 func stoppedCopyOf(t *testing.T) (storeDir, msgs, log string) {
 	t.Helper()
@@ -281,7 +319,7 @@ func TestAnEmptiedCopyIsKeptWithItsLog(t *testing.T) {
 	if len(left) > 0 || there(msgs) || there(filepath.Dir(log)) {
 		t.Fatalf("left short: %+v; blocks still there: %t, log: %t", left, there(msgs), there(filepath.Dir(log)))
 	}
-	kept, err := setAsideIn(storeDir, never, noon)
+	kept, err := setAsideIn(storeDir, nil, never, noon)
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("kept %d copies (%v), want one", len(kept), err)
 	}
@@ -437,7 +475,7 @@ func TestALogThatCannotFollowItsBlocksStaysForGood(t *testing.T) {
 	asideWithin(t, storeDir, filepath.Dir(log))
 	left := fill(storeDir, idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}, nil,
 		map[string]found{"S": {may: true, leader: leader(held("b", 266, 1, 266))}}, noon)
-	kept, err := setAsideIn(storeDir, never, noon)
+	kept, err := setAsideIn(storeDir, nil, never, noon)
 	if len(left) > 0 || err != nil || len(kept) != 1 || there(msgs) || !there(log) || !there(filepath.Join(kept[0].dir, blocksDir, "1.blk")) {
 		t.Fatalf("left short: %+v; set aside: %+v (%v); blocks there: %t, log: %t", left, kept, err, there(msgs), there(log))
 	}
@@ -561,7 +599,7 @@ func TestTheLogOfACopyLetGoIsTakenAway(t *testing.T) {
 		if _, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Since: noon, Members: groupIs(nil)}, noon); err != nil {
 			t.Fatal(err)
 		}
-		kept, err := setAsideIn(storeDir, never, noon)
+		kept, err := setAsideIn(storeDir, nil, never, noon)
 		if err != nil || len(kept) != 1 || !kept[0].used {
 			t.Fatalf("kept %+v (%v), want one still in use", kept, err)
 		}
@@ -581,7 +619,7 @@ func TestARefillOnlyBegunGivesWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, err := setAsideIn(storeDir, never, noon)
+	kept, err := setAsideIn(storeDir, nil, never, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +628,7 @@ func TestARefillOnlyBegunGivesWay(t *testing.T) {
 		t.Errorf("the start is told %+v of a copy of 197 messages", k)
 	}
 	left := fill(storeDir, idOf("a"), map[string]known{"S": k}, kept, map[string]found{"S": {may: true}}, noon)
-	now, err := setAsideIn(storeDir, never, noon)
+	now, err := setAsideIn(storeDir, nil, never, noon)
 	if len(left) > 0 || err != nil || len(now) != 1 || now[0].dir == begun.dir || !there(filepath.Join(now[0].dir, blocksDir, "1.blk")) {
 		t.Errorf("left short: %+v; set aside: %+v (%v)", left, now, err)
 	}

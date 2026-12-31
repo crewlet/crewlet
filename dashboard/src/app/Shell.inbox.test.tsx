@@ -147,7 +147,7 @@ test("a reader without Worklet is watched and asked what waits on them", async (
 // Worklet or Gitlet runs, and this reader's seat is never watched.
 test("a reader on a company running neither Worklet nor Gitlet is watched all the same", async () => {
   const { watched } = shellAs(["doclet"], {
-    tracker: "jira",
+    tracker: "desk",
     knowledge: "doclet",
     chat: "chatlet",
     code: "none",

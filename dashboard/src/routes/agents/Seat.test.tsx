@@ -13,7 +13,6 @@ import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { SeatScreen } from "./Seat.tsx";
-import { contactLabel } from "./seat/Settings.tsx";
 import { TIMED_OUT_PAGE, TIMED_OUT_TITLE } from "./seat/Sessions.tsx";
 import { Shell } from "~/app/Shell.tsx";
 import { Router } from "~/app/router.tsx";
@@ -150,7 +149,7 @@ const DOCUMENT: CompanyDocument = {
       handle: "jane",
       kind: "human",
       email: "jane@example.com",
-      contact: { slack_user_id: "U0FOUNDER" },
+      contact: { accounts: { desk: "acc-founder" } },
     },
   ],
   // EVERY STORED UNIT CARRIES ITS KEY — the engine mints one from the name for
@@ -333,6 +332,8 @@ const DEFAULTS: Record<string, unknown> = {
     complete: true,
   }),
   turns: { turns: [], next: null },
+  // WHILE AGENTS HAVE NO EMAIL an admin's page asks whether any of this one is kept: none.
+  email_messages: { emails: [], more: false },
   agent: { llm_history: [], next: "" },
   inbox: { handle: "", notices: [], primary_reasons: [], unread: 0, primary: 0 },
   work_my_work: emptyDay("swe"),
@@ -1599,7 +1600,7 @@ test("a turn on a task whose key another claimed names and opens that task, not 
 // Mutation: address it by its key, and this fails.
 test("a turn on another tracker's item names it, and opens and asks for no task", async () => {
   const elsewhere = structuredClone(WORKING);
-  const ref = { backend: "jira", id: "10042", key: "ENG-412", project: "ENG" };
+  const ref = { backend: "desk", id: "10042", key: "ENG-412", project: "ENG" };
   elsewhere.turns![0]!.work_item = ref;
   elsewhere.live_calls![0]!.work_item = ref;
   mount("#/company/org/seats/swe", {
@@ -2126,6 +2127,25 @@ test("the turns list keeps the engine's order, with no head that sorts the pages
     "turn-1",
   );
   expect(within(card).getByRole("button", { name: "Load older turns" })).toBeTruthy();
+});
+
+// WITHHELD IS NOT MISSING here either (`~/routes/live/Turns.test.tsx`): a turn out
+// of an email that comes without its summary says which of the two it is.
+//
+// Mutation: don't tell the row what was withheld.
+test("a seat's turn out of an email says whether its summary was withheld", async () => {
+  for (const [withheld, said] of [
+    [{ emails_withheld: "You may not read those emails." }, "summary not shown"],
+    [{}, "no summary recorded"],
+  ] as const) {
+    mount("#/company/org/seats/swe?tab=turns", {
+      answers: {
+        turns: { turns: [turnRow(1, { summary: "", emails: true })], next: null, ...withheld },
+      },
+    });
+    expect(await screen.findByText(said)).toBeTruthy();
+    cleanup();
+  }
 });
 
 // A TURN STILL RUNNING HAS NOTHING SETTLED: no summary, no iteration count and
@@ -3290,13 +3310,9 @@ test("a person's settings carry their contacts and no model, budget or credentia
   mount("#/company/org/seats/jane?tab=settings", {
     answers: { viewer: OPERATOR, config: DOCUMENT },
   });
-  await waitFor(() => expect(screen.getByText("U0FOUNDER")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("acc-founder")).toBeTruthy());
   expect(screen.queryByText("Tool credentials")).toBeNull();
   expect(screen.queryByText("Model and budget")).toBeNull();
-  // A CONTACT IS NAMED AS A PERSON NAMES IT, never its config key with the
-  // underscores swapped for spaces.
-  expect(screen.getByText("Slack member id")).toBeTruthy();
-  expect(screen.queryByText("slack user id")).toBeNull();
 });
 
 // AN ACCOUNT AT A CONNECTED APP IS A CONTACT LIKE ANY OTHER, called what the app calls
@@ -3329,14 +3345,9 @@ test("a person with no contact identity is said to be reached through the dashbo
   });
   expect(
     await screen.findByText(
-      "Reached only through the dashboard: their Slack or tracker activity is not attributed to them. Add a contact identity in Structure.",
+      "Reached only through the dashboard: their activity in other apps is not attributed to them. Add a contact identity in Structure.",
     ),
   ).toBeTruthy();
-});
-
-test("a contact key is labelled by the table, and one a newer engine added in sentence case", () => {
-  expect(contactLabel("slack_user_id")).toBe("Slack member id");
-  expect(contactLabel("teams_user_id")).toBe("Teams user id");
 });
 
 // A WINDOW THE SEAT LEAVES UNCAPPED IS THE COMPANY'S, where the company caps it.
@@ -3395,7 +3406,7 @@ test.each([
       agents: [WORKING],
       org: {
         ...ORG,
-        services: { tracker: "jira", knowledge: "doclet", chat, code: "none" },
+        services: { tracker: "vendor", knowledge: "doclet", chat, code: "none" },
       } as OrgProjection,
     });
     await settle();
@@ -3425,6 +3436,7 @@ test("a parked run is answered from its seat with its context and options", asyn
           {
             turn_id: "t-7",
             launch_id: "q-7",
+            asked_in: "q-7",
             agent_handle: "swe",
             status: "awaiting_clarification",
             question_waits: true,

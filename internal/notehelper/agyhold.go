@@ -2,94 +2,82 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"path/filepath"
-	"regexp"
-	"strings"
+	"slices"
 )
 
-// agyWatch reads what an Antigravity CLI 1.5.30 run's main agent left running
-// off the conversation's transcript its Stop names (`transcriptPath`), measured:
-// a background command is a step `RUNNING` whose content gives its task's id,
-// `<conversation>/task-<n>`, and its command after `Task Description: `; it ended
-// once a system step says that id `finished` or `was canceled`. The step is
-// never rewritten, so the id is the same in every read. Sub-agents are refused
-// in a run, and nothing starts while the agent rests, so a Stop saying the
-// agent is fully idle has nothing running whatever the transcript says.
+// agyWatch reads what an Antigravity CLI run's main agent left at work as it rests: its
+// commands and its sub-agents ([agyBrain]), never a job it set, which no run is held open
+// for. THE TRANSCRIPT HAS A STEP ONLY ONCE THE AGENT DOES, and an agent resting in its
+// Stop hook is handed nothing, so what waits for it is read off its message files
+// ([agyMessage]). Nothing starts while the agent rests, so a Stop saying the agent is
+// fully idle has nothing at work whatever the transcript says.
 type agyWatch struct {
-	idle    bool
-	tail    *recordTail
-	order   []string
-	running map[string]string
+	brain *agyBrain
+	root  string
+	idle  bool
+	// unread is why the run's conversations cannot be read, nil where they can.
+	unread error
 }
 
-// agyStarted and agyEnded find a background command's start and end in a step's
-// content (internal/sandbox/executor's agyLeft reads the same).
-var (
-	agyStarted = regexp.MustCompile(`Tool is running as a background task with task id: ([^\s"]+)\n`)
-	agyEnded   = regexp.MustCompile(`Task id "([^"]+)" (?:finished|was canceled)`)
-)
-
-// agyStep is the part of a transcript step the watch reads.
-type agyStep struct {
-	Source  string `json:"source"`
-	Status  string `json:"status"`
-	Content string `json:"content"`
-}
-
-// newAgyWatch reads transcript past the lines pointer says it held at the
-// launch, an earlier job's of a continued conversation, whose step left
-// `RUNNING` by a job killed is never rewritten; a pointer naming another
-// transcript, or none, leaves it read whole.
-func newAgyWatch(transcript string, idle bool, pointer string) *agyWatch {
-	w := &agyWatch{idle: idle || transcript == "", running: map[string]string{}}
+// newAgyWatch is the watch of the Stop in, of the run whose hooks keep f.state.
+func newAgyWatch(in agyHookInput, f flags) *agyWatch {
+	w := &agyWatch{root: in.Conversation, idle: in.FullyIdle || in.Transcript == ""}
 	if !w.idle {
-		w.tail = &recordTail{path: transcript}
-		if path, skip, err := readRecordPointer(pointer); err == nil && filepath.Clean(path) == filepath.Clean(transcript) {
-			w.tail.skip = skip
-		}
+		w.brain, w.unread = openAgyBrain(agyBrainOf(in.Transcript), agyState(f.state))
 	}
 	return w
 }
 
-// look is [hookLook] over the transcript.
+// look is [hookLook] over the run's conversations: a piece whose end waits for the agent
+// has ended, the agent told nothing of it while its hook holds.
 func (w *agyWatch) look(context.Context) ([]heldWork, error) {
-	work := []heldWork{}
-	if w.idle {
-		return work, nil
-	}
-	if err := w.tail.read(w.step); err != nil {
-		return nil, err
-	}
-	for _, id := range w.order {
-		if command, ok := w.running[id]; ok {
-			work = append(work, heldWork{ID: id, Kind: "shell", Name: holdName(command)})
-		}
-	}
-	return work, nil
+	work, _, err := w.read()
+	return work, err
 }
 
-// step reads one transcript step.
-func (w *agyWatch) step(raw []byte) {
-	var s agyStep
-	if json.Unmarshal(raw, &s) != nil {
-		return
+// asked is the look of an ask, over once a message waits that Antigravity CLI opens a
+// turn on as the hook returns ([errHookLets]).
+func (w *agyWatch) asked(context.Context) ([]heldWork, error) {
+	work, opens, err := w.read()
+	if err == nil && opens {
+		return nil, errHookLets
 	}
-	if s.Status == "RUNNING" {
-		if m := agyStarted.FindStringSubmatch(s.Content); m != nil {
-			command := s.Content[strings.Index(s.Content, m[0])+len(m[0]):]
-			command = strings.TrimPrefix(command, "Task Description: ")
-			command, _, _ = strings.Cut(command, "\nTask logs are available at: ")
-			if _, seen := w.running[m[1]]; !seen {
-				w.order = append(w.order, m[1])
-			}
-			w.running[m[1]] = command
+	return work, err
+}
+
+// read is what the agent left at work, and whether a message waits that Antigravity CLI
+// opens a turn on.
+func (w *agyWatch) read() (work []heldWork, opens bool, err error) {
+	work = []heldWork{}
+	if w.idle || w.unread != nil {
+		return work, false, w.unread
+	}
+	conv := w.brain.conversation(w.root)
+	if err = conv.read(); err != nil {
+		return nil, false, err
+	}
+	waiting, err := conv.kept.waiting()
+	if err != nil {
+		return nil, false, err
+	}
+	for _, t := range conv.running() {
+		if t.works() {
+			work = append(work, heldWork{ID: t.id, Kind: "shell", Name: holdName(t.name), untold: t.over(waiting)})
 		}
-		return
 	}
-	if strings.HasPrefix(s.Source, "SYSTEM") {
-		for _, m := range agyEnded.FindAllStringSubmatch(s.Content, -1) {
-			delete(w.running, m[1])
+	children, err := conv.kept.children()
+	if err != nil {
+		return nil, false, err
+	}
+	for _, c := range children {
+		at, err := w.brain.works(c)
+		if err != nil {
+			return nil, false, err
+		}
+		untold := !at && slices.ContainsFunc(waiting, c.tells)
+		if at || untold {
+			work = append(work, heldWork{ID: c.id, Kind: "subagent", Name: c.name, untold: untold})
 		}
 	}
+	return work, agyOpens(waiting), nil
 }

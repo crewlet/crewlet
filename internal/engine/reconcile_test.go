@@ -142,20 +142,25 @@ func planeFor(t *testing.T, e *engine.Engine, opts ...func(*engine.ReconcilerOpt
 }
 
 // fleetPeers is two nodes of ONE fleet: each its own engine and database,
-// sharing the author's coordination store and ONE keyring, as every node's
-// Tier A names the same keys. Engines built apart hold random keyrings, and a
-// peer could open nothing its author sealed.
+// sharing the author's coordination store and THE FLEET'S KEYS, as every node
+// of a fleet does. Engines built apart make keys of their own, and a peer could
+// open nothing its author sealed.
 func fleetPeers(t *testing.T, peerOpts ...func(*engine.ReconcilerOptions)) (author, peer *plane) {
 	t.Helper()
-	material := testKeyMaterial(t)
-	keyed := func() *engine.Engine {
-		return newEngine(t, engine.Options{Bootstrap: bootstrap(t, func(b *config.Bootstrap) {
+	node := func() *config.Bootstrap {
+		return bootstrap(t, func(b *config.Bootstrap) {
 			brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-			b.Secrets.Keys = []config.SecretKey{{ID: b.Secrets.ActiveKeyID, Material: material}}
-		})})
+		})
 	}
-	author = planeFor(t, keyed())
-	peer = planeFor(t, keyed(), append([]func(*engine.ReconcilerOptions){
+	author = planeFor(t, newEngine(t, engine.Options{Bootstrap: node()}))
+	beside := node()
+	backends, err := openBackends(t, beside)
+	if err != nil {
+		t.Fatalf("OpenBackends: %v", err)
+	}
+	t.Cleanup(func() { backends.Close(context.WithoutCancel(t.Context())) })
+	backends.Keys = author.engine.Backends().Keys
+	peer = planeFor(t, newEngine(t, engine.Options{Bootstrap: beside, Backends: backends}), append([]func(*engine.ReconcilerOptions){
 		func(o *engine.ReconcilerOptions) { o.Fleet = author.fleet },
 	}, peerOpts...)...)
 	return author, peer
@@ -2661,6 +2666,39 @@ func TestReadPostureReportsAnUnreadablePlaneAndStillReopensTheGate(t *testing.T)
 	}
 	if !p.recon.Admits() {
 		t.Error("the gate stayed shut on a plane the heartbeat could not read")
+	}
+}
+
+// SOMEBODY WHO ASKS AND LEAVES DECIDES NOTHING: a page closed while its health is read ends
+// the read, and a node that shed its work goes on refusing it.
+//
+// Mutation: take the read that was given up for a plane that can't be read, and it takes work.
+func TestAReaderThatLeavesReopensNoGate(t *testing.T) {
+	t.Parallel()
+	p := newPlane(t)
+	p.activatePayload(t, "broken", brokenRevision)
+	_ = p.recon.Tick(t.Context())
+	target, _, err := p.fleet.Target(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.fleet.RecordApply(t.Context(), coord.NodeApply{
+		NodeID: "node-b", Epoch: target.Epoch, Status: string(configplane.StatusOK),
+		UpdatedAt: pinnedNow,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.posture(t); got != configplane.PostureShed || p.recon.Admits() {
+		t.Fatalf("posture = %q, want shed, and no work admitted — the premise", got)
+	}
+
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	if got, err := p.recon.ReadPosture(left); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a read that was given up answered %q (%v), want its cancellation — the premise", got, err)
+	}
+	if p.recon.Admits() {
+		t.Error("a reader that left had the node take work again")
 	}
 }
 

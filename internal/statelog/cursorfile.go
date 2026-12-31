@@ -34,6 +34,9 @@ type FileCursor struct {
 	// zero for unknown ([Checkpoint.NewestAt]).
 	NewestAt time.Time
 
+	// Holds is the newest record the rows hold ([NewestConsumed]), zero where they name none.
+	Holds ConsumedRecord
+
 	// AppliedFields names every versioned field the records the copy's rows
 	// on the stream were applied from needed, sorted.
 	AppliedFields []string
@@ -81,13 +84,13 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 		for rows.Next() {
 			var stream, applied string
 			var generation, seq, created, storedAt, newest int64
-			if err := rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
+			if err = rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
 				&applied); err != nil {
 				return err
 			}
-			fields, err := decodeFieldNames(applied)
-			if err != nil {
-				return err
+			fields, decodeErr := decodeFieldNames(applied)
+			if decodeErr != nil {
+				return decodeErr
 			}
 			out[stream] = FileCursor{
 				Position: Position{
@@ -99,7 +102,16 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 				AppliedFields:   fields,
 			}
 		}
-		return rows.Err()
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		for stream, at := range out {
+			if at.Holds, _, err = (tables{stream: stream}).newestConsumed(ctx, tx); err != nil {
+				return err
+			}
+			out[stream] = at
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -135,6 +147,22 @@ func KeyedToIn(ctx context.Context, tx *sql.Tx, stream string) (time.Time, error
 		return time.Time{}, fmt.Errorf("statelog: read %s's stream identity: %w", stream, err)
 	}
 	return store.DecodeTime(created), nil
+}
+
+// NewestIn is the newest broker instant of any record this node's rows on stream
+// consumed ([Checkpoint.NewestAt]), read inside a caller's transaction so it is
+// of the rows that transaction reads; zero for unknown.
+func NewestIn(ctx context.Context, tx *sql.Tx, stream string) (time.Time, error) {
+	var newest int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT newest_stored_at FROM statelog_cursor WHERE stream = ?`, stream).Scan(&newest)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, nil
+	case err != nil:
+		return time.Time{}, fmt.Errorf("statelog: read the newest instant of %s's rows: %w", stream, err)
+	}
+	return decodeInstant(newest), nil
 }
 
 // ReadEstate is the replicated estate as a caller that only reads it holds it:

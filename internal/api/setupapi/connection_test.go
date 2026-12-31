@@ -1,11 +1,11 @@
 package setupapi_test
 
 import (
-	"net/http"
 	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -33,24 +33,15 @@ func (s *surface) seal(t *testing.T, values map[string]string) {
 	}
 }
 
-// jiraOneAgentDoc is a company whose Jira reads its token from a variable, and
-// one agent, on at nothing.
-const jiraOneAgentDoc = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"jira": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "${OPS_TOKEN}"}},
-  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}]
-}`
-
 // A CONNECTION WHOSE OWN TOKEN IS MISSING IS UNFINISHED, whatever its agents.
 func TestAConnectionWithoutItsTokenIsUnfinished(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, jiraOneAgentDoc)
+	s := staffed(t, "false")
+	delete(s.vault.values, "MODULE_DESK__KEY")
 
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil))
+	state := s.state(t, "desk")
 	if state["satisfied"] != false {
-		t.Errorf("satisfied = %v with no token", state["satisfied"])
+		t.Errorf("satisfied = %v with no key", state["satisfied"])
 	}
 	if got := agentsWaiting(t, state); len(got) != 0 {
 		t.Errorf("agents_waiting = %v, and no agent is turned on", got)
@@ -61,11 +52,7 @@ func TestAConnectionWithoutItsTokenIsUnfinished(t *testing.T) {
 // nobody is waiting, since no agent is turned on to wait.
 func TestAConnectionWithNoWorkingAgentIsConnected(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, jiraOneAgentDoc)
-	s.seal(t, map[string]string{"OPS_TOKEN": "a-jira-token"})
-
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil))
+	state := staffed(t, "false").state(t, "desk")
 	if state["satisfied"] != true {
 		t.Errorf("satisfied = %v: what is left is choosing an agent, on its row", state["satisfied"])
 	}
@@ -74,39 +61,38 @@ func TestAConnectionWithNoWorkingAgentIsConnected(t *testing.T) {
 	}
 }
 
-// connectedSlackDoc is a company with two agents on at Slack and one that isn't.
-const connectedSlackDoc = `{
+// twoOnTheDesk is a company with two agents on at the made-up support desk and one
+// that isn't, its own key and the first agent's token sealed.
+func twoOnTheDesk(t *testing.T) *surface {
+	t.Helper()
+	s := newSurface(t)
+	s.seedDocument(t, `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
+  "integrations": {"desk": {"settings": {"url": "https://desk.example.com", "key": "${MODULE_DESK__KEY}"}}},
+  "modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+moduletest.Digest+`"}},
   "roles": [
-    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_SRE}", "signing_secret": "${SLACK_SIGN_SRE}"}}},
-    {"name": "Builder", "handle": "builder", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_BUILDER}", "signing_secret": "${SLACK_SIGN_BUILDER}"}}},
+    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu", "integrations": {"desk": {"enabled": true}}},
+    {"name": "Builder", "handle": "builder", "llm": "zulu", "integrations": {"desk": {"enabled": true}}},
     {"name": "Writer", "handle": "writer", "llm": "zulu"}
   ]
-}`
+}`)
+	s.seal(t, map[string]string{"MODULE_DESK__KEY": "sk-1", "MODULE_DESK__TOKEN__SRE_LEAD": "pat-1"})
+	return s
+}
 
 // AN AGENT'S OWN STEP IS NOT THE CONNECTION'S: one agent's missing token is
 // that agent's step. Read as the whole connection unfinished, the page hid
 // every agent behind a settings form with nothing left to answer.
-func TestAConnectedSlackWithOneAgentMissingItsTokenIsConnected(t *testing.T) {
+func TestAConnectionWithOneAgentMissingItsTokenIsConnected(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, connectedSlackDoc)
-	s.seal(t, map[string]string{"SLACK_BOT_SRE": "xoxb-x", "SLACK_SIGN_SRE": "s", "SLACK_SIGN_BUILDER": "s"})
-
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
+	state := twoOnTheDesk(t).state(t, "desk")
 	if state["configured"] != true || state["satisfied"] != true {
-		t.Errorf("configured=%v satisfied=%v: one agent posts, so Slack is connected",
+		t.Errorf("configured=%v satisfied=%v: one agent acts there, so it is connected",
 			state["configured"], state["satisfied"])
 	}
 	if got := agentsWaiting(t, state); !slices.Equal(got, []string{"builder"}) {
 		t.Errorf("agents_waiting = %v, want the agent whose token is missing", got)
-	}
-	// ITS TOKEN IS A BOX ON THE FORM, so the form is not complete.
-	if state["form_complete"] != false {
-		t.Errorf("form_complete = %v with a seat's token unanswered", state["form_complete"])
 	}
 }
 
@@ -129,26 +115,24 @@ func TestTheLoopsFindingsMoveAgentsNotTheConnection(t *testing.T) {
 			waiting: []string{"sre-lead", "builder"},
 		},
 		"the engine's own step on that agent": {
-			findings: []integration.Finding{{Kind: integration.FindingIdentityMissing, Subject: "sre-lead",
-				Detail: "sre-lead's account is being made"}},
+			findings: []integration.Finding{{Kind: integration.FindingIngressPending, Subject: "sre-lead",
+				Detail: "sre-lead's webhook is not registered yet"}},
 			waiting: []string{"builder"},
 		},
 		"the record unread": {unread: true, waiting: []string{"builder"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSurface(t)
+			s := twoOnTheDesk(t)
 			status, _ := s.withPass(t, &recordingPass{})
-			s.seedDocument(t, connectedSlackDoc)
-			s.seal(t, map[string]string{"SLACK_BOT_SRE": "xoxb-x", "SLACK_SIGN_SRE": "s", "SLACK_SIGN_BUILDER": "s"})
-			mustSaveStatus(t, status, integration.State{Kind: integration.KindSlack,
+			mustSaveStatus(t, status, integration.State{Kind: "desk", Module: "desk",
 				Report:   integration.Report{Phase: integration.PhaseDegraded, Actor: integration.ActorOperator},
 				Findings: c.findings})
 			status.mu.Lock()
 			status.findingsUnread = c.unread
 			status.mu.Unlock()
 
-			state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
+			state := s.state(t, "desk")
 			if state["satisfied"] != true {
 				t.Errorf("satisfied = %v: the loop's findings are about agents", state["satisfied"])
 			}

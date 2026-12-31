@@ -92,9 +92,9 @@ func (e *Engine) EmailBook() (*emaildomain.Book, error) {
 // since a store that does not answer has not become smaller. One that never answered is an
 // error, which has an email come again later.
 //
-// EVERY STEP OF EVERY EMAIL ASKS, one after another, also the one that says that an answer has
-// arrived. A bucket that has lost its leader holds whoever asks it for as long as they can wait, so
-// where a last reading is at hand one of them asks, for [emailSpaceWait] at most.
+// EVERY DECISION ABOUT AN EMAIL ASKS, many at once, but the end of a step and a deletion
+// ([emaildomain.Options.Room]). A bucket that has lost its leader holds whoever asks it for as long as
+// they can wait, so where a last reading is at hand one of them asks, for [emailSpaceWait] at most.
 func (e *Engine) roomForEmail(ctx context.Context) (int64, error) {
 	s := &e.emailSpace
 	last, due := s.last()

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -34,7 +35,7 @@ const (
 	// order ([scanFollowUp]).
 	followUpColumns = `agent_handle, followup_id, turn_id, conversation_key, task, at, cron, timezone,
 		until_at, working_for, by_kind, by_id, scheduled_at, position, next_fire, last_fire, last_label,
-		work_item`
+		work_item, asked, emails`
 
 	// followUpStatement is one of a seat's follow-ups; seatFollowUpsStatement
 	// every one of a seat's, by id; seatFollowUpCountStatement how many.
@@ -63,8 +64,8 @@ const (
 	putFollowUpStatement = `
 		INSERT INTO executor_followups (agent_handle, followup_id, turn_id, conversation_key, task, at,
 			cron, timezone, until_at, working_for, working_for_seat, by_kind, by_id, scheduled_at, position,
-			next_fire, work_item, last_fire, last_label)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '')
+			next_fire, work_item, asked, emails, last_fire, last_label)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '')
 		ON CONFLICT (agent_handle, followup_id) DO NOTHING`
 
 	// dropFollowUpStatement takes one follow-up off; firedFollowUpStatement
@@ -111,6 +112,14 @@ type FollowUp struct {
 	// what each fire's turn is charged to (ADR-0022).
 	WorkItem *types.WorkItem
 
+	// Asked is who asked for the scheduling turn's work and for what, zero
+	// where that is not kept: whose words each is, its fields say.
+	Asked types.Asked
+
+	// Emails is what the scheduling turn held of its agent's emails, its own conversation's among
+	// them: whoever may not see those isn't shown the task ([Session.Emails]).
+	Emails executorkeep.EmailHeld `json:",omitempty"`
+
 	// ByKind and By are who scheduled it (as iam.ActorFor records a
 	// principal: the seat), ScheduledAt the broker's instant and Position
 	// where its record landed.
@@ -133,12 +142,12 @@ func (f FollowUp) Recurring() bool { return f.Cron != "" }
 func scanFollowUp(rows interface{ Scan(...any) error }) (FollowUp, error) {
 	var (
 		f                                         FollowUp
-		id, workingFor, workItem                  string
+		id, workingFor, workItem, asked           string
 		at, until, scheduled, packed, next, fired int64
 	)
 	if err := rows.Scan(&f.Handle, &id, &f.Turn, &f.ConversationKey, &f.Task, &at, &f.Cron, &f.Timezone,
 		&until, &workingFor, &f.ByKind, &f.By, &scheduled, &packed, &next, &fired, &f.LastLabel,
-		&workItem); err != nil {
+		&workItem, &asked, &f.Emails); err != nil {
 		return FollowUp{}, err
 	}
 	parsed, err := uuid.Parse(id)
@@ -156,6 +165,11 @@ func scanFollowUp(rows interface{ Scan(...any) error }) (FollowUp, error) {
 		f.WorkItem = new(types.WorkItem)
 		if jsonErr := json.Unmarshal([]byte(workItem), f.WorkItem); jsonErr != nil {
 			return FollowUp{}, fmt.Errorf("executordomain: %s's follow-up %s's work item: %w", f.Handle, id, jsonErr)
+		}
+	}
+	if asked != "" {
+		if jsonErr := json.Unmarshal([]byte(asked), &f.Asked); jsonErr != nil {
+			return FollowUp{}, fmt.Errorf("executordomain: who asked for %s's follow-up %s: %w", f.Handle, id, jsonErr)
 		}
 	}
 	f.At, f.Until, f.ScheduledAt = instant(at), store.DecodeTime(until), store.DecodeTime(scheduled)
@@ -232,7 +246,7 @@ func applyFollowUpSet(ctx context.Context, tx *sql.Tx, c applyContext, p FollowU
 		return 0, fmt.Errorf("executordomain: encode %s's follow-up %s's requester at %s: %w",
 			p.Handle, p.ID, c.position, err)
 	}
-	workingFor, workItem := string(encoded), ""
+	workingFor, workItem, asked := string(encoded), "", ""
 	if p.WorkItem != nil {
 		encoded, err = json.Marshal(p.WorkItem)
 		if err != nil {
@@ -241,10 +255,17 @@ func applyFollowUpSet(ctx context.Context, tx *sql.Tx, c applyContext, p FollowU
 		}
 		workItem = string(encoded)
 	}
+	if p.Asked != (types.Asked{}) {
+		if encoded, err = json.Marshal(p.Asked); err != nil {
+			return 0, fmt.Errorf("executordomain: encode who asked for %s's follow-up %s at %s: %w",
+				p.Handle, p.ID, c.position, err)
+		}
+		asked = string(encoded)
+	}
 	res, err := tx.ExecContext(ctx, putFollowUpStatement, p.Handle, p.ID, p.Turn, p.ConversationKey, p.Task,
 		encodedInstant(p.At), p.Cron, p.Timezone, store.EncodeTime(p.Until), workingFor,
 		workingForSeat(p.WorkingFor), string(c.record.ActorKind), c.record.Actor, c.at(), c.packed,
-		store.EncodeTime(p.Next), workItem)
+		store.EncodeTime(p.Next), workItem, asked, string(holding(p.ConversationKey, p.Emails)))
 	if err != nil {
 		return 0, fmt.Errorf("executordomain: write %s's follow-up %s at %s: %w", p.Handle, p.ID, c.position, err)
 	}

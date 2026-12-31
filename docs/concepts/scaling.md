@@ -37,7 +37,7 @@ node:
 | `ingress` | Serves the HTTP API — every integration's webhooks, the dashboard, the REST and WebSocket read surface, and the tool bridge every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too ([Running a Fleet](../guides/fleet.md#what-a-fleet-needs)) |
 | `mail` | Takes the [agents' email](email.md) from other mail servers, and sends what agents write, where the company has it on. It says that it has taken an email only once its own copy holds it, so it requires `data` |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns, and answers their executor runs' tool calls: a `container` box is relayed to it from an `ingress` node through the fleet's `CREWLET_MCP_BRIDGE_URL`, and a `direct` box dials its own node's listener on loopback — on a node without `ingress`, `api.port`, served to that host alone |
-| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the state logs' trim, the identity sweep, the object store's collector, the storage count, the fleet settings duty, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
+| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the state logs' trim, the identity sweep, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
 
 ```mermaid
 flowchart TB
@@ -325,13 +325,12 @@ flowchart TD
     or it stalled, holds a record it cannot decode, was evicted, or lost its
     broker or quorum. The next data node is asked; the refusal is the answer only
     where none does better.
-  - Four refusals hold for every node alike and are answered at once by the
+  - Three refusals hold for every node alike and are answered at once by the
     first node that gives them: the log is full (`log_full`); the broker refused
     to store the barrier on the log every node appends to (`broker_refused`: a
     sealed stream, a store with no resources left); the one member a log is
     stored on did not complete the barrier's write in time (`broker_stalled`:
-    every node's barrier waits on that member's disk); the fleet is in
-    [maintenance mode](object-store.md#maintenance-mode) (`maintenance`).
+    every node's barrier waits on that member's disk).
   - The next node is handed what the read already paid for (the barrier, the
     position it waited its read budget for), so a walk past every data node
     appends one barrier and waits one read budget.
@@ -624,7 +623,7 @@ node is starting a process and removing one is stopping it.
 | `claims` | Has this inbound delivery been seen (the dedupe) | [Event System](event-system.md) |
 | `rate` | The notification valve | [Event System](event-system.md) |
 | `budgets` | Org and per-seat spend against the cap. Caps stay config-derived in memory; only *usage* is shared | [Deployment § Token budgets](../guides/deployment.md#token-budgets) |
-| `objects` | Which store the company's files are in (recorded by the first node, so a node configured with another refuses to boot), and what the object store's collector and the trash reaper last did | [Object Store](object-store.md#one-store-per-fleet) |
+| `objects` | Which store the company's files are in, and what the object store's collector and the trash reaper last did | [Object Store](object-store.md#one-store-per-fleet) |
 
 The full list, what each retention is sized from, and what stays node-local are
 in [Coordination](coordination.md).
@@ -818,7 +817,7 @@ The embedded broker doesn't limit how many consumers a stream holds, so it never
 
 Each is a real window, not a theoretical one:
 
-- **Exactly-once external side effects do not exist**, in this or any design calling non-transactional external APIs at-least-once. The [completion ledger](seat-ownership.md#the-completion-ledger) and the per-round fence *bound* the duplicate window; they cannot close it. A node dying mid-turn may repeat a Slack post, the same window a single engine has on force-stop and broker redelivery.
+- **Exactly-once external side effects do not exist**, in this or any design calling non-transactional external APIs at-least-once. The [completion ledger](seat-ownership.md#the-completion-ledger) and the per-round fence *bound* the duplicate window; they cannot close it. A node dying mid-turn may repeat a chat post, the same window a single engine has on force-stop and broker redelivery.
 - **A wedged-alive zombie can act for up to one LLM round plus one heartbeat interval** after losing its lease. Fencing bounds the damage to that window; it does not prevent it.
 - **Per-company singletons remain singletons.** They sit behind leases so any node can host them, but the scheduler tick, the launch-node watch and the object store's collector are each one logical instance at a time; a fleet does not parallelise them. Boxes are the exception: every node polls the boxes on its own host, under no duty.
 - **Chatlet reaches a person who is not looking at it on their own devices alone**: the laptops and phones [they turned notifications on in](humans-in-the-org.md#on-a-laptop-or-a-phone). There is no email and no SMS, whatever the node count. See [Chatlet § What is not here](chatlet.md#what-is-not-here).

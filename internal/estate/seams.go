@@ -316,6 +316,11 @@ func (w Work) TurnPlaces(ctx context.Context, runs []string,
 	return call(ctx, w.r, opTurnPlaces, nil, turnPlacesArgs{Runs: runs, Fresh: fresh})
 }
 
+// SameTree answers which of a set of tasks are under the same top-level task as one.
+func (w Work) SameTree(ctx context.Context, q worklet.SameTreeQuery) (map[string]worklet.TreeTask, error) {
+	return call(ctx, w.r, opSameTree, nil, q)
+}
+
 // WorkWriter is the tracker's write side, acting as one party.
 type WorkWriter struct {
 	r     *Router
@@ -1147,17 +1152,12 @@ func (c Callers) Requester(ctx context.Context, seat string) (iamdomain.Requeste
 // cross the wire, and who supplies it"). A token named by id alone, a view
 // ticket's, is answered with no verifier, which [credential.CheckHeld] never
 // reads. The vouch is the answering node's, as [Callers.BindingByLogin]'s is.
-// An error is always the unknown arm: no row read, no node answering, or no
-// key here to check an answer under is "cannot say", never "no such token".
+// An error is always the unknown arm: no row read or no node answering is
+// "cannot say", never "no such token".
 func (c Callers) MachineToken(ctx context.Context, presented credential.Token) (
 	credential.TokenRow, error) {
 
-	keyID, key, held := c.r.env.verifiers.asking()
-	if !held {
-		return credential.TokenRow{}, fmt.Errorf("estate: this node holds no key to "+
-			"check a machine token's answer under: secrets.active_key_id %q names "+
-			"none of secrets.keys", keyID)
-	}
+	keyID, key := c.r.env.verifiers.Get().asking()
 	// rand.Read never returns an error: it crashes the process rather than
 	// hand back a nonce it could not fill.
 	var nonce [nonceBytes]byte

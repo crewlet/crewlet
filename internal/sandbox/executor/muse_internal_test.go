@@ -24,6 +24,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -189,15 +190,15 @@ func TestAMuseRunStartedAfterAnEarlierOneEndsOnItsOwnReport(t *testing.T) {
 
 // AN EXEC THE ENGINE ENDED ENDS ON THE ENDED RUN'S REPORT: the Stop hook is
 // handed Muse's stdout, whose size its end's mark records, and the script adds
-// the first report past that size to the stream, so a run Muse started of its
-// own after the ended run reported, reported or not, never replaces the ended
-// run's answer, while an earlier run's report, before the size, is never read
-// as the ended run's, nor a later run's answer beside the ended run's failure.
+// the first report past that size to the stream. A run Muse started of its own
+// after it, reported or not, never replaces the ended run's answer; an earlier
+// run's is never read as the ended run's, nor a later one's beside its failure;
+// and one the hook before its request refused is no error (measured on 1.5.5).
 //
 // Mutations: the report read from the stream's start (the earlier run's answer
 // read as the ended run's); the last report past the size (the later run's
 // answer); the script's line ignored (the ended run's answer dropped); the
-// later run's answer kept on the ended run's failure.
+// later run's answer kept on the ended run's failure; the refusal told.
 func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 	t.Parallel()
 	asks := museAsks(sandbox.RunRequest{Hold: "https://engine.example.com/hold"}, Paths{Home: "/box"})
@@ -222,6 +223,13 @@ func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 	}
 	cut := bytes.Index(later, []byte(`"payload_type":"run.output.delta"`))
 	unreported := later[:bytes.LastIndexByte(later[:cut], '\n')+1]
+	refused, err := os.ReadFile(filepath.Join("testdata", "muse", "1.5.5", "refused.stream.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(refused, []byte(`"reason":"`+overWords+`"`)) {
+		t.Fatalf("the refused run failed in other words than %q", overWords)
+	}
 	// THE MARK AS THE HOOK WRITES IT, its agent resting: past the run's start,
 	// before its usage and report.
 	before := func(stream []byte, from int) int {
@@ -237,6 +245,8 @@ func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 		"a later run that never reported": {stream: append(slices.Clone(first), unreported...), mark: before(first, 0),
 			want: ended.Text},
 		"a later run that reported": {stream: append(slices.Clone(first), later...), mark: before(first, 0),
+			want: ended.Text},
+		"a later run refused its request": {stream: append(slices.Clone(first), refused...), mark: before(first, 0),
 			want: ended.Text},
 		"the ended run after an earlier one": {stream: append(slices.Clone(first), later...),
 			mark: before(append(slices.Clone(first), later...), len(first)), want: own.Text},
@@ -259,6 +269,9 @@ func TestAMuseExecTheEngineEndedEndsOnTheEndedRunsReport(t *testing.T) {
 			}
 			if !c.fails && (!res.Success || res.Text != c.want) {
 				t.Errorf("the exec reads as %+v, want a success with the ended run's answer %q", res, c.want)
+			}
+			if strings.Contains(res.Transcript, overWords) {
+				t.Errorf("the run's transcript tells of the request our own hook refused: %q", res.Transcript)
 			}
 		})
 	}
@@ -425,8 +438,8 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 	}
 	req := sandbox.RunRequest{Brief: "fix it", System: "SEAT <a & b>", MCPServers: map[string]sandbox.MCPServer{
 		"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://e/mcp", Headers: map[string]string{"Authorization": "Bearer t"},
-			CallTimeout: 6*time.Minute + 500*time.Millisecond},
-		"local": {Command: "srv", Args: []string{"-x"}, Env: map[string]string{"K": "v"}},
+			CallTimeout: 6*time.Minute + 500*time.Millisecond, AlwaysLoaded: true},
+		"local": {Transport: sandbox.TransportStdio, Command: "srv", Args: []string{"-x"}, Env: map[string]string{"K": "v"}},
 	}}
 	config, err := (Muse{}).WriteConfig(t.Context(), box, req, Session{ID: "s"}, p)
 	if err != nil || config != p.MuseSettings() {
@@ -440,8 +453,8 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 		}
 		return got
 	}
-	if got := read(box, p.MuseSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
-		"run":        map[string]any{"toolset": []any{"shell"}, "system_prompt_append": "HOME\n\nSEAT <a & b>"},
+	if got := read(box, p.LaunchedSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
+		"run":        map[string]any{"toolset": []any{"shell"}, "system_prompt_append": "HOME\n\n" + homesettings.Instructions("SEAT <a & b>")},
 		"mcpServers": map[string]any{"home": map[string]any{"type": "stdio", "command": "h"}}}) {
 		t.Errorf("settings = %v", got)
 	}
@@ -450,7 +463,7 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 		t.Errorf("crewlet = %v", got)
 	}
 	if got := read(box, p.MuseServers()+"/local-"+nonce+".json"); !jsonEqual(got, map[string]any{"type": "stdio",
-		"command": "srv", "args": []any{"-x"}, "env": map[string]any{"K": "v"}, "required": true}) {
+		"command": "/bin/sh", "args": []any{p.mcpServerFile("local")}, "required": false}) {
 		t.Errorf("local = %v", got)
 	}
 	if brief, _ := box.ReadFile(t.Context(), p.Brief()); string(brief) != "fix it" {
@@ -461,8 +474,8 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 	if _, err := (Muse{}).WriteConfig(t.Context(), bare, sandbox.RunRequest{System: "SEAT"}, Session{ID: "s"}, p); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(bare, p.MuseSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
-		"run": map[string]any{"system_prompt_append": "SEAT"}}) {
+	if got := read(bare, p.LaunchedSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
+		"run": map[string]any{"system_prompt_append": homesettings.Instructions("SEAT")}}) {
 		t.Errorf("a home with no settings got %v", got)
 	}
 	untouched := sandbox.NewFakeSandbox("d")
@@ -507,15 +520,16 @@ func jsonEqual(a, b any) bool {
 func TestAMuseRunPastItsSystemLimitIsRefused(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	p := PathsFor(box)
-	if _, err := (Muse{}).WriteConfig(t.Context(), box, sandbox.RunRequest{System: strings.Repeat("x", 65536)}, Session{ID: "s"}, p); err != nil {
-		t.Fatalf("65,536 bytes refused: %v", err)
+	most := 65536 + 1 - len(homesettings.Instructions("x"))
+	if _, err := (Muse{}).WriteConfig(t.Context(), box, sandbox.RunRequest{System: strings.Repeat("x", most)}, Session{ID: "s"}, p); err != nil {
+		t.Fatalf("65,536 bytes, the two lines around them among them, refused: %v", err)
 	}
-	_, err := (Muse{}).WriteConfig(t.Context(), box, sandbox.RunRequest{System: strings.Repeat("x", 65537)}, Session{ID: "s"}, p)
+	_, err := (Muse{}).WriteConfig(t.Context(), box, sandbox.RunRequest{System: strings.Repeat("x", most+1)}, Session{ID: "s"}, p)
 	if err == nil || !strings.Contains(err.Error(), "run.system_prompt_append") {
 		t.Fatalf("65,537 bytes: %v, want the limit named", err)
 	}
 	// THE HOME'S OWN APPEND COUNTS: Muse reads the two as one setting.
-	home := `{"run":{"system_prompt_append":"` + strings.Repeat("h", 65530) + `"}}`
+	home := `{"run":{"system_prompt_append":"` + strings.Repeat("h", most-6) + `"}}`
 	for system, refused := range map[string]bool{"xxxx": false, "xxxxx": true} {
 		held := sandbox.NewFakeSandbox("h")
 		answersHolds(held, [2]string{p.MuseSettings(), p.MuseHeldSettings()})
@@ -524,7 +538,7 @@ func TestAMuseRunPastItsSystemLimitIsRefused(t *testing.T) {
 		}
 		_, err = (Muse{}).WriteConfig(t.Context(), held, sandbox.RunRequest{System: system}, Session{ID: "s"}, p)
 		if got := err != nil && strings.Contains(err.Error(), "the box home's run.system_prompt_append"); got != refused {
-			t.Errorf("the home's 65,530 bytes and %d of the run's: %v, want refused %v", len(system), err, refused)
+			t.Errorf("the home's own and %d of the run's: %v, want refused %v", len(system), err, refused)
 		}
 	}
 }
@@ -544,7 +558,7 @@ func TestAContinuingMuseRunNamesItsServersAsItsSessionDid(t *testing.T) {
 	const session, freshID = "0b5e0000-0000-4000-8000-0000000000a1", "0b5e0000-0000-4000-8000-0000000000a2"
 	server := func(token string) map[string]sandbox.MCPServer {
 		return map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://e/mcp",
-			Headers: map[string]string{"Authorization": "Bearer " + token}}}
+			Headers: map[string]string{"Authorization": "Bearer " + token}, AlwaysLoaded: true}}
 	}
 	first := sandbox.NewFakeSandbox("b")
 	p := PathsFor(first)
@@ -820,7 +834,7 @@ func TestAMuseRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	if !slices.Equal(files, []string{p.LaunchedSettings(), p.LaunchedSettings() + ".none", p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseStartAsked(),
 		p.MusePluginLeased(), p.MuseOwnHook(), p.MusePluginOff(), p.MuseWiringError(), p.MuseServersAdded()}) ||
-		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin()}) {
+		!slices.Equal(dirs, []string{p.MuseServers(), p.MuseServersFresh(), p.MuseNotesPlugin(), p.MuseWired()}) {
 		t.Fatalf("artifacts = %v %v", files, dirs)
 	}
 	for _, kept := range []string{p.MuseSettings(), p.MuseConfig() + "/auth.json", p.MuseSessions(),
@@ -1005,11 +1019,11 @@ func TestAMuseRunLeavesOutTheNestedHookTheHomeRejects(t *testing.T) {
 		`{"enabled":false}}}`
 	for _, loads := range []bool{true, false} {
 		box := sandbox.NewFakeSandbox("b")
-		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-			switch p := PathsFor(box); cmd {
+		box.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			switch p := PathsFor(box); scriptOf(ctx, box, cmd) {
 			case noteHelperUname:
 				return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
-			case holdHomeShell(p.MuseSettings(), p.MuseHeldSettings(), p.Box):
+			case holdHomeShell(p.MuseSettings(), p.MuseHeldSettings(), p.Box, p.museSettings().settle()):
 				box.Put(p.MuseHeldSettings(), settings)
 				return sandbox.ExecResult{Stdout: "h"}, nil
 			}

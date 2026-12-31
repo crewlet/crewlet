@@ -589,6 +589,7 @@ func (d ArtifactDeps) call(c artifactCaller, role artifacts.Role, elevated bool)
 		// assistant is bounded by the reservation budget instead.
 		if c.agent() {
 			out.TurnID = c.turn.RunID
+			_, out.FromOutside = workingForOf(c.ceiling).OutsidersWords()
 		}
 	}
 	out.Authority = auth

@@ -105,7 +105,6 @@ type conversation struct {
 	ch     channel
 	course course
 	stop   context.CancelFunc // of the last question, for whoever listens
-	told   bool               // the door knows that nobody heard its last word on an email
 }
 
 // channel is the one to the talk's process, a [walled.Channel].
@@ -272,18 +271,14 @@ func (t *conversation) ask(ctx context.Context, q talking, e smtptalk.Envelope, 
 		defer func() { _ = text.Close() }()
 		whole := &toItsEnd{Reader: text}
 		a := t.door.Message(ctx, e, whole)
-		if t.told = a.Code == 250 && !whole.is; t.told {
+		if a.Code == 250 && !whole.is {
 			// A YES IS FOR A TEXT THAT THE DOOR HAS READ ([smtptalk.Door]), and the process
 			// knows only that it handed all of it on.
-			t.door.Unheard(context.WithoutCancel(ctx))
 			return smtptalk.Answer{End: a.End}
 		}
 		return a
 	}
-	if !t.told {
-		t.door.Unheard(context.WithoutCancel(ctx))
-	}
-	return smtptalk.Answer{}
+	return smtptalk.Answer{} // no other question gets here ([course.asks])
 }
 
 // toItsEnd is a text, and whether somebody has read it to its end.

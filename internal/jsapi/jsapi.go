@@ -91,27 +91,33 @@
 // # A read that a leader which was replaced can't answer
 //
 // Such a leader answers from its own copy as if it led: for up to twenty seconds where it was
-// cut off, for as long as its disk hangs where that is why. No answer to a read of one message
-// says so. [Leader.Proven] reads the newest message on a subject so that it isn't taken, by
-// what a leader says of the others as it names the subject ([Leader.Index]):
+// cut off, for as long as its disk hangs where that is why, also once it was taken out of the
+// group and no answer names it. Nothing it says tells it from the leader. So [Leader.Proven]
+// takes a message for the newest on its subject only where A COPY SHOWS THAT IT REACHES the
+// stream's end, as a leader states it that lately heard from a majority ([Leader.Index]):
 //
-//   - IT HEARD FROM EVERY ONE lately ([Index.Settled]), and one that answers it leads no more.
-//     So nobody else led when it was asked, and what it reads holds all that was stored by
-//     then. The word is kept for half a second, for every read of the stream ([Proof]): reads
-//     that follow one another cost one question, and an answer is at most that old. A subject
-//     it then finds nothing on is asked about anew.
-//   - ONE IS AWAY, and it may be the leader's successor that is. Then the copy that answers
-//     has to show that it reaches the sequence the index ended at: by a direct read, which any
-//     member answers and which states where its copy ends (`multi_last`, though it names one
-//     subject), else by a pass over the leader's copy ([Pass.Prove]).
+//   - THE MESSAGE ITSELF is at that end or past it.
+//   - ELSE ANY MEMBER IS ASKED FOR A NEWER ONE, by a direct read from the sequence after it,
+//     which sends that message or none and then where the copy ends (`multi_last`, though it
+//     names one subject). One request more, small whatever the message holds, and nothing left
+//     standing on a server. The value itself is not read so: a member behind would send a large
+//     one for nothing, and a silent one have it sent twice.
+//   - ELSE BY A PASS over the leader's copy ([Pass.UpTo]), beside the second question, for an
+//     account in which no member answers.
 //
-// A CALLER'S OWN WRITE needs neither: a copy that holds it holds all before it ([Reading.From]).
+// The end is kept for half a second for every read of the stream ([Proof]), which is how old
+// an answer can be. NOTHING FOUND IS ABSENT BY THE NAMES ALONE, asked for by that read: a
+// message can go by its age while an old leader still has it.
+//
+// THE PROCESS'S OWN WRITES are an end as well ([Proof.Wrote]). One that was heard is held against
+// a leader that states less until it does so again after [lessFor], and against no other stream of
+// the name, told by when the broker made it ([Index.Made]).
 //
 // A stream's messages from a sequence on ([Leader.Messages]) are a pass held to the same: after
-// an index, and up to that index's end while a member is away.
+// an index, and up to that index's end.
 //
-// WHAT IS LEFT is what [heardWithin] leaves: a leader cut off from its successor alone, or
-// whose machine was paused, is believed for about two seconds.
+// WHAT IS LEFT is what [heardWithin] leaves, for WRITES OF OTHERS alone: a leader cut off from its
+// successor alone, or whose machine was paused, is believed for about two seconds.
 //
 // # A window across a link
 //

@@ -62,6 +62,9 @@ type Seen struct {
 	// and Failed what went wrong otherwise.
 	Refused *Refused `json:"refused,omitempty"`
 	Failed  string   `json:"failed,omitempty" untrusted:"fence"`
+
+	// Heard is what the run that said so heard of the vendor, of any agent.
+	Heard Heard `json:"-"`
 }
 
 // Retired is one credential that is no longer in use.
@@ -82,7 +85,18 @@ const (
 // Accounts has the program read what each member has at the vendor. Each of them is
 // in the answer. A vendor that refuses all of it is a [*Refused].
 func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*Seen, error) {
-	may := allowed{records: true, within: ShareOf(ctx, accountsWithin)}
+	return a.accounts(ctx, members, ShareOf(ctx, accountsWithin))
+}
+
+// Account is [Asker.Accounts] of one member, for somebody at a form who waits for that alone:
+// it has all of their time, and a pass keeps half of its own for what it changes.
+func (a *Asker) Account(ctx context.Context, m Member) (*Seen, error) {
+	all, err := a.accounts(ctx, []Member{m}, testWithin)
+	return all[m.Handle], err
+}
+
+func (a *Asker) accounts(ctx context.Context, members []Member, within time.Duration) (map[string]*Seen, error) {
+	may := allowed{records: true, within: within}
 	asked, err := a.question(ctx, DoAccounts, may.within)
 	if err != nil {
 		return nil, err
@@ -96,6 +110,7 @@ func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*See
 		q.Agents, may.agents = append(q.Agents, known), append(may.agents, m.Handle)
 	}
 	var answer AccountsAnswer
+	may.heard = new(Heard)
 	if err := a.ask(ctx, DoAccounts, may, q, &answer); err != nil {
 		return nil, err
 	}
@@ -107,6 +122,7 @@ func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*See
 		if out[m.Handle] = answer.Agents[m.Handle]; out[m.Handle] == nil {
 			out[m.Handle] = &Seen{Failed: "the integration's program said nothing about its account"}
 		}
+		out[m.Handle].Heard = *may.heard
 	}
 	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -40,18 +41,28 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		ReplayWindow: r.cfg.MinAge(),
 	}
 	if r.brokerCopies != nil {
-		in.SetAside, in.Uncompared = r.brokerCopies()
+		in.Copies = r.brokerCopies()
 	}
 
 	// FLEET-WIDE, and every failure is reported as UNREADABLE rather than
 	// as empty: an empty node block is a fleet with no nodes, which cannot
 	// happen, and it is exactly the rendering somebody gets during the
 	// outage they are running this command in.
-	if positions, err := r.fleet.Positions(ctx); err == nil {
-		in.Register, in.RegisterReadable = positions, true
+	//
+	// A ROW THAT CAN'T BE READ IS ONE NODE'S: it is named, and every other node shows as it is.
+	rows, unread, err := readRegister(ctx, r.fleet)
+	if err == nil {
+		in.Register, in.Unread, in.RegisterReadable = rows, idsOf(unread), true
 	}
-	nodes := nodesRead{self: r.nodeID, rows: in.Register, rowsRead: in.RegisterReadable, evicted: logEvictions{},
+	nodes := nodesRead{self: r.nodeID, rows: withUnread(in.Register, unread), rowsRead: in.RegisterReadable, evicted: logEvictions{},
 		now: fleet, ttl: r.leaseTTL, startWithin: r.cfg.RejoinWindow()}
+	if removals, err := removalsInOrder(ctx, r.fleet); err == nil {
+		nodes.removals, nodes.removalsRead = removals, true
+		in.Removals = make(map[string]coord.RemovalStep, len(removals))
+		for _, removal := range removals {
+			in.Removals[removal.Node] = removal.Step
+		}
+	}
 	// WHERE EVERY NODE IS, READ ONCE and as an eviction is judged
 	// ([Engine.whereAll]): the live data nodes are both who the node block
 	// marks live and the half of every log's counted set that is not the
@@ -88,6 +99,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// reads a round trip apart could put one figure on the row and judge another.
 	held := r.state.running()
 	var applyLag time.Duration
+	lagUnread := false
 	// EACH LOG'S CENSUS, read off the recorder once for every log, as the
 	// reading's other windowed figures are ([retention.census]) — and sized,
 	// for a log whose census counts readers of its own, by the ceiling the
@@ -100,8 +112,10 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// entries from the broker, and a listing of a feed's only when that count
 	// moved. A read that failed carries the last listing that answered.
 	feedLetters := r.feedLetters.read(ctx, r.feedSources, now)
-	present, upTo := r.presentGenerations(ctx, held, in.Register, read)
-	for _, running := range held {
+	// ONE LOOK FOR THE WHOLE REPORT, after the register's rows ([stateLog.publishPositions]).
+	looks := looksAt(ctx, held, r.logClockOf)
+	present, upTo, evicted := r.askedAgain(ctx, held, looks, r.state.asRegister(in.Register, in.Unread), read)
+	for i, running := range held {
 		name := running.domain.Name()
 		d := statelog.DomainInputs{
 			Domain:      name,
@@ -111,7 +125,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			Reservation: statelog.ReservationOf(running.domain),
 			CreatedAt:   running.runner.StreamCreatedAt(),
 		}
-		if stats, err := running.log.Stats(ctx); err == nil {
+		if stats := looks[i].stats; looks[i].err == nil {
 			d.FirstSeq, d.LastSeq = stats.FirstSeq, stats.LastSeq
 			d.Bytes, d.MaxBytes, d.OldestAge = stats.Bytes, stats.MaxBytes, stats.OldestAge
 			d.StreamReadable = true
@@ -158,7 +172,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// THIS NODE'S OWN REFUSAL OF THE DOMAIN, from the readiness its
 		// probe reads — so the not-ready state the guides send an operator
 		// here to find is a line this report prints, naming the finding.
-		health, healthErr := r.state.health(ctx, running, read)
+		health, healthErr := r.state.healthBy(ctx, running, looks[i], read)
 		if healthErr != nil {
 			// THE PROBE'S OWN ANSWER to a health nobody could read.
 			d.NotReady = &statelog.DomainRefusal{
@@ -166,13 +180,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 				Detail: healthErr.Error(),
 			}
 		} else {
-			d.NotReady = health.NotReady(now, d.Stream)
+			d.NotReady = health.NotReady(now, d.Stream, !running.domain.ClaimsIdentity())
 		}
-		if truncated := running.runner.Truncated(); truncated != nil {
-			d.WritesRefused = &statelog.DomainRefusal{
-				Code: string(statelog.ReasonLogTruncated), Detail: truncated.Error(),
-			}
-		}
+		d.WritesRefused = r.state.writesRefused(running)
 		// THE EVICTIONS ARE NOT GATED ON A PUBLISHED FLOOR: they are applied
 		// rows, and gating them on the duty having ticked would hide a
 		// fleet's evictions while its duty has not run, exactly when
@@ -185,14 +195,14 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// ITS TOMBSTONES ARE AGED ON ITS OWN CLOCK, as the trim ages them;
 		// unread, no eviction there is effective ([statelog.DomainInputs.Clock]).
 		if running.domain.ClaimsIdentity() {
-			tombs, read := r.tombstones(ctx, running, d.Generation)
+			tombs, read := evicted[i].Tombstones, evicted[i].Read
 			perLog = append(perLog, tombs)
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs
 			if read {
 				nodes.evicted.landed(name, tombs)
 			}
-			d.Clock, _ = readLog(ctx, r.logClockOf(running))
+			d.Clock = looks[i].clock
 		} else {
 			d.CarriesNone = true
 		}
@@ -214,6 +224,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
+			lagUnread = lagUnread || healthErr != nil
 		}
 		r.remembered(&d, running, now)
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
@@ -259,7 +270,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	}
 	in.Tombstones = fleetTombstones(perLog)
 
-	in.Reading = r.reading(ctx, now, applyLag, nodes)
+	in.Reading = r.reading(ctx, now, applyLag, lagUnread, nodes)
 	return statelog.NewReport(in)
 }
 
@@ -277,12 +288,12 @@ func (e *Engine) LogGenerations(ctx context.Context) map[string]uint32 {
 	if r == nil || r.state == nil {
 		return out
 	}
-	rows, err := r.fleet.Positions(ctx)
+	rows, unread, err := r.fleet.ReadablePositions(ctx)
 	if err != nil {
 		return out
 	}
 	held := r.state.running()
-	_, upTo := r.presentGenerations(ctx, held, rows, readFloorsOf(ctx, r.fleet, registeredNames()))
+	_, upTo := r.presentGenerations(ctx, held, r.state.statsNow(), r.state.asRegister(rows, unread), readFloorsOf(ctx, r.fleet, registeredNames()))
 	for _, running := range held {
 		if running.domain.ClaimsIdentity() {
 			out[running.spec.Name] = upTo[running.domain.Name()]
@@ -291,12 +302,35 @@ func (e *Engine) LogGenerations(ctx context.Context) map[string]uint32 {
 	return out
 }
 
+// askedAgain is what a report asks the logs after its look: which generation each is at ([retention.presentGenerations])
+// and whom it evicted, both in held's order or by its domain.
+//
+// AT ONCE, and for as long as another look: a log that says how it stands can leave a read of its records unanswered,
+// and the alarms and whoever asked for the report wait for this.
+func (r *retention) askedAgain(ctx context.Context, held []*runningLog, looks []logLook, rows registerRows,
+	floors publishedFloors) (present, upTo map[string]uint32, evicted []statelog.LogEvictions) {
+
+	var both sync.WaitGroup
+	both.Go(func() {
+		asking, asked := context.WithTimeout(ctx, lookTerm)
+		defer asked()
+		present, upTo = r.presentGenerations(asking, held, statsSeen(held, looks), rows, floors)
+	})
+	logs := make([]heldLog, len(held))
+	for i, running := range held {
+		logs[i] = heldLog{domain: running.domain, running: running, unheard: looks[i].err}
+	}
+	evicted = evictionsOn(ctx, r.db, logs, nil)
+	both.Wait()
+	return present, upTo, evicted
+}
+
 // presentGenerations is the generation each log is at now: the fleet's, since a peer's
 // reanchor can have passed this node, or this node's own where the fleet's is unread. upTo
 // is the latest one a backup of it can be of: the same, and any where that is unread, since
 // a copy skipped for a generation nobody could check would leave an older one standing.
-func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
-	rows []coord.NodePositions, floors publishedFloors) (present, upTo map[string]uint32) {
+func (r *retention) presentGenerations(ctx context.Context, held []*runningLog, stats statsOf,
+	rows registerRows, floors publishedFloors) (present, upTo map[string]uint32) {
 
 	own := make(map[string]uint32, len(held))
 	for _, running := range held {
@@ -305,12 +339,12 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 	if len(own) == 0 {
 		return own, own
 	}
-	fleet, _, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
+	fleet := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), stats, own)
 	present, upTo = make(map[string]uint32, len(own)), make(map[string]uint32, len(own))
 	for name, generation := range own {
-		present[name] = max(generation, fleet[name])
+		present[name] = max(generation, fleet[name].newest)
 		upTo[name] = present[name]
-		if unread[name] != nil {
+		if fleet[name].err != nil {
 			upTo[name] = statelog.MaxGeneration
 		}
 	}
@@ -319,7 +353,8 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 
 // remembered fills what this process's own memory holds of one log: its run of
 // refused reads ([statelog.Reader.RefusedRun]), and the oldest record its applier
-// retains and cannot decode, with how long it has been held.
+// retains and cannot decode, with how long it has been held, and the records it
+// left out for what a reanchor gave up.
 //
 // THE RECORD'S MEASURED AGE, from the two facts the copy's judgement reads
 // (what the applier holds NOW, the heartbeat's first sighting of it) through
@@ -334,6 +369,7 @@ func (r *retention) remembered(d *statelog.DomainInputs, running *runningLog,
 		d.Refused = running.reader.RefusedRun(now)
 	}
 
+	d.LeftOut = running.runner.LeftOut()
 	record, holding := running.runner.Deferred()
 	if !holding {
 		return
@@ -447,9 +483,9 @@ func (r *retention) replica() statelog.ReplicaReport {
 // [statelog.Reading]. That is what lets a node with no recorder and no search
 // backend evaluate the same table as one with both.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	applyLag time.Duration, nodes nodesRead) statelog.Reading {
+	applyLag time.Duration, lagUnread bool, nodes nodesRead) statelog.Reading {
 
-	out := statelog.Reading{ApplyLag: applyLag}
+	out := statelog.Reading{ApplyLag: applyLag, ApplyLagUnread: lagUnread}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
 	// the wider bound while it stands ([statelog.Reading.Up]).
 	if r.alarms != nil {
@@ -497,7 +533,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 		r.emailDoor(ctx, &out)
 	}
 	if r.email != nil {
-		r.email(&out)
+		r.email(ctx, &out)
 	}
 	nodes.reading(now, &out)
 	r.observed(&out, window)

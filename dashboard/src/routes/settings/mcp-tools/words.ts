@@ -69,7 +69,6 @@ export const RISK: Record<McpRisk, { label: string; tone: Tone }> = {
 export const AUTH: Record<McpAuth, string> = {
   none: "None",
   headers: "Values the configuration sets",
-  integration: "The integration's own credential, per agent",
   oauth: "OAuth, signed in for the company",
 };
 
@@ -105,7 +104,6 @@ export type SignInChoice = McpAuthMethod | "client_credentials";
 
 /** A sign-in method in a few words, for a card, a fact or a sentence. */
 export const SIGN_IN: Record<SignInChoice, { label: string; noun: string }> = {
-  integration: { label: "Integration", noun: "an integration" },
   oauth: { label: "OAuth", noun: "OAuth" },
   headers: { label: "Header", noun: "a header" },
   client_credentials: { label: "Client credentials", noun: "client credentials" },
@@ -238,7 +236,7 @@ export const FAILURE: Record<McpFailureClass, FailureWords> = {
     title: "Credential rejected or expired",
     short: "Credential rejected",
     remedy:
-      "Replace the value, and check the header name: Sentry reads Sentry-Bearer, and Atlassian personal tokens use Basic.",
+      "Replace the value, and check the header's name and how the value is written: Sentry reads Sentry-Bearer, and some vendors take Basic.",
   },
   missing_permission: {
     title: "Missing permission",
@@ -250,7 +248,7 @@ export const FAILURE: Record<McpFailureClass, FailureWords> = {
     title: "No MCP endpoint at this address",
     short: "No MCP endpoint",
     remedy:
-      "The path answers 404 or 405. Retired SSE addresses (Atlassian's /v1/sse) fail this way; use the server's /mcp address.",
+      "The path answers 404 or 405. Retired SSE addresses (/v1/sse) fail this way; use the server's /mcp address.",
   },
   not_mcp: {
     title: "This address did not answer as an MCP server",
@@ -370,21 +368,6 @@ export const GATE: Record<BuiltinGate, { label: string; detail: string }> = {
     detail:
       "Agents a delegated decisions rule names a delegate, on the requests put to them, within the rules Crewlet enforces.",
   },
-  // THE GROWTH LEVELS BY WHAT THEY LET AN AGENT DO, under the Growth group's heading.
-  growth_read: {
-    label: "View",
-    detail: "Agents on the tool's growth product at View or above: reads only.",
-  },
-  growth_operate: {
-    label: "Manage",
-    detail:
-      "Agents on the product at Manage or above: reversible changes, recorded, and spend or publishing an admin approves first.",
-  },
-  growth_administer: {
-    label: "Administer",
-    detail:
-      "Agents on the product at Administer: account, access and irreversible changes, each one an admin approves first.",
-  },
 };
 
 /**
@@ -478,7 +461,6 @@ export const REASON: Record<McpReachReason, string> = {
   every_agent: "Every agent",
   unit: "Through its team",
   seat: "Granted to it",
-  integration: "On at its integration",
 };
 
 /**

@@ -548,8 +548,8 @@ afterEach(() => {
 });
 
 /**
- * What the frame itself asks, answered as the engine answers an admin with
- * nothing waiting — unless a case names its own: who is reading, and the
+ * What the frame and a seat's page ask, answered as the engine answers an admin
+ * with nothing waiting — unless a case names its own: who is reading, and the
  * inbox and queue counts a reader holding Worklet is asked for.
  */
 const FRAME_ANSWERS: Record<string, unknown> = {
@@ -564,6 +564,8 @@ const FRAME_ANSWERS: Record<string, unknown> = {
   },
   inbox: { notices: [] },
   work_items: { items: [] },
+  // An agent's page asks whether any email of the agent is kept, while the company has none.
+  email_messages: { emails: [], more: false },
 };
 
 /**

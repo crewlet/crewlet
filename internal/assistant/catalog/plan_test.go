@@ -21,13 +21,13 @@ import (
 // stop, and this fails.
 func TestAStepIsProposedInThePlanItsCardDraws(t *testing.T) {
 	t.Parallel()
-	read := resource("/setup/integrations/jira", `"rev-9"`, plan.Setup{Kind: "jira",
+	read := resource("/setup/integrations/ssh", `"rev-9"`, plan.Setup{Kind: "ssh",
 		Requirements: []setup.Requirement{{Field: "url", Label: "Address", Kind: setup.KindURL, Required: true,
-			Connect: true, Default: "https://acme.atlassian.net", ConfigPath: "integrations.jira.url"}},
+			Connect: true, Default: "https://ssh.example.com", ConfigPath: "integrations.ssh.url"}},
 		Prepare: []setup.Step{{ID: "find-it", Text: vendortext.Plain("Find your site.")},
 			{ID: "sign-in", Text: vendortext.Plain("Sign in there as its owner.")}}})
 	tool, _ := catalog.Lookup(catalog.DoSetupStepTool)
-	args := map[string]any{"integration": "jira", "step": "url"}
+	args := map[string]any{"integration": "ssh", "step": "url"}
 	preview := func(state assistantdomain.PlanState) error {
 		_, err := tool.Preview(plan.WithState(context.Background(), state), read, wednesday, args)
 		return err
@@ -113,7 +113,7 @@ func TestAModulesPlanOpensItsConnectionsPages(t *testing.T) {
 // What none can be called never becomes an address, and is told what would do.
 func TestASetupIsAskedForByANameAnIntegrationCanHave(t *testing.T) {
 	t.Parallel()
-	for named, want := range map[string]string{"Google Cloud": "google_cloud", " github ": "github", "Stripe-EU": "stripe_eu"} {
+	for named, want := range map[string]string{"Acme Robots": "acme_robots", " github ": "github", "Stripe-EU": "stripe_eu"} {
 		if got, err := catalog.SetupKind(named); err != nil || got != want {
 			t.Errorf("%q is %q (%v), want %s", named, got, err, want)
 		}

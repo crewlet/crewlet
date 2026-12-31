@@ -13,6 +13,7 @@
 import { useMemo } from "react";
 import { ListItem } from "@crewlethq/ui";
 import { ActivityGlyph, BrainGlyph, SquareTerminalGlyph } from "@crewlethq/icons/glyphs";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href } from "~/app/router.tsx";
 import { EventRow } from "~/components/common.tsx";
 import { useNow } from "~/lib/clock.ts";
@@ -69,7 +70,9 @@ function Executors() {
               trailing={<RunStatus status={run.status} ending={run.ending} hold={run.hold} />}
             >
               <span className="home-widget-line">
-                <span className="truncate">{runTitle(run)}</span>
+                <span className="truncate" {...emailWords(run.emails)}>
+                  {runTitle(run)}
+                </span>
                 <span className="t-caption truncate">
                   {[
                     nameOf(run.agent_handle) || run.role,

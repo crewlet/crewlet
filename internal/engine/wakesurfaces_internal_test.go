@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/chatlet"
-	"github.com/crewlet/crewlet/internal/confluence"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/email"
@@ -30,13 +29,10 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/gitlet"
-	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -153,22 +149,6 @@ func wakeSurfaces() map[string]wakeSurface {
 			reg *notify.Registry, said string) *events.Event {
 			return deliveredTo(t, o, reg, "swe", chatMessageSaying(t, "ada", said))
 		}, provenance.SourceChatThread},
-		slack.Backend: {slack.Prompt(), routedWake(slack.Backend, slack.Prompt(), "message", map[string]string{
-			notify.TransportField: slack.Backend, notify.ChannelField: "C0ENG", notify.MessageIDField: "1700000000.000100",
-			notify.UserField: "U0ANA", notify.ActorField: "U0ANA", notify.ChannelTypeField: "channel",
-		}), provenance.SourceChatThread},
-		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
-			"comment_created", map[string]string{
-				jira.RoutedViaField: jira.ViaMention, "event_type": "comment_created",
-				"issue_key":            "ENG-42",
-				notify.BodySourceField: string(provenance.SourceWorkComment),
-				notify.BodyAuthorField: "mallory",
-			}), provenance.SourceWorkComment},
-		confluence.Backend: {confluencePrompt(), routedWake(confluence.Backend,
-			confluencePrompt(), "page_updated", map[string]string{
-				confluence.RoutedViaField: confluence.ViaMention, "event_type": "page_updated",
-				"page_id": "1001", notify.BodySourceField: string(provenance.SourcePageBody),
-			}), provenance.SourcePageBody},
 		gitlet.Source: {gitlet.Prompt{}, routedWake(gitlet.Source, gitlet.Prompt{},
 			string(gitlet.OpComment), map[string]string{
 				gitlet.MetaVia: string(gitlet.ReasonMention), gitlet.MetaChangeID: "c-1",
@@ -224,8 +204,7 @@ func wakeSurfaces() map[string]wakeSurface {
 // prompt sees it, and the turn re-keys it; through the notification service
 // and the turn's description, the body must sit inside exactly the turn's
 // fences, labelled with its surface. A GATE, NOT A LIST: held both ways to
-// every source the engine hosts ([firstPartySources]) and every integration
-// kind ([integration.Kinds]).
+// every source the engine hosts ([firstPartySources]) and to a module's.
 //
 // Mutation: hand a prompt the raw body ([notify.Render]) and every surface
 // fails; describe the turn without re-keying and the fences are the wake's.
@@ -242,21 +221,12 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 	for _, source := range firstPartySources {
 		want[source] = true
 	}
-	for _, kind := range integration.Kinds {
-		if !kind.Ingests() {
-			// NO SOURCE OF ITS OWN ([integration.Kind.Ingests]): Atlassian's
-			// events arrive as Jira's and Confluence's, fenced by their
-			// prompts, and AWS delivers none in this build.
-			continue
-		}
-		want[string(kind)] = true
-	}
 	if got, need := slices.Sorted(maps.Keys(surfaces)), slices.Sorted(maps.Keys(want)); !slices.Equal(got, need) {
 		t.Fatalf("the surfaces under test are %v, and the engine wakes seats from %v", got, need)
 	}
 
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for source, s := range surfaces {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
@@ -313,7 +283,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 func TestEveryWakeSurfaceReadsAnUnnamedWriterByWhoHostsIt(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for source, s := range wakeSurfaces() {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
@@ -397,6 +367,12 @@ func TestEveryPromptBuilderIsAWakeSurface(t *testing.T) {
 			of = of.Elem()
 		}
 		driven[of.PkgPath()+"."+of.Name()] = true
+		// AND THE SHARED PROMPT IT BUILDS ON, which it hands its wake to.
+		for i := 0; of.Kind() == reflect.Struct && i < of.NumField(); i++ {
+			if f := of.Field(i); f.Anonymous {
+				driven[f.Type.PkgPath()+"."+f.Type.Name()] = true
+			}
+		}
 	}
 	builders := promptBuilders(t)
 	if len(builders) < len(driven) {

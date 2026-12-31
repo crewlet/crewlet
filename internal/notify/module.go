@@ -31,13 +31,24 @@ import (
 // what a built-in integration writes out in a package of its own, the module's
 // file says (internal/module), and internal/module/deliver has read.
 
-// ModuleFollows is where a connection's conversations are remembered: the
-// records chat's threads are kept in ([FollowStore]), with the connection as
-// the backend, and the one read a module needs beside them. A chat message
-// asks for one seat whether it follows; a module's event reaches the company
-// once and asks who does.
+// ModuleFollows is where a connection's conversations are remembered, with the
+// connection as the backend.
+//
+// Durable and the fleet's, because no app says which conversations a seat is in:
+// this IS that state, and in memory every restart would make every seat deaf to
+// its own. The seat is named by its immutable handle (ADR-0013).
 type ModuleFollows interface {
-	FollowStore
+	// Follow writes the reason choose answers, run against the record the write
+	// lands on, so no choice is made over a reason another node wrote a moment
+	// before: the STRONGER of two parsed at once stays ([keep]), and the store
+	// ranks nothing. Every call writes, an unchanged reason included: the write is
+	// the follow's activity stamp. A follow ends at until, or where that is zero
+	// when the conversation has been quiet for the store's own while.
+	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
+		choose func(held string, following bool) string) (string, error)
+
+	// Followers asks who follows, and not whether one seat does, since a module's
+	// event reaches the company once.
 	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
 }
 
@@ -75,11 +86,21 @@ const (
 	ModuleWakesPerConnection = 200
 )
 
-// ModuleDeliveryWindow is how late a module's vendor may deliver
-// ([Sequenced.Late]): the whole of the retry schedule the Standard Webhooks
-// specification gives as its example, 75 hours and 35 minutes. A definition
-// does not say how long its vendor retries.
+// ModuleDeliveryWindow is how late a module's vendor may deliver by itself: the
+// whole of the retry schedule the Standard Webhooks specification gives as its
+// example, 75 hours and 35 minutes. A definition does not say how long its
+// vendor retries.
 const ModuleDeliveryWindow = 76 * time.Hour
+
+// moduleLate is how late one of hook's deliveries may come ([Sequenced.Late]):
+// by the vendor's own retries, or as far back as it sends one again that it is
+// asked for ([module.Missed.Horizon]), whichever is longer.
+func moduleLate(hook *module.Webhook) time.Duration {
+	if hook.Missed == nil {
+		return ModuleDeliveryWindow
+	}
+	return max(ModuleDeliveryWindow, hook.Missed.Horizon)
+}
 
 // ModuleOptions is one connection of the company, as its parser needs it.
 type ModuleOptions struct {
@@ -140,7 +161,7 @@ func NewModule(o ModuleOptions) (Parser, Prompt, error) {
 	if names(o.Definition.Webhook, func(a module.Audience) bool { return !a.Space.IsZero() }) {
 		p.spaces = p.leads("space", org.SpaceScope)
 	}
-	return p, modulePrompt{source: o.Connection, events: o.Definition.Webhook.Events}, nil
+	return p, modulePrompt{source: o.Connection}, nil
 }
 
 type moduleParser struct {
@@ -206,7 +227,8 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 	var unread error
 	company := deliver.Company{
 		Agents:      agents,
-		Account:     func(id string) string { return r.account(p.Connection, id) },
+		People:      r.PeopleOn(p.Connection),
+		Account:     func(id string) string { return r.AccountID(p.Connection, id) },
 		ProjectLead: p.projects,
 		SpaceLead:   p.spaces,
 		Addressee:   w.Handle,
@@ -247,7 +269,7 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		}
 		out = append(out, routed)
 	}
-	return Sequence(out, Sequenced{At: reading.At, Late: ModuleDeliveryWindow}), nil
+	return Sequence(out, Sequenced{At: reading.At, Late: moduleLate(hook)}), nil
 }
 
 // fetchRest is how many times as long as a question took that came to nothing the program
@@ -419,8 +441,8 @@ func (p *moduleParser) elsewhere(ctx context.Context, wake uuid.UUID, address st
 
 // followers are the agents in a conversation already.
 //
-// AN UNREADABLE STORE IS NOBODY, as in chat ([ThreadTracker]): a missed reply
-// is quiet and the next one arrives, while waking everybody is a burst of
+// AN UNREADABLE STORE IS NOBODY: a missed reply is quiet and the next one
+// arrives, while waking everybody is a burst of
 // turns nothing takes back. Whom the event names is woken either way.
 func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.Follower {
 	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread, p.Now())
@@ -503,7 +525,6 @@ const (
 	moduleTellsField   = "module_tells_author"
 	moduleDoField      = "module_do"
 	moduleTitleField   = "module_title"
-	moduleLinkField    = "module_link"
 	moduleAboutField   = "module_about"
 	moduleBatchField   = "module_batch"
 	moduleAnswerField  = "module_answer"
@@ -552,24 +573,30 @@ func itemWord(s string) string {
 func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	title := oneLine(r.Title, maxModuleTitle)
 	item := p.workItem(r.Work)
+	author := r.Writer
+	if r.Event.Whole && author != r.By {
+		// THE THING'S WHOLE TEXT AGAIN, whose writer began it: whoever has changed it
+		// since is not named, and may be the one who acts here.
+		author = ""
+	}
 	meta := map[string]string{
 		moduleBecauseField: wake.Because,
 		moduleWaitsField:   strconv.FormatBool(wake.Waits),
 		moduleTellsField:   strconv.FormatBool(r.Event.TellAuthor),
 		moduleDoField:      r.Event.Do,
 		moduleTitleField:   title,
-		moduleLinkField:    oneLine(r.Link, types.MaxFactRunes),
 		moduleAboutField:   r.About,
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
-		BodyAuthorField:    r.Writer,
+		ActorNameField:     oneLine(r.ByName, maxModuleName),
+		BodyAuthorField:    author,
 
 		moduleWorkIDField:      item.ID,
 		moduleWorkKeyField:     item.Key,
 		moduleWorkProjectField: item.Project,
 	}
 	if at := r.Chat; at != nil {
-		// A MESSAGE IN THE COMPANY'S CHAT is found again by what every chat's is: the
+		// A MESSAGE IN A CHAT is found again by what every chat's is: the
 		// indicator, the thread that was read back, the conversation a reply belongs to.
 		meta[TransportField], meta[ChannelField], meta[MessageIDField] = p.Connection, at.Channel, at.Message
 		meta[ThreadField], meta[ThreadAnchorField], meta[moduleBatchField] = at.Thread, at.Anchor(), at.Batch()
@@ -583,10 +610,6 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 			delete(meta, name)
 		}
 	}
-	facts := make([]types.NotificationFact, 0, len(r.Facts))
-	for _, f := range r.Facts {
-		facts = append(facts, types.NotificationFact{Label: f.Name, Value: oneLine(f.Value, types.MaxFactRunes)})
-	}
 	subject := title
 	if subject == "" {
 		subject = r.Event.Did
@@ -594,18 +617,47 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	in := Inbound{
 		Source: p.Connection,
 		// What happened, in the module's words: it is how a digest and the
-		// feed name the event, and how [modulePrompt.DigestBody] finds it.
+		// feed name the event.
 		EventType: r.Event.Did,
 		Sender:    r.By,
 		Subject:   subject,
 		Body:      r.Text,
 		Metadata:  meta,
 	}
-	if r.Chat != nil && !r.Event.Whole {
+	place := ""
+	switch at := r.Comment; {
+	case at != nil:
+		// ITS MIDDLE LEFT OUT where it is long, since a file's line stands at its end.
+		on := provenance.Shortened(strings.Join(strings.Fields(at.Part), " "), provenance.MaxPlaceRunes)
+		if in.Comment = Commented(meta, r.Text, on); in.Comment != nil {
+			in.Comment.Unplaced = at.Unnamed
+		} else {
+			// TOLD AS AN EVENT, by somebody else's hand or with no words of its own, it
+			// has no comment to hold its place.
+			place = placed(on, at.Unnamed)
+		}
+	case r.Chat != nil && !r.Event.Whole:
 		in.Comment = Commented(meta, r.Text, "")
 	}
-	if in.Comment == nil {
-		in.Happened = Happening(r.Event.Did, facts...)
+	if in.Comment != nil {
+		meta[BodySaidField] = "true"
+	}
+	if r.Event.Whole {
+		meta[BodyWholeField] = "true"
+	}
+	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
+	// event by what it states alone, and one that says "An issue was closed" and not which
+	// is no use to it.
+	facts := []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: oneLine(r.Link, types.MaxFactRunes)},
+		{Label: writtenOnLabel, Value: place}}
+	facts = slices.DeleteFunc(facts, func(f types.NotificationFact) bool { return f.Value == "" })
+	for _, f := range r.Facts {
+		facts = append(facts, types.NotificationFact{Label: f.Name, Value: oneLine(f.Value, types.MaxFactRunes)})
+	}
+	if stated := HappeningAt(r.Commit, r.Event.Did, facts...); in.Comment == nil {
+		in.Happened = stated
+	} else {
+		in.Beside = stated
 	}
 	return in
 }
@@ -630,6 +682,10 @@ func (p *moduleParser) answer(a *deliver.Answer) string {
 // where a title belongs, and it stands outside every fence.
 const maxModuleTitle = 200
 
+// maxModuleName keeps the name and the account of who acted to a line, as a run at work is
+// shown them (steer.MaxNameRunes).
+const maxModuleName = 128
+
 // oneLine is s as a line of the prompt's own, so that a stranger's title or
 // value can't begin another.
 func oneLine(s string, limit int) string {
@@ -641,10 +697,7 @@ func oneLine(s string, limit int) string {
 }
 
 // modulePrompt asks an agent what the module's file says to ask.
-type modulePrompt struct {
-	source string
-	events []module.Event
-}
+type modulePrompt struct{ source string }
 
 func (p modulePrompt) Source() string { return p.source }
 
@@ -661,22 +714,6 @@ func (p modulePrompt) PartitionKey(metadata map[string]string, _ string) string 
 
 func (p modulePrompt) ConversationIdentity(metadata map[string]string, _ string) string {
 	return metadata[moduleAboutField]
-}
-
-// DigestBody leaves out a text that is the thing's whole present state, which
-// the latest event of the digest carries in full. A text is kept where the
-// file no longer says, or says both of two events by one name.
-func (p modulePrompt) DigestBody(eventType, body string) string {
-	named, whole := false, true
-	for _, e := range p.events {
-		if e.Did == eventType {
-			named, whole = true, whole && e.Whole
-		}
-	}
-	if named && whole {
-		return ""
-	}
-	return body
 }
 
 // DigestNote implements [Prompt]: nothing, its lead says all there is.
@@ -697,19 +734,23 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	}
 	line("App", p.source)
 	line("Why you", sentence(meta[moduleBecauseField]))
-	if parties != nil {
-		if party, ok := parties.ByExternalID(n.Source, meta[ActorField]); ok {
-			line("By", party.Label())
-		}
-	}
-	line("Title", meta[moduleTitleField])
-	line("Link", meta[moduleLinkField])
+	line("By", actedBy(n, parties))
 	// What the app's tools name a chat's message by, for one that reacts to it.
 	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
-	if n.Happened != nil {
-		for _, f := range n.Happened.Facts {
+	stated := n.Happened
+	if stated == nil {
+		stated = n.Beside
+	}
+	if stated != nil {
+		for _, f := range stated.Facts {
 			line(f.Label, f.Value)
 		}
+		if stated.Left > 0 {
+			line("Not shown", strconv.Itoa(stated.Left)+" more, too long to state here")
+		}
+	}
+	if n.Comment != nil {
+		line(writtenOnLabel, placed(provenance.Place(n.Fence, n.Comment.On), n.Comment.Unplaced))
 	}
 	if strings.TrimSpace(n.Body) != "" {
 		b.WriteString("\n\n" + n.Body)
@@ -724,6 +765,41 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 		b.WriteString("\nNobody waits for an answer from you here. If there is nothing for you to do, leave it.")
 	}
 	return b.String()
+}
+
+// actedBy is who caused n, as its agent is told: a colleague by the chart's label, and anybody
+// else by what the app calls them. Empty where it names no account.
+//
+// A STRANGER IS TOLD AS ONE, WHATEVER THEY GO BY, since a name is its owner's own choice: it
+// stands in quotes, as their account does, and what the engine says of them beside it.
+func actedBy(n Inbound, parties Parties) string {
+	shown := func(s string) string { return provenance.Quoted(n.Fence, s, maxModuleName) }
+	account, name := shown(n.Metadata[ActorField]), shown(n.Metadata[ActorNameField])
+	if parties == nil || account == "" {
+		return ""
+	}
+	if party, ok := parties.ByExternalID(n.Source, n.Metadata[ActorField]); ok {
+		return party.Label()
+	}
+	if name != "" && name != account {
+		account = name + " (account " + account + ")"
+	}
+	return account + ", somebody the company doesn't know"
+}
+
+// writtenOnLabel is what a comment's place stands under.
+const writtenOnLabel = "Written on"
+
+// placed is on, the part of its thing that a comment is on, with what its source leaves
+// unsaid of it. Empty for one on the whole.
+func placed(on string, unnamed bool) string {
+	switch {
+	case !unnamed:
+		return on
+	case on == "":
+		return "one part of it, which the event doesn't name. Its thread shows which"
+	}
+	return on + ", on one part of that, which the event doesn't name. Its thread shows which"
 }
 
 // sentence is a definition's words with their full stop, which the format

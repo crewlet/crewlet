@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -110,7 +111,6 @@ var classAnswers = map[crewletmcp.Refusal]classAnswer{
 	crewletmcp.RefusalStoreFull:          {http.StatusInsufficientStorage, httpjson.CodeStoreFull},
 	crewletmcp.RefusalUnavailable:        {0, httpjson.CodeUnavailable},
 	crewletmcp.RefusalInternalError:      {http.StatusInternalServerError, httpjson.CodeInternalError},
-	crewletmcp.RefusalVendorForbidden:    {http.StatusForbidden, httpjson.CodeVendorForbidden},
 }
 
 // Fail writes the answer to one call that was NOT made: cause is the failed
@@ -310,7 +310,13 @@ func refusedField(cause error) string {
 func LogCondition(ctx context.Context, logger *slog.Logger, event string, err error,
 	fields ...any) {
 
-	logger.Log(ctx, conditionLevel(err), event,
+	logConditionAt(ctx, logger, conditionLevel(err), event, err, fields)
+}
+
+func logConditionAt(ctx context.Context, logger *slog.Logger, level slog.Level, event string,
+	err error, fields []any) {
+
+	logger.Log(ctx, level, event,
 		append(fields[:len(fields):len(fields)], "error", err.Error())...)
 }
 
@@ -350,11 +356,27 @@ func conditionLevel(err error) slog.Level {
 func AnswerCondition(ctx context.Context, w http.ResponseWriter, logger *slog.Logger,
 	event string, err error, extra httpjson.Detail, fields ...any) bool {
 
+	return answerConditionAt(ctx, w, logger, conditionLevel(err), event, err, extra, fields)
+}
+
+// AnswerUnread is [AnswerCondition] for a READ that failed, whose line is DEBUG where
+// whoever asked has gone ([logging.UnreadLevel]): a page that was left ends the reads it had
+// under way, and that says nothing of the node.
+func AnswerUnread(ctx context.Context, w http.ResponseWriter, logger *slog.Logger,
+	event string, err error, extra httpjson.Detail, fields ...any) bool {
+
+	return answerConditionAt(ctx, w, logger, min(conditionLevel(err), logging.UnreadLevel(ctx)),
+		event, err, extra, fields)
+}
+
+func answerConditionAt(ctx context.Context, w http.ResponseWriter, logger *slog.Logger,
+	level slog.Level, event string, err error, extra httpjson.Detail, fields []any) bool {
+
 	said, ok := builtin.ConditionSentence(err)
 	if !ok {
 		return false
 	}
-	LogCondition(ctx, logger, event, err, fields...)
+	logConditionAt(ctx, logger, level, event, err, fields)
 	detail := httpjson.Detail{}
 	maps.Copy(detail, extra)
 	detail["detail"] = said

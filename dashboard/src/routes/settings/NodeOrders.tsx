@@ -18,8 +18,6 @@ import {
   Button,
   Callout,
   Card,
-  FormField,
-  Select,
   TableDateCell,
   TableKeyCell,
   useToast,
@@ -29,7 +27,8 @@ import {
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { href } from "~/app/router.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
-import { NODE_MODES, NODE_OPS, NODE_ORDER_TIMEOUT_MS, type AwayNode } from "~/contract/fleet.ts";
+import { Refused } from "~/components/Refused.tsx";
+import { NODE_OPS, NODE_ORDER_TIMEOUT_MS, type AwayNode } from "~/contract/fleet.ts";
 import { ago } from "~/lib/ago.ts";
 import { authorLabel, calledAuthor } from "~/lib/attribution.ts";
 import { relTime } from "~/lib/format.ts";
@@ -45,6 +44,7 @@ import {
   type NodeOp,
   type WorkingNodeOp,
 } from "~/lib/nodeAway.ts";
+import { removalOf, staysDown } from "~/lib/nodeRemoval.ts";
 import { engineWords, refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { FleetAnswer, FleetNode } from "~/protocol/index.ts";
@@ -60,29 +60,6 @@ const VERB: Record<NodeOp, string> = {
 
 /** The orders a node that works is offered. */
 const WORKING_OPS: WorkingNodeOp[] = NODE_OPS.filter((op) => op !== "start");
-
-/** What the next start can run as, in the words of the guide's own table. */
-const MODE_WORDS: Record<(typeof NODE_MODES)[number], { label: string; description: string }> = {
-  normal: { label: "Normal", description: "Out of a mode its command line names." },
-  maintenance: {
-    label: "Maintenance",
-    description: "Runs no agent and writes nothing, for moving the company’s files.",
-  },
-};
-
-/** The mode of an order that names none. */
-const UNNAMED = "";
-
-/** What there is to choose from, by what a node comes back in where the order names none. */
-const modes = (unnamed: string) => [
-  { value: UNNAMED, label: unnamed },
-  ...NODE_MODES.map((mode) => ({ value: mode, ...MODE_WORDS[mode] })),
-];
-
-const MODES = modes("As usual");
-
-/** Until an engine runs, each start is asked for the mode that the one before it was. */
-const MODES_AGAIN = modes("Same as the last try");
 
 /** What a restart can cost where the fleet can't spare the node (`engine.BrokerNeedsNode`). */
 export const UNSPARED =
@@ -103,6 +80,8 @@ export interface Refused {
   hint: string;
   /** Forcing gets past it, by the engine's own word. */
   forceable: boolean;
+  /** Which loss a node's removal goes past it with, by the engine's word too; "" where none does. */
+  unless: string;
 }
 
 /** What to do about an order to a node that no answer came to. */
@@ -111,30 +90,31 @@ const MAYBE_TAKEN = "The node may be doing it: look at the list of nodes before 
 /** Why what was asked for isn't done. `lost` is what to do where no answer came to it. */
 export function refusedBy(err: unknown, lost = MAYBE_TAKEN): Refused {
   if (!(err instanceof RestError) || err.fault) {
-    return { code: "", words: refusalText(err), hint: "", forceable: false };
+    return { code: "", words: refusalText(err), hint: "", forceable: false, unless: "" };
   }
   // NOT THE ENGINE'S ANSWER, or none at all: what was asked for may have reached the engine.
   if (err.unanswered) {
-    return { code: "", words: refusalText(err), hint: lost, forceable: false };
+    return { code: "", words: refusalText(err), hint: lost, forceable: false, unless: "" };
   }
-  const { actions } = err.body;
+  const { actions, unless } = err.body;
   return {
     code: err.code,
     words: engineWords(err),
     hint: err.hint,
     forceable: Array.isArray(actions) && actions.includes("force"),
+    unless: typeof unless === "string" ? unless : "",
   };
 }
 
 /** Why an order wasn't taken, and what to do about it. */
 export function OrderRefusal({ refused }: { refused: Refused }) {
   return (
-    <Callout variant={refused.forceable ? "warning" : "danger"} role="alert">
+    <Refused variant={refused.forceable || refused.unless ? "warning" : "danger"}>
       <span className="col" style={{ gap: 6 }}>
         <Problems detail={refused.words} />
         {refused.hint && <span className="t-caption">{refused.hint}</span>}
       </span>
-    </Callout>
+    </Refused>
   );
 }
 
@@ -147,7 +127,6 @@ function costOf(op: NodeOp, refused: Refused): string {
 
 /** How an order is to be followed, beside what it is. */
 interface How {
-  mode: string;
   now: boolean;
   force: boolean;
 }
@@ -158,7 +137,6 @@ async function tell(op: NodeOp, node: string, how: How): Promise<AwayNode> {
     body: {},
     query: {
       confirm: node,
-      mode: how.mode || undefined,
       now: how.now ? "true" : undefined,
       force: how.force ? "true" : undefined,
     },
@@ -211,7 +189,10 @@ export function orderWords(op: NodeOp, node: Told, answer: FleetAnswer): string 
 /** The node took an order, and `says` is what it says of itself: nothing where it did it already. */
 type OnTold = (says?: AwayNode) => void;
 
-/** Restart, Drain and Stop, for a node that is live, each opening its dialog. */
+/**
+ * Restart, Drain and Stop, for a node that is live, each opening its dialog. NOTHING FOR ONE THAT
+ * GOES DOWN TO BE REMOVED: the engine has it stopped, and starts it for nobody.
+ */
 export function NodeOrders({
   node,
   answer,
@@ -223,6 +204,7 @@ export function NodeOrders({
 }) {
   const [asking, setAsking] = useState<WorkingNodeOp | null>(null);
   const away = answer.away.find((a) => a.node === node.id);
+  if (!asking && staysDown(removalOf(answer, node.id))) return null;
   return (
     <>
       {WORKING_OPS.map((op) => {
@@ -257,7 +239,8 @@ export function NodeOrders({
  * What a node whose engine is down can be told: to start it, which is all that has one that
  * somebody stopped back, and for one that can't run saves the wait for the next try; and to
  * try that one no more. NOTHING WHERE WHAT RUNS THE NODE starts the next one, or where
- * nothing answers for the node any longer: there is nobody to tell.
+ * nothing answers for the node any longer: there is nobody to tell. Nor for one that somebody
+ * removed, which nobody can start.
  */
 export function DownNodeOrders({
   away,
@@ -269,7 +252,7 @@ export function DownNodeOrders({
   onTold: OnTold;
 }) {
   const [asking, setAsking] = useState<"start" | "stop" | null>(null);
-  if (!asking && !startsNow(away)) return null;
+  if (!asking && (!startsNow(away) || staysDown(removalOf(answer, away.node)))) return null;
   const stopped = isStopped(away);
   return (
     <>
@@ -314,7 +297,7 @@ export function NodeOrderDialog({
 }) {
   const verb = VERB[op];
   const toast = useToast();
-  const [how, setHow] = useState<How>({ mode: UNNAMED, now: false, force: false });
+  const [how, setHow] = useState<How>({ now: false, force: false });
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<Refused | null>(null);
   // One whose engine can't run is on its way back, as one that restarts is.
@@ -336,7 +319,7 @@ export function NodeOrderDialog({
       onClose();
     } catch (err) {
       const why = refusedBy(err);
-      if (why.code === "node_running" && how.mode === UNNAMED) {
+      if (why.code === "node_running") {
         // ALL THAT WAS ASKED FOR, of a node this screen is behind.
         toast.show({ variant: "success", title: `${node.id} runs already` });
         onTold();
@@ -428,21 +411,6 @@ export function NodeOrderDialog({
       open
       title={following && op === "start" ? `Start ${node.id} now?` : `${verb} ${node.id}?`}
       message={following ? awaySentence(following) : orderWords(op, node, answer)}
-      moveTo={
-        op === "restart" || op === "start" ? (
-          <FormField label="Start it">
-            {(field) => (
-              <Select
-                id={field.id}
-                value={how.mode}
-                options={following && op === "start" ? MODES_AGAIN : MODES}
-                onChange={(mode) => setHow({ ...how, mode: String(mode) })}
-                disabled={busy}
-              />
-            )}
-          </FormField>
-        ) : undefined
-      }
       consequences={items}
       confirmLabel={verb}
       confirmVariant={how.force ? "danger" : "primary"}
@@ -450,9 +418,8 @@ export function NodeOrderDialog({
       busyReason="Waiting for the node to answer."
       onConfirm={give}
       onClose={onClose}
-    >
-      {refused && <OrderRefusal refused={refused} />}
-    </ConfirmModal>
+      outcome={refused && <OrderRefusal refused={refused} />}
+    />
   );
 }
 

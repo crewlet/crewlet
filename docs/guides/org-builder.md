@@ -151,9 +151,9 @@ identity: human leads are created without one, and the only identity written is
 the optional one you type for your own seat. A human seat with no contact
 identity is legitimate. On the engine's own chat an agent mentions a person by
 the seat's handle (a lead's roster gives each human report as `@handle`); on a
-company that talks on Slack, or on a connected chat app, nothing addressed to
+company that talks on a connected chat app, nothing addressed to
 the seat there reaches anybody, so the configuration warns about it at the seat's `contact`,
-and the review lists that warning, until an id on that workspace is added.
+and the review lists that warning, until an account there is added.
 
 **A contact identity is where a message goes, never what a person may do.** A
 human seat with contacts and no person on it is somebody agents hear from and
@@ -600,7 +600,7 @@ A name is prose, and two seats or units may share one. Every reference names a s
 
 A human seat's contact identity is optional, and any app that asks people for their account is offered: add it later in the seat's editor; without one the person is reached through the dashboard only. An agent seat is added with a profile icon: the form suggests the first Crewlet character no agent in the draft wears yet and the next colour round the six, and you can pick another before adding.
 
-**A new human seat is vacant until somebody is put on it**, which no save does: who holds a seat is the identity directory's, not the company document's. Once the save is applied, the seat's card in **Company › Org chart** reads **Open seat** to everybody. An administrator invites somebody onto it or creates a person on it from there, its peek, its page or the **Person** section of its editor's **Profile** tab ([Putting a person in the seat](../concepts/humans-in-the-org.md#putting-a-person-in-the-seat)). That section shows who holds the seat, by name, to everybody, with **Invite**, **Add person** and **Cancel invitation** for an administrator alone. Those gestures write the identity directory at once, about the seat the running company holds, so the draft's **Apply** and **Undo** reach none of them. A seat added in the draft is filled only once saved, since the directory knows only seats a saved revision declares.
+**A new human seat is vacant until somebody is put on it**, which no save does: who holds a seat is the identity directory's, not the company document's. Once the save is applied, the seat's card in **Company › Structure** reads **Open seat** to everybody. An administrator invites somebody onto it or creates a person on it from there, its peek, its page or the **Person** section of its editor's **Profile** tab ([Putting a person in the seat](../concepts/humans-in-the-org.md#putting-a-person-in-the-seat)). That section shows who holds the seat, by name, to everybody, with **Invite**, **Add person** and **Cancel invitation** for an administrator alone. Those gestures write the identity directory at once, about the seat the running company holds, so the draft's **Apply** and **Undo** reach none of them. A seat added in the draft is filled only once saved, since the directory knows only seats a saved revision declares.
 
 ## Editing a node
 
@@ -665,7 +665,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | Handle | The address every lead, `manages` entry and mention names the seat by, and the seat's identity: its mailbox, schedules and its executor sessions are keyed on it. Editable on a seat this draft added; shown and not edited on a saved one, where **Replace this seat…** gives the role another handle (see [Replacing a seat](#replacing-a-seat)). |
 | Kind | Never. A seat keeps the kind it was added with; see [A seat keeps its kind](#a-seat-keeps-its-kind). |
 | Profile icon: character, color | Agent seats. One of the thirty Crewlet characters and one of six colours, written to the seat's `avatar`; it is the seat's badge on every screen and its node on both charts. A seat that never chose is drawn as the look the engine picks from its handle, and changing only one of the two writes only that one. |
-| Email | The address inbound payloads (Jira's, a code host's) identify the seat by, written as typed. |
+| Email | The address inbound payloads (a tracker's, a code host's) identify the seat by, written as typed. |
 | Goal, backstory, responsibilities | |
 | Behavioral guidelines | Agent seats. |
 | Manages | Seats and units. Seats this seat manages automatically as a unit's lead are listed apart, because the engine adds them whatever the list says. |
@@ -699,11 +699,9 @@ An agent seat's **Code** section, first on its **Integrations** tab, holds its c
 
 ### Seat integrations
 
-Each tool the company has connected is a card with the tool's mark, name and state in the **Integrations** screen's words and colour: **Connected**, **Action needed** (or **Credential expiring**), **Connecting**, **Paused** or **Status unavailable**. That state is the company's, one word per tool everywhere. What is this seat's own (its Slack app, and whether it is installed yet) is a row inside the card, never a second status. Tools the company does not use are one line under the cards, linking to **Integrations**. No credential is ever shown.
+An agent seat's **Integrations** tab lists the integrations the agent is on at, each by its mark and name, a connection to an installed module by the module's. Which they are is changed on each integration's own page, on its **Agents** tab, which the section links to. No credential is ever shown.
 
-- **Slack:** whether the seat speaks as its own Slack app. A seat's app has no channel of its own: the seat speaks in its unit's `channel`.
-
-Not in the builder: a seat's own Slack channel, per-seat allow or block lists for Atlassian (the engine provisions every agent seat), and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
+Not in the builder: flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
 
 Zoom is the chart's own: zoom in, zoom out and fit are buttons on the chart and keys while it has focus (plus, minus and zero), the percentage between the buttons opens a field to type one into, and Ctrl or Command with the wheel zooms toward the pointer.
 
@@ -746,8 +744,11 @@ Removing more than half of the saved company's seats asks for an acknowledgement
 
 Some of what a seat has is not in the chart, and the dialog says so before the seat goes:
 
-- **An integration's setting that names the seat.** An installed module may ask for an agent of its own, once for the company or once for each agent. The engine refuses a setting that names no agent seat, so the dialog asks, for each one, which agent takes over, and writes it with the removal. A setting that takes nobody offers that too. When neither is possible, the dialog says so instead: add an agent seat first, or disconnect the integration.
-- **Vendor identities and sealed credentials.** The seat's Slack app, the Atlassian account it is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
+- **A setting that names the seat or the unit.** An app's approvers, whom a tool server is for, a delegation rule's delegates and escalation people, who reads the domain's mail, a repository's owner and an agent an installed module asks for all name seats or units, and the engine refuses one the company no longer has.
+  - A list that can do without the name loses it with the removal. The dialog names it under **References that are cleared**. A tool server's list left empty stays empty, so the server reaches nobody rather than every agent.
+  - Any other, the dialog asks who takes over, and writes the answer with the removal: a setting of one name, the last person an escalation goes to, or a delegate of a rule, since a panel of two decides less strictly as one. Where the setting takes nobody, or others stay in the list, it offers that too.
+  - When nobody can take over, the dialog says so and links to where the setting is: add a seat first, or change the setting there.
+- **Vendor identities and sealed credentials.** An account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
 - **The mailbox and executor.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
 
 ## A seat keeps its kind
@@ -761,7 +762,7 @@ To change kind, delete the seat and add a new one of the kind you want; the dele
 **Review and save** opens once the draft has changes, and says what the save would do before it does it:
 
 - **What changes:** the units and seats added, removed, renamed, moved and edited, and the company's new name when the save renames it.
-- **What follows:** the consequences the engine attaches, computed from the hierarchy it derives for the base and for the draft: a replaced seat (listed as the old seat removed and the new one added, since the new seat carries none of the old one's sessions or mail), reporting lines and leads that move (including a reorder that only changes which manager comes first), channels, where unrouted work goes, the tool credentials a seat gains or loses (names only), credentials a replaced seat leaves behind, references a removal clears, and the integrations' settings that name another seat.
+- **What follows:** the consequences the engine attaches, computed from the hierarchy it derives for the base and for the draft: a replaced seat (listed as the old seat removed and the new one added, since the new seat carries none of the old one's sessions or mail), reporting lines and leads that move (including a reorder that only changes which manager comes first), channels, where unrouted work goes, the tool credentials a seat gains or loses (names only), credentials a replaced seat leaves behind, references a removal clears, and the settings that name another seat or unit, or one fewer.
 - **Warnings** the engine gave for exactly this save.
 
 A company rename, a change of tool credentials (a credential a replacement leaves behind included) and removing more than half of the seats each need an acknowledgement before **Save** enables. While the engine reports problems the review opens so you can read it, with Save disabled until they are fixed. While a check is out, Save waits for it. If the engine could not be reached to check, saving is still allowed: the write itself is validated.

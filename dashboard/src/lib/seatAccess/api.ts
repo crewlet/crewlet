@@ -12,19 +12,19 @@
  * whether an account was disabled.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import type {
   AccessAnswer,
-  AccessIdentitySaved,
   AccessDraftRequest,
   AccessGrantRequest,
-  AccessInstallLink,
+  AccessTripLink,
   AccessPlanAnswer,
   AccessRefusal,
   AccessRefusalField,
   AccessSeatAction,
 } from "~/contract/access.ts";
+import type { IntegrationRow } from "~/contract/integrations.ts";
 import { pathSegment, rest, RestError } from "~/protocol/rest.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { asSentence } from "~/lib/format.ts";
@@ -64,8 +64,6 @@ export const accessApi = {
   /**
    * One action on one seat's lane. Keep writes the vendor's setting into the
    * company document, so it states the revision it read, as a save does.
-   * `stepUpRequestedBy` names who asked, where it was not the person's own
-   * press (a plan Ask Crewlet works reading an identity again).
    */
   act: async (
     kind: string,
@@ -73,7 +71,6 @@ export const accessApi = {
     lane: string,
     action: AccessSeatAction,
     revision?: string,
-    options: { stepUpRequestedBy?: string } = {},
   ) =>
     (
       await rest.request(
@@ -82,48 +79,16 @@ export const accessApi = {
         {
           body: {},
           headers: revision === undefined ? undefined : ifMatch(revision),
-          ...options,
         },
       )
     ).body as AccessAnswer,
-  /**
-   * An agent's own identity at the vendor, checked before Crewlet keeps it: a
-   * token a person made there, or one Crewlet makes (`made`). The
-   * engine writes the agent's identity setting as it goes; what was handed in
-   * is never echoed.
-   */
-  identity: async (kind: string, handle: string, lane: string, body: IdentityRequest) =>
-    (
-      await rest.request(
-        "POST",
-        `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
-        { body },
-      )
-    ).body as AccessIdentitySaved,
-  /** The agent back on the company's identity, its own given up. */
-  useCompany: async (kind: string, handle: string, lane: string) =>
-    (await rest.del(
-      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
-    )) as AccessIdentitySaved,
-  /** A fresh, single-use link to install a seat's app at the vendor (Slack's approval). */
-  install: async (kind: string, handle: string, lane: string) =>
-    (await rest.post(
-      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/install`,
-      {},
-    )) as AccessInstallLink,
   /** The page of the engine's own that a person leaves from on `trip`, for them alone and once. */
   trip: async (kind: string, handle: string, lane: string, trip: string) =>
     (await rest.post(
       `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/trip`,
       { trip },
-    )) as AccessInstallLink,
+    )) as AccessTripLink,
 };
-
-/** What the identity route takes: how the identity was made, and what came back from the vendor. */
-export interface IdentityRequest {
-  way: "handed_in" | "invited" | "made";
-  value?: string;
-}
 
 /** The access routes' refusals, in the reader's words. */
 const REFUSALS: Record<string, string> = {
@@ -131,8 +96,6 @@ const REFUSALS: Record<string, string> = {
     "Somebody changed these agents since you opened the tab. Read the latest settings and save again.",
   pass_in_flight: "A sync is running. Try again when it finishes.",
   seat_still_on: "Turn this agent off and save before removing its account.",
-  credential_external:
-    "This credential was provided outside Crewlet. Rotate it where it was issued.",
   config_managed: OPERATOR_MANAGED,
 };
 
@@ -159,7 +122,7 @@ function refusalParts(err: unknown): RefusalParts {
     if (err.unanswered) return { said: refusalText(err) };
     const words = REFUSALS[err.code];
     if (words) return { said: words };
-    const said = asSentence(err.sentence || err.detail) || engineWords(err);
+    const said = asSentence(engineWords(err));
     return err.hint ? { said, action: asSentence(err.hint) } : { said };
   }
   return { said: err instanceof Error ? err.message : "Something went wrong." };
@@ -185,19 +148,21 @@ const REFUSAL_FIELDS: Record<AccessRefusalField, true> = {
   grants: true,
 };
 
+/** The refusals that can name one seat's control. */
+const PLACED: ReadonlySet<string> = new Set(["access_not_offered", "validation_error"]);
+
 const isRefusalField = (v: unknown): v is AccessRefusalField =>
   typeof v === "string" && Object.hasOwn(REFUSAL_FIELDS, v);
 
 /**
- * Where a refusal belongs: the seat, lane and control an `access_not_offered`
- * refusal names. Null for any other refusal, one naming no control, or an
- * answer the engine did not write ([RestError.unanswered]), which the tab
+ * Where a refusal belongs: the seat, lane and control it names, for a setting
+ * the vendor does not offer (`access_not_offered`) or the document can't hold
+ * (`validation_error`). Null for any other refusal, one naming no control, or
+ * an answer the engine did not write ([RestError.unanswered]), which the tab
  * says in its banner instead.
  */
 export function placedRefusal(err: unknown): PlacedRefusal | null {
-  if (!(err instanceof RestError) || err.unanswered || err.code !== "access_not_offered") {
-    return null;
-  }
+  if (!(err instanceof RestError) || err.unanswered || !PLACED.has(err.code)) return null;
   const { seat, lane, field } = err.body;
   if (typeof seat !== "string" || typeof lane !== "string" || !isRefusalField(field)) return null;
   return { seat, lane, field, words: refusalWords(err) };
@@ -205,36 +170,84 @@ export function placedRefusal(err: unknown): PlacedRefusal | null {
 
 export interface AccessRead extends RestResult<AccessAnswer> {
   /**
-   * Draw the answer a write returned until the next read arrives: every
-   * access write answers the whole tab as it now stands.
+   * Draw the answer a write returned until a read made after it arrives:
+   * every access write answers the whole tab as it now stands.
    */
   adopt: (answer: AccessAnswer) => void;
 }
 
 /**
  * One integration's access, read on mount and again every [SYNC_POLL_MS] while
- * a sync is running, so a row's Syncing settles on its own. Off (`kind` null)
+ * a sync is running or the app has not said what it offers, so a row's Syncing
+ * and the pickers settle on their own. Off (`kind` null)
  * for a tool that is not connected, which has no access to read.
+ *
+ * THE INTEGRATION'S ROW KNOWS FIRST that it is being disconnected, or no longer is:
+ * a change of that holds at once, over the answer it was seen beside, and has
+ * that answer read again. So has a pass that ended, whoever ran it: it may have done
+ * what an agent's row waits for.
  */
-export function useAccess(kind: string | null): AccessRead {
+export function useAccess(
+  kind: string | null,
+  integration: IntegrationRow | undefined,
+): AccessRead {
+  const status = integration?.reconcile;
+  const leaving = status ? (status.disconnecting ?? false) : undefined;
   const [syncing, setSyncing] = useState(false);
   const read = useRest(
     kind === null ? null : `/setup/integrations/${pathSegment(kind)}/access`,
     (signal) => accessApi.read(kind!, signal),
     { pollMs: syncing ? SYNC_POLL_MS : undefined, refetchOnFocus: true },
   );
-  // AN ADOPTED ANSWER IS NEWER than the read it was adopted over, and older
-  // than any read that lands after it.
+  // AN ADOPTED ANSWER IS NEWER than every read begun before it, and older than
+  // any that lands after it: one on its way is given up and made again.
   const [adopted, setAdopted] = useState<{
     answer: AccessAnswer;
     over: AccessAnswer | null;
   } | null>(null);
   // AN UNCHANGED RE-READ IS THE SAME ANSWER, so the table is not drawn again for it.
   const fresh = useStableValue(read.data);
-  const data = adopted && adopted.over === fresh ? adopted.answer : fresh;
-  const running = data?.syncing ?? false;
+  const standing = adopted && adopted.over === fresh ? adopted.answer : fresh;
+  const [row, setRow] = useState<{ leaving: boolean; over: AccessAnswer | null } | null>(null);
+  const { reload } = read;
+  const said = useRef(leaving);
+  useEffect(() => {
+    const before = said.current;
+    said.current = leaving;
+    // A ROW FIRST READ that is not leaving says nothing the answer does not.
+    if (before === leaving || (before === undefined && !leaving)) return;
+    setRow(leaving === undefined ? null : { leaving, over: fresh });
+    void reload({ quiet: true });
+  }, [leaving, fresh, reload]);
+  // "" is an integration that no pass has looked at yet, and undefined none that is here.
+  const looked = integration && (status?.last_attempt_at ?? "");
+  const seen = useRef(looked);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = looked;
+    if (before !== undefined && before !== looked) void reload({ quiet: true });
+  }, [looked, reload]);
+  const told = row && row.over === fresh ? row.leaving : undefined;
+  const data = useMemo(
+    () =>
+      standing && told !== undefined && told !== standing.disconnecting
+        ? { ...standing, disconnecting: told }
+        : standing,
+    [standing, told],
+  );
+  const running = (data?.syncing || data?.options_pending) ?? false;
   useEffect(() => setSyncing(running), [running]);
-  const adopt = useCallback((answer: AccessAnswer) => setAdopted({ answer, over: fresh }), [fresh]);
+  // WHAT IT IS ADOPTED OVER IS WHAT IS HERE BY THEN, which a read may have
+  // brought since the person pressed Save.
+  const here = useRef(fresh);
+  here.current = fresh;
+  const adopt = useCallback(
+    (answer: AccessAnswer) => {
+      setAdopted({ answer, over: here.current });
+      void reload({ quiet: true });
+    },
+    [reload],
+  );
   return { ...read, data, adopt };
 }
 

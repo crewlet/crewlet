@@ -1,7 +1,6 @@
 /**
  * The company's connections to installed modules, and the account each person has
- * at one: what the screens list beside the accounts the engine has fields of its
- * own for, in the words of the app that asks for it.
+ * at one, in the words of the app that asks for it.
  *
  * WHAT IS STORED IS ALWAYS LISTED. An account at a connection that was removed, or
  * whose module this reader was not told about, goes by the connection's name: left
@@ -58,6 +57,18 @@ export function connectedPart<M extends Pick<ModuleRow, "title" | "asks">>(
   product: string,
 ) {
   return product ? module?.asks.products.find((p) => p.name === product) : module;
+}
+
+/** A connection as a person names it, with its app's logo: by its own name where its module was not read. */
+export function connectionNamed(
+  company: CompanyDocument | null | undefined,
+  installed: readonly Pick<ModuleRow, "name" | "title" | "logo" | "asks">[] | undefined,
+  name: string,
+): { readonly title: string; readonly logo: string } {
+  const c = moduleConnections(company).find((held) => held.name === name);
+  const row = c && installed?.find((m) => m.name === c.module);
+  const part = c && connectedPart(row, c.product);
+  return { title: part ? connectionTitle(c, part.title) : name, logo: row?.logo ?? "" };
 }
 
 /** An account a person has, or can name, at a connection. */

@@ -1,7 +1,11 @@
 package configapi_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -134,46 +138,104 @@ func TestCheckSeatsStoresNothing(t *testing.T) {
 	}
 }
 
-// cloudSeatDoc is a company whose CTO is on at Google Cloud.
-const cloudSeatDoc = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  google_cloud:
-    enabled: true
-    provisioning: {identity_project: acme-crewlet-id, federation_key: "${CREWLET_GOOGLE_CLOUD_KEY}"}
-roles:
-  - name: CTO
-    handle: cto
-    llm: zulu
-    integrations:
-      google_cloud: {enabled: true, level: viewer, projects: [acme-web]}
-`
-
-// A DISCONNECT GIVES UP THE INTEGRATION'S CONSENT GRANT once its block is
-// gone, handing the engine the document from before, whose client secret the
-// revocation authenticates with, and answers what became of it.
+// A DISCONNECT GIVES UP THE CONNECTION'S SIGN-IN once its block is gone,
+// handing the engine the document from before, whose client the revocation
+// authenticates with, and answers what became of it.
 //
 // Mutation: hand the engine the disconnected document, or skip the give-up,
 // and this is red.
-func TestADisconnectGivesUpTheIntegrationsConsentGrant(t *testing.T) {
+func TestADisconnectGivesUpTheConnectionsSignIn(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seed(t, cloudSeatDoc)
+	s := newSurfaceWith(t, func(o *configapi.Options) { o.Modules = &packages{} })
+	doc := strings.TrimSuffix(trackerDoc, "}") + `,"integrations":{"tracker":{}}}`
+	if res := s.do(t, http.MethodPut, "/config", doc, map[string]string{"X-Summary": "connect the tracker"}); res.Code >= 300 {
+		t.Fatalf("connecting answers %d %s", res.Code, res.Body)
+	}
 	out, err := s.service().Disconnect(t.Context(), configapi.DisconnectRequest{
-		Kind: "google_cloud", Summary: "disconnect google cloud", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
+		Kind: "tracker", Summary: "disconnect the tracker", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
 	if err != nil {
 		t.Fatalf("Disconnect: %v", err)
 	}
-	before := s.oauth.givenUp["google_cloud"]
-	if before == nil || before.Integrations.GoogleCloud == nil {
-		t.Fatalf("the engine was handed %+v, want the document before the disconnect", before)
+	before := s.oauth.givenUp["tracker"]
+	if before == nil {
+		t.Fatal("the engine was not asked to give the sign-in up")
+	}
+	if _, connected := before.Integrations.Connections["tracker"]; !connected {
+		t.Fatalf("the engine was handed %+v, want the document before the disconnect", before.Integrations)
 	}
 	if out.Consent == nil || out.Consent.Revocation != "shared" || out.Consent.Said == "" {
 		t.Fatalf("the disconnect answered %+v, want what became of the sign-in", out.Consent)
+	}
+}
+
+// A DISCONNECT THAT ANOTHER WRITE OVERTOOK IS MADE AGAIN on the revision that won, asked first
+// whether it still stands: nobody refused it. One that names its revision is told instead.
+//
+// Mutation: make it once, and the engine's own sealing of what it took away refuses it; ask only
+// the first time, and a connection made in between goes.
+func TestADisconnectThatWasOvertakenIsMadeAgain(t *testing.T) {
+	t.Parallel()
+	ended := errors.New("the disconnect is over")
+	for name, tc := range map[string]struct {
+		names, ends bool
+		want        error
+		asked       int
+	}{
+		"made again":               {asked: 2},
+		"over by then":             {ends: true, want: ended, asked: 2},
+		"names the revision it is": {names: true, asked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			plane := &interleavedPlane{}
+			s := newSurfaceWith(t, func(o *configapi.Options) {
+				plane.Plane = o.Plane
+				o.Plane, o.Modules = plane, &packages{}
+			})
+			doc := strings.TrimSuffix(trackerDoc, "}") + `,"integrations":{"tracker":{}}}`
+			if res := s.do(t, http.MethodPut, "/config", doc, map[string]string{"X-Summary": "connect the tracker"}); res.Code >= 300 {
+				t.Fatalf("connecting answers %d %s", res.Code, res.Body)
+			}
+			base, _, err := s.active(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			by := iam.Actor{Name: "reconcile loop", Kind: iam.ActorSystem}
+			plane.other = func(ctx context.Context) {
+				if _, err := s.service().Apply(ctx, configapi.ApplyRequest{
+					Patch: []byte(`{"timezone":"Europe/Berlin"}`), Summary: "move the clock", By: by}); err != nil {
+					t.Errorf("the racing write: %v", err)
+				}
+			}
+			asked := 0
+			req := configapi.DisconnectRequest{Kind: "tracker", Summary: "disconnect the tracker", By: by,
+				Still: func(context.Context) error {
+					if asked++; tc.ends && asked > 1 {
+						return ended
+					}
+					return nil
+				}}
+			if tc.names {
+				req.Expect = base.ID
+			}
+			_, err = s.service().Disconnect(t.Context(), req)
+			var raced *configapi.RacedError
+			if lost := errors.As(err, &raced); lost != tc.names || !lost && !errors.Is(err, tc.want) || asked != tc.asked {
+				t.Errorf("it says %v after asking %d times, want %v after %d", err, asked, tc.want, tc.asked)
+			}
+			if tc.names && raced.Stored == "" {
+				t.Error("the revision that it left behind is not named")
+			}
+			var left struct {
+				Timezone     string                     `json:"timezone"`
+				Integrations map[string]json.RawMessage `json:"integrations"`
+			}
+			if err := json.Unmarshal([]byte(s.activeDocument(t)), &left); err != nil {
+				t.Fatal(err)
+			}
+			if _, stands := left.Integrations["tracker"]; stands != (tc.names || tc.ends) || left.Timezone != "Europe/Berlin" {
+				t.Errorf("the tracker is there: %t, and the clock is %q", stands, left.Timezone)
+			}
+		})
 	}
 }

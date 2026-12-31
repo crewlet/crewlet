@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -113,7 +114,7 @@ type harnessPending struct {
 	// filing is held from the measure of what waits to the write beside it, so
 	// two takes of one node never both pass a bound one of them fills. Takes of
 	// two nodes can, by a record each, which the bounds have room for.
-	filing *ctxGate
+	filing *keylock.Lock[struct{}]
 
 	// swept is when each set was last come to by a sweep.
 	swept *harnessSweepTurn
@@ -295,7 +296,7 @@ func (p harnessPending) kept(ctx context.Context) bool {
 // where no live node opens it ([harnessPending.makeRoom]): what waits is applied in the
 // order it was taken, the later capture's word last.
 func (p harnessPending) file(ctx context.Context, opID string, c sandbox.MemoryCapture) error {
-	leave, err := p.filing.enter(ctx)
+	leave, err := p.filing.Take(ctx, struct{}{})
 	if err != nil {
 		return fmt.Errorf("%w: this node's other takes were still filing: %w", errPendingRefused, err)
 	}
@@ -551,7 +552,7 @@ func opensHere(cipher secrets.Cipher, h coord.HarnessPendingHead) error {
 		return fmt.Errorf("%w: %w", errPendingNotHere, secrets.ErrNoKeyring)
 	}
 	if i := slices.IndexFunc(h.Keys, func(id string) bool { return !cipher.Holds(id) }); i >= 0 {
-		return fmt.Errorf("%w: it is sealed under key %q, which is not among this node's secrets.keys",
+		return fmt.Errorf("%w: it is sealed under key %q, which this node does not hold",
 			errPendingNotHere, h.Keys[i])
 	}
 	return nil

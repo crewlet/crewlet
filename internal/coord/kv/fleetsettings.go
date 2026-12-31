@@ -54,7 +54,7 @@ func (f *FleetStore) FleetSettings(ctx context.Context) (coord.FleetSettings, bo
 // IS MADE: where there is none yet, nobody has set anything, and the copies are 0. An election, which this node's
 // own start may have begun, is waited out by each of the reads.
 func FindFleetSettings(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (coord.FleetSettings, int, error) {
-	fleet, err := findPositions(ctx, js, cfg)
+	fleet, err := lookUpPositions(ctx, js, cfg)
 	if errors.Is(err, jetstream.ErrBucketNotFound) {
 		return coord.FleetSettings{}, 0, nil
 	}
@@ -80,7 +80,7 @@ func (f *FleetStore) SetFleetSettings(ctx context.Context, s coord.FleetSettings
 	return fleetSettingsClass.update(ctx, f, fleetSettingsEntry(), s, s.Version)
 }
 
-// WatchFleetSettings streams what the fleet is to have, the marker, then every write.
+// WatchFleetSettings streams what the fleet is to have, the marker, then the writes.
 func (f *FleetStore) WatchFleetSettings(ctx context.Context) (<-chan coord.FleetSettingsUpdate, error) {
 	return watchEntries(ctx, f, fleetSettingsClass,
 		func(v *coord.FleetSettings, _ string, current bool) coord.FleetSettingsUpdate {

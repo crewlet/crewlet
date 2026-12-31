@@ -15,28 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
-// The collect duty reads every registered vendor and, once, the SSH source
-// the engine adds beside them. Mutation: hand the duty the registry alone,
-// and no server that opts in is ever read for the atlas.
-func TestTheCollectDutyReadsTheServersBesideEveryVendor(t *testing.T) {
-	t.Parallel()
-	var kinds []integration.Kind
-	for _, s := range (&Engine{}).atlasSources() {
-		kinds = append(kinds, s.Kind())
-	}
-	if n := len(kinds); n != len(collect.Registered())+1 || kinds[n-1] != integration.KindSSH {
-		t.Fatalf("the duty reads %v, want every registered vendor and then SSH", kinds)
-	}
-	for _, s := range collect.Registered() {
-		if s.Kind() == integration.KindSSH {
-			t.Fatal("an SSH source is registered too, so the duty would refuse two of one kind")
-		}
-		if !slices.Contains(kinds, s.Kind()) {
-			t.Errorf("the duty does not read %s", s.Kind())
-		}
-	}
-}
-
 // missesRefused is a fleet whose read of a source's misses fails, counting
 // each time it is asked.
 type missesRefused struct {
@@ -60,8 +38,7 @@ func TestAnAtlasSourceReportReadsNoSourcesMisses(t *testing.T) {
 	t.Parallel()
 	fleet := &missesRefused{innerFleet: coordmemory.NewFleet()}
 	cfg := &config.Company{Name: "acme"}
-	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true,
-		Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-crewlet-id", AtlasRead: true}}
+	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	e := &Engine{backends: &Backends{Fleet: fleet}}
 	e.epoch.current.Store(&Company{Config: cfg})
 	store, err := e.AtlasSourceStore()
@@ -69,7 +46,7 @@ func TestAnAtlasSourceReportReadsNoSourcesMisses(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-	if err := store.Save(t.Context(), collect.Status{Kind: integration.KindGoogleCloud, LastAttemptAt: at,
+	if err := store.Save(t.Context(), collect.Status{Kind: integration.KindSSH, LastAttemptAt: at,
 		Completed: true, LastCompleteAt: at, Missed: 3}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,9 +54,9 @@ func TestAnAtlasSourceReportReadsNoSourcesMisses(t *testing.T) {
 	if err != nil || !running {
 		t.Fatalf("the report = %v, %v", running, err)
 	}
-	i := slices.IndexFunc(report.Sources, func(s collect.Standing) bool { return s.Kind == integration.KindGoogleCloud })
+	i := slices.IndexFunc(report.Sources, func(s collect.Standing) bool { return s.Kind == integration.KindSSH })
 	if i < 0 || report.Sources[i].Missing != 3 {
-		t.Errorf("the report = %+v, want google_cloud missing its three", report.Sources)
+		t.Errorf("the report = %+v, want ssh missing its three", report.Sources)
 	}
 	if n := fleet.asked.Load(); n != 0 {
 		t.Errorf("the report asked the store for a source's misses %d times, want none", n)

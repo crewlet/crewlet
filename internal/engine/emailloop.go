@@ -13,8 +13,8 @@ import (
 // WHAT RUNS A NODE'S EMAIL: each worker ([emailWorker]) on a goroutine of its own, so none
 // waits for another, at work while its need holds and stopped as soon as it doesn't, in the
 // middle of a run too. Whatever may change a need kicks them ([Engine.kickEmail]): an applied
-// revision, the company's hold, the stop, a door that opened or shut. The minute is for what
-// nobody says: a time that has come, a kick that was lost.
+// revision, the company's hold, the stop, a test that has the door or the loop begin or end. The
+// minute is for what nobody says: a time that has come, a kick that was lost.
 
 const (
 	// emailEvery is how often a worker runs with nobody kicking it. So a kick that was lost
@@ -203,8 +203,10 @@ func (e *Engine) emailMeets(need emailNeed) bool {
 		return true
 	case emailNeedsOn:
 		return e.emailOn() == nil
+	// BOTH, since what the tests found follows a stop only as a worker hears of it.
+	case emailNeedsSafe:
+		return e.emailOn() == nil && e.emailWorks()
 	case emailNeedsOpen:
-		// BOTH, since the door shuts only once its tests have ended, a moment after a stop.
 		return e.emailOn() == nil && e.emailDoorOpen()
 	}
 	return false

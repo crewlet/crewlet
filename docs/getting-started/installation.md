@@ -184,6 +184,8 @@ gh attestation verify oci://ghcr.io/crewlet/crewlet:<tag> --repo crewlet/crewlet
   --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/<tag>
 ```
 
+**What the engine keeps goes with the container unless a volume holds it.** Mount one the image's user (UID 10001) can write, and have `store.path`, `stream.store_dir` and [`TURSO_GO_CACHE_DIR`](../guides/deployment.md#the-store) name folders on it. The last holds what the engine unpacks and compiles once, and would otherwise do again at every start.
+
 Every image, a release's and `main`'s, carries Debian's security fixes as of
 its build and holds no setuid or setgid file. It is signed and tagged only
 after a [Trivy](https://trivy.dev) scan of both platforms, by the digest it is
@@ -229,7 +231,7 @@ launches no executor. That is the whole setup; see [CONTRIBUTING.md](https://git
 
 **The engine needs none.** `crewlet run` in a directory with a config is a working company:
 
-- the **event stream** is a JetStream server inside the process. A deployment that outgrows one node either clusters those embedded servers or points the same config slot at an external NATS server; the client code is identical, so it is a connection choice, not a second backend. See [Fleet](../guides/fleet.md).
+- the **event stream** is a JetStream server inside the process. A fleet either clusters those embedded servers from its first start or points the same config slot at an external NATS server; the client code is identical, so it is a connection choice, not a second backend. See [Fleet](../guides/fleet.md), and [From one node to several](../guides/fleet.md#from-one-node-to-several) for a company that already runs.
 - the **store** is two local files this process owns *exclusively*: the node's own (`store.path`) and the replicated estate beside it (`store.replicated_path`). No shared database, no DSN: two engines pointed at one file corrupt it. Coordination between nodes goes through a separate KV slot, never a file.
 
 ## Verify Installation

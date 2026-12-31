@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -33,6 +33,7 @@ type Rows interface {
 	File(ctx context.Context, id uuid.UUID) (objstore.Object, error)
 	List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error)
 	Used(ctx context.Context) ([]email.Used, error)
+	WayIn(ctx context.Context) (last time.Time, err error)
 	Delete(ctx context.Context, f email.Filter, goesOn bool) (Decided, error)
 }
 
@@ -48,7 +49,7 @@ type Book struct {
 	files Files
 	moves *Moves
 	// coming are the emails that are being taken, by what each is known again by.
-	coming turns
+	coming keylock.Lock[[32]byte]
 }
 
 // NewBook builds the book over rows and files. moves tells of the rows that this node has, and
@@ -100,46 +101,12 @@ func (b *Book) Take(ctx context.Context, a email.Arrival) (email.Standing, error
 	}
 	a = a.Unread()
 	same, _ := book.Prints(a)
-	done, err := b.coming.wait(ctx, same)
+	done, err := b.coming.Take(ctx, same)
 	if err != nil {
 		return email.Standing{}, err
 	}
 	defer done()
 	return b.keep(ctx, f, func(file *objstore.Object) (Decided, error) { return b.rows.Take(ctx, a, file) })
-}
-
-// turns let one at a time work on each thing. The zero value is ready.
-type turns struct {
-	mu    sync.Mutex
-	taken map[[32]byte]chan struct{} // closed when whoever has the turn is done
-}
-
-// wait waits for the turn of key, and answers what ends it.
-func (t *turns) wait(ctx context.Context, key [32]byte) (done func(), err error) {
-	for {
-		t.mu.Lock()
-		theirs, taken := t.taken[key]
-		if !taken {
-			ours := make(chan struct{})
-			if t.taken == nil {
-				t.taken = map[[32]byte]chan struct{}{}
-			}
-			t.taken[key] = ours
-			t.mu.Unlock()
-			return func() {
-				t.mu.Lock()
-				delete(t.taken, key)
-				t.mu.Unlock()
-				close(ours)
-			}, nil
-		}
-		t.mu.Unlock()
-		select {
-		case <-theirs:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
 }
 
 // exactly reads an original of a stated size, and fails where it is shorter or longer: what
@@ -194,7 +161,7 @@ func (b *Book) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) 
 		if errors.Is(failed, email.ErrLost) || errors.Is(failed, ErrUnreadable) {
 			return false, failed
 		}
-		return said, nil
+		return said && failed == nil, nil
 	})
 	switch {
 	case err == nil:
@@ -269,6 +236,10 @@ func (b *Book) List(ctx context.Context, f email.Filter) (shown []email.Message,
 
 // Used is how much of each limit is used up.
 func (b *Book) Used(ctx context.Context) ([]email.Used, error) { return b.rows.Used(ctx) }
+
+// WayIn is when the last email came that a mail server outside is seen to have brought
+// ([email.Message.SPF]), and zero where the book has none.
+func (b *Book) WayIn(ctx context.Context) (time.Time, error) { return b.rows.WayIn(ctx) }
 
 // Delete deletes the emails that f names and says how many went, a record for each
 // [deleteMost] of them. One that fails leaves those before it deleted, and what is left is

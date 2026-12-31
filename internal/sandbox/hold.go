@@ -176,9 +176,12 @@ const (
 	// WhyUnlisted: the agent chose to wait for work that its box does not list,
 	// which finished before its turn ended or never had that id.
 	WhyUnlisted HoldWhy = "unlisted"
-	// WhyAsked: the agent asked a person, and nothing it waits for runs any more,
-	// so the run ends and parks on the question, unanswered.
+	// WhyAsked: the agent asked a person, and the run waits for nothing any more,
+	// so it ends and parks on the question, unanswered.
 	WhyAsked HoldWhy = "asked"
+	// WhySpent: a sub-agent still worked with no step left under the run's cap,
+	// which its next request would have passed.
+	WhySpent HoldWhy = "spent"
 	// WhyAnswered: the person answered the question the agent asked while held;
 	// or, ending, a box that can take no note ends with the answer still to give.
 	WhyAnswered HoldWhy = "answered"
@@ -218,6 +221,15 @@ type RunHold struct {
 	// ends the run though none landed ([HeldAsked]).
 	AskedAt coord.Stored[coord.InRuns] `json:"asked_at,omitzero"`
 
+	// AskedIn is the job that asked the question this one was carried on beside
+	// (meetbeside.go), empty where the job asked it itself: the name the question
+	// keeps ([PendingRun.QuestionJob]).
+	AskedIn string `json:"asked_in,omitempty"`
+
+	// WaitsFrom is when a job carried on beside its question ended and the run went
+	// back to waiting for its person ([PendingRun.CountedPark]): zero while it works.
+	WaitsFrom time.Time `json:"waits_from,omitzero"`
+
 	// PutAt is when an engine claimed putting the job's question to its audience
 	// while the run is held, and Put that it did ([PendingStore.ClaimPut],
 	// [PendingStore.MarkPut]). Answered is a put question answered, its answer
@@ -240,8 +252,10 @@ type RunHold struct {
 	Withdrawn string `json:"withdrawn,omitempty"`
 
 	// Ended is why the box was told to end, which it is told again however
-	// often it asks; empty for a job that was not.
-	Ended HoldWhy `json:"ended,omitempty"`
+	// often it asks; empty for a job that was not. Stragglers is how many may still ask
+	// a model once the run's own agent asks nothing more ([RunHold.Straggling]).
+	Ended      HoldWhy `json:"ended,omitempty"`
+	Stragglers int     `json:"stragglers,omitempty"`
 
 	// Choice is what the agent chose, WaitFor the work it named (none is all
 	// of it) and then what the run is held for, and Covers the work the choice
@@ -346,9 +360,12 @@ type HoldReport struct {
 	// FROM REST TO REST, however many requests it makes. An age, so that no
 	// instant of the box's clock is held against the store's.
 	TurnAges map[string]time.Duration
-	// Untold is the ids of what ended before the agent rested and nobody told
-	// it of: its box keeps its harness from telling it, so every note names them
-	// ([HoldAnswer.Untold]). At most [MaxHeldWork], each a [WorkID].
+	// Wakes is the ids of the shells whose end their harness tells a sub-agent of,
+	// which then works again: at the run's end, or its cap's, each is one at work.
+	Wakes map[string]bool
+	// Untold is the ids of what ended and nobody tells the agent of: its box keeps
+	// its harness from it, or its harness opens no turn on it. So every note names
+	// them ([HoldAnswer.Untold]). At most [MaxHeldWork], each a [WorkID].
 	Untold []string
 	// Working is a box whose main agent has a turn: it says only that it is
 	// there, and nothing is decided until the agent rests.
@@ -359,8 +376,10 @@ type HoldReport struct {
 	// Tells is whether the harness itself opens a turn for its main agent on
 	// each finish, so the engine need not say it.
 	Tells bool
-	// StepsLeft is the agent steps left under the run's cap; negative for a
-	// run with none.
+	// StepsLeft is the agent steps left under the run's cap, each request
+	// counted as it is made; negative for a run with none. ONE AND NOT NONE WHILE
+	// THE LAST ALLOWED IS STILL BEING ANSWERED: at none a run waits for no
+	// sub-agent, and to end it then would cut that request off.
 	StepsLeft int
 	// Deaf is a box that cannot put a note in front of a resting agent.
 	Deaf bool
@@ -385,6 +404,18 @@ type HoldAnswer struct {
 	// Wait is how long until the hold is next due, for a box told to hold or
 	// given a note.
 	Wait time.Duration
+}
+
+// asking is how much of the report's work can still ask a model: each sub-agent, each
+// piece of a kind this build does not know, and each shell that wakes a sub-agent.
+func (r HoldReport) asking() int {
+	n := 0
+	for _, w := range r.Work {
+		if w.Kind != WorkShell || r.Wakes[w.ID] {
+			n++
+		}
+	}
+	return n
 }
 
 // Choose records what the agent chose, for what the box lists next that no later
@@ -434,10 +465,12 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 		return h, HoldAnswer{Do: HoldStop, Why: h.Ended}
 	}
 	report.Untold = h.untold(report)
-	if len(report.Work) == 0 && len(report.Untold) == 0 && !report.Working && h.unheld() && (!h.asked || h.nobody) {
+	if len(report.Work) == 0 && len(report.Untold) == 0 && !report.Working && h.unheld() && (!h.asked || h.nobody) &&
+		!h.Answered {
 		// NOTHING RUNS AND NOTHING WAS HELD: a box at rest asks only whether its
-		// agent asked a person. Answered and left as it was, since recorded, the
-		// end would stop the work a later turn of the same job starts.
+		// agent asked a person, or has an answer to be given. Answered and left as
+		// it was, since recorded, the end would stop the work a later turn of the
+		// same job starts.
 		return h, HoldAnswer{Do: HoldStop, Why: WhyFinished}
 	}
 	h.HeardAt = coord.StoredOn[coord.InRuns](now.Shown())
@@ -459,7 +492,7 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 		none := coord.Stored[coord.InRuns]{}
 		next.HeldSince, next.NextCheckAt, next.HeardAt = none, none, none
 		next.HeldFor, next.HeldForMore, next.HoldBy = nil, 0, ""
-		next.Ended = answer.Why
+		next.Ended, next.Stragglers = answer.Why, max(report.asking(), next.Stragglers)
 	}
 	return next, next.paced(answer)
 }
@@ -670,6 +703,21 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 		}
 		return h, HoldAnswer{Do: HoldStop, Why: why}
 	}
+	if report.StepsLeft == 0 && report.asking() > 0 {
+		// A SPENT CAP WAITS FOR NO SUB-AGENT: its next request would take the run past
+		// the cap, which fails it whatever its agent answered, and only the run's end
+		// stops one. So a shell beside it is waited for no longer either; one alone is.
+		if h.personAsked() {
+			return h, HoldAnswer{Do: HoldStop, Why: WhyAsked}
+		}
+		return h, HoldAnswer{Do: HoldStop, Why: WhySpent}
+	}
+	if report.StepsLeft == 0 {
+		// WAITING AT ITS SPENT CAP for a command, whose end nobody can tell its agent of. A
+		// request that still comes is a sub-agent's, which a command of its own woke: not
+		// every harness lists such a command.
+		h.Stragglers = 1
+	}
 
 	if h.Since.IsZero() {
 		h.Since = coord.StoredOn[coord.InRuns](now.Shown())
@@ -687,6 +735,17 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 	}
 	return h, HoldAnswer{Do: HoldWait, Wait: h.Since.Until(now, interval)}
 }
+
+// stragglerRequests is how many model requests a sub-agent may still make once its run's
+// own agent asks nothing more: the one under way, and one more in the few seconds an end
+// takes to reach its harness, no request of an agent's turn being shorter than about one.
+const stragglerRequests = 2
+
+// Straggling is how far past its cap a run's requests may go: ITS AGENT HAS ANSWERED
+// WITHIN THE CAP and asks nothing more, the box told to end, or waiting at the spent cap
+// for a command. So what its sub-agents still ask is no overrun, and must not cost it the
+// answer. Zero for any other run, whose every request its cap bounds.
+func (h RunHold) Straggling() int { return max(h.Stragglers, 0) * stragglerRequests }
 
 // say is the hold with one more note given to the box.
 func (h RunHold) say(why HoldWhy, named []string, now coord.StoreNow[coord.InRuns]) (RunHold, HoldAnswer) {

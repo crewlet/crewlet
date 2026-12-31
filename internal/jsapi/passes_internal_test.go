@@ -10,63 +10,63 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
-// PASSES ARE MADE UNTIL ONE COMES TO ITS END. Where this leader alone can answer, three that are
-// lost say that none gets through, and whoever has another way to read goes that way. While one
-// before it may still answer, more are made, for as long as a read of the leader is asked.
+// PASSES ARE MADE UNTIL ONE COMES TO ITS END. Three that are lost say that none gets through, and
+// whoever has another way to read goes that way; for whoever has none, more are made for as long as a
+// read of the leader is asked. A server that makes no such pass is asked for one alone.
 //
-// Mutations: give up on the third whoever may answer; ask a server that makes no such pass for as
-// long as a lost one is made again; make a pass again whatever ended it; make them without an end.
+// Mutations: give up on the third with no other way to read; ask a server that makes no such pass
+// again; make a pass again whatever ended it; make them without an end, or with no pause.
 func TestPassesAreMadeUntilOneComesToItsEnd(t *testing.T) {
 	t.Parallel()
 	const client = 5 * time.Second
 	broken := errors.New("anything else")
 	for _, tc := range []struct {
-		name    string
-		settled bool
-		failed  int // how many passes fail, with err
-		err     error
-		made    int   // 0 is more than PassesMost
-		other   bool  // whether it is read otherwise
-		want    error // where it is not
+		name   string
+		failed int // how many passes fail, with err
+		err    error
+		// How many are made with another way to read, and with none: 0 is until the time is over.
+		made, alone int
+		other       bool  // whether the other way is gone
+		want        error // with no other way
 	}{
-		{name: "the first", settled: true, made: 1},
-		{name: "two lost", settled: true, failed: 2, err: ErrPassLost, made: 3},
-		{name: "every one lost", settled: true, failed: 1 << 30, err: ErrPassLost, made: PassesMost, other: true, want: ErrPassLost},
-		{name: "five lost, a member away", failed: 5, err: ErrPassLost, made: 6},
-		{name: "every one lost, a member away", failed: 1 << 30, err: ErrPassLost, want: context.DeadlineExceeded},
-		{name: "no such pass", settled: true, failed: 1 << 30, err: ErrOtherCopy, made: 1, other: true, want: ErrOtherCopy},
-		{name: "no such pass, a member away", failed: 1 << 30, err: ErrOtherCopy, made: PassesMost, other: true, want: ErrOtherCopy},
-		{name: "anything else", failed: 1 << 30, err: broken, made: 1, want: broken},
+		{name: "the first", made: 1, alone: 1},
+		{name: "two lost", failed: 2, err: ErrPassLost, made: 3, alone: 3},
+		{name: "five lost", failed: 5, err: ErrPassLost, made: PassesMost, alone: 6, other: true},
+		{name: "every one lost", failed: 1 << 30, err: ErrPassLost, made: PassesMost, other: true, want: context.DeadlineExceeded},
+		{name: "no such pass", failed: 1 << 30, err: ErrOtherCopy, made: 1, alone: 1, other: true, want: ErrOtherCopy},
+		{name: "anything else", failed: 1 << 30, err: broken, made: 1, alone: 1, want: broken},
 	} {
 		for _, has := range []bool{true, false} {
 			synctest.Test(t, func(t *testing.T) {
 				l, made, given := &Leader{timeout: client}, 0, 0
 				var otherwise func(int, error) error
+				want, passes := tc.want, tc.alone
 				if has {
+					passes = tc.made
 					otherwise = func(n int, last error) error {
 						if given = n; !errors.Is(last, tc.err) {
 							t.Errorf("%s: read otherwise for %v, want %v", tc.name, last, tc.err)
 						}
 						return nil
 					}
+					if tc.other {
+						want = nil
+					}
 				}
 				began := time.Now()
-				err := l.Passes(t.Context(), func() (bool, error) {
+				err := l.Passes(t.Context(), func() error {
 					if made++; made <= tc.failed {
-						return tc.settled, tc.err
+						return tc.err
 					}
-					return tc.settled, nil
+					return nil
 				}, otherwise)
 				took := time.Since(began)
-				want := tc.want
-				if tc.other && has {
-					want = nil
-				}
 				if !errors.Is(err, want) || want != nil && !errors.Is(err, tc.err) {
 					t.Errorf("%s (another way %v): %v, want %v", tc.name, has, err, want)
 				}
-				if tc.made == 0 && (made <= PassesMost || took != client) || tc.made != 0 && made != tc.made {
-					t.Errorf("%s (another way %v): %d passes in %v, want %d", tc.name, has, made, took, tc.made)
+				if most := PassesMost + int(client/betweenTries); passes == 0 && (made <= PassesMost || made > most || took != client) ||
+					passes != 0 && made != passes {
+					t.Errorf("%s (another way %v): %d passes in %v, want %d", tc.name, has, made, took, passes)
 				}
 				if (given != 0) != (tc.other && has) || given != 0 && given != made {
 					t.Errorf("%s: read otherwise after %d of %d passes, want it %v", tc.name, given, made, tc.other && has)

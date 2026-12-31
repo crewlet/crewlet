@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	rings "github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -155,10 +156,8 @@ func (c *chartView) Seat(_ context.Context, ref string) (session.Seat, bool, err
 // browser would be signed in on whichever node its request happened to reach
 // and signed out on the next one — with nothing in the config looking wrong.
 //
-// And the refusal names the FIELD to edit, by the name Tier A spells it: it
-// named `secrets.active_key`, a key no configuration has, so an operator
-// grepping their file for it found nothing. Mutation: misspell the field in
-// errNoActiveKey and the active-id rows go red.
+// And the refusal says which half of the ring is missing. Mutation: leave the
+// active id out of errNoActiveKey and the active-id rows go red.
 func TestANilKeyIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -169,10 +168,10 @@ func TestANilKeyIsRefused(t *testing.T) {
 		"an active id naming nothing": {runtoken.Material{
 			ActiveID: "k9",
 			Keys:     []runtoken.KeyMaterial{{ID: "k1", Material: "m"}},
-		}, "`secrets.active_key_id` names \"k9\""},
+		}, "the active key is \"k9\" and the ring holds \"k1\""},
 		"keys with no active id": {runtoken.Material{
 			Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "m"}},
-		}, "`secrets.active_key_id` names \"\""},
+		}, "the active key is \"\" and the ring holds \"k1\""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -335,6 +334,39 @@ func TestAddingAKeyLogsNobodyOutAndTheReissueMovesThem(t *testing.T) {
 	if strings.Split(got.Reissue, ".")[1] == strings.Split(cookie, ".")[1] {
 		t.Error("the re-issue was signed under the old key's tag, so a " +
 			"rotation would never drain")
+	}
+}
+
+// A RENEWAL REACHES THE SIGNER THAT IS BUILT ALREADY: a node builds it once,
+// and the fleet's keys are renewed while it runs. Nobody is signed out, and
+// the next cookie anybody is given names the new key.
+func TestARenewalReachesTheSignerThatIsBuiltAlready(t *testing.T) {
+	t.Parallel()
+	rig := newSignedIn(t)
+	live := rings.NewLive(runtoken.OneKey("k1", "the-previous-key-material"))
+	signer, err := session.New(session.Options{Material: live, Clock: fleettime.New(rig.clock.now, nil)})
+	if err != nil {
+		t.Fatalf("build a signer: %v", err)
+	}
+	start := session.Mint{
+		Lineage: rig.lineage, Person: personID, Epoch: 3, Generation: 1, StartPosition: startPos,
+		SignedInAt:        fleettime.StoredStarted(rig.clock.now()),
+		AbsoluteExpiresAt: fleettime.StoredDeadline(rig.clock.now().Add(absolute)),
+	}
+	before, err := signer.Mint(start)
+	if err != nil {
+		t.Fatalf("mint before the renewal: %v", err)
+	}
+	live.Replace(keyring())
+	if got := signer.Validate(t.Context(), rig.dir, before); got.Row != session.RowValid {
+		t.Errorf("the renewal had a live session land on %q: %s", got.Row, got.Detail)
+	}
+	after, err := signer.Mint(start)
+	if err != nil {
+		t.Fatalf("mint after the renewal: %v", err)
+	}
+	if tag := strings.Split(after, ".")[1]; tag != runtoken.KeyTag(session.SigningDomain, "k2") {
+		t.Errorf("after the renewal a cookie names the key tagged %q, want k2's", tag)
 	}
 }
 

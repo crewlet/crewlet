@@ -345,10 +345,9 @@ func TestAPurgedRepositoryIsDeclaredAgainByTheDuty(t *testing.T) {
 }
 
 // THE CODE-RETENTION DUTY RUNS WHERE A PURGE MAY BE WRITTEN, AND ONLY THERE: on
-// a publishing data node hosting code — never a company hosting none, nor a
-// node in a maintenance mode, whose lifecycle store is withheld. A turn
-// holding the duty on a node at the fleet's revision runs the claim, its
-// renewal and the purge.
+// a data node hosting code, never for a company hosting none. A turn holding
+// the duty on a node at the fleet's revision runs the claim, its renewal and
+// the purge.
 func TestTheCodeRetentionDutyRunsWhereAPurgeMayBeWritten(t *testing.T) {
 	t.Parallel()
 	t.Run("hosting code", func(t *testing.T) {
@@ -375,13 +374,6 @@ func TestTheCodeRetentionDutyRunsWhereAPurgeMayBeWritten(t *testing.T) {
 		t.Parallel()
 		if e := newSandboxNode(t, parseCompany(t, nativeCleanupCompany)); e.codeRetention != nil {
 			t.Error("a company hosting no code armed a code-retention duty")
-		}
-	})
-	t.Run("a maintenance mode", func(t *testing.T) {
-		t.Parallel()
-		if e, _ := aNodeOf(t, gitletHostCompany, statelog.ModeMaintenance); e.codeRetention != nil {
-			t.Error("a node in a maintenance mode armed a code-retention duty, whose every " +
-				"purge step is a publish the mode exists to rule out")
 		}
 	})
 }

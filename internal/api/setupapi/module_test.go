@@ -3,17 +3,22 @@ package setupapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -30,8 +35,7 @@ import (
 func installed(t *testing.T, rest string) *surface {
 	t.Helper()
 	s := newSurface(t)
-	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", `+rest+`
-	"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+moduletest.Digest+`"}},`, 1))
+	s.seedDocument(t, strings.Replace(deskDoc, `"name": "Acme",`, `"name": "Acme", `+rest, 1))
 	return s
 }
 
@@ -170,7 +174,7 @@ func TestASecondConnectionsNameIsJudgedFirst(t *testing.T) {
 	t.Parallel()
 	s := installed(t, `"integrations": {"desk": {}},`)
 	for name, says := range map[string]string{
-		"desk": "taken already", "slack": "taken already", "desk-eu": "small letters",
+		"desk": "taken already", "ssh": "taken already", "desk-eu": "small letters",
 	} {
 		for _, res := range []*httptest.ResponseRecorder{
 			s.do(t, http.MethodGet, "/setup/integrations/"+name+"?module=desk", "", nil),
@@ -264,6 +268,87 @@ func (s *surface) programmedBy(t *testing.T, asked asktest.Program) {
 	mount(t, s.mux, s.setup, s.config)
 }
 
+// A QUESTION THAT MAY BE LEFT OUT HOLDS NO TEST BACK, and a box somebody emptied is tested as
+// empty, whatever is stored. A stored secret is typed again for a test, since that is of the box.
+//
+// Mutations: refuse every empty value; read what is stored for a box that was emptied.
+func TestATestOfAFormThatMayBeLeftEmpty(t *testing.T) {
+	t.Parallel()
+	const answers = `"settings": {"team": "acme", "projects": ["web", "app"]}`
+	for name, c := range map[string]struct {
+		digest, settings, body string
+		status                 int
+		told                   map[string]any
+	}{
+		"left empty": {unaskingDigest, `"settings": {}`, `{"field": "projects", "value": ""}`, http.StatusOK, map[string]any{}},
+		"emptied":    {unaskingDigest, answers, `{"field": "projects", "value": " "}`, http.StatusOK, map[string]any{"team": "acme"}},
+		"typed":      {unaskingDigest, answers, `{"field": "projects", "value": "ops"}`, http.StatusOK, map[string]any{"team": "acme", "projects": []any{"ops"}}},
+		"another one emptied": {unaskingDigest, answers, `{"field": "projects", "value": "ops", "values": {"team": ""}}`, http.StatusOK,
+			map[string]any{"projects": []any{"ops"}}},
+		"a key nobody has":   {openKeyDigest, `"settings": {}`, `{"field": "key", "value": ""}`, http.StatusOK, map[string]any{}},
+		"a key that is held": {openKeyDigest, `"settings": {"key": "${MODULE_ROBOTS__KEY}"}`, `{"field": "key", "value": ""}`, http.StatusBadRequest, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSurface(t)
+			s.seedDocument(t, strings.NewReplacer(robotsDigest, c.digest, `"settings": {"key": "${MODULE_ROBOTS__KEY}"}`, c.settings).Replace(robotsCompany))
+			s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1"}
+			var about struct {
+				Company map[string]any `json:"company"`
+			}
+			s.programmedBy(t, asktest.Program{"company": func(_ context.Context, q asktest.Question) (any, error) {
+				return map[string]any{}, q.Into(&about)
+			}})
+			res := s.do(t, http.MethodPost, "/setup/integrations/robots/verify", c.body, nil)
+			if res.Code != c.status || len(about.Company) != len(c.told) || len(c.told) > 0 && !reflect.DeepEqual(about.Company, c.told) {
+				t.Errorf("it is answered %d: %s, and the program was told %v; want %d, %v", res.Code, res.Body, about.Company, c.status, c.told)
+			}
+		})
+	}
+}
+
+// A FORM IS TOLD THAT THE MODULE IS NOT READY, and when to ask again, while this node still
+// compiles the program that would answer: for a test, for what a save judges first and for a
+// text to run. NOTHING IS SAVED, and nothing typed is called wrong.
+func TestAFormIsToldThatTheModuleIsNotReady(t *testing.T) {
+	t.Parallel()
+	pasted := strings.Replace(robotsCompany, robotsDigest, pastedDigest, 1)
+	for name, c := range map[string]struct{ document, asks, route, body string }{
+		"a test": {pasted, "accounts", "robots/verify", `{"seat": "sre-lead", "field": "token", "value": "typed"}`},
+		"a save": {pasted, "accounts", "robots/inputs", `{"seat": "sre-lead", "values": {"token": "typed"}}`},
+		"a text": {strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"cloud": {"source": "ghcr.io/acme/crewlet-cloud", "version": "1.0.0", "digest": "`+cloudDigest+`"}},`, 1),
+			"draw", "cloud/draw", `{"field": "authority", "values": {"slug": "acme", "region": "us-1"}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSurface(t)
+			s.seedDocument(t, c.document)
+			s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1"}
+			if c.asks == "draw" {
+				if res := s.do(t, http.MethodPost, "/setup/integrations/cloud/inputs", `{"generate": ["authority"]}`, nil); res.Code != http.StatusCreated {
+					t.Fatalf("making the key answered %d: %s", res.Code, res.Body)
+				}
+			}
+			began := len(s.access.syncs)
+			for why, question := range map[string]string{"it is still getting ready": asktest.Preparing, "this server is busy": c.asks} {
+				s.programmedBy(t, asktest.Program{question: func(context.Context, asktest.Question) (any, error) {
+					return nil, &host.RunError{Reason: host.NotReady, Why: why, Err: context.DeadlineExceeded}
+				}})
+				res := s.do(t, http.MethodPost, "/setup/integrations/"+c.route, c.body, nil)
+				body := decode(t, res)
+				if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "1" ||
+					body["error"] != string(httpjson.CodeModuleNotReady) || body["reason"] != why {
+					t.Errorf("where %s it answered %d (Retry-After %q): %s", why, res.Code, res.Header().Get("Retry-After"), res.Body)
+				}
+			}
+			if _, there := s.vault.get("MODULE_ROBOTS__TOKEN__SRE_LEAD"); there || len(s.access.syncs) != began {
+				t.Errorf("the token is saved: %v, and it started %+v", there, s.access.syncs[began:])
+			}
+		})
+	}
+}
+
 // A MODULE'S OWN PROGRAM ANSWERS THE TEST where the module says so, from what is typed.
 func TestAModulesTestAsksItsProgram(t *testing.T) {
 	t.Parallel()
@@ -332,6 +417,7 @@ func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
 		s := installed(t, "")
 		s.connect(t, "desk", `{"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-1"}}`)
 		s.vault.values["MODULE_DESK__SIGNING_SECRET"] = "signs"
+		s.vault.values["MODULE_DESK__TEAM"] = "Acme"
 		return s
 	}
 	orphans := func(res *httptest.ResponseRecorder) []string {
@@ -358,6 +444,13 @@ func TestDisconnectingAModuleNamesWhatStays(t *testing.T) {
 	res = s.do(t, http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
 	if got := orphans(res); res.Code != http.StatusOK || !slices.Equal(got, []string{"MODULE_DESK__KEY", "MODULE_DESK__SIGNING_SECRET"}) {
 		t.Errorf("a forced disconnect answered %d and names %q", res.Code, got)
+	}
+	// What a check found is no credential, so it goes rather than staying for nobody.
+	if _, there := s.vault.get("MODULE_DESK__TEAM"); there {
+		t.Error("the value a check found stays after a forced disconnect")
+	}
+	if _, there := s.vault.get("MODULE_DESK__SIGNING_SECRET"); !there {
+		t.Error("a secret is deleted, which somebody has to revoke at the app first")
 	}
 	if s.block(t, "desk") != nil {
 		t.Error("the block is still there")
@@ -386,6 +479,7 @@ func TestCheckNowLeavesAConnectionsRow(t *testing.T) {
 	})
 	mount(t, s.mux, s.setup, s.config)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/check", "", nil)
+	s.setup.ChecksEnded()
 	if res.Code/100 != 2 || len(pass.calls) != 1 || pass.calls[0].Sink != nil {
 		t.Fatalf("it answered %d after %+v: %s", res.Code, pass.calls, res.Body)
 	}
@@ -467,6 +561,7 @@ pages:
 // levelled is the desk whose agents have one of two levels, each still signing in with
 // what a person fills in.
 var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
+  steps: ["For {agent.level}, make a token."]
   access:
     levels:
       - {value: read, label: Read}
@@ -476,6 +571,21 @@ var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
 // ending is the desk that ends an agent's token when it is asked to.
 var ending = strings.Replace(moduletest.Desk, "\nauth:\n",
 	"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
+
+// narrowed is the robots' service where a person pastes each robot's token, which it ends when
+// it is asked to, and where one that is on has to be given a project.
+var narrowed = strings.NewReplacer("empty: every project}", "required: true}", "\nauth:\n",
+	"\n  revoke: {post: \"https://api.robots.example.com/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n",
+).Replace(moduletest.Pasted())
+
+// unasking is the robots' service whose form may be left empty, and openKey the same with a
+// key as its one question.
+var (
+	unasking = strings.NewReplacer("    key: {kind: secret, label: Admin key}\n",
+		"    team: {kind: text, label: Team, optional: true}\n    projects: {kind: list, label: Projects, optional: true}\n",
+		"{company.key}", "{company.team}").Replace(moduletest.Robots)
+	openKey = strings.Replace(moduletest.Robots, "label: Admin key}", "label: Admin key, optional: true}", 1)
+)
 
 // silent is the made-up chat where nothing shows that an agent works.
 var silent = func() string {
@@ -496,6 +606,7 @@ var (
 	visitsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "b")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
+	narrowedDigest     = strings.ReplaceAll(moduletest.Digest, "11", "19")
 	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "c")
 	suiteDigest        = strings.ReplaceAll(moduletest.Digest, "1", "e")
 	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "f")
@@ -503,10 +614,15 @@ var (
 	backlogDigest      = strings.ReplaceAll(moduletest.Digest, "11", "12")
 	shelfDigest        = strings.ReplaceAll(moduletest.Digest, "11", "13")
 	sharedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "14")
+	clubDigest         = strings.ReplaceAll(moduletest.Digest, "11", "15")
+	pastedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "16")
+	unaskingDigest     = strings.ReplaceAll(moduletest.Digest, "11", "17")
+	openKeyDigest      = strings.ReplaceAll(moduletest.Digest, "11", "18")
+	hookedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "20")
 )
 
-// A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, as Slack's form does, beside
-// what the module asks itself. The answer is the company's, for whichever chat it is on. An
+// A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, beside what the module asks
+// itself. The answer is the company's, for whichever chat it is on, and shown from there. An
 // app that shows nothing is not asked about.
 //
 // Mutations: ask it for every chat; keep the answer among the connection's settings.
@@ -529,6 +645,13 @@ func TestAModulesChatAsksForTheWorkingIndicator(t *testing.T) {
 		}
 		if held, _ := json.Marshal(s.block(t, "lounge")); string(held) != `{"module":"lounge"}` {
 			t.Errorf("the connection holds %s", held)
+		}
+		rows, _ := s.state(t, "lounge")["requirements"].([]any)
+		if !slices.ContainsFunc(rows, func(row any) bool {
+			asked, _ := row.(map[string]any)
+			return asked["field"] == "chat.typing_status" && asked["value"] == "addressed" && asked["present"] == true
+		}) {
+			t.Errorf("the form does not show the chat's own answer: %v", rows)
 		}
 	}
 }
@@ -595,6 +718,30 @@ func TestWhoHasAFormOfItsOwnAtAModule(t *testing.T) {
 	}
 }
 
+// THE FORM OF AN AGENT THAT IS OFF NAMES WHAT SAVING IT TURNS IT ON FOR as the vendor called it
+// last, which the module's file has not. A ledger that can't be read costs it the name alone.
+//
+// Mutation: leave the connection without the names, and it says the id.
+func TestTheFormOfAnAgentThatIsOffNamesWhatItReaches(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(robotsDigest, pastedDigest, `{"enabled": true`, `{"scope": ["p1"], "enabled": false`).Replace(robotsCompany))
+	s.access.lastNamed = seataccess.Options{ScopeNames: map[string]string{"p1": "Storefront"}}
+	says := func() string {
+		form, _ := seat(t, s.state(t, "robots"), "sre-lead")["module"].(map[string]any)
+		on, _ := form["turns_on"].(map[string]any)
+		said, _ := on["says"].(string)
+		return said
+	}
+	if got := says(); !strings.HasSuffix(got, " for Storefront.") {
+		t.Errorf("its form says %q", got)
+	}
+	s.access.lastNamed, s.access.answerErr = seataccess.Options{}, errors.New("the ledger did not answer")
+	if got := says(); !strings.HasSuffix(got, " for p1.") {
+		t.Errorf("with the ledger unread its form says %q", got)
+	}
+}
+
 // seat is one agent's part of a state.
 func seat(t *testing.T, state map[string]any, handle string) map[string]any {
 	t.Helper()
@@ -621,8 +768,8 @@ func TestAnAgentIsSetUpAtAModule(t *testing.T) {
 	if lead["enrolled"] == true || lead["satisfied"] != false || lead["module"] == nil || lead["detail"] != nil {
 		t.Errorf("an agent that is off is %v", lead)
 	}
-	if fmt.Sprint(before["agents_waiting"]) != "[]" || before["form_complete"] != true || before["satisfied"] != true || before["seats_required"] == true {
-		t.Errorf("with every agent off, %v wait, and the company's form is complete: %v", before["agents_waiting"], before["form_complete"])
+	if fmt.Sprint(before["agents_waiting"]) != "[]" || before["satisfied"] != true {
+		t.Errorf("with every agent off, %v wait, and the company's form is complete: %v", before["agents_waiting"], before["satisfied"])
 	}
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-1"}}`, nil)
@@ -650,10 +797,12 @@ func TestAnAgentIsSetUpAtAModule(t *testing.T) {
 		t.Errorf("the save starts the sync %+v", sync)
 	}
 
-	// THE COMPANY'S OWN SAVE is nobody's sign-in.
+	// THE COMPANY'S OWN SAVE is nobody's sign-in, and what it saved is tried all the same.
 	s.connect(t, "desk", `{"values": {"country": "de"}}`)
-	if len(s.access.syncs) != 1 {
-		t.Errorf("the company's save started a sync of its agents: %+v", s.access.syncs)
+	sync = s.access.lastSync(t)
+	if len(s.access.agentsSyncs()) != 1 || sync.Kind != "desk" || !sync.Company || len(sync.Handles) != 0 || !sync.AfterSave ||
+		sync.Revision != s.active(t).ID || sync.Then == nil {
+		t.Errorf("the company's save starts the sync %+v, want the check alone, once it applies", sync)
 	}
 }
 
@@ -670,12 +819,12 @@ func (s *surface) answersAt(t *testing.T, who func(token string) string) {
 		fmt.Fprint(w, `{"error": "No such token."}`)
 	}))
 	t.Cleanup(vendor.Close)
-	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`", "key": "sk-1"}}`)
 }
 
 // WHAT AN AGENT'S VENDOR REFUSES IS NEVER SAVED, since all that is saved goes into the
-// agent's box: a token it does not know, one of an account that may do something else than
-// was chosen, one that is another agent's, and one it did not answer about.
+// agent's box: a token it does not know, one of an account that may do something else than the
+// agent is turned on with, one that is another agent's, and one it did not answer about.
 func TestARefusedTokenIsNotSaved(t *testing.T) {
 	t.Parallel()
 	const sealed = "MODULE_DESK__TOKEN__SRE_LEAD"
@@ -689,10 +838,10 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 		says  string
 	}{
 		"unknown": {"pat-gone", http.StatusBadRequest, "Acme Desk refused it. Acme Desk said: No such token."},
-		"more than was chosen": {"pat-answer", http.StatusBadRequest,
-			"Its account has the level Answer, and you chose Read. Change that at Acme Desk, or choose here what it has there."},
+		"more than it is turned on with": {"pat-answer", http.StatusBadRequest,
+			"Its account has the level Answer, and this turns SRE Lead on at Read. Give its account the level Read at Acme Desk, or choose Answer on the Agents tab first."},
 		"no level": {"pat-owner", http.StatusBadRequest,
-			"Its account has no level that Crewlet knows, and you chose Read. Change that at Acme Desk, or choose here what it has there."},
+			"Its account has no level that Crewlet knows, and this turns SRE Lead on at Read. Give its account the level Read at Acme Desk."},
 		"another agent's": {"pat-cto", http.StatusBadRequest,
 			"This is what CTO signs in to Acme Desk with. Paste what an account of its own signs in with."},
 		"the company's": {"sk-1", http.StatusBadRequest,
@@ -713,8 +862,8 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 			if got, there := s.vault.get(sealed); there {
 				t.Errorf("the token is sealed as %q", got)
 			}
-			if len(s.access.syncs) != 0 || leadAt(t, s, "desk").Enabled {
-				t.Errorf("a refused save turned the agent on, or started %+v", s.access.syncs)
+			if syncs := s.access.agentsSyncs(); len(syncs) != 0 || leadAt(t, s, "desk").Enabled {
+				t.Errorf("a refused save turned the agent on, or started %+v", syncs)
 			}
 		})
 	}
@@ -722,7 +871,7 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 	s := staffedBy(t, levelledDigest, "false")
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
-	s.connect(t, "desk", `{"values": {"url": "`+gone.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+gone.URL+`", "key": "sk-1"}}`)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil)
 	if _, there := s.vault.get(sealed); res.Code != http.StatusBadGateway || there {
 		t.Errorf("with nobody to ask, the save answered %d: %s", res.Code, res.Body)
@@ -730,7 +879,192 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 
 	s.answersAt(t, known)
 	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-read"}}`, nil); res.Code != http.StatusCreated {
-		t.Errorf("a token with the level that was chosen answered %d: %s", res.Code, res.Body)
+		t.Errorf("a token with the level that it is turned on with answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// THE FORM OF AN AGENT THAT IS OFF READS AS WHAT SAVING IT MAKES. The document has nothing of
+// this one at the desk, so nobody chose a level for it, and a save turns it on at the desk's
+// first. The form's steps, its Test and the save all go by that one: a token of an account at
+// another is refused in words that say so, and one at that level turns the agent on.
+//
+// Mutation: read an agent without a block as one that is to have no level.
+func TestAnAgentThatIsOffIsTurnedOnFromItsOwnForm(t *testing.T) {
+	t.Parallel()
+	const refused = "Its account has the level Answer, and this turns CTO on at Read."
+	const remedy = "Give its account the level Read at Acme Desk, or choose Answer on the Agents tab first."
+	s := staffedBy(t, levelledDigest, "true")
+	s.answersAt(t, func(token string) string {
+		return map[string]string{"pat-read": `{"id": "U1", "role": "read"}`, "pat-answer": `{"id": "U2", "role": "answer"}`}[token]
+	})
+	block := func() string {
+		for role := range s.activeCompany(t).EachRole() {
+			if held, there := role.Integrations.Connections["desk"]; there && role.Handle == "cto" {
+				said, _ := json.Marshal(held)
+				return string(said)
+			}
+		}
+		return "none"
+	}
+	if got := block(); got != "none" {
+		t.Fatalf("the document has %s for it already", got)
+	}
+	form := func(state map[string]any, handle string) map[string]any {
+		held, _ := seat(t, state, handle)["module"].(map[string]any)
+		return held
+	}
+	before := s.state(t, "desk")
+	if got, _ := json.Marshal(form(before, "cto")["turns_on"]); string(got) != `{"choose":"another level","says":"Saving turns CTO on at Read."}` {
+		t.Errorf("its form says of what saving it does %s", got)
+	}
+	if steps := fmt.Sprint(form(before, "cto")["steps"]); !strings.Contains(steps, "For Read, make a token.") {
+		t.Errorf("its steps are %s", steps)
+	}
+	if got, there := form(before, "sre-lead")["turns_on"]; there {
+		t.Errorf("the form of an agent that is on says that saving it turns the agent on: %v", got)
+	}
+
+	tried := func(token string) map[string]any {
+		return decode(t, s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
+			`{"seat": "cto", "field": "token", "value": "`+token+`"}`, nil))
+	}
+	no := tried("pat-answer")
+	if warned := fmt.Sprint(no["warnings"]); no["outcome"] != "refused" || no["summary"] != refused || !strings.Contains(warned, remedy) {
+		t.Errorf("a token of another level tests as %v", no)
+	}
+	if yes := tried("pat-read"); yes["outcome"] != "works" {
+		t.Errorf("a token of the level that saving gives tests as %v", yes)
+	}
+
+	save := func(token string) *httptest.ResponseRecorder {
+		return s.do(t, http.MethodPost, "/setup/integrations/desk/inputs",
+			`{"seat": "cto", "values": {"connection.enabled": "true", "token": "`+token+`"}}`, nil)
+	}
+	res := save("pat-answer")
+	if body := decode(t, res); res.Code != http.StatusBadRequest || body["field"] != "token" || body["detail"] != refused+" "+remedy {
+		t.Errorf("saving a token of another level answered %d: %s", res.Code, res.Body)
+	}
+	if _, there := s.vault.get("MODULE_DESK__TOKEN__CTO"); there || block() != "none" {
+		t.Errorf("a refused save left the document with %s, and the token is sealed: %v", block(), there)
+	}
+
+	res = save("pat-read")
+	if res.Code != http.StatusCreated {
+		t.Fatalf("saving a token of the level that it gives answered %d: %s", res.Code, res.Body)
+	}
+	// THE DOCUMENT NEED NOT NAME IT: an unsaid level is the first.
+	if got := block(); got != `{"enabled":true}` {
+		t.Errorf("the document holds %s for it", got)
+	}
+	after, _ := decode(t, res)["state"].(map[string]any)
+	if held := seat(t, after, "cto"); held["enrolled"] != true || form(after, "cto")["turns_on"] != nil {
+		t.Errorf("once saved its form says %v", held)
+	}
+}
+
+// AN AGENT THAT CAN'T BE ON YET SAYS SO ON ITS FORM, before anybody types a key there. A save
+// sent all the same is refused in words that name no place of the document, and leaves the
+// store as it was: neither the key is in it, nor the one before it among those to be ended.
+// Once its projects are chosen the form is free, and the same save turns the agent on.
+//
+// Mutations: say of the form what a module without a required reach has it say; have
+// [configWriter.CheckSeat] take every seat; set aside before the writer runs; answer the
+// problem's Message; speak of the document beside it.
+func TestAnAgentWithNothingToReachIsNotTurnedOn(t *testing.T) {
+	t.Parallel()
+	const token, past = "MODULE_ROBOTS__TOKEN__CTO", "MODULE_ROBOTS__RETIRED__CTO"
+	s := newSurface(t)
+	s.seedDocument(t, strings.NewReplacer(robotsDigest, narrowedDigest, `"level": "build"`, `"level": "build", "scope": ["p1"]`).Replace(robotsCompany))
+	s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1", token: "pat-1"}
+	var reaches []string
+	s.programmedBy(t, asktest.Program{"accounts": func(context.Context, asktest.Question) (any, error) {
+		return ask.AccountsAnswer{Agents: map[string]*ask.Seen{"cto": {There: true, On: true, ID: "R1", Level: "view", Scope: reaches}}}, nil
+	}})
+	turnsOn := func() string {
+		of, _ := seat(t, s.state(t, "robots"), "cto")["module"].(map[string]any)
+		said, _ := json.Marshal(of["turns_on"])
+		return string(said)
+	}
+	if got := turnsOn(); got != `{"choose":"CTO's projects","held":true,"says":"With no project chosen, CTO can't be turned on at Acme Robots."}` {
+		t.Errorf("its form says of what saving it does %s", got)
+	}
+
+	save := func() *httptest.ResponseRecorder {
+		return s.do(t, http.MethodPost, "/setup/integrations/robots/inputs",
+			`{"seat": "cto", "values": {"connection.enabled": "true", "token": "pat-2"}}`, nil)
+	}
+	res := save()
+	body := decode(t, res)
+	if want := "Choose at least one project for CTO at Acme Robots first: an agent turned on with none can reach nothing there."; res.Code != http.StatusBadRequest ||
+		body["error"] != "validation_error" || body["detail"] != want || body["hint"] != nil || body["wrote_secrets"] != nil {
+		t.Errorf("the save answered %d: %s", res.Code, res.Body)
+	}
+	if held, _ := s.vault.get(token); held != "pat-1" {
+		t.Errorf("after a refused save the agent has %q", held)
+	}
+	if kept, there := s.vault.get(past); there {
+		t.Errorf("a refused save set %q aside", kept)
+	}
+
+	cto := func() (role *config.Role) {
+		for r := range s.activeCompany(t).EachRole() {
+			if r.Handle == "cto" {
+				role = r
+			}
+		}
+		return role
+	}
+	role := cto()
+	role.Integrations.Connections["robots"] = config.RoleConnection{Enabled: new(false), Scope: []string{"p1"}}
+	entity, err := json.Marshal(role)
+	if err == nil {
+		_, err = s.config.ApplyEntity(t.Context(), configapi.ApplyEntityRequest{Kind: "roles", ID: "cto", Body: entity,
+			Summary: "a project for it", By: iam.Actor{Name: "operator", Kind: iam.ActorOperator}})
+	}
+	if err != nil {
+		t.Fatalf("choose a project for it: %v", err)
+	}
+	reaches = []string{"p1"}
+	if got := turnsOn(); got != `{"choose":"another level and its projects","says":"Saving turns CTO on at View for p1."}` {
+		t.Errorf("once a project is chosen its form says %s", got)
+	}
+	if res := save(); res.Code != http.StatusCreated || !*cto().Integrations.Connections["robots"].Enabled {
+		t.Fatalf("once a project is chosen the save answered %d: %s", res.Code, res.Body)
+	}
+	held, _ := s.vault.get(token)
+	if kept, _ := s.vault.get(past); held != "pat-2" || kept != `[{"token":"pat-1"}]` {
+		t.Errorf("the agent signs in with %q, and %q waits for its end", held, kept)
+	}
+}
+
+// WHERE A REFUSED TOKEN IS PUT RIGHT HAS A KEY OF ITS OWN in the answer to the save, and stands
+// in no sentence: the program names the page, and the form draws the button to it.
+func TestARefusedSaveSaysWhereItIsPutRight(t *testing.T) {
+	t.Parallel()
+	const keys = "https://robots.example.com/keys"
+	for name, c := range map[string]struct {
+		says string
+		want any
+	}{
+		"a page":       {keys, keys},
+		"no page":      {"", nil},
+		"no safe page": {"http://robots.example.com/keys", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSurface(t)
+			s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, pastedDigest, 1))
+			s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1"}
+			s.programmedBy(t, asktest.Program{"accounts": func(context.Context, asktest.Question) (any, error) {
+				return map[string]any{"refused": map[string]string{"said": "It is a person's.", "remedy": "Paste a robot's.", "url": c.says}}, nil
+			}})
+			res := s.do(t, http.MethodPost, "/setup/integrations/robots/inputs", `{"seat": "sre-lead", "values": {"token": "typed"}}`, nil)
+			body := decode(t, res)
+			if text, _ := body["detail"].(string); res.Code != http.StatusBadRequest || body["field"] != "token" || body["action_url"] != c.want ||
+				!strings.HasSuffix(text, " does not work with this. It is a person's. Paste a robot's.") {
+				t.Errorf("the save answered %d: %s", res.Code, res.Body)
+			}
+		})
 	}
 }
 
@@ -778,8 +1112,8 @@ func TestAnAgentWaitsForItsOwnForm(t *testing.T) {
 	t.Parallel()
 	s := staffed(t, "true")
 	state := s.state(t, "desk")
-	if fmt.Sprint(state["agents_waiting"]) != "[sre-lead]" || state["satisfied"] != true || state["form_complete"] != true {
-		t.Errorf("%v wait, and the company's form is complete: %v", state["agents_waiting"], state["form_complete"])
+	if fmt.Sprint(state["agents_waiting"]) != "[sre-lead]" || state["satisfied"] != true {
+		t.Errorf("%v wait, and the company's form is complete: %v", state["agents_waiting"], state["satisfied"])
 	}
 	if got := seat(t, state, "sre-lead")["detail"]; got != `Fill in its "Personal token"` {
 		t.Errorf("the agent's row says %v", got)
@@ -812,7 +1146,7 @@ func TestAnAgentsTestAsksItsVendor(t *testing.T) {
 	}))
 	defer vendor.Close()
 	s := staffed(t, "true")
-	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`"}}`)
+	s.connect(t, "desk", `{"values": {"url": "`+vendor.URL+`", "key": "sk-1"}}`)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", `{"seat": "sre-lead", "field": "token", "value": "pat-typed"}`, nil)
 	if body := decode(t, res); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) {
 		t.Fatalf("it answered %d: %s", res.Code, res.Body)
@@ -962,6 +1296,53 @@ func TestAnAgentHasTheLevelScopeAndGrantsAModulesProgramLists(t *testing.T) {
 	}
 }
 
+// A SETTING THE DOCUMENT CAN'T HOLD IS SAID AT ITS CONTROL, as one the vendor does not offer
+// is: the refused save, and its check, name the agent, the lane and the field beside the
+// document's own problems. Two agents' settings are no one control's, and one the draft left as
+// it was is none of its.
+//
+// Mutation: name the first problem's control whatever the others are about, or one the draft
+// does not change, and a row goes red.
+func TestADocumentRefusedForOneControlNamesIt(t *testing.T) {
+	t.Parallel()
+	const route = "/setup/integrations/robots/access"
+	long := strings.Repeat("a", 300)
+	on := func(handle, scope string) string {
+		return `"` + handle + `": {"robots": {"enabled": true, "level": "build", "scope": ["` + scope + `"]}}`
+	}
+	for name, c := range map[string]struct {
+		stored, draft string
+		problems      int
+		at            map[string]any
+	}{
+		"one agent's scope": {robotsCompany, on("sre-lead", long), 1,
+			map[string]any{"seat": "sre-lead", "lane": "robots", "field": "scope"}},
+		"two entries of it": {robotsCompany, on("sre-lead", long+`", "b`+long), 2,
+			map[string]any{"seat": "sre-lead", "lane": "robots", "field": "scope"}},
+		"two agents' scopes": {robotsCompany, on("sre-lead", long) + ", " + on("cto", long), 2, map[string]any{}},
+		"one the draft leaves": {strings.Replace(robotsCompany, `"level": "build"`, `"level": "build", "scope": ["`+long+`"]`, 1),
+			on("cto", "shop"), 1, map[string]any{}},
+	} {
+		s := newSurface(t)
+		s.access.options = []seataccess.Options{{Lane: robots, Live: true, Levelled: true, Scoped: true,
+			Levels: []seataccess.Level{{ID: "build", Name: "Build"}}}}
+		s.seedDocument(t, c.stored)
+		for _, query := range []string{"", "?dry_run=true"} {
+			res := s.do(t, http.MethodPut, route+query, `{"seats": {`+c.draft+`}}`, nil)
+			body := decode(t, res)
+			problems, _ := body["problems"].([]any)
+			if res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeValidationError) || len(problems) != c.problems {
+				t.Fatalf("%s%s answered %d: %.400s", name, query, res.Code, res.Body)
+			}
+			for _, part := range []string{"seat", "lane", "field"} {
+				if body[part] != c.at[part] {
+					t.Errorf("%s%s names the %s %v, want %v", name, query, part, body[part], c.at[part])
+				}
+			}
+		}
+	}
+}
+
 // refusedAt is a save of the Agents tab at route that is refused for its field, saying
 // says, and moves nothing.
 func refusedAt(t *testing.T, s *surface, route, draft, field, says string) {
@@ -1019,6 +1400,49 @@ func TestDisconnectingAModuleNamesItsAgentsSecretsOnlyWhereTheyStay(t *testing.T
 		res := s.do(t, http.MethodDelete, "/setup/integrations/desk", body, nil)
 		if got, _ := json.Marshal(decode(t, res)["orphaned_secrets"]); string(got) != want {
 			t.Errorf("DELETE %s answered %d and names %s, want %s", body, res.Code, got, want)
+		}
+	}
+}
+
+// A SECRET THAT STAYS IS NAMED ONCE, also a key that a text to run carries, which is a row
+// of the form and kept for the connection too. Mutation: join the two lists as they are.
+func TestAForcedDisconnectNamesASecretOnce(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"cloud": {"source": "ghcr.io/acme/crewlet-cloud", "version": "1.0.0", "digest": "`+cloudDigest+`"}},
+	"integrations": {"cloud": {"settings": {"slug": "acme", "region": "eu-1", "anchor": "acme:12:anchor/a1"}}},`, 1))
+	s.vault.values = map[string]string{"MODULE_CLOUD__AUTHORITY": "made-1", "MODULE_CLOUD__KEY": "made-2"}
+	res := s.do(t, http.MethodDelete, "/setup/integrations/cloud", `{"force": true}`, nil)
+	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
+	if want := `["MODULE_CLOUD__AUTHORITY","MODULE_CLOUD__KEY"]`; string(got) != want {
+		t.Errorf("a forced disconnect answered %d and names %s, want %s", res.Code, got, want)
+	}
+}
+
+// AN AGENT'S ACCOUNT STAYS WHOLE through a forced disconnect, so that it can be turned on
+// again: the ID beside its secret is there as before. Every secret that still works is
+// named, one that no form shows too.
+//
+// Mutations: delete the agent's ID with what a check found; name only what a form shows.
+func TestAForcedDisconnectLeavesAnAgentsAccountWhole(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, hookedDigest, 1))
+	held := map[string]string{"MODULE_ROBOTS__KEY": "sk-1", "MODULE_ROBOTS__TOKEN__SRE_LEAD": "tok-1",
+		"MODULE_ROBOTS__HOOK__SRE_LEAD": "made", "MODULE_ROBOTS__NUMBER__SRE_LEAD": "7"}
+	s.vault.values = maps.Clone(held)
+	if said, _ := json.Marshal(seat(t, s.state(t, "robots"), "sre-lead")); strings.Contains(string(said), "HOOK") {
+		t.Fatalf("the form shows the webhook's secret, so this shows nothing: %s", said)
+	}
+	res := s.do(t, http.MethodDelete, "/setup/integrations/robots", `{"force": true}`, nil)
+	got, _ := json.Marshal(decode(t, res)["orphaned_secrets"])
+	if want := `["MODULE_ROBOTS__KEY","MODULE_ROBOTS__HOOK__SRE_LEAD","MODULE_ROBOTS__TOKEN__SRE_LEAD"]`; string(got) != want {
+		t.Errorf("a forced disconnect answered %d and names %s, want %s", res.Code, got, want)
+	}
+	for name, value := range held {
+		if there, _ := s.vault.get(name); there != value {
+			t.Errorf("%s is %q after a forced disconnect, want %q", name, there, value)
 		}
 	}
 }

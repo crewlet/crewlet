@@ -71,7 +71,7 @@ func (s linkedStore) movedDir(t *testing.T, box sandbox.Sandbox) (string, bool) 
 }
 
 // A SCOPE WHOSE PARENT LIES OUTSIDE THE BOX'S HOME IS NOT THE BOX'S TO EMPTY,
-// RESTORE OR TAKE: over every store of the harness memory table, two launches,
+// RESTORE OR TAKE: over every store but a harness's own folder, two launches,
 // two takes and a revert leave every byte there as the person and the harness
 // left it, and name the scope; a harness with a variable for it keeps the seat's
 // memory in a directory of the box's own instead, restored and taken there. One
@@ -84,7 +84,7 @@ func (s linkedStore) movedDir(t *testing.T, box sandbox.Sandbox) (string, bool) 
 // memory, or tell the take nothing of it.
 func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		for _, lies := range []string{"outside", "inside", "inside, absolute"} {
 			outside := lies == "outside"
 			t.Run(name+"/"+lies, func(t *testing.T) {
@@ -103,11 +103,7 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 					t.Fatal(err)
 				}
 				src := sandbox.MemorySetup{Made: true}
-				launches := 2
-				if s.stands && !outside {
-					launches = 1 // no clear empties it, so the next finds what the run left
-				}
-				for i := range launches {
+				for i := range 2 {
 					before := treeOf(t, target)
 					src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, s.memory(), src)}
 					if outside && !maps.Equal(treeOf(t, target), before) {
@@ -171,7 +167,7 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 // Mutations, each red: judge no parent at the clear, or at the take.
 func TestTwoBoxesOverOneDirectoryTakeNothingOfEachOthers(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			target := filepath.Join(t.TempDir(), "theirs")
@@ -241,7 +237,7 @@ func TestTwoBoxesOverOneDirectoryTakeNothingOfEachOthers(t *testing.T) {
 // Mutation, red: judge the parent at the launch alone.
 func TestAParentTheRunMovedOutsideTakesNothing(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			box := storesBox(t)
@@ -368,8 +364,8 @@ func TestAMovedMemoryIsTheLaunchsOwnChoiceAlone(t *testing.T) {
 
 // A LAUNCH THAT LEAVES CLAUDE CODE'S NOTES ALONE OUTSIDE THE BOX SAYS WHAT PUT THEM
 // THERE: once, by the setting's name, whether it names the place or a link leads on from
-// there; a link alone is said without one, and notes in the home are not named. Not
-// parallel: it reads the log.
+// there; a link alone is said without one, its folder's apart, and notes in the home are
+// not named. Not parallel: it reads the log.
 //
 // Mutations, each red: say none a setting names outside the home; leave the setting out.
 func TestALaunchNamesTheSettingThatKeepsNotesOutsideTheBox(t *testing.T) {
@@ -377,8 +373,12 @@ func TestALaunchNamesTheSettingThatKeepsNotesOutsideTheBox(t *testing.T) {
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
 	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
 	theirs := t.TempDir()
-	notes, agents := `"`+claudeAutoMemoryStored+`"`, `"`+claudeUserAgentStored+`"`
-	for name, tc := range map[string]struct{ settings, scopes, by string }{
+	notes := []string{claudeAutoMemoryStored}
+	for name, tc := range map[string]struct {
+		settings string
+		scopes   []string // left alone, a line of the log each
+		by       string
+	}{
 		"none":                     {settings: `{}`},
 		"a setting, in the home":   {settings: `{"autoMemoryDirectory":"~/notes"}`},
 		"a setting, by name":       {settings: `{"autoMemoryDirectory":"` + theirs + `/n"}`, scopes: notes, by: `"autoMemoryDirectory"`},
@@ -387,7 +387,7 @@ func TestALaunchNamesTheSettingThatKeepsNotesOutsideTheBox(t *testing.T) {
 			by: `"` + claudeMemoryOverride + `"`},
 		"the remote directory": {settings: `{"env":{"` + claudeRemoteMemory + `":"` + theirs + `/r"}}`,
 			by: `"` + claudeRemoteMemory + `"`},
-		"a link alone": {scopes: agents},
+		"a link alone": {scopes: []string{claudeUserAgentStored + `","` + claudeSkillsScope.Dir, claudeFolder}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, box, _ := memoryBox(t)
@@ -403,13 +403,17 @@ func TestALaunchNamesTheSettingThatKeepsNotesOutsideTheBox(t *testing.T) {
 			}
 			logs.Reset()
 			launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
-			said, want := logs.String(), 1
-			if tc.scopes == "" && tc.by == "" {
-				want = 0
+			said, want := logs.String(), len(tc.scopes)
+			if tc.by != "" {
+				want = 1
 			}
-			if strings.Count(said, "harness_memory_left_alone") != want ||
-				tc.scopes != "" && !strings.Contains(said, `"scopes":[`+tc.scopes+`]`) {
-				t.Errorf("the launch logged %s, want %d line of %s left alone", said, want, tc.scopes)
+			if lines := strings.Count(said, "harness_memory_left_alone"); lines != want {
+				t.Errorf("the launch logged %s: %d scopes left alone, want %d", said, lines, want)
+			}
+			for _, scope := range tc.scopes {
+				if !strings.Contains(said, `"scopes":["`+scope+`"]`) {
+					t.Errorf("the launch logged %s, want %s left alone", said, scope)
+				}
 			}
 			if named := strings.Contains(said, `"settings":[`+tc.by+`]`); named != (tc.by != "") || !named && strings.Contains(said, `"settings"`) {
 				t.Errorf("the launch logged %s, want the setting named %q", said, tc.by)
@@ -489,20 +493,21 @@ func TestAScopeWhoseSetupNoLaunchSawIsLeftAlone(t *testing.T) {
 }
 
 // A SHARED SCOPE NO LAUNCH LISTS IS THE SEAT'S AGAIN ONCE IT LIES IN THE HOME:
-// in the workspace, a repository's, its files were never told apart, so a launch
+// in a workspace that is a repository its files are never told apart, so a launch
 // or a revert that found it outside costs the seat nothing after.
 //
 // Mutation, red: name such a scope unseen.
 func TestASharedScopeNoLaunchListsComesBackWithItsHome(t *testing.T) {
 	t.Parallel()
 	for name, s := range linkedStores(t) {
-		if !s.stands {
+		if !s.beside {
 			continue
 		}
 		for _, turn := range []string{"the job's next launch", "the next turn's"} {
 			t.Run(name+"/"+turn, func(t *testing.T) {
 				t.Parallel()
 				box := storesBox(t)
+				repositoryWorkspace(t, box)
 				launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
 				at, target := s.dir(t, box), filepath.Join(t.TempDir(), "theirs")
 				parent := s.linkParent(t, box, target, true)
@@ -659,11 +664,12 @@ func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 		return scopes, said
 	}
 	for name, s := range linkedStores(t) {
-		if !s.stands {
+		if !s.beside {
 			continue
 		}
 		t.Run("a link at "+name, func(t *testing.T) {
 			box := storesBox(t)
+			repositoryWorkspace(t, box)
 			first := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
 			at := path.Join(s.row.Root(PathsFor(box)), s.scope.Dir)
 			if err := os.RemoveAll(at); err != nil {
@@ -688,19 +694,18 @@ func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 		}
 		logs.Reset()
 		launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
-		if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "setup made the directory a link") ||
+		if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "a link the box's setup made") ||
 			!slices.Equal(slices.Sorted(slices.Values(scopes)), []string{"memories", hermesSkillsDir}) {
 			t.Errorf("the launch says %q of %v, want the setup's two links once", said, scopes)
 		}
 	})
-	t.Run("a shared directory whose setup holds a link", func(t *testing.T) {
-		r, box, home := hermesMemoryBox(t)
-		link(t, t.TempDir(), filepath.Join(home, hermesSkillsDir, "theirs"))
+	t.Run("a shared directory whose setup nothing lists", func(t *testing.T) {
+		r, box, _ := hermesMemoryBox(t)
 		logs.Reset()
-		launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+		launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{})
 		if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "could not be listed") ||
-			!slices.Equal(scopes, []string{hermesSkillsDir}) || !strings.Contains(logs.String(), `skills/theirs\", a link`) {
-			t.Errorf("the launch says %q of %v, want the skills once, naming the link:\n%s", said, scopes, logs.String())
+			!slices.Equal(scopes, []string{hermesSkillsDir}) {
+			t.Errorf("the launch says %q of %v, want the skills once", said, scopes)
 		}
 	})
 	const memories = "memories"

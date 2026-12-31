@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/configplane"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -27,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/trashreap"
 )
 
@@ -47,7 +50,7 @@ func states(t *testing.T, b *emaildomain.Book, f email.Filter) map[uuid.UUID]ema
 // takenEmail takes an email and wants it to come to state.
 func takenEmail(t *testing.T, b *emaildomain.Book, a email.Arrival, state email.State) uuid.UUID {
 	t.Helper()
-	s, err := b.Take(t.Context(), a)
+	s, err := takeEmail(t, b, a)
 	if err != nil || s.State != state {
 		t.Fatalf("take an email: %+v, %v; want it %s", s, err, state)
 	}
@@ -61,7 +64,7 @@ func takenEmail(t *testing.T, b *emaildomain.Book, a email.Arrival, state email.
 }
 
 // AN EMAIL GOES WHEN ITS TIME IS OVER, ALSO WHERE EMAIL IS OFF: a year after it came, and one
-// that reached nobody after thirty days. Whoever turned email off has not said that strangers'
+// that reached nobody after 37 days. Whoever turned email off has not said that strangers'
 // letters may stay for ever.
 //
 // Mutation: ask for the switch in Engine.emailTrash, keep one of the two for the other's time,
@@ -89,14 +92,14 @@ func TestKeepingTimesRunWhileEmailIsOff(t *testing.T) {
 			continue
 		}
 		// Its server brought it again after it was listed, and this time it was taken.
-		if err := trash.PurgeTrashed(t.Context(), kept.String(), now.Add(32*24*time.Hour), ""); !errors.Is(err, trashreap.ErrNotEligible) {
+		if err := trash.PurgeTrashed(t.Context(), kept.String(), now.Add(39*24*time.Hour), ""); !errors.Is(err, trashreap.ErrNotEligible) {
 			t.Errorf("one that an agent has by now: %v, want that it is not to go", err)
 		}
 	}
-	reap(29, "email-stopped", trashreap.SourceReport{})
-	reap(32, "email-stopped", trashreap.SourceReport{Purged: 1})
+	reap(36, "email-stopped", trashreap.SourceReport{})
+	reap(39, "email-stopped", trashreap.SourceReport{Purged: 1})
 	if left := states(t, b, email.Filter{}); len(left) != 1 || left[gone] != "" || left[kept] != email.StateAccepted {
-		t.Errorf("after 32 days there are %v, want the one that was taken alone", left)
+		t.Errorf("after 39 days there are %v, want the one that was taken alone", left)
 	}
 	reap(364, "email", trashreap.SourceReport{})
 	reap(367, "email", trashreap.SourceReport{Purged: 1})
@@ -120,13 +123,13 @@ func TestAnErasedEmailLeavesNoFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { back.Close(context.WithoutCancel(t.Context())) })
-		back.Objects = memobj.NewAt(clock)
+		back.Objects = filesIn(t, back.Fleet, aStore{Backend: memobj.NewAt(clock)})
 		o.Backends = back
 	})
 	b := emailBook(t, e)
 	stays := takenEmail(t, b, emailToSWE(t, 1), email.StateAccepted)
 	first := files(t, e)
-	s, err := b.Take(t.Context(), emailToSWE(t, 2))
+	s, err := takeEmail(t, b, emailToSWE(t, 2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +185,7 @@ func TestAnErasedEmailLeavesNoFile(t *testing.T) {
 // files are the names of everything in e's object store.
 func files(t *testing.T, e *Engine) (names []string) {
 	t.Helper()
-	if err := e.backends.Objects.List(t.Context(), func(o objstore.Info) error {
+	if err := e.Objects().List(t.Context(), func(o objstore.Info) error {
 		names = append(names, o.Name)
 		return nil
 	}); err != nil {
@@ -416,6 +419,24 @@ func TestARetiredSeatsEmailsAreFoundByItsHandleOrItsID(t *testing.T) {
 	}
 }
 
+// THE ALARM ABOUT THE ROOM JUDGES EACH PART BY ITSELF: outsiders whose emails find no more room soon are
+// told of while the whole has a lot left.
+//
+// Mutation: hold a part to the room of all.
+func TestTheAlarmAboutTheRoomJudgesEachPartByItself(t *testing.T) {
+	t.Parallel()
+	var r statelog.Reading
+	emailSpaceTaken{Space: emaildomain.Space{Used: map[book.Share]int64{book.ShareAll: 62, book.ShareOutsiders: 61}}, may: 100}.into(&r)
+	want := []statelog.EmailSpace{{Whose: "everybody", Bytes: 62, MaxBytes: 100}, {Whose: "outsiders", Bytes: 61, MaxBytes: 75},
+		{Whose: "writers no agent has answered yet", MaxBytes: 50}}
+	if !slices.Equal(r.EmailSpace, want) {
+		t.Errorf("of a room of 100 the alarm reads %+v, want %+v", r.EmailSpace, want)
+	}
+	if !slices.ContainsFunc(statelog.Evaluate(r), func(a statelog.Alarm) bool { return a.Kind == statelog.KindEmailSpaceNearLimit }) {
+		t.Errorf("with more than four fifths of the outsiders' part taken there is no alarm: %+v", r.EmailSpace)
+	}
+}
+
 // THE ALARM ABOUT THE ROOM SPEAKS OF NOW, AND ONE SERVER RAISES IT. Where the company has turned
 // email off nobody waits for room. A count that fails says nothing of how much is used. And a server
 // that has given the collector's duty away keeps no numbers that another one counts by now.
@@ -432,19 +453,20 @@ func TestTheAlarmAboutTheRoomSpeaksOfNow(t *testing.T) {
 	duty := &collectorDuty{}
 	e.sampleEmailSpace(t.Context(), duty)
 	counted := duty.email
-	if counted.All == 0 || counted.may == 0 {
+	says := func(want emailSpaceTaken) bool { return reflect.DeepEqual(duty.email, want) }
+	if counted.Used[book.ShareAll] == 0 || counted.may == 0 {
 		t.Fatalf("the premise: with an email the count says %+v", counted)
 	}
 	ended, end := context.WithCancel(t.Context())
 	end()
-	if e.sampleEmailSpace(ended, duty); duty.email != counted {
+	if e.sampleEmailSpace(ended, duty); !says(counted) {
 		t.Errorf("a count that failed says %+v, want what was counted last, %+v", duty.email, counted)
 	}
 	duty.email = counted
-	if duty.settle(false, errors.New("the store is away")); duty.email != counted {
+	if duty.settle(false, errors.New("the store is away")); !says(counted) {
 		t.Errorf("a server that may still have the duty says %+v, want %+v", duty.email, counted)
 	}
-	if duty.settle(false, nil); duty.email != (emailSpaceTaken{}) {
+	if duty.settle(false, nil); !says(emailSpaceTaken{}) {
 		t.Errorf("a server that has given the duty away still says %+v", duty.email)
 	}
 	duty.email = counted
@@ -452,7 +474,7 @@ func TestTheAlarmAboutTheRoomSpeaksOfNow(t *testing.T) {
 	if status, stages, err := e.Apply(t.Context(), off, time.Now()); err != nil || status != configplane.StatusOK {
 		t.Fatalf("turn email off: %s, %v, %v", status, stages, err)
 	}
-	if e.sampleEmailSpace(t.Context(), duty); duty.email != (emailSpaceTaken{}) {
+	if e.sampleEmailSpace(t.Context(), duty); !says(emailSpaceTaken{}) {
 		t.Errorf("a company without email is said to need the room %+v", duty.email)
 	}
 }

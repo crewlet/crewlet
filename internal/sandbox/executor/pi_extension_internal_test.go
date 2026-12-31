@@ -293,12 +293,9 @@ func TestThePiExtensionHandsANoteOverAsTheRunFinishes(t *testing.T) {
 }
 
 // THE TURN PAST THE CAP IS ABORTED AS IT STARTS, before its request, with the
-// entry that says the cap stopped it; the turns within it run, and a note is
-// never handed over once the cap is spent, since answering it would need one
-// more.
+// entry that says the cap stopped it; the turns within it run.
 //
-// Mutation: abort at the cap-th turn, count from one too late, or hand a note
-// over at a spent cap: this goes red.
+// Mutation: abort at the cap-th turn, or count from one too late: this goes red.
 func TestThePiExtensionStopsTheRunPastItsCap(t *testing.T) {
 	t.Parallel()
 	p := startPiProbe(t, piExtensionSettings{Cap: 2})

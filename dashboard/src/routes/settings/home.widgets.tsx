@@ -43,6 +43,7 @@ import { ADMIN } from "~/lib/access.ts";
 import { useRetentionReport } from "~/routes/settings/retentionReport.ts";
 import { MODELS_POLL_MS } from "~/routes/settings/models/poll.ts";
 import { HEALTH, product } from "~/routes/settings/models/words.ts";
+import { MODELS_PAGE } from "~/contract/models.ts";
 import type { DirectoryCheck, DirectoryRow } from "~/routes/settings/Access.tsx";
 import { findingWords } from "~/routes/settings/findingWords.ts";
 import {
@@ -323,7 +324,7 @@ function Models() {
         gaps={[]}
         empty={
           !models.loading && !models.error && entries.length === 0
-            ? { title: "No models yet", hint: "Add one under Settings, Models." }
+            ? { title: "No models yet", hint: `Add one under ${MODELS_PAGE}.` }
             : undefined
         }
       >
@@ -387,9 +388,10 @@ function Secrets() {
   const read = useRest("/secrets+/config/references", readSecrets, { pollMs: POLL_MS });
   const rows = read.data?.rows ?? [];
   // THE PAGE'S OWN ANSWER, `/config/references`: a model's credential is a
-  // use like any other field's, and the engine names it there.
+  // use like any other field's, and the engine names it there. A key an
+  // unfinished setup waits for is in no field yet, and is not unused.
   const used = read.data?.used ?? null;
-  const unused = used ? rows.filter((r) => !used.has(r.name)) : [];
+  const unused = used ? rows.filter((r) => !used.has(r.name) && !r.made_for) : [];
   const newest = [...rows].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
   return (
     <WidgetCard title="Secrets" from="settings-secrets">

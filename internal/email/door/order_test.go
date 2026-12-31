@@ -45,8 +45,9 @@ func nowIs(w *world, answers ...error) {
 // steps are the questions in their order.
 var steps = []step{
 	{"open", func(w *world, _ *Door, _ *visit) { nowIs(w, errOff) }, Closed, "now"},
+	// Of somebody from the internet: whoever isn't hears the next one's answer where there is no room.
+	{"connections", func(_ *world, d *Door, v *visit) { v.client = tom; fill(d.connections, tom) }, NetworkBusy, "now"},
 	{"client", func(_ *world, _ *Door, v *visit) { v.client = netip.MustParseAddr("10.0.0.5") }, PrivateClient, "now"},
-	{"connections", func(_ *world, d *Door, v *visit) { fill(d.connections, v.client) }, NetworkBusy, "now"},
 	{"still open", func(w *world, _ *Door, _ *visit) { nowIs(w, nil, errOff) }, LaterClosed, "now"},
 	{"address", func(_ *world, _ *Door, v *visit) { v.to = []string{"nobody@" + domain} }, NoSuchAddress, "target"},
 	{"alone", func(*world, *Door, *visit) {}, Alone, "target"},
@@ -71,6 +72,10 @@ var steps = []step{
 		w.message.Files = []mailread.File{{Kind: mailread.KindProgram}}
 	}, Program, "take"},
 	{"reply", func(w *world, _ *Door, _ *visit) { w.message.Header.AutoSubmitted = "auto-replied" }, Automatic, "take"},
+	{"turn", func(w *world, d *Door, _ *visit) {
+		// Another one with the same ID is at the check, and stays there.
+		d.places.turns[&place{}] = topic{writer: w.proof.Writer.Key(), ids: []string{w.message.Header.MessageID}}
+	}, LaterWord, "writer"},
 	{"known", func(w *world, _ *Door, _ *visit) { w.standing(func(s *email.Standing) { s.State = email.StateHanded }) }, Again, "look"},
 	{"shut out", func(w *world, _ *Door, _ *visit) {
 		w.standing(func(s *email.Standing) { s.Room = email.Room{May: email.MayNo, Limit: book.LimitShutOut} })

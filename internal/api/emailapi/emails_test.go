@@ -155,7 +155,8 @@ func TestAnErasedAddressIsNowhere(t *testing.T) {
 	}
 	got := erase(t, h, "?confirm=4", toms)
 	stays, _ := got.body["stays"].([]any)
-	if got.status != http.StatusOK || got.body["erased"] != 4.0 || got.body["more"] != false || len(stays) != len(emailapi.Stays) {
+	if got.status != http.StatusOK || got.body["erased"] != 4.0 || got.body["more"] != false || len(stays) != len(emailapi.Stays) ||
+		!strings.Contains(fmt.Sprint(stays...), "so that no agent writes there first any more") {
 		t.Errorf("the erase is answered %+v", got)
 	}
 	if ids := left(t, shelf); !slices.Equal(ids, []uuid.UUID{other.ID}) {
@@ -165,6 +166,81 @@ func TestAnErasedAddressIsNowhere(t *testing.T) {
 	acts := audit.last(t, 5)
 	if acts.Tool != emailapi.AuditEraseAddress || acts.Outcome != types.AuditApplied || acts.Count != 4 || acts.OperatorID != "jane.founder" {
 		t.Errorf("the erase was audited as %+v", acts)
+	}
+}
+
+// ONE CONVERSATION IS ERASED WITH EVERY EMAIL OF IT, the answer that waits to go out included, and
+// one email by its id: what a rule or the checks refused belongs to no conversation. What else the
+// same address wrote stays.
+//
+// Somebody may still wait for an answer in it, and then gets neither that nor a word that there is
+// none. So the look says of how many that is, whether or not an answer is on its way already: one
+// that another server put off has not arrived, although the book promises nothing any more, and
+// neither has the sentence that there is none. The writer of a stray waits for nothing.
+//
+// Mutation: erase the emails of the conversation's address, or that one email of it alone; or count
+// as waiting whatever is not at rest, or those alone who were promised an answer, or a stray.
+func TestAnErasedConversationLeavesTheOthers(t *testing.T) {
+	t.Parallel()
+	shelf, audit := booktest.NewShelf(t), &audits{}
+	first := shelf.Bring(letter(tom, "maya"))
+	shelf.Checked(shelf.Reply(first, "It left on Monday."), email.WordSend) // and nobody has tried it yet
+	// answered is an email of somebody else's, for whose answer the check had that word.
+	answered := func(writer string, word email.Word) (in, answer email.Message) {
+		in = shelf.Bring(letter(booktest.Outsider(writer+"@"+writer+".example", writer), "ben"))
+		return in, shelf.Checked(shelf.Reply(in, "It left on Monday."), word)
+	}
+	arrived, answer := answered("anna", email.WordSend)
+	shelf.Tried(answer, email.Outcome{State: email.StateDelivered})
+	putOff, answer := answered("bert", email.WordSend)
+	shelf.Tried(answer, email.Outcome{Reason: "451 4.7.1 try later"})
+	stopped, _ := answered("cleo", email.WordStop)
+	copied := letter(booktest.Outsider("dora@dora.example", "dora"), "ben")
+	copied.Stray = true
+	stray := shelf.Bring(copied)
+	shelf.Pass(time.Hour)
+	other := letter(tom, "maya")
+	other.Subject = "Another order"
+	second := shelf.Bring(other)
+	other.Word = email.WordSpam
+	other.Subject = "Cheap orders"
+	refused := shelf.Bring(other)
+	if first.Thread == second.Thread || refused.Thread != uuid.Nil {
+		t.Fatalf("the premise: two conversations and a refused email in none, got %s, %s and %s", first.Thread, second.Thread, refused.Thread)
+	}
+	h := mails(t, shelf, on, audit)
+	thread := func(m email.Message) string { return `{"thread": "` + m.Thread.String() + `"}` }
+	for i, tc := range []struct {
+		body, verb   string
+		of           email.Message // with whatever answers it
+		takes, waits int
+	}{
+		{thread(first), emailapi.AuditEraseThread, first, 2, 1},
+		{thread(arrived), emailapi.AuditEraseThread, arrived, 2, 0},
+		{thread(putOff), emailapi.AuditEraseThread, putOff, 2, 1},
+		{thread(stopped), emailapi.AuditEraseThread, stopped, 3, 1},
+		{thread(stray), emailapi.AuditEraseThread, stray, 1, 0},
+		{`{"id": "` + refused.ID.String() + `"}`, emailapi.AuditEraseOne, refused, 1, 0},
+	} {
+		want := slices.DeleteFunc(left(t, shelf), func(id uuid.UUID) bool {
+			return id == tc.of.ID || shelf.Find(id).Answers == tc.of.ID
+		})
+		if look := erase(t, h, "?dry_run=true", tc.body); look.status != http.StatusOK || look.body["emails"] != float64(tc.takes) ||
+			look.body["unanswered"] != float64(tc.waits) {
+			t.Errorf("look %d answers %+v, want %d emails, and %d for which somebody waits", i+1, look, tc.takes, tc.waits)
+		}
+		if got := erase(t, h, "?confirm="+strconv.Itoa(tc.takes), tc.body); got.status != http.StatusOK || got.body["erased"] != float64(tc.takes) {
+			t.Errorf("erase %d is answered %+v", i+1, got)
+		}
+		if ids := left(t, shelf); !slices.Equal(ids, want) {
+			t.Errorf("after erase %d %v are left, want %v", i+1, ids, want)
+		}
+		if acts := audit.last(t, i+1); acts.Tool != tc.verb || acts.Count != tc.takes {
+			t.Errorf("erase %d is audited as %+v", i+1, acts)
+		}
+	}
+	if ids := left(t, shelf); !slices.Equal(ids, []uuid.UUID{second.ID}) {
+		t.Errorf("%v are left at last, want Tom's other conversation alone", ids)
 	}
 }
 
@@ -331,9 +407,10 @@ func TestAnEraseTakesWhatItCounted(t *testing.T) {
 
 // AN ERASE NAMES ONE THING. One that names nothing would take everything, and two together what
 // nobody meant. A name nobody knows is refused: passed over, a wrong word for the address would
-// leave the date beside it, and every email that is older would go.
+// leave the date beside it, and every email that is older would go. And an id of nothing but zeros is
+// one that a script forgot to fill in, which a book would take for no id at all.
 //
-// Mutation: take the first thing of a body and leave the rest.
+// Mutation: take the first thing of a body and leave the rest, or an id of zeros.
 func TestAnEraseNamesOneThing(t *testing.T) {
 	t.Parallel()
 	shelf := booktest.NewShelf(t)
@@ -347,6 +424,7 @@ func TestAnEraseNamesOneThing(t *testing.T) {
 		`{"address": "tom@customer.example", "all": true}`, `{"address": "tom@customer.example", ` + older + `}`,
 		`{"mail": "tom@customer.example", ` + older + `}`, `{"older_than": "yesterday"}`, `{"older_than": ""}`, `{"waiting": true, "all": true}`,
 		`{"older_than": "0001-01-01T00:00:00Z"}`, `{"older_than": "0001-01-01T00:00:00+01:00"}`,
+		`{"thread": "` + uuid.Nil.String() + `"}`, `{"id": "` + uuid.Nil.String() + `"}`, `{"thread": ""}`, `{"id": "tom@customer.example"}`,
 		`{"all": false}`, `{"all": "yes"}`, `{"all": true} {"all": true}`, `["all"]`} {
 		for _, query := range []string{"?confirm=1", "?dry_run=true"} {
 			got := erase(t, h, query, body)

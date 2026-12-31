@@ -112,15 +112,6 @@ func refers(h mailread.Header) []string {
 	return list
 }
 
-// isReport is whether an email is a mail server's report about another one (RFC 3464). At a
-// return address an automatic reply may stand as well, and who takes that for a report
-// tells the agent that its email never arrived.
-func isReport(list []mailread.File) bool {
-	return slices.ContainsFunc(list, func(f mailread.File) bool {
-		return f.Stated == "message/delivery-status" || f.Stated == "message/global-delivery-status"
-	})
-}
-
 // recipient is an address the door took, and whom it stands for.
 type recipient struct {
 	address mailtext.Address
@@ -129,22 +120,22 @@ type recipient struct {
 
 // inOrder are whom an email is for, each agent once, in the order in which the first is to
 // answer: as the email names them in To, then as in Cc, and then as the other server did.
-func inOrder(to []recipient, h mailread.Header) []email.Target {
-	var list []email.Target
-	add := func(t email.Target) {
-		if !slices.Contains(list, t) {
-			list = append(list, t)
+func inOrder(to []recipient, h mailread.Header) []recipient {
+	var list []recipient
+	add := func(one recipient) {
+		if !slices.ContainsFunc(list, func(r recipient) bool { return r.target == one.target }) {
+			list = append(list, one)
 		}
 	}
 	for _, named := range slices.Concat(h.To, h.Cc) {
 		for _, r := range to {
 			if r.address.Key() == named.Address.Key() {
-				add(r.target)
+				add(r)
 			}
 		}
 	}
 	for _, r := range to {
-		add(r.target)
+		add(r)
 	}
 	return list
 }

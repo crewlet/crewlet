@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"maps"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // successorBuild runs fn as a build that owns one more envelope key than this
@@ -24,6 +26,36 @@ func successorBuild(t *testing.T, fn func()) {
 	envelopeKeys = newer
 	defer func() { envelopeKeys = owned }()
 	fn()
+}
+
+// WHAT AN EVENT'S TURN HELD OF ITS AGENT'S EMAILS TRAVELS WITH IT, through the broker and into the
+// store: every reader of the event goes by it, and one that lost it would show an email's words to
+// whoever reads the trail. An event of a turn that held none has no such key.
+//
+// Mutation: leave the field out of the envelope that is written, or of the one that is read.
+func TestAnEventCarriesWhatItsTurnHeldOfEmails(t *testing.T) {
+	for held, want := range map[executorkeep.EmailHeld]string{
+		executorkeep.EmailOfSite: `"site"`, executorkeep.EmailNone: "",
+	} {
+		out, err := json.Marshal(&Event{Type: "test_node_probe", Emails: held, Data: &nodeProbe{Count: 3}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(out, &keys); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(keys["emails"]); got != want {
+			t.Errorf("a turn that held %q goes out as %s, want %s", held, got, want)
+		}
+		var back Event
+		if err := json.Unmarshal(out, &back); err != nil {
+			t.Fatal(err)
+		}
+		if _, leaked := back.Extra["emails"]; leaked || back.Emails != held {
+			t.Errorf("a turn that held %q comes back as %q (left over: %v)", held, back.Emails, leaked)
+		}
+	}
 }
 
 type nodeProbe struct {

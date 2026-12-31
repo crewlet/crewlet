@@ -14,17 +14,31 @@ import { TextSetting } from "~/components/TextSetting.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 
-/** Each job as its row: the setting's key, what it is called, and what a change leaves alone. */
+/**
+ * Each job as its row: the setting's key, what it is called there and in a
+ * sentence, what a change leaves alone, and what None does.
+ */
 const JOBS = {
   tracker: {
     key: "tracker.backend",
     label: "Work tracker",
-    hint: "Tasks already filed stay where they are.",
+    as: "work tracker",
+    hint: "Tasks already filed stay where they are. The change counts at once.",
+    none: "Your company keeps no tasks",
   },
   knowledge: {
     key: "knowledge.backend",
     label: "Knowledge base",
-    hint: "Pages already written stay where they are.",
+    as: "knowledge base",
+    hint: "Pages already written stay where they are. The change counts at once.",
+    none: "Your company keeps no pages",
+  },
+  chat: {
+    key: "chat.backend",
+    label: "Company chat",
+    as: "chat",
+    hint: "Conversations stay where they are. The change counts at once.",
+    none: "Your company has no chat",
   },
 } as const;
 
@@ -37,6 +51,7 @@ function useJobRows() {
   return {
     admin: viewer.admin,
     rowOf: (job: Job) => settings.data?.settings.find((r) => r.key === JOBS[job].key),
+    reading: settings.loading,
     refetch: settings.refetch,
   };
 }
@@ -44,7 +59,7 @@ function useJobRows() {
 /** Which app does a job for the company, as a row of a page's own settings. */
 export function JobSetting({ job, area }: { job: Job; area: string }) {
   const { admin, rowOf, refetch } = useJobRows();
-  const { key, label, hint } = JOBS[job];
+  const { key, label, hint, none } = JOBS[job];
   const row = rowOf(job);
   if (!row) {
     return (
@@ -61,8 +76,25 @@ export function JobSetting({ job, area }: { job: Job; area: string }) {
       reread="Reload to see the settings as they are now."
       onApplied={refetch}
       hint={hint}
+      applied="It counts from now on."
+      choiceHints={{ none }}
     />
   );
+}
+
+/** One job a connection does for the company: "chat", and what moving it leaves alone. */
+export interface JobHeld {
+  as: string;
+  hint: string;
+}
+
+/** The jobs the company has given to any of these connections, "reading" until that is known. */
+export function useJobsHeldBy(connections: readonly string[]): JobHeld[] | "reading" {
+  const { rowOf, reading } = useJobRows();
+  if (reading) return "reading";
+  return (Object.keys(JOBS) as Job[])
+    .filter((job) => connections.some((c) => rowOf(job)?.value === c))
+    .map((job) => ({ as: JOBS[job].as, hint: JOBS[job].hint }));
 }
 
 export function UsedFor({ connection, name }: { connection: string; name: string }) {

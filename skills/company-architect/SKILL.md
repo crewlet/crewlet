@@ -6,8 +6,7 @@ description: >
   schedules, integrations) and the Tier A crewlet.yaml bootstrap. Use
   when someone wants to set up, design, extend, or restructure a Crewlet
   AI agent company, add or remove a seat or team, wire in an integration
-  (Jira, Confluence, Slack, Google Cloud,
-  an app from the integration store, the code sandbox), or
+  (an app from the integration store, SSH, the code sandbox), or
   when they hand you a company.yaml to review, fix, or explain.
 ---
 
@@ -105,7 +104,7 @@ config — rungs 2 and 3 especially:
   passes the schema and `crewlet validate` alike — a person who works only
   through the dashboard has no chat account to declare. On the engine's own
   chat that is the whole story: agents mention the person by their seat's
-  handle and they read it on the dashboard. On Slack `crewlet validate`
+  handle and they read it on the dashboard. On a vendor's chat `crewlet validate`
   prints an advisory, because nothing addressed to that seat on the
   vendor's surface reaches anybody. Give it one for the surface the company
   runs unless that is the intent.
@@ -157,7 +156,7 @@ live-editable, so the first version does not need to be the last.
 4. **What surfaces does the work live on?** The code host is the one to
    ask about; the tracker, the knowledge base and chat **ship with the
    engine and are on by default**, so a founder needs a positive reason
-   to bring Jira, Confluence or Slack rather than a reason
+   to bring a tracker, a wiki or a chat of their own rather than a reason
    not to. The reason is usually about their people — a team already
    living in Jira should not be asked to watch a second board, nor one
    already living in Slack to answer agents in a second chat — and never
@@ -369,41 +368,33 @@ masks everything in such a position that is not exactly one reference,
 and writing the masked value back keeps the stored one.
 
 **An agent's own account at a managed integration is the engine's.** Turn a
-seat on with `roles[].integrations.<kind>.enabled: true` and its access in
-the vendor's own terms (Google Cloud's `viewer`, `operator` or `administer` level with the
-`projects` it applies on, and so on), or on the integration's
-Agents tab. The engine creates the account and seals its token under a name
-it derives for the seat, `<KIND>_<FIELD>_<HANDLE>` (for example
-`SLACK_BOT_TOKEN_CEO`), and binds it to the seat's tools itself. Do not
+seat on with `roles[].integrations.<name>.enabled: true` and its access in
+the vendor's own terms (SSH's `read` or `operate` level with the `hosts` it
+applies on, and so on), or on the integration's
+Agents tab. The engine seals the seat's credential under a name it derives
+(`MODULE_ACME_TRACKER__TOKEN__SRE` for the `sre` seat at the connection
+`acme_tracker`) and gives it to the connection's own tools itself. Do not
 write a `${VAR}` for that token anywhere in the document: a seat's variable
 that a company block or another seat also names is refused.
 
 **The knowledge base and the tracker are each single-homed, and each is
-named.** `knowledge.backend` is `doclet` (the default), `confluence`,
-`none` or the name of a connection to an installed module that keeps pages;
-`tracker.backend` is `worklet` (the default), `jira`, `none` or the name of a
+named.** `knowledge.backend` is `doclet` (the default), `none` or the name of a connection to an installed module that keeps pages;
+`tracker.backend` is `worklet` (the default), `none` or the name of a
 connection to an installed module that keeps work. Two knowledge
 bases would make an agent's answer to "what do we already know about
-this" depend on which was asked, so naming `doclet` beside an
-`integrations.confluence` block is refused, and the same for the
-tracker. Leaving a backend unset **derives** it from whether the Jira or
-Confluence block is there (a module's connection is only ever named), so an existing config keeps what it had. The two axes are
-independent: Worklet against a Confluence wiki is ordinary. Put
-the org-wide read scope in `knowledge.scope`, and note a scope on a
+this" depend on which was asked. A connected module that keeps pages or
+work takes that place only when `backend` names it: unset is the engine's
+own. The two axes are independent: Worklet against a module's wiki is
+ordinary. Put the org-wide read scope in `knowledge.scope`, and note a scope on a
 backend switched off is refused, because it reads as a working narrowing
 and narrows nothing.
 
 **Chat is a third axis on the same terms, and it is `chat.backend`.**
-`chatlet` (the engine is the chat system), `vendor` (Slack, or a
-connection to an installed module that is a chat), or `none`. Unset derives
-`vendor` when the company declares a vendor chat surface and `chatlet`
-otherwise — and for chat that includes **any seat's own `integrations.slack`
-app**, because Slack's credentials are per seat and a company using it
-heavily may never write the org-level block. Two of them are refused.
-Naming `chatlet` beside one is refused: a person would reply in one place
-while the agents read the other, and no rule could say which thread was
-real. The value is `vendor` rather than a product name: it names a posture,
-a vendor's chat, whichever it is. On `chatlet`, the founder's
+`chatlet` (the default: the engine is the chat system), `none`, or the name of
+a connection to an installed module that people talk on, such as Slack's.
+Connecting one never makes it the company's chat: until it is named, an agent
+named in a message there answers there, and the units' rooms and everything
+an agent writes unasked stay on Chatlet. On `chatlet`, the founder's
 own policy lives in `chat.chatlet` — and `message_retention_days` is
 three-valued: leave it out for a year, write `0` to keep messages **for
 ever**, or 30..3650 for a horizon. (`inbox.retention_days`
@@ -433,7 +424,7 @@ and writes pages. It does **not** widen what agents can read (only
 `knowledge.scope` does) and it is **not** an MCP credential (those live
 in `role.mcp_env`). This is the single most-confused part of the config —
 get it right and say which one you mean. The keys are **vendor-neutral**
-by design: the same `project: ENG` names a Worklet project and a Jira one,
+by design: the same `project: ENG` names a Worklet project and one at a module's tracker,
 so switching backends never rewrites the org chart. Shape them as an
 upper-case letter plus 1–9 upper-case letters or digits (`ENG`, `PROD`),
 which is what every backend accepts, and never use the reserved `TS` or
@@ -466,14 +457,14 @@ roles:
     handle: jane-founder    # declared: an import mints a missing one from the name
     kind: human
     manages: [ceo]          # the CEO seat's handle, never its display name
-    contact: { slack_user_id: "${SLACK_FOUNDER_USER_ID}" }
+    contact: { accounts: { slack: U0FOUNDER } }  # at a connected app, by its connection
 ```
 
 `kind: human` seats are addressable but never spawned: no runtime, no
 inbox, no LLM. They reject the runtime-only fields, and `contact` is
 optional: a person with none works through the dashboard only. On the
 engine's own chat that loses nothing, because agents mention them by
-their seat's handle; on Slack agents cannot @-mention them
+their seat's handle; on a vendor's chat agents cannot @-mention them
 there, and `crewlet validate` warns about the seat at its `contact`.
 Scope their `manages` to the top roles — a founder managing every seat
 floods them. Give every other person who will
@@ -543,7 +534,7 @@ When you finish, the founder should have:
    on one machine, the public address behind a proxy), `api.auth.admin`
    and at least one auth token. Every node also needs the `secrets:`
    keyring — `active_key_id` and a key whose `material:` is a `${VAR}` —
-   because every record it writes is signed under it; `crewlet secrets
+   because it opens the keys that sign every record; `crewlet secrets
    keygen -key-id <id>` mints a key and prints the snippet and the export
    line. Leave the stream `type: embedded` with a `store_dir` and
    `coordination.type: local`: that is one node with no broker to operate

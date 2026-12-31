@@ -22,7 +22,7 @@ import (
 // restorable at any age (the Worklet guide), and only a purge somebody asks
 // for destroys one.
 //
-// It runs on a data node that publishes, beside the native half's other duty
+// It runs on a data node, beside the native half's other duty
 // ([Engine.startNativeDuties]), listing from this node's copy of the estate and
 // purging through each domain's publisher; the `worker:trash-reaper` lease,
 // claimed per turn, picks the node. A new trash appends its adapter to
@@ -111,18 +111,14 @@ func (e *Engine) stopTrashReaper() {
 var reaperActor = iam.Actor{Name: trashreap.Name, Kind: iam.ActorSystem}
 
 // trashSources is every trash this node can empty, in the order a pass visits
-// them. The knowledge base's comes from [Engine.writeSide], the one gate that
-// hands every publishing surface its writer, so a node in a maintenance mode
-// gets no source and arms no duty.
+// them.
 func (e *Engine) trashSources() []trashreap.Source {
 	var out []trashreap.Source
 	if kb := e.writeSide().pages; kb != nil {
-		out = append(out, pagesTrash{store: kb})
+		out = append(out, pagesTrash{store: kb, used: e.fleetUsesDoclet})
 	}
-	// The artifacts', which every data node runs: gated on the node's mode
-	// alone, as [Engine.writeSide] gates the native half's writers.
-	if c := e.core.Load(); c != nil && e.mode.Publishes() &&
-		c.artifactsReader != nil && c.artifactsWriter != nil {
+	// The artifacts', which every data node runs.
+	if c := e.core.Load(); c != nil && c.artifactsReader != nil && c.artifactsWriter != nil {
 		out = append(out, artifactsTrash{reader: c.artifactsReader, writer: c.artifactsWriter})
 	}
 	// The assistant's conversations, on their own retention, erasing anybody
@@ -196,15 +192,34 @@ func (a artifactsTrash) PurgeTrashed(ctx context.Context, id string, cutoff time
 		artifactsdomain.ErrNotFound, artifactsdomain.ErrPurged)
 }
 
-// pagesTrash is the knowledge base's trash, as the reaper reaches it.
-type pagesTrash struct{ store *doclet.Store }
+// pagesTrash is the knowledge base's trash, as the reaper reaches it: nothing is
+// purged of what a company left in Doclet, which every node holds whatever the
+// company uses.
+type pagesTrash struct {
+	store *doclet.Store
+	used  func(context.Context) (bool, error)
+}
 
 func (pagesTrash) Name() string { return "pages" }
 
 func (p pagesTrash) TrashedBefore(ctx context.Context, cutoff time.Time,
 	limit int) ([]string, error) {
 
+	if used, err := p.used(ctx); err != nil || !used {
+		return nil, err
+	}
 	return p.store.TrashedBefore(ctx, cutoff, limit)
+}
+
+// fleetUsesDoclet reports whether the revision the fleet runs keeps its pages in
+// Doclet, or why this node can't say. The fleet's, for [Engine.accessRetention]'s
+// reason: a node that is behind would purge the pages of a company that left.
+func (e *Engine) fleetUsesDoclet(ctx context.Context) (bool, error) {
+	company, err := e.servedFleetRevision(ctx)
+	if err != nil {
+		return false, err
+	}
+	return company != nil && company.Config != nil && usesDoclet(company.Config), nil
 }
 
 // PurgeTrashed purges one page past its term as the engine, under the

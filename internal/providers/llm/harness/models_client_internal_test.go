@@ -9,7 +9,7 @@ import (
 )
 
 // THE MODELS SCREEN NAMES THE ENGINE'S SIGN-INS, LIMITS AND CHECKS. Settings ›
-// Models says how a model signs in, which window of a limit it sits out and
+// Models & Fleets says how a model signs in, which window of a limit it sits out and
 // what each line of its test measured, each in words keyed on the engine's own
 // value. A value the dashboard lacks is a model whose sign-in, limit or test
 // line reads as nothing; one the engine dropped is copy for a state that never

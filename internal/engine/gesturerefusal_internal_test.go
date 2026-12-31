@@ -12,7 +12,7 @@ import (
 )
 
 // A RETENTION GESTURE'S REFUSAL IS TOLD, AND A FAULT UNDER IT IS NOT. Every
-// refusal a reanchor, a retirement or a node gate makes is a
+// refusal a reanchor or a node gate makes is a
 // [statelog.Told] the routes answer, keeping the error for their log, in words
 // that carry neither the package that wrote them nor the broker's own text.
 // Mutation: return any of these as a plain `engine: ...` error and its case
@@ -43,13 +43,6 @@ func TestAGestureRefusalIsToldWithoutWhatItStandsOn(t *testing.T) {
 			t.Fatalf("an unknown stream answered %v, want ErrUnknownStream", err)
 		}
 		clean(t, err, `"CREWLET_NOPE_LOG" isn't a log this node keeps. Use `+words.Or(registeredStreams()))
-	})
-	t.Run("a gesture in a mode that appends nothing", func(t *testing.T) {
-		err := NotPublishing("an eviction", statelog.ModeMaintenance)
-		if !errors.Is(err, ErrNotPublishing) {
-			t.Fatalf("%v is not ErrNotPublishing", err)
-		}
-		clean(t, err, "normal mode")
 	})
 	t.Run("a gate on a node id nothing runs under", func(t *testing.T) {
 		err := GateRequest{Node: "node*", OpID: statelog.NewOpID(time.Now(), "evict"),

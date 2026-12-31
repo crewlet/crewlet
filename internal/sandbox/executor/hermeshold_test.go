@@ -84,6 +84,8 @@ def gateway():
     if os.path.exists(HOME + "/no-wait"):
         del Registry._oneshot_completion_wait_seconds
     home = os.environ["HERMES_HOME"]
+    with open("left", "w") as f:
+        f.write("[")  # a file named as the script's word that its client has left, its text in every message of Hermes's own
     spec = importlib.util.spec_from_file_location("plugin", home + "/plugins/crewlet-runner/__init__.py")
     plugin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plugin)
@@ -124,11 +126,19 @@ def gateway():
 
     if os.path.exists(HOME + "/goes-slowly"):
         signal.signal(signal.SIGTERM, goes)
+    if os.path.exists(HOME + "/ends-its-turn"):
+        signal.signal(signal.SIGTERM, lambda *_: open(HOME + "/told-to-go", "w").close())
 
-    def fire(name, **kw):
+    lost = set()
+
+    def fire(name, besides=(), **kw):
         for hook, fn in hooks:
-            if hook == name:
+            if hook == name and name not in lost and name not in besides:
                 fn(session_id="s", **kw)
+
+    def listed():
+        with open(os.environ["CREWLET_HERMES_PLUGIN"]) as f, open(json.load(f)["held"]["state"]) as said:
+            return json.load(said)
 
     began = {}
 
@@ -142,16 +152,23 @@ def gateway():
         while name and not os.path.exists(HOME + "/" + name):
             time.sleep(0.02)
 
-    def turn(step, message):
+    turns = []
+
+    def turn(step, message, opened=lambda: None):
         at_work["turn"] = True
+        lost.clear()
+        lost.update(step.get("unheard", []))
+        turns.append(message)
         try:
-            return worked(step, message)
+            return worked(step, {"user_message": message, "turn_id": "turn %d" % len(turns)}, opened)
         finally:
             at_work["turn"] = False
 
-    def worked(step, message):
+    def worked(step, of, opened):
         out = []
-        fire("pre_llm_call", user_message=message)
+        fire("pre_llm_call", **of)
+        opened()
+        fire("pre_api_request", api_call_count=1, **of)
         if "offline" in step:
             log, at = logging.getLogger("agent.conversation_loop"), step["offline"]
             log.warning("%sNetwork unreachable (%s:%s) \u2014 waiting for connectivity, budget %.0fs left %s", "", *at, 21600.0, "-")
@@ -165,15 +182,25 @@ def gateway():
         with open(HOME + "/began", "w") as f:
             json.dump(began, f)
         registry.quiet.update(step.get("quiet", []))
-        for n in range(step.get("rounds", 0)):
-            fire("post_api_request", turn_id="t", usage={"input_tokens": 1, "output_tokens": 1},
+        # Each of the turn's requests, by what goes unheard of it; one "refused" has a failure for its answer.
+        for n, unheard in enumerate(step.get("rounds", []), 1):
+            if n > 1:
+                fire("pre_api_request", unheard, api_call_count=n, **of)
+            if "refused" in unheard:
+                fire("api_request_error", api_call_count=n, turn_id=of["turn_id"])
+                continue
+            fire("post_api_request", unheard, api_call_count=n, turn_id=of["turn_id"], usage={"input_tokens": 1, "output_tokens": 1},
                  response={"assistant_message": {"tool_calls": [{"id": "r"}]}})
-        for i, (name, args, result) in enumerate(step.get("calls", [])):
+        for i, (name, args, result, *when) in enumerate(step.get("calls", [])):
             call = "call_%d" % i
+            for name_of in when:
+                awaits(name_of)
             fire("post_tool_call", tool_name=name, args=args, result=result, tool_call_id=call, status="ok")
             out += [{"type": "tool_use", "name": name, "tool_call_id": call, "input": args},
                     {"type": "tool_result", "name": name, "tool_call_id": call, "output": result, "is_error": False}]
         awaits(step.get("until"))
+        while "listed" in step and not {w["id"] for w in listed()["work"]} >= set(step["listed"]):
+            time.sleep(0.02)
         for shell in step.get("ends", []):
             registry.shells[shell] = (registry.shells[shell][0], "exited")
         if step.get("keeps_no_polls"):
@@ -212,9 +239,18 @@ def gateway():
     os.rename(SOCKET + ".next", SOCKET)
     for step in steps:
         conn, _ = serves.accept()
-        conn.sendall(turn(step, json.loads(conn.makefile().readline())).encode())
-        conn.shutdown(socket.SHUT_RDWR)
-        conn.close()
+        said = turn(step, json.loads(conn.makefile().readline()))
+
+        def answers():
+            conn.sendall(said.encode())
+            conn.shutdown(socket.SHUT_RDWR)
+            conn.close()
+
+        if "next" in step:
+            # A turn of Hermes's own that opened by the time the client has its answer.
+            turn(step["next"], step["next"]["message"], answers)
+        else:
+            answers()
         if any(shell not in registry.__dict__.get("_completion_consumed", ()) for shell in step.get("ends", [])):
             open(HOME + "/told-by-hermes", "w").close()
         for then in step.get("rest", []):
@@ -225,14 +261,11 @@ def gateway():
                     open(HOME + "/told-by-hermes", "w").close()
             if then.get("dies"):
                 os._exit(0)
-            if then.get("queued"):
-                with open(os.environ["CREWLET_HERMES_PLUGIN"]) as f, open(json.load(f)["held"]["state"]) as said:
-                    if not json.load(said)["opens"]:
-                        open(HOME + "/not-awaited", "w").close()
+            if then.get("queued") and not listed()["opens"]:
+                open(HOME + "/not-awaited", "w").close()
             if "own" in then:
                 turn(then["own"], then["own"]["message"])
-    while True:
-        time.sleep(60)
+    awaits("told-to-go")
 
 def left():
     for _ in range(3000):
@@ -579,6 +612,64 @@ func TestATurnOfHermessOwnIsOnTheRunsRecord(t *testing.T) {
 	}
 }
 
+// WHAT HERMES TELLS NOBODY OF A TURN COSTS A HELD RUN NOTHING: it empties its
+// hooks while it loads its plugins again, and fires into nothing meanwhile. A turn
+// the script gave, the brief's or a note's, is over once its client has left, so
+// the run asks of what it left, and is not held for good for an agent at work; a
+// turn Hermes opens of its own next is on the record; and a note's turn whose
+// start was lost starts with its first request, so a command that ended in it is
+// told of.
+//
+// Mutations, each red: have the script say nothing as the brief's client leaves, or
+// as a note's does; look for that word never; take it for a prompt's file; take the
+// next turn for the one before; start no turn with a request.
+func TestATurnHermesToldNobodyOfIsStillTheRuns(t *testing.T) {
+	t.Parallel()
+	const ends = `"unheard":["post_llm_call","on_session_end"]`
+	watch := []sandbox.HeldWork{{ID: "p1", Kind: sandbox.WorkShell, Name: "make watch"}}
+	for name, c := range map[string]struct {
+		steps string
+		text  string
+		last  heldReportBody
+	}{
+		"the end of the brief's": {`[{"shells":{"p1":"make watch"},"say":"it runs",` + ends + `}]`, "it runs",
+			heldReportBody{Work: watch}},
+		"the end of a note's": {`[{"shells":{"p1":"make watch"},"say":"it runs"},{"say":"after the note",` + ends + `}]`,
+			"after the note", heldReportBody{Work: watch, Said: 1}},
+		"the start of a note's": {`[{"shells":{"p1":"make watch"},"say":"it runs"},
+			{"shells":{"p2":"make test"},"listed":["p2"],"ends":["p2"],"say":"after the note","unheard":["pre_llm_call"]}]`,
+			"after the note", heldReportBody{Work: watch, Said: 1, Untold: []string{"p2"}}},
+		"the end of one, with Hermes's own next": {`[{"shells":{"p1":"make watch","p2":"make test"},"ends":["p2"],"say":"it runs",` + ends + `,
+			"next":{"message":"[Background process p2 completed]","until":"at work","say":"it passed"}}]`,
+			"it passed", heldReportBody{Work: watch}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			notes := strings.Contains(c.text, "note")
+			runner, box, route := heldHermesBox(t, c.steps, func(mark func(string), _ int, r heldReportBody) {
+				if r.Working {
+					mark("at work")
+				}
+			})
+			route.judge = func(r heldReportBody) string {
+				switch {
+				case r.Working:
+					return holdOn
+				case notes && r.Said == 0:
+					return sayNote
+				}
+				return endRun
+			}
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+			reports := route.all()
+			if last := reports[len(reports)-1]; !reflect.DeepEqual(last, c.last) || !res.Success || res.Text != c.text {
+				t.Errorf("the run's last report is %+v and it collects %v, %q (%q), want %+v and %q; its log:\n%s", last,
+					res.Success, res.Text, res.Error, c.last, c.text, boxFile(t, box, executor.PathsFor(box).Err()))
+			}
+		})
+	}
+}
+
 // A TURN OF HERMES'S OWN IS READ AS EVERY LINE OF THE STREAM IS: a credential a
 // command of it printed is blanked in the record, and a long answer is cut.
 //
@@ -799,21 +890,105 @@ func TestAHermesWithoutItsRegistrySaysWhatTheRunGoesWithout(t *testing.T) {
 
 // AN END THAT MEETS A TURN OF HERMES'S OWN KEEPS THE ANSWER BEFORE IT, and what
 // the turn had done by then: the engine's word and the turn's start can cross.
+// The word waits until the turn's call is answered, or the gateway, which goes at
+// once here, could go before it was made.
 //
 // Mutation: add its lines only before a note's turn.
 func TestAnEndThatMeetsATurnOfHermessOwnKeepsTheAnswerBeforeIt(t *testing.T) {
 	t.Parallel()
-	_, res, _ := heldHermes(t, sandbox.RunRequest{Brief: "fan out"},
+	runner, box, route := heldHermesBox(t,
 		`[{"shells":{"p1":"make watch"},"say":"it runs","rest":[{"when":"go","own":{"message":"[heartbeat]",
-		"calls":[["terminal",{"command":"cat report"},"{\"output\": \"\", \"exit_code\": 0}"]],"until":"never","say":"unsaid"}}]}]`,
-		func(mark func(string), n int, _ heldReportBody) {
-			if n == 1 {
-				mark("go")
-			}
-		}, holdOn, endRun)
+		"calls":[`+hermesOwnCall("cat report", "")+`],"until":"never","say":"unsaid"}}]}]`, nil, holdOn, endRun)
+	answered := make(chan bool, 1)
+	route.seen = func(n int, _ heldReportBody) {
+		if n == 1 {
+			plantFile(t, filepath.Join(box.Home(), "go"), "")
+			return
+		}
+		select {
+		case answered <- ownCallAnswered(executor.PathsFor(box).HermesOwn()):
+		default: // asked again, the first answer lost
+		}
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	if len(answered) == 0 || !<-answered {
+		t.Fatalf("STAGING: the engine's word was not held until the turn's call was answered; the run's log:\n%s",
+			boxFile(t, box, executor.PathsFor(box).Err()))
+	}
 	if shown := res.Transcript; !res.Success || res.Text != "it runs" ||
 		!strings.Contains(shown, "cat report") || strings.Contains(shown, "unsaid") {
 		t.Errorf("the run collects success %v, %q (%q), its record:\n%s", res.Success, res.Text, res.Error, shown)
+	}
+}
+
+// hermesOwnCall is one call of a step's turn, answered once the file when is
+// there ("" at once).
+func hermesOwnCall(command, when string) string {
+	call := fmt.Sprintf(`["terminal",{"command":%q},"{\"output\": \"\", \"exit_code\": 0}"`, command)
+	if when != "" {
+		call += fmt.Sprintf(",%q", when)
+	}
+	return call + "]"
+}
+
+// ownCallAnswered waits until own, what the plugin wrote of Hermes's own turns,
+// holds a call's answer; false where that never came.
+func ownCallAnswered(own string) bool {
+	deadline := time.Now().Add(time.Minute)
+	for !strings.Contains(boxFileIfAny(own), `"type":"tool_result"`) {
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, which only ends a hang
+			return false
+		}
+		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
+	}
+	return true
+}
+
+// WHAT A TURN OF HERMES'S OWN DOES UNTIL THE GATEWAY IS GONE IS IN THE RUN'S
+// RECORD, wherever in it the engine's end came: the gateway goes on with it, or cuts
+// it and says what it cut, for seconds after the script tells it to go.
+//
+// Mutations: add its lines, or its waits, for the last time before the gateway is
+// told, and every row, or the last, goes red.
+func TestWhatHermessOwnTurnDoesAsTheRunEndsIsInItsRecord(t *testing.T) {
+	t.Parallel()
+	const told = "told-to-go"
+	early, late := hermesOwnCall("cat early", ""), hermesOwnCall("cat late", told)
+	for name, c := range map[string]struct {
+		when, turn string
+		answers    []string
+		record     []string
+		text       string
+	}{
+		"before its note": {told, `"calls":[` + late + `]`, []string{endRun},
+			[]string{"[heartbeat]", "cat late", "[ok 1]", "ended with no answer"}, "it runs"},
+		"before its call": {"go", `"calls":[` + late + `]`, []string{holdOn, endRun},
+			[]string{"[heartbeat]", "cat late", "[ok 1]", "ended with no answer"}, "it runs"},
+		"between two calls": {"go", `"calls":[` + early + `,` + late + `]`, []string{holdOn, endRun},
+			[]string{"[heartbeat]", "cat early", "[ok 1]", "cat late", "[ok 2]", "ended with no answer"}, "it runs"},
+		"after its call": {"go", `"calls":[` + early + `],"until":"` + told + `","say":"done at last"`, []string{holdOn, endRun},
+			[]string{"[heartbeat]", "cat early", "[ok 1]", "done at last"}, "done at last"},
+		"as it waits for its model": {told, `"offline":["api.example.com",443],"calls":[` + late + `]`, []string{endRun},
+			[]string{"api.example.com:443 takes connections again", "[heartbeat]", "cat late", "[ok 1]"}, "it runs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, route := heldHermesBox(t, `[{"shells":{"p1":"make watch"},"say":"it runs","rest":[{"when":"`+c.when+
+				`","own":{"message":"[heartbeat]",`+c.turn+`}}]}]`,
+				func(mark func(string), _ int, _ heldReportBody) { mark("go") }, c.answers...)
+			plantFile(t, filepath.Join(box.Home(), "ends-its-turn"), "")
+			plantFile(t, filepath.Join(box.Home(), "network"), "")
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+			rest, whole := res.Transcript, true
+			for _, words := range c.record {
+				_, after, found := strings.Cut(rest, words)
+				rest, whole = after, whole && found
+			}
+			if !whole || !res.Success || res.Text != c.text {
+				t.Errorf("the run collects success %v, %q (%q), want %q and in its record, in order, %q:\n%s",
+					res.Success, res.Text, res.Error, c.text, c.record, res.Transcript)
+			}
+		})
 	}
 }
 
@@ -829,7 +1004,7 @@ func TestWhatAFailedNoteTurnCostsAHermesRun(t *testing.T) {
 	t.Parallel()
 	const left, none = `{"shells":{"p1":"make watch"},"say":"it runs"}`,
 		`{"shells":{"p1":"make watch"},"say":"it runs","rest":[{"when":"go","ends":["p1"]}]}`
-	capped := `{"rounds":3,"code":1,"say":"I stopped: the maximum tool-iteration limit was reached before a final answer"}`
+	capped := `{"rounds":[[],[],[]],"code":1,"say":"I stopped: the maximum tool-iteration limit was reached before a final answer"}`
 	for name, c := range map[string]struct {
 		steps, text, err string
 		capped           bool
@@ -867,23 +1042,39 @@ func TestWhatAFailedNoteTurnCostsAHermesRun(t *testing.T) {
 	}
 }
 
-// A CAPPED HELD HERMES RUN REPORTS WHAT ITS CAP LEAVES, over all its turns.
+// A CAPPED HELD HERMES RUN REPORTS WHAT ITS CAP LEAVES, over all its turns, and
+// whatever Hermes tells nobody of a request ([TestATurnHermesToldNobodyOfIsStillTheRuns]
+// says when): counted by the answers heard, the run would be told of a step it has
+// not, and its last answer taken by a turn it had no room for. One refused is none
+// of them, as in the run's own count.
 //
-// Mutations: say no steps; count the newest turn's alone.
+// Mutations, each red: say no steps; count the newest turn's alone, the answers
+// heard, or none of a turn's last request once the agent rests; count one refused.
 func TestACappedHeldHermesRunReportsWhatItsCapLeaves(t *testing.T) {
 	t.Parallel()
-	req := sandbox.RunRequest{Brief: "fan out"}
-	req.Limits.MaxTurns = 9
-	_, _, reports := heldHermes(t, req, `[{"rounds":3,"shells":{"p1":"make watch"},"say":"it runs"},{"rounds":2,"say":"noted"}]`,
-		nil, sayNote, endRun)
-	var left []int
-	for _, r := range atRest(reports) {
-		if r.StepsLeft != nil {
-			left = append(left, *r.StepsLeft)
-		}
-	}
-	if !slices.Equal(left, []int{6, 4}) {
-		t.Errorf("it said %v steps left, want 6 and then 4", left)
+	for name, rounds := range map[string]string{
+		"all heard":                       `[],[],[]`,
+		"an answer unheard":               `[],["post_api_request"],[]`,
+		"a request unheard whole":         `[],["pre_api_request","post_api_request"],[]`,
+		"the last answer before it rests": `[],[],["post_api_request"]`,
+		"one refused as well":             `[],[],[],["refused"]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			req := sandbox.RunRequest{Brief: "fan out"}
+			req.Limits.MaxTurns = 9
+			_, _, reports := heldHermes(t, req, `[{"rounds":[`+rounds+`],"shells":{"p1":"make watch"},"say":"it runs"},`+
+				`{"rounds":[[],[]],"say":"noted"}]`, nil, sayNote, endRun)
+			var left []int
+			for _, r := range atRest(reports) {
+				if r.StepsLeft != nil {
+					left = append(left, *r.StepsLeft)
+				}
+			}
+			if !slices.Equal(left, []int{6, 4}) {
+				t.Errorf("it said %v steps left, want 6 and then 4", left)
+			}
+		})
 	}
 }
 

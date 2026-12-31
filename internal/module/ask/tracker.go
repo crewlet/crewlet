@@ -72,7 +72,7 @@ func (a *Asker) lacking(ctx context.Context, all []string,
 	var lacking []string
 	for keys := range slices.Chunk(all, keysAtOnce) {
 		may, as, every, err := a.looks(ctx, keysWithin)
-		if errors.Is(err, ErrNobody) || errors.Is(err, errUnread) || err == nil && !every {
+		if errors.Is(err, ErrNobody) || errors.Is(err, ErrUnread) || err == nil && !every {
 			return nil, nil
 		}
 		if err != nil {

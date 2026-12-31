@@ -7,7 +7,8 @@
 // The package is the one layer of an image, so the digest a company document
 // pins is the layer's own name in the registry. [Client.Fetch] asks for that
 // blob and nothing else. The manifest is read only by [Client.Resolve], for
-// the digest of a version somebody typed.
+// the digest of a version somebody typed. A registry's own page names the image
+// by another digest, its manifest's, so an address may end with either.
 //
 // # What a registry can do to a node
 //
@@ -27,6 +28,7 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -76,6 +78,10 @@ type Reference struct {
 	Host       string
 	Repository string
 	Version    string
+
+	// Digest is the image's or the package's own, where an address somebody
+	// looks up ends with one ([ParsePinned]).
+	Digest string
 }
 
 // Each compiled at its first use: every push's hook starts the binary and reads
@@ -119,11 +125,29 @@ func ParseReference(s string) (Reference, error) {
 	return Reference{Host: host, Repository: repository, Version: version}, nil
 }
 
-// String is the address as [ParseReference] reads it.
+// ParsePinned is [ParseReference] for an address somebody looks up, which may
+// end with a digest, such as `ghcr.io/acme/crewlet-stripe:2.1.0@sha256:…`.
+func ParsePinned(s string) (Reference, error) {
+	address, digest, pinned := strings.Cut(s, "@")
+	r, err := ParseReference(address)
+	switch {
+	case err != nil:
+		return Reference{}, err
+	case pinned && !digestShape().MatchString(digest):
+		return Reference{}, fmt.Errorf("%q must have sha256: and 64 hex digits after the @, or end before it", s)
+	}
+	r.Digest = digest
+	return r, nil
+}
+
+// String is the address as [ParsePinned] reads it.
 func (r Reference) String() string {
 	s := r.Host + "/" + r.Repository
 	if r.Version != "" {
 		s += ":" + r.Version
+	}
+	if r.Digest != "" {
+		s += "@" + r.Digest
 	}
 	return s
 }
@@ -169,8 +193,17 @@ func over(c *http.Client) *Client {
 	return &Client{http: &held}
 }
 
-// Resolve answers the digest of the version r names, and of the newest where it
-// names none.
+// manifestKinds are what may stand under a version, an image for several platforms among
+// them. A registry answers 404 for one of a kind that isn't asked for, so each left out reads
+// as a version that nobody published.
+var manifestKinds = []string{
+	manifestKind, "application/vnd.docker.distribution.manifest.v2+json",
+	"application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json",
+}
+
+// Resolve answers the package's digest for the version r names, and for the
+// newest where it names none. A digest in r decides whatever version stands
+// before it, and is a package's own unless the registry has an image by it.
 func (c *Client) Resolve(ctx context.Context, r Reference) (string, error) {
 	digest, err := c.resolve(ctx, r)
 	if err != nil {
@@ -182,16 +215,21 @@ func (c *Client) Resolve(ctx context.Context, r Reference) (string, error) {
 func (c *Client) resolve(ctx context.Context, r Reference) (string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, 3*answerWithin, errSlow)
 	defer cancel()
-	if r.Version == "" {
+	at := cmp.Or(r.Digest, r.Version)
+	if at == "" {
 		var err error
-		if r.Version, err = c.newest(ctx, r); err != nil {
+		if at, err = c.newest(ctx, r); err != nil {
 			return "", err
 		}
 	}
-	body, err := c.read(ctx, r, "manifests/"+r.Version, maxManifest,
-		"application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")
-	if err != nil {
+	body, err := c.read(ctx, r, "manifests/"+at, maxManifest, manifestKinds...)
+	switch {
+	case r.Digest != "" && errors.Is(err, ErrNotFound):
+		return r.Digest, nil
+	case err != nil:
 		return "", err
+	case r.Digest != "" && pack.Digest(body) != r.Digest:
+		return "", fmt.Errorf("%w: asked for %s, got %s", ErrOtherBytes, r.Digest, pack.Digest(body))
 	}
 	var manifest struct {
 		Manifests []json.RawMessage `json:"manifests"`
