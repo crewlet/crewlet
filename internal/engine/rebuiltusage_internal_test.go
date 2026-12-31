@@ -425,7 +425,7 @@ func TestANodeBackOnARebuiltUsageLogReanchorsWithoutTheFlag(t *testing.T) {
 
 // WITHOUT A ROW A NODE'S OWN SNAPSHOT IS NO HELP on a usage log that came back from an older copy: its rows would ask for a
 // peer's again from there on. Where a row says that nothing was removed, it helps. And a log that was built again and lost
-// nothing yet asks a reanchor for no force, with or without a row.
+// nothing yet asks a reanchor for no force.
 //
 // Mutations: take the doubt for a read that failed; take the snapshot for a help beside it; ask for force on a log that has
 // all its records.
