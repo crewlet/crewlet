@@ -175,7 +175,7 @@ To renew credentials that the whole fleet was told, [store the new ones](../refe
 
 **A running node follows the record**, also back to an older one when the broker is put back from an older copy of its store. While it can't open a store that files go into, its uploads fail, it serves what the others have, and its log holds `object_store_unopened`, saying why.
 
-**After each file that it puts, it asks whether the record still stands**, by one small write to the coordination store (`object_backends_stand`). So an upload into a store that the fleet has let go of meanwhile is refused (`503`), to be sent again, and never kept where nobody looks. Measured on three broker members in one process: 0.2 to 0.4 ms at the median, and up to 0.67 s with 32 at once.
+**After each file that it puts, it reads the record and asks whether that stands**, by one small write to the coordination store (`object_backends_stand`). So an upload into a store that the fleet has let go of meanwhile is refused (`503`), to be sent again, and never kept where nobody looks. The write takes, measured on three broker members in one process, 0.2 to 0.4 ms at the median, and up to 0.67 s with 32 at once.
 
 ### Moving the files to a bucket
 
