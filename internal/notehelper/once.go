@@ -54,6 +54,7 @@ var oneShots = map[string]oneShot{
 	"qwen-nested":       {run: runQwenNested, config: true},
 	"codex-bridge":      {run: runCodexBridge, config: true},
 	"codex-hooks":       {run: runCodexHooks, config: true, args: true},
+	"codex-plugins":     {run: runCodexPlugins, config: true, args: true},
 	"grok-nested":       {run: runGrokNested, config: true},
 	"pi-nested":         {run: runPiNested, config: true},
 	"muse-nested":       {run: runMuseNested, config: true},

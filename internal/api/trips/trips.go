@@ -122,10 +122,11 @@ type Leg struct {
 	// [*seataccess.Refusal] says why nobody can.
 	SetOut func(ctx context.Context, state string) (Way, error)
 
-	// CameBack sees to what somebody came back with, as by, and has the agent's account looked
-	// at again. Then is the trip that they go on with at once, empty for none. An
-	// [*seataccess.Refusal] says why nothing came of it.
-	CameBack func(ctx context.Context, query url.Values, by iam.Actor) (then string, err error)
+	// CameBack sees to what somebody came back with, as by, for as long as the session that
+	// they set out in stands, and has the agent's account looked at again. Then is the trip
+	// that they go on with at once, empty for none. An [*seataccess.Refusal] says why nothing
+	// came of it.
+	CameBack func(ctx context.Context, query url.Values, by iam.Actor, session string) (then string, err error)
 }
 
 // Claims is where it is kept which states were handed out and which were used, the first
@@ -133,6 +134,7 @@ type Leg struct {
 // nobody through, since it has not said that a state is unused.
 type Claims interface {
 	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	SpendClaimed(ctx context.Context, key string) (bool, error)
 	ReleaseSpend(ctx context.Context, key string) error
 }
 
@@ -264,9 +266,9 @@ func (p *Pages) use(ctx context.Context, s state) (bool, error) {
 	if !first {
 		return false, nil
 	}
-	unknown, err := p.Claims.ClaimSpend(ctx, s.handedOut(), keptFor)
+	known, err := p.Claims.SpendClaimed(ctx, s.handedOut())
 	if err != nil {
 		return false, errors.Join(fmt.Errorf("trips: look up a state: %w", err), p.Claims.ReleaseSpend(ctx, s.usedUp()))
 	}
-	return !unknown, nil
+	return known, nil
 }

@@ -103,7 +103,8 @@ type Sink struct {
 	// Forgotten is every name Forget was asked to clear, in order.
 	Forgotten []string
 
-	// FailForget, when set, refuses every Forget and clears nothing.
+	// FailForget, when set, refuses every Forget and every undo of a Replace, and
+	// clears nothing.
 	FailForget error
 }
 
@@ -133,6 +134,25 @@ func (s *Sink) Forget(_ context.Context, names ...string) error {
 		s.Forgotten = append(s.Forgotten, name)
 	}
 	return nil
+}
+
+// Replace implements connection.Unsealer.
+func (s *Sink) Replace(ctx context.Context, name, value string) (func(context.Context) error, error) {
+	before, held := s.Held(name)
+	return func(context.Context) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		switch {
+		case s.FailForget != nil:
+			return s.FailForget
+		case s.values[name] != value: // another write's by now
+		case held:
+			s.values[name] = before
+		default:
+			delete(s.values, name)
+		}
+		return nil
+	}, s.Record(ctx, name, value)
 }
 
 // Flush implements provision.TokenSink.

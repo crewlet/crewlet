@@ -46,16 +46,18 @@
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
 // a session of its own, and one of each way its auto mode goes on, holds no name the model
 // does not know.
-// What one harness alone does is its runner's suite's, but for twelve things: what a run
+// What one harness alone does is its runner's suite's, but for this: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
-// run's directory; that Claude Code's own folder, which is the seat's, holds nothing after a run
-// but what the run wrote there, that the next run loads that in another box, with an MCP server
-// `claude mcp add` gave the first, of whose file nothing else is taken, and that Claude Code
-// says itself which setting of it it can't read; that a plugin a run installed is there from
-// the first request of the seat's next run, in another box, by its settings alone, that one
-// takes none of the run's tools, and that one that can't be had is named; what Claude Code
-// loads of a checkout it starts in, a plugin of the
-// checkout's own among it, before and after that changed; how it works in its auto mode, as
+// run's directory; that the folder of Claude Code and of Codex, which is the seat's, holds
+// nothing after a run but what the run wrote there, that the next run loads that in another
+// box, with an MCP server the harness's own command gave the first, and that the harness says
+// itself which setting of it it can't read; that a hook which refuses a Codex run its brief is
+// named; that a plugin a run of either installed is there from the first request of the seat's
+// next run, in another box, by its settings alone, and one the run wrote itself by its files,
+// until a person deletes those; that no plugin takes a tool of the run's or ends it, and one that
+// can't be had is named; that a plugin of Codex's own marketplace is there as a run starts; what
+// Claude Code loads of a checkout it starts in, a plugin of the checkout's own among it, before
+// and after that changed; how it works in its auto mode, as
 // every run of its here does, where no server reviews a step, itself asking a model or nothing
 // reviewing it, and with that mode off; and, of Hermes, which values it
 // takes for a key, of which this build has a list of its own, that it calls a provider at the

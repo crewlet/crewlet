@@ -1,6 +1,7 @@
 package authapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -453,14 +454,17 @@ func (s *Service) mayChangeProof(w http.ResponseWriter, r *http.Request) (iam.Pr
 				"administrator for a sign-in link."})
 		return iam.Principal{}, false
 	}
-	d := authz.Decide(r.Context(), principal, authz.ActionCredentialProof,
-		authz.Object{Kind: authz.KindPerson, Owner: principal.ID.String()},
-		authz.NoChart{}, s.signer.Clock())
-	if d.Unknown() || !d.Allowed {
+	if d := s.mayProve(r.Context(), principal); d.Unknown() || !d.Allowed {
 		authz.EnvelopeRefusal(w, r, authz.Policy{}, d)
 		return iam.Principal{}, false
 	}
 	return principal, true
+}
+
+// mayProve decides [authz.ActionCredentialProof] for p about themselves.
+func (s *Service) mayProve(ctx context.Context, p iam.Principal) authz.Decision {
+	return authz.Decide(ctx, p, authz.ActionCredentialProof,
+		authz.Object{Kind: authz.KindPerson, Owner: p.ID.String()}, authz.NoChart{}, s.signer.Clock())
 }
 
 // issuerLabel is what an authenticator app shows beside the account.

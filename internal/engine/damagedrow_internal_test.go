@@ -14,6 +14,7 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -207,7 +208,7 @@ func TestANodeCutOffStartsBesideADamagedTrimRowAndKnowsIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			// In the generation of the node's rows: a row of a later one says that a peer re-anchored the log.
-			if err := n.back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(),
+			if err := coordtest.SetFloor(t.Context(), n.back.Fleet, coord.TrimFloor{Domain: running.domain.Name(),
 				Generation: running.runner.Committed().Generation, TrimTo: last, Floor: last, Removed: last,
 				RemovedFrom: stats.CreatedAt.UTC(), At: time.Now().UTC()}); err != nil {
 				t.Fatal(err)
@@ -320,6 +321,7 @@ func TestANodePassedByAPeerAdoptsBesideADamagedRow(t *testing.T) {
 		on := running.runner.Committed()
 		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil && on.Generation == next && on.Seq >= record
 	})
+	quietRetention(t, e) // its own tick could write the row between this one's read and write
 	if err := ticksOne(t, trimsAs(e, "node-t"), running); err != nil {
 		t.Fatalf("on the peer's rows its trim answers %v", err)
 	}
@@ -416,7 +418,7 @@ type betweenPublishAndPurge struct {
 	put bool
 }
 
-func (b *betweenPublishAndPurge) PutFloor(ctx context.Context, floor coord.TrimFloor) error {
+func (b *betweenPublishAndPurge) PutFloor(ctx context.Context, floor coord.TrimFloor) (bool, error) {
 	b.put = true
 	return b.wrappedFleet.PutFloor(ctx, floor)
 }
@@ -428,6 +430,78 @@ func (b *betweenPublishAndPurge) Holds(ctx context.Context) ([]coord.TrimHold, e
 		do()
 	}
 	return b.wrappedFleet.Holds(ctx)
+}
+
+// A TRIM WRITES ITS ROW ONLY OVER THE ONE IT READ. Its duty can pass on while its tick runs: the next holder removes records
+// and says so, and the late row, from a log that still had them, would say "none removed". A node that lacks those records then
+// takes itself for complete, and no later row says otherwise.
+//
+// Mutations: write the row whatever stands there; read a damaged row's version as none; take the version of a deleted log's row
+// for none.
+func TestATrimWritesItsRowOnlyOverTheOneItRead(t *testing.T) {
+	t.Parallel()
+	for name, stands := range map[string]func(t *testing.T, f *usageFleet, days string){
+		"a row stands": func(t *testing.T, f *usageFleet, _ string) {
+			if err := ticksOne(t, trimsAs(f.a, "holder-1"), f.onA); err != nil {
+				t.Fatalf("the first tick: %v", err)
+			}
+		},
+		"there is none":      func(t *testing.T, f *usageFleet, days string) { removesRow(t, f.a.backends, days) },
+		"the row is damaged": func(t *testing.T, f *usageFleet, days string) { damagesRow(t, f.a.backends, days, `{"domain":`) },
+		"it is of a log deleted since": func(t *testing.T, f *usageFleet, days string) {
+			trimSays(t, f.a.backends.Fleet, days, f.onA.runner.StreamCreatedAt().Add(-time.Hour), 900)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := bootUsageFleet(t)
+			s, fleet, days := f.b.core.Load().log, f.a.backends.Fleet, f.onB.domain.Name()
+			var said coord.TrimFloor
+			f.stagesShort(t, func() {
+				f.publish(t, 6, 5, 4, 3)
+				stands(t, f, days)
+				late := trimsAs(f.a, "holder-late")
+				late.fleet = &beforePublish{wrappedFleet: fleet, do: func() {
+					trimWithout(t, f.a, f.onA, "node-b")
+					row, found, err := fleet.Floor(t.Context(), days)
+					if err != nil || !found || row.Removed == 0 {
+						t.Fatalf("the premise: the next holder's row is %+v (%v, %v), want one that says what it removed", row, found, err)
+					}
+					said = row
+				}}
+				if err := ticksOne(t, late, f.onA); err == nil || !strings.Contains(err.Error(), "changed since this tick read it") {
+					t.Errorf("the late tick answers %v, want that the row changed since it was read", err)
+				}
+				if row, _, err := fleet.Floor(t.Context(), days); err != nil || row.Version != said.Version || row.By != said.By {
+					t.Errorf("after the late tick the row is %+v (%v), want %+v", row, err, said)
+				}
+				if err := ticksOne(t, late, f.onA); err != nil {
+					t.Errorf("its next tick: %v", err)
+				}
+				f.publish(t, 1, 0)
+			})
+			if row, _, err := fleet.Floor(t.Context(), days); err != nil || row.By != "holder-late" || row.Removed < said.Removed {
+				t.Errorf("its next tick writes %+v (%v), want its own row, of all removed below %d", row, err, said.Removed)
+			}
+			if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || !slices.Contains(need.behind, days) {
+				t.Errorf("node-b finds itself behind on %v (%v), want %s among them", need.behind, err, days)
+			}
+		})
+	}
+}
+
+// beforePublish does do once, after a tick read its inputs and before it publishes its row.
+type beforePublish struct {
+	wrappedFleet
+	do func()
+}
+
+func (b *beforePublish) PutFloor(ctx context.Context, floor coord.TrimFloor) (bool, error) {
+	if do := b.do; do != nil {
+		b.do = nil
+		do()
+	}
+	return b.wrappedFleet.PutFloor(ctx, floor)
 }
 
 // A DAMAGED ROW ISN'T WRITTEN ANEW OVER A LATER GENERATION: a peer that opened one stands there, by the log alone where its own row

@@ -617,6 +617,15 @@ func TestTheHeartbeatPublishesOnEveryTickAndNudge(t *testing.T) {
 		s.nudgeHeartbeat()
 		awaitPublish(t, published, "the publish a nudge asked for, with the tick an hour away")
 	})
+	t.Run("soon after one that left a log's rows held against nothing", func(t *testing.T) {
+		t.Parallel()
+		unread := &runningLog{domain: worklet.Domain{}}
+		unread.unverified.Store(true)
+		s := &stateLog{logs: newLogSet([]*runningLog{unread})}
+		published := beating(t, s, time.Hour)
+		awaitPublish(t, published, "the heartbeat's first publish")
+		awaitPublish(t, published, "the next look at a log that nothing is served of")
+	})
 }
 
 // beating runs s's heartbeat loop on interval for the rest of the test, over a

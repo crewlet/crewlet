@@ -194,7 +194,9 @@ func piScript(req sandbox.RunRequest, session Session, paths Paths, extension st
 	line(`trap piput EXIT; trap 'piquit 143' TERM; trap 'piquit 130' INT; trap 'piquit 129' HUP`)
 	line(`mkdir -p %s %s || exit 1`, q(paths.PiAgentDir()), q(paths.PiCheckoutSkills()))
 	b.WriteString(home.gate())
+	b.WriteString(serversReady(paths, paths.PiNoteHelper(), req.MCPServers))
 	b.WriteString(launchHarness(strings.Join(parts, " "), paths))
+	b.WriteString(serversSaid(paths, req.MCPServers))
 	// What the agent left running, once pi has stopped. A teardown says nothing
 	// of it: its signal reaches the job's every process, those commands too.
 	line(`[ ! -s %[1]s ] || cat %[1]s`, q(paths.PiLeft()))
@@ -696,12 +698,18 @@ func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	// with none starts without them, its gate saying so, unless the run asks
 	// how it ends, which it asks through the helper.
 	var nested *piNestedHand
-	switch err := writeNoteHelper(ctx, box, paths.PiNoteHelper()); {
-	case err == nil:
+	noHelper := writeNoteHelper(ctx, box, paths.PiNoteHelper())
+	switch {
+	case noHelper == nil:
 		nested = piNested(paths)
-	case errors.Is(err, errNoHelperBuild) && piWiredToHold(req):
-		return "", fmt.Errorf("executor: a Pi run that asks how it ends asks through the note helper: %w", err)
-	case !errors.Is(err, errNoHelperBuild):
+	case errors.Is(noHelper, errNoHelperBuild) && piWiredToHold(req):
+		return "", fmt.Errorf("executor: a Pi run that asks how it ends asks through the note helper: %w", noHelper)
+	case !errors.Is(noHelper, errNoHelperBuild):
+		return "", noHelper
+	}
+	served, err := runServers(ctx, box, paths,
+		serversTaken{helper: paths.PiNoteHelper(), noHelper: noHelper, drops: true, private: true}, req.MCPServers)
+	if err != nil {
 		return "", err
 	}
 	// WHAT THE EXTENSION IMPORTS, for every run: an import that names no file
@@ -715,13 +723,13 @@ func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	if err := box.WriteFile(ctx, paths.PiCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
-	if err := p.writeExtension(ctx, box, paths, paths.PiExtension(), req, req.MCPServers, req.Steer,
+	if err := p.writeExtension(ctx, box, paths, paths.PiExtension(), req, served, req.Steer,
 		req.SkillLoads, req.Hold, skills, nested); err != nil {
 		return "", err
 	}
 	if f := req.FreshWiring; f != nil {
-		if err := p.writeExtension(ctx, box, paths, paths.PiExtensionFresh(), req, f.MCPServers, f.Steer,
-			f.SkillLoads, f.Hold, skills, nested); err != nil {
+		if err := p.writeExtension(ctx, box, paths, paths.PiExtensionFresh(), req, freshServers(f.MCPServers, served),
+			f.Steer, f.SkillLoads, f.Hold, skills, nested); err != nil {
 			return "", err
 		}
 	}

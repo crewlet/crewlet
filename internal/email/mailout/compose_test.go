@@ -234,6 +234,7 @@ func TestASubjectAndANameArriveAsTheyAre(t *testing.T) {
 		"Größe und Preis für Plan B",
 		"قیمت پلن B چند است؟ لطفاً برای من بنویسید که چه زمانی می\u200cتوانم آن را بگیرم",
 		"日本語の件名" + strings.Repeat("、とても長い", 10),
+		"【重要】ご確認［1］のお願い",
 		"👨\u200d👩\u200d👧\u200d👦",
 		"=?utf-8?q?stop?= is what it says",
 		"=?utf-8?b?c3RvcA==?=",

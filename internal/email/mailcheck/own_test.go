@@ -7,8 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
+	"github.com/crewlet/crewlet/internal/email/mailout"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
@@ -42,6 +46,16 @@ var comesBack = map[string]func(text string) string{
 	"as a page in JSON":        func(s string) string { return inJSON(map[string]string{"html": "<p>" + html.EscapeString(s) + "</p>"}) },
 	"as a page in a page":      func(s string) string { return html.EscapeString("<p>" + html.EscapeString(s) + "</p>") },
 	"on lines of its own":      func(s string) string { return strings.ReplaceAll(s, " ", "\r\n> ") },
+	"in brackets that a word touches": func(s string) string {
+		return "gespeichert【" + strings.TrimSpace(s) + "】als [" + strings.TrimSpace(s) + "]Entwurf"
+	},
+	"with a word in brackets behind it": func(s string) string {
+		s = strings.TrimSpace(s)
+		return s + "【Entwurf】" + s + "［1］" + s + "《草稿》" + s + "[Entwurf] " + s + "(neu)"
+	},
+	"in lines of a table": func(s string) string {
+		return "1," + strings.TrimSpace(s) + ",ok\n2;" + strings.TrimSpace(s) + ";ok"
+	},
 	"with the emphasis of a page": func(s string) string {
 		return strings.ReplaceAll(html.EscapeString(s), "Euro", "<b>Euro</b>")
 	},
@@ -127,6 +141,12 @@ func TestWhatAnAgentReadFirstIsNotItsOwn(t *testing.T) {
 			"[as the agent wrote it] https://nimbus.example/refunds [as the agent wrote it]"},
 		"a link of a tag": {says, `<p>` + says + `</p><a href="https://nimbus.example/status">Status</a>`,
 			" [as the agent wrote it]  Status \nhttps://nimbus.example/status"},
+		"a link of a tag that goes on behind its own": {ownLink, `<a href="` + ownLink + `(neu)">Status</a>`, " Status "},
+		"a price behind its link":                     {ownLink, "7," + ownLink + ",24.50", "7,[as the agent wrote it],24.50"},
+		"another link behind it": {ownLink + " www.nimbus.example/help", "7," + ownLink + ",www.nimbus.example/help,24.50 " + ownLink + ",www.nimbus.example/status",
+			"7,[as the agent wrote it] [as the agent wrote it],www.nimbus.example/status"},
+		"a price behind a link in its words": {"See the page " + ownLink + " for the refund that is on its way to you", "See the page " + ownLink + ",24.50 for the refund that is on its way to you",
+			"[as the agent wrote it] [as the agent wrote it],24.50 [as the agent wrote it]"},
 	} {
 		if got := own.Answer(slices.Values([]string{c.given}), false, c.back); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
@@ -138,6 +158,48 @@ func TestWhatAnAgentReadFirstIsNotItsOwn(t *testing.T) {
 		if got := own.Answer(slices.Values(given), false, "saved: "+longer); got != "saved: [as the agent wrote it]" {
 			t.Errorf("of the longer of two texts there is left: %q", got)
 		}
+	}
+}
+
+// THE AGENT'S OWN LINK IS KNOWN WHATEVER STANDS BEHIND IT, in what a tool gives back or in what the agent gave it. The
+// signs before which it may end are those before which the rule about links finds a shorter one in a longer one, too.
+// Where the address itself goes on, the tool names one of its own.
+//
+// Mutation: leave out one of the signs before which another link may end, or take / ? # or & for one.
+func TestItsOwnLinkIsKnownWhateverStandsBehindIt(t *testing.T) {
+	t.Parallel()
+	signs := "【［〔《『에я"
+	for c := '!'; c <= '~'; c++ {
+		signs += string(c)
+	}
+	for _, link := range []string{"https://shop.example.net/x?d=4711", "https://shop.example.net/x/", "https://shop.example.net"} {
+		for _, sign := range signs {
+			own, back := new(mailcheck.Own), "saved: "+link+string(sign)+"ok"
+			got := own.Answer(slices.Values([]string{"See " + link}), true, back)
+			l := written(t, email.WhoOutsider, "See "+link+" please")
+			l.Body.Sources = []email.Source{saw(got)}
+			faults, shown := mailout.Faults(l.Body.Text, l.Body.Sources, nil), shownEmail(t, l)
+			in := sign < utf8.RuneSelf && (unicode.IsLetter(sign) || unicode.IsDigit(sign) || strings.ContainsRune("-_.~%+=@$", sign))
+			goesOn := strings.ContainsRune("/?#&", sign) || strings.HasSuffix(link, "/") && (in || unicode.IsLetter(sign))
+			if goesOn && got != back {
+				t.Errorf("%q, where the address goes on, comes back as %q", back, got)
+			}
+			if !goesOn && (len(faults) != 1 || !strings.Contains(shown, "⟦in no source⟧")) {
+				t.Errorf("%q comes back as %q: %d faults, and the question says %q", back, got, len(faults), shown)
+			}
+			// What the agent wrote with one of an address' own signs behind it, any letter behind a host, was another one.
+			another, alone := goesOn || in || strings.HasSuffix(link, ".net") && unicode.IsLetter(sign), "saved: "+link
+			if got := new(mailcheck.Own).Answer(slices.Values([]string{back}), true, alone); (got == alone) != another {
+				t.Errorf("of %q its link alone comes back as %q", back, got)
+			}
+		}
+	}
+	// One that the agent had read stays whole, though it writes something behind it and the address has such a sign.
+	const read = "https://nimbus.example/Paris,_Texas"
+	own := new(mailcheck.Own)
+	own.Read("See " + read + " please")
+	if got := own.Answer(slices.Values([]string{"1," + read + ",ok"}), true, "saved: "+read); got != "saved: "+read {
+		t.Errorf("a link that the agent read before comes back as %q", got)
 	}
 }
 

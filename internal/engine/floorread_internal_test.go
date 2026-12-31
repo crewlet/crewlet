@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -283,14 +284,16 @@ const listingBound = 5 * time.Second
 // domain's floor, and its one read named that domain alone.
 func TestAWriteFenceReadsItsFloorWithoutListingTheRegister(t *testing.T) {
 	t.Parallel()
-	fleet := newListingsHeld(coordmem.NewFleet())
+	// THE ROWS ARE SET BENEATH THE COUNT, since setting one reads it first.
+	rows := coordmem.NewFleet()
+	fleet := newListingsHeld(rows)
 	t.Cleanup(fleet.letGo)
 	const generation = 2
 	for domain, floor := range map[string]uint64{
 		worklet.Domain{}.Name(): 700,
 		doclet.Domain{}.Name():  300,
 	} {
-		if err := fleet.PutFloor(t.Context(), coord.TrimFloor{
+		if err := coordtest.SetFloor(t.Context(), rows, coord.TrimFloor{
 			Domain: domain, Generation: generation, TrimTo: floor, Floor: floor,
 			At: time.Now().UTC(), By: "peer",
 		}); err != nil {

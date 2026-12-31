@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -242,7 +243,7 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 		{"its row is damaged", damaged, true, false, false},
 		{"it can again", cantRead(""), true, false, false},
 		{"a trim may take that log's first record", func() {
-			if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: tracker.domain.Name(), TrimTo: 2, Floor: 2,
+			if err := coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: tracker.domain.Name(), TrimTo: 2, Floor: 2,
 				RemovedFrom: stats.CreatedAt, At: time.Now().UTC(), By: "node-b"}); err != nil {
 				t.Fatalf("publish the floor: %v", err)
 			}

@@ -8,7 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A CLAUDE CODE RUN HAS THE PLUGINS ITS SETTINGS SWITCH ON FROM ITS FIRST REQUEST, as a session
@@ -24,10 +23,6 @@ const claudeSyncPlugins = "CLAUDE_CODE_SYNC_PLUGIN_INSTALL"
 // claudePluginsEvent is the type of the line the note helper writes before the harness starts,
 // naming each plugin switched on (internal/notehelper's of the same name).
 const claudePluginsEvent = "crewlet.claude_plugins"
-
-// claudePluginNotesMax is the most notes a transcript has of plugins that did not load, one more
-// saying how many it leaves out: a run's settings may name any number.
-const claudePluginNotesMax = 5
 
 // claudePluginStart is the part of a run's script, once its settings are whole as cs and it is
 // where it starts, that has its plugins fetched first, where nothing says otherwise, and that has
@@ -123,53 +118,35 @@ func (p *claudePlugins) notes(ev claudeEventWire) (notes []string) {
 		if faults[id] = true; loaded[id] {
 			how = "loaded without a part of it"
 		}
-		notes = append(notes, fmt.Sprintf("the plugin %s %s: %s", claudeOneLine(id), how, claudeOneLine(looseString(w.Message))))
+		notes = append(notes, fmt.Sprintf("the plugin %s %s: %s", pluginWords(id), how, pluginWords(looseString(w.Message))))
 		return nil
 	})
-	type cause struct{ by, why string }
-	var causes []cause
-	missing := map[cause][]words.Said{}
+	var missing missingPlugins
 	for _, plugin := range p.on {
 		if faults[plugin.id] || loaded[plugin.id] {
 			continue
 		}
 		market := claudeMarketOf(plugin.id)
-		c := cause{by: plugin.by}
+		c := pluginCause{by: plugin.by}
 		switch failed := p.failed[market]; {
 		case !stated:
 		case failed != "":
-			c.why = "the marketplace " + claudeOneLine(market) + " could not be fetched: " + claudeOneLine(failed)
+			c.why = marketUnfetched(market, failed)
 		case plugin.unknown:
-			c.why = "no settings that count here add the marketplace " + claudeOneLine(market) +
+			c.why = "no settings that count here add the marketplace " + pluginWords(market) +
 				" (a folder's own do only where Claude Code trusts it)"
 		default:
 			c.why = "Claude Code does not say why"
 		}
-		if missing[c] == nil {
-			causes = append(causes, c)
-		}
-		missing[c] = append(missing[c], words.Said(claudeOneLine(plugin.id)))
+		missing.add(plugin.id, c)
 	}
-	for _, c := range causes {
-		noun := "plugin"
-		if len(missing[c]) > 1 {
-			noun = "plugins"
-		}
-		named := fmt.Sprintf("the %s %s, which %s switches on, ", noun, words.AndMore(missing[c], 3), claudeOneLine(c.by))
+	return fewPluginNotes(append(notes, missing.notes(func(_ int, why string) string {
 		if !stated {
-			notes = append(notes, named+"may not have loaded: Claude Code does not say which it started with")
-			continue
+			return "may not have loaded: Claude Code does not say which it started with"
 		}
-		notes = append(notes, named+"did not load: "+c.why)
-	}
-	if left := len(notes) - claudePluginNotesMax; left > 0 {
-		notes = append(notes[:claudePluginNotesMax], words.Count(left, "more note", "more notes")+" like these left out here")
-	}
-	return notes
+		return "did not load: " + why
+	})...))
 }
-
-// claudeOneLine is s, a box's own words, as a note says it: one line, redacted and cut.
-func claudeOneLine(s string) string { return firstLine(s, transcriptDetailLimit) }
 
 // claudeLoaded is each plugin an init event names among those it started with, by its id, and
 // whether the event states them: not where it has no list, or an entry of it no id, by which a

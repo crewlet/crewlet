@@ -146,7 +146,7 @@ func (p *Pages) Land(w http.ResponseWriter, r *http.Request) {
 		p.again(w, r, "it was used before")
 		return
 	}
-	then, err := t.leg.CameBack(ctx, r.URL.Query(), auth.AttributionOf(ctx))
+	then, err := t.leg.CameBack(ctx, r.URL.Query(), auth.AttributionOf(ctx), t.Session)
 	if err != nil {
 		p.failed(w, r, t, t.leg.App+" is not set up for "+t.leg.Agent, err)
 		return

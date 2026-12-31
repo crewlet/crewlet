@@ -87,6 +87,9 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	// replicated file whole, and this writes a checkpoint in it.
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
+	if err = running.unheld(); err != nil {
+		return Reanchored{}, err
+	}
 
 	wasRunning := s.haltApplier(name)
 	completed := false

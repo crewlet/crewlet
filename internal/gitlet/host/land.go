@@ -427,11 +427,12 @@ func (s *Server) land(ctx context.Context, l landing) (landed, error) {
 	// 10 WHOEVER PUSHES IS ASKED FOR ONCE MORE, as late as can be: their pack can have
 	// been hours in coming, and nothing lands of what a token began that has ended since.
 	if !attempt {
-		switch refusal, serr := auth.StillLetIn(ctx); {
-		case serr != nil:
-			return landed{}, unchecked(serr)
-		case refusal != "":
-			cmds = refuseRest(cmds, gitlet.RefusalNotPermitted, refusal)
+		switch ended := auth.StillLetIn(ctx); {
+		case ended == nil:
+		case ended.Refusal == nil:
+			return landed{}, unchecked(ended.Unsure)
+		default:
+			cmds = refuseRest(cmds, gitlet.RefusalNotPermitted, ended.Refusal.Detail)
 			result.outcome, result.refusal = types.AuditRefused, AuditRefusal(gitlet.RefusalNotPermitted)
 			return done(landed{Commands: cmds, Result: result}), nil
 		}

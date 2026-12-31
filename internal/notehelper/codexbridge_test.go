@@ -354,13 +354,16 @@ func TestTheBridgeCheckReadsEveryPageOfCodexsListing(t *testing.T) {
 	}
 }
 
-// codexFailed is Codex's error on a server whose handshake ended in what, as
-// 0.180.0 words it: the failure twice, the client's own type in each.
-func codexFailed(what string) string {
+// codexHandshake is Codex's error on a server whose handshake ended in what, as
+// 0.180.0 words it: the failure twice, the client's own type in each. And
+// codexFailed is one of its HTTP client's.
+func codexHandshake(what string) string {
 	one := "Send message error Transport [codex_rmcp_client::tool_list_changes::ToolListChanges<rmcp::transport::worker::" +
-		"WorkerTransport<StreamableHttpClientWorker>>] error: Client error: " + what + ", when send initialize request"
+		"WorkerTransport<StreamableHttpClientWorker>>] error: " + what + ", when send initialize request"
 	return "handshaking with MCP server failed: " + one + ": " + one
 }
+
+func codexFailed(what string) string { return codexHandshake("Client error: " + what) }
 
 // codexUnreached is [codexFailed] of a server at address that took no connection.
 func codexUnreached(address string) string {
@@ -368,12 +371,13 @@ func codexUnreached(address string) string {
 }
 
 // THE CHECK SAYS WHICH SERVER FAILED AND HOW, IN ITS OWN WORDS: that it gave no
-// answer in time, answered with an HTTP status, or could not be reached, told by
-// how Codex's error opens, with none of the error itself, and a form not known as
-// one that did not start.
+// answer in time, answered with an HTTP status, could not be reached, asks for a
+// sign-in, or is a program the system would not start, told by how Codex's error
+// opens, with nothing of the error but the system's word for that last one, and a
+// form not known as one that did not start.
 //
 // Mutation: hand Codex's error on, look for a kind past the error's opening, or
-// drop one of the three, and a row goes red.
+// drop one of the five, and a row goes red.
 func TestTheBridgeCheckSaysAServersFailureInItsOwnWords(t *testing.T) {
 	t.Parallel()
 	const placeholder = "placeholder-key"
@@ -384,8 +388,12 @@ func TestTheBridgeCheckSaysAServersFailureInItsOwnWords(t *testing.T) {
 			"it answered with HTTP 403"},
 		"silent":                 {"timed out handshaking with MCP server after 60s", "it gave no answer within 60s"},
 		"silent on its listing":  {"tools/list startup timed out after 1.5s", "it gave no answer within 1.5s"},
+		"silent, by what's left": {"timed out handshaking with MCP server after 1.999999129s", "it gave no answer within 2s"},
+		"silent, a short limit":  {"timed out handshaking with MCP server after 250ms", "it gave no answer within 0.25s"},
 		"a form not known":       {"worded anew: " + placeholder + ": unexpected server response: HTTP 500: ", "it did not start"},
-		"a command that is gone": {"No such file or directory (os error 2): " + placeholder, "it did not start"},
+		"a sign-in it asks for":  {codexHandshake("Auth required"), "it asks for a sign-in"},
+		"a command that is gone": {"No such file or directory (os error 2)", "its program could not be started: No such file or directory"},
+		"with more after it":     {"No such file or directory (os error 2): " + placeholder, "it did not start"},
 	} {
 		for _, server := range []string{"crewlet", "crewle"} {
 			t.Run(name+", "+server, func(t *testing.T) {

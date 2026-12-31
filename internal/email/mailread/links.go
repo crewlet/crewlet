@@ -2,15 +2,19 @@ package mailread
 
 import (
 	"cmp"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // maxHost is how long the name of a host may be (RFC 1035, section 2.3.4). A longer one
@@ -242,6 +246,7 @@ func (s *sheet) checkHosts(text string) {
 type link struct {
 	place int    // of its address in those of the message, or -1 where it leads nowhere
 	bare  string // the address as it is compared with the words of the link
+	read  string // and as a person reads it, with the name of a file that it leads to
 	host  string
 	site  string // the part of the host that one owner has
 	mixed string // the host, where it has letters of several alphabets
@@ -262,11 +267,14 @@ func (r *reader) linkTo(to target) *link {
 	if to.address == "" {
 		return l
 	}
-	address, _ := cleaned(to.address)
-	// Of both one byte more is kept than is used, by which it shows that something is
+	// Of both a letter more is kept than is used, by which it shows that something is
 	// missing: of the words of a link a line's length, and in the copy an address of maxLink.
-	l.bare = strings.Clone(textcut.Bytes(bare(address), maxLine+1))
-	address = strings.Clone(textcut.Bytes(strings.ReplaceAll(address, " ", "%20"), maxLink+1))
+	const most = maxLink + utf8.UTFMax
+	address := strings.Clone(textcut.Bytes(asked(textcut.Bytes(to.address, most)), most))
+	l.bare = strings.Clone(textcut.Bytes(bare(address), maxLine+utf8.UTFMax))
+	if l.read = l.bare; strings.Contains(l.bare, "%") {
+		l.read, _ = cleaned(unescaped(l.bare))
+	}
 	if name, err := idna.Punycode.ToUnicode(l.host); err == nil && isMixed(name) {
 		l.mixed = r.name(name, maxExample)
 	}
@@ -307,7 +315,7 @@ func (s *sheet) linkMark(to *link, words string) string {
 	all := strings.Fields(words)
 	for _, word := range all {
 		named := hostNamed(word, false)
-		if named == "" && len(all) == 1 && !strings.Contains(to.bare, word) { // or it is a file there
+		if named == "" && len(all) == 1 && !strings.Contains(to.read, word) { // or it is a file there
 			named = hostNamed(word, true)
 		}
 		if named != "" && to.host != "" && site(named) != to.site {
@@ -319,6 +327,24 @@ func (s *sheet) linkMark(to *link, words string) string {
 		return ""
 	}
 	return linkMark + strconv.Itoa(to.place) + markShut
+}
+
+// asked is an address as it stands in the copy. A sign that [cleaned] may take out, or shows as
+// another one, is written there as a browser asks for it (the URL standard, section 1.3), or the
+// copy would name an address that the link does not open.
+func asked(address string) string {
+	if plainASCII(address) {
+		return strings.ReplaceAll(address, " ", "%20")
+	}
+	var b strings.Builder
+	for _, c := range address {
+		if c != ' ' && unicode.IsPrint(c) && c != '\u2800' && !unseen.Is(c) && mailtext.Unmarked(c) == c {
+			b.WriteRune(c)
+		} else {
+			b.WriteString(url.PathEscape(string(c)))
+		}
+	}
+	return b.String()
 }
 
 // bare is an address without what does not change where it leads: how it begins, the case

@@ -48,7 +48,7 @@ func refusesCodexSetting(t *testing.T, req sandbox.RunRequest, setups []string, 
 // every provider, thread store or hook's state; judge a variable by the beginning of its name.
 func TestWhatALaunchGivesItsCodexRunNoSettingDecides(t *testing.T) {
 	t.Parallel()
-	const overrules, never = executorkeep.LeftOverrules, executorkeep.LeftNeverCarried
+	const overrules = executorkeep.LeftOverrules
 	const policy, set = "[shell_environment_policy]\n", "[shell_environment_policy.set]\n"
 	for why, settings := range map[executorkeep.LeftOutReason][]string{
 		overrules: {
@@ -71,12 +71,12 @@ func TestWhatALaunchGivesItsCodexRunNoSettingDecides(t *testing.T) {
 			set + `TEAM = "x"`, set + `CODEX_HOME = "/x"`, set + `PATH = "/x"`, set + `HOME = "/x"`, set + `TMPDIR = "/x"`,
 			set + `GIT_CONFIG_COUNT = "0"`, set + sandbox.GitURLVar + ` = "x"`,
 		},
-		never: {"[marketplaces.m]\nsource = \"https://example.com/m.git\"", "[plugins.\"p@m\"]\nenabled = true"},
 		"": {
 			`model = "gpt-5.6"`, `model_reasoning_effort = "low"`, `approval_policy = "on-request"`, `sandbox_mode = "read-only"`,
 			`developer_instructions = "Mine."`, `web_search = "disabled"`, `tool_output_token_limit = 100`, `model = 5`, `made = "up"`,
 			"[model_providers.mine]\nname = \"x\"", "[experimental_thread_store]\ntype = \"local\"", "[profiles.mine]\nmodel = \"x\"",
 			"[mcp_servers.docs]\ncommand = \"x\"", "[mcp_servers.docs]\nrequired = false", "[mcp_servers.tracker]\ncommand = \"x\"",
+			"[marketplaces.m]\nsource = \"https://example.com/m.git\"", "[plugins.\"p@m\"]\nenabled = true", "[features]\nplugins = false",
 			"[features]\nhooks = true", "[features]\nshell_tool = false", "[features.code_mode]\nenabled = true",
 			"[features]\ncode_mode_only_strict_3p_tools = false", "[features.code_mode]\nexcluded_tool_namespaces = [\"mcp__crewlet\"]",
 			"[hooks.state.\"${BOX_HOME}/.codex/hooks.json:stop:0:0\"]\nenabled = false",
@@ -289,14 +289,15 @@ func TestCodexIsAskedOfTheSeatsSettingsInAHomeOfTheirOwn(t *testing.T) {
 }
 
 // WHAT A CODEX RUN SETS IN ITS HOME IS SET IN THE SEAT'S LATER RUNS, over what the box's setup sets there, a
-// setting at a time: a server `codex mcp add` adds, a hook beside the setup's, its value in the place of the
-// setup's, a path in its home at that box's. The set holds the seat's alone, the setup's file is as it was in
-// a kept box, and a run that changes none changes nothing. ONE THAT IS NOT KEPT COSTS THE SEAT NOTHING ELSE,
-// each named for why: what decides a launch, what Codex can't read, what holds a secret however TOML spells it,
-// a plugin's, whose files are fetched, and one of the setup's it takes out.
+// setting at a time: a server `codex mcp add` adds, a plugin it installs with the marketplace it comes from, a
+// hook beside the setup's, its value in the place of the setup's, a path in its home at that box's. The set holds
+// the seat's alone, the setup's file is as it was in a kept box, and a run that changes none changes nothing. ONE
+// THAT IS NOT KEPT COSTS THE SEAT NOTHING ELSE, each named for why: what decides a launch, what Codex can't read,
+// what holds a secret however TOML spells it, and one of the setup's it takes out.
 //
-// Mutations, each red: keep no config.toml; lay the seat's in the place of the setup's file; keep the setup's
-// with the seat's; leave the whole file out for one of them; look for a secret in the text as it stands alone.
+// Mutations, each red: keep no config.toml; keep no plugin's settings; lay the seat's in the place of the setup's
+// file; keep the setup's with the seat's; leave the whole file out for one of them; look for a secret in the text
+// as it stands alone.
 func TestWhatACodexRunSetsInItsHomeIsSetInTheSeatsLaterRuns(t *testing.T) {
 	t.Parallel()
 	const setups = "# the image's\nmodel = \"setups\"\nspare = true\n\n[[hooks.Stop]]\nhooks = [{ type = \"command\", command = \"setups\" }]\n"
@@ -312,16 +313,18 @@ func TestWhatACodexRunSetsInItsHomeIsSetInTheSeatsLaterRuns(t *testing.T) {
 	put(t, home, codexConfigStored, "model = \"runs\"\nweb_search = \"nonsense\"\n\n[features]\nhooks = false\ngoals = true\n\n"+
 		"[[hooks.Stop]]\nhooks = [{ type = \"command\", command = \"setups\" }, { type = \"command\", command = \""+home+"/runs.sh\" }]\n\n"+
 		"[mcp_servers.docs]\nurl = \"https://example.com/mcp\"\n\n[mcp_servers.keyed]\ncommand = \"x\"\n"+
-		"env = { LEVEL = 'nine\"tails\\of\tthe-cat' }\n\n[plugins.\"p@m\"]\nenabled = true\n")
+		"env = { LEVEL = 'nine\"tails\\of\tthe-cat' }\n\n[marketplaces.m]\nsource_type = \"git\"\nsource = \"https://example.com/m.git\"\n\n"+
+		"[plugins.\"p@m\"]\nenabled = true\n")
 	got, left := taken(t, r, box, secret)
 	const seats = "model = \"runs\"\n\n[features]\ngoals = true\n\n[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ncommand = \"${BOX_HOME}/runs.sh\"\n" +
-		"type = \"command\"\n\n[mcp_servers.docs]\nurl = \"https://example.com/mcp\"\n"
+		"type = \"command\"\n\n[marketplaces.m]\nsource = \"https://example.com/m.git\"\nsource_type = \"git\"\n\n" +
+		"[mcp_servers.docs]\nurl = \"https://example.com/mcp\"\n\n[plugins.\"p@m\"]\nenabled = true\n"
 	stored := keptAfter(t, r, "", got)
 	if stored != seats || len(got) != 1 {
 		t.Errorf("of the run's settings the set keeps\n%s\nwant\n%s", stored, seats)
 	}
 	if said, want := leftSettings(t, r, left), []string{"features.hooks overrules_launch", "mcp_servers.keyed holds_secret",
-		"plugins.p:m never_carried", "spare delivered", "web_search invalid"}; !slices.Equal(said, want) {
+		"spare delivered", "web_search invalid"}; !slices.Equal(said, want) {
 		t.Errorf("left out are %q, want %q", said, want)
 	}
 
@@ -343,7 +346,7 @@ func TestWhatACodexRunSetsInItsHomeIsSetInTheSeatsLaterRuns(t *testing.T) {
 	put(t, home, codexConfigStored, "model = \"runs\"\n[features]\ngoals = true\n")
 	got, left = taken(t, r, box)
 	if now := keptAfter(t, r, stored, got); now != "model = \"runs\"\n\n[features]\ngoals = true\n" || !left.Empty() {
-		t.Errorf("without the hook and the server the run took out, the set keeps\n%s\nand %+v is left out", now, left)
+		t.Errorf("without the hook, the server and the plugin the run took out, the set keeps\n%s\nand %+v is left out", now, left)
 	}
 }
 

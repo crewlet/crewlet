@@ -3413,7 +3413,7 @@ Where an app sends a person's browser back to from a trip that `POST /setup/inte
 Both take `state`, which the engine sealed under the fleet's keyring for one person, agent, connection and trip. It is good once, for ten minutes, and while the [session stands that they set out in](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it). That it was handed out and that it was used are in the [coordination store](../concepts/coordination.md#what-the-fleet-shares), so any node takes back whom another sent out. What came back in the address is as good as a password for a while, so it is neither logged nor shown.
 
 - **`/trips/{connection}/go`** has the module's program say where to go, and sends the browser on: `303` to an address, or a page with a form that their own browser sends, by itself as it is first opened. The address is at one of the module's hosts or of its vendor's pages, or it is no answer. It uses nothing up.
-- **`/trips/{connection}`** uses the state up, then has the program see to what the app added to the address. The secrets it brings are sealed before it reads on, and whatever a trip that it refuses replaced is put back. The agent's account is then looked at again. Closing the tab stops none of it. It answers `303`, to the trip that follows where the program names one, else to the agent's row.
+- **`/trips/{connection}`** uses the state up, then has the program see to what the app added to the address. The secrets it brings are sealed before it reads on. Whatever they replaced is put back where the program refuses the trip, unless somebody has written it anew since. The agent's account is then looked at again. Closing the tab stops none of it. It answers `303`, to the trip that follows where the program names one, else to the agent's row.
 
 Either answers a page where it goes no further:
 
@@ -10035,12 +10035,13 @@ It is `202` where something changed: [the settings' `fleet`](#the-settings-there
 |---|---|---|
 | `400` | `invalid_query`, `invalid_body`, `bad_if_match` | The request doesn't say what to change: `detail` says what is wrong with it |
 | `400` | `validation_error` | A setting doesn't take that. `problems` has each, [as for the company's configuration](#refusals-carry-located-problems) |
+| `401` | `invalid_token` | You were [signed out](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it) before it could be made, so it wasn't |
 | `409` | `fleet_settings_node` | Each node has its own of the `settings` named here: [change it there](#changing-a-nodes-settings) |
 | `409` | `fleet_settings_needed` | The `nodes` named here go by more copies than that |
 | `412` | `version_moved` | Somebody changed them since the `fleet.tag` that `If-Match` names |
 | `413` | `body_too_large` | The body is over 256 KiB |
 | `415` | `unsupported_patch_media_type` | The body is another kind of patch |
-| `503` | `unavailable` | The store that keeps them, or where the files are, gave no answer: `detail` says whether the change may have been made |
+| `503` | `unavailable` | The store that keeps them, or where the files are, gave no answer, or nobody can tell whether you are still signed in: `detail` says whether the change may have been made |
 | `500` | `fleet_settings_failed` | Anything else |
 
 ### A node's settings
@@ -11341,8 +11342,9 @@ It is `202` once the files go on without the store, which [`GET /fleet/settings`
 |---|---|---|
 | `400` | `invalid_query` | No store is named |
 | `400` | `confirm_required` | `?confirm=` does not repeat it |
+| `401` | `invalid_token` | You were [signed out](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it) before it could be done, so it wasn't |
 | `409` | `object_store_not_left` | The files aren't on their way out of it: `detail` says where they are |
-| `503` | `unavailable` | Where the files are can't be read, or changed each time: nothing was done. Or the store that keeps it gave no answer, and `detail` says that it may have been given up: read `GET /fleet/settings` first |
+| `503` | `unavailable` | Where the files are can't be read, or changed each time, or nobody can tell whether you are still signed in: nothing was done. Or the store that keeps it gave no answer, and `detail` says that it may have been given up: read `GET /fleet/settings` first |
 | `500` | `fleet_settings_failed` | Anything else |
 
 ### `GET /backups`

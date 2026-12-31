@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -346,7 +347,7 @@ func TestTheFloorOfALogAPeerReanchoredIsLogStoppedsToJudge(t *testing.T) {
 	// NO HEARTBEAT JUDGES THE VERDICT, which no register row stands behind.
 	r.state.publishing.Lock()
 	defer r.state.publishing.Unlock()
-	if err := r.fleet.PutFloor(ctx, coord.TrimFloor{Domain: name, Generation: at.Generation + 1,
+	if err := coordtest.SetFloor(ctx, r.fleet, coord.TrimFloor{Domain: name, Generation: at.Generation + 1,
 		RemovedFrom: running.runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-b"}); err != nil {
 		t.Fatalf("publish a floor at the peer's generation: %v", err)
 	}

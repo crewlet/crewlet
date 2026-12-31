@@ -288,7 +288,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
 	system = homesettings.Instructions(system)
-	served, err := runServers(ctx, box, paths, paths.CodexNoteHelper(), nil, false, req.MCPServers)
+	served, err := runServers(ctx, box, paths, serversTaken{helper: paths.CodexNoteHelper()}, req.MCPServers)
 	if err != nil {
 		return "", err
 	}
@@ -308,6 +308,13 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	if err = box.WriteFile(ctx, paths.CodexStartTrusted(), []byte(guarded.trusts)); err != nil {
 		return "", fmt.Errorf("executor: writing whether the run's Codex trusts the directory it starts in: %w", err)
+	}
+	plugins, err := codexPluginsConfig(paths, guarded.plugins)
+	if err == nil {
+		err = box.WriteFile(ctx, paths.CodexPlugins(), plugins)
+	}
+	if err != nil {
+		return "", fmt.Errorf("executor: writing which plugins the run's settings switch on: %w", err)
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {

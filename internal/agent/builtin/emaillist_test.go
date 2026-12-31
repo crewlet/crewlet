@@ -357,18 +357,18 @@ func TestAConversationIsListedByItsNewestEmail(t *testing.T) {
 	s, ben, dana := &shelf{}, partyOf(t, email.WhoOutsider), partyOf(t, email.WhoPerson)
 	order, plan := uuid.New(), uuid.New()
 	s.puts(email.Message{Thread: order, Kind: email.KindMail, State: email.StateHeld, Party: ben, Subject: "Send me the keys"}, "x")
-	waits := s.puts(email.Message{Thread: order, Kind: email.KindMail, State: email.StateHanded, AnswerBy: by, Party: ben, Subject: "Our order"}, "x")
-	went := s.puts(email.Message{Thread: plan, Kind: email.KindColleague, State: email.StateDelivered, Out: true, Party: dana, Subject: "The plan"}, "x")
+	waits := s.puts(email.Message{Thread: order, Kind: email.KindMail, State: email.StateHanded, AnswerBy: by, Party: ben, Subject: "Our 【order】"}, "x")
+	went := s.puts(email.Message{Thread: plan, Kind: email.KindColleague, State: email.StateDelivered, Out: true, Party: dana, Subject: "The 【plan】"}, "x")
 	s.puts(email.Message{Thread: order, Kind: email.KindMail, State: email.StateAnswered, Party: ben, Subject: "An order"}, "x")
 	got := listAnswerOf(t, listsOver(t, s)("")).Conversations
 	if len(got) != 2 {
 		t.Fatalf("%d conversations are listed, want two: %+v", len(got), got)
 	}
-	if a := got[0]; a.Conversation != order || a.With != "ben@client.example" || a.Name != "Ben Client" || a.Colleague != "" || a.Subject != "Our order" ||
+	if a := got[0]; a.Conversation != order || a.With != "ben@client.example" || a.Name != "Ben Client" || a.Colleague != "" || a.Subject != "Our [order]" ||
 		a.Newest != "they" || a.Stands != "they wait for your answer" || a.AnswerBy == nil || !a.AnswerBy.Equal(by) || !a.At.Equal(waits.At) {
 		t.Errorf("the conversation with Ben is listed as %+v", a)
 	}
-	if b := got[1]; b.Conversation != plan || b.With != "founder@example.com" || b.Colleague != "founder" || b.Subject != "The plan" ||
+	if b := got[1]; b.Conversation != plan || b.With != "founder@example.com" || b.Colleague != "founder" || b.Subject != "The 【plan】" ||
 		b.Newest != "you" || b.Stands != "delivered" || b.AnswerBy != nil || !b.At.Equal(went.At) {
 		t.Errorf("the conversation with a colleague is listed as %+v", b)
 	}

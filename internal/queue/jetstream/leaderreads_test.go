@@ -669,14 +669,15 @@ func heldBefore(t *testing.T, q *Queue, held *jsapitest.Held, subject string) in
 // A RECORD READ BY ITS POSITION ACROSS A LINK IS GIVEN ITS RECORD'S ARRIVAL,
 // and a subject's newest, which a writer waits on, is not.
 //
-// Both replies carry a whole record, base64-encoded, as large as the log's
+// The reply carries a whole record, base64-encoded, as large as the log's
 // largest, and across a link a re-ask sent while the first reply crosses puts
 // the record on the link again, ahead of the node's lease renewals. So a read
 // by position is presumed lost only once its largest reply could have arrived
 // (for this log's mebibyte, past any deadline here), or once the leader answers
 // what was asked behind it ([jsprovision.Timing.Crossing]), which it never does
 // here. The last-sequence read is on every create's path and must be asked again
-// in seconds after an election, so it keeps the read term.
+// in seconds after an election: it reads headers, after the leader's index, which
+// keeps the read term.
 func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 	t.Parallel()
 	spec := probeDomain()
@@ -699,30 +700,34 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		read     func(context.Context) error
+		first    string // what it asks first, whose count it is; nothing else is answered either
 		min, max int
 	}{
 		{"a record by its position", func(ctx context.Context) error {
 			_, _, _, _, err := log.At(ctx, 1)
 			return err
-		}, 1, 1},
+		}, jsapitest.MsgGet(spec.Name), 1, 1},
 		// AT NONE, TWO AND FOUR SECONDS: the third half a second inside the
 		// wait, which a timer the load delays may miss.
 		{"a subject's newest record", func(ctx context.Context) error {
 			_, _, err := log.LastSeq(ctx, subject)
 			return err
-		}, 2, 3},
+		}, jsapitest.StreamInfo(spec.Name), 2, 3},
 	} {
-		held := jsapitest.Hold(t, ns, jsapitest.MsgGet(spec.Name), nats.Token(leaderReadsToken))
-		silent := jsapitest.Hold(t, ns, jsapitest.StreamInfo(spec.Name), nats.Token(leaderReadsToken))
+		held := map[string]*jsapitest.Held{}
+		for _, subject := range []string{jsapitest.MsgGet(spec.Name), jsapitest.StreamInfo(spec.Name)} {
+			held[subject] = jsapitest.Hold(t, ns, subject, nats.Token(leaderReadsToken))
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
 		err := c.read(ctx)
 		cancel()
-		held.Release()
-		silent.Release()
+		for _, h := range held {
+			h.Release()
+		}
 		if !jsprovision.Unanswered(context.Background(), err) {
 			t.Errorf("%s nobody answered ended with %v, not as a read nobody answered", c.name, err)
 		}
-		if n := held.Count(); n < c.min || n > c.max {
+		if n := held[c.first].Count(); n < c.min || n > c.max {
 			t.Errorf("%s across a link was asked %d times in %v, want %d to %d", c.name, n, wait,
 				c.min, c.max)
 		}
@@ -755,7 +760,7 @@ func TestALookAtTheNewestRecordPilesUpNoReplies(t *testing.T) {
 	const past = 3*(jsprovision.ReadTerm+jsprovision.ReAsk) + jsprovision.ReadTerm
 	ctx, cancel := context.WithTimeout(t.Context(), past)
 	defer cancel()
-	if _, _, err = log.LastSeq(ctx, subject); !jsprovision.Unanswered(context.Background(), err) {
+	if _, _, err = log.lastByWord(ctx, subject); !jsprovision.Unanswered(context.Background(), err) {
 		t.Fatalf("a look nobody answered said %v, want its silence", err)
 	}
 	if n := held.Count(); n < 2 || n > 3 {

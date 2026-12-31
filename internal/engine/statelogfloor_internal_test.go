@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/emaildomain"
@@ -159,7 +160,7 @@ func TestANodeBelowThePublishedFloorRefusesToServe(t *testing.T) {
 	at := running.runner.Committed()
 	publish := func(floor uint64) {
 		t.Helper()
-		if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+		if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{
 			Domain: worklet.Domain{}.Name(), Generation: at.Generation,
 			TrimTo: floor, Floor: floor, At: time.Now().UTC(), By: "peer",
 			RemovedFrom: running.runner.StreamCreatedAt(),
@@ -649,7 +650,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	}
 	floor := func(r *runningLog, f uint64) {
 		t.Helper()
-		if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+		if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{
 			Domain: r.domain.Name(), Generation: r.runner.Committed().Generation,
 			TrimTo: f, Floor: f, At: time.Now().UTC(), By: "peer",
 			RemovedFrom: r.runner.StreamCreatedAt(),
@@ -800,7 +801,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 
 	// A FLOOR OF A LATER GENERATION THAN ANY ON THE LOG, whose record the trim took, says the same as
 	// the row of a node that stands there. Mutation: take it for a read that failed.
-	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(),
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{Domain: running.domain.Name(),
 		Generation: at.Generation + 1, TrimTo: 1, Floor: 1, At: time.Now().UTC(), By: "peer",
 		RemovedFrom: running.runner.StreamCreatedAt()}); err != nil {
 		t.Fatal(err)
@@ -895,7 +896,7 @@ func TestAWriteFenceReadsTheFloorAtTheGenerationItNames(t *testing.T) {
 	fleet := coordmem.NewFleet()
 	s := &stateLog{fleet: fleet}
 	const generation = 4
-	if err := fleet.PutFloor(t.Context(), coord.TrimFloor{
+	if err := coordtest.SetFloor(t.Context(), fleet, coord.TrimFloor{
 		Domain: worklet.Domain{}.Name(), Generation: generation, TrimTo: 700,
 		Floor: 700, At: time.Now().UTC(), By: "peer",
 	}); err != nil {
@@ -1054,7 +1055,7 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 	}
 
 	at := artefact.Domains[tracker]
-	if err := s.fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: tracker, Generation: at.Generation + 1,
+	if err := coordtest.SetFloor(t.Context(), s.fleet, coord.TrimFloor{Domain: tracker, Generation: at.Generation + 1,
 		TrimTo: 1, Floor: 1, RemovedFrom: at.StreamCreatedAt, At: time.Now().UTC(), By: "node-gone"}); err != nil {
 		t.Fatalf("publish the floor an evicted peer left: %v", err)
 	}
@@ -1317,7 +1318,7 @@ func TestTheWiredWriteFencesRefuseOnThePublishedFloorAlone(t *testing.T) {
 		}
 		publish := func(floor uint64) {
 			t.Helper()
-			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+			if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{
 				Domain: tc.domain, Generation: at.Generation,
 				TrimTo: floor, Floor: floor, At: time.Now().UTC(), By: "peer",
 				RemovedFrom: running.runner.StreamCreatedAt(),
@@ -1356,7 +1357,7 @@ func TestOneDomainsUnreadableFloorRefusesThatDomainAlone(t *testing.T) {
 	t.Parallel()
 	const generation = 1
 	fleet := &oneFloorUnread{fleetRegister: coordmem.NewFleet(), domain: doclet.Domain{}.Name()}
-	if err := fleet.PutFloor(t.Context(), coord.TrimFloor{
+	if err := coordtest.SetFloor(t.Context(), fleet, coord.TrimFloor{
 		Domain: trackerName, Generation: generation, TrimTo: 500, Floor: 500,
 		At: time.Now().UTC(), By: "peer",
 	}); err != nil {
@@ -1429,7 +1430,7 @@ func TestATrimDropsAFloorPastTheEndOfALogEachNodeReanchors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days, Generation: gen, Floor: stats.LastSeq + 900,
+			if err := coordtest.SetFloor(t.Context(), fleet, coord.TrimFloor{Domain: days, Generation: gen, Floor: stats.LastSeq + 900,
 				Removed: stats.LastSeq + 900, RemovedFrom: stats.CreatedAt.UTC(),
 				At: time.Now().UTC(), By: "node-gone"}); err != nil {
 				t.Fatal(err)

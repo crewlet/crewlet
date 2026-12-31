@@ -66,6 +66,11 @@ func (e *Engine) AdoptOwnSnapshot(ctx context.Context, req OwnSnapshotRequest) (
 	}
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
+	for _, each := range s.running() { // it replaces the rows of them all
+		if err = each.unheld(); err != nil {
+			return OwnSnapshot{}, err
+		}
+	}
 	s.haltAppliers()
 	replaced := false
 	defer func() {

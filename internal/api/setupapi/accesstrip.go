@@ -169,8 +169,8 @@ func (s *Service) leg(ctx context.Context, t trips.Trip) (trips.Leg, error) {
 		},
 		// FOR AN AGENT THAT IS OFF BY NOW AS WELL, or whose integration is being
 		// disconnected: what they made for it is recorded, so that it can be taken away.
-		CameBack: func(ctx context.Context, query url.Values, by iam.Actor) (string, error) {
-			landed, err := s.access.CameBack(ctx, q, t, query, by)
+		CameBack: func(ctx context.Context, query url.Values, by iam.Actor, session string) (string, error) {
+			landed, err := s.access.CameBack(ctx, q, t, query, by, session)
 			s.startSync(ctx, AccessSync{
 				Kind: kind, By: by, Handles: []string{t.Agent}, AfterSave: true,
 				Asks: []SeatAsk{{Handle: t.Agent, Lane: seataccess.Lane(kind), Ask: seataccess.Ask{Back: true, Brought: landed.Brought}}},

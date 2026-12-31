@@ -145,15 +145,15 @@ at %[2]s || { echo "crewlet: this box runs Codex $v; the codex runner drives %[1
 // codexScript is a Codex run's script ([Codex.Script]): the end protocol
 // (end.go); the release, refused below [codexFloor]; the session settled, its
 // configuration installed ([codexSessionGate], [codexFreshRoutes]) and
-// recorded; the app-server on [Paths.CodexSocket], its output off the stream,
-// signed in with the entry's key where it has one ([codexSignIn]); the note
-// helper beside it where the run is wired to its notes; a watcher writing the
-// thread `exec --json` reports to [Paths.CodexThread], reported
-// ([reportSession]); `exec --remote`, held open until its sub-agents are done
-// ([codexRun]), under the end protocol, and their count ([codexSettledLine]);
-// the helper and server stopped; then the rollout lines the run appended, of
-// the kinds the result reads ([codexRolloutEvent]), and the session packed
-// ([codexCapture]). Codex is the script's child, never PID 1: no reaper.
+// recorded; the run's plugins there ([codexPluginsBring]); the app-server on
+// [Paths.CodexSocket], its output off the stream, signed in with the entry's key
+// where it has one ([codexSignIn]); the note helper beside it where the run is
+// wired to its notes; a watcher writing the thread `exec --json` reports to
+// [Paths.CodexThread], reported ([reportSession]); `exec --remote`, held open
+// until its sub-agents are done ([codexRun]), under the end protocol, and their
+// count ([codexSettledLine]); the helper and server stopped; then the rollout
+// lines the run appended, of the kinds the result reads ([codexRolloutEvent]), and
+// the session packed ([codexCapture]). Codex is its child, never PID 1: no reaper.
 func codexScript(req sandbox.RunRequest, session Session, paths Paths, times codexTimes) string {
 	q := shellword.Quote
 	stream := q(paths.Result())
@@ -183,12 +183,13 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// THEN THE HOME'S OWN BACK, once the server is gone.
 	line(`stop() { %s; end "$gpid"; end "$hpid"; end "$apid" again; gpid= hpid= apid=; rm -f %s; cput; }`,
 		strings.TrimSpace(unwatch), sock)
-	// THE THREAD, off the stream's first line past [recordsDueMark], the one
-	// `exec --json` prints as the server starts the thread, before its turn:
+	// THE THREAD, off the stream's first line past the script's own
+	// ([recordsDueMark], [codexPluginsSaid]), the one `exec --json` prints as the
+	// server starts the thread, before its turn:
 	// written for the helper and reported for collection, with where the run
 	// began in its rollout ([Paths.CodexRunStart]). Whole lines only: the
 	// pattern ends the line.
-	line(`thread() { t=$(head -n 2 %s 2> /dev/null | sed -n 's/^{"type": *"thread.started", *"thread_id": *"\([0-9A-Za-z-]*\)"}$/\1/p'); [ -n "$t" ] || return 1; tid=$t; printf '%%s %%s\n' "$tid" "$before" > %s && mv -f %s %s && printf '%%s\n' "$tid" > %s && mv -f %s %s && %s; }`,
+	line(`thread() { t=$(head -n 3 %s 2> /dev/null | sed -n 's/^{"type": *"thread.started", *"thread_id": *"\([0-9A-Za-z-]*\)"}$/\1/p'); [ -n "$t" ] || return 1; tid=$t; printf '%%s %%s\n' "$tid" "$before" > %s && mv -f %s %s && printf '%%s\n' "$tid" > %s && mv -f %s %s && %s; }`,
 		stream, runStartNext, runStartNext, runStart, threadNext, threadNext, thread, reportSession(paths, "tid"))
 	b.WriteString(codexFinish(paths))
 	b.WriteString(codexAborted(paths))
@@ -264,6 +265,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`mt=$(cat %s); tv=$(cat %s)`, q(paths.CodexMemoryPin()), q(paths.CodexStartTrusted()))
 	b.WriteString(serversReady(paths, paths.CodexNoteHelper(), req.MCPServers))
 	line(`set -- %s ${mt:+-c "$mt"} ${tv:+-c "$tv"} ${rl:+-c "$rl"} ${lf:+-c "$lf"} ${pn:+-c "$pn" -c "$pb"}`, strings.Join(codexPosture(req), " "))
+	b.WriteString(codexPluginsBring(paths))
 	b.WriteString(codexHooksAsk(h.skipped(), times.listen))
 	line(`RUST_LOG="${RUST_LOG:-error},%s,%s" LOG_FORMAT=json codex app-server --listen %s "$@" ${hk:+-c "$hp"} ${hj:+-c "$hj"} ${hs:+-c "$hs"} < /dev/null > %s 2>&1 &`,
 		codexFrameLog, codexRetryLog, q("unix://"+paths.CodexSocket()), serverLog)
@@ -312,6 +314,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	b.WriteString(codexMemoriesConfig(paths, times.memory))
 	b.WriteString(codexRun(paths, req.Limits.MaxTurns, req.Hold != "", times.memory))
 	b.WriteString(recordsDue())
+	b.WriteString(codexPluginsSaid)
 	b.WriteString(launchHarness(`codexrun "$@"`, paths))
 	// The guard first, so a helper stopped below is never taken for lost.
 	line(`end "$gpid"; gpid=`)
@@ -967,7 +970,7 @@ func (Codex) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperJoined(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexHanded(), p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
-		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexStartTrusted(), p.CodexLogHandedBack(),
+		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexStartTrusted(), p.CodexPlugins(), p.CodexLogHandedBack(),
 		p.CodexServerLog(), p.CodexGuardConfig(), p.codexAskedConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
 		p.CodexStartAsked(), p.CodexStartLeased(), p.CodexStartDocs(),
 		// Where the last run began is the next run's to write once it knows its

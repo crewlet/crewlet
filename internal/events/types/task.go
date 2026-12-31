@@ -144,6 +144,11 @@ type Asked struct {
 	Freed bool `json:"freed,omitempty"` //wiregate:absent-is-false one that says nothing takes nobody's word along
 }
 
+// MaxTurnAsked bounds each text of a [TurnAsked], which every part of the turn carries: as
+// much as the longest chat message has (chatlet.MaxBody), and the first and the last of what
+// is longer. Here for whoever counts what a turn holds of its wake, too (notify.MaxWakeText).
+const MaxTurnAsked = 32 << 10
+
 // TurnAsked is what a turn was asked as that turn has it: Asked, which a follow-up
 // takes along, and what counts in the turn alone.
 type TurnAsked struct {

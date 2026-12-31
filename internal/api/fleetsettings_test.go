@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -274,6 +276,13 @@ func TestAskCrewletsChangeForTheWholeFleetIsDrawnFromItsCheck(t *testing.T) {
 	}
 }
 
+// signedOut and seatGone are what whoever asked for a change may be refused with by the time that it could be made.
+var (
+	signedOut = &auth.Refusal{Status: http.StatusUnauthorized, Code: httpjson.CodeInvalidToken,
+		Detail: "the sign-in that this was sent with has ended meanwhile"}
+	seatGone = &auth.Refusal{Status: http.StatusForbidden, Code: httpjson.CodeSeatUnavailable, Detail: "the company holds no such seat"}
+)
+
 // EVERY REFUSAL OF A CHANGE FOR THE WHOLE FLEET SENDS A PERSON SOMEWHERE OF ITS OWN, and says which settings or nodes it is
 // about. A write that nobody answered isn't said to have failed, here or on the record: it may have been made. Of one that
 // wasn't made the record has the settings it names, and never what it asked for.
@@ -310,6 +319,10 @@ func TestEveryRefusalOfAChangeForTheWholeFleetIsAnsweredAsItIs(t *testing.T) {
 			"nothing was changed", nil, types.AuditRefused},
 		{fmt.Errorf("%w: %w", engine.ErrFleetSettingsUnanswered, noLeader), http.StatusServiceUnavailable, "unavailable",
 			"may have been made", nil, types.AuditUnknown},
+		{&auth.Ended{Refusal: signedOut}, http.StatusUnauthorized, "invalid_token", "has ended meanwhile", nil, types.AuditRefused},
+		{&auth.Ended{Refusal: seatGone}, http.StatusForbidden, "seat_unavailable", "holds no such seat", nil, types.AuditRefused},
+		{&auth.Ended{Unsure: noLeader}, http.StatusServiceUnavailable, "unavailable",
+			"still signed in can't be read now", nil, types.AuditRefused},
 		{errors.New("the disk is full"), http.StatusInternalServerError, "fleet_settings_failed", "The disk is full", nil, types.AuditFailed},
 	} {
 		seam.refuses = tc.err
