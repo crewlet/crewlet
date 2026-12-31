@@ -23,8 +23,15 @@ type officeFile struct {
 	parts map[string]*zip.File
 	main  string      // the part that a program begins with
 	uses  *officeUses // and what that one uses
-	theme map[string]color
+	theme *officeTheme
 	err   error // why no more of it is read
+}
+
+// officeTheme is what the parts of a file can name instead of saying it: colors, and fills.
+type officeTheme struct {
+	colors map[string]color
+	plain  map[int]bool // the numbers of the fills that are nothing but the color which they are given
+	texts  bool         // whether it says itself how the letters in shapes look
 }
 
 // showOffice writes what stands in such a file, and says how much of it that is. Which program
@@ -94,7 +101,7 @@ func (r *reader) openOffice(data []byte) (*officeFile, error) {
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		return nil, unreadBroken
 	}
-	o := &officeFile{r: r, parts: map[string]*zip.File{}, theme: map[string]color{"lt1": white, "dk1": black}}
+	o := &officeFile{r: r, parts: map[string]*zip.File{}}
 	for _, f := range z.File {
 		name := partName("", "/"+f.Name)
 		if o.parts[name] != nil {
@@ -107,7 +114,7 @@ func (r *reader) openOffice(data []byte) (*officeFile, error) {
 		return nil, unreadBroken
 	}
 	o.uses = o.usesOf(o.main)
-	o.readTheme(o.uses.first("theme"))
+	o.theme = o.readTheme(o.uses.first("theme"))
 	return o, nil
 }
 
@@ -168,30 +175,54 @@ func (o *officeFile) usesOf(part string) *officeUses {
 	return uses
 }
 
-// readTheme reads the colors that a file has names for.
-func (o *officeFile) readTheme(part string) {
-	name, inside := "", false
+// readTheme reads a theme. One that is not there has white for light and black for dark.
+func (o *officeFile) readTheme(part string) *officeTheme {
+	t := &officeTheme{colors: map[string]color{"lt1": white, "dk1": black}, plain: map[int]bool{}}
 	o.read(part, func(x *officeXML) {
 		var look func(e *officeTag)
 		look = func(e *officeTag) {
-			switch {
-			case e.name == "a:srgbClr" || e.name == "a:sysClr":
-				if c, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok && inside {
-					o.theme[name] = c
+			switch e.name {
+			case "a:theme", "a:themeElements", "a:fmtScheme":
+				x.each(look)
+			case "a:clrScheme":
+				x.each(func(e *officeTag) {
+					c := pattern
+					x.each(func(e *officeTag) {
+						if own, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok && (e.name == "a:srgbClr" || e.name == "a:sysClr") {
+							c = own
+						}
+						x.each(func(*officeTag) { c = pattern }) // a shade of it
+					})
+					o.r.spend(workKept)
+					t.colors[strings.TrimPrefix(e.name, "a:")] = c
+				})
+			case "a:fillStyleLst", "a:bgFillStyleLst":
+				number := 0
+				if e.name == "a:bgFillStyleLst" {
+					number = 1000 // which is where the format counts on from for a background
 				}
-			case e.name == "a:theme" || e.name == "a:themeElements":
-				x.each(look)
-			case e.name == "a:clrScheme":
-				inside = true
-				x.each(look)
-				inside = false
-			case inside:
-				name = strings.TrimPrefix(e.name, "a:")
-				x.each(look)
+				x.each(func(fill *officeTag) {
+					number++
+					x.each(func(e *officeTag) {
+						isPlain := fill.name == "a:solidFill" && e.name == "a:schemeClr" && e.attr("val") == "phClr"
+						if x.each(func(*officeTag) { isPlain = false }); isPlain {
+							t.plain[number] = true
+						}
+					})
+				})
+			case "a:objectDefaults":
+				x.each(func(*officeTag) {
+					x.each(func(e *officeTag) {
+						if e.name == "a:lstStyle" {
+							x.each(func(*officeTag) { t.texts = true })
+						}
+					})
+				})
 			}
 		}
 		x.each(look)
 	})
+	return t
 }
 
 // read reads a part with do. One that isn't there has nothing in it, and behind one that could
@@ -504,13 +535,12 @@ var themeNames = map[string]string{
 
 // themed is the color of the theme with a name. One that the file does not say is not known.
 func (o *officeFile) themed(name string) *color {
-	if own, ok := themeNames[name]; ok {
-		name = own
+	c, ok := o.theme.colors[cmp.Or(themeNames[name], name)]
+	if !ok {
+		c = pattern
 	}
-	if c, ok := o.theme[name]; ok {
-		return &c
-	}
-	return &pattern
+	c.name = colorName(name)
+	return &c
 }
 
 // inked is the color that a tag says: in digits, or by its name in the theme. Where it is a

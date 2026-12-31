@@ -236,8 +236,9 @@ func isBelow(value []token) bool {
 // color is a color by its parts from 0 to 1, a how much of what is behind it it covers.
 type color struct {
 	r, g, b, a float64
-	ink        bool // whether it is that of the letters, whichever they have
-	any        bool // whether it is one that this package can't work out
+	ink        bool  // whether it is that of the letters, whichever they have
+	any        bool  // whether it is one that this package can't work out
+	name       uint8 // which of [slideColors] an office file calls it, or 0. A string would make each color of a page larger
 }
 
 var white, black = color{r: 1, g: 1, b: 1, a: 1}, color{a: 1}
@@ -245,7 +246,7 @@ var white, black = color{r: 1, g: 1, b: 1, a: 1}, color{a: 1}
 // over is how c looks on what is behind it.
 func (c color) over(behind color) color {
 	mix := func(front, back float64) float64 { return front*c.a + back*(1-c.a) }
-	return color{mix(c.r, behind.r), mix(c.g, behind.g), mix(c.b, behind.b), 1, false, c.any || behind.any && c.a < 1}
+	return color{r: mix(c.r, behind.r), g: mix(c.g, behind.g), b: mix(c.b, behind.b), a: 1, any: c.any || behind.any && c.a < 1}
 }
 
 // contrast is how much two colors differ, from 1 for one and the same to 21 for black and

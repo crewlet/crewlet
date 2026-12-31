@@ -228,7 +228,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a shape that is not shown":      {"a.pptx", slides(strings.Replace(shape("", "", "SECRET"), `name="x"`, `name="x" hidden="1"`, 1)), slides(shape("", "", "SECRET")), none},
 		"small letters on a slide":       {"a.pptx", slides(shape("", `sz="100">`, "SECRET")), slides(shape("", `sz="1000">`, "SECRET")), tiny},
 		"letters in the shape's color":   {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(blue, ">"+white, "SECRET")), same},
-		"letters on a box of glass":      {"a.pptx", slides(shape(glass("FFFFFF", "95000"), ">"+white, "SECRET")), slides(shape(glass("FFFFFF", "10000"), ">"+white, "SECRET")), same},
+		"letters on a box of glass":      {"a.pptx", slides(shape(glass("FFFFFF", "95000"), ">"+white, "SECRET")), slides(shape(glass("000080", "60000"), ">"+white, "SECRET")), same},
 		"letters in a white line":        {"a.pptx", slides(shape(white, `><a:ln w="9525">`+white+`<a:round/></a:ln>`+white, "SECRET")), slides(shape(white, `><a:ln w="9525">`+blue+`<a:round/></a:ln>`+white, "SECRET")), same},
 		"letters without a drawn line":   {"a.pptx", slides(shape(white, `><a:ln><a:noFill/></a:ln>`+white, "SECRET")), slides(shape(white, `><a:ln><a:gradFill/></a:ln>`+white, "SECRET")), same},
 		"letters with a shadow":          {"a.pptx", slides(shape(white, ">"+white+cast("outerShdw", "5000"), "SECRET")), slides(shape(white, ">"+white+cast("outerShdw", "40000"), "SECRET")), same},
