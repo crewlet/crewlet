@@ -39,11 +39,12 @@ func readEveryWay(t *testing.T, name, text, want string) {
 	}
 }
 
-// AN ADDRESS'S PASSWORD IS HIDDEN, AND NOTHING ELSE OF IT: from the first `:` after `://` to the
-// last `@` before the address ends, whatever scheme, user, host and text around it.
+// AN ADDRESS'S PASSWORD IS HIDDEN, AND NOTHING ELSE OF IT: from the `:` after its user to the last
+// `@` before the address ends, whatever scheme, user, host and text around it.
 //
 // Mutation: end it at the first `@`, read an address with no user as none, take digits alone for a
-// port, let a marker end the user, or let a quote, a blank or a line break pass, and a row fails.
+// port, let a marker end the user, let a quote, a blank or a line break pass, or end an address at
+// a sign no port stands before, and a row fails.
 func TestAnAddressesPasswordIsHidden(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ text, want string }{
@@ -53,6 +54,11 @@ func TestAnAddressesPasswordIsHidden(t *testing.T) {
 		"digits alone":        {"https://tom:12345678@git.example.com/a", "https://tom:§@git.example.com/a"},
 		"with @ and : in it":  {"https://tom:p@ss:w@rd@git.example.com", "https://tom:§@git.example.com"},
 		"escaped in it":       {"https://tom%40example.com:hunter%2F2@git.example.com", "https://tom%40example.com:§@git.example.com"},
+		"with / in it":        {"https://tom:hunter2/xY9zz@git.example.com/a.git", "https://tom:§@git.example.com/a.git"},
+		"with ? and # in it":  {"postgres://app:hun?ter#2@db.example.com/x", "postgres://app:§@db.example.com/x"},
+		"with / in a refusal": {"unable to access 'https://tom:a/b@h/a.git/': Port number", "unable to access 'https://tom:§@h/a.git/': Port number"},
+		"with / and a key":    {"https://tom:a/b@h/x?password=y c", "https://tom:§password=" + redact.Marker + "password] c"},
+		"/, a key and no @":   {"https://tom:a/x?password=y@h c", "https://tom:a/x?password=" + redact.Marker + "password] c"},
 		"before no host":      {"https://tom:hunter2@", "https://tom:§@"},
 		"of an IPv6 host":     {"postgres://app:hunter2@[2001:db8::1]:5432/x", "postgres://app:§@[2001:db8::1]:5432/x"},
 		"under two schemes":   {"jdbc:postgresql://app:hunter2@db.example.com/x", "jdbc:postgresql://app:§@db.example.com/x"},
@@ -62,6 +68,7 @@ func TestAnAddressesPasswordIsHidden(t *testing.T) {
 		"twice on a line":     {"https://a:one1@h.example.com http://b:two2@h.example.com", "https://a:§@h.example.com http://b:§@h.example.com"},
 		"in another's query":  {"https://a:one1@h.example.com/?to=http://b:two2@h.example.com", "https://a:§@h.example.com/?to=http://b:§@h.example.com"},
 		"behind a port":       {"http://host:8080/x?to=http://b:two2@h.example.com", "http://host:8080/x?to=http://b:§@h.example.com"},
+		"behind a word":       {"http://host:name/x?to=http://b:two2@h.example.com", "http://host:name/x?to=http://b:§@h.example.com"},
 		"on lines":            {"https://a:one1@h.example.com\nhttps://b:two2@h.example.com\n", "https://a:§@h.example.com\nhttps://b:§@h.example.com\n"},
 		"a variable's own":    {"postgres://app:${DB_PASS:-hunter2}@db.example.com/x", "postgres://app:§@db.example.com/x"},
 		"beside a variable":   {"postgres://app:${DB_PASS}hunter2@db.example.com/x", "postgres://app:§@db.example.com/x"},
@@ -88,6 +95,9 @@ func TestAnAddressesPasswordIsHidden(t *testing.T) {
 			"-----BEGIN RSA PRIVATE KEY-----" + keyLine + "https://" + keyLine[:24] + ":hunter2@git.example.com b",
 			redact.Marker + "private-key]://" + keyLine[:24] + ":§@git.example.com b",
 		},
+		"a place, / and a key": {
+			"https://tom:a${PWD:-x}/b;pwd=y@h c", "https://tom:§pwd=" + redact.Marker + "password] c",
+		},
 		"one that must be set": {
 			"postgres://app:${DB_PASSWORD:?set it}@db.example.com/x", "postgres://app:${DB_PASSWORD:" + redact.Marker + "password] it}@db.example.com/x",
 		},
@@ -110,9 +120,9 @@ func TestAnAddressesPasswordIsHidden(t *testing.T) {
 // hold: a port, a path's scope, a name alone, a variable that says where the password is, a host
 // written as a number, an image's tag and digest, and what is no address with a `://`.
 //
-// Mutation: read past what ends an address, take a tag before a digest, a variable's name or a
-// driver's settings for a password, end a user within a variable, or open one with a `[`, and a row
-// fails.
+// Mutation: read past what ends an address, take a tag before a digest, a variable's name, a
+// driver's settings or what stands for a port for a password, end a user within a variable, or open
+// one with a `[`, and a row fails.
 func TestAnAddressWithNoPasswordStandsAsWritten(t *testing.T) {
 	t.Parallel()
 	for _, text := range []string{
@@ -120,6 +130,16 @@ func TestAnAddressWithNoPasswordStandsAsWritten(t *testing.T) {
 		"http://host:8080?to=tom@example.com",
 		"http://host:8080#tom@example.com",
 		"http://localhost:4873/@types/node",
+		"http://localhost:$PORT/@vite/client",
+		"http://localhost:${PORT:-5173}/@vite/client",
+		"http://{host}:{port}/users/tom@example.com",
+		"http://localhost:<port>/tom@example.com",
+		"http://%s:%d/users/tom@example.com",
+		"http://host:name/x tom@example.com",
+		`"http://host:name/x","tom@example.com"`,
+		`{"log":"up at http://host:name/x\ntom@example.com came"}`,
+		"ssh://git@github.com:org/repo.git@v1",
+		"nats://a.example.com:4222,nats://b.example.com:4222/x@y",
 		"https://registry.example.com/@types/node",
 		"http://host:8080 tom@example.com",
 		"http://host:8080\ttom@example.com",
@@ -167,7 +187,7 @@ func TestAnAddressWithNoPasswordStandsAsWritten(t *testing.T) {
 func TestNoPartOfAnAddressesPasswordIsShownBesideAKeysBlock(t *testing.T) {
 	t.Parallel()
 	const begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
-	for _, glue := range []string{"!", "%", ".", ",", "+", "=", ":", "@", "~", "é"} {
+	for _, glue := range []string{"!", "%", ".", ",", "+", "=", ":", "@", "~", "é", "/", "?", "#"} {
 		for _, user := range []string{"tom", "", "tom%40example.com", keyLine[:28], keyLine} {
 			address := "https://" + user + ":QqZ7x" + glue + keyLine[:40] + glue + "Zq9Kp@git.example.com/a"
 			for name, text := range map[string]string{

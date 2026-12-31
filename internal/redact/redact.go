@@ -16,10 +16,9 @@
 // access key id (`ASIA`), a Google access token (`ya29.`). An AWS session's
 // secret access key and session token have no shape of their own, so each is
 // read as a password is, by the key AWS writes it under ([awsSecretKeys]):
-// printed under one, it is taken out on every surface; printed bare, under
-// none, it is published. Over several lines, the first meets the key line's
-// test ([awsLines]): a short placeholder shows in every form. It is the last
-// line, not the first: the first is not putting a credential in the text.
+// printed bare, under none, it is published. Over several lines, the first
+// meets the key line's test ([awsLines]): a short placeholder shows in every
+// form. It is the last line; the first is not putting a credential in the text.
 //
 // A value the caller KNOWS is secret needs no shape: [Known] finds it.
 //
@@ -278,8 +277,9 @@
 // [escapeStep]. THE RULE LEANS TO HIDE: replaced markup costs formatting,
 // markup taken for a value shows it. What neither finds is published:
 //
-//   - an address's password that holds an unescaped `/`, `?`, `#`, quote or
-//     space, or whose `://` is escaped (`https:\/\/`);
+//   - an address's password that holds a quote or space unescaped, or a `/`,
+//     `?` or `#` after what reads as a port or host ([addressEnd]), or whose
+//     `://` is escaped (`https:\/\/`);
 //   - a value under a quoted key whose name is more than letters, digits, `_`,
 //     `-` and `.`, such as `{"Admin Password": "x"}` ([quotedElsewhere]);
 //   - a value `printf '%s\n'` writes a line at a time, every line broken at

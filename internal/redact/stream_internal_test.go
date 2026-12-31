@@ -132,7 +132,7 @@ func streamText(r *rand.Rand, size int) string {
 		func() string { return "ghp_" + run("abcdefABCDEF0123456789", 36+r.IntN(long()+1)) },
 		func() string { return "pwd=" + run(b64, long()) },
 		func() string {
-			return "https://" + pick("", "tom", "sk-") + run(b64url, r.IntN(2)*long()) + ":" + pick("", "sk-", "p@ss.") +
+			return "https://" + pick("", "tom", "sk-") + run(b64url, r.IntN(2)*long()) + ":" + pick("", "sk-", "p@ss.", "80/", "ab/", "ab/sk-") +
 				run(b64url, long()) + pick("@h.example.com/a", "@", ";pwd=x@h", "/x@y", " x@y", end, "")
 		},
 		func() string {

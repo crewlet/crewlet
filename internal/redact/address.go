@@ -2,11 +2,12 @@ package redact
 
 import (
 	"regexp"
+	"strings"
 	"sync"
 )
 
 // AN ADDRESS NAMES ITS PASSWORD BY WHERE IT STANDS (`scheme://user:password@host`): between the
-// `:` that ends its user ([addressUser]) and the last `@` before the address ends ([addressEnds]).
+// `:` that ends its user ([addressUser]) and the last `@` before the address ends ([addressEnd]).
 // Digits alone are one too: a port stands after the host, never before an `@`. Four things there
 // are none ([addressPassword]): an image's tag, a driver's settings after a port, a variable's
 // name, and what a password's key names.
@@ -43,15 +44,40 @@ var addressRule = sync.OnceValue(func() *keyed {
 	return k
 })
 
-// addressEnds reports whether c ends an address: what opens its path, its query or its fragment,
-// a quote, or a blank. A password that holds one is written with it escaped (`%2F`). A `://` holds
-// one, so every byte of a text is read for one address at most.
-func addressEnds(c byte) bool {
-	switch c {
-	case '/', '?', '#', '"', '\'', '`':
+// addressEnds reports whether c ends an address: what opens its path, its query or its fragment, or
+// what ends the text it stands in ([addressCuts]).
+func addressEnds(c byte) bool { return c == '/' || c == '?' || c == '#' || addressCuts(c) }
+
+// addressCuts reports whether c, a quote or a blank, ends the text that an address stands in.
+func addressCuts(c byte) bool { return c == '"' || c == '\'' || c == '`' || valueSpace(c) }
+
+// addressEnd is where the address ends whose user begins at user and password at from, and path
+// where the first sign that ends it stands ([addressEnds]).
+//
+// THAT SIGN IS THE PASSWORD'S OWN WHERE NO PORT AND NO HOST STAND BEFORE IT (`https://tom:ab/cd@h`):
+// a password is to be written with it escaped (`%2F`), and a program that finds it as it is refuses
+// the address and quotes it whole. So the address runs on, to a quote, a blank or the next `://`:
+// every byte of a text is read for one address at most.
+func addressEnd[T textual](text T, user, from int) (path, end int) {
+	for end = from; end < len(text) && !addressEnds(text[end]) && escapedBreakAt(text, end) == 0; {
+		end++
+	}
+	if path = end; addressPortAlone(text[from:end]) || tIndexByte(text[user:end], '@') >= 0 || tHasPrefix(text[end-1:], addressOpens) {
+		return path, end
+	}
+	for end < len(text) && !addressCuts(text[end]) && escapedBreakAt(text, end) == 0 && !tHasPrefix(text[end:], addressOpens) {
+		end++
+	}
+	return path, end
+}
+
+// addressPortAlone reports whether s stands for a port: digits, nothing, or what a sign opens that
+// a program fills one in by (`$PORT`, `{port}`, `<port>`, `%d`).
+func addressPortAlone[T textual](s T) bool {
+	if len(s) > 0 && strings.IndexByte("${<%", s[0]) >= 0 {
 		return true
 	}
-	return valueSpace(c)
+	return tIndexFunc(s, func(r rune) bool { return r < '0' || r > '9' }) < 0
 }
 
 // addressKeyEnd is where [addressRule]'s match at i ends, past the `:` after the user, or -1. An
@@ -64,7 +90,7 @@ func addressKeyEnd[T textual](text T, i int) int {
 	for j := user; j < limit; j++ {
 		switch c := text[j]; {
 		case c == ':':
-			closes := placeEnd(text[:limit], user, j)
+			closes := placeEnd(text[:limit], user, j, addressEnds)
 			if closes < 0 {
 				return j + 1
 			}
@@ -113,26 +139,28 @@ func addressValue[T textual](text T, start, end int, _ [][2]int) (int, int) {
 // ([addressPort]) stands in a driver's settings. ONE IN A PLACE IS A VARIABLE'S NAME, and the place
 // the password (`${DB_PASSWORD:-x}`), where an `@` follows and no pass took a value in it.
 func addressPassword[T textual](text T, i, from int) int {
-	at, end, limit := from, from, min(len(text), i+MaxReach)
-	for ; end < limit && !addressEnds(text[end]) && escapedBreakAt(text, end) == 0; end++ {
-		if text[end] == '@' && !tHasPrefix(text[end+1:limit], "sha256:") {
-			at = end // `docker://alpine:3.19@sha256:…` names an image by its tag and digest
-		}
+	text, user := text[:min(len(text), i+MaxReach)], i+len(addressOpens)
+	path, end := addressEnd(text, user, from)
+	at := end - 1
+	for at > from && (text[at] != '@' || tHasPrefix(text[at+1:], "sha256:")) {
+		at-- // `docker://alpine:3.19@sha256:…` names an image by its tag and digest
 	}
+	at = max(at, from)
 	k := passwordRule()
 	for j, next := keyedBeginsBefore(k, text, i, end), 0; j >= 0; j = keyedBeginsBefore(k, text, next, end) {
 		next = beyond(text, j)
-		if !keyedMatchesAt(k, text[:limit], j) {
+		if !keyedMatchesAt(k, text, j) {
 			continue
 		}
 		if j <= from {
 			return from
 		}
-		if closes := placeEnd(text[:end], from, j); closes >= 0 && closes < at && !tContains(text[j:closes], passwordMarker) {
-			next = closes
+		if closes := placeEnd(text[:end], from, j, addressCuts); closes >= 0 && closes < at && !tContains(text[j:closes], passwordMarker) {
+			next, path = closes, end // what follows is the password's, wherever its path begins
 			continue
 		}
-		if addressPort(text[from:end], j-from) || addressVariables(text[from:j], true) || inPlace(text, i+len(addressOpens), from-1) {
+		if addressPort(text[from:end], j-from) || addressVariables(text[from:j], true) || inPlace(text, user, from-1) ||
+			j > path && tIndexByte(text[path:j], '@') < 0 {
 			return from
 		}
 		return j
@@ -146,13 +174,19 @@ func addressPassword[T textual](text T, i, from int) int {
 // addressOpenAt is where the address begins that is still being read where text ends, so that what
 // follows decides it, or -1: from its `://` on nothing has ended it, within [stageReach].
 func addressOpenAt[T textual](text T) int {
-	for i := len(text); i > max(0, len(text)-stageReach); i-- {
-		if c := text[i-1]; addressEnds(c) {
-			if c == '/' && tHasSuffix(text[:i], addressOpens) {
-				return i - len(addressOpens)
+	for user := len(text); user > max(0, len(text)-stageReach) && !addressCuts(text[user-1]); user-- {
+		if text[user-1] != '/' || !tHasSuffix(text[:user], addressOpens) {
+			continue
+		}
+		i := user - len(addressOpens)
+		if from := addressKeyEnd(text, i); from >= 0 {
+			if _, end := addressEnd(text, user, from); end < len(text) {
+				return -1
 			}
+		} else if tContainsAny(text[user:], "/?#") {
 			return -1
 		}
+		return i
 	}
 	return -1
 }
@@ -170,12 +204,13 @@ func inPlace[T textual](text T, from, j int) bool {
 
 var placeOpening = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(placeOpens) })
 
-// placeEnd is where the place that j stands in closes ([inPlace]), or -1.
-func placeEnd[T textual](text T, from, j int) int {
+// placeEnd is where the place that j stands in closes ([inPlace]) before an `@` or what ends does,
+// or -1.
+func placeEnd[T textual](text T, from, j int, ends func(byte) bool) int {
 	if !inPlace(text, from, j) {
 		return -1
 	}
-	for ; j < len(text) && text[j] != '@' && !addressEnds(text[j]); j++ {
+	for ; j < len(text) && text[j] != '@' && !ends(text[j]); j++ {
 		if text[j] == '}' || text[j] == ')' {
 			return j
 		}

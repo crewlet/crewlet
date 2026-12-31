@@ -129,6 +129,7 @@ func TestALongAddressIsLinear(t *testing.T) {
 		"signs that end one": {"tom:", "@"}, "a key's name": {"tom:", "pwd"}, "markers": {"tom:", passwordMarker},
 		"keys in places": {"tom:", "${pwd:-x}"}, "keys in one place": {"tom:${", "pwd:", "}"},
 		"a user's places": {"", "${A:-x}", ":x"}, "a user's open places": {"", "${A", ":x"},
+		"signs of a path": {"tom:x", "/"}, "keys past one": {"tom:x/", "pwd"}, "addresses in one": {"tom:x/", "x://a:x/"},
 	} {
 		short, long := addresses(c[0], c[1], c[2], 1<<10), addresses(c[0], c[1], c[2], 60<<10)
 		if ok, shortCost, longCost := withinFactor(func(text string) { _ = Secrets(text) }, short, long, 3); !ok {

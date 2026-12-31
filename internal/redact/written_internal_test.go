@@ -74,6 +74,8 @@ sed -E 's|://[^:]+:[^@]+@|://***:***@|' urls.txt
 sed 's|://.*:.*@|://|' urls.txt
 sed -E 's|(https?://)([^:]+):[^@]+@|\1\2:***@|' urls.txt
 npm config set registry http://localhost:4873
+curl "http://localhost:$PORT/@vite/client"
+grep -E '://.+:[^/@]+@' urls.txt
 export PASSWORD=$REPORT_PASSWORD
 PGPASSWORD="$DB_PASS" psql -h db
 PASSWORD="$(cat "$HOME/.pw")"
@@ -375,6 +377,7 @@ func holdsItsPassword() map[string][]string {
 	return fileLines(map[string]string{
 		"x.sh": `
 git clone https://tom:hunter2@git.example.com/o/r
+git clone https://tom:hunter2/xY9zz@git.example.com/o/r
 export DATABASE_URL="postgres://app:hunter2@db.example.com/x"
 export DATABASE_URL=postgres://app:${DB_PASS:-hunter2}@db.example.com/x
 export DATABASE_URL=postgres://app:${DB_PASSWORD:-hunter2}@db.example.com/x

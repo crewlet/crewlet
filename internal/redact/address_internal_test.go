@@ -28,15 +28,16 @@ func addressText(data []byte) string {
 	return b.String()
 }
 
-// filledIn is what a program fills in, and leftOpen a user that ends within it; variableAlone is a
-// password that only names variables, variableCut one that ends within a variable's name, and
-// portThenSettings a host's port and a driver's setting.
+// filledIn is what a program fills in, and leftOpen a user that ends within it; portAlone is what
+// stands for a port, and portThenSettings a port and a driver's setting; variableAlone is a password
+// that only names variables, and variableCut one that ends within a variable's name.
 var (
 	filledIn         = regexp.MustCompile(`(?i)(\$[{(]|\{(env|file|input|op|vault|keychain|keyring):)[^@})]*[})]`)
 	leftOpen         = regexp.MustCompile(`(?i)(\$[{(]|\{(env|file|input|op|vault|keychain|keyring):)[^@})]*$`)
 	variableAlone    = regexp.MustCompile(`^(\$\{[A-Za-z_][A-Za-z0-9_]*\})+$`)
 	variableCut      = regexp.MustCompile(`^(\$\{[A-Za-z_][A-Za-z0-9_]*\})*\$\{([A-Za-z_][A-Za-z0-9_]*)?$`)
 	portThenSettings = regexp.MustCompile(`^[0-9]+[;,][A-Za-z0-9_]+=`)
+	portAlone        = regexp.MustCompile(`^([0-9]*$|[${<%])`)
 )
 
 // inVariable reports whether what a program fills in within password, with an `@` after it, holds a
@@ -56,19 +57,23 @@ func inVariable(password string, key int) bool {
 func plainAddresses(text string) string {
 	const blank = "\x00"
 	marker := regexp.MustCompile(`\[REDACTED:[a-z-]+\]`)
+	upTo := func(s, signs string) string {
+		if end := strings.IndexAny(s, signs); end >= 0 {
+			return s[:end]
+		}
+		return s
+	}
 	var b strings.Builder
 	for i := 0; i < len(text); i++ {
 		b.WriteByte(text[i])
-		address, opens := strings.CutPrefix(text[i:min(len(text), i+MaxReach)], addressOpens)
+		far, opens := strings.CutPrefix(text[i:min(len(text), i+MaxReach)], addressOpens)
 		if !opens {
 			continue
 		}
-		address = marker.ReplaceAllStringFunc(strings.ReplaceAll(address, blank, "x"), func(m string) string {
+		far = upTo(marker.ReplaceAllStringFunc(strings.ReplaceAll(far, blank, "x"), func(m string) string {
 			return strings.Repeat(blank, len(m))
-		})
-		if end := strings.IndexAny(address, "/?#\"'` \t\n\f\r"); end >= 0 {
-			address = address[:end]
-		}
+		}), "\"'` \t\n\f\r")
+		address := upTo(far, "/?#")
 		user, _, named := strings.Cut(filledIn.ReplaceAllStringFunc(address, func(m string) string {
 			return strings.Repeat("x", len(m))
 		}), ":")
@@ -76,14 +81,23 @@ func plainAddresses(text string) string {
 			continue
 		}
 		from, password := i+len(addressOpens)+len(user)+1, address[len(user)+1:]
+		far, _, _ = strings.Cut(far[len(user)+1:], addressOpens)
 		for _, b := range escapedBreaks {
 			password, _, _ = strings.Cut(password, b)
+			far, _, _ = strings.Cut(far, b)
+		}
+		path := from + len(password)
+		if len(far) > len(password) && !portAlone.MatchString(password) && !strings.Contains(address, "@") {
+			password = far // no port stands before the path's sign, and no host
 		}
 		password = strings.ReplaceAll(password, "@sha256:", blank+"sha256:") // an image's digest
 		key, end, read := -1, from+len(password), text[:min(len(text), i+MaxReach)]
 		for j := i; key < 0 && j < end; j++ {
-			if k := passwordRule(); k.anchored.MatchString(read[j:]) && !k.refuses.s(read, j) && !inVariable(text[from:end], j-from) {
-				key = j
+			if k := passwordRule(); !k.anchored.MatchString(read[j:]) || k.refuses.s(read, j) {
+				continue
+			}
+			if key = j; inVariable(text[from:end], j-from) {
+				key, path = -1, end // the password goes on past it, wherever its path begins
 			}
 		}
 		port := portThenSettings.MatchString(password)
@@ -94,7 +108,7 @@ func plainAddresses(text string) string {
 			password = password[:max(0, strings.LastIndexByte(password, '@'))]
 		}
 		if port || key < 0 && variableAlone.MatchString(password) || key >= 0 && variableCut.MatchString(password) ||
-			key >= 0 && leftOpen.MatchString(address[:from-i-len(addressOpens)]) {
+			key >= 0 && leftOpen.MatchString(address[:len(user)+1]) || key > path && !strings.Contains(text[path:key], "@") {
 			continue
 		}
 		if strings.Trim(password, blank) == "" {
@@ -159,6 +173,7 @@ func TestAnAddressIsReadAsWholeWhereverAWindowEndsInIt(t *testing.T) {
 	const begin = "-----BEGIN PRIVATE KEY----- "
 	for name, address := range map[string]string{
 		"a password": "https://tom:p@ss@git.example.com", "a tag and digest": "docker://alpine:3.19@sha256:9f86",
+		"a / in a password": "https://tom:p/ss@git.example.com", "a path's @": "https://git.example.com:80/tom@example.com",
 		"beside a key":         begin + testKeyLine + "https://" + testKeyLine[:20] + ":p@ss@h",
 		"a digest beside one":  begin + testKeyLine + "https://" + testKeyLine[:20] + ":3@sha256:9f86",
 		"no password by a key": begin + testKeyLine + "https://" + testKeyLine[:20] + ":3 @h",

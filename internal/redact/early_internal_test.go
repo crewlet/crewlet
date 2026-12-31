@@ -428,10 +428,11 @@ func refusingLayouts(r *rand.Rand) []refusingLayout {
 	for i := range layouts {
 		layouts[i].text += run
 	}
-	address := " https://" + testKeyLine + ":" + strings.Replace(run, "\n", "@git.example.com\n", 1)
+	user, password := " https://"+testKeyLine+":", strings.Replace(run, "\n", "@git.example.com\n", 1)
 	return append(layouts,
-		refusingLayout{"a BEGIN, its key and an address of a user like it on one line, its password the run", begin + " " + testKeyLine + address, true},
-		refusingLayout{"a BEGIN and its key on one line, then that address", begin + " " + testKeyLine + "\n" + address, false})
+		refusingLayout{"a BEGIN, its key and an address of a user like it on one line, its password the run", begin + " " + testKeyLine + user + password, true},
+		refusingLayout{"a BEGIN, its key and that address, a / in its password before the run", begin + " " + testKeyLine + user + "ab/" + password, true},
+		refusingLayout{"a BEGIN and its key on one line, then that address", begin + " " + testKeyLine + "\n" + user + password, false})
 }
 
 // A STREAM THAT DECIDES EARLY SAYS SO: Close answers nil, and the stream wrote
