@@ -257,8 +257,8 @@ func (s *Surface) stop(w http.ResponseWriter, r *http.Request) {
 }
 
 // stream serves GET /assistant/conversations/{id}/stream?turn=<id>, resuming
-// after the Last-Event-ID a client sends.
-func (s *Surface) stream(w http.ResponseWriter, r *http.Request) {
+// after the Last-Event-ID a client sends, held to its session by hold.
+func (s *Surface) stream(w http.ResponseWriter, r *http.Request, hold Hold) {
 	conversation, ok := pathID(w, r)
 	if !ok {
 		return
@@ -286,11 +286,16 @@ func (s *Surface) stream(w http.ResponseWriter, r *http.Request) {
 	if !s.eligible(w, r, p) {
 		return
 	}
+	ctx, release := hold(r)
+	defer release()
 	out := &sseWriter{w: w, rc: http.NewResponseController(w)}
-	streamErr := s.svc.Stream(r.Context(), p.ID, conversation, turn, after, out)
+	//nolint:contextcheck // r's own, which ends with its session too (stream.Service.While)
+	streamErr := s.svc.Stream(ctx, p.ID, conversation, turn, after, out)
 	switch {
 	case streamErr == nil:
-	case out.started:
+	case out.started, ctx.Err() != nil:
+		// NOTHING IS LEFT TO ANSWER: its reader has gone, or its session has ended,
+		// which the client's next dial is told.
 		s.log.InfoContext(r.Context(), "assistant_stream_ended", "turn", turn,
 			"error", streamErr)
 	case errors.Is(streamErr, assistant.ErrCaughtUp):

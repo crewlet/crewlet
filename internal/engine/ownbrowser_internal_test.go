@@ -15,6 +15,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/assistant/exec"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -47,6 +49,11 @@ type ownBrowser struct {
 	// required is whether the company asks everybody for a second factor.
 	required bool
 	seed     string
+
+	// asks are Ask Crewlet's grants at that node, and begins what [ownBrowser.begin]
+	// has a request do there.
+	asks   *auth.Delegations
+	begins func(ctx context.Context, by iam.Actor)
 }
 
 // sharedRows is a surface's directory over one engine: what the gestures here look up,
@@ -82,10 +89,9 @@ func (d *directoryOfTwo) browserAt(out bool) *ownBrowser {
 		return p
 	}
 	fleet, writer := d.node.FleetTime(), d.node.IAMWriter()
-	keys := d.node.TokenKeys()
-	signer, err := session.New(session.Options{Material: keys, Clock: fleet, Limits: func() session.Limits {
+	signer, err := d.node.SessionSigner(func() session.Limits {
 		return session.Limits{Lifetime: policy().SessionLifetime, Idle: policy().IdleTimeout}
-	}})
+	})
 	d.must("build the signer", err)
 	issuer, err := oidc.New(oidc.Settings{Issuer: b.issuer.URL, ClientID: browserClient,
 		RedirectURL: browserBase + config.OIDCCallbackPath, Client: b.issuer.Client(), Fleet: fleet})
@@ -99,12 +105,15 @@ func (d *directoryOfTwo) browserAt(out bool) *ownBrowser {
 		}
 	}
 	guard := auth.New(&boot, fleet).WithSignIn(policy)
-	surface, err := authapi.New(authapi.Options{Bootstrap: &boot, Keys: keys, SignIn: policy, Directory: rows,
+	surface, err := authapi.New(authapi.Options{Bootstrap: &boot, Keys: d.node.SignInKeys(), SignIn: policy, Directory: rows,
 		Seats: SeatViewOf(d.node), Writer: writer,
-		Behalf:       func(p iam.Principal) authapi.Writer { return writer.For(p) },
-		Ends:         e.SessionEnds(writer),
-		EndsFor:      func(p iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(p)) },
-		Elsewhere:    func(p iam.Principal) authapi.Opener { return e.SignInElsewhere(writer.For(p).Author()) },
+		Behalf:    func(p iam.Principal) authapi.Writer { return writer.For(p) },
+		Ends:      e.SessionEnds(writer),
+		EndsFor:   func(p iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(p)) },
+		Elsewhere: func(p iam.Principal) authapi.Opener { return e.SignInElsewhere(writer.For(p).Author()) },
+		Account: func(p iam.Principal) authapi.AccountWriter {
+			return d.node.OwnAccount(writer, p, guard.LineageSettings)
+		},
 		OutOfService: func(context.Context) bool { return out },
 		AccountElsewhere: func(p iam.Principal) authapi.AccountWriter {
 			return OwnAccountElsewhere{pages: PeopleWriter{engine: e, rows: d.node.IAM(), caller: p,
@@ -121,8 +130,45 @@ func (d *directoryOfTwo) browserAt(out bool) *ownBrowser {
 	mux := http.NewServeMux()
 	surface.Routes(mux)
 	mux.HandleFunc("GET /iam/people", func(http.ResponseWriter, *http.Request) {})
+	mux.HandleFunc("POST "+browserBegins, func(_ http.ResponseWriter, r *http.Request) {
+		p, _ := iam.From(r.Context())
+		b.begins(r.Context(), iam.ActorFor(p))
+	})
 	b.surface = guard.WithSessions(sessions).Middleware(mux)
+	b.asks, err = auth.NewDelegations(d.node.SignInKeys(), d.node, fleet)
+	d.must("build Ask Crewlet's grants", err)
+	d.must("bind them", guard.BindDelegations(b.asks))
 	return b
+}
+
+// browserBegins is where [ownBrowser.begin] has something begun.
+const browserBegins = "/case/begins"
+
+// begin has does begin something in a request of the browser's, or in Ask Crewlet's once
+// it was approved there.
+func (b *ownBrowser) begin(assisted bool, does func(ctx context.Context, by iam.Actor)) {
+	b.d.t.Helper()
+	if !assisted {
+		b.begins = does
+		if rec := b.send(http.MethodPost, browserBegins, nil); rec.Code != http.StatusOK {
+			b.d.t.Fatalf("begin something in the browser = %d %s", rec.Code, rec.Body)
+		}
+		return
+	}
+	call := exec.Request{Method: http.MethodPost, Path: browserBegins}
+	var grant exec.Grant
+	b.begin(false, func(ctx context.Context, _ iam.Actor) {
+		var err error
+		grant, err = b.asks.Derive(ctx, auth.AssistRequest{Conversation: uuid.Must(uuid.NewV7()), Turn: uuid.Must(uuid.NewV7()),
+			Scope: iam.AssistScopeExec, Proposal: uuid.Must(uuid.NewV7()), Action: authz.ActionSecretWrite, Request: &call})
+		b.d.must("approve what Ask Crewlet proposes", err)
+	})
+	b.begins = does
+	asks := auth.NewDispatcher(b.asks)
+	b.d.must("bind Ask Crewlet's requests", asks.Bind(b.surface))
+	if answer, err := asks.Do(b.d.t.Context(), grant, call); err != nil || answer.Status != http.StatusOK {
+		b.d.t.Fatalf("begin something through Ask Crewlet = %d %s (%v)", answer.Status, answer.Body, err)
+	}
 }
 
 // askingNode is a node with no identity rows of its own to serve, whose router asks

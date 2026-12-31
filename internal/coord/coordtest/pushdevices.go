@@ -24,7 +24,7 @@ const (
 
 func pushDevice(id string) coord.PushDevice {
 	return coord.PushDevice{ID: id, Person: pushPersonAda,
-		Session: coord.PushSession{Lineage: pushLineage, Epoch: 3, Generation: 1, Start: 42},
+		Session: coord.PushSession{Lineage: pushLineage, Epoch: 3, Generation: 1, Start: 42, KeyTag: "tag-of-k"},
 		Key:     strings.Repeat("k", 87), Sealed: "enc:v1:k:sealed", Groups: []string{"needs_you", "messages"}}
 }
 
@@ -197,6 +197,8 @@ var pushDeviceCases = []fleetCase{{
 			"an upper-case id":     mutate(func(d *coord.PushDevice) { d.ID = strings.ToUpper(pushDeviceA) }),
 			"a name as its person": mutate(func(d *coord.PushDevice) { d.Person = "ada" }),
 			"no session":           mutate(func(d *coord.PushDevice) { d.Session.Lineage = "" }),
+			"no key of a session":  mutate(func(d *coord.PushDevice) { d.Session.KeyTag = "" }),
+			"a key's tag too long": mutate(func(d *coord.PushDevice) { d.Session.KeyTag = strings.Repeat("k", coord.MaxPushKeyTagBytes+1) }),
 			"no server key":        mutate(func(d *coord.PushDevice) { d.Key = "" }),
 			"nothing sealed":       mutate(func(d *coord.PushDevice) { d.Sealed = "" }),
 			"a sealed half too long": mutate(func(d *coord.PushDevice) {

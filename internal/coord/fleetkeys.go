@@ -30,6 +30,15 @@ type FleetKey struct {
 	MadeAt fleettime.Started `json:"made_at"`
 	By     string            `json:"by"`
 
+	// SignsOut is the operation that signed everybody out and had the key made for it, "" for any other key. ONCE IT IS IN USE, OR ONE
+	// THAT CAME AFTER IT, NOTHING COUNTS THAT ANY OTHER SIGNED FOR A PERSON. It names the operation, so that one that is asked for
+	// again signs nobody out who has signed in since.
+	SignsOut string `json:"signs_out,omitempty"`
+
+	// After names the last such key of those that whoever made this one had read, "" where there was none. THE RANK DOESN'T SAY what
+	// came after it: a node that was away may bring one of a higher rank that was there before.
+	After string `json:"after,omitempty"`
+
 	// Use is zero in the entry of a key itself, and in one that says that it came into use the number of that use, from 1. THE
 	// STORE TAKES ONE UNDER EACH NUMBER, and nothing writes over it, so nodes that each bring a key at once come to go by the
 	// same one. It has the whole key with it, so that a store that says what is in use has that key too. The one of the highest
@@ -59,6 +68,10 @@ const (
 	MaxFleetKeySeals     = 32
 	MaxFleetKeySealBytes = 384
 )
+
+// MaxFleetKeySignsOutBytes is the longest [FleetKey.SignsOut]. The longest id that such an operation has is 165 bytes: a caller's own
+// key of 128, and which request it is for.
+const MaxFleetKeySignsOutBytes = 192
 
 var fleetKeyFields = jsoncarry.Names(FleetKey{})
 
@@ -93,6 +106,11 @@ func (k FleetKey) Validate() error {
 		return fmt.Errorf("%w: %s has rank %d, and the first is 1", ErrInvalidFleetKey, k.ID, k.Rank)
 	case k.By == "" || !plainWithin(k.By, MaxNodeIDBytes) || k.MadeAt.IsZero():
 		return fmt.Errorf("%w: %s needs which node made it, and when", ErrInvalidFleetKey, k.ID)
+	case !plainWithin(k.SignsOut, MaxFleetKeySignsOutBytes):
+		return fmt.Errorf("%w: %s signs everybody out for an operation of %d bytes, which have to be plain, and at most %d",
+			ErrInvalidFleetKey, k.ID, len(k.SignsOut), MaxFleetKeySignsOutBytes)
+	case k.After != "" && (!ValidFleetKeyID(k.After) || k.After == k.ID):
+		return fmt.Errorf("%w: %s says that it came after %q, which names no other key", ErrInvalidFleetKey, k.ID, k.After)
 	case k.Use < 0 || (k.Use == 0) != k.UsedSince.IsZero():
 		return fmt.Errorf("%w: %s says use %d of it, and since %s: it needs a number from 1 and when that was, or neither",
 			ErrInvalidFleetKey, k.ID, k.Use, k.UsedSince.Shown())

@@ -33,6 +33,26 @@
   - `internal/engine.TestWhoAsksForAKeyIsToldWhomItWaitsFor`
   - `cmd/crewlet.TestAnImportMakesTheFirstKeyAndLaterCommandsGoByIt`
   - `cmd/crewlet.TestAnotherKeyInTheFileMovesNoSecret`
+  - `internal/fleetkeys.TestNothingCountsThatAnOlderKeySignedForAPersonOnceEverybodyIsSignedOut`
+  - `internal/fleetkeys.TestNoKeyThatWasThereBeforeDoesForASignOut`
+  - `internal/fleetkeys.TestWhatWasAnywhereBeforeStaysEnded`
+  - `internal/fleetkeys.TestANodeThatCantOpenTheKeyInUseLetsNobodyInByOneThatWasEnded`
+  - `internal/api/iamapi.TestEverybodyIsSignedOutByAnotherKeyFirst`
+  - `internal/iam/session.TestABearerWhoseKeyCountsNoMoreIsRefused`
+  - `internal/api/authapi.TestADeviceIsFiledUnderTheCompanysNumber`
+  - `internal/engine.TestNoNodeTakesAnOlderKeyOnceEverybodyIsSignedOut`
+  - `internal/engine.TestNothingSignedForAPersonOutlastsSigningEverybodyOut`
+  - `internal/iam/session.TestACookieIsRenewedUnderTheKeysThatLetItIn`
+  - `internal/engine.TestASignInEndsWithTheSessionItWasStartedIn`
+  - `internal/api/trips.TestATripEndsWithTheSessionItWasBegunIn`
+  - `internal/engine.TestAnAdministratorSignedOutMeanwhileChangesNobody`
+  - `internal/engine.TestNobodyChangesAnybodyOnRowsThatLackTheirEnd`
+  - `internal/statelog.TestAWriteDecidedOnTheWholeLogWaitsForAllOfIt`
+  - `internal/pushdevice.TestADeviceEndsWithItsSessionAndNotWithItsDeadline`
+  - `internal/engine.TestWhoeverIsInIsDecidedAgainOnceTheKeysChange`
+  - `internal/api.TestAnAnswerStillComingInEndsWithItsSession`
+  - `internal/api/auth.TestARequestWhoseBodyComesInLateIsDecidedAgain`
+  - `internal/gitlet/host.TestAPushLandsOnlyWhileItsPusherIsLetIn`
 - **Cost-when-tried:** the keys in the files sealed and signed everything. To renew one, a person wrote the new key into every node's file, started each node again, made it the active one in every file, started each again, ran two commands, and then waited a week and more, going by a list, until nothing under the old key could be left. Whoever took it out too early lost what still was.
 - **Measured:** 400 simulated fleets, whose nodes started 25,781 times and were killed 14,495 times while their stores were lost or came back older 5,530 times, their disks were lost 4,574 times and the keys in their files changed 2,602 times. Whatever any node sealed (20,470 times) opened at every other, and no two keys were in use at once. The same held in 24,000 more of them, run once. An earlier rule failed in one of the 400 (below).
 - **Tag-status:** unreleased
@@ -88,8 +108,7 @@ of its own, and where a fleet lost all of its keys and kept its logs, that node 
 
 ## What this does not decide
 
-How an old key of the fleet's is refused once somebody else may have it. Where the key in a file comes from, which is
-`internal/config`'s.
+Where the key in a file comes from, which is `internal/config`'s.
 
 ## Amendment: the keys renew themselves
 
@@ -129,3 +148,40 @@ runs can open is the exception: past that minute the request makes another one i
 
 **The request moves nothing itself.** What an older key sealed moves by the duty, as after any renewal: an old key goes on opening it meanwhile, so
 nothing waits for that.
+
+## Amendment: signing everybody out ends what an older key signed for a person
+
+**`POST /iam/invalidate-all` brings another key into use first, and from then on none that was anywhere before lets a person in.** No key is let go,
+so whoever got hold of one, from a stolen disk and the key in its file, could otherwise sign a session for anybody for as long as the company lasts.
+Sessions, tickets to artifacts, sign-ins under way and requests on somebody's behalf are therefore judged by the keys that came after. Everything else
+is still opened and checked under every key: a record on a log needs the file's key to get to the broker, and a box's token counts only while its run
+goes on. What outlasts a session, such as a browser that notifications go to, ends with the key that its session's cookie was signed under too. It is kept
+under the company's own number and never under the one that a cookie states, so the end that follows the new key reaches it.
+
+**What somebody began before the end doesn't come about after it.** What is begun in a session and finished outside of it, such as a sign-in at a
+vendor, keeps that session's name, and nothing of it is kept unless the session still stands. A change to people is judged again in the snapshot that
+it is written on, which holds all that the log did as it was asked for: the broker arbitrates on the person who is changed, and never on whoever changes
+them. A barrier says how far the log goes, since a former leader's word on that may be old. A request whose body comes in late is judged again as the last of it arrives, a push as it lands, and an open connection as its node's keys change.
+
+**What a client brings back is worth what the store knows of it**, where a key that has got out could have sealed it. The state of a trip to an app is the
+one such text, and is known by a digest of all that it says. An id alone would let whoever has the key put another session beside it.
+
+**Which key came after which is written on the keys.** One that is made to sign everybody out names that operation, and every later one names the last
+such key that its maker had read. A key counts if it is the one in effect, or was made by somebody who had read that one, or one that came after it. No
+key that existed as everybody was signed out can have, wherever it was. Both names are part of what a key's seal covers, so nobody can change them.
+Which sign-out is in effect is read off the key in use, and off nothing else.
+
+**It is over once every node that runs has said that it goes by that use**, or by a later one of the same store. The same operation sent again signs
+nobody out who has signed in since, however much later it comes.
+
+**The keys' ranks don't tell which came after which.** Going by them was built first. A rank says so only within the life of one store: after a store
+was lost, a key of the old one can have the higher rank of two. In 6 of some 13,500 simulated fleets one from before the sign-out counted again. By the
+rule above none did in 40,000, in which everybody was signed out 56,214 times and a backup was restored 33,317 times. In 20,000 of those, run once
+more, no session that had been renewed from key to key counted either.
+
+**Nor does a clock**, since the date on a key is one node's word, **nor a list of the keys that ended**, since the one that is out may never have
+reached the store.
+
+**One case stays open.** Where the store took the place of a lost one, a node that had been away since before the sign-out can be the first to bring a
+key into use there. What had ended counts again, until a key that came after is back in use or everybody is signed out once more. A machine token
+that somebody made meanwhile ends only with the latter.

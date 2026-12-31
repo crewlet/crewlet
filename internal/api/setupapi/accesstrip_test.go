@@ -211,6 +211,21 @@ func TestATripIsOfTheCompanyAsItIsNow(t *testing.T) {
 	}
 }
 
+// A TRIP IS OF THE SESSION IT WAS BEGUN IN: signed out of it they begin again, though they are
+// signed in as somebody who may. Mutation: take every session for one that stands.
+func TestATripIsOfTheSessionItWasBegunIn(t *testing.T) {
+	t.Parallel()
+	s, who := waitsForVisit(t, newSurface(t)), signedIn()
+	state := s.setsOut(t, who)
+	s.signedOut, who.Via = who.Via, iam.SessionName(uuid.NewString())
+	for _, res := range []*httptest.ResponseRecorder{s.goes(t, who, state), s.lands(t, who, state)} {
+		if res.Code != http.StatusBadRequest || len(s.access.setOuts)+len(s.access.cameBack) != 0 {
+			t.Errorf("signed out meanwhile they get %d, and the program is asked %q %q; want 400 and nothing asked", res.Code,
+				s.access.setOuts, s.access.cameBack)
+		}
+	}
+}
+
 // NOBODY SETS OUT FOR AN AGENT THAT WAS TURNED OFF MEANWHILE, but whoever is there already is let
 // back: what they made is the agent's, and the sync after them takes it away.
 func TestAnAgentTurnedOffMeanwhileStillGetsWhatWasMade(t *testing.T) {

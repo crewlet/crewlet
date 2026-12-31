@@ -107,8 +107,9 @@ const RestartIDMaxBytes = 36
 // MaxCountAnchorBytes is the longest anchor a count names beside it
 // ([SessionCapture.CountAnchor], [LaunchRecord.CountAnchor]): sixty-four
 // bytes, a provider id OpenCode reads from a configuration key (`anthropic`,
-// `openrouter`, a company's own name for a local server) or a Copilot model
-// beside its context size (`long_context/claude-opus-5.6`) with room to spare.
+// `openrouter`, a company's own name for a local server), a Copilot model beside
+// its context size (`long_context/claude-opus-5.6`) or the one a Claude Code reply
+// names (`claude-haiku-4-5-20251001`) with room to spare.
 const MaxCountAnchorBytes = 64
 
 // ValidCountAnchor reports whether a is an anchor a record may carry beside
@@ -116,7 +117,8 @@ const MaxCountAnchorBytes = 64
 // ASCII but the five encoding/json escapes (`"`, `\`, `<`, `>` and `&`), so the
 // record writes it as itself and the row's model of its widest record
 // (TestTheWholeRowFitsItsBudget) is exact. An anchor that is none of these is
-// none a reader of the session keeps: its count is [CountUnread].
+// none a reader of the session keeps: its count is [CountUnread], or, where a
+// count holds without one (Claude Code's), names none.
 func ValidCountAnchor(a string) bool {
 	if len(a) > MaxCountAnchorBytes {
 		return false

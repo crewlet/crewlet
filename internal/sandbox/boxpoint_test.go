@@ -1,9 +1,11 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -228,6 +230,46 @@ func TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief(t *testi
 		}
 		if lines := mayCompactLines(logs); len(lines) != 1 || !strings.Contains(lines[0], "path=in_place") {
 			t.Errorf("the launch logged %q, want one may-compact line naming the in-place path", lines)
+		}
+	})
+}
+
+// A BOX IS ASKED UNDER THE MEMORY ITS RUN STARTS WITH. A setting the seat keeps may
+// move the point, and the box has it only from that start on ([PointAsk.Memory]):
+// the ask holds the memory the run is then handed, read once a launch, and where
+// the run has its record of the box's setup from.
+//
+// Mutations, each red: ask of no memory; read it again for the run; ask of a setup
+// that is not the run's.
+func TestABoxIsAskedUnderTheMemoryItsRunStartsWith(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		rig.runner.MemoryRecords = true
+		rig.runner.Point = func(PointAsk) (BoxPoint, error) { return pointAt(100007), nil }
+		launches, reads := 0, 0
+		started := relaunchedOverPasses(t, rig, func(req *LaunchRequest) {
+			if launches++; launches == 2 {
+				req.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox, Told: toldBySavePoint,
+					Summarized: summarizedSameBox, SummarizedTold: toldAsSummary,
+					Count: &ResumedCount{Tokens: 100000}, CountAnchor: "stub"}
+			}
+			req.Memory = func(context.Context) *HarnessMemory {
+				reads++
+				return &HarnessMemory{Files: []HarnessMemoryFile{{Path: "settings.json", Content: strconv.Itoa(reads)}}}
+			}
+		})
+		asks := rig.runner.PointAsks()
+		if len(started) != 2 || len(asks) != 1 || started[1].MemorySetup.From == "" {
+			t.Fatalf("the premise: %d jobs started, %d boxes asked, the second job's setup is %+v; want two, one, and the "+
+				"record of the job before", len(started), len(asks), started[1].MemorySetup)
+		}
+		if asks[0].Memory == nil || asks[0].Memory != started[1].Memory || reads != 2 {
+			t.Errorf("the box was asked under %+v, and its run was handed %+v, over %d reads in two launches; want one memory, "+
+				"read once a launch", asks[0].Memory, started[1].Memory, reads)
+		}
+		if !reflect.DeepEqual(asks[0].MemorySetup, started[1].MemorySetup) {
+			t.Errorf("the box was asked of the setup %+v, want the run's, %+v", asks[0].MemorySetup, started[1].MemorySetup)
 		}
 	})
 }

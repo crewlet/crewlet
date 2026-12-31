@@ -140,6 +140,10 @@ type resumedReading struct {
 	// tail the charge of everything after the anchor's place. runMarks and
 	// tailMarks are the line marks carried as run and tail are.
 	tokens, run, tail int64
+	// model is the one the anchor names, "" for a name no record carries beside a
+	// count, which bounds it ([sandbox.ValidCountAnchor]): what Claude Code goes on
+	// with where a launch names none ([claudePointWithin]).
+	model string
 	// runID is the digest of the newest run's message id, never the id: it
 	// tells ids apart as they do ([threadChain] interns reply ids alike) in 32
 	// bytes. No id is empty here, so no digest is the zero a reading starts with.
@@ -219,7 +223,7 @@ func (r *resumedReading) line(l threadLine) {
 		r.runMarks |= marks
 	}
 	if reply.anchors {
-		r.tokens = reply.tokens
+		r.tokens, r.model = reply.tokens, reply.model
 		r.tail, r.tailMarks, r.compacted = r.run, r.runMarks, false
 		return
 	}
@@ -242,6 +246,8 @@ type countedReply struct {
 	// writes, cache reads and output.
 	anchors bool
 	tokens  int64
+	// model is the one the reply names, "" for a name no record carries.
+	model string
 	// unread is a reply that carries neither a usage nor an id, which the
 	// count reads as a usage it cannot read as the harness counts it.
 	unread bool
@@ -258,6 +264,9 @@ func countedReplyOf(l threadLine) (countedReply, error) {
 	c := countedReply{id: u.ID, unread: !ok && u.ID == ""}
 	if u.Model == claudeSynthetic {
 		c.id = ""
+	}
+	if sandbox.ValidCountAnchor(u.Model) {
+		c.model = u.Model
 	}
 	if c.id != "" && ok && u.Input+u.CacheWrite+u.CacheRead > 0 && !l.Bytes.Has(markUnmetered) {
 		c.anchors, c.tokens = true, u.Input+u.CacheWrite+u.CacheRead+u.Output

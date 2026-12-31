@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -29,6 +30,12 @@ type edge struct {
 	// of two sessions alike differ by, which the second session is past the point.
 	words  bool
 	spread int64
+	// env is what has its harness go by the point where its vendor's service says, by account,
+	// which of two windows it goes by: the runs brought to the point are handed it.
+	env map[string]string
+	// grows is a harness that takes a session already past a window up by a larger one, so that
+	// a point read too high shows only in one that comes near it within a run.
+	grows bool
 	// counts asks the box whether its harness goes by a count before a request,
 	// "" where it does, else why nothing could be held here.
 	counts func(ctx context.Context, box sandbox.Sandbox, env map[string]string, model string) string
@@ -42,7 +49,8 @@ type edge struct {
 // by its words is a single exchange, which Copilot compacts like any other.
 //
 // Mutation: read the point one token higher, or one lower, on a harness of no
-// slack, or by its slack and spread on another, and one side goes red.
+// slack, or by its slack and spread on another, and one side goes red; have one that
+// grows state its larger window alone, and the last does.
 func (c *check) edgeOf(t *testing.T, point sandbox.BoxPoint) {
 	c.fact(t, "edge", func(f *fact) {
 		e := c.rig.edge
@@ -99,7 +107,36 @@ func (c *check) edgeOf(t *testing.T, point sandbox.BoxPoint) {
 					at, over.bound)
 			}
 		}
+		if e.grows && f.compactsGrown(short) {
+			f.broke("its box says it compacts at %d tokens, and it compacted a session that came to %d within its run: it goes "+
+				"by a smaller window than its box says", point.Tokens, short)
+		}
 	})
+}
+
+// compactsGrown reports whether the harness compacts a session that comes to tokens
+// in the middle of its run, before that run's next request.
+func (f *fact) compactsGrown(tokens int64) bool {
+	f.t.Helper()
+	c := f.check
+	c.model.sizeNext(tokens, false)
+	run := c.run(f.t, c.box(f.t), fmt.Sprintf("a run that comes to %d", tokens),
+		sandbox.RunRequest{Brief: fullBrief, Env: c.rig.atPoint()})
+	if run.err != nil || !run.Success {
+		f.broke("a run could not be brought to %d tokens: %v %.600s", tokens, run.err, run.Error)
+		return false
+	}
+	return !run.lastOfAgents().Brought(firstStep)
+}
+
+// lastOfAgents is the last request of the run's agent, which offers its model
+// tools, as one for a summary does not.
+func (r ran) lastOfAgents() wiretest.Request {
+	last := len(r.asked) - 1
+	for last > 0 && len(r.asked[last].Request.Tools) == 0 {
+		last--
+	}
+	return r.asked[last].Request
 }
 
 // sizedSession is a session of a known length and what its harness did as it
@@ -131,7 +168,7 @@ func (f *fact) sized(tokens int64) (sizedSession, bool) {
 	}
 	second := c.box(f.t)
 	run := c.run(f.t, second, fmt.Sprintf("continue at %d", tokens), sandbox.RunRequest{Brief: goOnBrief,
-		FreshBrief: freshBrief, Resume: made.taken.archive.SessionID,
+		FreshBrief: freshBrief, Resume: made.taken.archive.SessionID, Env: c.rig.atPoint(),
 		Carried: &sandbox.CarriedSession{Archive: made.taken.archive, Body: bytes.NewReader(made.taken.body)}})
 	// ONE REQUEST, HOLDING THE SESSION AND THE BRIEF, is a session sent whole; one
 	// compacted first took another for its summary. A run that ends on the
@@ -159,7 +196,7 @@ func (f *fact) sizedOnce(tokens, filler int64) (sizedSession, bool) {
 	c.model.sizeNext(tokens, c.rig.edge.words)
 	box := c.box(f.t)
 	run := c.run(f.t, box, fmt.Sprintf("a session of %d", tokens),
-		sandbox.RunRequest{Brief: sizedBrief + strings.Repeat(sizedWord, int(max(0, filler)))})
+		sandbox.RunRequest{Brief: sizedBrief + strings.Repeat(sizedWord, int(max(0, filler))), Env: c.rig.atPoint()})
 	if run.err != nil || !run.Success {
 		f.broke("a session of %d tokens could not be made: %v %.600s", tokens, run.err, run.Error)
 		return sizedSession{}, false

@@ -70,6 +70,10 @@ func (r *recorder) Publish(ctx context.Context, topic string, ev *events.Event) 
 		return r.err
 	}
 	ev = queue.Options{}.Stamp(ev)
+	if wire, err := json.Marshal(ev); err != nil || len(wire) > queue.MaxPayloadBytes {
+		r.mu.Unlock()
+		return errors.Join(err, queue.ErrTooLarge) // As every backend refuses it.
+	}
 	switch topic {
 	case topics.NotificationsInbound:
 		r.sent = append(r.sent, ev)
@@ -484,9 +488,8 @@ func TestTheStoredPayloadIsWhatTheProviderSent(t *testing.T) {
 
 func TestTheRawBytesTravelWithTheDelivery(t *testing.T) {
 	t.Parallel()
-	// A transport re-verifies the signature as defence in depth, and it
-	// cannot do that from the parsed body: key order, whitespace and number
-	// formatting are all free in JSON and all inside the provider's HMAC.
+	// A module's parser reads them as they were signed: parsed and written again, a
+	// long id has lost digits, and a key that came twice is there once.
 	e := newEdge(t)
 	body := []byte("{\n  \"action\" : \"opened\"\n}")
 	if got := e.post(t, "/webhooks/tracker", body, signed(body)).Code; got != http.StatusOK {

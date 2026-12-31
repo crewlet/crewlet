@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -75,6 +76,14 @@ func (o *ownedElsewhere) SetIssuerLink(_ context.Context, in iamdomain.IssuerLin
 	return o.make(in, in.OpID)
 }
 
+// ownRigHere is an issuer rig whose identity copy is in service, and which changes a
+// person's own account through one that a case can have refuse it.
+func ownRigHere(t *testing.T) (*issuerRig, *ownedElsewhere, *writtenElsewhere) {
+	t.Helper()
+	account := &ownedElsewhere{}
+	return newIssuerRig(t, func(o *authapi.Options) { o.Account = account.asPerson }), account, &writtenElsewhere{}
+}
+
 // ownRig is an issuer rig whose identity copy is out of service.
 func ownRig(t *testing.T) (*issuerRig, *ownedElsewhere, *writtenElsewhere) {
 	t.Helper()
@@ -87,11 +96,27 @@ func ownRig(t *testing.T) (*issuerRig, *ownedElsewhere, *writtenElsewhere) {
 	return r, account, there
 }
 
-// changedHere is how many changes this node's own writer was asked for.
+// changedHere is how many changes this node's own writer was asked for, but for the hash
+// of a password, which it brings up to date by itself as somebody proves theirs.
 func (r *issuerRig) changedHere() int {
 	r.estate.mu.Lock()
 	defer r.estate.mu.Unlock()
-	return len(r.estate.credentialOps) + len(r.estate.passwordSets) + len(r.estate.linkEdits)
+	asked := slices.DeleteFunc(slices.Clone(r.estate.credentialOps), isRehash)
+	return len(asked) + len(r.estate.passwordSets) + len(r.estate.linkEdits)
+}
+
+// usedHere is how many of those used up a code: that proves who somebody is, before
+// anything of theirs is changed.
+func (r *issuerRig) usedHere() int {
+	r.estate.mu.Lock()
+	defer r.estate.mu.Unlock()
+	used := 0
+	for _, op := range r.estate.credentialOps {
+		if strings.HasSuffix(op, ".second-factor") {
+			used++
+		}
+	}
+	return used
 }
 
 // linked takes the session behind cookie to the issuer and back, to link dana's
@@ -174,12 +199,14 @@ func TestOnesOwnAccountIsChangedElsewhere(t *testing.T) {
 	})
 }
 
-// WHAT ANOTHER NODE'S ROWS REFUSE IS ANSWERED AS THIS NODE'S WOULD HAVE BEEN: a
-// session over on them is no session, whose cookie goes; a step-up is asked for;
-// rows holding more than the caller was admitted on are no answer yet; and with no
-// node to ask it is this server's trouble. No try is counted for any of them.
+// WHAT THE ROWS THAT A CHANGE IS MADE ON REFUSE IS ANSWERED AS AT THE DOOR, another
+// node's or this one's: a session over on them is no session, whose cookie goes; a
+// step-up is asked for; rows holding more than the caller was admitted on are no
+// answer yet; and with no node to ask it is this server's trouble. No try is counted
+// for any of them, and nothing is made past the one asked, which refused.
 //
-// Mutations: answer them all as a failed write; keep the cookie of a session over.
+// Mutations: answer them all as a failed write; keep the cookie of a session over;
+// change it here through what asks nothing of the session.
 func TestAnOwnChangeRefusedElsewhereIsAnsweredAsHere(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]struct {
@@ -199,27 +226,32 @@ func TestAnOwnChangeRefusedElsewhereIsAnsweredAsHere(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			for _, tc := range ownGestures {
-				r, account, there := ownRig(t)
+			for where, rig := range map[string]func(*testing.T) (*issuerRig, *ownedElsewhere, *writtenElsewhere){
+				"elsewhere": ownRig, "here": ownRigHere} {
+				for _, tc := range ownGestures {
+					r, account, there := rig(t)
+					account.err = want.err
+					cookie, before := r.issuerSession(t, false, false, clock), r.changedHere()
+					rec := r.post(t, tc.path, tc.body(t), cookie)
+					if rec.Code != want.status || want.code != "" && codeOf(t, rec) != string(want.code) {
+						t.Errorf("%s %s answered %d %s, want %d %s", tc.path, where, rec.Code, rec.Body, want.status, want.code)
+					}
+					if cleared := len(rec.Result().Cookies()) != 0; cleared != want.over {
+						t.Errorf("%s %s cleared the cookie = %v, want %v", tc.path, where, cleared, want.over)
+					}
+					if changed := r.changedHere() - r.usedHere() - before; len(there.starts)+len(there.closes) != 0 || changed != 0 {
+						t.Errorf("%s %s opened %v, closed %v and changed %d, want nothing", tc.path, where, there.starts,
+							there.closes, changed)
+					}
+					if _, failures := r.audit.snapshot(); len(failures) != 0 {
+						t.Errorf("%s %s counted %+v", tc.path, where, failures)
+					}
+				}
+				r, account, _ := rig(t)
 				account.err = want.err
-				rec := r.post(t, tc.path, tc.body(t), r.issuerSession(t, false, false, clock))
-				if rec.Code != want.status || want.code != "" && codeOf(t, rec) != string(want.code) {
-					t.Errorf("%s answered %d %s, want %d %s", tc.path, rec.Code, rec.Body, want.status, want.code)
+				if _, outcome := r.linked(t, r.issuerSession(t, false, false, clock), func() {}); outcome != want.lands {
+					t.Errorf("a link %s landed naming %q, want %q", where, outcome, want.lands)
 				}
-				if cleared := len(rec.Result().Cookies()) != 0; cleared != want.over {
-					t.Errorf("%s cleared the cookie = %v, want %v", tc.path, cleared, want.over)
-				}
-				if len(there.starts)+len(there.closes) != 0 {
-					t.Errorf("%s opened %v and closed %v, want nothing", tc.path, there.starts, there.closes)
-				}
-				if _, failures := r.audit.snapshot(); len(failures) != 0 {
-					t.Errorf("%s counted %+v", tc.path, failures)
-				}
-			}
-			r, account, _ := ownRig(t)
-			account.err = want.err
-			if _, outcome := r.linked(t, r.issuerSession(t, false, false, clock), func() {}); outcome != want.lands {
-				t.Errorf("a link landed naming %q, want %q", outcome, want.lands)
 			}
 		})
 	}

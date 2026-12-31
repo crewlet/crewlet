@@ -226,7 +226,8 @@ const (
 
 	// ReasonBehind — a snapshot here would decide from a state below a
 	// position the write needs: the caller's own previous write, a peer's
-	// write the broker has already accepted, or — at an expectation of
+	// write the broker has already accepted, the log's end for a
+	// [Request.WholeLog] (no Position where no barrier proved it), or — at an expectation of
 	// zero ([ZeroFence]) — the published trim floor, while the log still
 	// holds every record this node lacks and it is replaying them, the
 	// state [FloorReplaying] names on the read path. Position is the

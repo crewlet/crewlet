@@ -102,7 +102,7 @@ func putSignIn(ctx context.Context, t *testing.T, member *kv.FleetStore) {
 	now := time.Now().UTC()
 	s := coord.OAuthSignIn{ID: uuid.New(), Name: "gitlab", Status: coord.OAuthSignInPending,
 		Detail: randomText(t, coord.MaxGrantWords), StartedAt: fleettime.StoredStarted(now), ExpiresAt: fleettime.StoredDeadline(now.Add(time.Hour)),
-		Sealed: randomText(t, coord.MaxOAuthSealedBytes), By: "jane-doe", ByKind: iam.ActorHuman}
+		Sealed: randomText(t, coord.MaxOAuthSealedBytes), By: "jane-doe", ByKind: iam.ActorHuman, Credential: "session:jane"}
 	if _, created, err := member.CreateOAuthSignIn(ctx, coord.IntegrationGrantFamily, s); err != nil || !created {
 		t.Fatalf("store an OAuth sign-in at its widest = %v, %v", created, err)
 	}

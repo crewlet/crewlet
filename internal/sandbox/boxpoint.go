@@ -25,7 +25,8 @@ const (
 	PointUnread PointMark = "unread"
 	// PointRelease is a box whose harness is a release outside those whose
 	// rules this build reads: a set measured (internal/sandbox/executor's
-	// qwenRelease), or a floor and all past it (codexReads, openCodeReads).
+	// qwenRelease), or a floor and all past it (codexReads, openCodeReads); or
+	// one that states another point than it goes by (claudeWindowUnsaid).
 	PointRelease PointMark = "release"
 	// PointPair is a box whose release is not the one that wrote the session,
 	// where no pair of differing ones was measured, or, for Codex and
@@ -61,7 +62,8 @@ const (
 	// source's raw bytes, never parsed, so a false find only tells more; a
 	// Claude Code box's, where a variable moves it off the point it states; a
 	// Codex box's, where its limit counts a part of the session or its model
-	// runs under a token budget.
+	// runs under a token budget; and either's, where its run's start changes a
+	// setting in a way the box can't be asked under ([PointAsk.Memory]).
 	PointSettings PointMark = "settings"
 )
 
@@ -164,7 +166,8 @@ type PointAsk struct {
 	// Anchor is what the session's count was made under
 	// ([LaunchRecord.CountAnchor]), "" for none: a harness that keeps a setting
 	// of the session's own as it continues it is asked under that one, as
-	// Copilot keeps its context size whatever the box's settings say by then.
+	// Copilot keeps its context size whatever the box's settings say by then, and
+	// Claude Code its model where the launch names none.
 	Anchor string
 	// Env is the environment the run is handed, but for its telemetry: the
 	// documents and credentials the run's server reads are the ones the read
@@ -172,6 +175,12 @@ type PointAsk struct {
 	Env map[string]string
 	// SeededLogin is [RunRequest.SeededLogin] of the run.
 	SeededLogin bool
+	// Memory is the run's ([RunRequest.Memory]), nil for none. A SETTING THE SEAT
+	// KEEPS MAY MOVE THE POINT, and the run's start alone lays it in the box: until
+	// then the box has what its setup left and, in the job before's own box
+	// (MemorySetup, the run's too), what that job did.
+	Memory      *HarnessMemory
+	MemorySetup MemorySetup
 }
 
 // PointReader is a [Runner] that reads a box's point before a run

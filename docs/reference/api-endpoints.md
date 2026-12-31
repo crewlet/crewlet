@@ -35,8 +35,10 @@ Three deadlines bound a request on **every** route, each covering a phase the ot
 | Phase | Bound | What it stops |
 |---|---|---|
 | Request line and headers | 10 s | A connection opened and left silent. |
-| Reading the request body | 30 s | A client that *dribbles* a body under every size cap a few bytes at a time (a cap alone stops only the other failure). 30 s carries the largest other body, a 25 MiB webhook delivery, at about 7 Mbit/s. A project file's upload is the one exception: it streams up to a gibibyte, so it is held to thirty seconds for each mebibyte (see [Project files](#project-files)). |
+| Reading the request body | 30 s | A client that *dribbles* a body under every size cap a few bytes at a time (a cap alone stops only the other failure). 30 s carries the largest other body, a module's archive of 32 MiB, at about 9 Mbit/s, and a 6 MiB webhook delivery at about 2. A project file's upload is the one exception: it streams up to a gibibyte, so it is held to thirty seconds for each mebibyte (see [Project files](#project-files)). |
 | Between keep-alive requests | 60 s | A client that finished a request and went quiet while holding its connection slot. |
+
+**A body that takes more than a second to arrive has its request judged twice**: as it comes in, and once more by the same session or token when the last of the body is there. Where that has ended meanwhile, the request changes nothing and is answered as one sent then would be.
 
 A body that misses its deadline fails like any truncated delivery: `400` `unreadable_body` (logged as `webhook_body_unreadable` on a webhook path). There is **no** whole-request timeout: it would have to fit the largest body on the slowest link, bounding nothing on a small one. Long-lived responses, [`WS /ws/stream`](#ws-wsstream) above all, bound themselves.
 
@@ -981,7 +983,7 @@ exemption list and nothing ever will be.
 | `GET /iam/credentials[?person=]` | the person themselves, or `admin` |
 | `POST /iam/credentials[?person=]` | the person themselves, from their own session; `admin` for a **service account** only; never a request presenting a machine token |
 | `DELETE /iam/credentials/{id}[?person=]` | the person themselves, or `admin`; revoking a password, a second factor or the recovery codes needs a person present, so a machine token revokes machine tokens only (`403 token_refused`, nothing written, whether or not the node had listed the credential before). Revoking a person's **last** authenticator app revokes their recovery codes in the same record, each announced, because codes alone are a second factor every sign-in would ask for with only those single-use answers |
-| `POST /iam/invalidate-all` | `admin`, a person present and a recent proof (the record layer refuses a machine token too). Ends every session **and every machine token**. A node that hasn't measured its clock yet waits for that first, up to 30 seconds, and makes the end also if the caller is gone by then. If it still can't, the answer carries `clock_unmeasured: true` and a `detail`: after a restore, send it once more later, under a new key. Where an earlier try under the same key may have made it, the answer carries `clock_unknown: true` instead: whether that one was measured isn't known ([why](../concepts/identity-and-access.md#two-counters-and-why-there-are-two)) |
+| `POST /iam/invalidate-all` | `admin`, a person present and a recent proof (the record layer refuses a machine token too). Ends every session **and every machine token**. It first brings another key of the fleet's own into use, within 10 seconds, so that nothing counts any more which an older one signed for a person, and makes the end also if the caller is gone by then. Where an older one may still count, the answer carries `older_keys_accepted: true`, a `detail`, and in `waits_for` each `node` that doesn't go by the new key yet, with the keys that its file `needs`: send it once more after that, under a new `Idempotency-Key` ([why](../concepts/identity-and-access.md#two-counters-and-why-there-are-two)) |
 | `GET /iam/seats[?unheld=true]` | **everybody**: each holder's name and kind to every reader, their person id, login and stage to an administrator and the holder themselves, and the open invitations and `?unheld=true` to an administrator alone (`403` naming `["admin"]` otherwise) |
 | `GET /iam/check` | `admin` |
 | `GET /iam/node-tokens` | `admin` |
@@ -2515,7 +2517,9 @@ its code: `{"id", "entry", "node", "url", "code", "status": "pending",
 "started_at", "expires_at"}`. The person approves at the vendor's page; nothing
 is pasted back. On approval the node seals the login as the model's credential
 bundle and re-activates, so every node restores it, and the record's `reload`
-names the revision. `GET /llm/device-sign-ins/{id}` reads it (`status`
+names the revision. One approved after the [session that started
+it](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it) has
+ended is not kept, and has `failed`. `GET /llm/device-sign-ins/{id}` reads it (`status`
 `starting`, `pending`, `approved`, `failed`, `expired` or `cancelled`, a
 `detail` on failure) until ten minutes after its code expires, then `404`.
 `DELETE /llm/device-sign-ins/{id}` cancels it: `200 {"id", "status":
@@ -3406,7 +3410,7 @@ Every action but `keep` is carried by a sync, and one asked while a sync of the 
 
 Where an app sends a person's browser back to from a trip that `POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/trip` began ([above](#each-agents-access-to-an-integration)): one address for every agent and every trip at the connection. `GET /trips/{connection}/go` is the page they left from. Both are the dashboard's, on `api.port` alone, and act for whoever its session cookie says is there.
 
-Both take `state`, which the engine sealed under the fleet's keyring for one person, agent, connection and trip. It is good once, for ten minutes. That it was handed out and that it was used are in the [coordination store](../concepts/coordination.md#what-the-fleet-shares), so any node takes back whom another sent out. What came back in the address is as good as a password for a while, so it is neither logged nor shown.
+Both take `state`, which the engine sealed under the fleet's keyring for one person, agent, connection and trip. It is good once, for ten minutes, and while the [session stands that they set out in](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it). That it was handed out and that it was used are in the [coordination store](../concepts/coordination.md#what-the-fleet-shares), so any node takes back whom another sent out. What came back in the address is as good as a password for a while, so it is neither logged nor shown.
 
 - **`/trips/{connection}/go`** has the module's program say where to go, and sends the browser on: `303` to an address, or a page with a form that their own browser sends, by itself as it is first opened. The address is at one of the module's hosts or of its vendor's pages, or it is no answer. It uses nothing up.
 - **`/trips/{connection}`** uses the state up, then has the program see to what the app added to the address. The secrets it brings are sealed before it reads on, and whatever a trip that it refuses replaced is put back. The agent's account is then looked at again. Closing the tab stops none of it. It answers `303`, to the trip that follows where the program names one, else to the agent's row.
@@ -3414,12 +3418,12 @@ Both take `state`, which the engine sealed under the fleet's keyring for one per
 Either answers a page where it goes no further:
 
 - `200`, on the way back alone: the address has no `state` at all. Some apps hand it on from one of their pages and not from another, and send people here after a later change as well. The page says that there is nothing to take over, and to press **Done, check again** on the agent's row. It asks for no session, uses nothing up and doesn't say whether there is such a connection.
-- `400`: a state that is forged, over, used, somebody else's or another connection's. All get the same words, to begin again in Crewlet, and the program is asked nothing.
+- `400`: a state that is forged, over, used, somebody else's, another connection's or of a session that has ended. All get the same words, to begin again in Crewlet, and the program is asked nothing.
 - `401`, and what the guard refuses a person's session with: sign in as whoever pressed the button, then reload.
 - `403`: they may no longer connect agents. How recently they proved who they are isn't asked again.
 - `409`: the program refuses, in its words, or the agent, its connection or the trip is gone.
 - `500`: the program failed, in the words it is said in everywhere.
-- `503` with a `Retry-After`: this node can't tell who they are, what they may do or whether the state was used. Nothing is used up: reload.
+- `503` with a `Retry-After`: this node can't tell who they are, what they may do, whether the session that they set out in stands or whether the state was used. Nothing is used up: reload.
 
 Every answer is `Cache-Control: no-store`, with a policy of its own (see [Security headers on every response](#security-headers-on-every-response)).
 
@@ -6832,7 +6836,7 @@ A turn asked with `"mode": "brief"` answers with one `brief` card rather than pr
 
 A server-sent event stream read over `fetch`. Every frame is one event: `id` is `<turn_id>.<seq>`, `event` is the frame's kind (`conversation`, `page_context`, `status`, `delta`, `step`, `card`, `action`, `done`, `error`, `snapshot`), and `data` is the frame as one JSON line with its payload nested under a member named for its kind. `seq` counts from 1 and only grows within a turn, across the segments an approval resumes. A `: keepalive` comment is written every fifteen seconds.
 
-Send `Last-Event-ID` to resume: every frame after it is replayed. A client 512 frames behind is disconnected rather than dropped from, and resumes the same way. A resume after the last frame of an ended segment (a turn waiting on an approval, reopened at the transcript's `open_turn.after_seq`) answers `204 No Content`: the client holds the whole segment, its `done` included, and does not dial again until a decision hands it the next segment's `stream_url`. Frames the running node no longer keeps (it keeps them two minutes after a segment ends) are answered with a `snapshot` of the turn as its transcript holds it, then how it ended. A snapshot is one frame of at most 4 MiB, like every frame: a turn whose records pass that leaves out its oldest steps first, then its oldest cards that propose no change, then its oldest answers, then its proposals, never the question, and says so with `"cut": true`; the conversation's transcript still holds everything.
+Send `Last-Event-ID` to resume: every frame after it is replayed. A client 512 frames behind is disconnected rather than dropped from, and resumes the same way. A stream ends as the session it was opened in does, and the client's next dial is answered `401`. A resume after the last frame of an ended segment (a turn waiting on an approval, reopened at the transcript's `open_turn.after_seq`) answers `204 No Content`: the client holds the whole segment, its `done` included, and does not dial again until a decision hands it the next segment's `stream_url`. Frames the running node no longer keeps (it keeps them two minutes after a segment ends) are answered with a `snapshot` of the turn as its transcript holds it, then how it ended. A snapshot is one frame of at most 4 MiB, like every frame: a turn whose records pass that leaves out its oldest steps first, then its oldest cards that propose no change, then its oldest answers, then its proposals, never the question, and says so with `"cut": true`; the conversation's transcript still holds everything.
 
 A person holds at most four streams open on a node, and opens at most sixty a minute (ten at once) on a node and across the fleet; past either a stream is refused `429 assistant_busy` with a `Retry-After`, before anything is read.
 
@@ -9157,7 +9161,9 @@ The address names the client, the callback (`/webhooks/mcp-oauth`), the
 challenge, the scopes, the server as the resource (RFC 8707), and a `state`
 that is the sign-in's id signed under the fleet keyring. It is answered here
 and nowhere else; the verifier never leaves the engine. A second start for one
-server replaces the first. The sign-in is good for 15 minutes.
+server replaces the first. The sign-in is good for 15 minutes, and [ends with the
+session](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it)
+it was started in.
 
 **Takes `secrets.write`**: an administrator with a [recent
 proof](#some-gestures-ask-how-recently-you-proved-who-you-are), never Ask
@@ -11698,12 +11704,12 @@ A refusal on every `/webhooks/*` route is the engine's one [refusal envelope](#e
 | `503` | `no_webhook_secret` | The route has no secret configured to verify against | `300` — a person editing the configuration |
 | `503` | `unusable_webhook_secret` | The configured secret cannot do its check: a shared token shorter than 26 characters on a route whose provider signs nothing, or a module's signing key in a form its vendor never signs with | `300` |
 | `503` | `unavailable` | The delivery verified and the broker would not take it; its claim is released so the retry is not refused as a duplicate | `4` — the broker's minimum election timeout, the hint every surface gives for an unreachable broker (a refused publish waits on a reconnection or election) |
-| `413` | `body_too_large` | Over 25 MiB, or a verified delivery too large to publish; refused for good, so the provider stops retrying | none |
+| `413` | `body_too_large` | Over 6 MiB, which is what the event stream can take, or a verified delivery whose headers leave it no room there; refused for good, so the provider stops retrying | none |
 | `400` | `unreadable_body`, `invalid_body` | The body did not arrive whole, or is not one JSON object | none |
 
 ### `GET /webhooks/mcp-oauth`
 
-Where a vendor sends the person's browser back after consent to an MCP server sign-in begun with [`POST /mcp-servers/{name}/oauth`](#post-mcp-serversnameoauth), or a connection's sign-in begun with `POST /setup/integrations/{kind}/consent`; the signed state says which. Unauthenticated by design (a redirect carries no engine credential): what it does is decided by the `state` alone, which the engine signed under the fleet keyring and spends once on any node (a second arrival, an edited state or one past 15 minutes is refused with where to start again, and no code is exchanged). Where the authorization server names itself in its answers (RFC 9207), the `iss` must be the one the sign-in started at. The code is exchanged with the verifier the engine kept, a grant with no refresh token is refused except for an installed module's connection, which is signed in to again when it ends, and the grant is sealed for the company and the revision re-activated so every node starts the server under it. Every query value is bounded before anything reads it, and the page shows none but the app's own refusal of a sign-in this engine started: it names the server signed in to, or the app's name, what it said (its error code and description, bounded) and what to do. For a connection it links to the page where that is done: the sign-in again, or, where the app does not take the client secret, the form that holds it, which for a product is its base's. Served with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a policy allowing its one inline style by hash and no script (see [Security headers on every response](#security-headers-on-every-response)).
+Where a vendor sends the person's browser back after consent to an MCP server sign-in begun with [`POST /mcp-servers/{name}/oauth`](#post-mcp-serversnameoauth), or a connection's sign-in begun with `POST /setup/integrations/{kind}/consent`; the signed state says which. Unauthenticated by design (a redirect carries no engine credential): what it does is decided by the `state` alone, which the engine signed under the fleet keyring and spends once on any node (a second arrival, an edited state, one past 15 minutes or one of a [session that has ended](../concepts/identity-and-access.md#what-is-begun-in-a-session-ends-with-it) is refused with where to start again, and no code is exchanged; where this node can't tell whether the session stands, the state stays good and the page says to approve again in a moment). Where the authorization server names itself in its answers (RFC 9207), the `iss` must be the one the sign-in started at. The code is exchanged with the verifier the engine kept, a grant with no refresh token is refused except for an installed module's connection, which is signed in to again when it ends, and the grant is sealed for the company and the revision re-activated so every node starts the server under it. Every query value is bounded before anything reads it, and the page shows none but the app's own refusal of a sign-in this engine started: it names the server signed in to, or the app's name, what it said (its error code and description, bounded) and what to do. For a connection it links to the page where that is done: the sign-in again, or, where the app does not take the client secret, the form that holds it, which for a product is its base's. Served with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a policy allowing its one inline style by hash and no script (see [Security headers on every response](#security-headers-on-every-response)).
 
 ### `GET /webhooks/mcp-oauth/client-metadata.json`
 
@@ -11719,16 +11725,18 @@ Receives a delivery for a [module](https://github.com/crewlet/crewlet/issues/372
 | `400 invalid_body` | The body is no JSON object or list, or has one key twice in the same object |
 | `401 invalid_signature` | The delivery is not proven, is older than the module allows, or names an agent with no secret here. All three read the same, so the answer does not say who is connected |
 | `404 not_found` | No connection of this company takes deliveries at this address, or a `GET` that does not try the address |
-| `413 body_too_large` | The body is over 25 MiB |
+| `413 body_too_large` | The body is over 6 MiB |
 | `503` | No secret is set, the one that is set can't check a delivery, or it could not be read. The sender retries |
 
 A delivery's token, where a module is proven with one, is in no log and no record, whether it came in a header or in the address.
+
+A delivery that is taken may still be too large for its row in the event log, which holds it as JSON, with six bytes for each `<`, `>` and `&`. Its agents wake all the same, and the row is kept without the payload and says so, with its size (`webhook_payload_unrecorded` in the log).
 
 ### Aborted deliveries (client disconnects)
 
 Senders enforce delivery deadlines and abort slow requests. When a sender hangs up before the body is fully read, there is nothing to verify and nobody to tell: the receiver logs `webhook_body_unreadable` (`component=api.webhooks`, keyed by `path` and `error`) and still writes a `400` (a handler that writes nothing answers `200`, telling the sender its abandoned delivery was accepted). The delivery is dropped; redelivery is up to the sender's retry policy, so recurring `webhook_body_unreadable` warnings on a webhook path mean events are lost because the API answers too slowly.
 
-The body is read **whole even when the request will be refused**, bounded at 25 MiB (`body_too_large`, then `413`; every JSON surface answers a 413 with that one code) and at 30 s (see [Request timeouts](#request-timeouts)). Answering without draining leaves unread bytes in the socket and the sender sees a connection reset instead of the status, which for a `401` reads as "retry forever" rather than "your signature is wrong".
+The body is read **whole even when the request will be refused**, bounded at 6 MiB (`body_too_large`, then `413`; every JSON surface answers a 413 with that one code) and at 30 s (see [Request timeouts](#request-timeouts)). Answering without draining leaves unread bytes in the socket and the sender sees a connection reset instead of the status, which for a `401` reads as "retry forever" rather than "your signature is wrong".
 
 ---
 

@@ -42,6 +42,7 @@ func (d *Devices) stands(ctx context.Context, rec coord.PushDevice, key string) 
 	}
 	v := session.Standing(session.Bearer{Lineage: lineage, Person: rec.Person, Epoch: rec.Session.Epoch,
 		Generation: rec.Session.Generation, StartPosition: rec.Session.Start}, identity, err)
+	counts, known := d.o.KeyCounts(rec.Session.KeyTag)
 	switch {
 	case v.Row == session.RowGone && !v.Person.Found:
 		return false, v.Detail
@@ -49,10 +50,13 @@ func (d *Devices) stands(ctx context.Context, rec coord.PushDevice, key string) 
 		return false, "made for a push key the company no longer has"
 	case v.Row == session.RowEnded:
 		return false, v.Detail
+	case known && !counts:
+		return false, "its session was signed under a key that ended as everybody was signed out"
 	}
 	// A SESSION THAT IS GONE WHILE ITS PERSON IS NOT ran out, which ends no
-	// device; a node behind or stalled cannot say, and ends none either.
-	return v.Row == session.RowValid || v.Row == session.RowGone, ""
+	// device; a node behind or stalled, or without that key, cannot say, and
+	// ends none either.
+	return known && (v.Row == session.RowValid || v.Row == session.RowGone), ""
 }
 
 // Sweep ends every device that is over, forgets the ones removed or unseen for

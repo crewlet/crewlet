@@ -16,16 +16,23 @@
 // # Who may land
 //
 // A STATE IS GOOD ONCE, FOR TEN MINUTES, for the person, the agent, the connection and the
-// trip it was made for. Those are in it, sealed under the fleet's keyring, since it passes
-// through the app, a browser's history and the logs of whatever is in between. That it was
-// handed out and that it was used are kept in the coordination store, so any node lands what
-// another sent out. One that is forged, over, used, somebody else's or of another connection
-// gets one answer, which is to begin again in Crewlet: anything more would tell a stranger
-// which it was. Nothing of it reaches the program.
+// trip it was made for, and while the session stands that they set out in. Those are in it,
+// sealed under the fleet's keyring, since it passes through the app, a browser's history and
+// the logs of whatever is in between. That it was handed out and that it was used are kept in
+// the coordination store, so any node lands what another sent out.
+//
+// THE STORE KNOWS IT BY ALL THAT IT SAYS, not by its id. The keyring goes on opening what a key
+// sealed that has since got out, so whoever has that key could put the session that they have
+// now into a state that was handed out in one that ended.
+//
+// One that is forged, over, used, somebody else's or of another connection gets one answer,
+// which is to begin again in Crewlet: anything more would tell a stranger which it was. Nothing
+// of it reaches the program.
 //
 // The person is whoever the session says it is, never whoever the state names. So a link that
 // leaked is of no use to anybody else, and a person who is sent one with an app of somebody
-// else's in it lands nowhere. What the button asked of them is asked again here, but for how
+// else's in it lands nowhere. Whoever had got into their account could make one of theirs, and
+// that ends as they are signed out. What the button asked of them is asked again here, but for how
 // recently they proved who they are: a state is made only for somebody who just had, and lasts
 // for less than most take to make an app twice.
 //
@@ -52,7 +59,9 @@ package trips
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -141,6 +150,10 @@ type Options struct {
 	// Guard decides what a person may do, as it does at the button.
 	Guard authz.Guard
 
+	// Stands is whether the session called name still lets its person in, on rows that hold
+	// every end there is. An error is this node's, which can't tell.
+	Stands func(ctx context.Context, name string) (bool, error)
+
 	// Base is where a person reaches this deployment (`api.external_url`), without its
 	// trailing slash. Without one nobody sets out, which the button sees to.
 	Base string
@@ -153,7 +166,7 @@ type Pages struct {
 
 // New are the pages, or what they lack.
 func New(o Options) (*Pages, error) {
-	if o.Leg == nil || o.Cipher == nil || o.Claims == nil || o.Guard == nil || o.FleetTime.IsZero() {
+	if o.Leg == nil || o.Cipher == nil || o.Claims == nil || o.Guard == nil || o.Stands == nil || o.FleetTime.IsZero() {
 		return nil, errors.New("trips: Options needs all but Base")
 	}
 	// WITHIN A CAP, so that what is known of a state outlives it ([keptFor]).
@@ -165,29 +178,43 @@ func New(o Options) (*Pages, error) {
 type state struct {
 	Trip
 
-	// ID is what it is known by in the coordination store. NEVER ITS TEXT: base64 has more
-	// than one for the same bytes, and each would be good once.
-	ID      string             `json:"i"`
-	Person  uuid.UUID          `json:"p"`
+	// ID tells it from any other that says the same.
+	ID     string    `json:"i"`
+	Person uuid.UUID `json:"p"`
+
+	// Session is the one that they set out in, by its name.
+	Session string             `json:"s"`
 	Expires fleettime.Deadline `json:"e"`
+
+	// known is what the coordination store knows it by: a digest of all of that as it was
+	// sealed. NEVER OF THE SEALED TEXT: the same can be sealed again, and each would be good once.
+	known string
 }
 
 // The two things that are kept of a state.
-func handedOut(id string) string { return "trip|out|" + id }
-func usedUp(id string) string    { return "trip|used|" + id }
+func (s state) handedOut() string { return "trip|out|" + s.known }
+func (s state) usedUp() string    { return "trip|used|" + s.known }
 
-// Start is the page that person leaves on t from, for them alone and once.
-func (p *Pages) Start(ctx context.Context, t Trip, person uuid.UUID) (string, error) {
-	s := state{Trip: t, ID: rand.Text(), Person: person, Expires: p.FleetTime.DeadlineIn(lasts)}
+// knownAs is the digest of what a state says.
+func knownAs(says string) string {
+	sum := sha256.Sum256([]byte(says))
+	return hex.EncodeToString(sum[:])
+}
+
+// Start is the page that person leaves on t from, for them alone, once, and while the session
+// stands that they are in now.
+func (p *Pages) Start(ctx context.Context, t Trip, person iam.Principal) (string, error) {
+	s := state{Trip: t, ID: rand.Text(), Person: person.ID, Session: person.Via, Expires: p.FleetTime.DeadlineIn(lasts)}
 	body, err := json.Marshal(s)
 	if err != nil {
 		return "", fmt.Errorf("trips: %w", err)
 	}
+	s.known = knownAs(string(body))
 	sealed, err := p.Cipher.Encrypt(string(body), stateAAD)
 	if err != nil {
 		return "", fmt.Errorf("trips: seal a state: %w", err)
 	}
-	first, err := p.Claims.ClaimSpend(ctx, handedOut(s.ID), keptFor)
+	first, err := p.Claims.ClaimSpend(ctx, s.handedOut(), keptFor)
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("trips: record a state: %w", err)
@@ -212,6 +239,7 @@ func (p *Pages) open(text, connection string, person uuid.UUID) (state, error) {
 	if err := json.Unmarshal([]byte(body), &s); err != nil {
 		return s, errors.New("it does not read as a state")
 	}
+	s.known = knownAs(body)
 	switch {
 	case slices.Contains([]string{s.ID, s.Agent, s.Name}, ""):
 		return s, errors.New("it names no trip")
@@ -229,16 +257,16 @@ func (p *Pages) open(text, connection string, person uuid.UUID) (state, error) {
 // used before.
 func (p *Pages) use(ctx context.Context, s state) (bool, error) {
 	// USED UP FIRST, so that of two who bring it at once one is out whatever comes next.
-	first, err := p.Claims.ClaimSpend(ctx, usedUp(s.ID), keptFor)
+	first, err := p.Claims.ClaimSpend(ctx, s.usedUp(), keptFor)
 	if err != nil {
 		return false, fmt.Errorf("trips: use up a state: %w", err)
 	}
 	if !first {
 		return false, nil
 	}
-	unknown, err := p.Claims.ClaimSpend(ctx, handedOut(s.ID), keptFor)
+	unknown, err := p.Claims.ClaimSpend(ctx, s.handedOut(), keptFor)
 	if err != nil {
-		return false, errors.Join(fmt.Errorf("trips: look up a state: %w", err), p.Claims.ReleaseSpend(ctx, usedUp(s.ID)))
+		return false, errors.Join(fmt.Errorf("trips: look up a state: %w", err), p.Claims.ReleaseSpend(ctx, s.usedUp()))
 	}
 	return !unknown, nil
 }

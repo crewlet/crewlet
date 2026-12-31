@@ -422,8 +422,13 @@ func (e *Engine) IAM() *iamdomain.Reader {
 // openDevices builds the browsers people are told on ([pushdevice.Devices]), one
 // for the node: it holds the company's push key and the tokens signed under it.
 func (c *core) openDevices(e *Engine) error {
+	signer, err := e.SessionSigner(nil)
+	if err != nil {
+		return fmt.Errorf("engine: the keys of the browsers people are told on: %w", err)
+	}
 	opts := pushdevice.Options{
-		Records: e.backends.Fleet, Identity: judgedDirectory{c.iamReader, e}, Cipher: e.cipher, External: e.externalBase,
+		Records: e.backends.Fleet, Identity: judgedDirectory{c.iamReader, e}, KeyCounts: signer.KeyCounts,
+		Cipher: e.cipher, External: e.externalBase,
 		Secret: func(ctx context.Context) (string, error) {
 			// MINTED WHEREVER IT IS MISSING: no row is derived under it that a
 			// new one would orphan, and the devices made for a lost one come

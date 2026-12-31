@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -176,7 +177,8 @@ const (
 
 	// RowEnded is a session that is over: the row says ended, or the
 	// person's epoch has moved past the bearer's, or the fleet-wide
-	// generation has, or the person may not act.
+	// generation has, or the person may not act, or the key that signed it
+	// counts no more ([Options.Known]).
 	RowEnded Row = "ended"
 
 	// RowGone is no row, on a node whose applied position COVERS the
@@ -301,11 +303,12 @@ type Validation struct {
 	// unparseable one.
 	Row Row
 
-	// Bearer is the parsed cookie, zero on [RowMalformed].
+	// Bearer is the parsed cookie, zero on [RowMalformed] and where the key that
+	// signed it counts no more.
 	Bearer Bearer
 
 	// Ends is when the session ends under the limits in force
-	// ([Bearer.EndsUnder]), zero on [RowMalformed].
+	// ([Bearer.EndsUnder]), zero where Bearer is.
 	Ends Ends
 
 	// Reissue is a fresh cookie value to set, or empty. It is produced on
@@ -330,6 +333,12 @@ type Validation struct {
 	// AsOf is which rows Person and Session were read from, zero where they
 	// are.
 	AsOf iam.RowsAt
+
+	// Generation is the company's own session generation in those rows. WHAT IS
+	// KEPT PAST A SESSION IS KEPT UNDER THIS ONE, never under the bearer's, which
+	// whoever got hold of a key writes as high as they like: no end would reach it.
+	// On [RowValid] an honest bearer states the same.
+	Generation uint64
 
 	// Detail says which fact decided, for a log line. It is NEVER sent to
 	// the caller: the code is, and the code is the same for every refusal.
@@ -433,11 +442,20 @@ func (s *Signer) ValidateOpen(ctx context.Context, directory Directory,
 }
 
 // validate is [Signer.Validate], and [Signer.ValidateOpen] when open is true.
+//
+// THE KEYS ARE READ ONCE, so a cookie is re-issued under a key that ends no
+// later than the one it arrived under. They may change while the rows are read,
+// as everybody is signed out because somebody has the old ones: read again for
+// the re-issue, they would hand that somebody a cookie under the new one.
 func (s *Signer) validate(ctx context.Context, directory Directory,
 	cookie string, open bool) Validation {
 
-	b, err := s.parse(cookie)
-	if err != nil {
+	keys := s.ring()
+	b, err := s.parse(cookie, keys)
+	switch {
+	case errors.Is(err, errKeyEnded):
+		return Validation{Row: RowEnded, Detail: err.Error()}
+	case err != nil:
 		return Validation{Row: RowMalformed, Detail: err.Error()}
 	}
 	// JUDGED ON THE FLEET'S TIME: another node signed the deadlines, and a
@@ -473,7 +491,7 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	// proof, so both must move the idle deadline: an arm that served
 	// without re-issuing would let a session in continuous use on a
 	// lagging node expire on the deadline it was minted with.
-	return s.served(v, identity, limits)
+	return s.served(v, identity, limits, keys.counts)
 }
 
 // Standing is the row one read of the estate puts a bearer on — the half of
@@ -603,7 +621,7 @@ func StandingByName(lineage uuid.UUID, person string, identity Identity, err err
 
 // filled is a serving row with what its principal is composed from.
 func (v Validation) filled(identity Identity) Validation {
-	v.Person, v.Session = identity.Person, identity.Session
+	v.Person, v.Session, v.Generation = identity.Person, identity.Session, identity.Generation
 	v.AsOf = iam.RowsAt{Position: identity.Applied, Log: identity.AppliedOn}
 	return v
 }
@@ -639,7 +657,7 @@ func StandingOf(person string, since uint64, identity Identity, err error) Valid
 // why the throttle exists at all. Its idle window is the shorter of the one it
 // was issued with and the limit in force, so a raised limit stretches no
 // session signed in before it.
-func (s *Signer) served(v Validation, identity Identity, limits Limits) Validation {
+func (s *Signer) served(v Validation, identity Identity, limits Limits, keys runtoken.DomainKeys) Validation {
 
 	b := v.Bearer
 	out := Validation{Row: v.Row, Bearer: b, Ends: v.Ends, Detail: v.Detail}.filled(identity)
@@ -647,6 +665,6 @@ func (s *Signer) served(v Validation, identity Identity, limits Limits) Validati
 	if b.IssuedAt.Age(s.clock) < reissueAfter(window) {
 		return out
 	}
-	out.Reissue = s.issue(b, window)
+	out.Reissue = s.issue(b, window, keys)
 	return out
 }

@@ -26,7 +26,8 @@
 // where its harness offers it all the same ([rig.refusal]);
 // its session, kept with every field its harness wrote and carried into
 // another box, remembered there, sent whole just short of the point its box says
-// it compacts at and compacted first at that point; where its session is what shows a
+// it compacts at and compacted first at that point, as one is that a run itself brings
+// there where its harness may go by a smaller window ([edge.grows]); where its session is what shows a
 // note was read, one it compacts right after the note came is read by what the next
 // request held; a run that leaves work running, a command, or a sub-agent where its harness
 // has one ([rig.leavesAgent]), asks the engine of it at once, ends where it is told to with

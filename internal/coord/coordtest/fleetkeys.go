@@ -57,7 +57,9 @@ var fleetKeyCases = []fleetCase{{
 		if none := keysOf(h); len(none) != 0 {
 			h.t.Fatalf("an empty store has the keys %+v", none)
 		}
-		second, first := made(h, aKey(h, otherKey)), made(h, aKey(h, oneKey))
+		signsOut := aKey(h, otherKey)
+		signsOut.SignsOut, signsOut.After = "an-operation", oneKey
+		second, first := made(h, signsOut), made(h, aKey(h, oneKey))
 		if _, over, err := h.f.CreateFleetKey(h.ctx, aKey(h, oneKey)); err != nil || over {
 			h.t.Fatalf("a key of a name that is taken was made: (%v, %v)", over, err)
 		}
@@ -168,6 +170,9 @@ var fleetKeyCases = []fleetCase{{
 			"no maker":           func(k *coord.FleetKey) { k.By = "" },
 			"a wide maker":       func(k *coord.FleetKey) { k.By = strings.Repeat("a", coord.MaxNodeIDBytes+1) },
 			"no instant":         func(k *coord.FleetKey) { k.MadeAt = fleettime.Started{} },
+			"a wide operation":   func(k *coord.FleetKey) { k.SignsOut = strings.Repeat("a", coord.MaxFleetKeySignsOutBytes+1) },
+			"another in words":   func(k *coord.FleetKey) { k.After = "the-one-before" },
+			"itself before it":   func(k *coord.FleetKey) { k.After = k.ID },
 			"a use before any":   func(k *coord.FleetKey) { k.Use, k.UsedSince = -1, startedNow(h) },
 			"a use at no time":   func(k *coord.FleetKey) { k.Use, k.Store = 1, aStore },
 			"a time of no use":   func(k *coord.FleetKey) { k.UsedSince = startedNow(h) },

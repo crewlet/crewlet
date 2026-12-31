@@ -803,10 +803,11 @@ satisfies this by construction; a machine token never can, whatever it
 carries: the authority table refuses it on this row, and the identity domain
 refuses the record.
 
-**If it says that the server's clock wasn't measured, or that this isn't
-known, run it again in a minute.** And if the servers' clocks were ever ahead and were put
-right, a bearer from that time can outlast it: run it once more when the time
-that those clocks showed has passed.
+**It brings another [key of the fleet's own](../concepts/secret-store.md#the-files-keys-and-the-fleets-own)
+into use first**, since a session from after the artefact may carry a higher
+number than the restored rows ever gave out. None counts that an older key
+signed, whatever its number. **If it says that some older sessions may still
+work, do what it says and run it once more.**
 
 **Before you run it, put back what took access away.** The generation ends
 *bearers* only. Every other identity-directory change made after the artefact
