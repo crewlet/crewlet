@@ -1423,7 +1423,7 @@ naming the cluster as where the stream half is backed up.
 
 **The company's files come too**, as an `objects` line. On the default `nats`
 object store they are in the `OBJ_crewlet_files` stream, snapshotted after the
-rest; the line counts the objects the backup owes that the stream holds, asked
+logs; the line counts the objects the backup owes that the stream holds, asked
 thirty-two at a time (lost ones listed beneath). On `s3` each owed object is read
 from the bucket into `objects/`, thirty-two at a time, checked against its
 file's size and SHA-256 as written; the line gives count and size. Owed is every

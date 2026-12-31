@@ -38,6 +38,10 @@ import (
 // positionsSuffix is the per-node state-log position bucket.
 const positionsSuffix = "_statelog_positions"
 
+// PositionsStream is that bucket's stream for a company on the default prefix,
+// the one every node opens. The fleet's own keys are in it ([coord.FleetKeyClass]).
+const PositionsStream = "KV_" + defaultBucketPrefix + positionsSuffix
+
 // openBucket creates one bucket when it is absent and OBSERVES it when it is
 // present, waiting out a cluster that is still forming.
 //
