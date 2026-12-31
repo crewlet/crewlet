@@ -140,13 +140,13 @@ var ErrNotFound = errors.New("no such person")
 func (r *Reader) Resolve(ctx context.Context, lineage, person string) (
 	session.Identity, error) {
 
-	through := r.Through()
-	out := session.Identity{
-		Applied:   uint64(through.At.Packed()),
-		AppliedOn: through.KeyedTo,
-		Lag:       r.lag(),
-	}
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	var out session.Identity
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out = session.Identity{
+			Applied:   uint64(stands.through.At.Packed()),
+			AppliedOn: stands.through.KeyedTo,
+			Lag:       stands.lag,
+		}
 		// THE DEFERRAL IS READ IN THE ROWS' OWN SNAPSHOT: a record this node
 		// could not decode whose scope covers this person's bucket. The read
 		// still succeeds, its rows just not known complete, so it is a field.
@@ -199,9 +199,12 @@ type Vouch struct {
 func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 	Sighting, Vouch, error) {
 
-	var out Sighting
-	vouch := Vouch{Lag: r.lag()}
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	var (
+		out   Sighting
+		vouch Vouch
+	)
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		vouch.Lag = stands.lag
 		if login != "" {
 			if err := sightingIn(ctx, tx, sightingByLogin, login, &out); err != nil {
 				return err
@@ -361,11 +364,13 @@ func readEpoch(ctx context.Context, tx *sql.Tx, subject string, out *uint64) err
 // ALWAYS THE UNKNOWN ARM: answering a newer peer's row "no such token" would
 // break a pipeline's credential for the length of an upgrade.
 func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenRow, error) {
-	through := r.Through()
-	out := credential.TokenRow{Applied: uint64(through.At.Packed()), AppliedOn: through.KeyedTo,
-		Lag: r.lag()}
-	var owner string
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	var (
+		out   credential.TokenRow
+		owner string
+	)
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out = credential.TokenRow{Applied: uint64(stands.through.At.Packed()), AppliedOn: stands.through.KeyedTo,
+			Lag: stands.lag}
 		var (
 			method           string
 			verifier         []byte
@@ -537,9 +542,8 @@ func (f rowFault) Is(target error) bool { return target == ErrRowUnreadable }
 // address would reach a seat and a different person.
 func (r *Reader) SignIn(ctx context.Context, login, emailBlind string) (SignIn, error) {
 	var out SignIn
-	at, lag := r.reached(), r.lag()
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
-		out = SignIn{At: at, Lag: lag}
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		out = SignIn{At: stands.through.At, Lag: stands.lag}
 		var err error
 		if out.PasswordKeys, err = r.passwordKeysIn(ctx, tx); err != nil {
 			return fmt.Errorf("iamdomain: read which keys passwords are sealed under: %w", err)
@@ -626,8 +630,9 @@ func (r *Reader) SignInByIssuer(ctx context.Context, blind string, end uint64) (
 	if blind == "" {
 		return IssuerSignIn{}, errors.New("iamdomain: an issuer link is read by its blind")
 	}
-	out := IssuerSignIn{Through: r.Through(), Vouch: Vouch{Lag: r.lag()}}
-	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+	var out IssuerSignIn
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) (err error) {
+		out = IssuerSignIn{Through: stands.through, Vouch: Vouch{Lag: stands.lag}}
 		if err = sightingIn(ctx, tx, sightingByIssuer, blind, &out.Person); err != nil {
 			return err
 		}
@@ -966,6 +971,29 @@ func (r *Reader) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	return nil
+}
+
+// place is where this node's identity rows stood before a snapshot of them, which holds
+// at least that much: through what, and how far behind the log.
+type place struct {
+	through Through
+	lag     time.Duration
+}
+
+// withPlace is [Reader.withTx] for an answer that says how current its rows are: the place
+// is taken first, and both are of ONE FILE ([statelog.OnOneFile]), since a snapshot put in
+// place between the two can end before it. Over two swaps nothing is answered, which every
+// caller takes for the unknown arm.
+func (r *Reader) withPlace(ctx context.Context, fn func(*sql.Tx, place) error) error {
+	return statelog.OnOneFile(r.db, func(same func() error) error {
+		stands := place{through: r.Through(), lag: r.lag()}
+		return r.withTx(ctx, func(tx *sql.Tx) error {
+			if err := same(); err != nil {
+				return err
+			}
+			return fn(tx, stands)
+		})
+	})
 }
 
 // InvitationRow is one invitation as a redemption resolves it.
@@ -1325,9 +1353,10 @@ func (r *Reader) SessionStanding(ctx context.Context, lineage string,
 	var (
 		owner string
 		out   HeldSession
+		lag   time.Duration
 	)
-	lag := r.lag()
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) error {
+		lag = stands.lag
 		var epoch, start, expires, ended int64
 		err := tx.QueryRowContext(ctx, `
 			SELECT person_id, epoch, start_position, absolute_expires_at,
@@ -1471,11 +1500,12 @@ func (r *Reader) Requester(ctx context.Context, seat string) (Requester, bool, e
 		return Requester{}, false, fmt.Errorf("%w: a requester is asked of no seat", ErrInvalid)
 	}
 	var (
-		out  Requester
-		held bool
+		out   Requester
+		held  bool
+		vouch Vouch
 	)
-	vouch := Vouch{Lag: r.lag()}
-	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+	err := r.withPlace(ctx, func(tx *sql.Tx, stands place) (err error) {
+		vouch.Lag = stands.lag
 		if out, held, err = requesterIn(ctx, tx, seat); err != nil {
 			return err
 		}
