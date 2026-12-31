@@ -163,15 +163,26 @@ func (r *restoreRig) starts(t *testing.T, which ...int) ([]*node, []teardown, []
 	return nodes, stops, errs
 }
 
-// runs is starts of engines that have to, added to c, whose test stops them.
+// runs is starts of engines that have to, added to c, whose test stops them. ONE THAT RAN OUT OF TIME is stopped and all of them start again, as
+// a cluster that was never restored does on a busy machine ([startMesh]): on two cores under -race none of six came up. Any other failure ends
+// the test at once: it can be what the restore left behind.
 func (r *restoreRig) runs(t *testing.T, c *cluster, which ...int) {
 	t.Helper()
-	nodes, stops, errs := r.starts(t, which...)
-	for _, i := range which {
-		c.nodes[i], c.stops[i] = nodes[i], stops[i]
-	}
-	if err := errors.Join(errs...); err != nil {
-		t.Fatalf("the engines of %v: %v", which, err)
+	for attempt := 1; ; attempt++ {
+		nodes, stops, errs := r.starts(t, which...)
+		if err := errors.Join(errs...); err != nil {
+			stopAll(stops)
+			late := !slices.ContainsFunc(errs, func(err error) bool { return err != nil && !errors.Is(err, context.DeadlineExceeded) })
+			if !late || attempt == clusterStartAttempts {
+				t.Fatalf("the engines of %v, start %d of %d: %v", which, attempt, clusterStartAttempts, err)
+			}
+			t.Logf("the engines of %v ran out of time, start %d of %d: %v", which, attempt, clusterStartAttempts, err)
+			continue
+		}
+		for _, i := range which {
+			c.nodes[i], c.stops[i] = nodes[i], stops[i]
+		}
+		return
 	}
 }
 
