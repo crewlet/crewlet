@@ -163,10 +163,10 @@ func TestTheLeadersNextWordHasThePassesOwnTerm(t *testing.T) {
 	creates := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate("LOG"))
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	const term = 3 * jsprovision.ReadTerm
+	const term = 4 * jsprovision.ReadTerm
 	ended := make(chan error, 1)
 	go func() {
-		ended <- leader.Newest(ctx, jsapi.Pass{Filters: []string{"log.>"}, Term: term, Quiet: time.Minute}, func(jsapi.Delivery) {})
+		ended <- leader.Newest(ctx, jsapi.Pass{Filters: []string{"log.>"}, Term: term, Quiet: 4 * jsapi.PassIdle}, func(jsapi.Delivery) {})
 	}()
 	pass, err := creates.Next(ctx)
 	if err != nil {
@@ -180,18 +180,17 @@ func TestTheLeadersNextWordHasThePassesOwnTerm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no word was asked for: %v", err)
 	}
-	asked := time.Now()
 	if !strings.Contains(string(word.Request()), `"headers_only":true`) {
 		t.Errorf("the word is asked for with a message's whole body: %s", word.Request())
 	}
-	if _, err := creates.Next(ctx); err != nil {
-		t.Fatalf("the word that was not answered was not asked for again: %v", err)
+	time.Sleep(3 * jsprovision.ReadTerm / 2) //fixedwait:simulated an answer that takes that long to come
+	if err := word.Pass(); err != nil {
+		t.Fatal(err)
 	}
-	if given := time.Since(asked); given < term-jsprovision.ReadTerm/2 { // from when it was seen, a moment after it was asked
-		t.Errorf("it was given up after %v, want the pass's own %v", given, term)
+	if err := <-ended; !errors.Is(err, jsapi.ErrPassLost) {
+		t.Errorf("a pass whose consumer said nothing ended with %v", err)
 	}
-	cancel()
-	if err := <-ended; !errors.Is(err, context.Canceled) {
-		t.Errorf("the pass ended with %v", err)
+	if asked := creates.Count() - 1; asked != 1 {
+		t.Errorf("the word was asked for %d times, want once, and its answer waited for", asked)
 	}
 }

@@ -338,7 +338,9 @@ func TestTheLeadersWordIsGivenLongerEachTime(t *testing.T) {
 		var given []time.Duration
 		if err := patiently(t.Context(), func(ctx context.Context) (*nats.Msg, error) {
 			until, _ := ctx.Deadline()
-			given = append(given, time.Until(until))
+			if given = append(given, time.Until(until)); len(given) > 3 {
+				return &nats.Msg{}, nil // It would never come.
+			}
 			select {
 			case <-time.After(crossing):
 				return &nats.Msg{}, nil
