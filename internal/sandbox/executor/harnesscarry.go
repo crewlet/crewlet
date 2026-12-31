@@ -3257,7 +3257,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		take.LeftOut.AddSized(p, executorkeep.LeftOtherKey, sizes[i])
 	}
 	take.LeftOut.Count(len(read.otherKeys) - len(named))
-	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
+	if take.Web, err = r.readWeb(ctx, box, paths, row); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
 	var own harnessOwn
@@ -3753,20 +3753,21 @@ func (row memoryStore) overlapping(rel, dir string, places map[string]string,
 	}
 }
 
-// streamShows reports whether the run's stream at stream holds any of marks.
-func streamShows(ctx context.Context, box sandbox.Sandbox, stream string, marks []string) (bool, error) {
-	if len(marks) == 0 {
+// readWeb reports whether the run called a web tool of its harness's own: whether its stream,
+// the file its harness's stdout goes to ([Output]), holds any of row's WebMarks.
+func (r *Runner) readWeb(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (bool, error) {
+	if len(row.WebMarks) == 0 {
 		return false, nil
 	}
 	// A RUN WITH NO STREAM SHOWS NOTHING (exit 1); one whose stream will not
 	// read may have hidden its web use, so it shows it (exit 0). grep's own
 	// failure is 2.
-	q := shellword.Quote
-	cmd := "[ -f " + q(stream) + " ] || exit 1; [ -r " + q(stream) + " ] || exit 0; grep -q -F"
-	for _, m := range marks {
+	q, stream := shellword.Quote, shellword.Quote(r.harness.Output(paths).Stdout)
+	cmd := "[ -f " + stream + " ] || exit 1; [ -r " + stream + " ] || exit 0; grep -q -F"
+	for _, m := range row.WebMarks {
 		cmd += " -e " + q(m)
 	}
-	res, err := box.Exec(ctx, cmd+" -- "+q(stream), sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, cmd+" -- "+stream, sandbox.ExecOptions{})
 	switch {
 	case err != nil:
 		return false, fmt.Errorf("executor: reading whether the run used its web tools: %w", err)
