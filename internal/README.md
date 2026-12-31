@@ -368,6 +368,7 @@
 | `brokerleave` | Decides, among the embedded broker's members, whether one of them can leave the cluster now. |
 | `brokerleave/brokerleavetest` | TEST-ONLY: carries the members' questions and answers between them in one process, each to whom a test lets it reach. |
 | `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes every lead off it, and refills and reports it until whole. |
+| `shortcopy/lastwhole` | Keeps the blocks that a member's stream copies had when every copy was last whole, as second names for the server's own files. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |
 | `logging`, `secrets`, `provision`, `envref`, `envfile`, `redact`, `workkey`, `backoff`, `cron`, `period` | The small shared grammars each package's doc describes, importing only the standard library, `words`, `plainjson` and one another, so any layer, `config` included, may use them. |
