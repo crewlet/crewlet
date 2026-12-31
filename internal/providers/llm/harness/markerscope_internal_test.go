@@ -119,8 +119,9 @@ func TestTheDefaultMarkerScopeSurvivesForTheVendorsThatNeedIt(t *testing.T) {
 // against a stub answering 401, 429 with a quota body and 429 with a
 // rate-limit body — each on STDOUT with exit 2 and nothing on stderr — and for
 // a start with no credential, which never reaches a model and prints its setup
-// notice on stdout too, with exit 1. Each must classify, and an answer that
-// merely quotes one must not.
+// notice on stdout too, with exit 1. A rate limit met in the one attempt a home
+// allows is as 1.1.1 said it of an executor's run. Each must classify, and an
+// answer that merely quotes one must not.
 //
 // Mutation: scope the profile's markers to stderr, or go back to the generic
 // sentinels, and a case here is red.
@@ -156,6 +157,12 @@ func TestTheHermesSentinelsNameWhatHermesPrints(t *testing.T) {
 				"Wait a minute and send /retry, or switch models with /model. To avoid this in future, " +
 				"add a backup provider with `hermes fallback add`.\n\nProvider said: HTTP 429: Rate " +
 				"limit reached for requests\n",
+			exit: 2, want: llm.KindRateLimit, fires: true,
+		},
+		"a rate limit its one attempt met": {
+			stdout: "Anthropic is rate-limiting requests right now — it looks temporarily unavailable. Wait a " +
+				"minute and send /retry, or switch models with /model.\n\nProvider said: HTTP 429: This request " +
+				"would exceed your rate limit.\n",
 			exit: 2, want: llm.KindRateLimit, fires: true,
 		},
 		"no credential at all": {

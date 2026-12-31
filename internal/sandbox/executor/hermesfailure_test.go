@@ -87,9 +87,10 @@ func TestAHermesRunItsProviderRefusedIsReadAsThat(t *testing.T) {
 		stream string
 		want   llm.ErrorKind
 	}{
-		"a refused key":   {hermesRecorded(t, "0.23.3", "stream-refused.jsonl"), llm.KindAuth},
-		"a spent account": {hermesFails(t, "", hermesSpent+hermesResend, hermesSpentError), llm.KindRateLimit},
-		"a rate limit":    {hermesFails(t, "", hermesLimited+hermesResend, hermesLimitedError), llm.KindRateLimit},
+		"a refused key":                    {hermesRecorded(t, "0.23.3", "stream-refused.jsonl"), llm.KindAuth},
+		"a rate limit its one attempt met": {hermesRecorded(t, "1.1.1", "stream-ratelimit.jsonl"), llm.KindRateLimit},
+		"a spent account":                  {hermesFails(t, "", hermesSpent+hermesResend, hermesSpentError), llm.KindRateLimit},
+		"a rate limit":                     {hermesFails(t, "", hermesLimited+hermesResend, hermesLimitedError), llm.KindRateLimit},
 		"a plan spent after its model's first words": {
 			hermesFails(t, wrote, wrote+"\n\n"+hermesSpent+hermesResend, hermesSpentError), llm.KindRateLimit},
 	} {
