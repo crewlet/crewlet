@@ -52,6 +52,12 @@ func cleaned(text string) (seen string, odd oddity) {
 	if plainASCII(text) {
 		return text, odd
 	}
+	seen, odd = sifted(text)
+	return mailtext.WithoutMarks(seen), odd
+}
+
+// sifted is [cleaned] but for the brackets, all of which stay.
+func sifted(text string) (seen string, odd oddity) {
 	var b, tags strings.Builder
 	b.Grow(len(text))
 	var before rune              // the last character that shows
@@ -101,7 +107,14 @@ func cleaned(text string) (seen string, odd oddity) {
 		before, joined, chosen = c, false, false
 	}
 	odd.tagged = tags.String()
-	return mailtext.WithoutMarks(b.String()), odd
+	return b.String(), odd
+}
+
+// repeated is [cleaned] of a line that is handed on in its writer's own words: of its brackets the marks
+// alone are taken out.
+func repeated(text string) string {
+	seen, _ := sifted(text)
+	return plainMarks.Replace(seen)
 }
 
 // isJoined is whether c belongs to those behind which a joiner has a meaning, or what keeps

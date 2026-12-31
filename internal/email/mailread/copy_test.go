@@ -644,6 +644,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a line of a list that is long":  head(mailread.Header{ListID: strings.Repeat("a", 999)}),
 		"a way to leave that is long":    head(mailread.Header{ListUnsubscribe: strings.Repeat("a", 999)}),
 		"a precedence with a line end":   head(mailread.Header{Precedence: "a\r\nb"}),
+		"a line with one like a mark":    head(mailread.Header{ListID: "\u3010x\u3011"}),
 		"a recipient without an address": head(mailread.Header{To: []mailread.Recipient{{Name: "a"}}}),
 		"a recipient with a long name":   head(mailread.Header{Cc: []mailread.Recipient{{Name: strings.Repeat("a", 81), Address: person.Address}}}),
 		"too many recipients":            head(mailread.Header{To: slices.Repeat([]mailread.Recipient{person}, mailread.MaxRecipients), Cc: []mailread.Recipient{person}}),
@@ -684,7 +685,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a message":       files(nested, mailread.File{Kind: mailread.KindText, In: 1}),
 		"signs":           signs(mailread.Sign{Kind: mailread.SignNotShown, Count: 1}, mailread.Sign{Kind: mailread.SignTiny, Count: 1}),
 		"a reason":        {Broken: mailread.BrokenTooLong},
-		"a header":        head(mailread.Header{Subject: "x", To: []mailread.Recipient{person}, References: []string{"a", "b"}}),
+		"a header":        head(mailread.Header{Subject: "\u3010x\u3011", To: []mailread.Recipient{person}, References: []string{"a", "b"}}),
 	} {
 		if err := m.Validate(); err != nil {
 			t.Errorf("a good one with %s does not pass: %v", name, err)

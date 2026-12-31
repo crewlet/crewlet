@@ -47,7 +47,7 @@
 // archive, is cleaned on its way into a [Message], behind the last step that decodes it. That
 // writes [ and ] for the two brackets and for every other one that could pass for them
 // ([mailtext.WithoutMarks]), and takes out control characters and what changes the direction
-// of a text.
+// of a text. In [Header.Subject] alone the others stay, for the answer that repeats it.
 //
 // The copy as a whole is still a stranger's text, remarks and all, and is no safer than one.
 // Whoever gives it to a model puts the engine's fence around it (internal/provenance), and

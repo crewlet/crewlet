@@ -7,7 +7,8 @@ import (
 
 // MarkOpen and MarkShut stand around what the engine itself says in a text that others wrote: a copy
 // of an email, a question about one. ONLY THE ENGINE WRITES THEM. What a stranger wrote is [WithoutMarks]
-// first, so nothing in it passes for a remark of the engine's.
+// first, so nothing in it passes for a remark of the engine's. The subject that an answer repeats is kept with
+// its writer's brackets, all but the marks, and is [WithoutMarks] wherever somebody is shown it.
 const (
 	MarkOpen = "\u27e6"
 	MarkShut = "\u27e7"

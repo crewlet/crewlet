@@ -478,7 +478,8 @@ type Message struct {
 	// Return is the return address of an email of ours.
 	Return mailtext.Address
 	// Subject is what it is about. Of a fixed sentence it is that of the email it ends, for whoever looks
-	// the conversation up: the sentence leaves with one of the engine's (internal/email/mailout).
+	// the conversation up: the sentence leaves with one of the engine's (internal/email/mailout). People and
+	// models are shown [Message.About].
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
 	// SPF is whether the writer's own domain lists the address that brought it. Whoever
@@ -502,6 +503,16 @@ type Message struct {
 	// it any more: whoever wrote it gets an answer that only waits to leave, or the fixed sentence,
 	// which no stray gets.
 	Late bool
+}
+
+// About is the subject as people and models are shown it. The other side's has a plain bracket for each that
+// could pass for a mark of the engine's ([mailtext.WithoutMarks]), which Subject keeps: an answer repeats it,
+// and some mail programs tell by it which thread an email belongs to. The agent's own is shown as it leaves.
+func (m Message) About() string {
+	if m.Kind == KindFirst || m.Kind == KindColleague {
+		return m.Subject
+	}
+	return mailtext.WithoutMarks(m.Subject)
 }
 
 // Answering are the Message-IDs that an answer to m names: those of the thread before it, and

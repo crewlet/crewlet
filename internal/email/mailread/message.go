@@ -90,8 +90,11 @@ type Header struct {
 	References []string `json:"references,omitempty" untrusted:"name"`
 	// Date is when the writer says it was sent, in UTC. It is zero where there is none,
 	// or none that can be read.
-	Date    time.Time `json:"date,omitzero"`
-	Subject string    `json:"subject,omitempty" untrusted:"name"`
+	Date time.Time `json:"date,omitzero"`
+	// Subject has the brackets that its writer put there, but for the marks. An answer repeats
+	// it, and some mail programs tell by it which thread an email belongs to. In the copy it is
+	// as clean as any other text.
+	Subject string `json:"subject,omitempty" untrusted:"name"`
 	// To and Cc are who the writer says it was sent to, as many as there is room for: with
 	// More the lines name others too. A line that can't be read is ToUnread or CcUnread, is
 	// counted as a [SignBrokenLine], and has nobody in it but whom it ends in ([mailtext.LastAddress]).
@@ -353,7 +356,10 @@ func (h Header) validate() error {
 			return fmt.Errorf("%w: the IDs of other messages", errMessage)
 		}
 	}
-	for _, line := range []string{h.Subject, h.AutoSubmitted, h.Precedence, h.ListID, h.ListUnsubscribe} {
+	if len(h.Subject) > maxLine || repeated(h.Subject) != h.Subject {
+		return fmt.Errorf("%w: the subject", errMessage)
+	}
+	for _, line := range []string{h.AutoSubmitted, h.Precedence, h.ListID, h.ListUnsubscribe} {
 		if len(line) > maxLine || !isClean(line) {
 			return fmt.Errorf("%w: a header line", errMessage)
 		}

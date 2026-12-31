@@ -2,6 +2,7 @@ package mailread_test
 
 import (
 	"fmt"
+	"mime"
 	"reflect"
 	"strings"
 	"testing"
@@ -141,6 +142,26 @@ func TestLongHeaderLinesAreCut(t *testing.T) {
 	m = mailread.Read(lines("References: <first@example.com>\r\n "+strings.Repeat(long+"\r\n ", 60)+"<last@example.com>", "", "x"))
 	if h := m.Header.References; len(h) != 24 || h[0] != "first@example.com" || h[len(h)-1] != "last@example.com" {
 		t.Errorf("%d long references are left", len(h))
+	}
+}
+
+// THE SUBJECT THAT AN ANSWER REPEATS HAS ITS WRITER'S BRACKETS, since some mail programs tell by it which thread
+// an email belongs to. The copy has plain ones for them, and neither has a mark of the engine's or what nobody
+// sees, which is counted once.
+//
+// Mutation: give the answer the subject of the copy, or the copy that of the answer.
+func TestASubjectIsRepeatedWithItsWritersBrackets(t *testing.T) {
+	t.Parallel()
+	const came = "\u3010\u91cd\u8981\u3011 \uff3b1\uff3d  \u27e6text\u27e7\u200b"
+	const repeated, shown = "\u3010\u91cd\u8981\u3011 \uff3b1\uff3d [text]", "\u27e6subject\u27e7 [\u91cd\u8981] [1] [text]\n"
+	for _, line := range []string{came, mime.BEncoding.Encode("utf-8", came)} {
+		m := mailread.Read(lines("Subject: "+line, "", "x"))
+		if err := m.Validate(); err != nil || m.Header.Subject != repeated || !strings.HasPrefix(m.Text, shown) {
+			t.Errorf("%q can be repeated as %q, and is shown so: %v\n%s", line, m.Header.Subject, err, m.Text)
+		}
+		if s := signOf(m, mailread.SignNoWidth); s.Count != 1 {
+			t.Errorf("%q has the signs %+v", line, m.Signs)
+		}
 	}
 }
 

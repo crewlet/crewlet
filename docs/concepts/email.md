@@ -341,7 +341,7 @@ An agent's email is plain text. Its first line is Crewlet's own, whatever the ag
 
 Below the agent's words stands `footer`, the company's details: what the law asks of a business letter in many countries, such as the registered name, the address and the register number, and a link to the privacy notice. Without a `footer` nothing stands there.
 
-Crewlet quotes nothing of the email that is answered.
+Of the email that is answered Crewlet repeats only the subject, with its writer's brackets and behind `Re:`, since some mail programs tell by it which thread an email belongs to.
 
 ## How an email leaves
 
@@ -577,7 +577,7 @@ Whoever was refused by the checks has a few signs from their own mail program, s
 
 An email is shown as plain text.
 
-- One that came in stands there as the agent got it. What Crewlet found is in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words. Brackets of the writer's that could pass for these, such as 【 】 and 『 』, stand there as [ ].
+- One that came in stands there as the agent got it. What Crewlet found is in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words. Brackets of the writer's that could pass for these, such as 【 】 and 『 』, stand there as [ ], in its subject too.
 - One that goes out stands there in the agent's words, as they leave. Below them it says how many signs that nobody sees were taken out, and what they say where they are letters, since that alone can be why the check stopped it.
 - The email as it came is a download, for people only. It is a stranger's file, so Crewlet never shows it as a page: open it only with a program that such a file can't harm.
 
