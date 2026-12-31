@@ -224,7 +224,8 @@ func (s *suite) runMailbox(t *testing.T) {
 	t.Run("a_letter_stored_during_a_call_has_a_call_after_it", func(t *testing.T) {
 		t.Parallel()
 		// Calls come one at a time, and a read that is already under way may miss the
-		// letter that was stored meanwhile.
+		// letter that was stored meanwhile. In the inbox's other box, whose letters are
+		// told of apart.
 		//
 		// Mutation: let go of what comes while a call runs, and nothing reads it.
 		q := s.start(ctx, t)
@@ -262,10 +263,35 @@ func (s *suite) runMailbox(t *testing.T) {
 		hear(beside, func() {})
 		publish(ctx, t, q, topic, newEvent("a"))
 		slow.awaitLabels(t, "the first call's read", "a")
-		publish(ctx, t, q, topic, newEvent("b"))
-		beside.awaitLabels(t, "the second letter to be heard of", "a", "b")
+		publish(ctx, t, q, topic, person())
+		beside.awaitLabels(t, "the second letter to be heard of", "a", "person")
 		close(release)
-		slow.awaitLabels(t, "a call after the letter that came during one", "a", "b")
+		slow.awaitLabels(t, "a call after the letter that came during one", "a", "person")
+	})
+
+	t.Run("a_call_that_panics_is_not_the_last", func(t *testing.T) {
+		t.Parallel()
+		// Mutation: let the panic through, and it ends the process.
+		q := s.start(ctx, t)
+		topic := inbox()
+		if _, err := q.EnsureSubscription(ctx, topic, "g"); err != nil {
+			t.Fatalf("EnsureSubscription: %v", err)
+		}
+		calls := newJournal()
+		stop, err := q.Hear(ctx, topic, func() {
+			calls.record("called")
+			if len(calls.all()) == 1 {
+				panic("this listener is broken")
+			}
+		})
+		if err != nil {
+			t.Fatalf("Hear: %v", err)
+		}
+		t.Cleanup(func() { _ = stop(context.WithoutCancel(ctx)) })
+		publish(ctx, t, q, topic, newEvent("a"))
+		calls.await(t, "the call that panics", func(seen []string) bool { return len(seen) >= 1 })
+		publish(ctx, t, q, topic, newEvent("b"))
+		calls.await(t, "a call after it", func(seen []string) bool { return len(seen) >= 2 })
 	})
 
 	t.Run("a_log_is_not_heard_and_a_mailbox_not_streamed", func(t *testing.T) {

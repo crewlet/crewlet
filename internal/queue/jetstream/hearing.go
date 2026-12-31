@@ -151,15 +151,12 @@ func (q *Queue) Hear(ctx context.Context, topic string, h func()) (queue.Unsubsc
 	if err != nil {
 		return nil, err
 	}
-	spec, err := specForSubject(topic, q.cfg.EventRetention)
-	if err != nil {
-		return nil, err
-	}
 	// ITS OWN LIFETIME, for the reason Listen keeps one: the caller's context is the
 	// call's, and the calls of h go on after it.
 	serving, stop := context.WithCancel(context.WithoutCancel(ctx))
 	one := &hearer{subjects: subjects, due: make(chan struct{}, 1), stop: stop, done: make(chan struct{})}
-	if err := q.join(ctx, spec, one); err != nil {
+	stream, err := q.join(ctx, topic, one)
+	if err != nil {
 		stop()
 		return nil, fmt.Errorf("hear of the mail on %s: %w", topic, err)
 	}
@@ -170,12 +167,12 @@ func (q *Queue) Hear(ctx context.Context, topic string, h func()) (queue.Unsubsc
 			case <-serving.Done():
 				return
 			case <-one.due:
-				listen(q, topic, func(string, []byte) { h() }, topic, nil)
+				q.tell(topic, h)
 			}
 		}
 	}()
 	withdraw := func(ctx context.Context) error {
-		q.leave(spec.name, one)
+		q.leave(stream, one)
 		select {
 		case <-one.done:
 			return nil
@@ -192,20 +189,30 @@ func (q *Queue) Hear(ctx context.Context, topic string, h func()) (queue.Unsubsc
 	return withdraw, nil
 }
 
-// join adds one to the hearing of spec's stream, begun by the first who listens.
-func (q *Queue) join(ctx context.Context, spec streamSpec, one *hearer) error {
+// tell calls h, who listens to topic, once. A panic loses that call and no later one.
+func (q *Queue) tell(topic string, h func()) {
+	defer q.listenerPanicked(topic, topic)
+	h()
+}
+
+// join adds one to the hearing of topic's stream, begun by the first who listens, and
+// names that stream.
+func (q *Queue) join(ctx context.Context, topic string, one *hearer) (string, error) {
 	q.hearings.mu.Lock()
 	defer q.hearings.mu.Unlock()
 	// ASKED UNDER THE LOCK that a stop ends every hearing under ([Queue.endHearings]),
 	// after it closed the client: what is begun here is ended there.
 	if q.isClosed() {
-		return ErrClosed
+		return "", ErrClosed
+	}
+	spec, err := specForSubject(topic, q.cfg.EventRetention)
+	if err != nil {
+		return "", err
 	}
 	s := q.hearings.byStream[spec.name]
 	if s == nil {
-		var err error
 		if s, err = q.beginHearing(ctx, spec); err != nil {
-			return err
+			return "", err
 		}
 		if q.hearings.byStream == nil {
 			q.hearings.byStream = map[string]*hearing{}
@@ -215,7 +222,7 @@ func (q *Queue) join(ctx context.Context, spec streamSpec, one *hearer) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hearers[one] = struct{}{}
-	return nil
+	return spec.name, nil
 }
 
 // beginHearing hears of every letter of spec's stream, and looks at it every
