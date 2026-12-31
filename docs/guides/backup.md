@@ -568,15 +568,26 @@ again, whatever goes down:
   same command there again, `crewlet restore -from` with `-force` or `crewlet restore
   -serve`. It restores nothing. The server lets go of the streams it had, which may not
   have been written out, and its engine copies them from the others. It waits with that
-  until every other server holds all of them, and says which one still lacks what: with
-  two such servers, start the first one's engine before the second can end. Until the
-  server has everything again, keep the others running: with one of them away as well, the
-  company stands still until that one is back. **Keep its
-  `store.path`**: on the first server that holds the company's only databases.
-- **Two of three servers went down and kept their markers:** the third alone can't say that
-  the restore is over, and nothing can have been written since. Stop its engine and restore
-  the backup again, with `-force`, and `crewlet restore -serve` on the two others. A server
-  whose engine did run in the meantime refuses that.
+  until every other server holds all of them, and says which one still lacks what. Until
+  the server has everything again, keep the others running: with one of them away as well,
+  the company stands still until that one is back. **Keep its `store.path`**: on the first
+  server that holds the company's only databases.
+- **Two or more servers didn't hear it or went down:** start no engine, on any server,
+  before each of them has said that it is done there. Without them a stream may have no
+  leader: no engine comes up then, and those that wait for the others wait for good. Where
+  one doesn't say it, restore the backup again: `crewlet restore -serve` on each of the
+  others where it ended, and the restore with `-force` where the backup is. That gives up
+  nothing, as no engine has written since.
+- **Two or more did, and engines were started all the same:**
+  - *An engine came up, on any server:* the company runs, and has written since. Each server
+    that kept its marker waits for the others. Give one of them that served a new, empty
+    `stream.store_dir` and `store.path`, keep the old ones, and start its engine. The next
+    one can end once that one has everything.
+  - *None did:* on every server each start ended with an error, as that a stream has no
+    leader. A server can't tell that from a company that ran, and may refuse the restore. End
+    every engine and every `crewlet restore`, give every server a new, empty
+    `stream.store_dir` and `store.path`, and restore the backup. Nothing is lost by that, as
+    the company never wrote. Keep every server's old directories until the company is up.
 - **An engine says that whether the restore is over can't be read:** too few servers run to
   say so. If the engines have run since the restore, end `crewlet restore -serve` on the
   server that it names, and start them.

@@ -345,3 +345,32 @@ func TestARestoreSaysWhichMessagesItCouldNotCheck(t *testing.T) {
 		t.Errorf("of one that doesn't it says %q, want the stream and that it wasn't checked", says)
 	}
 }
+
+// WITH ONE SERVER SILENT THE OTHERS START, AND WITH TWO NONE DOES: a stream may have two of its three copies there, and nothing is lost by
+// doing the restore again as long as nobody has written.
+//
+// Mutations: start the others beside two that are silent; hold them back for one; don't name them.
+func TestAfterARestoreTwoSilentServersKeepTheOthersFromStarting(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		silent []string
+		start  bool
+		says   []string
+		not    string
+	}{
+		"none":  {start: true, says: []string{"Start each server's engine"}, not: "didn't say"},
+		"one":   {silent: []string{"node-3"}, start: true, says: []string{`"node-3" didn't say`, "Start the engines of the others"}, not: "-force"},
+		"two":   {silent: []string{"node-3", "node-4"}, says: []string{`"node-3" and "node-4" didn't say`, "Start no engine", "-serve", "-force"}, not: "Start each server's engine"},
+		"three": {silent: []string{"a", "b", "c"}, says: []string{`"a", "b" and "c" didn't say`, "Start no engine"}, not: "Start each server's engine"},
+	} {
+		next, start := afterOnCluster(tc.silent)
+		if start != tc.start || strings.Contains(next, tc.not) || !strings.HasSuffix(next, ".\n") {
+			t.Errorf("%s: engines start: %t, want %t; it says %q, want nothing of %q", name, start, tc.start, next, tc.not)
+		}
+		for _, says := range tc.says {
+			if !strings.Contains(next, says) {
+				t.Errorf("%s: it says %q, want %q in it", name, next, says)
+			}
+		}
+	}
+}

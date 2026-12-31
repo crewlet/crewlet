@@ -141,11 +141,11 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "\nRestored %s onto %s.\n", *from, bootstrapPath)
 	}
 	if boot.Stream.Cluster.Name != "" {
-		fmt.Fprintln(stdout, "That is done here. Start each server's engine once it has said so there.")
-	}
-	if len(report.Silent) > 0 {
-		fmt.Fprintf(stdout, "%s didn't say that the restore is over there. Start the engines of the others: `crewlet restore -serve` ends "+
-			"by itself once it reaches them. Run it there again where it was stopped.\n", words.And(report.Silent))
+		next, start := afterOnCluster(report.Silent)
+		fmt.Fprint(stdout, next)
+		if !start {
+			return nil // What is below is for a node that starts.
+		}
 	}
 	fmt.Fprint(stdout, unreadUnchecked(report.Unlisted))
 	if len(m.Streams) == 0 && !report.Already {
@@ -164,6 +164,25 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 			"`crewlet email status` says why, and what to look at first.")
 	}
 	return nil
+}
+
+// afterOnCluster is what to do after a restore onto a cluster of which the servers silent didn't say that it is over there, and whether to
+// start any engine now.
+//
+// OF TWO OR MORE NOBODY KNOWS whether they went down or were only cut off, and without them a stream may have no leader: no engine comes up
+// then, and each of them waits for the others. NOTHING WAS WRITTEN SINCE, as no engine has run, so the restore done again gives up nothing.
+func afterOnCluster(silent []string) (next string, start bool) {
+	switch len(silent) {
+	case 0:
+		return "That is done here. Start each server's engine once it has said so there.\n", true
+	case 1:
+		return "That is done here. Start each server's engine once it has said so there.\n" + words.And(silent) + " didn't say that the restore is over " +
+			"there. Start the engines of the others: `crewlet restore -serve` ends by itself once it reaches them. Run it there again where it " +
+			"was stopped.\n", true
+	}
+	return "That is done here. " + words.And(silent) + " didn't say that the restore is over there. Start no engine on any server before each of " +
+		"them has said that it is done there. If one doesn't, restore again: run `crewlet restore -serve` on each of the others where it ended, " +
+		"and the same command with -force here. Every server starts empty for that, the backup is untouched, and nothing was written since.\n", false
 }
 
 // unreadUnchecked is what a restore couldn't tell of streams, whose messages the backup doesn't list, empty for none.
