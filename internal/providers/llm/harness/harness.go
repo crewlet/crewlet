@@ -1216,7 +1216,7 @@ func ownWords(p harnessprofile.Profile, out extracted, failed bool, stdout strin
 		doc, isEvent := decodeObject(line)
 		if !isEvent {
 			// JSON of a shape this build reads no event in may hold the model's words.
-			if line != "" && !strings.Contains(`{}[]"`, line[:1]) {
+			if line != "" && !strings.ContainsAny(line[:1], "{}[]\"") {
 				text = append(text, line)
 			}
 			continue
