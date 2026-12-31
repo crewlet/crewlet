@@ -92,6 +92,7 @@ func (l *led) sparesNone() {
 //
 // ITS OWN LOG'S TERM TELLS THAT, for a new leader's first entry moves it before it cuts anything. A name alone doesn't: a log
 // that catches up takes the new term on and still names the leader before. So where the name stays, any member may have led.
+// Where two copies count one while the other is refilled, it begins anew: no server leads before it has caught up.
 func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
 	maps.DeleteFunc(r.led, func(stream string, _ *led) bool {
 		mine := own[stream]
