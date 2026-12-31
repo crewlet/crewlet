@@ -492,14 +492,14 @@ needed. So:
   log. So where two of those three are down the reader has none either, and the
   start ends. A member says where the log stands. Its copy may lack the newest
   records, or still hold some that were trimmed, which the node finds at its
-  first heartbeat with a leader: about a second after one leads, up to six while
-  another log has none, or eleven while a node's row in `statelog_positions`
-  can't be read as well. Until it could hold its rows against the log it serves
-  nothing of them and applies nothing to them. A read is refused
-  `broker_unreachable`, as on any node while the log has no leader, a write
-  `floor_unknown`, and a reanchor of that log says to run it again. So does
-  going back to the node's own snapshot while any of its logs waits so. All of
-  that clears by itself once each of them has a leader again.
+  first heartbeat with a leader: about a second after one leads, up to seven
+  while another log has none, or twelve while a node's row in
+  `statelog_positions` can't be read as well. Until it could hold its rows
+  against the log it serves nothing of them and applies nothing to them. A read
+  is refused `broker_unreachable`, as on any node while the log has no leader, a
+  write `floor_unknown`, and a reanchor of that log says to run it again. So
+  does going back to the node's own snapshot while any of its logs waits so. All
+  of that clears by itself once each of them has a leader again.
 - **To come up a node still needs a leader** for what it reads and writes as it
   starts: the `statelog_positions`, `objects`, `sandbox_runs` and `secrets`
   buckets, its mailbox's consumer, its own reader of each state log, and a state
