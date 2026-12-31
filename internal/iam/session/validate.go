@@ -176,7 +176,8 @@ const (
 
 	// RowEnded is a session that is over: the row says ended, or the
 	// person's epoch has moved past the bearer's, or the fleet-wide
-	// generation has, or the person may not act.
+	// generation has, or the person may not act, or the key that signed it
+	// counts no more ([Options.Known]).
 	RowEnded Row = "ended"
 
 	// RowGone is no row, on a node whose applied position COVERS the
@@ -301,11 +302,12 @@ type Validation struct {
 	// unparseable one.
 	Row Row
 
-	// Bearer is the parsed cookie, zero on [RowMalformed].
+	// Bearer is the parsed cookie, zero on [RowMalformed] and where the key that
+	// signed it counts no more.
 	Bearer Bearer
 
 	// Ends is when the session ends under the limits in force
-	// ([Bearer.EndsUnder]), zero on [RowMalformed].
+	// ([Bearer.EndsUnder]), zero where Bearer is.
 	Ends Ends
 
 	// Reissue is a fresh cookie value to set, or empty. It is produced on
@@ -443,7 +445,10 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	cookie string, open bool) Validation {
 
 	b, err := s.parse(cookie)
-	if err != nil {
+	switch {
+	case errors.Is(err, errKeyEnded):
+		return Validation{Row: RowEnded, Detail: err.Error()}
+	case err != nil:
 		return Validation{Row: RowMalformed, Detail: err.Error()}
 	}
 	// JUDGED ON THE FLEET'S TIME: another node signed the deadlines, and a

@@ -256,36 +256,56 @@ func resignForDomain(t *testing.T, cookie, domain, id, material string) string {
 	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// DROPPING A KEY ENDS THE SESSIONS SIGNED UNDER IT, AND NOTHING IS READ BEFORE
-// THE MAC VERIFIES.
+// WHAT AN ENDED KEY SIGNED IS OVER, AND NOTHING THAT IT SAYS IS HANDED ON: everybody was signed out, since
+// somebody may have the key, and they may have written this. A connection that it opened before ends as well.
+// It is told from one under a key that this node never had, and from one that only names the ended key, which
+// are no bearers of this fleet.
 //
-// The first half is the runbook's last step working: an operator who drops a
-// key early is told that is what ends live sessions, and it has to actually do
-// so. The second is the shape of the whole validate path — the person id and
-// the key tag both look like things to look up, and looking either up before
-// the mac has verified lets an unauthenticated caller make this node read a
-// row of their choosing, for every cookie they care to send.
-func TestABearerSignedUnderADroppedKeyIsRefused(t *testing.T) {
+// NOTHING IS READ FOR ANY OF THEM. The person id and the key tag both look like things to look up, and
+// looking either up before the mac has verified lets an unauthenticated caller make this node read a row of
+// their choosing, for every cookie they care to send.
+//
+// Mutations: refuse it as one of an unknown key; hand on who it names; take it for ended by its tag alone.
+func TestABearerWhoseKeyCountsNoMoreIsRefused(t *testing.T) {
 	t.Parallel()
-	rig := newSignedIn(t)
-
-	// The same fleet, after the operator dropped k2 and kept k1 active.
-	dropped, err := session.New(session.Options{
-		Material: runtoken.OneKey("k1", "the-previous-key-material"),
-		Clock:    fleettime.New(rig.clock.now, nil),
-	})
-	if err != nil {
-		t.Fatalf("build the rotated signer: %v", err)
-	}
-	got := dropped.Validate(t.Context(), rig.dir, rig.cookie)
-	if got.Row != session.RowMalformed {
-		t.Errorf("a bearer under a dropped key landed on %q, want %q",
-			got.Row, session.RowMalformed)
-	}
-	if rig.dir.calls != 0 {
-		t.Errorf("the directory was read %d times for a bearer that never "+
-			"verified — an unauthenticated caller can then price a request by "+
-			"sending rubbish", rig.dir.calls)
+	for name, tc := range map[string]struct {
+		known  runtoken.Source
+		signed string // under k2, by whichever key has this material
+		want   session.Row
+	}{
+		"of a key that ended":         {keyring(), "the-active-key-material", session.RowEnded},
+		"that names one alone":        {keyring(), "another key's material", session.RowMalformed},
+		"of a key that nobody has":    {nil, "the-active-key-material", session.RowMalformed},
+		"of one that this node lacks": {runtoken.OneKey("k1", "the-previous-key-material"), "the-active-key-material", session.RowMalformed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newSignedIn(t)
+			signer, err := session.New(session.Options{
+				Material: runtoken.OneKey("k3", "the-key-that-came-after"), Known: tc.known,
+				Clock: fleettime.New(rig.clock.now, nil),
+			})
+			if err != nil {
+				t.Fatalf("build the signer: %v", err)
+			}
+			cookie := resignForDomain(t, rig.cookie, session.SigningDomain, "k2", tc.signed)
+			for of, got := range map[string]session.Validation{
+				"a request":          signer.Validate(t.Context(), rig.dir, cookie),
+				"an open connection": signer.ValidateOpen(t.Context(), rig.dir, cookie),
+			} {
+				if got.Row != tc.want || got.Answer(session.NeedRead) != session.AnswerRefuse {
+					t.Errorf("that of %s landed on %q (%s) and answers a read %q, want %q, refused", of, got.Row, got.Detail,
+						got.Answer(session.NeedRead), tc.want)
+				}
+				if got.Bearer != (session.Bearer{}) {
+					t.Errorf("that of %s hands on %+v, which anybody may have written", of, got.Bearer)
+				}
+			}
+			if rig.dir.calls != 0 {
+				t.Errorf("the directory was read %d times for it: an unauthenticated caller can then price a request by "+
+					"sending rubbish", rig.dir.calls)
+			}
+		})
 	}
 }
 
@@ -324,8 +344,8 @@ func TestAddingAKeyLogsNobodyOutAndTheReissueMovesThem(t *testing.T) {
 			got.Row, got.Detail)
 	}
 	if got.Reissue == "" {
-		t.Fatal("no re-issue, so the session would stay on the old key until " +
-			"the operator dropped it and signed them out")
+		t.Fatal("no re-issue, so the session would stay on the old key for as " +
+			"long as it lasts")
 	}
 	next := rig.signer.Validate(t.Context(), rig.dir, got.Reissue)
 	if next.Row != session.RowValid {

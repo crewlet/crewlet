@@ -127,6 +127,9 @@ const proofIssuer = "issuer"
 // tell an attack from a leftover cookie.
 var ErrMalformed = errors.New("session: not a bearer of this format")
 
+// errKeyEnded is a bearer that one of the fleet's keys signed which counts no more.
+var errKeyEnded = errors.New("session: signed under a key that ended as everybody was signed out")
+
 // Mint is what issuing a bearer needs.
 //
 // THE CALLER STATES THE SIGN-IN AND ITS DEADLINE, which a replacement carries
@@ -199,10 +202,8 @@ func (s *Signer) Mint(m Mint) (string, error) {
 // issue signs one bearer issued now, its idle deadline idle later.
 //
 // IT ALWAYS SIGNS UNDER THE ACTIVE KEY, including when it is re-issuing a
-// cookie that arrived under an older one. That is what makes a keyring
-// rotation drain: every live session moves to the new key the first time it is
-// used, so by the time the old key is dropped the sessions still on it are the
-// ones that have been idle longer than the re-issue window.
+// cookie that arrived under an older one, so a session that is used moves to the
+// key in use.
 func (s *Signer) issue(b Bearer, idle time.Duration) string {
 	keys := s.keys.Get()
 	b.KeyTag = keys.Active
@@ -256,18 +257,21 @@ const attributes = 3
 // looked up until the mac has verified, so an unauthenticated caller cannot
 // make this node read a row of their choosing.
 //
-// AN UNKNOWN KEY TAG IS REFUSED, never retried against the active key. A
-// bearer signed under a key an operator has dropped is exactly as invalid as a
-// forged one — that is what dropping a key MEANS — and a fallback would make
-// the drop do nothing at all.
+// AN UNKNOWN KEY TAG IS REFUSED, never retried against the active key. ONE UNDER A
+// KEY THAT ENDED IS TOLD FROM A FORGERY ([Options.Known]), AND NOTHING OF IT IS
+// HANDED ON: a key ends for whoever got hold of it, who may have written this.
 func (s *Signer) parse(cookie string) (Bearer, error) {
 	parts := strings.Split(cookie, ".")
 	if len(parts) < fields || len(parts) > fields+attributes || parts[0] != Version {
 		return Bearer{}, fmt.Errorf("%w: %d fields at version %q",
 			ErrMalformed, len(parts), firstField(parts))
 	}
-	key, held := s.keys.Get().ByTag[parts[1]]
-	if !held {
+	key, counts := s.keys.Get().ByTag[parts[1]]
+	ended := false
+	if !counts {
+		key, ended = s.known.Get().ByTag[parts[1]]
+	}
+	if !counts && !ended {
 		return Bearer{}, fmt.Errorf("%w: signed under a key this node does "+
 			"not hold", ErrMalformed)
 	}
@@ -279,6 +283,9 @@ func (s *Signer) parse(cookie string) (Bearer, error) {
 	if !hmac.Equal([]byte(mac), []byte(sign(key, payload))) {
 		return Bearer{}, fmt.Errorf("%w: the signature does not verify",
 			ErrMalformed)
+	}
+	if ended {
+		return Bearer{}, errKeyEnded
 	}
 
 	var b Bearer
