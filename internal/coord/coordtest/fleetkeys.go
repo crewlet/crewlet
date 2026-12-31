@@ -7,21 +7,24 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // ---- the fleet's keys ------------------------------------------------------- //
 
 // aKey is the entry of a first key of the fleet that id names, as node-a made it.
 func aKey(h *fleetHarness, id string) coord.FleetKey {
-	return coord.FleetKey{ID: id, Rank: 1, MadeAt: h.now(), By: "node-a", Sealed: []string{"enc:v1:k1:" + id}}
+	return coord.FleetKey{ID: id, Rank: 1, MadeAt: startedNow(h), By: "node-a", Sealed: []string{"enc:v1:k1:" + id}}
 }
+
+// startedNow is now as the start of an age.
+func startedNow(h *fleetHarness) fleettime.Started { return fleettime.New(h.now, nil).Started() }
 
 // inUse is the entry that says that k came into use under that number.
 func inUse(h *fleetHarness, k coord.FleetKey, number int) coord.FleetKey {
-	k.Use, k.UsedSince = number, h.now()
+	k.Use, k.UsedSince = number, startedNow(h)
 	return k
 }
 
@@ -164,10 +167,10 @@ var fleetKeyCases = []fleetCase{{
 			"no rank":            func(k *coord.FleetKey) { k.Rank = 0 },
 			"no maker":           func(k *coord.FleetKey) { k.By = "" },
 			"a wide maker":       func(k *coord.FleetKey) { k.By = strings.Repeat("a", coord.MaxNodeIDBytes+1) },
-			"no instant":         func(k *coord.FleetKey) { k.MadeAt = time.Time{} },
-			"a use before any":   func(k *coord.FleetKey) { k.Use, k.UsedSince = -1, h.now() },
+			"no instant":         func(k *coord.FleetKey) { k.MadeAt = fleettime.Started{} },
+			"a use before any":   func(k *coord.FleetKey) { k.Use, k.UsedSince = -1, startedNow(h) },
 			"a use at no time":   func(k *coord.FleetKey) { k.Use = 1 },
-			"a time of no use":   func(k *coord.FleetKey) { k.UsedSince = h.now() },
+			"a time of no use":   func(k *coord.FleetKey) { k.UsedSince = startedNow(h) },
 			"no seal":            func(k *coord.FleetKey) { k.Sealed = nil },
 			"an empty seal":      func(k *coord.FleetKey) { k.Sealed = []string{""} },
 			"a wide seal":        func(k *coord.FleetKey) { k.Sealed = []string{strings.Repeat("a", coord.MaxFleetKeySealBytes+1)} },

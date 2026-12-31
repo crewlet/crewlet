@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 )
 
@@ -27,8 +27,8 @@ type FleetKey struct {
 	Rank int `json:"rank"`
 
 	// MadeAt is when it was made, and By which node made it.
-	MadeAt time.Time `json:"made_at"`
-	By     string    `json:"by"`
+	MadeAt fleettime.Started `json:"made_at"`
+	By     string            `json:"by"`
 
 	// Use is zero in the entry of a key itself, and in one that says that it came into use the number of that use, from 1. THE
 	// STORE TAKES ONE UNDER EACH NUMBER, and nothing writes over it, so nodes that each bring a key at once come to go by the
@@ -37,7 +37,7 @@ type FleetKey struct {
 	Use int `json:"use,omitempty"`
 
 	// UsedSince is when it did, zero where Use is.
-	UsedSince time.Time `json:"used_since,omitzero"`
+	UsedSince fleettime.Started `json:"used_since,omitzero"`
 
 	// Sealed is its material, once under each key that a node's file held for it, so that any one of them opens it.
 	Sealed []string `json:"sealed"`
@@ -91,7 +91,7 @@ func (k FleetKey) Validate() error {
 		return fmt.Errorf("%w: %s needs which node made it, and when", ErrInvalidFleetKey, k.ID)
 	case k.Use < 0 || (k.Use == 0) != k.UsedSince.IsZero():
 		return fmt.Errorf("%w: %s says use %d of it, and since %s: it needs a number from 1 and when that was, or neither",
-			ErrInvalidFleetKey, k.ID, k.Use, k.UsedSince)
+			ErrInvalidFleetKey, k.ID, k.Use, k.UsedSince.Shown())
 	case len(k.Sealed) == 0 || len(k.Sealed) > MaxFleetKeySeals:
 		return fmt.Errorf("%w: %s is sealed %d times, which has to be once, and at most %d times", ErrInvalidFleetKey, k.ID,
 			len(k.Sealed), MaxFleetKeySeals)
@@ -114,9 +114,8 @@ func (k FleetKey) ValidateChange() error {
 	return k.Validate()
 }
 
-// Clone is k with nothing of what it holds shared, its instants in UTC as the store keeps them.
+// Clone is k with nothing of what it holds shared.
 func (k FleetKey) Clone() FleetKey {
-	k.MadeAt, k.UsedSince = k.MadeAt.UTC(), k.UsedSince.UTC()
 	k.Sealed, k.Extra = slices.Clone(k.Sealed), maps.Clone(k.Extra)
 	return k
 }

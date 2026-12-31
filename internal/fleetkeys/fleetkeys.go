@@ -61,6 +61,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -447,7 +448,7 @@ func (k *Keys) makes() (coord.FleetKey, error) {
 	if _, err = rand.Read(name); err != nil {
 		return coord.FleetKey{}, fmt.Errorf("fleetkeys: name the fleet's first key: %w", err)
 	}
-	is := coord.FleetKey{ID: hex.EncodeToString(name), Rank: 1, MadeAt: time.Now().UTC(), By: k.cfg.Node}
+	is := coord.FleetKey{ID: hex.EncodeToString(name), Rank: 1, MadeAt: fleettime.New(nil, nil).Started(), By: k.cfg.Node}
 	k.opened[is.ID] = key
 	made, _, err := k.sealed(is)
 	return made, err
@@ -457,7 +458,7 @@ func (k *Keys) makes() (coord.FleetKey, error) {
 // into use before did so then.
 func (k *Keys) firstUse(is coord.FleetKey, entries []coord.FleetKey) (coord.FleetKey, error) {
 	if is.UsedSince.IsZero() {
-		is.UsedSince = time.Now().UTC()
+		is.UsedSince = fleettime.New(nil, nil).Started()
 	}
 	is.Use, is.Version, is.Sealed = 1, 0, sealsOf(is, entries)
 	sealed, _, err := k.sealed(is)
@@ -537,7 +538,7 @@ func each(entries []coord.FleetKey) []coord.FleetKey {
 			continue
 		}
 		if used(is) {
-			is.Use, is.UsedSince, is.Version = 0, time.Time{}, 0
+			is.Use, is.UsedSince, is.Version = 0, fleettime.Started{}, 0
 		}
 		is.Sealed = sealsOf(is, entries)
 		out = append(out, is)

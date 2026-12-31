@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -146,7 +147,7 @@ func inUse(held []coord.FleetKey) []string {
 // sealedUnder is a key of that rank, sealed under those of a node's file alone.
 func sealedUnder(t *testing.T, id string, rank int, names ...string) coord.FleetKey {
 	t.Helper()
-	is := coord.FleetKey{ID: id, Rank: rank, MadeAt: time.Now(), By: "node-z"}
+	is := coord.FleetKey{ID: id, Rank: rank, MadeAt: now(), By: "node-z"}
 	key := sha256.Sum256([]byte("the fleet's key " + id))
 	for _, name := range names {
 		cipher, err := secrets.NewCipher(file(name))
@@ -169,7 +170,7 @@ func brings(t *testing.T, store fleetkeys.Records, id string, rank, use int, nam
 	is := sealedUnder(t, id, rank, names...)
 	entries := []coord.FleetKey{is}
 	if use > 0 {
-		is.Use, is.UsedSince = use, time.Now()
+		is.Use, is.UsedSince = use, now()
 		entries = append(entries, is)
 	}
 	for _, is := range entries {
@@ -179,10 +180,11 @@ func brings(t *testing.T, store fleetkeys.Records, id string, rank, use int, nam
 	}
 }
 
-// Two of the fleet's keys, by the order of their ranks, and when they were made.
+// Two of the fleet's keys, by the order of their ranks.
 const second, third = "222222222222", "333333333333"
 
-var madeAt = time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+// now is this instant, as a node that knows no fleet's time stamps it.
+func now() fleettime.Started { return fleettime.New(nil, nil).Started() }
 
 // A NEW FLEET'S FIRST NODE MAKES ITS FIRST KEY, brings it into use and keeps it. Whoever starts after that reads it, and writes
 // nothing.
@@ -306,7 +308,7 @@ func TestAKeyIsSealedAsAnyOfItsEntriesHasIt(t *testing.T) {
 	t.Parallel()
 	store, used := coordmemory.NewFleet(), sealedUnder(t, second, 2, "k1", "k2")
 	brings(t, store, second, 2, 0, "k1")
-	used.Use, used.UsedSince = 1, time.Now()
+	used.Use, used.UsedSince = 1, now()
 	if _, ok, err := store.CreateFleetKey(t.Context(), used); err != nil || !ok {
 		t.Fatalf("CreateFleetKey of the use = (%v, %v)", ok, err)
 	}
