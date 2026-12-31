@@ -290,7 +290,12 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 			Position: 9, FirstSeq: 1, LastSeq: 5, RegisterReadable: true, OwnEvicted: true}
 		tc.alters(&in)
 		const rest = `Evict "node-b" here`
-		said := in.told(refuseReanchor(rest)).Error()
+		fault := errors.New("the broker is gone")
+		refused := in.told(refuseReanchor(rest))
+		if said, _ := Tell(refused); !errors.Is(refused, ErrReanchorRefused) || said != refused.Error() || !errors.Is(in.told(fault), fault) {
+			t.Errorf("where %s it loses what the refusal stands on: %v", name, refused)
+		}
+		said := refused.Error()
 		if tc.says == "" {
 			if !strings.HasPrefix(said, rest) || in.OutFirst() != "" {
 				t.Errorf("where %s it says %q, want nothing of an eviction", name, said)

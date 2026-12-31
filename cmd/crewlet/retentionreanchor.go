@@ -99,7 +99,6 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		LeavesOut  string                `json:"leaves_out"`
 		GivesBack  string                `json:"gives_back"`
 		Evicted    string                `json:"own_eviction"`
-		Damaged    string                `json:"damaged_rows"`
 		OwnCopy    bool                  `json:"own_copy"`
 		Snapshot   *engine.OwnSnapshot   `json:"own_snapshot"`
 	}
@@ -125,9 +124,9 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			// BEFORE ANYTHING ELSE, whatever that sends to: an eviction from here only makes two evicted nodes.
 			fmt.Fprintf(stdout, "%s.\n\n", status.Evicted)
 		}
-		// WITH EVERY ANSWER: what else a loss takes, an eviction that a refusal sends to included, and that no node starts now.
+		// WITH EVERY ANSWER: what else a loss takes, an eviction that a refusal sends to included.
 		besides := func(as string) {
-			for _, said := range []string{status.LeavesOut, status.GivesBack, status.Damaged} {
+			for _, said := range []string{status.LeavesOut, status.GivesBack} {
 				if said != "" {
 					fmt.Fprintf(stdout, as, said)
 				}

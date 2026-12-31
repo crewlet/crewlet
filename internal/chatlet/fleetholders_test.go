@@ -992,18 +992,18 @@ func TestAnEvictedNodeInALaterGenerationIsReadmittedFirst(t *testing.T) {
 
 // EACH WAY PAST AN EVICTED NODE LEADS ON FROM WHERE IT IS SAID, done as the answer says it and no further: its rows go on and a has
 // them, or they're given up and a goes on. b, or b and e, read since their eviction what the log lost, and what a's rows lack. Where
-// those are past the log's end, no gate of a's lands. A trim's damaged row keeps every node from starting, a new one too.
+// those are past the log's end, no gate of a's lands.
 //
 // SO DOES THE EVICTED NODE'S OWN ANSWER, which has it readmitted before it evicts anybody: two that are evicted lead nowhere. Where the
 // log lost its beginning and nobody else is left, a new node leads nowhere either, and none is offered ([rowsAreLeft]).
 //
-// Mutations: name one of two to stop where none may run; say nothing of the damaged row; send a to readmit where its gate doesn't
-// land; send it to a new node that can't read on; leave out that the asked node is evicted.
+// Mutations: name one of two to stop where none may run; send a to readmit where its gate doesn't land;
+// send it to a new node that can't read on; leave out that the asked node is evicted.
 func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 	t.Parallel()
-	const starts, damage = "start a data node under another id", "no data node starts while it's there"
+	const starts = "start a data node under another id"
 	for name, tc := range map[string]struct {
-		two, past, trimmed, damaged, away bool
+		two, past, trimmed, away bool
 	}{
 		"one that runs":                                {},
 		"one that is away":                             {away: true},
@@ -1011,9 +1011,6 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 		"one, and no gate lands":                       {past: true},
 		"one that is away, and no gate lands":          {past: true, away: true},
 		"two, and no gate lands":                       {two: true, past: true},
-		"one, beside a damaged row":                    {damaged: true},
-		"one, no gate lands, beside a damaged row":     {past: true, damaged: true},
-		"away, no gate lands, beside a damaged row":    {past: true, damaged: true, away: true},
 		"one, no gate lands, and a trim took a record": {past: true, trimmed: true},
 		"two, no gate lands, and a trim took a record": {two: true, past: true, trimmed: true},
 	} {
@@ -1070,9 +1067,6 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			if w.onlyRuns("a"); !tc.away {
 				w.onlyRuns(append([]string{"a"}, gone...)...)
 			}
-			if tc.damaged {
-				w.floorUnread = coord.ErrFloorUnreadable
-			}
 			said = a.asksUnflagged()
 			a.says(said, ": an eviction gives up nothing of what came after it")
 			if tc.two {
@@ -1081,10 +1075,6 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			if strings.Contains(said, " here FIRST (`crewlet retention readmit") == tc.past {
 				w.fails("a is told %q, want it to say whether a itself readmits: %v", said, !tc.past)
 			}
-			if strings.Contains(said, damage) != tc.damaged {
-				w.fails("a is told %q, want a word on the damaged row where there is one alone", said)
-			}
-			w.floorUnread = nil // it was removed first, as that says
 			return w, a, gone, said
 		}
 		t.Run(name+", and given up", func(t *testing.T) {
@@ -3063,24 +3053,22 @@ func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
 // says what that leaves open, with both ways. One that ends further down never reads on.
 //
 // Mutations: say that only the replaced database keeps it; send b to wait for one that ends below the trim; say nothing of what a
-// silent row leaves open, or of one that can't be read; send them to start a node beside a damaged row.
+// silent row leaves open, or of one that can't be read; leave out what a damaged one does.
 func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 	t.Parallel()
 	const waits, only, lack, unknown = "once it has read on it counts again, and the answer then offers its snapshot",
 		"only this node's replaced database keeps it: put it back, and keep the present one", "so they may lack some of what it took", "nothing says now whether"
 	const rest = "What no node that reads on holds, only this node's replaced database keeps: put it back, and keep the present one."
-	const damaged = "The trim's row for CREWLET_CHAT_LOG is damaged, and no data node starts while it's there, this one neither, so stop none before it's gone"
 	for name, tc := range map[string]struct {
 		further               uint64 // how many records past a's end the trim took
 		silent, down, damaged bool   // what of the trim's row can be read
 		says, not             []string
 	}{
-		"the trim's row names it":          {0, false, false, false, []string{waits, rest}, []string{only, lack, unknown, damaged}},
-		"the trim's row doesn't say which": {0, true, false, false, []string{waits, lack, rest}, []string{only, unknown, damaged}},
-		"the trim's row is damaged": {0, true, false, true, []string{damaged, `"An unreadable trim floor" in docs/guides/retention.md says how to remove it, and where nobody can`, `re-run a minute after "a" started`,
-			waits, lack, rest}, []string{only, unknown}},
-		"the trim's row can't be read":        {0, false, true, false, []string{unknown, "Ask again in a minute", rest}, []string{only, waits, lack, damaged}},
-		"the trim went one record further on": {1, false, false, false, []string{"If there's no such node, " + only}, []string{rest, waits, lack, unknown, damaged}},
+		"the trim's row names it":             {0, false, false, false, []string{waits, rest}, []string{only, lack, unknown}},
+		"the trim's row doesn't say which":    {0, true, false, false, []string{waits, lack, rest}, []string{only, unknown}},
+		"the trim's row is damaged":           {0, true, false, true, []string{`re-run a minute after "a" started`, waits, lack, rest}, []string{only, unknown}},
+		"the trim's row can't be read":        {0, false, true, false, []string{unknown, "Ask again in a minute", rest}, []string{only, waits, lack}},
+		"the trim went one record further on": {1, false, false, false, []string{"If there's no such node, " + only}, []string{rest, waits, lack, unknown}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -3115,9 +3103,6 @@ func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 			said := b.asksUnflagged()
 			w.floorUnread = nil
 			b.says(said, append([]string{`"a" is evicted`}, tc.says...)...)
-			if strings.Count(said, "damaged") > 1 {
-				w.fails("b is told of the damaged row more than once: %s", said)
-			}
 			for _, not := range tc.not {
 				if strings.Contains(said, not) {
 					w.fails("b is told %q, which doesn't hold here: %s", not, said)

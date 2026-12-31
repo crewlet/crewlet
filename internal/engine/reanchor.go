@@ -444,11 +444,6 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	floors := readFloorsOf(ctx, c.log.fleet, registeredNames())
 	floor, published, floorErr := floors.row(domain)
 	in.FloorUnread = floorErr
-	for _, d := range registeredDomains() { // a node's start reads every one of them
-		if _, _, unread := floors.row(d.Name()); errors.Is(unread, coord.ErrFloorUnreadable) {
-			in.Damaged = append(in.Damaged, d.Stream().Name)
-		}
-	}
 	if floorErr == nil && published {
 		in.Trim = trimOf(floor, stats, self)
 	}
@@ -1190,10 +1185,6 @@ type ReanchorView struct {
 	// nobody evicts another one first ([statelog.ReanchorInputs.OutFirst]). Empty for any other, or where the answer says how.
 	Evicted string
 
-	// DamagedRows says that no node starts while a trim row is damaged, whichever log's it is, so that nobody stops one before it's
-	// removed ([statelog.ReanchorInputs.DamagedRows]). Empty where every row reads, or where the answer above names it.
-	DamagedRows string
-
 	// OwnSnapshot is this node's newest snapshot, where that reads this log further than the rows and the
 	// log do, nil otherwise: it can go back to that first ([Engine.AdoptOwnSnapshot]), or Refused says why not.
 	OwnSnapshot *OwnSnapshot
@@ -1286,8 +1277,8 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	return view, nil
 }
 
-// sayFirst sets [ReanchorView.Evicted] and [ReanchorView.DamagedRows], which an operator needs before doing what the rest of the view
-// says, once that is there: BY WHAT IS SHOWN OF IT, which is one refusal alone where there is one.
+// sayFirst sets [ReanchorView.Evicted], which an operator needs before doing what the rest of the view says, once that is there: BY
+// WHAT IS SHOWN OF IT, which is one refusal alone where there is one.
 func (v *ReanchorView) sayFirst(in statelog.ReanchorInputs) {
 	shown := []string{v.Discarding, v.Lacking, v.ReadElsewhere}
 	if v.Case == "" {
@@ -1295,7 +1286,7 @@ func (v *ReanchorView) sayFirst(in statelog.ReanchorInputs) {
 	} else if v.Splitting != "" {
 		shown = []string{v.Splitting}
 	}
-	v.Evicted, v.DamagedRows = in.OutFirst(shown...), in.DamagedRows(shown...)
+	v.Evicted = in.OutFirst(shown...)
 }
 
 // givesBack is a domain some of whose records take something away from somebody, so that giving one up

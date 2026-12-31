@@ -536,8 +536,7 @@ func (in ReanchorInputs) leftOf(nodes []string, replaced string) string {
 
 // ReadsOn is an evicted node that counts again once it was started and has read on. Untold is that its rows may lack some of what a
 // trim took, whose row doesn't name the record they end at: it goes on all the same ([Runner.VerifyCheckpoint]). SO DOES ONE BESIDE
-// A DAMAGED ROW ([RemovedOf]), but it starts only once that is removed. Unread is why what the trim took couldn't be read, and then
-// nobody knows whether it can.
+// A DAMAGED ROW ([RemovedOf]). Unread is why what the trim took couldn't be read, and then nobody knows whether it can.
 type ReadsOn struct {
 	Node   string
 	Untold bool

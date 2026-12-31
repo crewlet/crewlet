@@ -195,37 +195,8 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 		}
 	}
 	fleet.failing.Store(true)
-	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.FloorUnread == nil || len(in.Damaged) > 0 {
-		t.Errorf("a floor that can't be read is said to be one that isn't there, or a damaged one: %v (%v)", in.Damaged, err)
-	}
-}
-
-// A DAMAGED TRIM ROW OF ANOTHER LOG KEEPS NODES FROM STARTING TOO, so the verb about this one knows of it.
-//
-// ITS STATUS SAYS SO, since that's what somebody reads before stopping a node, whichever way it goes on.
-//
-// Mutations: read this log's row alone; say it only with a confirmation; leave it out where the time was up.
-func TestAReanchorKnowsOfEveryDamagedTrimRow(t *testing.T) {
-	t.Parallel()
-	front := &floorsUnreadAtTimes{}
-	e, _ := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(back *Backends) {
-		front.fleetRegister = back.Fleet
-		back.Fleet = front
-	})
-	quietRetention(t, e)
-	s := e.core.Load().log
-	tracker, pages := s.Domain(worklet.Domain{}.Name()), s.Domain(doclet.Domain{}.Name())
-	damaged := pages.domain.Name()
-	front.unread.Store(&damaged)
-	in, err := e.reanchorInputs(t.Context(), tracker)
-	if err != nil || in.FloorUnread != nil || !slices.Equal(in.Damaged, []string{pages.spec.Name}) {
-		t.Errorf("beside a damaged row of %s the tracker's own is unread %v and %v are damaged (%v)", pages.spec.Name, in.FloorUnread, in.Damaged, err)
-	}
-	for name, within := range map[string]time.Duration{"whole": 0, "with no time to read anything": time.Nanosecond} {
-		view, err := e.ReanchorStatusWithin(t.Context(), tracker.spec.Name, within)
-		if err != nil || !strings.HasPrefix(view.DamagedRows, "The trim's row for "+pages.spec.Name+" is damaged, and no data node starts") {
-			t.Errorf("read %s, the status says %q of the damaged row (%v), and that %q", name, view.DamagedRows, err, view.Uncounted)
-		}
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.FloorUnread == nil {
+		t.Errorf("a floor that can't be read is said to be one that isn't there (%v)", err)
 	}
 }
 

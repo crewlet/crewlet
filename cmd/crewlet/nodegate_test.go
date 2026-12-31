@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +14,8 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -234,99 +229,6 @@ func TestAReanchorNamingNobodyIsRefused(t *testing.T) {
 		t.Fatalf("the same reanchor naming somebody was refused too, so the "+
 			"first refusal was not about the name: %v", err)
 	}
-}
-
-// THE OPERATOR'S OWN WAY BESIDE A DAMAGED TRIM ROW OF ANOTHER LOG, against a real node: the command first without a confirmation, then
-// with the one it printed. BOTH ANSWERS SAY ONCE THAT NO NODE STARTS NOW, the first above all, since it's read before anybody stops one.
-//
-// Mutations: leave it out of the status; leave it out of what the command prints; say it only for the asked log's own row.
-func TestTheReanchorCommandSaysThatNoNodeStartsBesideADamagedRow(t *testing.T) {
-	t.Parallel()
-	boot := bootstrapFor(t, reservePort(t))
-	company, err := config.ParseCompany([]byte(companyYAML))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	e, err := engine.New(t.Context(), engine.Options{Bootstrap: boot, Company: company})
-	if err != nil {
-		t.Fatalf("engine.New: %v", err)
-	}
-	t.Cleanup(func() { e.Stop(context.Background()) })
-	surface, err := serveNode(t, boot, e)
-	if err != nil {
-		t.Fatalf("serveAPI: %v", err)
-	}
-	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
-	base := bootstrapForURL(t, "http://127.0.0.1:"+strconv.Itoa(boot.API.Port))
-
-	conn, ok := e.Backends().Queue.(interface{ Conn() *nats.Conn })
-	if !ok {
-		t.Fatalf("the stream is %T, not the JetStream backend", e.Backends().Queue)
-	}
-	js, err := natsjs.New(conn.Conn())
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
-	rows, err := js.KeyValue(t.Context(), "crewlet_statelog_positions")
-	if err != nil {
-		t.Fatalf("open the bucket of the trim's rows: %v", err)
-	}
-	if _, err = rows.Put(t.Context(), coord.FloorKey(doclet.Domain{}.Name()), []byte("not a floor")); err != nil {
-		t.Fatalf("damage the trim's row: %v", err)
-	}
-
-	tracker := worklet.Domain{}.Stream()
-	created := regexp.MustCompile(`was created at (\S+)\.\n`)
-	says := "The trim's row for " + doclet.Domain{}.Stream().Name + " is damaged, and no data node starts while it's there"
-	asks := func(state, answers string) {
-		t.Helper()
-		confirm := ""
-		for _, asked := range []string{"without a confirmation", "with the one it printed"} {
-			args := []string{"retention", "reanchor", base, "-stream", tracker.Name}
-			if confirm != "" {
-				args = append(args, "-confirm", confirm)
-			}
-			stdout, stderr, err := cli(t, args...)
-			if err == nil {
-				t.Fatalf("%s, %s: the node goes on:\n%s", state, asked, stdout)
-			}
-			said := stdout + stderr + err.Error()
-			if !strings.Contains(said, answers) {
-				t.Fatalf("the premise: %s, %s, it answers\n%s\nwant %q in it", state, asked, said, answers)
-			}
-			if n := strings.Count(said, says); n != 1 {
-				t.Errorf("%s, %s: it says %d times that no node starts, want once:\n%s", state, asked, n, said)
-			}
-			if at := created.FindStringSubmatch(stdout); at != nil {
-				confirm = at[1]
-			} else if confirm == "" {
-				t.Fatalf("%s: the command prints no instant to confirm:\n%s", state, stdout)
-			}
-		}
-	}
-	if res, err := nodeGate(e).Evict(t.Context(), engine.GateRequest{Node: "node-9", OpID: statelog.NewOpID(time.Now(), "evict-node-9"),
-		By: iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson, Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}},
-	}); err != nil { // the damaged row's own log refuses it, and the wait below is for this one
-		t.Fatalf("write a record that the rows follow the log from: %+v, %v", res, err)
-	}
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) { //fixedwait:liveness
-		view, err := e.ReanchorStatus(t.Context(), tracker.Name)
-		if err == nil && view.Refusal != "" {
-			break
-		}
-		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline: the case fails on it
-			t.Fatalf("the premise: the node never read as following its log: %+v, %v", view, err)
-		}
-	}
-	asks("a log that is whole", "nothing to re-anchor")
-
-	view := rebuiltLog(t, e, tracker)
-	if err = e.Backends().Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-b", At: time.Now().UTC(),
-		Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): {Seq: 5, AppliedThrough: 5, Generation: view.Generation + 1,
-			StreamCreatedAt: view.CreatedAt}}}); err != nil {
-		t.Fatalf("publish node-b's row: %v", err)
-	}
-	asks("one that another node re-anchored", `"node-b" has already re-anchored`)
 }
 
 // gateRecord is the record one log holds under a gate's operation id, as the

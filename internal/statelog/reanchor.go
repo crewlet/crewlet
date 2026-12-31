@@ -325,10 +325,6 @@ type ReanchorInputs struct {
 	// record of a later generation isn't known then, and only an explicit force opens the next.
 	FloorUnread error
 
-	// Damaged is every log, this one or another, whose trim row is there and doesn't read as one. A node's start reads them all, so
-	// none starts beside one.
-	Damaged []string
-
 	// Generation is THIS DOMAIN's generation, read LOCALLY from its own
 	// checkpoint: the verb runs when coordination may be what was lost, and
 	// the checkpoint is what every other reader of the generation takes.
@@ -517,8 +513,8 @@ func askAgain(damaged []words.Said) string {
 	if len(damaged) == 0 {
 		return "Ask again in a minute"
 	}
-	return fmt.Sprintf(trimRowOf+"%s is damaged and stays so until its key is removed, and %s: see \"An unreadable trim "+
-		"floor\" in docs/guides/retention.md. Ask again after that", words.And(damaged), noneStarts)
+	return fmt.Sprintf("The trim's row for %s is damaged and stays so until its key is removed: see \"An unreadable trim "+
+		"floor\" in docs/guides/retention.md. Ask again after that", words.And(damaged))
 }
 
 // Next is the generation a reanchor opens: the one after every one this domain has used, an
@@ -1754,26 +1750,19 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	return in.weigh(guard)
 }
 
-// told is refusal with what this node says beside every one: [ReanchorInputs.OutFirst] BEFORE it, since an operator who evicts another
-// node from an evicted one has two that are, and [ReanchorInputs.DamagedRows] after. It stands on all that refusal does, and one that
-// tells nobody anything stays as it is.
+// told is refusal with [ReanchorInputs.OutFirst] BEFORE it, since an operator who evicts another node from an evicted one has two that
+// are. It stands on all that refusal does, and one that tells nobody anything stays as it is.
 func (in ReanchorInputs) told(refusal error) error {
 	said, tells := Tell(refusal)
-	first, damaged := in.OutFirst(said), in.DamagedRows(said)
-	if !tells || first == "" && damaged == "" {
+	first := in.OutFirst(said)
+	if !tells || first == "" {
 		return refusal
-	}
-	if first != "" {
-		said = first + ". " + said
-	}
-	if damaged != "" {
-		said = strings.TrimSuffix(said, ".") + ". " + damaged
 	}
 	stands := refusal
 	if own, itself := refusal.(*Telling); itself { //nolint:errorlint // one inside another error keeps what that adds
 		stands = own.Err
 	}
-	return &Telling{Say: said, Err: stands}
+	return &Telling{Say: first + ". " + said, Err: stands}
 }
 
 // OutFirst says of a node that stands evicted that its rows go on only once it's readmitted, and where that counts. "" for any other,
@@ -1817,31 +1806,6 @@ func (in ReanchorInputs) OutFirst(shown ...string) string {
 	}
 	return fmt.Sprintf(out+"readmit it FIRST (%s) on a node that isn't evicted and follows the log, and ask here again. The register "+
 		"shows no such node. %s", readmit, none)
-}
-
-// noneStarts is what a damaged trim row keeps from happening, on whichever log it is, and trimRowOf how one is named.
-const noneStarts, trimRowOf = "no data node starts while it's there", "The trim's row for "
-
-// DamagedRows says of each damaged trim row that shown, what else the operator reads, doesn't name: no node starts beside one. "" where
-// none is left. A status says it too, since it's what somebody reads before stopping a node.
-func (in ReanchorInputs) DamagedRows(shown ...string) string {
-	damaged := damagedFloor(in.Stream, in.FloorUnread)
-	for _, stream := range in.Damaged {
-		if log := words.Said(stream); !slices.Contains(damaged, log) {
-			damaged = append(damaged, log)
-		}
-	}
-	var named []string
-	for _, said := range strings.Split(strings.Join(shown, "\n"), trimRowOf)[1:] { // by [askAgain]
-		if logs, _, is := strings.Cut(said, " is damaged"); is {
-			named = append(named, strings.FieldsFunc(logs, func(r rune) bool { return r == ' ' || r == ',' })...)
-		}
-	}
-	if damaged = slices.DeleteFunc(damaged, func(log words.Said) bool { return slices.Contains(named, string(log)) }); len(damaged) == 0 {
-		return ""
-	}
-	return fmt.Sprintf(trimRowOf+"%s is damaged, and %s, this one neither, so stop none before it's gone: \"An unreadable trim floor\" in "+
-		"docs/guides/retention.md says how to remove it, and where nobody can", words.And(damaged), noneStarts)
 }
 
 // weigh is permit once the stream is confirmed.
