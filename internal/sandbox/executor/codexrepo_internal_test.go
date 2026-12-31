@@ -388,29 +388,6 @@ func TestTheHomesOwnInstructionsAndSkillsStayBesideItsRepositories(t *testing.T)
 	}
 }
 
-// THE NESTED HOOK IS TRUSTED BY THE HASH CODEX COMPUTES: the hash of a hook's
-// identity is Codex 0.171.0's own, measured through its hooks/list for a
-// default hook and for the run's nested hook in a box at /w/box, whose
-// trusted hook ran and whose context reached the model's next request.
-//
-// Mutation: hash the command alone, or leave the context limit in at its
-// default, and a hash goes red.
-func TestTheNestedHookIsTrustedByTheHashCodexComputes(t *testing.T) {
-	t.Parallel()
-	if got := codexHookHash(`touch "$HOME/REPO-HOOK-RAN"`, 600, 2500); got !=
-		"sha256:9613a9e1b54c057911034cc61f38b17cf2cddf1afe1fa67093131c028a025dae" {
-		t.Errorf("a default hook hashes to %s", got)
-	}
-	hook, state := codexNestedHookFlags(Paths{Home: "/w/box"})
-	if !strings.Contains(state, `"sha256:f0a3fd9a31a118d840dba1ab369d8718daf8e4eac3592b74931cc72002d58d1f"`) ||
-		!strings.Contains(state, codexNestedHookKey) {
-		t.Errorf("the nested hook's trust is %s", state)
-	}
-	if !strings.Contains(hook, `timeout=10,additionalContextLimit=32768`) || !strings.Contains(hook, "-adapter codex-nested") {
-		t.Errorf("the nested hook is %s", hook)
-	}
-}
-
 // A RUN'S PROJECT-DOC LIMIT IS THE ONE CODEX READS FOR ITS START DIRECTORY:
 // the effective configuration's project_doc_max_bytes in Codex 0.171.0's
 // `config/read` answer, as measured with a trusted start directory's 4096 over

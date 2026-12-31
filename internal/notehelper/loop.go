@@ -33,14 +33,16 @@ type harness interface {
 // events is what an adapter reports of the harness besides taking notes,
 // each from the harness's reader and so never blocking: every turn started
 // ([stepCap.begin]), every model response of a turn, with whether it called a
-// tool ([stepCap.step]), every item a turn starts ([stepCap.item]) and every
-// load of one of the run's skills ([reporter.loaded]). A nil func is a report
+// tool ([stepCap.step]), every item a turn starts ([stepCap.item]), every
+// load of one of the run's skills ([reporter.loaded]) and every turn's end, with
+// what hooks kept from the model in it ([sayKept]). A nil func is a report
 // nobody asked for.
 type events struct {
 	begin func(turn string)
 	step  func(turn string, called bool)
 	item  func(turn string)
 	skill func(name string)
+	over  func(kept []hookKept)
 }
 
 var (
