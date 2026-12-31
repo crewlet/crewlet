@@ -315,6 +315,10 @@ func TestANodesLastColumnSaysThatItsRowCantBeRead(t *testing.T) {
 	if got := noteOrStamp(x); got != "row can't be read" {
 		t.Errorf("node-x's last column says %q", got)
 	}
+	x.EvictedOn = []string{"pages", "iam"}
+	if got := noteOrStamp(x); got != "evicted on pages, iam" {
+		t.Errorf("evicted on two logs, node-x's last column says %q", got)
+	}
 	x.Evicted = &retentionEviction{By: "ops", Effective: true}
 	if got := noteOrStamp(x); !strings.HasPrefix(got, "evicted by ops") {
 		t.Errorf("evicted, node-x's last column says %q", got)

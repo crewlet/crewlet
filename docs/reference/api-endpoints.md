@@ -6351,7 +6351,8 @@ says where its node is.
 
 A node row's **`evicted`** is its tombstone once every log holds one, dated
 from the latest and naming in `by` whoever made the eviction that reached the
-last of them.
+last of them. **`evicted_on`** lists the logs that hold one where not every log does:
+those drop what the node writes, and the others don't.
 
 **`evictions_unreadable`** is `true` on an identity-claiming log's row when the
 answering node could not read that log's evictions while assembling the report

@@ -3028,6 +3028,9 @@ export interface RetentionNode {
   row_unreadable?: boolean;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
+  /** Each log that it is evicted from where that isn't all of them, ABSENT
+   *  otherwise: those drop what it writes. */
+  evicted_on?: string[];
 }
 
 /** The part of its entry in `GET /fleet`'s `away` that says what the node does. */
