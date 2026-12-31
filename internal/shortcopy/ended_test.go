@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
@@ -49,6 +51,17 @@ func twoWhole(t *testing.T) (m *mender, own map[string]streamCopy, storeDir stri
 		}
 	}
 	return m, own, storeDir
+}
+
+// lastCopied is whether the last block of stream's set is no longer the server's own file.
+func lastCopied(t *testing.T, storeDir, stream string) bool {
+	t.Helper()
+	live, err := os.Stat(filepath.Join(blocksAt(storeDir)(stream), "2.blk"))
+	kept, unread := os.Stat(filepath.Join(storeDir, lastwhole.Dir, stream, blocksDir, "2.blk"))
+	if err = errors.Join(err, unread); err != nil {
+		t.Fatal(err)
+	}
+	return !os.SameFile(live, kept)
 }
 
 // A LOOK WHOSE LOOP IS TOLD TO END FINISHES THE STREAM IT IS AT AND BEGINS NO OTHER, since the engine's start and a node's stop wait for
@@ -145,15 +158,7 @@ func TestALookThatIsToEndEndsNoFurtherSet(t *testing.T) {
 		"it runs alone": func(ctx context.Context, m *mender, _ map[string]streamCopy, at time.Time) { m.looksAlone(ctx, at) },
 	} {
 		m, own, storeDir := twoWhole(t)
-		last := func(stream string) string { return filepath.Join(m.w.wholes.sets.Blocks(stream), "2.blk") }
-		copied := func(stream string) bool {
-			live, err := os.Stat(filepath.Join(blocksAt(storeDir)(stream), "2.blk"))
-			kept, unread := os.Stat(last(stream))
-			if err = errors.Join(err, unread); err != nil {
-				t.Fatal(err)
-			}
-			return !os.SameFile(live, kept)
-		}
+		copied := func(stream string) bool { return lastCopied(t, storeDir, stream) }
 		at := noon.Add(settleAfter)
 		look(toldToEnd{t.Context(), func() bool { return copied("R") }}, m, own, at)
 		if !copied("R") || copied("S") {
@@ -161,8 +166,77 @@ func TestALookThatIsToEndEndsNoFurtherSet(t *testing.T) {
 		}
 		goesOn(t, filepath.Join(blocksAt(storeDir)("S"), "2.blk"), " and a removal")
 		look(t.Context(), newMender(m.w), own, at.Add(relookEvery))
-		if got := contentOf(t, last("S")); got != "two" {
+		if got := contentOf(t, filepath.Join(m.w.wholes.sets.Blocks("S"), "2.blk")); got != "two" {
 			t.Errorf("%s: after the next loop's look the other one ends in %q, want what the copy had at its last look", name, got)
 		}
 	}
+}
+
+// THE LOOP HANDS EACH LOOK THE CONTEXT THAT IT ENDS BY ITSELF, or the look asks one that nobody ends. Here it is told to end in the middle
+// of the look that would make the first set.
+//
+// Mutation: hand [mender.mend] another one, or have that hand another one to where the sets are renewed.
+func TestALoopEndsTheLookItIsAt(t *testing.T) {
+	t.Parallel()
+	for _, told := range []bool{false, true} {
+		storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
+		synctest.Test(t, func(t *testing.T) {
+			w := wholeOnThree(t, storeDir)
+			var asked atomic.Int32
+			w.LeaveFree(func() (int64, error) { // Asked in the middle of a look, before any set is renewed.
+				if asked.Add(1) == 2 && told {
+					w.stopMending()
+				}
+				return 0, nil
+			})
+			defer func() { w.stopMending(); w.mending.Wait() }()
+			w.mends(t.Context(), false)
+			for asked.Load() < 2 {
+				w.askEveryone() // As the watch does by itself, which doesn't run here.
+				time.Sleep(relookEvery)
+			}
+			synctest.Wait()
+		})
+		if made := len(inside(t, filepath.Join(storeDir, lastwhole.Dir, "S", blocksDir))) > 0; made == told {
+			t.Errorf("told to end in its look %t, it made a set %t", told, made)
+		}
+	}
+}
+
+// SO DOES THAT OF A NODE ALONE. Its first look ends every set, so both are renewed behind its back before the next one.
+//
+// Mutation: hand [mender.looksAlone] another one.
+func TestALoopOfANodeAloneEndsTheLookItIsAt(t *testing.T) {
+	t.Parallel()
+	_, _, storeDir := twoWhole(t)
+	synctest.Test(t, func(t *testing.T) {
+		a := StartAlone(t.Context(), storeDir)
+		defer a.Close()
+		synctest.Wait()
+		for _, stream := range []string{"R", "S"} {
+			if !lastCopied(t, storeDir, stream) {
+				t.Fatalf("premise: the first look left the last block of %s the server's own", stream)
+			}
+			kept := filepath.Join(a.w.wholes.sets.Blocks(stream), "2.blk")
+			if err := errOf(os.Remove(kept), os.Link(filepath.Join(blocksAt(storeDir)(stream), "2.blk"), kept)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clear(a.w.wholes.settled)
+		var asked atomic.Bool
+		a.LeaveFree(func() (int64, error) { // As above. [Alone.Close] would end the loop before the look.
+			asked.Store(true)
+			a.stop()
+			return 0, nil
+		})
+		synctest.Wait()
+		if !asked.Load() {
+			t.Fatal("premise: no look asked for the room")
+		}
+		for _, stream := range []string{"R", "S"} {
+			if lastCopied(t, storeDir, stream) {
+				t.Errorf("the look went on to %s though its loop was told to end", stream)
+			}
+		}
+	})
 }
