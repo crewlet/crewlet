@@ -370,18 +370,16 @@ func (q *Queue) EmptyStream(ctx context.Context, name string, through uint64, le
 }
 
 // setStream changes the configuration of the running stream called name as set does, which is told how
-// the stream stands too.
-//
-// WHAT THE STREAM HAS RIGHT BEFORE EACH REQUEST, WITH ONE THING CHANGED ([jsapi.TryChangeSettings]): an update
-// replaces the whole configuration, and one made from this node's own settings would take back what others have set.
+// the stream stands too, from WHAT THE STREAM HAS RIGHT BEFORE EACH REQUEST ([jsapi.TryChangeSettings]): an
+// update replaces the whole, and one made of this node's own settings would take back what others have set.
 //
 // NONE WHILE A COPY IS TAKEN ANEW ([ErrCopyTakenAnew]), unless the mark is left: all is written, so one that is
 // gone by the write would come back, and the stream keep one copy fewer until its leader notices.
 //
 // ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that begins
-// while a request is on its way, which is then tried again, or a node that has just lost the duty. What it takes back is
-// written again at the next look, but for the mark of an emptying that is through. So whoever calls this goes by what
-// the streams have, never by what it wrote.
+// while a request is on its way, which is then tried again, or a node that has just lost the duty. What it takes
+// back is written again at the next look, but for the mark of an emptying that is through. So whoever calls this
+// goes by what the streams have, never by what it wrote.
 func setStream(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, name string, left bool,
 	set func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error) error {
 
