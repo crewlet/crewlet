@@ -94,7 +94,9 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 	// a read, or leave it, until it serves the stream.
 	var said server.JSApiMsgGetResponse
 	var reply []byte
-	for until := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) { //fixedwait:liveness
+	serving, over := context.WithTimeout(ctx, 30*time.Second)
+	defer over()
+	for ; ; time.Sleep(250 * time.Millisecond) { //fixedwait:liveness
 		said = server.JSApiMsgGetResponse{}
 		var heard bool
 		if reply, heard = ask(server.JSApiMsgGetRequest{LastFor: "$KV." + bucket + ".held"}, "$JS.API.STREAM.MSG.GET."); heard {
@@ -103,7 +105,7 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 			}
 		}
 		passes := !heard || said.Error != nil && server.IsNatsErr(said.Error, server.JSClusterNotAvailErr)
-		if !passes || time.Now().After(until) {
+		if !passes || serving.Err() != nil {
 			break
 		}
 	}
