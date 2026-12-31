@@ -786,6 +786,11 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 				"a panic's own line",
 				codexRequest("Request completed", "status", "200 OK", "headers", `{"set-cookie": "placeholder-token"}`),
 				codexRecord("codex_mcp::rmcp_client", "MCP server startup failed", "server_name", "docs", "error", "it printed placeholder-token"),
+				codexRecord("codex_mcp::rmcp_client", "failed to initialize MCP client during shutdown: placeholder-token"),
+				codexRecord("codex_mcp_startup", "MCP server unavailable", "server_name", `"docs"`, "reason", "placeholder-token"),
+				codexRecord("codex_rmcp_client::rmcp_client", "placeholder-token"),
+				codexRecord("rmcp::transport::worker", "worker quit with fatal: http://placeholder-token.example"),
+				codexRecord("rmcp::transport::worker", "one line\nand placeholder-token\nand a third placeholder-token"),
 			}, "\n") + "\nLINE\n" + c.end
 			if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte(scenario)); err != nil {
 				t.Fatal(err)

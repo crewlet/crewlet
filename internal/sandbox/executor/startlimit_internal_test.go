@@ -165,18 +165,19 @@ func TestTheProcessIDLeftIsTheServersOwn(t *testing.T) {
 }
 
 // WHAT CODEX'S LOG SAYS OF A SERVER IT GAVE UP is read by the server's name and
-// the time alone, over midnight too, up to the run's first answer: what fails later is a
-// sub-agent's start, or a server the run had. Its error, which may quote what the
-// server printed, is never read.
+// the time alone, over midnight too, from the thread's start to the run's first answer: what
+// fails before is a start of the bridge check's, and what fails later a sub-agent's, or a
+// server the run had. Its error, which may quote what the server printed, is never read.
 //
-// Mutation: read past the first answer, take the name out of the error, or drop
-// either form.
+// Mutation: read from the log's start or past the first answer, take the name out of the
+// error, or drop either form.
 func TestCodexsWordOnAServerIsOfItsStart(t *testing.T) {
 	t.Parallel()
 	line := func(at, message, name, why string) string {
 		return `{"timestamp":"2026-12-31T` + at + `.123456Z","level":"WARN","fields":{"message":"` + message + `","error":"` + why +
 			`","server_name":"` + name + `"},"target":"codex_mcp::rmcp_client"}` + "\n"
 	}
+	checked := line("23:58:01", "MCP server startup failed", "docs", "x") + line("23:58:02", "MCP server startup failed", "had", "x")
 	log := line("23:59:58", "MCP server startup failed", "docs", `said \"server_name\":\"`+madeUp+`\"`) +
 		line("23:59:59", "MCP server is slow", "slow", "x") + "a line of no form\n" +
 		line("00:01:09", "MCP server startup failed", "files", "timed out") +
@@ -191,10 +192,11 @@ func TestCodexsWordOnAServerIsOfItsStart(t *testing.T) {
 			if err := os.MkdirAll(p.MCPServers(), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(p.CodexServerLog(), []byte(log), 0o600); err != nil {
+			if err := os.WriteFile(p.CodexServerLog(), []byte(checked), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			script := "mf='23 59 08'\n" + codexServersMissing(p, servers) + "cat " + shellword.Quote(p.mcpMissing())
+			script := codexThreadStarts(p) + "printf %s " + shellword.Quote(log) + " >> " + shellword.Quote(p.CodexServerLog()) +
+				"\nmf='23 59 08'\n" + codexServersMissing(p, servers) + "cat " + shellword.Quote(p.mcpMissing())
 			out, err := exec.CommandContext(t.Context(), sh.argv[0], append(slices.Clone(sh.argv[1:]), "-c", script)...).CombinedOutput()
 			if want := "docs\t50\nfiles\t121\nweb\t122\n"; err != nil || string(out) != want {
 				t.Errorf("Codex's log reads as %q, %v, want %q", out, err, want)
@@ -203,6 +205,32 @@ func TestCodexsWordOnAServerIsOfItsStart(t *testing.T) {
 	}
 	if script := codexServersMissing(Paths{}, map[string]sandbox.MCPServer{"crewlet": {AlwaysLoaded: true}}); script != "" {
 		t.Errorf("a run with no server of the company's reads the log: %s", script)
+	}
+}
+
+// A RUN READS ITS OWN SERVER'S LOG ALONE, AND FROM ITS THREAD'S START: the log is begun
+// anew by each launch, an earlier run's of the same session lost, and the start is taken
+// after the bridge check and before a session taken up again loads its servers.
+//
+// Mutation: add to the log, or take the start after the resume or before the check.
+func TestACodexRunsThreadStartsAfterItsCheckAndBeforeItsResume(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: t.TempDir(), Box: "b"}
+	servers := map[string]sandbox.MCPServer{"docs": {Command: "x"}, "crewlet": {URL: "http://127.0.0.1:9100/mcp/x", AlwaysLoaded: true}}
+	for _, continues := range []bool{false, true} {
+		script := codexScript(sandbox.RunRequest{Brief: "x", MCPServers: servers}, Session{ID: "s", Continues: continues}, p, codexRunTimes())
+		steps := []string{" > " + shellword.Quote(p.CodexServerLog()) + " 2>&1 &\n", "-adapter codex-bridge", codexThreadStarts(p)}
+		if continues {
+			steps = append(steps, "-adapter codex-resume")
+		}
+		at := -1
+		for _, step := range append(steps, codexServersMissing(p, servers)) {
+			i := strings.Index(script, step)
+			if i <= at || strings.Count(script, step) != 1 {
+				t.Errorf("a run (continued: %t) has %q %d times, first at %d, want it once and after %d", continues, step, strings.Count(script, step), i, at)
+			}
+			at = i
+		}
 	}
 }
 

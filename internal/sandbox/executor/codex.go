@@ -282,7 +282,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	if len(crewletServers(req.MCPServers)) > 0 {
 		b.WriteString(codexBridgeCheck(req, paths))
 	}
-	line(`mf=$(date -u '+%%H %%M %%S')`) // the thread's servers start from here on ([codexServersMissing])
+	b.WriteString(codexThreadStarts(paths))
 	if session.Continues {
 		b.WriteString(codexResume(paths, session.ID, req.MCPServers))
 	}
@@ -553,26 +553,36 @@ func codexServersWait(servers map[string]sandbox.MCPServer) time.Duration {
 
 // codexServerLog is the server's log filter that writes each MCP server a thread
 // could not start, codexServerFailed how each such line opens its fields: a
-// command's or a relayed address's by its name and an error that may quote what the
-// server answered, so it is never said ([codexRetryRecord]), and a plain
-// address's by its name in quotes of its own (measured on 0.180.0).
+// command's or a relayed address's by its name, and a plain address's by its name
+// in quotes of its own (measured on 0.180.0). codexServerTargets matches the
+// target of every record of Codex's MCP client and its library: the run names a
+// server it went without in its own words ([serversSaid]), so they add nothing
+// and none is said ([codexRetryRecord]).
 const (
-	codexServerLog    = "codex_mcp::rmcp_client=warn,codex_mcp_startup=warn"
-	codexServerFailed = `"message":"MCP server \(startup failed\|unavailable\)"`
+	codexServerLog     = "codex_mcp::rmcp_client=warn,codex_mcp_startup=warn"
+	codexServerFailed  = `"message":"MCP server \(startup failed\|unavailable\)"`
+	codexServerTargets = `codex_mcp[^"]*\|codex_rmcp_client[^"]*\|rmcp[^"]*`
 )
+
+// codexThreadStarts keeps when the run's thread starts (mf) and how many lines
+// the server's log has by then (ml): its servers start from here on.
+func codexThreadStarts(paths Paths) string {
+	return "mf=$(date -u '+%H %M %S'); ml=$(wc -l < " + shellword.Quote(paths.CodexServerLog()) + ")\n"
+}
 
 // codexServersMissing is the part of a run's script that keeps the servers the
 // run's thread started without, each with the seconds from the thread's start
-// (mf) until Codex gave it up ([Paths.mcpMissing]). BEFORE THE FIRST REQUEST
-// alone, which waits for every server: a sub-agent's thread starts them again,
-// and one the run had is not missing.
+// until Codex gave it up ([Paths.mcpMissing]). FROM THAT START ON
+// ([codexThreadStarts]), since the bridge check may have started them before it,
+// and BEFORE THE FIRST REQUEST alone, which waits for every server: a sub-agent's
+// thread starts them again, and one the run had is not missing.
 func codexServersMissing(paths Paths, servers map[string]sandbox.MCPServer) string {
 	if len(companyServers(servers)) == 0 {
 		return ""
 	}
 	q := shellword.Quote
 	return fmt.Sprintf(`mclock() { echo "$(( (1$1 - 100) * 3600 + (1$2 - 100) * 60 + 1$3 - 100 ))"; }
-sed -e %[1]s %[2]s 2> /dev/null | grep -a -e %[3]s | sed -n -e %[4]s | while read -r mh mm ms mn; do md=$(( $(mclock "$mh" "$mm" "$ms") - $(mclock $mf) )); [ "$md" -ge 0 ] || md=$((md + 86400)); printf '%%s\t%%s\n' "$mn" "$md"; done > %[5]s
+tail -n +$((ml + 1)) %[2]s 2> /dev/null | sed -e %[1]s | grep -a -e %[3]s | sed -n -e %[4]s | while read -r mh mm ms mn; do md=$(( $(mclock "$mh" "$mm" "$ms") - $(mclock $mf) )); [ "$md" -ge 0 ] || md=$((md + 86400)); printf '%%s\t%%s\n' "$mn" "$md"; done > %[5]s
 `, q("/"+codexStepOpens+"/q"), q(paths.CodexServerLog()), q(codexServerFailed),
 		q(`s/^{"timestamp":"[^"T]*T\([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\)[^"]*".*"server_name":"\(\\"\)*\([^"\]*\).*/\1 \2 \3 \5/p`),
 		q(paths.mcpMissing()))
@@ -675,7 +685,8 @@ const codexFrameLog = "tungstenite=error"
 // request's headers or body (its source).
 //
 // It is JSON, so no vendor's words spell a field or a target. codexRecordOpens
-// opens a record; codexRetryRecord matches any above, which never leave the box;
+// opens a record; codexRetryRecord matches any above and any of a tool
+// server's ([codexServerTargets]), which never leave the box;
 // codexLostLine one lost, the client's only where it had connected; and
 // codexRefusedLine the core's of one refused, which bills nothing ([codexCoreRetry]).
 const (
@@ -683,8 +694,8 @@ const (
 		"codex_core::post_sampling_token_estimate=trace," + codexServerLog + "," + codexRequestLog
 	codexRecordOpens = `^{"timestamp":"[^"]*","level":"[A-Z]*","fields":{`
 	codexLogUnformed = "the server's log was not in the expected form"
-	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\|codex_otel\.trace_safe\)"\|` +
-		codexStepOpens + `\|` + codexServerFailed
+	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\|codex_otel\.trace_safe\|` +
+		codexServerTargets + `\)"\|` + codexStepOpens
 	codexStepOpens = `"message":"post sampling token estimate"`
 	codexLostLine  = `"message":"\(` + codexResentWords + `\).*` + codexCoreRetry +
 		`\|"message":"Request failed","method":"POST","url":"[^"]*/responses.*"is_connect":false.*"target":"codex_http_client::client"`
