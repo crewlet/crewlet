@@ -111,8 +111,9 @@ func TestWhatAGenerationThatGoesVoidWasOpenedOverIsNamed(t *testing.T) {
 	}
 }
 
-// NOTHING IS LOST TWICE, NOR WHAT THE LOG STILL HAS: a generation that another one left was given up then, and who opened that one was
-// told what it had been opened over. This node, which goes past both, is behind on the log and reads the rest from there.
+// NOTHING IS LOST TWICE, NOR WHAT THE LOG STILL HAS. d goes past three generations: b opened the first over room-2, which the log lost,
+// and the second over room-4, which it lost too. a left the second one and was told of that then, and opened the third over room-3,
+// which the log still has. So room-2 alone is named to d.
 //
 // Mutations: name what the log has; name what the generation was opened over that was left before.
 func TestWhatTheLogHasOrWasGivenUpBeforeIsNotLostWithAGeneration(t *testing.T) {
@@ -121,23 +122,34 @@ func TestWhatTheLogHasOrWasGivenUpBeforeIsNotLostWithAGeneration(t *testing.T) {
 	d := w.nodes[3]
 	w.goesAway(c)
 	a.opensRoom(1)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	opens := func(room int) (over statelog.HeldRecord) {
+		keep := len(w.log.recs)
+		b.opensRoom(room)
+		b.sync()
+		cp, _ := b.checkpoint(t.Context())
+		w.restored(keep)
+		b.goesOn(false)
+		return statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+	}
+	first := opens(2)
+	a.adoptsFrom("b")
+	b.opensRoom(3)
+	b.sync()
 	a.sync()
-	b.sync()
-	keep := len(w.log.recs)
-	b.opensRoom(2)
-	b.sync()
-	w.restored(keep)
-	b.goesOn(false)
+	second := opens(4)
 	w.onlyRuns("a")
 	a.takes("b", false)
-	if said, plan, done := a.goesOnAnyhow(); !done || a.stands().gen != 2 || len(plan.Lost) != 1 {
-		w.fails("a stands at %+v and goes on without %s, want generation 2 and what b alone held: %s", a.stands(), plan.Lost, said)
+	if plan := a.goesOnUnasked(); a.stands().gen != 3 || len(plan.Lost) != 1 || !holdsRecord(plan.Lost, second) {
+		w.fails("a stands at %+v and goes on without %s, want generation 3 and %s", a.stands(), plan.Lost, second)
 	}
 	w.onlyRuns("d")
 	d.takes("a", false)
 	d.takes("b", false)
-	if plan := d.goesOnUnasked(); len(plan.Lost) > 0 {
-		w.fails("d is said to go on without %s", plan.Lost)
+	if plan := d.goesOnUnasked(); len(plan.Lost) != 1 || !holdsRecord(plan.Lost, first) {
+		w.fails("d goes on without %s, want %s alone", plan.Lost, first)
 	}
 }
 

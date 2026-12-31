@@ -852,7 +852,7 @@ func TestAReadmissionReadsTheRegisterBeforeTheLogs(t *testing.T) {
 	}
 	on := s.Domain(worklet.Domain{}.Name())
 	_, err := s.Readmissible(onRead(t.Context(), func() {
-		if err := n.back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: on.domain.Name(), Generation: on.runner.Committed().Generation + 1,
+		if _, err := n.back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: on.domain.Name(), Generation: on.runner.Committed().Generation + 1,
 			TrimTo: 1, Floor: 1, At: time.Now().UTC(), By: "peer", RemovedFrom: on.runner.StreamCreatedAt()}); err != nil {
 			t.Error(err)
 		}
