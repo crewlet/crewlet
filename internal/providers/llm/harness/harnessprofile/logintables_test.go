@@ -83,16 +83,18 @@ func equalTOML(a, b map[string]any) bool {
 }
 
 // A FILE THAT IS NO TOML IS SAID BY ITS LINE AND KEY, never by the parser's
-// words, which quote the value of a key whose quotes were forgotten.
+// words, which quote the value of a key whose quotes were forgotten. One that
+// a run nested without end is refused too, before a parser goes down it.
 //
-// Mutation: say the parser's message.
+// Mutations: say the parser's message; read the nested one, which ends the test's process.
 func TestAFileThatIsNoTOMLIsSaidWithoutItsValue(t *testing.T) {
 	t.Parallel()
 	p, _ := harnessprofile.Builtin("kimi-code")
 	for text, where := range map[string]string{
-		"model = \"m\"\napi_key = placeholdervalue\n": `(line 2, at the key "api_key")`,
-		"[a]\napi_key = 0123456789\n":                 `(line 2, at the key "a.api_key")`,
-		"placeholdervalue\n":                          "(line 1",
+		"model = \"m\"\napi_key = placeholdervalue\n":          `(line 2, at the key "api_key")`,
+		"[a]\napi_key = 0123456789\n":                          `(line 2, at the key "a.api_key")`,
+		"placeholdervalue\n":                                   "(line 1",
+		"model = \"m\"\na = " + strings.Repeat("[", 2_000_000): "(line 2: nested more than",
 	} {
 		_, err := p.FileRule("config.toml").Login([]byte(text))
 		if err == nil || !strings.Contains(err.Error(), "not TOML "+where) {

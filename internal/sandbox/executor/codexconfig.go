@@ -11,11 +11,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // codexMCPStartupWait is how long Codex waits for a required MCP server to
@@ -419,7 +418,7 @@ func codexSkillEntries(home string) []codexSkillEntry {
 	var config struct {
 		Skills *codexSkillsTable `toml:"skills"`
 	}
-	if decoded := toml.Unmarshal([]byte(home), &config) == nil; !decoded || config.Skills == nil {
+	if decoded := tomltext.Decode(home, &config) == nil; !decoded || config.Skills == nil {
 		return nil
 	}
 	if t := config.Skills; t.MaxContextTokens != nil && *t.MaxContextTokens == 0 ||
@@ -532,7 +531,7 @@ func codexServersOff(home string, servers map[string]sandbox.MCPServer) error {
 			Only     *[]string `toml:"enabled_tools"`
 		} `toml:"mcp_servers"`
 	}
-	if decoded := toml.Unmarshal([]byte(home), &config) == nil; !decoded {
+	if decoded := tomltext.Decode(home, &config) == nil; !decoded {
 		return nil
 	}
 	var said []string
