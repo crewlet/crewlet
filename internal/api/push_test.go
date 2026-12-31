@@ -98,7 +98,8 @@ func TestWhatWaitsOnAPersonReachesTheirBrowser(t *testing.T) {
 	}
 	fleet := coordmemory.NewFleet()
 	devices, err := pushdevice.New(pushdevice.Options{Records: fleet, Identity: cookies.rows, Cipher: cipher,
-		External: b.API.ExternalBase(), Client: httpxtest.InProcess(t, service),
+		KeyCounts: func(string) (counts, known bool) { return true, true },
+		External:  b.API.ExternalBase(), Client: httpxtest.InProcess(t, service),
 		Secret: func(context.Context) (string, error) { return strings.Repeat("c2VjcmV0", 6), nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +109,7 @@ func TestWhatWaitsOnAPersonReachesTheirBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept, err := devices.TurnOn(t.Context(), pushdevice.Caller{Person: uuid.MustParse(jane.person), Proved: true,
-		Session: coord.PushSession{Lineage: uuid.NewString(), Epoch: 1, Generation: 1, Start: 1}},
+		Session: coord.PushSession{Lineage: uuid.NewString(), Epoch: 1, Generation: 1, Start: 1, KeyTag: "tag-of-k"}},
 		pushdevice.Stated{ServerKey: key, Agent: "Mozilla/5.0", Groups: personpush.Groups(),
 			Subscription: webpush.Subscription{Endpoint: browser.Endpoint, P256dh: browser.P256dh, Auth: browser.Auth}})
 	if err != nil || !kept.Reached {

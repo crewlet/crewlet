@@ -621,8 +621,9 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, opID string,
 const ownCopyNeeded = "This server can't make this change right now, so nothing was " +
 	"changed. Sign in to another server to make it, or try again later."
 
-// refusedThere answers a change another node refused on its own rows
-// ([authz.Refused]), as this node's own routes would have on the same rows.
+// refusedThere answers a change refused on the rows it was to be made on
+// ([authz.Refused]), another node's or this one's, as this node's own routes would
+// have on the same rows.
 //
 // NEWER ROWS ARE NO ANSWER YET: this node was told how new they are, so the same
 // request asked again is judged here on rows that hold it, and is refused by its

@@ -44,7 +44,7 @@ func TestTheEnginesCodeSurfaceTellsABoxWhyOnlyByTheFleetsKeyring(t *testing.T) {
 	surface := EngineCode(e)
 	a := &App{code: surface}
 
-	fleet, _ := e.TokenKeys().Ring()
+	fleet, _ := e.SignInKeys().Ring()
 	boxes, checks := tokensOver(t, fleet)
 	otherBoxes, otherChecks := tokensOver(t, runtoken.OneKey("k", "another fleet's key"))
 	run := host.BoxRunRef{TurnID: uuid.Must(uuid.NewV7()).String(), LaunchID: uuid.NewString()}

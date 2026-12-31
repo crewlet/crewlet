@@ -7,8 +7,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // sessionView is one session as the directory renders it.
@@ -102,38 +103,38 @@ func (s *Service) DeleteSessions(w http.ResponseWriter, r *http.Request) {
 	s.answerWrite(w, r, opID, revoked, err, map[string]any{"id": id})
 }
 
-// MeasureWait is the longest [Service.PostInvalidateAll] waits for this node to
-// measure its clock against the fleet's: three beats (statelog.PositionHeartbeat
-// apart), since a data node measures first at its third, two after it started, and
-// one may be missed.
-const MeasureWait = 3 * statelog.PositionHeartbeat
+// KeysWait is the longest that [Service.PostInvalidateAll] waits for every server to go by the company's new key, and endWait for everybody's end
+// to land after that: as long as the command line waits for any other answer.
+const (
+	KeysWait = 10 * time.Second
+	endWait  = 30 * time.Second
+)
 
-// unmeasuredEnd is what an administrator is told about an end by a server that had
-// not measured its clock ([iamdomain.Ended.Unmeasured]), this one or the one that made
-// it for this one. ONLY SESSIONS: a token from after the backup has no row left.
-const unmeasuredEnd = "The server that made this change hadn't measured its clock yet. " +
-	"If the company was just restored from a backup, sessions from after that backup " +
-	"may still work. Do this once more in a minute."
+// olderKeysUnread is what an administrator is told where nobody can tell whether each server goes by a new key.
+const olderKeysUnread = "Some older sessions may still work, because this server couldn't give the company a new key. " +
+	"Do this once more in a minute. If it says the same then, the server's log says why."
 
-// unknownEnd is what an administrator is told about an end that some try under this
-// operation made, maybe this one ([statelog.Result.Collapsed]): its record doesn't say
-// whether whoever made it had measured its clock.
-const unknownEnd = "A try under this operation id made this change, and whether the server " +
-	"had measured its clock then isn't known. If the company was just restored from a " +
-	"backup, do this once more under a new operation id."
+// olderKeysCount is what they are told while a server doesn't.
+func olderKeysCount(waits []fleetkeys.Waiting) string {
+	said := make([]words.Said, len(waits))
+	for i, w := range waits {
+		said[i] = words.Said(w.String())
+	}
+	return "Some older sessions may still work until every server goes by the company's new key: " + words.And(said) +
+		". Do this once more after that."
+}
 
-// PostInvalidateAll is `POST /iam/invalidate-all`, the restore runbook's last step: admin's, with a
-// person present and a recent proof, stated on the authority table's row and again on the record
+// PostInvalidateAll is `POST /iam/invalidate-all`, the restore runbook's last step, and what to do where somebody else may have a key of the
+// company's: admin's, with a person present and a recent proof, stated on the authority table's row and again on the record
 // ([iamdomain.ErrTokenRefused] for a machine token).
 //
-// A backup taken before a revocation brings the rows it ended back, so an old cookie or token would
-// work again. The company's one number is the only one that can go forward without reading anybody's
-// row, and both carry it.
+// WHAT A KEY SIGNED ENDS BY ANOTHER KEY ([Keys.SignOut]), a session above all: one from after the backup that the company came back from too,
+// and one that somebody made with a key that got out, whatever numbers either carries. WHAT HAS A ROW ENDS BY THE COMPANY'S ONE NUMBER, a
+// machine token or a link, without anybody's row being read. The key goes first, so that a token which somebody got through such a session
+// ends too.
 //
-// IT WAITS FOR THIS NODE'S CLOCK first, which that number comes from: right after a restore the node
-// has just started, and its rows and its log hold nothing newer than the backup. Without a measure it
-// ends everything too, and says so, as it says of a repeat that it can't tell. A CALLER THAT LEAVES
-// COSTS NOTHING: the wait can outlast a proxy or somebody's patience, and they asked for the end.
+// Where a server doesn't go by the new key yet, or nobody can tell, the number moves all the same, and the answer says to do it once more. A
+// CALLER THAT LEAVES COSTS NOTHING: the wait can outlast a proxy or somebody's patience, and they asked for the end.
 func (s *Service) PostInvalidateAll(w http.ResponseWriter, r *http.Request) {
 	writer, ok := s.writerFor(r.Context())
 	if !ok {
@@ -149,26 +150,35 @@ func (s *Service) PostInvalidateAll(w http.ResponseWriter, r *http.Request) {
 	}
 	opID := op.key
 	ctx := context.WithoutCancel(r.Context())
-	waiting, stop := context.WithTimeout(ctx, MeasureWait)
-	s.fleet.AwaitNumbers(waiting)
-	stop()
-	ending, stop := context.WithTimeout(ctx, MeasureWait)
+	older := s.endsOlderKeys(ctx, op.id)
+	ending, stop := context.WithTimeout(ctx, endWait)
 	defer stop()
 	ended, err := writer.InvalidateAll(ending, op.id, reason)
 	bumped := ended.Result
 	if err == nil && ownLanding(bumped) {
 		log.WarnContext(r.Context(), "iam_generation_bumped",
 			"by", iam.ActorFor(principal).Name,
-			"position", bumped.Position.String(), "clock_unmeasured", ended.Unmeasured,
+			"position", bumped.Position.String(), "older_keys_accepted", older != nil,
 			"detail", "Everyone in this company is now signed out.")
 	}
-	var extra map[string]any
-	switch {
-	case err != nil || !landed(bumped):
-	case bumped.Collapsed:
-		extra = map[string]any{"clock_unknown": true, "detail": unknownEnd}
-	case ended.Unmeasured:
-		extra = map[string]any{"clock_unmeasured": true, "detail": unmeasuredEnd}
+	if err != nil || !landed(bumped) {
+		older = nil // What to do is in the refusal, or in the answer that nobody knows. A retry finds out about the key too.
 	}
-	s.answerWrite(w, r, opID, bumped, err, extra)
+	s.answerWrite(w, r, opID, bumped, err, older)
+}
+
+// endsOlderKeys has nothing count any more that a key of the company's signed for a person before op was asked for, and answers what the answer
+// says where that isn't so on every server yet, nil where it is.
+func (s *Service) endsOlderKeys(ctx context.Context, op string) map[string]any {
+	ctx, stop := context.WithTimeout(ctx, KeysWait)
+	defer stop()
+	waits, err := s.keys.SignOut(ctx, op)
+	switch {
+	case err != nil:
+		log.WarnContext(ctx, "iam_older_keys_not_ended", "op_id", op, "error", err)
+		return map[string]any{"older_keys_accepted": true, "detail": olderKeysUnread}
+	case len(waits) > 0:
+		return map[string]any{"older_keys_accepted": true, "waits_for": waits, "detail": olderKeysCount(waits)}
+	}
+	return nil
 }

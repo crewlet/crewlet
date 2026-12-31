@@ -98,6 +98,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -228,6 +229,13 @@ type Opener interface {
 	Holds(keyID string) bool
 }
 
+// Keys is the company's own keys, which sign what lets a person in.
+type Keys interface {
+	// SignOut has nothing count any more that one of them signed for a person before it was called, for the operation called op, and answers which
+	// servers don't go by the new one yet. Called again for the same operation it makes no other.
+	SignOut(ctx context.Context, op string) ([]fleetkeys.Waiting, error)
+}
+
 // Audit is where this surface's identity facts go: a credential minted or
 // revoked, a second factor reset, a session ended by somebody other than its
 // holder.
@@ -253,6 +261,10 @@ type Options struct {
 	// render every person in the company as sealed — a posture no running
 	// node is in, and the look of a keyring nobody has.
 	Opener Opener
+
+	// Keys signs everybody out. REQUIRED: every node has them, and without them a session that somebody made with a key that got out would
+	// outlast the request that is to end it.
+	Keys Keys
 
 	// ExternalBase is `api.external_url`, which is what every link this
 	// surface hands out is built from: an invitation's, a password reset
@@ -350,6 +362,7 @@ type Service struct {
 	directory Directory
 	authority Authority
 	opener    Opener
+	keys      Keys
 	external  string
 	bindings  Bindings
 	seats     Seats
@@ -378,6 +391,9 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("iamapi: this surface needs the keyring's " +
 			"opener, since without it every person in the directory would render " +
 			"as sealed")
+	case opts.Keys == nil:
+		return nil, errors.New("iamapi: this surface needs the company's own keys, since " +
+			"without them signing everybody out would leave in whoever has an older one")
 	case opts.Audit == nil:
 		return nil, errors.New("iamapi: this surface needs an audit trail: it " +
 			"mints and revokes credentials and ends other people's sessions, " +
@@ -398,6 +414,7 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		directory: opts.Directory, authority: opts.Authority,
 		opener:   opts.Opener,
+		keys:     opts.Keys,
 		external: opts.ExternalBase, bindings: opts.Bindings, seats: opts.Seats,
 		admin: opts.Admin, tokens: opts.TokenIDs,
 		writers: sortedWriters(opts.CompanyWriters),

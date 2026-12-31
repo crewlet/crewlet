@@ -220,6 +220,9 @@ func (s *Service) transfer(w http.ResponseWriter, r *http.Request) {
 	}
 	body := paced.NewBody(r.Body, http.NewResponseController(w), s.pace)
 	if err := pipe.Transfer(r.Context(), c, upload, r.PathValue("path"), body, size); err != nil {
+		if httpjson.Answered(w, err) {
+			return
+		}
 		if errors.Is(err, paced.ErrBody) {
 			// THE READ'S OWN FAILURE TO THE LOG, as Go spelled it; the
 			// person is told what to do ([paced.Unread]).

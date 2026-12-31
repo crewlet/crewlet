@@ -75,6 +75,28 @@ func (s *Service) Hold(ctx context.Context, guard *auth.Guard, r *http.Request,
 	return ended(signedOut())
 }
 
+// While is r's context, which ends too once the credential that let r in has
+// ([Service.Hold]): for an answer that stays open and is simply cut there, its
+// client's next request being told why. The caller defers release.
+func (s *Service) While(guard *auth.Guard, r *http.Request) (ctx context.Context, release func()) {
+	ctx, end := context.WithCancel(r.Context())
+	held := s.Hold(ctx, guard, r, HoldOptions{})
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		select {
+		case <-held.Done():
+			end()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		end()
+		held.Release()
+		<-left
+	}
+}
+
 // ended is a hold its credential ended before anything held it: never
 // registered, decided by no goroutine, its ending already answered.
 func ended(e Ending) *Held {

@@ -175,6 +175,11 @@ func newWriteRigWith(t *testing.T,
 	if err != nil {
 		t.Fatalf("build the gate reserve: %v", err)
 	}
+	index, err := statelog.NewReadIndex(iamdomain.Domain{}, spec, appender, log.Members, testSigner(t), reserve,
+		iamdomain.EncodeBarrier, func() uint32 { return 0 }, nil)
+	if err != nil {
+		t.Fatalf("build the read index: %v", err)
+	}
 	verifier := testVerifier(t)
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: iamdomain.Domain{}, Spec: spec, Log: appender, Rows: rows,
@@ -183,6 +188,7 @@ func newWriteRigWith(t *testing.T,
 		// engine hands it: a resolution asks a record it did not put there who
 		// wrote it.
 		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: records, Verifier: verifier},
+		Index:  index,
 		Gates:  iamdomain.NewGates(db.Reader()),
 		Waiter: waiter, Voids: waiter, Identity: waiter, Admission: reserve,
 		NodeID:     "node-a",

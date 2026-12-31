@@ -42,7 +42,7 @@ func TestAttributesOutOfPlaceAreMalformedEvenSigned(t *testing.T) {
 		"a scope, then a word": signed(scopeEnrolment, "admin"),
 		"a word, then a scope": signed("admin", scopeEnrolment),
 	} {
-		if _, err := signer.parse(value); !errors.Is(err, ErrMalformed) {
+		if _, err := signer.parse(value, signer.ring()); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s parsed: %v", name, err)
 		}
 	}
@@ -50,7 +50,7 @@ func TestAttributesOutOfPlaceAreMalformedEvenSigned(t *testing.T) {
 		"a scope":          signed(scopeEnrolment),
 		"none (the whole)": signed(),
 	} {
-		if _, err := signer.parse(value); err != nil {
+		if _, err := signer.parse(value, signer.ring()); err != nil {
 			t.Errorf("%s was refused: %v", name, err)
 		}
 	}

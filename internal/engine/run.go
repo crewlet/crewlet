@@ -4199,9 +4199,9 @@ func (e *Engine) BoxTokens() *host.BoxTokens { return e.boxTokens }
 // never nil, exposed for [Engine.BoxTokens]' reason.
 func (e *Engine) CheckTokens() *host.CheckTokens { return e.checkTokens }
 
-// TokenKeys is what every token of the fleet is signed under but the logs' records: what a surface built beside this engine mints and
-// verifies its own with.
-func (e *Engine) TokenKeys() runtoken.Source { return e.keys.Tokens() }
+// SignInKeys is what lets a person in is signed under: what a surface built beside this engine signs sessions with, and whatever else acts as
+// somebody. Once everybody is signed out nothing counts that it signed before ([FleetKeyring.SignOut]).
+func (e *Engine) SignInKeys() runtoken.Source { return e.keys.SignIns() }
 
 // observe publishes an engine-side observability event, best effort: a failed
 // publish is logged and swallowed, as failing real work to keep a feed row is

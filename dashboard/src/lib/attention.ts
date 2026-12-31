@@ -360,7 +360,7 @@ const NOTICE_FIXES: Readonly<
   fleet_key_waits: {
     path: ["settings", "nodes"],
     action: "Open Nodes",
-    clears: "Clears on its own once every node that runs has the next key.",
+    clears: "Clears on its own once every node that runs has the new key.",
   },
   fleet_setting_not_set: {
     ...fleetSettingsLink(),

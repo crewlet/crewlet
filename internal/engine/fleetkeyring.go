@@ -9,7 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 )
 
-// How long somebody who asks for another key waits at most for every node to have it, and how often they are asked meanwhile. Each reads
+// How long somebody who asks for another key waits at most for every node to go by it, and how often they are asked meanwhile. Each reads
 // the key as it is made, and says so within a second.
 const (
 	fleetKeysAsked = 5 * time.Second
@@ -41,16 +41,32 @@ func (k *FleetKeyring) WaitsFor(ctx context.Context) ([]fleetkeys.Waiting, error
 //
 // It is [fleetkeys.ErrShut] where this node can't open the key in use, and so can't take a renewal any further.
 func (k *FleetKeyring) Renew(ctx context.Context) ([]fleetkeys.Waiting, error) {
-	keys, until := k.e.backends.Keys, time.Now().Add(fleetKeysAsked)
-	for {
-		waits, err := k.e.renewKeys(ctx, k.e.FleetTime(), fleetkeys.Anew, k.e.keysSaid)
-		if needs := keys.Needs(); err == nil && needs != nil {
-			return nil, fmt.Errorf("%w, which is in use: %s", fleetkeys.ErrShut, fleetkeys.Waiting{Node: k.e.id, Needs: needs})
-		}
+	waits, err := untilEachRead(ctx, func() ([]fleetkeys.Waiting, error) {
+		return k.e.renewKeys(ctx, k.e.FleetTime(), fleetkeys.Anew, k.e.keysSaid)
+	})
+	if needs := k.e.backends.Keys.Needs(); err == nil && needs != nil {
+		return nil, fmt.Errorf("%w, which is in use: %s", fleetkeys.ErrShut, fleetkeys.Waiting{Node: k.e.id, Needs: needs})
+	}
+	return waits, err
+}
+
+// SignOut has nothing count any more that a key signed for a person which was anywhere before, for the operation called op, and answers whom that
+// still waits for, as [FleetKeyring.Renew] does ([fleetkeys.Keys.SignOut]). A node that can't open the key in use answers with itself.
+func (k *FleetKeyring) SignOut(ctx context.Context, op string) ([]fleetkeys.Waiting, error) {
+	return untilEachRead(ctx, func() ([]fleetkeys.Waiting, error) {
+		did, err := k.e.backends.Keys.SignOut(ctx, k.e.FleetTime(), fleetkeys.Anew, op, k.e.keysSaid)
+		k.e.keyCameIntoUse(ctx, did.InUse)
+		return did.Waits, err
+	})
+}
+
+// untilEachRead is what goes answers in the end, called over and over while each node that it waits for only has to read a key.
+func untilEachRead(ctx context.Context, goes func() ([]fleetkeys.Waiting, error)) ([]fleetkeys.Waiting, error) {
+	for until := time.Now().Add(fleetKeysAsked); ; sleep(ctx, fleetKeysAgain) {
+		waits, err := goes()
 		lacking := slices.ContainsFunc(waits, func(w fleetkeys.Waiting) bool { return len(w.Needs) > 0 })
 		if err != nil || len(waits) == 0 || lacking || time.Now().After(until) {
 			return waits, err
 		}
-		sleep(ctx, fleetKeysAgain)
 	}
 }

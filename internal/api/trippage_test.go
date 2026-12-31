@@ -74,13 +74,14 @@ func leavesFor(t *testing.T, address string, form map[string]string) (http.Handl
 				SetOut: func(context.Context, string) (trips.Way, error) { return trips.Way{URL: address, Form: form}, nil }}, nil
 		},
 		Cipher: cipher, Claims: coordmemory.NewFleet(), FleetTime: fleettime.New(time.Now, nil),
-		Guard: func(*http.Request, authz.Policy) authz.Decision { return authz.Decision{Allowed: true} },
+		Guard:  func(*http.Request, authz.Policy) authz.Decision { return authz.Decision{Allowed: true} },
+		Stands: func(context.Context, string) (bool, error) { return true, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	who := iam.Principal{ID: uuid.New(), Login: "ada", Kind: iam.KindPerson, Via: iam.SessionName(uuid.NewString())}
-	from, err := pages.Start(t.Context(), trips.Trip{Connection: "robots", Agent: "dev", Name: "create"}, who.ID)
+	from, err := pages.Start(t.Context(), trips.Trip{Connection: "robots", Agent: "dev", Name: "create"}, who)
 	if err != nil {
 		t.Fatal(err)
 	}

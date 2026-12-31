@@ -393,7 +393,8 @@ func fileReadFailed(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// bytesFailed answers an upload whose bytes did not reach the store: a body
+// bytesFailed answers an upload whose bytes did not reach the store: a body that
+// brings its own answer has it ([httpjson.Answered]), one
 // that stopped arriving is the CLIENT'S (400, never a retry-inviting 503), one
 // over the cap the 413 every JSON surface answers, a store with no room
 // ([objstore.Full]) a 507 naming the room to make, and other store failures a
@@ -406,6 +407,7 @@ func fileReadFailed(w http.ResponseWriter, r *http.Request, err error) {
 func bytesFailed(w http.ResponseWriter, r *http.Request, err error, key string) {
 	var full *objstore.Full
 	switch {
+	case httpjson.Answered(w, err):
 	case errors.Is(err, paced.ErrBody):
 		log.InfoContext(r.Context(), "api_file_body_unread", "op_id", key,
 			"error", err.Error())

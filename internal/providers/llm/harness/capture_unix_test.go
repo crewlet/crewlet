@@ -287,7 +287,7 @@ func TestEveryHarnessChildWritesIntoRegularFiles(t *testing.T) {
 	}
 	device := deviceProvider(t, map[string]string{"FAKE_REPORT_STDIO": dir, "FAKE_DEVICE_STREAM": "stdout",
 		"FAKE_LOGIN_KEY": "k-device"})
-	if err := DeviceLogin(t.Context(), device, ownTime, func(DeviceCode) { approve(t, device) }); err != nil {
+	if err := DeviceLogin(t.Context(), device, ownTime, func(DeviceCode) { approve(t, device) }, wanted); err != nil {
 		t.Fatalf("DeviceLogin: %v", err)
 	}
 	served := fakeAs(t, "opencode", routeCase, func(c *Config) { c.Env["FAKE_REPORT_STDIO"] = dir })

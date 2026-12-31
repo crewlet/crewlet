@@ -75,6 +75,9 @@ type stage struct {
 	says map[authz.Action]authz.Decision
 	gone error
 
+	// over are the sessions that don't stand, by name: ended, or with why nobody can tell.
+	over map[string]error
+
 	// out and back are the program's answers.
 	out  func(state string) (trips.Way, error)
 	back func(ctx context.Context) (string, error)
@@ -102,7 +105,7 @@ func newStage(t *testing.T) *stage {
 	t.Helper()
 	s := &stage{
 		t: t, now: time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC), cipher: ring(t),
-		claims: &claims{Fleet: coordmemory.NewFleet()}, says: map[authz.Action]authz.Decision{},
+		claims: &claims{Fleet: coordmemory.NewFleet()}, says: map[authz.Action]authz.Decision{}, over: map[string]error{},
 		out: func(state string) (trips.Way, error) {
 			return trips.Way{URL: "https://acme.example.com/new?state=" + state}, nil
 		},
@@ -127,6 +130,10 @@ func (s *stage) nodeOn(clock fleettime.Clock, cipher secrets.Cipher, claims trip
 				return d
 			}
 			return authz.Decision{Allowed: true}
+		},
+		Stands: func(_ context.Context, name string) (bool, error) {
+			why, over := s.over[name]
+			return !over, why
 		},
 	})
 	if err != nil {
@@ -154,7 +161,7 @@ func (s *stage) leg(_ context.Context, t trips.Trip) (trips.Leg, error) {
 // begins is the state somebody leaves with.
 func (s *stage) begins(pages *trips.Pages, who iam.Principal, t trips.Trip) string {
 	s.t.Helper()
-	address, err := pages.Start(s.t.Context(), t, who.ID)
+	address, err := pages.Start(s.t.Context(), t, who)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -165,8 +172,8 @@ func (s *stage) begins(pages *trips.Pages, who iam.Principal, t trips.Trip) stri
 	return state
 }
 
-// sealedAs is what state holds, sealed for something else.
-func (s *stage) sealedAs(aad, state string) string {
+// sealedAs is what state holds, sealed anew for aad, each of the words changed (old, new, …).
+func (s *stage) sealedAs(aad, state string, words ...string) string {
 	s.t.Helper()
 	sealed, err := base64.RawURLEncoding.DecodeString(state)
 	if err != nil {
@@ -176,7 +183,7 @@ func (s *stage) sealedAs(aad, state string) string {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	other, err := s.cipher.Encrypt(body, aad)
+	other, err := s.cipher.Encrypt(strings.NewReplacer(words...).Replace(body), aad)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -264,12 +271,22 @@ func TestAPersonGoesThereAndComesBackOnce(t *testing.T) {
 }
 
 // A STATE IS GOOD FOR THE PERSON, THE CONNECTION AND THE TIME IT WAS MADE FOR, and only as this
-// fleet handed it out. All else gets one answer, which doesn't tell which of them it was, reaches
-// no program and uses nothing up: the state is still good for whoever it is.
+// fleet handed it out, whoever has the key that it is sealed under. All else gets one answer,
+// which doesn't tell which of them it was, reaches no program and uses nothing up: the state is
+// still good for whoever it is.
+//
+// Mutations: know the ones handed out by their ID; the ones used.
 func TestAnyOtherStateBeginsAgain(t *testing.T) {
 	t.Parallel()
 	ada, bob := person("ada.admin"), person("bob.admin")
+	elsewhere := ada
+	elsewhere.Via = iam.SessionName(uuid.NewString())
 	for name, brings := range map[string]func(s *stage, state string) *httptest.ResponseRecorder{
+		"one made in a session that has ended": func(s *stage, _ string) *httptest.ResponseRecorder {
+			state := s.begins(s.pages, elsewhere, create)
+			s.over[elsewhere.Via] = nil
+			return s.lands(ada, state)
+		},
 		"an empty one":    func(s *stage, _ string) *httptest.ResponseRecorder { return s.lands(ada, "") },
 		"words":           func(s *stage, _ string) *httptest.ResponseRecorder { return s.lands(ada, "a+b") },
 		"noise":           func(s *stage, _ string) *httptest.ResponseRecorder { return s.lands(ada, "YWJj") },
@@ -293,6 +310,9 @@ func TestAnyOtherStateBeginsAgain(t *testing.T) {
 		},
 		"something else that the keyring sealed": func(s *stage, state string) *httptest.ResponseRecorder {
 			return s.lands(ada, s.sealedAs("github-app-state", state))
+		},
+		"one sealed again with another session in it": func(s *stage, state string) *httptest.ResponseRecorder {
+			return s.lands(ada, s.sealedAs("trips/state", state, ada.Via, elsewhere.Via))
 		},
 	} {
 		s := newStage(t)
@@ -377,6 +397,7 @@ func TestPagesWithoutWhatTheyJudgeByAreRefused(t *testing.T) {
 		"Claims":    func(o *trips.Options) { o.Claims = nil },
 		"FleetTime": func(o *trips.Options) { o.FleetTime = fleettime.Clock{} },
 		"Guard":     func(o *trips.Options) { o.Guard = nil },
+		"Stands":    func(o *trips.Options) { o.Stands = nil },
 	} {
 		o := whole
 		lacks(&o)
@@ -502,6 +523,44 @@ func TestWhatTheButtonAskedIsAskedAgain(t *testing.T) {
 	}
 }
 
+// A TRIP ENDS WITH THE SESSION IT WAS BEGUN IN, whichever browser of theirs somebody is back in,
+// at both pages; the one that follows it is begun where they landed. Where nobody can tell whether
+// the session stands nobody goes on, and nothing is used up.
+//
+// Mutations: ask of the session they are back in; go on where nobody can tell; begin the next one
+// in the session of the last.
+func TestATripEndsWithTheSessionItWasBegunIn(t *testing.T) {
+	t.Parallel()
+	ada := person("ada.admin")
+	elsewhere := ada
+	elsewhere.Via = iam.SessionName(uuid.NewString())
+	for name, tc := range map[string]struct {
+		why    error
+		status int
+	}{
+		"it has ended":   {nil, http.StatusBadRequest},
+		"nobody can say": {errors.New("the identity log is away"), http.StatusServiceUnavailable},
+	} {
+		s := newStage(t)
+		state := s.begins(s.pages, elsewhere, create)
+		s.over[elsewhere.Via] = tc.why
+		for _, path := range []string{"/trips/robots/go", "/trips/robots"} {
+			s.page(s.opens(as(ada), path, state, "&code="+code), tc.status, state)
+		}
+		s.landed(0, name)
+		delete(s.over, elsewhere.Via)
+		s.back = func(context.Context) (string, error) { return "approve", nil }
+		next, on := strings.CutPrefix(s.lands(ada, state).Header().Get("Location"), base+"/trips/robots/go?state=")
+		if s.landed(1, name+", and stands again"); !on {
+			t.Fatalf("%s: standing again, they go on at %q", name, next)
+		}
+		s.over[elsewhere.Via] = nil
+		if rec := s.opens(as(ada), "/trips/robots/go", next); rec.Code != http.StatusSeeOther {
+			t.Errorf("%s: once the first session is over the next trip answers %d", name, rec.Code)
+		}
+	}
+}
+
 // NOBODY GETS IN WHILE IT CAN'T BE TOLD whether a state was used or handed out, and nobody loses
 // theirs to that either.
 func TestARegistryThatIsAwayLetsNobodyIn(t *testing.T) {
@@ -520,7 +579,7 @@ func TestARegistryThatIsAwayLetsNobodyIn(t *testing.T) {
 	}
 	s := newStage(t)
 	s.claims.down = "trip|out|"
-	if address, err := s.pages.Start(t.Context(), create, ada.ID); !errors.Is(err, coord.ErrUnavailable) || address != "" {
+	if address, err := s.pages.Start(t.Context(), create, ada); !errors.Is(err, coord.ErrUnavailable) || address != "" {
 		t.Errorf("a trip begins at %q, %v with the registry away", address, err)
 	}
 }

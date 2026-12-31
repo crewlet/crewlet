@@ -62,6 +62,17 @@ func LineageOf(p iam.Principal) (string, error) {
 	return "", fmt.Errorf("%w: %s %q", ErrNoLineage, p.Kind, iam.RecordOwner(p))
 }
 
+// BegunThrough is the credential that what by begins in one request ends with, by
+// name, where it is finished without that request: the one by acts through, and for
+// Ask Crewlet the session of the person it asks for, whose grant is good for that
+// request alone.
+func BegunThrough(ctx context.Context, by iam.Actor) string {
+	if claims, assisted := AssistOf(ctx); assisted {
+		return claims.Credential
+	}
+	return by.OperatorID
+}
+
 // SessionStandings is the one read a session's name needs beyond the session
 // arm's directory: whose session a lineage is, what ends it (its end, its
 // absolute deadline, the company's last invalidation, its holder's revocation
