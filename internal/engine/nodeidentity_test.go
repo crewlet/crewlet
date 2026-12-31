@@ -46,15 +46,13 @@ func TestTheBrokerTakesTheRESOLVEDNodeID(t *testing.T) {
 	// the subject.
 	t.Setenv(config.NodeIDEnvVar, "node-from-the-orchestrator")
 
-	b := config.DefaultBootstrap()
-	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
-	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	// Deliberately unset, which is the whole point: the id lives only in
-	// the environment.
-	b.Node.ID = ""
-
-	engine.SeedStore(t, &b)
-	back, err := engine.OpenBackends(t.Context(), &b, nil)
+	b := bootstrap(t, func(b *config.Bootstrap) {
+		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+		// Deliberately unset, which is the whole point: the id lives only in
+		// the environment.
+		b.Node.ID = ""
+	})
+	back, err := engine.OpenBackends(t.Context(), b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
@@ -76,19 +74,17 @@ func TestTheBrokerTakesTheRESOLVEDNodeID(t *testing.T) {
 func TestAClusteredMemberStartsOnAnEnvironmentSuppliedID(t *testing.T) {
 	t.Setenv(config.NodeIDEnvVar, "node-a")
 
-	b := config.DefaultBootstrap()
-	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
-	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	b.Node.ID = ""
-	b.Coordination.Type = config.CoordinationEmbeddedKV
-	// A cluster port with no peers: enough to make this a clustered member
-	// — which is what requires a server name — without needing peers to
-	// answer for a quorum this test never asks for.
-	b.Stream.Cluster.Name = "acme"
-	b.Stream.Cluster.Port = 0
-
-	engine.SeedStore(t, &b)
-	back, err := engine.OpenBackends(t.Context(), &b, nil)
+	b := bootstrap(t, func(b *config.Bootstrap) {
+		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+		b.Node.ID = ""
+		b.Coordination.Type = config.CoordinationEmbeddedKV
+		// A cluster port with no peers: enough to make this a clustered member
+		// — which is what requires a server name — without needing peers to
+		// answer for a quorum this test never asks for.
+		b.Stream.Cluster.Name = "acme"
+		b.Stream.Cluster.Port = 0
+	})
+	back, err := engine.OpenBackends(t.Context(), b, nil)
 	if err != nil {
 		t.Fatalf("a clustered member refused to start on an environment-supplied "+
 			"node id: %v", err)
@@ -116,13 +112,11 @@ func TestWhatANodePublishesNamesThatNode(t *testing.T) {
 	// the subject.
 	t.Setenv(config.NodeIDEnvVar, "node-from-the-orchestrator")
 
-	b := config.DefaultBootstrap()
-	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
-	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	b.Node.ID = ""
-
-	engine.SeedStore(t, &b)
-	back, err := engine.OpenBackends(t.Context(), &b, nil)
+	b := bootstrap(t, func(b *config.Bootstrap) {
+		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+		b.Node.ID = ""
+	})
+	back, err := engine.OpenBackends(t.Context(), b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}

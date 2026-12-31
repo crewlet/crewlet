@@ -82,7 +82,7 @@ func (f *FleetStore) DeleteSessionClaim(ctx context.Context, sessionID string, r
 	if sessionID == "" || revision == 0 {
 		return false, errors.New("coord/kv: a session claim is removed at the revision it was read at")
 	}
-	err := f.runs.Purge(ctx, coord.SessionClaimKey(sessionID), jetstream.LastRevision(revision))
+	err := f.runs.Purge(ctx, coord.SessionClaimKey(sessionID), lastRevision(revision))
 	switch {
 	case err == nil:
 		return true, nil

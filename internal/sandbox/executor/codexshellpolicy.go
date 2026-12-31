@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/BurntSushi/toml"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // codexShellPolicyKey is the table of Codex's configuration that says which
@@ -259,7 +259,7 @@ func codexEnvPatternMatches(pattern, name string) bool {
 // nil for none; one that does not read is refused elsewhere ([codexConfigOver]).
 func codexHomeShellPolicy(home string) map[string]any {
 	var config map[string]any
-	if _, err := toml.Decode(home, &config); err != nil {
+	if err := tomltext.Decode(home, &config); err != nil {
 		return nil
 	}
 	policy, _ := config[codexShellPolicyKey].(map[string]any)

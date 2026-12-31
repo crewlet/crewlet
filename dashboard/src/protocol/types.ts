@@ -2850,10 +2850,18 @@ export interface RetentionReport {
   read_level?: ReadLevel;
   snapshots: RetentionSnapshot[];
   replica: RetentionReplica;
-  /** The old blocks of stream copies the node's broker took anew. Absent when it keeps none. */
-  set_aside?: { stream: string; dir: string; kept_until: string }[];
+  /** The old blocks of stream copies the node's broker took anew. Absent when it keeps none, `kept_until` where it runs alone. */
+  set_aside?: { stream: string; dir: string; kept_until?: string }[];
   /** The copies nobody could tell of for ten minutes whether they are whole. Absent when there is none. */
   uncompared?: { stream: string; beside: string; since: string; why: string }[];
+  /** What the node keeps of copies that were whole beside its broker's own files, in one sum. Absent when it keeps none. */
+  last_whole?: {
+    streams: number;
+    bytes: number;
+    dirs: string[];
+    kept_until?: string;
+    given_up: number;
+  };
   alarms: RetentionAlarm[];
 }
 

@@ -266,6 +266,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	b.WriteString(recordsDue())
 	b.WriteString(copilotAttempts(paths, strings.Join(parts, " "), req.GitHubMirrors))
 	b.WriteString(copilotUsage())
+	b.WriteString(copilotServersMissing(paths, req.MCPServers) + serversSaid(paths, req.MCPServers))
 	// THE FIRST PROMPT REFUSED (copilot_steer.js), so nothing ran: the run ends
 	// here, its usage stated as none and nothing packed.
 	line(`if [ -f %s ]; then printf '{"type":"%s","data":{"session":"%%s"}}\n' "$s"; cput; trap - EXIT TERM INT HUP; exit 1; fi`,
@@ -505,6 +506,34 @@ func copilotUsage() string {
 fi
 `
 }
+
+// copilotServersMissing is the part of a run's script that keeps the servers its
+// last attempt (`fresh`, [copilotAttempts]) started without, each with the seconds
+// from its first start until Copilot gave it up ([Paths.mcpMissing]): its stream
+// states every change of a server's (`session.mcp_server_status_changed`, 1.0.129),
+// its reason after the status, which may quote the server and is not read. BEFORE THE
+// FIRST ANSWER alone, and no agent's own servers. Nothing for a run with no such server.
+func copilotServersMissing(paths Paths, servers map[string]sandbox.MCPServer) string {
+	if len(companyServers(servers)) == 0 {
+		return ""
+	}
+	q := shellword.Quote
+	return "mkdir -p " + q(paths.MCPServers()) + "; ! command -v awk > /dev/null 2>&1 || fresh | awk " + q(copilotServersAwk) +
+		" >> " + q(paths.mcpMissing()) + "\n"
+}
+
+// copilotServersAwk is [copilotServersMissing]'s program: the name and the seconds
+// of each server whose last status before the first answer is `failed`.
+const copilotServersAwk = `index($0, "{\"type\":\"assistant.message\"") == 1 { exit }
+index($0, "{\"type\":\"session.mcp_server_status_changed\",\"data\":{\"serverName\":\"") == 1 && ! index($0, "\"agentId\":\"") {
+  n = substr($0, 67); i = index(n, "\",\"status\":\""); if (!i) next
+  s = substr(n, i + 12); n = substr(n, 1, i - 1); s = substr(s, 1, index(s, "\"") - 1)
+  if (!match($0, /"timestamp":"[^"T]*T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/)) next
+  t = substr($0, RSTART + RLENGTH - 8, 8); t = substr(t, 1, 2) * 3600 + substr(t, 4, 2) * 60 + substr(t, 7, 2)
+  if (!(n in from)) { from[n] = t; order[++c] = n }
+  state[n] = s; at[n] = t }
+END { for (i = 1; i <= c; i++) { n = order[i]; if (state[n] == "failed") {
+  d = at[n] - from[n]; if (d < 0) d += 86400; printf "%s\t%d\n", n, d } } }`
 
 // copilotLastRotated is the shell that sets v to the highest n of the
 // `events.<n>.jsonl` beside "$ev", 0 for none. A ROTATION (1.0.129, only where

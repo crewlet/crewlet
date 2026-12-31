@@ -28,17 +28,14 @@ import (
 // string" differently.
 func (e *Engine) LookupSecret(name string) (string, bool) { return e.resolver().LookupOK(name) }
 
-// deriveKey is a key for one purpose from this node's secrets keyring, alike on
-// every node holding it ([secrets.Keyring.Derive]), or nil where the node holds
-// none. A seat-access session fingerprints a credential with it.
+// deriveKey is a key for one purpose from the fleet's keys, alike on every node
+// ([secrets.Keyring.Derive]), or nil where the node holds none. A seat-access
+// session fingerprints a credential with it.
 func (e *Engine) deriveKey(info string) []byte {
-	if e.boot == nil {
+	if e.keys == nil {
 		return nil
 	}
-	ring, err := e.boot.Secrets.Keyring()
-	if err != nil {
-		return nil
-	}
+	ring, _ := e.keys.Sealing().Ring()
 	return ring.Derive(info)
 }
 
@@ -111,8 +108,8 @@ func (e *Engine) installSnapshot(snapshot fleetsecrets.Snapshot) {
 func (e *Engine) refreshSecrets(ctx context.Context) bool {
 	installed, err := e.loadSecrets(ctx)
 	if err != nil {
-		// No keyring is a fault here too ([openCipher] refuses an engine
-		// without one), keeping the previous snapshot like any other.
+		// No keys are a fault here too, since no engine is without them, and
+		// the previous snapshot is kept as for any other.
 		log.ErrorContext(ctx, "secret_store_unreadable", "error", err,
 			"detail", "the previous snapshot keeps serving; rotated secrets "+
 				"will not be picked up until the store is readable")
@@ -155,8 +152,8 @@ const bootSecretsFirstWait = time.Second
 // previous snapshot ([Engine.refreshSecrets]). Only one failure clears by
 // waiting:
 //   - A value the keyring cannot open ([secrets.ErrDecrypt]), or no keyring,
-//     fails the boot: it is a key dropped from the shared Tier A keyring,
-//     cleared only by a restart with it back or the value set again.
+//     fails the boot: it is under a key that the fleet lost, which only the
+//     value set again clears.
 //   - Anything else is retried from [bootSecretsFirstWait] while the context
 //     lives; meanwhile the probes answer, /ready says starting, and the node
 //     holds no seat.
@@ -167,13 +164,12 @@ func (e *Engine) bootSecrets(ctx context.Context) error {
 			return nil
 		}
 		if errors.Is(err, secrets.ErrDecrypt) || errors.Is(err, secrets.ErrNoKeyring) {
-			return fmt.Errorf("engine: the secret store holds a value this node "+
-				"cannot open, so its company's ${VAR} references cannot be "+
-				"resolved: put the key that sealed it back in secrets.keys, or set "+
-				"the value again with `crewlet secrets set`: with this engine "+
-				"stopped it writes the fleet's store itself, or, on a cluster "+
-				"member or a seats node, through a running node named with "+
-				"-api: %w", err)
+			return fmt.Errorf("engine: the secret store holds a value under a key "+
+				"that the fleet does not have any more, so its company's ${VAR} "+
+				"references cannot be resolved. Set the value again with "+
+				"`crewlet secrets set`: with this engine stopped it writes the "+
+				"fleet's store itself, or, on a cluster member or a seats node, "+
+				"through a running node named with -api: %w", err)
 		}
 		wait := backoff.Jitter(backoff.Doubling(attempt, bootSecretsFirstWait,
 			configplane.ReconcileInterval), configplane.ReconcileJitter)
@@ -214,23 +210,6 @@ func (e *Engine) secretSnapshot(ctx context.Context) (fleetsecrets.Snapshot, err
 		return fleetsecrets.Snapshot{}, secrets.ErrNoKeyring
 	}
 	return fleetsecrets.New(e.backends.Fleet, e.cipher).All(ctx)
-}
-
-// openCipher builds this node's keyring cipher, or refuses the boot: every
-// state-log record is signed under it and a peer's fetched company document is
-// authenticated by its seal, so a node with no keyring (or a broken one) does
-// not start. The engine's own refusal, for a Bootstrap that skipped
-// [config.Bootstrap.Validate]; it runs before anything opens, so a keyless
-// node, an unconfigured one included, leaves no store file behind.
-func openCipher(boot *config.Bootstrap) (secrets.Cipher, error) {
-	if boot == nil {
-		return nil, fmt.Errorf("engine: no bootstrap config, so no keyring")
-	}
-	cipher, err := boot.Secrets.Cipher()
-	if err != nil {
-		return nil, fmt.Errorf("engine: secrets keyring: %w", err)
-	}
-	return cipher, nil
 }
 
 // PersonSealer is what this node seals and opens a person's own values with:

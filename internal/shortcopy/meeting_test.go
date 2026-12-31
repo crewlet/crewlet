@@ -756,7 +756,7 @@ func TestAnOwnFindEndsTheOwnProofs(t *testing.T) {
 // copies meet only under the same ones. AN ANSWER COUNTS ONCE IT IS ALL THERE, the logs' ends after the counts among it. And
 // the group of a copy that another one is held against is asked for too.
 //
-// Mutation: ask who reads once for good; judge before the logs' ends are there; or ask only for the copies in doubt.
+// Mutation: ask who reads once for good; judge before the logs' ends are there; ask only for the copies in doubt; or for each log.
 func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	t.Parallel()
 	r, b, c, now := recordOf("a"), idOf("b"), idOf("c"), time.Now()
@@ -789,6 +789,14 @@ func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	r.closer[versus{pair{"S", b}, c}] = closeLook{}
 	if got := r.asksPlaces(c, now); !slices.Equal(got, []string{mine.group}) {
 		t.Errorf("while b's copy is held against c's, c is asked about %v, want the group %q", got, mine.group)
+	}
+	r.own = copies(with(mine, func(c *streamCopy) { c.dropsOnAcks = false }), false)
+	if got := r.asksPlaces(c, now); len(got) != 0 {
+		t.Errorf("of a log, which the counts alone tell of, c is asked about %v", got)
+	}
+	r.parts(pair{"S", c}, c, now)
+	if got := r.asksPlaces(c, now); !slices.Equal(got, []string{mine.group}) {
+		t.Errorf("once the counts differed c is asked about %v, want the group %q", got, mine.group)
 	}
 }
 

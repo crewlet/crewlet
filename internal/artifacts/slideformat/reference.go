@@ -26,7 +26,7 @@ func Reference() string {
 		"writing this by hand where you can.\n\n", IndexPath, SlidesDir, SlidesDir,
 		toolname.CreateArtifact)
 	b.WriteString("## Every key of " + IndexPath + "\n\n")
-	b.WriteString(IndexForm.Outline(map[string]string{
+	b.WriteString(IndexForm().Outline(map[string]string{
 		"title": fmt.Sprintf("required, at most %d bytes", MaxTitleBytes),
 		"order": fmt.Sprintf("required: the slide ids in order, 1 to %d, each once", MaxSlides),
 		"theme": jsonform.OneOf(themes) + ", or absent",

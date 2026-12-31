@@ -79,7 +79,7 @@
 // turn's prompt too, the fires queued behind it dropped (measured on 0.28.4).
 // The gate keeps the note out of both; a cron turn starts unasked, so one that
 // crosses the note is named (Host.crossings).
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -108,6 +108,42 @@ const stoppedExit = 143
 // measured bridge went from disconnected to connected 0.4 to 0.7 s after
 // session/new, so a quarter second costs at most that much of the start.
 const mcpPollMs = 250
+
+// running is whether there is a process pid, one not collected yet included.
+function running(pid) {
+  try {
+    process.kill(pid, 0)
+  } catch (error) {
+    return error.code !== "ESRCH"
+  }
+  return true
+}
+
+// ended is whether the process whose id the file at holds is over, one its
+// parent has not collected yet included, as the run's scripts tell it
+// ([goneFunction], end.go). A file not there yet is a process not started.
+function ended(at) {
+  let pid
+  try {
+    pid = Number.parseInt(fs.readFileSync(at, "utf8"), 10)
+  } catch {
+    return false
+  }
+  if (!(pid > 0)) return false
+  if (!running(pid)) return true
+  try {
+    const line = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+    const words = line.slice(line.lastIndexOf(") ") + 2).split(" ")
+    return /^[Xx]/.test(words[0]) || (words[0] === "Z" && Number(words[17]) <= 1)
+  } catch {
+    if (fs.existsSync("/proc/self/stat")) return !running(pid) // over since, or not ours to read
+  }
+  try {
+    return execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim().startsWith("Z")
+  } catch {
+    return false
+  }
+}
 
 // taskPollMs is the pause between two asks of what still works in the
 // background; a turn's end asks at once.
@@ -558,32 +594,55 @@ class Host {
 
   // awaitServers waits for the run's MCP servers to connect, and is why the
   // run cannot start: "" once the bridge is connected from its own address
-  // ([unbridged]), or the wait is over with only other servers left (said on
-  // stderr; the run goes on without them, as Qwen Code would).
+  // ([unbridged]) and each other server is too, or was given up (said on
+  // stderr, with the time it was given; the run goes on without it, as Qwen
+  // Code does).
+  //
+  // GIVEN UP is a server past its own limit, or one Qwen Code will not wait for
+  // any longer: an address it shows disconnected once it was connecting or the
+  // bridge is connected, and a command whose process is over. A command's state
+  // says nothing: Qwen Code shows it disconnected all the while it starts
+  // (measured on 0.35.1).
   async awaitServers(session) {
     const wanted = this.config.servers ?? []
     if (wanted.length === 0) return ""
-    const deadline = Date.now() + this.config.mcpWaitMs
+    const from = Date.now()
+    const starts = this.config.starts ?? {}
+    const bridge = this.config.bridge
+    const connecting = new Set()
+    const after = new Map()
     let connected = new Set()
+    const givenUp = (name) => {
+      const start = starts[name]
+      if (Date.now() >= from + (start?.waitMs ?? this.config.mcpWaitMs)) return true
+      if (start === undefined) return false
+      if (start.pid) return ended(start.pid)
+      return servers.find((s) => s?.name === name)?.mcpStatus === "disconnected" && (connecting.has(name) || connected.has(bridge))
+    }
     let servers = []
     for (;;) {
       const status = await this.call("qwen/status/workspace/mcp", { sessionId: session }, true)
       servers = status?.result?.servers ?? []
       connected = new Set(servers.filter((s) => s?.mcpStatus === "connected").map((s) => s.name))
-      if (wanted.every((name) => connected.has(name))) return this.unbridged(servers)
+      servers.forEach((s) => s?.mcpStatus === "connecting" && connecting.add(s.name))
+      for (const name of wanted) {
+        if (connected.has(name)) after.delete(name)
+        else if (!after.has(name) && givenUp(name)) after.set(name, Date.now() - from)
+      }
+      if (wanted.every((name) => connected.has(name) || after.has(name))) break
       if (this.outputClosed || this.stopping) throw new Error("Qwen Code stopped before its MCP servers connected")
-      if (Date.now() >= deadline) break
       await sleep(mcpPollMs)
     }
     const left = wanted.filter((name) => !connected.has(name))
-    const bridge = this.config.bridge
     if (bridge && left.includes(bridge)) {
       return `Qwen Code did not connect the run's tool bridge (${bridge}) within ` +
         `${this.config.mcpWaitMs / 1000}s, so the run was not started`
     }
     const unbridged = this.unbridged(servers)
     if (unbridged !== "") return unbridged
-    process.stderr.write(`crewlet: starting without the MCP servers that did not connect: ${left.join(", ")}\n`)
+    for (const name of left) {
+      process.stderr.write(`crewlet: the MCP server ${name} did not start in ${(after.get(name) / 1000).toFixed(1)}s, so the run went without its tools\n`)
+    }
     return ""
   }
 

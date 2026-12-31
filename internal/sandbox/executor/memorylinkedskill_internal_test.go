@@ -268,21 +268,26 @@ func TestMoreLinkedSkillsThanACommandNamesFailNoTake(t *testing.T) {
 
 // A SKILL NAMED AS ONE THE LAUNCH BRINGS IS NOT THE SEAT'S: Claude Code lists a directory of
 // the folder by its own name, so one named `crewlet:<name>` would hide the launch's plugin's
-// skill in every later run. One whose header alone says such a name hides none and is the
-// seat's, as is a tree a program fetched in a skill, named once.
+// skill in every later run. So would one named as a skill the box's setup left where a run
+// starts, since of two of a name Claude Code runs the home's (its documentation). One whose
+// header alone says such a name hides none and is the seat's, as is a tree a program fetched in
+// a skill, named once.
 //
-// Mutations, each red: reserve no name; read a skill's name from its header; name what a skill
-// came back without once a list.
+// Mutations, each red: reserve no name; read a skill's name from its header; judge each folder by
+// itself; name what a skill came back without once a list.
 func TestASkillUnderALaunchedSkillsNameIsNotTheSeats(t *testing.T) {
 	t.Parallel()
 	r, box, dir := folderBox(t)
+	put(t, PathsFor(box).Home, inWork(".claude/skills/release/SKILL.md"), hermesSkill("release"))
 	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
 	put(t, dir, "skills/crewlet:deploy/SKILL.md", hermesSkill("deploy"))
 	put(t, dir, "skills/deploy/SKILL.md", hermesSkill("crewlet:deploy"))
 	put(t, dir, "skills/deploy/.git/config", "[core]\n")
 	put(t, dir, "skills/deploy/node_modules/x/index.js", "x\n")
+	put(t, dir, "skills/release/SKILL.md", hermesSkill("release"))
 	got, left := taken(t, r, box)
 	want := []executorkeep.LeftOut{{Path: inFolder("skills/crewlet:deploy/SKILL.md"), Why: executorkeep.LeftDelivered},
+		{Path: inFolder("skills/release/SKILL.md"), Why: executorkeep.LeftDelivered},
 		{Path: inFolder("skills/deploy/.git"), Why: executorkeep.LeftNeverCarried},
 		{Path: inFolder("skills/deploy/node_modules"), Why: executorkeep.LeftNeverCarried}}
 	if !slices.Equal(keysOf(got), []string{inFolder("skills/deploy/SKILL.md")}) || !slices.Equal(left.Files, want) || left.More != 0 {

@@ -47,12 +47,11 @@ func TestAReadAndItsSecondQuestionShareOneBound(t *testing.T) {
 		StreamInfo:  &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage}},
 	})
 	for name, read := range map[string]func(context.Context, *Leader) (Message, error){
-		"Last":        func(ctx context.Context, l *Leader) (Message, error) { return l.Last(ctx, "log.a") },
-		"LastIfNamed": func(ctx context.Context, l *Leader) (Message, error) { return l.LastIfNamed(ctx, "log.a") },
-		"First":       func(ctx context.Context, l *Leader) (Message, error) { return l.First(ctx, "log.a") },
-		"Next":        func(ctx context.Context, l *Leader) (Message, error) { return l.Next(ctx, "log.a", 1) },
-		"At":          func(ctx context.Context, l *Leader) (Message, error) { return l.At(ctx, "log.a", 1) },
-		"Since":       func(ctx context.Context, l *Leader) (Message, error) { return l.Since(ctx, time.Unix(1, 0)) },
+		"Last":  func(ctx context.Context, l *Leader) (Message, error) { return l.Last(ctx, "log.a") },
+		"First": func(ctx context.Context, l *Leader) (Message, error) { return l.First(ctx, "log.a") },
+		"Next":  func(ctx context.Context, l *Leader) (Message, error) { return l.Next(ctx, "log.a", 1) },
+		"At":    func(ctx context.Context, l *Leader) (Message, error) { return l.At(ctx, "log.a", 1) },
+		"Since": func(ctx context.Context, l *Leader) (Message, error) { return l.Since(ctx, time.Unix(1, 0)) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

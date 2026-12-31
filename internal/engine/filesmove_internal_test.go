@@ -122,17 +122,25 @@ func (f *filesFleet) holds(t *testing.T, is config.StoreObjects, o objstore.Obje
 // says has node hold its presence for a minute, whose epoch it answers, and say is of where the files are, nil for nothing. It does what roles
 // say, or all that a node may.
 func (f *filesFleet) says(ctx context.Context, node string, is *coord.FilesStatus, roles ...placement.NodeRole) (epoch int64, err error) {
-	lease, refused, err := f.leases.TryAcquire(ctx, coord.NodeResource(node), coord.AcquireOptions{Owner: testBoot(node), TTL: time.Minute,
-		Meta: placement.NodeProfile{ID: node, Roles: placement.Roles(roles...)}.Meta()})
+	return saysOfItself(ctx, f.records, f.leases, placement.NodeProfile{ID: node, Roles: placement.Roles(roles...)},
+		coord.NodeStatusRecord{Files: is})
+}
+
+// saysOfItself has a node hold its presence for a minute, whose epoch it answers, and say is of itself, or nothing where that is empty.
+func saysOfItself(ctx context.Context, records *coordmemory.Fleet, leases *coordmemory.Backend, node placement.NodeProfile,
+	is coord.NodeStatusRecord) (epoch int64, err error) {
+
+	lease, refused, err := leases.TryAcquire(ctx, coord.NodeResource(node.ID), coord.AcquireOptions{Owner: testBoot(node.ID), TTL: time.Minute, Meta: node.Meta()})
 	if err != nil || lease == nil {
 		return 0, errors.Join(err, fmt.Errorf("its presence: %v", refused))
 	}
-	if is == nil {
+	if is.Files == nil && is.Keys == nil {
 		return lease.Epoch, nil
 	}
-	rows, err := coord.NodeStatusRecord{Node: node, Epoch: lease.Epoch, At: time.Now().UTC(), Files: is}.Rows()
+	is.Node, is.Epoch, is.At = node.ID, lease.Epoch, time.Now().UTC()
+	rows, err := is.Rows()
 	for _, row := range rows {
-		err = errors.Join(err, f.records.PutNodeStatusRow(ctx, row))
+		err = errors.Join(err, records.PutNodeStatusRow(ctx, row))
 	}
 	return lease.Epoch, err
 }

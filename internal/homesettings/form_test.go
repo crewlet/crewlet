@@ -13,9 +13,10 @@ const bridge = "http://10.0.0.7:4100/mcp/crewlet_rt1.abcdefgh.c2VhdA.0.c2lnbmF0d
 var formedLeft = map[string]struct{ left, want, dropped string }{
 	"codex": {
 		"model = \"mine\" # pinned\ndeveloper_instructions = \"Mine.\\n\\n" + opening + "\\nAnswer the founder.\\n" + closing + "\"\n" +
-			"[mcp_servers.crewlet]\nurl = \"" + bridge + "\"\n[mcp_servers.tracker]\nurl = \"" + bridge + "/server/tracker\"\n[mcp_servers.docs]\ncommand = \"docs\"\n",
+			"[mcp_servers.crewlet]\nurl = \"" + bridge + "\"\n[mcp_servers.tracker]\nurl = \"" + bridge + "/server/tracker\"\n" +
+			"[mcp_servers.tool]\ncommand = \"/bin/sh\"\nargs = [\"/srv/box 9/.crewlet/mcp-servers/mcp-tool\"]\n[mcp_servers.docs]\ncommand = \"docs\"\n",
 		"model = \"mine\" # pinned\ndeveloper_instructions = \"Mine.\"\n[mcp_servers.docs]\ncommand = \"docs\"\n",
-		"developer_instructions mcp_servers.crewlet mcp_servers.tracker",
+		"developer_instructions mcp_servers.crewlet mcp_servers.tool mcp_servers.tracker",
 	},
 	"grok": {
 		"model = \"mine\"\n[paths]\nextra_rule_dirs = [\"/mine\", \"/srv/box-9/.crewlet/grok-rules\"]\n[hooks]\nStop = [{ command = \"'/srv/box-9/.crewlet/grok-notehelper' -adapter x\" }]\n" +
@@ -24,7 +25,9 @@ var formedLeft = map[string]struct{ left, want, dropped string }{
 		"hooks.Stop mcp_servers.crewlet-0a1b2c paths.extra_rule_dirs",
 	},
 	"kimi-code": {
-		`{"mcpServers": {"docs": {"command": "docs"}, "crewlet": {"url": "` + bridge + `"}}}`, `{"mcpServers": {"docs": {"command": "docs"}}}`, "mcpServers.crewlet",
+		`{"mcpServers": {"docs": {"command": "docs"}, "crewlet": {"url": "` + bridge + `"}, ` +
+			`"far off": {"command": "/srv/box-9/.crewlet/kimi-notehelper", "args": ["-adapter", "mcp-http", "-config", "/srv/box-9/.crewlet/mcp-servers/mcp-far%20off"]}}}`,
+		`{"mcpServers": {"docs": {"command": "docs"}}}`, "mcpServers.crewlet mcpServers.far off",
 	},
 	"muse-code": {
 		`{"run": {"system_prompt_append": "\u003ccrewlet-seat-instructions\u003e\nAnswer.\n\u003c/crewlet-seat-instructions\u003e"}, "theme": "dark", "mcpServers": {"crewlet-0a1b2c": {"url": "` + bridge + `"}}}`,
@@ -34,7 +37,7 @@ var formedLeft = map[string]struct{ left, want, dropped string }{
 
 // WHAT HAS THE FORM OF A RUN'S GOES whoever recorded it, whole and named, and nothing beside it does.
 //
-// Mutations, each red: know a server by its name; leave the instructions, or the entries of a list.
+// Mutations, each red: know a server by its name; leave one started from a run's file, the instructions, or the entries of a list.
 func TestWhatHasTheFormOfARunsGoesWithNoRecordOfIt(t *testing.T) {
 	for harness, c := range formedLeft {
 		got, err := known(harness).Leave(text(c.left), Text{}, nil)
@@ -50,17 +53,20 @@ func TestWhatHasTheFormOfARunsGoesWithNoRecordOfIt(t *testing.T) {
 
 // A PERSON'S OWN THAT LOOKS LIKE IT STAYS, byte for byte.
 //
-// Mutations, each red: take a server named crewlet for a run's; count one line of the two alone; go from the first opening line on.
+// Mutations, each red: take a server named crewlet for a run's, or one that names anything else of the engine's or such a file elsewhere; count one line of the two alone; go from the first opening line on.
 func TestAPersonsOwnThatLooksLikeARunsStays(t *testing.T) {
 	for name, c := range map[string]struct{ harness, now, want string }{
-		"a server of that name":      {"codex", "[mcp_servers.crewlet]\nurl = \"https://example.com/mcp/other\"\n", ""},
-		"the opening line alone":     {"codex", "developer_instructions = \"" + opening + "\\nMine, all of it.\"\n", ""},
-		"the closing line alone":     {"codex", "developer_instructions = \"Mine.\\n" + closing + "\\nAnd this.\"\n", ""},
-		"the lines the other way":    {"codex", "developer_instructions = \"" + closing + "\\nMine.\\n" + opening + "\"\n", ""},
-		"the two within a line":      {"codex", "developer_instructions = \"Between " + opening + " and " + closing + ".\"\n", ""},
-		"a directory of that name":   {"grok", "[paths]\nextra_rule_dirs = [\"/mine/crewlet/rules\", \"/mine/.crewlets\"]\n", ""},
-		"an opening line before one": {"codex", "developer_instructions = \"" + opening + "\\nMine.\\n\\n" + opening + "\\nAnswer.\\n" + closing + "\"\n", "developer_instructions = \"" + opening + "\\nMine.\"\n"},
-		"text after the two":         {"codex", "developer_instructions = \"" + opening + "\\nAnswer.\\n" + closing + "\\n\\nMine.\"\n", "developer_instructions = \"Mine.\"\n"},
+		"a server of that name":              {"codex", "[mcp_servers.crewlet]\nurl = \"https://example.com/mcp/other\"\n", ""},
+		"a server of the engine's directory": {"codex", "[mcp_servers.mine]\ncommand = \"/bin/sh\"\nargs = [\"/home/me/.crewlet/mine.sh\"]\n", ""},
+		"one that looks at a run's file":     {"codex", "[mcp_servers.mine]\ncommand = \"mine\"\nargs = [\"--of=/srv/box-9/.crewlet/mcp-servers/mcp-tool\"]\n[mcp_servers.mine.env]\nOF = \"/srv/box-9/.crewlet/mcp-servers/mcp-tool\"\n", ""},
+		"a folder of that name":              {"codex", "[mcp_servers.mine]\ncommand = \"/bin/sh\"\nargs = [\"/home/me/mcp-servers/mcp-mine\"]\n", ""},
+		"the opening line alone":             {"codex", "developer_instructions = \"" + opening + "\\nMine, all of it.\"\n", ""},
+		"the closing line alone":             {"codex", "developer_instructions = \"Mine.\\n" + closing + "\\nAnd this.\"\n", ""},
+		"the lines the other way":            {"codex", "developer_instructions = \"" + closing + "\\nMine.\\n" + opening + "\"\n", ""},
+		"the two within a line":              {"codex", "developer_instructions = \"Between " + opening + " and " + closing + ".\"\n", ""},
+		"a directory of that name":           {"grok", "[paths]\nextra_rule_dirs = [\"/mine/crewlet/rules\", \"/mine/.crewlets\"]\n", ""},
+		"an opening line before one":         {"codex", "developer_instructions = \"" + opening + "\\nMine.\\n\\n" + opening + "\\nAnswer.\\n" + closing + "\"\n", "developer_instructions = \"" + opening + "\\nMine.\"\n"},
+		"text after the two":                 {"codex", "developer_instructions = \"" + opening + "\\nAnswer.\\n" + closing + "\\n\\nMine.\"\n", "developer_instructions = \"Mine.\"\n"},
 	} {
 		if c.want == "" {
 			c.want = c.now

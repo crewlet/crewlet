@@ -534,7 +534,7 @@ When you finish, the founder should have:
    on one machine, the public address behind a proxy), `api.auth.admin`
    and at least one auth token. Every node also needs the `secrets:`
    keyring — `active_key_id` and a key whose `material:` is a `${VAR}` —
-   because every record it writes is signed under it; `crewlet secrets
+   because it opens the keys that sign every record; `crewlet secrets
    keygen -key-id <id>` mints a key and prints the snippet and the export
    line. Leave the stream `type: embedded` with a `store_dir` and
    `coordination.type: local`: that is one node with no broker to operate

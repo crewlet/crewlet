@@ -206,7 +206,7 @@ func deadlineState(err error) string {
 
 // brokerVerbs sends every verb that has to REACH the broker, concurrently and
 // under ctx, and reports what each answered. The complement of the attachment
-// verbs runReachability sends itself, and together with them the twenty-three
+// verbs runReachability sends itself, and together with them all that
 // lifecycleVerbs sends.
 func brokerVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbResult {
 	topic := ns + ".broker"
@@ -226,6 +226,8 @@ func brokerVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbResul
 		{"EnsureSubscription", func() error { return second(q.EnsureSubscription(ctx, topic, "ensure")) }},
 		{"DeleteSubscription", func() error { return second(q.DeleteSubscription(ctx, topic, "delete")) }},
 		{"ListSubscriptions", func() error { return listErr(q.ListSubscriptions(ctx, ns+".>")) }},
+		{"Backlog", func() error { return mailErr(q.Backlog(ctx, topic, "g", backlogRead)) }},
+		{"Waiting", func() error { return waitingErr(q.Waiting(ctx, topic, "g")) }},
 		{"SubscribeStream", func() error {
 			unsub, err := q.SubscribeStream(ctx, ns+".>", func(context.Context, string, *events.Event) {})
 			if unsub != nil {

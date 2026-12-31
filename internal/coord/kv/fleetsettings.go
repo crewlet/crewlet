@@ -54,7 +54,7 @@ func (f *FleetStore) FleetSettings(ctx context.Context) (coord.FleetSettings, bo
 // IS MADE: where there is none yet, nobody has set anything, and the copies are 0. An election, which this node's
 // own start may have begun, is waited out by each of the reads.
 func FindFleetSettings(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (coord.FleetSettings, int, error) {
-	fleet, err := findPositions(ctx, js, cfg)
+	fleet, err := lookUpPositions(ctx, js, cfg)
 	if errors.Is(err, jetstream.ErrBucketNotFound) {
 		return coord.FleetSettings{}, 0, nil
 	}

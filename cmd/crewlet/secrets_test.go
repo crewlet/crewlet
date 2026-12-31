@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -79,8 +80,8 @@ func TestASecretRoundTripsThroughTheCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if !strings.Contains(list, "TOKEN") || !strings.Contains(list, "k1") {
-		t.Fatalf("list = %q", list)
+	if !regexp.MustCompile(`(?m)^TOKEN +[0-9a-f]{12} `).MatchString(list) {
+		t.Fatalf("list = %q, want TOKEN under a key of the fleet's own", list)
 	}
 	// A LISTING CARRIES NO VALUES. It is read to answer "is X set", and one
 	// that printed plaintext would put a company's credentials in a
@@ -232,37 +233,55 @@ func TestKeygenEmitsAPasteableKey(t *testing.T) {
 	}
 }
 
-// A REKEY MOVES THE STALE ROWS AND NAMES THEM, which is the last chance to
-// see what is now safe to retire the old key over.
-func TestRekeyReportsWhatItMoved(t *testing.T) {
+// A REKEY TAKES A RUNNING NODE, since a new key comes into use once every node that runs has it. With this one's engine stopped it is
+// refused, naming -api, and nothing here is opened.
+//
+// Mutation: send it to the store that the other commands reach themselves.
+func TestARekeyTakesARunningNode(t *testing.T) {
+	t.Parallel()
+	cfg := bootstrapForURL(t, "http://127.0.0.1:1") // Where nobody listens.
+	var out, errs bytes.Buffer
+	err := runIn(invocation{environ: tokenEnviron(cliFixtureToken)}, []string{"secrets", "rekey", "-config", cfg}, &out, &errs)
+	if err == nil || !strings.Contains(err.Error(), "check it is running and that -api names its address") {
+		t.Errorf("with its engine stopped a rekey answered %v, printing %q; want it sent to a running node", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(cfg), "index.db")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("it opened this node's database (%v)", err)
+	}
+}
+
+// A KEY OF THE FILE'S OPENS THE FLEET'S OWN AND SEALS NOTHING ELSE. So it is
+// changed in three steps: another beside it, that one in use, the first taken
+// out. The fleet's own key stays the same one through each of them, and what is
+// stored opens throughout.
+func TestAnotherKeyInTheFileMovesNoSecret(t *testing.T) {
 	t.Parallel()
 	first := bootstrapWithKeyring(t, "k1")
 	if _, errs, err := secretsCmd(t, first, "set", "TOKEN", "-value", "v"); err != nil {
 		t.Fatalf("set: %v (%s)", err, errs)
 	}
-
-	// The same store, now under a keyring whose active key is k2 and which
-	// still holds k1 — the shape of an online rotation.
-	rotated := rekeyedConfig(t, first, "k2", "k1")
-	out, errs, err := secretsCmd(t, rotated, "rekey")
-	if err != nil {
-		t.Fatalf("rekey: %v (%s)", err, errs)
+	inUse := func(does, cfg string) string {
+		t.Helper()
+		out, errs, err := secretsCmd(t, cfg, "list")
+		_, key, said := strings.Cut(out, "the fleet's key in use is ")
+		if err != nil || !said || strings.Contains(key, "older") {
+			t.Fatalf("%s: the listing says %q, %v (%s), want the key in use and nothing under an older one", does, out, err, errs)
+		}
+		return key
 	}
-	if !strings.Contains(out, "TOKEN") {
-		t.Fatalf("rekey said %q, want it to name what moved", out)
-	}
-
-	// The value survives, and a second pass is a no-op — which is what
-	// makes the command safe to re-run after a partial failure.
-	if got, _, err := secretsCmd(t, rotated, "get", "TOKEN", "-reveal"); err != nil || got != "v" {
-		t.Fatalf("after rekey get = %q, %v", got, err)
-	}
-	again, _, err := secretsCmd(t, rotated, "rekey")
-	if err != nil {
-		t.Fatalf("second rekey: %v", err)
-	}
-	if !strings.Contains(again, "already sealed") {
-		t.Fatalf("the second rekey said %q, want a no-op", again)
+	was := inUse("before", first)
+	for _, step := range []struct {
+		does   string
+		active string
+		others []string
+	}{{"another beside it", "k1", []string{"k2"}}, {"that one in use", "k2", []string{"k1"}}, {"the first taken out", "k2", nil}} {
+		cfg := rekeyedConfig(t, first, step.active, step.others...)
+		if got, errs, err := secretsCmd(t, cfg, "get", "TOKEN", "-reveal"); err != nil || got != "v" {
+			t.Fatalf("%s: get = %q, %v (%s)", step.does, got, err, errs)
+		}
+		if is := inUse(step.does, cfg); is != was {
+			t.Errorf("%s: the fleet's key in use is %q, and was %q", step.does, is, was)
+		}
 	}
 }
 
@@ -390,38 +409,6 @@ func TestKeygenNeedsAKeyID(t *testing.T) {
 	}
 	if err := run([]string{"secrets", "keygen", "extra"}, &out, &errs); err == nil {
 		t.Fatal("a positional argument was accepted")
-	}
-}
-
-// A DRY RUN MUST NOT DECRYPT ANYTHING. It reports from the denormalised key
-// id column, which is there for exactly this — a preview that opened every
-// row would be a bigger exposure than the pass it previews.
-func TestARekeyDryRunReportsWithoutWriting(t *testing.T) {
-	t.Parallel()
-	first := bootstrapWithKeyring(t, "k1")
-	if _, errs, err := secretsCmd(t, first, "set", "TOKEN", "-value", "v"); err != nil {
-		t.Fatalf("set: %v (%s)", err, errs)
-	}
-	rotated := rekeyedConfig(t, first, "k2", "k1")
-
-	out, _, err := secretsCmd(t, rotated, "rekey", "-dry-run")
-	if err != nil {
-		t.Fatalf("dry run: %v", err)
-	}
-	if !strings.Contains(out, "TOKEN") || !strings.Contains(out, "would be re-sealed") {
-		t.Fatalf("dry run said %q", out)
-	}
-	if strings.Contains(out, "\nv\n") {
-		t.Fatal("the dry run printed a value")
-	}
-
-	// NOTHING MOVED: a real rekey afterwards still has work to do.
-	real, _, err := secretsCmd(t, rotated, "rekey")
-	if err != nil {
-		t.Fatalf("rekey: %v", err)
-	}
-	if !strings.Contains(real, "TOKEN") {
-		t.Fatal("the dry run wrote after all — the real pass found nothing to move")
 	}
 }
 

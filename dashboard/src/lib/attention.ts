@@ -357,6 +357,11 @@ const NOTICE_FIXES: Readonly<
     clears:
       "Clears on its own once what the files left is deleted, within an hour of nothing keeping it there.",
   },
+  fleet_key_waits: {
+    path: ["settings", "nodes"],
+    action: "Open Nodes",
+    clears: "Clears on its own once every node that runs has the next key.",
+  },
   fleet_setting_not_set: {
     ...fleetSettingsLink(),
     action: "Open the settings",

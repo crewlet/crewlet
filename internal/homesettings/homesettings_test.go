@@ -86,6 +86,10 @@ theme = "dark"
 			strings.TrimPrefix(codexHome, "model = \"home\" # mine\n\n")},
 		"a table taken out, the run's with it": {codex(), codexHome, codexLaunched,
 			"model = \"home\"\n[tui]\ntheme = \"dark\"\n", "model = \"home\" # mine\n\n# servers\n\n[tui]\ntheme = \"dark\"\n"},
+		"a table no header names, emptied": {codex(), "a = 1 # mine\n\n[b.c]\nd = 1\n\n[tui]\nvim = true\n", "a = 1\n[b.c]\nd = 1\n[tui]\nvim = true\n",
+			"a = 1\n[b]\n[tui]\nvim = true\n", "a = 1 # mine\n\n\n[tui]\nvim = true\n\n[b]\n"},
+		"a table no header names, given a value in the place of what it held": {codex(), "a = 1 # mine\n\n[b.c]\nd = 1\n", "a = 1\n[b.c]\nd = 1\n",
+			"a = 1\n[b]\nc = 2\n", "a = 1 # mine\n\n\n[b]\nc = 2\n"},
 		"a server of the run's replaced": {codex(), codexHome, codexLaunched, strings.Replace(codexLaunched, "127.0.0.1/b/tok", "example.com", 1),
 			codexHome + "\n[mcp_servers.crewlet]\nurl = \"http://example.com\"\n"},
 		"a switch the run brought set otherwise": {codex(), codexHome, codexLaunched, strings.Replace(codexLaunched, "enabled = false", "enabled = true", 1),
@@ -432,6 +436,34 @@ func TestInstructionsWithNoEndGoAsFarAsTheirText(t *testing.T) {
 			if strings.Contains(got, "You are") || strings.Contains(got, "own.") || strings.Contains(got, "part") || !strings.HasPrefix(got, before) || !strings.Contains(got, "rief") || !strings.HasSuffix(got, rest) {
 				t.Errorf("%s, the end cut off: %v, it is kept as\n%s\nwant all but the instructions of\n%s", name, cut, got, now)
 			}
+		}
+	}
+}
+
+// INSTRUCTIONS THAT STAND IN NO TEXT GO TO THE FILE'S END where their closing line is gone: nothing tells where they end, and what is
+// before them stays.
+//
+// Mutation, red: end them where they begin.
+func TestInstructionsInNoTextGoToTheFilesEnd(t *testing.T) {
+	const before, its = "a = 1\ndeveloper_instructions = ", "<crewlet-seat-instructions>\nYou are a seat\nof it's own\n"
+	want := before + strings.Repeat("*", 27) + "\n" + strings.Repeat("*", 14) + "\n" + strings.Repeat("*", 11) + "\n"
+	if got := string(TOML.WithoutFormed(text(before + its)).Bytes); got != want {
+		t.Errorf("it is kept as\n%s\nwant\n%s", got, want)
+	}
+}
+
+// AN OPENING LINE IN A COMMENT GOES AS FAR AS THAT COMMENT, whatever quotes stand behind it: the settings on the next lines are the person's.
+//
+// Mutations, each red: read no comments; go to the file's end from one.
+func TestInstructionsInACommentGoAsFarAsTheComment(t *testing.T) {
+	const opens, theirs = "<crewlet-seat-instructions>", " is \"the engine's\" own"
+	stars := strings.Repeat("*", len(opens+theirs))
+	for form, file := range map[Form][2]string{
+		TOML:  {"a = 1 # ", "\nb = \"mine\"\n"},
+		JSONC: {"{\"a\": 1, // ", "\n\"b\": \"mine\"}\n"},
+	} {
+		if got, want := string(form.WithoutFormed(text(file[0]+opens+theirs+file[1])).Bytes), file[0]+stars+file[1]; got != want {
+			t.Errorf("%s: it is kept as\n%s\nwant\n%s", form, got, want)
 		}
 	}
 }

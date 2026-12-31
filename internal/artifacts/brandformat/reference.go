@@ -89,7 +89,7 @@ func Reference() string {
 		"notes) is refused. Every key below is the whole format: a key not listed is refused, " +
 		"and so is a value of another type. `[]` is each element of a list.\n\n")
 	b.WriteString("## Every key\n\n")
-	b.WriteString(IndexForm.Outline(fieldRules()))
+	b.WriteString(IndexForm().Outline(fieldRules()))
 	b.WriteString("\n## Rules across keys\n\n")
 	fmt.Fprintf(&b, "- A draft needs only `v` and `name`; every other key is optional, and "+
 		"every key present is held to its rule. To adopt, a kit also needs %s.\n",

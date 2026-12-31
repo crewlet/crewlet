@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -23,7 +24,9 @@ import (
 // is the box's alone, and its runs' plugin is [museNotesPlugin].
 
 // museOwnID matches the id of every run's notes plugin.
-var museOwnID = regexp.MustCompile(`^` + museNotesPlugin + `(-[0-9a-f]{12})?$`)
+var museOwnID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^` + museNotesPlugin + `(-[0-9a-f]{12})?$`)
+})
 
 // museMarked ends a marker's name, after its plugin's id.
 const museMarked = ".crewlet"
@@ -151,9 +154,9 @@ func musePlugged(p Paths) string {
 	own := museLeasedPlugin(p)
 	return museAside(p) + strings.NewReplacer("RECORD", shellword.Quote(own.record), "DIR", shellword.Quote(own.dir), "MARKED", museMarked,
 		"HELPER", shellword.Quote(p.MuseNoteHelper()), "WROTE", shellword.Quote(p.LaunchedSettings()), "WIRED", shellword.Quote(p.MuseWired()),
-		"PACKAGE", shellword.Quote(p.MuseNotesPlugin()), "ANSWER", shellword.Quote(p.MuseNotesInstall()), "ERRS", shellword.Quote(p.MuseWiringError())).Replace(
+		"PACKAGE", shellword.Quote(p.MuseNotesPlugin()), "ANSWER", shellword.Quote(p.MuseNotesInstall()), "ERRS", shellword.Quote(p.MuseWiringError()), "SAID", saidStart(museSaidMax)).Replace(
 		`museplug() { { [ ! -f RECORD ] || { mkdir -p DIR && touch DIR/"$mn"MARKED; }; } 2> ERRS && musewired && musealone plugins install PACKAGE --scope user --json > ANSWER 2>> ERRS && musealone plugins approve "$mn" --json > /dev/null 2>> ERRS && HELPER -adapter muse-approved -plugin "$mn" -kept WROTE -now WIRED/muse/settings.json -out WIRED/approved < /dev/null 2>> ERRS && mv -f WIRED/approved WIRED/muse/settings.json; }
-museunplugged() { echo "crewlet: the run's notes plugin could not be installed, so the run takes no notes between its steps and hands a repository cloned during it nothing: $(head -c 400 ERRS 2> /dev/null)" >&2; }
+museunplugged() { echo "crewlet: the run's notes plugin could not be installed, so the run takes no notes between its steps and hands a repository cloned during it nothing: $([ ! -f ERRS ] || SAID < ERRS)" >&2; }
 `)
 }
 

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // blanked is the shortest piece of the run's own that [Kept] takes for it, and that a
@@ -85,20 +86,25 @@ func (r Run) added(launches []Launch) []Launch {
 
 // formedText is what has the form of a run's in a file however it reads: a bridge's address from its route
 // on, and instructions between their two lines, a line's end written as it is or escaped.
-var formedText = regexp.MustCompile(`/mcp/crewlet_rt[0-9]+\.[^\s"'\\]*|(?s:crewlet-seat-instructions.*?/crewlet-seat-instructions)`)
+var formedText = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`/mcp/crewlet_rt[0-9]+\.[^\s"'\\]*|(?s:crewlet-seat-instructions.*?/crewlet-seat-instructions)`)
+})
 
 // opened is where instructions begin.
-var opened = regexp.MustCompile(`(?:<|\\u003[cC])crewlet-seat-instructions`)
+var opened = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:<|\\u003[cC])crewlet-seat-instructions`)
+})
 
 // spelt is each comment and each text of a file as it stands there, by its form: one whose end is missing goes to the end of its line, or of
 // the file where that spelling takes several. READ FROM THE FILE'S START, since a quote says nothing by itself: a text has another's in it.
-var spelt = map[Form]*regexp.Regexp{
-	TOML:  regexp.MustCompile(`#[^\n]*|"""(?s:(?:[^\\]|\\.)*?(?:"{3,5}|\\?\z))|'''(?s:.*?(?:'{3,5}|\z))|"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?`),
-	JSON:  speltJSON,
-	JSONC: speltJSON,
-}
-
-var speltJSON = regexp.MustCompile(`//[^\n]*|/\*(?s:.*?(?:\*/|\z))|"(?:[^"\\\n]|\\.)*"?`)
+var spelt = sync.OnceValue(func() map[Form]*regexp.Regexp {
+	json := regexp.MustCompile(`//[^\n]*|/\*(?s:.*?(?:\*/|\z))|"(?:[^"\\\n]|\\.)*"?`)
+	return map[Form]*regexp.Regexp{
+		TOML:  regexp.MustCompile(`#[^\n]*|"""(?s:(?:[^\\]|\\.)*?(?:"{3,5}|\\?\z))|'''(?s:.*?(?:'{3,5}|\z))|"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?`),
+		JSON:  json,
+		JSONC: json,
+	}
+})
 
 // blankFormed overwrites each such piece of out, a file of that form. INSTRUCTIONS WHOSE CLOSING LINE IS GONE, as from a file cut short, go to
 // the end of the text they stand in, and to the file's where they stand in none.
@@ -111,12 +117,12 @@ func blankFormed(out []byte, form Form) {
 			}
 		}
 	}
-	for _, at := range formedText.FindAllIndex(out, -1) {
+	for _, at := range formedText().FindAllIndex(out, -1) {
 		stars(at[0], at[1])
 	}
-	for _, at := range opened.FindAllIndex(out, -1) {
+	for _, at := range opened().FindAllIndex(out, -1) {
 		end := len(out)
-		for _, in := range spelt[form].FindAllIndex(was, -1) {
+		for _, in := range spelt()[form].FindAllIndex(was, -1) {
 			if in[0] <= at[0] && at[0] < in[1] {
 				end = in[0] + len(bytes.TrimRight(was[in[0]:in[1]], `"'`))
 			}
@@ -151,7 +157,7 @@ func blankOwn(out, now []byte, wrote map[string]string, had, known map[string]bo
 		if had[text] || text == "" {
 			continue
 		}
-		if route := bridged.FindStringIndex(text); route != nil {
+		if route := bridged().FindStringIndex(text); route != nil {
 			text = text[route[0]:]
 		}
 		blank(out, now, text, known)

@@ -35,9 +35,10 @@ func vaultBootstrap(t *testing.T, dir string, v *vaultkeyringtest.Vault) string 
 	return path
 }
 
-// A command that opens the store unwraps the keyring once and seals under
-// it, and what it sealed opens under the same key held in the file: the
-// keyring has one shape whichever source holds it. Validation reaches nothing.
+// A command that opens the store unwraps the keyring once, and the fleet's key
+// that it makes is sealed under it: what it stored opens under the same key held
+// in the file, since the keyring has one shape whichever source holds it.
+// Validation reaches nothing.
 func TestAKeyringKeptInVaultOpensTheStoreItSeals(t *testing.T) {
 	t.Parallel()
 	dir := brokertest.TempDir(t)
@@ -46,7 +47,7 @@ func TestAKeyringKeptInVaultOpensTheStoreItSeals(t *testing.T) {
 	company := companyFile(t, dir, "company.yaml", nil)
 
 	out, errs, err := configCmd(t, cfg, "import", company)
-	if err != nil || !strings.Contains(out, "sealed under fixture") {
+	if err != nil || importedUnder(out) == "" {
 		t.Fatalf("import under a Vault keyring: %v %q (%s)", err, out, errs)
 	}
 	if logins, decrypts, unhandled := v.Calls(); logins != 1 || decrypts != 1 || len(unhandled) != 0 {

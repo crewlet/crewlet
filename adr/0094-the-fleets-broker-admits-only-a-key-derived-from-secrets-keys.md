@@ -41,13 +41,13 @@ client listener — which nats-server needs open for its routes to start — bin
 `127.0.0.1`, is advertised to nobody, and admits the operator's key alone;
 every connection of the engine is in process.
 
-The keys are the keyring's (ADR-0011), derived per key by the rule every
-consumer of `secrets.keys` follows (`internal/runtoken`'s `DeriveKey` and
-`KeyTag`): every node accepts every key of its ring and presents the active
-one. So the keyring's rotation runbook moves the broker with no step of its
-own — and the two-restart order it already keeps (add a key everywhere, then
-flip the active key) is the one that keeps a leaf restarted onto a flipped
-ring from presenting a key no member holds yet.
+The keys are those in the nodes' files (`secrets.keys`, ADR-0011), derived per
+key (`internal/runtoken`'s `DeriveKey` and `KeyTag`): every node accepts every
+key of its file and presents the active one. Beside this they only open the
+fleet's own keys (ADR-4456). So changing the key in the files moves the broker
+with no step of its own — and the order of its restarts (add a key everywhere,
+then flip the active key) is the one that keeps a leaf restarted onto a flipped
+file from presenting a key no member holds yet.
 
 ## Why the obvious alternative is wrong
 

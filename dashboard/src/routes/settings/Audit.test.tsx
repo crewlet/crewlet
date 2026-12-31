@@ -898,6 +898,49 @@ test("a store that was given up is a row about the company's files", async () =>
   expect(within(row).getByText("Nodes")).toBeTruthy();
 });
 
+// ANOTHER ENCRYPTION KEY IS A ROW ABOUT THE COMPANY'S SECRETS, where it is seen to: that somebody
+// asked for one, and that one came into use, which Crewlet says itself.
+//
+// Mutation: leave the type out of what is read, or lead to the nodes.
+test("another encryption key is a row about the company's secrets", async () => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-key-in-use",
+          type: "fleet_key_acted",
+          actor: "Crewlet",
+          failed: false,
+          summary: "Crewlet brought another encryption key into use",
+          tags: { node: "node-a", action: "use" },
+        }),
+        runtimeEvent({
+          id: "ev-key-asked-for",
+          type: "fleet_key_acted",
+          actor: "ada",
+          failed: false,
+          summary: "ada renewed the encryption key",
+          tags: { node: "node-b", action: "renew" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() => expect(screen.getByText("Renewed the encryption key.")).toBeTruthy());
+  expect(screen.getByText("Brought another encryption key into use.")).toBeTruthy();
+  const kinds = screen.getAllByText("encryption key");
+  expect(kinds).toHaveLength(2);
+  for (const kind of kinds) {
+    const row = kind.closest(".crewlet-data-grid__row") as HTMLElement;
+    expect(
+      within(row).getByRole("link", { name: "The company’s secrets" }).getAttribute("href"),
+    ).toBe("#/settings/secrets");
+    expect(within(row).getByText("Credentials")).toBeTruthy();
+  }
+});
+
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every
 // call was "Runtime", and the filter had no Chatlet or Gitlet to pick.
 // EXPORT FOLDS INTO "MORE" ON A PHONE: beside the window's five choices, the

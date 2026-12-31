@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -62,14 +63,30 @@ func openAccessLog(t *testing.T) *js.DomainLog {
 	return log
 }
 
-// testCipher is the fleet keyring every node here holds.
-func testCipher(t *testing.T) secrets.Cipher {
-	t.Helper()
+// testRing is the fleet keyring every node here holds.
+func testRing() secrets.Keyring {
 	key := make([]byte, 32)
 	for i := range key {
 		key[i] = byte(i + 1)
 	}
-	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": key}})
+	return secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": key}}
+}
+
+// renewedRing is that keyring once the next key is in use: the old one kept.
+func renewedRing() secrets.Keyring {
+	ring := testRing()
+	next := make([]byte, 32)
+	for i := range next {
+		next[i] = byte(64 + i)
+	}
+	ring.ActiveID, ring.Keys["k2"] = "k2", next
+	return ring
+}
+
+// testCipher is a cipher over ring.
+func testCipher(t *testing.T, ring keyring.Source[secrets.Keyring]) secrets.Cipher {
+	t.Helper()
+	cipher, err := secrets.NewCipher(ring)
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
@@ -95,7 +112,17 @@ type writeNode struct {
 // newWriteNode is a data node named nodeID over log.
 func newWriteNode(t *testing.T, log *js.DomainLog, nodeID string) *writeNode {
 	t.Helper()
-	return newWriteNodeWith(t, log, nodeID, testCipher(t))
+	return newWriteNodeWith(t, log, nodeID, testCipher(t, testRing()))
+}
+
+// newRenewedNode is a data node named nodeID over log that ran as the next key
+// came into use ([renewedRing]).
+func newRenewedNode(t *testing.T, log *js.DomainLog, nodeID string) *writeNode {
+	t.Helper()
+	ring := keyring.NewLive(testRing())
+	n := newWriteNodeWith(t, log, nodeID, testCipher(t, ring))
+	ring.Replace(renewedRing())
+	return n
 }
 
 // newWriteNodeWith is a data node named nodeID over log, sealing with cipher.

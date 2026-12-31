@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 func TestSchemaGenerates(t *testing.T) {
@@ -1418,26 +1417,24 @@ func TestALengthBoundLeavesAReferenceBesideItUnbounded(t *testing.T) {
 	}
 }
 
-// A KEYRING KEY'S ID IS BOUNDED WHERE A SEALED STREAM CAN NAME IT, in the
-// validator and in the artifact alike: a sealed stream's header names its key
-// in one length byte (secrets.MaxStreamKeyIDBytes), and an id past it refused
-// the whole keyring at a node's first capture of an executor session, after
-// `crewlet validate` and the boot had both passed it.
+// A KEYRING KEY'S ID IS BOUNDED, in the validator and in the artifact alike: the
+// record of the fleet's keys names it in each seal, and an id that it has no room
+// for would be refused by a start that `crewlet validate` had passed.
 //
 // Mutation: drop the length check from Secrets.validate and a 256-character
 // id validates; drop the tag's maxlen and the artifact admits it.
-func TestAKeyringKeyIDIsBoundedWhereASealedStreamCanNameIt(t *testing.T) {
+func TestAKeyringKeysIDIsBounded(t *testing.T) {
 	t.Parallel()
 	keyring := func(id string) *Secrets {
 		return &Secrets{ActiveKeyID: id, Keys: []SecretKey{{ID: id, Material: TestKeyMaterial}}}
 	}
-	if err := keyring(strings.Repeat("k", secrets.MaxStreamKeyIDBytes)).validate(Path{"secrets"}); err != nil {
-		t.Fatalf("an id of %d characters was refused: %v", secrets.MaxStreamKeyIDBytes, err)
+	if err := keyring(strings.Repeat("k", MaxSecretKeyID)).validate(Path{"secrets"}); err != nil {
+		t.Fatalf("an id of %d characters was refused: %v", MaxSecretKeyID, err)
 	}
-	err := keyring(strings.Repeat("k", secrets.MaxStreamKeyIDBytes+1)).validate(Path{"secrets"})
+	err := keyring(strings.Repeat("k", MaxSecretKeyID+1)).validate(Path{"secrets"})
 	if err == nil || !strings.Contains(err.Error(), "secrets.keys[0].id") {
 		t.Fatalf("an id of %d characters: %v, want a refusal naming secrets.keys[0].id",
-			secrets.MaxStreamKeyIDBytes+1, err)
+			MaxSecretKeyID+1, err)
 	}
 	defs, _ := schemaDoc(t, TierBootstrap)["$defs"].(map[string]any)
 	key, _ := defs["SecretKey"].(map[string]any)
@@ -1450,9 +1447,8 @@ func TestAKeyringKeyIDIsBoundedWhereASealedStreamCanNameIt(t *testing.T) {
 			bound = own["maxLength"]
 		}
 	}
-	if got, _ := bound.(float64); int(got) != secrets.MaxStreamKeyIDBytes {
-		t.Errorf("the schema bounds a key id at %v and a sealed stream names at most %d",
-			bound, secrets.MaxStreamKeyIDBytes)
+	if got, _ := bound.(float64); int(got) != MaxSecretKeyID {
+		t.Errorf("the schema bounds a key id at %v and the validator at %d", bound, MaxSecretKeyID)
 	}
 }
 

@@ -10,11 +10,14 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -138,16 +141,35 @@ func backupsOn(ctx context.Context, b *config.Bootstrap, dir string) int64 {
 	return bytes
 }
 
-// freeBesideBackups is the free space a start sizes this node from: what dir's
-// disk has, and what the node's own scheduled backups there give back as it
-// fills. Counted as used, every one of them would shrink the broker, the logs and
-// the git cache at the next restart (backupschedule's package doc).
-func freeBesideBackups(ctx context.Context, b *config.Bootstrap, dir string) (int64, error) {
+// givesWayOn is what this node removes from dir's disk as it fills: its scheduled
+// backups ([backupsOn]), and the blocks its broker keeps of whole copies beside its own
+// ([shortcopy.KeptBeside]).
+func givesWayOn(ctx context.Context, b *config.Bootstrap, dir string) (backups, kept int64) {
+	backups = backupsOn(ctx, b, dir)
+	at := b.Stream.StoreDir
+	if b.Stream.URL != "" || at == "" || !machine.SameVolume(dir, at) {
+		return backups, 0
+	}
+	kept, err := shortcopy.KeptBeside(at)
+	if err != nil {
+		log.WarnContext(ctx, "whole_copies_unmeasured", "dir", at, "error", err,
+			"detail", "what can't be read of the blocks that the broker keeps of whole copies counts as used rather "+
+				"than as free, so what this start sizes from free space may come out smaller than at the last")
+	}
+	return backups, kept
+}
+
+// freeBesideWhatGivesWay is the free space a start sizes this node from: what dir's
+// disk has, and what the node itself removes there as it fills ([givesWayOn]). Counted
+// as used, every backup would shrink the broker, the logs and the git cache at the next
+// restart (backupschedule's package doc).
+func freeBesideWhatGivesWay(ctx context.Context, b *config.Bootstrap, dir string) (int64, error) {
 	free, err := machine.FreeBytes(dir)
 	if err != nil {
 		return 0, err
 	}
-	return free + backupsOn(ctx, b, dir), nil
+	backups, kept := givesWayOn(ctx, b, dir)
+	return free + backups + kept, nil
 }
 
 // boxRoom is where this node makes its own boxes and what a new one wants free
@@ -275,15 +297,14 @@ func goneFromLog(ctx context.Context, fleet coord.Fleet, stream string, at state
 // backupOptions is the backup service as the engine alone can wire it. Logs is
 // the register's, so a domain registered later is in every manifest.
 func (e *Engine) backupOptions() (backup.Options, error) {
-	// The keyring the appliers open every record with, since the records a
-	// restore replays past the copy are read for the files they name.
-	records, err := e.RecordKeyring()
-	if err != nil {
-		return backup.Options{}, err
-	}
 	var streamDir string
+	var file secrets.Keyring
 	if e.boot != nil {
 		streamDir = e.boot.Stream.StoreDir
+		var err error
+		if file, err = keysIn(e.boot); err != nil {
+			return backup.Options{}, err
+		}
 	}
 	return backup.Options{
 		Store: e.backends.Store,
@@ -307,9 +328,14 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		// trim hold and its announced backup point.
 		NodeID:  e.Node().ID(),
 		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject, Stream: e.objectsRide, Bucket: natsobj.Stream},
-		Keyring: records,
-		Metrics: e.metrics,
-		Logs:    registeredLogs(),
+		// What the appliers open every record with, since the records that a
+		// restore replays past the copy are read for the files they name.
+		Keyring: e.keys.Signing(),
+		File:    file,
+		// Where the fleet's keys are, so what is sealed under one has it.
+		KeysStream: kv.PositionsStream,
+		Metrics:    e.metrics,
+		Logs:       registeredLogs(),
 		GoneBelow: func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error) {
 			return goneFromLog(ctx, e.backends.Fleet, stream, at, first, last, time.Now())
 		},

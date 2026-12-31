@@ -179,7 +179,7 @@ func TestAWatchAcrossALinkGivesItsConsumersReplyItsCrossing(t *testing.T) {
 		AcrossLink: jsapi.RequestTerm,
 	} {
 		b := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: &deadlined{}, bucket: "meets"},
-			reach, true, wholeValues).(settledBucket)
+			reach, true, wholeValues)
 		if got := b.timing.OwnTerm; got != want {
 			t.Errorf("reach %v: a watch's consumer is taken for lost after %v, want %v", reach, got, want)
 		}

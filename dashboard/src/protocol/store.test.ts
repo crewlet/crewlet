@@ -1132,7 +1132,7 @@ describe("a refused query", () => {
         kind: "error",
         id: 1,
         error: "unreadable_fleet_revision",
-        detail: "Add the key the fleet seals under to this node's secrets.keys and restart it.",
+        detail: "The node's warning fleet_key_shut names the key that its secrets.keys needs.",
       }),
     );
     const err = (await asked.catch((e: unknown) => e)) as QueryError;

@@ -28,14 +28,14 @@ import (
 // allocates up to 74 KB more at init on some starts: the probe starts
 // hookInitRuns times and charges each package its least.
 const (
-	// 256 KiB for one package: the largest at init is estate's, about 141 KB
+	// 256 KiB for one package: the largest at init is estate's, about 158 KB
 	// under the race detector; the webhooks pages once parsed at init were
 	// 315 KB, about 2 ms of every push.
 	hookInitPackageBytes = 256 << 10
-	// 1600 KiB for the module: the race build last measured 1.34 MB, with
-	// the patterns a hook never matches compiled at first use. A
+	// 1600 KiB for the module: the race build last measured 1.37 MB, with
+	// the largest patterns and forms a hook never reads built at first use. A
 	// second webhooks-sized global fails it, a toolchain's change to what a
-	// compiled pattern allocates does not; growth past the 300 KB left is built
+	// compiled pattern allocates does not; growth past the 270 KB left is built
 	// at first use, not bought with a larger bound. internal/logging's
 	// TestNoPackageLevelLoggerIsBoundToTheBootDefault refuses a package-level
 	// logger, which would compile every redaction rule at init.

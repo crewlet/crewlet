@@ -90,7 +90,7 @@ func TestARestartAfterALiveSwitchSaysNothingAtTheFirstTick(t *testing.T) {
 			t.Cleanup(func() { e.Stop(context.Background()) })
 
 			before := logs.count(t, "native_backend_needs_restart")
-			if _, err := startReconciler(t.Context(), e, boot, plan, fixtureCipher, quiet()); err != nil {
+			if _, err := startReconciler(t.Context(), e, boot, plan, e.Cipher(), quiet()); err != nil {
 				t.Fatalf("startReconciler: %v", err)
 			}
 			if got := logs.count(t, "native_backend_needs_restart") - before; got != tc.want {

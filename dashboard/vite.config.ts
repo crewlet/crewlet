@@ -154,7 +154,9 @@ const brandAssets = () =>
 // paint until its megabyte has arrived, boot screen included, so a slow
 // connection still saw a blank page. After the root it holds back nothing above
 // it, and the entry module still waits for it: a deferred script does not run
-// while a sheet the parser met before the end of the document is loading.
+// while a sheet the parser met before the end of the document is loading. A
+// screen's own sheet is linked in the head as it opens, so it stands BEFORE the
+// app's and loses every tie with it (`src/styles/ties.test.ts`).
 const APP_SHEET = /\s*<link\s[^>]*rel="stylesheet"[^>]*href="[^"]*\/assets\/[^"]+\.css"[^>]*>/g;
 
 export function appSheetsToBodyEnd(html: string): string {
@@ -279,10 +281,11 @@ function sourceNotices(): Plugin {
 // a one-class tie between a kit rule and ours goes to whichever is written
 // later). A code-split build breaks it silently. A component used only by a
 // lazy workspace takes its sheet INTO THAT WORKSPACE'S chunk, which a browser
-// appends when the chunk loads — after our sheets — so every tie ours used to
-// win flips on the first navigation there, and nothing in the source says so.
-// Measured on the first split build: twelve lazy stylesheets carried kit
-// rules, 140 KB of them.
+// links in the head when the chunk loads, ahead of the app's sheet at the end
+// of the body (appSheetsToBodyEnd). The kit's own baseline, which is in that
+// one, then wins every tie the component used to, and nothing in the source
+// says so. Measured on the first split build: twelve lazy stylesheets carried
+// kit rules, 140 KB of them.
 //
 // So main.tsx imports DESIGN_SYSTEM_SHEET, which this plugin answers with
 // every component sheet the two packages ship — @crewlethq/ui's own
