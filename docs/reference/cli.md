@@ -942,7 +942,7 @@ Re-encrypts every stored secret that isn't under [the fleet's key in use](../con
 
 Each envelope names its sealing key, so values under several of the fleet's keys decrypt correctly side by side. `-dry-run` lists what would re-encrypt without decrypting anything, reading the key id off each envelope, and counts what it can't name.
 
-The store is shared, so run this **once for the fleet**, not per node. It stops at a record that it can't open, naming it, with those before it moved. It never undoes a write that lands while it runs: each record is re-sealed only at the version it read, so a record stored meanwhile is judged again on what it holds now, and a deleted record stays deleted. A person whose re-seal nobody could confirm fails the run with what did move; running again moves only what is still under another key.
+The store is shared, so run this **once for the fleet**, not per node. It passes over a record that it can't open, and fails naming it once the others have moved. It never undoes a write that lands while it runs: each record is re-sealed only at the version it read, so a record stored meanwhile is judged again on what it holds now, and a deleted record stays deleted. A person whose re-seal nobody could confirm fails the run with what did move; running again moves only what is still under another key.
 
 ---
 

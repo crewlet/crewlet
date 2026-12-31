@@ -680,10 +680,13 @@ type Rekeyed struct {
 // estate's log-derived personal values the node re-seals beside this pass
 // (iamdomain's `Writer.Reseal`).
 //
-// A row already under the active key is left alone, so a second run costs one
-// read. THE PROVENANCE AND WRITE-ONLY MARK ARE KEPT: stamping the rekeyer
-// would make every credential read as set by whoever rotated, the loss
-// [secrets.Author] exists to prevent.
+// A row already under it is left alone. THE PROVENANCE AND WRITE-ONLY MARK ARE
+// KEPT: stamping the rekeyer would make every credential read as set by
+// whoever rotated, the loss [secrets.Author] exists to prevent.
+//
+// ONE THAT STAYS KEEPS NO OTHER FROM MOVING: a row under a key that was lost
+// never opens again. The error names each that stayed, beside what moved. A
+// store that doesn't answer ends the pass.
 func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 	if s == nil || s.cipher == nil {
 		return Rekeyed{}, secrets.ErrNoKeyring
@@ -693,17 +696,16 @@ func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 	if err != nil {
 		return out, fmt.Errorf("fleetsecrets: read the secrets: %w", err)
 	}
+	var errs []error
 	for _, row := range rows {
-		moved, err := s.rekeyRow(ctx, row, out.Under)
+		moved, stays, err := s.rekeyRow(ctx, row, out.Under)
 		if err != nil {
-			// The names moved so far come back WITH the error: a
-			// partial rekey is a fact an operator has to act on, and
-			// discarding the list would leave them re-running a pass
-			// with no idea which rows already moved.
-			slices.Sort(out.Moved)
-			return out, err
+			errs = append(errs, err)
+			break
 		}
 		switch {
+		case stays != nil:
+			errs = append(errs, stays)
 		case !moved:
 		case secrets.Reserved(row.Name):
 			out.EngineKeys++
@@ -712,7 +714,7 @@ func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 		}
 	}
 	slices.Sort(out.Moved)
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 // movedRowAttempts bounds how many times a rekey re-reads a row a concurrent
@@ -726,7 +728,7 @@ func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 const movedRowAttempts = 3
 
 // rekeyRow re-seals one row under the active key, reporting whether it moved
-// it.
+// it, and why it stays where that is the row's own fault; err is the store's.
 //
 // AT THE VERSION IT READ, and judged again when that lost. The pass reads every
 // row first and writes each afterwards, and a plain put of the value it READ
@@ -735,46 +737,43 @@ const movedRowAttempts = 3
 // row that moved is read again and judged on what it holds now (a writer on the
 // active key already has nothing to move), and a row that went is left gone.
 func (s *Store) rekeyRow(ctx context.Context, row coord.SecretRecord,
-	activeKeyID string) (bool, error) {
+	activeKeyID string) (moved bool, stays, err error) {
 
 	for attempt := 1; ; attempt++ {
 		if row.KeyID == activeKeyID {
-			return false, nil
+			return false, nil, nil
 		}
-		value, err := s.cipher.Decrypt(row.Value, secrets.AADForVar(row.Name))
-		if err != nil {
-			// ABORTS THE WHOLE PASS. A row this keyring cannot open is
-			// under a key that was lost, and moving the others while
-			// leaving it would report a successful rekey over a secret
-			// that nothing reads any more. An engine row is NAMED by its
-			// owner rather than in full, for the listing's reason.
+		value, shut := s.cipher.Decrypt(row.Value, secrets.AADForVar(row.Name))
+		if shut != nil {
+			// An engine row is NAMED by its owner rather than in full, for the
+			// listing's reason.
 			return false, fmt.Errorf("fleetsecrets: open %s for rekey: %w",
-				displayName(row.Name), err)
+				displayName(row.Name), shut), nil
 		}
 		resealed, err := s.seal(row, value)
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
 		wrote, err := s.fleet.UpdateSecret(ctx, resealed, row.Version)
 		if err != nil {
-			return false, fmt.Errorf("fleetsecrets: re-seal %s: %w",
+			return false, nil, fmt.Errorf("fleetsecrets: re-seal %s: %w",
 				displayName(row.Name), err)
 		}
 		if wrote {
-			return true, nil
+			return true, nil, nil
 		}
 		if attempt == movedRowAttempts {
 			return false, fmt.Errorf("fleetsecrets: %s was rewritten %d times "+
 				"while the rekey moved it; run the rekey again", displayName(row.Name),
-				movedRowAttempts)
+				movedRowAttempts), nil
 		}
 		current, found, err := s.fleet.Secret(ctx, row.Name)
 		if err != nil {
-			return false, fmt.Errorf("fleetsecrets: re-read %s for rekey: %w",
+			return false, nil, fmt.Errorf("fleetsecrets: re-read %s for rekey: %w",
 				displayName(row.Name), err)
 		}
 		if !found {
-			return false, nil
+			return false, nil, nil
 		}
 		row = current
 	}
