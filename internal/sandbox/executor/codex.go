@@ -567,7 +567,7 @@ const (
 // codexThreadStarts keeps when the run's thread starts (mf) and how many lines
 // the server's log has by then (ml): its servers start from here on.
 func codexThreadStarts(paths Paths) string {
-	return "mf=$(date -u '+%H %M %S'); ml=$(wc -l < " + shellword.Quote(paths.CodexServerLog()) + ")\n"
+	return "mf=$(date -u '+%H %M %S'); ml=$(wc -l < " + shellword.Quote(paths.CodexServerLog()) + " | tr -d ' ')\n"
 }
 
 // codexServersMissing is the part of a run's script that keeps the servers the
@@ -581,12 +581,15 @@ func codexServersMissing(paths Paths, servers map[string]sandbox.MCPServer) stri
 		return ""
 	}
 	q := shellword.Quote
-	return fmt.Sprintf(`mclock() { echo "$(( (1$1 - 100) * 3600 + (1$2 - 100) * 60 + 1$3 - 100 ))"; }
-tail -n +$((ml + 1)) %[2]s 2> /dev/null | sed -e %[1]s | grep -a -e %[3]s | sed -n -e %[4]s | while read -r mh mm ms mn; do md=$(( $(mclock "$mh" "$mm" "$ms") - $(mclock $mf) )); [ "$md" -ge 0 ] || md=$((md + 86400)); printf '%%s\t%%s\n' "$mn" "$md"; done > %[5]s
-`, q("/"+codexStepOpens+"/q"), q(paths.CodexServerLog()), q(codexServerFailed),
-		q(`s/^{"timestamp":"[^"T]*T\([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\)[^"]*".*"server_name":"\(\\"\)*\([^"\]*\).*/\1 \2 \3 \5/p`),
-		q(paths.mcpMissing()))
+	return linesPast("ml", q(paths.CodexServerLog())) + ` 2> /dev/null | sed -e ` + q("/"+codexStepOpens+"/q") + ` | grep -a -e ` + q(codexServerFailed) +
+		` | sed -n -e ` + q(`s/^{"timestamp":"[^"T]*T\([0-9][0-9]\):\([0-9][0-9]\):\([0-9][0-9]\)[^"]*".*"server_name":"\(\\"\)*\([^"\]*\).*/\1 \2 \3 \5/p`) +
+		` | awk -v from="$mf" ` + q(codexGivenUpAwk) + ` > ` + q(paths.mcpMissing()) + "\n"
 }
+
+// codexGivenUpAwk is [codexServersMissing]'s sum, over midnight too: each line's
+// name and the seconds from the time of day in from to its own.
+const codexGivenUpAwk = `{ split(from, f, " "); d = ($1 - f[1]) * 3600 + ($2 - f[2]) * 60 + $3 - f[3]
+if (d < 0) d += 86400; printf "%s\t%d\n", $4, d }`
 
 // sha256Hex is the SHA-256 of s in hex.
 func sha256Hex(s string) string {

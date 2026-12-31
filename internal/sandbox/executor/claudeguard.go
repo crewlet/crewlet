@@ -178,15 +178,15 @@ func claudeServersMissing(paths Paths, servers map[string]sandbox.MCPServer) str
 	}
 	q := shellword.Quote
 	var b strings.Builder
-	fmt.Fprintf(&b, `%[1]sclaudelate() { [ "$wsecs" -lt %[4]d ] || printf 'crewlet: the MCP server %%s had %%s after %%ss, so the run began without its tools\n' "$1" "$2" "$wsecs" >&2; }
+	fmt.Fprintf(&b, `%[1]sclaudelate() { case $wsecs in *waited) printf 'crewlet: the MCP server %%s had %%s after %%ss, so the run began without its tools\n' "$1" "$2" "${wsecs%%%%[!0-9]*}" >&2 ;; esac; }
 claudemissing() {
 wfrom=$(%[2]s); claudeinit || return 0
-wsecs=$(crewlet_since wfrom; echo "$ce"); mkdir -p %[3]s
+wsecs=$(crewlet_since wfrom; echo "$ce"; [ "$ce" -lt %[4]d ] || echo waited); mkdir -p %[3]s
 `, sinceShell(openCodeClock), openCodeClock, q(paths.MCPServers()), claudeServersWaitLeast/1000)
 	for _, name := range names {
 		entry := claudeServerEntry(name)
 		fmt.Fprintf(&b, `case "$gl" in
-*%s*) printf '%%s\t%%s\n' %[2]s "$wsecs" >> %[3]s ;;
+*%s*) printf '%%s\t%%s\n' %[2]s "${wsecs%%%%[!0-9]*}" >> %[3]s ;;
 *%[4]s*) claudelate %[2]s 'not started' ;;
 *%[5]s*) case "$gl" in *%[6]s*) ;; *) claudelate %[2]s 'listed no tools' ;; esac ;;
 esac
