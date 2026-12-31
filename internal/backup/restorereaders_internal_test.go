@@ -304,7 +304,7 @@ func (u turningUp) Consumer(ctx context.Context, _, name string) (jetstream.Cons
 	case <-time.After(time.Millisecond): //fixedwait:simulated the moment an answer takes
 	}
 	switch {
-	case time.Since(u.begins) >= u.after[name]: //fixedwait:simulated a reader that turns up later
+	case time.Since(u.begins) >= u.after[name]: //fixedwait:measure what the stand-in answers goes by its own clock, in the test's bubble: no claim rests on it
 		return standing{}, nil
 	case u.is != nil:
 		return nil, u.is
@@ -318,7 +318,7 @@ func (u turningUp) Consumer(ctx context.Context, _, name string) (jetstream.Cons
 // restore then. Many are asked for at once, so that hundreds that are silent cost no more than a few terms, and never more than that many.
 //
 // Mutations: count from the beginning; take an answer that it isn't there, or silence, for one that turned up; ask for one after the
-// other; for all at once; wait in silence.
+// other; for all at once; wait in silence; name each that is silent; don't count them.
 func TestReadersMayTurnUpOneAfterTheOther(t *testing.T) {
 	t.Parallel()
 	const never, many = 1000 * time.Hour, 500
@@ -331,6 +331,10 @@ func TestReadersMayTurnUpOneAfterTheOther(t *testing.T) {
 	allAtOnce := map[string]time.Duration{}
 	for i := range many {
 		allAtOnce[name(i)] = 5 * time.Second
+	}
+	silentAll := map[string]time.Duration{}
+	for i := range many {
+		silentAll[name(i)] = never
 	}
 	and := func(all map[string]time.Duration, one string, after time.Duration) map[string]time.Duration {
 		all = maps.Clone(all)
@@ -351,6 +355,7 @@ func TestReadersMayTurnUpOneAfterTheOther(t *testing.T) {
 			from: last + restoreConsumersWait, to: last + restoreConsumersWait + time.Second},
 		{name: "and nothing is ever said of one", after: and(oneByOne, "silent", never), silent: true, from: last + restoreConsumersWait,
 			to: last + restoreConsumersWait + time.Second},
+		{name: "and nothing is ever said of hundreds", after: silentAll, silent: true, from: restoreConsumersWait, to: restoreConsumersWait + time.Second},
 		{name: "hundreds are silent for a while", after: allAtOnce, from: 5 * time.Second, to: 30 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -368,6 +373,21 @@ func TestReadersMayTurnUpOneAfterTheOther(t *testing.T) {
 				took := time.Since(says.begins)
 				if !slices.Equal(lost, tc.lost) || errors.Is(err, context.DeadlineExceeded) != tc.silent || err != nil != tc.silent {
 					t.Errorf("lost is %v (%v), want %v, and an error for silence alone: %t", lost, err, tc.lost, tc.silent)
+				}
+				// HOW MANY, AND ONE BY ITS NAME: hundreds of names would hide what happened.
+				if err != nil {
+					unheard, named := 0, 0
+					for one, after := range tc.after {
+						if after == never {
+							unheard++
+						}
+						if strings.Contains(err.Error(), one) {
+							named++
+						}
+					}
+					if named != 1 || !strings.Contains(err.Error(), fmt.Sprintf(" %d of the %d consumers", unheard, len(readers))) {
+						t.Errorf("the error names %d readers, want one, and that it is about %d: %v", named, unheard, err)
+					}
 				}
 				if took < tc.from || took > tc.to {
 					t.Errorf("it took %v, want %v to %v", took, tc.from, tc.to)

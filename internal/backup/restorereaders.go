@@ -339,15 +339,20 @@ func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first
 		if err != nil {
 			return nil, err
 		}
-		var silent error
+		var silent error // of one, for them all
 		var again []string
+		unheard := 0
 		for i, is := range said {
 			one := left[i]
 			switch missing[one] = missing[one] && is.err != nil || errors.Is(is.err, jetstream.ErrConsumerNotFound); {
 			case missing[one] && !readers[one].ends():
 				again = append(again, one)
 			case is.err != nil && !missing[one]:
-				again, silent = append(again, one), errors.Join(silent, fmt.Errorf("%s: %w", one, is.err))
+				again = append(again, one)
+				// AN ANSWER BEFORE SILENCE, since it says more. All of them would be hundreds of lines.
+				if unheard++; silent == nil || errors.Is(silent, context.DeadlineExceeded) && !errors.Is(is.err, context.DeadlineExceeded) {
+					silent = fmt.Errorf("%s: %w", one, is.err)
+				}
 			case is.err == nil && !is.right:
 				lost = append(lost, one)
 			}
@@ -364,7 +369,8 @@ func lostReaders(ctx context.Context, js jetstream.JetStream, name string, first
 		}
 		if time.Since(turnedUp.at()) >= restoreConsumersWait {
 			if silent != nil {
-				return nil, fmt.Errorf("restore: ask where the consumers of %s are: %w", name, silent)
+				return nil, fmt.Errorf("restore: nothing is known of %d of the %d consumers of %s, and for %s no other turned up, "+
+					"as on servers too busy to answer. One is %w", unheard, all, name, restoreConsumersWait, silent)
 			}
 			lost = append(lost, left...)
 			break
