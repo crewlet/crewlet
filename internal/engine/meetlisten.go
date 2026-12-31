@@ -197,6 +197,8 @@ var errHoldCut = errors.New("engine: the job holding the wait moved on")
 func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, id uuid.UUID,
 	bound time.Duration) ([]meetHeardMsg, meetHold, error) {
 
+	// THE HOLD ENDS ITS OWN WATCHES, since nothing else does: the bridge runs a tool's call
+	// under a context that never ends.
 	watch, stop := context.WithCancel(ctx)
 	defer stop()
 	listened, take := e.meetListens.listen(handle, id, turn, job)

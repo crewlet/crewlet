@@ -274,6 +274,48 @@ func TestAWaitsWatchThatCantBeginIsTriedAgain(t *testing.T) {
 	}
 }
 
+// A WAIT THAT IS OVER LEAVES NO WATCH BEHIND, whether its watches heard as it ended or were in
+// the pause before the next. Its call lives on: the bridge runs a tool's call under a context
+// that never ends, so a watch left to that would be begun again for good.
+//
+// Mutation: leave the wait's watches to its call's end, and both rows go red.
+func TestAWaitThatIsOverLeavesNoWatchBehind(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ drops, open int }{
+		"while they hear": {0, 1},
+		"in their pause":  {everyWatch, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				notes, records := &watchBreaks{drops: tc.drops}, &watchBreaks{drops: tc.drops}
+				want := func(when string, open int) {
+					t.Helper()
+					for of, b := range map[string]*watchBreaks{"run's notes": notes, "meet's record": records} {
+						if begun, now := len(b.times()), b.openNow(); begun != 1 || now != open {
+							t.Errorf("%s, %d watches of its %s were begun and %d are open; want one begun, %d open", when,
+								begun, of, now, open)
+						}
+					}
+				}
+				e, _, job := brokenHoldRig(t, notes, records)
+				id := joinedMeet(t, e)
+				end := hold(t.Context(), e, job, id, waitBound)
+				synctest.Wait()
+				want("while the wait holds", tc.open)
+				handsMessage(t, e, job, id)
+				if got := <-end; got.err != nil || got.ended != meetHeard {
+					t.Fatalf("the wait ended %+v; want %s", got, meetHeard)
+				}
+				// PAST EVERY PAUSE, so a watch still to be begun has been.
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				want("once the wait is over", 0)
+			})
+		})
+	}
+}
+
 // A MEET THAT IS GONE IS ASKED FOR ONCE. Nothing writes it again, and the wait goes on: its
 // run's notes and its bound still end it.
 //

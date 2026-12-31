@@ -911,10 +911,10 @@ func TestANotesInboxIDIsItsJobs(t *testing.T) {
 	}
 }
 
-// watchBreaks breaks the first watches a store is asked for, and keeps when each was
-// begun. The first refuses of them can't begin; each of the next drops stops hearing after
-// its first state, the close the coordination contract says means "watch again" (a broker
-// that went away, a store put back from an older copy). The zero value breaks none.
+// watchBreaks breaks the first watches a store is asked for, and keeps when each was begun
+// and how many are open. The first refuses of them can't begin; each of the next drops stops
+// hearing after its first state, the close the coordination contract says means "watch again"
+// (a broker that went away, a store put back from an older copy). The zero value breaks none.
 type watchBreaks struct {
 	refuses, drops int
 	// dropped is closed once the first watch to be dropped has ended, nil where no case asks.
@@ -922,6 +922,7 @@ type watchBreaks struct {
 
 	mu    sync.Mutex
 	begun []time.Time
+	open  int
 }
 
 // everyWatch is more watches than any case begins that keeps the pauses, and few enough that
@@ -933,6 +934,24 @@ func (b *watchBreaks) times() []time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.Clone(b.begun)
+}
+
+// openNow is how many of the watches have begun and not ended.
+func (b *watchBreaks) openNow() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.open
+}
+
+// opened counts one more watch open, until ctx, which it was begun with, ends.
+func (b *watchBreaks) opened(ctx context.Context) {
+	count := func(by int) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.open += by
+	}
+	count(1)
+	context.AfterFunc(ctx, func() { count(-1) })
 }
 
 // breakingWatch is watch, broken as b says.
@@ -947,7 +966,11 @@ func breakingWatch[T any](ctx context.Context, b *watchBreaks,
 	case n <= 0:
 		return nil, coord.ErrUnavailable
 	case n > b.drops:
-		return watch(ctx)
+		states, err := watch(ctx)
+		if err == nil {
+			b.opened(ctx)
+		}
+		return states, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	states, err := watch(ctx)
@@ -955,6 +978,7 @@ func breakingWatch[T any](ctx context.Context, b *watchBreaks,
 		cancel()
 		return nil, err
 	}
+	b.opened(ctx)
 	out := make(chan T, 1)
 	go func() {
 		if n == 1 && b.dropped != nil {
