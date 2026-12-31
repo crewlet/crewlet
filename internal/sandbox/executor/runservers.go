@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -51,10 +50,10 @@ const callLimitMargin = 10 * time.Second
 // runServers writes the run's own files for servers and is servers as the
 // home's settings file names them. An address without a header or a resolved
 // reference stays one. helper is the note helper in the box, and noHelper why
-// there is none: a server that needs it is then refused by name. limit is the
-// helper's for one call, a server's own before it, for a harness it has to be
-// ahead of ([callLimitMargin]); zero leaves every call to the harness.
-func runServers(ctx context.Context, box sandbox.Sandbox, paths Paths, helper string, noHelper error, limit time.Duration,
+// there is none: a server that needs it is then refused by name. ahead has the
+// helper hold a call to the server's limit before the harness does
+// ([callLimitMargin]); without it every call is the harness's to time.
+func runServers(ctx context.Context, box sandbox.Sandbox, paths Paths, helper string, noHelper error, ahead bool,
 	servers map[string]sandbox.MCPServer) (map[string]sandbox.MCPServer, error) {
 
 	out := maps.Clone(servers)
@@ -74,9 +73,8 @@ func runServers(ctx context.Context, box sandbox.Sandbox, paths Paths, helper st
 			run.Command, run.Args = helper, []string{"-adapter", "mcp-http", "-config", at}
 			file := map[string]any{"url": s.URL, "headers": s.Headers,
 				"network": paths.mcpNetwork(), "outcome": at + ".outcome"}
-			if limit > 0 {
-				own := cmp.Or(s.CallTimeout, limit)
-				file["call_limit_seconds"], run.CallTimeout = waitSeconds(own), own+callLimitMargin
+			if ahead && s.CallTimeout > 0 {
+				file["call_limit_seconds"], run.CallTimeout = waitSeconds(s.CallTimeout), s.CallTimeout+callLimitMargin
 			}
 			err = writeJSON(ctx, box, at, file)
 		} else {
