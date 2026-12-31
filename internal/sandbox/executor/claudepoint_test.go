@@ -1,6 +1,8 @@
 package executor_test
 
 import (
+	"cmp"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -11,9 +13,10 @@ import (
 
 // claudePointStandIn answers the point's question as Claude Code does: a line a
 // control request, from the file its home holds for that request, none where the
-// home holds none. It keeps the arguments it was started with, and exits as the
-// home's `exit` file says.
+// home holds none; and its release from the home's `version`. It keeps the arguments
+// it was started with, and exits as the home's `exit` file says.
 const claudePointStandIn = `#!/bin/sh
+[ "$*" != --version ] || { cat "$HOME/version"; exit; }
 printf '%s\n' "$*" > "$HOME/args"
 while read -r line; do
 	case "$line" in
@@ -60,14 +63,17 @@ func claudePointBox(t *testing.T, usage, settings string) (*executor.Runner, san
 }
 
 // A CLAUDE CODE POINT IS THE BOX'S OWN WORD: the threshold its Claude Code
-// states for the launch's model, whatever the model; no compaction where it says
+// states for the launch's model, whatever the model, or the one of a smaller window
+// it says its session goes by from the first message on; no compaction where it says
 // compaction is off; and no point where it states none, does not answer, exits
-// refused, or runs under a variable that moves the point without moving what it
-// states. A mark's words quote nothing of the settings, which hold credentials.
+// refused, is of a release that says nothing of its smaller window, or runs under a
+// variable that moves the point without moving what it states. A mark's words quote
+// nothing of the settings, which hold credentials.
 //
-// Mutation: read a missing threshold as a point, pass over either answer missing
-// or an override in either place, read a blank one as set, or quote a setting, and
-// its row goes red.
+// Mutation: read a missing threshold as a point, pass over the window ahead, or
+// take a larger one for the lower, pass over either answer missing, such a release
+// (told or asked for) or an override in either place, read a blank one as set, or
+// quote a setting, and its row goes red.
 func TestAClaudeCodePointIsTheBoxsOwnWord(t *testing.T) {
 	t.Parallel()
 	const (
@@ -76,10 +82,15 @@ func TestAClaudeCodePointIsTheBoxsOwnWord(t *testing.T) {
 		secret = "a-credential-of-the-box"
 		plain  = `{"effective":{"env":{"API_TOKEN":"` + secret + `"}}}`
 	)
+	ahead := func(window, later int) string {
+		return fmt.Sprintf(`{"maxTokens":%d,"autoWindowAhead":%d,"autoCompactThreshold":%d,"isAutoCompactEnabled":true}`,
+			window, later, window-33_000)
+	}
 	for _, tc := range []struct {
 		name            string
 		usage, settings string
 		env             map[string]string
+		release, says   string // the box's, as the launch read it (2.1.354 for "") or as only the box says it
 		exit            string
 		tokens          int64
 		never           bool
@@ -88,6 +99,24 @@ func TestAClaudeCodePointIsTheBoxsOwnWord(t *testing.T) {
 	}{
 		{name: "a stated threshold", usage: on, settings: plain, tokens: 967_000},
 		{name: "settings that set no variable", usage: on, settings: `{"effective":{}}`, tokens: 967_000},
+		{name: "a smaller window ahead", usage: ahead(1_000_000, 400_000), settings: plain, tokens: 367_000},
+		{name: "a larger one ahead", usage: ahead(400_000, 1_000_000), settings: plain, tokens: 367_000},
+		{name: "one ahead with no room for a session", usage: ahead(1_000_000, 33_000), settings: plain,
+			mark: sandbox.PointUnread, why: "did not say where"},
+		{name: "one ahead of no more than the reserve", usage: ahead(1_000_000, 20_000), settings: plain,
+			mark: sandbox.PointUnread, why: "did not say where"},
+		{name: "one ahead of a window it does not state", settings: plain,
+			usage: `{"autoCompactThreshold":967000,"autoWindowAhead":400000,"isAutoCompactEnabled":true}`,
+			mark:  sandbox.PointUnread, why: "did not say where"},
+		{name: "the last release before the smaller window", usage: on, settings: plain, release: "2.1.333", tokens: 967_000},
+		{name: "the first that goes by it, unsaid", usage: on, settings: plain, release: "2.1.334",
+			mark: sandbox.PointRelease, why: "Claude Code 2.1.334"},
+		{name: "the last that does", usage: on, settings: plain, release: "2.1.337",
+			mark: sandbox.PointRelease, why: "Claude Code 2.1.337"},
+		{name: "the first that says so", usage: on, settings: plain, release: "2.1.339", tokens: 967_000},
+		{name: "a release only the box says", usage: on, settings: plain, says: "2.1.336 (Claude Code)",
+			mark: sandbox.PointRelease, why: "Claude Code 2.1.336"},
+		{name: "compaction off on one that leaves it unsaid", usage: off, settings: plain, release: "2.1.336", never: true},
 		{name: "compaction off", usage: off, settings: plain, never: true},
 		{name: "on, with no threshold", usage: `{"isAutoCompactEnabled":true}`, settings: plain,
 			mark: sandbox.PointUnread, why: "did not say where"},
@@ -117,10 +146,18 @@ func TestAClaudeCodePointIsTheBoxsOwnWord(t *testing.T) {
 			if tc.exit != "" {
 				inBox(t, box, `echo `+tc.exit+` > "$HOME/exit"`)
 			}
+			release := cmp.Or(tc.release, "2.1.354")
+			if tc.says != "" {
+				inBox(t, box, `echo '`+tc.says+`' > "$HOME/version"`)
+				release = ""
+			}
 			point, err := runner.ReadBoxPoint(t.Context(), box, sandbox.PointAsk{Model: "claude-of-next-year-1",
-				Release: "2.1.354", Writer: "2.1.330", Env: tc.env})
+				Release: release, Writer: "2.1.330", Env: tc.env})
 			if err != nil {
 				t.Fatalf("ReadBoxPoint: %v", err)
+			}
+			if named, _, _ := strings.Cut(tc.says, " "); tc.says != "" && point.Release != named {
+				t.Errorf("the point names the release %q, want the box's own, %q", point.Release, named)
 			}
 			if point.Mark != tc.mark || point.Tokens != tc.tokens || point.Never != tc.never {
 				t.Fatalf("the point reads %+v, want %d tokens, never %v, mark %q", point, tc.tokens, tc.never, tc.mark)
@@ -159,7 +196,8 @@ func TestTheClaudeCodePointIsAskedAsTheRunStarts(t *testing.T) {
 		}
 		args := strings.TrimSpace(string(raw))
 		for _, flag := range []string{"-p ", "--input-format stream-json", "--output-format stream-json", "--strict-mcp-config",
-			"--no-session-persistence", "--tools  ", `"disableAllHooks":true`, `"cleanupPeriodDays":36500`} {
+			"--no-session-persistence", "--tools  ", `"disableAllHooks":true`, `"cleanupPeriodDays":36500`,
+			`"env":{"DISABLE_TELEMETRY":"1"}`} {
 			if !strings.Contains(args, flag) {
 				t.Errorf("model %q: the question was asked as %q, without %q", model, args, flag)
 			}

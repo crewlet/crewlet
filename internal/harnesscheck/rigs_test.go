@@ -220,8 +220,9 @@ var rigs = map[string]rig{
 		// It counted the brief and what it adds at 87 to 109 tokens, a few more or
 		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
 		// one read nearer does not. The engine leaves 20,000 tokens for it
-		// (claudeBoxBytes) before it takes a session for whole.
-		edge:          &edge{slack: 200, counts: claudeCounts},
+		// (claudeBoxBytes) before it takes a session for whole. Its smaller window is on
+		// where its telemetry is off, and in a run on Anthropic's own service by account.
+		edge:          &edge{slack: 200, counts: claudeCounts, env: map[string]string{"DISABLE_TELEMETRY": "1"}, grows: true},
 		startsTrusted: true,
 		unreviewed:    map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
 		startHook:     map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
@@ -436,6 +437,14 @@ func codexModel(t *testing.T) (string, error) {
 		return "", errors.New("codex debug models: none is listed")
 	}
 	return first, nil
+}
+
+// atPoint is the environment of a run that is brought to the point its box states ([edge]).
+func (r rig) atPoint() map[string]string {
+	if r.edge == nil {
+		return nil
+	}
+	return r.edge.env
 }
 
 // at is r with its {URL} written.

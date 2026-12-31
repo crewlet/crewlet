@@ -238,6 +238,15 @@ func pointMarked(mark sandbox.PointMark, why string) sandbox.BoxPoint {
 	return sandbox.BoxPoint{Mark: mark, Why: redact.Secrets(why)}
 }
 
+// pointRelease opens the line a harness's question prints of the box's release
+// where the launch had none, by [pointReleaseShell].
+const pointRelease = "release "
+
+// pointReleaseShell prints that line of what command, its `--version`, prints.
+func pointReleaseShell(command string) string {
+	return fmt.Sprintf(`printf '%s%%s\n' "$(%s 2> /dev/null | tr '\n' ' ')"`, pointRelease, command)
+}
+
 // releaseMarked is no point where release is none this build reads, or one that
 // does not continue writer's session ([OpenCode.releases]).
 func releaseMarked(release, writer string) (sandbox.BoxPoint, bool) {

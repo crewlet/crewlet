@@ -25,7 +25,8 @@ const (
 	PointUnread PointMark = "unread"
 	// PointRelease is a box whose harness is a release outside those whose
 	// rules this build reads: a set measured (internal/sandbox/executor's
-	// qwenRelease), or a floor and all past it (codexReads, openCodeReads).
+	// qwenRelease), or a floor and all past it (codexReads, openCodeReads); or
+	// one that states another point than it goes by (claudeWindowUnsaid).
 	PointRelease PointMark = "release"
 	// PointPair is a box whose release is not the one that wrote the session,
 	// where no pair of differing ones was measured, or, for Codex and

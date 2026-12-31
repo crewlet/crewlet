@@ -41,10 +41,6 @@ const codexPointConfigWait = 45 * time.Second
 // catalogue in, beside the configuration's ([codexConfigFile]).
 const codexCatalogueFile = "models"
 
-// codexPointRelease opens the line the question prints of the box's release,
-// where the launch had none.
-const codexPointRelease = "release "
-
 // codexCompactTenths is how much of a model's window Codex fills at most before
 // it compacts, whatever limit is set (measured on both releases).
 const codexCompactTenths = 9
@@ -98,7 +94,7 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 	if release == "" {
 		answer, _ := shellword.LoginSaid(res.Stdout)
 		for l := range strings.Lines(answer) {
-			if said, ok := strings.CutPrefix(l, codexPointRelease); ok {
+			if said, ok := strings.CutPrefix(l, pointRelease); ok {
 				release = releaseOf(said)
 				break
 			}
@@ -171,7 +167,7 @@ func codexPointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (s
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`PATH=%s:"$PATH"; export PATH; %s`, shellword.Quote(paths.BinDir()), switches)
 	if ask.Release == "" {
-		line(`printf '%s%%s\n' "$(%s 2> /dev/null | tr '\n' ' ')"`, codexPointRelease, Codex{}.VersionCommand())
+		b.WriteString(pointReleaseShell(Codex{}.VersionCommand()) + "\n")
 	}
 	line(`command -v codex > /dev/null || exit 127`)
 	line(`gt=%s; ( %s ) && mkdir -p "$gt" && mkfifo "$gt/in" || exit 70`, shellword.Quote(paths.CodexPoint()),

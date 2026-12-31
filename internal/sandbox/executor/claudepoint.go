@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -20,12 +21,12 @@ import (
 // itself in the box the launch gets, under the environment, settings and model
 // its run has, those its start brings among them ([claudePointSettings]). So the
 // engine keeps no window of any model, and one released after this build is
-// answered like any other. Two control requests on
-// stream-json's stdin, in one start that sends no message: `get_context_usage`
-// states the point, `get_settings` the merged settings. Measured on 2.1.310,
-// 2.1.322, 2.1.330 and 2.1.354: 0.3 to 0.6 s, nothing paid, no session written,
-// no hook or MCP server started. A run whose compaction is off never compacts,
-// refused or not: it ends itself as out of context (the same releases).
+// answered like any other. Two control requests on stream-json's stdin, in one
+// start that sends no message: `get_context_usage` states the point,
+// `get_settings` the merged settings. Measured on 2.1.310, 2.1.322, 2.1.330 and
+// 2.1.354: 0.3 to 0.6 s, nothing paid, no session written, no hook or MCP server
+// started. A run whose compaction is off never compacts, refused or not: it ends
+// itself as out of context (the same releases).
 
 // claudePointWait bounds the question, in the box as well ([sandbox.BoundedInBox]): it
 // is one start of the harness, as the read [harnessVersionWait] bounds is. A
@@ -51,6 +52,22 @@ const claudePointMoved = "moved "
 // again, up to 40,000 characters at a 1,000,000-token window, or 100,000 where
 // a listing budget is served.
 const claudeBoxBytes = 40_000
+
+// claudeWindowAhead is more of the question's environment ([claudeToAsk]): telemetry off, so that
+// Claude Code says which window A SESSION GOES BY FROM ITS FIRST MESSAGE ON where that is a smaller one
+// than it states before (`autoWindowAhead`: 400,000 of a current model's 1,000,000 tokens).
+//
+// WHERE A RUN'S TELEMETRY IS ON, ANTHROPIC'S SERVICE HAS THAT WINDOW ON BY ACCOUNT, and tells a Claude Code
+// that has just started a moment too late for the question (measured on 2.1.358). So the smaller one is the
+// point whichever the run goes by, and a session between the two is told its task again though it may go on
+// whole: on the larger window, or already past the smaller as it is taken up.
+const claudeWindowAhead = `"DISABLE_TELEMETRY":"1"`
+
+// claudeWindowUnsaid reports whether release goes by that smaller window and does not say so ahead
+// (measured on each release there is from 2.1.333 to 2.1.340).
+func claudeWindowUnsaid(release string) bool {
+	return release != "" && releaseAtLeast(release, "2.1.334") && !releaseAtLeast(release, "2.1.339")
+}
 
 // The question's two requests, by the ids their answers name.
 const (
@@ -96,11 +113,13 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 		return pointMarked(sandbox.PointUnread, fmt.Sprintf("the box's Claude Code did not say where it compacts: "+
 			"it exited %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))), nil
 	}
-	said, _ := shellword.LoginSaid(res.Stdout)
+	out, _ := shellword.LoginSaid(res.Stdout)
+	said := claudePointSaidOf(out)
+	said.release = cmp.Or(ask.Release, said.release)
 	// AN AGENT'S DEFINITION THE QUESTION MAY NOT HAVE FOUND: the seat's, which the box has once the run starts, and,
 	// for one asked apart, the workspace's. It says where the session compacts only where the launch names no model.
-	point := claudePointOf(said, ask.Model == "" && (apart || claudeKeepsAnAgent(ask.Memory)))
-	point.Release = ask.Release
+	point := said.point(ask.Model == "" && (apart || claudeKeepsAnAgent(ask.Memory)))
+	point.Release = said.release
 	return point, nil
 }
 
@@ -168,7 +187,8 @@ func claudeSettingsOver(under, over map[string]json.RawMessage) {
 // claudePointScript is the question: the harness started as a launch starts it
 // ([claudeHome], [unrequestedSwitches]) on the launch's model, and asked
 // ([claudeToAsk]): where its run starts, in the workspace, or, where apart, in the
-// question's own directory ([Paths.ClaudePointStart]).
+// question's own directory ([Paths.ClaudePointStart]). The box's release is asked for
+// where the launch has none.
 func claudePointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk, apart bool) (string, error) {
 	switches, err := unrequestedSwitches(ctx, ClaudeCode{}, paths)
 	if err != nil {
@@ -178,34 +198,42 @@ func claudePointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk, a
 	request := func(id, subtype string) string {
 		return q(`{"type":"control_request","request_id":"` + id + `","request":{"subtype":"` + subtype + `"}}`)
 	}
-	enter := ""
+	enter, release := "", ""
 	if at := q(paths.ClaudePointStart()); apart {
 		enter = "trap " + q("rm -rf -- "+at) + " EXIT; cd -- " + at + " || exit 1\n"
 	}
+	if ask.Release == "" {
+		release = pointReleaseShell(ClaudeCode{}.VersionCommand()) + "\n"
+	}
 	return fmt.Sprintf(`PATH=%s:"$PATH"; export PATH
 %s%s%s
-%sfor n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
+%s%sfor n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
 printf '%%s\n' %s %s | %s
 `,
-		q(paths.BinDir()), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches, claudeHome(paths, false), enter,
+		q(paths.BinDir()), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches, claudeHome(paths, false), enter, release,
 		strings.Join(claudePointMoves, " "), claudePointMoved,
 		request(claudeUsageAsk, "get_context_usage"), request(claudeSettingsAsk, "get_settings"),
-		claudeToAsk(ask.Model)), nil
+		claudeToAsk(ask.Model, claudeWindowAhead)), nil
 }
 
 // claudeToAsk is the harness started to be asked something of itself by control requests on
 // its stdin, on model, none where it is "": its own flags keep it to the question, with no
 // hook, no server, no tool and no session kept, the run's own addresses (`claddr`,
 // [claudeAddresses]), and the retention sweep held off as every run holds it
-// ([claudeRetentionDays]), since it reads the directory the session is in.
-func claudeToAsk(model string) string {
+// ([claudeRetentionDays]), since it reads the directory the session is in. env is more of its
+// environment, members of a JSON object, "" for none.
+func claudeToAsk(model, env string) string {
 	q := shellword.Quote
-	named := ""
+	named, after := "", ""
 	if model != "" {
 		named = " --model " + q(model)
 	}
+	if env != "" {
+		after = ","
+	}
 	return `claude -p --input-format stream-json --output-format stream-json --verbose --settings ` +
-		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true,"env":{`, claudeRetentionDays)) + `"$(claddr '')"` + q("}}") +
+		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true,"env":{`, claudeRetentionDays)) +
+		`"$(claddr '` + after + `')"` + q(env+"}}") +
 		` --strict-mcp-config --no-session-persistence --tools '' --system-prompt crewlet` + named
 }
 
@@ -217,8 +245,7 @@ type claudeControlLine struct {
 	Response struct {
 		RequestID string `json:"request_id"`
 		Response  struct {
-			Threshold *int64 `json:"autoCompactThreshold"`
-			On        *bool  `json:"isAutoCompactEnabled"`
+			claudeContextUsage
 			Effective *struct {
 				Env   map[string]json.RawMessage `json:"env"`
 				Agent string                     `json:"agent"`
@@ -227,34 +254,75 @@ type claudeControlLine struct {
 	} `json:"response"`
 }
 
-// claudePointOf is the point the question's answer, out, states: none where one
-// of [claudePointMoves] is set, where either request went unanswered or its answer
-// lacks what is read of it, or where the session runs as an agent whose own model
-// decides and whose definition it may not have found (unfound); Never where
-// compaction is off; else the threshold. The settings can hold a credential, so
-// nothing of them is quoted.
+// claudeContextUsage is what the usage's answer states of compaction: whether it is on, where it compacts in
+// which window, and the one the session goes by later, if that is another ([claudeWindowAhead]).
+type claudeContextUsage struct {
+	On        *bool  `json:"isAutoCompactEnabled"`
+	Threshold *int64 `json:"autoCompactThreshold"`
+	Window    *int64 `json:"maxTokens"`
+	Ahead     *int64 `json:"autoWindowAhead"`
+}
+
+// point is the lower of the points u states: its threshold, or one as far below the window ahead as that is
+// below the window u states it in; 0 where u does not say.
+func (u claudeContextUsage) point() int64 {
+	switch {
+	case u.Threshold == nil, u.Ahead != nil && u.Window == nil:
+		return 0
+	case u.Ahead == nil:
+		return *u.Threshold
+	}
+	return *u.Threshold - max(0, *u.Window-*u.Ahead)
+}
+
+// claudePointSaid is what the question printed: each answer by the id of its request, the variable of
+// [claudePointMoves] the run's environment sets, and the box's release where that was asked.
+type claudePointSaid struct {
+	answered       map[string]claudeControlLine
+	moved, release string
+}
+
+// claudePointSaidOf reads out, the question's output: what is none of its lines is passed over.
+func claudePointSaidOf(out string) claudePointSaid {
+	said := claudePointSaid{answered: map[string]claudeControlLine{}}
+	for line := range strings.Lines(out) {
+		line = strings.TrimSpace(line)
+		if name, ok := strings.CutPrefix(line, claudePointMoved); ok {
+			said.moved = cmp.Or(said.moved, name)
+			continue
+		}
+		if release, ok := strings.CutPrefix(line, pointRelease); ok {
+			said.release = releaseOf(release)
+			continue
+		}
+		var answer claudeControlLine
+		if json.Unmarshal([]byte(line), &answer) == nil && answer.Type == "control_response" {
+			said.answered[answer.Response.RequestID] = answer
+		}
+	}
+	return said
+}
+
+// point is the point s states: none where one of [claudePointMoves] is set, where
+// either request went unanswered or its answer lacks what is read of it, where the
+// session runs as an agent whose own model decides and whose definition it may not
+// have found (unfound), or on a release that leaves its window unsaid
+// ([claudeWindowUnsaid]); Never where compaction is off; else the threshold. The
+// settings can hold a credential, so nothing of them is quoted.
 //
 // A FLOOR ON TWO OLDER MODELS: where `autocompactSource` is `auto` (2.1.358:
 // Sonnet 4.5 and Haiku 4.5 alone) Claude Code goes by no count and compacts once
 // its provider refuses the prompt, which the box cannot say. A session past the
 // threshold is then told its task again though it goes on whole.
-func claudePointOf(out string, unfound bool) sandbox.BoxPoint {
+func (s claudePointSaid) point(unfound bool) sandbox.BoxPoint {
 	moved := func(name, where string) sandbox.BoxPoint {
 		return pointMarked(sandbox.PointSettings, name+" is set in "+where+", which moves where Claude Code "+
 			"compacts and not the point it states")
 	}
-	answered := map[string]claudeControlLine{}
-	for line := range strings.Lines(out) {
-		line = strings.TrimSpace(line)
-		if name, ok := strings.CutPrefix(line, claudePointMoved); ok {
-			return moved(name, "the run's environment")
-		}
-		var said claudeControlLine
-		if json.Unmarshal([]byte(line), &said) == nil && said.Type == "control_response" {
-			answered[said.Response.RequestID] = said
-		}
+	if s.moved != "" {
+		return moved(s.moved, "the run's environment")
 	}
-	usage, settings := answered[claudeUsageAsk].Response.Response, answered[claudeSettingsAsk].Response.Response
+	usage, settings := s.answered[claudeUsageAsk].Response.Response, s.answered[claudeSettingsAsk].Response.Response
 	if settings.Effective == nil {
 		return pointMarked(sandbox.PointUnread, "the box's Claude Code did not answer which settings it runs under")
 	}
@@ -268,11 +336,14 @@ func claudePointOf(out string, unfound bool) sandbox.BoxPoint {
 		return pointMarked(sandbox.PointUnread, "the box's Claude Code did not answer where it compacts")
 	case !*usage.On:
 		return sandbox.BoxPoint{Never: true, BoxBytes: claudeBoxBytes}
+	case claudeWindowUnsaid(s.release):
+		return pointMarked(sandbox.PointRelease, fmt.Sprintf("the box runs Claude Code %s, which compacts a session on a large "+
+			"window sooner than it states before the session's first message", s.release))
 	case settings.Effective.Agent != "" && unfound:
 		return pointMarked(sandbox.PointSettings, "the session runs as an agent its settings name, whose own model decides where "+
 			"it compacts, and which the box may hold only once the run starts")
-	case usage.Threshold == nil || *usage.Threshold <= 0:
+	case usage.point() <= 0:
 		return pointMarked(sandbox.PointUnread, "the box's Claude Code compacts, and did not say where")
 	}
-	return sandbox.BoxPoint{Tokens: *usage.Threshold, BoxBytes: claudeBoxBytes}
+	return sandbox.BoxPoint{Tokens: usage.point(), BoxBytes: claudeBoxBytes}
 }
