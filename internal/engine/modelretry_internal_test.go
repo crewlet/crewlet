@@ -50,7 +50,9 @@ func limitReport(at time.Time) string {
 	return "Usage limit reached · resets " + at.UTC().Add(3*time.Hour).Format("3pm") + " (UTC)"
 }
 
-var person = iam.Actor{Name: "jane-doe", Kind: iam.ActorHuman, OperatorID: "session-1"}
+// person acts through a token of a node's file: the engines here have no rows to say
+// whether a session stands.
+var person = iam.Actor{Name: "jane-doe", Kind: iam.ActorHuman, OperatorID: iam.TokenLoginPrefix + "jane"}
 
 // A RETRY CLEARS EVERY NODE'S SIT-OUT, FOR THE REPORTS BEFORE IT AND NONE AFTER.
 // A clear through one node reaches every node's own memory of the limit; a

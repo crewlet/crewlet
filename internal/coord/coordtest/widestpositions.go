@@ -999,7 +999,7 @@ func widestSignIn() coord.OAuthSignIn {
 		Detail: escaped(coord.MaxGrantWords), StartedAt: fleetAt(widestAt).Started(),
 		ExpiresAt: fleetAt(widestAt).DeadlineIn(time.Hour),
 		Sealed:    plain(coord.MaxOAuthSealedBytes), By: plain(coord.MaxActorBytes), ByKind: iam.ActorOperator,
-		OperatorID: plain(coord.MaxActorBytes)}
+		OperatorID: plain(coord.MaxActorBytes), Credential: plain(coord.MaxActorBytes)}
 }
 
 // widestPositionsCases hold every backend to each positions family's widest

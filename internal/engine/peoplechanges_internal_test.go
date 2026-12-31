@@ -40,17 +40,24 @@ func newDirectoryOfTwo(t *testing.T) *directoryOfTwo {
 	d.admin, d.proof = d.enrol("dana.founder", founderSeat, iam.GrantAdmin)
 	d.colleague, d.password = d.enrol("priya.shah", colleagueSeat)
 	d.signIn()
+	d.mintToken()
+	return d
+}
+
+// mintToken has the colleague mint a machine token of theirs, d.token from here on.
+func (d *directoryOfTwo) mintToken() string {
+	d.t.Helper()
 	secret, err := credential.NewTokenSecret()
 	d.must("make a token", err)
 	d.token = uuid.Must(uuid.NewV7()).String()
 	// MINTED BY ITS OWNER, the one a person's token is made by.
 	owner := iam.Principal{ID: uuid.MustParse(d.colleague), Kind: iam.KindPerson, Login: "priya.shah",
 		Seat: colleagueSeat, Stage: iam.StageActive}
-	_, err = d.node.IAMWriter().As(owner).MintToken(t.Context(), iamdomain.TokenMint{PersonID: d.colleague, ID: d.token,
+	_, err = d.node.IAMWriter().As(owner).MintToken(d.t.Context(), iamdomain.TokenMint{PersonID: d.colleague, ID: d.token,
 		Verifier: credential.TokenVerifier(d.token, secret), Lifetime: credential.DefaultTokenLifetime,
 		OpID: caseOp(), Reason: "a case"})
 	d.must("mint the colleague's token", err)
-	return d
+	return d.token
 }
 
 // signIn opens the administrator a session, the one every later ask is made under.
