@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -163,7 +164,7 @@ func TestTheHealthAlarmsCountAKindOnTwoLogsOnce(t *testing.T) {
 		generation := r.state.Domain(name).runner.Committed().Generation
 		ahead := coord.TrimFloor{Domain: name, Generation: generation + 1,
 			RemovedFrom: r.state.Domain(name).runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-b"}
-		if err := r.fleet.PutFloor(ctx, ahead); err != nil {
+		if err := coordtest.SetFloor(ctx, r.fleet, ahead); err != nil {
 			t.Fatalf("publish a floor ahead of this node on %s: %v", name, err)
 		}
 	}
