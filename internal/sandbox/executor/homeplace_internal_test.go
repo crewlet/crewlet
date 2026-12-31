@@ -1297,9 +1297,10 @@ func TestWhatChangedAfterTheRunDiedIsKept(t *testing.T) {
 	}
 }
 
-// A FILE SET ASIDE IS FOR ITS OWNER ALONE TO READ, however open the one it was, each way one is.
+// A FILE SET ASIDE IS FOR ITS OWNER ALONE TO READ, however open the one it was, each way one is, and a second name the
+// same file has elsewhere keeps its mode.
 //
-// Mutations, each red: close it on no one of those ways.
+// Mutations, each red: close it on no one of those ways; close the file itself whatever names it has.
 func TestAFileSetAsideIsItsOwnersAlone(t *testing.T) {
 	t.Parallel()
 	const later = "the person's, later\n"
@@ -1360,21 +1361,33 @@ func TestAFileSetAsideIsItsOwnersAlone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			underEveryShell(t, func(t *testing.T, argv []string) {
-				h := newPlacedHome(t, argv, c.layout)
-				h.aged()
-				c.does(h)
-				for _, at := range []string{h.held, h.live, h.live + heldAside} {
-					if is, err := os.Lstat(at); err == nil && is.Mode().IsRegular() {
-						h.do(os.Chmod(at, 0o644)) //nolint:gosec // the mode the case is about
+				for _, twice := range []bool{false, true} {
+					h := newPlacedHome(t, argv, c.layout)
+					h.aged()
+					c.does(h)
+					second := t.TempDir() + "/second"
+					for _, at := range []string{h.held, h.live, h.live + heldAside} {
+						if is, err := os.Lstat(at); err == nil && is.Mode().IsRegular() {
+							h.do(os.Chmod(at, 0o644)) //nolint:gosec // the mode the case is about
+							if twice && readAt(at) == c.kept {
+								_ = os.Remove(second)
+								h.do(os.Link(at, second))
+							}
+						}
 					}
-				}
-				said, kept := h.over(true), h.kept()
-				at := kept[c.kept]
-				if at == "" || !strings.Contains(said, at) {
-					t.Fatalf("kept is %q, want %q kept and named; said %q", kept, c.kept, said)
-				}
-				if is, err := os.Stat(at); err != nil || is.Mode().Perm() != 0o600 {
-					t.Errorf("%s has the mode %v (%v), want it its owner's alone", at, is.Mode(), err)
+					said, kept := h.over(true), h.kept()
+					at := kept[c.kept]
+					if at == "" || !strings.Contains(said, at) {
+						t.Fatalf("kept is %q, want %q kept and named; said %q", kept, c.kept, said)
+					}
+					if is, err := os.Stat(at); err != nil || is.Mode().Perm() != 0o600 {
+						t.Errorf("%s has the mode %v (%v), want it its owner's alone", at, is.Mode(), err)
+					}
+					stands, _ := os.Stat(h.live)
+					// A piece is written over where it stands, so its other name is the home's file still.
+					if is, err := os.Stat(second); twice && (err != nil || is.Mode().Perm() != 0o644) && !os.SameFile(is, stands) {
+						t.Errorf("the second name of the file set aside is %v (%v), want its mode kept; said %q", is, err, said)
+					}
 				}
 			})
 		})

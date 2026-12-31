@@ -134,16 +134,19 @@ const homeWhere = `hwhere() { dirup "$1"; while [ ! -e "$dru" ] && [ ! -L "$dru"
 //     looked at, 1 where it is another's; PATH "" is the one hwhere just found no place for.
 //   - `hkept PATH` sets hqk to a name beside PATH that nothing had ([heldAside]), taken by an
 //     empty file, so that nobody else is given it, where one can be made.
-//   - `hlone FILE` closes FILE, set aside, to all but its owner: it can hold what a run wrote there.
-//     A link or a directory stays as it is; the hold's own copy, which may yet go back, is closed only
-//     once moved (hown), and stays open where an end is killed between the two: no record names it.
+//   - `hlone FILE` closes FILE, set aside, to all but its owner, since it can hold what a run wrote there: a copy
+//     of it where it has a second name, which keeps its mode. A link or a directory stays as it is; the hold's own
+//     copy, which may yet go back, is closed only once moved (hown): killed between the two, it stays open unnamed.
 //   - `hplace` records the place of "$l", held at "$h" ([heldPlace]), setting hwa, hwk and
 //     hwt to its lines, and hwd where it is a link leading nowhere. A path no line can hold is
 //     refused first (`hone`). A link another run takes away as it is read is looked at again.
 const homePlaces = dirUp + homeWhere + homeVia + `hstill() { if [ -n "$1" ]; then hwhere "$1"; [ "$hwp" != "$1" ] || return 0; fi; ` +
 	`[ -n "$hwp" ] || [ ! -d "$hnd" ] || return 2; return 1; }; ` +
 	`hhas() { [ -e "$1" ] || [ -L "$1" ]; }; hkept() { hqk=$1` + heldAside + ` hqn=0; ` +
-	`while hhas "$hqk" || { ! ( set -C; printf '' > "$hqk" ) 2> /dev/null && hhas "$hqk"; }; do hqn=$((hqn+1)); hqk=$1` + heldAside + `.$hqn; done; }; hlone() { [ ! -f "$1" ] || [ -L "$1" ] || chmod go= "$1" 2> /dev/null || :; }; ` +
+	`while hhas "$hqk" || { ! ( set -C; printf '' > "$hqk" ) 2> /dev/null && hhas "$hqk"; }; do hqn=$((hqn+1)); hqk=$1` + heldAside + `.$hqn; done; }; ` +
+	`hlone() { [ -f "$1" ] && [ ! -L "$1" ] || return 0; hlm=$(ls -ldn -- "$1" 2> /dev/null) || hlm=; hlm=${hlm#* }; hlm=${hlm#"${hlm%%[! ]*}"}; ` +
+	`case ${hlm%% *} in ''|1|*[!0-9]*) ;; *) ( umask 077; rm -f "$1.new"; cp "$1" "$1.new" && touch -c -r "$1" "$1.new" && mv -f "$1.new" "$1" ) 2> /dev/null && return 0; ` +
+	`rm -f "$1.new";; esac; chmod go= "$1" 2> /dev/null || :; }; ` +
 	`hone() { case $1 in *"$hnl"*"$hnl"*) echo "crewlet: a file was not held: its path, or where that leads, holds a line break, so it cannot be held there. ` +
 	`Give it a name without one: $l" >&2; exit 1;; esac; }; ` +
 	`hplace() { hnl=$(printf '\n.'); hnl=${hnl%.}; hone "$l$hnl"; hwhere "$l"; hone "$(cd -P "$hnd" 2> /dev/null && pwd -P; echo .)"; hwa=$hwp hwk= hwt=$hwp hwd=; ` +
