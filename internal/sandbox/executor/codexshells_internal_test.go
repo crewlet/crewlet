@@ -43,9 +43,16 @@ func codexPackedRollout(t *testing.T, name string) [][]byte {
 }
 
 // codexShellsAdded is what a Codex run's script adds to its stream for its
-// shells ([codexShells]), its session sid's rollout main and its sub-agents'
-// rollouts children in its home, the script's awk being awk.
+// shells ([codexShells]), over the rollouts of [codexAdded].
 func codexShellsAdded(t *testing.T, awk boxAwk, sid string, main [][]byte, children ...[][]byte) []byte {
+	t.Helper()
+	return codexAdded(t, awk, codexShells, sid, main, children...)
+}
+
+// codexAdded is what part of a Codex run's script adds to its stream, its
+// session sid's rollout main and its sub-agents' rollouts children in its
+// home, the script's awk being awk.
+func codexAdded(t *testing.T, awk boxAwk, part func(Paths) string, sid string, main [][]byte, children ...[][]byte) []byte {
 	t.Helper()
 	dir := "/.codex/sessions/2026/12/16/"
 	files := map[string]string{dir + "rollout-2026-12-16T22-19-32-" + sid + ".jsonl": string(bytes.Join(main, nil))}
@@ -62,7 +69,7 @@ func codexShellsAdded(t *testing.T, awk boxAwk, sid string, main [][]byte, child
 		t.Fatal(err)
 	}
 	r := p.Home + dir + "rollout-2026-12-16T22-19-32-" + sid + ".jsonl"
-	return runSh(t, awk.with(unreadRecordShell+codexNamed+codexOwn+"sid="+sid+"\nbefore=0\nr="+r+"\n"+codexShells(p)))
+	return runSh(t, awk.with(unreadRecordShell+codexNamed+codexOwn+"sid="+sid+"\nbefore=0\nr="+r+"\n"+part(p)))
 }
 
 // codexShellFinished is rollout with its shell's end (exit -1, after the last

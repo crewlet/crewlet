@@ -43,7 +43,11 @@ func TestWhatIsDerivedFollowsTheRing(t *testing.T) {
 	if times != 1 {
 		t.Errorf("an unchanged ring was derived from %d times, want once", times)
 	}
+	before := derived.Version()
 	live.Replace(ring{active: "k2"})
+	if _, version := live.Ring(); derived.Version() != version || version == before {
+		t.Errorf("the ring's version went from %d to %d, and what is derived from it says %d", before, version, derived.Version())
+	}
 	for range 3 {
 		if got := derived.Get(); got != "derived of k2" {
 			t.Fatalf("after the ring moved to k2 it works with %q", got)

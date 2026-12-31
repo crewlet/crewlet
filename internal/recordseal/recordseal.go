@@ -323,6 +323,10 @@ func (v *Verifier) Open(framed []byte) ([]byte, Verdict) {
 	return body, Verified
 }
 
+// Version is that of the keyring this verifier goes by ([keyring.Source.Ring]).
+// Once it is another one, what was [KeyUnknown] may open.
+func (v *Verifier) Version() uint64 { return v.keys.Version() }
+
 // KeyIDs is every id this verifier holds, sorted, for the log line that says
 // why a record was retained.
 func (v *Verifier) KeyIDs() []string { return slices.Sorted(maps.Keys(v.keys.Get())) }

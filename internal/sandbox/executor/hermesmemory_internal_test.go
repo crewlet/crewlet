@@ -164,9 +164,9 @@ func TestHermesNamesASkillAsItsFrontmatterDoes(t *testing.T) {
 func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 	t.Parallel()
 	skill := sandbox.Skill{Name: "deploy", Description: "how to deploy", Body: "Run make deploy.\n"}
-	installed, err := hermesInstalls(sandbox.RunRequest{Skills: []sandbox.Skill{skill}})
+	installed, err := skillInstalls(hermesSkillsDir)(sandbox.RunRequest{Skills: []sandbox.Skill{skill}})
 	if err != nil || len(installed) != 1 {
-		t.Fatalf("hermesInstalls = %v, %v", keysOf(installed), err)
+		t.Fatalf("skillInstalls = %v, %v", keysOf(installed), err)
 	}
 	dir := path.Join(hermesSkillsDir, skill.Listed())
 	t.Run("installed", func(t *testing.T) {
@@ -215,9 +215,9 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		large := sandbox.Skill{Name: "large", Description: "a long one",
 			Body: strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1)}
 		req := sandbox.RunRequest{Skills: []sandbox.Skill{large}, Memory: &sandbox.HarnessMemory{}}
-		files, err := hermesInstalls(req)
+		files, err := skillInstalls(hermesSkillsDir)(req)
 		if err != nil || len(files) != 1 {
-			t.Fatalf("hermesInstalls = %v, %v", keysOf(files), err)
+			t.Fatalf("skillInstalls = %v, %v", keysOf(files), err)
 		}
 		writeHermesSkills(t, box, large)
 		if _, err = r.restoreMemory(ctx, box, paths, req, noSetup); err != nil {

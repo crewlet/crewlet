@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -213,5 +214,8 @@ func (a *codexAsked) uncounted(thread, model string, memory bool) bool {
 	return twice || memory && (unlogged || a.unanswered(thread, model))
 }
 
-// codexKeepsMemory reports whether this build has Codex keep its own memory.
-func codexKeepsMemory() bool { return harnessMemory[CodexName].State == memoryOn }
+// codexKeepsMemory reports whether this build has Codex keep its own memory: whether its launch
+// leaves the feature on, whatever else of the harness's is the seat's.
+func codexKeepsMemory() bool {
+	return !slices.ContainsFunc(harnessMemory[CodexName].Pins, func(p memoryPin) bool { return p.Off })
+}

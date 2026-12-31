@@ -96,7 +96,7 @@ type rig struct {
 	// path below the home, holding each of ownWords, for a harness whose folder is the seat's
 	// ([fact.bringsWhatItWrote]); ownLinks each directory of theirs an installer leaves as a link,
 	// and where it leads, below the home both; ownFault the setting among them for which the
-	// harness would read none of its file.
+	// harness would read none of its file, or the file, for which it would read none of its kind.
 	ownFiles map[string]string
 	ownWords []string
 	ownLinks map[string]string
@@ -255,6 +255,17 @@ var rigs = map[string]rig{
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
 		ownSettings: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n" + ownTOML +
 			"\n[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
+		ownFiles: map[string]string{".codex/AGENTS.md": ownRule + "\n",
+			".codex/agents/" + ownAgent + ".toml":                "name = \"" + ownAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
+			".codex/skills/" + ownSkill + "/SKILL.md":            "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".codex/rules/default.rules":                         `prefix_rule(pattern=["touch", "own"], decision="forbidden")` + "\n",
+			".codex/rules/faulty.rules":                          "prefix_rule(\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md":        "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"workspace/AGENTS.md":                                workRule + "\n",
+			"workspace/.codex/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n"},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workSkill},
+		ownLinks: map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFault: executorkeep.LeftOut{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true},
 		// Its own provider at another address, not one of a config's: to any but its
 		// own it hands no web search, which its listed models call as `web.run`.
 		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},

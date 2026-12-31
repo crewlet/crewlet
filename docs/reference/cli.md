@@ -1447,7 +1447,7 @@ backup needs and how much is free, and nothing of the backup is kept. Refusals
 caused by the fleet's state print the node's hint:
 
 - `409 record_unreadable`: a log the backup replays holds a newer build's record; take it from a node running that build.
-- `409 record_unverified`: a record signed under a key this node does not hold; add the key to its `secrets.keys` and restart, or take it from a node that holds it.
+- `409 record_unverified`: a record signed under one of the fleet's keys that this node can't open. Take the backup from another node; this one's warning `fleet_key_shut` names the key that its `secrets.keys` needs.
 - `409 log_recreated`: this node's copy is keyed to a log since recreated; take it once the node has re-keyed, or from one that has.
 - `503 log_gap`, `503 objects_moved` or `503 objects_unreachable`: take it again.
   The node's `Retry-After` is one second for `log_gap`, since the next copy

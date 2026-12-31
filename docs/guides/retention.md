@@ -1311,7 +1311,7 @@ A reanchor that skips records another way, on rows that weren't replaced, asks t
 
 A record can also land while the verb runs, from a node that hadn't read of the reanchor yet. The verb's own record lands only as the next one after what the verb has read. If a record that it would give up landed first, it commits nothing and names that one, with `-discard` too, and the node that wrote it goes on. Stop that node, then re-run the verb without the flag: it names all that it would give up. Or keep those records by giving this node a snapshot of that node's rows.
 
-If one of those records can't be read, the verb refuses with `-discard` as well: it doesn't give up what it can't name. For a record signed under a key this node doesn't hold, it names the record and the key: add that key to the node's `secrets.keys`, restart it and re-run.
+If one of those records can't be read, the verb refuses with `-discard` as well: it doesn't give up what it can't name. For a record signed under a key this node can't open, it names the record and the key, and the node's warning `fleet_key_shut` names the one that its `secrets.keys` needs: add that, restart the node and re-run.
 
 ### A log that ends before what this node had read
 
