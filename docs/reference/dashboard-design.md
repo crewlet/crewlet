@@ -4976,11 +4976,14 @@ the row, in that path's own word, never one a request chose. Drawn as: `api`
 the node's engine stopped. The credential's peek says what the word means. These
 five are all the listing can carry; any other is said as one this build does
 not know, never guessed.
-Three tiles count the credentials, the names **read by nothing** (no field in
+Two tiles count the credentials and the names **read by nothing** (no field in
 the active configuration points at them: a forgotten `${VAR}` or an unneeded
 credential; every name, on a node with no company configured yet; not known,
 never 0, when the reference check did not answer; and Settings' Secrets widget
-on Home counts them alike) and the distinct key ids. The peek says each
+on Home counts them alike). The third says how old the **encryption key** is and
+when it renews itself, with **Renew**, whose dialog says what a new key doesn't
+do (it shuts nobody out) and links what does. A new key that waits for a node
+leads the page, naming each such node and what it needs. The peek says each
 property once: its header carries the name,
 **Where it came from** carries Source, Key id, Set by and Updated.
 **It never asks for a value**: no reveal, and a rotation asks for the new

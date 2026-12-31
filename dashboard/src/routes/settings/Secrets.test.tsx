@@ -25,10 +25,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { CredentialPeek, provenance, Secrets, sourceWords } from "./Secrets.tsx";
+import { FLEET_POLL_MS, UNDER_WAY_POLL_MS } from "./useFleet.ts";
 import type { ReactElement } from "react";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
+import { fmtDateCompact } from "~/lib/format.ts";
 import { afterMicrotasks, eventually } from "~/test/settle.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 
@@ -118,6 +120,7 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 // THE BROWSER'S OWN SESSION and nothing else: the cookie rides a same-origin
@@ -1065,4 +1068,114 @@ test("a removal the company did not stop reading says so, and the dialog stays",
   expect(screen.getByText("The engine refused this (internal_error).")).toBeDefined();
   expect(screen.queryByText("internal_error")).toBeNull();
   expect(screen.getByRole("dialog", { name: "Remove GITHUB_TOKEN" })).toBeDefined();
+});
+
+// THE KEY THAT EVERYTHING IS SEALED UNDER: how old it is, when the next one comes, and one now for whoever asks.
+describe("the encryption key", () => {
+  const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const stands = (over: object = {}) => ({
+    in_use_since: at(-12.5),
+    due_at: at(77.5),
+    next: null,
+    ...over,
+  });
+  /** The page over an engine whose key stands like that, and what a press on Renew is answered. */
+  function open(key: { is: object }, renews: () => Response = () => ok(key.is)) {
+    const asked: string[] = [];
+    stubLoaded((path, init) => {
+      if (path === "/secrets") return ok({ ...body, renewal: key.is });
+      if (path !== "/secrets/rekey") return null;
+      asked.push(init?.method ?? "GET");
+      return renews();
+    });
+    render(<Secrets />);
+    return asked;
+  }
+  const tile = async () =>
+    (await screen.findByText("Encryption key")).closest<HTMLElement>(".crewlet-statcard")!;
+  async function renew() {
+    fireEvent.click(within(await tile()).getByRole("button", { name: "Renew" }));
+    const dialog = await screen.findByRole("dialog", { name: "Renew the encryption key?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Renew" }));
+    return dialog;
+  }
+
+  // Mutations: say when the key came into use for when the next one comes; go on naming a day that is past.
+  test("it says how old it is and when the next one comes by itself", async () => {
+    const is = stands();
+    open({ is });
+    const said = (await tile()).textContent;
+    expect(said).toContain("12days old");
+    expect(said).toContain(`renews itself on ${fmtDateCompact(is.due_at, Date.now())}`);
+    cleanup();
+    open({ is: stands({ due_at: at(-0.001) }) });
+    expect((await tile()).textContent).toContain("a new one is due");
+  });
+
+  // WHOEVER FEARS THAT SOMEBODY HAS A KEY presses this first, so the dialog says that it isn't enough, and where it
+  // is said what is. Mutations: renew on the first press; keep the page as it was read before.
+  test("one is made for whoever asks, once they know what it does and what it doesn't", async () => {
+    const key = { is: stands() as object };
+    const asked = open(key, () => {
+      key.is = stands({ in_use_since: at(0), due_at: at(90) });
+      return ok(key.is);
+    });
+    fireEvent.click(within(await tile()).getByRole("button", { name: "Renew" }));
+    const dialog = await screen.findByRole("dialog", { name: "Renew the encryption key?" });
+    expect(asked).toEqual([]);
+    expect(dialog.textContent).toContain("nobody is signed out");
+    expect(
+      within(dialog)
+        .getByRole("link", { name: /What to do then/ })
+        .getAttribute("href"),
+    ).toMatch(/concepts\/secret-store\/#where-somebody-else-may-have-a-key$/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Renew" }));
+    await eventually(async () => expect((await tile()).textContent).toContain("<1day old"));
+    expect(asked).toEqual(["POST"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  const saysNothing = { node: "node-b", needs: [] };
+  const lacksOne = { node: "node-c", needs: ["k2"] };
+
+  // Mutation: name the nodes without what they need.
+  test("one that waits says for whom, and what each of them needs", async () => {
+    open({ is: stands({ next: { waits_for: [saysNothing, lacksOne] } }) });
+    const note = await screen.findByText("A new encryption key waits for 2 nodes");
+    const said = note.closest<HTMLElement>('[role="status"]')!.textContent;
+    expect(said).toContain("node-b hasn’t said yet that it has the new key.");
+    expect(said).toContain("node-c needs the key “k2” in the secrets.keys of its file");
+    expect((await tile()).textContent).toContain("a new one is on its way");
+  });
+
+  // ONE IS IN USE WITHIN SECONDS, but where somebody has to change a file first it may wait for days.
+  //
+  // Mutations: read as often whatever it waits for; read it once only.
+  test("one that is on its way is read again until it is in use", async () => {
+    vi.useFakeTimers();
+    const says = () => document.body.textContent.includes("A new encryption key waits");
+    const inUseAfter = async (waits_for: object[], ms: number) => {
+      const key = { is: stands({ next: { waits_for } }) as object };
+      open(key);
+      await afterMicrotasks();
+      expect(says()).toBe(true);
+      key.is = stands({ in_use_since: at(0) });
+      await act(() => vi.advanceTimersByTimeAsync(ms - 1));
+      expect(says()).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      await afterMicrotasks();
+      expect(says()).toBe(false);
+      cleanup();
+    };
+    await inUseAfter([saysNothing], UNDER_WAY_POLL_MS);
+    await inUseAfter([saysNothing, lacksOne], FLEET_POLL_MS);
+  });
+
+  // Mutation: close the dialog whatever was answered.
+  test("a refusal is said in the engine's words, beside the button", async () => {
+    const message = "No key in this node's file opens the one in use.";
+    open({ is: stands() }, () => engineJson({ error: "fleet_key_shut", message }, 409));
+    const dialog = await renew();
+    expect(await within(dialog).findByText(message)).toBeDefined();
+  });
 });
