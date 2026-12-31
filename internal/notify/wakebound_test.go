@@ -155,9 +155,8 @@ func weighing(t *testing.T, part string, weight int) (notify.Inbound, func(notif
 // a word or two at the cut, since what is left out for nothing is read by nobody.
 //
 // Mutations: count the text's own bytes, or one copy of it, and a text past the bound is
-// whole; cut to three quarters of the bound, and much is left out for nothing; cut once and
-// not again, and what a fence makes longer is past it; cut at a byte, and a sign is broken
-// in two.
+// whole; cut to three quarters of the bound, and much is left out for nothing; cut at a
+// byte, and a sign is broken in two.
 func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 	for name, part := range texts {
 		t.Run(name, func(t *testing.T) {
@@ -198,25 +197,30 @@ func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 	}
 }
 
-// A TEXT IS CUT IN A FEW TRIES, however long its words are and whatever stands around it.
+// A TEXT IS CUT TO THE BOUND, IN A FEW TRIES, however far over it is, however long its words
+// are and whatever stands around it.
 // A try that is over is followed by one shorter than it came to, since a little less than it
 // was allowed falls back to the same space: a wake would be rendered over and over for the
 // letters of one word.
 //
-// Mutation: make the next try shorter than the last was allowed to be, and not than it came
-// to, and some wakes take more tries.
+// Mutations: keep the first try, and the text is past the bound; make the next try shorter
+// than the last was allowed to be, and not than it came to, and some wakes take more tries.
 func TestATextOfLongWordsIsCutInAFewTries(t *testing.T) {
 	b := provenance.NewBoundary()
 	n := notify.Inbound{Source: "tracker", Body: strings.Repeat(strings.Repeat("x", 240)+" ", 8<<10)}
 	for around := 0; around < 3*241; around += 40 {
 		renders := 0
-		notify.BoundText(n, func(n notify.Inbound) string {
+		text, prompt := notify.BoundText(n, func(n notify.Inbound) string {
 			renders++
 			return provenance.Label{}.Fence(b, n.Body) + strings.Repeat(".", around)
 		})
 		if renders > 3 {
 			t.Errorf("with %d bytes around it the wake was rendered %d times, want the whole, a first try and one more",
 				around, renders)
+		}
+		if weight := turnHolds(t, prompt, text); weight > notify.MaxWakeText {
+			t.Errorf("with %d bytes around it the cut text weighs %d, want at most %d", around, weight,
+				notify.MaxWakeText)
 		}
 	}
 }
