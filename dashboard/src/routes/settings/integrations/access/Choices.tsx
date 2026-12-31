@@ -16,6 +16,7 @@ import {
   Link,
   ListOverflow,
   Select,
+  Stack,
   Tag,
   type SelectOption,
 } from "@crewlethq/ui";
@@ -138,6 +139,15 @@ function ScopeUnavailable({ lane, want }: { lane: Lane; want: AccessDesired }) {
   );
 }
 
+/** The button that opens a choice's dialog, ringed as the kit rings a picker once the engine refused what it changes. */
+function Opener({ refused, children }: { refused?: boolean; children: ReactNode }) {
+  return (
+    <span className="agent-access-opener" data-refused={refused || undefined}>
+      {children}
+    </span>
+  );
+}
+
 /**
  * The choices themselves, a pair each: the words a column has for it, and the
  * control. A reader who may change nothing here reads what is chosen.
@@ -206,43 +216,51 @@ export function AccessChoices({
         )}
         {unread && !readOnly && !shut && <span className="agent-access-quiet">{unread}</span>}
         {editsPermissions && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            icon={<PencilGlyph size="sm" />}
-            label={`Edit ${seat.name}'s ${lane.name} permissions`}
-            title={permissionWords(lane, want.permissions)}
-            disabled={shut}
-            aria-describedby={refused("permissions")["aria-describedby"]}
-            onClick={onPermissions}
-          />
+          <Opener refused={refused("permissions").error}>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon={<PencilGlyph size="sm" />}
+              label={`Edit ${seat.name}'s ${lane.name} permissions`}
+              title={permissionWords(lane, want.permissions)}
+              disabled={shut}
+              aria-describedby={refused("permissions")["aria-describedby"]}
+              onClick={onPermissions}
+            />
+          </Opener>
         )}
       </span>,
     ]);
   if (scope)
     items.push([
       scope.noun,
-      <span key="scope" id={choiceId("scope")} className="agent-access-choice">
-        {!readOnly && !editsScope ? (
-          <ScopeUnavailable lane={lane} want={want} />
-        ) : (
-          <ScopeHeld lane={lane} want={want} />
-        )}
-        {/* CHANGED IN A DIALOG, as permissions are: a pencil where entries are
-            chosen, a plus where none is yet. */}
-        {editsScope && (
-          <IconButton
-            size="sm"
-            variant="ghost"
-            icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
-            label={`${held.length > 0 ? "Edit" : "Choose"} ${seat.name}'s ${lane.name} ${scope.noun.toLowerCase()}`}
-            disabled={shut}
-            aria-describedby={refused("scope")["aria-describedby"]}
-            onClick={onScope}
-          />
-        )}
+      // WHAT IS GONE HAS A LINE OF ITS OWN: beside the first name, a phone's
+      // line left the name two letters.
+      <Stack key="scope" gap={1}>
+        <span id={choiceId("scope")} className="agent-access-choice">
+          {!readOnly && !editsScope ? (
+            <ScopeUnavailable lane={lane} want={want} />
+          ) : (
+            <ScopeHeld lane={lane} want={want} />
+          )}
+          {/* CHANGED IN A DIALOG, as permissions are: a pencil where entries are
+              chosen, a plus where none is yet. */}
+          {editsScope && (
+            <Opener refused={refused("scope").error}>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                icon={held.length > 0 ? <PencilGlyph size="sm" /> : <PlusGlyph size="sm" />}
+                label={`${held.length > 0 ? "Edit" : "Choose"} ${seat.name}'s ${lane.name} ${scope.noun.toLowerCase()}`}
+                disabled={shut}
+                aria-describedby={refused("scope")["aria-describedby"]}
+                onClick={onScope}
+              />
+            </Opener>
+          )}
+        </span>
         {gone && <span className="agent-access-quiet">{gone}</span>}
-      </span>,
+      </Stack>,
     ]);
   if (!scopeOnly && lane.grants !== undefined)
     items.push([

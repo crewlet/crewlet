@@ -7,10 +7,11 @@
  * draws. A reader who never starts an artifact never downloads it, and the
  * first paint does not carry it (`TestTheDashboardFitsItsBudget`).
  *
- * IT SELECTS ONLY THE CREATE PAGES' OWN CLASSES. It is appended after the
- * shell's sheets, so a rule here that tied with one of theirs would win the
- * tie from the moment it arrived, on every screen after it and on none before;
- * `styles/classes.test.ts` holds every selector here to a create page's class.
+ * IT SELECTS ONLY THE CREATE PAGES' OWN CLASSES. It stays once it has come, so
+ * a rule here about anything else would change every screen opened after a
+ * create page and none before; `styles/classes.test.ts` holds every selector
+ * here to a create page's class. The app's sheet is linked after it and wins
+ * every tie (`styles/ties.test.ts`).
  * A kit class is refused outright (`TestNoLazyStylesheetCarriesTheDesignSystem`),
  * which is why the rule for the create page's content column is in screens.css.
  */
