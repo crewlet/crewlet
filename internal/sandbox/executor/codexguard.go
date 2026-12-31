@@ -67,7 +67,8 @@ type codexGuarded struct {
 
 // codexGuard refuses req's run where a layer of Codex's configuration other
 // than the run's own holds the entry of one of Crewlet's own servers
-// ([codexGuardVerdict]), or Codex refuses the configuration as a whole, which
+// ([codexGuardVerdict]) or other instructions than the run's
+// ([codexInstructed]), or Codex refuses the configuration as a whole, which
 // its server would start without, on its defaults. WHERE THE ASK ITSELF FAILS,
 // a run with none of Crewlet's servers starts on [codexProjectDocMaxBytes],
 // saying so. home is the home's own configuration ([codexHomeConfig]).
@@ -134,7 +135,10 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		}
 		read = read.withOrganization(managed)
 	}
-	if err = codexGuardVerdict(read, servers); err != nil {
+	if err = codexGuardVerdict(read, servers); err == nil {
+		err = codexInstructed(read)
+	}
+	if err != nil {
 		return codexGuarded{}, err
 	}
 	out.docLimit, out.layers = read.docLimit(), read.layers()
@@ -354,6 +358,8 @@ type codexConfigLayer struct {
 		// ([codexLayers]), decoded apart: a disabled layer may hold any shape.
 		ShellPolicy json.RawMessage `json:"shell_environment_policy"`
 		Analytics   json.RawMessage `json:"analytics"`
+		// What a layer over the home's has in the place of the run's own.
+		Instructions json.RawMessage `json:"developer_instructions"`
 		codexSettled
 	} `json:"config"`
 	DisabledReason string `json:"disabledReason"`
@@ -502,6 +508,30 @@ func codexGuardVerdict(read codexConfigRead, servers []string) error {
 	return fmt.Errorf("executor: a repository's configuration may not change Crewlet's own server, which the "+
 		"run's notes and tools go through, and Codex ranks it above the run's own: %s; remove %s from that "+
 		"configuration", strings.Join(said, "; "), words.And(entries))
+}
+
+// codexInstructed refuses a run whose instructions a layer over the home's, where a launch writes them,
+// has others in the place of (measured, 0.180.0, a trusted start directory's): one the home itself trusts,
+// or a managed file. Its agent would not know who it is, and nothing would say so.
+func codexInstructed(read codexConfigRead) error {
+	if read.Result == nil {
+		return nil
+	}
+	for _, layer := range read.Result.Layers { // the highest first
+		if layer.Name.Type == "user" {
+			break
+		}
+		if layer.DisabledReason == "" && layer.instructs() {
+			return fmt.Errorf("executor: %s sets %s, which Codex puts in the place of the run's own, which say who its "+
+				"agent is and how it works; remove it there, or write it in an AGENTS.md", layer.file(), codexInstructionsKey)
+		}
+	}
+	return nil
+}
+
+// instructs reports whether l sets the instructions a run starts with.
+func (l codexConfigLayer) instructs() bool {
+	return len(l.Config.Instructions) > 0 && string(l.Config.Instructions) != "null"
 }
 
 // codexConfigAnswer is the `config/read` answer out, an app-server's stdout,

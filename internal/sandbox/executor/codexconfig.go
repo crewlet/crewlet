@@ -27,9 +27,12 @@ import (
 // server that misses it fails the run before its first step.
 const codexMCPStartupWait = 60 * time.Second
 
+// codexInstructionsKey is the setting a run's standing instructions are: the
+// developer message after Codex's own prompt.
+const codexInstructionsKey = "developer_instructions"
+
 // codexConfigTOML is what a run adds to the home's configuration
-// ([codexConfigOver]): its standing instructions as `developer_instructions`
-// (the developer message after Codex's own prompt), and its MCP servers, every
+// ([codexConfigOver]): its standing instructions, and its MCP servers, every
 // value and key quoted ([tomlString]). NOTHING OF WHERE CODEX COMPACTS, which
 // it settles by its model ([Codex.readBoxPoint]).
 // THE ENGINE'S OWN TOOLS (sandbox.MCPServer.AlwaysLoaded) ARE REQUIRED: Codex
@@ -42,7 +45,7 @@ const codexMCPStartupWait = 60 * time.Second
 func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string {
 	var b strings.Builder
 	if system != "" {
-		fmt.Fprintf(&b, "developer_instructions = %s\n", tomlString(system))
+		fmt.Fprintf(&b, "%s = %s\n", codexInstructionsKey, tomlString(system))
 	}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		s := servers[name]
