@@ -36,10 +36,11 @@
   - `internal/objstore/move.TestTheStoreStaysForANodeThatCantUseTheOther`
   - `internal/engine.TestTheFilesGoToTheBrokerOnceEachServerWritesItsCopy`
   - `internal/objstore/whereabouts.TestANodeGoesByTheRecordOfAStoreThatWentBack`
+  - `internal/objstore/whereabouts.TestARecordStandsForNoOtherAtItsVersion`
   - `internal/objstore/move.TestWhatAPassFoundIsForgottenWhereTheStoreWentBack`
   - `internal/objstore/move.TestAFileThatWentIntoANewerStoreIsNotLost`
 - **Cost-when-tried:** `crewlet objects migrate` copied for the last time with every node in maintenance mode, and each was then started again with another file. The company stood still for as long as that pass took to list and compare all its files, and a node whose file still named the old store didn't start.
-- **Measured:** 200 simulated worlds made 510 moves while 4,518 files were named, 279 stores were given up and the fleet's own was emptied 207 times: none was lost, 1,568 were put too late and refused, and 1,152 were asked for by the rows alone. 265 requests to empty it came when no mark stood any more, and files went there again 98 times. What a put asks took, on three broker members in one process on a GitHub runner, 0.22 to 0.31 ms at the median and at most 0.42 ms at the 99th percentile one at a time, and 0.23 to 0.39 ms and 138 to 193 ms with 32 at once.
+- **Measured:** 200 simulated worlds made 512 moves while 4,211 files were named, 251 stores were given up and the fleet's own was emptied 200 times: none was lost, 1,814 were put too late and refused, and 1,054 were asked for by the rows alone. 301 requests to empty it came when no mark stood any more, and files went there again 89 times. The write that a put asks by took, on three broker members in one process on a GitHub runner, 0.22 to 0.31 ms at the median and at most 0.42 ms at the 99th percentile one at a time, and 0.23 to 0.39 ms and 138 to 193 ms with 32 at once.
 - **Tag-status:** unreleased
 
 ## The decision
