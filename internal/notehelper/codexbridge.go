@@ -239,7 +239,7 @@ func listCodexServer(ctx context.Context, a *appServer, name string) ([]codexSer
 // Codex gives one by itself for each step of its start. ONE THAT NEVER ANSWERS HOLDS
 // THAT LISTING for several times a limit its own configuration sets, and no question
 // for another (measured, 0.180.0), and no run in its box may be refused over it.
-const codexListingWait = 30 * time.Second
+const codexListingWait = codexServerStarts
 
 // codexPluginsWait bounds the question which plugins are on. Codex may ask its
 // vendor over the network to answer it, and without an answer every server is

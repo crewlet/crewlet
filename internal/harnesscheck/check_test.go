@@ -292,8 +292,11 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if c.rig.promptHooks != "" {
 		c.fact(t, "kept-by-a-hook", func(f *fact) { f.namesWhatAHookKept(t) })
 	}
-	if c.rig.installs != "" {
+	if c.rig.installs != nil {
 		c.fact(t, "installed-plugins", func(f *fact) { f.keepsItsPlugins(t) })
+	}
+	if c.rig.vendors != nil {
+		c.fact(t, "vendors-plugins", func(f *fact) { f.bringsItsVendorsPlugins(t) })
 	}
 
 	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a

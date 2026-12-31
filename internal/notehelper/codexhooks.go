@@ -149,7 +149,7 @@ func listCodexHooks(ctx context.Context, f flags) ([]codexHook, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	server, err := startSpoken(ctx, f.args)
+	server, err := startSpoken(ctx, f.args, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -191,9 +191,9 @@ type spokenServer struct {
 // could lose a sign-in it is renewing. It takes some 20 ms (measured).
 const codexSpokenEnds = 50 * time.Second
 
-// startSpoken starts args, an app-server's command line. What it says on stderr goes nowhere: the
-// run's own server, started next, says the same.
-func startSpoken(ctx context.Context, args []string) (*spokenServer, error) {
+// startSpoken starts args, an app-server's command line, as set sets it up where it is not nil. What
+// it says on stderr otherwise goes nowhere: the run's own server, started next, says the same.
+func startSpoken(ctx context.Context, args []string, set func(*exec.Cmd)) (*spokenServer, error) {
 	ctx, end := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // the run's own server
 	in, err := cmd.StdinPipe()
@@ -207,6 +207,9 @@ func startSpoken(ctx context.Context, args []string) (*spokenServer, error) {
 		return nil, err
 	}
 	cmd.Cancel, cmd.WaitDelay = in.Close, codexSpokenEnds
+	if set != nil {
+		set(cmd)
+	}
 	if err = cmd.Start(); err != nil {
 		end()
 		return nil, err

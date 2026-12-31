@@ -68,6 +68,8 @@ type codexGuarded struct {
 	// trusts is the setting by which the run's Codex trusts the start directory
 	// ([codexTrusts]), "" where the launch does not say so ([codexStartAsked.keptOut]).
 	trusts string
+	// plugins is the marketplaces of the plugins the run's settings switch on.
+	plugins []codexPluginMarket
 }
 
 // codexGuard refuses req's run where a layer of Codex's configuration other
@@ -163,6 +165,9 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	out.layers.read = out.layers.read && !unread
 	out.memoryTool = !out.layers.read || read.names(codexMemoryTool)
 	out.hooksOff = codexHooksSwitchedOff(read, answered.requirements, paths.CodexHome()+"/config.toml")
+	if out.plugins, err = read.plugins(paths.Home); err != nil {
+		return codexGuarded{}, err
+	}
 	return out, nil
 }
 
@@ -317,7 +322,8 @@ const codexConfigFile = "out"
 // codexConfigAsk is the shell asking Codex, as an app-server of its own over
 // stdio, for the configuration it settles on in the start directory and every
 // layer of it (`config/read` with its layers): under env (assignments, each
-// followed by a space) and req's `-c` posture, waiting at most wait. The
+// followed by a space) and req's `-c` posture, fetching nothing
+// ([codexPluginsUnfetched]), waiting at most wait. The
 // caller's $gt names a directory of its own that holds the fifo `in`, and gets
 // what the server said in [codexConfigFile], and last there the exit status of
 // one that ended with no answer inside wait ([codexConfigRead.Ended]). flags is
@@ -332,7 +338,7 @@ func codexConfigAsk(env string, req sandbox.RunRequest, wait time.Duration, flag
 	line(codexHere)
 	// Made before Codex starts, as [copilotPointScript] makes Copilot's.
 	line(`: > "$gt/%s" || exit 1`, codexConfigFile)
-	line(`%scodex app-server %s < "$gt/in" > "$gt/%s" 2> /dev/null &`, env, strings.Join(append(codexPosture(req), flags...), " "),
+	line(`%scodex app-server %s < "$gt/in" > "$gt/%s" 2> /dev/null &`, env, strings.Join(append(append(codexPosture(req), codexPluginsUnfetched), flags...), " "),
 		codexConfigFile)
 	line(`gp=$!`)
 	line(`trap '' PIPE`)
@@ -390,6 +396,9 @@ type codexConfigLayer struct {
 		Analytics   json.RawMessage `json:"analytics"`
 		// What a layer over the home's has in the place of the run's own.
 		Instructions json.RawMessage `json:"developer_instructions"`
+		// The plugins it switches on or off, and the marketplaces it adds ([codexConfigRead.plugins]).
+		Plugins codexTable `json:"plugins"`
+		Markets codexTable `json:"marketplaces"`
 		codexSettled
 	} `json:"config"`
 	DisabledReason string `json:"disabledReason"`

@@ -164,6 +164,8 @@ type codexEvents struct {
 	shells shellsSeen
 	// resent says a request was lost and sent again ([codexResentNotice]).
 	resent bool
+	// upToDate is the marketplaces of the run's plugins that need no word of Codex's.
+	upToDate codexUpToDate
 	// responses is the model responses the run's rollout lines record
 	// ([codexEvents.Requests]), counted as each line is fed, whatever the
 	// rollout's bound kept of it; skippedResponses, those of lines past the
@@ -222,6 +224,7 @@ func (d *codexEvents) Line(line []byte) {
 	if len(bytes.TrimSpace(line)) == 0 {
 		return
 	}
+	saw := d.sawLine
 	d.sawLine = true
 	var ev codexEvent
 	if json.Unmarshal(line, &ev) != nil {
@@ -284,6 +287,9 @@ func (d *codexEvents) Line(line []byte) {
 		d.noteFailed, d.holdSaid, d.noteOwed = true, d.saidBefore, 0
 	case codexHookKeptEvent:
 		d.hookKept(ev)
+	case codexPluginsEvent:
+		d.sawLine = saw // the script's, before Codex started
+		d.pluginsBrought(line)
 	case codexServerUnknownEvent:
 		d.transcript.add(activityline.Words(activityline.TagNote, codexServerUnknownWords+ev.Message))
 	case holdLostEvent:
@@ -336,6 +342,9 @@ func (d *codexEvents) itemCompleted(item *codexItem) {
 	case item.Type == "error":
 		// A WARNING, never a failure (measured: a model's fallback metadata,
 		// a reroute): the run goes on.
+		if d.upToDate.repeats(item.Message) {
+			return
+		}
 		d.transcript.add(activityline.Words(activityline.TagNote, item.Message))
 	case codexToolItem(item.Type):
 		seq, known := d.calls.take(item.ID)

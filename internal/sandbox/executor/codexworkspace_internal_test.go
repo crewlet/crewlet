@@ -223,7 +223,8 @@ func TestWhatACodexRunSetsWhereItStartsIsSetInTheSeatsLaterRuns(t *testing.T) {
 		"[mcp_servers.docs]\nurl = \"https://example.com/mcp\"\n\n[mcp_servers.tracker]\nenabled = false\n\n[plugins.\"p@m\"]\nenabled = true\n")
 	got, left := taken(t, r, box)
 	const seats = "model = \"runs\"\n\n[features]\ngoals = true\n\n[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ncommand = \"${BOX_HOME}/s.sh\"\n" +
-		"type = \"command\"\n\n[mcp_servers.docs]\nurl = \"https://example.com/mcp\"\n\n[mcp_servers.tracker]\nenabled = false\n"
+		"type = \"command\"\n\n[mcp_servers.docs]\nurl = \"https://example.com/mcp\"\n\n[mcp_servers.tracker]\nenabled = false\n\n" +
+		"[plugins.\"p@m\"]\nenabled = true\n"
 	stored := keptOf(t, executorkeep.CodexConfig, codexWorkConfigStored, "", got)
 	if stored != seats || len(got) != 1 {
 		t.Errorf("of the run's settings the set keeps\n%s\nand %v, want these alone\n%s", stored, keysOf(got), seats)
@@ -235,7 +236,7 @@ func TestWhatACodexRunSetsWhereItStartsIsSetInTheSeatsLaterRuns(t *testing.T) {
 		return entries
 	}
 	if said, want := leftEntries(left), there("developer_instructions overrules_launch", "features.hooks overrules_launch",
-		"plugins.p:m never_carried", "web_search invalid"); !slices.Equal(said, want) {
+		"web_search invalid"); !slices.Equal(said, want) {
 		t.Errorf("left out are %q, want %q", said, want)
 	}
 
