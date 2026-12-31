@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1155,6 +1156,12 @@ func TestTheReadinessCheckSpellsANameAsOpenCodeDoes(t *testing.T) {
 		}
 		if polls := strings.TrimSpace(readIn(t, run.dir, "polls")); polls != "1" {
 			t.Errorf("mcp.list was asked %s times, want once: the first answer settles both", polls)
+		}
+		for name := range servers {
+			said := regexp.MustCompile(`(?m)^crewlet: the MCP server ` + regexp.QuoteMeta(name) + ` did not start in [0-9]+s, so the run went without its tools$`)
+			if n := len(said.FindAllString(run.stderr, -1)); n != 1 {
+				t.Errorf("the run says %d times that it went without %q, want once:\n%s", n, name, run.stderr)
+			}
 		}
 	})
 }

@@ -139,7 +139,7 @@ func copilotPointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk, 
 	}
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	b.WriteString(env)
+	b.WriteString(env + saidShell)
 	line(`command -v copilot > /dev/null || { echo 'the box has no copilot' >&2; exit 127; }`)
 	// ITS SIGN-IN IS IN IT, so the directory is the owner's alone.
 	line(`umask 077; gt=%s; ( %s ) && mkdir -p "$gt/home/extensions/%s" "$gt/cwd" && mkfifo "$gt/in" || exit 70`,
@@ -176,8 +176,8 @@ func copilotPointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk, 
 	// its error stream. Judged before its stdin is closed, which ends any.
 	line(`gone=; [ -s "$gt/answer" ] || grep -q '"id":%s,"error"' "$gt/said" || kill -0 "$gp" 2> /dev/null || gone=1; exec 3>&-`,
 		copilotPointOpenID)
-	line(`if [ -n "$gone" ]; then wait "$gp"; printf 'copilot ended with %%s: ' "$?" >&2; head -c %d "$gt/err" >&2; exit 3; fi`,
-		transcriptDetailLimit)
+	line(`if [ -n "$gone" ]; then wait "$gp"; printf 'copilot ended with %%s: ' "$?" >&2; %s < "$gt/err" >&2; exit 3; fi`,
+		saidStart(transcriptDetailLimit))
 	line(`kill "$gp" 2> /dev/null; wait "$gp" 2> /dev/null; exit 0`)
 	return b.String(), nil
 }

@@ -86,7 +86,7 @@ func TestABoxOwnerWithoutAFleetTagRefusesTheBuild(t *testing.T) {
 	}}
 	_, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, boxOwners{fleet: fleetBoxOwner(nil, "node-1")}, nil,
 		time.Time{})
-	if err == nil || !strings.Contains(err.Error(), "secrets.keys") {
+	if err == nil || !strings.Contains(err.Error(), "none of the fleet's keys") {
 		t.Fatalf("building the kubernetes cell with no fleet tag = %v, want a refusal naming the keyring", err)
 	}
 }

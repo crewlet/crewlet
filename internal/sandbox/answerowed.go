@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 )
@@ -1224,8 +1225,7 @@ func (c *Coordinator) awaitAnswerKey(ctx context.Context, run PendingRun, cause 
 		"node_holds", c.answers.KeyIDs(), "error", cause.Error(),
 		"detail", "the answer recorded on this run is sealed under a key this node does not "+
 			"hold; it stays recorded and owed, the seat's mail waits behind it, and it is "+
-			"resumed once a node holding the key takes the seat or this node is restarted "+
-			"with the key in secrets.keys")
+			"resumed once a node holding the key takes the seat or this one has it; "+keyring.Shut)
 	c.mu.Lock()
 	if _, ok := c.retries[run.TurnID]; !ok {
 		c.retries[run.TurnID] = &answerRetry{handle: run.AgentHandle, launch: run.LaunchID,

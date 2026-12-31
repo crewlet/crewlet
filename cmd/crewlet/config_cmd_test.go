@@ -162,6 +162,13 @@ func configCmd(t *testing.T, cfg string, args ...string) (string, string, error)
 	return out.String(), errs.String(), err
 }
 
+// importedUnder is the key that an import says it sealed the document under.
+func importedUnder(said string) string {
+	_, rest, _ := strings.Cut(said, "(sealed under ")
+	key, _, _ := strings.Cut(rest, ")")
+	return key
+}
+
 // AN IMPORT IS IDEMPOTENT BY CONTENT, the same rule the boot seed follows:
 // an unchanged file writes nothing, an edited one writes once. Silently
 // ignoring an edited file would be the worst of the three — an operator
@@ -196,10 +203,10 @@ func TestImportingIsIdempotentByContent(t *testing.T) {
 		t.Fatalf("edited import: %v", err)
 	} else if !strings.Contains(out, "imported") {
 		t.Fatalf("the edited import said %q", out)
-	} else if !strings.Contains(out, "sealed under fixture") {
+	} else if under := importedUnder(first); under == "" || importedUnder(out) != under {
 		// THE KEY IT WAS SEALED UNDER, which is a fact; a `sealed=true`
 		// flag said the same thing on every import that ever ran.
-		t.Errorf("the import does not name the key it sealed under: %q", out)
+		t.Errorf("the imports do not both name the fleet's key: %q, then %q", first, out)
 	}
 	shown, _, err := configCmd(t, cfg, "show")
 	if err != nil {
@@ -440,9 +447,8 @@ func TestAnOfflineActivationSaysWhatItDidAndDidNot(t *testing.T) {
 // A LOCKED STORE IS ANSWERED WITH EACH SUBCOMMAND'S OWN ROUTE AROUND IT.
 //
 // The sentence used to be one — "PUT /config stores the revision AND activates
-// it fleet-wide" — for a listing, a diff, an activation and a rekey alike, none
-// of which a PUT does. Every subcommand that opens the store names its own, and
-// the two with no route through the API say so rather than inventing one.
+// it fleet-wide" — for a listing, a diff and an activation alike, none of which
+// a PUT does. Every subcommand that opens the store names its own.
 func TestALockedConfigStoreNamesEachSubcommandsOwnRoute(t *testing.T) {
 	t.Parallel()
 	for sub, want := range map[string]string{
@@ -451,7 +457,6 @@ func TestALockedConfigStoreNamesEachSubcommandsOwnRoute(t *testing.T) {
 		"revisions": "GET /config/revisions",
 		"diff":      "/diff?against=",
 		"activate":  "/revert",
-		"rekey":     "POST /config/reload",
 	} {
 		remedy := lockedStoreRemedy(sub)
 		if !strings.Contains(remedy, want) {
@@ -619,16 +624,13 @@ func TestTooManyArgumentsAreCountedAsGiven(t *testing.T) {
 
 // A FLAG A SUBCOMMAND DOES NOT READ IS REFUSED, NOT IGNORED.
 //
-// Every `crewlet config` subcommand used to share one FlagSet, so each of
-// them accepted all five of the others' flags and silently did nothing with
-// them. The dangerous one was `-dry-run`: it belongs to `rekey`, and
-// `crewlet config import company.yaml -dry-run` parsed cleanly and wrote the
-// revision anyway — an operator asked for no write, was told nothing, and got
-// one. The rest were merely mute.
+// The dangerous one is `-dry-run`, which no subcommand has: an `import` that took
+// it would write the revision for an operator who asked for no write. The rest
+// would be merely mute.
 //
 // This is the same rule `run` follows for a leftover positional, and it can
 // only be checked from outside: a flag that parses and is dropped leaves no
-// trace in the output to assert on, which is exactly why it survived.
+// trace in the output to assert on.
 func TestAFlagAnotherSubcommandOwnsIsRefused(t *testing.T) {
 	t.Parallel()
 	dir := brokertest.TempDir(t)
@@ -638,7 +640,7 @@ func TestAFlagAnotherSubcommandOwnsIsRefused(t *testing.T) {
 		name string
 		args []string
 	}{
-		// The one that wrote. `-dry-run` is rekey's.
+		// The one that wrote.
 		{"import -dry-run", []string{"import", doc, "-dry-run"}},
 		{"activate -dry-run", []string{"activate", "some-id", "-dry-run"}},
 		// The mute ones.
@@ -650,7 +652,6 @@ func TestAFlagAnotherSubcommandOwnsIsRefused(t *testing.T) {
 		{"revisions -redact", []string{"revisions", "-redact"}},
 		{"export -limit", []string{"export", "-limit", "5"}},
 		{"diff -limit", []string{"diff", "some-id", "-limit", "5"}},
-		{"rekey -limit", []string{"rekey", "-limit", "5"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, _, err := configCmd(t, cfg, tc.args...); err == nil {
@@ -689,11 +690,6 @@ func TestEachSubcommandStillAcceptsItsOwnFlags(t *testing.T) {
 	}{
 		{"revisions -limit", []string{"revisions", "-limit", "5"}},
 		{"export -redact", []string{"export", "-redact"}},
-		// Every fixture carries a keyring now, so `rekey` can succeed
-		// here: the revision the import sealed is already under the
-		// active key, and -dry-run reports that rather than being refused
-		// by the flag parser.
-		{"rekey -dry-run", []string{"rekey", "-dry-run"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, _, err := configCmd(t, cfg, tc.args...); err != nil {

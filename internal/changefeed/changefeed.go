@@ -129,9 +129,9 @@
 // through the same claim a delivery passes — the one reader of its frame — and
 // drops it; each wake a replay publishes is MARKED (`types.RawWebhook.Replayed`),
 // since a replay comes in a burst, so the notification service paces it by the
-// seat's rate valve rather than skipping it. The keyring is restart-only, so a
-// feed's start is when a key's arrival reaches a dead letter. An operator who
-// has decided its wake can be lost discards it
+// seat's rate valve rather than skipping it. It is as a feed starts that the
+// letters are looked at, so one whose key has come to the node since waits for
+// that. An operator who has decided its wake can be lost discards it
 // (the engine's operator surface, `crewlet feeds discard`). ADR-0012's
 // amendment records the decision.
 package changefeed

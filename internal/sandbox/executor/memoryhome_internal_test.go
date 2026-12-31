@@ -107,7 +107,7 @@ func TestAHookARunSetByItsPathRunsInTheSeatsNextBox(t *testing.T) {
 	}
 	put(t, dir, "settings.json", hook(dir))
 	got, left := taken(t, r, box)
-	stored := keptAfter(t, "", got)
+	stored := keptAfter(t, r, "", got)
 	if !left.Empty() || stored != hook("${BOX_HOME}/.claude") {
 		t.Fatalf("the set keeps\n%s\nand %+v is left out", stored, left)
 	}
@@ -312,10 +312,10 @@ func TestASecretBelowTheHomeIsKeptInNoSetting(t *testing.T) {
 	launchSettings(t, r, box, "", newBox)
 	put(t, dir, "settings.json", `{"env":{"KEY":"`+secret+`"},"outputStyle":"short"}`)
 	got, left := taken(t, r, box, secret)
-	if now := keptAfter(t, "", got); now != laidOut(t, `{"outputStyle":"short"}`) {
+	if now := keptAfter(t, r, "", got); now != laidOut(t, `{"outputStyle":"short"}`) {
 		t.Errorf("the set keeps\n%s", now)
 	}
-	if said := leftSettings(t, left); !slices.Equal(said, []string{"env.KEY holds_secret"}) {
+	if said := leftSettings(t, r, left); !slices.Equal(said, []string{"env.KEY holds_secret"}) {
 		t.Errorf("left out are %q", said)
 	}
 }

@@ -14,9 +14,11 @@ import (
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -269,7 +271,7 @@ func TestAVerdictRecordNamesItsKind(t *testing.T) {
 	if _, err := node.writer.Verdict(t.Context(), verdictCall(writerClock, v), v); err != nil {
 		t.Fatal(err)
 	}
-	rotated := newWriteNodeWith(t, log, "data-2", rotatedCipher(t))
+	rotated := newRenewedNode(t, log, "data-2")
 	rotated.drain()
 	if report, err := rotated.writer.Reseal(t.Context(), engineCall().By, rotated.reader()); err != nil || report.Verdicts != 1 {
 		t.Fatalf("the reseal moved %+v, %v; want the verdict", report, err)
@@ -374,7 +376,7 @@ func TestAVerdictIsResealedUnderTheActiveKey(t *testing.T) {
 	if err != nil || counts.Values["k1"] != 1 || counts.Outside("k2") != 1 {
 		t.Fatalf("the sealed census is %v, %v; want the verdict under k1", counts, err)
 	}
-	rotated := newWriteNodeWith(t, log, "data-2", rotatedCipher(t))
+	rotated := newRenewedNode(t, log, "data-2")
 	rotated.drain()
 	report, err := rotated.writer.Reseal(t.Context(), engineCall().By, rotated.reader())
 	if err != nil || report.Verdicts != 1 || report.Commands != 0 || report.Unknown != 0 {
@@ -401,6 +403,45 @@ func TestAVerdictIsResealedUnderTheActiveKey(t *testing.T) {
 	again, err := rotated.writer.Reseal(t.Context(), engineCall().By, rotated.reader())
 	if err != nil || again.Verdicts != 0 {
 		t.Fatalf("a second pass moved %+v, %v; want nothing", again, err)
+	}
+}
+
+// renewedBetween is a cipher whose key comes into use right after it has sealed a
+// verdict's first text.
+type renewedBetween struct {
+	secrets.Cipher
+	renews func()
+}
+
+func (c *renewedBetween) Encrypt(plain, aad string) (string, error) {
+	sealed, err := c.Cipher.Encrypt(plain, aad)
+	if c.renews != nil && strings.HasSuffix(aad, "/subject") {
+		c.renews()
+		c.renews = nil
+	}
+	return sealed, err
+}
+
+// A VERDICT'S TWO TEXTS ARE UNDER ONE KEY, which its row names once, though the
+// next key comes into use between them.
+//
+// Mutation: name the first text's key for both, or refuse the verdict.
+func TestAVerdictsTwoTextsAreUnderOneKey(t *testing.T) {
+	t.Parallel()
+	ring := keyring.NewLive(testRing())
+	sealer, err := accessdomain.NewSealer(&renewedBetween{Cipher: testCipher(t, ring),
+		renews: func() { ring.Replace(renewedRing()) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := sealer.SealVerdict("sre", "v1", "restart api", "It is down.", []string{"No answer."})
+	if err != nil {
+		t.Fatalf("a verdict as the next key comes into use: %v", err)
+	}
+	subject, _ := secrets.EnvelopeKeyID(sealed.Subject)
+	words, _ := secrets.EnvelopeKeyID(sealed.Words)
+	if sealed.Key != "k2" || subject != sealed.Key || words != sealed.Key {
+		t.Errorf("its texts are under %q and %q, and it names %q; want k2 for each", subject, words, sealed.Key)
 	}
 }
 

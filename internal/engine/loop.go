@@ -92,7 +92,9 @@ func (w *wakeful) wait(ctx context.Context, d time.Duration) {
 
 // stop ends it, waiting out a run in flight.
 func (w *wakeful) stop() {
-	w.watch.stop()
+	if w.watch != nil { // One that is only ever woken by hand has none.
+		w.watch.stop()
+	}
 	w.loop.stop()
 }
 

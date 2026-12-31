@@ -48,35 +48,27 @@ const (
 // Sealer seals and opens the values this estate keeps about somebody.
 type Sealer struct {
 	cipher secrets.Cipher
-
-	// active is the keyring key this sealer seals under, onto which
-	// [Writer.Reseal] moves a value under any other.
-	active string
 }
 
 // NewSealer builds one over the fleet keyring. A nil cipher is refused, never
 // read as "seal nothing": every node has a keyring, so nil is a wiring mistake
-// that would write cleartext everywhere the estate goes. The active key is
-// read off a probe envelope rather than passed beside the cipher: a second
-// answer could differ, and every value just resealed would count as still to
-// move.
+// that would write cleartext everywhere the estate goes.
 func NewSealer(cipher secrets.Cipher) (*Sealer, error) {
 	if cipher == nil {
 		return nil, errors.New("iamdomain: a sealer with no keyring would " +
 			"write cleartext names, addresses and second factors into the " +
 			"log, every data node's database, every snapshot and every backup")
 	}
-	probe, err := cipher.Encrypt("", "iam_sealer/active-key")
+	probe, err := cipher.Encrypt("", "iam_sealer/probe")
 	if err != nil {
 		return nil, fmt.Errorf("iamdomain: the keyring cannot seal: %w", err)
 	}
-	active, ok := secrets.EnvelopeKeyID(probe)
-	if !ok {
+	if !secrets.IsEnvelope(probe) {
 		return nil, errors.New("iamdomain: the keyring sealed a value that is " +
 			"not an envelope, so what it seals could never be told apart " +
 			"from a value in the clear")
 	}
-	return &Sealer{cipher: cipher, active: active}, nil
+	return &Sealer{cipher: cipher}, nil
 }
 
 // Seal encrypts one of a person's own values under the keyring's active key,
@@ -95,9 +87,9 @@ func (s *Sealer) Seal(personID string, field Field, plaintext string) (string, e
 }
 
 // Open decrypts one of a person's own values. Empty opens to empty (never
-// given, or erased). A value this keyring cannot open (a dropped key, a restore
-// under another keyring, a moved ciphertext) wraps [secrets.ErrDecrypt] without
-// saying which, for internal/secrets' reason.
+// given, or erased). A value this keyring cannot open (a key that this node
+// hasn't, a moved ciphertext) wraps [secrets.ErrDecrypt] without saying which,
+// for internal/secrets' reason.
 func (s *Sealer) Open(personID string, field Field, sealed string) (string, error) {
 	if sealed == "" {
 		return "", nil

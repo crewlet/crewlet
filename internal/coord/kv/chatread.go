@@ -295,7 +295,7 @@ func (f *FleetStore) purgeChatReadAt(ctx context.Context, key string, revision u
 	if revision == 0 {
 		return false, nil
 	}
-	err := f.chatReads.Purge(ctx, key, jetstream.LastRevision(revision))
+	err := f.chatReads.Purge(ctx, key, lastRevision(revision))
 	switch {
 	case err == nil:
 		return true, nil

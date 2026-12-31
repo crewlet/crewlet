@@ -149,6 +149,12 @@ type memoryStore struct {
 	// stored path ([layeredFile]): each lies in a shared scope and has a format of entries.
 	Layered map[string]layeredFile
 
+	// Composes, where set, is the settings file of the home, one a scope holds, that a launch makes its
+	// run's configuration of and that the run's own stands in the place of while the harness works: the
+	// seat's part is laid before the launch reads it ([Runner.Start]), and a take reads it once the
+	// home's own is back ([Runner.homesOwn]).
+	Composes func(Paths) homeSettings
+
 	// Never are globs over a path under the box's home that are never carried,
 	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
 	// harness's own state, a place the harness loads code or configuration
@@ -206,15 +212,21 @@ type memoryStore struct {
 	SkillName func(content, dir string) string
 
 	// Reserved, where set, reports whether a skill name of a shared skill
-	// scope is one the harness lists the launch's own skills under from a
-	// directory outside every scope: a seat's skill of such a name would hide
-	// the launch's, and is never the seat's ([memoryStore.shadowing]).
+	// scope is one the harness lists the launch's own skills under, from a
+	// directory outside every scope or by a later launch: a seat's skill of such
+	// a name would hide the launch's, and is never the seat's
+	// ([memoryStore.shadowing]).
 	Reserved func(name string) bool
 
-	// Overruling, where set, is each skill of the seat's in files, by its directory, that
-	// would overrule every launch it is in ([launchOwn]), the harness taking settings from
-	// it too: left out whole ([executorkeep.LeftOverrules]).
-	Overruling func(files map[string]string, seats func(p string) bool, own launchOwn) []string
+	// SkillsByPlace is a harness that knows a skill by where it truly lies, so a link in
+	// one of its folders to a skill in another adds none: a take passes over it, and what a
+	// run moved from the one to the other is taken as moved ([memoryStore.linkedSkills]).
+	SkillsByPlace bool
+
+	// Faults, where set, is each of files, those a run changed that a take would keep whole, by
+	// stored path, that the harness in box can't read and that costs a run more than itself. None
+	// is kept ([executorkeep.LeftInvalid]). An error leaves those it does not name unchecked.
+	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) ([]string, error)
 
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
 	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
@@ -670,7 +682,6 @@ var harnessMemory = map[string]memoryStore{
 		SavedAsItWorks: true,
 		SkillName:      claudeSkillName,
 		Reserved:       claudeReserved,
-		Overruling:     claudeOverrulingSkills,
 		// What a write of Claude Code's own leaves where it was killed: the file it
 		// moves over the one it writes, and the one it rebuilds an index in (2.1.357).
 		Never: []string{"**/*.tmp.*", "**/.*.backfill-*.tmp"},
@@ -681,10 +692,11 @@ var harnessMemory = map[string]memoryStore{
 			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
 			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one linked " +
 			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a setting at a " +
-			"time, and other text files up to 1 MiB each. So are the MCP servers it adds and, where `~/workspace` is no " +
-			"checkout, the same in `~/workspace/.claude` and its `CLAUDE.md`, `AGENTS.md` and `.mcp.json`. Not `plugins/`, " +
-			"a secret, whose file may go with it, what a program fetched there (`node_modules`), or a setting that would " +
-			"decide how a run is started: its model, sign-in, permission mode or own tools.",
+			"time, and other text files up to 1 MiB each. So are the MCP servers it adds, the plugins it installs for the " +
+			"user (a new box fetches them again) and, where `~/workspace` is no checkout, the same in `~/workspace/.claude` " +
+			"and its `CLAUDE.md`, `AGENTS.md` and `.mcp.json`. Not a secret, whose file may go with it, what a program " +
+			"fetched there (`node_modules`), or a setting that would decide how a run is started: its model, sign-in, " +
+			"permission mode or own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -735,7 +747,14 @@ var harnessMemory = map[string]memoryStore{
 			"testdata/claude/2.1.358/extraction). Either of the dream and post-turn passes " +
 			"runs by itself, unmarked, if a later release opens it, since the script reads a release " +
 			"past 2.1.330 as 2.1.330"},
-	CodexName: {State: memoryOff,
+	CodexName: {State: memoryOn, Name: "Codex", Root: func(p Paths) string { return p.Home },
+		Scopes:    codexMemoryScopes,
+		Formats:   map[string]string{codexConfigStored: executorkeep.CodexConfig.Name()},
+		Layered:   map[string]layeredFile{codexConfigStored: codexKeptConfig},
+		Composes:  Paths.codexSettings,
+		SkillName: codexSkillName, Reserved: codexReserved, SkillsByPlace: true,
+		Installs: skillInstalls(codexSkillsStored),
+		Faults:   codexFaults,
 		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,
 			Above: "a `-c` on the app-server's command line (codexPosture), the session-flags layer " +
 				"(precedence 30), over the home's config.toml (user, 20) and a trusted repository's " +
@@ -752,10 +771,30 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundOff,
 		Off: "the store and its pipeline: memories/ is rebuilt by the pipeline from a database of rollouts and " +
 			"a .git baseline the box does not carry, so carried files alone would be overwritten or orphaned",
-		Why: "not carried: derived from an uncarried database. memories/ is regenerated by a background pipeline " +
-			"from a SQLite database of rollouts and a .git baseline, so the files alone would be overwritten " +
-			"or orphaned (read, codex-rs memories/README.md at rust-v0.171.0); features.memories and the " +
-			"pipeline's phases read from the 0.171.0 binary"},
+		Loader: "AGENTS.md of the folder, or AGENTS.override.md in its place, whole at the start; each skill by its " +
+			"name, its body on demand; agents/*.toml as the subagents it may start; rules/*.rules over every command; " +
+			"config.toml with its MCP servers, and the hooks it trusts; and of the directory a run starts in, untrusted, " +
+			"its AGENTS.md or override and its skills, but none of the rest of its .codex (measured, 0.180.0)",
+		WebMarks: []string{`"type":"web_search"`, `"type":"` + codexSpawnedWebEvent + `"`},
+		Told: "What a Codex run writes in `~/.codex` is in the seat's later runs too: `AGENTS.md`, loaded whole into " +
+			"every run, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), `agents/*.toml`, `rules/*.rules`, " +
+			"`config.toml`, a setting at a time, with the MCP servers it adds, and other text files up to 1 MiB each. So " +
+			"are, where `~/workspace` is no checkout, its `AGENTS.md` and the skills of its `.codex/skills` and " +
+			"`.agents/skills`. Not a plugin, Codex's own `memories/`, a secret, whose file may go with it, what a program " +
+			"fetched there (`node_modules`), or a setting that would decide how a run is started: its provider, sign-in " +
+			"or own tools.",
+		Why: "the folder: every name Codex's program keeps there for itself is left out (read, each path joined to " +
+			"codex_home at rust-v0.180.0, and what a home held after runs: testdata/codex/0.180.0/folder/home.json), and " +
+			"a new home holding the rest gives the next run each (measured, 0.180.0: subagents, skills, instructions, " +
+			"rules). Its skills: a directory at any depth with a SKILL.md, by its header's name, every one listed though " +
+			"two share one, a linked directory once at its real place (measured); a `$name` in the text takes the first " +
+			"of a name (read, ext/skills/src/selection.rs). A rules file it can't read costs every other (measured). " +
+			"Its settings: one of config.toml that it can't read ends every start, which `codex features list` tells " +
+			"beforehand, and what each takes from a run started as ours is was measured, one at a time " +
+			"(codexSettingRefused). Not carried: a plugin's settings, its files being in one box; " +
+			"memories/, regenerated by a background pipeline from a SQLite database of rollouts and a .git " +
+			"baseline, so the files alone would be overwritten or orphaned (read, codex-rs memories/README.md at " +
+			"rust-v0.171.0); features.memories and the pipeline's phases read from the 0.171.0 binary"},
 	CopilotName: {State: memoryVendor,
 		Pins: []memoryPin{{Setting: "--enable-memory", Value: "", Layer: layerCLIFlag,
 			Above: "the flag the run's script adds to its command line (copilotScript), which outranks a saved " +
@@ -863,7 +902,7 @@ var harnessMemory = map[string]memoryStore{
 		Unloaded: []string{".hermes/" + hermesSkillsDir + "/.archive"},
 		StateFiles: []string{".hermes/" + hermesSkillsDir + "/.curator_state",
 			".hermes/" + hermesSkillsDir + "/.curator_suppressed", ".hermes/" + hermesSkillsDir + "/.usage.json"},
-		Others: hermesOthers, Fetched: hermesFetched, SkillName: executorkeep.HermesSkillName, Installs: hermesInstalls,
+		Others: hermesOthers, Fetched: hermesFetched, SkillName: executorkeep.HermesSkillName, Installs: skillInstalls(hermesSkillsDir),
 		Unswitched: "0.23.3's two stores and its curator are on by its own default (memory_tool.py:306-309, " +
 			"curator.py:105-106, read), and a box's config.yaml may turn one off as a person's own would; its " +
 			"memory and skill reviews are off on every finite turn, the run's `chat --query-file` (" +

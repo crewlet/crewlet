@@ -463,6 +463,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"the company's files are to be in the bucket acme, and for 40m they haven't come any nearer: node-c can't use s3:/acme/: " +
 				"no such bucket",
 		},
+		"the next of the fleet's keys that a node can't open": {
+			statelog.KindFleetKeyWaits,
+			statelog.Reading{KeyWaitsFor: 40 * time.Minute, KeyWaits: `node-c needs the key called "k2" in its secrets.keys`},
+			`the renewal of the fleet's own keys has waited for 40m: node-c needs the key called "k2" in its secrets.keys`,
+		},
 		"a file that names another store than the one the company's files are in": {
 			statelog.KindFleetSettingNotSet,
 			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "store.objects.backend", File: "the bucket acme",
@@ -995,6 +1000,24 @@ func TestASettingOfTheFleetIsRaisedOnceNothingComesNearer(t *testing.T) {
 	if len(raised) != 1 || raised[0].Kind != statelog.KindFleetSettingWaits ||
 		raised[0].Detail != "12 of 48 streams have the 3 copies that stream.replicas asks for, and no more of them for 30m" {
 		t.Errorf("at its time it raises %+v, want the one that comes no nearer", raised)
+	}
+}
+
+// EACH NODE HAS HALF AN HOUR TO SAY THAT IT HAS THE NEXT KEY before a person is told which one doesn't.
+//
+// Mutations: raise it at once; a moment late; leave out whom it waits for.
+func TestAKeyThatWaitsIsRaisedAfterAWhile(t *testing.T) {
+	t.Parallel()
+	waits := func(past time.Duration) []statelog.Alarm {
+		return statelog.Evaluate(statelog.Reading{KeyWaitsFor: past, KeyWaits: "node-b hasn't said yet that it has the next key"})
+	}
+	if raised := waits(statelog.FleetKeyAlarmAfter - time.Second); len(raised) > 0 {
+		t.Errorf("a second before that it raises %v", raised)
+	}
+	raised := waits(statelog.FleetKeyAlarmAfter)
+	if len(raised) != 1 || raised[0].Kind != statelog.KindFleetKeyWaits ||
+		raised[0].Detail != "the renewal of the fleet's own keys has waited for 30m: node-b hasn't said yet that it has the next key" {
+		t.Errorf("at its time it raises %+v", raised)
 	}
 }
 

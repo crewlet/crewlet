@@ -14,10 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/tomltext"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -150,14 +149,18 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 // line and WITHOUT THE VALUE IT QUOTES, one of the wrong kind that may be a
 // credential, an address or an access token of its own. A place in the copy,
 // whose lines are not the person's, reads as the home's file and the table
-// there.
+// there, and another file beside the copy as the home's it links to ([codexAside]).
 func codexSaid(message, config string) string {
 	said := strings.Join(strings.Fields(message), " ")
 	said = codexQuoted().ReplaceAllString(said, "${1}…")
 	said = codexPrivate().ReplaceAllString(said, "…")
 	said = codexGuardHome().ReplaceAllStringFunc(said, func(at string) string {
 		const file = "~/.codex/config.toml"
-		n, _ := strconv.Atoi(codexGuardHome().FindStringSubmatch(at)[1])
+		place := codexGuardHome().FindStringSubmatch(at)
+		if place[1] == "" {
+			return "~"
+		}
+		n, _ := strconv.Atoi(place[2])
 		lines := strings.Split(config, "\n")
 		for _, line := range slices.Backward(lines[:min(n, len(lines))]) {
 			if line = strings.TrimSpace(line); strings.HasPrefix(line, "[") {
@@ -172,8 +175,9 @@ func codexSaid(message, config string) string {
 // codexQuoted is a value as a refusal quotes one (measured on 0.171.0),
 // codexPrivate an address or one of Codex's access tokens (`at-`, read in its
 // login/src/auth/access_token.rs), which no redaction rule of ours knows, and
-// codexGuardHome a place in the file of the guard's own home. Compiled at first
-// use: every push's hook pays for what a package builds at init.
+// codexGuardHome what stands for the box's home there ([codexAside]), with a place in the
+// settings where it names one. Compiled at first use: every push's hook pays for what a
+// package builds at init.
 var (
 	codexQuoted = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`((?:unknown variant|integer|floating point|boolean|character) )` + "`[^`]*`" + `|"(?:[^"\\]|\\.)*"`)
@@ -182,7 +186,7 @@ var (
 		return regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^\s)\]]+|\bat-[A-Za-z0-9_-]{16,}`)
 	})
 	codexGuardHome = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`/[^\s` + "`" + `]*/tmp\.[[:alnum:]]+/config\.toml(?::(\d+)(?::\d+)?)?`)
+		return regexp.MustCompile(`/[^\s` + "`" + `]*/tmp\.[[:alnum:]]+/box(/\.codex/config\.toml(?::(\d+)(?::\d+)?)?)?`)
 	})
 )
 
@@ -211,11 +215,11 @@ func codexGuardServers(req sandbox.RunRequest, servers []string) map[string]sand
 
 // CodexGuardConfig is where the launch writes the configuration its guard's
 // Codex starts from ([codexGuard]), which the guard's shell moves into a home
-// of its own.
+// of its own ([codexAside]).
 func (p Paths) CodexGuardConfig() string { return p.WorkDir() + "/codex-guard-config.toml" }
 
 // codexGuardCommand is the shell asking Codex for every layer it loads in the
-// start directory ([codexConfigAsk]): under a CODEX_HOME of its own holding
+// start directory ([codexConfigAsk]): under a CODEX_HOME of its own ([codexAside]) holding
 // [Paths.CodexGuardConfig] (the home's own configuration, whose `projects` say
 // which project is trusted, with the run's servers). WHERE NO KEY SIGNS THE RUN
 // IN ([codexMemoryStore]), it asks beside that under the home itself, made as
@@ -231,7 +235,8 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	line(`PATH=%s:"$PATH"; export PATH`, q(paths.BinDir()))
 	line(`gf=%s; gt=; trap 'rm -rf "$gt" "$gf"' EXIT`, q(paths.CodexGuardConfig()))
 	line(`command -v codex > /dev/null || { echo %s; exit 0; }`, q(codexGuardNoCodex))
-	line(`gt=$(mktemp -d) && mv -f "$gf" "$gt/config.toml" && mkfifo "$gt/in" || exit 1`)
+	line(`gt=$(mktemp -d) && mkfifo "$gt/in" || exit 1`)
+	b.WriteString(codexAside(paths))
 	line(`gl=; [ -n "${%[1]s:-}" ] || { mkdir -p %[2]s && chmod 700 %[2]s || exit 1; gl=1; }`, codexKeyEnv, q(paths.CodexHome()))
 	line(`[ -z "$gl" ] || { mkdir "$gt/login" && mkfifo "$gt/login/in" || exit 1; (`)
 	line(`gt=$gt/login`)
@@ -239,12 +244,36 @@ func codexGuardCommand(req sandbox.RunRequest, paths Paths) string {
 	alone.MCPServers = nil
 	b.WriteString(codexConfigAsk("CODEX_HOME="+q(paths.CodexHome())+" ", alone, codexGuardAnswer))
 	line(`) & go=$!; }`)
-	b.WriteString(codexConfigAsk(`CODEX_HOME="$gt" `, req, codexGuardAnswer))
+	b.WriteString(codexConfigAsk(`CODEX_HOME="$gh" `, req, codexGuardAnswer))
 	line(`[ -z "$gl" ] || { wait "$go"; cat "$gt/login/%s"; echo; echo %s; }`, codexConfigFile, q(codexOrganizationMark))
 	line(`cat "$gt/%s"; echo; echo %s; cat -- %s 2> /dev/null`, codexConfigFile, q(codexRequirementsMark),
 		q(codexRequirementsFile))
 	line(`exit 0`)
 	return b.String()
+}
+
+// codexAside is the shell that moves the settings at "$gf" into a CODEX_HOME of their own,
+// "$gh", in the caller's directory "$gt", for a Codex that is asked about them alone.
+//
+// WHAT THEY NAME BESIDE THEM STANDS THERE TOO, as a link: Codex reads a relative path from the real
+// directory its config.toml lies in, and refuses the whole configuration for a file it doesn't find
+// (measured, 0.180.0). So "$gt/box" stands for what that directory lies in, and there and in its
+// `.codex` is each of the real one's whose name the settings hold. BUT NOTHING CODEX WRITES THERE
+// ITSELF: its databases and its own skills it writes as it starts, and a sign-in it renewed there
+// would be gone with the directory.
+func codexAside(paths Paths) string {
+	own := []string{`"$gh"/skills/.system`}
+	for _, name := range slices.Concat(codexFolderScope.Folder.Own, codexDotNames) {
+		if name != ".*" && !strings.Contains(name, "/") {
+			own = append(own, `"$gh"/`+name)
+		}
+	}
+	home := shellword.Quote(paths.CodexHome())
+	return `gh=$gt/box/.codex; mkdir -p "$gh/skills" && mv -f "$gf" "$gh/config.toml" && bt=$(cat "$gh/config.toml") || exit 1
+beside() { for be in "$1"/* "$1"/.[!.]*; do bn=${be##*/}; case $2/$bn in ` + strings.Join(own, "|") + `) continue ;; esac
+  case $bt in *"$bn"*) [ ! -e "$be" ] || [ -e "$2/$bn" ] || ln -s "$be" "$2/$bn" ;; esac; done; }
+beside ` + home + `/.. "$gt/box"; beside ` + home + ` "$gh"; beside ` + home + `/skills "$gh/skills"
+`
 }
 
 // codexConfigAskID is the id [codexConfigAsk] asks by, which its answer names.
@@ -387,7 +416,7 @@ func codexHooksSwitchedOff(read codexConfigRead, requirements, home string) []st
 	var machine struct {
 		ManagedHooksOnly *bool `toml:"allow_managed_hooks_only"`
 	}
-	if _, err := toml.Decode(requirements, &machine); err == nil && machine.ManagedHooksOnly != nil && *machine.ManagedHooksOnly {
+	if err := tomltext.Decode(requirements, &machine); err == nil && machine.ManagedHooksOnly != nil && *machine.ManagedHooksOnly {
 		said = append(said, codexRequirementsFile+" sets allow_managed_hooks_only = true, which runs the "+
 			"machine's managed hooks alone")
 	}

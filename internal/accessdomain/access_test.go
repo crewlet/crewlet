@@ -13,7 +13,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/recordseal"
-	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -488,7 +487,7 @@ func TestACommandIsResealedUnderTheActiveKey(t *testing.T) {
 	if _, err := old.writer.Ran(t.Context(), engineCall(), ran); err != nil {
 		t.Fatal(err)
 	}
-	rotated := newWriteNodeWith(t, log, "data-2", rotatedCipher(t))
+	rotated := newRenewedNode(t, log, "data-2")
 	rotated.drain()
 	report, err := rotated.writer.Reseal(t.Context(), engineCall().By, rotated.reader())
 	if err != nil || report.Commands != 1 || report.Unknown != 0 {
@@ -516,25 +515,6 @@ func TestACommandIsResealedUnderTheActiveKey(t *testing.T) {
 	if err != nil || again.Commands != 0 {
 		t.Fatalf("a second pass moved %+v, %v; want nothing", again, err)
 	}
-}
-
-// rotatedCipher is the fleet keyring after a rotation: the old key kept, the
-// new one active.
-func rotatedCipher(t *testing.T) secrets.Cipher {
-	t.Helper()
-	old := make([]byte, 32)
-	for i := range old {
-		old[i] = byte(i + 1)
-	}
-	next := make([]byte, 32)
-	for i := range next {
-		next[i] = byte(64 + i)
-	}
-	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k2", Keys: map[string][]byte{"k1": old, "k2": next}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cipher
 }
 
 // A TOLD RECORD'S READ POSITION THAT NAMES NOTHING IS JUDGED ON NO STREAM. A

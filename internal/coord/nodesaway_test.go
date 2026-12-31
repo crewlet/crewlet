@@ -277,6 +277,7 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 	nobodyThere.Boot = ""
 	atWork := whole
 	atWork.Roles, atWork.Files = strings.Repeat("r", coord.MaxNodeRolesBytes), &coord.FilesStatus{Version: 7}
+	atWork.Keys = &coord.KeysStatus{Newest: "0a1b2c3d4e5f"}
 	for _, good := range []coord.NodeAway{whole, failed, stoppedNode("node-a", whole.Until), nobodyThere, atWork} {
 		if with, err := (coord.NodesAway{}).With(good, clock); err != nil || len(with.Nodes) != 1 {
 			t.Fatalf("a whole entry = %s (%v), want it on the record", nodesOf(with.Nodes), err)
@@ -314,6 +315,13 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		},
 		"files through an engine that failed": func(n *coord.NodeAway) {
 			n.State, n.Failed, n.Files = coord.AwayJoining, failure(), &coord.FilesStatus{}
+		},
+		"a stop that has a key": stopped(func(n *coord.NodeAway) { n.Keys = &coord.KeysStatus{} }),
+		"a start that has a key": func(n *coord.NodeAway) {
+			n.State, n.Keys = coord.AwayStarting, &coord.KeysStatus{}
+		},
+		"a key of an engine that failed": func(n *coord.NodeAway) {
+			n.State, n.Failed, n.Keys = coord.AwayJoining, failure(), &coord.KeysStatus{}
 		},
 		"less than no last copies": stopped(func(n *coord.NodeAway) { n.LastCopies.Streams = -1 }),
 		"no last copies, known":    stopped(func(n *coord.NodeAway) { n.LastCopies.Known = true }),

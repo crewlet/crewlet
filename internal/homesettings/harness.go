@@ -3,6 +3,7 @@ package homesettings
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // harnesses is each harness whose settings file in the box's home a run's launch
@@ -36,7 +37,9 @@ func copilotOwn(path []string, value any) bool {
 }
 
 // musePlugin is the run's plugin for Muse Code, by its name alone or with a box's id after it.
-var musePlugin = regexp.MustCompile(`^(?:plugin:)?crewlet-notes(-[0-9A-Za-z]+)?(?::|$)`)
+var musePlugin = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:plugin:)?crewlet-notes(-[0-9A-Za-z]+)?(?::|$)`)
+})
 
 // museOwn is what Muse Code saves as it takes the run's plugin: that it looked at old hooks, and
 // each hook's approval. A plugin named for one box goes whole; a person's no to the other stays.
@@ -49,7 +52,7 @@ func museOwn(path []string, value any) bool {
 	if len(path) == 2 && path[0] == "runtime_capabilities" && last == looked {
 		return true
 	}
-	id := musePlugin.FindStringSubmatch(last)
+	id := musePlugin().FindStringSubmatch(last)
 	if id == nil || path[0] != "runtime_capabilities" && path[0] != "plugins" {
 		return false
 	}

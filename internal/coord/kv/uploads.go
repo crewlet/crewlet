@@ -66,7 +66,7 @@ func (f *FleetStore) DeleteUploadRecord(ctx context.Context, upload string, revi
 		// which would remove a record another node had just claimed.
 		return false, nil
 	}
-	err := f.uploads.Delete(ctx, coord.UploadRecordKey(upload), jetstream.LastRevision(revision))
+	err := f.uploads.Delete(ctx, coord.UploadRecordKey(upload), lastRevision(revision))
 	switch {
 	case err == nil:
 		return true, nil

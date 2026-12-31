@@ -11,16 +11,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // codexMCPStartupWait is how long Codex waits for a required MCP server to
 // finish its handshake before the run fails ([codexConfigTOML]): SIXTY
-// SECONDS, the wait OpenCode's script gives the same bridge
+// SECONDS, the least OpenCode's script gives the same bridge
 // ([openCodeMCPWait]), since the box and the bridge are the same. Codex's own
 // default is thirty (measured on 0.171.0: a 20-second handshake passed, a
 // 35-second one failed at 30 s, and a 50-second one passed under sixty),
@@ -64,6 +63,9 @@ func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string
 		}
 		if secs := waitSeconds(s.CallTimeout); secs > 0 {
 			fmt.Fprintf(&b, "tool_timeout_sec = %d\n", secs)
+		}
+		if secs := waitSeconds(s.StartTimeout); secs > 0 && !s.AlwaysLoaded {
+			fmt.Fprintf(&b, "startup_timeout_sec = %d\n", secs)
 		}
 		if s.AlwaysLoaded {
 			fmt.Fprintf(&b, "required = true\nstartup_timeout_sec = %d\n", waitSeconds(codexMCPStartupWait))
@@ -109,6 +111,9 @@ func codexPosture(req sandbox.RunRequest) []string {
 		// (harnessMemory's Codex row); its old name is the script's to pin
 		// ([codexMemoryToolOff]).
 		`features.memories=false`,
+	}
+	if longestStart(req.MCPServers) > 0 {
+		set = append(set, `mcp_optional_startup_grace_ms=0`)
 	}
 	for _, name := range crewletServers(req.MCPServers) {
 		set = append(set, "mcp_servers."+name+".enabled=true", "mcp_servers."+name+".disabled_tools=[]")
@@ -280,7 +285,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
 	system = homesettings.Instructions(system)
-	served, err := runServers(ctx, box, paths, paths.CodexNoteHelper(), nil, 0, req.MCPServers)
+	served, err := runServers(ctx, box, paths, paths.CodexNoteHelper(), nil, false, req.MCPServers)
 	if err != nil {
 		return "", err
 	}
@@ -419,7 +424,7 @@ func codexSkillEntries(home string) []codexSkillEntry {
 	var config struct {
 		Skills *codexSkillsTable `toml:"skills"`
 	}
-	if decoded := toml.Unmarshal([]byte(home), &config) == nil; !decoded || config.Skills == nil {
+	if decoded := tomltext.Decode(home, &config) == nil; !decoded || config.Skills == nil {
 		return nil
 	}
 	if t := config.Skills; t.MaxContextTokens != nil && *t.MaxContextTokens == 0 ||
@@ -532,7 +537,7 @@ func codexServersOff(home string, servers map[string]sandbox.MCPServer) error {
 			Only     *[]string `toml:"enabled_tools"`
 		} `toml:"mcp_servers"`
 	}
-	if decoded := toml.Unmarshal([]byte(home), &config) == nil; !decoded {
+	if decoded := tomltext.Decode(home, &config) == nil; !decoded {
 		return nil
 	}
 	var said []string

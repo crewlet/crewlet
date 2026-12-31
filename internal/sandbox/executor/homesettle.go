@@ -43,6 +43,21 @@ func (p Paths) museSettings() homeSettings {
 // putBack is the shell putting the file back once its run has stopped ([putBackHome]).
 func (s homeSettings) putBack() string { return putBackHome(s.live, s.held, s.box, s.settle()) }
 
+// stillHeld reports whether a run's own stands in the file's place, this box's run or, where their homes
+// lead to one file, another's: a hold's copy of the home's, or its mark of none, stays until it is given back.
+func (s homeSettings) stillHeld(ctx context.Context, box sandbox.Sandbox) (bool, error) {
+	held := shellword.Quote(s.held)
+	res, err := box.Exec(ctx, homeTarget(shellword.Quote(s.live), "hct")+`; if [ -e `+held+` ] || [ -e `+held+heldNone+
+		` ] || { [ -n "$hct" ] && `+sharedStands(`"$hct"`)+`; }; then echo held; fi`, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = heldFailure(res)
+	}
+	if err != nil {
+		return false, fmt.Errorf("executor: asking the box whether %s is its home's own: %w", s.live, err)
+	}
+	return strings.TrimSpace(res.Stdout) != "", nil
+}
+
 // The records a settings file's hold keeps beside the copy given back, "$k" or a run's own. EACH MAY
 // HOLD A RUN'S BRIDGE TOKEN, so all are their owner's alone and go with the copy.
 const (
@@ -67,8 +82,12 @@ const (
 	// heldLook is the file as a look read it.
 	heldLook = ".now"
 	// heldWhen is that file's times, as a look first read there what somebody saved, or as the first launch found it: OUR OWN
-	// WRITES move them, and no save's time is taken from what one of them left.
+	// WRITES move them, and no save's time is taken from what one of them left. Written beside its place and moved there: a look cut
+	// short leaves the one before, or none.
 	heldWhen = ".when"
+	// heldSince is that file's times as the shared copy was made of it: THOSE OF ITS LAST SAVE, not of when the link there became a file. A look
+	// that takes a later save up leaves that one's in [heldWhen], which counts then.
+	heldSince = ".since"
 	// heldOut is what the copy is to be.
 	heldOut = ".out"
 	// heldGave marks a put-back writing the copy into the file, and holds that file's number: what stands in it may be
@@ -119,7 +138,7 @@ const (
 // unsettled is what a hold of anything but a settings file does at each step [homeSettings.settle]
 // has: `hgiven` is `hback` alone.
 const unsettled = `hzd= hzn=; hzrm() { :; }; hzgone() { :; }; hzruns() { :; }; hzsync() { :; }; hzstill() { :; }; hzmark() { :; }; hzshut() { hmode "$1"; }; ` +
-	`hzleave() { :; }; hzled() { return 1; }; hzseen() { [ -z "${che-}" ] || hsame "$1" "$hwt"; }; hzmoved() { :; }; hztake() { :; }; hzspare() { return 1; }; hzstray() { :; }; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzfresh() { :; }; hzlaid() { :; }; hztell() { return 1; }; hgiven() { hback "$@"; }; `
+	`hzleave() { :; }; hzled() { return 1; }; hzseen() { [ -z "${che-}" ] || hsame "$1" "$hwt"; }; hzmoved() { :; }; hztake() { :; }; hzspare() { return 1; }; hzstray() { :; }; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzsince() { :; }; hzfresh() { :; }; hzlaid() { :; }; hztell() { return 1; }; hgiven() { hback "$@"; }; `
 
 // writesGone takes the launches' records away in one step, as they are removed: HALF OF ONE would read as
 // another launch's, and what a person had there as that run's own.
@@ -133,8 +152,8 @@ const writesGone = `for hzf in WRITES MINE; do [ ! -d "$hzb$hzf" ] || { rm -rf "
 //   - `hzstill FILE`: FILE still reads as the look read it, heldLook, and `hzsteady` what was saved over a link to it.
 func settling(own string) string {
 	return strings.NewReplacer("RANNEW", heldRan+".new", "RANOLD", heldRan+".old", "RAN", heldRan, "NOW", heldLook, "OUT", heldOut, "GAVE", heldGave,
-		"RUNS", heldRuns, "FROM", heldFrom, "OVER", heldOver, "SHUT", heldShut, "WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "WHEN", heldWhen, "LENT", heldLent).Replace(
-		`hzp=; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzfresh() { :; }; hzlaid() { :; }; hztell() { return 1; }; hzsteady() { :; }; hzfree() { :; }; hzshut() { hmode "$1"; }; hzrm() { `+writesGone+`for hzf in WRITES WRITES.gone MINE MINE.gone NOW WHEN OUT GAVE HALVES TOLD TOLD.new RANNEW RANOLD RAN RUNS FROM OVER SHUT .new; do ! hhas "$hzb$hzf" || `+removeAny(`"$hzb$hzf"`)+`; done; }; `+
+		"RUNS", heldRuns, "FROM", heldFrom, "OVER", heldOver, "SHUT", heldShut, "WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "WHEN", heldWhen, "SINCE", heldSince, "LENT", heldLent).Replace(
+		`hzp=; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzsince() { :; }; hzfresh() { :; }; hzlaid() { :; }; hztell() { return 1; }; hzsteady() { :; }; hzfree() { :; }; hzshut() { hmode "$1"; }; hzrm() { `+writesGone+`for hzf in WRITES WRITES.gone MINE MINE.gone NOW WHEN WHEN.new SINCE OUT GAVE HALVES TOLD TOLD.new RANNEW RANOLD RAN RUNS FROM OVER SHUT .new; do ! hhas "$hzb$hzf" || `+removeAny(`"$hzb$hzf"`)+`; done; }; `+
 			`hzgone() { hzb=$k; ! hours || { hzrm; for hzf in LENT LENT.new; do ! hhas "$k$hzf" || rm -rf "$k$hzf"; done; }; }; `+
 			`hzstill() { [ -n "$hzd" ] || return 0; if [ -e "$hzbNOW" ]; then hsame "$hzbNOW" "$1"; else ! hhas "$1"; fi; }; `+
 			`hgiven() { hzi=0 hzb=$2; while :; do hzn= hzw=; hsettle "$1" "$2" "$3" "$4" || return 1; hzq=0; hback "$1" "$2" "$3" "$4" || hzq=$?; hzb=$2; `+
@@ -217,7 +236,9 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	`rm -rf "$hzr/new.over" && mkdir "$hzr/new.over" && cat < "$2" > "$hzr/new.over/text" && printf '%s\n' "$1" > "$hzr/new.over/path" && printf '%s\n' "$hzwn" > "$hzr/new.over/when" && hmode "$1" && printf '%s\n' "$hmo" > "$hzr/new.over/mode" && { [ -z "$hzaf" ] || : > "$hzr/new.over/after"; } && { [ -z "$hzha" ] || : > "$hzr/new.over/half"; } && ` +
 	// THE FILE AS IT STANDS THEN goes along where the path is about to be the link again: what it has too is its own to say since.
 	`{ [ ! -f "${hzbes-}" ] || cat < "$hzbes" > "$hzr/new.over/beside"; } && ` +
-	`if [ -n "$hzt1" ]; then for hzf in launched from seen; do cat < "$hzt1" > "$hzr/new.over/$hzf" || return 1; done; else for hzf in launched from; do [ ! -f "$hze/$hzf" ] || cat < "$hze/$hzf" > "$hzr/new.over/$hzf" || return 1; done; fi && rm -rf "$hzr/over.$hzg" && mv -f "$hzr/new.over" "$hzr/over.$hzg" && rm -f "$hzbHALVES/$hzg"; }; ` +
+	`if [ -n "$hzt1" ]; then for hzf in launched from seen; do cat < "$hzt1" > "$hzr/new.over/$hzf" || return 1; done; else for hzf in launched from; do [ ! -f "$hze/$hzf" ] || cat < "$hze/$hzf" > "$hzr/new.over/$hzf" || return 1; done; [ "$hze" != "$hzbRAN" ] || hzbefore "$1" || return 1; fi && rm -rf "$hzr/over.$hzg" && mv -f "$hzr/new.over" "$hzr/over.$hzg" && rm -f "$hzbHALVES/$hzg"; }; ` +
+	// What it was probably made from where its path led elsewhere until another run held the file: a launch's alone to say ([launchedStands]).
+	`hzbefore() { :; }; hzsince() { ( umask 077; hztimes "$1" > "$2SINCE" ); }; ` +
 	`hztimes() { stat -c '%Y %Z' -- "$1" 2> /dev/null || stat -f '%m %c' -- "$1" 2> /dev/null || :; }; ` +
 	// How many links the home's path is from the file: of two whose order can't be told, the nearer the home counts.
 	`hzfar() { hzwy=0 hzwf=${crh:+$crhPLACE}; [ -n "$hzwf" ] || hzwf=${hzpla-}; [ -f "$hzwf" ] || return 0; { IFS= read -r hzwx; IFS= read -r hzwx; IFS= read -r hzwx; while IFS= read -r hzwx && IFS= read -r hzwx; do hzwy=$((hzwy+1)); done; } < "$hzwf"; }; ` +
@@ -299,8 +320,9 @@ const settleLent = `hzmid() { [ -z "${hzgo-}" ] && [ -n "${crh-}" ] && [ -n "${h
 	// A copy with no entry is a killed hold's ([holdHomeWith]).
 	`if [ -z "$b$r$m" ]; then COPYGONE; fi; [ -e "$k" ] || [ -e "$kNONE" ] || { hcopy "$t" "$k.lockn.$hln" && hzclean "$k.lockn.$hln" "$t" && hours && mv -f "$k.lockn.$hln" "$k"; } || exit 1; ` +
 	// WHAT WAS CHANGED IN THAT FILE SINCE THE WORD WAS LEFT, no run holding it, is told by the word's own text (settings-back's `word`).
+	// Where the word has no time none is known, and the note is empty: the file was last saved before that run's hold then, so before the link was saved over.
 	`hheld "$t" || [ -d "$kRAN" ] || [ ! -f "$k" ] || { ( umask 077; rm -rf "$kRAN.new"; mkdir "$kRAN.new" && for hzf in launched from; do cat < "$k" > "$kRAN.new/$hzf" || exit 1; done && cat < "$hwtSHAREDLENT/own" > "$kRAN.new/word" && ` +
-	`{ if [ -f "$hwtSHAREDLENT/left" ] && hsame "$t" "$hwtSHAREDLENT/left"; then [ ! -f "$hwtSHAREDLENT/when" ] || cat < "$hwtSHAREDLENT/when"; else hztimes "$t"; fi; } > "$kWHEN" && : > "$kRAN.new/whole" ) && hours && mv -f "$kRAN.new" "$kRAN"; } || exit 1; ` +
+	`{ if [ -f "$hwtSHAREDLENT/left" ] && hsame "$t" "$hwtSHAREDLENT/left"; then [ ! -f "$hwtSHAREDLENT/when" ] || cat < "$hwtSHAREDLENT/when"; else hztimes "$t"; fi; } > "$kWHEN.new" && mv -f "$kWHEN.new" "$kWHEN" && : > "$kRAN.new/whole" ) && hours && mv -f "$kRAN.new" "$kRAN"; } || exit 1; ` +
 	`[ -f "$k" ] && [ ! -L "$k" ] && mkdir -p "$k.d" && { printf '%s\n%s\n%s\n\n%s\n' "$hn" "$crh" "$crb" "$hwt"; ( hvia "$hwt" "$hzto" ); } > "$k.lockn.$hln" && hours && mv -f "$k.lockn.$hln" "$k.d/$o" || exit 1; hzruns ) || hly=$?; hlfree; exit "$hly" ) || { hzlet; return 1; }; ` +
 	// ANOTHER RUN AT THE PATH BY NOW is for one more look. A file saved there since it was given back is the next one's (`hzprior`).
 	`( hlock "$hwt" "was not put back"; hly=0; ( for hzf in "$k.d"/*; do [ "${hzf##*/}" = "$o" ] || ! hhas "$hzf" || exit 8; done; ` +
@@ -358,7 +380,7 @@ const settleAside = `hzlist() { hzy1=${crh:-${k-}} hzl=${crh:+$crhWRITES}; [ -n 
 func (s homeSettings) settle() string {
 	q := shellword.Quote
 	return settling(strings.NewReplacer("HARNESS", q(s.harness), "HELPER", q(s.helper), "HOME", q(s.home), "WROTE", q(s.launched), "RAN", heldRan,
-		"NOW", heldLook, "WHEN", heldWhen, "OUT", heldOut, "GAVE", heldGave, "RUNS", heldRuns, "NONE", heldNone, "OVER", heldOver, "SEEN", heldSeen, "ALONG", heldAlong, "TURNED", heldTurned, "LINKED", heldLinked, "LED", heldLed, "SHUT", heldShut, "PLACE", heldPlace, "LEFT", heldLeft, "SHARED", heldShared, "WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "LATER", sizeBelow("hzj", "hzx"),
+		"NOW", heldLook, "WHEN", heldWhen, "SINCE", heldSince, "OUT", heldOut, "GAVE", heldGave, "RUNS", heldRuns, "NONE", heldNone, "OVER", heldOver, "SEEN", heldSeen, "ALONG", heldAlong, "TURNED", heldTurned, "LINKED", heldLinked, "LED", heldLed, "SHUT", heldShut, "PLACE", heldPlace, "LEFT", heldLeft, "SHARED", heldShared, "WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "LATER", sizeBelow("hzj", "hzx"),
 		"LENT", heldLent, "REAPED", heldReapKept(), "COPYGONE", sharedGone("$t was not written"),
 		"FORMURL", "/mcp/crewlet_rt", "FORMWORDS", "crewlet-seat-instructions", "FORMDIR", "/"+sandbox.WorkDirName+"/").Replace(
 		settleModes + settleHalf + settleOver + settleLent + settleAside + `hzfresh() { [ -z "$b" ] || [ -n "$hwd" ] || { hzb=$2; hsettle "$@"; hzx=$?; hzd= hzp=; return "$hzx"; }; }; hzruns() { ( umask 077; printf '%s\n' HOME >> "$kRUNS" ) 2> /dev/null || :; }; hzmark() { if [ "$#" != 0 ]; then printf '%s' "$1" >| "$hzbGAVE"; else hztold || :; [ ! -e "$hzbGAVE" ] || rm -f "$hzbGAVE"; fi; }; ` +
@@ -392,7 +414,7 @@ func (s homeSettings) settle() string {
 			`[ -f "$hzv" ] || { hzv=$2; [ ! -e "$hzr/first" ] && [ ! -e "$hzr/nofirst" ] || hzv=; }; }; ` +
 			`elif [ -f "$hzr/launched" ] && hsame "$hzr/launched" "$hzbNOW"; then hzh=first hzv=; ` +
 			// A launch cut short as it wrote leaves the file empty, or a piece that the helper keeps: it may be somebody's own save.
-			`elif [ -d "$hzr" ] && [ ! -e "$hzr/whole" ] && { { [ -f "$hzr/was" ] && hsame "$hzr/was" "$hzbNOW"; } || { [ -f "$hzr/launched" ] && [ ! -s "$hzbNOW" ]; }; }; then hzh=first hzv=; fi; { [ "$hzh" != ask ] && { [ "$hzh" != stands ] || [ -z "${hzany-}" ] || [ -n "${hwk-}" ] || [ -e "$hzbWHEN" ]; }; } || ( umask 077; hztimes "$1" > "$hzbWHEN" ) || return 1; fi; ` +
+			`elif [ -d "$hzr" ] && [ ! -e "$hzr/whole" ] && { { [ -f "$hzr/was" ] && hsame "$hzr/was" "$hzbNOW"; } || { [ -f "$hzr/launched" ] && [ ! -s "$hzbNOW" ]; }; }; then hzh=first hzv=; fi; { [ "$hzh" != ask ] && { [ "$hzh" != stands ] || [ -z "${hzany-}" ] || [ -n "${hwk-}" ] || [ -e "$hzbWHEN" ]; }; } || { ( umask 077; hztimes "$1" > "$hzbWHEN.new" ) && mv -f "$hzbWHEN.new" "$hzbWHEN"; } || return 1; fi; ` +
 			`[ -z "$hzm" ] || hzh=ask; case $hzh in stands) ;; first) hed=; hzfirst "$2" "$3" || return 1;; ` +
 			`gone) hzkeep "$2" "$3" && : > "$3" && rm -f "$2" || return 1; hed=; hzx=$4; [ -z "${hwk-}" ] || hzx=$1; echo "crewlet: $hzx was deleted during the run, and stays so" >&2;; *) hzask "$@" || return 1;; esac; hzbar "$1" "$2" "$3" || return 1; return 0; }; `))
 }
@@ -416,10 +438,14 @@ func launchedStands(s homeSettings, paths Paths) string {
 	return strings.NewReplacer("CLOSE", closing, "RECORD", q(paths.LaunchedSettings()), "NOFILE", q(paths.LaunchedSettings()+heldNone),
 		"HOLD", underHold(s.live, s.held, "$l was not looked at, so the run was not started"), "SETTLE", s.settle(),
 		"HELD", q(s.held), "PLACE", q(s.held+heldPlace), "FROM", heldFrom, "OVER", heldOver, "NOW", heldLook, "GAVE", heldGave, "RAN", heldRan, "NONE", heldNone, "SHUT", heldShut, "SHARED", heldShared,
-		"WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "KEPT", strconv.Itoa(heldLaunches), "LATER", sizeBelow("hzj", "hzx"), "EARLIER", sizeBelow("hzx", "hzj"), "COUNTED", countHeld("hzj"),
+		"WRITES", heldWrites, "MINE", heldMine, "HALVES", heldHalves, "TOLD", heldTold, "WHEN", heldWhen, "SINCE", heldSince, "KEPT", strconv.Itoa(heldLaunches), "LATER", sizeBelow("hzj", "hzx"), "EARLIER", sizeBelow("hzx", "hzj"), "COUNTED", countHeld("hzj"),
 	).Replace(`ownhome() { ( HOLD; haw=; ` + sameFile + heldCopy + homePlaces + heldPiece + `SETTLE hours() { hstays; }; hzd= hzt= hwa= hwk= hwt= hzany=1 hzpla=PLACE; ! [ -f PLACE ] || { IFS= read -r hwa; IFS= read -r hwk; IFS= read -r hwt; } < PLACE || :; [ -n "$hwt" ] || hwt=$hwa; ` +
 		`if [ -n "$hvn" ]; then hwt=$hvn; [ "$hwa" != "$hwt" ] || hwk=; fi; if [ -n "$hln" ]; then hzt=${k%SHARED} hzk=$k hzs=HELD; else hzk=HELD hzs=HELDFROM hzt=$hwt; ` +
 		`[ -e "$hzs" ] || [ ! -f HELD ] || ( umask 077; cat < HELD > "$hzs" ) || exit 1; fi; [ -n "$hzt" ] || hzt=$l; hzb=$hzk hzr=$hzkRAN; ` +
+		// WHERE THE LAUNCH GOES BY ANOTHER RUN'S HOLD of a further link, a file now, one saved nearer the home's path before that file was
+		// last yields to it (settings-back): what the link led to till then goes along, a launch's there or the run's own copy, with that save's times.
+		`hzbefore() { hzsw=$kWHEN; [ -e "$hzsw" ] || hzsw=$kSINCE; [ -n "$hvn" ] && [ -s "$hzsw" ] || return 0; hzx=$(hzb=$hvfSHARED hwt=$hvf; hzplace "$1" && printf %s "$hze") || return 1; mkdir "$hzr/new.over/before" && cat < "$hzsw" > "$hzr/new.over/before/when" || return 1; ` +
+		`for hzf in launched from; do if [ -d "$hzx" ]; then hzy=$hzx/$hzf; else hzy=HELD; fi; [ ! -f "$hzy" ] || cat < "$hzy" > "$hzr/new.over/before/$hzf" || return 1; done; }; ` +
 		`hzas() { if [ -e NOFILE ]; then [ ! -e "$1" ]; else hsame RECORD "$1"; fi; }; ` +
 		// FOR EVERY PATH THAT IS A LINK TO THE FILE STILL, a further one on the way ([homeVia]) among them: what is saved
 		// over it next was read through it.

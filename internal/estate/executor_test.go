@@ -984,7 +984,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	}
 
 	count, err := reads.SealedKeys(ctx)
-	if err != nil || count.Values["k0"] != 1 || count.Values["k1"] != 2 || count.Outside("k1") != 1 {
+	if err != nil || count.Values["k0"] != 1 || count.Values["k1"] != 2 {
 		t.Errorf("sealed keys = (%+v, %v)", count, err)
 	}
 	book.mu.Lock()

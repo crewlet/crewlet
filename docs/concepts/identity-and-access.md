@@ -475,7 +475,7 @@ run, which `run_in: direct` on a `providers.llm` entry (or
 engine host as that user; a seat's `mcp_env` decides which credentials its
 children get. A
 holder can run anything on every engine host and read whatever the engine's
-user can: the Tier A file, the keyring every session cookie is signed under,
+user can: the Tier A file, which opens the key every session cookie is signed under,
 and every credential the store holds. A separate "runtime" permission would
 have the same reach, so there is none. Hand admin out as you would a shell on
 those hosts. A machine token may carry it (a deploy job applying configuration
@@ -1180,8 +1180,8 @@ until it opens, and its secret is 256 bits (`crypto/rand` for a reset, a MAC
 under the company's key for a first password link, whose retry must hand back the
 same one). A `410` is said only by a node whose identity rows **vouch** for it:
 that hold every record the identity log does and retain none they could not
-apply. One behind the log, or holding a record signed under a keyring key it was
-not restarted with, may be missing a link issued through a peer, so it answers
+apply. One behind the log, or holding a record signed under a key it can't
+open, may be missing a link issued through a peer, so it answers
 every link that does not open there `503 identity_unavailable`, counting nothing
 (an unheld id and a wrong secret alike, so the two still say nothing about which
 ids exist). An invitation's link is answered the same way.
@@ -1552,7 +1552,7 @@ Every other invitation goes with plain parameters, and the engine compares the a
 
 **The request is signed, not encrypted**: whoever holds the link can read the inviting seat holder's address from it. That is accepted, since the link is the credential the inviter sent, the invitation already names who sent it, and the issuer needs the address to ask the inviter for a new invitation; a forwarded link discloses it as it discloses the invitation.
 
-**The request is signed under the keyring.** Each keyring entry derives its own P-256 key, never stored, so every node with the same keyring signs and publishes the same keys; the active entry's key signs, and every entry's is published at `GET /auth/oidc/jwks`, each named by its thumbprint. [Rotating the keyring](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) rotates it: the new key is published from the first restart, signs from the flip, and is withdrawn when the old entry is dropped, long after the five minutes a request lives. The engine publishes at most four keys, so a node with an issuer holds at most **four keyring entries** (`crewlet validate` refuses a fifth in `secrets.keys`, and the node refuses one a Vault keyring unwraps at start).
+**The request is signed under the fleet's own key.** Each of [the fleet's keys](secret-store.md#the-files-keys-and-the-fleets-own) derives a P-256 key, never stored, so every node signs and publishes the same ones. The one in use signs; the newest four are published at `GET /auth/oidc/jwks`, the one that signs always among them, each named by its thumbprint.
 
 **What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`). An invitation redeemed on a node that has not applied it yet lands on the sign-in instead (`issuer_joined`): the person signs in through the issuer.
 
@@ -1579,7 +1579,7 @@ Every field is there because a node has to answer with it and has no other way t
 
 | Field | What it is for |
 |---|---|
-| key tag | Which keyring entry signed this, so a verifier looks one key up rather than trying each; this makes adding a key zero-downtime |
+| key tag | Which of the fleet's keys signed this, so a verifier looks one up rather than trying each, and a session outlives a change of the key in use |
 | generation | The fleet-wide counter `crewlet iam invalidate-all` moves, so one write ends every session and every machine token in the company |
 | lineage | The session's identity, and the subject its records arbitrate on |
 | person | So a node can read their row without first reading the session's |
@@ -1781,8 +1781,7 @@ a rollout is never read as a stall (which would answer 503 for everybody); it
 is answered for the people that record is about, below.
 
 A node holding a record about the person it **cannot apply** (a newer build's
-during a rollout, or one signed under a keyring key it was not restarted with
-during a rotation) answers 503 however current its position reads: its applier
+during a rollout, or one signed under a key it can't open) answers 503 however current its position reads: its applier
 moved past the record without writing its rows, so a missing session row may be
 exactly the session that record opened. Every set-aside record is checked, not
 only the earliest, and only for the person's own bucket, so a record about
@@ -2564,24 +2563,24 @@ Every write that sets or frees an address, a login or a seat is **one record on 
 
 ### What is in the clear, and what is not
 
-A person's **name** and **email address** are sealed under the **fleet keyring** (the Tier A `secrets.keys` every node holds) *before* the record is published, with the person's id and which value it is as additional authenticated data. They are ciphertext on the broker, in every node's database, snapshot and backup, and a value moved to another person's row or another column does not open. Sealing happens at the **writer**, so every data node writes the same ciphertext (the fleet's byte-for-byte identity) and the applier never opens anything.
+A person's **name** and **email address** are sealed under the **fleet keyring** ([the fleet's own keys](secret-store.md#the-files-keys-and-the-fleets-own)) *before* the record is published, with the person's id and which value it is as additional authenticated data. They are ciphertext on the broker, in every node's database, snapshot and backup, and a value moved to another person's row or another column does not open. Sealing happens at the **writer**, so every data node writes the same ciphertext (the fleet's byte-for-byte identity) and the applier never opens anything.
 
-A password's **digest** and an authenticator app's **seed** are sealed the same way. The seed is the one credential kept as a secret rather than a verifier (TOTP is symmetric, so a digest could check nothing). Each is sealed before the write is formed, so the person's document, credential row and trail entry all carry ciphertext. The associated data is the person, **the credential it was set as**, and the field: without the credential, a replaced one in an old backup could be pasted over the current one and would open. Each is opened only to check what somebody presents, at a sign-in, a step-up and a password change. A seed that does not open (not this credential's, or sealed under a key this node's ring no longer holds) is never a match: it is refused like a wrong code and logged (`api_totp_seed_unopenable`, naming the person and the credential), because somebody has to repair the row and no retry could change it.
+A password's **digest** and an authenticator app's **seed** are sealed the same way. The seed is the one credential kept as a secret rather than a verifier (TOTP is symmetric, so a digest could check nothing). Each is sealed before the write is formed, so the person's document, credential row and trail entry all carry ciphertext. The associated data is the person, **the credential it was set as**, and the field: without the credential, a replaced one in an old backup could be pasted over the current one and would open. Each is opened only to check what somebody presents, at a sign-in, a step-up and a password change. A seed that does not open (not this credential's, or sealed under a key this node can't open) is never a match: it is refused like a wrong code and logged (`api_totp_seed_unopenable`, naming the person and the credential), because somebody has to repair the row and no retry could change it.
 
-**A password under a key this node's ring lacks can't be checked here.** The ring is behind in a rotation, or the key is gone:
+**A password under a key this node can't open can't be checked here.** The node's file lacks what opens it, or the key is gone:
 
 - **At a sign-in, every refusal of a password on that node is one `503 identity_unavailable`**, whoever was named: the password may be wrong, or this server can't check it, and an administrator's reset link settles it. Said of the people under that key alone, it would name them. It carries no `Retry-After`, costs the same derivation, climbs the same curve and is a counted failure; the node logs `api_sign_in_key_missing` with the keys. A password that opens and is right signs in as ever.
-- **It ends by itself** once nobody who could sign in with a password has one under a key the ring lacks. Somebody suspended or removed and a revoked password don't count.
+- **It ends by itself** once nobody who could sign in with a password has one under such a key. Somebody suspended or removed and a revoked password don't count.
 - **At a step-up and a password change** only the caller's own password decides, since they are signed in: theirs under a missing key is that `503`, anybody else's changes nothing.
-- **`crewlet iam check` names who is left** (`sign_in_key_missing`), as the node it asks sees them, somebody whose second factor's seed is under such a key included. Put the key back in `secrets.keys` and restart. If it is gone, reset the second factor of whoever's is lost (`crewlet iam reset-mfa`; it ends any link issued before), then send each a reset link (`crewlet iam reset-password`). For somebody who won't be back, revoke the password (`crewlet iam revoke-credential`).
+- **`crewlet iam check` names who is left** (`sign_in_key_missing`), as the node it asks sees them, somebody whose second factor's seed is under such a key included. The node's warning `fleet_key_shut` names the key that `secrets.keys` needs: put it there and restart. If it is gone, reset the second factor of whoever's is lost (`crewlet iam reset-mfa`; it ends any link issued before), then send each a reset link (`crewlet iam reset-password`). For somebody who won't be back, revoke the password (`crewlet iam revoke-credential`).
 
-**A keyring lost for good ends password sign-in for everybody whose password is under it**, second factors with it. The way back is a Tier A token, which needs no password: with it an administrator resets the second factor (`crewlet iam reset-mfa`) of whoever holds one, then issues the reset links. People sign in by login then, not by address: the key addresses are looked up by was sealed under that keyring too.
+**One of the fleet's keys lost for good ends password sign-in for everybody whose password is under it**, second factors with it. The way back is a Tier A token, which needs no password: with it an administrator resets the second factor (`crewlet iam reset-mfa`) of whoever holds one, then issues the reset links. Where the key that addresses are looked up by was under it too, people sign in by login, not by address.
 
 An invitation's address is sealed under the same keyring, bound to the **invitation**, since there is no person yet.
 
 A **login** is in the clear, deliberately: it is a name the company chose, printed beside every change an operator reads, and blinding it would cost you your own audit trail for nothing.
 
-**Rotating the keyring moves these values too.** `crewlet secrets rekey` re-seals the secret store's rows in place; these rows are derived from the log, so a node rewriting its own would disagree with its peers. The rekey therefore publishes one record per person holding a value under an old key, which every data node applies, and reports how many it moved. It counts the addresses of **outstanding invitations** under an old key and leaves them: only a re-issue could carry one again, so the old key stays on the ring until each is redeemed or lapses (at most a week). See [the secret store's rotation runbook](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost).
+**These values move to [the fleet's key in use](secret-store.md#renewing-the-fleets-own-keys)** once that was renewed. Their rows are derived from the log, so a node rewriting its own would disagree with its peers: the one that moves them publishes one record per person holding a value under another key, which every data node applies. The addresses of **outstanding invitations** stay under theirs: only a re-issue could carry one again, and each goes as it is redeemed or lapses (at most a week).
 
 An address is looked up by its **blind**: a keyed hash, so a node holding the key computes it from an address and nobody else can go the other way. Signing in opens nothing.
 
@@ -2658,8 +2657,7 @@ After the removal applies, **no row on any node holds a value of theirs that
 opens** under any keyring, and every snapshot a node donates afterwards copies
 those rows. Every data node erases the same bytes, so byte-for-byte identity
 holds, including on a node that held back an invitation to that address (signed
-under a keyring key it was not restarted with, or a newer build's). An
-invitation is filed under its address's bucket, so the removal's record names
+under a key it can't open, or a newer build's). An invitation is filed under its address's bucket, so the removal's record names
 that bucket as well as the person's, and that node applies the invitation first
 and erases it like its peers.
 
@@ -2671,7 +2669,7 @@ operator, by design) can read it:
   `CREWLET_IAM_LOG` until the [trim](../guides/retention.md#a-removed-persons-values-stay-on-the-identity-log-until-the-trim)
   passes them: never before `min_age` (a week by default), later while a trim
   term holds the log. A node that retained one of those records (a newer
-  build's, or signed under a keyring key it was not restarted with) keeps its
+  build's, or signed under a key it can't open) keeps its
   copy in its deferred table until it applies it.
 - **Backups.** A `crewlet backup` carries the stream as well as the rows: one
   taken before the removal holds the person whole, and one taken after still
@@ -2712,10 +2710,9 @@ do not accept the proposed one.
 
 **A value that will not open is not a removed person.** A removal deletes the
 row, so a node that has not applied it yet still shows the person (opened), and
-one that has shows nobody. A value that does not open is a key this node's
-keyring lacks: dropped from the ring before `crewlet secrets rekey` moved the
-values off it, or a restore under a different keyring. It renders as *sealed*;
-putting the key back on the ring ends it.
+one that has shows nobody. A value that does not open is under one of the
+fleet's keys that this node can't open. It renders as *sealed*; the node's
+warning `fleet_key_shut` names the key that `secrets.keys` needs.
 
 ### A stalled identity log does not stop your agents
 

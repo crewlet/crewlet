@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -359,8 +360,8 @@ func (s *runSteers) open(turnID string, n sandbox.RunNote) (steer.Note, bool) {
 		s.warnOnce(turnID, n.ID, func() {
 			log.Warn("steer_note_key_unknown", "turn_id", turnID, "note_id", n.ID,
 				"held_keys", s.note.verifier.KeyIDs(),
-				"detail", "the note is sealed under a key this node does not hold, so it waits; "+
-					"add the key to secrets.keys, or a node that holds it reads the note")
+				"detail", "the note is sealed under a key this node does not hold, so it waits until this "+
+					"node has it or one that does reads the note; "+keyring.Shut)
 		})
 		return steer.Note{}, false
 	default:
@@ -431,8 +432,7 @@ func (s *runSteers) openSeat(run sandbox.PendingRun) (seat builtin.RunSeat, repo
 			log.Warn("steer_seat_key_unknown", "turn_id", run.TurnID,
 				"held_keys", s.seat.verifier.KeyIDs(),
 				"detail", "the seat its run's record names is sealed under a key this node does not "+
-					"hold, so no authority is decided on it and nothing is filed; add the key the "+
-					"fleet signs with to this node's secrets.keys")
+					"hold, so no authority is decided on it and nothing is filed; "+keyring.Shut)
 		}
 	default:
 		return builtin.RunSeat{Unverified: steer.ErrSeatUnverified}, func() {
@@ -2498,7 +2498,7 @@ func (s *runSteers) waitsForItsKey(ctx context.Context, run sandbox.PendingRun, 
 				"detail", "the run's harness confirmed delivering a note sealed under a key this node "+
 					"does not hold, which no read of this node's can take: the confirmation is turned "+
 					"away to ask again until the run's session reaches a node that holds the key, and a "+
-					"run that ends first leaves the note unconfirmed; add the key to secrets.keys")
+					"run that ends first leaves the note unconfirmed; "+keyring.Shut)
 		}
 	}
 	return found

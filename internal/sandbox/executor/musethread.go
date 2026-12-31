@@ -593,7 +593,7 @@ func museInstalledDigest(answer []byte) string {
 func museNoteHookOf(key string) (finish, ours bool) {
 	plugin, ok := strings.CutPrefix(key, "plugin:")
 	plugin, hook, _ := strings.Cut(plugin, ":")
-	if !ok || !museOwnID.MatchString(plugin) {
+	if !ok || !museOwnID().MatchString(plugin) {
 		return false, false
 	}
 	for _, h := range museNoteHooks {

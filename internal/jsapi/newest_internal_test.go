@@ -147,11 +147,10 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 
 // A LEADER THAT HEARS FROM NO MAJORITY OF ITS GROUP LEADS NOTHING, as far as it can say: cut
 // off, it goes on answering from its own copy for up to twenty seconds, and the others elect
-// another after four. AND UNTIL IT HEARS FROM EVERY MEMBER one that is away may answer as the
-// leader it was, whatever has passed since the election: its disk hangs, and it does not know.
+// another after four.
 //
 // Mutation: in heard count a peer that was never heard from, or none that was heard from as
-// the leader answered; in settled ask for a majority, or for nobody.
+// the leader answered.
 func TestALeaderIsBelievedOnlyWhileItHearsFromItsGroup(t *testing.T) {
 	t.Parallel()
 	lately, silent := &server.PeerInfo{Active: time.Second, Current: true}, &server.PeerInfo{Active: 5 * time.Second, Current: true}
@@ -161,32 +160,29 @@ func TestALeaderIsBelievedOnlyWhileItHearsFromItsGroup(t *testing.T) {
 		return &server.ClusterInfo{Leader: "a", Replicas: others}
 	}
 	for _, tc := range []struct {
-		name           string
-		cluster        *server.ClusterInfo
-		leads, settled bool
+		name    string
+		cluster *server.ClusterInfo
+		leads   bool
 	}{
-		{"no cluster", nil, true, true},
-		{"one copy", group(), true, true},
-		{"three", group(lately, lately), true, true},
-		{"three, one heard from as it answers", group(asItAnswers, lately), true, true},
-		{"three, one behind", group(behind, lately), true, true},
-		{"three, one silent", group(silent, lately), true, false},
-		{"three, one never heard from", group(never, lately), true, false},
-		{"three, one heard from as it answers and one silent", group(asItAnswers, silent), true, false},
-		{"three, and one pending", group(lately, lately, pending), true, false},
-		{"three, cut off", group(silent, silent), false, false},
-		{"three, one silent and one never heard from", group(never, silent), false, false},
-		{"three, none heard from yet", group(never, never), false, false},
-		{"five", group(lately, lately, asItAnswers, lately), true, true},
-		{"five, one silent", group(lately, lately, silent, lately), true, false},
-		{"five, two silent", group(silent, lately, silent, lately), true, false},
-		{"five, three silent", group(silent, lately, silent, silent), false, false},
+		{"no cluster", nil, true},
+		{"one copy", group(), true},
+		{"three", group(lately, lately), true},
+		{"three, one heard from as it answers", group(asItAnswers, lately), true},
+		{"three, one behind", group(behind, lately), true},
+		{"three, one silent", group(silent, lately), true},
+		{"three, one never heard from", group(never, lately), true},
+		{"three, one heard from as it answers and one silent", group(asItAnswers, silent), true},
+		{"three, and one pending", group(lately, lately, pending), true},
+		{"three, cut off", group(silent, silent), false},
+		{"three, one silent and one never heard from", group(never, silent), false},
+		{"three, none heard from yet", group(never, never), false},
+		{"five", group(lately, lately, asItAnswers, lately), true},
+		{"five, one silent", group(lately, lately, silent, lately), true},
+		{"five, two silent", group(silent, lately, silent, lately), true},
+		{"five, three silent", group(silent, lately, silent, silent), false},
 	} {
 		if got := leads(tc.cluster); got != tc.leads {
 			t.Errorf("%s: believed %t, want %t", tc.name, got, tc.leads)
-		}
-		if got := settled(tc.cluster); got != tc.settled {
-			t.Errorf("%s: settled %t, want %t", tc.name, got, tc.settled)
 		}
 	}
 }
