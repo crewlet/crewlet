@@ -618,7 +618,7 @@ const MaxPlaceRunes = 256
 func OneLine(b Boundary, value string, limit int) string {
 	value = strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
-		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
+		case unseen.BreaksLine(r):
 			return ' '
 		case !unicode.IsGraphic(r) && !unicode.Is(unicode.Cf, r): // each of those that is left shows, or is needed
 			return unicode.ReplacementChar

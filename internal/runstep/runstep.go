@@ -86,6 +86,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 const (
@@ -466,11 +467,11 @@ func line(s string) string { return within(s, LineLimit) }
 // output held as it was cut keeps the whole output in memory with it.
 func within(s string, limit int) string { return strings.Clone(textcut.Within(oneLine(s), limit)) }
 
-// oneLine is s with everything a reader may take for a line's end, and every
-// other control character, as a space: a tool's words may not write a step.
+// oneLine is s with a space for each character that no line holds
+// ([unseen.BreaksLine]): a tool's words may not write a step.
 func oneLine(s string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+		if unseen.BreaksLine(r) {
 			return ' '
 		}
 		return r
