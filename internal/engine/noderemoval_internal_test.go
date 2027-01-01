@@ -37,9 +37,13 @@ type copiesQueue struct {
 	queue.EventQueue
 	streams []jetstream.FleetStream
 	unread  error
+	given   time.Duration // how long the last look had, as it began
 }
 
-func (q *copiesQueue) FleetStreams(context.Context) ([]jetstream.FleetStream, error) {
+func (q *copiesQueue) FleetStreams(ctx context.Context) ([]jetstream.FleetStream, error) {
+	if until, is := ctx.Deadline(); is {
+		q.given = time.Until(until) //fixedwait:measure how long the look may take, never how long it took
+	}
 	return q.streams, q.unread
 }
 func (q *copiesQueue) MoveCopy(context.Context, string, string) error {
@@ -458,6 +462,34 @@ func TestARemovalThatWentGivesNothingUpThatWasOnlyToBeMadeSureOf(t *testing.T) {
 				t.Errorf("without its copies it is %+v (%v), want one given up: %v", said, err, lost)
 			}
 		})
+	}
+}
+
+// A STREAM THAT NOBODY LEADS IS NAMED, AND HOLDS UP NO MORE THAN ITSELF: the look at the streams has all the time that it takes for such a one,
+// so a node that is down goes past it by the word for that, and the removal is on record. What a request for it takes in all is more.
+//
+// Mutations: bound the look by what one question to the servers takes; take the unread one for none.
+func TestARemovalNamesAStreamThatNobodyLeads(t *testing.T) {
+	t.Parallel()
+	const goes, unled = "node-c", "no server that leads it answered"
+	e, records := askedFleetBut(t, goes, keptOn("A", 10, "node-a", "node-b"),
+		jetstream.FleetStream{Name: "CREWLET_AGENT", Unread: errors.New(unled)})
+	_, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, By: ada})
+	if refused, is := errors.AsType[*RemovalRefused](err); !is || refused.Unless != coord.LosesCopies ||
+		!strings.Contains(strings.Join(refused.Whys, " "), "CREWLET_AGENT") {
+		t.Errorf("with a stream that nobody leads it ends with %v", err)
+	}
+	if given := e.backends.Queue.(*copiesQueue).given; given <= jetstream.FleetLook {
+		t.Errorf("the look at the streams has %v, and takes up to %v", given, jetstream.FleetLook)
+	}
+	if _, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, WithoutCopies: true, By: ada}); err != nil {
+		t.Errorf("without its copies it ends with %v", err)
+	}
+	if _, found, err := records.NodeRemoval(t.Context(), goes); !found || err != nil {
+		t.Errorf("and it is on record: %v, %v", found, err)
+	}
+	if takes := copiesWait + 2*brokerReadWait + time.Second; NodeRemovalWait() <= takes {
+		t.Errorf("a request has %v, and its looks alone take up to %v", NodeRemovalWait(), takes)
 	}
 }
 

@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/inbox"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -1996,9 +1997,25 @@ func (s *stateLog) dataBound(ctx context.Context, running *runningLog, floors pu
 	}
 	stats, err := running.log.Stats(ctx)
 	if err != nil {
-		return statelog.ReadmissionBound{}, fmt.Errorf("engine: read %s's first surviving sequence: %w", running.domain.Name(), err)
+		return statelog.ReadmissionBound{}, &logUnread{log: running.domain.Name(), err: err}
 	}
 	return statelog.ReadmissionBound{Domain: running.domain.Name(), First: stats.FirstSeq, StreamCreatedAt: stats.CreatedAt}, nil
+}
+
+// logUnread is a state log whose ends the broker didn't say.
+type logUnread struct {
+	log string // its domain
+	err error
+}
+
+func (u *logUnread) Error() string {
+	return "engine: read " + u.log + "'s first surviving sequence: " + u.err.Error()
+}
+func (u *logUnread) Unwrap() error { return u.err }
+
+// unled is whether no server that leads the log answered.
+func (u *logUnread) unled() bool {
+	return errors.Is(u.err, context.DeadlineExceeded) || errors.Is(u.err, jsapi.ErrLeaderless)
 }
 
 // readMoreOf is [stateLog.ReadMore], and nothing on a node that keeps no state logs, where [Engine.holdersOfData] says so.
@@ -2028,8 +2045,7 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 
 	stats, err := running.log.Stats(ctx)
 	if err != nil {
-		return statelog.ReadmissionBound{}, fmt.Errorf("engine: read %s's first "+
-			"surviving sequence: %w", running.domain.Name(), err)
+		return statelog.ReadmissionBound{}, &logUnread{log: running.domain.Name(), err: err}
 	}
 	generation, err := s.openGeneration(ctx, running, stats.CreatedAt)
 	if err != nil {

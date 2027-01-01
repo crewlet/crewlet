@@ -1073,6 +1073,10 @@ while a node that stays has all of the company's data. Else nobody can tell what
 takes `-without-copies` once it is down. The check says by which earlier report it is known what
 the node had read, or that nobody knows.
 
+**A stream that no server leads can't be read**, as when too many of the servers with a copy of
+it are down, and then nobody can tell whether the node has the only one. The check names each
+such stream, and a node that is down goes `-without-copies`.
+
 A role is given up by its name: another that only this node has later is asked for again.
 Copies and records are given up only for as long as the node is down. Of one that runs none
 is ever lost, since whatever only it has is given to others first. What can't be, such as a

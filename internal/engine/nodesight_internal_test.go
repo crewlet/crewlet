@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -291,6 +292,12 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 			lacks: map[string][]string{"kb": {"node-b"}}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalStops, deed: removalStops}},
 		"nobody can tell who has all of the data": {fleet: seenFleet{unread: map[string]error{"kb": errors.New("engine: no answer")}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalMoves, waits: "whether another node has all of the company's data can't be told: no answer"}},
+		"nobody leads the log of some of the data": {fleet: seenFleet{unread: map[string]error{"kb": &logUnread{log: "kb", err: fmt.Errorf("ask: %w", jsapi.ErrLeaderless)}}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves,
+				waits: "whether another node has all of the company's data can't be told: no server that leads the log of kb answered"}},
+		"nobody answers for the log of some of the data": {fleet: seenFleet{unread: map[string]error{"kb": &logUnread{log: "kb", err: context.DeadlineExceeded}}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves,
+				waits: "whether another node has all of the company's data can't be told: no server that leads the log of kb answered"}},
 		"its row can't be read, and another has all of the data": {fleet: seenFleet{badRows: map[string]bool{goes: true},
 			lacks: map[string][]string{"kb": {"node-a"}}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalStops, deed: removalStops}},
 		"its row can't be read, and no other has all of the data": {fleet: seenFleet{badRows: map[string]bool{goes: true},

@@ -137,10 +137,10 @@ func removalsInOrder(ctx context.Context, records coord.NodeRemovals) ([]coord.N
 	return all, nil
 }
 
-// nodeRemovalWait is how long a request about a node's removal takes at most. The broker's servers are asked twice, each time within
-// [brokerReadWait], and the rest is the coordination store's: a few reads and a write, which take milliseconds unless its leader has just
-// gone and another one is elected.
-const nodeRemovalWait = 4 * brokerReadWait
+// nodeRemovalWait is how long a request about a node's removal takes at most. The broker's servers say who they are within
+// [brokerReadWait], and what there is of the copies within [copiesWait]. The rest is the coordination store's: a few reads and a write,
+// which take milliseconds unless its leader has just gone and another one is elected.
+const nodeRemovalWait = copiesWait + 3*brokerReadWait
 
 // NodeRemovalWait is it, for whoever waits for the answer.
 func NodeRemovalWait() time.Duration { return nodeRemovalWait }

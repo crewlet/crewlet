@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
@@ -33,6 +34,64 @@ func awaitStreams(t *testing.T, q *js.Queue, what string, done func([]js.FleetSt
 		case <-again.C:
 		case <-deadline:
 			t.Fatalf("a minute on, %s: %+v, %v", what, all, err)
+		}
+	}
+}
+
+// A LOOK AT THE STREAMS ENDS IN ITS TIME HOWEVER MANY NOBODY LEADS, and names each of those beside what the others' leaders say: one server of
+// three is down, and with it the only copy of some and the leader of others, whose second copy alone can elect none. Of the former the group's leader
+// says so at once, and of the latter nobody says anything.
+//
+// Mutations: give each look at one a time of its own, one after another; end with an error at the first that nobody leads; leave those out; tell
+// of the two alike.
+func TestALookEndsWithStreamsThatNobodyLeads(t *testing.T) {
+	c := StartCluster(t, 3, js.Config{SyncAlways: true, Replicas: 1})
+	left, others := metaLeader(t, c)
+	q := c.Client(t, left)
+	_, api := memberAPI(t, c, left)
+	const made = 16 // beside those that a client makes, so that each server has several of either kind
+	for i := range made {
+		name := fmt.Sprintf("CREWLET_LOOK_%d", i)
+		//metaterm:bound a test's own stream, by the case's context
+		if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name}, Replicas: 1 + i%2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	streams := awaitStreams(t, q, "every stream has a leader", func(all []js.FleetStream) bool {
+		return len(all) > made && !slices.ContainsFunc(all, func(s js.FleetStream) bool { return s.Unread != nil })
+	})
+	const unled, away = "no server that leads it answered within 5 seconds", "no server that has a copy of it runs"
+	var gone map[string]string // why each can't be read
+	stops := slices.IndexFunc(others, func(i int) bool {
+		gone = map[string]string{}
+		kinds := map[string]bool{}
+		for _, s := range streams {
+			if s.On[0] == raftpeer.IDOf(c.Configs[i].ServerName) { // Its leader, which comes first.
+				if gone[s.Name] = unled; len(s.On) == 1 {
+					gone[s.Name] = away
+				}
+				kinds[gone[s.Name]] = true
+			}
+		}
+		return len(kinds) == 2
+	})
+	if stops < 0 {
+		t.Fatalf("premise: neither of the others leads a stream of either kind: %+v", streams)
+	}
+	c.StopMember(others[stops])
+	within, done := context.WithTimeout(t.Context(), js.FleetLook)
+	defer done()
+	all, err := q.FleetStreams(within)
+	if err != nil || len(all) != len(streams) {
+		t.Fatalf("with %v led by nobody, a look has %d streams: %v", gone, len(all), err)
+	}
+	for _, s := range all {
+		why := gone[s.Name]
+		if why == "" && s.Unread != nil && s.Unread.Error() == unled {
+			continue // Its leader stays, and has lost the other copy: it goes on for some seconds, or has given up already.
+		}
+		if (why != "") != (s.Unread != nil) || why != "" && s.Unread.Error() != why {
+			t.Errorf("%s is read as %v, want %q", s.Name, s.Unread, why)
 		}
 	}
 }

@@ -144,7 +144,7 @@ export const REMOVAL_LOSSES = ["without_roles", "without_copies"] as const;
  * How long a request about a node's removal may take before the dialog gives up on it: past
  * `engine.NodeRemovalWait`, by the margin that [NODE_ORDER_TIMEOUT_MS] has and for its reason.
  */
-export const NODE_REMOVAL_TIMEOUT_MS = 30_000;
+export const NODE_REMOVAL_TIMEOUT_MS = 40_000;
 
 /** A node that somebody removed, or has back, `engine.NodeRemovalView`. */
 export interface NodeRemoval {
