@@ -67,11 +67,11 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 		at := place.Checkpoint
 		names(at.StoredAt)
 		out.newest = statelog.ConsumedRecord{Generation: at.At.Generation, Seq: at.At.Seq, StoredAt: at.StoredAt}
-		newest, named, err := statelog.NewestConsumed(ctx, s.estate().Reader(), domain)
+		newest, named, readErr := statelog.NewestConsumed(ctx, s.estate().Reader(), domain)
 		switch {
-		case ctx.Err() != nil || store.Unanswered(err):
-			return placedRows{}, err
-		case err == nil && named:
+		case ctx.Err() != nil || store.Unanswered(readErr):
+			return placedRows{}, readErr
+		case readErr == nil && named:
 			out.newest, out.named = newest, newest.StoredAt
 		}
 		return out, nil
