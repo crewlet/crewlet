@@ -135,9 +135,9 @@ func TestALeaseLinkOnACutOffMemberIsMoved(t *testing.T) {
 	if err := ask(onLeases); err != nil {
 		t.Fatalf("the lease connection on a whole fleet hears %v", err)
 	}
-	member := func(i int) int { return c.Configs[i].LeafPort }
-	if on := leaf.LeaseLinkPort(); on != member(cutOff) {
-		t.Fatalf("before the cut the lease link is on port %d, want member %d's %d, the first "+
+	member := func(i int) string { return c.Configs[i].ServerName }
+	if on := leaf.LeaseLinkTo(); on != member(cutOff) {
+		t.Fatalf("before the cut the lease link is to %q, want member %d, %q, the first "+
 			"URL it dials", on, cutOff, member(cutOff))
 	}
 
@@ -145,7 +145,7 @@ func TestALeaseLinkOnACutOffMemberIsMoved(t *testing.T) {
 	// LIVENESS: the probe moves the link once member 0 is silent past its
 	// bound, or says "not available" for its thirty seconds; this only bounds it.
 	eventually(t, 2*time.Minute, "the lease link to move to a member the fleet answers on", func() bool {
-		return leaf.LeaseLinkPort() == member(cutOff+1) && ask(onLeases) == nil
+		return leaf.LeaseLinkTo() == member(cutOff+1) && ask(onLeases) == nil
 	})
 	// LIVENESS: a cut-off member says "not available" once it counts itself
 	// leaderless; only member 0 says it, so the data link stayed there.

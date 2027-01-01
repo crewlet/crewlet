@@ -4,7 +4,7 @@ What durable state a Crewlet deployment holds, where it lives, how to back all o
 
 **Every data node backs itself up**, with nothing to set up: a verified copy every 6 hours, beside its database, the newest read back once a day as a restore would ([the schedule](#every-data-node-backs-itself-up)). Name a bucket and the node copies each one [there as well](#off-the-node-to-a-bucket); without one, getting a copy off that disk is left to you.
 
-**`crewlet backup` takes one when you ask**, of a running node, without stopping it. It goes through the engine because the store's files are locked to that process and the embedded broker binds no socket. With no `-dir` the copy joins the node's scheduled ones and goes as newer ones come; name a directory for one that is yours to keep. The cold runbook further down remains the fallback.
+**`crewlet backup` takes one when you ask**, of a running node, without stopping it. It goes through the engine because the store's files are locked to that process and the embedded broker takes no other client. With no `-dir` the copy joins the node's scheduled ones and goes as newer ones come; name a directory for one that is yours to keep. The cold runbook further down remains the fallback.
 
 ```bash
 crewlet backup -dir /var/backups/crewlet/2026-08-30T18-00
