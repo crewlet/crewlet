@@ -42,14 +42,8 @@ func codexHooksAsk(skipped string, wait time.Duration) string {
 else hk=; printf 'crewlet: Codex did not say which hooks it has (above), so it runs only those its configuration trusts %%s\n' \
   'by itself, and not the one that hands a checkout cloned during the run its instructions and skills' >> %s; fi
 [ -n "$hr" ] || hj=
-`, shellword.Quote(string(raw)), codexAwaited, shellword.Quote(skipped))
+`, shellword.Quote(string(raw)), awaited("endbefore"), shellword.Quote(skipped))
 }
-
-// codexAwaited is the shell that waits for the script's newest background command (cpid), an end
-// request meanwhile ending it and the run.
-const codexAwaited = `cpid=$!
-while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; endbefore; }; sleep 0.1; done
-`
 
 // codexJoinWait bounds how long a new thread waits for the note helper ([codexJoinHook]): the ten
 // seconds the helper itself tries to join it for (internal/notehelper's defaultPacing). And

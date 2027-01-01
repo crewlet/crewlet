@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"path"
 	"slices"
@@ -84,9 +83,6 @@ func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.P
 	}
 	paths := PathsFor(box)
 	dir := paths.OpenCodePoint()
-	env := make(map[string]string, len(ask.Env))
-	maps.Copy(env, ask.Env)
-	delete(env, "OPENCODE_CONFIG_CONTENT")
 	version := ""
 	if ask.Release == "" {
 		var err error
@@ -96,7 +92,7 @@ func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.P
 	}
 	script := openCodePointScript(paths, dir, version, openCodePointTimes())
 	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(script), wait),
-		sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()})
+		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: openCodePointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, dir)
 	if err != nil {
 		return sandbox.BoxPoint{}, fmt.Errorf("executor: reading the box's OpenCode point: %w", err)
@@ -142,8 +138,8 @@ func openCodePointScript(paths Paths, dir, version string, times openCodeTimes) 
 	doc := q(paths.CredentialDocument())
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`PATH=%s:"$PATH"; export PATH; unset OPENCODE_CONFIG_CONTENT OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD endasked`,
-		q(paths.BinDir()))
+	line(`PATH=%s:"$PATH"; export PATH; unset OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD endasked`, q(paths.BinDir()))
+	b.WriteString(openCodeQuiet())
 	b.WriteString(openCodeOwnData(paths))
 	b.WriteString(endFunction(times.stop))
 	b.WriteString(openCodeBounded(paths, times))

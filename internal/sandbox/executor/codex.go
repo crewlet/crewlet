@@ -224,8 +224,7 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// THE RECORD, before the server and the run: the session continued, else
 	// none, since Codex has not minted the new one yet ([sessionMinter]).
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$sid" "$k" "$w" "$v" > %s`, q(paths.SessionRecord()))
-	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
-	line(`[ -z "$endasked" ] || endbefore`)
+	b.WriteString(endBefore(paths))
 	if session.Continues {
 		b.WriteString(codexRunStart(paths, session.ID))
 	}
@@ -539,7 +538,7 @@ func codexAsk(adapter string, config map[string]any, why string) string {
 	return fmt.Sprintf(`printf '%%s\n' %[1]s > "$rr/%[2]s.json" || exit 1
 "$rh" -adapter %[2]s -config "$rr/%[2]s.json" < /dev/null &
 %[4]swait "$cpid" || { echo %[3]s >&2; exit 1; }
-`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"), codexAwaited)
+`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"), awaited("endbefore"))
 }
 
 // codexAskWait bounds each answer [codexAsk] waits for: a tool listing starts

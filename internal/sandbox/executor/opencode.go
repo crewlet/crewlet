@@ -378,7 +378,7 @@ func openCodePackNow(paths Paths, session, staged, dest string, room bool) strin
 	// and the turn's end named an older capture as its last.
 	q := shellword.Quote
 	var b strings.Builder
-	b.WriteString("sid=" + q(session) + " packed=\n" + openCodeStandalonePins + openCodeRunData(paths))
+	b.WriteString("sid=" + q(session) + " packed=\n" + openCodeStandalonePins + openCodeQuiet() + openCodeRunData(paths))
 	if room {
 		// THE ROOM BEFORE ANY OPENCODE PROCESS, the probe's included: the
 		// probe is a standalone OpenCode too. No database yet is no session
@@ -571,6 +571,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// OPENCODE_PASSWORD, which a client reads first; the server is
 	// started without it, so nothing the agent runs inherits it.
 	line(`unset OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD`)
+	b.WriteString(openCodeQuiet())
 	// THE RUN'S CONFIGURATION, refused where there is none: the server would
 	// otherwise run on the image's and checkout's documents, without the run's
 	// posture or servers. A shell variable, never exported: it is handed to
@@ -617,8 +618,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// is recorded as ended before its harness started, and the EXIT trap stops
 	// the server. A session the box holds is packed by the read that asked
 	// ([OpenCode.Pack]).
-	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
-	line(`[ -z "$endasked" ] || endbefore`)
+	b.WriteString(endBefore(paths))
 	// THE CHECKOUTS IN THE WORKSPACE ([OpenCode.checkoutHome]), before
 	// the server that reads their sections and skills starts.
 	b.WriteString(openCodeCheckoutsGate(paths))
@@ -1418,14 +1418,10 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		// the export holds, so its tokens are spent and never counted. Off,
 		// none goes out (measured); a compaction runs as it always does.
 		"compaction": map[string]any{"background": false},
-		// NO AUTOMATIONS: nothing a run starts may fire outside it, and a
-		// person's own automation firing at the box's next server is outside
-		// one too. A home's or a repository's opt-in beneath this document let
-		// both fire there with no turn behind them; off here, OpenCode offers
-		// no scheduling tool and fires no schedule (measured on 2.3.2,
-		// code-sandbox.md's OpenCode section).
-		"experimental": map[string]any{"automations": false},
 	}
+	// NO AUTOMATIONS, whatever a home's or a repository's document beneath this
+	// one says: OpenCode offers the run no scheduling tool and fires no schedule.
+	openCodeAutomationsOff(cfg, docs)
 	// THE RUN'S AGENT STATED ON, for the reason its servers are; a home's or a
 	// repository's switching it off refuses the run instead ([openCodePolicy]).
 	agent := map[string]any{"disabled": false}

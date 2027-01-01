@@ -148,6 +148,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			}
 		})
 	}
+	if c.rig.configured != nil {
+		c.fact(t, "settings", func(f *fact) { f.takesItsSettings(t, first) })
+	}
 	c.fact(t, "clone", func(f *fact) {
 		if !run.held(cloneWord) {
 			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+

@@ -1,6 +1,6 @@
 {
  "release": "0.35.1",
- "how": "qwens: a path for each name Qwen Code's program joins to its home, ~/.qwen, for itself (read, its source at v0.35.1 and the bundle of 0.28.4), among them all that a home held after a plain run (measured on both), what a killed run leaves beside a file it writes, a .tmp and a .lock (read), and its copies of its settings (.corrupted measured, .orig read); but not extensions, which it installs there. persons: what it only reads there, or leaves alone (read); of those a new home gave its next run the instructions, rules, skills, agents and commands (measured on both).",
+ "how": "qwens: a path for each name Qwen Code's program joins to its home, ~/.qwen, for itself (read, its source at v0.35.1 and the bundle of 0.28.4), among them all that a home held after a plain run (measured on both), what a killed run leaves beside a file it writes, a .tmp and a .lock (read), and its copies of its settings (.corrupted measured, .orig read); but not extensions, where it installs a person's. persons: what it only reads there, or leaves alone (read); of those a new home gave its next run the instructions, rules, skills, agents and commands (measured on both).",
  "qwens": [
   ".daemon-runtime-hygiene-leases/f",
   ".env",

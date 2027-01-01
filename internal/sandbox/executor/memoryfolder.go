@@ -45,6 +45,10 @@ type memoryFolder struct {
 	// to, so a take reads one a run made alike ([memoryStore.linkedSkills]).
 	Links bool
 
+	// Packages is a folder whose harness fetches directories into it, each kept by where it is from
+	// alone (memorypackages.go).
+	Packages *packages
+
 	// apart are, of a folder around others, the directories under the row's root this box's
 	// launches kept those in, beside those the listing at hand is told of
 	// ([memoryStore.apartFrom]).
