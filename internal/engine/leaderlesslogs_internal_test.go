@@ -260,7 +260,8 @@ func losesLeaderAt(t *testing.T, srv *externaltest.Server, stream, subject strin
 // log, and does once its rows were held against a leader.
 //
 // Mutations: ask nobody meanwhile whether the log is led, and the start waits for minutes, which the other logs then lack;
-// go on as with a leader after any of the three, and the log is served unheld.
+// go on as with a leader after what it had read or after the checkpoint, and the log is served unheld. (After the reader
+// that costs a few seconds and no more: the next question finds the leader gone too.)
 func TestANodeStartsBesideALogThatLosesItsLeaderMeanwhile(t *testing.T) {
 	t.Parallel()
 	tracker := worklet.Domain{}
