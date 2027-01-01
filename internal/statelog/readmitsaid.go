@@ -45,12 +45,12 @@ func (in ReanchorInputs) readmits(node string) readmission {
 }
 
 // cannot is what is left for a node whose readmission is refused with the flag too, "" for one that can be readmitted.
-func (r readmission) cannot() string {
+func (back readmission) cannot() string {
 	switch {
-	case r.left != "":
-		return "It can't go on from its rows: " + r.refuse + ". " + r.left
-	case r.refuse != "":
-		return "It can't go on from its rows: " + r.refuse + ". It takes the snapshot of a node that has one to give by itself, which " +
+	case back.left != "":
+		return "It can't go on from its rows: " + back.refuse + ". " + back.left
+	case back.refuse != "":
+		return "It can't go on from its rows: " + back.refuse + ". It takes the snapshot of a node that has one to give by itself, which " +
 			"gives up what only its rows hold. Keep a copy of its database before that"
 	}
 	return ""

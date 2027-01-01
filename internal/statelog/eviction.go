@@ -734,7 +734,8 @@ func (e *ReadmissionRefusal) named() string {
 // Forced is what the readmission went past, for an operator who passed the flag: what that costs and what comes next. WHO FORCES AT
 // ONCE NEVER SAW THE REFUSAL, and is past its advice to force.
 func (e *ReadmissionRefusal) Forced() string {
-	on, says := e.named(), ""
+	on := e.named()
+	var says string
 	switch {
 	case e.Alone():
 		says = fmt.Sprintf("Re-anchor %[3]s on %[1]s next, to go on from its rows. THAT GIVES UP FOR GOOD what was written in the generations "+
