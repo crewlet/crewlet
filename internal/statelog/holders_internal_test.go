@@ -509,7 +509,7 @@ func TestANodeWithRowsOfADeletedLogIsToldThatItKeepsThem(t *testing.T) {
 // EVERY ANSWER THAT NAMES A PEER'S SNAPSHOT TO THIS NODE asks first whether its rows keep it out, whichever branch gives it, and says to
 // one that is evicted what ends that. Evicted means given up only for what it held by then.
 //
-// Mutation, one for each answer: name the snapshot there without asking.
+// Mutations, one for each answer: name the snapshot there without asking; leave out what goes with it once that was given up.
 func TestEveryAnswerThatNamesASnapshotSaysWhatKeepsThisNodeOut(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -545,7 +545,7 @@ func TestEveryAnswerThatNamesASnapshotSaysWhatKeepsThisNodeOut(t *testing.T) {
 			}
 			kept := strings.Contains(err.Error(), "by itself: that would give it up") || strings.Contains(err.Error(), "by itself only where")
 			if kept == gone.Made() || strings.Contains(err.Error(), "evict it once more") != gone.Since ||
-				!gone.Made() && !strings.Contains(err.Error(), in.OwnTail.String()) {
+				strings.Contains(err.Error(), "as was decided") != gone.Made() || !strings.Contains(err.Error(), in.OwnTail.String()) {
 				t.Errorf("%s, where %s: %v", name, said, err)
 			}
 			// AND NEVER BOTH WAYS IN ONE ANSWER, with what stands before it for a node that its own rows hold evicted.
