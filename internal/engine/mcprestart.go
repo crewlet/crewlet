@@ -310,17 +310,18 @@ func (e *Engine) RestartMCPServer(ctx context.Context, name, seat string, mode c
 // clearRemovedMCPRestarts deletes the restart of every server the next
 // revision removed, and every seat's restart whose seat it no longer has: a
 // restart goes with what it restarted.
-func (e *Engine) clearRemovedMCPRestarts(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedMCPRestarts(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Config == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "mcp_restarts_not_swept", "reason", err.Error(),
-			"detail", "a removed server's restart is cleared by the company the fleet is pointed "+
-				"at; this one is not it yet")
+	if !pass.current(ctx) {
 		return
 	}
 	restarts, err := e.backends.Fleet.ListMCPRestarts(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "mcp_restarts_not_swept", "error", err,
 			"detail", "a removed server's restart record stays until the next apply clears it")
@@ -335,7 +336,9 @@ func (e *Engine) clearRemovedMCPRestarts(ctx context.Context, next *Company) {
 		if still && (r.Seat == uuid.Nil || (next.Org != nil && next.Org.AgentSeatByID(r.Seat) != nil)) {
 			continue
 		}
-		if _, err := e.backends.Fleet.DeleteMCPRestart(ctx, r.Entry(), r.Version); err != nil {
+		if _, err := e.backends.Fleet.DeleteMCPRestart(ctx, r.Entry(), r.Version); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "mcp_restart_not_cleared", "server", r.Server, "error", err)
 		}
 	}
