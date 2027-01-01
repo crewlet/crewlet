@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,28 +27,40 @@ import (
 	"github.com/crewlet/crewlet/internal/workkey"
 )
 
-// silencedRuns is a run store that answers no read of a run while silent says so, reads the
-// run as stands where that is set, and takes no park where refuses names why.
-type silencedRuns struct {
-	sandbox.PendingStore
+// storeSays is how a store answers: no read of a run while silent, the run as stands where
+// that is set, and no park where refuses names why.
+type storeSays struct {
 	silent  bool
 	stands  *sandbox.PendingRun
 	refuses error
 }
 
+// silencedRuns is a run store that answers as says has it. Swapped whole, since a retry of the
+// coordinator's reads it beside the test.
+type silencedRuns struct {
+	sandbox.PendingStore
+	says atomic.Pointer[storeSays]
+}
+
+func silenced(inner sandbox.PendingStore) *silencedRuns {
+	s := &silencedRuns{PendingStore: inner}
+	s.says.Store(&storeSays{})
+	return s
+}
+
 func (s *silencedRuns) Get(ctx context.Context, turnID string) (sandbox.PendingRun, bool, error) {
-	switch {
-	case s.silent:
+	switch says := s.says.Load(); {
+	case says.silent:
 		return sandbox.PendingRun{}, false, errors.New("the coordination store did not answer")
-	case s.stands != nil:
-		return *s.stands, true, nil
+	case says.stands != nil:
+		return *says.stands, true, nil
 	}
 	return s.PendingStore.Get(ctx, turnID)
 }
 
 func (s *silencedRuns) MarkSuspended(ctx context.Context, turnID string, sus sandbox.Suspension) (bool, error) {
-	if s.refuses != nil {
-		return false, s.refuses
+	if refuses := s.says.Load().refuses; refuses != nil {
+		return false, refuses
 	}
 	return s.PendingStore.MarkSuspended(ctx, turnID, sus)
 }
@@ -76,16 +89,26 @@ type seatClaim struct {
 	proven bool
 }
 
+// seatStands is a claim that moves while a coordinator's retry may be reading it.
+type seatStands struct{ atomic.Pointer[seatClaim] }
+
+func claimed(at seatClaim) *seatStands {
+	s := &seatStands{}
+	s.Store(&at)
+	return s
+}
+
 // coordinatorOf is a coordinator of e's over pending, on a node whose seat stands as at says.
-func coordinatorOf(t *testing.T, e *Engine, pending sandbox.PendingStore, node string, at *seatClaim) *sandbox.Coordinator {
+func coordinatorOf(t *testing.T, e *Engine, pending sandbox.PendingStore, node string, at *seatStands) *sandbox.Coordinator {
 	t.Helper()
 	c, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
 		Fleet: sandboxtest.Fleet(nil), Answers: testAnswers(), Audience: noAudience{}, Queue: e.backends.Queue,
 		Pending: pending, Manager: e.Company().catalogue, Resume: &resumer{engine: e}, Node: node, Pushes: noPushes{},
 		Lease: func(string) (sandbox.Fence, bool) {
-			return sandbox.Fence{Owner: node + ":1", Epoch: at.epoch}, at.epoch != 0
+			epoch := at.Load().epoch
+			return sandbox.Fence{Owner: node + ":1", Epoch: epoch}, epoch != 0
 		},
-		Provable: func(string) bool { return at.proven },
+		Provable: func(string) bool { return at.Load().proven },
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
@@ -99,7 +122,7 @@ type seatMoves struct {
 	e       *Engine
 	store   *silencedRuns
 	inner   sandbox.PendingStore
-	a       *seatClaim
+	a       *seatStands
 	next    *sandbox.Coordinator
 	d       *Dispatcher
 	wake    *events.Event
@@ -112,14 +135,14 @@ type seatMoves struct {
 
 func newSeatMoves(t *testing.T, wake *events.Event, parks func(m *seatMoves, turnID string)) *seatMoves {
 	t.Helper()
-	m := &seatMoves{logs: captureLogs(t), wake: wake, a: &seatClaim{3, true}, ledger: ledgerstore.NewMemoryCompletions()}
+	m := &seatMoves{logs: captureLogs(t), wake: wake, a: claimed(seatClaim{3, true}), ledger: ledgerstore.NewMemoryCompletions()}
 	m.e, _ = spendingEngine(t)
 	m.e.backends.Queue = &parkingQueue{m.e.backends.Queue, func(turnID string) { parks(m, turnID) }}
 	m.inner = sandbox.NewCoordStore(m.e.backends.Fleet, m.e.FleetTime)
-	m.store = &silencedRuns{PendingStore: m.inner}
+	m.store = silenced(m.inner)
 	rigRunsOn(t, m.e, m.store, modelPlayer(t, billingRun))
 	m.e.useSandbox(m.store, coordinatorOf(t, m.e, m.store, "node-a", m.a))
-	m.next = coordinatorOf(t, m.e, m.inner, "node-b", &seatClaim{7, true})
+	m.next = coordinatorOf(t, m.e, m.inner, "node-b", claimed(seatClaim{7, true}))
 	m.e.Company().Config.Providers.LLM = map[string]config.LLMProvider{runnerKey: {RunIn: config.Placements[0]}}
 	m.d = &Dispatcher{Prompts: m.e.notifyPrompts, Completions: m.ledger, Ledgered: inbox.Ledgered,
 		Observe: func(_ context.Context, ev *events.Event) {
@@ -205,11 +228,11 @@ func TestARefusedParkOfASeatThatMovedIsItsNextHolders(t *testing.T) {
 				wake = tooLongToPark(t)
 			}
 			m := newSeatMoves(t, wake, func(m *seatMoves, turnID string) {
-				*m.a = *tc.a
+				m.a.Store(tc.a)
 				if tc.early {
 					m.recovers(t, turnID)
 				}
-				m.store.silent, m.store.refuses = tc.silent, tc.refuses
+				m.store.says.Store(&storeSays{silent: tc.silent, refuses: tc.refuses})
 			})
 			ends := 0
 			if tc.long {
@@ -263,7 +286,7 @@ func TestAStopReadAtTheParkStaysAStopThoughTheSeatMoved(t *testing.T) {
 			}
 			run.Ending, run.Stop = &sandbox.RecordedEnding{}, &sandbox.RunStop{By: jane.By, ByKind: string(jane.ByKind)}
 			m.recovers(t, turnID)
-			m.store.stands = &run
+			m.store.says.Store(&storeSays{stands: &run})
 		},
 	} {
 		for _, long := range []bool{false, true} {
@@ -274,7 +297,7 @@ func TestAStopReadAtTheParkStaysAStopThoughTheSeatMoved(t *testing.T) {
 				}
 				m := newSeatMoves(t, wake, func(m *seatMoves, turnID string) {
 					parks(t, m, turnID)
-					*m.a = seatClaim{}
+					m.a.Store(&seatClaim{})
 				})
 				got := m.dispatch(t)
 				worked, told, skipped := m.is(t)
@@ -297,8 +320,8 @@ func TestAParkWithNothingToWriteIsHandedOnToo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, _ := starting(t, refusingModels(t))
-			at := &seatClaim{3, true}
-			store := &silencedRuns{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)}
+			at := claimed(seatClaim{3, true})
+			store := silenced(sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime))
 			rigRunsOn(t, e, store, nil)
 			e.useSandbox(store, coordinatorOf(t, e, store, "node-a", at))
 			opened, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-code", AgentHandle: "swe", Role: "SWE"},
@@ -329,7 +352,8 @@ func TestAParkWithNothingToWriteIsHandedOnToo(t *testing.T) {
 					tel.deadline = tel.deadline.Plus(200 * 365 * 24 * time.Hour)
 				}
 			}
-			*at, store.silent = seatClaim{}, true
+			at.Store(&seatClaim{})
+			store.says.Store(&storeSays{silent: true})
 			resumable, err := e.persistSuspension(t.Context(), r, "run-code", tel, segmentCharge{})
 			if resumable || !errors.Is(err, seatpkg.ErrSeatMoved) || errors.Is(err, turn.ErrPermanent) {
 				t.Errorf("persistSuspension = %v, %v; want the turn handed on", resumable, err)
