@@ -100,9 +100,6 @@ func (s *Standings) EvictedForGood(ctx context.Context, node string, last Positi
 		same := onLog && sameEviction(word.at, row.At)
 		// WHATEVER THE INSTANTS: a broker put back elsewhere can stamp it earlier than what its node had read by then.
 		before := word.at.Before(row.At) && !s.namesPast(word, row)
-		if row.Back && onLog && (before || same) {
-			return false, false, nil
-		}
 		if !onLog && s.unplaced {
 			return false, false, nil // nothing says that it is of this log
 		}
