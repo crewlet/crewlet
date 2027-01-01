@@ -83,9 +83,10 @@ func TestAMemberKeepsTheLettersOfAMailboxItHasNotHeardOf(t *testing.T) {
 			if !leads {
 				askConsumerToMove(t, conn, stream, i.Name, name)
 			}
-			return leads
+			// AT LEAST the letters it got, and none until it has counted: a new leader names itself
+			// first, and counts only what its own copy holds.
+			return leads && i.NumPending >= letters
 		})
-		// AT LEAST the letters it got: a leader counts only what its own copy holds.
-		lettersFor(t, api, stream, reader.Name, map[uint64]bool{}, max(letters, int(reader.NumPending)))
+		lettersFor(t, api, stream, reader.Name, map[uint64]bool{}, int(reader.NumPending))
 	}
 }
