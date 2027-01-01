@@ -86,7 +86,7 @@ func (s *Standings) EvictedForGood(ctx context.Context, node string) (bool, erro
 			return false, nil
 		}
 		if !onLog {
-			return !row.Back, nil
+			return !row.Back && !s.unplaced, nil
 		}
 	}
 	return evicted, nil

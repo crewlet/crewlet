@@ -1639,8 +1639,8 @@ var codes = map[Code]string{
 		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
-	CodeReadmissionRefused: "That node is too far behind to be counted again " +
-		"yet, so nothing was written. The detail gives the positions.",
+	CodeReadmissionRefused: "That node can't be counted again yet, so nothing was " +
+		"written. The detail says why.",
 	CodeGateFailed: "The eviction or readmission was not judged, so nothing was " +
 		"written. The reason is in this node's log; try again with the same `op_id`.",
 	CodeStreamRequired: "Name the stream this is about.",

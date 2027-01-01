@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 const twoRecordLog = "CREWLET_TWO_RECORDS"
@@ -80,6 +81,28 @@ func TestAPeerPastAReplacedLeaderIsNotPastTheLog(t *testing.T) {
 		truncationReading{first: 1, last: 1})
 	if err != nil || found != nil || !settled {
 		t.Errorf("a peer at the log's second record = %+v, %v, %v; want nothing found, for good", found, settled, err)
+	}
+}
+
+// A PEER FOUND BEFORE STAYS FOUND AS ITS DATABASE GOES BAD: its row then says what it last read, which is below the checkpoint
+// it was found by. One whose row reads stands elsewhere since.
+//
+// Mutations: ask for the very place also of a damaged one; for no place of any.
+func TestAPeerFoundBeforeStaysFoundOnceDamaged(t *testing.T) {
+	t.Parallel()
+	log, before := aReplacedLeadersLog(t), &statelog.Truncation{Peer: "node-b", Seq: 5, Last: 2}
+	for name, tc := range map[string]struct {
+		at    coord.DomainPosition
+		found bool
+	}{
+		"where it was":                {coord.DomainPosition{Seq: 5}, true},
+		"damaged, what it last read":  {coord.DomainPosition{Seq: 4, Unplaced: true}, true},
+		"its row reads, and is lower": {coord.DomainPosition{Seq: 4}, false},
+	} {
+		got, settled, err := judgePeer(t.Context(), log, "node-b", tc.at, truncationReading{first: 1, last: 6, standing: before})
+		if err != nil || (got != nil) != tc.found || settled {
+			t.Errorf("%s: found %+v, settled %v, %v; want found: %v, and asked again", name, got, settled, err, tc.found)
+		}
 	}
 }
 

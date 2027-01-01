@@ -258,7 +258,7 @@ func TestUnreachableObjectsAreTheFleetsStateNotTheNodes(t *testing.T) {
 // A BACKUP THE FLEET'S OWN STATE REFUSES SAYS WHAT TO DO ABOUT IT. A rolling
 // upgrade's newer record on a log the backup replays, a record signed under a
 // key this node's keyring does not hold yet, a copy keyed to a log that has
-// since been recreated, and a log missing records the copy needs are
+// since been recreated, a log missing records the copy needs and a checkpoint that is damaged are
 // each a state with a remedy the engine knows — another node, or this one
 // later, takes the backup — so each is a code and a fixed hint rather than a
 // 500 that sends an operator to a node with nothing wrong on it. And the
@@ -283,6 +283,8 @@ func TestABackupTheFleetsStateRefusesSaysWhatToDo(t *testing.T) {
 			http.StatusServiceUnavailable, "log_gap", statelog.HoldNotRenewedEvent},
 		{fmt.Errorf("backup: tell whether the usage log lost a record: %w", statelog.ErrRemovedUnstated),
 			http.StatusServiceUnavailable, "log_gap_unknown", "every 15 minutes"},
+		{fmt.Errorf("backup: read this node's log positions: %w: sql: no such page", statelog.ErrNoPlace),
+			http.StatusConflict, "backup_failed", "`log_stopped`"},
 	} {
 		t.Run(c.code, func(t *testing.T) {
 			t.Parallel()

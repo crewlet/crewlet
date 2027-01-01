@@ -190,7 +190,7 @@ func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord
 	read := recordsRead(rows, own, s.nodeID)
 	own = own.Judged()
 	for _, row := range rows {
-		if at := row.Domains[running.domain.Name()]; at.Generation > stance.At.Generation && sameStream(at.StreamCreatedAt, stats.CreatedAt) {
+		if at := row.Domains[running.domain.Name()].LastPlace(); at.Generation > stance.At.Generation && sameStream(at.StreamCreatedAt, stats.CreatedAt) {
 			own = coord.DomainPosition{} // a reanchor of another node's rows passed these, which decide nothing any more
 		}
 	}
