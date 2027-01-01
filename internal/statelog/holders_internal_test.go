@@ -28,7 +28,7 @@ func TestWhoMayHoldALostRecord(t *testing.T) {
 	alone.Lacked = 6
 	older := ReanchoredRows{Opened: 2, Held: at(live, 0, 3), Restored: true, Seq: 8}
 	lines := openedLines{live: live, of: map[uint32]openedLine{
-		1: {Opener{Generation: 1, Seq: 5, StoredAt: lost.StoredAt}, []ReanchoredRows{lost}},
+		1: {opener: Opener{Generation: 1, Seq: 5, StoredAt: lost.StoredAt}, rows: []ReanchoredRows{lost}},
 		2: {rows: []ReanchoredRows{older, lost}},
 		3: {rows: []ReanchoredRows{{Opened: 3, From: 1, Held: at(live, 1, 9)}, lost}},
 		5: {},

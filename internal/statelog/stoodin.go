@@ -153,8 +153,12 @@ func (in ReanchorInputs) lostRead() bool { return in.ReadBefore != nil || in.Rea
 func (in ReanchorInputs) asksRowless() bool { return in.KeyedTo.IsZero() && in.lostRead() }
 
 // voidsAsked is which of [ReanchorInputs.Voids] the operator is asked about: what a node that isn't evicted may still hold. WHAT ONLY
-// EVICTED NODES HAD IS VOID WITHOUT A QUESTION, as what they wrote is: evicting them was the decision. The plan lists it.
+// EVICTED NODES HAD IS VOID WITHOUT A QUESTION, as what they wrote is: evicting them was the decision. The plan lists it. With the
+// register unread nobody can say that it was only those.
 func (in ReanchorInputs) voidsAsked() []LostRecord {
+	if in.unlisted() {
+		return in.Voids
+	}
 	return slices.DeleteFunc(slices.Clone(in.Voids), func(r LostRecord) bool {
 		return !slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return !h.Evicted })
 	})
@@ -178,7 +182,10 @@ func (in ReanchorInputs) voidsSaid() string {
 		for k, h := range r.Holders {
 			nodes[k] = h.Node
 		}
-		said := r.String() + ", which " + words.And(nodes) + " may still hold"
+		said := r.String()
+		if !in.unlisted() {
+			said += ", which " + words.And(nodes) + " may still hold"
+		}
 		switch {
 		case r.Untold:
 			untold = append(untold, said)
@@ -188,23 +195,48 @@ func (in ReanchorInputs) voidsSaid() string {
 		}
 		lack = append(lack, said)
 	}
-	says := "this reanchor goes past generations of " + in.Stream + " that were opened over more than the log still holds"
+	says, theirs := "this reanchor goes past generations of "+in.Stream+" that were opened over more than the log still holds", "theirs"
+	if in.unlisted() {
+		theirs = "every other one's"
+	}
 	if len(lack) > 0 {
 		says += ". This node's rows lack " + strings.Join(lack, "; ") + ". Whoever takes this node's rows no longer has it. To keep it, " +
 			"go on with the rows of a node that holds it, not with these"
 	}
 	if len(untold) > 0 {
 		says += ". Nobody can tell any more whether this node's rows hold " + strings.Join(untold, "; ") + ". So keep a copy of this " +
-			"node's database and of theirs before either goes on"
+			"node's database and of " + theirs + " before either goes on"
 	}
-	return says + ". Otherwise re-run with the discard flag"
+	if in.unlisted() {
+		says += ". The positions register couldn't be read, so nobody can say which node may still hold that"
+	}
+	return says
+}
+
+// alsoVoids is refusal, which the force flag accepts and which may be nil, and what the discard flag accepts besides, unless it was
+// given: NOBODY IS LED FROM ONE FLAG TO THE NEXT, and told what goes by the second once the first is given.
+func (in ReanchorInputs) alsoVoids(refusal error, guard ReanchorGuard) error {
+	if refusal == nil || guard.Discard || len(in.voidsAsked()) == 0 {
+		return refusal
+	}
+	return joined(refusal, in.voidsSaid()+". Otherwise give the discard flag as well")
+}
+
+// alsoUnlisted is refusal, which the discard flag accepts, and that the positions register couldn't be read, which takes the force
+// flag besides, unless it was given: [ReanchorInputs.alsoVoids] the other way round.
+func (in ReanchorInputs) alsoUnlisted(refusal error, guard ReanchorGuard) error {
+	if guard.Force || !in.ClaimsIdentity || !in.unlisted() {
+		return refusal
+	}
+	return joined(refusal, "the positions register couldn't be read, so whether this is the most caught-up node is unknown. Re-run in "+
+		"a minute, or give the force flag as well if that's accepted")
 }
 
 // losing is refusal, which may be nil, and what this node had read before its database was replaced ([ReadBefore]) and what the
 // generations it goes past were opened over ([ReanchorInputs.Voids]): ONE FLAG ACCEPTS ALL OF IT, so one refusal says it.
 func (in ReanchorInputs) losing(refusal error) error {
 	if len(in.voidsAsked()) > 0 {
-		refusal = joined(refusal, in.voidsSaid())
+		refusal = joined(refusal, in.voidsSaid()+". Otherwise re-run with the discard flag")
 	}
 	if in.ReadBefore == nil {
 		if in.ReadUnread == "" {

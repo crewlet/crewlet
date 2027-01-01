@@ -2,7 +2,9 @@ package chatlet_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -222,6 +224,344 @@ func TestANodeIsNotToldThatItLacksWhatItsRowsHold(t *testing.T) {
 				w.fails("a, of which %s, goes on without %+v, want %s that generation 1 was opened over", tc.want, plan.Lost, lost)
 			}
 		})
+	}
+}
+
+// WITH THE REGISTER UNREAD NOBODY CAN SAY WHO HOLDS IT, so it's asked about, and no answer says that only evicted nodes may: that one
+// node is evicted says nothing of another. Where who opened the generation is evicted, a goes on over that one, and the force flag
+// accepts what it was opened over: the refusal that asks for it names the record.
+//
+// Mutations: take nobody in the register for nobody who counts; say who may still hold it; ask for the force flag without the record;
+// ask for the discard flag without the force flag.
+func TestALostRecordIsAskedAboutWhereTheRegisterCannotBeRead(t *testing.T) {
+	t.Parallel()
+	for name, out := range map[string][]string{"nobody is evicted": nil, "who opened it is": {"b"}, "everybody who had it is": {"b", "d"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			w.goesAway(c)
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep := len(w.log.recs)
+			if len(out) == 0 {
+				a.opensRoom(5) // a tail of its own, so that it may go past the others
+				a.sync()
+				w.restored(keep)
+				b.build()
+				d.build()
+			}
+			b.opensRoom(2)
+			b.sync()
+			cp, _ := b.checkpoint(t.Context())
+			lost := statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+			w.restored(keep)
+			w.onlyRuns("b", "d")
+			if said, _, done := b.goesOnAnyhow(); !done {
+				w.fails("b doesn't open generation 1: %s", said)
+			}
+			d.adoptsFrom("b")
+			w.onlyRuns("a")
+			a.build()
+			for _, node := range out {
+				a.takes(node, false)
+			}
+			w.unread = true
+			if len(out) > 0 {
+				_, err := a.reanchorsAs(false, false, false)
+				if err == nil || !strings.Contains(err.Error(), "had read up to "+lost.String()+", which this log doesn't hold") ||
+					!strings.Contains(err.Error(), "with the force flag") {
+					w.fails("a is told %v, want it asked for the force flag by the name of %s", err, lost)
+				}
+				plan, err := a.reanchorsAs(true, false, false)
+				if err != nil || plan.Case != statelog.ReanchorReplaced || len(plan.Lost) != 1 || !holdsRecord(plan.Lost, lost) || !plan.Lost[0].Asked {
+					w.fails("a goes on as %s without %+v (%v), want %s, which it was asked about", plan.Case, plan.Lost, err, lost)
+				}
+				return
+			}
+			_, err := a.reanchorsAs(false, false, false)
+			for _, says := range []string{"re-run with the discard flag", voidSaid + lost.String(), "give the force flag as well"} {
+				if err == nil || !strings.Contains(err.Error(), says) {
+					w.fails("the first answer doesn't say %q, so a second flag comes as news: %v", says, err)
+				}
+			}
+			_, err = a.reanchorsAs(true, false, false)
+			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), voidSaid+lost.String()+". ") ||
+				!strings.Contains(err.Error(), "so nobody can say which node may still hold that") {
+				w.fails("a is told %v, want it asked about %s, and that nobody can say who holds it", err, lost)
+			}
+			plan, err := a.reanchorsAs(true, false, true)
+			if err != nil || len(plan.Lost) != 1 || !holdsRecord(plan.Lost, lost) || !plan.Lost[0].Asked {
+				w.fails("a goes on without %+v (%v), want %s, which it was asked about", plan.Lost, err, lost)
+			}
+		})
+	}
+}
+
+// WHO OPENED A GENERATION HAD WHAT IT WAS OPENED OVER, as its record shows, also where a register restored from a copy has no row of it,
+// and so had who opened a later one over those rows. Evicted, it's no question.
+//
+// Mutations: go by the register alone; ask whoever it was; go by who opened that very generation.
+func TestWhoOpenedAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
+	t.Parallel()
+	for _, evicted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("evicted %v", evicted), func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			w.goesAway(c)
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep := len(w.log.recs)
+			w.goesAway(d)
+			if !evicted {
+				a.opensRoom(5) // a tail of its own, so that it may go past b
+				a.sync()
+				w.restored(keep)
+				b.build()
+			}
+			b.opensRoom(2)
+			b.sync()
+			cp, _ := b.checkpoint(t.Context())
+			lost := statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+			w.restored(keep)
+			w.onlyRuns("b")
+			if said, _, done := b.goesOnAnyhow(); !done {
+				w.fails("b doesn't open generation 1: %s", said)
+			}
+			w.onlyRuns("a")
+			a.build()
+			delete(w.register, "b")
+			if evicted {
+				a.takes("b", false)
+			}
+			said, plan, done := a.goesOnAnyhow()
+			if !done || len(plan.Lost) != 1 || !holdsRecord(plan.Lost, lost) || plan.Lost[0].Asked == evicted {
+				w.fails("a goes on %v without %+v, want %s, asked about %v: %s", done, plan.Lost, lost, !evicted, said)
+			}
+			if names := strings.Contains(said, lost.String()+`, which "b" may still hold`); names == evicted {
+				w.fails("a is told that b may still hold %s: %v, want %v: %s", lost, names, !evicted, said)
+			}
+		})
+	}
+}
+
+// The later one: b opened generation 1, d took its rows and opened generation 2, and the register has neither.
+func TestWhoOpenedALaterGenerationMayHoldItToo(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	w.goesAway(c)
+	a.opensRoom(1)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	keep := len(w.log.recs)
+	a.opensRoom(5) // a tail of its own, so that it may go past the others
+	a.sync()
+	w.restored(keep)
+	b.build()
+	d.build()
+	b.opensRoom(2)
+	b.sync()
+	cp, _ := b.checkpoint(t.Context())
+	lost := statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+	w.restored(keep)
+	w.onlyRuns("b", "d")
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b doesn't open generation 1: %s", said)
+	}
+	d.adoptsFrom("b")
+	d.opensRoom(6)
+	d.sync()
+	w.restored(keep + 1) // the record of generation 1 stays
+	w.onlyRuns("d")
+	d.build()
+	if said, _, done := d.goesOnAnyhow(); !done {
+		w.fails("d doesn't open generation 2: %s", said)
+	}
+	w.onlyRuns("a")
+	a.build()
+	delete(w.register, "b")
+	delete(w.register, "d")
+	said, plan, done := a.goesOnAnyhow()
+	_, holders, _ := strings.Cut(said, lost.String()+", which ")
+	holders, _, _ = strings.Cut(holders, " may still hold")
+	if !done || !holdsRecord(plan.Lost, lost) || !strings.Contains(holders, `"b"`) || !strings.Contains(holders, `"d"`) {
+		w.fails("a goes on %v without %+v, want it told that b and d may still hold %s: %s", done, plan.Lost, lost, said)
+	}
+}
+
+// WHERE IT GOES ON IN THE OPEN GENERATION its rows are asked the same of what that was opened over: an answer that they lack it is
+// only for rows that show so. a took b's rows and wrote in b's generation, and then an older copy of its database is put back, from
+// before the loss: it read past the barrier that b ended on, or ended before that.
+//
+// Mutations: say of each that they lack it; say of each that nobody can tell.
+func TestTheOpenGenerationsReadingIsUntoldWhereTheRowsCannotTell(t *testing.T) {
+	t.Parallel()
+	for _, past := range []bool{true, false} {
+		t.Run(fmt.Sprintf("past it %v", past), func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep := len(w.log.recs)
+			var kept *fleetNode
+			if !past {
+				kept = a.copied()
+			}
+			c.opensRoom(2)
+			b.sync()
+			b.readsAtTheEnd()
+			c.opensRoom(3)
+			if a.sync(); past {
+				kept = a.copied()
+			}
+			w.goesAway(c)
+			w.restored(keep)
+			w.onlyRuns("b")
+			b.build()
+			if said, _, done := b.goesOnAnyhow(); !done {
+				w.fails("b doesn't open generation 1: %s", said)
+			}
+			w.onlyRuns("a", "b")
+			a.adoptsFrom("b")
+			a.opensRoom(4)
+			a.sync()
+			w.onlyRuns("a")
+			a.replaced(kept)
+			if a.sync(); !past { // only rows that the log goes on from can evict b, which would come first otherwise
+				a.takes("b", false)
+			}
+			said, plan, done := a.goesOnAnyhow()
+			if !done || plan.Case != statelog.ReanchorReplaced || len(plan.Lost) != 1 || plan.Lost[0].Untold != past {
+				w.fails("a goes on %v as %s without %+v, want one reading, untold %v: %s", done, plan.Case, plan.Lost, past, said)
+			}
+		})
+	}
+}
+
+// HOW MANY GO IS NOT HOW MANY THESE ROWS LACK. The log lost its end twice, so what goes is counted back to where it parted from the
+// rows that held it, and a had read some of that, also where the record itself is of a later generation than a ever stood in. The
+// answer says so of each. Of rows that had read nothing the log lost it doesn't.
+//
+// Mutations: say it only where this node's rows may hold the record; say it of any rows.
+func TestHowManyGoIsNotHowManyTheseRowsLack(t *testing.T) {
+	t.Parallel()
+	for reads, records := range map[int]int{0: 2, 2: 2, 3: 1} { // of the three rooms, and how many records a is told of
+		t.Run(strconv.Itoa(reads), func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep := len(w.log.recs)
+			for i := 1; i <= 3; i++ {
+				c.opensRoom(1 + i)
+				c.sync()
+				b.sync()
+				if i <= reads {
+					a.sync()
+				}
+			}
+			w.goesAway(c)
+			w.onlyRuns("b", "d")
+			for _, still := range []int{keep + 2, keep} {
+				w.restored(still)
+				b.build()
+				d.build()
+				if said, _, done := b.goesOnAnyhow(); !done {
+					w.fails("b doesn't go on over %d records: %s", still, said)
+				}
+				if still > keep {
+					b.opensRoom(5)
+					b.sync()
+				}
+			}
+			d.adoptsFrom("b")
+			w.onlyRuns("a")
+			a.build()
+			if reads == 0 { // it goes past nobody who counts, but for one that may
+				a.takes("b", false)
+				w.damaged = []string{"d"}
+			}
+			said, plan, done := a.goesOnAnyhow()
+			if !done || len(plan.Lost) != records {
+				w.fails("a goes on %v without %+v, want it asked about %d: %s", done, plan.Lost, records, said)
+			}
+			_, lacks, _ := strings.Cut(said, voidSaid)
+			lacks, _, _ = strings.Cut(lacks, ". Whoever takes")
+			some := records
+			if reads == 0 {
+				some = 0
+			}
+			if many, hedged := strings.Count(lacks, "at least "), strings.Count(lacks, "these rows may have some of it"); many != records || hedged != some {
+				w.fails("a, which read %d, is told of %d with more than one record, %d of them as some of what it may have, want %d and %d: %s",
+					reads, many, hedged, records, some, lacks)
+			}
+		})
+	}
+}
+
+// WHAT ITS ROWS CAME THROUGH COUNTS AS WELL. a re-anchored with two of the three rooms that the log lost, so its rows end on a record
+// that the log holds. b goes past that with all three and loses what it wrote then, so generation 3 was opened over a record of
+// generation 2, which a never stood in. What goes with that is counted from below all three, and a still has two of them.
+//
+// Mutation: go by the last record of these rows alone.
+func TestRowsThatCameThroughALossMayHaveSomeOfWhatGoes(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	a.opensRoom(1)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	keep := len(w.log.recs)
+	for i := 1; i <= 3; i++ {
+		c.opensRoom(1 + i)
+		c.sync()
+		b.sync()
+		if i <= 2 {
+			a.sync()
+		}
+	}
+	w.goesAway(c)
+	w.restored(keep)
+	goesOn := func(n *fleetNode) {
+		w.onlyRuns(n.id)
+		n.build()
+		if said, _, done := n.goesOnAnyhow(); !done {
+			w.fails("%s doesn't go on with what it read: %s", n.id, said)
+		}
+	}
+	goesOn(a)
+	opened := len(w.log.recs) // the record of a's generation stays
+	goesOn(b)
+	b.opensRoom(5)
+	b.sync()
+	w.restored(opened)
+	goesOn(b)
+	w.onlyRuns("b", "d")
+	d.build()
+	d.adoptsFrom("b")
+	w.onlyRuns("a")
+	a.build()
+	a.takes("b", false)
+	w.damaged = []string{"d"}
+	said, plan, done := a.goesOnAnyhow()
+	_, lacks, _ := strings.Cut(said, voidSaid)
+	lacks, _, _ = strings.Cut(lacks, "; ")
+	if !done || len(plan.Lost) != 2 || plan.Lost[0].Opened != 3 || !strings.Contains(lacks, " of generation 2") ||
+		!strings.Contains(lacks, "though these rows may have some of it") {
+		w.fails("a goes on %v without %+v, want what generation 3 was opened over, with which goes some that it has: %s", done, plan.Lost, said)
 	}
 }
 

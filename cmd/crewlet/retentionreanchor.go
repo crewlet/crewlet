@@ -442,7 +442,7 @@ func whatIsLost(lost statelog.LostReading) string {
 	if lost.Asked {
 		return says + ". You accepted going on without it."
 	}
-	return says + ". No other node that isn't evicted may still hold it, so nobody was asked."
+	return says + ". No other node that counts is known to hold it, so nobody was asked."
 }
 
 // sayWritesWait says whose rows still keep every node from writing to stream, and how each is given up on one of serves.

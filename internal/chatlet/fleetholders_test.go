@@ -134,6 +134,7 @@ func losesItsEndTwice(t *testing.T, seed int64, goneAhead bool) (asked, held boo
 // goesOnAnyhow is n's operator, who gives each flag only once the verb asks for it. It answers all that was said.
 func (n *fleetNode) goesOnAnyhow() (said string, plan statelog.ReanchorPlan, done bool) {
 	for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+		first := said
 		plan, err := n.reanchorsAs(flags[0], false, flags[1])
 		if err == nil {
 			n.sync()
@@ -142,6 +143,9 @@ func (n *fleetNode) goesOnAnyhow() (said string, plan statelog.ReanchorPlan, don
 		if flags == [2]bool{} {
 			n.w.flagsAreNamed(n, n.w.facts, err)
 			n.w.choiceLeadsOn(n, err)
+		}
+		if flags == [2]bool{true, false} && strings.Contains(err.Error(), voidSaid) && !strings.Contains(first, voidSaid) {
+			n.w.fails("%s is asked for one flag, and told what goes by the other only once it's given: %s\n%v", n.id, first, err)
 		}
 		said += err.Error() + "\n"
 	}

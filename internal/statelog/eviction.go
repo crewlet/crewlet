@@ -490,7 +490,7 @@ func (e *ReadmissionRefusal) why() string {
 	}
 	switch {
 	case !e.Published:
-		return "it has never published a position, so as far as the fleet knows it holds nothing, and " + gone
+		return "the register has no position of it, so as far as the fleet knows it holds nothing, and " + gone
 	case e.passed():
 		return fmt.Sprintf("its last position in %s%s is %d at generation %d, and the log went on without that one: it is at "+
 			"generation %d, opened over rows that never stood in %d, and %s",

@@ -1259,7 +1259,7 @@ func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
 	lost, _ := body["lost"].([]any)
 	if gone, _ := body["gone"].(map[string]any); len(lost) != 1 ||
 		lost[0].(map[string]any)["seq"] != float64(40) || lost[0].(map[string]any)["opened"] != float64(2) ||
-		lost[0].(map[string]any)["asked"] != true || lost[0].(map[string]any)["untold"] != nil || gone["to"] != float64(9) {
+		lost[0].(map[string]any)["asked"] != true || lost[0].(map[string]any)["untold"] != false || gone["to"] != float64(9) {
 		t.Errorf("it answers %v, want record 40 as lost and 3 to 9 as gone", body)
 	}
 	holders, _ := body["holders"].([]any)

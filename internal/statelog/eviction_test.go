@@ -260,7 +260,7 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 		"a node that has never published, against a log that has lost records": {
 			register: []coord.NodePositions{peer},
 			refused:  "tracker",
-			mentions: []string{"never published", "below 9000"},
+			mentions: []string{"the register has no position of it", "below 9000"},
 		},
 		"a node that has never published, against logs that have lost nothing": {
 			register: []coord.NodePositions{peer},
