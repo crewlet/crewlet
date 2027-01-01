@@ -295,6 +295,74 @@ func TestAStuckRunSaysWhetherTheInboxWaitsForIt(t *testing.T) {
 	}
 }
 
+// A WAIT FOR THE SEAT'S RUNS TO BE READ ENDS ONCE THEY ARE LISTED, though one of them can't be closed, and
+// hands the mail back. Beside that wait the run is said as without it: to hold the inbox only where it
+// does by itself, which is all that holds it afterwards. An ending that took a delivery's copy and can't
+// mark it, which leaves that delivery undecided, holds the inbox itself.
+//
+// Mutations: wait on while a run of the seat can't be closed; say that the messages wait for the run where
+// the wait alone holds them; say nothing of the run meanwhile.
+func TestAWaitForUnreadRunsEndsWithoutTheStuckRun(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		limit int    // the seat's cap
+		call  string // what the store refuses the ending
+		marks bool   // the ending can't mark the copies it took
+		holds bool   // the run holds the inbox by itself
+	}{
+		"a slot to spare":         {limit: 2, call: "RunsNow"},
+		"its last slot":           {limit: 1, call: "RunsNow", holds: true},
+		"the seat owes it an end": {limit: 2, call: "Finish", holds: true},
+		"its copies unmarked":     {limit: 2, marks: true, holds: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, run := settledEnding(t)
+				rig.withCap(tc.limit)
+				holds, c := rig.withHold(), rig.coordinator
+				store := &refusingStore{inner: c.pending}
+				c.pending = store
+				c.syncSeat(t.Context(), "swe")
+				store.refuses(refusals(tc.call)...)
+				if tc.marks {
+					c.steersEnded = func(context.Context, PendingRun) error { return errRefusedCall }
+				}
+				rig.finishes(run, false)
+				rig.fireRetries()
+				rig.now = rig.now.Add(EndingStuckAfter)
+				rig.fireRetries()
+				says := func(when string, held bool) {
+					t.Helper()
+					if got := rig.saysStuck(when, "t1")[0]; got.HoldsInbox != tc.holds || holds.holding("swe") != held {
+						t.Errorf("%s the inbox is held: %v, and said to wait for the run: %v, want %v and %v", when,
+							holds.holding("swe"), got.HoldsInbox, held, tc.holds)
+					}
+				}
+				says("before the wait", tc.holds)
+
+				store.refuses(append(refusals(tc.call), "ListActiveForSeat")...)
+				if !c.AwaitRuns(t.Context(), "swe", errors.New("the seat's runs aren't listed")) {
+					t.Fatal("the seat's mail was not taken to wait")
+				}
+				holds.setAside("swe", UnreadKey, 1)
+				rig.fireRetries()
+				if !c.AwaitsRuns(t.Context(), "swe") {
+					t.Fatal("the wait was over while the runs can't be listed")
+				}
+				says("while the runs can't be listed", true)
+
+				store.refuses(refusals(tc.call)...)
+				rig.fireRetries()
+				if c.AwaitsRuns(t.Context(), "swe") || !slices.Equal(holds.readmitted(), []string{"swe/" + UnreadKey}) {
+					t.Errorf("once the runs are listed the seat waits on, and was handed back %v", holds.readmitted())
+				}
+				says("once they are listed", tc.holds)
+			})
+		})
+	}
+}
+
 // byTurns lists a seat's run turn only while there says it is.
 type byTurns struct {
 	*refusingStore

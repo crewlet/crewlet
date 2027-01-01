@@ -63,8 +63,8 @@ type EndingStuck struct {
 	Since time.Time
 	Error string
 
-	// HoldsInbox is that the seat's inbox would be free without the runs that can't be closed: the
-	// seat owes it this one, or is at its cap for such runs alone.
+	// HoldsInbox is that the seat's inbox waits for the runs that can't be closed, whatever else it waits
+	// for ([Coordinator.AwaitRuns]): the seat owes it this one, or is at its cap for such runs alone.
 	HoldsInbox bool
 }
 
