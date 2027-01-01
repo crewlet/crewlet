@@ -4,6 +4,8 @@ import (
 	"errors"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -33,6 +35,18 @@ type BoxURLs struct {
 	// or a balancer over every Gitlet node's — any Gitlet node admits a box, by
 	// its run's row (ADR-0093). Unset, no run is given a repository.
 	Git BoxURL
+}
+
+// FleetBoxURL is the fleet's own address as a box may dial it: where its box
+// routes are served ([config.API.WebhookBase]), which every node's file can name.
+// "" where that is a loopback address, which no other machine reaches, nor a
+// container on Linux, or one a box is never handed ([sandbox.ParseBoxURL]).
+func FleetBoxURL(api config.API) string {
+	base, err := sandbox.ParseBoxURL(api.WebhookBaseKey(), api.WebhookBase())
+	if err != nil || httpx.LoopbackURL(base) {
+		return ""
+	}
+	return base
 }
 
 // ReadBoxURLs reads every engine address a box dials back to the engine from
