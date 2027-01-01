@@ -6,64 +6,78 @@ import (
 	"time"
 )
 
-// A MEMBER THAT STOPS SAYS WHO GETS ITS LEADS WHERE THE SERVER COULD CHOOSE A COPY IN DOUBT: of those in no doubt the one that goes
-// furthest. Where none is in doubt, or all are, it asks nothing, and a bucket's count says it all.
+// A MEMBER THAT STOPS SAYS WHO GETS ITS LEADS WHERE THE SERVER COULD CHOOSE A COPY THAT IS LESS KNOWN TO BE WHOLE THAN ANOTHER: the best
+// known, and of those the one that goes furthest. Where all are known alike it asks nothing, and a bucket's count says it all.
 //
-// Mutation: name one in doubt, away, standing still or of another group; name one where none is in doubt; or pass on a bucket's.
-func TestAStopPassesItsLeadsToACopyInNoDoubt(t *testing.T) {
+// Mutation: name one in doubt, not looked at, away, standing still or of another group; take one that may have been cut down for whole,
+// or for one in doubt; name one where all are alike; or pass on a bucket's.
+func TestAStopPassesItsLeadsToTheCopyBestKnownToBeWhole(t *testing.T) {
 	t.Parallel()
-	as := func(change func(c *streamCopy)) func(*streamCopy) { return change }
-	same := as(func(*streamCopy) {})
+	type is struct {
+		crashed, unseen, cut, away bool
+		change                     func(*streamCopy)
+	}
 	for name, tc := range map[string]struct {
-		b, c     func(*streamCopy)
-		bCrashed bool
-		cClean   bool
-		bAway    bool
-		cAway    bool
-		bucket   bool
-		want     string
+		b, c   is
+		bucket bool
+		want   string
 	}{
-		"c came back from a crash":          {b: same, c: same, want: "b"},
-		"c goes further in the log":         {b: same, c: as(func(c *streamCopy) { c.last += 5 }), want: "b"},
-		"none is in doubt":                  {b: same, c: same, cClean: true},
-		"both are":                          {b: same, c: same, bCrashed: true},
-		"the one in doubt is away":          {b: same, c: same, cAway: true},
-		"the one in no doubt is away":       {b: same, c: same, bAway: true},
-		"the one in no doubt stands still":  {b: as(func(c *streamCopy) { c.writes = writingStopped }), c: same},
-		"the one in no doubt is of another": {b: as(func(c *streamCopy) { c.group = "S-2" }), c: same},
-		"a bucket":                          {b: same, c: same, bucket: true},
+		"c came back from a crash":             {c: is{crashed: true}, want: "b"},
+		"c goes further in the log":            {c: is{crashed: true, change: func(c *streamCopy) { c.last += 5 }}, want: "b"},
+		"no look reached c yet":                {c: is{unseen: true}, want: "b"},
+		"c may have been cut down":             {c: is{cut: true}, want: "b"},
+		"both are whole":                       {},
+		"both came back from a crash":          {b: is{crashed: true}, c: is{crashed: true}},
+		"no look reached b yet, and c crashed": {b: is{unseen: true}, c: is{crashed: true}},
+		"b may have been cut down by c":        {b: is{cut: true}, c: is{crashed: true}, want: "b"},
+		"b may have been cut down, c goes on":  {b: is{cut: true}, c: is{unseen: true, change: func(c *streamCopy) { c.last += 5 }}, want: "b"},
+		"both may have been cut down":          {b: is{cut: true}, c: is{cut: true}},
+		"c may have been, and goes further":    {c: is{cut: true, change: func(c *streamCopy) { c.last += 5 }}, want: "b"},
+		"c, which crashed, is away":            {c: is{crashed: true, away: true}},
+		"b is away":                            {b: is{away: true}, c: is{crashed: true}},
+		"b stands still":                       {b: is{change: func(c *streamCopy) { c.writes = writingStopped }}, c: is{crashed: true}},
+		"b is of another group":                {b: is{change: func(c *streamCopy) { c.group = "S-2" }}, c: is{crashed: true}},
+		"a bucket":                             {c: is{crashed: true}, bucket: true},
 	} {
 		now, r := time.Now(), recordOf("a")
 		of := func(member string, change func(*streamCopy)) streamCopy {
-			c := with(mail(member, 500), func(c *streamCopy) { c.leads = member == "a" })
+			c := mail(member, 500)
 			if tc.bucket {
-				c = with(held(member, 100, 1, 100), func(c *streamCopy) { c.leads = member == "a" })
+				c = held(member, 100, 1, 100)
 			}
-			return with(c, change)
-		}
-		at := func(away bool) time.Time {
-			if away {
-				return now.Add(-2 * freshFor)
+			if c.leads = member == "a"; change != nil {
+				change(&c)
 			}
-			return now
+			return c
 		}
-		r.runs[idOf("b")], r.runs[idOf("c")] = run{crashed: tc.bCrashed, began: now}, run{crashed: !tc.cClean, began: now}
-		r.hears(idOf("b"), "B1", copies(of("b", tc.b), false), at(tc.bAway))
-		r.hears(idOf("c"), "C1", copies(of("c", tc.c), false), at(tc.cAway))
+		for member, is := range map[string]is{"b": tc.b, "c": tc.c} {
+			id, at := idOf(member), now
+			if is.away {
+				at = now.Add(-2 * freshFor)
+			}
+			r.runs[id] = run{crashed: is.crashed, began: now}
+			r.hears(id, member+"1", copies(of(member, is.change), false), at)
+			if p := (pair{"S", id}); !is.unseen {
+				r.weighed(p, copyWhole, lack{})
+				if is.cut {
+					r.cut[p] = cut{}
+				}
+			}
+		}
 		want := map[string]string{}
 		if tc.want != "" {
 			want["S"] = tc.want
 		}
-		if got := r.passes(copies(of("a", same), true), now); !maps.Equal(got, want) {
+		if got := r.passes(copies(of("a", nil), true), now); !maps.Equal(got, want) {
 			t.Errorf("%s: the leads go to %v, want %v", name, got, want)
 		}
 	}
 }
 
-// OF TWO IN NO DOUBT THE ONE THAT GOES FURTHER IN THE LOG IS NAMED, for the other would have to be given what it lacks first.
+// OF TWO WHOLE ONES THE ONE THAT GOES FURTHER IN THE LOG IS NAMED, for the other would have to be given what it lacks first.
 //
 // Mutation: take the first one.
-func TestOfTwoInNoDoubtTheFurtherOneIsNamed(t *testing.T) {
+func TestOfTwoWholeCopiesTheFurtherOneIsNamed(t *testing.T) {
 	t.Parallel()
 	now, r := time.Now(), recordOf("a")
 	five := func(member string, further uint64) map[string]streamCopy {
@@ -80,6 +94,7 @@ func TestOfTwoInNoDoubtTheFurtherOneIsNamed(t *testing.T) {
 				more = 3
 			}
 			r.hears(idOf(member), member+"1", five(member, more), now)
+			r.weighed(pair{"S", idOf(member)}, copyWhole, lack{})
 		}
 		if got := r.passes(five("a", 0), now); got["S"] != further {
 			t.Errorf("the leads go to %q, want %s, which goes further", got["S"], further)
