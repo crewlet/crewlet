@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -333,7 +335,9 @@ func TestADamagedNodeEvictedRightAfterItsLastRecordServesOnceAnswered(t *testing
 // NO BACKUP IS MADE OF ROWS THAT CAN'T SAY WHERE THEY ARE, whichever row it is: the newest backup's database is what a node
 // alone is sent to, and one with the damage in it would bring that back. Nor does a file with it pass for a snapshot.
 //
-// Mutations: ask the checkpoint's row alone; leave out the re-anchors, or what the rows left out.
+// A BROKEN PAGE AMONG THE RECORDS HELD BACK, which that read doesn't ask for, is found by the check of the finished copy.
+//
+// Mutations: ask the checkpoint's row alone; leave out the re-anchors, or what the rows left out; check no page of the copy.
 func TestNoBackupCarriesADamagedRow(t *testing.T) {
 	e, back, _ := bootRejoinNode(t)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
@@ -365,6 +369,54 @@ func TestNoBackupCarriesADamagedRow(t *testing.T) {
 	}
 	if _, err := e.Backups().Take(t.Context(), filepath.Join(t.TempDir(), "backup")); err != nil {
 		t.Errorf("once all rows read, a backup = %v, want one", err)
+	}
+
+	file := filepath.Join(t.TempDir(), "copy.db")
+	made, err := storetest.ReplicatedDB(t, back.Store.Replicated()).Backup(t.Context(), file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, roots, size := pagesOf(t, file)
+	table := doclet.Domain{}.DeferredTable()
+	for broken, page := range map[bool][]byte{false: whole, true: slices.Clone(whole)} {
+		if broken {
+			clear(page[(roots[table]-1)*size : roots[table]*size])
+		}
+		if err := errors.Join(os.RemoveAll(file+"-wal"), os.WriteFile(file, page, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.VerifyCopy(t.Context(), file, made.Migrations); broken != (err != nil) {
+			t.Errorf("a copy with a broken page of the records held back, %v, is checked with %v", broken, err)
+		}
+	}
+}
+
+// WHAT THIS NODE SAYS IT HAD READ IS TAKEN BEFORE THE LOG'S END, where its rows can't say: a loop that goes on reads records as
+// they are weighed, and one that is later than that end would be held for a record the log lost.
+//
+// Mutation: ask the log first.
+func TestWhatADamagedNodeHadReadIsTakenBeforeTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	e, back, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	holdHeartbeat(t, s)
+	quietHeartbeat(s)
+	writesPage(t, e, "Kept")
+	pages := s.Domain(doclet.Domain{}.Name())
+	at := pages.runner.Stance()
+	execsOnRows(t, back, unplacesRow(pages.spec.Name))
+	rows, err := s.rowsOf(t.Context(), pages.domain, pages.log, func(ctx context.Context) (jetstream.LogStats, error) {
+		ends, err := pages.log.Stats(ctx)
+		later := coord.StoodIn{StreamCreatedAt: at.KeyedTo, Generation: at.At.Generation, Seq: ends.LastSeq + 1, StoredAt: time.Now().UTC()}
+		s.setOwnRead(pages.spec.Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: later}) // a beat right after that end
+		return ends, err
+	})
+	if err != nil || rows.unread == nil {
+		t.Fatalf("its rows are weighed as %+v (%v), want a place that can't be read", rows, err)
+	}
+	if rows.untold != nil || rows.cp.At.Seq != at.At.Seq {
+		t.Errorf("its rows are weighed up to %d (%v), want %d, which they hold and the log had", rows.cp.At.Seq, rows.untold, at.At.Seq)
 	}
 }
 

@@ -47,11 +47,13 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 	if l == nil {
 		return placedRows{}, fmt.Errorf("engine: the %s log was not provisioned before the join asked what it holds", domain.Name())
 	}
+	// BEFORE THE LOG'S END, as the rows are: a loop that goes on moves this node's word with each beat, and a record read
+	// after that end would look like one the log lost.
+	known := s.knownReads(domain)
 	live, err := stats(ctx)
 	if err != nil {
 		return placedRows{}, err
 	}
-	known := s.knownReads(domain)
 	beside, said := statelog.Furthest(live.CreatedAt, known...)
 	if !place.Named {
 		if _, unread, _ := statelog.UnreadWitness(known...); unread != nil {

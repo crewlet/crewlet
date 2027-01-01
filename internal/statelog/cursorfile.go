@@ -73,7 +73,7 @@ func CursorsInFile(ctx context.Context, path string) (map[string]FileCursor, err
 //
 // A COPY NO LOOP CAN GO ON FROM IS NONE: whatever an opening couldn't read of a log is [ErrNoPlace] here too, by the
 // same read ([tables.placeIn]). But for the records held back, whose table a log's name alone doesn't give: no value
-// there can be wrong, only a page, and a copy reads each page as it is made.
+// there can be wrong, only a page, and no copy gets its name before every page of it is checked ([store.VerifyCopy]).
 func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) {
 	out := map[string]FileCursor{}
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
