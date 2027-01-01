@@ -2213,6 +2213,53 @@ func (q *Queue) ListSubscriptions(ctx context.Context, topicPattern string) ([]q
 	return out, nil
 }
 
+// MissingSubscriptions reports which of pairs have no durable consumer, or none
+// for their priority lane, by the NAMES alone that the metadata leader holds
+// ([jsapi.Meta.ConsumerNames]): a name carries its pair's digest ([consumerName]).
+//
+// NEVER BY THE INFOS, which [Queue.ListSubscriptions] reads: each is asked of the
+// consumer's own leader, so a stream that lost its majority left the whole question
+// open, and a lookup per pair then waited out an election each. A stream that is not
+// there holds no consumer, so every pair on it is missing; this makes none.
+func (q *Queue) MissingSubscriptions(ctx context.Context, pairs []queue.Subscription) ([]queue.Subscription, error) {
+	if q.isClosed() {
+		return nil, ErrClosed
+	}
+	meta, err := jsapi.NewMeta(q.js)
+	if err != nil {
+		return nil, err
+	}
+	held := map[string]map[string]struct{}{}
+	var missing []queue.Subscription
+	for _, pair := range pairs {
+		spec, err := specForSubject(pair.Topic, q.cfg.EventRetention)
+		if err != nil {
+			return nil, err
+		}
+		names, asked := held[spec.name]
+		if !asked {
+			names = map[string]struct{}{}
+			err := meta.ConsumerNames(ctx, spec.name, func(name string) error {
+				names[name] = struct{}{}
+				return nil
+			})
+			if err != nil && !errors.Is(err, jsapi.ErrNoStream) {
+				return nil, fmt.Errorf("list the consumers' names of stream %s: %w", spec.name,
+					q.brokerFailed(ctx, err))
+			}
+			held[spec.name] = names
+		}
+		_, whole := names[consumerName(pair.Topic, pair.Group)]
+		if whole && queue.HasLane(pair.Topic) {
+			_, whole = names[consumerName(queue.LaneOf(pair.Topic), pair.Group)]
+		}
+		if !whole {
+			missing = append(missing, pair)
+		}
+	}
+	return missing, nil
+}
+
 // laneOf reports the subscription a consumer is the priority lane of, and
 // false for any consumer that is not one.
 //
