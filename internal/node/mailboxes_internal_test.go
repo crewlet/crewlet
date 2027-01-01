@@ -14,7 +14,7 @@ import (
 //
 // A failed create is retried every tick, so alarming on the first failure
 // would flood the log for a condition that clears itself, and an operator who
-// learns to ignore it loses the signal that a seat is dropping its events. It
+// learns to ignore it loses the signal that nobody takes a seat's events. It
 // is worth saying once a seat has had no mailbox for as long as the fleet
 // tolerates an unserved seat.
 //
@@ -34,9 +34,8 @@ func TestAMissingMailboxIsAlarmedOnlyOnceItOutlivesALease(t *testing.T) {
 	}
 
 	if outstanding, alarm := m.missing(testSeat("ceo").ID, ttl, start.Add(ttl+time.Second)); !alarm {
-		t.Fatalf("a mailbox missing for %s said nothing: past a lease its mail is being "+
-			"dropped rather than retained, and nothing else in the engine reports that",
-			outstanding)
+		t.Fatalf("a mailbox missing for %s said nothing: nobody takes the seat's mail, "+
+			"and nothing else in the engine reports that", outstanding)
 	}
 
 	// AND IT DOES NOT REPEAT ON EVERY TICK. The failure is not news; still

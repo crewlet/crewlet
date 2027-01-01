@@ -57,7 +57,7 @@ func pendingGauge(t *testing.T, rec *metrics.Recorder) float64 {
 //fixedwait:bubble
 func followTick(ctx context.Context, e *Engine) {
 	time.Sleep(configplane.ReconcileInterval)
-	e.retryFollowSteps(ctx)
+	e.retryFollowSteps(ctx, true)
 }
 
 // refusedStep is a follow step whose first refuse runs meet err.
@@ -257,7 +257,7 @@ func TestATickStopsAtTheFirstStepRefusedAgain(t *testing.T) {
 
 		time.Sleep(configplane.ReconcileInterval)
 		start := time.Now()
-		e.retryFollowSteps(t.Context())
+		e.retryFollowSteps(t.Context(), true)
 		if took := time.Since(start); took != statelog.ElectionBarrierBudget {
 			t.Errorf("the tick took %v, want one barrier wait (%v)", took,
 				statelog.ElectionBarrierBudget)

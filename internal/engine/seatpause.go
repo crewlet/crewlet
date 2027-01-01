@@ -623,14 +623,12 @@ func (e *Engine) liftPauseHold(ctx context.Context, seat uuid.UUID, why string) 
 // ([Engine.fleetCompany]), as the mailbox sweep judges a seat absent: a node on
 // a replaced revision lacks a seat the newer one added, and would delete a
 // pause a person just placed on it. The apply that catches it up clears.
-func (e *Engine) clearRemovedSeatPauses(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedSeatPauses(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Org == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "seat_pauses_not_swept", "reason", err.Error(),
-			"detail", "a removed seat's pause is cleared by the company the fleet "+
-				"is pointed at; this one is not it yet")
+	if !pass.current(ctx) {
 		return
 	}
 	e.pauses.mu.Lock()
@@ -647,6 +645,8 @@ func (e *Engine) clearRemovedSeatPauses(ctx context.Context, next *Company) {
 	for _, p := range gone {
 		lifted, err := e.backends.Fleet.DeleteSeatPause(ctx, p.Seat, p.Version)
 		switch {
+		case pass.unanswered(err):
+			return
 		case err != nil:
 			log.WarnContext(ctx, "seat_pause_not_cleared", "agent_id", p.Seat.String(),
 				"error", err,

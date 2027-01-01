@@ -790,8 +790,8 @@ func (w *Watch) saysLeft(stream string, names []string, went, wentWhy, stayed, s
 
 // consumersLed is the consumers member leads, by stream: the replicated ones, and those of a
 // single copy that keep nothing, neither a name to come back to nor an acknowledgement. NO OTHER
-// IS EVER REMOVED: a mailbox drops the letters that a reader it no longer has was to get, and a
-// replicated one whose raft group isn't up yet shows no replicas either.
+// IS EVER REMOVED: a mailbox without its reader hands its letters to nobody until a node makes it
+// one, and a replicated one whose raft group isn't up yet shows no replicas either.
 func consumersLed(info *server.JSInfo, member string) (led, alone map[string][]string) {
 	led, alone = map[string][]string{}, map[string][]string{}
 	for _, account := range info.AccountDetails {

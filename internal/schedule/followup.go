@@ -113,8 +113,8 @@ func followUpDispatch(f executordomain.FollowUp, seat *org.Role, agentID uuid.UU
 }
 
 // fireFollowUps fires every follow-up due by at, reading every page, and returns
-// how many were published. One whose fire cannot be sent yet (a mailbox not
-// confirmed, a claim or a publish unanswered) stays due for the next tick.
+// how many were published. One whose fire cannot be sent yet (a claim or a
+// publish unanswered) stays due for the next tick.
 //
 // WITHIN A BUDGET OF THEIR OWN, so no schedule's fire takes it, and those of a
 // seat that had to wait last, as its schedules' fires are ([Scheduler.order]).
@@ -205,11 +205,6 @@ func (s *Scheduler) fireFollowUp(ctx context.Context, company *org.Organization,
 		log.DebugContext(ctx, "followup_waits", "handle", f.Handle, "followup", f.ID.String(),
 			"fire_label", label, "detail", "the seat is paused or the company held; it stays due")
 		return fireNotSent
-	}
-	// THE MAILBOX BEFORE THE CLAIM: see [Options.Mailboxes]. The row stays
-	// due, so the next tick tries it again with no window to hold open.
-	if s.confirmMailbox(ctx, agentID, f.Handle) != nil {
-		return fireWaits
 	}
 	d := s.dispatcher()
 	wake := followUpDispatch(f, seat, agentID, key, fire)

@@ -551,6 +551,14 @@ export function RetentionPanels({
                     )
                   )}
                   {n.evicted && !n.removal && <Tombstone evicted={n.evicted} now={now} />}
+                  {n.evicted_on && !n.removal && (
+                    <Tag
+                      variant="danger"
+                      title="These logs drop what it writes. Readmit it to end that."
+                    >
+                      evicted on {n.evicted_on.join(", ")}
+                    </Tag>
+                  )}
                 </span>
               ),
             },
@@ -964,7 +972,8 @@ export function heldGestures(
  * only once EVERY log holds its tombstone, so after a partial eviction the row
  * would offer "Evict…" again — a fresh gesture over the logs the first one
  * reached — and after a partial readmission it would offer the eviction. The
- * held gesture is what says which sign is in flight.
+ * held gesture is what says which sign is in flight. ONE THAT RUNS, evicted on
+ * some logs with no gesture held, is there to be readmitted.
  */
 export function gateAction(
   n: RetentionNode,
@@ -985,7 +994,7 @@ export function gateAction(
   if (readmit?.answer?.complete && n.evicted) {
     return { evict: false, label: "Readmission sent…", fresh: false };
   }
-  return n.evicted
+  return n.evicted || (n.evicted_on && n.live)
     ? { evict: false, label: "Readmit…", fresh: true }
     : { evict: true, label: "Evict…", fresh: true };
 }

@@ -793,7 +793,9 @@ crewlet retention reanchor -stream CREWLET_TRACKER_LOG
 
 #### Going on in an evicted peer's generation
 
-What the peer decided in its generation stands for whoever goes on there, and so do the evictions it made. The answer names each node that they keep out (`evicted`: the `node`, `by` whom, and the `seq` of the record). To take one back, [readmit it](#eviction): `crewlet retention readmit node-3 -confirm node-3`.
+What the peer decided in its generation stands for whoever goes on there, and so do the evictions it made. The answer names each node that they keep out (`evicted`: the `node`, `by` whom, and the `seq` of the record). To take one back, let it take this node's snapshot and [readmit it](#eviction) then: `crewlet retention readmit node-3 -confirm node-3`.
+
+A node that was itself evicted after the others went on can be the one that re-anchors. Its new generation counts it again on that log, and the other logs go on refusing what it writes: the answer names them (`still_evicted`) and the readmission that ends it.
 
 Such a node may have written on after it was evicted, and answered `applied` for that. So may one that hadn't read of the generation yet, on a log restored from an older copy. No node in that generation applies those records. The verb counts them before it goes on, says how many there are, who wrote them and which is the newest, and refuses. `-discard` gives them up for good. Going on writes nothing to the log, so this node's own log (`reanchored`, `statelog_reanchored`) is the only record of who gave them up: keep the answer. Do again afterwards what they had written, once that node is readmitted.
 
@@ -817,7 +819,7 @@ The eviction is refused as `evicted` where the new log holds an eviction of this
 
 1. Start a data node under another id with an empty database. It gets its state from the log, or takes your node's snapshot where the log lost its beginning.
 2. If it comes to stand at the new generation, your node takes its snapshot. That gives up what only your node's rows hold.
-3. If it stops where your node did, readmit your node on it, evict on your node the ones that are gone, and re-anchor there. That gives up what only their rows hold.
+3. If it stops where your node did, readmit your node on it (with `-force` where the refusal names that), evict on your node the ones that are gone, and re-anchor there. That gives up what only their rows hold.
 
 Between two nodes, the first record on the new log decides, whether both are left behind or one has re-anchored it. The one it evicts is told that its own record applies nowhere, or that its reanchor stops there with nothing committed.
 
@@ -829,7 +831,7 @@ The node you run it on counts afterwards, even if the new log or its own rows ho
 
 Two nodes that re-anchor one rebuilt log at the same moment can open different generations. If the lower one's record stood first, the higher one refuses, names the other, and commits nothing: evict one of the two as the refusal says or, on a log that lost its first records, stop the other node and run it again with `-force`, which goes past every node the refusal names. If the higher one's stood first, it goes on, and the lower one is passed and adopts from it.
 
-A log built again counts its generations from 1 again. A position from the deleted log is therefore past nothing on the new one, whatever its number: it stops no node there, `crewlet retention status` shows it as `left`, a readmission is refused on it, and a node with such rows neither trims the new log nor publishes a floor for it.
+A log built again counts its generations from 1 again. A position from the deleted log is therefore past nothing on the new one, whatever its number: it stops no node there, `crewlet retention status` shows it as `left`, a readmission is refused on it without `-force`, and a node with such rows neither trims the new log nor publishes a floor for it.
 
 #### A restored log that ends before the last node's rows
 
@@ -977,7 +979,83 @@ It is **refused while the node is below a trim floor**, and the refusal prints
 its position beside the floor. Readmitting a node the floor has passed
 (typically a machine still switched off) makes the trim count it again, putting
 back the pin the eviction lifted while the node is missing records the log has
-lost or may lose.
+lost or may lose. Nothing forces that one.
+
+It is **refused as well while the node's rows are of an earlier generation** of a
+log, or of a log that was deleted. There are two ways on, and the refusal names
+both:
+
+- **Let it take a snapshot, and readmit it then.** Start it: it takes the snapshot
+  of a node that is at the log's current generation, though it is evicted. That
+  gives up what only its own rows hold.
+- **Keep what only its rows hold.** An evicted node re-anchors nothing, so where it
+  was evicted before the others went on, it has to be readmitted first:
+
+  ```
+  crewlet retention readmit node-4 -confirm node-4 -force
+  ```
+
+  That changes no node's rows. Re-anchor the log on node-4 then: `crewlet retention
+  reanchor` there names what its rows would put in place of the others', and gives
+  that up only under its own flags.
+
+A node stands on each log by itself, and the flag goes past all of them at once. So the
+refusal names every log it would go past, with what that costs there, the dearest first.
+
+**After a second restore the log may have lost the node's generation.** Say node-4
+re-anchored after the first restore, and the second one took that record from the log
+again. The nodes at the older generation run on, and node-4 can be readmitted there with
+`-force` too, **as long as nobody who counts stands in a later generation**. The refusal names the
+price first:
+
+- The node you ask and every other that follows the log **stop on it and take no work**
+  until node-4 has gone on. Re-anchor the log on node-4 right after the readmission. The
+  others take its snapshot then.
+- **What was written on the log since the restore is given up**, if there is any: node-4
+  asks about it, names it, and goes on only with `-discard`.
+- If node-4 doesn't come back, evict it again and re-anchor the log on the node you ask.
+
+**Once another node has gone past its generation, the flag is refused for as long as that
+one counts**, running or stopped, whichever node you ask. The log then stands in a
+generation that was opened over rows which never stood in node-4's, and node-4 going on
+from its own would void what the others wrote there. The refusal names two ways:
+
+- **Without node-4's rows.** Stop it, move its replicated database and the `-wal` file
+  beside it aside and keep them, since they may hold what no other node does. Start it
+  again, let it take a snapshot, and readmit it then.
+- **With them, where every node that went past it is gone for good.** Evict those first, on
+  a node that didn't go past it, or on a new data node with an empty database where there is
+  none. Then readmit node-4 there with `-force`, and re-anchor the log on node-4, which names
+  the flags it takes: `-discard` where a restore took the record of its generation. What was
+  written in the generations after node-4's is given up for good.
+
+**The same holds where a restore took that one's generation from the log as well.** Then the
+log shows neither, and the nodes that follow it are at an older one. Re-anchor the log on
+the node that is further on, or evict it if it's gone for good.
+
+**The generation that node-4 itself opened counts, also where its row in the positions
+register is from before that, or gone**, as in a register restored from a copy: the log
+holds the record it opened that one with. A row that says node-4 had read that far counts
+as it stands: its database was put back since. Where a restore took that record as well,
+nothing shows that node-4 ever stood there, and it's judged by the older row, or as a node
+that holds nothing.
+
+**Two kinds of node further on aren't seen by whoever you ask**, and the flag goes through
+beside them: one that went past node-4's generation, or took a snapshot from one that did,
+within the last heartbeat, and one that is missing from a register restored from a copy,
+where a trim also took its record from the log. So let every node report before you force a
+readmission. The reanchor on node-4 still names what the log holds of theirs before it takes
+`-discard`.
+
+A node whose row in the positions register can't be read may stand further on too, so the
+flag is refused beside that one until it reports again or is evicted. Where the rows of the
+node you ask don't reach far enough back to tell whether the log went past node-4's
+generation, the refusal says so and offers the flag.
+
+A forced readmission goes past an earlier generation, one that the log lost and a
+deleted log, and past nothing else. Until the node has done either, it counts again with
+rows that can't follow the log, so the log isn't trimmed; a second eviction ends that.
+The node logs `retention_readmission_forced`, naming the logs and who forced it.
 
 The comparison is the one the node's own [write fence](#the-trim-floor) makes,
 made once for every log before any is written: the node's last published
@@ -995,8 +1073,8 @@ the higher of the domain's `TRIM FLOOR` and `FIRST`. The refusal's `floor`,
 `FIRST` alone. Rerunning a readmission is always safe. The node's `GEN` column
 says whether its position is at the log's current generation: a position from a
 generation the log has left prints `left gen N` in place of a lag, because its
-sequence is in a number space that no longer exists, and a readmission is
-refused on it whatever it reads. A readmission that reaches some logs and not
+sequence is in a number space that no longer exists, and a readmission without
+`-force` is refused on it whatever it reads. A readmission that reaches some logs and not
 others is finished like an eviction, with `-op-id`.
 
 The refusal is not what keeps the data safe, and is not an emergency: a node
@@ -1196,7 +1274,7 @@ Where the log also starts past the records it held before, what a trim removed s
 **If something wrote the restored log first, the reanchor asks you what to keep.** A restored reanchor follows the log from its end, so any record written after the restore by a node whose rows were the copy's age sits below that end and would be applied on no node. Before it runs, the verb walks the log back from its end to the newest record that writes rows (it steps over a linearizable read's barrier, which writes none, and over evictions and readmissions, which stay taken) and asks whether this node applied that very record: same operation, sequence and broker instant. If so, nothing written after the restore wrote rows, and the reanchor runs. If not, the verb prints that record (kind, subject, writer, operation, sequence) before the command it would run, and **refuses unless you pass `-discard`**. Two ways out:
 
 - **Keep this node's rows** (what they hold past the copy) by re-running with `-discard`. The records written after the restore are applied on no node; the generation record says so, naming the newest, and every other node adopts this node's snapshot. Evictions and readmissions are the exception: the ones written since the restore still count, together with those this node's rows hold and the log lost.
-- **Keep what was written after the restore** by not re-anchoring this node: while another data node still serves the log, stop it, move its replicated database and the `-wal` beside it aside, and start it again. It replays the log from the broker, or adopts a peer's snapshot where the log has been trimmed; what only its old rows held is given up. The node [asks once](#after-a-nodes-rows-were-moved-aside) afterwards where the log lacks records that they held. Where no other data node serves the log and the log was trimmed, there is nothing to start from: put the database back, or bring the rows and the broker back from one backup ([`crewlet restore`](backup.md#restoring)). Where the node that wrote those records was evicted since, no node takes its snapshot: start it first, wait a minute, and readmit it. Its old position row is replaced on its first heartbeat, which also lifts every other node's `log_truncated`.
+- **Keep what was written after the restore** by not re-anchoring this node: while another data node still serves the log, stop it, move its replicated database and the `-wal` beside it aside, and start it again. It replays the log from the broker, or adopts a peer's snapshot where the log has been trimmed; what only its old rows held is given up. The node [asks once](#after-a-nodes-rows-were-moved-aside) afterwards where the log lacks records that they held. Where no other data node serves the log and the log was trimmed, there is nothing to start from: put the database back, or bring the rows and the broker back from one backup ([`crewlet restore`](backup.md#restoring)). Where the node that wrote those records was evicted since, start it first, wait a minute, and readmit it. Its old position row is replaced on its first heartbeat, which also lifts every other node's `log_truncated`.
 
 The walk vouches for a record through the operation ledger, which travels inside every snapshot, so a record held because the adopted-from peer applied it counts. So does one applied before the log's last reanchor, as after a second restore from the same copy. It cannot vouch where the ledger has lost the record's row to its thirty-day sweep (this node's, or the donor's). The ledger records how far back it may have lost rows, and when the named record's operation is older than that, the refusal says so: the rows may hold the record after all. A record a gate dropped writes no row and reads as not held too. In each case the verb can refuse when nothing was written after the restore, and `-discard` then discards nothing. It never follows the log past a record it cannot vouch for without saying so.
 
@@ -1278,7 +1356,7 @@ Otherwise only the most caught-up node on the stream its rows came from may re-a
 
 A reanchor gives up what only another node's rows hold: that node takes this one's rows afterwards. So where one that isn't evicted holds what this node lacks and still runs or comes back, the verb refuses, whatever the flags, and names it. This node takes that one's snapshot by itself, or the answer without a flag says how what both hold is kept. While a node serves the log and holds everything the question names, the answer says only to take its snapshot. If that node is to go for good, stop it first and re-run. Where this node's own rows end at records that the log lost and that node isn't known to hold, its snapshot gives those up. So this node takes none by itself, and the answer names those records and both ways: go on from this node, or take the snapshot. That refusal has one exception: each way loses something, and the question names everything that only that node's rows hold, with how many records that is where the log shows it ("at least" so many where more may go). `-force` then goes past it. It counts as running where [an eviction](#eviction) would take it for that: it holds a live presence lease, is drained or is starting again.
 
-**Two running nodes can both have stopped on the log**, after both lost their databases for example. Then neither has a snapshot to give, and each answer says so and names the way on: the node that holds more goes on. Where each holds something that the other one lacks, it names both ways and what each gives up. That is always so where one still has the rows of a log that was deleted and the other stands on the new one, whose first records a trim took: how far each had read says nothing about the other. Run the verb on the node whose rows go on. It says where to evict the other one (with `-force`, since that one runs), and to readmit it once the verb is done. That one then takes the snapshot, and what only its own replaced rows held is given up. Where no eviction counts on that log, it says to stop the other node for that time instead. If one of the two is stopped at a generation that the other opened, and no eviction counts from either, only the one that opened it can go on, even where the other holds more: both answers send you there.
+**Two running nodes can both have stopped on the log**, after both lost their databases for example. Then neither has a snapshot to give, and each answer says so and names the way on: the node that holds more goes on. Where each holds something that the other one lacks, it names both ways and what each gives up. That is always so where one still has the rows of a log that was deleted and the other stands on the new one, whose first records a trim took: how far each had read says nothing about the other. Run the verb on the node whose rows go on. It says where to evict the other one (with `-force`, since that one runs), and to readmit it afterwards. That one takes the snapshot once the verb is done, which gives up what only its own replaced rows held; readmit it then. Where no eviction counts on that log, it says to stop the other node for that time instead. If one of the two is stopped at a generation that the other opened, and no eviction counts from either, only the one that opened it can go on, even where the other holds more: both answers send you there.
 
 **A node that stopped before an earlier reanchor counts as well**, where the log lost the last record it had read: only its rows hold that one, and what it read before it that the log lost too. Each reanchor names it until it is evicted or takes another node's rows. While it runs, the same goes where only a trim may have taken the record and nobody can tell whether this node's rows had it. Where it is away, nothing shows a loss then, and the question leaves it out.
 
@@ -1308,7 +1386,7 @@ Run the verb. It names the `replaced` case and, where nothing is lost, **goes on
 
 1. **If you still have the database that was replaced**, stop the node, move its present database and the `-wal` beside it aside, put the replaced one back with its own `-wal`, and start the node again. Keep what you moved: one database holds the rows of every log, and the answer speaks of one. So the one you put back may lack records that only the moved one holds, of this log or another. If it does, put the moved one back the same way, and the verb asks again.
 2. **If you don't, put this node's newest backup back** the same way. It can hold more than the rows the node has now. One from the open generation goes on with no command at all, as long as the log still holds what comes after it.
-3. Otherwise re-run with `-force`, for each log it named. The rows then go on without those records, for good. They no longer match what the open generation was opened over, so the verb **opens the next one**, and its answer names both (`over`), and what it went on without (`lost`, and `gone` for what the trim took). That is what is lost when the verb runs: if a trim took more since it asked you, the answer names that too. If a backup brings back rows you gave up that way and the database is then lost again, the verb asks about them again. Where a trim took them since, the question and `gone` name them. It skips nothing the log holds of the open one. **That makes the loss final**: a node that comes back afterwards takes this node's rows, whatever only its own held. The question names, for each of those records, every node whose rows may still hold it, in whatever generation it stands, evicted or not, and it says where that can't be told. The answer names them again (`holders`). So if one of them can still come back, start it first, and readmit it where it is evicted: on this node, or, where the answer says that this node's rows can't, on another one that isn't evicted and follows the log, or, while the log still holds its beginning, on a new data node with an empty database. With no such node left, one that still follows the log counts again a minute after it was started, and the verb then offers its snapshot. What none of those holds, only the replaced database keeps: put it back, and keep the present one. Then run the verb again a minute later: its answer says which node's rows to go on with. **Each way can lose something**: the other node runs and holds what the log lost, but its rows go on without records that the log holds. The answer then says what going on here gives up, and what going on there gives up. `-force` goes past that node only where the question names every record that its rows alone hold. Where they may hold more, such as what a trim took or records of its own that a restore lost, no flag does. You then choose: run the verb on that node, or stop it, re-run here and start it again afterwards, and it takes this node's snapshot. Where the verb sends you to evict nodes instead, it first says how many records of the log that gives up, until this node serves again. It says so where they can't be counted: where a node's rows part from the log, only that node can tell.
+3. Otherwise re-run with `-force`, for each log it named. The rows then go on without those records, for good. They no longer match what the open generation was opened over, so the verb **opens the next one**, and its answer names both (`over`), and what it went on without (`lost`, and `gone` for what the trim took). That is what is lost when the verb runs: if a trim took more since it asked you, the answer names that too. If a backup brings back rows you gave up that way and the database is then lost again, the verb asks about them again. Where a trim took them since, the question and `gone` name them. It skips nothing the log holds of the open one. **That makes the loss final**: a node that comes back afterwards takes this node's rows, whatever only its own held. The question names, for each of those records, every node whose rows may still hold it, in whatever generation it stands, evicted or not, and it says where that can't be told. The answer names them again (`holders`). So if one of them can still come back, start it first, and readmit it where it is evicted, with `-force` where the refusal names that: on this node, or, where the answer says that this node's rows can't, on another one that isn't evicted and follows the log, or, while the log still holds its beginning, on a new data node with an empty database. With no such node left, one that still follows the log counts again a minute after it was started, and the verb then offers its snapshot. What none of those holds, only the replaced database keeps: put it back, and keep the present one. Then run the verb again a minute later: its answer says which node's rows to go on with. **Each way can lose something**: the other node runs and holds what the log lost, but its rows go on without records that the log holds. The answer then says what going on here gives up, and what going on there gives up. `-force` goes past that node only where the question names every record that its rows alone hold. Where they may hold more, such as what a trim took or records of its own that a restore lost, no flag does. You then choose: run the verb on that node, or stop it, re-run here and start it again afterwards, and it takes this node's snapshot. Where the verb sends you to evict nodes instead, it first says how many records of the log that gives up, until this node serves again. It says so where they can't be counted: where a node's rows part from the log, only that node can tell.
 
 **It asks too where no node was ever seen in the open generation.** The reanchor that opened it may have stopped right after its record, and then nobody decided about what that drops. So the verb counts those records as well, names the newest and refuses unless you pass `-discard`, and it asks again about what that reanchor was to go on without. One that was done, but whose node wrote nothing afterwards and published no position there that still stands, looks the same and is asked about once more. It's the same in an evicted peer's generation.
 
@@ -1334,9 +1412,9 @@ What it can't follow, it refuses:
 
 - **Another node that isn't evicted wrote in that generation, or in a later one.** Start that node if it can still come back, and this one takes its rows. If it is gone for good, evict it first. Rows that reach past the log's end, or that a trimmed log no longer goes back to, can evict nobody, not even a node the log has a word on: this node can't read up to that word. Rows that end below what a trim may take at any time can evict only a node of which the log still holds an earlier eviction or readmission, and the refusal names those: evict them first. Then stop every other node and re-run with `-force`: it goes past the rest, and gives up what only their rows hold. [It never goes past one that runs](#a-reanchor-never-goes-past-a-running-node).
 - **The generation's record doesn't say which rows it re-anchored.** Put the replaced database back, or this node's newest backup. Without either, on a log that still starts at its first record: stop the node, move its replicated database and the `-wal` beside it aside, start it empty and run the verb again there. That gives up what only the older copy held. The node [asks once](#after-a-nodes-rows-were-moved-aside) afterwards where the log lacks records that they held. On a log the trim has shortened the same way needs `-force`, and it also loses everything the trim took that no other node holds: the node goes on with what the log still holds of that generation. So **keep the files you moved**. The verb says which of the two it is.
-- **A peer that isn't evicted holds more than these rows**, of history the log lost. Nothing has to be lost then: evict *this* node, re-anchor on that peer, and readmit this node there. It takes that peer's rows. Only if the peer is gone for good, evict it, or pass `-force` where no node is left whose eviction the log takes.
+- **A peer that isn't evicted holds more than these rows**, of history the log lost. Nothing has to be lost then: evict *this* node and re-anchor on that peer. This node takes that peer's rows; readmit it there then. Only if the peer is gone for good, evict it, or pass `-force` where no node is left whose eviction the log takes.
 
-A reanchor that skips records another way, on rows that weren't replaced, asks too: where this node or one that isn't evicted wrote in a generation it skips, the verb refuses, says how many records there are and who wrote them, and names the newest. Where a trim removed the record that opened that generation, nothing on the log says which rows it was opened with, and the refusal says so: what those rows held and this node's don't can't be named, and is lost too. `-discard` gives all of that up for good. What an **evicted** node wrote there is void without a question, since the eviction gave it up, and the answer says how many such records there were. Only where a trim took that generation's record does the verb ask about those too, since this node may have read them before its database was replaced.
+A reanchor that skips records another way, on rows that weren't replaced, asks too: where this node or one that isn't evicted wrote in a generation it skips, the verb refuses, says how many records there are and who wrote them, and names the newest. Where a trim removed the record that opened that generation, nothing on the log says which rows it was opened with, and the refusal says so: what those rows held and this node's don't can't be named, and is lost too. `-discard` gives all of that up for good. Where the record that opened it is still there, the verb asks about each record that those rows held and that neither the log nor this node's rows do, as long as another node that isn't evicted may still hold it, by the register or because it opened a generation with those rows, and names the nodes that may: whoever takes this node's rows loses it. Where one of those runs and the log shows more of it than its row in the register, the answer says so: re-run in a minute, before you give a flag. This node's rows name what they read, so it knows that of itself. Only where they no longer do, for a record that a trim passed long ago for example, the answer says that nobody can tell. Keep a copy of both nodes' databases then. It asks that whoever wrote there. Where the positions register can't be read, nobody can say who may hold the record, so it asks about each and names no node. Where only evicted nodes may hold it, it asks nothing, since evicting them gave that up, and the answer lists it as `lost`, without `asked`. What an **evicted** node wrote there is void without a question, since the eviction gave it up, and the answer says how many such records there were. Only where a trim took that generation's record does the verb ask about those too, since this node may have read them before its database was replaced.
 
 A record can also land while the verb runs, from a node that hadn't read of the reanchor yet. The verb's own record lands only as the next one after what the verb has read. If a record that it would give up landed first, it commits nothing and names that one, with `-discard` too, and the node that wrote it goes on. Stop that node, then re-run the verb without the flag: it names all that it would give up. Or keep those records by giving this node a snapshot of that node's rows.
 

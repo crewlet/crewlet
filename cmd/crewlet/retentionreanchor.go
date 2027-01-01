@@ -199,16 +199,18 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 
 		Refused *statelog.RefusedWrites `json:"refused_behind"`
 
-		Then      uint32               `json:"then"`
-		Over      uint32               `json:"over"`
-		Holders   []string             `json:"holders"`
-		HoldsMore bool                 `json:"holds_more"`
-		Lost      statelog.HeldRecords `json:"lost"`
+		Then      uint32                `json:"then"`
+		Over      uint32                `json:"over"`
+		Holders   []string              `json:"holders"`
+		HoldsMore bool                  `json:"holds_more"`
+		Lost      statelog.LostReadings `json:"lost"`
 
 		KeptOut []statelog.EvictedThere `json:"evicted"`
 
 		EmailStopped        bool `json:"email_stopped"`
 		EmailStoppedAlready bool `json:"email_stopped_already"`
+
+		StillEvicted *engine.StillEvicted `json:"still_evicted"`
 	}
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
@@ -225,6 +227,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		sayUnread(stdout, answer.Unread)
 		sayWritesWait(stdout, answer.Stream, answer.ServedBy, answer.WaitOn)
 		sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
+		sayStillEvicted(stdout, answer.StillEvicted)
 		return nil
 	}
 	from := fmt.Sprintf("from its first surviving record, after sequence %d",
@@ -311,24 +314,19 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	}
 	for _, out := range answer.KeptOut {
 		fmt.Fprintf(stdout, "%s evicted %s at sequence %d of the log, and that stands now. To take it back, "+
-			"readmit it: `crewlet retention readmit %s -confirm %s`.\n", out.By, out.Node, out.Seq, out.Node, out.Node)
+			"let it take this node's snapshot and readmit it then: `crewlet retention readmit %s -confirm %s`.\n", out.By, out.Node, out.Seq, out.Node, out.Node)
 	}
 	if answer.HoldsMore {
 		fmt.Fprintf(stdout, "It opened the next generation because this node's rows hold records that the ones of "+
 			"generation %d never had. Nothing is lost by that.\n", answer.Over)
 	}
-	if len(answer.Lost) > 0 {
-		fmt.Fprintf(stdout, "The rows that generation %d was opened over had read up to %s. Neither the log nor "+
-			"this node's rows hold that, and it's given up, as you accepted.\n", answer.Over, answer.Lost)
+	for _, lost := range answer.Lost {
+		fmt.Fprintf(stdout, "The rows that generation %d was opened over had read up to %s. %s\n", lost.Opened, lost.HeldRecord, whatIsLost(lost))
 	}
 	if answer.Over > 0 {
 		who := fmt.Sprintf("another node comes back from generation %d", answer.Over)
 		if len(answer.Holders) > 0 {
-			nodes := make([]words.Said, len(answer.Holders))
-			for i, node := range answer.Holders {
-				nodes[i] = words.Said(node)
-			}
-			who = words.Or(nodes) + " comes back"
+			who = words.Or(unquoted(answer.Holders)) + " comes back"
 		}
 		fmt.Fprintf(stdout, "If %s now, it takes this node's rows. What only its own held is lost then.\n", who)
 	}
@@ -350,6 +348,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	}
 	sayUnread(stdout, answer.Unread)
 	sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
+	sayStillEvicted(stdout, answer.StillEvicted)
 	return nil
 }
 
@@ -359,6 +358,29 @@ func sayUnread(stdout io.Writer, nodes []string) {
 		fmt.Fprintf(stdout, "%s's row in the positions register can't be read, so nobody can say how far it had read. What only "+
 			"%[1]s holds is given up, as you accepted.\n", node)
 	}
+}
+
+// unquoted is names as an answer prints them, without quotes.
+func unquoted(names []string) []words.Said {
+	out := make([]words.Said, len(names))
+	for i, name := range names {
+		out[i] = words.Said(name)
+	}
+	return out
+}
+
+// sayStillEvicted says which logs go on refusing what the node writes after its reanchor, and what ends that.
+func sayStillEvicted(stdout io.Writer, still *engine.StillEvicted) {
+	if still == nil {
+		return
+	}
+	if len(still.Logs) > 0 {
+		fmt.Fprintf(stdout, "This node is still evicted from %s, so every node drops what it writes there. ", words.And(unquoted(still.Logs)))
+	}
+	if len(still.Unread) > 0 {
+		fmt.Fprintf(stdout, "Whether it is still evicted from %s couldn't be read. ", words.Or(unquoted(still.Unread)))
+	}
+	fmt.Fprintf(stdout, "%s.\n", still.Back)
 }
 
 // sayEmailStopped says that a reanchor stopped the agents' email, or gave up more beside a stop that stood already.
@@ -401,6 +423,18 @@ func servesLog(nodes []string) string {
 		said[i] = words.Said(node)
 	}
 	return words.And(said) + " serve"
+}
+
+// whatIsLost is what became of a reading that the log lost: whether this node's rows have it, and who decided to go on.
+func whatIsLost(lost statelog.LostReading) string {
+	says := "Neither the log nor this node's rows hold that"
+	if lost.Untold {
+		says = "The log doesn't hold that, and nobody can tell any more whether this node's rows do"
+	}
+	if lost.Asked {
+		return says + ". You accepted going on without it."
+	}
+	return says + ". No other node that counts is known to hold it, so nobody was asked."
 }
 
 // sayWritesWait says whose rows still keep every node from writing to stream, and how each is given up on one of serves.

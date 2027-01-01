@@ -120,9 +120,9 @@ func (e *Engine) servedFleetRevision(ctx context.Context) (*Company, error) {
 // fleetCompany is nil when c is the company of the activation the fleet's
 // pointer names or a later one, else an error saying why — for a caller
 // judging a company it holds rather than the one this node publishes (the
-// pause clearing in [Engine.clearRemovedSeatPauses], on the company an apply
-// is about to publish; the model catalogue's retry, on the one it is about to
-// install). Every other reader asks [Engine.servedFleetRevision].
+// cleanups of [Engine.clearRemoved], on the company an apply is about to
+// publish; the model catalogue's retry, on the one it is about to install).
+// Every other reader asks [Engine.servedFleetRevision].
 func (e *Engine) fleetCompany(ctx context.Context, c *Company) error {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return fmt.Errorf("engine: this node has no fleet store to read the activation pointer from")

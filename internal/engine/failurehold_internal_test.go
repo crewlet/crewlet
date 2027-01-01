@@ -296,7 +296,7 @@ roles:
       max_turns: 5
 `)
 	same.ActivatedAt = activated.At
-	e.liftChangedFailurePauses(ctx, same)
+	e.liftChangedFailurePauses(ctx, e.clearing(same))
 	if all, _ := fleet.ListSeatPauses(ctx); len(all) != 2 {
 		t.Fatalf("an apply that left the failing seat's sandbox alone lifted a pause: %+v", all)
 	}
@@ -311,7 +311,7 @@ roles:
     handle: cto
 `)
 	changed.ActivatedAt = activated.At
-	e.liftChangedFailurePauses(ctx, changed)
+	e.liftChangedFailurePauses(ctx, e.clearing(changed))
 	all, err := fleet.ListSeatPauses(ctx)
 	if err != nil || len(all) != 1 || all[0].Seat != seatOf("cto") {
 		t.Errorf("after the failing seat's sandbox changed the pauses are %+v (%v), want the person's alone", all, err)
@@ -413,7 +413,7 @@ roles:
       max_turns: 5
 `)
 	changed.ActivatedAt = activated.At
-	e.liftChangedFailurePauses(ctx, changed)
+	e.liftChangedFailurePauses(ctx, e.clearing(changed))
 	if all, err := fleet.ListSeatPauses(ctx); err != nil || len(all) != 1 {
 		t.Errorf("after an apply the pauses are %+v (%v), want the newer node's kept", all, err)
 	}
