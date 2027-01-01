@@ -54,7 +54,7 @@ func (q *Queue) SubscribeBatch(
 			blocked := a.readGate()
 			a.atTop(ctx, blocked)
 			if blocked {
-				if sleep(ctx, a.q.fetchWait()) != nil {
+				if a.waitOpen(ctx) != nil {
 					return
 				}
 				continue

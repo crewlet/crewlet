@@ -1360,14 +1360,17 @@ type EventQueue interface {
 	// so lifting one subsystem's releases no other's and gates no other group. IT
 	// SPENDS NOTHING of what a drain had in hand, which waits with the consumer
 	// for its next drain, the turn that took the hold deferring or not; mail that
-	// comes in after it may go back for a peer, never to a dead letter. The engine
-	// holds a seat's inbox under four, each lifted only by the subsystem that took
-	// it: a company with no turn engine, a person's pause, a spent budget window,
-	// and a detached executor holding the seat (or an answer's resume it owes).
+	// comes in after it may go back for a peer, never to a dead letter. Who
+	// holds a seat's inbox lifts it again, and nobody else. The engine has four
+	// reasons: no turn engine, a person's pause, a spent budget window, and a
+	// detached executor holding the seat (or an answer's resume it owes). The node
+	// has two: the seat's start, and a turn that did not come from the inbox.
 	PauseTopic(ctx context.Context, topic, group string, at Attachment, reason string) error
 
 	// ResumeTopic releases one reason's hold on the attachment at names,
-	// flushing when none remain. Under an attachment that has ended it
+	// flushing when none remain: what waited is read at once, not at the
+	// consumer's next poll, and a backend may run its handler on the caller.
+	// Under an attachment that has ended it
 	// lifts nothing and answers nil: the Detach that ended it dropped every
 	// hold it carried, so the hold named is not in force, and a hold the
 	// next attachment took under the same reason is not this caller's.
