@@ -26,7 +26,8 @@
 // what the far end has. From the node's socket a write it buffers moves at
 // once and then stands still while the proxy drains it, and a far end that
 // stopped reading looks, for as long as the proxy's buffer takes, like one
-// that reads. Each reader states what that costs it.
+// that reads. Each reader states what that costs it. Where the far end itself
+// says what it has taken, [Acked] goes by that.
 //
 // # Where it reads
 //
@@ -42,6 +43,7 @@ package sockcount
 
 import (
 	"errors"
+	"iter"
 	"net"
 	"syscall"
 )
@@ -63,8 +65,9 @@ func Unacked(c net.Conn) (int, error) {
 	return n, err
 }
 
-// Acked is how many bytes the far end of c's socket has acknowledged, written
-// being the bytes written to c (beneath any TLS: the socket's own bytes).
+// Acked is how many bytes the far end of c has taken, written being the bytes
+// written to c (beneath any TLS: the socket's own bytes): what its socket has
+// acknowledged, or what it says itself (Taken, internal/fleetlink).
 //
 // A COUNT FROM A BASELINE, NEVER FROM ZERO: a connection this end OPENED had
 // its SYN acknowledged too, one more than its bytes (measured: 2,633,836 of
@@ -72,10 +75,14 @@ func Unacked(c net.Conn) (int, error) {
 //
 // LINUX reads tcpi_bytes_acked in one call: it never steps back, and written
 // is not read. darwin is written less the send buffer (`SO_NWRITE`), two
-// readings that can step back, so keep the largest. It lags by every byte of a
-// Write in progress, so write in chunks counted as each returns, lagging by
-// one chunk at most.
+// readings that can step back, so keep the largest; it lags by a Write in
+// progress, so write in chunks counted as each returns.
 func Acked(c net.Conn, written uint64) (uint64, error) {
+	for layer := range layers(c) {
+		if told, ok := layer.(interface{ Taken() uint64 }); ok {
+			return told.Taken(), nil
+		}
+	}
 	var n uint64
 	err := control(c, func(fd uintptr) (err error) {
 		n, err = socketAcked(fd, written)
@@ -84,15 +91,23 @@ func Acked(c net.Conn, written uint64) (uint64, error) {
 	return n, err
 }
 
+// layers is c and each connection under it, the outermost first.
+func layers(c net.Conn) iter.Seq[net.Conn] {
+	return func(yield func(net.Conn) bool) {
+		for yield(c) {
+			outer, ok := c.(interface{ NetConn() net.Conn })
+			if !ok {
+				return
+			}
+			c = outer.NetConn()
+		}
+	}
+}
+
 // control runs read on the descriptor of the TCP socket under c, held open
 // for the call.
 func control(c net.Conn, read func(fd uintptr) error) error {
-	for {
-		inner, ok := c.(interface{ NetConn() net.Conn })
-		if !ok {
-			break
-		}
-		c = inner.NetConn()
+	for c = range layers(c) {
 	}
 	sc, ok := c.(syscall.Conn)
 	if !ok {
