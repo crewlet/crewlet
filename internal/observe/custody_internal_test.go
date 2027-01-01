@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -22,19 +21,11 @@ import (
 // handed, duplicates included.
 type broker struct {
 	mu       sync.Mutex
-	ensured  []string
 	batches  []*events.Event
 	attempts []uuid.UUID
 	refuse   error
 	// lostAck takes the next publish and answers it as failed.
 	lostAck bool
-}
-
-func (b *broker) EnsureSubscription(_ context.Context, topic, group string) (bool, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.ensured = append(b.ensured, topic+"/"+group)
-	return true, nil
 }
 
 func (b *broker) Publish(_ context.Context, topic string, ev *events.Event) error {
@@ -46,9 +37,6 @@ func (b *broker) Publish(_ context.Context, topic string, ev *events.Event) erro
 	}
 	if topic != topics.CustodyRecords || ev.Type != (types.CustodyBatch{}).EventType() {
 		return fmt.Errorf("custody published a %s on %s", ev.Type, topic)
-	}
-	if len(b.ensured) == 0 {
-		return errors.New("published before the custody group existed: kept by nobody")
 	}
 	b.batches = append(b.batches, ev)
 	if b.lostAck {
@@ -112,8 +100,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 }
 
 // WHAT A NODE WITHOUT A STORE PUBLISHES IS CARRIED — every event once on the
-// ordinary path, onto the custody topic, after the group that keeps the
-// stream's messages exists.
+// ordinary path, onto the custody topic.
 func TestCustodyCarriesEveryPersistedEvent(t *testing.T) {
 	t.Parallel()
 	b := &broker{}
@@ -133,9 +120,6 @@ func TestCustodyCarriesEveryPersistedEvent(t *testing.T) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !slices.Equal(b.ensured[:1], []string{topics.CustodyRecords + "/" + CustodyGroup}) {
-		t.Errorf("the group ensured was %v, want the custody group", b.ensured)
-	}
 	for _, batch := range b.batches {
 		data, _ := events.DataAs[*types.CustodyBatch](batch)
 		if len(data.Events) > custodyBatch {
@@ -180,11 +164,6 @@ func TestARetriedBatchKeepsItsIdentity(t *testing.T) {
 // stalled is a broker that is away: whatever reaches it waits until the case
 // that made it ends.
 type stalled struct{ ended chan struct{} }
-
-func (s stalled) EnsureSubscription(context.Context, string, string) (bool, error) {
-	<-s.ended
-	return false, errors.New("the case ended")
-}
 
 func (s stalled) Publish(context.Context, string, *events.Event) error {
 	<-s.ended

@@ -35,8 +35,7 @@
 // A tick evaluates its window once and settles each fire it found: sent,
 // refused because somebody else holds it, or recorded as skipped. One it can do
 // none of these for stays with this scheduler, and every later tick tries it
-// again: its seat's mailbox is not confirmed, or the claim store or the seat's
-// inbox did not answer.
+// again: the claim store or the seat's inbox did not answer.
 //
 // THE FIRE WAITS, NOT THE WINDOW. A window held open claims every fire in it
 // again on each tick, for one that waits.
@@ -54,8 +53,8 @@
 // what waits, which the next holder finds from the mark.
 //
 // ONE SEAT HOLDS UP NO OTHER. A tick has a bound on what it waits for in all
-// ([claimBudget]), asks each seat's mailbox once, and takes the seats whose fires
-// had to wait last, the one that waited longest ago first.
+// ([claimBudget]), and takes the seats whose fires had to wait last, the one that
+// waited longest ago first.
 //
 // # A claim is open until its fire is settled
 //
@@ -201,7 +200,7 @@ const (
 	DefaultCatchupMax = 2 * time.Hour
 
 	// claimBudget is how long one tick waits in all for its schedules' fires
-	// (mailboxes, claims and publishes), and again for its follow-ups. A store
+	// (claims and publishes), and again for its follow-ups. A store
 	// that has lost its quorum takes seconds to fail each claim, and a tick
 	// with fifty fires due would hold the next for minutes; past the budget
 	// what is left waits for the next tick. The default interval, and twice it
@@ -229,14 +228,6 @@ const (
 // EventQueue is a dispatcher whose blast radius nobody can see from its type.
 type Publisher interface {
 	Publish(ctx context.Context, topic string, ev *events.Event) error
-}
-
-// Mailboxes is the one question the scheduler asks of the node that holds the
-// seats' mailboxes: is this seat's complete? An error means not yet, and the
-// fire waits for the next tick rather than being claimed into a mailbox that
-// would drop it.
-type Mailboxes interface {
-	ConfirmMailbox(ctx context.Context, seat uuid.UUID) error
 }
 
 // DutyFunc reports whether this node holds the scheduler duty for this tick.
@@ -365,15 +356,6 @@ type Options struct {
 	// a held company's inbox holds it.
 	Held func() (bool, error)
 
-	// Mailboxes confirms a runner seat's mailbox before a fire for it is
-	// claimed. Nil confirms nothing, and every fire is claimed as before.
-	//
-	// BEFORE THE CLAIM, because the claim is spent the moment it is
-	// written: a fire claimed and then refused at the publish is one no
-	// later tick will send. A fire whose seat's mailbox cannot be
-	// confirmed is not claimed, and waits for the next tick ([dueFire]).
-	Mailboxes Mailboxes
-
 	// FollowUps is the seats' follow-ups, fired on the tick beside the
 	// company's schedules through the same checks and dispatch (ADR-0212).
 	// Nil fires none.
@@ -416,7 +398,6 @@ type Scheduler struct {
 	held   func() (bool, error)
 	trace  func(context.Context) events.TraceContext
 
-	mailboxes Mailboxes
 	followUps FollowUps
 
 	marks     Marks
@@ -462,9 +443,6 @@ type Scheduler struct {
 	// behind is the runners whose last fire had to wait, by the tick it did,
 	// which each tick takes after the others ([Scheduler.note]).
 	behind map[string]time.Time
-
-	// confirmed is each seat's mailbox as this tick was told of it.
-	confirmed map[uuid.UUID]error
 
 	// stuck is a settled fire this tick tried to end and could not ([Scheduler.end]).
 	stuck bool
@@ -524,13 +502,11 @@ func New(opts Options) (*Scheduler, error) {
 		paused:     opts.Paused,
 		held:       opts.Held,
 		trace:      cmpOrFunc(opts.Trace, newTrace),
-		mailboxes:  opts.Mailboxes,
 		followUps:  opts.FollowUps,
 		marks:      opts.Marks,
 		activated:  opts.Activated,
 		armed:      opts.Armed,
 		behind:     map[string]time.Time{},
-		confirmed:  map[uuid.UUID]error{},
 
 		claimRetention: opts.ClaimRetention,
 	}
@@ -624,7 +600,6 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 		at = at.UTC()
 	}
 
-	clear(s.confirmed)
 	s.stuck = false
 	maps.DeleteFunc(s.behind, func(_ string, since time.Time) bool { return at.Sub(since) > s.lateMax })
 
@@ -785,8 +760,8 @@ const (
 	fireNotSent fireOutcome = iota
 	// fireSent is a fire claimed and published.
 	fireSent
-	// fireWaits is a fire the next tick tries again: its seat's mailbox could
-	// not be confirmed, or its claim or its publish went unanswered.
+	// fireWaits is a fire the next tick tries again: its claim or its publish
+	// went unanswered.
 	fireWaits
 )
 
@@ -861,8 +836,8 @@ func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization
 	s.waiting = kept
 	if len(kept) > 0 {
 		log.InfoContext(ctx, "schedule_fires_wait", "waiting", len(kept),
-			"detail", "a runner seat's mailbox could not be confirmed, or the coordination store or the "+
-				"seat's inbox did not answer; the next tick tries these fires again")
+			"detail", "the coordination store or a runner seat's inbox did not answer; the next tick "+
+				"tries these fires again")
 	}
 	s.settleMissed(ctx, company, at, unsettled)
 	return fired
@@ -930,26 +905,8 @@ func (s *Scheduler) note(handle string, at time.Time, out fireOutcome) fireOutco
 // whole budget is the last thing the next one tries.
 func (s *Scheduler) order(a, b string) int { return s.behind[a].Compare(s.behind[b]) }
 
-// confirmMailbox confirms a runner seat's mailbox, asked ONCE A TICK: one whose
-// check hangs would take the budget again for each of the seat's fires.
-func (s *Scheduler) confirmMailbox(ctx context.Context, seat uuid.UUID, handle string) error {
-	if s.mailboxes == nil {
-		return nil
-	}
-	answer, asked := s.confirmed[seat]
-	if !asked {
-		if answer = s.mailboxes.ConfirmMailbox(ctx, seat); answer != nil {
-			log.WarnContext(ctx, "schedule_fire_deferred", "handle", handle, "error", answer,
-				"detail", "the runner seat's mailbox could not be confirmed, so none of its fires was "+
-					"claimed; the next tick tries them again")
-		}
-		s.confirmed[seat] = answer
-	}
-	return answer
-}
-
 // settle sends one runner's fire, or records it missed where it is older than a
-// fire may run late: asked before its seat's mailbox, which recording needs none of.
+// fire may run late.
 func (s *Scheduler) settle(ctx context.Context, company *org.Organization, f *dueFire, at time.Time) fireOutcome {
 	// ON THE EFFECTIVE INSTANT, as [Scheduler.due]: a jitter is not lateness.
 	switch late := at.Sub(f.at) - s.jitterFor(f.entry.ScopeID, f.entry.Schedule.Name); {
@@ -1164,10 +1121,6 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, f *dueF
 	}
 	if s.pausedSeat(ctx, agentID, handle, e.Schedule.Name) {
 		return s.skip(ctx, f, OutcomeSkippedPaused)
-	}
-	// THE MAILBOX BEFORE THE CLAIM: see [Options.Mailboxes].
-	if s.confirmMailbox(ctx, agentID, handle) != nil {
-		return fireWaits
 	}
 	if f.trace.TraceID == "" {
 		f.trace = s.trace(ctx)

@@ -63,7 +63,7 @@ roles:
 func TestAFirstCompanyRefusedOnceStillGetsTheTrackersSweep(t *testing.T) {
 	t.Parallel()
 	cfg := parseWakesCompany(t, wakesCompany)
-	b, back, broker := watchedBackends(t, cfg)
+	b, back, broker := refusingBackends(t)
 	e, err := New(t.Context(), Options{Bootstrap: b, Backends: back})
 	if err != nil {
 		t.Fatalf("New: %v", err)

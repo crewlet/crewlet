@@ -289,9 +289,8 @@ func (f *fleet) start(id string) *node.Node {
 
 // ensureMailboxes creates every seat's subscription with nothing attached.
 //
-// This is what makes an unclaimed seat's mail survivable at all, and it is
-// deliberately explicit in the suite: a test that let attachment create the
-// subscription would never exercise the case the property is about.
+// Deliberately explicit in the suite: a test that let attachment create the
+// subscription would never exercise a mailbox that nobody has attached to.
 //
 // It used to say the engine did this behind a singleton duty. Nothing did —
 // EnsureSubscription had no caller anywhere outside this file — and the suite
@@ -423,13 +422,10 @@ func TestFleet(t *testing.T) {
 
 			// A SEAT NOBODY CAN CLAIM STILL KEEPS ITS MAIL.
 			//
-			// A durable subscription IS the mailbox: a topic no subscription
-			// covers DROPS the event silently, so a seat's mail existed only once
-			// some node attached a consumer. A pinned seat (to a node that is
-			// down, or a label nobody has) makes that permanent, and boots and
-			// rollouts lose the same way. The sweep reports it unplaceable; it
-			// must also keep the work. The harness does NOT pre-create mailboxes:
-			// the node's own start has to.
+			// A pinned seat (to a node that is down, or a label nobody has) is
+			// attached by nobody for good. The sweep reports it unplaceable; its
+			// mailbox must also keep the work. The harness does NOT pre-create
+			// mailboxes: the node's own start has to.
 			t.Run("an_unplaceable_seat_still_retains_its_mail", func(t *testing.T) {
 				t.Parallel()
 				f := newFleet(t, sub, "ceo", "ghost")
@@ -458,6 +454,24 @@ func TestFleet(t *testing.T) {
 				eventually(t, "the retained mail to be delivered", func() bool {
 					return len(f.workSeen("ghost")) == 2
 				})
+			})
+
+			// NOTHING THAT SENDS A WAKE ASKS FOR THE SEAT'S MAILBOX: one sent before any
+			// node has made it is worked once, by whoever comes, ahead of what came after.
+			//
+			// Mutation: let go of a letter whose topic has no group, and it is never worked.
+			t.Run("a_wake_sent_before_the_mailbox_is_worked_once", func(t *testing.T) {
+				t.Parallel()
+				f := newFleet(t, sub, "ceo")
+				f.send("ceo", "early")
+				f.start("node-a")
+				f.send("ceo", "late")
+				eventually(t, "the later wake to be worked", func() bool {
+					return slices.Contains(f.workSeen("ceo"), "late")
+				})
+				if got, want := f.workSeen("ceo"), []string{"early", "late"}; !slices.Equal(got, want) {
+					t.Fatalf("the seat worked %v, want %v", got, want)
+				}
 			})
 
 			t.Run("a_trigger_reaches_only_the_owner", func(t *testing.T) {

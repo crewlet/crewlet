@@ -234,15 +234,8 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	// addressable an instant (a recorded skip) rather than an added seat being
 	// unresolvable in the current epoch, which in a rollout is the one being
 	// adopted. Not named in `applied`: [Engine.followCompany] names it for
-	// both paths. A refusal after this costs only a rebuild.
-	//
-	// Every seat it indexes gets its mailbox first: its wakes go to its inbox
-	// from then on, and the wake queue ([Engine.wakes]) ensures only the served
-	// company's seats. A refusal
-	// leaves mailboxes the retirement sweep removes.
-	if e.node != nil {
-		e.node.EnsureMailboxesFor(ctx, next.Seats())
-	}
+	// both paths. A refusal after this costs only a rebuild. A wake sent to a
+	// seat it adds waits for the seat's mailbox, made once this is published.
 	e.refreshParties(ctx, next)
 	if e.inboundStarted() {
 		// Each connection's parser is built from the revision, so a kept

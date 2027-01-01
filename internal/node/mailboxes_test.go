@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -118,7 +120,7 @@ func TestAFailedRegistrationStillCreatesTheMailbox(t *testing.T) {
 			t.Fatalf("probe %s: %v", handle, err)
 		}
 		if made {
-			t.Errorf("seat %s has no mailbox because its registration failed, so its mail is dropped", handle)
+			t.Errorf("seat %s has no mailbox because its registration failed, so nobody takes its mail", handle)
 		}
 	}
 }
@@ -245,7 +247,7 @@ func TestTheEnsuredSetIsSeededFromTheBroker(t *testing.T) {
 	want := []string{inbox("ceo"), inbox("swe")}
 	if got := ensured(log); !slices.Equal(got, want) {
 		t.Fatalf("after the stream was recreated the node ensured %v, want %v: it trusted "+
-			"its own memory, so every seat in the company is silently dropping its mail", got, want)
+			"its own memory, so nobody takes any seat's mail", got, want)
 	}
 }
 
@@ -253,7 +255,7 @@ func TestTheEnsuredSetIsSeededFromTheBroker(t *testing.T) {
 //
 // The alternative is worse than it looks: a set that recorded the attempt
 // rather than the answer would report a mailbox this node never made, and the
-// seat would drop its mail for the life of the process — with the failure
+// seat's mail would wait for the life of the process, with the failure
 // already logged and long since scrolled away.
 func TestAFailedEnsureIsRetriedOnTheNextTick(t *testing.T) {
 	log := &callLog{}
@@ -375,4 +377,111 @@ func (q *failingQueue) EnsureSubscription(ctx context.Context, topic, group stri
 		return false, errors.New("the broker did not answer")
 	}
 	return q.recordingQueue.EnsureSubscription(ctx, topic, group)
+}
+
+// partialQueue lists one seat's mailbox as missing its priority lane, which is how a
+// broker answers where a create or a delete stopped between the two.
+type partialQueue struct {
+	*recordingQueue
+	partial string
+}
+
+func (q *partialQueue) ListSubscriptions(ctx context.Context, pattern string) ([]queue.Subscription, error) {
+	subs, err := q.recordingQueue.ListSubscriptions(ctx, pattern)
+	for i := range subs {
+		if subs[i].Topic == q.partial {
+			subs[i].Partial = true
+		}
+	}
+	return subs, err
+}
+
+// A MAILBOX MISSING ITS LANE IS COMPLETED BY THE PASS. A person's message rides the
+// lane, and a lane with no consumer hands it to no turn while the inbox beside it
+// looks healthy.
+//
+// Mutation: count a partial mailbox as one the broker holds, and it is never ensured.
+func TestAMailboxMissingItsLaneIsCompletedByThePass(t *testing.T) {
+	log := &callLog{}
+	q := &partialQueue{recordingQueue: &recordingQueue{Queue: qmem.New(), log: log}, partial: inbox("ceo")}
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatalf("queue.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	n := convergingNode(t, q, "node-a", time.Minute, seatsOf("ceo", "swe"))
+	for _, handle := range []string{"ceo", "swe"} {
+		if _, err := q.Queue.EnsureSubscription(t.Context(), inbox(handle), inboxGroup(handle)); err != nil {
+			t.Fatalf("%s's mailbox: %v", handle, err)
+		}
+	}
+	n.EnsureMailboxes(t.Context())
+	if got, want := ensured(log), []string{inbox("ceo")}; !slices.Equal(got, want) {
+		t.Fatalf("the pass ensured %v, want %v: the mailbox without its lane, and only it", got, want)
+	}
+}
+
+// hungQueue is a broker that answers no mailbox call while it hangs.
+type hungQueue struct {
+	*recordingQueue
+	hangs bool
+	asked atomic.Int32
+}
+
+func (q *hungQueue) ListSubscriptions(ctx context.Context, pattern string) ([]queue.Subscription, error) {
+	q.asked.Add(1)
+	if q.hangs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return q.recordingQueue.ListSubscriptions(ctx, pattern)
+}
+
+func (q *hungQueue) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {
+	if q.hangs {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return q.recordingQueue.EnsureSubscription(ctx, topic, group)
+}
+
+// A PASS ENDS AT ITS OWN BOUND, whatever the one before it is doing: a config apply's
+// may wait behind the loop's on a broker that hangs. And it asks the broker nothing
+// beside that one. Mutation: wait for the slot without the context, and it takes as
+// long as the other; take no slot, and the broker is asked twice at once; keep it,
+// and no pass runs again.
+func TestAPassEndsAtItsOwnBoundBesideAHungOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &callLog{}
+		q := &hungQueue{recordingQueue: &recordingQueue{Queue: qmem.New(), log: log}, hangs: true}
+		if err := q.Start(t.Context()); err != nil {
+			t.Fatalf("queue.Start: %v", err)
+		}
+		t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+		n := convergingNode(t, q, "node-a", time.Minute, seatsOf("ceo"))
+		first, end := context.WithTimeout(t.Context(), 8*time.Second)
+		defer end()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			n.EnsureMailboxes(first)
+		}()
+		synctest.Wait()
+
+		second, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+		n.EnsureMailboxes(second)
+		if took := time.Since(start); took != time.Second {
+			t.Fatalf("a pass given 1s beside a hung one took %v", took)
+		}
+		if asked := q.asked.Load(); asked != 1 {
+			t.Fatalf("the broker was asked for its mailboxes %d times at once, want by one pass alone", asked)
+		}
+		<-done
+		q.hangs = false
+		n.EnsureMailboxes(t.Context())
+		if got, want := ensured(log), []string{inbox("ceo")}; !slices.Equal(got, want) {
+			t.Fatalf("the pass after the hung one ensured %v, want %v", got, want)
+		}
+	})
 }

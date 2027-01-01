@@ -4,26 +4,26 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/schedule"
 )
 
-// A WAKE NEVER LANDS ON A SUBJECT WITH NO CONSUMER, for a seat's inbox as for the
-// inbound edge: these cases hold the two engine-side orders that make the consumer
-// first; internal/node covers the node's wake queue.
-
-// wakesCompany is a company of two seats; wakesCompanyPlusCFO adds a third.
+// wakesCompany is a company of two seats, one with a schedule that is never due
+// here; wakesCompanyPlusCFO adds a third.
 const wakesCompany = `
 name: Acme
 providers:
@@ -35,6 +35,10 @@ roles:
   - name: CEO
     handle: ceo
     llm: zulu
+    schedules:
+      - name: standup
+        cron: "0 0 29 2 *"
+        task: "Post the standup thread"
   - name: Dev
     handle: dev
     llm: zulu
@@ -45,53 +49,50 @@ var wakesCompanyPlusCFO = wakesCompany + `  - name: CFO
     llm: zulu
 `
 
-// ensureWatch is the engine's queue, with a hook on every mailbox it makes, and one
-// topic that nothing may attach to.
+// mailboxRefuser is the engine's queue on a broker that makes no mailbox of one topic.
 //
 // The concrete backend is embedded, not the contract: a boot asks the broker
 // for what the contract does not carry (a state log's conditional append),
 // which a wrapper over the interface would fail the boot on.
-type ensureWatch struct {
+type mailboxRefuser struct {
 	*jetstream.Queue
-	mu       sync.Mutex
-	onEnsure func(topic string)
-	refuse   string
-	shut     string
+	mu     sync.Mutex
+	refuse string
 }
 
-// refuses has q refuse every reader of topic from here on.
-func (q *ensureWatch) refuses(topic string) {
+// refuses has q refuse topic's mailbox from here on, and no other's.
+func (q *mailboxRefuser) refuses(topic string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.shut = topic
+	q.refuse = topic
 }
 
-func (q *ensureWatch) Subscribe(ctx context.Context, topic, group string, h queue.Handler) error {
+func (q *mailboxRefuser) answer(topic string) error {
 	q.mu.Lock()
-	shut := q.shut
-	q.mu.Unlock()
-	if topic == shut {
+	defer q.mu.Unlock()
+	if topic == q.refuse {
 		return errors.New("the broker did not answer")
 	}
-	return q.Queue.Subscribe(ctx, topic, group, h)
+	return nil
 }
 
-func (q *ensureWatch) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {
-	q.mu.Lock()
-	hook, refuse := q.onEnsure, q.refuse
-	q.mu.Unlock()
-	if hook != nil {
-		hook(topic)
-	}
-	if topic == refuse {
-		return false, errors.New("the broker did not answer")
+func (q *mailboxRefuser) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {
+	if err := q.answer(topic); err != nil {
+		return false, err
 	}
 	return q.Queue.EnsureSubscription(ctx, topic, group)
 }
 
-// watchedBackends opens a node's backends on a fresh broker with the queue
-// behind an ensureWatch.
-func watchedBackends(t *testing.T, cfg *config.Company) (*config.Bootstrap, *Backends, *ensureWatch) {
+func (q *mailboxRefuser) Subscribe(ctx context.Context, topic, group string, h queue.Handler) error {
+	if err := q.answer(topic); err != nil {
+		return err
+	}
+	return q.Queue.Subscribe(ctx, topic, group, h)
+}
+
+// refusingBackends opens a node's backends on a fresh broker with the queue
+// behind a mailboxRefuser.
+func refusingBackends(t *testing.T) (*config.Bootstrap, *Backends, *mailboxRefuser) {
 	t.Helper()
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
@@ -106,10 +107,10 @@ func watchedBackends(t *testing.T, cfg *config.Company) (*config.Bootstrap, *Bac
 	if !ok {
 		t.Fatalf("the stream is %T, not the JetStream backend this case needs", back.Queue)
 	}
-	watch := &ensureWatch{Queue: real}
+	refuser := &mailboxRefuser{Queue: real}
 	borrowed := *back
-	borrowed.Queue = watch
-	return &b, &borrowed, watch
+	borrowed.Queue = refuser
+	return &b, &borrowed, refuser
 }
 
 func parseWakesCompany(t *testing.T, doc string) *config.Company {
@@ -121,91 +122,99 @@ func parseWakesCompany(t *testing.T, doc string) *config.Company {
 	return cfg
 }
 
-// A SEAT A REVISION ADDS HAS A MAILBOX BEFORE ANYTHING CAN WAKE IT.
+// inboxTasks is the task of each letter that waits in seat's inbox, once the seat
+// has a mailbox to read it by.
+func inboxTasks(t *testing.T, e *Engine, seat uuid.UUID) []string {
+	t.Helper()
+	letters, err := e.backends.Queue.Backlog(t.Context(), topics.AgentInbox(seat), topics.AgentInboxGroup(seat), 10)
+	if err != nil {
+		t.Fatalf("read the inbox: %v", err)
+	}
+	var tasks []string
+	for _, ev := range letters {
+		if task, ok := events.DataAs[*types.TaskAssigned](ev); ok {
+			tasks = append(tasks, task.Description)
+		}
+	}
+	slices.Sort(tasks)
+	return tasks
+}
+
+// A WAKE TO A SEAT WITHOUT A MAILBOX IS SENT, and read once the seat has one, which the
+// node's next pass sees to: a fire a person asks for, a park's requeue, and a wake to a
+// seat before the revision that adds it is served. No second send brings it.
 //
-// An apply indexes the revision's parties before it publishes the revision,
-// so a delivery naming the new seat resolves, and its wake is published, from
-// that moment: the mailbox must already exist. Observed when the new seat's mailbox is made: the registry must not be
-// answering for the seat yet.
-//
-// Mutation: drop the revision's ensure from the apply and the seat's mailbox
-// is first made after the registry already resolves it, which fails here.
-func TestASeatARevisionAddsHasAMailboxBeforeItCanBeWoken(t *testing.T) {
+// Mutation: confirm the seat's mailbox before a wake is sent, and the run answers
+// not_ready and the park fails.
+func TestAWakeToASeatWithoutAMailboxIsReadOnceItHasOne(t *testing.T) {
 	t.Parallel()
 	cfg := parseWakesCompany(t, wakesCompany)
-	b, back, watch := watchedBackends(t, cfg)
+	b, back, broker := refusingBackends(t)
+	company, err := NewCompany(parseWakesCompany(t, wakesCompanyPlusCFO))
+	if err != nil {
+		t.Fatalf("NewCompany: %v", err)
+	}
+	ids := map[string]uuid.UUID{}
+	for _, seat := range company.Seats() {
+		ids[seat.Handle] = seat.ID
+	}
+	broker.refuses(topics.AgentInbox(ids["ceo"]))
 	e, err := New(t.Context(), Options{Bootstrap: b, Company: cfg, Backends: back})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { e.Stop(context.Background()) })
-
-	var (
-		firstEnsure = map[uuid.UUID]bool{}
-		mu          sync.Mutex
-		engine      atomic.Pointer[Engine]
-	)
-	engine.Store(e)
-	watch.mu.Lock()
-	watch.onEnsure = func(topic string) {
-		seat, ok := topics.SeatFromInbox(topic)
-		if !ok {
-			return
-		}
-		_, routable := engine.Load().Registry().ByHandle("cfo")
-		mu.Lock()
-		defer mu.Unlock()
-		if _, seen := firstEnsure[seat]; !seen {
-			firstEnsure[seat] = routable
+	for _, handle := range []string{"ceo", "cfo"} {
+		if subs, err := back.Queue.ListSubscriptions(t.Context(), topics.AgentInbox(ids[handle])); err != nil || len(subs) != 0 {
+			t.Fatalf("premise: %s's mailboxes are %v, %v, want none", handle, subs, err)
 		}
 	}
-	watch.mu.Unlock()
 
+	standup, ok := schedule.Find(e.Company().Org, types.ScheduleScopeRole, "ceo", "standup")
+	if !ok {
+		t.Fatal("premise: the schedule is there")
+	}
+	runs, err := e.RunScheduleNow(t.Context(), schedule.ManualAsk{Company: e.Company().Org, Entry: standup,
+		Ask: "op-1", RequestedBy: "dev"})
+	if err != nil || len(runs) != 1 || runs[0].Status != schedule.ManualFired {
+		t.Fatalf("RunScheduleNow = %+v, %v, want the run sent", runs, err)
+	}
+	task := func(text string) *events.Event {
+		return events.New(types.TaskAssigned{Description: text}, events.TraceContext{})
+	}
+	if err := e.park(t.Context(), "ceo", []*events.Event{task("parked")}); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+	if err := back.Queue.Publish(t.Context(), topics.AgentInbox(ids["cfo"]), task("early")); err != nil {
+		t.Fatalf("publish to the seat the next revision adds: %v", err)
+	}
+
+	broker.refuses("")
 	if _, _, err := e.Apply(t.Context(), parseWakesCompany(t, wakesCompanyPlusCFO), time.Now()); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	var cfo uuid.UUID
-	for _, s := range e.Company().Seats() {
-		if s.Handle == "cfo" {
-			cfo = s.ID
-		}
+	if got, want := inboxTasks(t, e, ids["ceo"]), []string{"Post the standup thread", "parked"}; !slices.Equal(got, want) {
+		t.Errorf("ceo's inbox holds %q, want %q", got, want)
 	}
-	if cfo == uuid.Nil {
-		t.Fatal("the applied revision's seat is not in the running company")
-	}
-	mu.Lock()
-	routable, ensured := firstEnsure[cfo]
-	mu.Unlock()
-	if !ensured {
-		t.Fatal("the apply made no mailbox for the seat it added")
-	}
-	if routable {
-		t.Fatal("the added seat's mailbox was first made after the registry already resolved " +
-			"the seat, so a wake routed to it in between was published to a seat without one")
+	if got, want := inboxTasks(t, e, ids["cfo"]), []string{"early"}; !slices.Equal(got, want) {
+		t.Errorf("cfo's inbox holds %q, want %q", got, want)
 	}
 }
 
-// A NODE THAT CANNOT MAKE THE INBOUND EDGE'S MAILBOX DOES NOT BOOT.
+// A NODE THAT CANNOT MAKE THE INBOUND EDGE'S MAILBOX DOES NOT BOOT: one that cannot
+// hold its inbound mail routes nothing while looking healthy.
 //
-// The change feeds publish onto the edge before the router attaches to it, so
-// the boot makes the edge's mailbox itself, ahead of them. A refusal stops the boot: a node that cannot hold its inbound
-// mail routes nothing while looking healthy.
-//
-// Mutation: drop the edge's own ensure from the boot and from
-// [Engine.startNotifications], and the first to ask is the router's subscribe,
-// after the feeds have started: the boot still fails, but on the router's
-// error, which fails here.
+// Mutation: say the router's refusal and go on, and the node boots.
 func TestANodeThatCannotHoldItsInboundMailDoesNotBoot(t *testing.T) {
 	t.Parallel()
-	cfg := parseWakesCompany(t, wakesCompany)
-	b, back, watch := watchedBackends(t, cfg)
-	watch.refuse = topics.NotificationsInbound
+	b, back, broker := refusingBackends(t)
+	broker.refuses(topics.NotificationsInbound)
 
-	_, err := New(t.Context(), Options{Bootstrap: b, Company: cfg, Backends: back})
+	_, err := New(t.Context(), Options{Bootstrap: b, Company: parseWakesCompany(t, wakesCompany), Backends: back})
 	if err == nil {
 		t.Fatal("a node whose broker refused the inbound edge's mailbox booted anyway")
 	}
-	if !strings.Contains(err.Error(), "inbound edge's mailbox") {
+	if !strings.Contains(err.Error(), "subscribe inbound") {
 		t.Fatalf("the boot failed for another reason (%v); this case needs the refusal of "+
 			"the inbound edge's mailbox to be what stops it", err)
 	}
