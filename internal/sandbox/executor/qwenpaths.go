@@ -27,6 +27,11 @@ func (p Paths) QwenSettings() string { return p.WorkDir() + "/qwen-settings.json
 // repository's checkout: all of the box (qwen_helper.mjs, trustStart).
 func (p Paths) QwenTrusted() string { return p.WorkDir() + "/qwen-trusted-folders.json" }
 
+// qwenExtensionsDir is where a run's helper has Qwen Code install the extensions the box
+// lacks, each in a home of its own, before it puts them in their place
+// ([qwenExtensionsBring]).
+func (p Paths) qwenExtensionsDir() string { return p.WorkDir() + "/qwen-extensions" }
+
 // qwenPointSettings is the system settings the box's Qwen Code is asked under where it
 // compacts ([qwenPointKept]), before the run's own are written.
 func (p Paths) qwenPointSettings() string { return p.WorkDir() + "/qwen-point-settings.json" }

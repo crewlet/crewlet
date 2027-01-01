@@ -617,8 +617,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// is recorded as ended before its harness started, and the EXIT trap stops
 	// the server. A session the box holds is packed by the read that asked
 	// ([OpenCode.Pack]).
-	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
-	line(`[ -z "$endasked" ] || endbefore`)
+	b.WriteString(endBefore(paths))
 	// THE CHECKOUTS IN THE WORKSPACE ([OpenCode.checkoutHome]), before
 	// the server that reads their sections and skills starts.
 	b.WriteString(openCodeCheckoutsGate(paths))

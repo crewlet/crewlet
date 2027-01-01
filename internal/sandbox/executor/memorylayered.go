@@ -129,11 +129,10 @@ func (r *Runner) parted(ctx context.Context, paths Paths, row memoryStore, deliv
 
 // lay is f, a layered file of the seat's, holding only what this launch gives its run of it, and
 // the file that is laid, over the setup's part: "" for none of it. An entry the run is not given
-// stays stored, and rec has it for the take to name. The run's files are those the launch found
-// there, delivered, and those it restores, restored.
+// stays stored, and rec has it for the take to name. That part is under, and files the run's, each as
+// it starts with it ([memoryStore.laidWhole]).
 func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, rec *memoryLaunch,
-	f sandbox.HarnessMemoryFile, delivered map[string]string,
-	restored []sandbox.HarnessMemoryFile) (seats sandbox.HarnessMemoryFile, whole string) {
+	f sandbox.HarnessMemoryFile, under string, files map[string]string) (seats sandbox.HarnessMemoryFile, whole string) {
 
 	file, format := row.Layered[f.Path], executorkeep.BuiltinFormats()[row.formatOf(f.Path)]
 	own, err := format.Split(f.Content)
@@ -141,12 +140,7 @@ func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 		log.WarnContext(ctx, "harness_settings_unread", "harness", r.harness.Name(), "file", f.Path, "detail", err.Error())
 		return f, ""
 	}
-	setups, _ := format.Split(paths.kept(delivered[f.Path])) // none where none stands; one that does was read ([Runner.parted])
-	files := map[string]string{}
-	maps.Copy(files, delivered)
-	for _, other := range restored {
-		files[other.Path] = other.Content
-	}
+	setups, _ := format.Split(under) // none where none stands; one that does was read ([Runner.parted])
 	withheld := func(e executorkeep.Entry, why executorkeep.LeftOutReason, does string) bool {
 		if why == "" {
 			return false
@@ -180,6 +174,18 @@ func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 		f.Stored, f.Content = cmp.Or(f.Stored, executorkeep.FileDigest(f.Content)), part
 	}
 	return f, format.Join(laidOver(setups, own))
+}
+
+// laidWhole is the file at p with text, the seat's part of it, laid over under, the setup's: both parts of a
+// layered one, before any entry of it is judged, and of any other the seat's alone.
+func (row memoryStore) laidWhole(p, under, text string) string {
+	if _, layered := row.Layered[p]; !layered {
+		return text
+	}
+	format := executorkeep.BuiltinFormats()[row.formatOf(p)]
+	setups, _ := format.Split(under)
+	seats, _ := format.Split(text)
+	return format.Join(laidOver(setups, seats))
 }
 
 // askedLast is files, each a launch asks the box's harness about ([layeredFile.AtLaunch]) after the rest,
