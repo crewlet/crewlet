@@ -91,9 +91,9 @@ const (
 	HoldCompany Hold = "company_held"
 
 	// HoldSandbox is taken while the seat's detached executors hold every
-	// slot of its cap, its inbox holds as many deliveries aside as it keeps,
-	// what its runs work on cannot be read, or a reply recorded as a parked run's answer is still owed the resume
-	// it drives — and lifted when none is true. The sandbox
+	// slot of its cap, what its runs work on cannot be read, or a reply recorded
+	// as a parked run's answer is still owed the resume it drives — and lifted
+	// when none is true. The sandbox
 	// coordinator takes and lifts it, at its own transitions (see
 	// sandbox.SeatHold); the screening asks for it only for a delivery that
 	// raced it ([ActionHoldAndDefer]).

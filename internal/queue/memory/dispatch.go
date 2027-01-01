@@ -64,6 +64,7 @@ func (b *Broker) drain(ctx context.Context, sub *subscription) {
 // instead of being overtaken by new arrivals.
 func (b *Broker) drainPass(ctx context.Context, sub *subscription) {
 	for {
+		b.sayAsideFull(sub)
 		b.mu.Lock()
 		if len(sub.mail) == 0 {
 			b.mu.Unlock()
@@ -94,7 +95,7 @@ func (b *Broker) drainPass(ctx context.Context, sub *subscription) {
 		sub.cursor++
 
 		if !m.batched {
-			ev := takeOneLocked(sub)
+			ev := takeOneLocked(sub, m)
 			b.mu.Unlock()
 			b.deliverOne(ctx, sub, m, ev)
 			continue
@@ -135,11 +136,12 @@ func lingeredLocked(sub *subscription) bool {
 // a process: its queue must be started and not drain-paused, and its own hold
 // and quiesce flags must be clear. A subscription-level answer would let one
 // node's pause hold, or one node's shutdown, stop a peer from serving the seat
-// it owns.
+// it owns. One whose aside list is full takes what it keeps alone
+// ([subscription.takesLocked]).
 func deliverableMembersLocked(sub *subscription) []*consumer {
 	var out []*consumer
 	for _, m := range sub.members {
-		if deliverableLocked(m) {
+		if deliverableLocked(m) && sub.takesLocked(m) {
 			out = append(out, m)
 		}
 	}
@@ -214,6 +216,14 @@ const blockedByHold = "held"
 // either kind ahead of its own kind, as the broker's redelivery does.
 func takeChunkLocked(sub *subscription, m *consumer) []*events.Event {
 	t := taking{room: queue.NewFilling(m.options.EffectiveMaxBatch())}
+	if sub.asideFullLocked(m) {
+		// WITH m'S ASIDE LIST FULL a drain is what was handed back, and nothing new.
+		keeps := sub.keepsFor(m)
+		lane := t.takeLocked(sub, func(ev *events.Event) bool {
+			return keeps(ev) && queue.HasLane(sub.topic) && queue.Prioritized(ev)
+		})
+		return append(lane, t.takeLocked(sub, keeps)...)
+	}
 	chunk := takeLaneLocked(sub, &t, nil)
 	return append(chunk, t.takeLocked(sub, func(*events.Event) bool { return true })...)
 }
@@ -292,11 +302,16 @@ func (t *taking) fitsLocked(sub *subscription, ev *events.Event) bool {
 	return true
 }
 
-// takeOneLocked removes the event a single-event consumer is handed next: the first
+// takeOneLocked removes the event a single-event consumer m is handed next: the first
 // kept one, as the broker's attachment hands it, then the lane's first on a laned
-// topic, and the head of the mailbox otherwise.
-func takeOneLocked(sub *subscription) *events.Event {
-	i := max(slices.IndexFunc(sub.mail, func(ev *events.Event) bool { return sub.keptBy[ev] != nil }), 0)
+// topic, and the head of the mailbox otherwise. With m's aside list full it is one
+// that m keeps.
+func takeOneLocked(sub *subscription, m *consumer) *events.Event {
+	isKept := func(ev *events.Event) bool { return sub.keptBy[ev] != nil }
+	if sub.asideFullLocked(m) {
+		isKept = sub.keepsFor(m)
+	}
+	i := max(slices.IndexFunc(sub.mail, isKept), 0)
 	if sub.keptBy[sub.mail[i]] == nil && queue.HasLane(sub.topic) {
 		if j := slices.IndexFunc(sub.mail, queue.Prioritized); j >= 0 {
 			i = j
@@ -382,7 +397,7 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 			b.mu.Lock()
 			var lane []*events.Event
 			gathered = deliverableLocked(m)
-			if read && gathered {
+			if read && gathered && !sub.asideFullLocked(m) {
 				lane = takeLaneLocked(sub, &taking{room: left.LaneRoom(m.options.EffectiveMaxBatch())}, left.Holds)
 				hold(lane)
 			}

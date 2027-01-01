@@ -251,6 +251,8 @@ type attachment struct {
 	aside      []asideDelivery
 	readmitted []delivery
 	readmits   queue.Readmits
+	// saidFull is that the log says the list is full ([attachment.stopsFull]).
+	saidFull bool
 	// behind is what late answers left while a deferral was owed its place,
 	// and heads the stream sequences of the deferred messages it waits for
 	// (behind.go).
@@ -1031,6 +1033,11 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 		took = true
 		a.dispatchOne(ctx, msg, true, h)
 	}); took {
+		return
+	}
+	// WITH ITS ASIDE LIST FULL it waits for a Readmit, and reads nothing.
+	if a.stopsFull(a.asideFull(0)) {
+		_ = a.waitOpen(ctx)
 		return
 	}
 	if err := a.fetchLane(func(msg mail) {

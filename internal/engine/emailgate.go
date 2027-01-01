@@ -58,14 +58,14 @@ func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*event
 			return e.stillTheCompanys(ctx, handle, about)
 		})
 	}
-	wakes := emailWakesIn(left)
+	wakes, unheard := emailWakesIn(left), false
 	switch room, known := queue.AsideRoom(ctx); {
 	case later == nil:
 		e.waitsTold.forget(handle, wakes)
 		return left, besideAnswer{}
 	case known && room < len(left):
-		// AN INBOX THAT KEEPS NO MORE ASIDE WOULD BE HELD, and email being off is not to keep an
-		// agent from all its other work. So these are let go, and the book sends each of them again.
+		// AN INBOX WITH MORE ASIDE THAN IT KEEPS TAKES NO NEW MAIL, and email being off is not to
+		// keep an agent from all its other work. So these are let go, and the book sends each of them again.
 		kept, untold := e.letGo(ctx, left)
 		if gone := len(wakes) - len(emailWakesIn(kept)); gone > 0 {
 			log.WarnContext(ctx, "email_wake_let_go", "agent", handle, "wakes", gone, "error", later.Error(),
@@ -76,8 +76,8 @@ func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*event
 			return kept, besideAnswer{}
 		}
 		// WHAT THE BOOK CAN'T HEAR OF NOW would be lost. It is deferred, and so asked about again as
-		// the seat's lease is renewed ([Engine.holdAside]).
-		left, later, wakes = kept, errors.Join(later, untold), emailWakesIn(kept)
+		// the seat's lease is renewed: aside, it would stop the inbox until email is on.
+		left, later, wakes, unheard = kept, errors.Join(later, untold), emailWakesIn(kept), room < len(kept)
 	}
 	again := true
 	for _, wake := range wakes {
@@ -87,7 +87,7 @@ func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*event
 		log.InfoContext(ctx, "email_wake_waits", "agent", handle, "error", later.Error(),
 			"detail", "the turn of an email can't start now; it starts once this is over")
 	}
-	return left, besideAnswer{Key: sandbox.EmailKey, Rule: ruleEmail, Again: again}
+	return left, besideAnswer{Key: sandbox.EmailKey, Rule: ruleEmail, Again: again, Unheard: unheard}
 }
 
 // emailOf is what ev is about, where it is the wake of an email.

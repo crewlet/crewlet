@@ -354,7 +354,8 @@
 // permissions the run holds ([Engine.stamped]), and the agent keeps it or hands
 // it back to its writer. Else the record's caps and a held inbox
 // ([Engine.mailHeld]) keep one from it, and the counter names which. One router
-// per busy seat ([Engine.seatRunsMoved]), nudged by each letter stored
+// per busy seat ([Engine.seatRunsMoved]), and per seat whose only runs wait in a meet,
+// for what carries those on ([Engine.carryParked]), nudged by each letter stored
 // in the inbox or its lane, an idle dispatch, a lifted pause and a backstop ([routeBackstop]);
 // each wake decided once per job, filed to one run at a time. A claimed wake's
 // delivery is skipped `joined`, naming its turn, its seen-through mark moved

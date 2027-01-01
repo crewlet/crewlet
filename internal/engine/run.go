@@ -1316,6 +1316,8 @@ type Engine struct {
 	// waitsTold is what each wake waiting behind a busy seat was told of why
 	// it waits, so a person is told each reason once (waittold.go).
 	waitsTold waitsTold
+	// carriedMail is what carried each run parked in a meet on (meetmail.go).
+	carriedMail carriedMail
 	// intakes is what waits by each seat's own choice of what it takes on
 	// (intakememo.go, ADR-0169).
 	intakes intakeMemo
@@ -2692,9 +2694,6 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.SetAside == nil {
 		d.SetAside = e.setAside
-	}
-	if d.HoldAside == nil {
-		d.HoldAside = e.holdAside
 	}
 	if d.Budget == nil {
 		d.Budget = e.budgetPark

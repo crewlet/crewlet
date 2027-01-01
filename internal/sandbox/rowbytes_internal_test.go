@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events"
@@ -1702,6 +1703,53 @@ var zeroInTheWorstRow = func() map[string]string {
 func worstPasses() []HarnessPass {
 	longest := slices.MaxFunc(HarnessPasses, func(a, b HarnessPass) int { return len(a) - len(b) })
 	return slices.Repeat([]HarnessPass{longest}, PassesMax)
+}
+
+// THE HEAVIEST ROW OF A RUN PARKED IN A MEET TAKES WHAT CARRIES IT ON, a message sealed at its
+// bound and mail alike, waiting there or beside a person's question, with a later build's keys at
+// theirs: refused as too large, it would be at every try, and the run wait for good.
+//
+// Mutation: seal a message heard in a meet at more than a held call may weigh.
+func TestTheHeaviestParkedRowTakesWhatCarriesItOn(t *testing.T) {
+	t.Parallel()
+	worst := worstRow(t)
+	worst.HeldCall, worst.Answer, worst.AnswerRefusal, worst.Ending = nil, nil, nil, nil
+	worst.Status = Awaiting[0]
+	worst.Extra = map[string]json.RawMessage{"later": json.RawMessage(`"` + strings.Repeat("x", ExtraRowBytes-16) + `"`)}
+	meet := worst.Meets[0]
+	heavy := &SealedWake{ID: strings.Repeat("w", MaxWakeIDBytes), Sealed: make([]byte, MaxWakeItemBytes), At: worstAt}
+	for name, wait := range map[string]*MeetWait{"waiting in it": {Meet: meet, Job: worst.LaunchID}, "beside a question": nil} {
+		for what, wake := range map[string]*SealedWake{"a message": heavy, "mail": nil} {
+			t.Run(name+"/"+what, func(t *testing.T) {
+				t.Parallel()
+				run, runs := worst, memory.NewFleet()
+				if run.MeetWait = wait; wait == nil {
+					// A person's question is not the run's wait on its own calls, which a row holds one of.
+					run.ParkedCalls = slices.Clone(run.ParkedCalls)
+					for i := range run.ParkedCalls {
+						run.ParkedCalls[i].Ask = false
+					}
+				}
+				raw, err := encodeRun(run)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if created, err := runs.CreateSandboxRun(t.Context(), run.TurnID, raw, nil); err != nil || !created {
+					t.Fatalf("the row of %d bytes is created %v, %v", len(raw), created, err)
+				}
+				store := NewCoordStore(runs, fleetOf(time.Now))
+				got, err := store.HearInMeet(t.Context(), run.TurnID, Hearing{Launch: run.LaunchID, Meet: meet, Wake: wake})
+				if err != nil || got != HeardNow {
+					t.Fatalf("HearInMeet on a row of %d bytes = %q, %v; want it carried on", len(raw), got, err)
+				}
+				now, _, err := store.Get(t.Context(), run.TurnID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("the row weighed %d and weighs %d of its %d", len(raw), encoded(t, now), RowBytes)
+			})
+		}
+	}
 }
 
 // THE WORST ROW SETS EVERY FIELD THE ROW CARRIES. TestTheWholeRowFitsItsBudget
