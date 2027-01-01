@@ -288,7 +288,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 		}
 		req := engine.GateRequest{
 			Node: node, OpID: opID, By: caller,
-			Force: evict && r.URL.Query().Get("force") == "true",
+			Force: r.URL.Query().Get("force") == "true",
 		}
 		var result engine.GateResult
 		var err error
@@ -490,6 +490,11 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
 		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "opener_gone", plan.OpenerGone, "gone", plan.Gone.String(), "lost", plan.Lost.String(),
 		"given_up", words.And(givenUpNodes(plan.GivenUp)), "rows_unread", words.And(plan.Unread))
+	writeJSON(w, http.StatusOK, RenderReanchor(stream, plan))
+}
+
+// RenderReanchor is the one rendering of what a reanchor of stream did: the route answers it, and the command prints from it.
+func RenderReanchor(stream string, plan engine.Reanchored) map[string]any {
 	answer := map[string]any{
 		"stream": stream, "generation": plan.Generation, "case": plan.Case,
 		"cursor": plan.Cursor,
@@ -506,7 +511,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		answer["gone"] = plan.Gone
 	}
 	if len(plan.Lost) > 0 {
-		// WHAT THE REFUSAL ASKED ABOUT, as it stood when the reanchor ran.
+		// AS IT STOOD WHEN THE REANCHOR RAN. Each says whether anybody was asked: nobody is about what only evicted nodes may hold.
 		answer["lost"] = plan.Lost
 	}
 	if plan.VoidOfEvicted > 0 {
@@ -548,6 +553,10 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// THE APPLIER STOPS THERE, so the operator hears of the second step from the first.
 		answer["then"] = plan.Then
 	}
+	if plan.StillEvicted != nil {
+		// THE OTHER LOGS GO ON REFUSING IT, which this answer is the first to say.
+		answer["still_evicted"] = plan.StillEvicted
+	}
 	if plan.EmailStopped {
 		answer["email_stopped"] = true
 		if plan.EmailStoppedAlready {
@@ -563,7 +572,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// WHOM IT WENT PAST UNSEEN: how far these had read, nobody can say.
 		answer["rows_unread"] = plan.Unread
 	}
-	writeJSON(w, http.StatusOK, answer)
+	return answer
 }
 
 // serveOwnSnapshot answers GET /worklet/retention/adopt-snapshot: what this node would go back to, and the instant that

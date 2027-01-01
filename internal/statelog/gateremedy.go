@@ -25,9 +25,9 @@ const (
 	// gate has undone this one.
 	GateNewGesture GateAction = "new_gesture"
 
-	// GateForce — evict past the presence-lease judgement: a node wedged in
-	// a way that still renews its lease, or a lease listing this node
-	// could not read. An eviction only; a readmission has nothing to force.
+	// GateForce — go past the judgement: evict a node wedged in a way that
+	// still renews its lease, or that this node could not look for, or
+	// readmit one a generation back ([ReadmissionRefusal.Forceable]).
 	GateForce GateAction = "force"
 
 	// GateOtherNode — run the gesture through another node the fleet still

@@ -453,9 +453,11 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		t.Errorf("what a reanchor of the identity log is judged by = %v, want the damaged log unread", err)
 	}
 	var unjudged *ReadmissionUnjudged
-	if err := n.s.Readmissible(t.Context(), "node-away"); !errors.As(err, &unjudged) || unjudged.Log != pages.domain.Name() ||
-		!errors.Is(err, statelog.ErrNoPlace) {
-		t.Errorf("a readmission = %v, want it unjudged over the damaged log's row", err)
+	for _, force := range []bool{false, true} { // which goes past a generation, never past not knowing it
+		if _, err := n.s.Readmissible(t.Context(), "node-away", force); !errors.As(err, &unjudged) || unjudged.Log != pages.domain.Name() ||
+			!errors.Is(err, statelog.ErrNoPlace) || !strings.Contains(err.Error(), pages.spec.Name) {
+			t.Errorf("a readmission, force %v = %v, want it unjudged over the damaged log's row, and the log named", force, err)
+		}
 	}
 	// NOR IS THIS NODE'S SNAPSHOT SAID TO HOLD NO MORE than rows nobody can place.
 	if _, _, err := e.OwnSnapshotStatus(t.Context(), pages.spec.Name); !errors.Is(err, statelog.ErrNoPlace) {

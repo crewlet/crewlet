@@ -91,13 +91,14 @@ func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
 
 // keptEarlier has the stopped node have read domain's log up to the same record, but by than it did, in what it keeps
 // itself: its own database, whose word it returns, and its snapshots' manifests. The log lacks that record, so nothing
-// there says when it was written.
+// there says when it was written. A MANIFEST MOVES ALSO WHERE IT NAMES AN EARLIER RECORD: left as it was, it would be the
+// later of the two, and the node would ask by that.
 func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Duration) statelog.KnownRead {
 	t.Helper()
-	own, read := n.saysEarlier(t, domain, by)
+	own, _ := n.saysEarlier(t, domain, by)
 	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
-		if statelog.SameRecord(at.Holds.StoredAt, read) {
-			at.Holds.StoredAt = own.Stood.StoredAt
+		if !at.Holds.StoredAt.IsZero() {
+			at.Holds.StoredAt = at.Holds.StoredAt.Add(-by)
 		}
 	})
 	return own
@@ -116,8 +117,7 @@ func (n *lostRead) saysEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 	if err != nil || own.Stood.Seq == 0 {
 		t.Fatalf("the node's own database says %+v of %s (%v)", own, stream, err)
 	}
-	read := own.Stood.StoredAt
-	own.Stood.StoredAt = read.Add(-by)
+	own.Stood.StoredAt = own.Stood.StoredAt.Add(-by)
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
