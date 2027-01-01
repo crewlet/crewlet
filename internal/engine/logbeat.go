@@ -201,8 +201,11 @@ func (s *stateLog) observePassed(ctx context.Context, running *runningLog, at st
 // is on ([coord.DomainPosition.StreamCreatedAt]); the record the checkpoint stands on lets a peer tell a node on
 // the log from one whose history the log lost ([coord.DomainPosition.CheckpointStoredAt]).
 func positionOf(running *runningLog, stance statelog.Stance) coord.DomainPosition {
+	if stance.Unread != nil {
+		return coord.DomainPosition{Unplaced: true} // NOT THE LIVE STREAM either, on which a 0 would be its beginning
+	}
 	pos := coord.DomainPosition{
-		Seq: stance.At.Seq, Generation: stance.At.Generation, AppliedThrough: stance.At.Seq, Unplaced: stance.Unread != nil,
+		Seq: stance.At.Seq, Generation: stance.At.Generation, AppliedThrough: stance.At.Seq,
 		StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: stance.StoredAt,
 		OpenerSeq: stance.Opener.Seq, OpenerStoredAt: stance.Opener.StoredAt,
 	}

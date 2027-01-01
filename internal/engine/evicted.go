@@ -98,25 +98,17 @@ func (s *stateLog) lastStandsOn(domain statelog.Domain) statelog.PeerReader {
 	}
 }
 
-// standingIn is where row has its node on domain's log, zero where it names no place there.
+// standingIn is where row has its node on domain's log, zero where it names no place there. OF ONE WHOSE DATABASE CAN'T SAY, where it
+// last stood: its damage is no news since an eviction that names that place.
 func standingIn(row coord.NodePositions, domain statelog.Domain) statelog.PeerStands {
 	at, runs := row.Domains[domain.Name()]
 	if !runs {
 		return statelog.PeerStands{}
 	}
+	at = at.LastPlace()
 	return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
 		Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
 		OpenerStoredAt: at.OpenerStoredAt}
-}
-
-// lastPlace is at, and where a node that can't say where its rows are had read to ([coord.DomainPosition.Unplaced]): a damaged
-// database takes back neither the generation that they stood in nor what a peer refuses over it.
-func lastPlace(at coord.DomainPosition) coord.DomainPosition {
-	if !at.Unplaced {
-		return at
-	}
-	return coord.DomainPosition{Generation: at.Stood.Generation, Seq: at.Stood.Seq, StreamCreatedAt: at.Stood.StreamCreatedAt,
-		CheckpointStoredAt: at.Stood.StoredAt, Stood: at.Stood}
 }
 
 // evictedOn reports which of nodes are evicted from one domain's log, by its order alone:
@@ -322,7 +314,7 @@ func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain
 	for _, row := range register.read {
 		if at, runs := row.Domains[name]; runs {
 			if row.NodeID != s.nodeID { // whose damaged rows are no peer that went past them
-				at = lastPlace(at)
+				at = at.LastPlace()
 			}
 			stands(row.NodeID, at, byItsRow)
 		}

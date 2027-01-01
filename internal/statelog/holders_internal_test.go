@@ -342,8 +342,9 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 }
 
 // NO GATE OF AN EVICTED NODE LANDS, though it runs, follows the log and has a snapshot to give. So nobody is told to evict another there.
+// Nor on one that can't say where its rows are, which writes none.
 //
-// Mutations: take an evicted node's gate for one that counts, on the live log or one built again; name whoever serves first.
+// Mutations: take the last for any other; take an evicted node's gate for one that counts, on the live log or one built again; name whoever serves first.
 func TestNoGateIsAskedOfAnEvictedNode(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
@@ -363,6 +364,10 @@ func TestNoGateIsAskedOfAnEvictedNode(t *testing.T) {
 		}
 	}
 	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5, Position: 5}
+	damaged := PeerStanding{GivenUp: GivenUp{Node: "node-b"}, Created: live, Runs: true, Unplaced: true}
+	if err := in.Weigh(t.Context(), stoodLog{5: live}, []PeerStanding{damaged}, nil, nil); err != nil || in.Peers[0].Evicts || in.Peers[0].Serves {
+		t.Errorf("one that can't say where its rows are is weighed as %+v (%v), want no gate and no snapshot of it", in.Peers, err)
+	}
 	for _, tc := range []struct {
 		peers []PeerStanding
 		on    string

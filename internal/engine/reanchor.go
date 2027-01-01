@@ -560,8 +560,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		In: func(gen uint32) []string {
 			seen := slices.Clone(stamps[gen])
 			for _, row := range rows {
-				if at, runs := row.Domains[domain]; runs && at.Generation == gen &&
-					sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
+				at, runs := row.Domains[domain]
+				if at = at.LastPlace(); runs && at.Generation == gen && sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
 					seen = append(seen, row.NodeID)
 				}
 			}
@@ -670,7 +670,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		}
 		for _, row := range rows {
 			if at, runs := row.Domains[domain]; runs && evicted[row.NodeID] && past.passed(at) {
-				in.AbandonStood(at.Generation, openers, evicted)
+				in.AbandonStood(at.LastPlace().Generation, openers, evicted)
 			}
 		}
 	}
@@ -763,7 +763,7 @@ func standingPeers(rows []coord.NodePositions, domain, self string, created time
 		at = at.Judged()
 		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created), Created: created,
 			Runs: runs(row), Asks: at.Asks != nil && *at.Asks, AsksNothing: at.Asks != nil && !*at.Asks,
-			Diverged: at.LogDiverged, Stood: at.Stood, Evicted: evicted[row.NodeID],
+			Diverged: at.LogDiverged, Stood: at.Stood, Unplaced: at.Unplaced, Evicted: evicted[row.NodeID],
 			GivenUp: statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}})
 	}
 	return peers
@@ -937,7 +937,7 @@ func passedAt(ctx context.Context, in *statelog.ReanchorInputs, rows []coord.Nod
 	}
 	for _, row := range rows {
 		at, runs := row.Domains[domain]
-		if at = at.Judged(); runs && slices.Contains(in.ReanchoredPeers, row.NodeID) &&
+		if at = at.LastPlace().Judged(); runs && slices.Contains(in.ReanchoredPeers, row.NodeID) &&
 			sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
 			in.PassedAt = max(in.PassedAt, at.Generation)
 			in.Passed = append(in.Passed, statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq,
@@ -1404,6 +1404,7 @@ func (p pastRows) after() uint32 {
 // none it could be taken for: on the live stream as [pastRows.overtakenBy], and on one the
 // log had before by the number alone, where the rows are on such a one too.
 func (p pastRows) passed(at coord.DomainPosition) bool {
+	at = at.LastPlace()
 	if sameStream(at.StreamCreatedAt, p.created) {
 		return at.Generation > p.after()
 	}
@@ -1416,9 +1417,9 @@ func (p pastRows) passed(at coord.DomainPosition) bool {
 // NUMBERS ARE COMPARED WITHIN ONE STREAM, since each starts again. Rows of two streams that
 // were both deleted go by which was created later: 1 there was opened after 3 on the one
 // before. At 0 a node re-anchored nothing, so whoever did is past it on any stream. A row
-// that states no stream is weighed by its number.
+// that states no stream is weighed by its number, and a node that can't say where its rows are by where it last stood.
 func (p pastRows) overtakenBy(at coord.DomainPosition) bool {
-	switch {
+	switch at = at.LastPlace(); {
 	case sameStream(at.StreamCreatedAt, p.created):
 		return at.Generation > p.after()
 	case !p.rebuilt:
@@ -1447,7 +1448,7 @@ func reanchoredPeers(rows []coord.NodePositions, domain string, past pastRows, o
 	live, stands := map[string]bool{}, map[string]coord.DomainPosition{}
 	for _, row := range rows {
 		if at, runs := row.Domains[domain]; runs && past.overtakenBy(at) {
-			live[row.NodeID], stands[row.NodeID] = sameStream(at.StreamCreatedAt, past.created), at
+			live[row.NodeID], stands[row.NodeID] = sameStream(at.LastPlace().StreamCreatedAt, past.created), at.LastPlace()
 		}
 	}
 	for _, writer := range openers {

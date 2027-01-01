@@ -387,6 +387,7 @@ func (b *ReadmissionBound) Counts(asks string, register []coord.NodePositions, u
 
 	reports := func(row coord.NodePositions) (at uint32, runs bool) {
 		on, runs := row.Domains[b.Domain]
+		on = on.LastPlace()
 		return on.Generation, runs && IdentityOf(on.StreamCreatedAt, b.StreamCreatedAt, true) != StreamRecreated
 	}
 	ahead := func(row coord.NodePositions) bool { at, runs := reports(row); return runs && at > b.Generation }

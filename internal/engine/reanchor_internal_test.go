@@ -1904,6 +1904,44 @@ func TestOnALogBuiltAgainAnyOfItsNumbersIsPastTheRows(t *testing.T) {
 	}
 }
 
+// A NODE THAT CAN'T SAY WHERE ITS ROWS ARE IS WEIGHED BY WHERE IT LAST STOOD, as if its row still read: who is past these rows, by which
+// number, on which log, and whether an eviction still names its place. Of its rows nothing is said: they're on no stream.
+//
+// Mutations: go by the zeros on its row in any of them; take its row for one on the live log.
+func TestAPeerThatCantSayWhereItIsIsWeighedByWhereItLastStood(t *testing.T) {
+	t.Parallel()
+	old := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	live, domain := old.Add(time.Hour), worklet.Domain{}
+	rowsOf := func(at coord.DomainPosition) []coord.NodePositions {
+		return []coord.NodePositions{{NodeID: "peer", Domains: map[string]coord.DomainPosition{domain.Name(): at}}}
+	}
+	for name, stood := range map[string]coord.StoodIn{
+		"past these rows": {StreamCreatedAt: live, Generation: 4, Seq: 9, StoredAt: live}, "level with them": {StreamCreatedAt: live, Generation: 3, Seq: 9, StoredAt: live},
+		"on a deleted log": {StreamCreatedAt: old, Generation: 4, Seq: 9, StoredAt: old}} {
+		read := coord.DomainPosition{Generation: stood.Generation, Seq: stood.Seq, StreamCreatedAt: stood.StreamCreatedAt, CheckpointStoredAt: stood.StoredAt, Stood: stood}
+		damaged := coord.DomainPosition{Unplaced: true, Stood: stood}
+		for of, past := range map[string]pastRows{"on the live log": pastOf(3, live, live), "on the deleted one": pastOf(3, old, live)} {
+			if past.passed(damaged) != past.passed(read) || past.overtakenBy(damaged) != past.overtakenBy(read) {
+				t.Errorf("%s, over rows %s: it's past them by its number: %v, and as a peer: %v; want %v and %v, as before its damage", name, of,
+					past.passed(damaged), past.overtakenBy(damaged), past.passed(read), past.overtakenBy(read))
+			}
+			got, further := reanchoredPeers(rowsOf(damaged), domain.Name(), past, nil, "self", nil)
+			want, wantFurther := reanchoredPeers(rowsOf(read), domain.Name(), past, nil, "self", nil)
+			if !slices.Equal(got, want) || !slices.Equal(further, wantFurther) {
+				t.Errorf("%s, over rows %s: the peers past them are %v and %v, want %v and %v", name, of, got, further, want, wantFurther)
+			}
+		}
+		if at := standingIn(rowsOf(damaged)[0], domain); !at.Same(standingIn(rowsOf(read)[0], domain)) {
+			t.Errorf("%s: an eviction that names its place reads it as gone on, to %+v", name, at)
+		}
+		for _, peer := range standingPeers(rowsOf(damaged), domain.Name(), "self", live, func(coord.NodePositions) bool { return true }, nil, nil) {
+			if peer.Live || !peer.Unplaced || peer.Seq != 0 {
+				t.Errorf("%s: its rows are weighed as %+v, want nothing said of them", name, peer)
+			}
+		}
+	}
+}
+
 // OF TWO DELETED STREAMS THE LATER ONE'S ROWS ARE FURTHER, whatever their numbers, which
 // start again on each; and whichever of two nodes asks, both name the same one, or each
 // would send an operator to the other. At 0 a node re-anchored nothing. The furthest is

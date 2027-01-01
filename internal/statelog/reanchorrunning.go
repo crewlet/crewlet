@@ -44,6 +44,10 @@ type PeerStanding struct {
 	Diverged bool
 	Stood    coord.StoodIn
 
+	// Unplaced is whether its row says that it can't tell how far its rows go ([coord.DomainPosition.Unplaced]): IT HAS SOME, so it's
+	// no node that holds nothing, and it writes no gate.
+	Unplaced bool
+
 	// onLog is whether its rows are the log's own and all that it had read is there, and parted whether they are from
 	// before a restore: the log holds another record at their end, or none ([PeerStanding.reads]).
 	onLog, parted bool
@@ -126,7 +130,7 @@ func serving(peers []PeerStanding, ends LogEnds, at Position) (nodes []string) {
 // all there is of a log that was built anew.
 func unheld(peers []PeerStanding, ends LogEnds, at Position) bool {
 	return ends.Last == 0 && at.Seq == 0 && at.Generation == 0 &&
-		!slices.ContainsFunc(peers, func(p PeerStanding) bool { return p.Seq > 0 || p.Generation > 0 })
+		!slices.ContainsFunc(peers, func(p PeerStanding) bool { return p.Unplaced || p.Seq > 0 || p.Generation > 0 })
 }
 
 // readNothing is whether p's row says neither that its node had read any of the log nor that the log diverged.
@@ -285,7 +289,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 	for i := range peers {
 		peer := &peers[i]
 		if !peer.Live {
-			peer.Evicts = !peer.Evicted && in.FirstSeq <= 1
+			peer.Evicts = !peer.Evicted && !peer.Unplaced && in.FirstSeq <= 1
 			continue
 		}
 		if err := peer.reads(ctx, log, in.ends()); err != nil {

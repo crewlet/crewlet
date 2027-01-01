@@ -395,10 +395,10 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if at := row.Domains[pages.domain.Name()]; !at.Unplaced || at.Asks != nil || at.Seq != 0 || at.Generation != 0 ||
+	if at := row.Domains[pages.domain.Name()]; !at.Unplaced || at.Asks != nil || at.Seq != 0 || at.Generation != 0 || !at.StreamCreatedAt.IsZero() ||
 		row.Domains[identity.domain.Name()].Seq == 0 || row.Domains[identity.domain.Name()].Unplaced {
 		t.Errorf("the register's row has the damaged log at %+v and the identity log at %+v, want the first alone to say no place, "+
-			"nor whether it asks", at, row.Domains[identity.domain.Name()])
+			"no stream and not whether it asks", at, row.Domains[identity.domain.Name()])
 	}
 	if err := pages.runner.StreamIdentity(); err == nil || errors.Is(err, statelog.ErrGenerationPassed) ||
 		errors.Is(err, statelog.ErrAheadOfLog) || errors.Is(err, statelog.ErrStreamRecreated) {

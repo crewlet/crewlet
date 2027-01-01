@@ -327,7 +327,8 @@ func TestRowsThatHoldNothingWaitForThoseOfALaterGeneration(t *testing.T) {
 // after the copy, and one node alone had read it. Rows that are left somewhere may be all there is of a log that was
 // built anew beside a node that lost its disk, so there it stays what it is without that node.
 //
-// Mutations: drop any of those conditions; count a node that holds nothing on a log that has records.
+// Mutations: drop any of those conditions; count a node that holds nothing on a log that has records; take one that can't say what it has
+// for one that has nothing.
 func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
@@ -349,6 +350,7 @@ func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 			in.KeyedTo, in.Position = atHour(0), 7
 		}, nil, ReanchorRestored},
 		"a third one has rows":              {none, []PeerStanding{rows}, ReanchorRecreated},
+		"a third one can't say what it has": {none, []PeerStanding{{GivenUp: GivenUp{Node: "node-c"}, Unplaced: true}}, ReanchorRecreated},
 		"the log's first record came since": {func(in *ReanchorInputs, p *PeerStanding) { in.LastSeq, p.Live = 1, true }, nil, ReanchorServed},
 		"it had read something": {func(_ *ReanchorInputs, p *PeerStanding) {
 			p.Stood = coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}

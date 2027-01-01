@@ -182,7 +182,7 @@ func (s *stateLog) observeUsageGenerations(rows []coord.NodePositions) {
 	g := usage.Generations{}
 	for _, row := range rows {
 		if at, runs := row.Domains[name]; runs {
-			g[row.NodeID] = lastPlace(at).Generation // or the return of its rows would look like a rise
+			g[row.NodeID] = at.LastPlace().Generation // or the return of its rows would look like a rise
 		}
 	}
 	at, _ := running.runner.ReachedOn() // the last place known, or a row read again would look like a rise

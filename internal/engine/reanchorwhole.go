@@ -124,6 +124,7 @@ func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string, created map[
 	return i >= 0 && slices.ContainsFunc(s.running(), func(running *runningLog) bool {
 		name := running.domain.Name()
 		at, runs := rows[i].Domains[name]
+		at = at.LastPlace()
 		if !runs || !running.domain.ClaimsIdentity() {
 			return false
 		}
@@ -171,7 +172,7 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, own s
 	}
 	above := map[string]bool{}
 	for _, row := range rows {
-		above[row.NodeID] = row.Domains[domain].Generation > own.At.Generation
+		above[row.NodeID] = row.Domains[domain].LastPlace().Generation > own.At.Generation
 	}
 	for gen, writer := range openers {
 		above[writer] = above[writer] || gen > own.At.Generation
