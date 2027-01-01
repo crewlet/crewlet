@@ -118,6 +118,13 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 		}
 	}
 	a.takeReadmitted(nil, g.take)
+	// WITH ITS ASIDE LIST FULL a drain is what was handed back, and nothing new.
+	if a.stopsFull(g.asideFull()) {
+		if len(g.batch) == 0 {
+			_ = a.waitOpen(ctx)
+		}
+		return g.batch
+	}
 	if len(g.batch) == 0 {
 		end, err := pullAnswered, error(nil)
 		for _, wait := range a.firstWaits() {
@@ -399,7 +406,7 @@ func (a *attachment) gatherWaiting(ctx context.Context, left *queue.Dispatch[del
 					return d
 				})
 			}
-			g.holds = left.Holds
+			g.holds, g.inHand = left.Holds, keptOf(left.Rest())
 			if err := g.readLane(readLaneBetween); err != nil {
 				a.logLaneFetchErr(ctx, err)
 				if g.unanswered(err) {

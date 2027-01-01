@@ -35,7 +35,14 @@
 //     Readmit landing while the handler runs readmits what it then sets aside,
 //     so none is lost to that race; a release or a stop hands aside mail back
 //     as fetched-and-undispatched mail is, one delivery spent; a crash
-//     redelivers it once its ack window lapses. At most [MaxAside] at once.
+//     redelivers it once its ack window lapses. Past [MaxAside] of them the
+//     attachment takes no new mail. Most held, then, is that, the drain in hand as
+//     it is passed, and a drain's worth a late answer brings in each of its two
+//     mailboxes: 124 where a drain is 20, the default, and 364 at 100, the most.
+//   - NOTHING WAITS ASIDE FOR WHAT ONLY THE SAME MAILBOX CAN BRING: with its list
+//     full it brings nothing. What carries on a run parked in a meet is the one
+//     thing a seat's inbox brings for what waits there, and the engine reads that off
+//     the inbox (Backlog) whatever the list holds.
 //   - A handler is told how many deliveries are LEFT before the backend
 //     dead-letters a message, because every outcome that puts one back spends
 //     one and the count rides on the message rather than on the process
@@ -403,8 +410,9 @@ const (
 	// out while it waits. [EventQueue.Readmit] of its key hands it back at the
 	// head of the next drain, partitioned there as any drain's mail; a release
 	// or a stop hands it back at one delivery, a crash after the ack window.
-	// One past [MaxAside], or naming no key, is handed back at the head as a
-	// deferral is, one delivery spent, the attachment not quiesced.
+	// Past [MaxAside] of them it takes no new mail. One naming no key is
+	// handed back at the head as a deferral is, one delivery spent, the
+	// attachment not quiesced.
 	OutcomeAside
 )
 

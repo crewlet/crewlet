@@ -25,6 +25,9 @@ func TestConformance(t *testing.T) {
 	queuetest.RunWith(t, newConformanceQueue, capabilities())
 }
 
+// A FULL ASIDE LIST IS SAID ONCE AND ITS ROOM ONCE ([queuetest.RunAsideLines]).
+func TestAFullAsideListIsSaidOnce(t *testing.T) { queuetest.RunAsideLines(t, newConformanceQueue) }
+
 // TestInspectionClientsEndWithTheirTest pins that the inspection registry, and
 // the BrokerDown registry beside it, hold a queue only while the test that
 // opened it runs: each entry holds a whole broker, which would otherwise live

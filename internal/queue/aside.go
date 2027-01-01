@@ -1,23 +1,28 @@
 package queue
 
 import (
+	"cmp"
 	"context"
+	"log/slog"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 )
 
-// MaxAside is the most deliveries one attachment holds aside at once
-// ([OutcomeAside]). An aside that would take it past is handed back at the head
-// as a deferral is, one delivery spent, and the attachment goes on, so a
-// handler that never readmits cannot pin a mailbox's every unacknowledged slot.
+// MaxAside is how many deliveries one attachment holds aside ([OutcomeAside]) and
+// still takes new mail. PAST IT, IT TAKES NONE, its lane's included, and hands over
+// only what a Readmit hands back: a message past the bound waits as the rest do,
+// spending nothing, and newer mail stays on the broker. One handed back counts until
+// its dispatch is decided, so one tried over and over makes no room between two
+// tries. What a drain had in hand as the bound was passed is handed over still.
 //
-// SIXTY-FOUR: each aside delivery holds one of its consumer's ack-pending slots
-// (JetStream's MaxAckPending, the server's default 1000, per seat inbox), so 64
-// leaves the rest for a drain and its hand-backs; and it is the most a busy
-// seat's router reads at once (internal/engine's routeReadLimit). Past it a seat
-// is so far behind its running work that its inbox is held instead, the mail
-// waiting on the broker in order (ADR-0169).
+// SIXTY-FOUR: each holds one of its consumer's ack-pending slots (JetStream's
+// MaxAckPending, the server's default 1000, per seat inbox), so 64 leaves the rest for
+// a drain and its hand-backs; and it is the most a busy seat's router reads at once
+// (internal/engine's routeReadLimit). Past it new mail may as well wait (ADR-0169).
 const MaxAside = 64
 
 // Aside sets the delivery aside under key, for reason, which is logged
@@ -30,20 +35,19 @@ func Aside(key, reason string) Result {
 type asideRoomKey struct{}
 
 // WithAsideRoom states, for one handler invocation, how to read how many more
-// deliveries the attachment handing it over takes aside before [MaxAside]. Only
+// deliveries the attachment handing it over holds aside up to [MaxAside]. Only
 // a backend calls it, on the delivery it hands over; room takes its own lock.
 func WithAsideRoom(ctx context.Context, room func() int) context.Context {
 	return context.WithValue(ctx, asideRoomKey{}, room)
 }
 
 // AsideRoom reports how many more deliveries the attachment handing over ctx's
-// delivery takes aside, and whether the backend said. A partition is set aside
-// whole, so one larger than the room is handed back rather than set aside: a
-// handler that must not spend a delivery holds its mailbox instead.
+// delivery holds aside before it takes no new mail ([MaxAside]), none past that, and
+// whether the backend said. For a handler whose mail must not stop its mailbox: one
+// larger than the room is set aside all the same.
 //
 // AS IT STANDS WHEN ASKED, never as the handler began: a readmit meanwhile, the
-// handler's own among them, makes room, and a mailbox held for a list a readmit
-// emptied would wait for one that has nothing left to hand back.
+// handler's own among them, makes room.
 func AsideRoom(ctx context.Context) (int, bool) {
 	room, ok := ctx.Value(asideRoomKey{}).(func() int)
 	if !ok {
@@ -75,4 +79,35 @@ func (r Readmits) With(key string, except []uuid.UUID) Readmits {
 func (r Readmits) Back(key string, id uuid.UUID) bool {
 	stays, again := r[key]
 	return again && !slices.Contains(stays, id)
+}
+
+// asideKeysNamed is how many keys [LogAsideFull] names, the most waiting under one first:
+// TEN say what stops a mailbox, where one key each for all it holds is a line nobody reads.
+const asideKeysNamed = 10
+
+// LogAsideFull says that an attachment takes no new mail, as it starts to, holding one
+// delivery aside under each of keys ([MaxAside]): on no other line does a mailbox stand
+// still. [LogAsideRoom] says that it goes on.
+func LogAsideFull(l *slog.Logger, topic, group string, keys []string) {
+	under := map[string]int{}
+	for _, key := range keys {
+		under[key]++
+	}
+	most := slices.SortedFunc(maps.Keys(under), func(x, y string) int {
+		return cmp.Or(cmp.Compare(under[y], under[x]), cmp.Compare(x, y))
+	})
+	named := most[:min(len(most), asideKeysNamed)]
+	said := make([]string, len(named))
+	for i, key := range named {
+		said[i] = key + ": " + strconv.Itoa(under[key])
+	}
+	l.Warn("aside_list_full", "topic", topic, "group", group, "aside", len(keys), "takes_up_to", MaxAside,
+		"under", strings.Join(said, ", "), "other_keys", len(most)-len(named),
+		"detail", "no new mail is taken until enough of what waits aside is handed back and runs")
+}
+
+// LogAsideRoom says that an attachment takes new mail again after a [LogAsideFull], with
+// aside deliveries waiting still.
+func LogAsideRoom(l *slog.Logger, topic, group string, aside int) {
+	l.Info("aside_list_has_room", "topic", topic, "group", group, "aside", aside)
 }

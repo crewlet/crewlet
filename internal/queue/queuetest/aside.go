@@ -503,71 +503,92 @@ func (s *suite) runAside(t *testing.T) {
 		}
 	})
 
-	t.Run("an_aside_past_the_bound_is_handed_back", func(t *testing.T) {
+	t.Run("past_the_bound_an_aside_waits_as_any_does_and_no_new_mail_is_taken", func(t *testing.T) {
 		t.Parallel()
-		// The bound that keeps a handler that never readmits from pinning
-		// every unacknowledged slot of its mailbox. The room each handler is
-		// told falls by one per aside, and the one set aside past it comes back.
+		s.asidePastTheBound(ctx, t, func(q queue.EventQueue, topic string, h queue.BatchHandler) {
+			subscribeBatch(ctx, t, q, topic, "g", h, nil)
+		})
+	})
+
+	t.Run("one_at_a_time_past_the_bound_an_aside_waits_and_no_new_mail_is_taken", func(t *testing.T) {
+		t.Parallel()
+		s.asidePastTheBound(ctx, t, func(q queue.EventQueue, topic string, h queue.BatchHandler) {
+			subscribe(ctx, t, q, topic, "g", func(hctx context.Context, ev *events.Event) queue.Result {
+				return h(hctx, []*events.Event{ev})
+			})
+		})
+	})
+
+	t.Run("at_the_bound_mail_that_waits_for_nothing_runs", func(t *testing.T) {
+		t.Parallel()
+		// What keeps a seat answering a new conversation beside as many waiting
+		// as its inbox keeps.
 		//
-		// Mutations: keep every aside, and the last never comes back; hand back
-		// one within the bound, and fewer are readmitted.
+		// Mutation: take no new mail with as many aside as the bound, and the
+		// free one never runs.
 		q := s.start(ctx, t)
 		j := newAsideJournal()
-		var (
-			mu   sync.Mutex
-			past string
-		)
-		subscribeBatch(ctx, t, q, "aside.t", "g", j.handler(func(ctx context.Context, evs []*events.Event, before int) string {
-			mu.Lock()
-			defer mu.Unlock()
-			if room, _ := queue.AsideRoom(ctx); room == 0 && past == "" {
-				past = labelOf(evs[0])
-			}
-			if labelOf(evs[0]) == past && before > 0 {
+		subscribeBatch(ctx, t, q, "aside.t", "g", j.handler(func(_ context.Context, evs []*events.Event, _ int) string {
+			if labelOf(evs[0]) == "free" {
 				return ""
 			}
 			return "k"
 		}), nil)
-		for i := range queue.MaxAside + 1 {
-			label := "e" + strconv.Itoa(i)
-			publish(ctx, t, q, "aside.t", newConvEvent(label, label))
+		for i := range queue.MaxAside {
+			publish(ctx, t, q, "aside.t", newConvEvent("e"+strconv.Itoa(i), strconv.Itoa(i)))
 		}
-		// NOT AN EXACT COUNT: a runner that stalls past the harness's ack
-		// window has the broker deliver an aside again, which is no hand-back.
-		j.await(t, "every event, and the one past the bound again", func([][]string) bool {
-			mu.Lock()
-			label := past
-			mu.Unlock()
-			j.mu.Lock()
-			defer j.mu.Unlock()
-			return len(j.seen) == queue.MaxAside+1 && j.seen[label] > 1
-		})
-		if err := settleStarted(ctx, t); err != nil {
-			t.Fatalf("the aside mail did not settle: %v", err)
-		}
-		j.mu.Lock()
-		rooms, again := append([]int(nil), j.rooms...), 0
-		for _, n := range j.seen {
-			again += n - 1
-		}
-		j.mu.Unlock()
-		mu.Lock()
-		label := past
-		mu.Unlock()
-		if left := j.leftOf(label); left[1] != left[0]-1 {
-			t.Fatalf("%s, set aside past the bound, had %v left, want one fewer the second time", label, left)
-		}
-		// The rooms as handlers were told them, until a message came again.
-		if again == 1 {
-			for i := range queue.MaxAside + 1 {
-				if rooms[i] != queue.MaxAside-i {
-					t.Fatalf("the rooms handlers were told = %v, want %d down to 0", rooms, queue.MaxAside)
-				}
+		j.awaitHanded(t, queue.MaxAside)
+		publish(ctx, t, q, "aside.t", newConvEvent("free", "free"))
+		j.await(t, "the one that waits for nothing", func([][]string) bool { return len(j.leftOf("free")) == 1 })
+	})
+
+	t.Run("a_drain_past_the_bound_sets_all_of_it_aside_and_new_mail_waits_for_the_last_of_them", func(t *testing.T) {
+		t.Parallel()
+		// A drain in hand as the bound is passed is handed over, so the list may
+		// be past it by more than one, and each that leaves makes no room yet.
+		//
+		// Mutation: take new mail as soon as one of them has run, and the
+		// person's message runs before the last has.
+		const past = 6
+		topic := topics.AgentInbox(uuid.New())
+		q := s.start(ctx, t)
+		j := newAsideJournal()
+		subscribeBatch(ctx, t, q, topic, "g", j.handler(func(_ context.Context, evs []*events.Event, before int) string {
+			if before > 0 || queue.Prioritized(evs[0]) {
+				return ""
 			}
+			return labelOf(evs[0])
+		}), queue.NewBatchOptions(0, 20))
+		label := func(i int) string { return "e" + strconv.Itoa(i) }
+		for i := range queue.MaxAside {
+			publish(ctx, t, q, topic, newConvEvent(label(i), label(i)))
 		}
-		// EACH OF THE REST ONCE, however often it was delivered.
-		if n, err := q.Readmit(ctx, "aside.t", "g", "k"); err != nil || n != queue.MaxAside {
-			t.Fatalf("Readmit = %d, %v, want each of the %d within the bound once and no error", n, err, queue.MaxAside)
+		j.awaitHanded(t, queue.MaxAside)
+		s.holdTakenIn(ctx, t, q, topic, "g", holdReason)
+		for i := range past {
+			publish(ctx, t, q, topic, newConvEvent(label(queue.MaxAside+i), label(queue.MaxAside+i)))
+		}
+		if err := q.ResumeTopic(ctx, topic, "g", attachmentOf(ctx, t, q, topic, "g"), holdReason); err != nil {
+			t.Fatalf("ResumeTopic: %v", err)
+		}
+		j.awaitHanded(t, queue.MaxAside+1)
+		person := newConvEvent("person", "person")
+		queue.Prioritize(person)
+		publish(ctx, t, q, topic, person)
+		// WHAT OF THE SIX WAS NOT IN THAT DRAIN waits behind the person's.
+		for i := 0; len(j.leftOf("person")) == 0; i++ {
+			if i == past {
+				j.await(t, "the person's message", func([][]string) bool { return len(j.leftOf("person")) > 0 })
+				break
+			}
+			aside := j.handed() - i // each of those before i has run
+			if _, err := q.Readmit(ctx, topic, "g", label(i)); err != nil {
+				t.Fatalf("Readmit: %v", err)
+			}
+			j.await(t, label(i)+" to run", func([][]string) bool { return len(j.leftOf(label(i))) == 2 })
+			if aside-1 > queue.MaxAside && len(j.leftOf("person")) > 0 {
+				t.Fatalf("new mail was taken with %d aside", aside-1)
+			}
 		}
 	})
 
@@ -597,6 +618,83 @@ func (s *suite) runAside(t *testing.T) {
 			t.Fatalf("the holder's backlog = %v, want [b]: mail it holds aside is decided", got)
 		}
 	})
+}
+
+// awaitHanded waits until n events were handed over, each at least once.
+func (j *asideJournal) awaitHanded(t *testing.T, n int) {
+	t.Helper()
+	j.await(t, strconv.Itoa(n)+" events, each handed over", func([][]string) bool { return j.handed() >= n })
+}
+
+// handed is how many events were handed over, however often.
+func (j *asideJournal) handed() int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return len(j.seen)
+}
+
+// asidePastTheBound sets one more aside than an attachment takes new mail beside, hands two
+// of them back more often than a message has deliveries, each to wait again, and then the
+// one past the bound to run: ALL OF IT COSTS NO MESSAGE A DELIVERY, and a person's new one
+// is taken only once that has run.
+//
+// Mutations, each red: hand the one past the bound back; take new mail past it, from the
+// lane alone too; count what was handed back as gone while it is tried.
+func (s *suite) asidePastTheBound(ctx context.Context, t *testing.T,
+	attach func(q queue.EventQueue, topic string, h queue.BatchHandler)) {
+
+	t.Helper()
+	const tries = 30
+	topic := topics.AgentInbox(uuid.New())
+	q := s.start(ctx, t)
+	j := newAsideJournal()
+	last := "e" + strconv.Itoa(queue.MaxAside)
+	attach(q, topic, j.handler(func(_ context.Context, evs []*events.Event, before int) string {
+		switch label := labelOf(evs[0]); {
+		case label == "e0" || label == "e1":
+			return "again"
+		case label == "new" || label == last && before > 0:
+			return ""
+		default:
+			return label
+		}
+	}))
+	for i := range queue.MaxAside + 1 {
+		label := "e" + strconv.Itoa(i)
+		publish(ctx, t, q, topic, newConvEvent(label, label))
+	}
+	j.awaitHanded(t, queue.MaxAside+1)
+	person := newConvEvent("new", "new")
+	queue.Prioritize(person)
+	publish(ctx, t, q, topic, person)
+	for n := range tries {
+		if _, err := q.Readmit(ctx, topic, "g", "again"); err != nil {
+			t.Fatalf("Readmit: %v", err)
+		}
+		j.await(t, "both handed back, try "+strconv.Itoa(n+1), func([][]string) bool {
+			return len(j.leftOf("e0")) == n+2 && len(j.leftOf("e1")) == n+2
+		})
+	}
+	if n, err := q.Readmit(ctx, topic, "g", last); err != nil || n != 1 {
+		t.Fatalf("Readmit of the one past the bound = %d, %v, want it alone and no error", n, err)
+	}
+	j.await(t, "the person's message", func([][]string) bool { return len(j.leftOf("new")) == 1 })
+	all := slices.Concat(j.all()...)
+	if ran, taken := slices.Index(all[queue.MaxAside+1:], last), slices.Index(all[queue.MaxAside+1:], "new"); taken < ran {
+		t.Errorf("the person's message was taken with more aside than the bound: %v", all[queue.MaxAside+1:])
+	}
+	full := j.leftOf("new")[0]
+	for i := range queue.MaxAside + 1 {
+		label := "e" + strconv.Itoa(i)
+		if left := j.leftOf(label); slices.ContainsFunc(left, func(n int) bool { return n != full }) {
+			t.Errorf("%s had %v deliveries left, want %d each time: no wait spends one", label, left, full)
+		}
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if slices.ContainsFunc(j.rooms, func(room int) bool { return room < 0 }) {
+		t.Errorf("the rooms handlers were told = %v, want none below zero", j.rooms)
+	}
 }
 
 // peoplesMail is a person's message in each of convs, p1, p2 …, one made after the other.

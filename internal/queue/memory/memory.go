@@ -408,6 +408,8 @@ type consumer struct {
 	// readmits the keys readmitted since its running handler began (aside.go).
 	aside    []asideEntry
 	readmits queue.Readmits
+	// saidFull is that the log says its aside list is full ([Broker.sayAsideFull]).
+	saidFull bool
 }
 
 type streamSub struct {

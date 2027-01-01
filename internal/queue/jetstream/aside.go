@@ -39,19 +39,67 @@ func (a *attachment) beginDispatch() {
 	a.readmits = nil
 }
 
-// asideRoom is how many more deliveries a takes aside now ([queue.AsideRoom]).
+// asideRoom is how many more deliveries a holds aside before it takes no new mail
+// ([queue.AsideRoom]).
 func (a *attachment) asideRoom() int {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
 	return queue.MaxAside - len(a.aside)
 }
 
-// Why an aside is handed back rather than kept, as its line says should the
-// hand-back spend the delivery's budget.
-const (
-	asideNoKey = "set aside under no key"
-	asidePast  = "set aside past the attachment's bound"
-)
+// asideFull reports whether a holds more aside than it takes new mail beside
+// ([queue.MaxAside]), what it keeps for a next drain counted too, and inHand, as many
+// as a drain under way holds of that.
+func (a *attachment) asideFull(inHand int) bool {
+	a.asideMu.Lock()
+	defer a.asideMu.Unlock()
+	return len(a.aside)+len(a.readmitted)+inHand > queue.MaxAside
+}
+
+// stopsFull is full, [attachment.asideFull] as a's loop is about to read, said on the log
+// as it changes. A loop it stops settles what reading would have: it sends the returns it
+// owes, and keeps what a late answer brought for its next drain, in hand as the list
+// filled, which would else lie here until its ack window lapsed.
+func (a *attachment) stopsFull(full bool) bool {
+	a.asideMu.Lock()
+	changed := a.saidFull != full
+	a.saidFull = full
+	keys := make([]string, len(a.aside))
+	for i, d := range a.aside {
+		keys[i] = d.key
+	}
+	a.asideMu.Unlock()
+	switch {
+	case !changed:
+	case full:
+		queue.LogAsideFull(a.log, a.key.topic, a.key.group, keys)
+	default:
+		queue.LogAsideRoom(a.log, a.key.topic, a.key.group, len(keys))
+	}
+	if full {
+		a.sendSpaced()
+		if late := a.lateMail(); len(late) > 0 {
+			a.keepForNextDrain(late)
+			a.opened.raise()
+		}
+	}
+	return full
+}
+
+// keptOf is how many of items their attachment had kept for the drain that holds them.
+func keptOf(items []delivery) int {
+	n := 0
+	for _, d := range items {
+		if d.readmitted {
+			n++
+		}
+	}
+	return n
+}
+
+// asideNoKey is why an aside is handed back rather than kept, as its line says should
+// the hand-back spend the delivery's budget.
+const asideNoKey = "set aside under no key"
 
 // supersede forgets the delivery a holds, aside, readmitted or behind a deferral,
 // or owes a spaced return of, of the message d delivers again: its ack window
@@ -84,21 +132,17 @@ func (a *attachment) supersede(d delivery) (wait sharedWait) {
 	return wait
 }
 
-// setAside keeps items aside under key ([queue.OutcomeAside]). A Readmit of
-// key since their handler began readmits them at once; a partition naming no
-// key, or one that would take a past [queue.MaxAside], is handed back. Called
-// inside the handler's in-flight span, as every outcome is applied.
+// setAside keeps items aside under key ([queue.OutcomeAside]), past
+// [queue.MaxAside] too, which stops what a takes new ([attachment.asideFull]). A
+// Readmit of key since their handler began readmits them at once; a partition naming
+// no key is handed back. Called inside the handler's in-flight span, as every outcome
+// is applied.
 func (a *attachment) setAside(ctx context.Context, items []delivery, key string) {
-	a.asideMu.Lock()
-	if key == "" || len(a.aside)+len(items) > queue.MaxAside {
-		a.asideMu.Unlock()
-		reason := asidePast
-		if key == "" {
-			reason = asideNoKey
-		}
-		a.nakAll(ctx, items, reason)
+	if key == "" {
+		a.nakAll(ctx, items, asideNoKey)
 		return
 	}
+	a.asideMu.Lock()
 	var back []delivery
 	for _, d := range items {
 		if a.readmits.Back(key, d.ev.ID) {
@@ -144,6 +188,7 @@ func (a *attachment) readmit(key string, except []uuid.UUID) int {
 	a.aside = kept
 	if len(back) > 0 {
 		a.readmitted = bySeq(a.readmitted, back)
+		a.opened.raise() // For a loop that waits with its list full.
 	}
 	return len(back)
 }
@@ -151,7 +196,8 @@ func (a *attachment) readmit(key string, except []uuid.UUID) int {
 // Readmit hands back every delivery this client's attachments of the pair
 // hold aside under key, but except, at the head of each one's next drain
 // ([queue.EventQueue.Readmit]). The loop takes them at its next cycle, at most
-// one poll away ([Queue.fetchWait]), as the lane's mail is.
+// one poll away ([Queue.fetchWait]), as the lane's mail is, and at once where it
+// waits for them alone ([attachment.asideFull]).
 func (q *Queue) Readmit(_ context.Context, topic, group, key string, except ...uuid.UUID) (int, error) {
 	if q.isClosed() {
 		return 0, ErrClosed
