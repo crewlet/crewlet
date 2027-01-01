@@ -479,15 +479,16 @@ var alarmMeaning = map[Kind]string{
 		"again from its own attempts. A node that restarts says it again at " +
 		"the run's next failed attempt.",
 	KindExecutorEndingWaits: "A seat's run is over, and every try to close it has failed " +
-		"for ten minutes. Until it is closed the seat's whole inbox is held, since a message could " +
-		"start work that the run's ending would still end. The seat reads as stopped with the reason " +
-		"`ending` unless other work of its goes on. Time that a try waits, for the run's session to " +
-		"be saved, for a call it made or for a silent host, isn't counted. " +
+		"for ten minutes. Until it is closed it takes up the slot it ran in. Where that is the seat's " +
+		"last, or a step of the closing has to be tried again first, the seat's whole inbox waits, and the seat " +
+		"reads as stopped with the reason `ending` unless other work of its goes on. A try counts for a minute " +
+		"at most, so time it waits beyond that, for the run's session to be saved or for a call it " +
+		"made, isn't counted, and one that ends in a wait, as for a silent host, is no failure. " +
 		"The node holding the seat counts the tries and says it in its status record, and every data " +
-		"node raises the alarm from there, but for one whose own broker stopped writing or whose " +
-		"executors' log stopped: that is the cause, and has its own alarm. Another node can raise this " +
-		"beside `stream_writes_stopped` or `log_stopped`: follow that one first. " +
-		"It clears once the run is closed. A seat that moves, or a node that restarts, starts a new count.",
+		"node raises the alarm from there. Where `stream_writes_stopped` or `log_stopped` stands beside it, " +
+		"follow that one first. " +
+		"It clears once the run is closed, or a try ends in a wait or outlasts every one before it by a minute. " +
+		"A seat that moves, or a node that restarts, starts a new count.",
 	KindMCPServerFailing: "No instance of an MCP server is serving, and one has been down " +
 		"for longer than the restart schedule's ceiling plus a heartbeat. No agent is " +
 		"offered the server's tools.",
