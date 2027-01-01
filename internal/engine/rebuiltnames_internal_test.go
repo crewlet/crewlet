@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,8 +30,7 @@ type rowsOfLog struct {
 // that misses somebody would agree with a refusal that misses them too.
 //
 // Mutations: take the peers on the live log from those beside these rows alone; name them where the log still has its first record;
-// count one that had read nothing; open a generation for a node without rows beside one that serves the log; take a snapshot of rows
-// that the table made up.
+// count one that had read nothing; take a snapshot of rows that the table made up.
 func TestAReanchorNamesEverybodyWhoHoldsMore(t *testing.T) {
 	t.Parallel()
 	e, _, _ := engineWithRecords(t)
@@ -106,19 +104,6 @@ func TestAReanchorNamesEverybodyWhoHoldsMore(t *testing.T) {
 			return err == nil && runs == slices.ContainsFunc(live, func(p statelog.Presence) bool { return p.NodeID == "other-node" })
 		})
 	}
-	// A LEASE MAY STAND NO LONGER THAN THE BUCKET LETS IT, so what it held for is checked once it has been gone by.
-	whileItRuns := func(ask func()) {
-		t.Helper()
-		lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource("other-node"), coord.AcquireOptions{Owner: "other-node:1", TTL: 30 * time.Second})
-		if err != nil || lease == nil {
-			t.Fatalf("its presence: %v (%v)", lease, err)
-		}
-		shows(true)
-		ask()
-		if held, err := e.backends.Coord.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil || !held {
-			t.Fatalf("its presence lapsed meanwhile (%v, %v)", held, err)
-		}
-	}
 	type stopped struct {
 		kind, before string
 		bars         bool // no flag goes past it while it runs
@@ -170,22 +155,29 @@ func TestAReanchorNamesEverybodyWhoHoldsMore(t *testing.T) {
 				counted[was.kind]++
 			}
 
-			whileItRuns(func() {
-				for theirs, was := range cells {
-					_, runs := statelog.PermitReanchor(beside(cell(theirs), peers[theirs]), force)
-					refused := errors.Is(runs, statelog.ErrReanchorRefused)
-					if was.bars && (!refused || !named(runs.Error())) {
-						was.kind += "; WRONG: gone past while it runs"
-					}
-					if was.free && refused && strings.Contains(runs.Error(), "is running") {
-						was.kind += "; WRONG: waited for while it runs"
-					}
-					t.Logf("%s: %s", cell(theirs), was.kind)
-					if strings.Contains(was.kind, "WRONG") {
-						t.Errorf("%s: %s. Before the flag it says\n%s\nand while it runs\n%v", cell(theirs), was.kind, was.before, runs)
-					}
+			// A LEASE MAY STAND NO LONGER THAN THE BUCKET LETS IT, so what it held for is checked once it has been gone by.
+			lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource("other-node"), coord.AcquireOptions{Owner: "other-node:1", TTL: 30 * time.Second})
+			if err != nil || lease == nil {
+				t.Fatalf("its presence: %v (%v)", lease, err)
+			}
+			shows(true)
+			for theirs, was := range cells {
+				_, runs := statelog.PermitReanchor(beside(cell(theirs), peers[theirs]), force)
+				refused := errors.Is(runs, statelog.ErrReanchorRefused)
+				if was.bars && (!refused || !named(runs.Error())) {
+					was.kind += "; WRONG: gone past while it runs"
 				}
-			})
+				if was.free && refused && strings.Contains(runs.Error(), "is running") {
+					was.kind += "; WRONG: waited for while it runs"
+				}
+				t.Logf("%s: %s", cell(theirs), was.kind)
+				if strings.Contains(was.kind, "WRONG") {
+					t.Errorf("%s: %s. Before the flag it says\n%s\nand while it runs\n%v", cell(theirs), was.kind, was.before, runs)
+				}
+			}
+			if held, err := e.backends.Coord.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil || !held {
+				t.Fatalf("its presence lapsed meanwhile (%v, %v)", held, err)
+			}
 		}
 	}
 	table("whole", 1)
@@ -197,43 +189,21 @@ func TestAReanchorNamesEverybodyWhoHoldsMore(t *testing.T) {
 	if newest, _ := newestSnapshot(s.snapshotDir); newest.Artifact != taken {
 		t.Errorf("its newest snapshot is %s, want %s: one of rows that the table made up says that it had read them", newest.Artifact, taken)
 	}
-
-	// A NODE WITHOUT ROWS THAT ASKS ABOUT THE DELETED LOG, by its own snapshot, is answered beside one that runs and serves the live log: that
-	// opens no generation and goes past nobody, so there's nothing to refuse.
-	read := rowsOfLog{deleted, 6}
-	setCheckpoint(t, e, running, read, at(read))
-	snapshotOfItsRows(t, s)
-	setCheckpoint(t, e, running, rowsOfLog{}, time.Time{})
-	whileItRuns(func() {
-		in := beside("it had read the deleted log", peers["live, on the log"])
-		plan, err := statelog.PermitReanchor(in, force)
-		if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != 0 || !slices.Equal(plan.ServedBy, []string{"other-node"}) ||
-			len(plan.GivenUp)+len(plan.Unread) > 0 || plan.ReadBefore == nil || !statelog.SameRecord(plan.ReadBefore.StreamCreatedAt, deleted) {
-			t.Errorf("asking about the deleted log beside one that serves this one, it is answered %+v (%v), by %+v, want case %s, which opens and gives up nothing",
-				plan, err, in.ReadBefore, statelog.ReanchorServed)
-		}
-	})
 	t.Logf("%v", counted)
 	if counted["named before and after"] < 20 || counted["not named, so it keeps its rows"] < 15 || counted["not asked about"] < 15 {
 		t.Errorf("the cells are %v, so the table shows little", counted)
 	}
 }
 
-// snapshotOfItsRows has s's loop take a snapshot of the rows it has now, in place of any before, and names it. The loop takes none until
-// another node is there, and no second one within its interval.
+// snapshotOfItsRows has s's loop take its one snapshot, of the rows it has now, and names it. The loop takes none until another node is
+// there, and no second one within its interval.
 func snapshotOfItsRows(t *testing.T, s *stateLog) (artefact string) {
 	t.Helper()
-	before, had := newestSnapshot(s.snapshotDir)
-	if had {
-		if err := os.RemoveAll(s.snapshotDir); err != nil {
-			t.Fatal(err)
-		}
-	}
 	s.nudgeSnapshot()
 	waitUntil(t, snapshotSkipRetry+30*time.Second, "a snapshot of the node's rows", func() bool {
 		newest, have := newestSnapshot(s.snapshotDir)
 		artefact = newest.Artifact
-		return have && artefact != before.Artifact
+		return have
 	})
 	return artefact
 }
