@@ -323,8 +323,9 @@ does: rootless Podman gives one the addresses of its machine, so on the one that
 serves the fleet it comes to itself (measured with Podman 6.2.1, whose
 container was refused at its host's own address while the host got through). Until
 both get there the node starts no run in such a box, and its agents go to a node
-that can run them (ADR-4657). Both are tried every minute until then, never by a
-launch, which has a person waiting.
+that can run them (ADR-4657). Both are tried every minute until then. A launch
+makes no container for it, since a person waits for it, and asks the node's own
+question once more only where its run would otherwise get no git.
 
 **What a variable names is handed on untried**: a box may know a name that its
 host doesn't, as `host.containers.internal` is. And a container is tried only

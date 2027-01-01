@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -58,8 +59,14 @@ func TestACheckDiagnosesTheEntryOrItsDraft(t *testing.T) {
 // entry's.
 func TestACheckSaysWhereTheEntrysBoxesReachTheirTools(t *testing.T) {
 	t.Parallel()
-	c, _ := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus", runIn: config.PlacementContainer})
-	e := epochEngine(c)
+	e := epochEngine(companyWith(t, fmt.Sprintf(`name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    plan: {harness: claude-code, model: opus, run_in: container, state_dir: %s, overrides: {binary: /nonexistent/claude}}
+roles:
+  - {name: Dev, llm: plan}
+`, t.TempDir())))
 	e.bridge = fleetBridge(t, "http://127.0.0.1:8080")
 	_ = e.bridge.Handler() // Mounted, as on a node that serves the API.
 	check := func() harness.Diagnosis {

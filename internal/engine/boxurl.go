@@ -2,7 +2,10 @@ package engine
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -17,8 +20,8 @@ type BoxURL struct {
 	// URL is the value as [sandbox.ParseBoxURL] reads it: "" when the
 	// variable is unset, or set and refused.
 	URL string
-	// Refused is the grammar's refusal of a value that is set and unusable,
-	// naming the variable and never the value. Nil otherwise.
+	// Refused is why a value that is set is unusable, naming the variable and
+	// never the value. Nil otherwise.
 	Refused error
 }
 
@@ -52,7 +55,8 @@ func FleetBoxURL(api config.API) string {
 }
 
 // ReadBoxURLs reads every engine address a box dials back to the engine from
-// getenv, each through [sandbox.ParseBoxURL].
+// getenv, each through [sandbox.ParseBoxURL], and Gitlet's has to end in the
+// route that Gitlet serves a box under, or no clone would reach a repository.
 //
 // ONE READING FOR TWO READERS: [New] refuses its boot on any refusal here
 // ([BoxURLs.Refusal]) before opening anything, and `crewlet llm doctor`, which
@@ -64,11 +68,17 @@ func ReadBoxURLs(getenv func(string) string) BoxURLs {
 		url, err := sandbox.ParseBoxURL(variable, getenv(variable))
 		return BoxURL{Variable: variable, URL: url, Refused: err}
 	}
-	return BoxURLs{
+	urls := BoxURLs{
 		Receiver: read(sandbox.OtelReceiverURLVar),
 		Bridge:   read(mcpbridge.BaseURLVar),
 		Git:      read(sandbox.BoxGitURLVar),
 	}
+	if git := &urls.Git; git.URL != "" && checkCodeBase(git.URL) == "" {
+		route := strings.TrimSuffix(auth.BoxGitPrefix, "/")
+		git.URL, git.Refused = "", fmt.Errorf("%s does not end in %s, the route that Gitlet serves a box under, so no "+
+			"clone would reach a repository; write it as https://host[:port]%s", git.Variable, route, route)
+	}
+	return urls
 }
 
 // All is every box URL, in the order [New] reads them.

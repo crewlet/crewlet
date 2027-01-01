@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -15,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/checkrun"
 	gitlethome "github.com/crewlet/crewlet/internal/gitlet/home"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
-	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -47,11 +45,6 @@ func (e *Engine) buildChecks(nodeID string, boot *config.Bootstrap, home *gitlet
 	if err := home.Register(sweeper); err != nil {
 		return nil, err
 	}
-	if e.boxGitURL != "" && checkCodeBase(e.boxGitURL) == "" {
-		return nil, fmt.Errorf("engine: %s must name Gitlet's public listener ending in %s "+
-			"(docs/guides/deployment.md), which a check's box clones from", sandbox.BoxGitURLVar,
-			strings.TrimSuffix(auth.BoxGitPrefix, "/"))
-	}
 	o := checkrun.Options{
 		NodeID: nodeID, Estate: seam, Order: e.router, Boxes: e.checkBoxes, Company: e.checkCompany,
 		Tokens: checkTokens{tokens: e.checkTokens}, Bases: e.checkBases,
@@ -72,7 +65,7 @@ func (e *Engine) buildChecks(nodeID string, boot *config.Bootstrap, home *gitlet
 // (checkrun.Bases' Code, its CREWLET_CHECK_API): gitBase (Gitlet's public
 // listener and the box git route, [Engine.boxGitBase]), with that route traded
 // for the one the API serves a check's reads under; "" for a gitBase not ending
-// in the box git route, which [Engine.buildChecks] refuses.
+// in the box git route, which [ReadBoxURLs] refuses.
 //
 // BOTH ROUTES ARE auth's OWN SPELLINGS (BoxGitPrefix, BoxGitletPrefix), never a
 // copy, so renaming either cannot leave every check's read answered 404.

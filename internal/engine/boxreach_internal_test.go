@@ -418,6 +418,7 @@ func TestNoContainerIsMadeForAnAddressThatNoneDials(t *testing.T) {
 			if tc.bridge != "" || tc.unasked {
 				e.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
 					BaseURL: tc.bridge, FleetURL: fleetsAddress})
+				_ = e.bridge.Handler()
 			}
 			if client, _ := reachAnswers(t); !tc.unasked {
 				if err := e.bridge.TryFleet(t.Context(), client); err != nil {
@@ -439,10 +440,12 @@ func TestNoContainerIsMadeForAnAddressThatNoneDials(t *testing.T) {
 	}
 }
 
-// tryingNode is a node that runs agents and has found the fleet, and Gitlet behind it, at the fleet's own address.
+// tryingNode is a node that runs agents, answers their boxes, and has found the fleet, and Gitlet behind it, at the
+// fleet's own address.
 func tryingNode(t *testing.T) *Engine {
 	t.Helper()
 	e := &Engine{bridge: fleetBridge(t, ""), profile: placement.NodeProfile{ID: "node-a", Roles: placement.Roles(placement.RoleSeats)}}
+	_ = e.bridge.Handler() // Mounted, so that it answers them.
 	client, _ := reachAnswers(t)
 	if err := e.bridge.TryFleet(t.Context(), client); err != nil {
 		t.Fatal(err)
