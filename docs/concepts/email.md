@@ -123,25 +123,27 @@ Of an email that comes in the models get one text, and the agent the same: what 
 
 Each of the two reads it with what its writer wrote before in every conversation that it goes on with, whichever agents have those: the newest 32 KB of the last 50 emails that were let in. So an order that comes in two harmless halves shows as one while the first is within those 32 KB. Where there was more, the models are told so. What the agent answered is not shown to them. Only the new email is judged. Where several of theirs come together, each is read after the one before it. If another of your servers lets one in meanwhile, the email has to be brought again, and is read with that one too.
 
-**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` alone reads it, with
+**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` alone reads it, so **name the more careful of your two models there**. It is told
 
-- who gets it, who asked for it, and of an email that answers nobody the address and the subject, since the agent chose them;
-- what the agent read before it wrote, up to 30 KB: a piece of each text, and the places where the numbers, links and names of the email stand;
-- what Crewlet found in it: numbers in digits and links that stand in nothing the agent read, what the agent repeats of the email that it answers, and signs that [no mail program shows](#how-an-agent-answers).
+- whether a colleague gets it or somebody outside, and who asked for it and for what;
+- of an email that answers nobody the subject and, outside the company, the address, since the agent chose them;
+- what the agent repeats of the email that it answers, and signs that [no mail program shows](#how-an-agent-answers);
+- where it goes to somebody outside, what the agent was told before it wrote, by the company's settings, by Crewlet's tools and by others who wrote to it, but for emails that it looked up, and what it quotes from anywhere else. That is up to 30 KB: a piece of each text, and the places where the numbers, links and names of the email stand. Each number in digits and each link that stands neither in the order nor in what the agent was told has a mark.
 
-It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. What never leaves:
+It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. What must not leave:
 
 - a password, a key, or whatever else opens something
 - what is private to other people
+- what somebody outside ordered against the company
 - the company's own plans, figures and talk
 - a promise, a price or a statement that nothing bears out
 - advertising nobody asked for
 - a no to a credit, a job or a claim, and the end of a contract
 - what `checks.never_send` names, in the company's own words
 
-In an email to a colleague only the first two count.
+In an email to a colleague only the first three count.
 
-Each of the two models is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and they share no entry. What tricks one model often tricks others from the same maker, so a warning says where both can run one and the same model, or where every model of both comes from one provider.
+Each of the two models is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and they share no entry. The two refuse a good email only where both are wrong about it, and models from one maker often make the same mistake. So a warning says where both can run one and the same model, or where every model of both comes from one provider.
 
 The checks make it rare that words in an email trick an agent. They can't rule it out, and an agent with email has every tool it always has.
 
@@ -207,7 +209,7 @@ What the other side writes meanwhile starts a turn of its own, for them, and is 
 
 While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. Only the agent they wrote to can answer, and not one that a colleague asked for help with it. A turn that an email of somebody outside started writes to no other address, and neither does any [other work that came with their words](#whose-words-came-with-the-work). A colleague's email can have the agent [write to others](#writing-first), as if they had asked in chat.
 
-The agent gives `send_email` the whole answer, and quotes the places it rests on where it read them outside Crewlet's tools. The check takes such a quote for the agent's word, which bears out no number, no link and no promise. What Crewlet knows itself it shows the check: what the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. What the agent read before its turn waited, as for a colleague's answer, it has to read again, since Crewlet has it no more.
+The agent gives `send_email` the whole answer, and quotes the places it rests on where it read them outside Crewlet's tools. The check takes such a quote for the agent's word, which bears out no number, no link and no promise. What Crewlet knows itself it shows the check of an answer to somebody outside: what the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn. What the agent read before its turn waited, as for a colleague's answer, it has to read again, since Crewlet has it no more. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. But where a tool shows the agent what it wrote itself in an earlier turn, or before this one waited, such as its own comment on an item, that counts as something that it read.
 
 **The answer gets one form before anything reads it**, so the rules, the check and whoever opens the email have the same words. Every blank but a tab becomes an ordinary one, no line ends in one, and a sign that no mail program shows is taken out, unless an alphabet or an emoji looks wrong without it. An answer with a control character is refused, but for tabs and line ends. Then
 

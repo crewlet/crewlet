@@ -12,7 +12,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 | Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
 | DNS servers | those that the server is set up with answer Crewlet, which [asks them itself](../concepts/email.md#the-dns-entries) at port 53 |
-| Two models | one that reads every email, and one that has to agree before an email is refused, best from two makers. Claude Code or Pi has to run them, since only those two [leave a model no tool](../concepts/llm-backends.md#turning-the-web-off) |
+| Two models | one that reads every email, and one that has to agree before an email that comes in is refused, best from two makers. Claude Code or Pi has to run them, since only those two [leave a model no tool](../concepts/llm-backends.md#turning-the-web-off) |
 | Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`) |
 
 ## In the dashboard or on the command line
@@ -54,7 +54,7 @@ email:
 - `contact` is where somebody turns when their email went wrong, so it can't be an agent's address.
 - `footer` stands below every email: your company's details and a link to your privacy notice. That notice should say that an AI reads and answers, and [who else sees the emails](#what-the-makers-of-the-models-see).
 - `postmaster` is the agent who reads what is written to `postmaster@` and `abuse@`.
-- `checks` names the two models, each an entry of `providers.llm` whose `harness` is `claude-code` or `pi`, or a `fleet:` of such entries. The first reads every email. The second has to agree before one is refused.
+- `checks` names the two models, each an entry of `providers.llm` whose `harness` is `claude-code` or `pi`, or a `fleet:` of such entries. **Put the more careful one first**: it reads every email, and it alone reads what leaves. The second has to agree before one that comes in is refused, so it lets in what it finds harmless.
 - `never_send` is what no email to somebody outside may say, in your own words.
 
 [The reference](../getting-started/configuration.md#agents-email) has the bounds of each. Leave `enabled` out for now, and write the file into the settings with `crewlet config import company.yaml`.
@@ -176,11 +176,15 @@ A [restore from a backup](backup.md#before-email-goes-on) stops email too, so th
 
 ## What the makers of the models see
 
-**The makers of the checking models, and of the agent's own model, get the text of every email**, with its subject and who wrote it. The check of an answer also gets pieces of what the agent read before it wrote, so that it can tell what the answer rests on. What a maker keeps, and for how long, stands in your contract with it. A model that runs on your own machines shows nobody anything.
+Each maker gets what its model reads. What it keeps, and for how long, stands in your contract with it. A model that runs on your own machines shows nobody anything.
+
+- **The first checking model** reads the text of every email, and of its files. With one that an agent is to read go its subject, who wrote it, and what the same writer wrote before in that conversation. With one that an agent wrote go its subject where it begins a conversation, [the order that led to it](../concepts/email.md#writing-first), such as a colleague's messages in chat, and whom it is for: a colleague's handle, or the address of somebody outside. With an answer that address goes only where the agent had read it somewhere else as well. Where somebody outside gets the email, your `never_send` goes too, and pieces of what the agent read before it wrote, so that the model can tell what it rests on.
+- **The second** reads only the emails that come in and that the first objects to, with the same beside them.
+- **The agent's own model** reads all that the agent reads and writes.
 
 ## What no check can rule out
 
-- **Two models can be wrong at once.** An email can trick both, and then the agent, who has every tool it always has. No person reads an email before it is answered. So give an agent with email only what you could bear to see misused.
+- **A model can be wrong.** An email that tricks either of the two is let in, since it takes both to refuse one. It can then trick the agent, who has every tool it always has. No person reads an email before it is answered. So give an agent with email only what you could bear to see misused.
 - **An answer can say too much.** The check of what leaves finds most of what shouldn't, and not all.
 - **The checks judge one email at a time.** They don't see what several could tell together, by their number, their timing or who gets them. A small [budget](#budgets) leaves less room for that.
 - **An email proves a mailbox, not a person.** Whoever has broken into a colleague's mailbox is that colleague to your agents.
