@@ -310,12 +310,9 @@ func TestASettledWriteMetByInFlightAnswersForeverEndsUndecidedAtItsBound(t *test
 // Nothing a store is handed says whether its connection crosses a link, and
 // guessing "in process" for a leaf would hold a large write to the request
 // term alone. A configuration stating no reach, or one nothing knows, is
-// refused naming the field its caller built, as the error opens: the lease
-// store's "Config.Reach" is also the tail of "EpochsConfig.Reach", which it
-// derives and checks after its own.
+// refused naming the field its caller built, as the error opens.
 //
-// Mutation: open a store stating no reach, and its row goes red; drop the
-// lease store's own check, and the refusal names EpochsConfig.Reach instead.
+// Mutation: open a store stating no reach, and its row goes red.
 func TestAStoreRefusesToOpenWithoutItsReach(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -334,10 +331,6 @@ func TestAStoreRefusesToOpenWithoutItsReach(t *testing.T) {
 				MaxClaimTTL: time.Minute, LedgerRetention: time.Minute, FireRetention: time.Minute,
 				FollowRetention: time.Minute, RebaseRetention: time.Minute, BudgetRetention: time.Minute,
 				StatusFreshness: time.Minute, CustodyRetention: time.Minute})
-			return err
-		}},
-		{"the epochs", "EpochsConfig.Reach", func(r Reach) error {
-			_, err := OpenEpochs(ctx, client, client, EpochsConfig{Reach: r})
 			return err
 		}},
 	} {

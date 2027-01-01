@@ -60,22 +60,23 @@ func TestALeafBootsBesideRunsAtTheirBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	epochs, err := kv.OpenEpochs(t.Context(), leaf, leaf, kv.EpochsConfig{BucketPrefix: "slowleaf",
+	leases, err := kv.Open(t.Context(), leaf, leaf, kv.Config{TTL: time.Minute, BucketPrefix: "slowleaf",
 		Reach: kv.AcrossLink})
 	if err != nil {
-		t.Fatalf("open the epochs counter across the link: %v", err)
+		t.Fatalf("open the leases across the link: %v", err)
 	}
+	t.Cleanup(leases.Close)
 
 	before := across.Link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried
-	if err := floorSeatEpochs(t.Context(), epochs, across.Leaf, "on the members this leaf joins"); err != nil {
+	if err := floorSeatEpochs(t.Context(), leases.Epochs(), across.Leaf, "on the members this leaf joins"); err != nil {
 		t.Fatalf("the floor across the leaf's link = %v", err)
 	}
 	if carried := across.Link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried - before; carried >= 64<<10 {
 		t.Errorf("the floor carried %d bytes to the leaf: a run's record crossed", carried)
 	}
-	next, err := epochs.Next(t.Context(), coord.SeatResource(seat))
-	if err != nil || next <= epoch {
-		t.Errorf("the seat's next epoch = (%d, %v), want one above its runs' highest, %d", next, err, epoch)
+	claimed, refused, err := leases.TryAcquire(t.Context(), coord.SeatResource(seat), coord.AcquireOptions{Owner: "leaf:1", TTL: time.Minute})
+	if err != nil || claimed == nil || claimed.Epoch <= epoch {
+		t.Errorf("the seat's next claim = (%+v, %q, %v), want it numbered above its runs' highest, %d", claimed, refused, err, epoch)
 	}
 }
 

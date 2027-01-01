@@ -23,16 +23,16 @@ func (e *Engine) startIssueReports(boot *config.Bootstrap, backends *Backends) {
 	if backends == nil || backends.Queue == nil || backends.Fleet == nil {
 		return
 	}
-	var stream, coordination string
+	var stream string
 	if boot != nil {
-		stream, coordination = string(boot.Stream.Type), string(boot.Coordination.Type)
+		stream = string(boot.Stream.Type)
 	}
 	e.issueReports = issuereport.New(issuereport.Config{
 		Store: backends.Fleet,
 		// THE BINARY'S OWN WORD, and nothing a document or a variable reaches.
 		Origin: issuereport.OriginOf(version.String()),
 		Topology: func(ctx context.Context) issuereport.Topology {
-			return e.reportTopology(ctx, stream, coordination)
+			return e.reportTopology(ctx, stream)
 		},
 		Fleet: e.reportFleet,
 	})
@@ -166,7 +166,7 @@ func (e *Engine) anotherBuild(ctx context.Context) (bool, error) {
 }
 
 // reportTopology reads how this engine runs, for a report being built.
-func (e *Engine) reportTopology(ctx context.Context, stream, coordination string) issuereport.Topology {
+func (e *Engine) reportTopology(ctx context.Context, stream string) issuereport.Topology {
 	nodes := 1
 	if live, err := e.presences(ctx); err == nil {
 		nodes = len(live)
@@ -177,7 +177,7 @@ func (e *Engine) reportTopology(ctx context.Context, stream, coordination string
 			cell = string(placement)
 		}
 	}
-	return issuereport.NewTopology(nodes, stream, coordination, cell)
+	return issuereport.NewTopology(nodes, stream, cell)
 }
 
 // reportDeadLetter tells the reporter of a seat's message going to the

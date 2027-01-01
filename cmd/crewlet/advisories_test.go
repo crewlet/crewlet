@@ -137,8 +137,7 @@ func TestAFullyStatedTierALogsNoAdvisory(t *testing.T) {
 // that stopped raising it fails the other half rather than passing both.
 func TestTheRunFlagsAreFoldedInBeforeTheAdvisoriesAreJudged(t *testing.T) {
 	t.Parallel()
-	const fleet = "coordination:\n  type: embedded-kv\n" +
-		"stream:\n  store_dir: /var/lib/crewlet/stream\n  replicas: 3\n" +
+	const fleet = "stream:\n  store_dir: /var/lib/crewlet/stream\n  replicas: 3\n" +
 		"  cluster:\n    name: crewlet\n    port: 6222\n" +
 		"    peers: [\"nats://node-b.internal:6222\", \"nats://node-c.internal:6222\"]\n"
 	const verboseBroker = "stream:\n  store_dir: /var/lib/crewlet/stream\n  debug: true\n"

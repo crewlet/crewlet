@@ -31,13 +31,13 @@ func newRestartRig(t *testing.T) *restartRig {
 	}
 }
 
-// boot opens the node's backends on local coordination, the default, and
-// points the run's store at the fleet store this boot opened.
+// boot opens the node's backends and points the run's store at the fleet store
+// this boot opened.
 func (r *restartRig) boot(t *testing.T) *engine.Backends {
 	t.Helper()
 	b := bootstrap(t, func(b *config.Bootstrap) {
 		brokertest.StoreIn(&b.Stream, r.dir)
-		b.Coordination.Type = config.CoordinationLocal
+		engine.KeepsStandInsForTest(b)
 	})
 	back, err := openBackends(t, b)
 	if err != nil {
@@ -51,7 +51,7 @@ func (r *restartRig) boot(t *testing.T) *engine.Backends {
 func (r *restartRig) claim(t *testing.T, back *engine.Backends, owner string) *coord.Lease {
 	t.Helper()
 	lease, refused, err := back.Coord.TryAcquire(t.Context(), r.seat,
-		coord.AcquireOptions{Owner: owner, TTL: time.Minute})
+		coord.AcquireOptions{Owner: owner, TTL: engine.StandInLeaseForTest})
 	if err != nil || lease == nil {
 		t.Fatalf("TryAcquire(%s) = %v, %q, %v", owner, lease, refused, err)
 	}
@@ -103,18 +103,15 @@ func (r *restartRig) answeredAfter(t *testing.T, run sandbox.PendingRun) *coord.
 	return after
 }
 
-// A SEAT'S FENCING EPOCH OUTLIVES A GRACEFUL RESTART ON LOCAL COORDINATION, and
-// so does every run the seat parked before it.
+// A SINGLE NODE'S FENCING EPOCHS OUTLIVE A GRACEFUL RESTART, and so does every
+// run a seat parked before it.
 //
-// The leases of a single node are an in-process table, and its fencing counter
-// used to be one too, so every boot minted epoch 1 while the fleet store kept
-// the runs the previous process had stamped with a later token. A seat that
-// had been re-claimed once in a process (a lapse, a re-placement) parked its
-// runs at epoch 2; after a graceful restart its new holder claimed at epoch 1
-// and was refused as OLDER than its own previous self on all of them: the
-// person's answer, given on the seat's control topic, was handed back on every
-// delivery until it was dead-lettered, and the run waited on its question for
-// ever.
+// The fleet store keeps the runs the previous process stamped with its token.
+// Were a token to start again with the process, the seat's new holder would be
+// refused as OLDER than its own previous self on all of them: the person's
+// answer, given on the seat's control topic, would be handed back on every
+// delivery until it was dead-lettered, and the run would wait on its question
+// for ever.
 func TestAnAnswerToARunParkedBeforeAGracefulRestartIsRecordedAfterIt(t *testing.T) {
 	t.Parallel()
 	r := newRestartRig(t)

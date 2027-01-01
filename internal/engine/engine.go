@@ -532,8 +532,7 @@ type RunnerInput struct {
 	// turn's work began ([Engine.taskLeftFor]); nil for a turn on no task of the tracker.
 	TaskLeft func(ctx context.Context) (*prompts.TaskLeft, error)
 
-	// Budget is the shared token counter this turn charges. Nil is the
-	// embedded single-node case, where no counter is shared with anyone.
+	// Budget is the shared token counter this turn charges; nil charges none.
 	Budget toolloop.BudgetMeter
 
 	// Fence stops the turn's tool loop the moment this node stops holding

@@ -176,7 +176,7 @@ const PANIC = {
     os: "linux",
     arch: "arm64",
   },
-  topology: { nodes: "2-3", stream: "embedded", coordination: "nats", sandbox: "container" },
+  topology: { nodes: "2-3", stream: "embedded", sandbox: "container" },
   occurrence: { count: 3, first_seen: "2026-11-06T07:00:00Z", last_seen: "2026-11-06T09:00:00Z" },
   frames: Array.from({ length: 5 }, (_, i) => ({
     function: "internal/agent/toolloop.(*dispatcher).execute.func1",

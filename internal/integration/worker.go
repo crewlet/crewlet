@@ -258,8 +258,8 @@ func (r Registration) ingress() Ingress {
 
 // DutyFunc claims the single-owner reconcile duty for one tick.
 //
-// Nil means "no fleet", which is the single-node case: there is nobody to be
-// a singleton among. That is NOT the same as a node whose roles exclude
+// Nil means "no fleet", as in an engine that a case builds: there is nobody to
+// be a singleton among. That is NOT the same as a node whose roles exclude
 // worker duties, which must refuse rather than assume ownership.
 type DutyFunc func(ctx context.Context) (bool, error)
 

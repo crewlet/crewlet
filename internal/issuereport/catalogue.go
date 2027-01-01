@@ -396,13 +396,12 @@ func CatalogueJSON() ([]byte, error) {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	err := enc.Encode(catalogueExport{Schema: SchemaVersion, Enums: map[string][]string{
-		"engine.os":             enumStrings(knownOS),
-		"engine.arch":           enumStrings(knownArch),
-		"harness.name":          enumStrings(knownHarnesses()),
-		"topology.nodes":        enumStrings(knownNodeBuckets),
-		"topology.stream":       enumStrings(knownStreams),
-		"topology.coordination": enumStrings(knownCoordination),
-		"topology.sandbox":      enumStrings(knownSandboxes),
+		"engine.os":        enumStrings(knownOS),
+		"engine.arch":      enumStrings(knownArch),
+		"harness.name":     enumStrings(knownHarnesses()),
+		"topology.nodes":   enumStrings(knownNodeBuckets),
+		"topology.stream":  enumStrings(knownStreams),
+		"topology.sandbox": enumStrings(knownSandboxes),
 	}, Patterns: map[string]string{
 		"engine.version":  versionShape().String(),
 		"engine.commit":   commitShape().String(),
