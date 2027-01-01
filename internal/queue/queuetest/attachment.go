@@ -609,7 +609,7 @@ func (s *suite) runFleet(t *testing.T) {
 			return len(backlog(a, "seat.gone", "grp")) == 1
 		})
 
-		deleted, err := b.DeleteSubscription(ctx, "seat.gone", "grp")
+		deleted, err := b.DeleteSubscription(ctx, "seat.gone", "grp", 0)
 		if err != nil || !deleted {
 			t.Fatalf("DeleteSubscription from a peer = (%v, %v), want (true, nil)", deleted, err)
 		}

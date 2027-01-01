@@ -19,7 +19,7 @@
 // the next attachment.
 //
 // The second thing that belongs here for the same reason is that every seat in
-// the COMPANY has a mailbox, whether or not this node will ever run it — the
+// the COMPANY has a mailbox, whether or not this node will ever run it: the
 // queue knows about subscriptions and nothing about seats, the seat host knows
 // about seats and nothing about subscriptions. See [Node.EnsureMailboxes],
 // which converges that rather than re-creating it.
@@ -33,13 +33,11 @@
 //
 // # Wakes
 //
-// A wake reaches a mailbox that is there, or is refused: every producer of a
-// seat's wake publishes through [Node.Wakes], which checks the seat's mailbox, inbox and priority lane
-// against an in-memory set first and refuses with [queue.ErrUnavailable]
-// otherwise. It backstops boot (every mailbox exists before a producer starts)
-// and apply ([Node.EnsureMailboxesFor] before parties are indexed). A producer
-// that spends something first (the scheduler's claim of a fire) asks
-// [Node.ConfirmMailbox] before it does.
+// A wake waits for its mailbox, so nothing that sends one asks whether the
+// mailbox is there: the broker keeps a letter until the seat's one group has
+// acked it, and a group made later starts at the oldest. One sent to a seat that
+// has left the company gets no reader; the retirement sweep finds it by the letter
+// and deletes it (internal/maintenance).
 //
 // # Drain
 //
@@ -407,10 +405,10 @@ func (n *Node) Owner() string { return n.cfg.Owner }
 
 // Start begins claiming seats and consuming their mail.
 //
-// The mailboxes come up BEFORE the claiming, and that ordering is the point —
-// see [Node.EnsureMailboxes]. The loop that keeps them converged starts AFTER
-// the host, because the first pass has already run here and a second one
-// racing the host's own first sweep would buy nothing.
+// THE MAILBOXES BEFORE THE CLAIMING: attaching a claimed seat makes a missing one
+// too, but without the record it is retired by ([Config.Mailboxes]). The loop that
+// keeps them converged starts AFTER the host, because the first pass has already
+// run here and a second one racing the host's own first sweep would buy nothing.
 func (n *Node) Start(ctx context.Context) error {
 	if err := n.cfg.Queue.Start(ctx); err != nil {
 		return fmt.Errorf("node: start queue: %w", err)

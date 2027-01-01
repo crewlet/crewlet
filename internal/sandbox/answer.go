@@ -255,8 +255,9 @@ func (c *Coordinator) deferAnswer(ctx context.Context, run PendingRun, trigger *
 // read from the store that just failed: none awaiting is [AnswerNotMine], the
 // error resolved here; one awaiting is [AnswerDeferred], since only WHICH row is
 // unknown. So is a reply for a held run ([Reply.heldOnly]), which that count leaves
-// out: its caller has just read one that waits on it. The budget is keyed by the SEAT ([lookupAnswerKey]), as no run was
-// read, so no window applies and the attempt ceiling is the whole bound.
+// out: its caller has just read one that waits on it. The budget is keyed by the
+// SEAT ([lookupAnswerKey]), as no run was read, so no window applies and the
+// attempt ceiling is the whole bound.
 func (c *Coordinator) answerLookupFailed(ctx context.Context, handle string,
 	reply Reply, cause error,
 ) (AnswerDisposition, error) {
