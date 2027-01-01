@@ -71,7 +71,7 @@ The checks read a stray like any other email, and its agent may answer it. **Tha
 
 ## What is turned away
 
-Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`. Crewlet's mail server itself stops reading some emails, and gives the reason without the `contact`: one over 25 MB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow.
+Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`. Crewlet's mail server itself stops reading some emails, and gives the reason without the `contact`: one over 25 MiB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow.
 
 | | Refused |
 |---|---|
@@ -536,7 +536,7 @@ A server whose disk has less than 1 GiB free takes no email: the other mail serv
 
 Of two large emails that one address brings at once the second may find no room. Its sender is told so once the text has been sent, and brings it again.
 
-Where the room is all taken, an email that is still coming in from the address or the network that takes the most gives way to one from where less is taken, and its sender is told to come again. So nobody keeps everybody else's email out by sending slowly.
+Where the room is all taken, an email that is still coming in from the address or the network that has taken the most of what it may gives way to one from where less of that is taken, and its sender is told to come again. So nobody keeps everybody else's email out by sending slowly.
 
 ## What is kept
 
