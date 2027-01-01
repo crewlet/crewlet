@@ -112,6 +112,7 @@ func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 	inNext := []statelog.EvictionRow{{NodeID: "node-b", By: "ops", At: stored(121),
 		From: uint64(statelog.Position{Stream: probeStream, Generation: 4, Seq: 31}.Packed())}}
 	next := statelog.ConsumedRecord{Generation: 4, Seq: 33, StoredAt: stored(123)}
+	nextGate := statelog.ConsumedRecord{Generation: 4, Seq: 31, StoredAt: stored(121)}
 	elsewhere, other, lastWord := stood(3, 9), stood(3, 5), stood(3, 1)
 	elsewhere.StreamCreatedAt, other.StoredAt, lastWord.SaidAt = reanchorCreated.Add(-time.Hour), stored(4), stored(1)
 	// brought is a reanchor's record of an eviction at 9, by whose instant that came after all that the rows below hold but the last.
@@ -173,6 +174,8 @@ func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 		"readmitted, and it read nothing between the two":              {lines: []gateLine{plain, names(stood(3, 8))}, to: 1, rows: readBack(9), held: held(8)},
 		"from a log deleted since, where it stood far further":         {lines: []gateLine{plain, names(thousandth)}, to: 1, rows: read(5), held: held(12), stands: true},
 		"from before a restore, at a number given out again":           {lines: []gateLine{plain, names(stood(3, 50))}, to: 1, rows: inNext, held: next, stands: true},
+		"from a log deleted since, and the rows end at a later one":    {lines: []gateLine{plain, names(thousandth)}, to: 1, rows: read(5), held: held(5), gave: true, stands: true},
+		"from before a restore, and the rows end at a later one":       {lines: []gateLine{plain, names(stood(3, 50))}, to: 1, rows: inNext, held: nextGate, gave: true, stands: true},
 		"brought along from before a restore":                          {lines: []gateLine{plain, brought}, to: 1, rows: inNext, held: next, stands: true},
 		"at the number of its readmission, another record":             {lines: []gateLine{plain, names(another)}, to: 1, rows: readBack(9), held: held(9), stands: true},
 		"at its readmission, on a clock that is behind":                {lines: []gateLine{plain, names(stood(3, 9))}, to: 1, rows: readBack(9), held: held(9), gave: true, stands: true},
