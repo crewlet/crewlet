@@ -33,7 +33,7 @@ func TestABrokerOpenedForARestoreFsyncsNoWrite(t *testing.T) {
 			return OpenCoordination(t.Context(), cfg)
 		}, true},
 		"a restore": {func(t *testing.T, cfg Config) (*Coordination, error) {
-			return OpenRestore(t.Context(), cfg)
+			return OpenRestore(t.Context(), cfg, nil)
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -62,7 +62,7 @@ func TestABrokerOpenedForARestoreFsyncsNoWrite(t *testing.T) {
 func TestASealSyncsTheStoppedBrokersStoreBeforeLettingItGo(t *testing.T) {
 	t.Parallel()
 	dir := brokertest.TempDir(t)
-	c, err := OpenRestore(t.Context(), Config{StoreDir: dir, StoreMaxBytes: brokertest.StoreMaxBytes})
+	c, err := OpenRestore(t.Context(), Config{StoreDir: dir, StoreMaxBytes: brokertest.StoreMaxBytes}, nil)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestASealedRestoreKeepsWhatItStored(t *testing.T) {
 	t.Parallel()
 	dir := brokertest.TempDir(t)
 	cfg := Config{StoreDir: dir, StoreMaxBytes: brokertest.StoreMaxBytes, SyncAlways: true}
-	c, err := OpenRestore(t.Context(), cfg)
+	c, err := OpenRestore(t.Context(), cfg, nil)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestABrokerThatDoesntStopHoldsUpNoCommand(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes}
-			c, err := OpenRestore(t.Context(), cfg)
+			c, err := OpenRestore(t.Context(), cfg, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -208,7 +208,7 @@ func TestABrokerThatDoesntStopHoldsUpNoCommand(t *testing.T) {
 			if err := ends(c, time.Millisecond); !errors.Is(err, ErrStillStopping) {
 				t.Errorf("a broker that hangs ends with %v, want ErrStillStopping", err)
 			}
-			if second, err := OpenRestore(t.Context(), cfg); err == nil {
+			if second, err := OpenRestore(t.Context(), cfg, nil); err == nil {
 				t.Error("its store is open to another one while it still runs")
 				second.Close()
 			}

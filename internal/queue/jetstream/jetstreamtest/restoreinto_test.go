@@ -24,7 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
-// A SERVER'S BACKUP GOES WHOLE INTO A CLUSTER, in the copies it has or as many as the restore says, whichever member takes each stream: the
+// A SERVER'S BACKUP GOES WHOLE INTO A CLUSTER, in one copy or in as many as the restore says, whichever member takes each stream: the
 // one that is asked learns only a moment after the answer that another one listens for what the backup holds. Asked from inside a member's
 // process, and with one copy each, every fifth stream met that moment, so this many meet it in all but one run of a thousand.
 //
@@ -69,7 +69,7 @@ func TestABackupIsRestoredIntoACluster(t *testing.T) {
 
 	brokers := restoreMembers(t, StartCluster(t, 3, js.Config{}))
 	into, api := brokers[1].Conn(), brokers[1].JetStream()
-	for _, given := range []int{0, copies} {
+	for _, given := range []int{1, copies} {
 		restored := 0
 		if _, err := whole.RestoreStreams(t.Context(), into, jsapi.Embedded(), given, backup.Onto{Servers: 3}, func(line string) {
 			stream, in := strings.CutPrefix(line, "restored stream ")
@@ -79,7 +79,7 @@ func TestABackupIsRestoredIntoACluster(t *testing.T) {
 			}
 			stream, _, _ = strings.Cut(stream, ":")
 			restored++
-			if given == 0 {
+			if given == 1 {
 				return
 			}
 			if restored%2 == 0 {
@@ -116,8 +116,8 @@ func TestABackupIsRestoredIntoACluster(t *testing.T) {
 			if holds := s.CachedInfo().State; holds.Msgs != records || holds.LastSeq != records {
 				t.Errorf("%s holds %d records and ends at %d, want the %d of the backup", name(i), holds.Msgs, holds.LastSeq, records)
 			}
-			if in := s.CachedInfo().Config.Replicas; in != max(given, 1) {
-				t.Errorf("%s is kept in %d copies, want %d", name(i), in, max(given, 1))
+			if in := s.CachedInfo().Config.Replicas; in != given {
+				t.Errorf("%s is kept in %d copies, want %d", name(i), in, given)
 			}
 			for r := range readers {
 				from, err := api.Consumer(t.Context(), name(i), reader(r).Durable)

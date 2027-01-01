@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,6 +17,8 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
@@ -201,6 +204,87 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 		} else if row.AckWithin != 0 {
 			t.Errorf("%s's row measures a clock: acknowledged within %v", row.NodeID, row.AckWithin)
 		}
+	}
+}
+
+// A RESTORED REGISTER FORGETS A NODE THAT THE RESTORE LEAVES OUT: its row, also one that can't be read, its newest backup and its capture stamp.
+// WHAT SOMEBODY SAID STAYS, which is its removal and an acknowledged backup, and so does all of the others. Whoever leaves them out is asked about
+// the nodes alone, and hears which of them hold data. AND NOBODY IS AWAY, whatever each was doing as the register was copied: one that is there
+// says it again.
+//
+// Mutations: leave one of the three; leave what doesn't decode; take the removal, or the acknowledgement; forget everybody; call every node one
+// with data; leave who was away.
+func TestARestoredRegisterForgetsTheNodesLeftOut(t *testing.T) {
+	t.Parallel()
+	ctx, store, clock := t.Context(), openFleet(t, embeddedNATS(t)), fleettime.New(time.Now, nil)
+	must := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	backs := func(owner string) {
+		t.Helper()
+		must("a backup of "+owner, store.PutBackupPoint(ctx, coord.BackupPoint{Owner: owner, At: clock.Proved(), Verified: true,
+			Streams: map[string]coord.Position{"CREWLET_IAM_LOG": {Stream: "CREWLET_IAM_LOG", Seq: 3}}}))
+	}
+	var away coord.NodesAway
+	for _, node := range []string{"stays", "gone", "no-data"} {
+		away.Nodes = append(away.Nodes, coord.NodeAway{Node: node, Boot: node + ":1", Reason: coord.AwayDrain, State: coord.AwayDrained,
+			Since: time.Now().UTC(), Until: clock.DeadlineIn(time.Hour)})
+		must("the capture stamp of "+node, store.PutCaptureStamp(ctx, coord.CaptureStampRecord{NodeID: node, CaptureStampVersion: 1}))
+		if node == "no-data" {
+			continue
+		}
+		must("the row of "+node, store.PutPositions(ctx, coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{"iam": {Seq: 3}}}))
+		backs(node)
+	}
+	backs(coord.OperatorBackupOwner)
+	_, err := store.positions.Put(ctx, coord.PositionKey("damaged"), []byte("{"))
+	must("a row that doesn't decode", err)
+	if _, ok, err := store.SetNodesAway(ctx, away); err != nil || !ok {
+		t.Fatalf("SetNodesAway = (%v, %v)", ok, err)
+	}
+	if _, ok, err := store.SetNodeRemoval(ctx, coord.NodeRemoval{Node: "gone", By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1",
+		At: time.Now().UTC(), OpID: "node-remove-1", Step: coord.RemovalMoves, Since: clock.Started()}); err != nil || !ok {
+		t.Fatalf("SetNodeRemoval = (%v, %v)", ok, err)
+	}
+
+	asked := map[string]bool{}
+	must("forget every node with data but one", store.ForgetNodes(ctx, func(node string, data bool) bool {
+		asked[node] = true
+		return data && node != "stays"
+	}))
+	if of := slices.Sorted(maps.Keys(asked)); !slices.Equal(of, []string{"damaged", "gone", "no-data", "stays"}) {
+		t.Errorf("it is asked about %q, want the nodes and nobody else", of)
+	}
+	is, err := store.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, CaptureStamps: true, Removals: true})
+	must("read what is left", err)
+	var stamps []string
+	for _, stamp := range is.CaptureStamps {
+		stamps = append(stamps, stamp.NodeID)
+	}
+	if slices.Sort(stamps); len(is.Positions) != 1 || is.Positions[0].NodeID != "stays" || !slices.Equal(stamps, []string{"no-data", "stays"}) {
+		t.Errorf("the register holds the rows %+v and the stamps of %q, want the row of the node that stays, and its stamp and that of the one "+
+			"without data", is.Positions, stamps)
+	}
+	if len(is.Removals) != 1 || is.Removals[0].Node != "gone" {
+		t.Errorf("the removals are %+v, want the one that somebody asked for", is.Removals)
+	}
+	points, err := store.BackupPoints(ctx)
+	must("read the backups", err)
+	var owners []string
+	for _, p := range points {
+		owners = append(owners, p.Owner)
+	}
+	if slices.Sort(owners); !slices.Equal(owners, []string{coord.OperatorBackupOwner, "stays"}) {
+		t.Errorf("the backups are %q's, want the node's that stays and the acknowledged one", owners)
+	}
+	if is, err := store.NodesAway(ctx); err != nil || len(is.Nodes) > 0 {
+		t.Errorf("the nodes away are %+v (%v), want none", is.Nodes, err)
+	}
+	if _, ok, err := store.SetNodesAway(ctx, coord.NodesAway{Nodes: away.Nodes[:1]}); err != nil || !ok {
+		t.Errorf("a node that is away can't say so again: (%v, %v)", ok, err)
 	}
 }
 

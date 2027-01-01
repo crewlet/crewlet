@@ -305,12 +305,11 @@ Never run both: they are the same company twice.
 
 1. Set up [the server or cluster](deployment.md#an-external-nats-server).
 2. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
-   set `coordination.type: embedded-kv`, and give the node a new `store.path`.
+   set `coordination.type: embedded-kv`, and give the node a new `store.path`. For a
+   cluster, set `stream.replicas: 3` too: each stream has its copies from the start.
 3. [Restore the backup](backup.md#restoring) on that node and start it.
 4. Start the other nodes, each with an id of its own, an empty database and the
-   same `secrets.keys`. They take the company from the first.
-5. On a cluster, `crewlet fleet set stream.replicas=3 -wait` gives each stream
-   [its copies](node-settings.md#settings-of-the-whole-fleet).
+   same `secrets.keys` and `stream.replicas`. They take the company from the first.
 
 **Changing `stream.type` alone doesn't move the company either.** The streams stay
 in `stream.store_dir`, and the external server has none of them.
@@ -396,6 +395,10 @@ gets a vote and copies five minutes after it was taken out, at the earliest.
 On the dashboard the **Broker members** panel (**Settings › Nodes**) offers
 **Remove the node** for a dead member, and **Remove from the group** for one that
 no node can be named for.
+
+**Where too few are left for a majority and none comes back**, the company goes on
+[on the last one alone](#from-one-node-to-several), or from its backup, for which [one
+server is enough](backup.md#restoring-a-fleet-onto-one-server).
 
 ## Node roles
 
