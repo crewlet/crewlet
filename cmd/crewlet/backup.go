@@ -21,8 +21,8 @@ import (
 // It talks to a NODE, not to files: the store is two files locked exclusively
 // by the engine (the driver supports no second process, and copying one alone
 // loses its -wal), and the stream estate (mailboxes, leases, ledgers, sealed
-// credentials) runs on a broker embedded in the engine that binds NO SOCKET on
-// the default topology. So the process that reaches both takes the copy. The
+// credentials) runs on the default topology on a broker embedded in the engine,
+// its ONLY CLIENT. So the process that reaches both takes the copy. The
 // destination is a path on the ENGINE'S host: nothing is downloaded.
 func runBackup(environ config.Source, args []string, stdout, stderr io.Writer) error {
 	var dir *string

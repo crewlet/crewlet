@@ -2227,10 +2227,10 @@ func TestTheConfigWriterIsInstalledOutsideTheHTTPSurface(t *testing.T) {
 // TestEveryNilMeansTrustOptionIsWiredAtTheOneAPICall.
 //
 // [api.Options] has fields whose nil is a REAL configuration, not a missing
-// wire: the API serves with "nothing to gate on". `Estate` is one (nil is
-// honest for a company on no service of the engine's own). An option the binary forgets to
-// pass compiles, boots and serves with no runtime symptom, because the
-// absence IS the permissive answer.
+// wire. `Estate` is one: nil is honest for a company on no service of the
+// engine's own, and the API serves with nothing to gate on. `FleetLinks` is
+// another: nil is a company whose nodes share an external NATS. An option the
+// binary forgets to pass compiles, boots and is served as that.
 //
 // A SOURCE ASSERTION like [TestTheConfigWriterIsInstalledOutsideTheHTTPSurface]:
 // nothing at runtime tells "deliberately nil" from "nobody wired it". A new
@@ -2276,13 +2276,15 @@ func TestEveryNilMeansTrustOptionIsWiredAtTheOneAPICall(t *testing.T) {
 			"the binary serves from, and several would let a second call skip "+
 			"what the first passes", calls)
 	}
-	for _, field := range []string{"Estate"} {
+	for field, means := range map[string]string{
+		"Estate":     "there is nothing to gate on",
+		"FleetLinks": "the company's nodes share an external NATS",
+	} {
 		if !passed[field] {
 			t.Errorf("api.Options.%s is not passed at main.go's api.New call. "+
-				"Its nil means \"nothing to gate on\", so an unwired one serves "+
-				"confidently out of whatever state this node happens to hold — "+
-				"there is no symptom to notice and nothing else checks it",
-				field)
+				"Its nil means that %s, and an unwired one is served as just "+
+				"that: there is no symptom to notice and nothing else checks it",
+				field, means)
 		}
 	}
 }

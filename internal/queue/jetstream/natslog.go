@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -32,6 +33,8 @@ type natsLogger struct {
 	death *Death
 	// removed is set once the server says that the others took it out ([embeddedServer.takenOut]).
 	removed *atomic.Bool
+	// names puts the address of a member's API where the server names what it was given for it ([memberAddresses]).
+	names *strings.Replacer
 }
 
 // newNATSLogger builds the bridge, BOUND TO THE MEMBER IT SPEAKS FOR. It takes
@@ -42,8 +45,20 @@ type natsLogger struct {
 // fleet test's members), and the question about a fleet that did not form is
 // WHICH MEMBER said "has NO quorum". Empty is rendered, not omitted: a blank
 // says "one member" (solo), a missing attribute "this build does not report it".
-func newNATSLogger(serverName string, death *Death, removed *atomic.Bool) natsLogger {
-	return natsLogger{log: logging.Get("queue.nats.server").With("server", serverName), death: death, removed: removed}
+func newNATSLogger(cfg Config, death *Death, removed *atomic.Bool) natsLogger {
+	var names []string
+	// A list that can't be read starts no server ([embeddedOptions]).
+	members, _ := memberAddresses(cfg.LeafURLs)
+	// FROM THE LIST'S END: what stands for its twelfth begins with what stands for its first.
+	for _, m := range slices.Backward(members) {
+		if m.api != "" {
+			names = append(names, m.dial.Host, m.api)
+		}
+	}
+	return natsLogger{
+		log:   logging.Get("queue.nats.server").With("server", cfg.ServerName),
+		death: death, removed: removed, names: strings.NewReplacer(names...),
+	}
 }
 
 // Every line is event `nats_server` with nats-server's sentence under
@@ -55,7 +70,7 @@ func (l natsLogger) emit(level slog.Level, format string, v ...any) {
 	if !l.log.Enabled(context.Background(), level) {
 		return
 	}
-	l.log.Log(context.Background(), level, "nats_server", "detail", fmt.Sprintf(format, v...))
+	l.log.Log(context.Background(), level, "nats_server", "detail", l.names.Replace(fmt.Sprintf(format, v...)))
 }
 
 func (l natsLogger) Noticef(format string, v ...any) { l.emit(slog.LevelDebug, format, v...) }

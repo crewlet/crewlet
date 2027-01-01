@@ -535,6 +535,8 @@ func (a *brokerAuth) logKeys(listeners string) {
 
 // openListeners names the listeners a started broker opened, with the address
 // each is on, for its broker_keys line: "none" for a broker that opened none.
+// The client listener is always on loopback, and a leaf listener is there where
+// only the node's own API leads to it ([Config.LeavesOverAPI]).
 func openListeners(ns *server.Server, routing, servesLeaves bool) string {
 	var out []string
 	if routing {
@@ -544,8 +546,11 @@ func openListeners(ns *server.Server, routing, servesLeaves bool) string {
 	}
 	if servesLeaves {
 		if varz, err := ns.Varz(nil); err == nil && varz.LeafNode.Port > 0 {
-			out = append(out, fmt.Sprintf("leaf %s",
-				net.JoinHostPort(varz.LeafNode.Host, fmt.Sprint(varz.LeafNode.Port))))
+			leaves := "leaf " + net.JoinHostPort(varz.LeafNode.Host, fmt.Sprint(varz.LeafNode.Port))
+			if ip := net.ParseIP(varz.LeafNode.Host); ip != nil && ip.IsLoopback() {
+				leaves += " (this host only)"
+			}
+			out = append(out, leaves)
 		}
 	}
 	if addr := ns.Addr(); addr != nil {
