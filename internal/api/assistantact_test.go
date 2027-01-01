@@ -228,10 +228,11 @@ func TestARefusedAssistedWriteTellsTheModelAndNeverTheAnswer(t *testing.T) {
 	if err != nil || resp.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("a create with no title answered %d %s, %v", resp.Status, resp.Body, err)
 	}
-	if !strings.Contains(resp.ModelDetail, "needs a `title`") {
+	const sentence = "needs a title: one line saying what the work is"
+	if !strings.Contains(resp.ModelDetail, sentence) {
 		t.Errorf("the model was told %q, want the tool's own sentence", resp.ModelDetail)
 	}
-	if strings.Contains(string(resp.Body), "`title`") ||
+	if strings.Contains(string(resp.Body), sentence) ||
 		!strings.Contains(string(resp.Body), caveat.TitleMissing().Person()) {
 		t.Errorf("the answer is %s, want the person's words and never the model's", resp.Body)
 	}
@@ -245,8 +246,8 @@ func TestARefusedAssistedWriteTellsTheModelAndNeverTheAnswer(t *testing.T) {
 	browser.Header.Set(opkey.Header, uuid.Must(uuid.NewV7()).String())
 	rec := httptest.NewRecorder()
 	fx.app.ServeHTTP(rec, browser)
-	if rec.Code != http.StatusUnprocessableEntity || strings.Contains(rec.Body.String(), "`title`") ||
-		strings.Contains(rec.Body.String(), worklet.CreateWorkItemTool+" needs") {
+	if rec.Code != http.StatusUnprocessableEntity || strings.Contains(rec.Body.String(), sentence) ||
+		strings.Contains(rec.Body.String(), worklet.CreateWorkItemTool+" refused") {
 		t.Errorf("the browser's refusal answered %d %s", rec.Code, rec.Body)
 	}
 }
