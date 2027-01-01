@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -83,16 +84,14 @@ func TestWhatAStreamIsSetToIsAMembersWordOnlyWhereNobodyLeads(t *testing.T) {
 // answers has nc answer every request on subject with all that give says.
 func answers(t *testing.T, nc *nats.Conn, subject string, give func() []any) {
 	t.Helper()
-	if _, err := nc.Subscribe(subject, func(m *nats.Msg) {
+	jsapitest.Handle(t, nc, subject, func(m *nats.Msg) {
 		for _, answer := range give() {
 			body, err := json.Marshal(answer)
 			if err := errors.Join(err, m.Respond(body)); err != nil {
 				t.Errorf("answer on %s: %v", m.Subject, err)
 			}
 		}
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 }
 
 // AN ANSWER GOES BEFORE A MEMBER'S WORD, also one that comes just as the member's time is over: that

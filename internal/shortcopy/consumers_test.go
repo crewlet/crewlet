@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
@@ -332,17 +333,21 @@ func TestALeadThatWentIsNotCalledKept(t *testing.T) {
 	}
 	t.Cleanup(conn.Close)
 	refusal := make(chan *server.ApiError, 1)
-	if _, err := conn.Subscribe("$JS.API.STREAM.LEADER.STEPDOWN.S", func(m *nats.Msg) {
-		body, err := json.Marshal(server.JSApiStreamLeaderStepDownResponse{ApiResponse: server.ApiResponse{Error: <-refusal}})
+	jsapitest.Handle(t, conn, "$JS.API.STREAM.LEADER.STEPDOWN.S", func(m *nats.Msg) {
+		var with *server.ApiError
+		select {
+		case with = <-refusal:
+		case <-t.Context().Done(): // A request more than there are cases.
+			return
+		}
+		body, err := json.Marshal(server.JSApiStreamLeaderStepDownResponse{ApiResponse: server.ApiResponse{Error: with}})
 		if err != nil {
 			t.Error(err)
 		}
 		if err := m.Respond(body); err != nil {
 			t.Error(err)
 		}
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	for name, c := range map[string]struct {
 		refusal *server.ApiError
 		leads   bool

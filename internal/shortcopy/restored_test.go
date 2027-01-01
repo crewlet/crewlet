@@ -12,6 +12,8 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 )
 
 // WHAT A RESTORE PUT IN IS WHAT EVERY COPY IS HELD TO, by its own server's count: neither do copies vouch for one another that all lost the same,
@@ -282,12 +284,18 @@ func TestAServersWordCountsForOneLook(t *testing.T) {
 		body  []byte
 	}
 	var late []word // What was said to the look before, which reaches it once it is over.
-	if _, err := answers.Subscribe(fmt.Sprintf(countsAsked, everyServer), func(m *nats.Msg) {
+	jsapitest.Handle(t, answers, fmt.Sprintf(countsAsked, everyServer), func(m *nats.Msg) {
 		var question server.JSzOptions
 		if err := json.Unmarshal(m.Data, &question); err != nil || !question.Consumer || !question.Config || !question.RaftGroups {
 			t.Errorf("a server is asked %s (%v), want its copies, their settings, groups and readers", m.Data, err)
 		}
-		said, before := <-rounds, late
+		var said []answer
+		select {
+		case said = <-rounds:
+		case <-t.Context().Done(): // A question more than there are looks.
+			return
+		}
+		before := late
 		late = nil
 		for _, a := range said {
 			c := held(a.member, a.msgs, 1, a.msgs)
@@ -312,9 +320,7 @@ func TestAServersWordCountsForOneLook(t *testing.T) {
 				t.Error(err)
 			}
 		}
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	if err := answers.Flush(); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +370,7 @@ func TestWhoHoldsNothingSaysSoItself(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Subscribe(fmt.Sprintf(countsAsked, everyServer), func(m *nats.Msg) {
+	jsapitest.Handle(t, conn, fmt.Sprintf(countsAsked, everyServer), func(m *nats.Msg) {
 		for name, info := range map[string]*server.JSInfo{"holds": its, "waits": {Disabled: true}, "c": {}, "b": {}} {
 			body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: name}, Data: info})
 			if err == nil {
@@ -374,9 +380,7 @@ func TestWhoHoldsNothingSaysSoItself(t *testing.T) {
 				t.Error(err)
 			}
 		}
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	ctx, end := context.WithTimeout(t.Context(), 5*time.Second) // One of the five says nothing, and the others have long answered by then.
 	defer end()
 	if names, err := Without(ctx, conn, "S", 5); err != nil || !slices.Equal(names, []string{"b", "c"}) {
@@ -461,16 +465,14 @@ func TestALookWaitsForASlowServer(t *testing.T) {
 				}
 			}
 			var asked []string
-			if _, err := conn.Subscribe(fmt.Sprintf(countsAsked, everyServer), func(m *nats.Msg) {
+			jsapitest.Handle(t, conn, fmt.Sprintf(countsAsked, everyServer), func(m *nats.Msg) {
 				asked = append(asked, m.Reply)
 				answer(m.Reply, "a", tc.others)
 				answer(m.Reply, "b", tc.others)
 				if inbox, holds := tc.says(asked); inbox != "" {
 					answer(inbox, "c", holds)
 				}
-			}); err != nil {
-				t.Fatal(err)
-			}
+			})
 			ctx, end := context.WithTimeout(t.Context(), time.Minute)
 			defer end()
 			if err := tc.look(ctx, conn); err != nil {

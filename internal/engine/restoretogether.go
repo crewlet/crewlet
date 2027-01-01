@@ -828,7 +828,7 @@ type (
 
 // serveRestore does what the server with the backup asks of this one, which is as is says, until a restore is over: the broker that has
 // everything of it, and which it was. The broker with an error too, never nil: [errRestoreOver] where this server was started again in the
-// middle of the one that is over.
+// middle of the one that is over. NOBODY IS ANSWERED OVER A BROKER THAT IS CLOSED, nor over the one that it gives back.
 func serveRestore(ctx context.Context, is restoreServer, open servingBrokers, progress backup.Progress) (servingBroker, string, error) {
 	var broker servingBroker = (*jetstream.Coordination)(nil)
 	change := func(to func(context.Context) (servingBroker, error)) error {
@@ -847,12 +847,14 @@ func serveRestore(ctx context.Context, is restoreServer, open servingBrokers, pr
 	if err := change(open.waits); err != nil {
 		return broker, "", err
 	}
+	var answers *restoreAnswering
+	defer func() { answers.end() }()
 	look := time.NewTicker(restoreOverEvery)
 	defer look.Stop()
 	for {
 		asked := make(chan restoreAsk, 1)
-		still, err := answerRestore(broker, is, asked)
-		if err != nil {
+		var err error
+		if answers, err = answerRestore(broker, is, asked); err != nil {
 			return broker, "", err
 		}
 		var ask restoreAsk
@@ -871,9 +873,9 @@ func serveRestore(ctx context.Context, is restoreServer, open servingBrokers, pr
 					return broker, is.Began, errRestoreOver
 				}
 				// IT SAYS SO ONCE MORE to the server with the backup, which may be asking still.
-				_ = still.Unsubscribe()
+				answers.end()
 				is.Done = true
-				if _, err = answerRestore(broker, is, asked); err != nil {
+				if answers, err = answerRestore(broker, is, asked); err != nil {
 					return broker, "", err
 				}
 				select {
@@ -884,12 +886,12 @@ func serveRestore(ctx context.Context, is restoreServer, open servingBrokers, pr
 				return broker, is.Restore, nil
 			}
 		}
+		answers.end() // What it says from here on is another thing.
 		var says string
 		switch ask.Want {
 		case wantDone:
 			return broker, ask.Restore, nil
 		case wantStop:
-			_ = still.Unsubscribe() // What it says from here on is another thing.
 			if is.Restore != "" {
 				progress.Say("an earlier restore was broken off, starting empty for the new one")
 				err = change(open.waits)
@@ -923,11 +925,39 @@ func (is restoreServer) takes(ask restoreAsk) bool {
 	return false
 }
 
-// answerRestore answers over broker as is, which is this subscription's alone from here on, and passes on to asked what this server is to
-// do ([restoreServer.takes]). THE END IS ANSWERED FIRST, since the server stops with it.
-func answerRestore(broker storingBroker, is restoreServer, asked chan<- restoreAsk) (*nats.Subscription, error) {
-	conn := broker.Conn()
-	sub, err := conn.Subscribe(restoreSubject, func(msg *nats.Msg) {
+// restoreAnswering is what a server answers the one with the backup, until its end. Nil answers nobody.
+type restoreAnswering struct {
+	sub  *nats.Subscription
+	turn chan struct{} // holds one while nobody is being answered, and is closed once nobody is any more
+}
+
+// one answers somebody by what answer does, unless the answering is over.
+func (a *restoreAnswering) one(answer func()) {
+	if _, goesOn := <-a.turn; !goesOn {
+		return
+	}
+	defer func() { a.turn <- struct{}{} }()
+	answer()
+}
+
+// end ends it, ONCE WHOEVER IS BEING ANSWERED HAS BEEN: an answer reads the broker, which may be closed right after this, and one that is
+// being given goes on past the end of its subscription.
+func (a *restoreAnswering) end() {
+	if a == nil {
+		return
+	}
+	_ = a.sub.Unsubscribe() // One that fails is of a connection that is closed.
+	if _, goesOn := <-a.turn; goesOn {
+		close(a.turn)
+	}
+}
+
+// answerRestore answers over broker as is, which is this answering's alone from here on, and passes on to asked what this server is to
+// do ([restoreServer.takes]). THE END IS ANSWERED FIRST, since the server stops with it. Whoever calls it ends it, before the broker is closed.
+func answerRestore(broker storingBroker, is restoreServer, asked chan<- restoreAsk) (*restoreAnswering, error) {
+	conn, a := broker.Conn(), &restoreAnswering{turn: make(chan struct{}, 1)}
+	a.turn <- struct{}{}
+	answer := func(msg *nats.Msg) {
 		var ask restoreAsk
 		if json.Unmarshal(msg.Data, &ask) != nil {
 			return
@@ -947,14 +977,16 @@ func answerRestore(broker storingBroker, is restoreServer, asked chan<- restoreA
 		case takes:
 			tell(asked, ask)
 		}
-	})
-	if err == nil {
+	}
+	var err error
+	if a.sub, err = conn.Subscribe(restoreSubject, func(msg *nats.Msg) { a.one(func() { answer(msg) }) }); err == nil {
 		err = conn.Flush()
 	}
 	if err != nil {
+		a.end()
 		return nil, fmt.Errorf("engine: answer the server with the backup: %w", err)
 	}
-	return sub, nil
+	return a, nil
 }
 
 // tell says ask on to, which has room for one, once.
