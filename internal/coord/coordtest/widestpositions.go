@@ -200,7 +200,7 @@ func WidestPositionsRecords() []PositionsWidest {
 		}})
 
 	widest := fleettime.New(func() time.Time { return widestAt }, nil)
-	join := coord.NodeJoin{ID: "zzzzzzzz", Sealed: plain(coord.MaxJoinSealedBytes), By: actor, ByKind: iam.ActorOperator,
+	join := coord.NodeJoin{ID: "zzzzzzzz", By: actor, ByKind: iam.ActorOperator,
 		OperatorID: credential, At: widestAt, Step: nodejoin.Approved, Until: widest.DeadlineIn(0), AskedAt: widest.Started(),
 		Key: make([]byte, nodejoin.PublicKeyBytes), From: plain(coord.MaxJoinFromBytes), Node: plain(coord.MaxNodeIDBytes),
 		// A machine's words are checked for what they show, and JSON escapes some of that too.
