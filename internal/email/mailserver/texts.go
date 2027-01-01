@@ -223,9 +223,12 @@ func (all *texts) fits(t *text, more, disk int64) (give []*text, err error) {
 	}
 	count(t.from, more)
 	for i, block := range t.from {
-		if of[block] > halves[i]*all.each/2 {
-			return nil, fmt.Errorf("%w: those from one network may take %d MiB of the disk, and from one address half of that",
-				ErrNoRoom, all.each>>20)
+		if may := halves[i] * all.each / 2; of[block] > may {
+			whose := "one address"
+			if !block.IsSingleIP() {
+				whose = fmt.Sprintf("one /%d", block.Bits())
+			}
+			return nil, fmt.Errorf("%w: those from %s may take %d MiB of the disk", ErrNoRoom, whose, may>>20)
 		}
 	}
 	full := fmt.Errorf("%w: all of them together may take %d MiB of the disk", ErrNoRoom, all.most>>20)

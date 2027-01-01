@@ -529,6 +529,7 @@ In a file without a name, beside the engine's store. It is gone once the email i
 | One email | 25 MiB |
 | Emails of one address | 25 MiB, and 50 MiB for one that [the server knows](#how-much-at-once) |
 | Emails of one [network](#how-much-at-once) | 50 MiB |
+| Emails of one /48 of IPv6, and of one /32 | 100 MiB, and 150 MiB |
 | All of them | 300 MiB |
 
 A server whose disk has less than 1 GiB free takes no email: the other mail server is told to come again before it sends one, and the log says `email_no_room`.

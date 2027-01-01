@@ -104,6 +104,50 @@ func TestStrangersCannotFillTheDisk(t *testing.T) {
 	}
 }
 
+// THE ERROR SAYS WHOSE BOUND IT IS AND HOW MUCH THAT IS, since the log has it: an address has one, one that is known
+// has another, and so has each block around it.
+//
+// Mutation, red: say of each what holds for a network.
+func TestTheErrorSaysWhoseRoomIsTaken(t *testing.T) {
+	for want, is := range map[string]struct {
+		texts int    // of the longest there are
+		from  string // the number of the text goes in for the %
+		known bool
+	}{
+		"one address may take 25 MiB": {1, "93.184.1.1", false},
+		"one /24 may take 50 MiB":     {2, "93.184.1.%d", false},
+		"one address may take 50 MiB": {2, "93.184.1.1", true},
+		"one /64 may take 50 MiB":     {2, "2606:4700:0:1::%d", false},
+		"one /48 may take 100 MiB":    {4, "2606:4700:0:%d::1", false},
+		"one /32 may take 150 MiB":    {6, "2606:4700:%d::1", false},
+	} {
+		s := keeping(t)
+		text := func(n int) *text {
+			from := is.from
+			if strings.Contains(from, "%") {
+				from = fmt.Sprintf(from, n)
+			}
+			in := email.NetworkOf(netip.MustParseAddr(from))
+			if is.known {
+				in = in.Alone()
+			}
+			one, err := s.texts.begin(in)
+			if err != nil {
+				t.Fatalf("premise: text %d finds no room before %s: %v", n, want, err)
+			}
+			t.Cleanup(func() { _ = one.file.Close() })
+			return one
+		}
+		last := text(is.texts + 1)
+		for n := range is.texts {
+			text(1 + n).size = mailread.MaxMessage
+		}
+		if err := s.texts.grow(last, 1); !errors.Is(err, ErrNoRoom) || !strings.HasSuffix(err.Error(), ": those from "+want+" of the disk") {
+			t.Errorf("behind %d of the longest from %s one more comes to %v, want that those from %s", is.texts, is.from, err, want)
+		}
+	}
+}
+
 // ALSO WHERE MANY COME AT ONCE: each has its room before it is written.
 func TestManyAtOnceHaveNoMoreRoom(t *testing.T) {
 	s := keeping(t)

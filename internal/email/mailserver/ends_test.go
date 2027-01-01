@@ -155,8 +155,10 @@ func TestThePageHasTheLimits(t *testing.T) {
 		fmt.Sprintf("| Emails worked on at the same time | %d |\n| Memory to open an email | %d MiB |\n| Memory to deliver one | %d MiB |\n| Processor time for either | %d seconds |\n"+
 			"| Memory to take emails in, for all at once | %d MiB |\n", atOnce, open.memory>>20, deliver.memory>>20, open.cpu/time.Second, limits[JobTalk].memory>>20),
 		fmt.Sprintf("| One email | %d MiB |\n| Emails of one address | %d MiB, and %d MiB for one that [the server knows](#how-much-at-once) |\n"+
-			"| Emails of one [network](#how-much-at-once) | %d MiB |\n| All of them | %d MiB |\n\nA server whose disk has less than %d GiB free takes no email",
-			smtptalk.MaxMessage>>20, halves[email.Host]*textsOfNetwork/2>>20, halves[email.Near]*textsOfNetwork/2>>20, textsOfNetwork>>20, mostTexts>>20, staysFree>>30),
+			"| Emails of one [network](#how-much-at-once) | %d MiB |\n| Emails of one /48 of IPv6, and of one /32 | %d MiB, and %d MiB |\n| All of them | %d MiB |\n\n"+
+			"A server whose disk has less than %d GiB free takes no email",
+			smtptalk.MaxMessage>>20, halves[email.Host]*textsOfNetwork/2>>20, halves[email.Near]*textsOfNetwork/2>>20, textsOfNetwork>>20,
+			halves[email.Wide]*textsOfNetwork/2>>20, halves[email.Far]*textsOfNetwork/2>>20, mostTexts>>20, staysFree>>30),
 	} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("the page has another table than\n%s", want)
