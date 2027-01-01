@@ -10214,7 +10214,7 @@ The group counts each voter by its raft **peer id**, derived from the server's n
 }
 ```
 
-`active` is nanoseconds since the answering member last heard from the peer. The finding kinds:
+`active` is nanoseconds since the group's leader last heard from the peer, `null` where the member that answers can't know: only the group's leader hears the others, and only since it leads. The finding kinds:
 
 | `kind` | Means |
 |---|---|

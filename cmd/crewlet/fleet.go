@@ -133,13 +133,13 @@ type brokerGroupView struct {
 	Peers   []struct {
 		// Name is empty for a voter the answering member cannot name,
 		// which Peer still identifies.
-		Name    string        `json:"name"`
-		Peer    string        `json:"peer"`
-		Self    bool          `json:"self"`
-		Leader  bool          `json:"leader"`
-		Current bool          `json:"current"`
-		Offline bool          `json:"offline"`
-		Active  time.Duration `json:"active"`
+		Name    string         `json:"name"`
+		Peer    string         `json:"peer"`
+		Self    bool           `json:"self"`
+		Leader  bool           `json:"leader"`
+		Current bool           `json:"current"`
+		Offline bool           `json:"offline"`
+		Active  *time.Duration `json:"active"`
 	} `json:"peers"`
 }
 
@@ -321,6 +321,9 @@ func voterState(g *brokerGroupView, i int) string {
 	case p.Self, p.Current:
 		return "current"
 	case p.Offline:
+		if p.Active == nil { // Only the group's leader hears the others, and has to have since it leads.
+			return "offline"
+		}
 		return "offline, last heard " + shortDuration(p.Active.Round(time.Second)) + " ago"
 	default:
 		return "behind"

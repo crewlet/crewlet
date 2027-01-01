@@ -2171,7 +2171,7 @@ The fleet broker's membership. Two records say who its members are: every node a
 
 ### `crewlet fleet broker list`
 
-It answers **does the broker still count a member I have lost?** One row per live node: what it advertises, its roles, how the group counts it (`leader`, `current`, `offline, last heard 5m ago`, or `-` for a non-voter) and its **peer id** where it is a voter. Then one row per voter no live node is, and under the table every disagreement in words.
+It answers **does the broker still count a member I have lost?** One row per live node: what it advertises, its roles, how the group counts it (`leader`, `current`, `offline, last heard 5m ago`, or `-` for a non-voter; the time only where the member that answers leads the group) and its **peer id** where it is a voter. Then one row per voter no live node is, and under the table every disagreement in words.
 
 Voters are counted by raft peer id, derived from the node id. A member hears another's name only from that server, so a voter whose survivors restarted since it died is listed as `(name unknown)` by peer id alone; a voter is matched to its node by peer id, never by a name the answering member heard.
 

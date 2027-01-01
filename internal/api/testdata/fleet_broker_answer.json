@@ -68,7 +68,7 @@
         "self": true,
         "leader": true,
         "current": true,
-        "active": 0
+        "active": null
       },
       {
         "name": "node-b",

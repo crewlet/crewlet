@@ -50,8 +50,9 @@ export interface MetaPeer {
   leader?: boolean;
   current: boolean;
   offline?: boolean;
-  /** Nanoseconds since the answering member last heard from it. */
-  active: number;
+  /** Nanoseconds since the group's leader last heard from it, null where the member that
+   *  answers can't know: only the leader hears the others, and only since it leads. */
+  active: number | null;
 }
 
 /** The metadata group as one member reports it. */

@@ -140,8 +140,9 @@ type MetaPeer struct {
 	Current bool `json:"current"`
 	// Offline is a peer not seen recently.
 	Offline bool `json:"offline,omitempty"`
-	// Active is how long since this broker last heard from the peer.
-	Active time.Duration `json:"active"`
+	// Active is how long since the group's leader last heard from the peer, NIL WHERE THE MEMBER THAT ANSWERS CAN'T KNOW: the voters answer
+	// the leader alone, so any other member has no such time, nor has a leader that hasn't heard the peer since it leads.
+	Active *time.Duration `json:"active"`
 }
 
 // MetaGroup is the metadata group as one member reports it.
@@ -233,6 +234,10 @@ func metaGroupOf(meta *server.MetaClusterInfo, selfName, selfPeer string) MetaGr
 			name = ""
 		}
 		self := p.Peer == selfPeer
+		var active *time.Duration
+		if meta.Peer == selfPeer && p.Active > 0 { // The server's own 0 is a peer that it hasn't heard.
+			active = new(p.Active)
+		}
 		if self {
 			listedSelf, name = true, selfName
 		} else {
@@ -240,7 +245,7 @@ func metaGroupOf(meta *server.MetaClusterInfo, selfName, selfPeer string) MetaGr
 		}
 		group.Peers = append(group.Peers, MetaPeer{
 			Name: name, Peer: p.Peer, Self: self, Leader: meta.Peer != "" && p.Peer == meta.Peer,
-			Current: p.Current || self, Offline: p.Offline && !self, Active: p.Active,
+			Current: p.Current || self, Offline: p.Offline && !self, Active: active,
 		})
 	}
 	if !listedSelf && meta.Leader != "" && others < meta.Size {

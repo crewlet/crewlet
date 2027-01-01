@@ -289,3 +289,35 @@ func TestTheRemovalCadenceFollowsTheRaftHeartbeat(t *testing.T) {
 		t.Errorf("appliedPoll is %v, want at most a tenth of the resend (%v)", appliedPoll, removeResend)
 	}
 }
+
+// ONLY THE LEADER SAYS WHEN IT LAST HEARD A VOTER, since the voters answer nobody else: what another member still has of it is from before
+// that one led, or nothing. Nor can a leader that hasn't heard it since it leads, which the server reports as 0: that would read as heard just now.
+//
+// Mutations: take every member's word; take no member's; take the server's 0 for a time.
+func TestOnlyTheLeaderSaysWhenAVoterWasHeard(t *testing.T) {
+	t.Parallel()
+	const self, other, gone = "node-a", "node-b", "node-c"
+	for name, tc := range map[string]struct {
+		leader string
+		active time.Duration
+		knows  bool
+	}{
+		"the leader":                         {self, 9 * time.Minute, true},
+		"the leader, which hasn't heard it":  {self, 0, false},
+		"a follower":                         {other, 9 * time.Minute, false},
+		"a follower that never heard it":     {other, 0, false},
+		"a member of a group without leader": {"", 9 * time.Minute, false},
+	} {
+		meta := server.MetaClusterInfo{Leader: tc.leader, Size: 3, Replicas: []*server.PeerInfo{
+			{Name: other, Peer: raftpeer.IDOf(other), Current: true},
+			{Name: gone, Peer: raftpeer.IDOf(gone), Offline: true, Active: tc.active}}}
+		if tc.leader != "" {
+			meta.Peer = raftpeer.IDOf(tc.leader)
+		}
+		peers := metaGroupOf(&meta, self, raftpeer.IDOf(self)).Peers
+		i := slices.IndexFunc(peers, func(p MetaPeer) bool { return p.Name == gone })
+		if i < 0 || !peers[i].Offline || (peers[i].Active != nil) != tc.knows || tc.knows && *peers[i].Active != tc.active {
+			t.Errorf("%s tells of %s as %+v, want a time of it: %v", name, gone, peers, tc.knows)
+		}
+	}
+}

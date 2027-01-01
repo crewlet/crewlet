@@ -354,7 +354,7 @@ describe("removing a node", () => {
       group: {
         cluster: "acme",
         leader: "core-2",
-        peers: [{ name: NODE, peer: "p-1", current: false, offline: true, active: 0 }],
+        peers: [{ name: NODE, peer: "p-1", current: false, offline: true, active: null }],
       },
       group_from: "core-2",
       nodes: [],
