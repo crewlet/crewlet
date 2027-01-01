@@ -36,12 +36,11 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 	}
 	out := placedRows{cp: place.Checkpoint, found: place.Found, unread: place.Unread}
 	if place.Unread == nil || !domain.ClaimsIdentity() {
-		// What only this node has of its usage is kept beside a snapshot, whatever the row says.
-		return out, nil //nolint:nilerr // why the row can't be read is in the answer
+		return out, nil // what only this node has of its usage is kept beside a snapshot, whatever the row says
 	}
 	if place.Unnamed != nil {
 		out.untold = place.Unnamed
-		return out, nil
+		return out, nil //nolint:nilerr // why the names can't be read is in the answer
 	}
 	if l == nil {
 		return placedRows{}, fmt.Errorf("engine: the %s log was not provisioned before the join asked what it holds", domain.Name())
