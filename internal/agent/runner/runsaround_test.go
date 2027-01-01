@@ -107,7 +107,7 @@ func TestAWaitedRunsAccountIsToldInItsFence(t *testing.T) {
 			Report: "landed the logout button", Pushed: types.RunPushedSome, Refs: []string{"acme/app refs/heads/logout"}}}
 	for name, said := range map[string]string{"continued": asked.Continuation(b), "reseeded": asked.Reseed(b)} {
 		for _, want := range []string{"it pushes the branch first", "Run `run-t` of swe ended: completed.",
-			"It pushed acme/app refs/heads/logout."} {
+			`It pushed "acme/app refs/heads/logout".`} {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s: the account does not say %q:\n%s", name, want, said)
 			}

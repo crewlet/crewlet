@@ -196,8 +196,10 @@ func TestALabelCannotBreakTheOpeningLine(t *testing.T) {
 // break them apart. One that people write where nothing needs it leaves without a
 // mark. Any other rune with nothing to show hides something, and shows as U+FFFD.
 //
-// Mutation: show every joiner as U+FFFD, keep every one, keep one at the cut, or have
-// strconv quote the name, which spells a joiner out.
+// A LONG ONE SHOWS WHERE IT WAS CUT, in its middle.
+//
+// Mutation: show every joiner as U+FFFD, keep every one, keep one at the cut, cut without
+// a mark, or have strconv quote the name, which spells a joiner out.
 func TestANameStandsInALineAsItIsWritten(t *testing.T) {
 	t.Parallel()
 	const persian = "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627" // Alireza
@@ -236,8 +238,14 @@ func TestANameStandsInALineAsItIsWritten(t *testing.T) {
 			t.Errorf("%+q stands in quotes as %+q, want %+q", value, got, want)
 		}
 	}
-	if got, want := OneLine(fixed, persian, 4), "\u0639\u0644\u06cc"; got != want {
-		t.Errorf("cut behind its joiner %+q is %+q, want %+q", persian, got, want)
+	for value, want := range map[string]string{
+		persian + " " + persian: "\u0639\u0644\u06cc…\u0631\u0636\u0627", // a joiner on each side of the cut
+		"Fix the login":         "Fix …ogin",
+		"Fix login":             "Fix login",
+	} {
+		if got := OneLine(fixed, value, 9); got != want {
+			t.Errorf("held to 9 characters %+q is %+q, want %+q", value, got, want)
+		}
 	}
 }
 

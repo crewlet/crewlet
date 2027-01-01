@@ -27,6 +27,13 @@ func TitleTooLong() Refusal {
 		"detail in the description."}
 }
 
+// TitleNotOneLine is a work item's title of more than one line, or one that holds
+// another control character.
+func TitleNotOneLine() Refusal {
+	return Refusal{person: "A title is one line. Type it without line breaks or " +
+		"tabs, and put the detail in the description."}
+}
+
 // DescriptionTooLong is a work item's description over the most it holds.
 func DescriptionTooLong() Refusal {
 	return Refusal{person: "The description is too long. Shorten it, or put " +

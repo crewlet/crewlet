@@ -728,8 +728,9 @@ const openMore = async (item: RegExp) => {
 // A PAGE IS RENAMED FROM ITS OWN SCREEN, through the engine's rename route,
 // keyed so a retry after a lost answer is the same rename. More offered no
 // rename, no labels, no move and no trash: the engine served each and the
-// dashboard reached none. Mutation: post the rename unkeyed and the key is
-// missing; send the title it already has and nothing should be sent.
+// dashboard reached none. It is sent on one line, a pasted tab as a space.
+// Mutation: post the rename unkeyed and the key is missing; send the title it
+// already has and nothing should be sent; send the title as it was typed.
 test("Rename sends the new title to the page's rename route, keyed", async () => {
   const sent = recordRest();
   mount(<PageView id={ID} />, { page: detail(), page_reads: reads() });
@@ -740,7 +741,7 @@ test("Rename sends the new title to the page's rename route, keyed", async () =>
     "true",
   );
   fireEvent.change(within(dialog).getByLabelText("Title"), {
-    target: { value: "Provisioning runbook" },
+    target: { value: "Provisioning\trunbook" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
   await settle();

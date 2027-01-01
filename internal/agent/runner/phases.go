@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/origin"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
@@ -1132,7 +1133,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		ToolLog:       reviewLog(w),
 		RunSteps: prompts.RunSteps(w.Steps, w.StepsDropped, r.cfg.Seat.Role.Handle(),
 			r.cfg.Turn.Context.FenceBoundary()),
-		BrowserHolds:      browserHolds(w.BrowserHolds, w.BrowserHoldsDropped),
+		BrowserHolds:      browserHolds(r.cfg.Turn.Context.FenceBoundary(), w.BrowserHolds, w.BrowserHoldsDropped),
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
 		EarlierIterations: r.priorWork(history),
@@ -1744,13 +1745,13 @@ func refusedReplies(replies []turn.RefusedReply) string {
 
 // browserHolds is the people who held the round's browser as the review
 // prompt renders them ([prompts.BrowserHolds]).
-func browserHolds(holds []turn.BrowserHold, dropped int) string {
+func browserHolds(b provenance.Boundary, holds []turn.BrowserHold, dropped int) string {
 	out := make([]prompts.BrowserHold, 0, len(holds))
 	for _, h := range holds {
 		out = append(out, prompts.BrowserHold{Seat: h.Seat, From: h.From, To: h.To, EndedBy: h.EndedBy,
 			Result: h.Result})
 	}
-	return prompts.BrowserHolds(out, dropped)
+	return prompts.BrowserHolds(b, out, dropped)
 }
 
 // calls converts a surface's record into ledger calls.

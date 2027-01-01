@@ -302,8 +302,8 @@ func TestAnEarlierMessageKeepsWhatIsSaidOfItAlone(t *testing.T) {
 
 	digest, _, _ := strings.Cut(merged.Body, "\n---\n")
 	for _, line := range []string{
-		"- **ana** (2026-08-23T12:00:00Z, comment; due by Monday): (the same as a later update)",
-		"- **bo** (2026-08-23T12:01:00Z, comment): me too",
+		"- **\"ana\"** (2026-08-23T12:00:00Z, comment; due by Monday): (the same as a later update)",
+		"- **\"bo\"** (2026-08-23T12:01:00Z, comment): me too",
 	} {
 		if !strings.Contains(digest, line+"\n") {
 			t.Errorf("the digest has no line %q:\n%s", line, digest)

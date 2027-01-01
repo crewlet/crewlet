@@ -34,6 +34,7 @@ import type {
   DataOp,
   ShareableRole,
 } from "~/protocol/index.ts";
+import { oneLine } from "../format.ts";
 import type { KeyedRequest } from "../keyedWrite.ts";
 import type { DesignLayout } from "./designLayout.ts";
 import { audienceKey } from "./words.ts";
@@ -66,7 +67,8 @@ export function patchArtifact(
   id: string,
   fields: { title?: string; description?: string; icon?: string },
 ): Omit<KeyedRequest, "key"> {
-  return { method: "PATCH", path: base(id), body: fields };
+  const body = fields.title === undefined ? fields : { ...fields, title: oneLine(fields.title) };
+  return { method: "PATCH", path: base(id), body };
 }
 
 /** Set or clear one version's label (`PATCH /artifacts/{id}/versions/{n}`). Empty clears it. */
@@ -363,7 +365,7 @@ export function createSheet(fields: {
     path: "/artifacts",
     body: {
       kind: "sheet",
-      title: fields.title,
+      title: oneLine(fields.title),
       ...(fields.description ? { description: fields.description } : {}),
       ...placement(fields),
     },
@@ -395,7 +397,7 @@ export function createFromStarter(fields: {
     path: "/artifacts",
     body: {
       kind: fields.kind,
-      title: fields.title,
+      title: oneLine(fields.title),
       starter: true,
       ...placement(fields),
       ...(fields.kind === "doc" && fields.doc ? { doc: { body: fields.doc.body } } : {}),
@@ -424,7 +426,7 @@ export function createDesign(fields: {
     path: "/artifacts",
     body: {
       kind: "design",
-      title: fields.title,
+      title: oneLine(fields.title),
       starter: true,
       layout: fields.layout,
       ...(fields.shares?.length ? { shares: fields.shares } : {}),
@@ -453,7 +455,7 @@ export function createFromUpload(fields: {
     path: "/artifacts",
     body: {
       kind: fields.kind,
-      title: fields.title,
+      title: oneLine(fields.title),
       upload: fields.upload,
       files: fields.files,
       entry: fields.entry,
@@ -743,7 +745,7 @@ export function createPage(fields: {
     path: "/artifacts",
     body: {
       kind: "html",
-      title: fields.title,
+      title: oneLine(fields.title),
       upload: fields.upload,
       files: fields.files,
       entry: fields.entry,

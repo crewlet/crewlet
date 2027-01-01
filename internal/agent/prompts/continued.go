@@ -233,8 +233,8 @@ const subagentsHeader = "## Calls subagents of this run made" +
 
 // SubagentCalls is the calls a reading told under one subagent's name
 // ([AfterSave.Subagents]): its agent id (Agent) and name (Name, "" for none),
-// each defused by the caller, the name the box's words cut to a value's
-// length; its calls (Calls), rendered as the prior-work ledger renders a
+// each defused by the caller, the name the box's words in quotes, cut to a
+// value's length; its calls (Calls), rendered as the prior-work ledger renders a
 // round's calls, under the one read cap; and whether a successful
 // `submit_work` is among them (Submission), said not to stand right after
 // them ([earlierSubmission]).
@@ -884,19 +884,18 @@ func NotesReadAgain(notes []string) string {
 // one the session was last worked in is told beside its continuation: a fresh
 // checkout, which branch to check out, the uncommitted work gone, and that the
 // session's absolute paths were another machine's. branch (the session's pushed
-// branch) and home (the earlier box's home) are "" where unknown, defused.
-// checkout is the tool that checks a repository of Gitlet out (`code_checkout`,
-// ADR-0093), "" where the surface offers none. WHERE IT OFFERS ONE, "a FRESH
-// checkout" is true only of a repository the box's setup clones: nothing is
-// cloned at launch, so a new box holds none the session checked out of Gitlet.
-// The run is told to check each out again, the same branch and access and no
-// base, so it is cloned at the branch's head with everything pushed there,
-// rather than told a checkout is in front of it that is not.
+// branch, as [provenance.Place] writes it) and home (the earlier box's home,
+// defused) are "" where unknown. checkout is the tool that checks a repository of
+// Gitlet out (`code_checkout`, ADR-0093), "" where the surface offers none. WHERE
+// IT OFFERS ONE, "a FRESH checkout" is true only of a repository the box's setup
+// clones: nothing is cloned at launch, so a new box holds none the session checked
+// out of Gitlet. The run is told to check each out again, the same branch and
+// access and no base, so it is cloned at the branch's head.
 func BoxReplaced(branch, home, checkout string) string {
 	var w strings.Builder
 	w.WriteString("## This run is in a new box\n" + newBox(checkout))
 	if branch != "" {
-		w.WriteString("\n\nCheck out the branch `" + branch + "` it pushed, re-read the code" +
+		w.WriteString("\n\nCheck out the branch " + branch + " it pushed, re-read the code" +
 			" there, and redo what is missing.")
 	} else {
 		w.WriteString("\n\nCheck out the work-in-progress branch the session pushed, if any," +
@@ -929,7 +928,8 @@ func newBox(checkout string) string {
 // home restored into a new box (restored), both of which keep only its home;
 // that nothing it left running runs, the box having been stopped; that the
 // files written from credentials were written again; and each file the engine
-// removed for holding a credential, as the box's own code named it.
+// removed for holding a credential, in the quotes its caller wrote it in
+// ([NextTurn.Removed]).
 func keptBox(turn string, box NextBox, removed []string, more int) string {
 	var w strings.Builder
 	w.WriteString("## This " + turn + " is in the box your last " + turn + " left\n")
@@ -949,7 +949,7 @@ func keptBox(turn string, box NextBox, removed []string, more int) string {
 	}
 	w.WriteString(" These held a credential and were removed; write one again, without it, if you need it:")
 	for _, path := range removed {
-		w.WriteString("\n- `" + path + "`")
+		w.WriteString("\n- " + path)
 	}
 	if more > 0 {
 		w.WriteString("\n- and " + strconv.Itoa(more) + " more")
@@ -1002,7 +1002,7 @@ type NextTurn struct {
 
 	// Box is which box the run is in ([NextBox]). Removed are the paths the
 	// credential scan removed from the box the last turn left, where the run
-	// is in it, defused by the caller, and RemovedMore how many more.
+	// is in it, each as [provenance.Place] writes it, and RemovedMore how many more.
 	Box         NextBox
 	Removed     []string `untrusted:"name"`
 	RemovedMore int

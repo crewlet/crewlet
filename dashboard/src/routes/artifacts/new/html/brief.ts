@@ -5,6 +5,7 @@
  * PURE, so the page draws the very text it files and a test reads it.
  */
 
+import { oneLine } from "~/lib/format.ts";
 import type { ArtifactCapability } from "~/protocol/index.ts";
 import { CAPABILITY_CHOICES } from "./words.ts";
 
@@ -20,9 +21,9 @@ const NAMING_CHARS = 60;
 
 /** The page's name as the task says it: its title, else the brief's first words. */
 export function pageName(b: PageBrief): string {
-  const title = b.title.trim();
+  const title = oneLine(b.title);
   if (title) return title;
-  const first = b.brief.trim().split("\n")[0]!.trim();
+  const first = oneLine(b.brief.trim().split("\n")[0]!);
   if (first.length <= NAMING_CHARS) return first;
   const cut = first.slice(0, NAMING_CHARS);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 1)).trimEnd()}…`;
@@ -55,7 +56,7 @@ export function taskBody(b: PageBrief): string {
   } else {
     parts.push("The page needs no capabilities: it keeps nothing and knows no one.");
   }
-  const title = b.title.trim();
+  const title = oneLine(b.title);
   parts.push(
     `${title ? `Title it “${title}”, declare` : "Declare"} only the capabilities above, and share it with me as an editor.`,
   );

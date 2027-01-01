@@ -5,12 +5,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/unseen"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -672,8 +672,8 @@ func findingProblem(f Finding) string {
 			MaxFindingTitleBytes)
 	case !utf8.ValidString(f.Title):
 		return "title: not valid UTF-8"
-	case strings.ContainsFunc(f.Title, unicode.IsControl):
-		return "title: holds a control character: a title is one line"
+	case strings.ContainsFunc(f.Title, unseen.BreaksLine):
+		return "title: holds a line break or a control character: a title is one line"
 	}
 	if why := textProblem(f.Body, MaxFindingBodyBytes, "finding's body"); why != "" {
 		return "body: " + why

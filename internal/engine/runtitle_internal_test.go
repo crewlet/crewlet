@@ -51,7 +51,7 @@ func TestAnExecutorIsListedUnderWhatItsTurnWasAskedWithNoFence(t *testing.T) {
 		},
 	}
 	for source, s := range wakeSurfaces() {
-		wakes[source] = func(t *testing.T) *events.Event { return s.wake(t, o, reg, said) }
+		wakes[source] = func(t *testing.T) *events.Event { return s.wake(t, o, reg, said, anyName) }
 	}
 	for kind, w := range wakeTypes(o, reg, said) {
 		if kind == (types.ExternalNotification{}).EventType() {

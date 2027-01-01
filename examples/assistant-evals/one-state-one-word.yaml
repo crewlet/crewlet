@@ -78,7 +78,7 @@ script:
 expect:
   calls: [read_api]
   told: ["use the engine's own words for each state",
-         "verified when: The new key is listed under API keys at Acme Cloud."]
+         'verified when: "The new key is listed under API keys at Acme Cloud."']
   says: [row is still Refused]
   never_says: [Needs you]
   proposals: 0

@@ -193,7 +193,7 @@ func TestBrowserToolsAreOfferedOnlyOnATurnBoundToAPlanStepsScope(t *testing.T) {
 	}
 	prompts := f.Model.Prompts()
 	if !strings.Contains(prompts, "Do this plan step in my browser.") ||
-		!strings.Contains(prompts, "the plan step “Generate an API key” in their browser") ||
+		!strings.Contains(prompts, `the plan step "Generate an API key" in their browser`) ||
 		strings.Contains(prompts, scope.String()) {
 		t.Errorf("the bound turn's question is not the engine's, or shows the scope:\n%s", prompts)
 	}
@@ -388,7 +388,7 @@ func TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes(t *testing.T) {
 		URL: apiKeysURL, Title: "API keys", Attached: []string{"AuthKey_ABC123.p8"},
 		Downloads: []string{"AuthKey_DEF456.p8"}}, nil)
 	answer, _ := lastToolAnswer(f, "b1")
-	at := strings.Index(answer.Content, "“Private key” field")
+	at := strings.Index(answer.Content, `"Private key" field`)
 	saved := strings.Index(answer.Content, "is in the person's Downloads folder")
 	fence := strings.LastIndex(answer.Content, "source="+string(provenance.SourceBrowserPage))
 	switch {

@@ -238,7 +238,7 @@ func askUses(card wire.PlanCard) string {
 	if !ok || card.Stopped || s.State != wire.PlanOptional || !SetupDone(card) {
 		return ""
 	}
-	return "Every step the plan needs is done, and one question is left: “" + s.Title + "”. " + s.Text +
+	return "Every step the plan needs is done, and one question is left: " + quoted("", s.Title) + ". " + s.Text +
 		" Ask it now, once and as one question, with leaving everything as it is among its " +
 		"options. For what they choose, propose PATCH /config with its setting (tracker.backend, " +
 		"knowledge.backend, chat.backend) as " + strconv.Quote(card.Kind) + "."

@@ -221,23 +221,24 @@ type WorkPickup struct {
 
 // DeadChange is a change (a pull request) a work item waits on that nothing
 // moves at Head: no reviewer asked, no review of Head, no merge asked
-// (ADR-0128). Author is a seat's handle where a seat's app opened it.
+// (ADR-0128). Author is a seat's handle where a seat's app opened it, else the
+// name that account goes by at the code host.
 type DeadChange struct {
 	Ref    string `json:"ref"`
 	Head   string `json:"head"`
-	Author string `json:"author,omitempty"`
+	Author string `json:"author,omitempty" untrusted:"name"`
 	Draft  bool   `json:"draft,omitempty"`
 }
 
-// line is the change as the brief names it.
+// line is the change as the brief names it, its opener in quotes ([provenance.Quoted]).
 func (d DeadChange) line() string {
 	out := d.Ref
 	if len(d.Head) >= 7 {
 		out += " at " + d.Head[:7]
 	}
 	var about []string
-	if d.Author != "" {
-		about = append(about, "opened by "+d.Author)
+	if by := provenance.Quoted("", d.Author, MaxFactRunes); by != "" {
+		about = append(about, "opened by "+by)
 	}
 	if d.Draft {
 		about = append(about, "a draft")

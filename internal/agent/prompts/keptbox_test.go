@@ -19,9 +19,9 @@ import (
 func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 	t.Parallel()
 	kept := BuildNextTurn(NextTurn{BaseTurn: "t-1", Home: "/boxes/t-1/home", Box: NextBoxKept,
-		Removed: []string{"repo/.env", ".config/tool/(a name in it)"}, RemovedMore: 3})
+		Removed: []string{`"repo/.env"`, `".config/tool/(a name in it)"`}, RemovedMore: 3})
 	for _, want := range []string{"in the box your last turn left", "uncommitted changes are as you left them",
-		"written again", "`repo/.env`", "`.config/tool/(a name in it)`", "and 3 more",
+		"written again", "\n- \"repo/.env\"", "\n- \".config/tool/(a name in it)\"", "and 3 more",
 		"Nothing you left running still runs", "tools and uncommitted changes"} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("the kept box's lead lacks %q:\n%s", want, kept)
@@ -36,9 +36,9 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 		t.Errorf("a kept box the keep removed nothing from is told of removals:\n%s", clean)
 	}
 
-	recreated := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxRecreated, Removed: []string{"repo/.env"}})
+	recreated := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxRecreated, Removed: []string{`"repo/.env"`}})
 	for _, want := range []string{"in the box your last turn left", "uncommitted changes are as you left them",
-		"made again from its image", "outside `$HOME`", "Nothing you left running still runs", "`repo/.env`"} {
+		"made again from its image", "outside `$HOME`", "Nothing you left running still runs", "\n- \"repo/.env\""} {
 		if !strings.Contains(recreated, want) {
 			t.Errorf("the recreated box's lead lacks %q:\n%s", want, recreated)
 		}
@@ -49,10 +49,10 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 			t.Errorf("the recreated box's lead says %q:\n%s", never, recreated)
 		}
 	}
-	restored := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxRestored, Removed: []string{"repo/.env"},
+	restored := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxRestored, Removed: []string{`"repo/.env"`},
 		RemovedMore: 1})
 	for _, want := range []string{"in the box your last turn left", "moved into a new box of the same setup",
-		"uncommitted changes", "outside `$HOME`", "Nothing you left running still runs", "`repo/.env`",
+		"uncommitted changes", "outside `$HOME`", "Nothing you left running still runs", "\n- \"repo/.env\"",
 		"and 1 more"} {
 		if !strings.Contains(restored, want) {
 			t.Errorf("the restored box's lead lacks %q:\n%s", want, restored)

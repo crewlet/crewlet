@@ -69,11 +69,16 @@ func loungePrompt() notify.Prompt {
 
 // loungeRouted is what its parser makes of a delivery that wakes swe, and swe alone.
 func loungeRouted(delivery map[string]any) notify.Routed {
+	return moduleRouted(lounge, loungeConnection().Module, delivery)
+}
+
+// moduleRouted is the same for the module d, connected under name.
+func moduleRouted(name string, d *module.Definition, delivery map[string]any) notify.Routed {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}}}
 	o.Normalize()
 	parties := partyRegistry(o)
-	parties.SetAccounts(notify.Accounts{lounge: {"swe": {IDs: []string{"u-swe"}, On: true}}})
-	parser, _ := loungeInbound(o)
+	parties.SetAccounts(notify.Accounts{name: {"swe": {IDs: []string{"u-swe"}, On: true}}})
+	parser, _ := moduleInbound(o, name, d)
 	raw, err := json.Marshal(delivery)
 	if err != nil {
 		panic(err)

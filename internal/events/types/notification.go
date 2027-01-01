@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // Messages reaching the org from outside it, and the bookkeeping around what
@@ -312,6 +314,31 @@ const MaxFactsRunes = 700
 type NotificationFact struct {
 	Label string `json:"label"`
 	Value string `json:"value" untrusted:"name"`
+
+	// Unplaced is [NotificationComment.Unplaced] of the place that Value is, for a
+	// comment that is told as an event. Value is empty where its source names no place.
+	Unplaced bool `json:"unplaced,omitempty"` //wiregate:absent-is-false its place is named, or it is no place
+}
+
+// Blank reports whether f names nothing, and is left out.
+func (f NotificationFact) Blank() bool { return !f.Unplaced && strings.TrimSpace(f.Value) == "" }
+
+// Said is f's value as a prompt states it, which stands outside every fence: in quotes
+// and on one line ([provenance.Quoted]), since somebody else chose it, defused under b,
+// its reader's fence token. "unnamed" where nothing of it is left to show, and for a
+// place its source leaves open, that it is, in the engine's words.
+//
+// THE ONE WAY A FACT IS WRITTEN, for the turn an event starts and for a run at work
+// that it reaches: a value that stood bare for one of them would read as the engine's.
+func (f NotificationFact) Said(b provenance.Boundary) string {
+	value := provenance.Quoted(b, f.Value, MaxFactRunes)
+	switch {
+	case !f.Unplaced:
+		return cmp.Or(value, "unnamed")
+	case value == "":
+		return "one part of it, which the event doesn't name. Its thread shows which"
+	}
+	return value + ", on one part of that, which the event doesn't name. Its thread shows which"
 }
 
 // EventType is the "external_notification" wire type.

@@ -121,7 +121,7 @@ func (t *turn) reviewBrowser() string {
 	if !b.stepBound() {
 		return ""
 	}
-	return "The browser step “" + oneLine(b.Title) + "” is still open, and answering now ends " +
+	return "The browser step " + quoted(b.Title) + " is still open, and answering now ends " +
 		"it with nothing done. If the page needs the person (a sign-in, a code), call " +
 		catalog.BrowserHandoffTool + " now; if the step is done or cannot be done there, call " +
 		catalog.BrowserEndTool + " with its outcome."

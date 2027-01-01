@@ -56,7 +56,7 @@ type RunAround struct {
 	SameConversation bool
 
 	// Branch is the branch it declared it pushes to, "" for none.
-	Branch string
+	Branch string `untrusted:"name"`
 
 	// Title is the first line of what its turn was asked, in the words of
 	// whom it works for, read under Label; "" for a run not shown whole, and for
@@ -232,8 +232,8 @@ func RunLine(r RunAround, b provenance.Boundary) string {
 	case r.Conversation != "":
 		parts = append(parts, "in a "+wakeName(b, r.Conversation, "")+" conversation")
 	}
-	if r.Branch != "" {
-		parts = append(parts, "branch `"+wakeName(b, r.Branch, "")+"`")
+	if branch := provenance.Place(b, r.Branch); branch != "" {
+		parts = append(parts, "branch "+branch)
 	}
 	if !r.TakesMessages {
 		parts = append(parts, "takes no message now")

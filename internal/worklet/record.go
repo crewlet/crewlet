@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // The objects, and the two shapes a record carries them in.
@@ -151,6 +152,26 @@ func checkTextCaps(title, body, comment *string) error {
 		return &TextCapError{Field: c.field, Size: len(*c.value), Limit: c.limit}
 	}
 	return nil
+}
+
+// CheckTexts refuses a title and a description that no write takes, nil standing for one
+// that is not written: a title that says nothing or is not one line, since every list, wake
+// and prompt names an item by it on a line of its own, and either past its cap
+// ([checkTextCaps]). The writer asks it of every record, and a caller that publishes
+// something before the task (the labels it declares) asks it first. Asked of a WRITE alone,
+// so a title the log already holds applies and is read as it is.
+func CheckTexts(title, body *string) error {
+	switch {
+	case title == nil:
+	case strings.TrimSpace(*title) == "":
+		return invalidSaying(caveat.TitleMissing(), "a work item needs a title: one line "+
+			"saying what the work is")
+	case strings.ContainsFunc(*title, unseen.BreaksLine):
+		return invalidSaying(caveat.TitleNotOneLine(), "the title holds a line break or "+
+			"another control character (a tab is one): a title is one line, so take it out "+
+			"and put the detail in the description")
+	}
+	return checkTextCaps(title, body, nil)
 }
 
 // TextField names which of a task's own texts a [TextCapError] is about.
@@ -297,7 +318,7 @@ type DeadWait struct {
 	Head string `json:"head"`
 	// Author is who opened it: a seat's handle where a seat's app did, else
 	// the host's login.
-	Author string    `json:"author,omitempty"`
+	Author string    `json:"author,omitempty" untrusted:"name"`
 	Draft  bool      `json:"draft,omitempty"`
 	At     time.Time `json:"at"`
 }

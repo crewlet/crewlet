@@ -99,20 +99,26 @@ var did = map[statelog.TransitionChange]string{
 	statelog.TransitionCleared: "An alarm cleared.",
 }
 
-// Build implements [notify.Prompt].
+// Build implements [notify.Prompt]. What the company called a node, a model entry or a tool
+// server stands in quotes, as every name somebody chose does in a wake; the alarm's kind and
+// the log are the engine's own words.
 func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
-	meta := n.Metadata
-	kind, node, domain := meta[AlarmField], meta[NodeField], meta[DomainField]
+	meta := map[string]string{}
+	for field, value := range n.Metadata {
+		meta[field] = notify.OneLine(n.Fence, value)
+	}
+	kind, domain := meta[AlarmField], meta[DomainField]
+	node, entry := n.Quoted(n.Metadata[NodeField]), n.Quoted(n.Metadata[EntryField])
 	change := statelog.TransitionChange(meta[ChangeField])
 
 	var b strings.Builder
 	b.WriteString(cmp.Or(did[change], "An alarm changed ("+string(change)+").") + "\n\n")
 	b.WriteString("**Alarm:** `" + kind + "`")
-	if entry := meta[EntryField]; entry != "" {
+	if entry != "" {
 		// NOT THE NODE'S: each data node judges the company's alarms.
-		b.WriteString(" for " + entryNoun(statelog.Kind(kind)) + "`" + entry + "`, as node `" + node + "` judged it")
+		b.WriteString(" for " + entryNoun(statelog.Kind(kind)) + entry + ", as node " + node + " judged it")
 	} else {
-		b.WriteString(" on node `" + node + "`")
+		b.WriteString(" on node " + node)
 	}
 	if domain != "" {
 		b.WriteString(", on the `" + domain + "` log")
