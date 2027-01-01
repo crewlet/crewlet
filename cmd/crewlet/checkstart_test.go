@@ -70,11 +70,11 @@ func TestACheckLeavesARunningNodeAsItIs(t *testing.T) {
 	t.Cleanup(silenceProcessLog)
 	dir := brokertest.TempDir(t)
 	store := filepath.Join(dir, "crewlet.db")
-	release, err := nodestart.Beside(store).Keep()
+	kept, err := nodestart.Beside(store).Keep()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
+	defer kept.Release()
 	cfg := writeFile(t, dir, "crewlet.yaml", "node:\n  id: core-1\nstore:\n  path: "+store+"\nlogging:\n  file:\n    path: "+
 		filepath.Join(dir, "node.log")+"\n"+fixtureStream(dir)+fixtureKeyring)
 	masked := companyFile(t, dir, "masked.yaml", func(doc string) string {

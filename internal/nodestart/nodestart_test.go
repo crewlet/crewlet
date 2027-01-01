@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/nodestart"
+	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -68,7 +69,7 @@ func TestOneProcessKeepsANode(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	db := filepath.Join(dir, "a.db")
-	release, err := nodestart.Beside(db).Keep()
+	kept, err := nodestart.Beside(db).Keep()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,15 +83,110 @@ func TestOneProcessKeepsANode(t *testing.T) {
 	other, err := nodestart.Beside(filepath.Join(dir, "b.db")).Keep()
 	if err != nil {
 		t.Errorf("another node in the same folder: %v", err)
-	} else {
-		other()
 	}
-	release()
+	other.Release()
+	kept.Release()
 	again, err := nodestart.Beside(db).Keep()
 	if err != nil {
 		t.Fatalf("once it was given back: %v", err)
 	}
-	again()
+	again.Release()
+}
+
+// keeps is the node whose store is at db, which this process has until the case ends or lets it go.
+func keeps(t *testing.T, db string) *nodestart.Kept {
+	t.Helper()
+	kept, err := nodestart.Beside(db).Keep()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(kept.Release)
+	return kept
+}
+
+// heldBy fails the case where kept says another than want last held leases for its node.
+func heldBy(t *testing.T, what string, kept *nodestart.Kept, want nodestart.Holder) {
+	t.Helper()
+	if last, err := kept.LastHolder(); err != nil || last != want {
+		t.Errorf("%s: %+v last held its leases (%v), want %+v", what, last, err, want)
+	}
+}
+
+// WHO LAST HELD LEASES FOR A NODE IS WHOEVER WROTE ITSELF DOWN LAST, and it is gone for certain only
+// to one that has the very lock which that one had: a copy of the node has another, and so has a node
+// whose lock was deleted beside a process that runs on. So is one on another boot of the machine, where
+// a clone of all of it may have the same file.
+//
+// Mutations, each red: say that it is gone whatever lock it had; compare the locks' paths, or what
+// stands at them; or the files alone, without the boot.
+func TestALastHolderIsGoneOnlyToWhoeverHasItsLock(t *testing.T) {
+	t.Parallel()
+	db := filepath.Join(t.TempDir(), "a.db")
+	kept := keeps(t, db)
+	heldBy(t, "a new node", kept, nodestart.Holder{})
+	for _, process := range []string{"node-a:1", "node-a:2"} {
+		if err := kept.Holds(process); err != nil {
+			t.Fatal(err)
+		}
+		kept.Release()
+		kept = keeps(t, db)
+		heldBy(t, "after "+process, kept, nodestart.Holder{Process: process, Gone: true})
+	}
+	record, err := os.ReadFile(db + ".holder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(t.TempDir(), "a.db")
+	if err := os.WriteFile(copied+".holder", record, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	heldBy(t, "in a copy of the node's folder", keeps(t, copied), nodestart.Holder{Process: "node-a:2"})
+
+	boot, err := procgroup.Boot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db+".holder", []byte(strings.Replace(string(record), boot, uuid.NewString(), 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	heldBy(t, "on another boot", kept, nodestart.Holder{Process: "node-a:2"})
+
+	if err := os.Remove(db + ".keeper"); err != nil {
+		t.Fatal(err)
+	}
+	other := keeps(t, db) // kept has the node yet, by the file that is gone
+	if err := kept.Holds("node-a:3"); err != nil {
+		t.Fatal(err)
+	}
+	heldBy(t, "beside one whose lock was deleted", other, nodestart.Holder{Process: "node-a:3"})
+}
+
+// A FILE THAT NAMES NOBODY IS SAID, and the next process that holds leases is named in it all the same.
+//
+// Mutation: take it for none, or leave it as it is.
+func TestAFileThatNamesNoHolderIsSaid(t *testing.T) {
+	t.Parallel()
+	db := filepath.Join(t.TempDir(), "a.db")
+	kept := keeps(t, db)
+	for _, held := range []string{"", "node-a:1\n", `{"process":`} {
+		if err := os.WriteFile(db+".holder", []byte(held), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if last, err := kept.LastHolder(); err == nil || !strings.Contains(err.Error(), db+".holder") {
+			t.Errorf("%q names %+v (%v), want an error that names the file", held, last, err)
+		}
+	}
+	if err := kept.Holds("node-a:2"); err != nil {
+		t.Fatal(err)
+	}
+	heldBy(t, "written anew", kept, nodestart.Holder{Process: "node-a:2", Gone: true})
+
+	if err := errors.Join(os.Remove(db+".holder"), os.MkdirAll(filepath.Join(db+".holder", "in the way"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if err := kept.Holds("node-a:3"); err == nil {
+		t.Error("a process that couldn't be written down was no error")
+	}
 }
 
 // A NODE WHOSE STORE IS IN MEMORY LEAVES NOTHING, where it runs least of all: its store
@@ -102,11 +198,17 @@ func TestANodeInMemoryLeavesNothing(t *testing.T) {
 	t.Chdir(dir)
 	for _, db := range []string{":memory:", ":memory:?cache=shared"} {
 		node := nodestart.Beside(db)
-		release, err := node.Keep()
+		kept, err := node.Keep()
 		if err != nil {
 			t.Fatal(err)
 		}
-		release()
+		if err := kept.Holds("node-a:1"); err != nil {
+			t.Error(err)
+		}
+		if last, err := kept.LastHolder(); err != nil || last != (nodestart.Holder{}) {
+			t.Errorf("%s: %+v held leases for it (%v), want nobody", db, last, err)
+		}
+		kept.Release()
 		if err := node.Started(); err != nil {
 			t.Error(err)
 		}
