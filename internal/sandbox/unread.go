@@ -67,10 +67,14 @@ type unreadWait struct {
 
 // unread is one seat's wait. It is kept once the store answered until a delivery was decided
 // ([Coordinator.decided]): what that reads besides, or has to write, may go unanswered still,
-// and the next look then comes later than the last.
+// and the next look then comes later than the last. Mail handed back may decide nothing for it
+// too, its run ended or its seat's router ahead of it: the wait is over then all the same, once
+// its answer is older than a look ever waits ([answerRetryCeiling]).
 type unread struct {
 	since time.Time
-	tries int
+	// answered is when a question of it last was.
+	answered time.Time
+	tries    int
 	// about is its questions, the one a look asks first at the front.
 	about []*question
 	// asking says that a look is out at the store: it arms the next itself.
@@ -183,6 +187,10 @@ func (c *Coordinator) await(ctx context.Context, at unreadWait, key string,
 		return false
 	}
 	u := c.unread[at]
+	if u != nil && !u.waits() && !u.asking && c.now().Sub(u.answered) > answerRetryCeiling {
+		c.dropWaitLocked(at)
+		u = nil
+	}
 	first := u == nil
 	if first {
 		u = &unread{since: c.now()}
@@ -225,7 +233,7 @@ func (c *Coordinator) decided(ctx context.Context, at unreadWait, key string) {
 	if over {
 		_, ends := at.of.lines()
 		log.InfoContext(ctx, ends, "agent", at.handle,
-			"waited_s", c.now().Sub(u.since).Seconds())
+			"waited_s", u.answered.Sub(u.since).Seconds())
 	}
 }
 
@@ -314,6 +322,8 @@ func (c *Coordinator) asked(at unreadWait, u *unread, q *question) bool {
 		u.last(q)
 		if q.waiting = silent != nil; q.waiting {
 			c.askLaterLocked(at, u)
+		} else {
+			u.answered = c.now()
 		}
 	}
 	c.mu.Unlock()

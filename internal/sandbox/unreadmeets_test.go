@@ -200,3 +200,47 @@ func TestAMeetsMessageTheQueueKeptIsHandedBackNext(t *testing.T) {
 		t.Error("a wait outlives its last message's decision")
 	}
 }
+
+// A MEET WHOSE MAIL DECIDED NOTHING FOR IT ENDS NO LATER WAIT'S BEGINNING: answered and not asked
+// for again it is forgotten, by the look of another meet that goes on, or by the next silence once
+// its answer is old, which is then asked about a second later as any new one is.
+//
+// Mutations, each red: keep a question that was answered until its mail is decided; keep the wait
+// whatever its answer's age; forget it as soon as it was answered, which a delivery that is silent
+// still would then ask for every second.
+func TestAMeetWhoseMailDecidedNothingIsForgotten(t *testing.T) {
+	t.Parallel()
+	t.Run("by another meet's look", func(t *testing.T) {
+		t.Parallel()
+		rig, _, meets := meetSeat(t, 2)
+		meets[0].silent = false
+		rig.fireRetries() // Answers the first and stops at the second.
+		meets[1].silent = false
+		rig.fireRetries()
+		rig.coordinator.MeetRead(t.Context(), "swe", meets[1].id)
+		if len(rig.coordinator.unread) != 0 {
+			t.Error("the wait outlives the last message that waited, for a meet nobody waits for")
+		}
+	})
+	for name, tc := range map[string]struct {
+		after time.Duration
+		want  time.Duration
+	}{
+		"by a silence long after":           {after: answerRetryCeiling + time.Second, want: 1},
+		"not by the same message's silence": {after: time.Second, want: 8},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, holds, meets := meetSeat(t, 1)
+			rig.fireRetries()
+			rig.fireRetries()
+			meets[0].silent = false
+			rig.fireRetries()
+			rig.now = rig.now.Add(tc.after)
+			waitsFor(t, rig, holds, meets[0])
+			if got := rig.retries.delays(); !about(got, tc.want) {
+				t.Errorf("the next look is %v, want about %d seconds", got, tc.want)
+			}
+		})
+	}
+}
