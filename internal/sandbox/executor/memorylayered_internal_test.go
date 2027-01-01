@@ -318,10 +318,11 @@ func TestASettingTheRunLeftAsItWasIsNotJudgedAgain(t *testing.T) {
 // WHAT CLAUDE CODE CAN'T READ IS NOT KEPT, for one such value has it read nothing of the file, in
 // every later run: the setting the run wrote is left out and what stood in its place stands, and one
 // laid by the launch that this release can't read any more is the seat's no longer. WHERE CLAUDE CODE
-// DOES NOT ANSWER every setting is kept, and a file the run left as it was asks it nothing.
+// DOES NOT ANSWER every setting is kept. A file the run left as it was asks it nothing, nor does one of
+// a run that still works, of which nothing is kept. It is asked under the switches every launch of it sets.
 //
 // Mutations, each red: keep what it names; leave the whole file out; ask of a file nothing changed
-// in; fail the take without an answer.
+// in, or of a run's at work; ask under no switches; fail the take without an answer.
 func TestWhatClaudeCodeCannotReadIsNotKept(t *testing.T) {
 	t.Parallel()
 	r, box, dir, asked := settingsBox(t, `{"env":{"SETUPS":"1"}}`, `
@@ -336,12 +337,18 @@ Invalid settings
 		t.Errorf("a file as it was hands back %v, leaves out %+v and asks about %q", keysOf(got), left, readBoxFile(asked, "about"))
 	}
 	put(t, dir, "settings.json", `{"env":{"SETUPS":"1","MINE":"1","NEW":"1"},"model":5,"statusLine":{"type":"command"}}`)
+	if _, err := r.TakeMemory(t.Context(), box, nil, nil, false); err != nil || readBoxFile(asked, "about") != "" {
+		t.Errorf("of a run at work Claude Code is asked about %q (%v)", readBoxFile(asked, "about"), err)
+	}
 	got, left := taken(t, r, box)
 	if now := keptAfter(t, r, stored, got); now != laidOut(t, `{"model":"opus","env":{"MINE":"1","NEW":"1"}}`) {
 		t.Errorf("the set keeps\n%s\nwant the model as it stood, the new variable, and no status line", now)
 	}
 	if said := leftSettings(t, r, left); !slices.Equal(said, []string{"model invalid", "statusLine invalid"}) {
 		t.Errorf("left out are %q, want the two Claude Code names", said)
+	}
+	if env := strings.Split(readBoxFile(asked, "env"), "\n"); !slices.Contains(env, "DISABLE_AUTOUPDATER=1") {
+		t.Errorf("Claude Code was asked in the environment %q, without its launch's switches", env)
 	}
 
 	for name, answers := range map[string]string{"fails": "exit 1", "says nothing of settings": "echo Healthy"} {

@@ -50,7 +50,7 @@ func (f *fact) bringsWhatItWrote(t *testing.T) {
 	}
 	if !slices.Equal(take.LeftOut.Files, c.rig.ownFaults) {
 		f.broke("the take of a run that wrote %q for itself names %+v left out, want %+v alone, which the harness says itself "+
-			"it can't read or would stop at (claudeFaults, codexFaults, codexConfigFaultsOf, qwenFaultsOf and openCodeFaults in "+
+			"it can't read or would stop at (claudeFaults, codexFaults, codexConfigFaultsOf, qwenFaultsBeside and openCodeFaults in "+
 			"internal/sandbox/executor)",
 			slices.Sorted(maps.Keys(c.rig.ownFiles)), take.LeftOut.Files, c.rig.ownFaults)
 	}

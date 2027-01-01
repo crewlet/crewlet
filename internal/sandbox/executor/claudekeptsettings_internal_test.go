@@ -188,7 +188,7 @@ func TestClaudeCodeIsAskedOfTheSettingsInAHomeOfTheirOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	faults, err := claudeFaults(t.Context(), box, paths, switches, nil, seats)
+	faults, err := claudeFaults(t.Context(), box, layeredAsk{layeredIn: layeredIn{paths: paths}, switches: switches, seats: seats})
 	if err != nil {
 		t.Fatal(err)
 	}
