@@ -406,6 +406,11 @@ type Host struct {
 	// unaffected and may well succeed where this node did not.
 	acquireBackoffs map[string]time.Time
 
+	// putOff is the seats the pass under way could not take for a condition said already
+	// ([ErrPutOff]), and putOffFor what the first of them was told.
+	putOff    []string
+	putOffFor error
+
 	// liveProfiles is the last successfully-read fleet membership, reused
 	// when the store blips. Profiles rather than a count, because placement
 	// needs to know which peers are eligible for which seats, not merely

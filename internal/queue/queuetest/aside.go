@@ -22,13 +22,12 @@ type asideJournal struct {
 	*batchJournal
 	mu    sync.Mutex
 	left  map[string][]int
-	again map[string][]bool
 	rooms []int
 	seen  map[string]int
 }
 
 func newAsideJournal() *asideJournal {
-	return &asideJournal{batchJournal: newBatchJournal(), left: map[string][]int{}, again: map[string][]bool{}, seen: map[string]int{}}
+	return &asideJournal{batchJournal: newBatchJournal(), left: map[string][]int{}, seen: map[string]int{}}
 }
 
 // handler is a batch handler that journals each partition and answers what
@@ -46,7 +45,6 @@ func (j *asideJournal) handler(decide func(ctx context.Context, evs []*events.Ev
 				n = -1
 			}
 			j.left[labelOf(ev)] = append(j.left[labelOf(ev)], n)
-			j.again[labelOf(ev)] = append(j.again[labelOf(ev)], queue.HandedOverBefore(ctx))
 		}
 		if !known {
 			room = -1
@@ -67,13 +65,6 @@ func (j *asideJournal) leftOf(label string) []int {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return append([]int(nil), j.left[label]...)
-}
-
-// againOf is whether each delivery of label was said to have been handed over before.
-func (j *asideJournal) againOf(label string) []bool {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return slices.Clone(j.again[label])
 }
 
 // asideFirst sets aside, under key, every partition on its first delivery.
@@ -489,42 +480,6 @@ func (s *suite) runAside(t *testing.T) {
 		was, now := first.leftOf("a"), next.leftOf("a")
 		if len(was) != 1 || len(now) != 1 || now[0] != was[0]-1 {
 			t.Fatalf("a had %v left aside and %v after the stop, want one fewer", was, now)
-		}
-	})
-
-	t.Run("a_handler_is_told_what_was_handed_over_before", func(t *testing.T) {
-		t.Parallel()
-		// WHAT MAY HAVE BEEN WORKED ALREADY: a message back from aside, and one redelivered
-		// to the next attachment, the first's settlement of it lost; a new one never is.
-		// Mutation: say it of a counted redelivery alone, and a's second is new.
-		q := s.start(ctx, t)
-		j := newAsideJournal()
-		attach := func() {
-			subscribeBatch(ctx, t, q, "aside.again", "g", j.handler(func(_ context.Context, evs []*events.Event, before int) string {
-				if labelOf(evs[0]) == "a" && before < 2 {
-					return "k"
-				}
-				return ""
-			}), nil)
-		}
-		attach()
-		publish(ctx, t, q, "aside.again", newConvEvent("a", "ca"))
-		j.awaitSizes(t, "a, set aside", 1)
-		// How many it finds is not asserted: the handler may still be returning, and what it
-		// then sets aside is handed back all the same.
-		if _, err := q.Readmit(ctx, "aside.again", "g", "k"); err != nil {
-			t.Fatalf("Readmit: %v", err)
-		}
-		j.awaitSizes(t, "a, set aside again", 1, 1)
-		if _, err := q.Detach(ctx, "aside.again", "g"); err != nil {
-			t.Fatalf("Detach: %v", err)
-		}
-		attach()
-		j.awaitSizes(t, "a, redelivered", 1, 1, 1)
-		publish(ctx, t, q, "aside.again", newConvEvent("b", "cb"))
-		j.awaitSizes(t, "b", 1, 1, 1, 1)
-		if a, b := j.againOf("a"), j.againOf("b"); !slices.Equal(a, []bool{false, true, true}) || !slices.Equal(b, []bool{false}) {
-			t.Fatalf("handed over before: a %v and b %v, want a's second and third alone", a, b)
 		}
 	})
 

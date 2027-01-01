@@ -2499,20 +2499,22 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	}
 	// THE RUN ONCE, the turn's messages until they are settled.
 	told, ended := false, error(nil)
-	late := func(ctx context.Context, end sandbox.ParkEnd, cause error) error {
+	late := func(trying context.Context, end sandbox.ParkEnd, cause error) error {
 		if !told {
 			told = true
-			_, ended = e.parked(ctx, rt, turnID, job, tel, charge, end, cause)
+			// WHAT THE FRAME OWES IN ITS TURN'S PLACE is not the try's to cut short.
+			whole := context.WithoutCancel(trying)
+			_, ended = e.parked(whole, rt, turnID, job, tel, charge, end, cause)
 			if stop, stopped := stopOf(ended); stopped {
 				// THE FRAME IS GONE, whose dispatcher would have said who stopped it.
-				e.observe(ctx, tel.stamp(turnStoppedEvent(tel.handle, tel.role, tel.agentID,
+				e.observe(whole, tel.stamp(turnStoppedEvent(tel.handle, tel.role, tel.agentID,
 					turnID, tel.workKey, tel.emailsHeld(), stop, tel.trace)))
 			}
 		}
 		if settle == nil {
 			return nil
 		}
-		if unsettled := settle(ctx, ended); unsettled != nil {
+		if unsettled := settle(trying, ended); unsettled != nil {
 			return unsettled
 		}
 		e.handBackParked(rt, tel.handle, turnID)
@@ -3303,7 +3305,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// ending: no frame of that turn is left to.
 		TurnLost: e.lostTurnEnding,
 		// AND WHAT STARTED EACH PARKED TURN is marked worked before the seat's
-		// inbox opens (ledgerwait.go).
+		// inbox opens (parkwait.go).
 		WakesWorked: e.wakesWorked,
 		// EVERY LAUNCH'S HARNESS SESSION IS KEPT, and every turn's end
 		// recorded, through the ESTATE ROUTER's executor writes — a seat's
@@ -4561,6 +4563,9 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	rt.coordinator.LastParks(last, handle)
 	done()
 	rt.coordinator.ReleaseSeat(handle)
+	if e.dispatch != nil {
+		e.dispatch.settled.forgetSeat(handle)
+	}
 	// ONLY WHAT THIS NODE ATTACHED: a seat taken before the runtime came up,
 	// and handed on before its preparation reached it, has no consumer here
 	// to detach.

@@ -203,6 +203,7 @@ const (
 	stayBurst     = "burst"      // several messages merged, where a wake states one writer
 	stayScheduled = "scheduled"  // a schedule's fire, its own instance
 	stayWorked    = "worked"     // the completion ledger records it worked
+	stayStarted   = "started"    // it started a run of the seat's, which has it ([startedRun])
 	stayOtherWork = "other_work" // about no run's work, nor a lead's message to the seat
 	stayOtherWhom = "other_whom" // about the work of a run it may not join ([mayJoinFor])
 	stayNoWords   = "no_words"   // carries none of its writer's words to hand over
@@ -1241,7 +1242,7 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	capped := !e.startsBeside(handle)
 	asks = boxAsks{}
 	for _, ev := range mail {
-		if e.findMaker(handle, listed, ev, workedOn(ev, worked), capped, memo, work, asks) {
+		if e.findMaker(handle, listed, ev, startedOne(listed, ev) || workedOn(ev, worked), capped, memo, work, asks) {
 			continue
 		}
 		answered, parked, owed := e.routeWake(ctx, handle, listed, ev, worked, capped, memo, work)
@@ -1384,7 +1385,8 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	worked map[string]bool, capped bool, memo *routeMemo, work map[string]runWork) (answered, parked, owed bool) {
 
 	held := e.mailHeld(handle)
-	if !held {
+	started := startedOne(runs, ev)
+	if !held && !started {
 		if taken, owed := e.answeredHeld(ctx, handle, runs, ev); taken {
 			return true, false, owed
 		}
@@ -1398,6 +1400,9 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 	}
 	to, why := routeOf(runs, ev, o, isWorked, capped, work,
 		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
+	if started && !handed {
+		to, why = nil, stayStarted
+	}
 	var wake steer.Wake
 	if len(to) > 0 {
 		var ok bool
@@ -1409,7 +1414,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 		if len(to) > 0 && memo.hold(to[0].run.LaunchID, id) {
 			e.noteRouted(ctx, handle, to[0].run, id, routeLeftQueued, rulePaused, stayHeld, nil)
 		}
-		e.tellHeld(ctx, handle, ev, !isWorked && e.writesAsPerson(o, handle))
+		e.tellHeld(ctx, handle, ev, !isWorked && !started && e.writesAsPerson(o, handle))
 		return true, false, false
 	}
 	if len(to) == 0 {
@@ -1542,7 +1547,7 @@ func (e *Engine) joinRun(ctx context.Context, handle string, at routed, id strin
 // leaveQueued decides ev, from o, for a turn of its own for every job of runs
 // that had not, counted and said once for them all as why, and, at the seat's
 // cap, its writer told it runs after the running work ([Engine.tellWaiting]); one
-// worked already, or moot, runs nothing. BELOW THE CAP THE DISPATCHER DECIDES
+// worked already, in work or moot runs nothing. BELOW THE CAP THE DISPATCHER DECIDES
 // whether it waits at all, and tells.
 func (e *Engine) leaveQueued(ctx context.Context, handle string, runs []sandbox.PendingRun, ev *events.Event,
 	o wakeOrigin, why string, capped bool, memo *routeMemo) {
@@ -1562,7 +1567,7 @@ func (e *Engine) leaveQueued(ctx context.Context, handle string, runs []sandbox.
 		rule = ruleOtherWhom
 	}
 	e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, rule, why, nil)
-	if capped && why != stayWorked && why != stayMoot {
+	if capped && why != stayWorked && why != stayStarted && why != stayMoot {
 		e.tellWaiting(ctx, handle, ev, id, e.writesAsPerson(o, handle))
 	}
 }

@@ -1177,9 +1177,8 @@ func (a *attachment) withHeadroom(ctx context.Context, ds ...delivery) context.C
 			continue
 		}
 		perMessage = append(perMessage, queue.Headroom{
-			ID:    d.ev.ID,
-			Left:  budgetFor(a.q.cfg) - int(md.NumDelivered),
-			Again: md.NumDelivered > 1 || d.readmitted,
+			ID:   d.ev.ID,
+			Left: budgetFor(a.q.cfg) - int(md.NumDelivered),
 		})
 	}
 	return queue.WithHeadroom(ctx, perMessage)

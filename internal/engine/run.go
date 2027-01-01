@@ -352,10 +352,6 @@ type Engine struct {
 	// (sealedwait.go).
 	sealedWaits sealedWaits
 
-	// ledgerWaits is what this node's seats wait for the completion ledger with
-	// (ledgerwait.go).
-	ledgerWaits ledgerWaits
-
 	// providerParks is every seat inbox held because every model of the
 	// seat's chain is limited, each with the alarm that lifts it for a probe
 	// when the first is tried again. See providerpark.go.
@@ -2666,9 +2662,6 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.SealedWaits == nil {
 		d.SealedWaits, d.SealedBehind, d.SealedOver = e.waitForSealed, e.behindSealed, e.sealedOver
 	}
-	if d.LedgerWaits == nil {
-		d.LedgerWaits, d.LedgerAnswers = e.waitForLedger, e.ledgerAnswers
-	}
 	if d.Intake == nil {
 		d.Intake = e.intake
 	}
@@ -3346,7 +3339,6 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopBudgetParks()
 	e.stopProviderParks()
 	e.stopSealedWaits()
-	e.stopLedgerWaits()
 	// And the pause watch, for the same reason: a resume landing on a
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()

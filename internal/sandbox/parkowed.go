@@ -27,8 +27,9 @@ type Park struct {
 
 	// Late is told what a park answered [ParkOwed] came to, on the coordinator's
 	// own goroutine, and again on the hand-back's spacing until it answers nil: an
-	// error is a turn whose messages could not be settled yet. Never told where
-	// the seat was released first, whose inbox hands those messages back.
+	// error is a turn whose messages could not be settled yet. ctx is the try's, and
+	// bounds it: a seat being released waits no longer than [lastParkBudget]. Never
+	// told where the seat was released first, whose inbox hands those messages back.
 	Late func(ctx context.Context, end ParkEnd, cause error) error
 }
 
@@ -242,8 +243,7 @@ func (c *Coordinator) makePark(ctx context.Context, p *owedPark) (settled bool) 
 	if p.Late == nil {
 		return true
 	}
-	// WHAT THE FRAME OWES NOW is not the try's to cut short.
-	if err := p.Late(context.WithoutCancel(ctx), end, cause); err != nil {
+	if err := p.Late(ctx, end, cause); err != nil {
 		log.WarnContext(ctx, "sandbox_park_messages_owed", "turn_id", p.Turn, "agent", p.Handle,
 			"end", string(end), "error", err.Error(),
 			"detail", "the turn's park is answered, and the messages it was started for could not be settled; "+
@@ -294,6 +294,24 @@ func (c *Coordinator) LastParks(ctx context.Context, handle string) {
 					"seat go, so the seat's next holder ends the run as lost")
 		}
 	}
+}
+
+// markSettling has the messages that started run's turn marked worked before an ending
+// deletes its record, where its late park's frame still owes them: gone unmarked, its
+// record would leave the seat's next holder nothing to mark them from
+// ([Coordinator.markWakes]), and they would be worked again. Of a park that landed, or a
+// turn a person stopped; any other end leaves them to be worked.
+func (c *Coordinator) markSettling(ctx context.Context, run PendingRun) error {
+	c.mu.Lock()
+	p := c.parks[run.TurnID]
+	owes := p != nil && c.wakesWorked != nil && (p.end == ParkLanded || run.Stop != nil)
+	c.mu.Unlock()
+	if !owes {
+		return nil
+	}
+	markCtx, done := c.endingCall(ctx)
+	defer done()
+	return c.wakesWorked(markCtx, run)
 }
 
 // dropParkLocked forgets turn's owed park, its armed try cancelled. The caller

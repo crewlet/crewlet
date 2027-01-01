@@ -602,7 +602,7 @@ func TestAWaitingRunsMessageIsNotDroppedWithNoCopyKept(t *testing.T) {
 			d := g.dispatcher()
 			d.Dropped = uncopied{goneRun{g.runs}, tc.err}
 			kept, _, _, undecided := d.dropWorkedTelling(t.Context(), "swe", g.out.landed())
-			if !slices.Equal(wakeIDsOf(kept), ids) || (undecided != nil) != tc.undecided {
+			if !slices.Equal(wakeIDsOf(kept), ids) || undecided != tc.undecided {
 				t.Errorf("%v are kept, undecided %v, want %v, undecided %v", wakeIDsOf(kept), undecided, ids, tc.undecided)
 			}
 		})

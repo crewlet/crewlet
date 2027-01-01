@@ -2,14 +2,13 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
@@ -19,9 +18,23 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/workkey"
 )
+
+// brokerQueue is an embedded JetStream broker's queue.
+func brokerQueue(t *testing.T) *jetstream.Queue {
+	t.Helper()
+	q, err := jetstream.Open(t.Context(), jetstream.Config{StoreDir: brokertest.TempDir(t),
+		StoreMaxBytes: brokertest.StoreMaxBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	return q
+}
 
 // unparkedRig plays one message of swe's through its inbox on node-a, whose coordination store
 // does not take the park of the turn it starts.
@@ -40,6 +53,12 @@ type unparkedRig struct {
 // turn parks.
 func newUnparkedRig(t *testing.T, says storeSays, as func(*unparkedRig)) *unparkedRig {
 	t.Helper()
+	return newUnparkedRigOn(t, nil, says, as)
+}
+
+// newUnparkedRigOn is [newUnparkedRig] whose inbox is on q, nil for the in-memory queue.
+func newUnparkedRigOn(t *testing.T, q queue.EventQueue, says storeSays, as func(*unparkedRig)) *unparkedRig {
+	t.Helper()
 	r := &unparkedRig{tries: &capturedRetries{}}
 	r.limit.Store(2)
 	r.seatMoves = newSeatMoves(t, wakeSaying(t, "fix the flaky test"), func(m *seatMoves, _ string) {
@@ -48,6 +67,13 @@ func newUnparkedRig(t *testing.T, says storeSays, as func(*unparkedRig)) *unpark
 			as(r)
 		}
 	})
+	if q != nil {
+		parking, ok := r.e.backends.Queue.(*parkingQueue)
+		if !ok {
+			t.Fatalf("the rig's queue is a %T", r.e.backends.Queue)
+		}
+		parking.EventQueue = q
+	}
 	r.holder = coordinatorOf(t, r.e, r.store, "node-a", r.a, r.wired, func(o *sandbox.CoordinatorOptions) {
 		o.After = r.tries.after
 	})
@@ -56,6 +82,9 @@ func newUnparkedRig(t *testing.T, says storeSays, as func(*unparkedRig)) *unpark
 	r.e.dispatch = r.d
 	var err error
 	if r.subject, r.group, err = (seatHold{engine: r.e}).inboxOf("swe"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.e.backends.Queue.EnsureSubscription(t.Context(), r.subject, r.group); err != nil {
 		t.Fatal(err)
 	}
 	r.subscribes(t)
@@ -118,6 +147,7 @@ func (r *unparkedRig) arrives(t *testing.T) {
 	if err := r.e.backends.Queue.Publish(t.Context(), r.subject, r.wake); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
+	waitFor(t, "the message's first dispatch", func() bool { return len(r.outcomes()) > 0 })
 	if got := r.outcomes(); !slices.Equal(got, []queue.Outcome{queue.OutcomeAside}) {
 		t.Fatalf("the message was answered %v as its turn's park is owed, want it set aside", got)
 	}
@@ -141,20 +171,28 @@ func (r *unparkedRig) settles(t *testing.T, want ...queue.Outcome) {
 // A MESSAGE IS WORKED ONCE THE PARK OF ITS TURN IS ON THE RUN, NOT BEFORE: it waits aside
 // until the store takes the park, or says the run is over, and is acknowledged then without
 // a second turn: at once, or as its run leaves where that run fills the seat and so holds
-// the inbox. Where the ledger does not take its mark it goes on waiting.
+// the inbox. Where the ledger does not take its mark it goes on waiting; and one that is
+// silent by the time it comes back is not asked, on either queue.
 //
 // Mutations, each red: acknowledge the message as the turn returns; hand it back without
-// its mark; give up on a mark the ledger refused.
+// its mark; give up on a mark the ledger refused; ask the ledger about one settled here.
 func TestAMessageWaitsForTheParkOfItsTurn(t *testing.T) {
 	jane := janeStops()
 	for name, tc := range map[string]struct {
 		meanwhile func(*testing.T, *unparkedRig)
 		refused   bool // the ledger takes no mark at the first try
 		full      bool // the turn's run is all the seat holds
+		blind     bool // the ledger answers no dispatch
+		broker    bool // the inbox is on JetStream
 	}{
 		"the park lands": {},
-		"the park lands and its run fills the seat":      {full: true},
-		"the park lands and the ledger refuses its mark": {refused: true},
+		"the park lands and its run fills the seat":                         {full: true},
+		"the park lands and the ledger refuses its mark":                    {refused: true},
+		"the park lands and the ledger is silent":                           {blind: true},
+		"the park lands, its run fills the seat and the ledger is silent":   {blind: true, full: true},
+		"the park lands on the broker":                                      {broker: true},
+		"the park lands on the broker and the ledger is silent":             {blind: true, broker: true},
+		"the park lands on the broker, its seat full and the ledger silent": {blind: true, broker: true, full: true},
 		"a person stops the seat's work": {meanwhile: func(t *testing.T, r *unparkedRig) {
 			r.e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: jane.Seat, Pause: &jane})
 		}},
@@ -164,11 +202,18 @@ func TestAMessageWaitsForTheParkOfItsTurn(t *testing.T) {
 			}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := newUnparkedRig(t, storeSays{refuses: errStoreDown}, nil)
+			var q queue.EventQueue
+			if tc.broker {
+				q = brokerQueue(t)
+			}
+			r := newUnparkedRigOn(t, q, storeSays{refuses: errStoreDown}, nil)
 			if tc.full {
 				r.limit.Store(1)
 			}
 			ledger := &ledgerRefusing{Completions: r.ledger}
+			if tc.blind {
+				ledger.Completions = ledgerBlind{r.ledger}
+			}
 			r.d.Completions = ledger
 			r.arrives(t)
 			r.tries.fire()
@@ -408,25 +453,11 @@ func TestAMessageWaitingForItsTurnsParkIsNotOfferedToItsRun(t *testing.T) {
 	}
 }
 
-// ledgerSilent is a completion ledger that answers no read while silent.
-type ledgerSilent struct {
-	ledgerstore.Completions
-	silent *atomic.Bool
-}
+// ledgerBlind is a completion ledger that takes every mark and, asked what was worked, says
+// nothing was: a dispatch's read of a store that does not answer.
+type ledgerBlind struct{ ledgerstore.Completions }
 
-func (l ledgerSilent) Worked(ctx context.Context, handle string, keys []string) map[string]bool {
-	if l.silent.Load() {
-		return nil
-	}
-	return l.Completions.Worked(ctx, handle, keys)
-}
-
-func (l ledgerSilent) WorkedBy(ctx context.Context, handle string, keys []string) (map[string]string, error) {
-	if l.silent.Load() {
-		return nil, errUnread
-	}
-	return l.Completions.WorkedBy(ctx, handle, keys)
-}
+func (ledgerBlind) Worked(context.Context, string, []string) map[string]bool { return nil }
 
 // listingSilent is a run store that lists no seat's runs while silent.
 type listingSilent struct {
@@ -439,158 +470,6 @@ func (s listingSilent) ListActiveForSeat(ctx context.Context, handle string) ([]
 		return nil, errStoreDown
 	}
 	return s.PendingStore.ListActiveForSeat(ctx, handle)
-}
-
-// handBacksCounted counts the hand-backs of what waits for the ledger that are done, which
-// on the in-memory queue is once what each handed back was dispatched and settled.
-type handBacksCounted struct {
-	queue.EventQueue
-	done atomic.Int32
-}
-
-func (q *handBacksCounted) Readmit(ctx context.Context, topic, group, key string, except ...uuid.UUID) (int, error) {
-	n, err := q.EventQueue.Readmit(ctx, topic, group, key, except...)
-	if key == ledgerKey {
-		q.done.Add(1)
-	}
-	return n, err
-}
-
-// A MESSAGE HANDED OVER BEFORE SPENDS NO DELIVERY ON A SILENT LEDGER: it waits aside, looked
-// at again after a second and then twice as long each time, thirty seconds at most, and runs
-// once the ledger says no turn worked it. So too where the seat's runs cannot be listed
-// either. A new message starts its turn meanwhile.
-//
-// Mutations, each red: take a silent ledger for one that says not worked; defer the message
-// instead; have a new one wait as well.
-func TestAMessageHandedOverBeforeWaitsForASilentLedger(t *testing.T) {
-	t.Parallel()
-	for name, listing := range map[string]bool{"the ledger alone": false, "the ledger and the runs' listing": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			quiet, unlisted, alarms := new(atomic.Bool), new(atomic.Bool), &fakeAlarms{}
-			r, _ := besideRigCapped(t, 4, func(r *routerRig, o *sandbox.CoordinatorOptions) {
-				o.Pending = listingSilent{r.store, unlisted}
-			})
-			r.e.ledgerWaits.after = alarms.after
-			handed := &handBacksCounted{EventQueue: r.e.backends.Queue}
-			r.e.backends.Queue = handed
-			var mu sync.Mutex
-			var left []int
-			var ran []string
-			failed := false
-			d := &Dispatcher{Ledgered: inbox.Ledgered, Completions: ledgerSilent{r.ledger, quiet}, Now: time.Now,
-				Beside: r.e.beside, Intake: r.e.intake, Started: r.e.noteStarted, SetAside: r.e.setAside,
-				HoldAside: r.e.holdAside, HoldSandbox: r.e.holdSandboxSeat, Settled: r.e.settleWaiting,
-				Gone: r.e.deliveryGone, LedgerWaits: r.e.waitForLedger, LedgerAnswers: r.e.ledgerAnswers,
-				Turn: func(_ context.Context, req Request) (turn.Result, error) {
-					mu.Lock()
-					defer mu.Unlock()
-					if !failed {
-						// THE NODE WENT AS IT RAN, and the store with it.
-						failed = true
-						quiet.Store(true)
-						unlisted.Store(listing)
-						return turn.Result{}, errStoreDown
-					}
-					ran = append(ran, wakeIDsOf(req.Events)...)
-					return turn.Result{}, nil
-				}}
-			if err := r.q.SubscribeBatch(ctx, r.subject, r.group, func(ctx context.Context, evs []*events.Event) queue.Result {
-				if n, known := queue.DeliveriesLeft(ctx); known && queue.HandedOverBefore(ctx) {
-					mu.Lock()
-					left = append(left, n)
-					mu.Unlock()
-				}
-				return d.Dispatch(ctx, "swe", evs)
-			}, notify.KeyOf, nil); err != nil {
-				t.Fatalf("SubscribeBatch: %v", err)
-			}
-			looks := func() []int {
-				mu.Lock()
-				defer mu.Unlock()
-				return slices.Clone(left)
-			}
-			turns := func() []string {
-				mu.Lock()
-				defer mu.Unlock()
-				return slices.Clone(ran)
-			}
-
-			again := r.post(t, "ceo", "chat:C2", "what is the build status", 7)
-			var waits []time.Duration
-			for look := 1; look <= 7; look++ {
-				waitFor(t, "the message looked at again", func() bool {
-					return len(looks()) == look && len(alarms.live()) == 1 && int(handed.done.Load()) == look-1
-				})
-				waits = append(waits, alarms.live()[0].wait)
-				if look < 7 {
-					alarms.live()[0].fire()
-				}
-			}
-			if got := looks(); slices.Min(got) != got[0] || len(turns()) != 0 {
-				t.Fatalf("its deliveries left were %v over the looks and turns ran on %v, want none spent and none run", got, turns())
-			}
-			if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
-				30 * time.Second, 30 * time.Second}; !slices.Equal(waits, want) {
-				t.Errorf("it waited %v, want %v", waits, want)
-			}
-
-			unlisted.Store(false)
-			fresh := r.post(t, "ceo", "chat:C3", "and the release date", 8)
-			if got := turns(); !slices.Equal(got, []string{fresh.ID.String()}) {
-				t.Fatalf("turns ran on %v beside the silent ledger, want the new message alone", got)
-			}
-			quiet.Store(false)
-			alarms.live()[0].fire()
-			waitFor(t, "the message run", func() bool { return len(turns()) == 2 })
-			if got := turns(); got[1] != again.ID.String() {
-				t.Fatalf("turns ran on %v, want the message that waited last", got)
-			}
-		})
-	}
-}
-
-// ON ITS LAST DELIVERY A MESSAGE RUNS BESIDE A SILENT LEDGER, perhaps twice: set aside, a
-// release of its seat would cost it the delivery it does not have, and it would be given up.
-//
-// Mutation: have it wait whatever it has left.
-func TestAMessageOnItsLastDeliveryDoesNotWaitForTheLedger(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		headroom queue.Headroom
-		unasked  bool // nothing here would hand it back
-		outcome  queue.Outcome
-	}{
-		"deliveries left":               {headroom: queue.Headroom{Left: 1, Again: true}, outcome: queue.OutcomeAside},
-		"its last delivery":             {headroom: queue.Headroom{Left: 0, Again: true}, outcome: queue.OutcomeAck},
-		"a new message":                 {headroom: queue.Headroom{Left: 24}, outcome: queue.OutcomeAck},
-		"nothing would hand it back":    {headroom: queue.Headroom{Left: 1, Again: true}, unasked: true, outcome: queue.OutcomeAck},
-		"a new one on its last as well": {headroom: queue.Headroom{Left: 0}, outcome: queue.OutcomeAck},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			quiet := new(atomic.Bool)
-			quiet.Store(true)
-			ran := 0
-			d := &Dispatcher{Ledgered: inbox.Ledgered, Now: time.Now,
-				Completions: ledgerSilent{ledgerstore.NewMemoryCompletions(), quiet},
-				LedgerWaits: func(string) besideAnswer {
-					if tc.unasked {
-						return besideAnswer{}
-					}
-					return besideAnswer{Key: ledgerKey, Again: true}
-				},
-				Turn: func(context.Context, Request) (turn.Result, error) { ran++; return turn.Result{}, nil }}
-			ev := personsMessage("chat:C1")
-			tc.headroom.ID = ev.ID
-			got := d.Dispatch(queue.WithHeadroom(t.Context(), []queue.Headroom{tc.headroom}), "swe", []*events.Event{ev})
-			if got.Outcome != tc.outcome || ran != map[queue.Outcome]int{queue.OutcomeAck: 1}[tc.outcome] {
-				t.Fatalf("answered %v after %d turns, want %v", got.Outcome, ran, tc.outcome)
-			}
-		})
-	}
 }
 
 // ledgerCounts is a completion ledger that counts the keys it is asked for and the marks it
@@ -663,5 +542,230 @@ func TestARecoveryMarksAMessageOnce(t *testing.T) {
 		if left, _ := d.dropWorked(ctx, "swe", []*events.Event{ev}); len(left) != 0 {
 			t.Errorf("the message %s runs again after the recovery", ev.ID)
 		}
+	}
+}
+
+// THE MESSAGE THAT STARTED A RUN OF THE SEAT'S IS HANDED TO NONE of its runs while that one
+// is listed, whatever a silent ledger says: it stays on the inbox, and the router says
+// nothing of it having been worked, which it was only if its turn's park is on the record.
+// A run that never parked is ended as lost by the next holder, which works its message once.
+// One whose ending is decided has it no longer, and another run about the work is handed it.
+//
+// Mutations, each red: hand it to a run its conversation has; keep it from every run until
+// the ended one's record is gone; mark it worked as the router finds its run.
+func TestTheMessageThatStartedARunIsHandedToNone(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ parked, ending, handed bool }{
+		"its turn is parked":            {parked: true},
+		"its run still launches":        {},
+		"its run's ending is decided":   {ending: true, handed: true},
+		"its parked run's is, as lost,": {parked: true, ending: true, handed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			r.runs.completions = ledgerBlind{r.ledger}
+			woke := messageIn("lead", "chat:C1", "fix the flaky test", 7, true)
+			r.launchesOn(t, woke, "chat:C2", tc.parked)
+			if tc.ending {
+				if _, decided, err := r.store.DecideEnding(ctx, "run-2", sandbox.Decision{
+					License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !decided {
+					t.Fatalf("DecideEnding = %v, %v", decided, err)
+				}
+			}
+			r.holdsBoth(t, 1)
+			if err := r.q.Publish(ctx, r.subject, woke); err != nil {
+				t.Fatal(err)
+			}
+			control := r.post(t, "lead", "chat:C1", "use staging", 8)
+			r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute())
+			filed := r.filed(t)
+			if !slices.Contains(filed, control.ID.String()) {
+				t.Fatalf("the control: run-1 was not handed the follow-up: %v", filed)
+			}
+			if got := slices.Contains(filed, woke.ID.String()); got != tc.handed {
+				t.Fatalf("run-1 was handed the message that started run-2: %v, want %v", got, tc.handed)
+			}
+			key := workkey.Derive([]string{woke.ID.String()})
+			if len(r.ledger.Worked(ctx, "swe", []string{key})) != 0 {
+				t.Fatal("the router marked the message worked")
+			}
+			mail, err := r.q.Backlog(ctx, r.subject, r.group, 8)
+			if err != nil || !slices.ContainsFunc(mail, func(ev *events.Event) bool { return ev.ID == woke.ID }) {
+				t.Fatalf("the inbox no longer holds the message (%v)", err)
+			}
+			if tc.ending {
+				return
+			}
+
+			// THE NODE IS GONE, its hold on the inbox with it, and the seat's next holder
+			// takes what it left.
+			if err := (attachedHold{seatHold{engine: r.e}}).Release(ctx, "swe", 0); err != nil {
+				t.Fatal(err)
+			}
+			r.runs.completions = r.ledger
+			next := coordinatorOn(t, r, 3, func(r *routerRig, o *sandbox.CoordinatorOptions) { o.WakesWorked = r.e.wakesWorked })
+			inboxOf, err := r.q.Attachment(ctx, r.subject, r.group)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := next.RecoverSeat(ctx, "swe", "node-b:1", 9, inboxOf, nil); err != nil {
+				t.Fatalf("RecoverSeat: %v", err)
+			}
+			ran := subscribeBeside(t, r)
+			runLeaves(t, r, next)
+			worked := map[string]int{}
+			for _, ids := range ran() {
+				for _, id := range ids {
+					worked[id]++
+				}
+			}
+			if worked[control.ID.String()] != 1 {
+				t.Fatalf("the control: turns ran on %v, want one on the follow-up no run read", ran())
+			}
+			if want := map[bool]int{false: 1}[tc.parked]; worked[woke.ID.String()] != want {
+				t.Fatalf("the next holder started %d turns on the message, want %d", worked[woke.ID.String()], want)
+			}
+		})
+	}
+}
+
+// A MESSAGE THAT COMES BACK WHILE ITS RUN IS AT WORK STARTS NO TURN, though the ledger is
+// silent, whichever conversation the run works: it waits aside until that run leaves, and its
+// mark decides then. So a second turn on it takes a run that is over, or waits for a person.
+//
+// Mutation: leave the run a message started out of what the message waits behind.
+func TestAMessageBackBesideItsRunStartsNoTurn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		conversation string
+		parked       bool
+		turns        int
+	}{
+		"the run works its conversation":          {conversation: "chat:C9", parked: true},
+		"the run works another":                   {conversation: "chat:C2", parked: true},
+		"the run works none":                      {parked: true},
+		"the run never parked, and gives it back": {conversation: "chat:C2", turns: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			woke := messageIn("lead", "chat:C9", "fix the flaky test", 7, true)
+			r.launchesOn(t, woke, tc.conversation, tc.parked)
+			coordinator := r.holdsBoth(t, 3)
+			silent := &ledgerSwitch{Completions: r.ledger}
+			silent.blind.Store(true)
+			ran := subscribeBeside(t, r, func(_ *routerRig, d *Dispatcher) { d.Completions = silent })
+			turns := func() (on int) {
+				for _, ids := range ran() {
+					if slices.Contains(ids, woke.ID.String()) {
+						on++
+					}
+				}
+				return on
+			}
+			if err := r.q.Publish(ctx, r.subject, woke); err != nil {
+				t.Fatal(err)
+			}
+			other := r.post(t, "ceo", "chat:C3", "what is the build status", 8)
+			if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{other.ID.String()}) {
+				t.Fatalf("turns ran on %v, want one on the other conversation's message", got)
+			}
+			if waiting, err := r.q.Waiting(ctx, r.subject, r.group); err != nil || waiting.Total() != 1 {
+				t.Fatalf("the inbox holds %+v (%v), want the message aside", waiting, err)
+			}
+			if tc.parked {
+				if err := r.ledger.Record(ctx, "swe", workkey.Derive([]string{woke.ID.String()}), "run-2", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			silent.blind.Store(false)
+			parks(t, r, coordinator, "run-2")
+			waitFor(t, "the message's wait to end", func() bool {
+				waiting, err := r.q.Waiting(ctx, r.subject, r.group)
+				return err == nil && waiting.Total() == 0
+			})
+			if turns() != tc.turns {
+				t.Fatalf("with its run gone %d turns ran on the message, want %d", turns(), tc.turns)
+			}
+		})
+	}
+}
+
+// ledgerSwitch is a completion ledger that says of nothing that it was worked while blind.
+type ledgerSwitch struct {
+	ledgerstore.Completions
+	blind atomic.Bool
+}
+
+func (l *ledgerSwitch) Worked(ctx context.Context, handle string, keys []string) map[string]bool {
+	if l.blind.Load() {
+		return nil
+	}
+	return l.Completions.Worked(ctx, handle, keys)
+}
+
+// holdsBoth is [besideRigOf]'s coordinator with run-2 open too ([routerRig.launchesOn]).
+func (r *routerRig) holdsBoth(t *testing.T, limit int) *sandbox.Coordinator {
+	t.Helper()
+	coordinator := coordinatorOn(t, r, limit)
+	if err := coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-2"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+	if count := coordinator.SeatCount("swe"); count.Holding != 2 {
+		t.Fatalf("the seat counts %+v, want both its runs holding it", count)
+	}
+	return coordinator
+}
+
+// launchesOn opens run-2 of swe's in conversation, its turn started by woke and parked where
+// parked says so.
+func (r *routerRig) launchesOn(t *testing.T, woke *events.Event, conversation string, parked bool) {
+	t.Helper()
+	ctx := t.Context()
+	opened, err := r.store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "run-2", AgentID: sweAgent, AgentHandle: "swe",
+		Role: "SWE", Harness: "claude-code", CreatedAt: time.Now().UTC(), Requester: "lead",
+		ConversationKey: conversation, WakeIDs: []string{woke.ID.String()}}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	if !parked {
+		return
+	}
+	if ok, err := r.store.MarkSuspended(ctx, "run-2", sandbox.Suspension{Launch: opened.LaunchID,
+		State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+		t.Fatalf("MarkSuspended = %v, %v", ok, err)
+	}
+}
+
+// WHAT THIS NODE SETTLED IS REMEMBERED AS LONG AS A COPY CAN COME BACK: until it is
+// acknowledged, however long that takes, and for an hour after; and no longer than this node
+// has the seat.
+//
+// Mutations, each red: forget it as it is acknowledged; never forget one; keep a seat's past
+// its release.
+func TestASettledMessageIsRememberedWhileACopyCanComeBack(t *testing.T) {
+	t.Parallel()
+	first, later, now := personsMessage("chat:C1"), personsMessage("chat:C2"), time.Now()
+	var s settledWakes
+	left := func(at time.Time, ev *events.Event) int { return len(s.without("swe", []*events.Event{ev}, at)) }
+	s.add("swe", []*events.Event{first}, now)
+	s.add("swe", []*events.Event{later}, now.Add(72*time.Hour))
+	acked := now.Add(73 * time.Hour)
+	if left(acked, first) != 0 || left(acked.Add(30*time.Minute), first) != 0 {
+		t.Fatal("a settled message is asked about again, three days on or as its acknowledgement was lost")
+	}
+	if got := len(s.without("ops", []*events.Event{first}, acked)); got != 1 {
+		t.Fatal("another seat's copy is taken for settled")
+	}
+	s.add("swe", nil, acked.Add(30*time.Minute+settledKept+time.Second))
+	if len(s.by["swe"]) != 1 {
+		t.Errorf("%d messages are remembered, want the one not acknowledged yet", len(s.by["swe"]))
+	}
+	s.forgetSeat("swe")
+	if left(acked, later) != 1 {
+		t.Error("a message is remembered past the seat's release")
 	}
 }

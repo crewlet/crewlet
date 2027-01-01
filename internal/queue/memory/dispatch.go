@@ -703,9 +703,8 @@ func headroomLocked(sub *subscription, evs []*events.Event, budget int) []queue.
 			continue
 		}
 		perMessage = append(perMessage, queue.Headroom{
-			ID:    ev.ID,
-			Left:  budget - sub.redeliveries[ev.ID],
-			Again: sub.redeliveries[ev.ID] > 0 || sub.arrived[ev].aside,
+			ID:   ev.ID,
+			Left: budget - sub.redeliveries[ev.ID],
 		})
 	}
 	return perMessage

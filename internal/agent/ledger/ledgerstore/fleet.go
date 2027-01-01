@@ -13,11 +13,10 @@
 // a redelivery that landed on a peer found an empty ledger and the turn ran
 // twice.
 //
-// IT FAILS OPEN IN BOTH DIRECTIONS for a trigger nobody was handed yet. Not
-// knowing whether work was done has one safe answer and it is the pre-ledger
-// one — do the work. A read that failed closed would make a store blip look
-// like a company that had already answered everything. One handed over before
-// may have been worked, so its dispatch asks [Completions.WorkedBy] and waits.
+// IT FAILS OPEN IN BOTH DIRECTIONS. Not knowing whether work was done has one
+// safe answer and it is the pre-ledger one — do the work. A read that failed
+// closed would make a store blip look like a company that had already
+// answered everything.
 //
 // What a conversation's next turn is told of its earlier turns is not kept
 // here, nor on any one node: it is the executor log's (internal/executordomain),
@@ -51,10 +50,9 @@ type Completions interface {
 	WorkedAt(ctx context.Context, handle string, keys []string) map[string]time.Time
 
 	// WorkedBy is Worked with the turn each key was recorded worked by, ""
-	// where its record names none. NEVER FAILS OPEN: its caller knows a delivery
-	// is worked and asks whether it may be dropped, where an unread mark taken for
-	// none loses the message, or knows it was handed over before, where one works
-	// it twice. The caller decides on the error.
+	// where its record names none. NEVER FAILS OPEN: its caller already knows a
+	// delivery is worked and asks whether it may be dropped, where an unread
+	// mark taken for none loses the message. The caller decides on the error.
 	WorkedBy(ctx context.Context, handle string, keys []string) (map[string]string, error)
 
 	// Record marks a key worked. Best effort — see Worked.

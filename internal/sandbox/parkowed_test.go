@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/seat"
 )
 
 // parkAnswers is a run store whose parks meet what the case says: refused while
@@ -190,7 +193,7 @@ func TestAParkIsToldAgainUntilItsFrameHasSettledIt(t *testing.T) {
 // Mutations, each red: take the seat all the same; ask for the messages of a launching run.
 func TestASeatIsNotTakenWithoutTheMarksOfItsParkedRuns(t *testing.T) {
 	t.Parallel()
-	silent := errors.New("the ledger did not answer")
+	refused := errors.New("the ledger took none")
 	for name, tc := range map[string]struct {
 		parked, unmarked bool
 		wakes            []string
@@ -219,12 +222,12 @@ func TestASeatIsNotTakenWithoutTheMarksOfItsParkedRuns(t *testing.T) {
 			asked := 0
 			rig.coordinator.wakesWorked = func(_ context.Context, run PendingRun) error {
 				if asked++; tc.unmarked {
-					return silent
+					return refused
 				}
 				return nil
 			}
 			err = rig.recoverSeat(t.Context(), "node-b:1", 9)
-			if (err == nil) != tc.taken || !tc.taken && (!errors.Is(err, silent) || !strings.Contains(err.Error(), "t1")) {
+			if (err == nil) != tc.taken || !tc.taken && (!errors.Is(err, refused) || !strings.Contains(err.Error(), "t1")) {
 				t.Errorf("the recovery answered %v, want the seat taken %v, or the run and the cause named", err, tc.taken)
 			}
 			if asked != tc.asked {
@@ -232,6 +235,205 @@ func TestASeatIsNotTakenWithoutTheMarksOfItsParkedRuns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A LEDGER SILENT FOR A MOMENT COSTS A SEAT THAT MOMENT, and one silent for longer costs a
+// node's other seats little: a takeover asks again for ten seconds, and once one gave up no
+// other with a parked run asks for thirty, put off at once with the cause said one time. A
+// seat with nothing to mark is taken all along. What a ledger that answers refuses, and a
+// takeover cut short, put nobody else off.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutations, each red: ask once; ask without end; let every seat ask for its ten seconds;
+// put others off for a refusal, or for a cut; leave the quiet time standing.
+func TestASilentLedgerHoldsATakeoverUpOnlySoLong(t *testing.T) {
+	refused := errors.New("the record could not be read")
+	for name, tc := range map[string]struct {
+		answers time.Duration // when the ledger answers again
+		err     error         // what it says until then
+		cut     time.Duration // when the host cuts the takeover
+		took    time.Duration
+		taken   bool
+		putsOff bool
+	}{
+		"it answers within the ten seconds": {answers: 2 * time.Second, err: coord.ErrUnavailable,
+			took: 3 * time.Second, taken: true},
+		"it answers after them":      {answers: 20 * time.Second, err: coord.ErrUnavailable, took: 10 * time.Second, putsOff: true},
+		"it refuses this seat's":     {answers: time.Hour, err: refused},
+		"the takeover is cut before": {answers: time.Hour, err: coord.ErrUnavailable, cut: 2 * time.Second, took: 2 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			synctest.Test(t, func(t *testing.T) {
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Now = time.Now })
+				for _, handle := range []string{"swe", "ops", "qa"} {
+					var wakes []string
+					if handle != "qa" {
+						wakes = []string{"w-" + handle}
+					}
+					opened, err := rig.pending.BeginLaunch(t.Context(), PendingRun{TurnID: "t-" + handle, AgentHandle: handle,
+						Role: "SWE", SandboxID: "box-" + handle, WakeIDs: wakes}, rigLease)
+					if err != nil {
+						t.Fatalf("BeginLaunch: %v", err)
+					}
+					if ok, err := rig.pending.MarkSuspended(t.Context(), "t-"+handle, Suspension{Launch: opened.LaunchID,
+						Fence: rigLease, State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+						t.Fatalf("MarkSuspended = %v, %v", ok, err)
+					}
+				}
+				start := time.Now()
+				asked := map[string]int{}
+				rig.coordinator.wakesWorked = func(_ context.Context, run PendingRun) error {
+					asked[run.AgentHandle]++
+					if time.Since(start) < tc.answers && (run.AgentHandle == "swe" || tc.putsOff) {
+						return fmt.Errorf("reading which are marked: %w", tc.err)
+					}
+					return nil
+				}
+				takes := func(ctx context.Context, handle string) (time.Duration, error) {
+					from := time.Now()
+					rig.coordinator.lease = leased(Fence{Owner: "node-b:1", Epoch: 9})
+					err := rig.coordinator.RecoverSeat(ctx, handle, "node-b:1", 9, rigInbox, nil)
+					return time.Since(from), err
+				}
+				ctx := t.Context()
+				if tc.cut > 0 {
+					var done context.CancelFunc
+					ctx, done = context.WithTimeout(ctx, tc.cut)
+					defer done()
+				}
+				took, err := takes(ctx, "swe")
+				if (err == nil) != tc.taken || took != tc.took || errors.Is(err, seat.ErrPutOff) {
+					t.Fatalf("the takeover took %s and answered %v, want %s, taken %v", took, err, tc.took, tc.taken)
+				}
+				took, err = takes(t.Context(), "ops")
+				if putOff := errors.Is(err, seat.ErrPutOff); putOff != tc.putsOff || took != 0 || putOff && asked["ops"] != 0 {
+					t.Fatalf("the next seat took %s, asked %d times and answered %v, want it put off %v, at once",
+						took, asked["ops"], err, tc.putsOff)
+				}
+				if took, err = takes(t.Context(), "qa"); took != 0 || err != nil {
+					t.Fatalf("a seat with nothing to mark took %s and answered %v", took, err)
+				}
+				if said := strings.Count(logs.String(), "sandbox_seat_marks_unanswered"); said != map[bool]int{true: 1}[tc.putsOff] {
+					t.Errorf("the silence was said %d times:\n%s", said, logs.String())
+				}
+				if !tc.putsOff {
+					return
+				}
+				<-time.After(wakeMarksQuiet)
+				if took, err = takes(t.Context(), "ops"); took != 0 || err != nil {
+					t.Errorf("thirty seconds on the next seat took %s and answered %v, want it taken", took, err)
+				}
+			})
+		})
+	}
+}
+
+// A RUN THAT ENDS BEFORE ITS LATE PARK'S FRAME MARKED ITS MESSAGES HAS THEM MARKED FIRST, and
+// its record stays until they are: the seat's next holder marks a turn's messages from it,
+// and would work them again beside nothing that says they were. An ending whose turn never
+// parked, or whose frame has settled, marks none.
+//
+// Mutations, each red: delete the record all the same; mark those of a turn that never parked.
+func TestAnEndingMarksWhatItsLateParkStillOwes(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		silent, settled, stopped bool
+		asked                    int
+	}{
+		"its park landed, its messages unmarked": {asked: 2},
+		"its frame has settled them":             {settled: true},
+		"its park never landed":                  {silent: true},
+		"a person stopped it before its park":    {silent: true, stopped: true, asked: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			store := &parkAnswers{silent: true}
+			rig := newCoordRig(t)
+			rig.launchingAs("t1", rigLease, func(run *PendingRun) { run.WakeIDs = []string{"w-1"} })
+			rig.coordinator.countRun("swe", StatusLaunching)
+			store.PendingStore = rig.pending
+			rig.coordinator.pending = store
+			park := parkOf(t, rig, nil)
+			park.Late = func(context.Context, ParkEnd, error) error {
+				if tc.settled {
+					return nil
+				}
+				return coord.ErrUnavailable
+			}
+			if end, _ := rig.coordinator.Park(ctx, park); end != ParkOwed {
+				t.Fatalf("the premise: the park = %q, want it owed", end)
+			}
+			store.silent = tc.silent
+			rig.fireRetries()
+			asked, silent := 0, true
+			rig.coordinator.wakesWorked = func(_ context.Context, run PendingRun) error {
+				if asked++; run.TurnID != "t1" || !slices.Equal(run.WakeIDs, []string{"w-1"}) {
+					t.Errorf("asked for the marks of %s's %v", run.TurnID, run.WakeIDs)
+				}
+				if silent {
+					return coord.ErrUnavailable
+				}
+				return nil
+			}
+			decision := Decision{Reason: "over", License: License{WhileIn: Active, Launch: EveryLaunch}}
+			if tc.stopped {
+				decision.Stop = &RunStop{By: "jane", Collected: true}
+			}
+			ended, decided, err := rig.pending.DecideEnding(ctx, "t1", decision)
+			if err != nil || !decided {
+				t.Fatalf("DecideEnding = %v, %v", decided, err)
+			}
+			finish := func() error { return rig.coordinator.finishEnding(ctx, ended, rigLease, true, true) }
+			if tc.asked > 0 {
+				if err := finish(); !errors.Is(err, coord.ErrUnavailable) || rig.gone("t1") {
+					t.Fatalf("with the ledger silent the ending answered %v, the record gone %v; want it kept", err, rig.gone("t1"))
+				}
+				silent = false
+			}
+			if err := finish(); err != nil || !rig.gone("t1") {
+				t.Fatalf("the ending answered %v, the record gone %v; want it over", err, rig.gone("t1"))
+			}
+			if asked != tc.asked {
+				t.Errorf("asked for its marks %d times, want %d", asked, tc.asked)
+			}
+		})
+	}
+}
+
+// A SEAT'S RELEASE WAITS FOR ITS LATE PARKS' FRAMES NO LONGER THAN FIVE SECONDS, a frame that
+// waits on a silent ledger included: the try's own bound is what it is told under.
+//
+// Mutation: tell the frame under a context the try's end does not reach.
+func TestASeatsReleaseWaitsForItsLateParksOnlySoLong(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := &parkAnswers{silent: true}
+		rig := newCoordRig(t)
+		rig.launching("t1")
+		store.PendingStore = rig.pending
+		rig.coordinator.pending = store
+		park := parkOf(t, rig, nil)
+		park.Late = func(ctx context.Context, _ ParkEnd, _ error) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Minute):
+				return nil
+			}
+		}
+		if end, _ := rig.coordinator.Park(t.Context(), park); end != ParkOwed {
+			t.Fatalf("the premise: the park = %q, want it owed", end)
+		}
+		store.silent = false
+		from := time.Now()
+		rig.coordinator.LastParks(t.Context(), "swe")
+		if took := time.Since(from); took != lastParkBudget {
+			t.Errorf("the release waited %s, want %s", took, lastParkBudget)
+		}
+	})
 }
 
 // A STOP DECIDED WHILE A PARK IS OWED IS TOLD TO ITS FRAME AT ONCE, not on the
