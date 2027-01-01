@@ -21,8 +21,9 @@ import (
 //
 // It probes at boot, at every apply (a revision can declare or drop the
 // catalogue, or change its image or runtime) and every [runnerProbeInterval],
-// never on a read: a page polled by every open tab must not multiply daemon
-// round trips. Who agrees on it: this node alone, in memory, re-probed at boot.
+// or [lacksInterval] while an agent waits for what it finds, never on a read: a
+// page polled by every open tab must not multiply daemon round trips. Who
+// agrees on it: this node alone, in memory, re-probed at boot.
 // The same loop reads what else the agents need of this machine (seatlacks.go).
 
 // runnerProbeInterval is how often a node re-probes its cells between applies:
@@ -70,7 +71,7 @@ func (e *Engine) startRunnerProbe(ctx context.Context) {
 		for ticks := 0; ; ticks++ {
 			// NEVER ONE COMPANY'S NEEDS BY ANOTHER'S CELLS, where an apply's kick
 			// is not heard yet.
-			if c := e.Company(); ticks%int(runnerProbeInterval/lacksInterval) == 0 || c != of {
+			if c := e.Company(); ticks%int(runnerProbeInterval/lacksInterval) == 0 || c != of || e.lacksProbed() {
 				of = c
 				p.latest.Store(probe(loopCtx))
 				e.lacks.path = nil

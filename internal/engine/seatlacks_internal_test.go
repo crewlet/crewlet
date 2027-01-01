@@ -110,11 +110,10 @@ func (m *lacksNode) says(t *testing.T, when string, want ...placement.Thing) {
 }
 
 // A NODE SAYS WHAT ITS MACHINE IS WITHOUT OF WHAT THE AGENTS NEED, from its first reading on, and no more
-// once it is there: the program soon, as a person who installs it waits for it, and a cell at its next
-// probe.
+// once it is there: soon, whatever it is, as a person who puts it right waits for it.
 //
 // Mutations, each red: say nothing at the first reading, as if all had been there; look only where the
-// cells are probed; go by the probe before.
+// cells are probed; go by the probe before; probe a cell that an agent waits for no sooner than another.
 func TestANodeSaysWhatItsMachineIsWithout(t *testing.T) {
 	t.Parallel()
 	all := newLacksNode(t)
@@ -131,13 +130,13 @@ func TestANodeSaysWhatItsMachineIsWithout(t *testing.T) {
 		none.starts(t)
 		none.says(t, "with none of it", "cell:container", program, "sign-in:plan")
 		none.installs(t)
-		none.daemon.Store(true)
 		time.Sleep(lacksInterval)
 		none.says(t, "once the program is there", "cell:container", "sign-in:plan")
 		none.signsIn(t)
 		time.Sleep(lacksInterval)
 		none.says(t, "once somebody has signed it in", "cell:container")
-		time.Sleep(runnerProbeInterval - 2*lacksInterval)
+		none.daemon.Store(true)
+		time.Sleep(lacksInterval)
 		none.says(t, "once a container starts")
 	})
 }
@@ -147,7 +146,8 @@ func TestANodeSaysWhatItsMachineIsWithout(t *testing.T) {
 // have found no box to start in it, and that it has it again at the next reading that finds it.
 //
 // Mutations, each red: say it at the first reading that misses it; keep saying so once it is back; count
-// from when it was first asked for; give a cell as long as one probe takes to come.
+// from when it was first asked for; give a cell as long as one probe takes to come; probe at every reading,
+// whether or not an agent waits.
 func TestWhatIsMissedForAMomentMovesNoAgent(t *testing.T) {
 	t.Parallel()
 	m := newLacksNode(t)
@@ -175,7 +175,7 @@ func TestWhatIsMissedForAMomentMovesNoAgent(t *testing.T) {
 			time.Sleep(runnerProbeInterval)
 			m.says(t, "once it has", "cell:container")
 			m.daemon.Store(true)
-			time.Sleep(runnerProbeInterval)
+			time.Sleep(lacksInterval)
 			m.says(t, "with the daemon back")
 		}
 	})

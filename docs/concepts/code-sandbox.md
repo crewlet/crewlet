@@ -248,7 +248,7 @@ Each node probes the cells `providers.sandbox` declares and publishes the answer
 | `container` | the node's engine id reads, `local.image` is set, the runtime (`docker` or `podman`, per `local.runtime`) is on the engine's `PATH`, and its daemon answers `version --format '{{.Server.Version}}'` within 5 s, asked as every command of a box is: with the runtime's own environment and [`local.runtime_env`](#local-sandboxes) |
 | `kubernetes` | the cluster's API server answers a list of this node's box pods in the boxes namespace within 5 s |
 
-A cell the company does not declare reads `unconfigured`, never not ready. A cell not ready carries its fix, for example "Install Docker or Podman on this node, in a directory on the engine's PATH". The probe runs at boot, at every apply and every minute, and never makes a box. A node where a cell isn't ready takes the company all the same, and [none of the agents whose runs start in it](../guides/fleet.md#what-an-agent-needs-of-its-node). `direct` is not probed for host confinement: its box is not confined, so a host without bubblewrap or Landlock still runs it.
+A cell the company does not declare reads `unconfigured`, never not ready. A cell not ready carries its fix, for example "Install Docker or Podman on this node, in a directory on the engine's PATH". The probe runs at boot, at every apply and every minute, or every 15 seconds while an agent waits for a cell, and never makes a box. A node where a cell isn't ready takes the company all the same, and [none of the agents whose runs start in it](../guides/fleet.md#what-an-agent-needs-of-its-node). `direct` is not probed for host confinement: its box is not confined, so a host without bubblewrap or Landlock still runs it.
 
 ### Sandbox backends
 

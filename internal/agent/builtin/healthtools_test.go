@@ -585,9 +585,9 @@ func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
 
 // FLEET_HEALTH SAYS WHAT A NODE'S MACHINE IS WITHOUT OF WHAT AGENTS NEED, as its presence says it: whoever
 // asks why an agent runs nowhere, or not here, has it beside what the node does. One that lacks nothing says
-// nothing of it.
+// so, since what the answer leaves out is unknown to its reader.
 //
-// Mutation: leave it off the row.
+// Mutations: leave it off the row; leave it out where it is empty.
 func TestFleetHealthSaysWhatEachNodeLacks(t *testing.T) {
 	t.Parallel()
 	backend := heldBackend()
@@ -601,7 +601,7 @@ func TestFleetHealthSaysWhatEachNodeLacks(t *testing.T) {
 		row := n.(map[string]any)
 		said[row["id"].(string)] = fmt.Sprint(row["lacks"])
 	}
-	if want := map[string]any{"node-a": "[program:codex sign-in:opus]", "node-b": "<nil>"}; !maps.Equal(said, want) {
+	if want := map[string]any{"node-a": "[program:codex sign-in:opus]", "node-b": "[]"}; !maps.Equal(said, want) {
 		t.Errorf("the nodes say they lack %v, want %v", said, want)
 	}
 }

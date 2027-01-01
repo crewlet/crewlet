@@ -686,8 +686,8 @@ on its row of [`GET /fleet`](../reference/api-endpoints.md#get-fleet):
 | A sign-in for its model | The entry's login, token or key is there, or a call on it has been answered | keeps the agent, and is given no other |
 | What its [tool servers](tools-and-mcp.md) start with | The program is on the engine's `PATH` | runs the agent without those tools, where no node that may run it has them |
 
-**Installing it is all there is to do.** Within about a minute the node takes the agents
-that need it, with nothing restarted. A node that loses something keeps its agents for two
+**Installing it is all there is to do.** Within about half a minute the node takes the
+agents that need it, with nothing restarted. A node that loses something keeps its agents for two
 minutes, since a daemon or a harness may only be restarting. Then it gives each up once the
 turn it is in has ended.
 

@@ -67,6 +67,14 @@ func (e *Engine) seatLacks() []placement.Thing {
 	return nil
 }
 
+// lacksProbed reports whether this node lacks something that a probe finds, a cell or a program as a run's
+// shell has it: an agent waits for it, so it is asked for at each reading, as a program is.
+func (e *Engine) lacksProbed() bool {
+	return slices.ContainsFunc(e.seatLacks(), func(t placement.Thing) bool {
+		return t.Kind() == placement.CellThing || t.Kind() == placement.BoxProgramThing
+	})
+}
+
 // itself is what this node is for whoever asks where an agent may go, whether or not its presence row has
 // landed: its profile, and what its machine is without.
 func (e *Engine) itself() placement.NodeProfile {
