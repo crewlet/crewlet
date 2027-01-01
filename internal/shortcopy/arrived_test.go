@@ -15,7 +15,8 @@ import (
 // named no more. One that gives no answer isn't either, which holds up a stop by itself.
 //
 // Mutations: take a copy that came for one that nothing is known of; or only one that was short before; find it whole while this
-// member's own goes less far than another's; name one that is silent; leave it out of the stop's list; or never find one whole.
+// member's own goes less far than another's, or is empty and another gives no answer yet; or wait for that one where it holds something;
+// name one that is silent; leave it out of the stop's list; or never find one whole.
 func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 	t.Parallel()
 	const left, back, part, full, over = 10 * time.Second, 15 * time.Second, 30 * time.Second, 45 * time.Second, 3 * time.Minute
@@ -28,9 +29,10 @@ func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 		mine    time.Duration // When this member's own copy is full, which came with c's: zero where it was there before.
 		writes  bool
 		silent  bool
-		restart bool // Whether this member restarts cleanly while c's is empty.
-		down    bool // Whether c gives no answer for a while, half filled at most.
-		none    bool // Whether c's copy was there all the time.
+		restart bool          // Whether this member restarts cleanly while c's is empty.
+		down    bool          // Whether c gives no answer for a while, half filled at most.
+		none    bool          // Whether c's copy was there all the time.
+		quiet   time.Duration // How long b gives no answer, whose copy is full.
 	}{
 		"a mailbox's, refilled":                  {is: mail, short: true},
 		"a mailbox's that was whole":             {is: mail},
@@ -40,6 +42,9 @@ func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 		"a bucket's while keys are written":      {is: gaps, writes: true},
 		"the ones that a lone one gets":          {is: log, before: []string{"a"}},
 		"one that came with this member's own":   {is: log, mine: 35 * time.Second},
+		"one that came so, and b tells later":    {is: log, mine: 35 * time.Second, quiet: 25 * time.Second},
+		"a mailbox's that came so":               {is: mail, mine: 35 * time.Second, quiet: 25 * time.Second},
+		"one while b is gone for good":           {is: log, quiet: time.Hour},
 		"one that is silent":                     {is: log, silent: true},
 		"one whose member goes down meanwhile":   {is: log, short: true, down: true},
 		"a log's, and this member restarted":     {is: log, restart: true},
@@ -91,7 +96,10 @@ func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 					return tc.silent && after >= back || tc.down && after >= 20*time.Second && after < part
 				}
 				says := func(after time.Duration) map[string]report {
-					out := map[string]report{"b": {copies: copies(at("b", after), true)}}
+					out := map[string]report{}
+					if after >= tc.quiet {
+						out["b"] = report{copies: copies(at("b", after), true)}
+					}
 					if !away(after) {
 						out["c"] = report{copies: map[string]streamCopy{}}
 						if slices.Contains(at("a", after).members, idOf("c")) {

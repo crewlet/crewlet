@@ -359,12 +359,16 @@ func (r *record) undecidedNew(p pair) bool {
 // hasCome ends that the copy p names is new, once it is found whole beside this member's, mine, by v, what a look says of c, its
 // counts. WHERE MESSAGES ARE ALWAYS WRITTEN NO LOOK MAY FIND THAT of a stream with gaps: there it has come once it goes as far as the
 // fullest one did when it was asked, before, and lacks nothing that shows. A mailbox's has closer looks for that. NOT WHILE MINE IS BEHIND
-// ANOTHER'S: it may be as new, and two empty ones are alike.
+// ANOTHER'S: it may be as new, and two empty ones are alike. Nor while mine is empty and another member hasn't told of its own yet; one that
+// holds something waits for nobody, or a member that is gone for good would hold up every stop.
 func (r *record) hasCome(p pair, c, before, mine streamCopy, v verdict, whole bool) {
 	far := v.compared && !v.unsure && v.missing == 0 && !r.mailbox(p) && before.group == c.group && c.last >= before.last
 	behind := slices.ContainsFunc(mine.members, func(m peerID) bool {
 		other, holds := r.said[m].copies[p.stream]
-		return m != r.self && holds && other.group == mine.group && other.writes != writingStopped && other.last > mine.last
+		if m != r.self && (!holds || other.group != mine.group) {
+			return mine.last == 0
+		}
+		return m != r.self && other.writes != writingStopped && other.last > mine.last
 	})
 	if (whole || far) && !behind {
 		delete(r.arrived, p)
