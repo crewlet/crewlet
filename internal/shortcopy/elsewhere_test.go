@@ -13,7 +13,7 @@ import (
 //
 // Mutations: be content with a majority; take a copy that fills for whole, one of another group, or one that is on its way; pass over a stream that
 // nobody leads, or that nobody else has; pass over the readers, or over how far they got; pass over the list of streams; hold a copy to the
-// leader's count of now alone; let it be enough that all have the same, or hold a stream that was made since to the one before it.
+// leader's count of now alone; want the same of two clocks; let it be enough that all have the same, or hold a stream that was made since to the one before it.
 func TestACopyIsLetGoOnceEveryOtherServerHoldsItWhole(t *testing.T) {
 	t.Parallel()
 	a, c := idOf("a"), idOf("c") // a is the one that lets go.
@@ -21,6 +21,12 @@ func TestACopyIsLetGoOnceEveryOtherServerHoldsItWhole(t *testing.T) {
 		return with(held("any", msgs, first, last), func(c *streamCopy) { c.leads, c.members = false, []peerID{a, idOf("b"), idOf("c")} })
 	}
 	leads := func(c streamCopy) streamCopy { return with(c, func(c *streamCopy) { c.leads = true }) }
+	// aged is a copy that keeps an hour's messages, on a server whose clock is so far ahead: its first message is as much younger.
+	aged := func(c streamCopy, ahead time.Duration) streamCopy {
+		return with(c, func(c *streamCopy) {
+			c.keepsFor, c.at, c.firstAt = time.Hour, c.at.Add(ahead), c.firstAt.Add(ahead)
+		})
+	}
 	again := func(c streamCopy) streamCopy { return with(c, func(c *streamCopy) { c.created = noon }) }
 	reader := func(acked, given uint64) map[string]*server.ConsumerInfo {
 		return map[string]*server.ConsumerInfo{"reader": {Name: "reader", AckFloor: server.SequenceInfo{Stream: acked},
@@ -71,6 +77,9 @@ func TestACopyIsLetGoOnceEveryOtherServerHoldsItWhole(t *testing.T) {
 		"it was made again since":   {now: two(says{copies: again(leads(is(1, 1, 1)))}, says{copies: again(is(1, 1, 1))}), ends: 5},
 		"it is written to":          {now: two(says{copies: leads(is(9, 1, 9))}, says{copies: is(7, 1, 7)}), before: two(says{copies: leads(is(6, 1, 6))}, says{copies: is(4, 1, 4)})},
 		"and one falls behind":      {now: two(says{copies: leads(is(9, 1, 9))}, says{copies: is(5, 1, 5)}), before: two(says{copies: leads(is(6, 1, 6))}, says{copies: is(5, 1, 5)}), says: `c hasn't all of "S"`},
+		"one's clock is ahead":      {now: two(says{copies: leads(aged(is(5, 1, 5), 0))}, says{copies: aged(is(3, 3, 5), 10*time.Second)})},
+		"and it is written to":      {now: two(says{copies: leads(aged(is(8, 2, 9), 0))}, says{copies: aged(is(4, 4, 7), 10*time.Second)}), before: two(says{copies: leads(aged(is(6, 1, 6), 0))}, says{copies: aged(is(3, 3, 5), 10*time.Second)})},
+		"and it lacks one besides":  {now: two(says{copies: leads(aged(is(5, 1, 5), 0))}, says{copies: aged(is(2, 3, 5), 10*time.Second)}), says: `c hasn't all of "S"`},
 		"its reader is on both":     {now: two(says{copies: leads(is(5, 1, 5)), readers: reader(3, 4)}, says{copies: is(5, 1, 5), readers: reader(3, 4)})},
 		"its reader is on one":      {now: two(says{copies: leads(is(5, 1, 5)), readers: reader(3, 4)}, says{copies: is(5, 1, 5)}), says: `c hasn't all of "S"`},
 		"its reader is behind":      {now: two(says{copies: leads(is(5, 1, 5)), readers: reader(3, 4)}, says{copies: is(5, 1, 5), readers: reader(1, 4)}), before: two(says{copies: leads(is(5, 1, 5)), readers: reader(3, 4)}, says{copies: is(5, 1, 5), readers: reader(1, 4)}), says: `c hasn't all of "S"`},

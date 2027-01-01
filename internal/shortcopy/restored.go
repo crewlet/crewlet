@@ -246,22 +246,39 @@ func (r Restored) lacksOn(said map[peerID]holding, copies int) (lacks []string) 
 }
 
 // wholeOn is how many of the servers that said something hold all of r, and the same.
-func (r Restored) wholeOn(said map[peerID]holding) int {
-	type counted struct {
-		group             string
-		msgs, first, last uint64
-	}
-	alike, most := map[counted]int{}, 0
+func (r Restored) wholeOn(said map[peerID]holding) (most int) {
+	var enough []streamCopy
 	for _, is := range said {
-		c, holds := is.copies[r.Stream]
-		if !holds || c.moving || r.lackedBy(c) {
-			continue
+		if c, holds := is.copies[r.Stream]; holds && !c.moving && !r.lackedBy(c) {
+			enough = append(enough, c)
 		}
-		same := counted{c.group, c.msgs, c.first, c.last}
-		alike[same]++
-		most = max(most, alike[same])
+	}
+	for _, full := range enough {
+		alike := 0
+		for _, c := range enough {
+			if c.last == full.last && c.holdsOf(full) {
+				alike++
+			}
+		}
+		most = max(most, alike)
 	}
 	return most
+}
+
+// holdsOf is whether c, which ends where full does, holds the same, BUT FOR WHAT HAS EXPIRED ON ITS SERVER ALONE. Each goes by its own clock: where
+// two are apart, and a message grows too old at least as often as that, no look ever finds their copies the same.
+func (c streamCopy) holdsOf(full streamCopy) bool {
+	if c.group != full.group {
+		return false
+	}
+	if c.msgs == full.msgs && c.first == full.first {
+		return true
+	}
+	if c.msgs >= full.msgs {
+		return false
+	}
+	_, did := c.expired(full, full.msgs-c.msgs)
+	return did
 }
 
 // lackedBy is whether c holds less of r than a copy has to ([Restored.wants]).

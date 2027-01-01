@@ -15,18 +15,23 @@ import (
 )
 
 // WHAT A RESTORE PUT IN IS WHAT EVERY COPY IS HELD TO, by its own server's count: neither do copies vouch for one another that all lost the same,
-// nor is one short that lacks only what the restore's later writes replaced, what grew too old meanwhile, or what a mailbox's readers had.
+// nor is one short that lacks only what the restore's later writes replaced, what grew too old meanwhile, or what a mailbox's readers had. Copies on
+// servers whose clocks are apart are alike though the age limit takes more from one, as much as its clock tells.
 //
 // Mutations: let agreeing be enough; let them differ; hold a copy to nothing, or to every message; forgive what is young, an empty copy
 // for its first message, or a mailbox whatever is gone; count a copy of another group, or one on its way; go by one server for a reader,
 // want one that ends by itself, or let it stand behind or ahead; hold against it where the age limit moved it, or where one begins
-// that was given nothing.
+// that was given nothing; want the same of two clocks, or go by no clock.
 func TestEveryCopyIsHeldToWhatWasRestored(t *testing.T) {
 	t.Parallel()
 	is := func(msgs, first, last uint64) streamCopy { return held("any", msgs, first, last) }
 	three := func(c streamCopy) []streamCopy { return []streamCopy{c, c, c} }
 	kept := func(c streamCopy, keeps time.Duration) streamCopy {
 		return with(c, func(c *streamCopy) { c.keepsFor = keeps })
+	}
+	// ahead is a copy that keeps an hour's messages on a server whose clock is so far ahead, and whose first message is so much younger.
+	ahead := func(c streamCopy, clock, younger time.Duration) streamCopy {
+		return with(kept(c, time.Hour), func(c *streamCopy) { c.at, c.firstAt = c.at.Add(clock), c.firstAt.Add(younger) })
 	}
 	mailbox := func(c streamCopy) streamCopy { return with(c, func(c *streamCopy) { c.dropsOnAcks = true }) }
 	at := func(acked, delivered uint64) *server.ConsumerInfo {
@@ -62,6 +67,10 @@ func TestEveryCopyIsHeldToWhatWasRestored(t *testing.T) {
 		"the first grew too old":                 {copies: three(kept(is(3, 3, 5), 50*time.Minute)), whole: true},
 		"the first grew too old on one":          {copies: []streamCopy{is(5, 1, 5), is(5, 1, 5), kept(is(3, 3, 5), 50*time.Minute)}},
 		"the first is gone, and too young":       {copies: three(kept(is(3, 3, 5), 2*time.Hour))},
+		"one's clock is ahead":                   {copies: []streamCopy{kept(is(5, 1, 5), time.Hour), kept(is(5, 1, 5), time.Hour), ahead(is(3, 3, 5), 10*time.Second, 12*time.Second)}, whole: true},
+		"each clock is another":                  {copies: []streamCopy{ahead(is(4, 2, 5), 2*time.Second, 2*time.Second), kept(is(5, 1, 5), time.Hour), ahead(is(3, 3, 5), 4*time.Second, 4*time.Second)}, whole: true},
+		"one lacks more than its clock tells":    {copies: []streamCopy{kept(is(5, 1, 5), time.Hour), kept(is(5, 1, 5), time.Hour), ahead(is(3, 3, 5), 0, 12*time.Second)}},
+		"one's clock is ahead, and it ends late": {copies: []streamCopy{kept(is(5, 1, 5), time.Hour), kept(is(5, 1, 5), time.Hour), ahead(is(4, 3, 6), 10*time.Second, 12*time.Second)}},
 		"all grew too old":                       {copies: three(kept(is(0, 6, 5), 10*time.Minute)), whole: true},
 		"all are gone, the last one too young":   {copies: three(kept(is(0, 6, 5), 50*time.Minute))},
 		"a mailbox without what its reader had":  {copies: three(mailbox(is(2, 4, 5))), readers: reads(3, false), at: everywhere, whole: true},

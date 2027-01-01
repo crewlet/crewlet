@@ -141,13 +141,13 @@ func (s Stood) lackedBy(name string, c streamCopy) bool {
 	return c.last < s.Ends[name] && !c.created.After(s.At)
 }
 
-// keepsUp is whether c has what the leader's copy has, or had at the look before.
+// keepsUp is whether c has what the leader's copy has, or had at the look before ([streamCopy.holdsOf]).
 func (c streamCopy) keepsUp(has, had streamCopy) bool {
 	if c.group != has.group || c.moving {
 		return false
 	}
-	return c.msgs == has.msgs && c.first == has.first && c.last == has.last ||
-		had.group == c.group && c.last >= had.last && c.msgs >= had.msgs
+	return c.last == has.last && c.holdsOf(has) ||
+		had.group == c.group && c.last >= had.last && (c.msgs >= had.msgs || c.holdsOf(had))
 }
 
 // listed is whether h leads the cluster's list of streams and every other server but self has all of that.

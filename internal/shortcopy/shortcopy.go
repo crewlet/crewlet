@@ -566,20 +566,23 @@ func judge(own, other streamCopy) verdict {
 		return v
 	}
 	v.missing, v.settles = more-apart, own.dropsOnAcks
-	if v.settles || own.keepsFor == 0 || own.at.Sub(other.firstAt) < own.keepsFor-expiryMargin {
+	if v.settles {
 		return v
 	}
-	// By this member's clock the other's first message has expired: what is missing
-	// may be gone from this copy's start for that alone.
-	if own.first <= other.first || v.missing > own.first-other.first {
-		return v
+	may, did := own.expired(other, v.missing)
+	if did {
+		v.missing = 0
 	}
-	if own.msgs > 0 && own.firstAt.Sub(other.firstAt) <= max(own.at.Sub(other.at), 0)+expiryMargin {
-		v.missing, v.settles = 0, false
-		return v
-	}
-	v.settles = true
+	v.settles = may && !did
 	return v
+}
+
+// expired is whether c may lack so many of other's messages for its age limit alone, and whether it does. THEY MAY BE GONE FROM ITS START where
+// by its own server's clock other's first message has expired. They are where its own first one is no younger than that clock and the time
+// between the two reports account for.
+func (c streamCopy) expired(other streamCopy, missing uint64) (may, did bool) {
+	may = c.agedOut(other.firstAt) && c.first > other.first && missing <= c.first-other.first
+	return may, may && c.msgs > 0 && c.firstAt.Sub(other.firstAt) <= max(c.at.Sub(other.at), 0)+expiryMargin
 }
 
 // compare is judge of own, read once other had answered, and of before, own as it was when that was asked:
