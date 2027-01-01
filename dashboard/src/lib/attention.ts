@@ -467,6 +467,11 @@ function stopRemedy(agent: AgentRow): { action: string; clears: string } {
       };
     case "provider":
       return { action: "Open the seat", clears: "Clears on its own when the limit lifts." };
+    case "ending":
+      return {
+        action: "Open the seat",
+        clears: "Clears once the engine can close the run. Its alarm says why it can't.",
+      };
     default:
       return { action: "Open the seat", clears: "Clears once the seat can run again." };
   }

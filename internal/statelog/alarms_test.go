@@ -374,6 +374,15 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"1 run(s) of seats finished their executor's job but cannot be resumed until an operator " +
 				"clears a condition (the longest: swe's, held by sat-1, on disk_full, for 40m)",
 		},
+		// ONE run fires it: the sandbox counted the ten minutes.
+		"a run that is over and can't be closed": {
+			statelog.KindExecutorEndingWaits,
+			statelog.Reading{ExecutorEndingsStuck: 1, ExecutorEndingStuckSeat: "swe",
+				ExecutorEndingStuckNode: "sat-1", ExecutorEndingStuckFor: 40 * time.Minute,
+				ExecutorEndingStuckError: "the executors' log did not answer"},
+			"1 finished run(s) can't be closed: each takes up a slot of its seat or holds up messages (the longest: " +
+				"swe's, held by sat-1, for 40m; its last try: the executors' log did not answer)",
+		},
 		"a service objective burning its budget": {
 			statelog.KindObjectiveBurn,
 			statelog.Reading{ObjectiveBurns: burning(objectives.ArtifactReady, 90, 10)},
@@ -620,6 +629,21 @@ func TestALaunchShortOfOneCoreSaysSo(t *testing.T) {
 		BoxRoomHeldFor: time.Hour, BoxRoomLacksCPU: 1000}), statelog.KindBoxRoomHeld)
 	if !strings.HasSuffix(alarm.Detail, "past 10m: the first in line is short of 1 core") {
 		t.Errorf("detail = %q, want it to end with the one core the launch is short of", alarm.Detail)
+	}
+}
+
+// A RUN THAT CAN'T BE CLOSED IS RAISED BESIDE A STOPPED STREAM TOO: on a company's only data node
+// nobody else would say it, and the stream may have nothing to do with the run.
+//
+// Mutation: keep the alarm quiet while a stream takes no write.
+func TestARunThatCannotBeClosedIsRaisedBesideAStoppedStream(t *testing.T) {
+	t.Parallel()
+	for _, stopped := range []int{0, 1} {
+		got := kindsOf(statelog.Evaluate(statelog.Reading{StoppedWrites: stopped, ExecutorEndingsStuck: 2,
+			ExecutorEndingStuckSeat: "swe", ExecutorEndingStuckNode: "n1", ExecutorEndingStuckFor: time.Hour}))
+		if !slices.Contains(got, statelog.KindExecutorEndingWaits) {
+			t.Errorf("with %d stopped it raises %v, want the run that can't be closed among them", stopped, got)
+		}
 	}
 }
 

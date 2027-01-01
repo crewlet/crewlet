@@ -540,15 +540,18 @@ func TestARunsNextJobHandsBackWhatWaitedOnTheLast(t *testing.T) {
 // A RUN THAT WAITS KEEPS ITS KEYS WITH ITS SEAT'S NEXT HOLDER, which never held it: mail of its
 // conversation or about its work waits for it there as well, and a turn beside it is refused. One
 // parked on a person holds none, the next message being the answer, and one gone by the time the
-// holder reads it holds none any more.
+// holder reads it holds none any more. One whose turn is over while its passes run is taken over as
+// that: what is about its work alone waits for it no more.
 //
-// Mutation: hold a run taken over only where this node held it before, and the waits go red.
+// Mutations, each red: hold a run taken over only where this node held it before; take one that is
+// finishing for one that waits, as it is listed or at the takeover's answer.
 func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		ask           Ask
-		keeps, inMeet bool
+		ask                      Ask // none of one that is finishing
+		keeps, inMeet, finishing bool
 	}{
+		"finishing": {keeps: true, finishing: true},
 		"in a meet": {ask: Ask{Question: MeetWaitQuestion, Meet: &MeetWait{Meet: uuid.New()}}, keeps: true, inMeet: true},
 		"on another run": {ask: Ask{Question: "waits for another run", Wait: &RunWait{Turn: "t3", Seat: "swe",
 			Reason: "its branch first"}}, keeps: true},
@@ -559,12 +562,17 @@ func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
 			ctx := t.Context()
 			rig := newCoordRig(t)
 			rig.withCap(2)
-			job := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "a" }).LaunchID
-			if got, err := rig.pending.RecordAsk(ctx, "t1", job, tc.ask); err != nil || got != AskRecorded {
-				t.Fatalf("RecordAsk = %v, %v", got, err)
-			}
-			if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
-				t.Fatalf("MarkAwaiting: %v", err)
+			mine := func(run *PendingRun) { run.ConversationKey = "a" }
+			if tc.finishing {
+				answeredAndFinishing(t, rig, Result{Text: "done"}, mine)
+			} else {
+				job := rig.launchWith("t1", mine).LaunchID
+				if got, err := rig.pending.RecordAsk(ctx, "t1", job, tc.ask); err != nil || got != AskRecorded {
+					t.Fatalf("RecordAsk = %v, %v", got, err)
+				}
+				if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+					t.Fatalf("MarkAwaiting: %v", err)
+				}
 			}
 			next := rig.withResumer(t, &resumeSpy{})
 			if err := next.RecoverSeat(ctx, "swe", "node-b:1", 2, rigInbox, nil); err != nil {
@@ -580,6 +588,12 @@ func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
 			}
 			if got := next.WaitsInMeet("swe"); got != tc.inMeet {
 				t.Errorf("WaitsInMeet = %v, want %v", got, tc.inMeet)
+			}
+			next.mu.Lock()
+			finishing := next.waitingRuns["t1"].finishing
+			next.mu.Unlock()
+			if finishing != tc.finishing {
+				t.Errorf("the run is taken over as finishing %v, want %v", finishing, tc.finishing)
 			}
 			leave(next, "t1", "a")
 			if got := next.SeatCount("swe"); got.Waiting != 0 || next.WaitsInMeet("swe") {

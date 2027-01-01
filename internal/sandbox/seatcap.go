@@ -53,7 +53,14 @@ type heldRun struct {
 	handle        string
 	conversations []string
 	inMeet        bool
+
+	// finishing says that its turn is over while it keeps them, with no slot ([keepsKeys]).
+	finishing bool
 }
+
+// holdsMail is whether mail waits for the run, which takes no slot: what its conversations bring, and
+// while its turn isn't over what is about its work, wherever it was written ([RunKey]).
+func (r heldRun) holdsMail() bool { return len(r.conversations) > 0 || !r.finishing }
 
 // conversationsOf is a run's own conversation and the ones it served, each
 // once, "" left out: a run naming none blocks no conversation.
@@ -365,7 +372,7 @@ func (c *Coordinator) heldFromListingLocked(handle string, runs []PendingRun, se
 				c.resumedLocked(run.TurnID, held)
 			}
 		case waitsOnARun(run):
-			held.inMeet = run.MeetWait != nil
+			held.inMeet, held.finishing = run.MeetWait != nil, run.Status == StatusFinishing
 			c.waitingRuns[run.TurnID] = held
 			if _, was := worked[run.TurnID]; was && letsMailGo(run, run.Status) {
 				c.resumedLocked(run.TurnID, held)
@@ -404,7 +411,7 @@ func (c *Coordinator) heldMovedLocked(turn string, writes *runWrites) {
 			if _, waited := c.waitingRuns[turn]; writes.lets && !waited {
 				c.resumedLocked(turn, run)
 			}
-			run.inMeet = writes.inMeet
+			run.inMeet, run.finishing = writes.inMeet, writes.finishes
 			c.waitingRuns[turn] = run
 		default:
 			c.freeLocked(turn, run)

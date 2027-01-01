@@ -469,6 +469,7 @@ var stoppedWaits = map[string]stoppedWait{
 	"budget":   {" has used its token budget", "the budget resets or is raised"},
 	"unplaced": {" is not running on any node right now", "it is"},
 	"provider": {"'s model is unavailable right now", "the model is back"},
+	"ending":   {"'s last run can't be closed yet", "it is"},
 }
 
 // resolveDue resolves a call's due date on the company's clock as of now,
@@ -596,6 +597,13 @@ func answerPreview(t Tool) proposal.Previewer {
 		req, err := built(t, pinned)
 		if err != nil {
 			return proposal.Preview{}, err
+		}
+		// WHAT APPROVES ONE EXACT THING IS CHOSEN UNDER THE WHOLE QUESTION (ADR-0125), which this
+		// card names by its headline; and no assistant takes an approval's verb (ADR-0052).
+		if choice := a.String("choice"); choice != "" && choice == value(q.comment, "act.approve") {
+			return proposal.Preview{}, fmt.Errorf("%w: option %q approves exactly what the question says, so it "+
+				"stays with the person: they choose it under the whole question, in their Inbox. Any other "+
+				"answer can be proposed", ErrInvalidArguments, choice)
 		}
 		options := q.options()
 		// An agent's grant request is answered in the engine's words (ADR-0118).
