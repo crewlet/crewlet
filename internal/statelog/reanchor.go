@@ -904,8 +904,8 @@ func (in ReanchorInputs) pastRemedy() string {
 	}
 	peers := words.And(in.ReanchoredPeers)
 	return fmt.Sprintf("That log lost its first records since, so nobody can tell whether who wrote an eviction "+
-		"there was evicted itself before that.%s A snapshot takes a node at that log's newest "+
-		"generation, so start one if any is left. If none is, stop %s and re-run here with the force "+
+		"there was evicted itself before that.%s A snapshot can only come from a node at that log's "+
+		"newest generation, so start one if any is left. If none is, stop %s and re-run here with the force "+
 		"flag. That gives up what only their rows hold, and what they were told is applied: one that comes back "+
 		"takes this node's snapshot. It gives up something here too: this node counts again, whoever evicted it, and "+
 		"where a generation record is left on the log, that says who else is evicted, not this node's rows. So look "+
