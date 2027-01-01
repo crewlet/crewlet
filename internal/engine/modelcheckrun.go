@@ -297,17 +297,18 @@ func (e *Engine) ModelCheck(ctx context.Context, key string) (coord.ModelCheck, 
 // clearRemovedModelChecks deletes the check record of every model entry the
 // next revision removed, as [Engine.clearRemovedMCPChecks] does for MCP tests.
 // A still-declared entry's record stays until its own lifetime ends it.
-func (e *Engine) clearRemovedModelChecks(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedModelChecks(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Config == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "model_checks_not_swept", "reason", err.Error(),
-			"detail", "a removed model's check is cleared by the company the fleet is pointed at; "+
-				"this one is not it yet")
+	if !pass.current(ctx) {
 		return
 	}
 	checks, err := e.backends.Fleet.ListModelChecks(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "model_checks_not_swept", "error", err,
 			"detail", "a removed model's check stays until the next apply clears it")
@@ -317,7 +318,9 @@ func (e *Engine) clearRemovedModelChecks(ctx context.Context, next *Company) {
 		if _, declared := next.Config.Providers.LLM[check.Entry]; declared {
 			continue
 		}
-		if _, err := e.backends.Fleet.DeleteModelCheck(ctx, check.Entry, check.Version); err != nil {
+		if _, err := e.backends.Fleet.DeleteModelCheck(ctx, check.Entry, check.Version); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "model_check_not_cleared", "provider", check.Entry, "error", err)
 		}
 	}

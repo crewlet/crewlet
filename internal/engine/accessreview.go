@@ -560,17 +560,19 @@ func (e *Engine) dropUntoldReview(ctx context.Context, handle string) {
 
 // clearRemovedSeatReviews drops the pending review of every seat the company no
 // longer holds as an agent, so a handle used again starts with none.
-func (e *Engine) clearRemovedSeatReviews(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedSeatReviews(ctx context.Context, pass *clearing) {
+	next := pass.next
 	store := e.reviewSeams().pending
 	if store == nil || next == nil || next.Org == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "access_reviews_not_swept", "reason", err.Error(),
-			"detail", "a removed seat's review is cleared by the company the fleet is pointed at")
+	if !pass.current(ctx) {
 		return
 	}
 	revisions, err := e.backends.Fleet.AccessReviewRevisions(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		logReviewErr(ctx, "", err)
 		return
@@ -579,7 +581,9 @@ func (e *Engine) clearRemovedSeatReviews(ctx context.Context, next *Company) {
 		if next.Org.AgentSeatByHandle(handle) != nil {
 			continue
 		}
-		if _, err := store.DeleteAccessReview(ctx, handle, revisions[handle]); err != nil {
+		if _, err := store.DeleteAccessReview(ctx, handle, revisions[handle]); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			logReviewErr(ctx, handle, err)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -87,6 +89,48 @@ func (f *silentFleet) FireMinuteClaims(ctx context.Context, minute string) ([]co
 
 // deaf is a store that answers nothing for as long as it is waited for.
 func deaf(ctx context.Context) { <-ctx.Done() }
+
+// unansweredClaims is a ledger that answers no claim of some seats' fires, none of
+// which lands: it fails at once or, where it hangs, once nobody waits any longer.
+type unansweredClaims struct {
+	Claimer
+	hangs bool
+
+	mu    sync.Mutex
+	seats []string
+
+	// asked is whose claims went unanswered, in the order they were made, and last
+	// what the newest of them was for.
+	asked []string
+	last  Outcome
+}
+
+// leave puts u in front of the ledger of the harness that is built with it.
+func (u *unansweredClaims) leave(o *Options) { u.Claimer, o.Ledger = o.Ledger, u }
+
+func (u *unansweredClaims) Claim(ctx context.Context, run Run) (bool, error) {
+	u.mu.Lock()
+	unanswered := slices.Contains(u.seats, run.TargetHandle)
+	if unanswered {
+		u.asked = append(u.asked, run.TargetHandle)
+		u.last = run.Outcome
+	}
+	u.mu.Unlock()
+	if !unanswered {
+		return u.Claimer.Claim(ctx, run)
+	}
+	if u.hangs {
+		deaf(ctx)
+	}
+	return false, errSilent
+}
+
+// answer has every claim answered from here on.
+func (u *unansweredClaims) answer() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.seats = nil
+}
 
 // onFleet is a harness whose claims the fleet decides, and what this node's own
 // history recorded of them.
@@ -185,6 +229,62 @@ func TestAnOutagePastTheCatchupCeilingAccountsForEveryFire(t *testing.T) {
 				t.Fatalf("sent %d fires, %d reached the seat; want 2", sent, n)
 			}
 		})
+	}
+}
+
+// A FIRE THAT WAITED PAST THE CATCHUP CEILING IS RECORDED AS MISSED, under its own
+// runner, never dropped without a row. Mutation: judge one at the ceiling as late, and
+// the last tick that may send it doesn't try.
+func TestAFireThatWaitedPastTheCatchupCeilingIsRecordedMissed(t *testing.T) {
+	t.Parallel()
+	claims := &unansweredClaims{seats: []string{"qa"}}
+	h := build(t, roleOrg(), claims.leave, func(o *Options) {
+		o.CatchupMin = time.Minute
+		o.CatchupMax = 2 * time.Minute
+	})
+	h.seed(tickAt(8, 59, 30))
+	h.tick(tickAt(9, 0, 30))
+	h.tick(tickAt(9, 2, 0))
+	if got := h.waiting(); got != 1 || len(claims.asked) != 2 || claims.last != OutcomeFired {
+		t.Fatalf("%d fires wait at the ceiling after %d claims, the last for %q, want 1 and 2, for %q: "+
+			"past it, not at it, a fire is too late", got, len(claims.asked), claims.last, OutcomeFired)
+	}
+	claims.answer()
+	h.tick(tickAt(9, 2, 10))
+	if got := h.waiting(); got != 0 {
+		t.Fatalf("%d fires still wait past the catchup ceiling", got)
+	}
+	rows := h.ledger.rows(t)
+	if len(rows) != 1 || rows[0].TargetHandle != "qa" || rows[0].Outcome != OutcomeSkippedCatchup {
+		t.Fatalf("ledger rows = %v, want one missed-tick row for qa", rows)
+	}
+	if got := len(h.q.inboxTasks()); got != 0 {
+		t.Fatalf("%d fires reached the seat past the ceiling", got)
+	}
+}
+
+// FIRES THAT WAITED REACH THE SEAT TOGETHER, in the one partition every fire of a
+// schedule shares, so the seat's dispatcher runs the latest and records the rest
+// superseded (#559) instead of running each.
+func TestFiresThatWaitedShareOnePartition(t *testing.T) {
+	t.Parallel()
+	claims := &unansweredClaims{seats: []string{"qa"}}
+	h := build(t, roleOrg(org.Schedule{Name: "pulse", Cron: "* * * * *", Task: "check"}), claims.leave)
+	h.seed(tickAt(8, 59, 30))
+	h.tick(tickAt(9, 0, 30))
+	h.tick(tickAt(9, 1, 30))
+	if got := len(h.q.inboxTasks()); got != 0 {
+		t.Fatalf("%d fires reached a seat whose claims were not answered", got)
+	}
+	claims.answer()
+	if got := h.tick(tickAt(9, 1, 40)); got != 2 {
+		t.Fatalf("the first tick the store answered fired %d, want both waiting fires", got)
+	}
+	tasks := h.q.inboxTasks()
+	if len(tasks) != 2 || notify.KeyOf(tasks[0].ev) != notify.KeyOf(tasks[1].ev) ||
+		notify.KeyOf(tasks[0].ev) == "" {
+		t.Fatalf("the waiting fires carry partitions %q and %q, want one shared partition",
+			notify.KeyOf(tasks[0].ev), notify.KeyOf(tasks[1].ev))
 	}
 }
 

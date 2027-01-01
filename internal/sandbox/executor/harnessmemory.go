@@ -229,6 +229,11 @@ type memoryStore struct {
 	// is kept ([executorkeep.LeftInvalid]). An error leaves those it does not name unchecked.
 	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) ([]string, error)
 
+	// Rivals, where set, is which of files, a text by its stored path, no run may have beside the rest, since each
+	// gives a thing the name of another and the harness starts with no two ([executorkeep.LeftSameName]). None is
+	// one that fixed reports, which the box's setup left.
+	Rivals func(files map[string]string, fixed func(p string) bool) []string
+
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
 	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
 	// member's ([MemoryMember]), so the seat's prompt does not name it a keeper
@@ -366,6 +371,11 @@ type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, re
 // stored path, those the launch restores or restored.
 type memorySeat struct {
 	files map[string]bool
+
+	// texts is what each file holds that a launch is to give its run, by its
+	// stored path: the clear leaves it the packages from their sources
+	// (memorypackages.go). Nil for a clear that no run follows.
+	texts map[string]string
 
 	// fetched is [memoryLaunch.Fetched], which a take judges by; launching is
 	// a clear, which asks nothing of who wrote over a file it restores.
@@ -1007,9 +1017,14 @@ var harnessMemory = map[string]memoryStore{
 			qwenWorkCurator:               executorkeep.QwenSkillCurator.Name(),
 			qwenSettingsStored:            executorkeep.QwenSettings.Name(),
 			qwenWorkSettingsStored:        executorkeep.QwenSettings.Name(),
+			qwenSwitchesStored:            executorkeep.QwenExtensionState.Name(),
+			qwenPreferencesStored:         executorkeep.QwenExtensionState.Name(),
+			qwenDeclaredStored:            executorkeep.QwenWorkExtensions.Name(),
 			claudeWorkServersStored:       executorkeep.ClaudeServers.Name()},
 		Layered: map[string]layeredFile{qwenSettingsStored: qwenSettingsFile, qwenWorkSettingsStored: qwenWorkSettingsFile,
-			claudeWorkServersStored: claudeServersFile},
+			claudeWorkServersStored: claudeServersFile, qwenSwitchesStored: qwenSwitchesFile,
+			qwenPreferencesStored: qwenPreferencesFile, qwenDeclaredStored: qwenDeclaredFile},
+		Rivals:    qwenRivals,
 		SkillName: qwenListedName, Reserved: qwenReserved, SkillsByPlace: true,
 		// The extractor's cursor, the dreams' locks and their deletion manifest
 		// stay. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
@@ -1068,8 +1083,8 @@ var harnessMemory = map[string]memoryStore{
 			"loaded whole into every run, `rules/*.md`, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), " +
 			"`agents/*.md`, `commands/*.md` and `settings.json`, a setting at a time. So are, where `~/workspace` is no " +
 			"checkout, its `QWEN.md`, `AGENTS.md` and `.mcp.json`, the skills of its `.agents/skills` and the same in its " +
-			"`.qwen`. Not a setting that would decide how a run is started, its model, sign-in or own tools, nor an " +
-			"extension.",
+			"`.qwen`. So is an extension, one from elsewhere installed anew in each new box. Not a setting that would " +
+			"decide how a run is started, its model, sign-in or own tools.",
 		Why: "the folder: every name Qwen Code's program keeps there for itself is left out (read, each path joined to " +
 			"its home in 0.35.1's source and 0.28.4's bundle, and what a home held after runs: " +
 			"testdata/qwen/0.35.1/folder/home.json), and a new home holding the rest gives the next run each (measured on " +
@@ -1077,9 +1092,10 @@ var harnessMemory = map[string]memoryStore{
 			"~/.agents/skills, the start directory's before the home's, and a link to one in another folder adds none; " +
 			"none of these files can end a start, whatever it holds, but settings.json, one value of which that Qwen Code " +
 			"can't take ends every one, so that it is asked about them at a take and at a launch (qwenkeptsettings.go; " +
-			"measured on both). Not carried: extensions. Its memory, measured on 0.28.4: managed memory under " +
-			"QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
-			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
+			"measured on both), and of the extensions a switch of another shape, a link to nothing and two of one name (on " +
+			"0.28.4 only of two cases), which no run is given (qwenextensions.go; the same). Its memory, measured on " +
+			"0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's ~/.qwen-memory), a user root " +
+			"memories/ and each project's projects/<key>/memory/, keyed by " +
 			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
 			"(s0-qwen16: honored) by its release's rule, sanitized to 0.29.3 and cut and hashed from 0.29.4 " +
 			"(read in every stable release's bundle to 0.30.9; measured on 0.28.4, 0.29.3, 0.29.4 and 0.30.9, " +

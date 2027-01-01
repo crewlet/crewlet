@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,15 +193,31 @@ func TestAMessageIsHeldToTheStreamsEnd(t *testing.T) {
 // question; begin none; end the read with the first of the two that fails.
 func TestASilentMemberHoldsAReadUpForAMoment(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ direct, pass answer }{
-		"one member":                {inTurn(truly, silent), silent},
-		"all of them":               {silent, truly},
-		"one, and there is no pass": {inTurn(truly, silent), noPass},
+	// long is more than a member needs for its answer on a busy machine, and short has all of them given up
+	// before the pass has answered.
+	const long, short = 500 * time.Millisecond, time.Millisecond
+	for name, tc := range map[string]struct {
+		direct, pass answer
+		patience     time.Duration
+	}{
+		"one member":                {inTurn(truly, silent), silent, long},
+		"all of them":               {silent, truly, long},
+		"all of them, given up":     {silent, truly, short},
+		"one, and there is no pass": {inTurn(truly, silent), noPass, long},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := provenBy(t, truly, theOld, tc.direct, tc.pass)
-			p.leader = p.leader.Patient(time.Millisecond)
+			var members atomic.Int64
+			p := provenBy(t, truly, theOld, func(nc *nats.Conn, asked *jsapitest.Read) error {
+				members.Add(1)
+				return tc.direct(nc, asked)
+			}, func(nc *nats.Conn, asked *jsapitest.Read) error {
+				if n := members.Load(); tc.patience == long && n >= jsapi.MembersMost {
+					t.Errorf("the pass began once all %d members had been asked, want it beside the second", n)
+				}
+				return tc.pass(nc, asked)
+			})
+			p.leader = p.leader.Patient(tc.patience)
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			// A TERM AND A SILENCE LONGER THAN THE CASE, so that a read that waits for either fails.
@@ -274,12 +291,13 @@ func TestALargeAnswerOnALinkIsNotAskedForTwice(t *testing.T) {
 			t.Parallel()
 			first := make(chan *jsapitest.Read, 1)
 			keeps := func(_ *nats.Conn, asked *jsapitest.Read) error { first <- asked; return nil }
-			// The first member's answer is there once the pass was begun, which itself says nothing.
+			// The first member's answer is there once the pass was begun, which itself says nothing. The two are heard
+			// on subscriptions of their own, so the pass may be the first that is.
 			begun := func(nc *nats.Conn, _ *jsapitest.Read) error {
 				select {
 				case asked := <-first:
 					return tc.late(nc, asked)
-				default:
+				case <-t.Context().Done():
 					return nil
 				}
 			}

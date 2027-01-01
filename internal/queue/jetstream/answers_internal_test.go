@@ -289,7 +289,7 @@ func TestAnAnswerToADeletedConsumerIsForgotten(t *testing.T) {
 		t.Fatalf("Publish: %v", err)
 	}
 	if err := q.Subscribe(ctx, topic, group, func(context.Context, *events.Event) queue.Result {
-		if deleted, err := peer.DeleteSubscription(ctx, topic, group); err != nil || !deleted {
+		if deleted, err := peer.DeleteSubscription(ctx, topic, group, 0); err != nil || !deleted {
 			t.Errorf("DeleteSubscription = %v, %v", deleted, err)
 		}
 		return queue.Ack()

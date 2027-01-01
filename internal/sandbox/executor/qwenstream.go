@@ -47,6 +47,9 @@ const (
 	// ended the run, or a scheduled prompt opened a turn the run does not take,
 	// which the helper cancels (qwen_helper.mjs, holdSettle and fires).
 	qwenStandsEvent = "crewlet_qwen_stands"
+	// qwenExtensionsEvent names the extensions the box lacked that could not be fetched before
+	// Qwen Code started ([qwenExtensionNotes]).
+	qwenExtensionsEvent = "crewlet_qwen_extensions"
 )
 
 // qwenBlockedNotice starts the chunk, with no _meta, in which Qwen Code says a
@@ -128,6 +131,8 @@ type qwenLineWire struct {
 	Folded  json.RawMessage `json:"folded"`
 	Dropped json.RawMessage `json:"dropped"`
 	Unsure  json.RawMessage `json:"unsure"`
+	// Missing is the extensions that did not come ([qwenExtensionsEvent]).
+	Missing json.RawMessage `json:"missing"`
 }
 
 // qwenUpdateWire is one session/update's update.
@@ -324,6 +329,7 @@ func (d *qwenEvents) Line(line []byte) {
 	if len(line) == 0 {
 		return
 	}
+	saw := d.sawLine
 	d.sawLine = true
 	var ev qwenLineWire
 	if line[0] != '{' || wireAlias(line, &ev) != nil {
@@ -380,6 +386,11 @@ func (d *qwenEvents) Line(line []byte) {
 		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
 	case qwenStandsEvent:
 		d.stands = true
+	case qwenExtensionsEvent:
+		d.sawLine = saw // the script's, before Qwen Code started
+		for _, note := range qwenExtensionNotes(ev.Missing) {
+			d.transcript.add(activityline.Words(activityline.TagNote, note))
+		}
 	case qwenKeptEvent:
 		if d.noted != nil {
 			d.resetAnswer()

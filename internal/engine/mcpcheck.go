@@ -970,17 +970,18 @@ func (e *Engine) LatestMCPCheck(ctx context.Context, server string) (coord.MCPCh
 // clearRemovedMCPChecks deletes the latest test of every server the next
 // revision removed: a test goes with what it tested, as a restart does
 // ([Engine.clearRemovedMCPRestarts]).
-func (e *Engine) clearRemovedMCPChecks(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedMCPChecks(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Config == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "mcp_checks_not_swept", "reason", err.Error(),
-			"detail", "a removed server's test is cleared by the company the fleet is pointed "+
-				"at; this one is not it yet")
+	if !pass.current(ctx) {
 		return
 	}
 	checks, err := e.backends.Fleet.ListMCPChecks(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "mcp_checks_not_swept", "error", err,
 			"detail", "a removed server's latest test stays until the next apply clears it")
@@ -990,7 +991,9 @@ func (e *Engine) clearRemovedMCPChecks(ctx context.Context, next *Company) {
 		if slices.ContainsFunc(next.Config.MCPServers, func(s config.MCPServer) bool { return s.Name == check.Server }) {
 			continue
 		}
-		if _, err := e.backends.Fleet.DeleteMCPCheck(ctx, check.Server, check.Version); err != nil {
+		if _, err := e.backends.Fleet.DeleteMCPCheck(ctx, check.Server, check.Version); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "mcp_check_not_cleared", "server", check.Server, "error", err)
 		}
 	}

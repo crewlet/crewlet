@@ -8,34 +8,23 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
-// hungMailboxes is a node on which some seats' mailbox checks never answer.
-type hungMailboxes struct {
-	seats map[uuid.UUID]string
-	asked []string
+// hungInbox is a broker that answers no publish to one inbox.
+type hungInbox struct {
+	*fakeQueue
+	topic string
 }
 
-func hangMailboxes(handles ...string) *hungMailboxes {
-	m := &hungMailboxes{seats: map[uuid.UUID]string{}}
-	for _, h := range handles {
-		m.seats[uuid.MustParse(seatScopeID(h))] = h
+func (q *hungInbox) Publish(ctx context.Context, topic string, ev *events.Event) error {
+	if topic == q.topic {
+		deaf(ctx)
+		return ctx.Err()
 	}
-	return m
-}
-
-func (m *hungMailboxes) ConfirmMailbox(ctx context.Context, seat uuid.UUID) error {
-	handle, hung := m.seats[seat]
-	if !hung {
-		return nil
-	}
-	m.asked = append(m.asked, handle)
-	<-ctx.Done()
-	return ctx.Err()
+	return q.fakeQueue.Publish(ctx, topic, ev)
 }
 
 // seatsOrg is n seats s0 on, each running schedules of its own.
@@ -48,18 +37,16 @@ func seatsOrg(n int, schedules ...org.Schedule) *org.Organization {
 	return o
 }
 
-// A SEAT WHOSE MAILBOX CHECK HANGS HOLDS UP NOBODY ELSE for more than the tick it
-// first does so on: asked once a tick and behind the others from then on, two of
-// them in turn, and its own fires are recorded as missed all the same. Mutation:
-// ask in the order the fires came due, and the first hung seat is the last thing
-// any tick reaches; ask the mailbox before the ceiling, and its fires wait for
-// ever.
-func TestAHungMailboxHoldsUpNobodyElse(t *testing.T) {
+// A SEAT WHOSE CLAIMS HANG HOLDS UP NOBODY ELSE for more than the tick they first do
+// so on: it goes behind the others from then on, two of them in turn, and its own
+// fires are recorded as missed all the same. Mutation: ask in the order the fires came
+// due, and the first hung seat is the last thing any tick reaches.
+func TestAHungSeatHoldsUpNobodyElse(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		boxes := hangMailboxes("s0", "s1")
+		claims := &unansweredClaims{seats: []string{"s0", "s1"}, hangs: true}
 		book := &followUpBook{}
-		h := build(t, seatsOrg(4, manySchedules(2)...), withBook(book), func(o *Options) { o.Mailboxes = boxes })
+		h := build(t, seatsOrg(4, manySchedules(2)...), withBook(book), claims.leave)
 		h.seed(tickAt(8, 59, 30))
 		book.put(followUpOf("s2", tickAt(9, 0, 0), ""))
 		var sent []int
@@ -75,9 +62,10 @@ func TestAHungMailboxHoldsUpNobodyElse(t *testing.T) {
 		if want := []int{1, 0, 4, 0, 0}; !slices.Equal(sent, want) {
 			t.Fatalf("the ticks sent %v, want %v", sent, want)
 		}
-		if want := []string{"s0", "s1", "s0", "s1", "s0"}; !slices.Equal(boxes.asked, want) {
-			t.Fatalf("the hung mailboxes were asked in the order %v, want each once a tick, in turn", boxes.asked)
+		if want := []string{"s0", "s1", "s0", "s1", "s0"}; !slices.Equal(claims.asked, want) {
+			t.Fatalf("the hung seats' claims were made in the order %v, want one a tick, in turn", claims.asked)
 		}
+		claims.answer()
 		h.tick(tickAt(11, 1, 0))
 		missed := 0
 		for _, row := range h.ledger.rows(t) {
@@ -91,49 +79,25 @@ func TestAHungMailboxHoldsUpNobodyElse(t *testing.T) {
 	})
 }
 
-// EACH SEAT'S MAILBOX IS ASKED ONCE A TICK, for its schedules and its follow-ups
-// together, and what waited for it goes out once it answers. Mutation: ask for
-// each fire, and a hung check takes the follow-ups' time as well.
-func TestAMailboxIsAskedOnceATick(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		boxes := hangMailboxes("s0")
-		book := &followUpBook{}
-		book.put(followUpOf("s0", tickAt(9, 0, 0), ""))
-		h := build(t, seatsOrg(1, manySchedules(3)...), withBook(book), func(o *Options) { o.Mailboxes = boxes })
-		h.seed(tickAt(8, 59, 30))
-		start := time.Now()
-		h.tick(tickAt(9, 0, 10))
-		if took := time.Since(start); took != claimBudget || len(boxes.asked) != 1 || h.waiting() != 3 {
-			t.Fatalf("the tick took %v over %d checks with %d waiting, want %v, one and all three", took,
-				len(boxes.asked), h.waiting(), claimBudget)
-		}
-		clear(boxes.seats)
-		if got := h.tick(tickAt(9, 0, 20)); got != 4 {
-			t.Fatalf("Tick = %d once the mailbox answered, want the three fires and the follow-up", got)
-		}
-	})
-}
-
 // NOR DO A HUNG SEAT'S FOLLOW-UPS hold up another seat's, though theirs came due
-// first: its mailbox check hangs, or its claim does. Mutation: send them as they
-// came due, or put behind only a mailbox, and the other's never goes out.
+// first: its claim hangs, or its publish does. Mutation: send them as they came due,
+// or put behind only a claim, and the other's never goes out.
 func TestAHungSeatsFollowUpsHoldUpNobodyElse(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		for _, hangs := range []string{"mailbox", "claim"} {
+		for _, hangs := range []string{"publish", "claim"} {
 			first := followUpOf("s0", tickAt(9, 0, 0), "")
 			book := &followUpBook{}
 			book.put(first)
 			book.put(followUpOf("s1", tickAt(9, 0, 5), ""))
 			fleet := &silentFleet{Fleet: memory.NewFleet(), stall: deaf}
-			boxes := hangMailboxes()
-			if hangs == "mailbox" {
-				boxes = hangMailboxes("s0")
+			inbox := &hungInbox{fakeQueue: newQueue()}
+			if hangs == "publish" {
+				inbox.topic = seatInbox("s0")
 			} else {
 				fleet.unreadable = first.ID.String()
 			}
-			h, _ := onFleet(t, fleet, seatsOrg(2), withBook(book), func(o *Options) { o.Mailboxes = boxes })
+			h, _ := onFleet(t, fleet, seatsOrg(2), withBook(book), func(o *Options) { o.Publisher = inbox })
 			one, two := h.tick(tickAt(9, 0, 10)), h.tick(tickAt(9, 0, 20))
 			if one != 0 || two != 1 {
 				t.Fatalf("its %s hangs: the ticks sent %d and %d, want the healthy seat's on the second", hangs, one, two)
@@ -148,16 +112,16 @@ func TestAHungSeatsFollowUpsHoldUpNobodyElse(t *testing.T) {
 func TestHungSeatsFollowUpsTakeTurns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		boxes := hangMailboxes("s0", "s1")
+		claims := &unansweredClaims{seats: []string{"s0", "s1"}, hangs: true}
 		book := &followUpBook{}
 		book.put(followUpOf("s0", tickAt(9, 0, 0), ""))
 		book.put(followUpOf("s1", tickAt(9, 0, 5), ""))
-		h := build(t, seatsOrg(2), withBook(book), func(o *Options) { o.Mailboxes = boxes })
+		h := build(t, seatsOrg(2), withBook(book), claims.leave)
 		for i := range 5 {
 			h.tick(tickAt(9, 0, 10+10*i))
 		}
-		if want := []string{"s0", "s1", "s0", "s1", "s0"}; !slices.Equal(boxes.asked, want) {
-			t.Fatalf("the hung mailboxes were asked in the order %v, want %v", boxes.asked, want)
+		if want := []string{"s0", "s1", "s0", "s1", "s0"}; !slices.Equal(claims.asked, want) {
+			t.Fatalf("the hung seats' claims were made in the order %v, want %v", claims.asked, want)
 		}
 	})
 }
@@ -200,14 +164,13 @@ func TestASeatIsBehindUntilNothingOfItWaits(t *testing.T) {
 func TestASeatIsNotBehindPastTheCeiling(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		boxes := hangMailboxes("s0")
-		h := build(t, seatsOrg(2, org.Schedule{Name: "a", Cron: "0 9,14 * * *", Task: "x"}),
-			func(o *Options) { o.Mailboxes = boxes })
+		claims := &unansweredClaims{seats: []string{"s0"}, hangs: true}
+		h := build(t, seatsOrg(2, org.Schedule{Name: "a", Cron: "0 9,14 * * *", Task: "x"}), claims.leave)
 		h.seed(tickAt(8, 59, 30))
 		h.tick(tickAt(9, 0, 10))
 		h.tick(tickAt(9, 0, 20))
+		claims.answer()
 		h.tick(tickAt(11, 1, 0))
-		clear(boxes.seats)
 		h.tick(tickAt(14, 0, 10))
 		s0, s1 := seatInbox("s0"), seatInbox("s1")
 		if got := h.q.inboxTopics(); !slices.Equal(got, []string{s1, s0, s1}) {

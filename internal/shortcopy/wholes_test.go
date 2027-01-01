@@ -211,9 +211,8 @@ func TestASetIsRenewedOnlyWhileEveryCopyIsWhole(t *testing.T) {
 	}
 }
 
-// A MEMBER THAT TAKES UP A MAILBOX'S READER LATE KEEPS NO LETTER FROM BEFORE, for its broker stores none that nobody reads there
-// (SkipMsgNoInterest of nats-server 2.15.4). Its copy looks like one that let go of read letters first, for as long as nobody reads them, and
-// is no whole one all that while, whoever's it is.
+// A MAILBOX'S COPY WITHOUT ITS FIRST LETTERS IS NO WHOLE ONE, whoever's it is, for as long as nobody reads them. Of
+// letters that stay unread none is gone by the log, nor left out by a member that caught up.
 //
 // Mutation: take a mailbox's copy that begins later by what it lacks for a whole one.
 func TestAMailboxWithoutItsFirstLettersIsNotKept(t *testing.T) {
@@ -688,13 +687,14 @@ func TestTwoWholeLooksAMinuteApartRenewASet(t *testing.T) {
 	word := func(is fullness) func(m *mender) {
 		return func(m *mender) { m.w.record.weighed(pair{"S", idOf(c)}, is, lack{}) }
 	}
-	// The look at c's copy, which held fewer, ends so long after noon: behind one entry it lacks something, or nobody could tell in time.
+	// The look at c's copy, which held fewer, ends so long after noon: behind two entries it lacks something, or nobody could tell in time.
 	ends := func(after time.Duration, shown bool) func(m *mender) {
 		return func(m *mender) {
 			r, p, now := m.w.record, pair{"S", idOf(c)}, noon.Add(after)
 			if shown {
 				r.parts(p, p.member, now)
-				r.levels(p, false, false, now)
+				r.levels(p, false, place{1, 2000}, now)
+				r.levels(p, false, place{1, 2001}, now)
 			} else {
 				r.parts(p, p.member, now.Add(-closeFor-2*closeGap))
 				r.givesUp(now)

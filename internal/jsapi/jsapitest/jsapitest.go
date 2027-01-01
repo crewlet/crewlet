@@ -722,3 +722,26 @@ func OwnCopyFirst(t testing.TB, srv *server.Server, subject string, signIn ...na
 	})
 	return h
 }
+
+// Handle has takes answer what comes on subject over conn until the test is over. NONE OUTLIVES THE TEST, which its failure to answer
+// would take the whole binary down with: the cleanup waits for the one that runs, before those that were set earlier close conn. One that
+// waits for what the test says next ends with the test's context.
+func Handle(t testing.TB, conn *nats.Conn, subject string, takes nats.MsgHandler) {
+	t.Helper()
+	var runs sync.Mutex // A subscription's handler runs once at a time, so this holds up none.
+	over := false
+	if _, err := conn.Subscribe(subject, func(m *nats.Msg) {
+		runs.Lock()
+		defer runs.Unlock()
+		if !over {
+			takes(m)
+		}
+	}); err != nil {
+		t.Errorf("jsapitest: answer what comes on %s: %v", subject, err)
+	}
+	t.Cleanup(func() {
+		runs.Lock()
+		defer runs.Unlock()
+		over = true
+	})
+}

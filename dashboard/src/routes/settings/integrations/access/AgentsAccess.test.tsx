@@ -304,7 +304,7 @@ test("a save that went through ends the question before leaving", async () => {
   fireEvent.click(save);
   await waitFor(() => expect(screen.queryByText("Leave without saving?")).toBeNull());
   expect(calls.save).toHaveLength(1);
-  expect(location.hash).toBe("#/company/integrations/pager");
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/pager"));
   expect(asks()).toBe(false);
   location.hash = "";
 });

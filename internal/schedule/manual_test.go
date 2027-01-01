@@ -204,17 +204,24 @@ func TestAnAskForAScheduleNothingRunsIsRefused(t *testing.T) {
 	}
 }
 
-func TestAnAskClaimsNothingForAMailboxItCannotConfirm(t *testing.T) {
+// A RUNNER THE CHART DOESN'T HOLD IS NOT FIRED FOR, and the answer names it.
+//
+// Mutation: claim before the runner is looked up, and asking again once the chart holds
+// it answers already_fired of a run nobody got.
+func TestAnAskForARunnerTheChartDoesNotHoldClaimsNothing(t *testing.T) {
 	t.Parallel()
-	r := manualOver(t, roleOrg(), func(opts *ManualOptions) {
-		opts.Mailboxes = refuseMailboxes("qa")
-	})
-	runs, err := r.ask(t, types.ScheduleScopeRole, "qa", "smoke", "op-1")
-	if err != nil || runs[0].Status != ManualNotReady {
-		t.Fatalf("runs = %+v, %v, want not_ready", runs, err)
+	r := manualOver(t, roleOrg())
+	e, ok := Find(r.h.org, types.ScheduleScopeRole, "qa", "smoke")
+	if !ok {
+		t.Fatal("premise: the schedule is there")
 	}
-	if n := r.h.ledger.count(); n != 0 {
-		t.Fatalf("claims = %d, want 0: asking again must be able to send it", n)
+	runs, err := r.m.Fire(t.Context(), ManualAsk{Company: &org.Organization{Name: "Acme"}, Entry: e, Ask: "op-1",
+		RequestedBy: "ada", At: tickAt(9, 0, 20)})
+	if err != nil || len(runs) != 1 || runs[0].Handle != "qa" || runs[0].Status != ManualNotReady {
+		t.Fatalf("runs = %+v, %v, want not_ready for qa", runs, err)
+	}
+	if n := r.h.ledger.count(); n != 0 || len(r.h.q.inboxTasks()) != 0 {
+		t.Fatalf("claims = %d, tasks = %d, want nothing claimed or sent", n, len(r.h.q.inboxTasks()))
 	}
 }
 

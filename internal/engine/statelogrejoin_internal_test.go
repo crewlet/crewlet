@@ -823,11 +823,14 @@ func quietHeartbeat(s *stateLog) {
 // holdHeartbeat has s's heartbeat find nothing more, from the end of a beat under way
 // to the test's own, so a finding the case writes by hand is not taken back by a beat
 // that does not bear it out, and a peer's row it makes up is judged by none. Such a
-// case publishes no positions itself.
-func holdHeartbeat(t *testing.T, s *stateLog) {
+// case publishes no positions itself. One that goes on with a beating node lets go
+// of it before.
+func holdHeartbeat(t *testing.T, s *stateLog) (letGo func()) {
 	t.Helper()
 	s.publishing.Lock()
-	t.Cleanup(s.publishing.Unlock)
+	letGo = sync.OnceFunc(s.publishing.Unlock)
+	t.Cleanup(letGo)
+	return letGo
 }
 
 // AN INSTALLED ARTEFACT MOVES THE CONSUMERS, WHICHEVER STEP OPENS IT.

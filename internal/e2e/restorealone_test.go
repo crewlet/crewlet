@@ -124,7 +124,14 @@ func TestAFleetsBackupComesBackOntoOneServer(t *testing.T) {
 				t.Cleanup(conn.Close)
 			}
 			goesOnWith(t, n, conn, onto.copies, before.Key, title, after.Key, lost)
-			if trim, _ := n.engine.RetentionReport(t.Context()); len(trim.Nodes) != onto.nodes {
+			// The lost ones' presence leases came back with it, and each lapses a lease's time after its last beat: the agent
+			// runs once this one's own has, which may be before the others'.
+			var trim statelog.Report
+			waitFor(t, "the lost servers' presence leases to lapse", func() bool {
+				trim, _ = n.engine.RetentionReport(t.Context())
+				return !slices.ContainsFunc(trim.Nodes, func(at statelog.NodeReport) bool { return at.Live && at.NodeID != target.Node.ID })
+			})
+			if len(trim.Nodes) != onto.nodes {
 				t.Errorf("the trim counts %+v, want %d nodes", trim.Nodes, onto.nodes)
 			}
 			if is := settingsOfTheFleet(t, n)[copiesPath]; (is.Value != nil) != (onto.untold == 0) {

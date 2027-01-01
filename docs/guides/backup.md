@@ -618,9 +618,10 @@ again, whatever goes down:
   same command there again, `crewlet restore -from` with `-force` or `crewlet restore
   -serve`. It restores nothing. The server lets go of the streams it had, which may not
   have been written out, and its engine copies them from the others. It waits with that
-  until every other server holds all of them, and says which one still lacks what. Until
-  the server has everything again, keep the others running: with one of them away as well,
-  the company stands still until that one is back. **Keep its `store.path`**: on the first
+  until every other server holds all of them, and says which one still lacks what. A new
+  restore doesn't count it as there meanwhile: for one, end the command and run it again.
+  Until the server has everything again, keep the others running: with one of them away as
+  well, the company stands still until that one is back. **Keep its `store.path`**: on the first
   server that holds the company's only databases. **With one copy of each stream** (the
   backup had no more, and `stream.replicas` doesn't say more) no other server has that
   server's streams, and it waits for good. End it, give every server a new, empty

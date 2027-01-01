@@ -98,6 +98,7 @@ export type HarnessLeftOutWhy =
   | "holds_secret"
   | "overrules_launch"
   | "invalid"
+  | "same_name"
   | "setup_unknown"
   | "unlisted"
   | "evicted"
