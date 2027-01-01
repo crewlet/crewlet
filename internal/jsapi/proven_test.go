@@ -274,12 +274,13 @@ func TestALargeAnswerOnALinkIsNotAskedForTwice(t *testing.T) {
 			t.Parallel()
 			first := make(chan *jsapitest.Read, 1)
 			keeps := func(_ *nats.Conn, asked *jsapitest.Read) error { first <- asked; return nil }
-			// The first member's answer is there once the pass was begun, which itself says nothing.
+			// The first member's answer is there once the pass was begun, which itself says nothing. The two are heard
+			// on subscriptions of their own, so the pass may be the first that is.
 			begun := func(nc *nats.Conn, _ *jsapitest.Read) error {
 				select {
 				case asked := <-first:
 					return tc.late(nc, asked)
-				default:
+				case <-t.Context().Done():
 					return nil
 				}
 			}
