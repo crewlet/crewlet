@@ -365,6 +365,25 @@ func settledEnding(t *testing.T) (*coordRig, PendingRun) {
 	return rig, decideSettled(t, rig, "t1", CaptureLanded)
 }
 
+// endingBegins is how a case of an ending comes to it: from a rig of its own, or from a [settledEnding].
+type endingBegins struct {
+	from    func(t *testing.T) *coordRig
+	settled func(rig *coordRig, run PendingRun)
+	// ends is a wait that ends by itself within the case.
+	ends bool
+}
+
+//fixedwait:bubble
+func (b endingBegins) bubbledEnding(t *testing.T) *coordRig {
+	t.Helper()
+	if b.settled == nil {
+		return b.from(t)
+	}
+	rig, run := settledEnding(t)
+	b.settled(rig, run)
+	return rig
+}
+
 // finishes makes the first try at the settled run's ending, as its seat's holder does.
 func (r *coordRig) finishes(run PendingRun, retires bool) {
 	r.t.Helper()
@@ -404,125 +423,113 @@ func answeredRun(t *testing.T) (*coordRig, PendingRun) {
 // refusal for a wait.
 func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 	t.Parallel()
-	for name, begins := range map[string]func(t *testing.T) *coordRig{
-		"the decision": func(t *testing.T) *coordRig {
+	for name, begins := range map[string]endingBegins{
+		"the decision": {from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.launchedBy("t1", "")
 			rig.refuses("DecideEnding")
 			rig.stops()
 			return rig
-		},
-		"the row's read": func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		}},
+		"the row's read": {settled: func(rig *coordRig, run PendingRun) {
 			rig.refuses("Get")
 			rig.finishes(run, false)
-			return rig
-		},
-		"a retired seat's box let go": func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		}},
+		"a retired seat's box let go": {settled: func(rig *coordRig, run PendingRun) {
 			rig.refuses("MarkBoxDone")
 			rig.finishes(run, true)
-			return rig
-		},
-		"the box kept": func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		}},
+		"the box kept": {settled: func(rig *coordRig, run PendingRun) {
 			rig.refuses("MarkBoxDone")
 			rig.finishes(run, false)
-			return rig
-		},
-		"the box not kept": func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		}},
+		"the box not kept": {settled: func(rig *coordRig, run PendingRun) {
 			rig.coordinator.kept.heads = headsSpy{later: true}
 			rig.refuses("MarkBoxDone")
 			rig.finishes(run, false)
-			return rig
-		},
-		"the box read, with no answer of this node's store": func(t *testing.T) *coordRig {
+		}},
+		"the box read, with no answer of this node's store": {from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.onNode(t, "node-b", &boxAsks{err: fmt.Errorf("%w: node-a", ErrBoxHostSilent)}, nil)
 			rig.launchedBy("t1", "node-a")
 			rig.refuses("Outcome")
 			rig.stops()
 			return rig
-		},
-		"what the read found recorded": func(t *testing.T) *coordRig {
+		}},
+		"what the read found recorded": {from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.launchedBy("t1", "")
 			rig.refuses("CollectStop")
 			rig.stops()
 			return rig
-		},
-		"the reply let go": func(t *testing.T) *coordRig {
+		}},
+		"the reply let go": {from: func(t *testing.T) *coordRig {
 			rig, run := answeredRun(t)
 			rig.refuses("OweHandBack")
 			rig.finishes(run, false)
 			return rig
-		},
-		"the reply handed back": func(t *testing.T) *coordRig {
+		}},
+		"the reply handed back": {from: func(t *testing.T) *coordRig {
 			rig, run := answeredRun(t)
 			rig.failPublishes(errRefusedCall)
 			rig.finishes(run, false)
 			return rig
-		},
-		"the handed reply cleared": func(t *testing.T) *coordRig {
+		}},
+		"the handed reply cleared": {from: func(t *testing.T) *coordRig {
 			rig, run := answeredRun(t)
 			rig.refuses("ClearHandBack")
 			rig.finishes(run, false)
 			return rig
-		},
-		"the announcement": func(t *testing.T) *coordRig {
+		}},
+		"the announcement": {from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.launchedBy("t1", "")
 			rig.failPublishes(errRefusedCall)
 			rig.stops()
 			return rig
-		},
-		"the calls in flight": func(t *testing.T) *coordRig {
+		}},
+		"the calls in flight": {from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.launchedBy("t1", "")
 			rig.refuses("WatchLog")
 			rig.stops()
 			return rig
-		},
-		"the turn's end owed": func(t *testing.T) *coordRig {
+		}},
+		"the turn's end owed": {from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.launchedBy("t1", "")
 			rig.refuses("OweEnd")
 			rig.stops()
 			return rig
-		},
-		"the turn's end on the log": func(t *testing.T) *coordRig {
+		}},
+		"the turn's end on the log": {from: func(t *testing.T) *coordRig {
 			rig, writes, _ := keepingRig(t)
 			rig.launchedBy("t1", "")
 			rig.coordinator.sessions = endsRefused{writes}
 			rig.stops()
 			return rig
-		},
-		"the turn's messages marked worked": func(t *testing.T) *coordRig {
+		}},
+		"the turn's messages marked worked": {from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.launchedBy("t1", "")
 			rig.coordinator.parks = map[string]*owedPark{"t1": {Park: Park{Turn: "t1", Handle: "swe"}, end: ParkLanded}}
 			rig.coordinator.wakesWorked = func(context.Context, PendingRun) error { return errRefusedCall }
 			rig.stops()
 			return rig
-		},
-		"the run's words kept": func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		}},
+		"the run's words kept": {settled: func(rig *coordRig, run PendingRun) {
 			rig.refuses("KeepOver")
 			rig.finishes(run, false)
-			return rig
-		},
-		"the delete": func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		}},
+		"the delete": {settled: func(rig *coordRig, run PendingRun) {
 			rig.refuses("Finish")
 			rig.finishes(run, false)
-			return rig
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				rig := begins(t)
+				rig := begins.bubbledEnding(t)
 				holds := rig.withHold()
 				rig.coordinator.reconcileHold(t.Context(), "swe")
 				first := rig.now
@@ -551,54 +558,45 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 func TestNoWaitOfAnEndingIsEverSaid(t *testing.T) {
 	t.Parallel()
 	silent := fmt.Errorf("%w: node-a", ErrBoxHostSilent)
-	for name, tc := range map[string]struct {
-		begins func(t *testing.T) *coordRig
-		ends   bool // the wait ends by itself within the two hours
-	}{
-		"its turn's own frame": {begins: func(t *testing.T) *coordRig {
+	for name, tc := range map[string]endingBegins{
+		"its turn's own frame": {from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.launchedBy("t1", "")
 			rig.coordinator.frameBegins("t1")
 			rig.stops()
 			return rig
 		}},
-		"a stop's read of a silent host's box": {ends: true, begins: func(t *testing.T) *coordRig {
+		"a stop's read of a silent host's box": {ends: true, from: func(t *testing.T) *coordRig {
 			rig, _, _ := keepingRig(t)
 			rig.onNode(t, "node-b", &boxAsks{err: silent}, nil)
 			rig.launchedBy("t1", "node-a")
 			rig.stops()
 			return rig
 		}},
-		"and of its harness's passes": {ends: true, begins: func(t *testing.T) *coordRig {
+		"and of its harness's passes": {ends: true, from: func(t *testing.T) *coordRig {
 			rig := newCoordRig(t)
 			inItsPasses(t, rig, func(run *PendingRun) { run.LaunchNode = "node-a" })
 			rig.onNode(t, "node-b", &boxAsks{err: silent}, nil)
 			rig.stops()
 			return rig
 		}},
-		"the keep, its conversation's head unread": {begins: func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		"the keep, its conversation's head unread": {settled: func(rig *coordRig, run PendingRun) {
 			rig.coordinator.kept.heads = headsSpy{err: errStoreUnanswered}
 			rig.finishes(run, false)
-			return rig
 		}},
-		"the keep, the runs' clock unread": {begins: func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		"the keep, the runs' clock unread": {settled: func(rig *coordRig, run PendingRun) {
 			rig.refuses("RunsNow")
 			rig.finishes(run, false)
-			return rig
 		}},
-		"the keep, a read of the job at work": {begins: func(t *testing.T) *coordRig {
-			rig, run := settledEnding(t)
+		"the keep, a read of the job at work": {settled: func(rig *coordRig, run PendingRun) {
 			rig.coordinator.readUnlessRead(run)
 			rig.finishes(run, false)
-			return rig
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				rig := tc.begins(t)
+				rig := tc.bubbledEnding(t)
 				first := rig.now
 				for rig.now.Before(first.Add(2 * time.Hour)) {
 					if rig.fireRetries() == 0 && !tc.ends {
