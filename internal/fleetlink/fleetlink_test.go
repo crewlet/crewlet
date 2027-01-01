@@ -368,9 +368,9 @@ func taking(t *testing.T, then func(context.Context, *websocket.Conn)) *http.Cli
 // quiet is a connection that notes how long nothing crossed it, each way.
 type quiet struct {
 	net.Conn
+	clock         func() time.Duration // since any one instant
 	mu            sync.Mutex
-	last, longest [2]time.Duration // since began: to the node, from it
-	began         time.Time
+	last, longest [2]time.Duration // to the node, from it
 }
 
 func (q *quiet) Write(p []byte) (int, error) {
@@ -389,28 +389,34 @@ func (q *quiet) Read(p []byte) (int, error) {
 func (q *quiet) crossed(way, n int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if now := time.Since(q.began); n > 0 {
+	if now := q.clock(); n > 0 {
 		q.longest[way], q.last[way] = max(q.longest[way], now-q.last[way]), now
 	}
 }
 
-// over is the longest that nothing crossed it each way, while that lasts.
-func (q *quiet) over(lasts time.Duration) [2]time.Duration {
+// afresh forgets what it noted before now.
+func (q *quiet) afresh() {
 	q.mu.Lock()
-	q.began, q.last, q.longest = time.Now(), [2]time.Duration{}, [2]time.Duration{}
-	q.mu.Unlock()
-	time.Sleep(lasts)
+	defer q.mu.Unlock()
+	now := q.clock()
+	q.last, q.longest = [2]time.Duration{now, now}, [2]time.Duration{}
+}
+
+// silences is the longest that nothing crossed it each way, until now.
+func (q *quiet) silences() [2]time.Duration {
 	for way := range q.longest {
 		q.crossed(way, 1)
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	return q.longest
 }
 
 // nginx and the large load balancers give a connection up after a minute without a byte from one of its ends.
 func TestALinkIsNeverIdleForAMinute(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		n := aNode(t)
-		wire := &quiet{}
+		n, began := aNode(t), time.Now()
+		wire := &quiet{clock: func() time.Duration { return time.Since(began) }}
 		transport, ok := n.client.Transport.(*http.Transport)
 		if !ok {
 			t.Fatalf("the client's transport is a %T", n.client.Transport)
@@ -431,7 +437,9 @@ func TestALinkIsNeverIdleForAMinute(t *testing.T) {
 		time.Sleep(time.Minute)
 		go func() { _, _ = io.Copy(io.Discard, broker) }()
 		time.Sleep(time.Second)
-		for way, silent := range wire.over(10 * time.Minute) {
+		wire.afresh()
+		time.Sleep(10 * time.Minute)
+		for way, silent := range wire.silences() {
 			if silent >= time.Minute {
 				t.Errorf("nothing came from %s for %v", []string{"the server", "the node"}[way], silent)
 			}

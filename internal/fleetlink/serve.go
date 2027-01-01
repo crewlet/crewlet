@@ -42,10 +42,10 @@ func NewServer(identity *nodetls.Identity, broker func(context.Context) (net.Con
 // Take takes the link that r asks for and carries it until either end closes it. The log names whoever asks
 // as client, which the caller knows: r comes from a proxy where one stands in front.
 func (s *Server) Take(w http.ResponseWriter, r *http.Request, client string) {
-	from := logging.Remote(client)
+	ctx, from := r.Context(), logging.Remote(client)
 	// DEBUG: whoever reaches the dashboard can cause it as often as they like. A server that is refused says why in
 	// its own log.
-	refused := func(why any) { s.log.DebugContext(r.Context(), "fleet_link_refused", from, "error", why) }
+	refused := func(why any) { s.log.DebugContext(ctx, "fleet_link_refused", from, "error", why) }
 	// BEFORE ANYTHING IS HELD FOR WHOEVER ASKS (package doc).
 	if !s.identity.Admits(r.Header.Get(PassHeader)) {
 		refused(httpjson.CodeLinkOtherKeys)
@@ -67,21 +67,21 @@ func (s *Server) Take(w http.ResponseWriter, r *http.Request, client string) {
 	}
 	l := &link{raw: newConn(ws, client)}
 	defer func() { _ = l.Close() }()
-	if err = s.prove(r.Context(), l); err != nil {
+	if err = s.prove(ctx, l); err != nil {
 		refused(err)
 		return
 	}
-	broker, err := s.broker(r.Context())
+	broker, err := s.broker(ctx)
 	if err != nil {
-		s.log.WarnContext(r.Context(), "fleet_link_not_taken", from, "error", err,
+		s.log.WarnContext(ctx, "fleet_link_not_taken", from, "error", err,
 			"detail", "a server of the company came to this node's broker over the dashboard's address, and the "+
 				"broker took no connection; the server dials again")
 		return
 	}
 	node := l.ConnectionState().PeerCertificates[0].Subject.CommonName
-	s.log.InfoContext(r.Context(), "fleet_link_opened", "node", node, from)
+	s.log.InfoContext(ctx, "fleet_link_opened", "node", node, from)
 	join(l, broker)
-	s.log.InfoContext(r.Context(), "fleet_link_closed", "node", node, from)
+	s.log.InfoContext(ctx, "fleet_link_closed", "node", node, from)
 }
 
 // names reports whether a header that holds a list has word in it.
