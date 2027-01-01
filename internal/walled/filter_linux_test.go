@@ -2,6 +2,7 @@ package walled
 
 import (
 	"encoding/binary"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -73,8 +74,8 @@ func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 		}
 	}
 	// Of clone3 it only says that there is none.
-	if n := len(free) + len(asked) - 1; n != 37 {
-		t.Errorf("there are %d calls, and the package doc says 37", n)
+	if n := len(free) + len(asked) - 1; n != 38 {
+		t.Errorf("there are %d calls, and the package doc says 38", n)
 	}
 
 	const high = 1 << 32 // what the kernel does not look at in an argument that is an int
@@ -119,10 +120,11 @@ func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 	}
 }
 
-// NO WALLED PROCESS TAKES MEMORY OUT OF THE MACHINE'S USE OR GETS INTO ANOTHER NAMESPACE, whoever
-// its engine runs as, and not while it still loads what it runs either. Only the filters are
-// asked here. NOBODY GIVES THOSE TWO ADVICES TO TRY THEM: a kernel follows root's, and the page is
-// gone until the machine starts again.
+// NO WALLED PROCESS STARTS A PROGRAM, OPENS A SOCKET, GETS INTO ANOTHER NAMESPACE OR TAKES MEMORY
+// OUT OF THE MACHINE'S USE, whoever its engine runs as, and not while it still loads what it runs
+// either. Only the filters are asked here: where a kernel has Landlock, that refuses a program too,
+// and hides a filter that does not. NOBODY GIVES THE TWO ADVICES ON MEMORY TO TRY THEM: a kernel
+// follows root's, and the page is gone until the machine starts again.
 func TestWhatEveryFilterRefuses(t *testing.T) {
 	const pid, high = 4321, 1 << 32 // the kernel looks at the low half of both arguments
 	thread := uint64(unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_THREAD)
@@ -149,6 +151,10 @@ func TestWhatEveryFilterRefuses(t *testing.T) {
 			unix.CLONE_NEWIPC, unix.CLONE_NEWUSER, unix.CLONE_NEWPID, unix.CLONE_NEWNET} {
 			wants(refuse, unix.SYS_CLONE, thread|namespace)
 			wants(refuse, unix.SYS_CLONE, uint64(unix.SIGCHLD)|namespace)
+		}
+		for _, nr := range []uint32{unix.SYS_EXECVE, unix.SYS_EXECVEAT, unix.SYS_SOCKET, unix.SYS_PTRACE, unix.SYS_IO_URING_SETUP,
+			unix.SYS_BPF, unix.SYS_PIDFD_OPEN, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV} {
+			wants(refuse, nr)
 		}
 		wants(refuse, unix.SYS_UNSHARE, unix.CLONE_NEWUSER)
 		wants(refuse, unix.SYS_SETNS, 3, unix.CLONE_NEWUSER)
@@ -182,8 +188,9 @@ func TestACallByAnotherNumber(t *testing.T) {
 	}
 }
 
-// LANDLOCK LEAVES A PROCESS THIS BINARY, ITS LIBRARIES AND ITS FOLDER, and what a loader reads
-// to find those. The filter behind it opens nothing, so of one more path only this case tells.
+// LANDLOCK LEAVES A PROCESS THIS BINARY, ITS LIBRARIES AND ITS FOLDER, what a loader reads to
+// find those, and what is named for it, where a link in its folder leads to included. The filter
+// behind it opens nothing, so of one more path only this case tells.
 func TestWhatLandlockLeaves(t *testing.T) {
 	const (
 		reads  = unix.LANDLOCK_ACCESS_FS_READ_FILE
@@ -194,17 +201,22 @@ func TestWhatLandlockLeaves(t *testing.T) {
 		cuts = unix.LANDLOCK_ACCESS_FS_TRUNCATE // from its third version on
 	)
 	loader := []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"}
+	own := t.TempDir()
+	linked := filepath.Join(own, "linked")
+	if err := os.Symlink("/proc/cpuinfo", linked); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
-		dir           string
-		writes        bool
+		keep          Keep
 		known, folder uint64
 	}{
 		{known: cuts},
-		{dir: "/own", known: cuts, folder: lists},
-		{dir: "/own", writes: true, known: cuts, folder: lists | writes | cuts},
-		{dir: "/own", writes: true, folder: lists | writes},
+		{keep: Keep{Dir: "/own"}, known: cuts, folder: lists},
+		{keep: Keep{Dir: "/own", Writes: true}, known: cuts, folder: lists | writes | cuts},
+		{keep: Keep{Dir: "/own", Writes: true}, folder: lists | writes},
+		{keep: Keep{Dir: own, Reads: []string{"/proc/cpuinfo", "/proc/self", "/is/not/there", "linked", "nor/is/this"}}, known: cuts, folder: lists},
 	} {
-		left, err := granted(c.dir, c.writes, c.known)
+		left, err := granted(c.keep, c.known)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,14 +230,26 @@ func TestWhatLandlockLeaves(t *testing.T) {
 				want.access, want.maybe = reads, true
 			case strings.Contains(filepath.Base(r.path), ".so"): // a library, or the loader
 				want.access = runs
-			case r.path == c.dir:
+			case r.path == c.keep.Dir:
 				want.access = c.folder
+			case r.path == "/proc/cpuinfo", r.path == linked:
+				want.access = reads
+			case r.path == "/proc/self":
+				want.access = lists
 			}
 			if r != want {
 				t.Errorf("%+v leaves a process %+v, want %+v", c, r, want)
 			}
 		}
-		if !self || c.dir != "" && left[len(left)-1].path != c.dir {
+		for _, path := range []string{"/proc/cpuinfo", "/proc/self", linked} {
+			if is := slices.ContainsFunc(left, func(r rule) bool { return r.path == path }); is != (c.keep.Reads != nil) {
+				t.Errorf("%+v leaves a process something of %s: %t", c, path, is)
+			}
+		}
+		if is := slices.ContainsFunc(left, func(r rule) bool { return r.path == c.keep.Dir }); is != (c.keep.Dir != "") {
+			t.Errorf("%+v leaves a process something of its folder: %t", c, is)
+		}
+		if !self {
 			t.Errorf("%+v leaves a process %+v", c, left)
 		}
 	}
