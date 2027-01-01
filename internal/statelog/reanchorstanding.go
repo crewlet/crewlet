@@ -238,6 +238,7 @@ func (d ReanchorDeps) stood(ctx context.Context, gates foldedGates, in ReanchorI
 				return says, err
 			}
 			if !known {
+				e.unread = true
 				g.apply(&view, e, true)
 			}
 		}
@@ -245,7 +246,7 @@ func (d ReanchorDeps) stood(ctx context.Context, gates foldedGates, in ReanchorI
 	for _, word := range view.standing {
 		if word.evicts {
 			says.Evicted = append(says.Evicted, CarriedEviction{Node: word.node, By: word.by, At: AppliedInstant(word.at),
-				Lost: word.lost, Older: word.carried})
+				Lost: word.lost, Older: word.carried, Unread: word.unread})
 		}
 	}
 	sortCarried(says.Evicted)

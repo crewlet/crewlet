@@ -122,6 +122,9 @@ type standingRecord struct {
 	// listed is one a generation record says stood, whose own gate the log doesn't hold, and
 	// lost one that counts from that record on alone ([CarriedEviction.Lost]).
 	listed, lost bool
+
+	// unread is [CarriedEviction.Unread], for the generation record that is being written.
+	unread bool
 }
 
 // gateReader reads one domain's gate records off its log.

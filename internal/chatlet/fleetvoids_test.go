@@ -131,24 +131,26 @@ func TestAnEvictionOlderThanTheLossIsNoConsent(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		when string // b is evicted before room-2 is written, once it was, or once the log lost it
+		more bool   // and another node right before it
 		asks bool
 	}{
-		"before it was written": {when: "before", asks: true},
-		"while the log held it": {when: "while", asks: true},
-		"after the log lost it": {when: "after"},
+		"before it was written":                    {when: "before", asks: true},
+		"while the log held it":                    {when: "while", asks: true},
+		"after the log lost it":                    {when: "after"},
+		"after the log lost it, as the second one": {when: "after", more: true},
 	} {
 		history := func(t *testing.T) (w *fleetWorld, a, b *fleetNode, lost statelog.HeldRecord) {
 			w, a, b, c := fleetOf(t, "d")
 			d := w.nodes[3]
 			w.goesAway(c)
 			a.opensRoom(1)
-			out := func(when string) {
+			out := func(when string, by *fleetNode) {
 				if tc.when == when {
-					d.takes("b", false)
-					d.sync()
+					by.takes("b", false)
+					by.sync()
 				}
 			}
-			out("before")
+			out("before", d)
 			for _, n := range w.nodes {
 				n.sync()
 			}
@@ -156,13 +158,17 @@ func TestAnEvictionOlderThanTheLossIsNoConsent(t *testing.T) {
 			d.opensRoom(2)
 			d.sync()
 			b.sync()
-			cp, _ := b.checkpoint(t.Context())
+			out("while", d)
+			cp, _ := d.checkpoint(t.Context()) // the generation is opened over its rows
 			lost = statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
-			out("while")
 			w.restored(keep)
+			w.onlyRuns("a")
+			if a.build(); tc.more {
+				a.takes("c", false)
+			}
+			out("after", a) // d's rows are past the log's end, so it can write no gate
 			w.onlyRuns("d")
 			d.build()
-			out("after")
 			if said, _, done := d.goesOnAnyhow(); !done {
 				w.fails("d doesn't open generation 1: %s", said)
 			}
@@ -176,6 +182,10 @@ func TestAnEvictionOlderThanTheLossIsNoConsent(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				w, a, _, lost := history(t)
+				in, err := a.inputs(t.Context())
+				if w.must(err); len(in.Voids) != 1 || in.Voids[0].Records != 1 || in.Voids[0].AtLeast {
+					w.fails("%v goes void, want %s alone", in.Voids, lost)
+				}
 				if plan := a.goesOnUnasked(); !holdsRecord(plan.Lost, lost) {
 					w.fails("a goes on without %s, want %s among it", plan.Lost, lost)
 				}
@@ -210,6 +220,75 @@ func TestAnEvictionOlderThanTheLossIsNoConsent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AFTER ONE LOSS IS BEFORE THE NEXT. d never read b's eviction, which came after the log had lost room-2. In the first case d took it over
+// with generation 1 and wrote room-5, which b read and the log lost then. In the second a wrote room-3 after it, which b read and the log
+// lost, before d opened a generation over room-2. Each time b read on after its eviction, and is asked about.
+//
+// Mutations: take one that the rows took over for one they never read; take one that they never read for later than any loss.
+func TestAnEvictionBetweenTwoLossesIsNoConsentToTheSecond(t *testing.T) {
+	t.Parallel()
+	const uncovered = `"b" is evicted, but nothing shows that this covers all it has read`
+	history := func(t *testing.T) (w *fleetWorld, a, b, c, d *fleetNode) {
+		w, a, b, c = fleetOf(t, "d")
+		d = w.nodes[3]
+		a.opensRoom(1)
+		for _, n := range w.nodes {
+			n.sync()
+		}
+		keep := len(w.log.recs)
+		d.opensRoom(2)
+		d.sync()
+		w.restored(keep)
+		w.onlyRuns("a", "b")
+		a.build()
+		b.build()
+		a.takes("b", false)
+		return w, a, b, c, d
+	}
+	goesOn := func(w *fleetWorld, n *fleetNode) {
+		w.onlyRuns(n.id)
+		n.build()
+		if said, _, done := n.goesOnAnyhow(); !done {
+			w.fails("%s opens no generation: %s", n.id, said)
+		}
+	}
+	t.Run("the opener took it over", func(t *testing.T) {
+		t.Parallel()
+		w, a, b, _, d := history(t)
+		goesOn(w, d)
+		a.adoptsFrom("d")
+		keep := len(w.log.recs)
+		d.opensRoom(5)
+		d.sync()
+		b.adoptsFrom("d")
+		cp, _ := d.checkpoint(t.Context())
+		lost := statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+		w.restored(keep)
+		goesOn(w, d)
+		w.onlyRuns("a")
+		a.build()
+		a.takes("d", false)
+		a.sync()
+		a.says(a.asksUnflagged(), voidSaid, lost.String(), uncovered)
+	})
+	t.Run("the opener never read it", func(t *testing.T) {
+		t.Parallel()
+		w, a, b, c, d := history(t)
+		keep := len(w.log.recs)
+		a.opensRoom(3)
+		a.sync()
+		b.sync()
+		w.restored(keep)
+		goesOn(w, d)
+		w.onlyRuns("c")
+		c.build()
+		c.takes("a", false)
+		c.takes("d", false)
+		c.sync()
+		c.says(c.asksUnflagged(), uncovered)
+	})
 }
 
 // A NODE KNOWS WHAT ITS OWN ROWS HOLD, however far they read past it: where b opened the generation over less than a had read, a is

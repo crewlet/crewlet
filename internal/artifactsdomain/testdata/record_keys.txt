@@ -304,6 +304,7 @@ statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
 statelog.CarriedEviction.node
 statelog.CarriedEviction.older
+statelog.CarriedEviction.unread
 statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since

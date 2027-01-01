@@ -99,8 +99,9 @@ func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bo
 }
 
 // evictedAfter is whether the eviction of node that is in force was written once the log had lost what r was opened over. BY WHERE IT
-// STANDS ON THIS LOG, never by the clock: a restored log goes on at the first record that those rows lacked, and one built again holds
-// nothing older. FALSE WHERE THE LOG DOESN'T SHOW THAT, as of one it lost too, which a generation record brought along.
+// STANDS ON THIS LOG, never by the clock: a restored log goes on at the first record that those rows lacked, or with gates they never
+// read, which the reanchor of r names ([CarriedEviction.Unread]), and one built again holds nothing older. FALSE WHERE THE LOG DOESN'T
+// SHOW THAT, as of one it lost too, which a generation record brought along.
 func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
 	if s.gated && s.gates.evicting(node) {
 		return true, nil
@@ -122,12 +123,31 @@ func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredR
 		return false, fmt.Errorf("statelog: read which stream %s is: %w", s.gates.stream, err)
 	}
 	switch {
-	case !SameRecord(created, r.Held.StreamCreatedAt):
+	case !SameRecord(created, r.Held.StreamCreatedAt), r.Lacked > 0 && word.seq >= r.Lacked, r.Lacked == 0 && r.Seq > 0 && word.seq > r.Seq:
 		return true, nil
-	case r.Lacked > 0:
-		return word.seq >= r.Lacked, nil
 	}
-	return r.Seq > 0 && word.seq > r.Seq, nil
+	return s.unreadBy(ctx, node, r)
+}
+
+// unreadBy is whether the reanchor of r says that its rows never read the eviction of node. r.Held is THOSE VERY ROWS' last record, so
+// it was lost before that was written. Of a record that others read there meanwhile it says nothing. A later eviction of node stands
+// past that reanchor's record, and [Standings.evictedAfter] knows it by its place.
+func (s *Standings) unreadBy(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
+	gates, err := s.ordered(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range gates.events {
+		if !e.opens || e.gen != r.Opened || r.Seq > 0 && e.seq != r.Seq {
+			continue
+		}
+		for _, c := range e.decided.Gates.Evicted {
+			if c.Unread && c.Node == node {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // rowsWord is the eviction of node that these rows hold, as the log's own record, zero where the log no longer holds that one.

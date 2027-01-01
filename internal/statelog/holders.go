@@ -234,7 +234,8 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 }
 
 // beforeLoss sets [LostHolder.Before] of each evicted holder of in.Voids. lost is what the newest generation and each one it stands
-// after were opened over.
+// after were opened over, ONE RECORD OF EACH, the last that its opener's own rows had read: what others read there is no part of it.
+// in.Voids is made of these, and each generation stands in a line once, so none is taken for another loss's record at the same place.
 func (in *ReanchorInputs) beforeLoss(ctx context.Context, d Domain, spec StreamSpec, db store.ReplicatedReader, log StandingLog,
 	lost []ReanchoredRows) error {
 
