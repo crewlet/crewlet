@@ -24,10 +24,6 @@ func NamedRoutes() []NamedRoute {
 	return out
 }
 
-// ServicesOf is [servicesOf], for the case that holds what a reader is told of email to both ways in
-// which it can stand.
-var ServicesOf = servicesOf
-
 // NodeSettings, SettingsUnchanged and NodeSettingsChanged are [nodeSettings], [settingsUnchanged] and
 // [nodeSettingsChanged], for the case that holds the dashboard's declarations to them.
 type (

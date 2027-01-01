@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -307,9 +310,12 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 	restored.Stop(context.Background())
 }
 
-// A RESTORE REFUSES WHILE THE NODE'S ENGINE RUNS, forced or not: its broker's
-// directory is the engine's. (Its store lock refuses another process first; in
+// A RESTORE REFUSES WHILE THE NODE'S ENGINE RUNS, forced or not and in a dry run
+// too, and leaves no marker: its broker's directory is the engine's, whatever store
+// file the restore would write. (Its store lock refuses another process first; in
 // this one the engine's claim is shared, so the broker's lock is what answers.)
+//
+// Mutation: find out as the directory is emptied.
 func TestARestoreOntoARunningNodeIsRefused(t *testing.T) {
 	t.Parallel()
 	e := mixedNode(t)
@@ -318,9 +324,17 @@ func TestARestoreOntoARunningNodeIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Restore(t.Context(), e.boot, RestoreOptions{From: dir, Force: true})
-	if !errors.Is(err, store.ErrLocked) && !errors.Is(err, jetstream.ErrStoreDirHeld) {
-		t.Fatalf("a restore onto a running node = %v, want its store or broker refusing", err)
+	beside := restoreTarget(t, *e.boot)
+	beside.Stream.StoreDir = e.boot.Stream.StoreDir
+	for name, onto := range map[string]*config.Bootstrap{"a running node": e.boot, "a new store beside its broker's": beside} {
+		for _, opts := range []RestoreOptions{{From: dir, DryRun: true}, {From: dir, Force: true}} {
+			if _, err = Restore(t.Context(), onto, opts); !errors.Is(err, store.ErrLocked) && !errors.Is(err, jetstream.ErrStoreDirHeld) {
+				t.Fatalf("a restore onto %s (forced: %t) = %v, want its store or broker refusing", name, opts.Force, err)
+			}
+			if _, err = os.Stat(RestoreMarker(onto)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a refused restore onto %s (forced: %t) left its marker (%v)", name, opts.Force, err)
+			}
+		}
 	}
 	if after, err := os.Stat(e.boot.Store.Path); err != nil || !os.SameFile(before, after) {
 		t.Fatalf("a refused restore replaced the running node's store file (%v)", err)
@@ -350,9 +364,9 @@ func TestARestoreIsRefusedOnANodeThatCannotTakeOneAlone(t *testing.T) {
 }
 
 // A BACKUP IS REFUSED ON A NODE THAT CANNOT TAKE ALL OF IT: files that ride the
-// broker's bucket onto `s3`, and onto the node's own broker, one server by
-// itself, a backup without streams or with streams of several copies. Another's
-// broker decides that itself, and files in a directory go wherever the node says.
+// broker's bucket onto `s3`, and a backup without streams onto the node's own
+// broker, which has them from nowhere else. IN HOW MANY COPIES THE STREAMS WERE
+// KEPT refuses none, and files in a directory go wherever the node says.
 func TestABackupThatDoesNotFitTheNodeIsRefused(t *testing.T) {
 	t.Parallel()
 	nats, s3, external := testBootstrap(t), testBootstrap(t), testBootstrap(t)
@@ -374,7 +388,7 @@ func TestABackupThatDoesNotFitTheNodeIsRefused(t *testing.T) {
 		"an s3 directory onto nats":                {&nats, backup.Manifest{Streams: streams(1), Objects: apart}, nil},
 		"no streams onto an embedded broker":       {&nats, backup.Manifest{}, ErrRestoreTarget},
 		"no streams onto an external one":          {&external, backup.Manifest{}, nil},
-		"three copies onto an embedded broker":     {&nats, backup.Manifest{Streams: streams(3)}, ErrRestoreTarget},
+		"three copies onto one server":             {&nats, backup.Manifest{Streams: streams(3)}, nil},
 		"three copies onto an external one":        {&external, backup.Manifest{Streams: streams(3)}, nil},
 		"an s3 directory onto an external cluster": {&external, backup.Manifest{Objects: apart}, nil},
 	} {
@@ -513,13 +527,6 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 		t.Fatalf("restore onto the external broker: %v", err)
 	}
-	// THE BACKUP HOLDS WHAT ITS NODE SAID OF ITSELF as it was taken, that it was starting, which
-	// stands for less than a minute.
-	record, err := kv.FindPositions(ctx, js, coordinationStoresOf(target).fleet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	offTheRecord(ctx, t, record, coverageNodeID)
 	if _, err := js.CreateStream(ctx, natsjs.StreamConfig{Name: "CREWLET_LATER", Subjects: []string{"crewlet.later.>"}}); err != nil {
 		t.Fatalf("create a later timeline's stream: %v", err)
 	}
@@ -583,7 +590,7 @@ func TestAForcedRestoreOntoTheNodesOwnBrokerReplacesEveryStream(t *testing.T) {
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 		t.Fatalf("the first restore: %v", err)
 	}
-	broker, err := openRestoreBroker(ctx, target)
+	broker, err := openRestoreBroker(ctx, target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,12 +611,133 @@ func TestAForcedRestoreOntoTheNodesOwnBrokerReplacesEveryStream(t *testing.T) {
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir, Force: true}); err != nil {
 		t.Fatalf("the forced restore: %v", err)
 	}
-	if broker, err = openRestoreBroker(ctx, target); err != nil {
+	if broker, err = openRestoreBroker(ctx, target, nil); err != nil {
 		t.Fatal(err)
 	}
 	defer broker.Close()
 	if _, err := broker.JetStream().Stream(ctx, "ACME_STALE"); !errors.Is(err, natsjs.ErrStreamNotFound) {
 		t.Fatalf("a stream of the replaced company survived the forced restore: %v", err)
+	}
+}
+
+// A STREAM THAT THE NODE'S OWN BROKER CAN'T OPEN IS SEEN AND REPLACED TOO, with what it kept of one beside its streams: a server that was in a
+// cluster opens none of those kept in several copies there once it is alone, and one restored under such a name would begin with the messages
+// that are there still. No server starts there for the look, which would mark the directory as one that its cluster takes back no more, and no
+// other from then on. NOTHING GOES BEFORE THE MARKER IS THERE: who interrupts the restore by then, or whose marker can't be written, has all that
+// the node held.
+//
+// Mutations: ask the broker what it holds; start it for the look; leave the directory to the broker, or what was kept beside; look without a
+// claim; empty it before the marker is there, or for somebody who went away.
+func TestAForcedRestoreReplacesAStreamThatTheNodesBrokerCantOpen(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := mixedNode(t)
+	dir, manifest := backUp(t, e)
+	boot := *e.boot
+	e.Stop(context.Background())
+
+	target := restoreTarget(t, boot)
+	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
+		t.Fatalf("the first restore: %v", err)
+	}
+	// WITHOUT ITS META FILE a stream is one that the server passes over as it starts, with its messages there.
+	shut := manifest.Streams[slices.IndexFunc(manifest.Streams, func(s backup.StreamArtifact) bool {
+		return s.Name == iamdomain.Domain{}.Stream().Name
+	})]
+	meta, err := filepath.Glob(filepath.Join(target.Stream.StoreDir, server.JetStreamStoreDir, "*", "streams", shut.Name, server.JetStreamMetaFile))
+	if err != nil || len(meta) != 1 || shut.Messages == 0 {
+		t.Fatalf("the premise: %s has %d messages, and its meta file is %v (%v)", shut.Name, shut.Messages, meta, err)
+	}
+	alone, beside := filepath.Join(target.Stream.StoreDir, "ran-alone"), filepath.Join(target.Stream.StoreDir, "last-whole", "ACME_KEPT", "msgs")
+	if err = errors.Join(os.Remove(meta[0]), os.Remove(alone), os.MkdirAll(beside, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, opts := range []RestoreOptions{{From: dir, DryRun: true}, {From: dir}} {
+		report, err := Restore(ctx, target, opts)
+		if !errors.Is(err, ErrNotEmpty) || !slices.Contains(report.Held, "the stream "+shut.Name) || !slices.Contains(report.Leftover, Leftover{Name: "ACME_KEPT", Replaced: true}) {
+			t.Errorf("a restore onto it (a dry run: %t) = %v listing %v and %v, want ErrNotEmpty listing %s and ACME_KEPT", opts.DryRun, err,
+				report.Held, report.Leftover, shut.Name)
+		}
+	}
+
+	// IN THREE COPIES, which it says last before it writes.
+	three := copyBackup(t, dir)
+	editManifest(t, three, func(m map[string]any) {
+		for _, stream := range m["streams"].([]any) {
+			stream.(map[string]any)["config"].(map[string]any)["num_replicas"] = 3
+		}
+	})
+	gone, leave := context.WithCancel(ctx)
+	defer leave()
+	own, err := brokerOf(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowhere, link := *target, filepath.Join(t.TempDir(), "link")
+	nowhere.Store.Path = filepath.Join(link, "crewlet.db") // In a directory that isn't there and can't be made.
+	if err = os.Symlink(filepath.Join(t.TempDir(), "gone"), link); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		onto *config.Bootstrap
+		said func(line string)
+	}{
+		"interrupted": {gone, target, func(line string) {
+			if !strings.HasPrefix(line, "each stream is to be kept in 1 copy") {
+				return
+			}
+			if claim, err := jetstream.ClaimStore(own); !errors.Is(err, jetstream.ErrStoreDirHeld) {
+				claim.Release()
+				t.Errorf("a broker could start on the directory after the restore looked at it (%v)", err)
+			}
+			leave()
+		}},
+		"without a marker": {ctx, &nowhere, func(string) {}},
+	} {
+		_, err := Restore(tc.ctx, tc.onto, RestoreOptions{From: three, Force: true, Progress: tc.said})
+		held, unread := jetstream.StreamsKept(target.Stream.StoreDir)
+		if err == nil || errors.Is(err, ErrPartlyRestored) || unread != nil || len(held) != len(manifest.Streams) {
+			t.Errorf("a forced restore, %s = %v, with %q there (%v), want it to end with all %d streams there", name, err, held, unread, len(manifest.Streams))
+		}
+		if _, err = os.Stat(RestoreMarker(target)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a forced restore, %s, left the marker (%v)", name, err)
+		}
+	}
+	if gone.Err() == nil {
+		t.Error("the premise: the restore ended before somebody interrupted it")
+	}
+	if _, err = os.Stat(alone); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a server was started on the directory before the restore began (%v)", err)
+	}
+
+	deleted, marked := false, false
+	if _, err = Restore(ctx, target, RestoreOptions{From: dir, Force: true, Progress: func(line string) {
+		if line == fmt.Sprintf(deletedStream, shut.Name) {
+			_, unmarked := os.Stat(RestoreMarker(target))
+			deleted, marked = true, unmarked == nil
+		}
+	}}); err != nil {
+		t.Fatalf("the forced restore: %v", err)
+	}
+	if !deleted || !marked {
+		t.Errorf("the forced restore says that it deleted %s: %t, with its marker there by then: %t", shut.Name, deleted, marked)
+	}
+	if _, err = os.Stat(beside); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("what the broker had kept beside its streams is still there after the forced restore (%v)", err)
+	}
+	broker, err := openRestoreBroker(ctx, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Close()
+	stream, err := broker.JetStream().Stream(ctx, shut.Name)
+	if err != nil {
+		t.Fatalf("%s isn't there after the forced restore: %v", shut.Name, err)
+	}
+	if got := stream.CachedInfo().State.Msgs; got != shut.Messages {
+		t.Errorf("%s has %d messages after the forced restore, want the backup's %d", shut.Name, got, shut.Messages)
 	}
 }
 

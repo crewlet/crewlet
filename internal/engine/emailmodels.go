@@ -151,15 +151,12 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 			if !second {
 				until += ", and what agents write waits for its check"
 			}
-			// THE WAIT IS THAT OF NOW, since the server's other tests may have answered while the model thought. One
-			// that answers later can bring the next question forward, so an hour is the most that it takes.
-			wait, in := e.emailTrialWait(second), "in "
-			if wait != emailTrialAtWork {
-				in = "within "
-			}
+			// THE WAIT IS THAT OF NOW, since the server's other tests may have answered while the model thought. It is
+			// the most that it takes: it began when the model was asked, which is up to [emailCheckTime] ago, and a
+			// test that answers later can bring the next question forward.
 			log.WarnContext(ctx, "email_model_gave_no_word", "setting", m.setting, "model", m.ref, "error", err,
-				"detail", "it was asked about an invented email, and is asked again "+in+statelog.SpokenWait(wait)+
-					", or as soon as the model or its sign-in changes"+until)
+				"detail", "it was asked about an invented email, and is asked again within "+
+					statelog.SpokenWait(e.emailTrialWait(second))+", or as soon as the model or its sign-in changes"+until)
 		default:
 			// That says nothing of the model. What it was is seen without a question for as long as it
 			// lasts, so the first test after it asks the model.

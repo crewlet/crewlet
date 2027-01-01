@@ -17,7 +17,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
@@ -1523,21 +1522,25 @@ func TestBehindAShutDoorAModelIsAskedOftenOnlyWhereEmailWaitsForIt(t *testing.T)
 
 // THE LOG SAYS WHEN A MODEL THAT GAVE NO ANSWER IS ASKED AGAIN, by what the other tests say once it has given none: a
 // server that starts asks them all at once, and they answer while the model thinks. So the first line of a start says
-// three minutes where only the models keep the door shut. One that says an hour may be early, and never late: the
-// tick on which the wait is over counts though it comes a little early, as each does here.
+// three minutes where only the models keep the door shut. The question may come before that, since the wait begins
+// when the model is asked, and never behind it: the tick on which the wait is over counts though it comes a little
+// early, as each does here.
 //
 // Not parallel: it reads the process's log.
 //
-// Mutations, each red: work the wait out before the model is asked; say "in 1h"; wait for the tick behind that one.
+// Mutations, each red: work the wait out before the model is asked; say "in" for "within"; wait for the tick behind
+// that one; count the wait from when the model gave no answer.
 func TestTheLogSaysWhenAModelIsAskedAgain(t *testing.T) {
 	for name, c := range map[string]struct {
 		port, later coord.MailAnswer // as the model breaks off, and behind that
+		thinks      time.Duration    // before it breaks off
 		says        string
-		again       time.Duration
+		again       time.Duration // since it was asked
 	}{
-		"only the models keep the door shut": {coord.MailYes, coord.MailYes, "in 3m", emailTrialAtWork},
-		"there is no port to listen at":      {coord.MailNo, coord.MailNo, "within 1h", emailTrialEvery},
-		"the port answers later":             {coord.MailCantTell, coord.MailYes, "within 1h", emailTrialAtWork},
+		"only the models keep the door shut": {coord.MailYes, coord.MailYes, 0, "3m", emailTrialAtWork},
+		"it thinks for a minute":             {coord.MailYes, coord.MailYes, time.Minute, "3m", emailTrialAtWork},
+		"there is no port to listen at":      {coord.MailNo, coord.MailNo, 0, "1h", emailTrialEvery},
+		"the port answers later":             {coord.MailCantTell, coord.MailYes, 0, "1h", emailTrialAtWork},
 	} {
 		t.Run(name, func(t *testing.T) {
 			lines := processLog(t)
@@ -1550,16 +1553,17 @@ func TestTheLogSaysWhenAModelIsAskedAgain(t *testing.T) {
 				r.e.email.tests = append(r.e.email.tests, port.test("port", true, true))
 				r.e.startEmail(t.Context())
 				defer r.e.stopEmail()
+				time.Sleep(c.thinks)
 				other.goesOn(&llm.Error{Kind: llm.KindServer, Err: errUnsaid})
 				port.says(c.later)
 				said := lines("email_model_gave_no_word")
 				if len(said) != 1 {
 					t.Fatalf("a model that broke off once has the lines %v", said)
 				}
-				if detail, _ := said[0]["detail"].(string); !strings.Contains(detail, "is asked again "+c.says+", ") {
-					t.Errorf("the log says %q, want that the model is asked again %s", detail, c.says)
+				if detail, _ := said[0]["detail"].(string); !strings.Contains(detail, "is asked again within "+c.says+", ") {
+					t.Errorf("the log says %q, want that the model is asked again within %s", detail, c.says)
 				}
-				time.Sleep(c.again - time.Second)
+				time.Sleep(c.again - c.thinks - time.Second)
 				if had := other.had(); had != "test" {
 					t.Errorf("a second before that the model was asked %q", had)
 				}
@@ -1805,7 +1809,6 @@ func TestEveryProcessAsksInAHomeOfItsOwn(t *testing.T) {
 // Mutation: build the checks' among the helpers', or leave a job out of both.
 func TestTheChecksHaveRunsOfTheirOwn(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	dir := t.TempDir()
 	doc := strings.NewReplacer("big: {model: sonnet}", "big: {model: sonnet, state_dir: "+dir+"/big, overrides: {web_tools: allowed}}",
 		"model: maker/large}", "model: maker/large, state_dir: "+dir+"/other}").Replace(emailDoc) +

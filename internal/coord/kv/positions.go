@@ -136,6 +136,47 @@ func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord
 	return changed, nil
 }
 
+// ForgetNodes takes out of a restored register what it holds of every node that out names, which is told whether the node holds data, as its
+// row says: that row and its newest backup, which the trim goes by together, and its capture stamp, which writers wait for. What doesn't decode
+// goes too. NOT IN [coord.PositionRegister], where a row stands for life: only a restore, which makes the register anew, leaves a node out.
+// Its removal stays, which is somebody's word that it is out.
+//
+// NOBODY IS AWAY THEN: each entry of [coord.NodesAway] is the word of a process that ran as the register was copied, and one that is there says
+// it again.
+func (f *FleetStore) ForgetNodes(ctx context.Context, out func(node string, data bool) bool) error {
+	held := map[string]bool{} // each node that it holds anything of, and whether that has a row
+	err := eachEntryUnderAny(ctx, f.js, f.positions, []string{coord.DocumentFilter(coord.PositionClass),
+		coord.DocumentFilter(coord.BackupPointClass), coord.DocumentFilter(coord.CaptureStampClass)},
+		"what the restored register holds of each node", func(kve jetstream.KeyValueEntry) error {
+			segments, ok := coord.DocumentSegments(kve.Key())
+			switch {
+			case !ok || len(segments) < 2:
+			case segments[0] == coord.BackupPointClass && segments[1] == coord.OperatorBackupOwner:
+				// Somebody's own word on a log's backups.
+			default:
+				held[segments[1]] = held[segments[1]] || segments[0] == coord.PositionClass
+			}
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	for node, data := range held {
+		if !out(node, data) {
+			continue
+		}
+		for _, key := range []string{coord.PositionKey(node), coord.BackupPointKey(coord.BackupPoint{Owner: node}), coord.CaptureStampKey(node)} {
+			if err = f.positions.Purge(ctx, key); err != nil {
+				return unavailable("forget a node that a restore leaves out", err)
+			}
+		}
+	}
+	if err = f.positions.Purge(ctx, coord.NodesAwayKey()); err != nil {
+		return unavailable("forget who was away as the backup was taken", err)
+	}
+	return nil
+}
+
 // positionRow decodes a node's row, stored at stored.
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions

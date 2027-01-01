@@ -29,7 +29,6 @@ import (
 // companyWithEmail is the company of [emailSettingsDoc] with its email on or off.
 func companyWithEmail(t *testing.T, on bool) *config.Company {
 	t.Helper()
-	config.RunEmailInTests()
 	c := parseCompany(t, emailSettingsDoc(50))
 	c.Email.Enabled = on
 	return c

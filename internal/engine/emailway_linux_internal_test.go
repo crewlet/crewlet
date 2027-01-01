@@ -62,7 +62,6 @@ func aRealMailServer(t *testing.T, model llm.Provider, change ...func(*Options))
 // aRealMailServerOf is one of the company doc writes, booted with what change makes of its options.
 func aRealMailServerOf(t *testing.T, doc string, model llm.Provider, change ...func(*Options)) *realMailServer {
 	t.Helper()
-	config.RunEmailInTests()
 	o := aWorld(mailOne)
 	s := &realMailServer{world: o}
 	o.has["TXT client.example"] = []string{"v=spf1 ip4:" + mailTwo.String() + " -all"}

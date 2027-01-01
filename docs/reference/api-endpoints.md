@@ -10328,7 +10328,7 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
   "on": false,
   "leaves": false,
   "off": [
-    {"why": "version", "said": "This version of Crewlet can't run email yet."},
+    {"why": "switch", "said": "Email is off in the company's settings.", "do": "An administrator turns it on there, with `email.enabled: true` or `crewlet email on`."},
     {"why": "stopped", "said": "Email is stopped.", "do": "An administrator lifts the stop with `crewlet email resume`."}
   ],
   "stop": {"by": "jane.founder", "by_kind": "operator", "operator_id": "pat:0190b6d2-7c4e-7a55-9c3e-2f1d5a6b7c8d",
@@ -10339,12 +10339,12 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
   "systems": [{"name": "Bills", "from": "billing.example.net", "agent": "maya", "address": "system.k7f3q9m2ab@agents.example.com"}],
   "way_in": null,
   "budgets": [],
-  "nodes": [{"node": "node-a", "server": true, "said": true, "carries": 0, "state": "off", "takes": false, "works": false, "sends": false,
+  "nodes": [{"node": "node-a", "server": true, "said": true, "carries": 1, "state": "off", "takes": false, "works": false, "sends": false,
              "address": "203.0.113.7", "tests": []}]
 }
 ```
 
-- `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `leaves` is whether what agents write leaves at this moment: one server that `works` can have the first model read it, and one, which may be another, `sends`. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
+- `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `leaves` is whether what agents write leaves at this moment: one server that `works` can have the first model read it, and one, which may be another, `sends`. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
 - `stop` is the stop that stands, `null` for none, with the `version` that lifts it. It is read off the coordination store at each call, where `off` is what the answering node goes by, which can be a moment behind. A stop that a later Crewlet wrote in a shape this one can't read holds all the same: its `by` and `reason` are empty then.
 - `domain` is the mail domain in the settings that the answering node runs, absent while they name none.
 - `entries` is what email needs [in the DNS](../concepts/email.md#the-dns-entries), with email off too, the same from every node: `[]` while there is no `domain`, or the answering node hasn't read the key yet. `type`, `name` and `value` are as somebody enters them; a `value` left out is one that no node knows, the address of an `A` or what the pages of [your relay](../concepts/email.md#through-a-relay) ask for in `spf`, and `find` says where to find it. `split` is a long value in pieces, for a form that takes no more than 255 characters. A `PTR` is the reverse name, set at the server's host. `answer` and `said` are as a test's, and one for all entries of the same `test`: `mx`, `a`, `spf`, `dkim`, `dmarc`, `caa`, whose `no` is advice, and `reverse_name`. The answer waits five seconds for the DNS at most and is kept for a minute.
@@ -11291,7 +11291,7 @@ curl -X POST -H "Authorization: Bearer $CREWLET_API_TOKEN" \
 }
 ```
 
-The answer is the directory (`dir`) and the **manifest**, also written there as `manifest.json`; its presence marks the backup complete. `positions` is every node's row of the positions register from before the first copy, for [a restore](../guides/backup.md#what-crewlet-backup-produces) to put back, and `positions_unread` names the nodes whose row can't be read, where there are any. A failure anywhere leaves the directory without one, because a backup missing an estate is unrestorable rather than partial.
+The answer is the directory (`dir`) and the **manifest**, also written there as `manifest.json`; its presence marks the backup complete. `positions` is every node's row of the positions register from before the first copy, for [a restore](../guides/backup.md#what-crewlet-backup-produces) to put back, and `positions_unread` names the nodes whose row can't be read, where there are any. `evicted` names every node id that a log has [evicted](../guides/retention.md#eviction), where there is one. A failure anywhere leaves the directory without one, because a backup missing an estate is unrestorable rather than partial.
 
 The route exists because the state is reachable only from inside the engine: the store is locked to the engine's process (the driver refuses a second process on a database file) and the embedded broker binds no socket. `crewlet backup` is a client of this route.
 

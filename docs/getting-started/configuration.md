@@ -350,10 +350,9 @@ succeeded as a problem.
 
 ### Agents' email
 
-One address for every agent, at the company's own mail domain. This version of
-Crewlet can't run email yet, so `enabled: true` is refused; the rest may be
-written. [Agents' Email](../concepts/email.md) has an example, what each setting
-is for, and what turning email on asks for;
+One address for every agent, at the company's own mail domain. All of it may be
+written before `enabled` is. [Agents' Email](../concepts/email.md) has an
+example, what each setting is for, and what turning email on asks for;
 [Setting Up Agents' Email](../guides/email.md) is the way there, step by step.
 
 | Field | Default | Meaning |
@@ -707,10 +706,10 @@ stream:
                                     #   BROKER's copies of its streams and
                                     #   buckets — the company's files among
                                     #   them under the default `nats` object
-                                    #   store (`store.objects`). What a new
-                                    #   company's are made with: later, change
-                                    #   it for the whole fleet, without a
-                                    #   restart (`crewlet fleet set
+                                    #   store (`store.objects`). What a new or
+                                    #   restored company's are made with:
+                                    #   later, change it for the whole fleet,
+                                    #   without a restart (`crewlet fleet set
                                     #   stream.replicas=3`)
   # cluster:                        # an EMBEDDED server joining its peers, which
   #   name: crewlet                 #   is the fleet topology: every node embeds

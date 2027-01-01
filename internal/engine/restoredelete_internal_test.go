@@ -10,6 +10,7 @@ import (
 	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -55,7 +56,7 @@ func TestARestoresStreamDeletionIsGivenAWritesTerm(t *testing.T) {
 	}()
 	timing := jsprovision.Clustered(false).Timing()
 	timing.AskTerm = 4 * bound
-	err = deleteStream(t.Context(), js, timing, stream)
+	err = jsapi.DeleteStream(t.Context(), timing, js, stream)
 	if aerr := <-answered; aerr != nil {
 		t.Fatalf("answer the deletion: %v", aerr)
 	}
@@ -65,7 +66,7 @@ func TestARestoresStreamDeletionIsGivenAWritesTerm(t *testing.T) {
 	if _, err := js.Stream(t.Context(), stream); !errors.Is(err, natsjs.ErrStreamNotFound) {
 		t.Fatalf("the stream after its deletion = %v, want it gone", err)
 	}
-	if err := deleteStream(t.Context(), js, timing, stream); err != nil {
+	if err := jsapi.DeleteStream(t.Context(), timing, js, stream); err != nil {
 		t.Fatalf("a deletion of a stream already gone = %v, want the first ask's deletion", err)
 	}
 }
