@@ -2541,6 +2541,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		surface.public = listeners.public
 		publicAddr = listeners.public.socket.Addr().String()
 	}
+	e.APIServes()
 	// Every listener a vendor delivers to serves now; the vendors are asked
 	// for what failed meanwhile once this node's readiness verdict holds.
 	e.StartWebhookEdge(ctx, app.Ready)

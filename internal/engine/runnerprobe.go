@@ -74,6 +74,7 @@ func (e *Engine) startRunnerProbe(ctx context.Context) {
 				of = c
 				p.latest.Store(probe(loopCtx))
 				e.lacks.path = nil
+				e.reportBridgeGaps(loopCtx, of)
 			}
 			e.readLacks(loopCtx, of)
 			select {
@@ -115,26 +116,31 @@ func (p *runnerProbe) kicks() chan struct{} {
 // runnerStatus is the latest probe, nil before the first.
 func (e *Engine) runnerStatus() *coord.RunnerStatus { return e.runners.latest.Load() }
 
-// probeRunners probes every cell of the active revision's providers.sandbox.
+// probeRunners probes every cell of the active revision's providers.sandbox, once
+// it has asked where their boxes reach the fleet ([Engine.askFleet]).
 func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 	var spec *config.SandboxProvider
 	if c := e.Company(); c != nil && c.Config != nil {
 		spec = c.Config.Providers.Sandbox
+	}
+	if len(spec.Cells()) > 0 {
+		e.askFleet(ctx)
 	}
 	var container, kube sandbox.Provider
 	if m := e.sandboxManager(); m != nil {
 		container, _ = m.Provider(sandbox.Container)
 		kube, _ = m.Provider(sandbox.Kubernetes)
 	}
-	return probeCells(ctx, spec, e.resolver(), container, kube, e.boxOwner.host.id, time.Now().UTC())
+	return probeCells(ctx, spec, e.resolver(), container, kube, e.boxOwner.host.id, e.toolsOutOfReach, time.Now().UTC())
 }
 
 // probeCells probes each cell when spec configures boxes, and says every cell
 // is unconfigured when it does not. env resolves what spec declares, container and
-// kube are those cells' backends, nil where none is built, and engine this engine's
-// id on its host.
+// kube are those cells' backends, nil where none is built, engine this engine's
+// id on its host, and unreached what keeps a cell's boxes from their agents' tools.
 func probeCells(ctx context.Context, spec *config.SandboxProvider, env *config.Resolver,
-	container, kube sandbox.Provider, engine sandbox.EngineID, now time.Time) *coord.RunnerStatus {
+	container, kube sandbox.Provider, engine sandbox.EngineID,
+	unreached func(config.Placement) (fix string, why error), now time.Time) *coord.RunnerStatus {
 	cell := func(p config.Placement, probe func() sandbox.CellProbe) coord.RunnerCell {
 		if !slices.Contains(spec.Cells(), p) {
 			block := "local"
@@ -151,9 +157,15 @@ func probeCells(ctx context.Context, spec *config.SandboxProvider, env *config.R
 		}
 		got := probe()
 		out := coord.RunnerCell{State: coord.RunnerNotReady, Detail: got.Detail, Fix: got.Fix, CheckedAt: now}
-		if got.Ready {
-			out.State, out.Fix = coord.RunnerReady, ""
+		if !got.Ready {
+			return out
 		}
+		// A BOX THAT STARTS AND REACHES NO TOOLS RUNS NOTHING: each launch is refused.
+		if fix, why := unreached(p); why != nil {
+			out.Detail, out.Fix = why.Error(), fix
+			return out
+		}
+		out.State, out.Fix = coord.RunnerReady, ""
 		return out
 	}
 	var local config.LocalSandbox

@@ -197,19 +197,19 @@ func TestTheCloneRecipesAreTheirShapes(t *testing.T) {
 	t.Parallel()
 	coding := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
-  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "${CREWLET_GIT_URL:?this run started with no access to Gitlet, and a new one has it}"/'web.git' 'web' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --filter=blob:none origin '` + cloneBase + `' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet -B 'seats/swe/ENG-7' '` + cloneBase + `'
 fi )`
 	empty := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
-  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "${CREWLET_GIT_URL:?this run started with no access to Gitlet, and a new one has it}"/'web.git' 'web' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' symbolic-ref HEAD 'refs/heads/seats/swe/ENG-7'
 fi )`
 	single := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
-  git -c gc.autoDetach=false -c maintenance.autoDetach=false init --quiet 'web' && git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' remote add origin "$CREWLET_GIT_URL"/'web.git' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false init --quiet 'web' && git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' remote add origin "${CREWLET_GIT_URL:?this run started with no access to Gitlet, and a new one has it}"/'web.git' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --depth=1 --filter=blob:none origin '` + cloneBase + `' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet --detach '` + cloneBase + `'

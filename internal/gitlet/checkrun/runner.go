@@ -181,20 +181,10 @@ type Options struct {
 	Company func() (Company, bool)
 	// Tokens mints each box's credential.
 	Tokens Tokens
-	// GitBase is Gitlet's base in this node's host's network — its
-	// CREWLET_BOX_GIT_URL, as sandbox.ParseBoxURL read it: a public listener
-	// and /box/git — which a check's box dials under the engine host's name
-	// in its container where it names loopback (Boxes.EngineHost), and as
-	// written from a pod, where a loopback one claims no check
-	// (Runner.configured).
-	GitBase string
-	// CodeBase is where a check's box reads its commit without a clone, in
-	// the same network and handed the same way: the same listener and the
-	// API's route for a check's reads (internal/api/auth's BoxGitletPrefix);
-	// CREWLET_CHECK_API is it plus the repository's name. GIVEN, NEVER
-	// SPELLED HERE: the engine builds it from the route itself, so a rename of
-	// the route cannot leave every check's read answering 404.
-	CodeBase string
+	// Bases is where a check's box reaches Gitlet, or why it reaches none, asked
+	// at every walk: such a node claims no check (Runner.configured). None and no
+	// error is that it isn't known yet.
+	Bases func() (Bases, error)
 	// Slots is how many checks this node runs at once, a box each:
 	// gitlet.max_checks as config.Gitlet.MaxChecksFor resolved it, 0 none.
 	Slots int
@@ -222,13 +212,23 @@ type Options struct {
 	Unread func(error) bool
 }
 
+// Bases are Gitlet's addresses for a check's box, in this node's host's
+// network: dialled under the engine host's name in its container where they
+// name loopback (Boxes.EngineHost), and as written from a pod, where loopback
+// ones claim no check (Runner.configured).
+type Bases struct {
+	// Git is what it clones from: a listener of Gitlet's and /box/git.
+	Git string
+	// Code is where it reads its commit without a clone: the same listener and
+	// the API's route for a check's reads (internal/api/auth's BoxGitletPrefix);
+	// CREWLET_CHECK_API is it plus the repository's name. GIVEN, NEVER SPELLED
+	// HERE: the engine builds it from the route itself, so a rename of the route
+	// cannot leave every check's read answering 404.
+	Code string
+}
+
 // ErrOptions is an Options value New refuses, wrapped naming every field.
 var ErrOptions = errors.New("checkrun: refused options")
-
-// boxGitSuffix is what a box's Gitlet base ends in: what New holds
-// CREWLET_BOX_GIT_URL to, since a value naming the listener alone, or another
-// route of it, would fail every box's clone.
-const boxGitSuffix = "/box/git"
 
 // Runner is one Gitlet node's check runner: its walk of the queue and the
 // checks it runs, each on a goroutine of its own, until Stop.
@@ -280,7 +280,7 @@ func New(o Options) (*Runner, error) {
 		absent bool
 	}{
 		{"NodeID", !config.ValidNodeID(o.NodeID)}, {"Estate", o.Estate == nil}, {"Order", o.Order == nil},
-		{"Boxes", o.Boxes == nil}, {"Company", o.Company == nil}, {"Tokens", o.Tokens == nil},
+		{"Boxes", o.Boxes == nil}, {"Bases", o.Bases == nil}, {"Company", o.Company == nil}, {"Tokens", o.Tokens == nil},
 		{"Clock", o.Clock.IsZero()},
 	} {
 		if f.absent {
@@ -292,15 +292,6 @@ func New(o Options) (*Runner, error) {
 	}
 	if o.Slots < 0 {
 		return nil, fmt.Errorf("%w: Slots %d is no count of boxes", ErrOptions, o.Slots)
-	}
-	if base, ok := strings.CutSuffix(o.GitBase, boxGitSuffix); !ok || base == "" {
-		return nil, fmt.Errorf("%w: GitBase: %s must name Gitlet's public listener ending in %s "+
-			"(docs/guides/deployment.md), which a check's box clones from", ErrOptions, sandbox.BoxGitURLVar,
-			boxGitSuffix)
-	}
-	if o.CodeBase == "" {
-		return nil, fmt.Errorf("%w: CodeBase: a check's box reads its commit without a clone there "+
-			"(CREWLET_CHECK_API), and no base names it", ErrOptions)
 	}
 	r := &Runner{o: o, timing: o.Timing, log: o.Logger, now: o.Now, wake: make(chan struct{}, 1),
 		running: map[gitlet.CheckKey]bool{}, making: map[gitlet.CheckKey]bool{}, judged: map[string]time.Time{}}
@@ -444,7 +435,8 @@ var stale = statelog.Freshness{Level: statelog.ReadStale}
 //
 // IT READS ONLY WHAT IT CAN ACT ON (package doc, "Every Gitlet node runs
 // checks, ranked per repository"): under a company that runs checks, only
-// while this node makes boxes in their cell and has a slot free (Runner.room);
+// while this node makes boxes in their cell that reach Gitlet
+// (Runner.configured) and has a slot free (Runner.room);
 // under one that runs none (config.Company.ChecksRefusal), all of it, each
 // attempt ended unrun by the node whose turn it is, whatever this node's
 // catalogue, since such a company may configure none, and an attempt no node
@@ -456,8 +448,10 @@ func (r *Runner) walk(ctx context.Context) time.Time {
 	}
 	w := &walking{ranks: map[string]int{}, refusal: company.Config.ChecksRefusal(),
 		cell: sandbox.Placement(company.Config.ChecksCell())}
-	if w.refusal == "" && !r.configured(w.cell) {
-		return time.Time{}
+	if w.refusal == "" {
+		if w.bases, ok = r.configured(w.cell); !ok {
+			return time.Time{}
+		}
 	}
 	var (
 		next   time.Time
@@ -498,7 +492,8 @@ func (r *Runner) walk(ctx context.Context) time.Time {
 
 // walking is what one walk has learned that the rest of it reads: each
 // repository's rank, why its company runs no check ("" where it runs them),
-// the cell its checks run in, and whether that cell has no room.
+// the cell its checks run in, where a box there reaches Gitlet, and whether
+// that cell has no room.
 type walking struct {
 	// ranks is this node's place in each repository's git order, read once
 	// a walk, so every attempt of a repository is ranked against one reading.
@@ -507,6 +502,7 @@ type walking struct {
 	// summary each attempt is ended unrun with, "" where checks run.
 	refusal string
 	cell    sandbox.Placement
+	bases   Bases
 	full    bool
 }
 
@@ -561,21 +557,22 @@ func (r *Runner) consider(ctx context.Context, w *walking, c gitlet.RunnableChec
 	go func() { //nolint:contextcheck // The run is the runner's, not this walk's: it runs under r.life, so a walk that ends never cuts the box it started, and records its ending under Stop's context.
 		defer r.wg.Done()
 		defer r.release(c.CheckKey)
-		r.run(c, started, stamped)
+		r.run(c, w.bases, started, stamped)
 	}()
 	return time.Time{}
 }
 
 // configured reports whether this node can make its company's check boxes
-// in cell: its CURRENT catalogue makes boxes there (sandbox.Manager.Placements:
-// never a dropped cell, whose backend the manager keeps only for the boxes
-// already on it), and a box there reaches this node's Gitlet base. It says
-// once, until it can again, where it cannot.
-func (r *Runner) configured(cell sandbox.Placement) bool {
+// in cell, and where one reaches Gitlet: its CURRENT catalogue makes boxes
+// there (sandbox.Manager.Placements: never a dropped cell, whose backend the
+// manager keeps only for the boxes already on it), and this node has a base
+// that a box there reaches. It says once, until it can again, where it cannot.
+func (r *Runner) configured(cell sandbox.Placement) (Bases, bool) {
 	var cells []sandbox.Placement
 	if boxes, ok := r.o.Boxes(); ok && boxes != nil {
 		cells = boxes.Placements()
 	}
+	bases, err := r.o.Bases()
 	why := ""
 	switch {
 	case !slices.Contains(cells, cell):
@@ -584,7 +581,12 @@ func (r *Runner) configured(cell sandbox.Placement) bool {
 		// be built.
 		why = fmt.Sprintf("this node's sandbox catalogue has no %s backend, so it claims no check: the "+
 			"company's checks run in that cell", cell)
-	case !cell.OnEngineHost() && httpx.LoopbackURL(r.o.GitBase):
+	case err != nil:
+		why = fmt.Sprintf("a check's box clones its commit from Gitlet, and this node has no address where "+
+			"one reaches it, so it claims no check: %v", err)
+	case bases == (Bases{}):
+		return Bases{}, false // Not known yet, which is nothing to say.
+	case !cell.OnEngineHost() && httpx.LoopbackURL(bases.Git):
 		// A BOX OFF THE ENGINE HOST dials the base as written, as a run's does
 		// (ADR-0195), so a loopback one reaches nothing.
 		why = fmt.Sprintf("a check's box in the %s cell runs on another machine and dials %s as written, "+
@@ -595,14 +597,14 @@ func (r *Runner) configured(cell sandbox.Placement) bool {
 	defer r.mu.Unlock()
 	if why == "" {
 		r.unconfigured = false
-		return true
+		return bases, true
 	}
 	// Said once, and the checks left queued for a node that can run them.
 	if !r.unconfigured {
 		r.unconfigured = true
 		r.log.Warn("code_checks_cell_unconfigured", "cell", string(cell), "configured", cells, "detail", why)
 	}
-	return false
+	return Bases{}, false
 }
 
 // room reports whether this node can start one more check: a slot free under

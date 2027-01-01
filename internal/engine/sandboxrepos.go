@@ -40,8 +40,9 @@ type launchRepos struct {
 
 // resolveRunRepos resolves the repositories an executor of turn t checks out,
 // or refuses as a [*builtin.RefusedCheckout] naming the repository and why: no
-// code hosted or none served here now, no CREWLET_BOX_GIT_URL on this node
-// (also WARN sandbox_git_url_unset), or a [builtin.CodeDeps.ResolveRunRepos] refusal.
+// code hosted or none served here now, no address of Gitlet's that a box of this
+// node reaches ([Engine.boxGitBase], also WARN sandbox_git_url_unset), or a
+// [builtin.CodeDeps.ResolveRunRepos] refusal.
 // A colleague who woke the turn bounds the box by its grant too
 // ([sandbox.RepoGrant.Ceiling]); whom the turn works for goes on the row as the
 // resolution composed it, never re-derived ([sandbox.RepoGrant.WorkingFor]), and
@@ -64,17 +65,17 @@ func (e *Engine) resolveRunRepos(ctx context.Context, deps builtin.CodeDeps, t *
 		return launchRepos{}, builtin.CheckoutUnavailable("this company hosts no repositories (code.backend is not " +
 			"gitlet); clone a repository on another host with that host's own credentials")
 	}
-	if e.boxGitURL == "" {
+	if _, err := e.boxGitBase(); err != nil {
 		node := "this node"
 		if e.node != nil {
 			node = e.node.ID()
 		}
-		log.WarnContext(ctx, "sandbox_git_url_unset", "turn_id", t.RunID, "node", node,
+		log.WarnContext(ctx, "sandbox_git_url_unset", "turn_id", t.RunID, "node", node, "error", err.Error(),
 			"detail", "an executor checked out a repository on Gitlet and this node cannot give its "+
 				"box git access: set "+sandbox.BoxGitURLVar+" to a Gitlet node's public listener and /box/git")
 		return launchRepos{}, builtin.CheckoutUnavailable(fmt.Sprintf("this node cannot give a box git "+
-			"access: %s is not set on %s (the base a box dials for /box/git/, a Gitlet node's public listener); "+
-			"nothing was checked out", sandbox.BoxGitURLVar, node))
+			"access: %s is not set on %s (the base a box dials for /box/git/, a Gitlet node's public listener), "+
+			"and %v; nothing was checked out", sandbox.BoxGitURLVar, node, err))
 	}
 	resolved, err := deps.ResolveRunRepos(ctx, t, reqs, func(asker gitlet.Principal, repo gitlet.RepoRef) gitlet.Grant {
 		return gitlet.GrantOf(asker, repo, e.codeRoster())

@@ -726,6 +726,10 @@ type Bridge struct {
 	// host is the URL a box that shares this node's loopback dials — see
 	// [Options.HostURL].
 	host string
+	// own is the fleet's own address ([Options.FleetURL]), and asked what asking for
+	// its bridge there last gave, nil before the first time ([Bridge.TryFleet]).
+	own   string
+	asked atomic.Pointer[fleetAsked]
 
 	mu sync.RWMutex
 	// sessions is every live opening by id, which a token names.
@@ -781,6 +785,11 @@ type Options struct {
 	// to BaseURL because loopback never leaves the host. Empty where the node
 	// binds none, whose direct boxes dial BaseURL.
 	HostURL string
+
+	// FleetURL is the address that the fleet publishes for the routes a box dials, for
+	// a box that neither of the above reaches: dialled once this fleet's bridge has
+	// answered there ([Bridge.TryFleet]). Empty where none is known.
+	FleetURL string
 }
 
 // New builds a bridge, or refuses a keyring that cannot sign for the fleet
@@ -797,6 +806,7 @@ func New(opts Options) (*Bridge, error) {
 		signer:   signer,
 		base:     strings.TrimSuffix(opts.BaseURL, "/"),
 		host:     strings.TrimSuffix(opts.HostURL, "/"),
+		own:      strings.TrimSuffix(opts.FleetURL, "/"),
 		sessions: map[string]*binding{},
 		runs:     map[string]*binding{},
 		ready:    map[uuid.UUID]bool{},
@@ -952,17 +962,20 @@ func TokenOf(endpoint string) string {
 	return ""
 }
 
-// Reaches is the base URL a box dials this bridge at — this node's own
-// listener for a box on its host where it has one ([Options.HostURL]), and
-// [BaseURLVar]'s address otherwise — or "" where it has none to dial.
+// Reaches is the base URL a box dials this bridge at: this node's own listener
+// for a box on its host where it has one ([Options.HostURL]), else
+// [BaseURLVar]'s address, else the fleet's own once it has answered
+// ([Bridge.Fleet]), or "" where it has none to dial.
 func (b *Bridge) Reaches(onHost bool) string {
-	if b == nil {
+	switch {
+	case b == nil:
 		return ""
-	}
-	if onHost && b.host != "" {
+	case onHost && b.host != "":
 		return b.host
+	case b.base != "":
+		return b.base
 	}
-	return b.base
+	return b.Fleet()
 }
 
 // subjectSep joins a token's subject: job, route ([route]), run id.

@@ -2,13 +2,17 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
 // EACH CELL IS ANSWERED FOR, AND ONLY A DECLARED CATALOGUE IS PROBED: with no
@@ -24,7 +28,7 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 
 	// NONE, AND ONE WRITTEN EMPTY, which configures no box either.
 	for _, spec := range []*config.SandboxProvider{nil, {}} {
-		got := probeCells(t.Context(), spec, nil, nil, nil, nil, now)
+		got := probeCells(t.Context(), spec, nil, nil, nil, nil, toolsReached, now)
 		for name, cell := range map[string]coord.RunnerCell{
 			"direct": got.Direct, "container": got.Container, "kubernetes": got.Kubernetes,
 		} {
@@ -41,7 +45,7 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 	}
 
 	declared := &config.SandboxProvider{Local: &config.LocalSandbox{StateDir: t.TempDir()}}
-	got := probeCells(t.Context(), declared, nil, nil, nil, nil, now)
+	got := probeCells(t.Context(), declared, nil, nil, nil, nil, toolsReached, now)
 	if got.Direct.State != coord.RunnerReady {
 		t.Errorf("direct with a writable state dir = %+v, want ready", got.Direct)
 	}
@@ -56,10 +60,34 @@ func TestEveryCellIsAnsweredAndOnlyADeclaredCatalogueIsProbed(t *testing.T) {
 		t.Errorf("kubernetes beside a local block alone = %+v, want unconfigured, naming its block", got.Kubernetes)
 	}
 
-	fake := probeCells(t.Context(), &config.SandboxProvider{Fake: true}, nil, nil, nil, nil, now)
+	fake := probeCells(t.Context(), &config.SandboxProvider{Fake: true}, nil, nil, nil, nil, toolsReached, now)
 	if fake.Direct.State != coord.RunnerReady || fake.Container.State != coord.RunnerReady ||
 		fake.Kubernetes.State != coord.RunnerReady {
 		t.Errorf("the fake catalogue = %+v, want every cell ready", fake)
+	}
+}
+
+// toolsReached is a node whose boxes reach their agents' tools wherever they run.
+func toolsReached(config.Placement) (string, error) { return "", nil }
+
+// A CELL WHOSE BOXES REACH NO TOOLS IS NOT READY, though a box starts in it: each
+// launch there is refused, and an agent goes where its cell is ready. Whether a box
+// starts is said first, as what has to be mended before the other matters.
+//
+// Mutations, each red: leave the boxes' reach out of the probe; say it of a cell
+// where no box starts either.
+func TestACellWhoseBoxesReachNoToolsIsNotReady(t *testing.T) {
+	t.Parallel()
+	declared := &config.SandboxProvider{Local: &config.LocalSandbox{StateDir: t.TempDir()}}
+	got := probeCells(t.Context(), declared, nil, nil, nil, nil, func(config.Placement) (string, error) {
+		return "Set api.external_url", errors.New("this node knows no address of the fleet's")
+	}, time.Now().UTC())
+	if got.Direct.State != coord.RunnerNotReady || got.Direct.Fix != "Set api.external_url" ||
+		got.Direct.Detail != "this node knows no address of the fleet's" {
+		t.Errorf("direct, whose boxes start and reach no tools = %+v, want not ready, with why and the fix", got.Direct)
+	}
+	if got.Container.State != coord.RunnerNotReady || !strings.Contains(got.Container.Detail, "image") {
+		t.Errorf("container, where no box starts = %+v, want that said first", got.Container)
 	}
 }
 
@@ -73,7 +101,10 @@ func TestTheContainerRuntimeIsProbedWithWhatIsDeclaredForIt(t *testing.T) {
 	bin := t.TempDir()
 	writeTool(t, bin, "docker", `[ "$SSH_AUTH_SOCK" = /run/agent.sock ] && echo 24.0.7`)
 	t.Setenv("PATH", bin)
-	e := &Engine{environ: config.MapSource{"AGENT_SOCKET": "/run/agent.sock"}}
+	e := &Engine{environ: config.MapSource{"AGENT_SOCKET": "/run/agent.sock"},
+		bridge: bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
+			BaseURL: "https://engine.example.com"})}
+	_ = e.bridge.Handler() // Mounted, as on a node that serves the API.
 	declared := &config.SandboxProvider{Local: &config.LocalSandbox{StateDir: t.TempDir(), Runtime: "docker",
 		Image: "example.com/box:1", RuntimeEnv: map[string]string{"SSH_AUTH_SOCK": "${AGENT_SOCKET}"}}}
 	e.epoch.current.Store(&Company{Config: &config.Company{Providers: config.Providers{Sandbox: declared}}})

@@ -931,7 +931,7 @@ func TestALaunchIsGivenGitWhereGitletIsServed(t *testing.T) {
 			if seat == nil {
 				t.Fatal("the premise: the company has the seat ceo")
 			}
-			mint := e.launchBoxGit(seat, uuid.NewString())
+			mint := e.launchBoxGit(t.Context(), seat, uuid.NewString())
 			if !tc.given {
 				if mint != nil {
 					t.Fatal("a launch on a node that can check nothing out was given the box's git")
@@ -969,7 +969,7 @@ func TestALaunchsGitNamesGitletAsItsBoxDialsIt(t *testing.T) {
 	t.Parallel()
 	const base = "http://localhost:8000/box/git"
 	e := newSandboxNodeIn(t, parseCompany(t, gitletHostCompany), config.MapSource{sandbox.BoxGitURLVar: base})
-	mint := e.launchBoxGit(e.Company().Org.Role("ceo"), uuid.NewString())
+	mint := e.launchBoxGit(t.Context(), e.Company().Org.Role("ceo"), uuid.NewString())
 	if mint == nil {
 		t.Fatal("the premise: a launch on a node serving Gitlet is given git")
 	}

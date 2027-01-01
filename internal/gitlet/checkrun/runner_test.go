@@ -176,7 +176,7 @@ func TestACheckBoxReachesGitletAsItsContainerDialsIt(t *testing.T) {
 			f := newFleet(t)
 			f.container.HostAlias = "host.docker.internal"
 			o := f.options("git-a", 1, &order{nodes: []string{"git-a"}})
-			o.GitBase, o.CodeBase = tc.git, tc.code
+			o.Bases = basesOf(tc.git, tc.code)
 			f.runner(o)
 
 			key := f.queue(oidOf("c"), def("unit", time.Minute))
@@ -591,26 +591,71 @@ func (o *countedOrder) GitOrder(repo string) ([]string, error) {
 	return o.order.GitOrder(repo)
 }
 
-// A RUNNER NEEDS BOTH OF A BOX'S BASES: Gitlet's, the one a box clones from,
-// which New refuses unless it ends in /box/git, and the one a check reads its
-// commit at without a clone, which New refuses unset — a box told neither
-// would fail its checkout or its first read with nothing to say why.
-func TestARunnerNeedsBothBoxBases(t *testing.T) {
+// A NODE WHOSE BOXES REACH NO GITLET CLAIMS NO CHECK, since a box that can't
+// clone its commit would end each attempt errored: it says why once, and
+// nothing while it isn't known yet, and claims from the walk that finds an
+// address on, its box told that one.
+//
+// Mutations, each red: claim with no bases (Runner.configured); say so of bases
+// that aren't known yet; give the box none of the walk's (attempt.bases).
+func TestANodeWhoseBoxesReachNoGitletClaimsNoCheck(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	key := f.queue(oidOf("7"), def("unit", time.Minute))
+	reads := &queueReads{Estate: estate{f.d}}
+	o := f.options("git-a", 1, &order{nodes: []string{"git-a"}})
+	o.Estate = reads
+	type answer struct {
+		bases checkrun.Bases
+		err   error
+	}
+	var now atomic.Pointer[answer]
+	now.Store(&answer{}) // Not known yet.
+	o.Bases = func() (checkrun.Bases, error) { a := now.Load(); return a.bases, a.err }
+	logged := logging(&o)
+	var w walks
+	w.counting(&o)
+	r := f.runner(o)
+
+	w.walked(t, r, 3)
+	if n := logged.count("code_checks_cell_unconfigured"); n != 0 {
+		t.Errorf("a node that doesn't know yet where its boxes reach Gitlet said so %d times, want none", n)
+	}
+	now.Store(&answer{err: errors.New("nothing answers at https://company.example.com")})
+	w.walked(t, r, 3)
+	if n := logged.count("code_checks_cell_unconfigured"); n != 1 {
+		t.Errorf("a node whose boxes reach no Gitlet said so %d times, want once", n)
+	}
+	if n := reads.count(); n != 0 {
+		t.Errorf("a node whose boxes reach no Gitlet read the queue %d times, want none", n)
+	}
+	if row, _ := f.row(key); row.State != gitlet.CheckStateQueued {
+		t.Errorf("the attempt is %s, want it queued for a node whose boxes reach Gitlet", row.State)
+	}
+
+	now.Store(&answer{bases: checkrun.Bases{Git: gitBase, Code: codeBase}})
+	r.Nudge()
+	box := f.container.box(t)
+	env := f.container.spec(0).Env
+	if env[sandbox.GitURLVar] != gitBase || env["CREWLET_CHECK_API"] != codeBase+"/web" {
+		t.Errorf("the box clones from %q and reads its commit at %q, want %q and %q", env[sandbox.GitURLVar],
+			env["CREWLET_CHECK_API"], gitBase, codeBase+"/web")
+	}
+	f.container.end(box, 0, "")
+	f.ended(key)
+}
+
+// A RUNNER NEEDS SOMEBODY TO ASK WHERE A BOX REACHES GITLET: one built without
+// would claim no check and say nothing, or claim each and fail it.
+func TestARunnerNeedsItsBoxesBases(t *testing.T) {
 	t.Parallel()
 	o := wholeOptions()
-	for _, base := range []string{"", "https://git.example.com", "https://git.example.com/git"} {
-		o.GitBase = base
-		if _, err := checkrun.New(o); !errors.Is(err, checkrun.ErrOptions) {
-			t.Errorf("New with GitBase %q = %v, want ErrOptions", base, err)
-		}
-	}
-	o = wholeOptions()
-	o.CodeBase = ""
-	if _, err := checkrun.New(o); !errors.Is(err, checkrun.ErrOptions) || !strings.Contains(err.Error(), "CodeBase") {
-		t.Errorf("New with no CodeBase = %v, want ErrOptions naming CodeBase", err)
+	o.Bases = nil
+	if _, err := checkrun.New(o); !errors.Is(err, checkrun.ErrOptions) || !strings.Contains(err.Error(), "Bases") {
+		t.Errorf("New with no Bases = %v, want ErrOptions naming Bases", err)
 	}
 	if _, err := checkrun.New(wholeOptions()); err != nil {
-		t.Errorf("New with GitBase %q and CodeBase %q: %v", gitBase, codeBase, err)
+		t.Errorf("New with every option: %v", err)
 	}
 }
 
@@ -635,7 +680,7 @@ func wholeOptions() checkrun.Options {
 	return checkrun.Options{Clock: fleettime.New(nil, nil), NodeID: "git-a", Estate: estate{}, Order: &order{},
 		Boxes:   func() (checkrun.Boxes, bool) { return nil, false },
 		Company: func() (checkrun.Company, bool) { return checkrun.Company{}, false }, Tokens: tokens{},
-		GitBase: gitBase, CodeBase: codeBase}
+		Bases: basesOf(gitBase, codeBase)}
 }
 
 // A RUNNER'S TIMING IS WHOLE OR UNSET: a cadence of zero is no cadence — a

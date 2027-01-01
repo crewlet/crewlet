@@ -56,9 +56,9 @@
 // Either holds a slot, so at most gitlet.max_checks run at once (Tier A: unset
 // a quarter of the node's cores, at least one; 0 none). A runner with no slot
 // free claims no check, and the next node of the attempt's order claims it a
-// stagger later. A node whose catalogue lacks the cell, or whose
-// CREWLET_BOX_GIT_URL names loopback beside a cell off the engine host, claims
-// none, and says so once (`code_checks_cell_unconfigured`).
+// stagger later. A node whose catalogue lacks the cell, or that has no address
+// of Gitlet's which a box there reaches (Options.Bases), claims none, and says
+// so once (`code_checks_cell_unconfigured`).
 //
 // A FULL CELL LEAVES ITS CHECKS QUEUED: before each claim in a cell that can
 // run out of room the runner asks it for room (Boxes.Room, a dry-run create),

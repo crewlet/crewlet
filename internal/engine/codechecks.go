@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -32,8 +33,8 @@ import (
 // ([Engine.startNativeDuties]), stopped FIRST in Gitlet's bounded stop, before
 // that loop and the host its boxes clone from ([native.stopGitletHost]).
 //
-// A NODE WITHOUT CREWLET_BOX_GIT_URL RUNS NO CHECK, its boxes' only way to
-// Gitlet; the sweep needs no box. An error fails Gitlet's build.
+// A NODE WHOSE BOXES REACH NO GITLET RUNS NO CHECK, asked at every walk
+// ([Engine.checkBases]); the sweep needs no box. An error fails Gitlet's build.
 func (e *Engine) buildChecks(nodeID string, boot *config.Bootstrap, home *gitlethome.Loop,
 	codeLog *runningLog) (*checkrun.Runner, error) {
 
@@ -46,15 +47,14 @@ func (e *Engine) buildChecks(nodeID string, boot *config.Bootstrap, home *gitlet
 	if err := home.Register(sweeper); err != nil {
 		return nil, err
 	}
-	if e.boxGitURL == "" {
-		log.Warn("code_checks_not_run", "detail", "this Gitlet node runs none of the company's checks: a check's "+
-			"box clones its commit from Gitlet at "+sandbox.BoxGitURLVar+", which this node does not set; "+
-			"the fleet's other Gitlet nodes run them, and code_checks_backlog names a fleet where none does")
-		return nil, nil
+	if e.boxGitURL != "" && checkCodeBase(e.boxGitURL) == "" {
+		return nil, fmt.Errorf("engine: %s must name Gitlet's public listener ending in %s "+
+			"(docs/guides/deployment.md), which a check's box clones from", sandbox.BoxGitURLVar,
+			strings.TrimSuffix(auth.BoxGitPrefix, "/"))
 	}
 	o := checkrun.Options{
 		NodeID: nodeID, Estate: seam, Order: e.router, Boxes: e.checkBoxes, Company: e.checkCompany,
-		Tokens: checkTokens{tokens: e.checkTokens}, GitBase: e.boxGitURL, CodeBase: checkCodeBase(e.boxGitURL),
+		Tokens: checkTokens{tokens: e.checkTokens}, Bases: e.checkBases,
 		Slots: boot.Gitlet.MaxChecksFor(runtime.GOMAXPROCS(0)), Timing: checkrun.Production(), Clock: e.FleetTime(),
 		Nudges: checkNudges{nudges: codeNudges{log: codeLog.log, runner: codeLog.runner}}, Metrics: e.metrics,
 		Unread: unreadAnywhere,
@@ -69,10 +69,10 @@ func (e *Engine) buildChecks(nodeID string, boot *config.Bootstrap, home *gitlet
 }
 
 // checkCodeBase is where a check's box reads its commit without a clone
-// (checkrun.Options.CodeBase, its CREWLET_CHECK_API): gitBase, this node's
-// CREWLET_BOX_GIT_URL (Gitlet's public listener and the box git route), with
-// that route traded for the one the API serves a check's reads under; "" for a
-// gitBase not ending in the box git route, which checkrun.New refuses.
+// (checkrun.Bases' Code, its CREWLET_CHECK_API): gitBase (Gitlet's public
+// listener and the box git route, [Engine.boxGitBase]), with that route traded
+// for the one the API serves a check's reads under; "" for a gitBase not ending
+// in the box git route, which [Engine.buildChecks] refuses.
 //
 // BOTH ROUTES ARE auth's OWN SPELLINGS (BoxGitPrefix, BoxGitletPrefix), never a
 // copy, so renaming either cannot leave every check's read answered 404.
