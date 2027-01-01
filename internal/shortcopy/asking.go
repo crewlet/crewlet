@@ -313,7 +313,10 @@ func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Ti
 	v, twice := judge(before, other), false
 	switch {
 	case mine.dropsOnAcks:
-		by, of := before.trails(other, mine), versus{pair{p.stream, r.self}, p.member}
+		of := versus{pair{p.stream, r.self}, p.member}
+		before = r.ages(of, before, other)
+		mine.keepsFor = before.keepsFor
+		by := before.trails(other, mine)
 		if by.tells && by.most == 0 {
 			delete(r.fewer, of)
 		}

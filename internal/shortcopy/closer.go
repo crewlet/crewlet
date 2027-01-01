@@ -118,6 +118,52 @@ func (r *record) loses(of versus, by span, now time.Time) {
 	}
 }
 
+// aging is the first letter that a mailbox's copy held once others older than that were gone from it, and when the other copy was counted
+// that still had some, by its own server's clock: zero until one was counted after that. over is whether it was given expiryMargin to drop
+// them too, and didn't, and theirs the first letter it held last.
+type aging struct {
+	first, theirs uint64
+	seen, at      time.Time
+	over          bool
+}
+
+// ages is c, the copy that of names, as it is to be held against other: without its age limit where that doesn't explain any more why it
+// begins later. WHAT GREW TOO OLD HERE HAS ALSO GROWN TOO OLD THERE expiryMargin later, so other has come to c's first letter by then, and
+// gets the same time for the one that is the first now. Where it hasn't, what it has before that one is lost in c, UNTIL IT COMES THERE.
+// How long c has begun later says nothing: while one letter after the other grows too old, a whole copy does all the time.
+//
+// THE LOSS THAT WAS SEEN SHRINKS MEANWHILE by what grows too old at other, and no entry of the log says so ([record.loses]).
+func (r *record) ages(of versus, c, other streamCopy) streamCopy {
+	if !c.dropsOnAcks || c.keepsFor == 0 || c.group != other.group {
+		return c
+	}
+	is, known := r.aging[of]
+	if was, seen := r.fewer[of]; known && seen && other.first > is.theirs {
+		if was.least <= other.first-is.theirs {
+			delete(r.fewer, of)
+		} else {
+			was.least -= other.first - is.theirs
+			r.fewer[of] = was
+		}
+	}
+	is.theirs = other.first
+	switch {
+	case c.first <= other.first:
+		delete(r.aging, of)
+		return c
+	case !known || other.first >= is.first:
+		is = aging{first: c.first, theirs: other.first, seen: other.at}
+	case is.at.IsZero() && other.at.After(is.seen):
+		is.at = other.at
+	case !is.at.IsZero() && other.at.Sub(is.at) >= expiryMargin:
+		is.over = true
+	}
+	if r.aging[of] = is; is.over {
+		c.keepsFor = 0
+	}
+	return c
+}
+
 // holdsAll is whether c, read after earlier, holds everything that one did, which only a copy does that dropped
 // nothing since. BY FEWER THAN THAT ONE CAN'T TELL whether what is gone was acknowledged or lost.
 func (c streamCopy) holdsAll(earlier streamCopy) bool {

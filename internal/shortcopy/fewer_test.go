@@ -631,16 +631,19 @@ func anHour(c streamCopy) streamCopy {
 	return with(c, func(c *streamCopy) { c.at, c.keepsFor = noon, time.Hour })
 }
 
-// unread is such a mailbox that nobody reads, with a letter every so often from noon on.
-type unread time.Duration
+// unread is such a mailbox that nobody reads, with a letter every so often from noon on, and none after until where that is set.
+type unread struct{ every, until time.Duration }
 
 // at is member's copy of it so long after noon, which drops what is too old so much late and lacks the letters lost.
 func (u unread) at(member string, at, late time.Duration, lost ...uint64) streamCopy {
-	c, every := anHour(mail(member, 0)), time.Duration(u)
-	c.at, c.last, c.first = noon.Add(at), uint64(at/every), 0
+	c, upTo := anHour(mail(member, 0)), at
+	if u.until > 0 {
+		upTo = min(at, u.until)
+	}
+	c.at, c.last, c.first = noon.Add(at), uint64(upTo/u.every), 0
 	c.least, c.most = c.last+1000, c.last+1000
 	for n := uint64(1); n <= c.last; n++ {
-		stored := time.Duration(n) * every
+		stored := time.Duration(n) * u.every
 		if at-stored >= c.keepsFor+late || slices.Contains(lost, n) {
 			continue
 		}
@@ -665,11 +668,11 @@ func TestALetterThatGrewTooOldIsNotLost(t *testing.T) {
 		lost    uint64
 		short   bool
 	}{
-		"one every second":                {mailbox: unread(time.Second), from: 2 * time.Hour},
-		"ten a second":                    {mailbox: unread(100 * time.Millisecond), from: 65 * time.Minute},
-		"and one in the middle is lost":   {mailbox: unread(time.Second), from: 2 * time.Hour, lost: 5400, short: true},
-		"the first is lost, and is young": {mailbox: unread(time.Second), from: time.Hour - time.Minute, lost: 1, short: true},
-		"the first is lost, and is old":   {mailbox: unread(time.Minute), from: time.Hour + 57*time.Second, lost: 1},
+		"one every second":                {mailbox: unread{every: time.Second}, from: 2 * time.Hour},
+		"ten a second":                    {mailbox: unread{every: 100 * time.Millisecond}, from: 65 * time.Minute},
+		"and one in the middle is lost":   {mailbox: unread{every: time.Second}, from: 2 * time.Hour, lost: 5400, short: true},
+		"the first is lost, and is young": {mailbox: unread{every: time.Second}, from: time.Hour - time.Minute, lost: 1, short: true},
+		"the first is lost, and is old":   {mailbox: unread{every: time.Minute}, from: time.Hour + 57*time.Second, lost: 1},
 	} {
 		r, p, found, lead, there := recordOf("a"), pair{"S", idOf("b")}, 0, 0, 0
 		var lost []uint64
@@ -695,6 +698,154 @@ func TestALetterThatGrewTooOldIsNotLost(t *testing.T) {
 			t.Errorf("%s: of 40 askings %d give the readers up, %d the lead, and %d find the other member's copy short; want any: %t",
 				name, found, lead, there, tc.short)
 		}
+	}
+}
+
+// WHAT THE AGE LIMIT TOOK HERE IT TAKES AT THE OTHER MEMBER TOO, moments later. So letters lost from the start of a copy are found though the
+// other's grow too old one after the other, at either member, and where nothing new comes too, so that no entry of the log tells that the
+// loss shrinks. A whole copy isn't called short however long it begins later than the other.
+//
+// Mutation: never end the excuse; end it by how long the copy has begun later; give the other no time for what is the first now; or let the
+// loss that was seen stand as it was.
+func TestTheOldestLettersLostAreFound(t *testing.T) {
+	t.Parallel()
+	const began = 2 * time.Hour
+	var oldest, middle []uint64
+	for n := range uint64(60) { // What grows too old within the minute after began.
+		oldest = append(oldest, 3601+n)
+	}
+	for n := range uint64(5) {
+		middle = append(middle, 5400+n)
+	}
+	always, rests := unread{every: time.Second}, unread{every: time.Second, until: began - time.Minute}
+	for name, tc := range map[string]struct {
+		mailbox     unread
+		lost        []uint64
+		late, other time.Duration // How much later than its limit the copy drops a letter, and the other one.
+	}{
+		"nothing lost":                             {mailbox: always, other: 2 * time.Second},
+		"the oldest":                               {mailbox: always, lost: oldest, other: 2 * time.Second},
+		"nothing lost, and nothing new":            {mailbox: rests, other: 2 * time.Second},
+		"the oldest, and nothing new":              {mailbox: rests, lost: oldest, other: 2 * time.Second},
+		"some in the middle, and begins with more": {mailbox: always, lost: middle, late: 2 * time.Second},
+	} {
+		for _, here := range []bool{true, false} {
+			r, p, given, lead := recordOf("a"), pair{"S", idOf("b")}, 0, 0
+			r.said[p.member] = report{came: noon.Add(began)}
+			r.runs[p.member] = run{crashed: !here, began: noon.Add(began)}
+			for after := time.Duration(0); after < 40*time.Second; after += closeEvery {
+				at := func(member string, d time.Duration) streamCopy {
+					if (member == "a") == here {
+						return tc.mailbox.at(member, began+after+d, tc.late, tc.lost...)
+					}
+					return tc.mailbox.at(member, began+after+d, tc.other)
+				}
+				now := noon.Add(began + after)
+				before, theirs, mine := at("a", 0), at("b", 5*time.Millisecond), at("a", 10*time.Millisecond)
+				before.leads, mine.leads = true, true
+				if !here {
+					r.weighs(p, theirs, mine, before, now)
+					continue
+				}
+				hand, lacks := r.lacksCloser(p, mine, before, theirs, now)
+				if lead += len(hand); lacks {
+					given++
+				}
+			}
+			if here && ((given > 0) != (tc.lost != nil) || (lead > 0) != (tc.lost != nil)) {
+				t.Errorf("%s: %d askings give the readers up, and %d the lead", name, given, lead)
+			}
+			if short := r.told(p) == copyLacking; !here && short != (tc.lost != nil) {
+				t.Errorf("%s: the other member's copy is called short: %t", name, short)
+			}
+		}
+	}
+}
+
+// A SERVER THAT STARTED ANEW GETS THE WHOLE TIME AGAIN for what grew too old, and so does a stream that is another one now.
+//
+// Mutation: leave the copies' first letters out of either.
+func TestWhatShouldHaveGrownTooOldIsForgotten(t *testing.T) {
+	t.Parallel()
+	mailbox, at := unread{every: time.Second}, 2*time.Hour
+	for name, forgets := range map[string]func(r *record){
+		"the other server":   func(r *record) { r.startedAnew(idOf("b")) },
+		"this copy's server": func(r *record) { r.startedAnew(idOf("a")) },
+		"the stream":         func(r *record) { r.forget(nil) },
+	} {
+		r := recordOf("a")
+		r.ages(versus{pair{"S", idOf("a")}, idOf("b")}, mailbox.at("a", at, 0), mailbox.at("b", at, 2*time.Second))
+		if len(r.aging) != 1 {
+			t.Fatalf("%d copies are noted to begin later, want 1", len(r.aging))
+		}
+		if forgets(r); len(r.aging) != 0 {
+			t.Errorf("%s: %d copies are still noted to begin later", name, len(r.aging))
+		}
+	}
+}
+
+// A LOSS SEEN ONCE IS FORGOTTEN once as many letters grew too old at the other member: the next asking that shows one shows another.
+//
+// Mutation: keep it with nothing left of it.
+func TestALossThatGrewTooOldIsForgotten(t *testing.T) {
+	t.Parallel()
+	mailbox, of := unread{every: time.Second}, versus{pair{"S", idOf("a")}, idOf("b")}
+	for grown, want := range map[time.Duration]uint64{2 * time.Second: 1, 3 * time.Second: 0, 4 * time.Second: 0} {
+		r := recordOf("a")
+		r.fewer[of] = fewer{span: span{3, 3, 2000, 1, true, false}, since: noon, again: true}
+		for _, at := range []time.Duration{2 * time.Hour, 2*time.Hour + grown} {
+			r.ages(of, mailbox.at("a", at, 0), mailbox.at("b", at, 2*time.Second))
+		}
+		if is, kept := r.fewer[of]; kept != (want > 0) || is.least != want {
+			t.Errorf("%v later a loss of three is kept: %t, as one of %d; want %d", grown, kept, is.least, want)
+		}
+	}
+}
+
+// A REGULAR LOOK FINDS THEM AS WELL, though it asks for no places: this member's own copy gives its readers up, and a whole one doesn't.
+//
+// Mutation: hold the copy as it was before the question against the other with its age limit on.
+func TestARegularLookFindsTheOldestLettersLost(t *testing.T) {
+	t.Parallel()
+	const began = 2 * time.Hour
+	var oldest []uint64
+	for n := range uint64(60) {
+		oldest = append(oldest, 3601+n)
+	}
+	mailbox := unread{every: time.Second}
+	plain := func(c streamCopy, least, most uint64) map[string]streamCopy { // What a regular question and its answer say of the log.
+		return copies(with(c, func(c *streamCopy) { c.place, c.readers, c.least, c.most = place{}, "", least, most }), false)
+	}
+	for _, lost := range [][]uint64{nil, oldest} {
+		r, given := recordOf("a"), 0
+		for after := time.Duration(0); after < 40*time.Second; after += relookEvery {
+			now := noon.Add(began + after)
+			before, other := mailbox.at("a", began+after, 0, lost...), mailbox.at("b", began+after+5*time.Millisecond, 2*time.Second)
+			r.before = plain(before, 0, before.most)
+			theirs := plain(other, other.least, 0)
+			r.hears(idOf("b"), "B1", theirs, now)
+			r.look(plain(mailbox.at("a", began+after+10*time.Millisecond, 0, lost...), 0, 0), theirs, now)
+			given += len(r.giveUp(now))
+		}
+		if (given > 0) != (lost != nil) {
+			t.Errorf("with %d letters lost the readers are given up at %d looks", len(lost), given)
+		}
+	}
+}
+
+// THE OTHER MEMBER'S TIME BEGINS WITH A COUNT OF IT THAT WAS TAKEN AFTER this copy's: one that it gave a minute ago shows nothing of what
+// has grown too old since.
+//
+// Mutation: let it begin with the count that was there.
+func TestAnEarlierCountGivesNoTimeToDropLetters(t *testing.T) {
+	t.Parallel()
+	mailbox, at, late := unread{every: time.Second}, 2*time.Hour, 2*time.Second
+	r, of := recordOf("a"), versus{pair{"S", idOf("b")}, idOf("c")}
+	here, before := mailbox.at("b", at, 0), mailbox.at("c", at-time.Minute, late)
+	r.ages(of, here, before)
+	r.ages(of, here, before)
+	if got := r.ages(of, here, mailbox.at("c", at, late)); got.keepsFor == 0 {
+		t.Error("the other member had no time to drop what just grew too old, and the copy counts as short of it")
 	}
 }
 

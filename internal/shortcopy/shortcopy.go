@@ -811,6 +811,8 @@ type record struct {
 	// fewer is the loss that the askings of such looks showed last of a copy ([record.loses]). For this member's own it moves the
 	// stream's lead alone ([record.lacksCloser]).
 	fewer map[versus]fewer
+	// aging is which first letter of a mailbox's copy the other one should have come to by its age limit ([record.ages]).
+	aging map[versus]aging
 	// readers is who reads each stream by the last word of each member on that, this one's too, and counted what each
 	// one said last of the copies whose place it was asked for ([record.asksPlaces]).
 	readers map[peerID]readers
@@ -1044,7 +1046,7 @@ type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
 	return &record{waits: map[peerID]waiting{}, servers: map[peerID]heardOf{}, undecided: map[pair]undecidedLook{},
-		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
@@ -1076,7 +1078,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		r.groups[stream] = mine.members
 		theirs := others[stream]
 		p := pair{stream, theirs.member}
-		v := compare(mine, r.before[stream], theirs).asAsked(mine, r.before[stream], theirs)
+		v := compare(mine, r.before[stream], theirs).asAsked(mine, r.ages(versus{pair{stream, r.self}, p.member}, r.before[stream], theirs), theirs)
 		if !v.compared {
 			// Not known is not whole: a difference already found stands. But not one that a
 			// copy which stands still now may have shown for that alone. ONE SEEN FOR HALF A
@@ -1261,7 +1263,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 			if closer, asked := r.counted[fullest.member][p.stream]; asked { // The regular looks ask for no places.
 				first, then = closer, closer // May be the one of the asking before: a copy behind one entry doesn't change.
 			}
-			if v.by = c.lacks(first, then); v.by.tells && v.by.most == 0 {
+			if v.by = r.ages(of, c, then).lacks(first, then); v.by.tells && v.by.most == 0 {
 				v.readers = c.readers
 			}
 		}
@@ -1430,6 +1432,7 @@ func (r *record) forget(own map[string]streamCopy) {
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.fewer, func(of versus, _ fewer) bool { return gone(of.stream) })
+	maps.DeleteFunc(r.aging, func(of versus, _ aging) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.untold, func(of versus, _ time.Time) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
 		members := own[p.stream].members
