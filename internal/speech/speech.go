@@ -21,14 +21,28 @@
 // allocation the kernel kills) would end the engine and every seat it runs.
 // [Local] therefore runs the recognizer in a worker: this same binary
 // re-executed as `crewlet speech-worker` ([WorkerCommand]), speaking a framed
-// protocol over its stdin and stdout (wire.go). It is handed no environment,
-// since the engine's holds its secrets: it opens the library and the model by
-// path and needs nothing else. A worker that dies fails only the dictations it
-// was serving, is logged as `speech_worker_exited` with its status, and is
-// started again by the next dictation. The worker also makes the idle unload
-// real: when no stream has been open for [UnloadAfter] the worker exits and
-// the operating system takes back every page of the model, which freeing it
-// inside a long-lived process does not guarantee.
+// protocol over its stdin and stdout (wire.go). A worker that dies fails only
+// the dictations it was serving, is logged as `speech_worker_exited` with its
+// status, and is started again by the next dictation. The worker also makes the
+// idle unload real: when no stream has been open for [UnloadAfter] the worker
+// exits and the operating system takes back every page of the model, which
+// freeing it inside a long-lived process does not guarantee.
+//
+// # Behind walls
+//
+// What native code makes of somebody's audio is not for the engine to trust, so
+// the worker reaches nothing. It is handed no environment, since the engine's
+// holds its secrets, and on Linux it puts itself behind the walls of
+// internal/walled before it reads a sound: it loads the library once to learn
+// what that is linked to, starts itself again with those files, its model and
+// what the system says about the processor left to it, loads the recognizer,
+// and then gives up opening anything at all. It starts when Landlock is not
+// there, behind the filters alone, and on macOS with no wall: whoever dictates
+// has signed in. `speech_worker_started` names the walls.
+//
+// Measured on a cloud EPYC vCPU with the engine's whole binary: a worker is
+// ready after 1.82 s at the median of 25 starts, 0.05 s later than without
+// walls, and a dictation takes as long with them as without.
 //
 // # One recognizer, a capacity, and a lazy start
 //
