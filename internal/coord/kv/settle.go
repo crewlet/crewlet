@@ -294,6 +294,7 @@ var (
 		{keys: coord.DocumentFilter(coord.FloorClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BackupPointClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.NodeRemovalClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.NodeJoinClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CaptureStampClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.RecordReadsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ClockClass), class: smallValue},
