@@ -19,6 +19,7 @@ type fillCase struct {
 	caughtUp time.Duration
 	ahead    bool          // c's goes further than a's, by more entries than it holds messages more.
 	silent   time.Duration // For how long c's member gives no answer.
+	cut      time.Duration // When a's member is cut off for three minutes, after which its copy is b's and c's member is down.
 }
 
 // judged is what a's new copy is called for the first time that it is called anything, and when.
@@ -39,11 +40,17 @@ func (f fillCase) judged(until time.Duration) (groupState, time.Duration) {
 	if f.known {
 		r.weighed(pair{"S", idOf("b")}, copyLacking, lack{Missing: 8, Messages: f.b, Last: 1000, Own: 1000, Beside: idOf("c")})
 	}
-	so, end := &likened{held: map[peerID]bool{}}, before(1000)
+	end := before(1000)
 	for d := time.Duration(0); d <= until; d += closeEvery {
 		now, mine := began.Add(d), is("a", f.a, 1000)
 		theirs := []streamCopy{leader(is("b", f.b, 1000))}
 		switch {
+		case f.cut > 0 && d < f.cut:
+			theirs = []streamCopy{leader(is("b", f.b+12, 1020)), is(third, f.c, 1000)} // Nothing tells of b's yet.
+		case f.cut > 0 && d < f.cut+3*lookEvery:
+			theirs = nil
+		case f.cut > 0:
+			mine = is("a", f.b, 1000)
 		case d < f.silent:
 		case f.ahead:
 			theirs = append(theirs, atWork(is(third, f.c+12, 1020)))
@@ -63,7 +70,7 @@ func (f fillCase) judged(until time.Duration) (groupState, time.Duration) {
 			r.look(copies(mine, false), copies(o, o.leads), now)
 		}
 		if d%relookEvery == 0 {
-			if got := r.filled("S", idOf("a"), r.own, end, so, now); got != groupUnknown {
+			if got := r.filled("S", idOf("a"), r.own, end, now); got != groupUnknown {
 				return got, d
 			}
 		}
@@ -112,7 +119,11 @@ func TestARefilledCopyIsWholeOnceNobodyCanHoldMore(t *testing.T) {
 		"b short unseen, c down":              {fillCase{a: 40, b: 40, silent: until * 2}, groupAlike, late},  // And here.
 		"b short unseen, c replaced":          {fillCase{members: abd, a: 40, b: 40, c: 40}, groupWhole, soon},
 		"b short unseen, c short":             {fillCase{a: 40, b: 40, c: 32}, groupWhole, soon},
-		"b short unseen, c catches up":        {fillCase{a: 40, b: 40, c: 28, c2: 48, caughtUp: lookEvery}, groupShort, [2]time.Duration{lookEvery, lookEvery + relookEvery}},
+		// What the new copy had beside c's is gone with the cut, and so has to be what the looks found.
+		"b short, a cut down to it":        {fillCase{a: 48, b: 40, c: 48, known: true, cut: lookEvery / 2}, groupUnknown, never},
+		"b in doubt, a cut down to it":     {fillCase{a: 48, b: 40, c: 48, crashed: true, cut: lookEvery / 2}, groupUnknown, never},
+		"b short unseen, a cut down to it": {fillCase{a: 48, b: 40, c: 48, cut: lookEvery / 2}, groupAlike, [2]time.Duration{5 * lookEvery, until}},
+		"b short unseen, c catches up":     {fillCase{a: 40, b: 40, c: 28, c2: 48, caughtUp: lookEvery}, groupShort, [2]time.Duration{lookEvery, lookEvery + relookEvery}},
 	} {
 		for _, mailbox := range []bool{false, true} {
 			if tc.mailbox = mailbox; tc.members == nil {
@@ -200,6 +211,9 @@ func TestACopyLikeOneOtherOnlyIsATry(t *testing.T) {
 				t.Errorf("%s: after %s it isn't made anew again: %s", name, d, why)
 			}
 		}
+		if got := m.w.record.likened; (len(got) > 0) != (tc.want[3*lookEvery] == outcomeOpen) {
+			t.Errorf("%s: %d findings are kept of a copy that was judged", name, len(got))
+		}
 		if again, err := setAsideIn(storeDir, nil, never, noon.Add(3*lookEvery)); len(tc.own) > 0 && (err != nil || len(again) != 1 || again[0].Outcome != outcomeAlike) {
 			t.Errorf("%s: the note in %s says %+v (%v)", name, a.dir, again, err)
 		}
@@ -230,5 +244,40 @@ func TestALookAtTheOldCopyIsNoneAtTheNewOne(t *testing.T) {
 	}
 	if got := r.refilled(&aside{Stream: "S", Members: groupIs(nil)}, own, before(1000), noon); got != groupUnknown {
 		t.Errorf("the new copy's state is %d by looks at the old one, want %d", got, groupUnknown)
+	}
+}
+
+// WHAT THE LOOKS FOUND OF A NEW COPY IS VOID ONCE THAT MAY HAVE BEEN CUT DOWN, by a start of its member or while it was cut off, and of no
+// other copy then. Of one that another member got it stays though this member holds none.
+//
+// Mutation: keep it through either; or drop another one's with this member's own.
+func TestWhatWasFoundOfANewCopyGoesWithACut(t *testing.T) {
+	t.Parallel()
+	for _, is := range []streamCopy{held("a", 48, 1, 1000), mail("a", 48)} {
+		in := with(is, func(c *streamCopy) { c.members, c.copies = ids("a", "b", "d"), 3 })
+		for name, tc := range map[string]struct {
+			then  func(r *record)
+			a, d  bool // Whether what was found of each one's is left.
+			other bool // Whether what the closer looks found beside a's is.
+		}{
+			"a look":             {func(r *record) { r.forget(copies(in, false)) }, true, true, true},
+			"a held no more":     {func(r *record) { r.forget(map[string]streamCopy{}) }, false, true, false},
+			"d started":          {func(r *record) { r.startedAnew(idOf("d")) }, true, false, true},
+			"a was cut off":      {func(r *record) { r.apart(idOf("b")) }, false, true, false},
+			"a has to meet them": {func(r *record) { r.unmeets("S") }, false, true, false},
+			"d's is in doubt":    {func(r *record) { r.disproves(pair{"S", idOf("d")}) }, true, false, true},
+		} {
+			r := recordOf("a")
+			r.own, r.groups["S"] = copies(in, false), ids("a", "b", "d")
+			for _, m := range ids("a", "d") {
+				r.likened[pair{"S", m}] = &likened{held: map[peerID]bool{idOf("b"): true}, since: noon}
+			}
+			r.noMore[pair{"S", idOf("b")}] = true
+			tc.then(r)
+			a, d := r.likened[pair{"S", idOf("a")}] != nil, r.likened[pair{"S", idOf("d")}] != nil
+			if other := len(r.noMore) > 0; a != tc.a || d != tc.d || other != tc.other {
+				t.Errorf("%s, a mailbox %t: of a's %t, of d's %t, beside a's %t; want %t, %t, %t", name, is.dropsOnAcks, a, d, other, tc.a, tc.d, tc.other)
+			}
+		}
 	}
 }

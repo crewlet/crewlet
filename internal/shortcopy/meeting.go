@@ -142,6 +142,7 @@ func (r *record) unmet(stream string, member peerID) bool {
 // start.
 func (r *record) apart(member peerID) {
 	for stream, mine := range r.own {
+		r.unlikens(pair{stream, r.self}) // Of whatever stream, and whoever may be short: no look need have shown that yet.
 		if mine.dropsOnAcks && slices.Contains(r.groups[stream], member) && r.doubtOf(stream, member) != doubtNone {
 			r.unmeets(stream)
 			r.disproves(pair{stream, member})

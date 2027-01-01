@@ -115,8 +115,6 @@ type aside struct {
 	dir string
 	// used is whether the server still keeps the copy ([aside.left]).
 	used bool
-	// beside is what this run's looks found of the copy made in its place, by whose that is.
-	beside map[peerID]*likened
 }
 
 // looked is since when the looks found a stream's group whole, and the last one that did.
@@ -363,9 +361,6 @@ func setAsideIn(storeDir string, before map[string]*aside, lowered func(stream s
 			continue
 		}
 		a := &aside{dir: dir}
-		if was := before[dir]; was != nil {
-			a.beside = was.beside
-		}
 		if strings.HasSuffix(dir, unfinished) {
 			errs = append(errs, a.remove())
 			continue

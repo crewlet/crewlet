@@ -507,21 +507,11 @@ func (r *record) group(stream string, own map[string]streamCopy, ends ends, now 
 // of: this member's own, or where the cluster had a member to spare the one that got it,
 // which wasn't in the group then.
 func (r *record) refilled(a *aside, own map[string]streamCopy, ends ends, now time.Time) groupState {
-	_, held := own[a.Stream]
-	if a.beside == nil {
-		a.beside = map[peerID]*likened{}
-		if held {
+	if _, held := own[a.Stream]; held {
+		if r.likened[pair{a.Stream, r.self}] == nil {
 			r.unmeets(a.Stream) // A look since [Watch.fills] may have been at the old copy, until the server let that go.
 		}
-	}
-	of := func(member peerID) *likened {
-		if a.beside[member] == nil {
-			a.beside[member] = &likened{held: map[peerID]bool{}}
-		}
-		return a.beside[member]
-	}
-	if held {
-		return r.filled(a.Stream, r.self, own, ends, of(r.self), now)
+		return r.filled(a.Stream, r.self, own, ends, now)
 	}
 	leader, _ := leading(r.copiesOf(a.Stream, own, now))
 	state := groupUnknown
@@ -529,7 +519,7 @@ func (r *record) refilled(a *aside, own map[string]streamCopy, ends ends, now ti
 		if _, was := a.Members[member]; was {
 			continue
 		}
-		is := r.filled(a.Stream, member, own, ends, of(member), now)
+		is := r.filled(a.Stream, member, own, ends, now)
 		if is != groupWhole && is != groupAlike {
 			return is
 		}
@@ -541,19 +531,26 @@ func (r *record) refilled(a *aside, own map[string]streamCopy, ends ends, now ti
 }
 
 // likened is what the looks found of a new copy beside the others: whose show nothing that it lacks, and since when it is like any.
+// VOID ONCE THE COPY MAY HAVE BEEN CUT DOWN ([record.disproves], [record.apart]), for it may lack by then what it had.
 type likened struct {
 	held  map[peerID]bool
 	since time.Time
 }
 
-// filled judges member's new copy of stream by one look, and by what those before it noted in so: whole once it goes as far as the
+// filled judges member's new copy of stream by one look, and by what those before it found ([likened]): whole once it goes as far as the
 // log did and EVERY other copy of the group showed nothing that it lacks. What another one lacks is that one's to refill.
 //
 // ONE THAT IS LIKE IT IS NOT ENOUGH, for that may lack the same: a short one may have filled it. Nor does it matter that one is in
 // doubt, once nobody is left who could hold more. A MEMBER THAT CAN'T BE COMPARED IS WAITED FOR as long as a silent one counts as
 // there, and then one that is like it is enough, if that one is in no doubt: [groupAlike]. By doubtOf, for unmet would wait for the
 // one that is away.
-func (r *record) filled(stream string, member peerID, own map[string]streamCopy, ends ends, so *likened, now time.Time) groupState {
+func (r *record) filled(stream string, member peerID, own map[string]streamCopy, ends ends, now time.Time) groupState {
+	p := pair{stream, member}
+	so := r.likened[p]
+	if so == nil {
+		so = &likened{held: map[peerID]bool{}}
+		r.likened[p] = so
+	}
 	copies := r.copiesOf(stream, own, now)
 	made := copies[member]
 	ends.note(stream, copies)
@@ -573,7 +570,7 @@ func (r *record) filled(stream string, member peerID, own map[string]streamCopy,
 		if !v.compared || v.unsure {
 			continue
 		}
-		if !c.lowered && !c.moving && r.holdsNoMore(pair{stream, member}, made, c, v) {
+		if !c.lowered && !c.moving && r.holdsNoMore(p, made, c, v) {
 			so.held[other] = true
 		}
 		if so.held[other] && so.since.IsZero() {
@@ -591,8 +588,9 @@ func (r *record) filled(stream string, member peerID, own map[string]streamCopy,
 }
 
 // holdsNoMore is whether c, another member's copy, shows nothing that made, which p names, lacks: v says so, or is open only for what
-// was written between the two counts, as made has all there was up to its own last message. ONE THAT IS STILL CATCHING UP is never
-// whole by v while it could come to hold more than made. OF A MAILBOX'S ONLY THE CLOSER LOOKS TELL, which know where each log stands.
+// was written between the two counts, as made has all there was up to its own last message. Nor can c come to hold more by catching
+// up: v reckons with all that it may still get, and behind the same entry both get the same. OF A MAILBOX'S ONLY THE CLOSER LOOKS
+// TELL, which know where each log stands.
 func (r *record) holdsNoMore(p pair, made, c streamCopy, v verdict) bool {
 	if !made.dropsOnAcks {
 		return v.whole() || v.open && made.first <= c.first && made.gapless()
@@ -1143,6 +1141,7 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		}
 	}
 	m.w.record.filling = filling
+	maps.DeleteFunc(m.w.record.likened, func(p pair, _ *likened) bool { _, on := filling[p.stream]; return !on })
 	m.w.record.keeps(out, err != nil, now)
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()

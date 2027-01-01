@@ -52,6 +52,7 @@ func (r *record) startedAnew(member peerID) {
 //
 // It may have come back short itself. So whatever started after it was last heard may have been cut down to that.
 func (r *record) doubts(member peerID, unproven func(stream string) bool) {
+	maps.DeleteFunc(r.likened, func(p pair, _ *likened) bool { return p.member == member })
 	said, heard := r.said[member]
 	for stream, copies := range r.full {
 		p, crashed := pair{stream, member}, unproven(stream)

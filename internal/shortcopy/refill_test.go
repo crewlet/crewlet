@@ -418,16 +418,14 @@ func TestAMembersOwnNewCopyIsJudgedAlone(t *testing.T) {
 		"another group's":                        {mine, with(whole, func(c *streamCopy) { c.group = "S-2" }), streamCopy{}, 0, groupUnknown, groupUnknown},
 		"the count lowered":                      {with(mine, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0, groupUnknown, groupUnknown},
 	} {
-		so := &likened{held: map[peerID]bool{}}
 		for at, want := range map[time.Time]groupState{noon: c.want, noon.Add(2 * lookEvery): c.then} {
 			r, own := threeCopies(c.a, c.b, c.c, at)
 			if at.After(noon) { //fixedwait:stated the two instants this test looks at
-				so.since = noon
+				r.likened[pair{"S", idOf("a")}] = &likened{held: map[peerID]bool{}, since: noon}
 			}
-			if got := r.filled("S", idOf("a"), own, before(250), so, at.Add(c.later)); got != want {
+			if got := r.filled("S", idOf("a"), own, before(250), at.Add(c.later)); got != want {
 				t.Errorf("%s: %s on the state is %d, want %d", name, at.Sub(noon), got, want) //fixedwait:stated the same
 			}
-			so = &likened{held: map[peerID]bool{}}
 		}
 	}
 }
