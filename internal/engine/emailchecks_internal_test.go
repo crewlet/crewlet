@@ -1238,9 +1238,9 @@ func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 				}
 			}
 			tested("after a start", signed("jane"), coord.MailNo, 1)
-			now = now.Add(emailTrialEvery - time.Second)
+			now = now.Add(emailTrialEvery - emailEvery)
 			tested("within the hour", signed("jane"), coord.MailNo, 1)
-			now = now.Add(time.Second)
+			now = now.Add(emailEvery - time.Second) // the next tick, which comes a second early
 			tested("after an hour", signed("jane"), coord.MailYes, 2)
 			now = now.Add(48 * time.Hour)
 			tested("once it has answered", signed("jane"), coord.MailYes, 2)
@@ -1523,11 +1523,12 @@ func TestBehindAShutDoorAModelIsAskedOftenOnlyWhereEmailWaitsForIt(t *testing.T)
 
 // THE LOG SAYS WHEN A MODEL THAT GAVE NO ANSWER IS ASKED AGAIN, by what the other tests say once it has given none: a
 // server that starts asks them all at once, and they answer while the model thinks. So the first line of a start says
-// three minutes where only the models keep the door shut. One that says an hour may be early, and never late.
+// three minutes where only the models keep the door shut. One that says an hour may be early, and never late: the
+// tick on which the wait is over counts though it comes a little early, as each does here.
 //
 // Not parallel: it reads the process's log.
 //
-// Mutations, each red: work the wait out before the model is asked; say "in 1h".
+// Mutations, each red: work the wait out before the model is asked; say "in 1h"; wait for the tick behind that one.
 func TestTheLogSaysWhenAModelIsAskedAgain(t *testing.T) {
 	for name, c := range map[string]struct {
 		port, later coord.MailAnswer // as the model breaks off, and behind that
@@ -1543,7 +1544,8 @@ func TestTheLogSaysWhenAModelIsAskedAgain(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				other, port := keepsWaiting(), &scriptedTest{answer: c.port}
 				r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": &promptModel{word: "fine"}, "other": other})
-				r.e.clock = nil
+				start := time.Now()
+				r.e.clock = func() time.Time { return start.Add(time.Since(start) * 999 / 1000) }
 				r.e.email.tests = append(theTests(t, r.e, "builds"), testsCalled(t, r.e, emailModelTest, emailSecondModelTest)...)
 				r.e.email.tests = append(r.e.email.tests, port.test("port", true, true))
 				r.e.startEmail(t.Context())

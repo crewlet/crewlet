@@ -139,7 +139,9 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 	case last.Answer == coord.MailYes:
 		*last = emailTrial{}
 	}
-	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < e.emailTrialWait(second)) {
+	// LESS HALF A MINUTE, as in [Engine.emailTestDue]: the tick on which the wait is over can come a moment early,
+	// and the model would be asked a minute later than the log says.
+	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < e.emailTrialWait(second)-emailEvery/2) {
 		return last.MailTest
 	}
 	if err = c.trial(ctx, company, second); err != nil {
