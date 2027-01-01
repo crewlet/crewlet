@@ -143,12 +143,14 @@ func (s *Standings) EvictedPast(ctx context.Context, node string, named, latest 
 }
 
 // UnplacedRoom is how much later an eviction is than the latest record that anything names as read by a node whose rows can't say how
-// far they go, to have come after all it read. EVERY NAME MAY BE TOO LOW: the node read on for up to a heartbeat after its last word,
-// and the broker's clock may have gone back ([EvictionRoom]). One within that asks, and another one ends it.
+// far they go, to have come after all it read. EVERY NAME MAY BE TOO LOW: a node that crashes read on since its last word, for the beat
+// it waits and up to two that the next one asks before it says where it stands. It says so in its own database behind its row, and only
+// [EvictionRoom], which is there for a clock that went back, covers that write too. One within the room asks, and another one ends it.
 //
-// WHAT STAYS SILENT is a record that came after a long pause and after the eviction, where the node stopped before its next heartbeat
-// and what its rows name of it went too.
-const UnplacedRoom = PositionHeartbeat + EvictionRoom
+// WHAT STAYS SILENT is a record that nothing names any more, read after the last word: where the eviction came later than the room
+// after the last that is named, as after a long pause or beats that left the old place standing, a log or the register not answering;
+// or where the eviction is itself the last one the rows name. Asking there too would have every evicted node with a damaged row ask.
+const UnplacedRoom = 3*PositionHeartbeat + EvictionRoom
 
 // EvictedAfterAll is whether an eviction written at evicted came after all that such a node had read, by latest ([UnplacedRoom]).
 func EvictedAfterAll(evicted, latest time.Time) bool { return evicted.After(latest.Add(UnplacedRoom)) }
