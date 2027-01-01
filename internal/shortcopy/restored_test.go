@@ -65,7 +65,7 @@ func TestEveryCopyIsHeldToWhatWasRestored(t *testing.T) {
 		"all have the later write":               {copies: three(is(6, 1, 6)), last: 6, whole: true},
 		"none has the write that was confirmed":  {copies: three(is(5, 1, 5)), last: 6},
 		"the first grew too old":                 {copies: three(kept(is(3, 3, 5), 50*time.Minute)), whole: true},
-		"the first grew too old on one":          {copies: []streamCopy{is(5, 1, 5), is(5, 1, 5), kept(is(3, 3, 5), 50*time.Minute)}},
+		"the first grew too old on one":          {copies: []streamCopy{is(5, 1, 5), is(5, 1, 5), with(kept(is(3, 3, 5), 50*time.Minute), func(c *streamCopy) { c.firstAt = noon.Add(-45 * time.Minute) })}},
 		"the first is gone, and too young":       {copies: three(kept(is(3, 3, 5), 2*time.Hour))},
 		"one's clock is ahead":                   {copies: []streamCopy{kept(is(5, 1, 5), time.Hour), kept(is(5, 1, 5), time.Hour), ahead(is(3, 3, 5), 10*time.Second, 12*time.Second)}, whole: true},
 		"each clock is another":                  {copies: []streamCopy{ahead(is(4, 2, 5), 2*time.Second, 2*time.Second), kept(is(5, 1, 5), time.Hour), ahead(is(3, 3, 5), 4*time.Second, 4*time.Second)}, whole: true},
