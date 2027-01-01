@@ -786,9 +786,9 @@ type record struct {
 	// have lost messages since all were last whole ([record.parts]), each with when a look last showed that it had, zero if none did.
 	parted  map[pair]parting
 	strayed map[string]time.Time
-	// likened is what the looks found of the copies made anew, and noMore whose copies of a mailbox held no more than this member's own
+	// likened is what the looks found of this member's copies made anew, by stream, and noMore whose copies of a mailbox held no more than this member's own
 	// behind the same entry, since that was made anew.
-	likened map[pair]*likened
+	likened map[string]*likened
 	noMore  map[pair]bool
 	// shorter is since when the looks find another one's copy to hold fewer than this member's, as differs is of this one's.
 	shorter map[pair]difference
@@ -833,7 +833,12 @@ type record struct {
 	trusted  map[string]bool
 	awaited  map[string]map[peerID]bool
 	stopped  map[string]rosterThen
-	cutOff   time.Time
+	// noted is the copies that this member knows to have been whole, by stream, each with its group ([record.knowsWhole]).
+	noted map[string]string
+	// sole is the streams that this member held the only copy of, each with when that stream was made: their group has another name once
+	// there are more. Its own counts tell, for a server that was alone is asked by nobody before.
+	sole   map[string]time.Time
+	cutOff time.Time
 	// met is the mailboxes whose copy here met every other one since its server started, or didn't have to ([record.unmet]).
 	met map[string]bool
 	// led is who led each mailbox's log last ([record.newLeads]).
@@ -1049,18 +1054,19 @@ func passes(by map[peerID]proof, member peerID) {
 
 // disproves ends every proof of the copy p names, and what others met of it as long as that proves nothing.
 func (r *record) disproves(p pair) {
-	r.unlikens(p)
+	if p.member == r.self {
+		r.unlikens(p.stream)
+	}
 	delete(r.proofs, p)
 	for _, m := range r.groups[p.stream] {
 		passes(r.proofs[pair{p.stream, m}], p.member)
 	}
 }
 
-// unlikens forgets what the looks found of the copy that p names since it was made anew: it may lack by now what it had.
-func (r *record) unlikens(p pair) {
-	if delete(r.likened, p); p.member == r.self {
-		maps.DeleteFunc(r.noMore, func(of pair, _ bool) bool { return of.stream == p.stream })
-	}
+// unlikens forgets what the looks found of this member's copy of stream since it was made anew: it may lack by now what it had.
+func (r *record) unlikens(stream string) {
+	delete(r.likened, stream)
+	maps.DeleteFunc(r.noMore, func(of pair, _ bool) bool { return of.stream == stream })
 }
 
 // mailbox is whether p names a copy of a stream that drops what was acknowledged.
@@ -1110,7 +1116,7 @@ type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
 	return &record{waits: map[peerID]waiting{}, servers: map[peerID]heardOf{}, undecided: map[pair]undecidedLook{}, giving: map[string]peerID{},
-		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, mustMeet: map[string]bool{}, trusted: map[string]bool{}, awaited: map[string]map[peerID]bool{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, likened: map[pair]*likened{}, noMore: map[pair]bool{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, noted: map[string]string{}, sole: map[string]time.Time{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, mustMeet: map[string]bool{}, trusted: map[string]bool{}, awaited: map[string]map[peerID]bool{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, likened: map[string]*likened{}, noMore: map[pair]bool{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, led: map[string]*led{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
@@ -1137,7 +1143,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		r.remains(others, now)
 		r.outlived(now)
 		r.untolds(now)
-		r.startsMet(own)
+		r.startsMet(own, now)
 		r.newLeads(own, now)
 	}()
 	for stream, mine := range own {
@@ -1500,6 +1506,11 @@ func (r *record) forget(own map[string]streamCopy) {
 		return held && (before && is.remade(was.group, was.created) || noted && is.remade(k.Group, k.Created))
 	}
 	gone := func(stream string) bool { _, held := own[stream]; return !held || anew(stream) }
+	for stream, is := range own {
+		if was, before := r.own[stream]; before && !anew(stream) && r.wasWhole(stream, was) {
+			r.noted[stream] = is.group // A group has another name once its copies were one.
+		}
+	}
 	r.drop(gone)
 	maps.DeleteFunc(r.full, func(stream string, _ map[peerID]fullness) bool {
 		is, held := own[stream]
@@ -1533,7 +1544,7 @@ func (r *record) drop(gone func(stream string) bool) {
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.parted, func(p pair, _ parting) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.noMore, func(p pair, _ bool) bool { return gone(p.stream) })
-	maps.DeleteFunc(r.likened, func(p pair, _ *likened) bool { return p.member == r.self && gone(p.stream) })
+	maps.DeleteFunc(r.likened, func(stream string, _ *likened) bool { return gone(stream) })
 	maps.DeleteFunc(r.undecided, func(p pair, _ undecidedLook) bool { return gone(p.stream) })
 	maps.DeleteFunc(r.strayed, func(stream string, _ time.Time) bool { return gone(stream) })
 	maps.DeleteFunc(r.shorter, func(p pair, _ difference) bool { return gone(p.stream) })

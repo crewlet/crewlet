@@ -362,7 +362,7 @@ func (m *usedMail) drops(t *testing.T, member int) bool {
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
-// Mutation: let a copy never have to meet the others; or let a copy that was cut down prove another.
+// Mutation: have meetsAll ask it of no mailbox; or leave it out that a copy was cut down, in vouches and at both places in vouched at once.
 func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
 	const whole, back, other = 0, 1, 2
 	m, leads := twoShort(t, back, other)

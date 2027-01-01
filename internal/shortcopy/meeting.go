@@ -142,7 +142,7 @@ func (r *record) unmet(stream string, member peerID) bool {
 // start.
 func (r *record) apart(member peerID) {
 	for stream, mine := range r.own {
-		r.unlikens(pair{stream, r.self}) // Of whatever stream, and whoever may be short: no look need have shown that yet.
+		r.unlikens(stream) // Of whatever stream, and whoever may be short: no look need have shown that yet.
 		if mine.dropsOnAcks && slices.Contains(r.groups[stream], member) && r.doubtOf(stream, member) != doubtNone {
 			r.unmeets(stream)
 			r.disproves(pair{stream, member})
@@ -168,8 +168,13 @@ func (r *record) hasToMeet(stream string) bool {
 // it may have cut this copy down as its server started: then they have to meet, even once that one is proven or gone.
 //
 // ONE THAT LEFT THE GROUP BEFORE IT WAS HEARD may have been that leader. Who had a copy as this member stopped is in its list.
-func (r *record) startsMet(own map[string]streamCopy) {
+//
+// A COPY THAT THIS MEMBER HAS NO NOTE OF HAS TO MEET THEM TOO, whoever is in doubt: it may have got it since, in the place of a short one,
+// and who that was filled from it can't know ([record.wasWhole]). NOT ONE THAT HOLDS EVERY MESSAGE SINCE THE FIRST, as a new mailbox's do:
+// it has lost none. It waits for every one of them: what ends that is that the missing one answers, or is removed.
+func (r *record) startsMet(own map[string]streamCopy, now time.Time) {
 	r.trustsNone()
+	r.knowsWhole(own)
 	for stream, mine := range own {
 		if !mine.dropsOnAcks || mine.unnamed() || mine.alone() || r.met[stream] || r.mustMeet[stream] {
 			continue
@@ -197,6 +202,10 @@ func (r *record) startsMet(own map[string]streamCopy) {
 				r.mustMeet[stream] = true
 			}
 		}
+		if all && !r.wasWhole(stream, mine) {
+			lost, told := r.mayHaveLost(stream, mine, now)
+			r.mustMeet[stream], all = r.mustMeet[stream] || lost, told
+		}
 		if r.mustMeet[stream] || !all {
 			continue
 		}
@@ -204,6 +213,58 @@ func (r *record) startsMet(own map[string]streamCopy) {
 		r.met[stream], r.trusted[stream] = true, true
 		maps.DeleteFunc(r.cut, func(p pair, _ cut) bool { return p.stream == stream }) // They were noted for whoever wasn't heard yet.
 	}
+}
+
+// knowsWhole keeps which copies of own this member knows to have been whole, those that a clean stop's list named among them, and drops
+// what it knew of a copy that a leader's group no longer counts: whatever it gets of that stream later is another one.
+func (r *record) knowsWhole(own map[string]streamCopy) {
+	for stream, mine := range own {
+		if r.met[stream] || !mine.dropsOnAcks && !mine.unnamed() && r.judgedAll(stream, mine.members) && !r.shortHere(stream) {
+			r.noted[stream] = mine.group
+		}
+	}
+	for _, said := range r.said {
+		for stream, c := range said.copies {
+			if _, held := own[stream]; !held && c.leads && !c.unnamed() && !slices.Contains(c.members, r.self) {
+				delete(r.noted, stream)
+				delete(r.sole, stream)
+				delete(r.stopped, stream)
+				delete(r.awaited, stream)
+			}
+		}
+	}
+}
+
+// wasWhole is whether this member knows of mine, its copy of stream, from before: a look found it whole, it was the only one of that stream,
+// or the clean stop before this run listed it. One that had to meet the others as it stopped, or lost files since, has to for that ([record.startsMet]).
+func (r *record) wasWhole(stream string, mine streamCopy) bool {
+	group, noted := r.noted[stream]
+	was, listed := r.stopped[stream]
+	made, sole := r.sole[stream]
+	return noted && group == mine.group || sole && made.Equal(mine.created) || listed && was.Group == mine.group
+}
+
+// judgedAll is whether a look could tell of this member's own copy of stream beside each other one.
+func (r *record) judgedAll(stream string, members []peerID) bool {
+	return !slices.ContainsFunc(members, func(m peerID) bool { return m != r.self && !r.judged[pair{stream, m}] })
+}
+
+// mayHaveLost is whether mine, a copy of a mailbox that there is no note of, may lack messages: not where it holds each one since the
+// first, and as far as every other member's goes. told is false until each of those says how far that is NOW: what one that has gone silent
+// said last is how far it went then.
+func (r *record) mayHaveLost(stream string, mine streamCopy, now time.Time) (lost, told bool) {
+	lost = mine.last > 0 && (mine.first > 1 || !mine.gapless())
+	for _, m := range mine.members {
+		if m == r.self {
+			continue
+		}
+		c, has := r.said[m].copies[stream]
+		if !has || r.away(m, now) {
+			return lost, lost
+		}
+		lost = lost || c.last > mine.last
+	}
+	return lost, true
 }
 
 // trustsNone has the copies of a mailbox meet after all that were taken for whole by one look, once any of them is found short: a loss that

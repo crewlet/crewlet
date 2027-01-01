@@ -133,7 +133,7 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	w.mu.Lock()
 	run := w.record.runs[w.record.self]
 	list.Run = run.server
-	w.record.startsMet(own) // One in doubt may have left the group since the last look.
+	w.record.startsMet(own, time.Now()) // One in doubt may have left the group since the last look.
 	for stream, c := range own {
 		if len(c.members) > 1 {
 			_, short := w.record.fullest(stream)

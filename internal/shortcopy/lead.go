@@ -125,6 +125,9 @@ func (r *record) newLeads(own map[string]streamCopy, now time.Time) {
 		return !mine.dropsOnAcks || len(mine.members) < 2 && !mine.unnamed()
 	})
 	for stream, mine := range own {
+		if mine.alone() {
+			r.sole[stream] = mine.created
+		}
 		if !mine.dropsOnAcks || len(mine.members) < 2 {
 			continue
 		}

@@ -153,7 +153,7 @@ func TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther(t *testing.T) {
 			t.Parallel()
 			r := recordOf("a")
 			if tc.fresh {
-				r = startedRecord("a")
+				r = afterAStop("a")
 			}
 			if tc.started {
 				r = besideDoubt("a")

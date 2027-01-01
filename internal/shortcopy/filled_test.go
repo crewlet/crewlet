@@ -70,7 +70,7 @@ func (f fillCase) judged(until time.Duration) (groupState, time.Duration) {
 			r.look(copies(mine, false), copies(o, o.leads), now)
 		}
 		if d%relookEvery == 0 {
-			if got := r.filled("S", idOf("a"), r.own, end, now); got != groupUnknown {
+			if got := r.filled("S", r.own, end, now); got != groupUnknown {
 				return got, d
 			}
 		}
@@ -154,9 +154,9 @@ func TestACopyOnItsWayAtAStartMetNoOther(t *testing.T) {
 }
 
 // WHAT WAS COMPARED WITH ONE OTHER ONLY IS A TRY, so that a copy found short after that is made anew once more, and nobody is told that
-// the volume loses files. And where another member got the new copy, this one judges that by the same rule.
+// the volume loses files. One that another member got is none, however little can be told of it.
 //
-// Mutation: note such a copy as whole; or take the group's word for a copy that another member got.
+// Mutation: note such a copy as whole; or count one that went elsewhere as a try.
 func TestACopyLikeOneOtherOnlyIsATry(t *testing.T) {
 	t.Parallel()
 	is := func(m string, msgs, last uint64, members ...string) streamCopy {
@@ -174,7 +174,7 @@ func TestACopyLikeOneOtherOnlyIsATry(t *testing.T) {
 		},
 		"another one's, c further on": {
 			map[string]streamCopy{}, []streamCopy{leader(is("b", 40, 1000, "b", "c", "d")), is("c", 60, 1020, "b", "c", "d"), is("d", 40, 1000, "b", "c", "d")}, 20,
-			map[time.Duration]outcome{lookEvery: outcomeOpen, 2 * lookEvery: outcomeOpen, 3 * lookEvery: outcomeAlike},
+			map[time.Duration]outcome{0: outcomeMoved, lookEvery: outcomeMoved, 2 * lookEvery: outcomeMoved, 3 * lookEvery: outcomeMoved},
 		},
 	} {
 		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
@@ -242,41 +242,70 @@ func TestALookAtTheOldCopyIsNoneAtTheNewOne(t *testing.T) {
 	for _, c := range []streamCopy{leader(at(mail("b", 40), 1100)), at(mail("c", 60), 1200)} {
 		r.said[c.member] = report{at: noon, copies: copies(c, c.leads), since: noon.Add(-settledFor)}
 	}
-	if got := r.refilled(&aside{Stream: "S", Members: groupIs(nil)}, own, before(1000), noon); got != groupUnknown {
+	if got := r.refilled("S", own, before(1000), noon); got != groupUnknown {
 		t.Errorf("the new copy's state is %d by looks at the old one, want %d", got, groupUnknown)
 	}
 }
 
-// WHAT THE LOOKS FOUND OF A NEW COPY IS VOID ONCE THAT MAY HAVE BEEN CUT DOWN, by a start of its member or while it was cut off, and of no
-// other copy then. Of one that another member got it stays though this member holds none.
+// WHOEVER SHOWS MORE THAN THE NEW COPY HOLDS IS COMPARED WITH IT ANEW, though an earlier look found the two alike: once that one is silent the
+// new copy isn't whole for what it showed before. Nor does one that holds more behind the same entry of a mailbox's log count as alike.
 //
-// Mutation: keep it through either; or drop another one's with this member's own.
+// Mutation: keep what was found of it before; or leave out how many messages it holds.
+func TestACopyThatShowsMoreIsComparedAnew(t *testing.T) {
+	t.Parallel()
+	in := func(c *streamCopy) { c.members, c.copies = ids("a", "b", "c"), 3 }
+	r, own := recordOf("a"), copies(with(held("a", 40, 1, 1000), in), false)
+	says := func(c streamCopy, at time.Time) {
+		r.said[c.member] = report{at: at, copies: copies(c, c.leads), since: noon.Add(-settledFor)}
+	}
+	r.likened["S"] = &likened{held: map[peerID]bool{idOf("b"): true, idOf("c"): true}, since: noon}
+	says(leader(with(held("b", 40, 1, 1000), in)), noon)
+	says(with(held("c", 48, 1, 1000), in), noon)
+	if got := r.filled("S", own, before(1000), noon); got != groupShort {
+		t.Errorf("beside one that holds more the new copy is %d, want %d", got, groupShort)
+	}
+	later := noon.Add(lookEvery)
+	says(leader(with(held("b", 40, 1, 1000), in)), later)
+	if got := r.filled("S", own, before(1000), later); got != groupUnknown {
+		t.Errorf("once that one is silent it is %d, want %d", got, groupUnknown)
+	}
+
+	for msgs, want := range map[uint64]bool{39: true, 40: true, 48: false} {
+		r = recordOf("a")
+		mine := with(mail("a", 40), in)
+		r.itself("S", mine, mine, with(mail("c", msgs), in), noon)
+		if got := r.noMore[pair{"S", idOf("c")}]; got != want {
+			t.Errorf("one that holds %d behind the same entry holds no more than 40: %t, want %t", msgs, got, want)
+		}
+	}
+}
+
+// WHAT THE LOOKS FOUND OF A NEW COPY IS VOID ONCE THAT MAY HAVE BEEN CUT DOWN, by a start of its member or while it was cut off, and of no
+// other copy's doing.
+//
+// Mutation: keep it through either; or drop it for a start of another member.
 func TestWhatWasFoundOfANewCopyGoesWithACut(t *testing.T) {
 	t.Parallel()
 	for _, is := range []streamCopy{held("a", 48, 1, 1000), mail("a", 48)} {
 		in := with(is, func(c *streamCopy) { c.members, c.copies = ids("a", "b", "d"), 3 })
 		for name, tc := range map[string]struct {
-			then  func(r *record)
-			a, d  bool // Whether what was found of each one's is left.
-			other bool // Whether what the closer looks found beside a's is.
+			then func(r *record)
+			left bool
 		}{
-			"a look":             {func(r *record) { r.forget(copies(in, false)) }, true, true, true},
-			"a held no more":     {func(r *record) { r.forget(map[string]streamCopy{}) }, false, true, false},
-			"d started":          {func(r *record) { r.startedAnew(idOf("d")) }, true, false, true},
-			"a was cut off":      {func(r *record) { r.apart(idOf("b")) }, false, true, false},
-			"a has to meet them": {func(r *record) { r.unmeets("S") }, false, true, false},
-			"d's is in doubt":    {func(r *record) { r.disproves(pair{"S", idOf("d")}) }, true, false, true},
+			"a look":             {func(r *record) { r.forget(copies(in, false)) }, true},
+			"a held no more":     {func(r *record) { r.forget(map[string]streamCopy{}) }, false},
+			"d started":          {func(r *record) { r.startedAnew(idOf("d")) }, true},
+			"a was cut off":      {func(r *record) { r.apart(idOf("b")) }, false},
+			"a has to meet them": {func(r *record) { r.unmeets("S") }, false},
+			"d's is in doubt":    {func(r *record) { r.disproves(pair{"S", idOf("d")}) }, true},
 		} {
 			r := recordOf("a")
 			r.own, r.groups["S"] = copies(in, false), ids("a", "b", "d")
-			for _, m := range ids("a", "d") {
-				r.likened[pair{"S", m}] = &likened{held: map[peerID]bool{idOf("b"): true}, since: noon}
-			}
+			r.likened["S"] = &likened{held: map[peerID]bool{idOf("b"): true}, since: noon}
 			r.noMore[pair{"S", idOf("b")}] = true
 			tc.then(r)
-			a, d := r.likened[pair{"S", idOf("a")}] != nil, r.likened[pair{"S", idOf("d")}] != nil
-			if other := len(r.noMore) > 0; a != tc.a || d != tc.d || other != tc.other {
-				t.Errorf("%s, a mailbox %t: of a's %t, of d's %t, beside a's %t; want %t, %t, %t", name, is.dropsOnAcks, a, d, other, tc.a, tc.d, tc.other)
+			if looks, closer := r.likened["S"] != nil, len(r.noMore) > 0; looks != tc.left || closer != tc.left {
+				t.Errorf("%s, a mailbox %t: what the looks found is left: %t, what the closer ones did: %t; want %t", name, is.dropsOnAcks, looks, closer, tc.left)
 			}
 		}
 	}

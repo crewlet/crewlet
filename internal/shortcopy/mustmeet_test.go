@@ -10,9 +10,7 @@ import (
 
 // just is member a's record of a mailbox that it holds beside b and c, right after its own start.
 func just() *record {
-	r := startedRecord("a")
-	r.stopped = map[string]rosterThen{"S": {Group: mail("a", 990).group, Members: ids("a", "b", "c")}}
-	return r
+	return afterAStop("a")
 }
 
 // asks is whether r would ask b or c for a closer look at now, or one goes on.
@@ -21,7 +19,7 @@ func asks(r *record, now time.Time) bool {
 }
 
 // ONLY WHERE A MEMBER WAS IN DOUBT DO THE COPIES OF A MAILBOX HAVE TO MEET: back from a crash, short, by its own word not met since it was
-// beside such a one, or out of the group before anybody here heard it. Everywhere else they are whole at the first look, and nobody is
+// beside such a one, or out of the group before anybody here heard it, or where nobody here knows of the copy. Everywhere else they are whole at the first look, and nobody is
 // asked for a closer one, or a fleet with many mailboxes would do nothing else.
 //
 // Mutations: have them meet after any start; not wait for one that wasn't heard; ask while it isn't; take one that left unheard for one that
@@ -51,8 +49,8 @@ func TestOnlyAMemberInDoubtHasTheCopiesMeet(t *testing.T) {
 		"b left later, and wasn't heard":      {hears: "c", then: two, asks: true},
 		"b was heard, and left":               {hears: "bc", then: two, whole: "a b c"},
 		"b came back from a crash, and left":  {runs: map[peerID]run{b: {crashed: true}}, hears: "bc", then: two, asks: true},
-		"b was in another group":              {before: func(r *record) { r.stopped["S"] = rosterThen{Group: "before", Members: ids("a", "b", "c")} }, hears: "c", members: two, whole: "a c"},
-		"nobody knows who was in the group":   {before: func(r *record) { r.stopped = nil }, hears: "bc", whole: "a b c"},
+		"the stop listed another group":       {before: func(r *record) { r.stopped["S"] = rosterThen{Group: "before", Members: ids("a", "b", "c")} }, hears: "c", members: two, asks: true},
+		"no stop listed it":                   {before: func(r *record) { r.stopped = nil }, hears: "bc", asks: true},
 	} {
 		r, at := just(), noon
 		for m, is := range tc.runs {

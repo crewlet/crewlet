@@ -421,9 +421,9 @@ func TestAMembersOwnNewCopyIsJudgedAlone(t *testing.T) {
 		for at, want := range map[time.Time]groupState{noon: c.want, noon.Add(2 * lookEvery): c.then} {
 			r, own := threeCopies(c.a, c.b, c.c, at)
 			if at.After(noon) { //fixedwait:stated the two instants this test looks at
-				r.likened[pair{"S", idOf("a")}] = &likened{held: map[peerID]bool{}, since: noon}
+				r.likened["S"] = &likened{held: map[peerID]bool{}, since: noon}
 			}
-			if got := r.filled("S", idOf("a"), own, before(250), at.Add(c.later)); got != want {
+			if got := r.filled("S", own, before(250), at.Add(c.later)); got != want {
 				t.Errorf("%s: %s on the state is %d, want %d", name, at.Sub(noon), got, want) //fixedwait:stated the same
 			}
 		}
@@ -796,44 +796,78 @@ func TestAnothersShortCopyHoldsUpNoRefillHere(t *testing.T) {
 	}
 }
 
-// WHERE ANOTHER MEMBER GOT THE NEW COPY, since the cluster had one to spare, that one is
-// judged alone too, though this member holds none any more: once it is whole the alarm
-// ends and the next stream has its turn, however short a third member's copy is.
-func TestTheNewCopyOnAnotherMemberIsJudgedAlone(t *testing.T) {
+// WHERE ANOTHER MEMBER GOT THE NEW COPY, since the cluster had one to spare, this one's is short no more: the alarm ends and the next stream
+// has its turn, whatever that copy is like, for only who holds it can tell. The next start knows it too. The old blocks stay, and count for
+// no try.
+//
+// Mutation: wait until it is seen whole; or end it before the group is complete, or before the new one is there.
+func TestACopyThatWentToAnotherMemberIsNoneOfThisOnes(t *testing.T) {
 	t.Parallel()
-	in := func(c streamCopy) streamCopy {
-		return with(c, func(c *streamCopy) { c.copies, c.members = 3, ids("b", "c", "d") })
+	in := func(members ...string) func(c *streamCopy) {
+		return func(c *streamCopy) { c.copies, c.members = 3, ids(members...) }
 	}
-	whole, short := in(leader(held("b", 266, 1, 266))), in(held("c", 197, 70, 266))
-	for name, c := range map[string]struct {
-		c, d streamCopy
-		want outcome
+	bcd := in("b", "c", "d")
+	for name, tc := range map[string]struct {
+		group func(c *streamCopy) // What the leader says of it.
+		own   bool
+		d     uint64 // How many messages d's holds, 0 for no copy yet.
+		want  outcome
 	}{
-		"whole, and the third's short": {short, in(held("d", 266, 1, 266)), outcomeWhole},
-		"whole, and the third's too":   {in(held("c", 266, 1, 266)), in(held("d", 266, 1, 266)), outcomeWhole},
-		"still filling":                {short, in(held("d", 249, 1, 249)), outcomeOpen},
-		"short like the third's":       {short, in(held("d", 197, 70, 266)), outcomeOpen},
-		"not made yet":                 {short, streamCopy{}, outcomeOpen},
+		"whole":                     {bcd, false, 266, outcomeMoved},
+		"still filling":             {bcd, false, 249, outcomeMoved},
+		"short":                     {bcd, false, 197, outcomeMoved},
+		"not made yet":              {bcd, false, 0, outcomeOpen},
+		"nobody has its place yet":  {in("b", "c"), false, 0, outcomeOpen},
+		"the count is lowered":      {func(c *streamCopy) { c.copies, c.members, c.lowered = 2, ids("b", "c"), true }, false, 0, outcomeOpen},
+		"one on its way":            {func(c *streamCopy) { bcd(c); c.moving = true }, false, 266, outcomeOpen},
+		"this member is counted":    {in("a", "b", "c"), false, 0, outcomeOpen},
+		"this member has it itself": {in("a", "b", "c"), true, 0, outcomeWhole},
+		"one copy fewer for good":   {func(c *streamCopy) { c.copies, c.members = 2, ids("b", "c") }, false, 0, outcomeMoved},
 	} {
-		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-		_, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon.Add(-time.Hour), Members: groupIs(nil)}, noon)
-		if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(GroupDir(storeDir, "S-1"))); err != nil {
-			t.Fatal(err)
-		}
-		r, _ := threeCopies(streamCopy{}, whole, c.c, noon)
-		if c.d.group != "" {
-			r.said[idOf("d")] = report{at: noon, copies: map[string]streamCopy{"S": c.d}, since: noon.Add(-settledFor)}
-		} else {
-			r.said[idOf("b")].copies["S"] = with(whole, func(c *streamCopy) { c.members = ids("b", "c") })
-		}
-		m := menderOf(r, storeDir)
-		m.ends = before(250)
-		kept, err := m.keep(t.Context(), map[string]streamCopy{}, noon)
-		if err != nil || len(kept["S"]) != 1 || kept["S"][0].Outcome != c.want {
-			t.Errorf("%s: kept %+v (%v), want its old blocks, and %q", name, kept["S"], err, c.want)
-		}
-		if held := m.filling() != ""; held != (c.want == outcomeOpen) {
-			t.Errorf("%s: it holds up the next refill: %t", name, held)
+		for _, mailbox := range []bool{false, true} {
+			is := func(m string, msgs uint64) streamCopy {
+				if mailbox {
+					return with(with(mail(m, msgs), tc.group), func(c *streamCopy) { c.last, c.least, c.most, c.place.index = 1000, 1000, 1000, 1000 })
+				}
+				return with(held(m, msgs, 1, 1000), tc.group)
+			}
+			storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
+			_, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon.Add(-time.Hour), Members: groupIs(nil)}, noon)
+			if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(GroupDir(storeDir, "S-1"))); err != nil {
+				t.Fatal(err)
+			}
+			own := map[string]streamCopy{}
+			if tc.own {
+				own = copies(is("a", 266), false)
+			}
+			r := recordOf("a")
+			for m, msgs := range map[string]uint64{"b": 266, "c": 266, "d": tc.d} {
+				if msgs > 0 {
+					r.said[idOf(m)] = report{at: noon, copies: copies(is(m, msgs), m == "b"), since: noon.Add(-settledFor)}
+				}
+			}
+			m := menderOf(r, storeDir)
+			m.ends = before(250)
+			if tc.own { // Its own is judged by what the looks found, which takes more than one of a mailbox's.
+				r.likened["S"] = &likened{held: map[peerID]bool{idOf("b"): true, idOf("c"): true}, since: noon}
+			}
+			kept, err := m.keep(t.Context(), own, noon)
+			if err != nil || len(kept["S"]) != 1 || kept["S"][0].Outcome != tc.want {
+				t.Errorf("%s, a mailbox %t: kept %+v (%v), want its old blocks, and %q", name, mailbox, kept["S"], err, tc.want)
+				continue
+			}
+			if held, short := m.filling() != "", len(m.w.Short()) > 0; held != (tc.want == outcomeOpen) || short != held {
+				t.Errorf("%s, a mailbox %t: it holds up the next refill: %t, and the alarm stands: %t", name, mailbox, held, short)
+			}
+			again := startedRecord("a")
+			if notes, err := setAsideIn(storeDir, nil, never, noon); err != nil || len(notes) != 1 {
+				t.Fatalf("%s: %d notes are read at the next start (%v)", name, len(notes), err)
+			} else if again.recall(nil, notes); (len(again.filling) > 0) != (tc.want == outcomeOpen) {
+				t.Errorf("%s, a mailbox %t: the next start takes the refill up again: %t", name, mailbox, len(again.filling) > 0)
+			}
+			if why := refusal(append(kept["S"], kept["S"]...), is("a", 266)); tc.want == outcomeMoved && why != "" {
+				t.Errorf("%s, a mailbox %t: a copy that comes back later isn't made anew: %s", name, mailbox, why)
+			}
 		}
 	}
 }

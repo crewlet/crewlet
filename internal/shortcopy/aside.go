@@ -81,6 +81,9 @@ const (
 	// log, after a crash while that one was let go, or since the log couldn't be moved
 	// ([aside.takeLog]). It says nothing of the volume's files, so it doesn't count as a try.
 	outcomeCut outcome = "cut"
+	// outcomeMoved is one that another member got, since the cluster had one to spare: this member's is short no more, and the new one is for
+	// that member to judge ([record.wentElsewhere]). No try, for no copy was made here.
+	outcomeMoved outcome = "moved"
 	// outcomeUntold is no copy taken anew, but blocks this member had when all copies were last whole, of which
 	// nobody can tell why they went ([mender.renews]).
 	outcomeUntold outcome = "untold"
@@ -135,13 +138,13 @@ func (a *aside) short() Short {
 // refusal is why a stream whose old blocks are in kept isn't taken anew again: one
 // that lost messages after a new copy was whole loses files. Where the new copy
 // came out short itself, that says nothing of the volume, and it is tried once more.
-// NO TRY is what was set aside of whole copies ([outcomeUntold]), nor are the blocks of an
+// NO TRY is what was set aside of whole copies ([outcomeUntold]) or of one that went to another member ([outcomeMoved]), nor are the blocks of an
 // older stream of that name, which say nothing of this one, whose copy is is.
 func refusal(kept []*aside, is streamCopy) string {
 	tries := 0
 	for _, a := range kept {
 		switch {
-		case a.Outcome == outcomeUntold, a.Outcome == outcomeCut, !a.used && is.remade(a.Group, a.Created):
+		case a.Outcome == outcomeUntold, a.Outcome == outcomeCut, a.Outcome == outcomeMoved, !a.used && is.remade(a.Group, a.Created):
 		case a.used:
 			return "the last try was not finished, and is given up at " + a.At.Add(againAfter).Format(time.RFC3339)
 		case a.Outcome == outcomeWhole:

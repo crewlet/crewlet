@@ -140,7 +140,7 @@ func TestAStoppedCopyIsLetGoAfterALeaderFoundWholeOnce(t *testing.T) {
 		"b came back from a crash, and c leads":  {leaders: []string{"c"}, crashed: b},
 	} {
 		for _, answers := range [][]peerID{{b, c}, {c, b}} {
-			r, mine, at, read := startedRecord("a"), underLead(mail("a", 990), 1, "b"), noon, uint64(0)
+			r, mine, at, read := afterAStop("a"), underLead(mail("a", 990), 1, "b"), noon, uint64(0)
 			r.runs[b], r.runs[c] = run{began: noon.Add(-time.Hour)}, run{began: noon.Add(-time.Hour)}
 			if tc.crashed != "" {
 				r.runs[tc.crashed] = run{crashed: true, began: noon.Add(-time.Hour)}

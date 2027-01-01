@@ -106,7 +106,7 @@ func (r *record) surely(stream string, member peerID) bool {
 	switch {
 	case mine.writes != writingOn || mine.unnamed() || !r.ownWhole(stream, mine.members):
 		return false
-	case slices.ContainsFunc(mine.members, func(m peerID) bool { return m != r.self && !r.judged[pair{stream, m}] }):
+	case !r.judgedAll(stream, mine.members):
 		return false
 	}
 	return member == r.self || r.countsWhole(pair{stream, member})
