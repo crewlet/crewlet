@@ -226,12 +226,16 @@ func openCodeStarted(paths Paths, dir string, times openCodeTimes, before, heard
 const openCodeEnded = `! servergone || echo "status ended $sx"`
 
 // openCodePluginFiles is the shell that prints each folder OpenCode looks for plugins in,
-// `dir`, and each file and directory there, `plugin`: the global one, the one the box's
-// environment names, and `.opencode` from the start directory up.
+// `dir`, and each plugin there, `plugin`: a directory of any name, or a file whose name ends
+// in `.js` or `.ts`. The folders are the global one, or the one the box's environment names in
+// its place, and `.opencode` from the start directory up, unless that environment switches the
+// project's off (read in 2.3.2 and 2.7.0).
 func openCodePluginFiles() string {
-	return `c=${XDG_CONFIG_HOME:-$HOME/.config}/opencode
-for g in "$c" ${OPENCODE_CONFIG_DIR:+"$OPENCODE_CONFIG_DIR"}; do echo "dir $g"; for p in "$g"/plugins/* "$g"/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; done
-` + dirUp + `w=$PWD; while :; do echo "dir $w/.opencode"; for p in "$w"/.opencode/plugins/* "$w"/.opencode/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; [ "$w" = / ] && break; dirup "$w"; w=$dru; done`
+	return `crplugins() { echo "dir $1"; for p in "$1"/plugin/* "$1"/plugin/.[!.]* "$1"/plugin/..?* "$1"/plugins/* "$1"/plugins/.[!.]* "$1"/plugins/..?*; do
+case $p in *.js | *.ts) [ -e "$p" ] ;; *) [ -d "$p" ] ;; esac && echo "plugin $p"; done; }
+crplugins "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
+` + dirUp + `w=$PWD; case ${OPENCODE_CONFIG_PROJECT_DISABLE-${OPENCODE_DISABLE_PROJECT_CONFIG-}} in 1 | [Tt][Rr][Uu][Ee]) ;;
+*) while :; do crplugins "$w/.opencode"; [ "$w" = / ] && break; dirup "$w"; w=$dru; done ;; esac`
 }
 
 // openCodeHomeOf reads the answers [openCodeAskedScript] left in dir, or says, after "the
