@@ -69,14 +69,22 @@ func goesOnWithoutTheFirst(t *testing.T, e *Engine) {
 	}
 }
 
+// bootsApart starts the node with its own snapshot loop kept to another directory. So does every start of it before
+// [lostRead.readsOn] has taken the node's one snapshot: a loop that gets a turn leaves one in the node's directory, and
+// beside a recent one none is taken.
+func (n *lostRead) bootsApart(t *testing.T) (*Engine, *Backends) {
+	t.Helper()
+	apart := n.node
+	apart.Store.SnapshotDir = filepath.Join(t.TempDir(), "elsewhere")
+	e, back := bootNode(t, &apart, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	return e, back
+}
+
 // readsOn is the node reading on from there, up to its last writes.
 func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 	t.Helper()
-	// ITS OWN SNAPSHOT LOOP keeps to another directory ([donatesTo]).
-	first := n.node
-	first.Store.SnapshotDir = filepath.Join(t.TempDir(), "elsewhere")
-	e, back := bootNode(t, &first, n.cfg)
-	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	e, back := n.bootsApart(t)
 	retitle(t, e, "op-before", "t-1", "before the snapshot")
 	for _, op := range beside {
 		writesIdentity(t, e, op)
@@ -628,8 +636,7 @@ func TestBarriersAtTheEndOfALogAreNothingLost(t *testing.T) {
 func TestOnlyTheLogThatLostRecordsIsAskedAbout(t *testing.T) {
 	t.Parallel()
 	n := beforeACopy(t)
-	e, back := bootNode(t, &n.node, n.cfg)
-	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	e, back := n.bootsApart(t)
 	writesIdentity(t, e, "in-the-copy")
 	stopNode(e, back)
 	n.copied = filepath.Join(brokertest.TempDir(t), "with an identity")

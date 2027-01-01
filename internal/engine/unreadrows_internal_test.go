@@ -523,7 +523,10 @@ func evictsPastTheEnd(t *testing.T, opened bool) {
 	readsOne(t, running)
 	s.publishPositions(t.Context())
 	standsX(t, n.back, e.id, opened)
-	row, _, err := n.back.Fleet.PositionsOf(t.Context(), "node-x")
+	row, err := onceAnswered(func() (coord.NodePositions, error) {
+		row, _, err := n.back.Fleet.PositionsOf(t.Context(), "node-x")
+		return row, err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,9 +534,13 @@ func evictsPastTheEnd(t *testing.T, opened bool) {
 	at.Seq, at.CheckpointStoredAt = ends()+40, time.Now().UTC()
 	at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
 	row.Domains[name] = at
-	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
-		t.Fatal(err)
+	putsRow := func() {
+		t.Helper()
+		if _, err := onceAnswered(func() (struct{}, error) { return struct{}{}, n.back.Fleet.PutPositions(t.Context(), row) }); err != nil {
+			t.Fatal(err)
+		}
 	}
+	putsRow()
 	s.publishPositions(t.Context()) // reads that row
 	unreadRow(t, n.back, "node-x", false)
 
@@ -543,16 +550,22 @@ func evictsPastTheEnd(t *testing.T, opened bool) {
 	r.logClocks = func(*runningLog) logClock { return logClockAt(past) }
 	trims := func(when string, want bool) {
 		t.Helper()
-		shared, err := r.read(t.Context())
+		floor, err := onceAnswered(func() (coord.TrimFloor, error) {
+			shared, err := r.read(t.Context())
+			if err != nil {
+				return coord.TrimFloor{}, fmt.Errorf("the tick's inputs can't be read: %w", err)
+			}
+			if err := trimLog(t.Context(), r, running, shared); err != nil {
+				return coord.TrimFloor{}, fmt.Errorf("the tick: %w", err)
+			}
+			floor, published, err := readFloorsOf(t.Context(), n.back.Fleet, []string{name}).row(name)
+			if err == nil && !published {
+				err = errors.New("the log published no floor")
+			}
+			return floor, err
+		})
 		if err != nil {
-			t.Fatalf("%s the tick's inputs can't be read: %v", when, err)
-		}
-		if err := trimLog(t.Context(), r, running, shared); err != nil {
-			t.Fatalf("%s the tick: %v", when, err)
-		}
-		floor, published, err := readFloorsOf(t.Context(), n.back.Fleet, []string{name}).row(name)
-		if err != nil || !published {
-			t.Fatalf("%s the log published no floor (%v)", when, err)
+			t.Fatalf("%s %v", when, err)
 		}
 		i := slices.IndexFunc(floor.Terms, func(term coord.TrimTerm) bool { return term.Name == string(statelog.TermApplied) })
 		if i < 0 || floor.Terms[i].Known != want {
@@ -605,10 +618,54 @@ func evictsPastTheEnd(t *testing.T, opened bool) {
 		now := row.Domains[name]
 		now.Seq += reads.more
 		row.Domains[name] = now
-		if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
-			t.Fatal(err)
-		}
+		putsRow()
 		gone(reads.when, reads.want)
+	}
+}
+
+// onceAnswered asks until the coordination store answers, for a minute at most, and hands on the last answer. One request is given a few
+// seconds, which a machine that stands still can use up. The engine asks such a thing again by itself, at its next tick or beat.
+func onceAnswered[T any](ask func() (T, error)) (got T, err error) {
+	for deadline := time.Now().Add(time.Minute); ; {
+		if got, err = ask(); !errors.Is(err, coord.ErrUnavailable) || time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
+			return got, err
+		}
+		time.Sleep(50 * time.Millisecond) //fixedwait:liveness
+	}
+}
+
+// ONLY A STORE THAT DOESN'T ANSWER IS ASKED AGAIN. Any other answer, and that one a minute later, is the test's to fail on.
+//
+// Mutations: take the first answer; ask again over any error; ask without end.
+func TestAStoreThatDoesntAnswerIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	silent, other := fmt.Errorf("publish the floor: %w: too late", coord.ErrUnavailable), errors.New("another")
+	for name, c := range map[string]struct {
+		first []error // what is answered before then, which stays
+		then  error
+		asked time.Duration
+	}{
+		"at once":                {},
+		"at the third question":  {first: []error{silent, silent}, asked: 100 * time.Millisecond},
+		"another error":          {then: other},
+		"another error, by then": {first: []error{silent}, then: other, asked: 50 * time.Millisecond},
+		"never":                  {then: silent, asked: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				began, asks := time.Now(), 0
+				got, err := onceAnswered(func() (int, error) {
+					if asks++; asks <= len(c.first) {
+						return 0, c.first[asks-1]
+					}
+					return asks, c.then
+				})
+				if took := time.Since(began); got != asks || !errors.Is(err, c.then) || took != c.asked {
+					t.Errorf("it's answered %d, %v after %s, want %d, %v after %s", got, err, took, asks, c.then, c.asked)
+				}
+			})
+		})
 	}
 }
 
