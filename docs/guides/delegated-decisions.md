@@ -240,10 +240,10 @@ it cannot judge.
 `ask_to_operate {item, ask, host, command, stdin, reason}` puts one exact
 command to a person as a decision on the work item, before the agent calls.
 **What is approved is what is shown.** Crewlet composes the question, quoting
-the server, the command and its standard input whole, and stamps it with its
-act. A standard input that could not be read there whole, one past 4 KiB or
-with a character that nobody sees or a blank that is no space, isn't asked
-there: the agent is sent to `ssh_operate`.
+the server, the command and its standard input whole, stamps it with its act
+and never rewrites it. A standard input that could not be read there whole,
+one past 4 KiB or with a character that nobody sees or a blank that is no
+space, isn't asked there: the agent is sent to `ssh_operate`.
 
 **Run it once** is an SSH approval: only an administrator or a person
 `integrations.ssh.approvers` or an `ssh_operate` rule's `escalate_to` names may

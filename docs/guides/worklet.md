@@ -1211,7 +1211,10 @@ Its author may correct a question's wording afterwards
 (`PATCH /worklet/items/{key}/comments/{cid}`); that changes its words and
 nothing else: an answered question stays answered, nobody is asked again, and
 the person asked, the answer it closed and the decision it carries stay as its
-post made them. A remark that asks or answers nothing can also be taken down
+post made them. A question whose answer approves something exact (a command
+[put to a person as a decision](delegated-decisions.md#approve-once-at-the-decision))
+keeps its wording too, since that wording is what is approved: withdraw it and
+ask again. A remark that asks or answers nothing can also be taken down
 (`DELETE` on the same address), by its author or by an admin moderating: the row
 stays on the thread with its words blanked so replies still read in order, and
 neither the item's history nor anybody's inbox goes on quoting it. A question or
