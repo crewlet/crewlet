@@ -1941,8 +1941,8 @@ func TestAPeerThatCantSayWhereItIsIsWeighedByWhereItLastStood(t *testing.T) {
 		if got, want := passed(damaged), passed(read); got.PassedAt != want.PassedAt || !slices.Equal(got.Passed, want.Passed) {
 			t.Errorf("%s: it passed these rows at %d with %+v, want %d with %+v", name, got.PassedAt, got.Passed, want.PassedAt, want.Passed)
 		}
-		if at := standingIn(rowsOf(damaged)[0], domain); !at.Same(standingIn(rowsOf(read)[0], domain)) {
-			t.Errorf("%s: an eviction that names its place reads it as gone on, to %+v", name, at)
+		if at := standingIn(rowsOf(damaged)[0], domain); !at.Same(standingIn(rowsOf(read)[0], domain)) || !at.LastRead {
+			t.Errorf("%s: it stands at %+v, want its last place, as what it had last read", name, at)
 		}
 		weighed := func(at coord.DomainPosition) statelog.PeerStanding {
 			return standingPeers(rowsOf(at), domain.Name(), "self", live, func(coord.NodePositions) bool { return true }, nil, nil)[0]

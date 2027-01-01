@@ -108,7 +108,7 @@ func standingIn(row coord.NodePositions, domain statelog.Domain) statelog.PeerSt
 	at = at.LastPlace()
 	return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
 		Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
-		OpenerStoredAt: at.OpenerStoredAt}
+		OpenerStoredAt: at.OpenerStoredAt, LastRead: at.Unplaced}
 }
 
 // evictedOn reports which of nodes are evicted from one domain's log, by its order alone:

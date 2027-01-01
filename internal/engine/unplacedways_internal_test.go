@@ -524,6 +524,77 @@ func TestWhereADamagedPeerLastStoodStillCounts(t *testing.T) {
 	}
 }
 
+// AN EVICTION STANDS AS ITS PEER'S ROW GOES BAD: it names a checkpoint, which a read's barrier had moved past the last record
+// consumed, and a damaged row says that record alone. So this node goes on past the peer, unless it had read on since.
+//
+// Mutations: hold what the peer last read to the very place named; take any damaged peer for one that read nothing since; say of
+// the row that it can tell where the rows are.
+func TestAnEvictionStandsAsItsPeersRowGoesBad(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	quietRetention(t, e)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	name := running.domain.Name()
+	mustEvict(t, e, "a write", "op-1", "node-x")
+	barrier := barrierOn(t, running)
+	waitUntil(t, 20*time.Second, "the barrier to be consumed", func() bool { return running.runner.Committed().Seq >= barrier })
+	s.publishPositions(t.Context())
+	own, _, err := e.Backends().Fleet.PositionsOf(t.Context(), s.nodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := own.Domains[name]
+	if later.Seq < barrier || later.CheckpointStoredAt.IsZero() || later.Stood.Seq == 0 || later.Stood.Seq >= barrier {
+		t.Fatalf("behind a barrier at %d this node's row is %+v, want its checkpoint there, with its instant, past what it consumed", barrier, later)
+	}
+	later.Generation, later.Stood.Generation = later.Generation+1, later.Stood.Generation+1
+	opener := later
+	opener.Stood.Generation--
+	opener.OpenerSeq, opener.OpenerStoredAt = later.Seq+1, later.CheckpointStoredAt.Add(time.Second)
+	readOn := later.Stood
+	readOn.Seq, readOn.StoredAt = later.Seq+1, later.CheckpointStoredAt.Add(time.Minute)
+	for _, tc := range []struct {
+		node  string
+		named coord.DomainPosition
+		last  coord.StoodIn // as it is damaged
+		gone  bool
+	}{
+		{"node-on-a-barrier", later, later.Stood, true},
+		{"node-with-an-opener-unread", opener, opener.Stood, true},
+		{"node-that-read-on", later, readOn, false}, // the last, since this node refuses over it
+	} {
+		stands := func(when string, at coord.DomainPosition, want bool) {
+			t.Helper()
+			if err := e.Backends().Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: tc.node, At: time.Now().UTC(),
+				Domains: map[string]coord.DomainPosition{name: at}}); err != nil {
+				t.Fatal(err)
+			}
+			s.publishPositions(t.Context())
+			gone, err := s.goneOn(t.Context(), running.domain, running.spec, running.standing(), []string{tc.node}, false)
+			if refused := running.runner.StreamIdentity(); err != nil || gone[tc.node] != want || want && refused != nil {
+				t.Errorf("%s, %s: it's gone: %v (%v), and this node is refused by %v; want it gone: %v", tc.node, when, gone[tc.node], err, refused, want)
+			}
+		}
+		if err := e.Backends().Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: tc.node, At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{name: tc.named}}); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: tc.node, OpID: statelog.NewOpID(time.Now(), tc.node),
+			By: gateOperator, Force: true}); err != nil || !res.Complete() {
+			t.Fatalf("evict %s: %v %+v", tc.node, err, res)
+		}
+		stands("its row as the eviction names it", tc.named, true)
+		damaged := coord.DomainPosition{Unplaced: true, Stood: tc.last}
+		stands("its row damaged", damaged, tc.gone)
+		others, _, err := s.othersOn(t.Context(), running, registerRows{read: []coord.NodePositions{{NodeID: tc.node,
+			Domains: map[string]coord.DomainPosition{name: damaged}}}}, s.nodeID, func(coord.NodePositions) bool { return false })
+		if err != nil || len(others) != 1 || !others[0].Unplaced || !others[0].Evicted {
+			t.Errorf("a reanchor has %s as %+v (%v), want it evicted, and as one that can't say where its rows are", tc.node, others, err)
+		}
+	}
+}
+
 // AN EVICTED NODE WITH A DAMAGED ROW IS REFUSED UNTIL IT HAS ANOTHER NODE'S ROWS, with the flag too, and readmitted as they are there: the
 // way that its refusal names, walked to its end.
 //
