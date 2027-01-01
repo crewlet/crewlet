@@ -2961,11 +2961,18 @@ these rows could read them.
 A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in
 no abandoned generation, is none of these:
-the verb prints that there is nothing to re-anchor.
+the verb prints that there is nothing to re-anchor. Where another node has
+re-anchored the log past this one, it prints that no flag lets a reanchor
+through, and what to do instead.
 The answer names the case and the sequence the checkpoint went to, and,
 with `-discard`, the newest record it discarded, and with `-force`, every node
 whose rows it went past and every record it went on without. It also counts what evicted nodes wrote in the
 generations it skips.
+
+Without `-confirm` it says all that it would ask for. Where `-force` lets it through, that is
+everything that goes with it: each node whose rows it gives up, or whose row in the positions register
+can't be read, and the records that are gone for good. Where no flag does, as
+usually while one of those nodes still runs, it says why, and prints no command.
 
 `-discard` is separate from `-force`: `-force` says the
 fleet cannot be asked who is most caught up, which says nothing about what a
@@ -2996,9 +3003,10 @@ node can evict nobody, and the refusal says so: on a log
 that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
 on one that ends before this node's rows do, on one that begins past them, or on
 one whose trim may take the next record these rows would read. On that last one it
-still evicts a peer of which the log holds an earlier eviction or readmission. [No
-flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-goes-past-a-running-node)
-and holds what this one lacks. The verb never
+still evicts a peer of which the log holds an earlier eviction or readmission. [It
+gives up the rows of a node that still runs](../guides/retention.md#a-running-nodes-rows-are-kept-with-one-exception)
+only where the answer without it says that each way loses something.
+The verb never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
 

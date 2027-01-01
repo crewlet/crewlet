@@ -969,20 +969,15 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 			"case at 7000", code, body)
 	}
 	// AND WHY NONE IS TAKEN HERE while a peer re-anchored another log.
-	node.view.Splitting = "node-b already re-anchored CREWLET_TRACKER_LOG"
-	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["splitting"] != node.view.Splitting {
+	node.view.Barred = "node-b already re-anchored CREWLET_TRACKER_LOG"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["barred"] != node.view.Barred {
 		t.Fatalf("a reanchor that would split the fleet answered %v, want why", body)
 	}
-	// WHAT ONE WOULD GO ON WITHOUT, on a log each node keeps its own copy of.
-	node.view.Lacking, node.view.OwnCopy = "it no longer holds records these rows lack", true
-	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["lacking"] != node.view.Lacking ||
+	// WHAT THE FORCE FLAG GOES PAST, on a log each node keeps its own copy of.
+	node.view.Forcing, node.view.OwnCopy = "it no longer holds records these rows lack", true
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["forcing"] != node.view.Forcing ||
 		body["own_copy"] != true {
 		t.Fatalf("a reanchor that goes on without records answered %v, want why", body)
-	}
-	// AND WHAT ANOTHER NODE HAD READ, whose snapshot comes first.
-	node.view.ReadElsewhere = "node-b had read it up to 112"
-	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["read_elsewhere"] != node.view.ReadElsewhere {
-		t.Fatalf("a reanchor past what another node had read answered %v, want its word", body)
 	}
 	// AND THAT WHAT BUILDS ON THE LOSS GOES WITH IT, before anybody accepts one.
 	node.view.LeavesOut = "Records that build on it may be left out too"

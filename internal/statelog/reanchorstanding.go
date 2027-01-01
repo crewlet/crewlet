@@ -42,7 +42,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		}
 		if !gates.whole && !guard.Force {
 			_, evicts := gates.unplaced[d.NodeID]
-			return says, nil, false, in.lostBeginning(d.NodeID, evicts)
+			return says, nil, false, in.lostBeginning(evicts)
 		}
 		if plan.Opens {
 			says = in.Followed.gatesOf(gates)
@@ -324,11 +324,11 @@ func opens(events []gateEvent, gen uint32, node string) (gateEvent, bool) {
 	return gateEvent{}, false
 }
 
-// lostBeginning is the refusal of a reanchor by node of a log built again that lost its first
-// records: an eviction of node can be among them. These rows never had them, and whoever stands on
-// that log does, but where they followed it into a generation ([ReanchorInputs.Followed]). evicts is
-// whether the log still holds an eviction of node, by a writer nobody can place.
-func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
+// lostBeginning is the refusal of a reanchor that opens a generation on a log without its first records, until its operator says that
+// no other node is left: an eviction of this one can be among them, and a peer may have read more of them. evicts is whether the log
+// still holds an eviction of this node that nobody can place. THE PERMISSION ASKS IT ([ReanchorInputs.forced]), so that it's said
+// before anybody gives a flag; [reanchorStanding] asks again of a log that was trimmed since.
+func (in ReanchorInputs) lostBeginning(evicts bool) error {
 	lost, never, wrote := "", "", ""
 	gone := in.beginning()
 	if in.Followed != nil {
@@ -342,18 +342,45 @@ func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
 		}
 	}
 	holds := fmt.Sprintf("lost its first records%s%s, and an eviction of this node can be "+
-		"among them. If a node that counts there is left, start it, and let this one take its snapshot", never, lost)
+		"among them. If a node that counts there is left, start it%s", never, lost, in.takesOver())
 	if evicts {
 		holds = fmt.Sprintf("holds an eviction of this node, and lost its first records%s, so nobody can tell "+
-			"whether who wrote it was evicted itself. If a node that counts there is left, start it: this one takes its "+
-			"snapshot, and is readmitted there then (`crewlet retention readmit %s -confirm %s`)", lost, node, node)
+			"whether who wrote it was evicted itself. If a node that counts there is left, start it%s. %s",
+			lost, in.takesOver(), in.readmits(in.Node).afterwards())
 	}
 	if in.KeyedTo.IsZero() || in.Followed != nil {
 		holds += ". " + in.putBack() // an empty database, or an older copy
 	}
-	return refuseReanchor("%s %s. `crewlet retention status` says who counts there: every node it lists on that log "+
+	var read []string
+	for _, peer := range slices.Concat(in.untrimmed(), in.readTheTrimmed()) {
+		if !slices.Contains(read, peer.Node) {
+			read = append(read, peer.Node)
+		}
+	}
+	if len(read) > 0 {
+		holds += fmt.Sprintf(". %s had read more of them than this node", words.And(read))
+	}
+	return in.evictedBefore(refuseReanchor("%s %s. `crewlet retention status` says who counts there: every node it lists on that log "+
 		"with anything but `left gen`. If none is left, stop every other node and re-run with the force flag, which "+
-		"gives up what only their rows hold, and what they were told is applied%s", in.Stream, holds, wrote)
+		"gives up what only their rows hold, and what they were told is applied%s", in.Stream, holds, wrote), read...)
+}
+
+// rowsAside is how a node goes on without its own rows, and what that costs: ONE DATABASE HOLDS EVERY LOG.
+const rowsAside = "stop this node, " + MoveAside + " and start it again. That database holds the rows of every log, so this gives up " +
+	"what only this node's rows hold of any of them, its usage days too: keep what you moved until this node serves every log again. " + AsksOnce
+
+// takesOver is how this node goes on with the rows of one that follows the log: by itself, or not over rows of a deleted one. WHAT THE
+// LOG LOST OF ITS OWN ROWS GOES WITH THAT UNASKED once an eviction or a reanchor gave them up, so it's named here. Where nobody did, the
+// node takes no snapshot without them, and its own answer asks.
+func (in ReanchorInputs) takesOver() string {
+	if !in.ofDeletedLog() {
+		gives := ""
+		if in.OwnTail != nil && in.tailLost() && in.TailGivenUp.Made() {
+			gives = fmt.Sprintf(". That gives up %s, as was decided %s, unless that node's rows hold it too", in.OwnTail, in.TailGivenUp.said())
+		}
+		return ", and let this one take its snapshot" + gives
+	}
+	return ". To take its snapshot then, " + rowsAside
 }
 
 // rowsStand refuses a node its own rows hold evicted, with back and alone as [evictedOnLog] has them. A DOMAIN THAT KEEPS NO GATES keeps no

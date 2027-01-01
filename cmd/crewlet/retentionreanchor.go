@@ -48,8 +48,8 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 					"has already re-anchored the stream, or another one, only where the "+
 					"refusal says so (this node can evict nobody there). Otherwise that "+
 					"peer's rows are the fleet's history in the new generation, and this "+
-					"node adopts its snapshot instead. It never goes past a node that "+
-					"still runs and holds what this one lacks")
+					"node adopts its snapshot instead. It gives up the rows of a node that "+
+					"still runs only where the answer without it says that each way loses something")
 			discard = fs.Bool("discard", false,
 				"re-anchor although records are then applied on no node: "+
 					"those a RESTORED log holds that this node's rows do not (written "+
@@ -93,9 +93,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Cursor     uint64                `json:"cursor"`
 		Nothing    string                `json:"nothing_to_reanchor"`
 		Discarding string                `json:"discarding"`
-		Splitting  string                `json:"splitting"`
-		Lacking    string                `json:"lacking"`
-		Elsewhere  string                `json:"read_elsewhere"`
+		Forcing    string                `json:"forcing"`
+		Barred     string                `json:"barred"`
 		LeavesOut  string                `json:"leaves_out"`
 		GivesBack  string                `json:"gives_back"`
 		Evicted    string                `json:"own_eviction"`
@@ -132,18 +131,16 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 				}
 			}
 		}
-		if !status.Case.Valid() {
-			// NOTHING TO CONFIRM: the node would refuse the transition, and
-			// printing a command it would refuse invites running it.
-			fmt.Fprintf(stdout, "There is nothing to re-anchor: %s\n", status.Nothing)
+		if status.Barred != "" {
+			// NO COMMAND that the node would refuse: printing one invites running it. FIRST, since there may be no case either,
+			// and "nothing to re-anchor" would be wrong before a text that says what has to be done.
+			fmt.Fprintf(stdout, "No flag lets this reanchor through: %s\n", status.Barred)
 			besides("\n%s.\n")
-			return errors.New("nothing to re-anchor")
+			return errors.New("no flag lets this reanchor through")
 		}
-		if status.Splitting != "" {
-			// NOR ONE NO FLAG LETS THROUGH.
-			fmt.Fprintf(stdout, "%s\n", status.Splitting)
-			besides("\n%s.\n")
-			return errors.New("another node's rows come first")
+		if !status.Case.Valid() {
+			fmt.Fprintf(stdout, "There is nothing to re-anchor: %s\n", status.Nothing)
+			return errors.New("nothing to re-anchor")
 		}
 		if own := status.Snapshot; own != nil {
 			// BEFORE THE REANCHOR, which gives the numbers of what that snapshot holds out again.
@@ -164,19 +161,12 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			fmt.Fprintf(stdout, "%s\n\n", status.Discarding)
 			flags = " -discard"
 		}
-		if status.Lacking != "" {
-			// AND WHAT IT WOULD GO ON WITHOUT, for the same reason.
-			fmt.Fprintf(stdout, "%s\n\n", status.Lacking)
-			flags += " -force"
-		}
 		run := "Re-run with"
-		if status.Elsewhere != "" {
-			// THE OTHER NODE COMES FIRST, so the command that goes past it is not what to do next.
-			fmt.Fprintf(stdout, "%s\n\n", status.Elsewhere)
-			run = "Only to give that up, re-run with"
-			if status.Lacking == "" {
-				flags += " -force"
-			}
+		if status.Forcing != "" {
+			// AND WHOM IT WOULD GO PAST, for the same reason. What that says to do comes first, so the command is not what to do next.
+			fmt.Fprintf(stdout, "%s\n\n", status.Forcing)
+			flags += " -force"
+			run = "Only if you accept that, re-run with"
 		}
 		besides("%s.\n\n")
 		fmt.Fprintf(stdout, "%s\n\n%s:\n  crewlet retention reanchor "+
