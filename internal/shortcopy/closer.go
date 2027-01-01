@@ -73,14 +73,29 @@ func (c streamCopy) lacks(before, after streamCopy) span {
 	return out
 }
 
-// fewer is a loss that an asking showed of another member's copy, when that one was first seen, and whether it showed again.
+// trails is how much c, this member's own copy, lacks of what other held just after, and after is c counted again after that. What other
+// holds beyond all that c had and all that was written since is lost here, AT LEAST, and with all that c dropped until after, AT MOST.
+func (c streamCopy) trails(other, after streamCopy) span {
+	if c.group != other.group || c.most == 0 || other.least < c.most || other.last < c.last ||
+		c.readers == "" || c.readers != other.readers || c.ends == 0 || c.ends != other.ends {
+		return span{}
+	}
+	held := c.msgs + other.last - c.last
+	out := span{least: other.msgs - min(other.msgs, held), most: other.msgs, at: other.most, ends: other.ends, tells: true}
+	if wrote := c.msgs + after.last - c.last; after.group == c.group && after.ends == c.ends && after.least >= other.most && after.last >= other.last && after.msgs <= wrote {
+		out.most = other.msgs + wrote - after.msgs - min(other.msgs+wrote-after.msgs, held)
+	}
+	return out
+}
+
+// fewer is a loss that an asking showed of a copy, when that one was first seen, and whether it showed again.
 type fewer struct {
 	span
 	since time.Time
 	again bool
 }
 
-// loses takes what an asking said of another member's copy of a mailbox. ONE DECIDES NOTHING: a loss is one that the next asking that
+// loses takes what an asking said of a copy of a mailbox. ONE DECIDES NOTHING: a loss is one that the next asking that
 // can tell shows too, behind another entry of the log, or behind the same one dropsWithin later. IT MAY HAVE SHRUNK, by one letter for
 // each entry between the two at most: what is lost here is read and dropped at the others. It is kept from look to look, since few can
 // tell while mail comes, until the copy is seen to hold everything, or more, or the log ends in another term.
@@ -143,7 +158,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	}
 	delete(r.closer, of)
 	r.rest[of] = now.Add(r.restsFor(of, now))
-	if was := r.fewer[of]; was.again {
+	if was := r.fewer[of]; was.again && of.member != r.self {
 		return verdict{compared: true, missing: was.least, settles: true}, true
 	}
 	if of.member == r.self && l.level*levelIn < l.level+l.short {

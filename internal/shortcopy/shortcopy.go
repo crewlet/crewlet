@@ -64,8 +64,8 @@
 // as many as a whole one. But a drop is an entry of the raft log, as a write is. A copy in
 // doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one entry
 // under the same consumers, and alike, or lacking none by the log ([streamCopy.lacks]).
-// TWICE, half a minute apart. The other may not be in doubt. After a power cut all are, and one is whole that met EVERY other
-// ([record.metEvery]): two that lost different letters can be alike. What was found short
+// TWICE, half a minute apart. The other may not be in doubt. After a power cut all are, and
+// one is whole that met EVERY other ([record.metEvery]): two that lost different letters can be alike. What was found short
 // stays so until such a proof, or until nobody holds a letter of that time
 // ([record.outlived]): where one of those is never read, a wrong find on every copy stands.
 // FEWER LETTERS AT ONE ENTRY PROVE NO LOSS: just after a crash a member may hold some that
@@ -107,18 +107,16 @@
 //
 // # Who acts, and what ends it
 //
-// Only the short leader itself hands over, so a stream has one actor. Each
-// hand-over rests on an own count read after the other's answer came in, or on two
-// looks a second apart that only the one before it told of, and one member gives a
-// stream's lead to the same other member once a minute at most. The
-// other may give it back sooner, and a third has limits of its own. A short member elected again within that
+// Only the short leader itself hands over ([record.handsOver]), so a stream has one
+// actor, and to the same other member once a minute at most. The other may give it back
+// sooner, and a third has limits of its own. A short member elected again within that
 // minute leads until it is over, or until the other one's server starts anew.
 //
 // CONSUMERS go at the first look that finds the copy short, a mailbox's too, where a
 // lead waits a minute, since what one steps over is lost for good. BUT ONLY FOR WHAT IT
 // LACKED BEFORE THE QUESTION, beside a member as far in the log ([verdict.asAsked]): what is
 // read meanwhile looks lost too. As many messages dropped in between hide a lack.
-// Then a closer look decides, on the lead of a stream that is no mailbox as well,
+// Then a closer look decides, on the lead as well, a mailbox's after two askings,
 // but not on a few letters while more than some 0.2 s lie
 // between the counts, at 40 read a second: the first look after that finds them.
 //
@@ -797,7 +795,8 @@ type record struct {
 	closer      map[versus]closeLook
 	rest        map[versus]time.Time
 	closerAsked map[peerID]question
-	// fewer is the loss that the askings of such looks showed last of another member's copy ([record.loses]).
+	// fewer is the loss that the askings of such looks showed last of a copy ([record.loses]). For this member's own it moves the
+	// stream's lead alone ([record.lacksCloser]).
 	fewer map[versus]fewer
 	// readers is who reads each stream by the last word of each member on that, this one's too, and counted what each
 	// one said last of the copies whose place it was asked for ([record.asksPlaces]).
@@ -1133,7 +1132,8 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 // handsOver is the lead of p's stream where it goes to p's member now, for the lack v that is noted as d.
 //
 // WHAT ONE MEMBER HAS DROPPED AND THE OTHER NOT YET LOOKS LOST TOO, and the more a look sees or the
-// more there are, the more of that. So what none found before moves a lead from the second one on.
+// more there are, the more of that. So what none found before moves a lead from the second one on. What a look finds rests on an own
+// count read after the other's answer came in, or on two looks a second apart that only the one before it told of.
 func (r *record) handsOver(p pair, v verdict, d difference, mine, theirs streamCopy, now time.Time) []handOver {
 	more := (v.hidden || r.lagged[p.stream]) && d.known.IsZero()
 	if !mine.leads || (v.settles && !d.stands()) || (more && !d.lasts()) {

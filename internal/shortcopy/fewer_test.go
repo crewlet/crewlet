@@ -333,3 +333,115 @@ func TestACopyInDoubtGetsNoLead(t *testing.T) {
 		t.Errorf("c gets the readers of %v where S is a bucket, want S", got)
 	}
 }
+
+// THE LEAD OF A MAILBOX GOES ONCE TWO ASKINGS SHOWED BY THE LOG THAT THIS MEMBER'S COPY LACKS LETTERS, to a copy in no doubt. Whoever
+// leads is whose state a member that starts takes on, so until then a restart of the whole one costs the letters for good. Where nothing
+// is lost none shows a loss, however much is read while an answer is on its way.
+//
+// Mutation: move it after one asking, or only after a minute; to a copy in doubt; by the count after the answer; or forget no loss once
+// the copy held everything.
+func TestAMailboxesLeadGoesByTheLog(t *testing.T) {
+	t.Parallel()
+	quick, slow, always := 5*time.Millisecond, time.Second, func(int) bool { return true }
+	for name, tc := range map[string]struct {
+		mailbox steadyMail
+		way     time.Duration
+		lost    uint64
+		when    func(asking int) bool
+		crashed bool
+		// want is the asking that moves it, -1 for none of the forty.
+		want int
+	}{
+		"2 letters a second":                      {mailbox: 2, way: quick, lost: 3, when: always, want: 1},
+		"40 a second":                             {mailbox: 40, way: quick, lost: 1, when: always, want: 1},
+		"more lost than read meanwhile":           {mailbox: 40, way: slow, lost: 200, when: always, want: 1},
+		"more read meanwhile than lost":           {mailbox: 40, way: slow, lost: 3, when: always, want: -1},
+		"no mail, and a drop may be on its way":   {mailbox: 0, way: quick, lost: 3, when: always, want: int(dropsWithin / closeEvery)},
+		"once":                                    {mailbox: 40, way: quick, lost: 3, when: func(n int) bool { return n == 7 }, want: -1},
+		"twice, and everything was there between": {mailbox: 40, way: quick, lost: 3, when: func(n int) bool { return n == 7 || n == 9 }, want: -1},
+		"to a copy in doubt":                      {mailbox: 40, way: quick, lost: 3, when: always, crashed: true, want: -1},
+		"nothing lost, 2 a second":                {mailbox: 2, way: slow, when: always, want: -1},
+		"nothing lost, 40 a second":               {mailbox: 40, way: slow, when: always, want: -1},
+	} {
+		r, p, began, got := recordOf("a"), pair{"S", idOf("b")}, time.Now(), -1
+		r.runs[p.member] = run{crashed: tc.crashed, began: began}
+		for n := 0; n < 40 && got < 0; n++ {
+			at, lost := time.Second+time.Duration(n)*closeEvery, uint64(0)
+			if tc.when(n) {
+				lost = tc.lost
+			}
+			mine := with(tc.mailbox.at("a", at+2*tc.way, lost), func(c *streamCopy) { c.leads = true })
+			hand, lacks := r.lacksCloser(p, mine, tc.mailbox.at("a", at, lost), tc.mailbox.at("b", at+tc.way, 0), began.Add(at))
+			if lacks && lost == 0 {
+				t.Errorf("%s: found short at asking %d, and nothing is lost", name, n)
+			}
+			if len(hand) > 0 {
+				got = n
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s: the lead goes at asking %d, want %d", name, got, tc.want)
+		}
+	}
+}
+
+// WHAT THE OTHER HOLDS BEYOND ALL THAT THIS MEMBER'S COPY HAD AND ALL THAT CAME SINCE IS LOST HERE. What was dropped here meanwhile may be
+// lost too. Where the logs can't be held against each other nothing is said, and without a later count only the least.
+//
+// Mutation: leave out any of the conditions, or what was written or dropped meanwhile.
+func TestWhatTheOwnCopyLacksByTheLog(t *testing.T) {
+	t.Parallel()
+	at := func(member string, msgs, first, last, least, most uint64) streamCopy {
+		return with(mail(member, msgs), func(c *streamCopy) { c.first, c.last, c.least, c.most = first, last, least, most })
+	}
+	before, other, after := at("a", 100, 1, 1000, 50, 50), at("b", 105, 1, 1003, 53, 54), at("a", 101, 3, 1005, 58, 58)
+	in := func(c streamCopy, change func(c *streamCopy)) streamCopy { return with(c, change) }
+	least := span{2, 105, 54, 1, true, false}
+	for name, tc := range map[string]struct {
+		before, other, after streamCopy
+		want                 span
+	}{
+		"two, and four dropped here meanwhile":  {before, other, after, span{2, 6, 54, 1, true, false}},
+		"the other dropped more than is lost":   {before, at("b", 102, 1, 1003, 53, 54), after, span{0, 3, 54, 1, true, false}},
+		"nothing, and nothing was dropped here": {before, at("b", 103, 1, 1003, 53, 54), at("a", 105, 1, 1005, 58, 58), span{0, 0, 54, 1, true, false}},
+		"fewer there":                           {before, at("b", 90, 1, 1003, 53, 54), at("a", 105, 1, 1005, 58, 58), span{0, 0, 54, 1, true, false}},
+		"the later count is behind":             {before, other, in(after, func(c *streamCopy) { c.least = 53 }), least},
+		"the later count goes less far":         {before, other, in(after, func(c *streamCopy) { c.last = 1002 }), least},
+		"the later count is of another group":   {before, other, in(after, func(c *streamCopy) { c.group = "S-2" }), least},
+		"the later count's log is another":      {before, other, in(after, func(c *streamCopy) { c.ends = 2 }), least},
+		"filled meanwhile":                      {before, other, in(after, func(c *streamCopy) { c.msgs = 106 }), least},
+		"the other is behind":                   {before, in(other, func(c *streamCopy) { c.least = 49 }), after, span{}},
+		"the other goes less far":               {before, in(other, func(c *streamCopy) { c.last = 999 }), after, span{}},
+		"nobody knows where this one stood":     {in(before, func(c *streamCopy) { c.least, c.most = 0, 0 }), other, after, span{}},
+		"another group":                         {before, in(other, func(c *streamCopy) { c.group = "S-2" }), after, span{}},
+		"a log that ends in another term":       {before, in(other, func(c *streamCopy) { c.ends = 2 }), after, span{}},
+		"nobody knows where the logs end":       {in(before, func(c *streamCopy) { c.ends = 0 }), in(other, func(c *streamCopy) { c.ends = 0 }), after, span{}},
+		"other consumers":                       {before, in(other, func(c *streamCopy) { c.readers = "q" }), after, span{}},
+		"nobody knows the consumers":            {in(before, func(c *streamCopy) { c.readers = "" }), in(other, func(c *streamCopy) { c.readers = "" }), after, span{}},
+	} {
+		if got := tc.before.trails(tc.other, tc.after); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+// WHAT MOVES THE LEAD CALLS THIS MEMBER'S OWN COPY SHORT NOWHERE ELSE: a closer look at it goes by the share of its askings.
+//
+// Mutation: end it by what the log showed, as for another member's.
+func TestTheOwnCopyIsCalledShortByTheShareAlone(t *testing.T) {
+	t.Parallel()
+	r, of, began := recordOf("a"), versus{pair{"S", idOf("a")}, idOf("b")}, time.Now()
+	r.fewer[of] = fewer{span: span{3, 3, 2000, 1, true, false}, since: began, again: true}
+	for d := time.Duration(0); ; d += closeEvery {
+		all, over := r.looksCloser(of, verdict{compared: true, hides: true, level: true}, began.Add(d))
+		if over {
+			if all.missing > 0 {
+				t.Errorf("a copy that every asking finds level is called short of %d", all.missing)
+			}
+			return
+		}
+		if d > 2*closeFor {
+			t.Fatal("the look doesn't end")
+		}
+	}
+}
