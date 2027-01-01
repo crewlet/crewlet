@@ -189,7 +189,7 @@ func TestTheReadmissionOfANodeWhoseEvictionNobodyPlacesIsJudged(t *testing.T) {
 //
 // Mutations: take the force flag for one that helps wherever one is asked for; leave out who runs; leave out what the first answer
 // says; ask for a flag because somebody runs; leave out that one is evicted, or say it of each whose row can't be read; ask about a
-// floor where no number is given out.
+// floor where no number is given out; name somebody in the record of whom nobody was told.
 func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 	t.Parallel()
 	running := func(node string) []statelog.SeenPeer {
@@ -214,6 +214,10 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 			in.RegisterReadable, in.UnreadRows, in.Running = false, []string{"node-x", "node-y"}, running("node-x")
 			in.Others = []statelog.RegisterRow{{Node: "node-x", Unread: true, Evicted: true}, {Node: "node-y", Unread: true}}
 		}, []string{`. "node-x" is evicted, which gives up nothing of what it read since`, `stop "node-x" first and ask again`}},
+		"both whose rows can't be read are evicted, and one runs": {func(in *statelog.ReanchorInputs) {
+			in.RegisterReadable, in.UnreadRows, in.Running = false, []string{"node-x", "node-y"}, running("node-x")
+			in.Others = []statelog.RegisterRow{{Node: "node-x", Unread: true, Evicted: true}, {Node: "node-y", Unread: true, Evicted: true}}
+		}, []string{`. "node-x" and "node-y" are evicted, which gives up nothing of what they read since`}},
 		"who follows the log built again without its beginning runs": {func(in *statelog.ReanchorInputs) {
 			in.FirstSeq, in.Trimmed, in.Running = 50, true, running("node-e")
 			in.Peers = []statelog.PeerStanding{{Live: true, Serves: true, GivenUp: statelog.GivenUp{Node: "node-e", Seq: 60}}}
@@ -253,6 +257,14 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 		guard.Discard, guard.Force = true, tc.says != nil
 		if _, err := statelog.PermitReanchor(in, guard); (err != nil) != (tc.says != nil) {
 			t.Errorf("%s: the reanchor says %v", name, err)
+		}
+		if tc.says != nil {
+			continue
+		}
+		// THE FLAG GIVEN ALL THE SAME, with every node stopped: the record names whom it goes past, and nobody was told of any.
+		guard.Force, in.Running = true, nil
+		if plan, err := statelog.PermitReanchor(in, guard); err != nil || len(plan.GivenUp)+len(plan.Unread) > 0 {
+			t.Errorf("%s: with a flag that nothing asked for, its record gives up %+v and %q (%v)", name, plan.GivenUp, plan.Unread, err)
 		}
 	}
 }
