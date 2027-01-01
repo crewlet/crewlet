@@ -857,10 +857,21 @@ func TestAReadmissionReadsTheRegisterBeforeTheLogs(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	// OF A LOG THAT WAS DELETED IT SAYS NOTHING HERE. Mutation: take any stream's for this one's.
+	// OF A LOG THAT WAS DELETED IT SAYS NOTHING HERE. Mutation: take any stream's for this one's, as a floor or as the trim's word.
 	later(on.runner.StreamCreatedAt().Add(-time.Hour))
 	if _, err := s.Readmissible(t.Context(), away, false); err != nil {
 		t.Fatalf("beside a floor of a later generation of a log that was deleted: %v, want it readmitted", err)
+	}
+	// NOR DOES IT HIDE A LOSS: whoever reports a later generation of THIS log was in one that a restore took, and the flag takes it back.
+	const lost = "node-lost"
+	ahead := coord.NodePositions{NodeID: lost, At: time.Now().UTC(), Domains: maps.Clone(row.Domains)}
+	at := on.runner.Committed()
+	ahead.Domains[on.domain.Name()] = coord.DomainPosition{Generation: at.Generation + 1, Seq: at.Seq, StreamCreatedAt: on.runner.StreamCreatedAt()}
+	if err := n.back.Fleet.PutPositions(t.Context(), ahead); err != nil {
+		t.Fatal(err)
+	}
+	if past, err := s.Readmissible(t.Context(), lost, true); err != nil || len(past) != 1 || !past[0].Lost() {
+		t.Fatalf("beside that floor, a node of a generation that a restore took is judged %+v (%v), want the flag to take it back", past, err)
 	}
 	_, err := s.Readmissible(onRead(t.Context(), func() { later(on.runner.StreamCreatedAt()) }), away, false)
 	var unjudged *ReadmissionUnjudged
