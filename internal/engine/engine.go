@@ -64,6 +64,10 @@ type Company struct {
 	// on ([buildSearchers]), by key; an entry whose harness has none is absent.
 	Searchers map[string]searchRun
 
+	// needs is what each agent seat's work needs of the node it is on, by handle
+	// ([Engine.seatNeeds]). Nil before the epoch is installed.
+	needs map[string]placement.Needs
+
 	// contacts resolves the `${VAR}` contact ids in the prompts' roster
 	// through the chain this epoch was built with (the secret store, then the
 	// handed environment), so a prompt reads an id as notification routing
@@ -322,7 +326,7 @@ func (c *Company) Seats() []placement.Seat {
 		// it vanishing from the placement arithmetic.
 		id, _ := c.Org.AgentIDFor(role)
 		out = append(out, placement.Seat{
-			ID: id, Handle: role.Handle(), Placement: role.Placement})
+			ID: id, Handle: role.Handle(), Placement: role.Placement, Needs: c.needs[role.Handle()]})
 	}
 	// Sorted: the sweep compares its answer across ticks, and the org walk's
 	// order is not promised, so an unsorted list could churn seats.

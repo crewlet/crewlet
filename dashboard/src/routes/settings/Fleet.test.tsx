@@ -292,6 +292,14 @@ describe("whether a node runs the fleet's revision", () => {
     ).toBe("#/company/org/seats/pinned");
   });
 
+  // Mutation: leave the card off the page.
+  test("what a node's machine is missing is said on its own page", async () => {
+    const lacks = [{ kind: "program", name: "codex", seats: ["dev"] }];
+    mount(fleet([node({ id: "only-0", ...runsActive, lacks })]), "only-0");
+    const card = (await screen.findByText("Missing here")).closest<HTMLElement>(".crewlet-card")!;
+    expect(within(card).getByText("codex")).toBeDefined();
+  });
+
   // THE WAY TO BACKUPS WAITS FOR THE PAGE: painted under the loading
   // skeleton, it jumped down the screen when the cards arrived.
   test("the Backups & retention row is drawn with the content, not under the skeleton", async () => {

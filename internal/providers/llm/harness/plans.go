@@ -42,6 +42,12 @@ type Plans struct {
 
 	mu    sync.Mutex
 	plans map[SignInID]*Plan
+
+	// signedIn is, by entry key, the sign-in as it was read when a call on it
+	// last answered ([Provider.signInRead]), until one is refused. Here rather
+	// than on the sign-in's own Plan, which an entry that nothing can be read to
+	// sign in shares with nobody and loses at every apply.
+	signedIn map[string]string
 }
 
 // SignInKeyInfo is the HKDF info the engine derives the sign-in key under
@@ -79,6 +85,29 @@ func FleetPlans(derive func(info string) []byte) *Plans {
 		plans.entryKey = slices.Clone(entry)
 	}
 	return plans
+}
+
+// vouch records that a call of the entry key was answered on the sign-in read
+// as given, and, for "", that one was refused.
+func (r *Plans) vouch(key, read string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if read == "" {
+		delete(r.signedIn, key)
+		return
+	}
+	if r.signedIn == nil {
+		r.signedIn = map[string]string{}
+	}
+	r.signedIn[key] = read
+}
+
+// vouched reports whether the entry key's last answer was on the sign-in read as
+// given, with none refused since.
+func (r *Plans) vouched(key, read string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.signedIn[key] == read
 }
 
 // For is the Plan of the sign-in id names, created on first use. The empty id

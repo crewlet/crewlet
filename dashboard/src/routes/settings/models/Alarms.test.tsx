@@ -215,6 +215,47 @@ test("models sharing one plan pause together as one alarm, naming who waits", ()
   expect(limit[0]!.lead).toContain("They share one plan, so they pause together.");
 });
 
+// WHAT A MODEL RUNS IN IS ITS OWN: of two on one plan each is an alarm, since one may run in a container and the
+// other beside the engine. Nobody is told who it stops by who uses the model, as only some may have no node, and
+// the engine's line, which names them, is under Details.
+//
+// Mutations, each red: one alarm for the plan; every seat of the model counted as stopped; offer a retry, or to
+// move everybody who uses it.
+test("a model that no node can run says so for itself alone, with where it runs to change", () => {
+  const data = company();
+  data.alarms = [
+    {
+      kind: "llm_no_server",
+      detail: "",
+      remedy: "",
+      entries: ["aux", "default"].map((key) => ({
+        key,
+        detail: `no node can run "qa" on ${key}: no container starts on "core-1"`,
+      })),
+    },
+  ];
+  const onFlow = mount(data);
+  expect(callouts().map((c) => c.title)).toEqual([
+    "Agents on the model aux have no node to run on",
+    "Agents on the model default have no node to run on",
+  ]);
+  const { el, lead, button } = callouts()[1]!;
+  expect(lead).toBe(
+    "No node they may run on has all that the model needs, so they wait. Install what is missing on one, " +
+      "and they start within a minute: see what is missing where.",
+  );
+  expect(within(el).getByRole("link").getAttribute("href")).toBe("#/settings/nodes");
+  expect(el.querySelectorAll(".crewlet-callout__action button")).toHaveLength(1);
+  expect(button?.textContent).toBe("Change where it runs");
+  fireEvent.click(button!);
+  expect(onFlow).toHaveBeenCalledWith("edit", "default", { step: "runs" });
+  fireEvent.click(within(el).getByRole("button", { name: "Details" }));
+  expect(el.textContent).toContain(
+    'no node can run "qa" on default: no container starts on "core-1"',
+  );
+  expect(el.textContent).not.toContain("Stops");
+});
+
 test("models on different plans are separate alarms", () => {
   const data = company();
   const aux = data.models.find((m) => m.key === "aux")!;

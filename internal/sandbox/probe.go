@@ -3,10 +3,13 @@ package sandbox
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A CELL PROBE answers "can a box start in this cell on this node, now?" for
@@ -63,6 +66,24 @@ func ProbeDirect(stateDir string, engine EngineID) CellProbe {
 	return CellProbe{Ready: true, Detail: detail}
 }
 
+// DirectPath is PATH as a run in a direct box has it on this machine: what the host's login profile
+// makes of it, and the engine's own behind that ([shellword.LoginPath]). Asked as a box starts its
+// shell, in a home that holds no profile of its own, within [CellProbeBudget].
+func DirectPath(ctx context.Context) (string, error) {
+	nowhere := &directBox{layout: boxLayout{root: os.DevNull}}
+	got, err := runHost(ctx, hostCommand{argv: nowhere.argv(shellword.Login(`printf '%s\n' "$PATH"`)),
+		env: nowhere.childEnv(nil), timeout: CellProbeBudget})
+	said, ready := shellword.LoginSaid(got.Stdout)
+	path, _, whole := strings.Cut(said, "\n")
+	switch {
+	case err != nil || !ready || !whole:
+		return "", fmt.Errorf("sandbox: a login shell on this host did not say its PATH: %s", whyNoAnswer(got, err))
+	case path == "":
+		return "", errors.New("sandbox: a login shell on this host has no PATH")
+	}
+	return path, nil
+}
+
 // unknownEngine is a local cell on a node that cannot read its engine's id.
 func unknownEngine(err error) CellProbe {
 	return CellProbe{Detail: err.Error(),
@@ -83,19 +104,28 @@ func writable(dir string) error {
 	return os.Remove(name)
 }
 
-// ProbeContainer probes the container cell: the runtime the backend would
-// drive, with the variables declared for it ([LocalOptions.RuntimeEnv]), and
-// its daemon's answer to a version read.
-func ProbeContainer(ctx context.Context, runtime string, declared map[string]string, engine EngineID) CellProbe {
+// ProbeContainer probes the container cell: the runtime that boxes of cell, the
+// node's own, are made through, and its daemon's answer to a version read. Where
+// cell is nil, none being built for a cell that no seat's runs reach, it is the
+// runtime one would be built with now, with the variables declared for it
+// ([LocalOptions.RuntimeEnv]).
+func ProbeContainer(ctx context.Context, cell Provider, runtime string, declared map[string]string,
+	engine EngineID) CellProbe {
 	if _, err := engine.id(); err != nil {
 		return unknownEngine(err)
 	}
-	path, err := ResolveContainerRuntime(runtime)
+	cli, err := newContainerCLI(runtime, declared)
+	if built, ok := cell.(*Local); ok {
+		cli, err = built.cli, nil
+	}
+	if err == nil {
+		err = cli.missing()
+	}
 	if err != nil {
 		return CellProbe{Detail: err.Error(),
-			Fix: "Install Docker or Podman on this node and restart the engine: PATH is read at start"}
+			Fix: "Install Docker or Podman on this node, in a directory on the engine's PATH"}
 	}
-	return probeRuntime(ctx, containerCLI{path: path, declared: declared}, CellProbeBudget)
+	return probeRuntime(ctx, cli, CellProbeBudget)
 }
 
 // kubeCell is the kubernetes cell, its homes kept ([KubeHomes]) or not.
@@ -109,7 +139,11 @@ func (k *KubeBoxes) kubeBoxes() *KubeBoxes { return k }
 func ProbeKubernetes(ctx context.Context, p Provider) CellProbe {
 	cell, ok := p.(kubeCell)
 	if !ok {
-		return CellProbe{Detail: "no kubernetes cell is built on this node",
+		why := "no kubernetes cell is built on this node"
+		if none, outside := p.(noCell); outside {
+			why = none.why.Error()
+		}
+		return CellProbe{Detail: why,
 			Fix: "Set providers.sandbox.kubernetes, and run the engine in the cluster it names"}
 	}
 	boxes := cell.kubeBoxes()
@@ -136,9 +170,9 @@ func probeRuntime(ctx context.Context, cli containerCLI, budget time.Duration) C
 	answer := strings.TrimSpace(got.Stdout)
 	switch {
 	case got.ExitCode == exitTimedOut:
-		return CellProbe{Detail: fmt.Sprintf("%s did not answer a version read within %s", cli.path, budget), Fix: fix}
+		return CellProbe{Detail: fmt.Sprintf("%s did not answer a version read within %s", cli.binary(), budget), Fix: fix}
 	case err != nil || got.ExitCode != 0 || answer == "":
-		return CellProbe{Detail: fmt.Sprintf("%s version: %s", cli.path, whyNoAnswer(got, err)), Fix: fix}
+		return CellProbe{Detail: fmt.Sprintf("%s version: %s", cli.binary(), whyNoAnswer(got, err)), Fix: fix}
 	}
 	name := "Docker"
 	if cli.podman() {

@@ -64,7 +64,7 @@ func (l *Local) maker() (boxMaker, error) {
 	}
 	made := boxMaker{Engine: engine, Runtime: l.cli.holder()}
 	if made.Runtime != "" {
-		made.CLI = filepath.Base(l.cli.path)
+		made.CLI = filepath.Base(l.cli.binary())
 	}
 	return made, nil
 }
@@ -132,7 +132,7 @@ func (l *Local) holds(layout boxLayout, made boxMaker, held heldContainers) erro
 		return nil
 	}
 	container := l.containerName(layout.id)
-	if made.Runtime != "" && l.cli.path != "" {
+	if made.Runtime != "" && l.cli.binary() != "" {
 		names, err := held()
 		if err != nil {
 			// ITS WORDS ALONE, as above: a runtime's command that is missing is no

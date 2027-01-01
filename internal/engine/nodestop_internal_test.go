@@ -376,17 +376,20 @@ func TestANodeGoesWithoutTheRolesThatItsRemovalGivesUp(t *testing.T) {
 	}
 }
 
-// WHERE AN AGENT MAY RUN IS READ OF THE NODES THAT TAKE WORK, by the company's placement of it, and
-// apart from whether one of them would start it now.
+// WHERE AN AGENT MAY RUN IS READ OF THE NODES THAT TAKE WORK, by the company's placement of it and by
+// what its work needs, and apart from whether one of them would start it now. One whose model is signed
+// in here alone goes nowhere, and one whose model is signed in nowhere goes to any.
 //
 // Mutation: count this node, or one that drains; leave out one that takes no agents now, or say
-// that it would start one.
+// that it would start one; go by the placement alone; take this node for one with everything.
 func TestWhereElseAnAgentMayRun(t *testing.T) {
 	t.Parallel()
 	drained := isAway("node-d", coord.AwayDrained)
 	drained.Reason = coord.AwayDrain
-	e := besideNodeA(t, nil, []placement.NodeProfile{{ID: "node-b"}, {ID: "node-c", Closed: true}, {ID: "node-d"}}, drained)
-	e.epoch.current.Store(companyFor(t, `
+	codex, here, nowhere := placement.ProgramThing.Named("codex"), placement.SignInThing.Named("here"), placement.SignInThing.Named("nowhere")
+	e := besideNodeA(t, nil, []placement.NodeProfile{{ID: "node-b", Lacks: []placement.Thing{codex, here, nowhere}},
+		{ID: "node-c", Closed: true, Lacks: []placement.Thing{here, nowhere}}, {ID: "node-d"}}, drained)
+	company := companyFor(t, `
 name: Acme
 roles:
   - {name: CEO, handle: ceo}
@@ -394,8 +397,15 @@ roles:
   - {name: There, handle: there, placement: {node: node-b}}
   - {name: Shut, handle: shut, placement: {node: node-c}}
   - {name: Drained, handle: drained, placement: {node: node-d}}
-`))
-	want := map[string]bool{"ceo": true, "there": true, "shut": false}
+  - {name: Coder, handle: coder}
+  - {name: Signed in here, handle: signed}
+  - {name: Signed in nowhere, handle: unsigned}
+`)
+	company.needs = map[string]placement.Needs{"coder": {Runs: []placement.Thing{codex}},
+		"signed": {SignIns: [][]placement.Thing{{here}}}, "unsigned": {SignIns: [][]placement.Thing{{nowhere}}}}
+	e.epoch.current.Store(company)
+	e.lacks.latest.Store(&seatLacks{of: company, lacks: []placement.Thing{nowhere}})
+	want := map[string]bool{"ceo": true, "there": true, "shut": false, "coder": false, "unsigned": true}
 	if got, err := e.seatsElsewhere(t.Context()); err != nil || !maps.Equal(got, want) {
 		t.Errorf("another node may run, and would start: %v (%v), want %v", got, err, want)
 	}
