@@ -20,7 +20,7 @@ import (
 
 // The dead-letter verbs, over `CREWLET_DLQ`: the one stream every
 // subscription's budget writes to, kept by age (`stream.event_retention_hours`)
-// and never by interest (package doc, "Dead letters"). An entry's keeper header
+// and never for a group (package doc, "Dead letters"). An entry's keeper header
 // rides in [letterHeader] and its body is the payload, so a reader that needs
 // only what is kept reads no payload. Every read is the leader's: a listing
 // ([Queue.DeadLettersOn]) of its own copy's headers ([Queue.fromLeader]), the
@@ -33,10 +33,10 @@ import (
 // the stream the keep expects (`Nats-Expected-Stream`).
 const letterHeader = "Crewlet-Dead-Letter"
 
-// letterQuiet is how long a reader of a throwaway consumer (a peek or a
-// [copyRead]) hears nothing from its pull before it asks the consumer about
-// itself ([jsapi.Pulls.Quiet]); a pull the consumer says it is answering, a
-// whole message crossing a link among them, is waited on past it.
+// letterQuiet is how long a [copyRead] hears nothing from its consumer's pull
+// before it asks the consumer about itself ([jsapi.Pulls.Quiet]); a pull the
+// consumer says it is answering, a whole message crossing a link among them, is
+// waited on past it.
 //
 // One second, for internal/objstore/natsobj's quietWait reason: a cluster
 // routinely drops a new consumer's first pull (sent before the reader's member

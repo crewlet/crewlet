@@ -378,6 +378,13 @@ func (c *gatedClaims) ClaimSpend(ctx context.Context, key string, ttl time.Durat
 	return c.Fleet.ClaimSpend(ctx, key, ttl)
 }
 
+func (c *gatedClaims) SpendClaimed(ctx context.Context, key string) (bool, error) {
+	if c.down.Load() {
+		return false, fmt.Errorf("%w: no leader", coord.ErrUnavailable)
+	}
+	return c.Fleet.SpendClaimed(ctx, key)
+}
+
 // oneListener is the Tier A key a one-listener deployment's vendor address
 // is read from.
 const oneListener = "api.external_url"

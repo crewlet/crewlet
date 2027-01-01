@@ -56,6 +56,14 @@ type callerRows struct {
 	// ([endedThrough]), which its own rows may not hold yet, or ever; nil says
 	// nothing.
 	over *endedThrough
+
+	// file is this node's replicated file, which a read and what corrects it are of one
+	// opening of ([corrected]). Nil holds them to none.
+	file statelog.Opened
+
+	// proof is set where what is asked stays ([Engine.provenRows]), so a copy out of
+	// service answers in no data node's place.
+	proof bool
 }
 
 // callerRows is the rows a caller is checked against now, or false on an engine
@@ -73,7 +81,7 @@ func (e *Engine) callerRows(ctx context.Context) (callerRows, bool) {
 	c := e.core.Load()
 	switch {
 	case c != nil && c.iamReader != nil:
-		rows := callerRows{own: c.iamReader, over: &e.endedThrough}
+		rows := callerRows{own: c.iamReader, over: &e.endedThrough, file: e.domainEstate()}
 		if e.identityOut(ctx) {
 			rows.peers = e.router
 			if _, open := iam.OpenConnection(ctx); open {
@@ -148,6 +156,36 @@ func throughPeer[T any](ctx context.Context, rows callerRows, from iamdomain.Thr
 	return ask(bounded, rows.peers.Callers(notBefore))
 }
 
+// corrected is read's answer off this node's own rows, with what was ended through another node
+// and they don't hold ([endedThrough.before]), out being whether their copy is out of service.
+//
+// WHERE THE ROWS STAND AND WHAT THEY SAY ARE OF ONE FILE: a snapshot put in place between the two
+// can end before an ending that the last file held. So an ending is dropped once the read is over,
+// and a file replaced under it has all of it asked again.
+func corrected[T any](r callerRows, out bool, read func(over endedView) (T, error)) (T, error) {
+	var (
+		answer  T
+		reached iamdomain.Through
+	)
+	ask := func() (err error) {
+		if !out {
+			reached = r.own.Through()
+		}
+		answer, err = read(r.over.before(r.own, out))
+		return err
+	}
+	var err error
+	if r.file == nil {
+		err = ask()
+	} else {
+		err = statelog.WholeOnOneFile(r.file, ask)
+	}
+	if err == nil && !out {
+		r.over.forget(reached)
+	}
+	return answer, err
+}
+
 // peerCheckBudget bounds one check of a caller through other data nodes.
 // SIX SECONDS, two whole [estate.CallerAttempt]: one on a peer that has gone
 // silent, which the router then asks last, and one on the next. A request
@@ -192,7 +230,7 @@ func orOwn[T any](ctx context.Context, rows callerRows, key any, what string,
 	if err == nil {
 		return answer, nil
 	}
-	if rows.own == nil {
+	if rows.own == nil || rows.proof {
 		return none, fmt.Errorf("engine: ask a data node for %s: %w", what, err)
 	}
 	mine, ownErr := own(ctx, true)
@@ -228,11 +266,13 @@ func (r callerRows) session(ctx context.Context, lineage, person string) (sessio
 			return peer.Session(ctx, lineage, person)
 		},
 		func(ctx context.Context, out bool) (session.Identity, error) {
-			over := r.over.before(r.own, out)
-			identity, err := r.own.Resolve(ctx, lineage, person)
-			if err == nil {
-				err = over.session(lineage, person, &identity)
-			}
+			identity, err := corrected(r, out, func(over endedView) (session.Identity, error) {
+				identity, err := r.own.Resolve(ctx, lineage, person)
+				if err == nil {
+					err = over.session(lineage, person, &identity)
+				}
+				return identity, err
+			})
 			if err != nil {
 				return session.Identity{}, err
 			}
@@ -267,15 +307,16 @@ func (r callerRows) standing(ctx context.Context, lineage string, end uint64) (
 			return held, nil
 		},
 		func(ctx context.Context, out bool) (iamdomain.HeldSession, error) {
-			over := r.over.before(r.own, out)
-			held, err := r.own.SessionStanding(ctx, lineage, end)
-			if err == nil && out && held.Owner == "" {
-				return iamdomain.HeldSession{}, errAbsentWhileOut
-			}
-			if err == nil {
-				err = over.standing(ctx, r.own, lineage, &held)
-			}
-			return held, err
+			return corrected(r, out, func(over endedView) (iamdomain.HeldSession, error) {
+				held, err := r.own.SessionStanding(ctx, lineage, end)
+				if err == nil && out && held.Owner == "" {
+					return iamdomain.HeldSession{}, errAbsentWhileOut
+				}
+				if err == nil {
+					err = over.standing(ctx, r.own, lineage, &held)
+				}
+				return held, err
+			})
 		})
 }
 
@@ -294,14 +335,16 @@ func (r callerRows) machineToken(ctx context.Context, presented credential.Token
 		func(ctx context.Context, out bool) (credential.TokenRow, error) {
 			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
 			defer cancel()
-			over := r.over.before(r.own, out)
-			row, err := r.own.MachineToken(bounded, presented.ID)
-			if err == nil && out && (!row.Found || !row.Owner.Found) {
-				return credential.TokenRow{}, errAbsentWhileOut
-			}
-			if err == nil {
-				err = over.token(presented.ID, &row)
-			}
+			row, err := corrected(r, out, func(over endedView) (credential.TokenRow, error) {
+				row, err := r.own.MachineToken(bounded, presented.ID)
+				if err == nil && out && (!row.Found || !row.Owner.Found) {
+					err = errAbsentWhileOut
+				}
+				if err == nil {
+					err = over.token(presented.ID, &row)
+				}
+				return row, err
+			})
 			if err != nil {
 				return credential.TokenRow{}, err
 			}
@@ -346,12 +389,13 @@ func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
 		func(ctx context.Context, out bool) (vouchedBinding, error) {
 			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
 			defer cancel()
-			over := r.over.before(r.own, out)
-			row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
-			if err == nil {
-				row, err = over.binding(row)
-			}
-			return vouchedBinding{row: row, vouch: vouch}, err
+			return corrected(r, out, func(over endedView) (vouchedBinding, error) {
+				row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
+				if err == nil {
+					row, err = over.binding(row)
+				}
+				return vouchedBinding{row: row, vouch: vouch}, err
+			})
 		})
 	return bound.row, bound.vouch, err
 }
@@ -380,16 +424,17 @@ func (r callerRows) serviceAccount(ctx context.Context, login string) (
 		func(ctx context.Context, out bool) (vouchedAccount, error) {
 			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
 			defer cancel()
-			over := r.over.before(r.own, out)
-			row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
-			switch {
-			case err != nil:
-				return vouchedAccount{}, err
-			case out && row.ID == "":
-				return vouchedAccount{}, errAbsentWhileOut
-			}
-			row, err = over.binding(row)
-			return vouchedAccount{account: iamdomain.ServiceAccountOf(row), vouch: vouch}, err
+			return corrected(r, out, func(over endedView) (vouchedAccount, error) {
+				row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
+				switch {
+				case err != nil:
+					return vouchedAccount{}, err
+				case out && row.ID == "":
+					return vouchedAccount{}, errAbsentWhileOut
+				}
+				row, err = over.binding(row)
+				return vouchedAccount{account: iamdomain.ServiceAccountOf(row), vouch: vouch}, err
+			})
 		})
 	return held.account, held.vouch, err
 }
@@ -426,21 +471,22 @@ func (r callerRows) requester(ctx context.Context, router *estate.Router, seat s
 		func(ctx context.Context, _ bool) (heldSeat, error) {
 			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
 			defer cancel()
-			over := r.over.before(r.own, true)
-			requester, held, err := r.own.Requester(bounded, seat)
-			switch {
-			case err != nil:
-				return heldSeat{}, err
-			case !held:
-				return heldSeat{}, errAbsentWhileOut
-			}
-			if err = vouchedFor(requester.Vouch, "seat "+seat); err != nil {
-				return heldSeat{}, err
-			}
-			if err = over.requester(&requester); err != nil {
-				return heldSeat{}, err
-			}
-			return heldSeat{requester: requester, held: true}, nil
+			return corrected(r, true, func(over endedView) (heldSeat, error) {
+				requester, held, err := r.own.Requester(bounded, seat)
+				switch {
+				case err != nil:
+					return heldSeat{}, err
+				case !held:
+					return heldSeat{}, errAbsentWhileOut
+				}
+				if err = vouchedFor(requester.Vouch, "seat "+seat); err != nil {
+					return heldSeat{}, err
+				}
+				if err = over.requester(&requester); err != nil {
+					return heldSeat{}, err
+				}
+				return heldSeat{requester: requester, held: true}, nil
+			})
 		})
 	return found.requester, found.held, err
 }

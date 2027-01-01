@@ -6,7 +6,7 @@ import (
 
 // ---- the published trim floors ------------------------------------------ //
 
-// putFloor publishes one domain's floor as a trim tick would.
+// putFloor publishes one domain's floor over whatever stands there.
 func (h *fleetHarness) putFloor(domain string, generation uint32, floor uint64) coord.TrimFloor {
 	h.t.Helper()
 	row := coord.TrimFloor{
@@ -14,10 +14,21 @@ func (h *fleetHarness) putFloor(domain string, generation uint32, floor uint64) 
 		Terms: []coord.TrimTerm{{Name: "applied", Seq: floor, Known: true}},
 		At:    h.now(), By: "node-a",
 	}
-	if err := h.f.PutFloor(h.ctx, row); err != nil {
-		h.t.Fatalf("PutFloor(%s): %v", domain, err)
+	if err := SetFloor(h.ctx, h.f, row); err != nil {
+		h.t.Fatalf("SetFloor(%s): %v", domain, err)
 	}
 	return row
+}
+
+// putFloorAt writes a floor over the row read at version, and says whether it was written.
+func (h *fleetHarness) putFloorAt(domain string, version, floor uint64) bool {
+	h.t.Helper()
+	written, err := h.f.PutFloor(h.ctx, coord.TrimFloor{Domain: domain, Generation: 1, TrimTo: floor, Floor: floor,
+		At: h.now(), By: "node-a", Version: version})
+	if err != nil {
+		h.t.Fatalf("PutFloor(%s) at version %d: %v", domain, version, err)
+	}
+	return written
 }
 
 // floorOf reads one domain's floor, failing the case on a store that did not
@@ -119,6 +130,37 @@ var floorCases = []fleetCase{{
 		if !found || again.Terms[0].Name != "applied" {
 			h.t.Fatalf("a caller's edit of the terms it read reached the store: %+v",
 				again.Terms)
+		}
+	},
+}, {
+	// THE TRIM'S DUTY CAN PASS ON WHILE A TICK RUNS, and the next holder's row says
+	// what it removed. The late tick read an older row, or none, and must not hide that.
+	name: "a floor is written only over the row that was read",
+	fn: func(h *fleetHarness) {
+		if h.putFloorAt("tracker", 7, 40) {
+			h.t.Fatal("a floor was written over a row that is not there")
+		}
+		if !h.putFloorAt("tracker", 0, 40) {
+			h.t.Fatal("the first floor was refused, with none there")
+		}
+		read, _ := h.floorOf("tracker")
+		if read.Version == 0 {
+			h.t.Fatal("a floor was read without its version, which is what \"none there\" reads as")
+		}
+		h.putFloor("pages", 1, 5)
+		if again, _ := h.floorOf("tracker"); again.Version != read.Version {
+			h.t.Fatalf("another domain's floor moved this one's version from %d to %d", read.Version, again.Version)
+		}
+		if !h.putFloorAt("tracker", read.Version, 90) {
+			h.t.Fatal("a floor was refused over the row that was read")
+		}
+		for what, version := range map[string]uint64{"the row before": read.Version, "none": 0} {
+			if h.putFloorAt("tracker", version, 40) {
+				h.t.Errorf("whoever read %s wrote over the row that came since", what)
+			}
+		}
+		if row, _ := h.floorOf("tracker"); row.Floor != 90 {
+			h.t.Fatalf("Floor(tracker) = %d, want the 90 that stood", row.Floor)
 		}
 	},
 }}

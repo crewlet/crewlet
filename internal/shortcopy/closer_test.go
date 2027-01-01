@@ -773,7 +773,7 @@ func TestARegularAnswerHoldsUpNoCloserOne(t *testing.T) {
 
 // SUCH A LOOK GOES ON BY ITSELF where nobody asks: the member puts the question again until it is over, to the one member
 // that it is for, and only once the last one is answered. It takes the answers for that alone: they are no answers to
-// whoever asks just then, and move no stream's lead and no alarm.
+// whoever asks just then, and move no mailbox's lead and no alarm.
 //
 // Mutation: put it once, to everyone, or before the last one is answered; go by an answer alone for what it doesn't tell,
 // the stream's settings and whether the copy is written; count what its next start answers; or judge by them as by the
@@ -913,7 +913,8 @@ func TestALookEndsWhereNothingIsInDoubtAnyMore(t *testing.T) {
 
 // A LOOK THAT WAITS FOR TWO COPIES TO BE LEVEL COMES TO ITS END ALSO WHILE THIS MEMBER'S OWN IS IN DOUBT, after a clean start or once it was
 // cut off, and none may go on for that: the next one rests. With nobody asking on it would be given up, and the
-// stream's set stay in doubt for nothing. The one that lacks something is known then as well.
+// stream's set stay in doubt for nothing. The one that lacks something is known then as well, once
+// they differ behind a second entry.
 //
 // Mutation: ask on for a copy in no doubt alone; or have the rest end it.
 func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
@@ -945,7 +946,15 @@ func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
 					t.Fatalf("%s: two copies that differ by three letters begin no look", name)
 				}
 				w := &Watch{record: r, closer: make(chan struct{}, 1)}
-				for i, theirs := range []streamCopy{atWork(mail("b", 988)), atWork(mail("b", 989)), mail("b", 990-lacks)} {
+				answers := []streamCopy{atWork(mail("b", 988)), atWork(mail("b", 989)), mail("b", 990-lacks)}
+				on := func(c *streamCopy) { c.place.index++ }
+				if lacks > 0 { // It takes another entry that both are counted behind.
+					answers = append(answers, with(mail("b", 990-lacks), on))
+				}
+				for i, theirs := range answers {
+					if i == 3 {
+						own = copies(with(mine, on), false)
+					}
 					at := noon.Add(time.Duration(i+1) * closeEvery)
 					if !r.looksAt(b, at) || !slices.Equal(r.asksAbout(b, at), []string{"S"}) {
 						t.Errorf("%s: before answer %d nobody asks b on about the mailbox", name, i+1)
@@ -955,7 +964,7 @@ func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
 				}
 				_, waiting := r.parted[p]
 				if _, strayed := r.strayed["S"]; waiting || strayed != (lacks > 0) {
-					t.Errorf("%s: with both behind one entry it waits still: %t; one is known to lack something: %t", name, waiting, strayed)
+					t.Errorf("%s: with both counted behind the same entries it waits still: %t; one is known to lack something: %t", name, waiting, strayed)
 				}
 			}
 		}

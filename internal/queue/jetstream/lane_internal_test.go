@@ -11,9 +11,9 @@ import (
 
 // A MAILBOX WHOSE LANE IS GONE IS LISTED AS PARTIAL, AND ENSURING IT REPAIRS IT.
 //
-// Under interest retention a priority event published to a lane no consumer
-// covers is dropped silently, so a seat whose lane consumer was deleted would
-// lose every message a person sent it. A node's mailbox pass learns it from
+// A priority event published to a lane no consumer covers is handed to nobody, so
+// a seat whose lane consumer was deleted would work no message that a person
+// sent it. A node's mailbox pass learns it from
 // the listing and calls EnsureSubscription; both halves are held here because
 // the conformance suite cannot remove one consumer without the backend's own
 // client.

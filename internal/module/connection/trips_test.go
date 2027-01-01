@@ -109,8 +109,11 @@ func (w *approvals) trip(name string, roles ...string) (*connection.Connection, 
 func (w *approvals) back(name string, query url.Values) (connection.Landed, error) {
 	w.t.Helper()
 	c, reads, t := w.trip(name, robotAda)
-	return c.CameBack(w.t.Context(), reads, w.sealed, t, query)
+	return c.CameBack(w.t.Context(), reads, w.sealed, t, query, signedIn)
 }
+
+// signedIn is whoever set out, who is still let in.
+func signedIn(context.Context) error { return nil }
 
 // after is the sync that follows a trip.
 func (w *approvals) after(landed connection.Landed) {
@@ -265,6 +268,101 @@ func TestATripThatIsRefusedLeavesWhatStood(t *testing.T) {
 	}
 }
 
+// WHAT ANOTHER HAS SEALED SINCE STAYS as a trip is refused: two people may be at the vendor for
+// one agent, and what the other one brought is no part of this trip. Of two values that a trip
+// brings under one name neither is left.
+//
+// Mutations: put back what stood there first whatever stands there now; put back in the order
+// they were sealed in.
+func TestARefusedTripLeavesWhatAnotherHasSealedSince(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		brings, after int // how many it brings, and after which the other one lands, 0 for never
+		want          string
+	}{
+		"after the one":   {1, 1, "the-other's"},
+		"between the two": {2, 1, "the-other's"},
+		"after both":      {2, 2, "the-other's"},
+		"never":           {2, 0, "the-one-before"},
+	} {
+		w := newApprovals(t)
+		if err := w.sealed.Record(t.Context(), robotToken, "the-one-before"); err != nil {
+			t.Fatal(err)
+		}
+		w.robots = append(w.robots, &robot{ID: "rob-8", For: "bob"})
+		w.program["trip_back"] = func(ctx context.Context, q asktest.Question) (any, error) {
+			for i := range c.brings {
+				if _, err := w.lands(ctx, q); err != nil {
+					return nil, err
+				}
+				if i+1 == c.after {
+					if err := w.sealed.Record(ctx, robotToken, "the-other's"); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return &ask.TripBackAnswer{Refused: &ask.Refused{Said: "That is Bob's robot"}}, nil
+		}
+		_, err := w.back("create", url.Values{"robot": {"rob-8"}})
+		if held, _ := w.sealed.Held(robotToken); held != c.want {
+			t.Errorf("%s: sealed is %q, want %q", name, held, c.want)
+		}
+		if _, refused := seataccess.RefusalOf(err); !refused {
+			t.Errorf("%s: the trip ends with %v", name, err)
+		}
+	}
+}
+
+// WHOEVER IS SIGNED OUT WHILE THE PROGRAM IS AT WORK LEAVES NOTHING BEHIND, neither what it
+// brings then nor what it had brought before, and the same where nobody can tell whether they
+// are. What stood stands again, and the program's own word on the trip counts for nothing.
+//
+// Mutations: ask nothing; ask once, before the first; leave what was kept until then; take the
+// program's word for it.
+func TestATripKeepsNothingOnceWhoeverSetOutIsSignedOut(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		keeps int // how many of the two it brings are kept before they are out
+		says  error
+	}{
+		"before the first":     {0, errors.New("their session has ended")},
+		"between the two":      {1, errors.New("their session has ended")},
+		"nobody can tell then": {1, errors.New("nobody can tell")},
+		"never":                {keeps: 2},
+	} {
+		w := newApprovals(t)
+		if err := w.sealed.Record(t.Context(), robotToken, "the-one-before"); err != nil {
+			t.Fatal(err)
+		}
+		w.robots = append(w.robots, &robot{ID: "rob-7", For: "ada"})
+		w.program["trip_back"] = func(ctx context.Context, q asktest.Question) (any, error) {
+			for range 2 {
+				if _, err := q.Post(ctx, "https://api.robots.example.com/v1/robots/rob-7/tokens", "company", map[string]any{},
+					map[string]string{"agent.token": "token"}); err != nil {
+					return nil, err
+				}
+			}
+			return &ask.TripBackAnswer{Then: "approve"}, nil
+		}
+		asked := 0
+		at, reads, trip := w.trip("create", robotAda)
+		landed, err := at.CameBack(t.Context(), reads, w.sealed, trip, nil, func(context.Context) error {
+			if asked++; asked > c.keeps {
+				return c.says
+			}
+			return nil
+		})
+		held, _ := w.sealed.Held(robotToken)
+		refusal, refused := seataccess.RefusalOf(err)
+		switch {
+		case c.says == nil && (err != nil || landed != connection.Landed{Then: "approve", Brought: true} || held != "secret-of-tok-2" || asked != 2):
+			t.Errorf("%s: they land with %+v and %v, sealed is %q, asked %d times", name, landed, err, held, asked)
+		case c.says != nil && (!refused || refusal.Said != c.says.Error() || landed != connection.Landed{} || held != "the-one-before"):
+			t.Errorf("%s: they land with %+v and %v, and sealed is %q", name, landed, err, held)
+		}
+	}
+}
+
 // A TRIP MAY FIND WHAT IS THE COMPANY'S TOO, such as who owns the account there. That is
 // sealed as the company's, and it isn't what the agent signs in with. A refusal takes it back
 // as it does the agent's.
@@ -351,7 +449,7 @@ func TestTheEngineReadsWhatATripBroughtOnceItIsSettled(t *testing.T) {
 			return answer, nil
 		}
 		at, reads, trip := w.trip("create", robotAda)
-		_, err := at.CameBack(t.Context(), reads, seal, trip, url.Values{"robot": {"rob-8"}})
+		_, err := at.CameBack(t.Context(), reads, seal, trip, url.Values{"robot": {"rob-8"}}, signedIn)
 		if !slices.Equal(seal.read, c.read) {
 			t.Errorf("%s: the engine reads %q, want %q", name, seal.read, c.read)
 		}
@@ -482,7 +580,7 @@ func TestATripNeedsWhatRunsTheProgram(t *testing.T) {
 	if _, err := c.SetOut(t.Context(), connection.Reads{}, trip, tripState); err == nil {
 		t.Error("somebody set out with nothing that runs the program")
 	}
-	if _, err := c.CameBack(t.Context(), connection.Reads{}, w.sealed, trip, url.Values{}); err == nil {
+	if _, err := c.CameBack(t.Context(), connection.Reads{}, w.sealed, trip, url.Values{}, signedIn); err == nil {
 		t.Error("somebody came back with nothing that runs the program")
 	}
 	w.program["trip"] = func(context.Context, asktest.Question) (any, error) {

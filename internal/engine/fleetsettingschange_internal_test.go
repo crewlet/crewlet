@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/auth/authtest"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
@@ -461,6 +465,9 @@ func (q *listedQueue) FleetStreams(context.Context) ([]jetstream.FleetStream, er
 type settingsStore struct {
 	*memoryFleet
 	unread, stateUnread, statusUnread, lost, unanswered bool
+
+	// asked is what happens as the nodes' word is read, nil for nothing.
+	asked func()
 }
 
 func (s *settingsStore) FleetSettings(ctx context.Context) (coord.FleetSettings, bool, error) {
@@ -478,6 +485,9 @@ func (s *settingsStore) FleetSettingsState(ctx context.Context) (coord.FleetSett
 }
 
 func (s *settingsStore) NodeStatusRecords(ctx context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error) {
+	if s.asked != nil {
+		s.asked()
+	}
 	if s.statusUnread {
 		return nil, errStoreDown
 	}
@@ -492,6 +502,77 @@ func (s *settingsStore) SetFleetSettings(ctx context.Context, set coord.FleetSet
 		return coord.FleetSettings{}, false, errStoreDown
 	}
 	return s.memoryFleet.SetFleetSettings(ctx, set)
+}
+
+// looked is a fleet in which something happens as somebody looks up where the files are.
+type looked struct {
+	sharedFleet
+	as func()
+}
+
+func (l looked) ObjectBackends(ctx context.Context) (coord.ObjectBackends, bool, error) {
+	defer l.as()
+	return l.sharedFleet.ObjectBackends(ctx)
+}
+
+// WHAT THE WHOLE FLEET HAS IS CHANGED ONLY FOR WHOEVER IS STILL SIGNED IN once its nodes have had their say, which takes seconds
+// where they try another bucket. For anybody else neither a setting nor where the files are is written, and that they were
+// signed out and that nobody can tell are two things. The CONTROL is one who stays.
+//
+// Mutations: ask nothing before the settings are written, or before a store is given up; take what nobody can tell for signed
+// out; ask in the time of a request whose sender has left.
+func TestTheFleetIsChangedOnlyForWhoeverIsStillSignedIn(t *testing.T) {
+	t.Parallel()
+	boot, acme := testBootstrap(t), bucketNamed("acme")
+	for name, made := range map[string]func(meanwhile func()) (change func(context.Context) error, changed func() bool){
+		"a setting": func(meanwhile func()) (func(context.Context) error, func() bool) {
+			fleet, e := serversOf(t, []string{"node-a"})
+			e.backends.Fleet = &settingsStore{memoryFleet: fleet.record, asked: meanwhile}
+			return func(ctx context.Context) error {
+				_, err := e.FleetSettings().Change(ctx, fleetAsks(`{"stream":{"replicas":1}}`))
+				return err
+			}, func() bool { version, _, _ := fleet.kept(t); return version != 0 }
+		},
+		"a store given up": func(meanwhile func()) (func(context.Context) error, func() bool) {
+			f := newFilesFleet(&boot, onBroker, acme)
+			recordFiles(t, f.records, inStores(t, onBroker, acme))
+			e := f.engine(t, "node-a", nil)
+			e.backends.Fleet = looked{f.records, meanwhile}
+			return func(ctx context.Context) error {
+				_, err := e.FleetSettings().GiveUp(ctx, acme.Identity(), false)
+				return err
+			}, func() bool { at, _ := f.at(t); return at.Also[0].GivenUp }
+		},
+	} {
+		for state, now := range map[string]struct {
+			is          func(*authtest.Person)
+			out, unsure bool
+		}{
+			"signed out":      {is: (*authtest.Person).SignOut, out: true},
+			"nobody can tell": {is: (*authtest.Person).LoseSight, unsure: true},
+			"still signed in": {is: func(*authtest.Person) {}},
+			"not waiting":     {}, // their client has left, which ends no change
+		} {
+			person := authtest.SignIn(t)
+			sent, leave := context.WithCancel(t.Context())
+			change, changed := made(func() {
+				if now.is == nil {
+					leave()
+				} else {
+					now.is(person)
+				}
+			})
+			err := errors.New("nobody was let in")
+			person.Through(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				err = change(context.WithoutCancel(r.Context()))
+			})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(sent, http.MethodPost, "/fleet/settings", nil))
+			leave()
+			ended, is := errors.AsType[*auth.Ended](err)
+			if (err != nil) != (now.out || now.unsure) || is != (err != nil) || is && (ended.Refusal != nil) != now.out || changed() != (err == nil) {
+				t.Errorf("%s, %s by then: it ends with %v, and changed = %t", name, state, err, changed())
+			}
+		}
+	}
 }
 
 // WHAT COULDN'T BE READ, WHAT SOMEBODY ELSE CHANGED MEANWHILE AND WHAT NOBODY ANSWERED ARE THREE THINGS: the first two

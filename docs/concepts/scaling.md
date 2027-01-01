@@ -630,13 +630,12 @@ in [Coordination](coordination.md).
 
 The stream carries the other half: one durable consumer per seat inbox, plus one
 for its priority lane, attached only by the node holding the seat's lease. That
-consumer **is** the mailbox: it holds an unowned seat's mail until somebody
-claims it, created with no inactivity threshold so nothing reaps it between
-owners. It must exist *before* anything publishes: the agent and notification
-streams keep a message only while some durable consumer that has not acked it
-exists, so a subject no consumer covers drops what is published to it. Hence
-every wake goes through the node's wake queue and is refused rather than
-published while its mailbox is not confirmed. See
+consumer **is** the mailbox: it remembers how far the seat got, whoever owns it,
+created with no inactivity threshold so nothing reaps it between owners. The
+mail itself is the stream's, which keeps each letter until the consumer has
+acked it, also one sent before the consumer exists. Every wake goes through the
+node's wake queue, which makes a missing mailbox first and refuses the wake
+where it can't. See
 [a seat's mailbox](event-system.md#a-seats-mailbox-exists-before-the-seat-is-running)
 and [the fleet guide](../guides/fleet.md#what-a-fleet-needs).
 

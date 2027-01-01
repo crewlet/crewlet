@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -71,56 +70,29 @@ func routed(handle, body string, meta map[string]string) notify.Routed {
 	}
 }
 
-// inbox collects what lands on a seat's inbox topic.
+// wokenBy waits until handle has started a turn on want of the wakes in its inbox, and
+// returns every one it has, oldest first. AT LEAST want, read the moment the last of them
+// starts: a case that means EXACTLY says so with [onlyWakes].
 //
-// THE ENVELOPES TOO, not only the decoded payloads. The broker partitions a
-// seat's inbox on the envelope's own bag (see notify.Stamp / notify.KeyOf),
-// and the metadata copy inside the payload is what a PROMPT renders from — so
-// a partition-key assertion made against the payload copy cannot fail for
-// the bug it describes, which is the key never reaching the envelope at all.
-type inbox struct {
-	mu        sync.Mutex
-	seen      []*types.ExternalNotification
-	envelopes []*events.Event
-}
-
-func watchInbox(t *testing.T, n *node, handle string) *inbox {
+// BY THE TURN, since a mailbox has one group and the seat's own is reading this one: a
+// turn on a wake is what shows that it came out of the seat's inbox.
+func wokenBy(t *testing.T, n *node, handle string, want int) []*events.Event {
 	t.Helper()
-	box := &inbox{}
-	err := n.engine.Backends().Queue.Subscribe(t.Context(),
-		seatInbox(t, n, handle), "e2e-inbox-"+handle,
-		func(_ context.Context, ev *events.Event) queue.Result {
-			if got, ok := events.DataAs[*types.ExternalNotification](ev); ok {
-				box.mu.Lock()
-				box.seen = append(box.seen, got)
-				box.envelopes = append(box.envelopes, ev)
-				box.mu.Unlock()
-			}
-			return queue.Ack()
+	var on []*events.Event
+	waitFor(t, fmt.Sprintf("%s to start a turn on %d wake(s)", handle, want), func() bool {
+		started := map[string]bool{}
+		for _, turn := range storedAs[*types.AgentTurnStarted](t, n, store.ListQuery{
+			FloorAt: time.Now(), Type: types.AgentTurnStarted{}.EventType(), Limit: storedLimit,
+		}) {
+			started[turn.Trigger.ID] = started[turn.Trigger.ID] || turn.AgentHandle == handle
+		}
+		on = slices.DeleteFunc(wakesFor(t, n, handle), func(wake *events.Event) bool {
+			return !started[wake.ID.String()]
 		})
-	if err != nil {
-		t.Fatalf("watch %s inbox: %v", handle, err)
-	}
-	return box
-}
-
-// settled waits for want wakes to reach the inbox, and returns every one that
-// has. ON THE SUITE'S ONE BUDGET ([waitBudget]): it had five seconds of its
-// own, which is the wait that fails first on a loaded runner, and a suite with
-// two disagreeing timeouts fails in whichever place holds the smaller one.
-//
-// AT LEAST want, read the moment the last of them arrives, so it cannot see a
-// wake beyond them: a case that means EXACTLY says so with [onlyWakes].
-func (b *inbox) settled(t *testing.T, want int) []*types.ExternalNotification {
-	t.Helper()
-	waitFor(t, fmt.Sprintf("%d wake(s) on the seat's inbox", want), func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return len(b.seen) >= want
-	})
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]*types.ExternalNotification(nil), b.seen...)
+		return len(on) >= want
+	}, func() string { return "published for it: " + describeWakes(wakesFor(t, n, handle)) })
+	slices.Reverse(on)
+	return on
 }
 
 // storedLimit is the most rows one of these listings reads: far above the few
@@ -129,16 +101,16 @@ func (b *inbox) settled(t *testing.T, want int) []*types.ExternalNotification {
 // happened.
 const storedLimit = 500
 
-// storedAs is every event this node's store holds that q selects, decoded as
-// P — the whole envelope read back by id, since a listing carries no payload.
-func storedAs[P events.Payload](t *testing.T, n *node, q store.ListQuery) []P {
+// stored is every event this node's store holds that q selects, newest first, each as
+// the broker was handed it: read back by id, since a listing carries no payload.
+func stored(t *testing.T, n *node, q store.ListQuery) []*events.Event {
 	t.Helper()
 	log := n.engine.Backends().Store.Events()
 	rows, err := log.List(t.Context(), q)
 	if err != nil {
 		t.Fatalf("list stored %s events: %v", q.Type, err)
 	}
-	var out []P
+	var out []*events.Event
 	for _, row := range rows {
 		full, err := log.ByID(t.Context(), row.ID, time.Now())
 		if err != nil {
@@ -148,7 +120,17 @@ func storedAs[P events.Payload](t *testing.T, n *node, q store.ListQuery) []P {
 		if err := json.Unmarshal(full.Payload, &ev); err != nil {
 			t.Fatalf("decode stored %s %s: %v", row.Type, row.ID, err)
 		}
-		if data, ok := events.DataAs[P](&ev); ok {
+		out = append(out, &ev)
+	}
+	return out
+}
+
+// storedAs is what [stored] returns, each event's payload decoded as P.
+func storedAs[P events.Payload](t *testing.T, n *node, q store.ListQuery) []P {
+	t.Helper()
+	var out []P
+	for _, ev := range stored(t, n, q) {
+		if data, ok := events.DataAs[P](ev); ok {
 			out = append(out, data)
 		}
 	}
@@ -156,25 +138,25 @@ func storedAs[P events.Payload](t *testing.T, n *node, q store.ListQuery) []P {
 }
 
 // wakesFor is every wake the notification service published to handle's
-// inbox on this node.
+// inbox on this node, newest first.
 //
 // FROM THE EVENT STORE, which the publishing goroutine writes before its
-// publish returns, rather than from an inbox subscription, which receives it
-// some time later: once a delivery's own record says it was handled, every
-// wake it caused is already here, so a read made then is a whole answer and
-// not a race with a consumer.
-func wakesFor(t *testing.T, n *node, handle string) []*types.ExternalNotification {
+// publish returns: once a delivery's own record says it was handled, every wake
+// it caused is already here, and the inbox itself has one group, the seat's.
+//
+// THE ENVELOPES, not only their payloads: the broker partitions an inbox on the
+// envelope's own bag (notify.Stamp, notify.KeyOf), while the copy inside the
+// payload is what a prompt renders from, and says nothing of a key that never
+// reached the envelope.
+func wakesFor(t *testing.T, n *node, handle string) []*events.Event {
 	t.Helper()
-	var out []*types.ExternalNotification
-	for _, wake := range storedAs[*types.ExternalNotification](t, n, store.ListQuery{
+	return slices.DeleteFunc(stored(t, n, store.ListQuery{
 		FloorAt: time.Now(),
 		Type:    types.ExternalNotification{}.EventType(), Limit: storedLimit,
-	}) {
-		if wake.Metadata[notify.RecipientField] == handle {
-			out = append(out, wake)
-		}
-	}
-	return out
+	}), func(ev *events.Event) bool {
+		wake, ok := events.DataAs[*types.ExternalNotification](ev)
+		return !ok || wake.Metadata[notify.RecipientField] != handle
+	})
 }
 
 // skipsFrom is every notification_skipped this node recorded for a delivery
@@ -337,9 +319,10 @@ func onlyWakes(t *testing.T, n *node, handle string, want int) {
 
 // describeWakes names each wake by where it came from and why, for a failure
 // a reader has to act on.
-func describeWakes(wakes []*types.ExternalNotification) string {
+func describeWakes(wakes []*events.Event) string {
 	parts := make([]string, 0, len(wakes))
-	for _, wake := range wakes {
+	for _, ev := range wakes {
+		wake, _ := events.DataAs[*types.ExternalNotification](ev)
 		parts = append(parts, fmt.Sprintf("%s %s %q (%s)", wake.NotificationSource,
 			wake.SourceEventType, wake.Subject, wake.Metadata["event_type"]))
 	}
@@ -374,16 +357,16 @@ func startInbound(t *testing.T, amend func(string) string) (*node, *stubVendor) 
 func TestAVerifiedDeliveryWakesTheSeat(t *testing.T) {
 	t.Parallel()
 	n, vendor := startInbound(t, nil)
-	box := watchInbox(t, n, "ceo")
 	vendor.says(routed("ceo", "can you look at this", nil))
 
 	deliver(t, n)
 
-	got := box.settled(t, 1)
+	got := wokenBy(t, n, "ceo", 1)
 	if len(got) != 1 {
 		t.Fatalf("the seat was woken %d times", len(got))
 	}
-	woken := got[0]
+	envelope := got[0]
+	woken, _ := events.DataAs[*types.ExternalNotification](envelope)
 	// The wake names the seat by its DERIVED id, which is what lets any
 	// node address a seat another node is running.
 	lead, ok := n.engine.Registry().ByHandle("ceo")
@@ -418,9 +401,6 @@ func TestAVerifiedDeliveryWakesTheSeat(t *testing.T) {
 	// inbox. The metadata one above is what a prompt renders from; while
 	// the key was written to it alone every partition fell back to the
 	// event's own id, so ten comments on one thread woke a seat ten times.
-	box.mu.Lock()
-	envelope := box.envelopes[0]
-	box.mu.Unlock()
 	if got := notify.KeyOfAll([]*events.Event{envelope}); got != "stub:C1:p1" {
 		t.Fatalf("the envelope's stamped partition key is %q", got)
 	}
@@ -432,8 +412,8 @@ func TestAVerifiedDeliveryWakesTheSeat(t *testing.T) {
 	if got := notify.ConversationIdentityOf(envelope); got != "stub:C1:p1" {
 		t.Fatalf("the turn's conversation would be keyed %q", got)
 	}
-	// ONCE, which the read above cannot say: it returned as the first wake
-	// arrived.
+	// ONCE, which the read above cannot say: it returned as the first turn
+	// started.
 	onlyWakes(t, n, "ceo", 1)
 }
 

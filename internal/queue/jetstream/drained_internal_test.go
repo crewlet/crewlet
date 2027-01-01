@@ -31,7 +31,7 @@ func TestAReadEndedAtItsBytesIsFull(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			q := newQueue(t)
-			seat := seatMailOn(t, q)
+			seat := largeMailOn(t, q)
 			for n := range 3 {
 				if err := q.Publish(t.Context(), seat.topic, sized(n+1, 3)); err != nil {
 					t.Fatalf("Publish: %v", err)
@@ -74,7 +74,7 @@ func TestAReadEndedAtItsBytesIsFull(t *testing.T) {
 func TestARedeliveryIsNeverTurnedAwayForItsSize(t *testing.T) {
 	t.Parallel()
 	q := newQueue(t)
-	seat := seatMailOn(t, q)
+	seat := largeMailOn(t, q)
 	for _, e := range []*events.Event{sized(1, 5), sized(2, 7), sized(3, 2), ev(4)} {
 		if err := q.Publish(t.Context(), seat.topic, e); err != nil {
 			t.Fatalf("Publish: %v", err)
@@ -138,7 +138,7 @@ func ranInOrder(t *testing.T, q *Queue, topic, group string, want ...int) map[in
 func TestAFullDrainEndsItsWindow(t *testing.T) {
 	t.Parallel()
 	q := newQueueWith(t, Config{clock: &queuetest.Clock{}})
-	seat := seatMailOn(t, q)
+	seat := largeMailOn(t, q)
 	for n := range 2 {
 		if err := q.Publish(t.Context(), seat.topic, sized(n+1, 5)); err != nil {
 			t.Fatalf("Publish: %v", err)
@@ -176,8 +176,8 @@ func TestLaneMailThatCannotJoinStaysAtTheBroker(t *testing.T) {
 			t.Fatalf("Publish: %v", err)
 		}
 	}
-	person := func(n, mib int) *events.Event {
-		e := sized(n, mib)
+	person := func(n int) *events.Event {
+		e := sized(n, 1)
 		queue.Prioritize(e)
 		return e
 	}
@@ -189,9 +189,13 @@ func TestLaneMailThatCannotJoinStaysAtTheBroker(t *testing.T) {
 		}
 		return int(info.NumPending)
 	}
+	// SEVEN OF A MEBIBYTE and what frames them leave no room for an eighth.
 	publish(ev(1))
-	publish(sized(2, 5))
-	waitUntil(t, "the topic to count both, for one drain to hold them", func() bool { return unread(seat.topic) == 2 })
+	held := []int{2, 3, 4, 5, 6, 7, 8}
+	for _, n := range held {
+		publish(sized(n, 1))
+	}
+	waitUntil(t, "the topic to count them all, for one drain to hold them", func() bool { return unread(seat.topic) == 8 })
 	turns, goOn := make(chan []int, 4), make(chan struct{})
 	t.Cleanup(sync.OnceFunc(func() { close(goOn) }))
 	if err := q.SubscribeBatch(t.Context(), seat.topic, seat.group, func(ctx context.Context, evs []*events.Event) queue.Result {
@@ -225,16 +229,16 @@ func TestLaneMailThatCannotJoinStaysAtTheBroker(t *testing.T) {
 		}
 	}
 	next(1)
-	publish(person(3, 4))
-	publish(person(4, 3))
+	publish(person(9))
+	publish(person(10))
 	waitUntil(t, "the lane to count both", func() bool { return unread(queue.LaneOf(seat.topic)) == 2 })
 	goOn <- struct{}{}
-	next(2)
+	next(held...)
 	if got := unread(queue.LaneOf(seat.topic)); got != 1 {
 		t.Errorf("the broker still holds %d of the person's two messages, want 1", got)
 	}
 	goOn <- struct{}{}
-	next(3, 4)
+	next(9, 10)
 }
 
 // A FAILED BATCH KEEPS ITS ROOM, whichever of it and a newer message comes first: the

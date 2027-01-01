@@ -227,10 +227,20 @@ func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
 			}
 			storedEverywhere(t, c, stream, 6+uint64(len(moving)))
 			standStill(t, c, stopped, stream, bucketSubjects(writer.budgets)+"filler")
-			putBudget(t.Context(), t, writer.budgets, "rewritten", 2)
-			putBudget(t.Context(), t, writer.budgets, "new", 1)
-			putBudget(t.Context(), t, writer.budgets, "recreated", 2)
-			if err := writer.budgets.Delete(t.Context(), encodeKey("deleted")); err != nil {
+			// FROM HERE THE LEAD CAN MOVE, since a member gives it up over a copy it no longer writes.
+			put := func(scope string, used int) {
+				if err := acknowledged(t.Context(), func(ctx context.Context) error {
+					return writeBudget(ctx, writer.budgets, scope, used)
+				}); err != nil {
+					t.Fatalf("put %s: %v", scope, err)
+				}
+			}
+			put("rewritten", 2)
+			put("new", 1)
+			put("recreated", 2)
+			if err := acknowledged(t.Context(), func(ctx context.Context) error {
+				return writer.budgets.Delete(ctx, encodeKey("deleted"))
+			}); err != nil {
 				t.Fatalf("delete: %v", err)
 			}
 			removed, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -249,13 +259,15 @@ func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
 			t.Cleanup(stop)
 			for i, scope := range moving {
 				filters = append(filters, encodeKey(scope))
-				putBudget(t.Context(), t, writer.budgets, scope, 2)
+				put(scope, 2)
 				written[i].Store(2)
 			}
 			writing.Go(func() {
 				for n := 3; writes.Err() == nil; n++ {
 					for i, scope := range moving {
-						if err := writeBudget(writes, writer.budgets, scope, n); err != nil {
+						if err := acknowledged(writes, func(ctx context.Context) error {
+							return writeBudget(ctx, writer.budgets, scope, n)
+						}); err != nil {
 							if writes.Err() == nil {
 								t.Errorf("put %s: %v", scope, err)
 							}
@@ -481,6 +493,22 @@ func (k *olderPasses) passUnder(ctx context.Context, keys []string, headers bool
 		return k.older.passUnder(ctx, keys, headers, index)
 	}
 	return k.settledBucket.passUnder(ctx, keys, headers, index)
+}
+
+// acknowledged makes write again until it is acknowledged, for a minute at most: one that is on its way as the stream's lead
+// moves gets no answer. Made twice, it stores the same again.
+func acknowledged(ctx context.Context, write func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		once, done := context.WithTimeout(ctx, 5*time.Second)
+		err := write(once)
+		done()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond) //fixedwait:liveness
+	}
 }
 
 // removeEveryMessage takes every message of scope's key away, its marker too: what the

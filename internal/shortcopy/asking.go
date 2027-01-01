@@ -15,8 +15,9 @@ const (
 	// server that is gone, holds up that member's alone, and until the tick after ([relookEvery]) at most.
 	answersIn = relookEvery - time.Second
 
-	// questionsKept is how many regular questions are remembered with what this member held before each. A server that is that far
-	// behind gets twelve a minute, so its answers count for a minute and a half. One to an older question decides nothing.
+	// questionsKept is how many regular questions are remembered with what this member held before each, those that everybody answered
+	// forgotten first: one election may ask one member fifty times while another's answer is on its way. A server that far behind gets
+	// twelve a minute, so its answers count for a minute and a half. One to an older question decides nothing.
 	questionsKept = 20
 )
 
@@ -27,6 +28,8 @@ type asking struct {
 	own    map[string]streamCopy
 	// stood is up to where a server, by its id, had applied each group's log before it counted.
 	stood map[string]map[string]uint64
+	// due is who hasn't answered it yet, [everyServer] among them where that was asked: nobody knows how many that are.
+	due map[peerID]bool
 }
 
 // waiting is a regular question that a member hasn't answered: which, since when, and whether something came up meanwhile that asks
@@ -43,14 +46,8 @@ type heardOf struct {
 	at time.Time
 }
 
-// undecidedLook is when the latest look at a copy decided nothing ([record.asAsked]), and when a closer one was last begun for that.
+// undecidedLook is when the latest look at a copy decided nothing ([verdict.asAsked]), and when a closer one was last begun for that.
 type undecidedLook struct{ last, closer time.Time }
-
-// cutFront is a copy that begins later than another one: where, and since when.
-type cutFront struct {
-	at    time.Time
-	first uint64
-}
 
 // isThere notes the server that member runs. One question to the server before it holds up none to this one.
 func (r *record) isThere(member peerID, id string, now time.Time) {
@@ -79,27 +76,43 @@ func (r *record) mayBeAsked(now time.Time) (whom []string) {
 		return []string{everyServer}
 	}
 	for member, s := range r.servers {
-		if q, asked := r.waits[member]; asked && now.Sub(q.at) < answersIn {
-			q.again = true
-			r.waits[member] = q
-			continue
+		if r.isFree(member, now) {
+			whom = append(whom, s.id)
 		}
-		whom = append(whom, s.id)
 	}
 	slices.Sort(whom)
 	return whom
 }
 
+// isFree is whether no answer of member's is waited for, so that it may be asked now. Else what asks for it is one more question after
+// that answer.
+func (r *record) isFree(member peerID, now time.Time) bool {
+	q, asked := r.waits[member]
+	if !asked || now.Sub(q.at) >= answersIn {
+		return true
+	}
+	q.again = true
+	r.waits[member] = q
+	return false
+}
+
 // asksNow notes a regular question that is put to whom now, and own, this member's copies just before, and is its number.
 func (r *record) asksNow(whom []string, own map[string]streamCopy, now time.Time) uint64 {
 	r.numbered++
-	r.questions = append(r.questions, asking{r.numbered, own, map[string]map[string]uint64{}})
-	r.questions = r.questions[max(0, len(r.questions)-questionsKept):]
+	due, everyone := map[peerID]bool{}, slices.Contains(whom, everyServer)
+	if everyone {
+		due[everyServer] = true
+	}
 	for member, s := range r.servers {
-		if slices.Contains(whom, everyServer) || slices.Contains(whom, s.id) {
-			r.waits[member] = waiting{number: r.numbered, at: now}
+		if everyone || slices.Contains(whom, s.id) {
+			r.waits[member], due[member] = waiting{number: r.numbered, at: now}, true
 		}
 	}
+	if len(r.questions) >= questionsKept {
+		answered := slices.IndexFunc(r.questions, func(q asking) bool { return len(q.due) == 0 })
+		r.questions = slices.Delete(r.questions, max(0, answered), max(0, answered)+1)
+	}
+	r.questions = append(r.questions, asking{r.numbered, own, map[string]map[string]uint64{}, due})
 	return r.numbered
 }
 
@@ -114,6 +127,7 @@ func (r *record) question(number uint64) asking {
 
 // isDone ends the wait for member's answer to the question of that number, and is whether one more is due.
 func (r *record) isDone(member peerID, number uint64) (again bool) {
+	delete(r.question(number).due, member)
 	q, asked := r.waits[member]
 	if !asked || q.number != number {
 		return false
@@ -140,7 +154,7 @@ func (w *Watch) numberIn(subject string) uint64 {
 
 // ask puts a regular question to whom: servers by their ids, or [everyServer].
 //
-// THE LOGS OF THE MAILBOXES BEFORE THE COUNTS, and this member's own after its counts ([record.asAsked]).
+// THE LOGS OF THE MAILBOXES BEFORE THE COUNTS, and this member's own after its counts ([verdict.asAsked]).
 func (w *Watch) ask(whom ...string) {
 	if len(whom) == 0 {
 		return
@@ -156,6 +170,17 @@ func (w *Watch) ask(whom ...string) {
 	w.mu.Unlock()
 	for _, id := range whom {
 		w.unasked(w.asksOne(id, inbox, groups))
+	}
+}
+
+// asksAgain asks member, which runs the server of that id, once more after an answer. NOT BESIDE A QUESTION THAT IS ON ITS WAY, as where
+// the answer was a late one: each of the two would lead to the next, for as long as they leave something open.
+func (w *Watch) asksAgain(member peerID, id string) {
+	w.mu.Lock()
+	free := w.record.isFree(member, time.Now())
+	w.mu.Unlock()
+	if free {
+		w.ask(id)
 	}
 }
 
@@ -215,46 +240,40 @@ func (q asking) fills(id string, copies map[string]streamCopy) {
 	}
 }
 
-// asAsked is v, what a look at now says of this member's own copy beside p's, other. A LACK COUNTS ONLY WHERE before HAD IT TOO, the own
+// asAsked is v, what a look says of mine, this member's own copy, beside other. A LACK COUNTS ONLY WHERE before HAD IT TOO, the own
 // copy as it was before the question: what was read since looks the same, and moved the leads of whole copies' consumers by the thousand.
 //
 // A MAILBOX'S BY ITS LOG, since one member drops a letter a moment before the other. Where other had applied all that was in before
 // (least and most), every write and every drop in it was made there too, and other may hold what came since and no more.
 // WHAT ELSE A LOOK SEES DECIDES NOTHING: letters dropped in between hide a lack as large, so a closer look follows ([record.wonders]).
-//
-// ONE THAT BEGINS LATER may have dropped its first letters by itself (stream.ackMsg of nats-server 2.15.4). So that many count only once
-// other still holds one of them a lookEvery later, when a read one is gone there too.
-func (r *record) asAsked(p pair, v verdict, mailbox bool, before, other streamCopy, now time.Time) verdict {
+func (v verdict) asAsked(mine, before, other streamCopy) verdict {
 	if v.missing == 0 {
 		return v
 	}
 	nothing := verdict{compared: true, open: true, undecided: true, unsure: v.unsure, hides: v.hides}
-	if !mailbox {
-		if b := judge(before, other); b.compared && b.missing == 0 && before.last <= other.last {
-			return nothing
-		}
-		return v
+	if !mine.dropsOnAcks {
+		return v.sinceAsked(mine, before, other, nothing)
 	}
 	if before.group != other.group || before.most == 0 || other.least < before.most || other.last < before.last ||
 		other.msgs <= before.msgs+other.last-before.last {
 		return nothing
 	}
 	v.missing = other.msgs - before.msgs - (other.last - before.last)
-	if !before.dropsFirst || before.first <= other.first {
+	return v
+}
+
+// sinceAsked is that of a stream that is no mailbox: v, or nothing where the lack may have come since the question. WHERE before CAN'T TELL,
+// since other took in as many messages after it as seem missing, the later reading does, but for as many as mine got smaller by: a purge or
+// an expiry in between looks the same. A bucket that is written all the time would else keep a short leader.
+func (v verdict) sinceAsked(mine, before, other streamCopy, nothing verdict) verdict {
+	b, smaller := judge(before, other), before.msgs-min(before.msgs, mine.msgs)
+	switch {
+	case !b.compared || b.missing > 0:
 		return v
-	}
-	if front := before.first - other.first; v.missing > front {
-		v.missing -= front
-		return v
-	}
-	is, seen := r.fronts[p]
-	if !seen || other.first >= is.first {
-		r.fronts[p] = cutFront{now, before.first}
+	case !b.open || v.missing <= smaller:
 		return nothing
 	}
-	if now.Sub(is.at) < lookEvery {
-		return nothing
-	}
+	v.missing -= smaller
 	return v
 }
 
@@ -278,17 +297,28 @@ func (r *record) leavesNoted(p pair, now time.Time) {
 	}
 }
 
-// lacksCloser is whether a closer look finds that this member's own copy, mine and before the question before, lacks letters beside p's,
-// other: its consumers go then as at a regular look.
-func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Time) bool {
-	if !mine.dropsOnAcks || other.least == 0 {
-		return false
+// lacksCloser is whether a closer look finds that this member's own copy, mine and before the question before, lacks messages beside p's,
+// other: its consumers go then as at a regular look, and the lead of its stream where hand says so. A mailbox's lead waits for one.
+//
+// HERE ANY STREAM GOES BY ITS LOG: other had applied what was in before, or both were counted behind one entry. Judged by the counts, as at
+// a regular look, one that gets smaller all the time hides a small lack ([verdict.sinceAsked]), and forty askings call whole copies short.
+func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Time) (hand []handOver, lacks bool) {
+	if before.most == 0 || other.least < before.most {
+		return nil, false
 	}
-	v := r.asAsked(p, compare(mine, before, other), true, before, other, now)
+	v := judge(before, other)
+	switch {
+	case mine.dropsOnAcks:
+		v = compare(mine, before, other).asAsked(mine, before, other)
+	case mine.level(other):
+		v = judge(mine, other)
+	}
 	if v.missing == 0 {
-		return false
+		return nil, false
 	}
 	delete(r.undecided, p)
-	r.finds(p, v, mine, other, now)
-	return true
+	if d := r.finds(p, v, mine, other, now); !mine.dropsOnAcks {
+		hand = r.handsOver(p, v, d, mine, other, now)
+	}
+	return hand, true
 }

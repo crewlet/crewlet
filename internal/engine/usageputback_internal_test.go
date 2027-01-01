@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -92,7 +93,7 @@ func TestTheDaysOneNodeStillHeldOutliveItsAdoption(t *testing.T) {
 					stats.FirstSeq, stands, held)
 			}
 			offered := snapshotOf(t, b, "node-b")
-			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: usage.Domain{}.Name(), Generation: 1,
+			if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{Domain: usage.Domain{}.Name(), Generation: 1,
 				At: time.Now().UTC(), RemovedFrom: stats.CreatedAt.UTC(), Removed: stats.LastSeq + 50,
 				RemovedAt: time.Now().UTC().Add(-time.Hour)}); err != nil {
 				t.Fatal(err)

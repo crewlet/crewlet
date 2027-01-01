@@ -116,7 +116,7 @@ func (r codexConfigRead) withOrganization(managed codexConfigRead) codexConfigRe
 	settle(func(c codexSettled) json.RawMessage { return c.DocLimit }, func(v json.RawMessage) { result.Config.DocLimit = v })
 	features := maps.Clone(result.Config.Features)
 	if features == nil {
-		features = map[string]json.RawMessage{}
+		features = codexTable{}
 	}
 	for _, name := range codexHookFeatures {
 		settle(func(c codexSettled) json.RawMessage { return c.Features[name] }, func(v json.RawMessage) { features[name] = v })
@@ -130,8 +130,7 @@ func (r codexConfigRead) withOrganization(managed codexConfigRead) codexConfigRe
 // feature, whatever it sets it to.
 func (r codexConfigRead) names(feature string) bool {
 	return r.Result != nil && slices.ContainsFunc(r.Result.Layers, func(l codexConfigLayer) bool {
-		v, ok := l.Config.Features[feature]
-		return ok && string(v) != "null" && l.DisabledReason == "" && l.Name.Type != "sessionFlags"
+		return l.Config.Features.says(feature) && l.DisabledReason == "" && l.Name.Type != "sessionFlags"
 	})
 }
 

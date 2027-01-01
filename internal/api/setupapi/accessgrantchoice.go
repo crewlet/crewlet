@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -20,7 +22,9 @@ const grantSaveAttempts = 3
 
 // SaveRequestedGrant saves request id's grant for asker as the person ctx
 // resolves to, after admit(raise) admits it, and saves nothing twice. Errors:
-// [seataccess.ErrNoRequest], [*seataccess.GrantRefused], [*configapi.ManagedError].
+// [seataccess.ErrNoRequest], [*seataccess.GrantRefused], [*configapi.ManagedError], and of
+// whoever isn't let in any more by then what the tools say so with ([builtin.ErrUnauthenticated],
+// [builtin.ErrRefused]), or that this node can't tell ([builtin.ErrUndecidable]).
 func (s *Service) SaveRequestedGrant(ctx context.Context, asker, id string, permanent bool,
 	admit func(raise bool) error) error {
 
@@ -101,6 +105,16 @@ func (s *Service) saveRequestedGrant(ctx context.Context, req seataccess.GrantRe
 	}
 	if err = admit(seataccess.NeedsStepUp(offer, before, stamped)); err != nil {
 		return err
+	}
+	// WHOEVER ANSWERED IT MAY BE SIGNED OUT by the time that the vendor has said what it offers.
+	switch ended := auth.StillLetIn(ctx); {
+	case ended == nil:
+	case ended.Refusal == nil:
+		return fmt.Errorf("%w: %w", builtin.ErrUndecidable, ended)
+	case ended.Refusal.Status == http.StatusUnauthorized:
+		return fmt.Errorf("%w: %s", builtin.ErrUnauthenticated, ended.Refusal.Detail)
+	default:
+		return fmt.Errorf("%w: %s", builtin.ErrRefused, ended.Refusal.Detail)
 	}
 	seats := map[string]map[seataccess.Lane]seataccess.Desired{req.Handle: {req.Lane: stamped}}
 	edits, changed := seatEdits(current, seats)

@@ -25,7 +25,8 @@ type Link struct {
 // Links are the addresses in a text, in their order: whatever has a scheme before it, each name
 // that ends as a host's does (publicsuffix.org), with its port, its path and the name before its
 // @, and an email address WHATEVER IT ENDS IN, since programs make a link of that by its shape.
-// Stops and brackets around one are the sentence's, and one inside another is one of its own.
+// Stops and brackets around one are the sentence's, as is a word that touches such a bracket, and
+// one inside another is one of its own.
 //
 // Programs differ in what they make a link of, so this takes what any of them would: rather
 // setup.sh, which is a file, than none in "evil.com's page". So a host counts wherever it ends,
@@ -172,16 +173,31 @@ func knownScheme(name, behind string) string {
 
 // addressLength is how much of a run belongs to the address that begins it. Another one that
 // begins in it ends it, and so do the words of a link in Markdown, as in [example.com/a](...),
-// and behind the host a full stop of Chinese or Japanese, which is the sentence's there.
+// and behind the host a full stop of Chinese or Japanese, which is the sentence's there. So does
+// a bracket behind the host that shuts and that the address did not open: in (example.com/a)에서
+// it is the sentence's, with what touches it. Before an @ there may be one in a password.
 func addressLength(run string) int {
 	host := len(hostIn(run[:nameLength(run)]))
-	begun := false
+	begun, isNamed := false, host > 0 // whether its first word has come, and whether its host is over
+	round, square := 0, 0             // how many brackets are open
 	for i, c := range run {
 		switch {
 		case c == ':' && strings.HasPrefix(run[i:], "://"):
 			return len(strings.TrimRightFunc(run[:i], isAlphanumeric))
 		case c == ']' && strings.HasPrefix(run[i:], "]("), begun && i >= host && isWideDot(c):
 			return i
+		case isNamed && (c == ')' && round == 0 || c == ']' && square == 0):
+			return i
+		case c == '/' || c == '?' || c == '#':
+			isNamed = true
+		case c == '(':
+			round++
+		case c == '[':
+			square++
+		case c == ')':
+			round = max(0, round-1)
+		case c == ']':
+			square = max(0, square-1)
 		}
 		begun = begun || unicode.IsLetter(c) || unicode.IsDigit(c)
 	}

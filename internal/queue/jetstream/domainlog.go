@@ -239,19 +239,38 @@ func appendMsg(subject, msgID string, expect *uint64, body []byte) *nats.Msg {
 	return msg
 }
 
-// LastSeq answers the last sequence on a subject, reporting false with a nil
-// error when the subject holds no message.
+// LastSeq answers the last sequence on a subject as the log's leader holds it, reporting
+// false with a nil error when the subject holds no message.
 //
-// "No message here" is a FACT, not a failure: it tells a trimmed anchor from a
-// lost race. So the leader's index must agree ([jsapi.Leader.Confirm]): a record
-// the server could not read is an error, or a write would go at zero over it.
-// Asked as a read, for [DomainLog.stateInfo]'s reasons, and at the read term even
-// where its reply crosses a slow link, unlike [DomainLog.At]: every create and
-// every rejected append waits on it, and a request dropped across an election must
-// be re-asked in seconds, though not every two once one is over
-// ([jsprovision.Timing.Easing]). Across a leaf's link (package doc, "A message too large
-// for a leader's reply is read raw") it reads headers ([copyRead.last]).
+// "No message here" is a FACT, not a failure: it tells a trimmed anchor from a lost race. So a
+// record the server could not read is an error, or a write would go at zero over it, and nothing
+// is taken from a leader that was replaced ([jsapi.Leader.NewestOn]). A log lets no member answer
+// a read ([streamSpec.allowDirect]), so its leader's copy shows by itself how far it reaches.
+//
+// HEADERS ALONE, asked at the read term even across a slow link, unlike [DomainLog.At]: every
+// create and every rejected append waits on it.
 func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
+	// ONE READ'S CEILING for every question, as for [DomainLog.At]'s.
+	timing := l.q.provisioning()
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
+	newest, err := l.leader.NewestOn(ctx, subject, jsapi.Pass{HeadersOnly: true, Term: timing.OwnTerm,
+		Quiet: jsapi.PassQuiet(l.largest, l.q.link.pace)})
+	switch {
+	case errors.Is(err, jsapi.ErrOtherCopy):
+		return l.lastByWord(ctx, subject)
+	case errors.Is(err, jsapi.ErrNoMessage):
+		return 0, false, nil
+	case err != nil:
+		return 0, false, fmt.Errorf("jetstream: last message on %q: %w", subject, err)
+	}
+	return newest.Sequence, true, nil
+}
+
+// lastByWord is [DomainLog.LastSeq] on a broker of somebody else's that makes no pass over its
+// leader's copy: by the word of whoever takes itself for the leader. The coordination store on it
+// says so in the log.
+func (l *DomainLog) lastByWord(ctx context.Context, subject string) (uint64, bool, error) {
 	if l.copies != nil {
 		seq, found, err := l.copies.last(ctx, subject)
 		if err != nil {
@@ -259,10 +278,6 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 		}
 		return seq, found, nil
 	}
-	// ONE READ'S CEILING for both questions, as for [DomainLog.At]'s.
-	timing := l.q.provisioning()
-	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
-	defer cancel()
 	var seq uint64
 	found, err := l.leader.Confirm(func() (found bool, err error) {
 		seq, found, err = l.newest(ctx, subject)
@@ -274,7 +289,7 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 	return seq, found, nil
 }
 
-// newest is [DomainLog.LastSeq] on the word of one read, which finds nothing where
+// newest is [DomainLog.lastByWord] on the word of one read, which finds nothing where
 // the server could not read the message too.
 func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, found bool, err error) {
 	// THE WHOLE RECORD COMES BACK for its sequence, so the asks past an election's
@@ -503,6 +518,10 @@ type LogStats struct {
 	// LastStoredAt is when the last record the log took was stored. A log restored from an older
 	// copy keeps its creation instant and can come to the same ends again, but not at this one.
 	LastStoredAt time.Time
+
+	// Led is whether the log's leader said all this, and not a member of its own copy
+	// ([DomainLog.AnyStats]).
+	Led bool
 }
 
 // Lost is how many records are gone from between the log's two ends.
@@ -592,6 +611,22 @@ func (l *DomainLog) Clock(ctx context.Context) (time.Time, error) {
 // Stats reads the log's ends, its size and its ceiling in one round trip.
 func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 	info, err := l.stateInfo(ctx)
+	return l.statsBy(info, true, err)
+}
+
+// AnyStats is [DomainLog.Stats], or what a member says of its own copy while the log has no leader
+// ([jsapi.Leader.AnyInfo]). FOR A START, which would else end at a log whose leader is long in
+// coming: such a copy's ends may be behind, its creation instant never is.
+func (l *DomainLog) AnyStats(ctx context.Context) (LogStats, error) {
+	info, led, err := l.leader.AnyInfo(ctx, l.q.provisioning())
+	if err == nil {
+		l.noteMembers(info.Config)
+	}
+	return l.statsBy(info, led, err)
+}
+
+// statsBy is what info says of the log, where it was read, by its leader's word or not.
+func (l *DomainLog) statsBy(info *jetstream.StreamInfo, led bool, err error) (LogStats, error) {
 	if err != nil {
 		return LogStats{}, fmt.Errorf("jetstream: read %q's state: %w", l.name, err)
 	}
@@ -608,6 +643,7 @@ func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 		Messages:  info.State.Msgs,
 		Bytes:     info.State.Bytes,
 		CreatedAt: created,
+		Led:       led,
 
 		LastStoredAt: info.State.LastTime.UTC(),
 	}

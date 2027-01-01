@@ -577,10 +577,10 @@ func TestAReadingOfTheOwnCopiesTellsOfANewLeader(t *testing.T) {
 
 // A COPY THAT LOST LETTERS WHILE ITS SERVER RAN IS IN DOUBT ONCE IT LEADS, though it had been whole for long: the others drop what it
 // lacks, all are alike then, and the one that is away may hold the rest alone. That it is short shows before, at looks a minute apart or
-// behind one entry. A copy that shows a few letters less now and then, as under mail, stays whole.
+// behind two entries of the log. A copy that shows a few letters less now and then, as under mail, stays whole.
 //
 // Mutations: let what was whole once last whatever the looks show since; keep what the own copy met though it was found short; make
-// nothing of two counts behind one entry; or put a leader in doubt for one look.
+// nothing of counts that differ behind two entries; or put a leader in doubt for one look.
 func TestALeaderFoundShortBeforeItLedIsInDoubt(t *testing.T) {
 	t.Parallel()
 	const all, left = 990, 980
@@ -593,13 +593,13 @@ func TestALeaderFoundShortBeforeItLedIsInDoubt(t *testing.T) {
 		now    int           // It shows them less at each so many looks alone, for it lost none.
 		whole  string
 	}{
-		"another one's, for over a minute":        {short: "b", shows: lookEvery + 2*relookEvery},
-		"the same, and it restarts before":        {short: "b", shows: lookEvery + 2*relookEvery, starts: true},
-		"another one's, counted behind one entry": {short: "b", shows: 2 * relookEvery, level: true},
-		"this one's, for over a minute":           {short: "a", shows: lookEvery + 2*relookEvery},
-		"this one's, counted behind one entry":    {short: "a", shows: 2 * relookEvery, level: true},
-		"the same, and it was made up for":        {short: "a", shows: 2 * relookEvery, level: true, mended: true, whole: "a b"},
-		"none, but it shows less now and then":    {short: "b", shows: 10 * time.Minute, now: 3, whole: "a b"},
+		"another one's, for over a minute":              {short: "b", shows: lookEvery + 2*relookEvery},
+		"the same, and it restarts before":              {short: "b", shows: lookEvery + 2*relookEvery, starts: true},
+		"another one's, counted behind one entry twice": {short: "b", shows: 2 * relookEvery, level: true},
+		"this one's, for over a minute":                 {short: "a", shows: lookEvery + 2*relookEvery},
+		"this one's, counted behind one entry twice":    {short: "a", shows: 2 * relookEvery, level: true},
+		"the same, and it was made up for":              {short: "a", shows: 2 * relookEvery, level: true, mended: true, whole: "a b"},
+		"none, but it shows less now and then":          {short: "b", shows: 10 * time.Minute, now: 3, whole: "a b"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -620,14 +620,14 @@ func TestALeaderFoundShortBeforeItLedIsInDoubt(t *testing.T) {
 				}
 				mine, theirs := underLead(mail("a", counts["a"]), 1, "c"), mail("b", counts["b"])
 				look(mine, theirs)
-				for i := range 2 * readsApart {
-					if !tc.level || i >= readsApart && !tc.mended {
+				for i := range 4 { // They differ behind two entries, and are alike behind two more.
+					if !tc.level || i >= 2 && !tc.mended {
 						break
 					}
-					if i >= readsApart {
+					if i >= 2 {
 						mine.msgs, theirs.msgs = all, all
 					}
-					mine.place, theirs.place = place{1, 2000}, place{1, 2000}
+					mine.place, theirs.place = place{1, 2000 + uint64(i)}, place{1, 2000 + uint64(i)}
 					own := copies(mine, false)
 					r.closerAsked[idOf("b")] = question{at: at, own: own}
 					w.answeredCloser(idOf("b"), own, copies(theirs, false), at.Add(time.Duration(i+1)*closeEvery))

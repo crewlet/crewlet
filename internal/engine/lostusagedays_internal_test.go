@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -88,7 +89,7 @@ func trimSays(t *testing.T, fleet coord.Fleet, domain string, created time.Time,
 	}
 	was.Domain, was.Generation = domain, max(was.Generation, 1)
 	was.Removed, was.RemovedFrom, was.At = removed, created.UTC(), time.Now().UTC()
-	if err := fleet.PutFloor(t.Context(), was); err != nil {
+	if err := coordtest.SetFloor(t.Context(), fleet, was); err != nil {
 		t.Fatalf("publish the %s floor: %v", domain, err)
 	}
 }

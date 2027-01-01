@@ -292,8 +292,8 @@ type question struct {
 // what comes back is held against this member's copies as they were before it was asked, however slow the way is. WHO READS
 // A STREAM is asked once a look, for a server lists every consumer it has.
 //
-// THE ANSWERS COUNT FOR THAT, and where one shows that this member's own copy of a mailbox lacks letters its readers go
-// ([record.lacksCloser]). A stream's lead and a refill go by the regular looks.
+// THE ANSWERS COUNT FOR THAT, and where one shows that this member's own copy lacks messages its consumers go, and the
+// stream's lead unless it is a mailbox ([record.lacksCloser]). A refill goes by the regular looks.
 func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) bool) {
 	w.checksLate(time.Now())
 	now, servers, questions, groups, anew := time.Now(), map[peerID]string{}, map[peerID]question{}, []string{}, false
@@ -498,18 +498,19 @@ func (w *Watch) judgesCloser(member peerID, lapsed bool) {
 		return
 	}
 	w.mu.Lock()
-	now, short := time.Now(), []string{}
+	now, short, hand := time.Now(), []string{}, []handOver{}
 	if is, still := w.record.closerAsked[member]; still && is.number == q.number {
 		places(q.theirs, q.from, q.to)
 		if lapsed {
 			maps.DeleteFunc(q.theirs, func(_ string, c streamCopy) bool { return c.place == place{} })
 		}
 		w.record.reads(member, q.theirs)
-		short = w.answeredCloser(member, own, q.theirs, now)
+		short, hand = w.answeredCloser(member, own, q.theirs, now)
 	}
 	for _, stream := range short {
 		w.record.giving[stream] = member
 	}
+	w.record.yields = append(w.record.yields, hand...)
 	w.mu.Unlock()
 	w.remember()
 	if len(short) > 0 {
@@ -520,7 +521,7 @@ func (w *Watch) judgesCloser(member peerID, lapsed bool) {
 	}
 }
 
-// givesFound gives up the consumers of the mailboxes that a closer look found this member's own copy of short. IN A ROW OF ITS OWN, for that
+// givesFound gives up what this member leads of the streams that a closer look found its own copy of short. IN A ROW OF ITS OWN, for that
 // waits for other members, and the answers to closer looks wait for nothing ([Watch.saidCloser]).
 func (w *Watch) givesFound(ctx context.Context) {
 	for {
@@ -528,19 +529,29 @@ func (w *Watch) givesFound(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-w.found:
+			w.gives()
 		}
-		short := map[string][]string{}
-		w.mu.Lock()
-		for stream, member := range w.record.giving {
-			short[w.record.names.of(member)] = append(short[w.record.names.of(member)], stream)
-		}
-		clear(w.record.giving)
-		w.mu.Unlock()
-		stops, _ := w.stopped()
-		_, unlisted := stoppedOf(stops)
-		for name, streams := range short {
-			w.handOverConsumers(streams, nil, name, unlisted, time.Now())
-		}
+	}
+}
+
+// gives is one round of it: the streams' leads first, then the consumers.
+func (w *Watch) gives() {
+	short := map[string][]string{}
+	w.mu.Lock()
+	for stream, member := range w.record.giving {
+		short[w.record.names.of(member)] = append(short[w.record.names.of(member)], stream)
+	}
+	clear(w.record.giving)
+	hand := w.record.yields
+	w.record.yields = nil
+	w.mu.Unlock()
+	stops, _ := w.stopped()
+	_, unlisted := stoppedOf(stops)
+	for _, h := range hand {
+		w.handOver(h, unlisted)
+	}
+	for name, streams := range short {
+		w.handOverConsumers(streams, nil, name, unlisted, time.Now())
 	}
 }
 
@@ -548,7 +559,7 @@ func (w *Watch) givesFound(ctx context.Context) {
 // WHAT IT SAID AT THE LAST REGULAR LOOK: a stream's settings, which it wasn't asked for, and whether it still writes its
 // copy, for its word on that is good for one answer. A copy that stopped since gets nothing new, which no look takes
 // for whole.
-func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy, now time.Time) (short []string) {
+func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy, now time.Time) (short []string, hand []handOver) {
 	r, looked := w.record, map[string]streamCopy{}
 	before := r.closerAsked[member].own
 	delete(r.closerAsked, member)
@@ -566,12 +577,11 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 		}
 		p := pair{stream, member}
 		if was, is := before[stream], own[stream]; was.level(c) || is.level(c) {
-			lacks := func(mine streamCopy) bool { return mine.level(c) && !mine.readApart(c) }
 			alike := was.alike(c) || is.alike(c)
 			if l := r.led[stream]; alike && l != nil {
 				l.lacks = false
 			}
-			if r.levels(p, alike, !lacks(was) && !lacks(is), now) && c.dropsOnAcks {
+			if r.levels(p, alike, c.place, now) && c.dropsOnAcks {
 				mine := is
 				if !is.level(c) {
 					mine = was
@@ -584,8 +594,10 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 				}
 			}
 		}
-		if is, held := own[stream]; held && r.lacksCloser(p, is, before[stream], c, now) {
-			short = append(short, stream)
+		if is, held := own[stream]; held {
+			if leads, lacks := r.lacksCloser(p, is, before[stream], c, now); lacks {
+				short, hand = append(short, stream), append(hand, leads...)
+			}
 		}
 		other, mine := r.open(stream, member, now)
 		if other && !r.inDoubt(versus{p, r.self}, c) && r.mayBeCut(p) {
@@ -603,5 +615,5 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 	r.weigh(looked, before, now)
 	r.own = regular
 	w.closely(now)
-	return short
+	return short, hand
 }

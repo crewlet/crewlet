@@ -365,6 +365,7 @@ func (t *arriving) context() error {
 // are none either, since nothing of them is kept. A stray goes on in no conversation, and nobody in one by
 // naming a stray ([arriving.threadOf]).
 func (t *arriving) joins() (j email.Joined, err error) {
+	const most = email.MaxBefore + 1 // of one conversation: where there are so many, he wrote more than is shown
 	var before []Row
 	in := map[uuid.UUID]bool{}
 	for _, n := range t.named {
@@ -373,20 +374,30 @@ func (t *arriving) joins() (j email.Joined, err error) {
 		}
 		in[n.Thread] = true
 		rows, err := t.pick(Pick{Column: ColumnThread, Key: idKey(n.Thread), Kinds: []email.Kind{email.KindMail}, States: email.LetIn,
-			Most: email.MaxBefore + 1}) // one more, since the email itself may be among them
+			Most: most + 1}) // the email itself may be among them
 		if err != nil {
 			return email.Joined{}, err
 		}
-		before = append(before, rows...)
+		// THE SAME ONES FOR EACH COPY OF IT, or the next one would be another question once an agent has it.
+		rows = slices.DeleteFunc(rows, func(r Row) bool { return r.Keys.Same == t.sameKey })
+		rows = rows[:min(most, len(rows))]
+		// WHERE HE SENT THE SAME WORDS TWICE, so many rows are fewer emails, and others may stand behind them.
+		before, j.More = append(before, rows...), j.More || len(rows) == most
 	}
 	slices.SortFunc(before, newestFirst)
 	var those []string
 	for _, r := range before {
 		itself := asking(r.Keys.Word).itself()
-		if r.Keys.Same == t.sameKey || slices.Contains(those, itself) || len(those) == email.MaxBefore {
-			continue // or it is one that two agents have
+		switch {
+		case slices.Contains(those, itself): // it is one that two agents have
+		case len(those) == email.MaxBefore:
+			j.More = true
+		default:
+			those, j.Emails = append(those, itself), append(j.Emails, email.Earlier{ID: r.ID, Name: r.Party.Name})
 		}
-		those, j.Emails = append(those, itself), append(j.Emails, email.Earlier{ID: r.ID, Name: r.Party.Name})
+	}
+	if j.More { // which the models are told, so a word from where those were all is none about this
+		those = append(those, "more")
 	}
 	if len(those) > 0 {
 		j.Before = digest(those...)

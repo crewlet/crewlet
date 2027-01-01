@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -573,6 +574,11 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 	if d.principal != nil && !s.Managed() && !authz.Checking(ctx) {
 		if err := s.admitRaises(ctx, *d.principal, b, company); err != nil {
 			return nil, err
+		}
+		// WHOEVER SENT IT MAY BE SIGNED OUT by the time that a vendor has said what it
+		// offers, or a module's package has come.
+		if ended := auth.StillLetIn(ctx); ended != nil {
+			return nil, ended
 		}
 	}
 	// AFTER THE RULES, because a document that is refused anyway takes no

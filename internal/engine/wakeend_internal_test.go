@@ -461,7 +461,7 @@ func TestEveryRunOnATaskHearsThatItEnded(t *testing.T) {
 						t.Fatal(err)
 					}
 					for _, ev := range mail {
-						if answered, _ := r.e.routeWake(t.Context(), "swe", runs, ev, nil, capped, memo, nil); !answered {
+						if answered, _, _ := r.e.routeWake(t.Context(), "swe", runs, ev, nil, capped, memo, nil); !answered {
 							t.Errorf("the message %s was left undecided", ev.ID)
 						}
 					}

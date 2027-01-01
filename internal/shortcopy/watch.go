@@ -615,7 +615,7 @@ func (w *Watch) answered(m *nats.Msg) {
 	again := w.record.isDone(member, number)
 	defer func() {
 		if again {
-			w.ask(resp.Server.ID)
+			w.asksAgain(member, resp.Server.ID)
 		}
 	}()
 	q := w.record.question(number)

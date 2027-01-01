@@ -97,7 +97,7 @@ func mailInUse(t *testing.T, cfg js.Config) *usedMail {
 	t.Helper()
 	m := &usedMail{c: StartCluster(t, 3, cfg), stream: "MAIL", waiting: 40, lost: 2}
 	_, api := memberAPI(t, m.c, 0)
-	made, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: m.stream, Subjects: []string{m.stream + ".>"}, Replicas: 3, Retention: jetstream.InterestPolicy})
+	made, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: m.stream, Subjects: []string{m.stream + ".>"}, Replicas: 3, Retention: jetstream.WorkQueuePolicy})
 	if err != nil {
 		t.Fatal(err)
 	}

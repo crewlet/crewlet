@@ -236,7 +236,7 @@ func (r *reading) judge(ctx context.Context, heard time.Time, read uint64, bound
 // the pull's take is held meanwhile. One unanswered is not known to lack the
 // pull, and is waited on.
 func (r *reading) unpulledAcross(ctx context.Context, bound int) bool {
-	says, _, err := r.pulls.Quiet(ctx, jsapi.Delivering(bound, objstore.MiBPace))
+	says, err := r.pulls.Quiet(ctx, jsapi.Delivering(bound, objstore.MiBPace))
 	return errors.Is(err, jetstream.ErrConsumerNotFound) || (err == nil && says == jsapi.Unpulled)
 }
 

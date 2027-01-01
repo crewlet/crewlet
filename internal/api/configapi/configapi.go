@@ -1227,6 +1227,7 @@ func (s *Service) refuseApply(w http.ResponseWriter, r *http.Request, err error)
 		refuseAlone(w, alone)
 	case errors.As(err, &raise):
 		refuseRaise(w, raise)
+	case httpjson.Answered(w, err): // whoever sent it was signed out while a vendor was asked
 	case errors.As(err, &withheld):
 		detail := httpjson.Detail(withheld.Refused.Detail())
 		detail["path"] = withheld.Path.String()

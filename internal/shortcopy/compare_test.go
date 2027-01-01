@@ -171,6 +171,15 @@ func TestAShortLeaderIsFoundWhileItsStreamIsWritten(t *testing.T) {
 	}
 }
 
+// wereAsked has each of members have answered a question before which this member held before.
+func wereAsked(r *record, before map[string]streamCopy, members ...string) {
+	for _, member := range members {
+		said := r.said[idOf(member)]
+		said.asked = before
+		r.said[idOf(member)] = said
+	}
+}
+
 // A COPY THAT LACKS A FEW MESSAGES IS MADE ANEW THOUGH ITS STREAM IS WRITTEN ALL THE TIME, and neither the
 // group nor a new copy is called whole that lacks some: what this member took on since it asked hides
 // nothing there either. Of two short ones each names the same.
@@ -194,7 +203,7 @@ func TestAShortCopyIsMadeAnewWhileItsStreamIsWritten(t *testing.T) {
 		}
 		theirs := with(held("b", 266, 1, 266), func(s *streamCopy) { s.leads = !c.leads })
 		r, own := threeCopies(at(270), theirs, held("c", 266, 1, 266), noon)
-		r.before = map[string]streamCopy{"S": at(266)}
+		wereAsked(r, map[string]streamCopy{"S": at(266)}, "b", "c")
 		if _, why := r.spare("S", own, before(250), noon); why != c.held {
 			t.Errorf("%s: held back by %q, want %q", name, why, c.held)
 		}
@@ -206,7 +215,7 @@ func TestAShortCopyIsMadeAnewWhileItsStreamIsWritten(t *testing.T) {
 		}
 	}
 	r := recordOf("b") // It lacks one more than a does.
-	r.before = copies(held("b", 263, 1, 266), false)
+	wereAsked(r, copies(held("b", 263, 1, 266), false), "a")
 	both := map[peerID]streamCopy{idOf("a"): held("a", 264, 1, 266), idOf("b"): held("b", 267, 1, 270)}
 	if got := r.poorest("S", []peerID{idOf("a"), idOf("b")}, both); got != idOf("b") {
 		t.Errorf("%s is restarted first, want b, which a can do without", nameOf(got))

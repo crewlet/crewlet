@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/auth/authtest"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/llmapi"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -508,6 +509,26 @@ func TestACredentialIsTestedBeforeItIsStored(t *testing.T) {
 	if code, body := r.do(t, http.MethodPut, "/llm/providers/sonnet/credential", sonnetKey, nil); code != http.StatusBadGateway ||
 		body["error"] != "credential_untested" || len(r.secrets.rows) != 0 {
 		t.Errorf("an unanswered test = %d %v, stored %v", code, body, r.secrets.rows)
+	}
+}
+
+// WHOEVER IS SIGNED OUT WHILE THEIR CREDENTIAL IS TRIED LEAVES IT NOWHERE, though the vendor
+// takes it: a test goes on for up to two minutes. The CONTROL is one who stays signed in.
+//
+// Mutation: ask nothing once the test is over.
+func TestACredentialIsKeptOnlyForWhoeverIsStillSignedIn(t *testing.T) {
+	t.Parallel()
+	for _, leaves := range []bool{true, false} {
+		r := newRig(t)
+		person := authtest.SignIn(t)
+		r.h = person.Through(r.h)
+		if leaves {
+			r.engine.onCheck = person.SignOut
+		}
+		code, body := r.do(t, http.MethodPut, "/llm/providers/sonnet/credential", sonnetKey, nil)
+		if kept := len(r.secrets.rows) != 0; kept == leaves || (code == http.StatusUnauthorized) != leaves || len(r.engine.checks) != 1 {
+			t.Errorf("signed out meanwhile = %v: answered %d %v and kept = %v", leaves, code, body, kept)
+		}
 	}
 }
 

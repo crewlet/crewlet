@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // A BACKLOG OF LARGE MESSAGES DOES NOT CUT THE CONNECTION IT IS READ OVER. The broker
@@ -24,7 +25,7 @@ func TestABacklogOfLargeMessagesKeepsItsConnection(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() { _ = near.Stop(context.WithoutCancel(t.Context())) })
-	topic, group := seatInbox("ines"), seatGroup("ines")
+	const topic, group = topics.CustodyRecords, "keepers" // The mailbox whose letters may be this large.
 	if _, err := near.EnsureSubscription(t.Context(), topic, group); err != nil {
 		t.Fatalf("EnsureSubscription: %v", err)
 	}

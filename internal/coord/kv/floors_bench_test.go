@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 )
 
 // floorDomains are five of the domains a node registers, each with a floor row:
@@ -56,7 +57,7 @@ func benchmarkFloorRead(b *testing.B, client jetstream.JetStream, reach Reach, s
 	ctx := context.Background()
 	fleet := openFleetVia(b, client, reach, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	for _, domain := range floorDomains {
-		if err := fleet.PutFloor(ctx, coord.TrimFloor{
+		if err := coordtest.SetFloor(ctx, fleet, coord.TrimFloor{
 			Domain: domain, Generation: 1, TrimTo: 40, Floor: 40,
 			At: time.Now().UTC(), By: "node-a",
 		}); err != nil {

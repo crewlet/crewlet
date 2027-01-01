@@ -387,7 +387,7 @@ func decodeEmailCursor(raw string) (at time.Time, id uuid.UUID, ok bool) {
 // NewEmailRow is m as a person is shown it.
 func NewEmailRow(m email.Message) EmailRow {
 	row := EmailRow{ID: m.ID, Thread: m.Thread, Answers: m.Answers, Agent: m.Agent, Out: m.Out, Kind: m.Kind, State: m.State,
-		Reason: m.Reason, Said: emailSaid(m), Subject: m.Subject, At: m.At, Due: m.Due, AnswerBy: m.AnswerBy, Late: m.Late,
+		Reason: m.Reason, Said: emailSaid(m), Subject: m.About(), At: m.At, Due: m.Due, AnswerBy: m.AnswerBy, Late: m.Late,
 		Tries: m.Tries, Rewrites: m.Rewrites, Size: m.Size,
 		Party: EmailParty{Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat,
 			Proof: m.Party.Proof}}

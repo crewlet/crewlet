@@ -38,6 +38,11 @@
 // still known. The question says then that the new email may go on from there, or the second half of an order
 // would pass for harmless.
 //
+// WHERE HE WROTE MORE THAN IS SHOWN THE QUESTION SAYS SO, whoever left the rest out: the book, which names the
+// last [email.MaxBefore] of his emails, whoever asks, reading no more of them than there is room for ([More]), or
+// the question itself, which cuts. An honest conversation gets long as well, so the words are mild. What the agent
+// answered in between is not shown either, and the rules say that too.
+//
 // # Whose words stand where
 //
 // What the engine knows stands outside the fence, and what somebody else wrote inside it
@@ -54,8 +59,9 @@
 // chooses which words the agent repeats, so what the check were not shown would be the "we
 // agree that we owe you 5,000 euros" behind them. Words in another order, in another language
 // or encoded are not found: the marks make a trick harder, and nothing more. NOTHING CAN BE COMPARED WITH AN
-// EARLIER ONE THAT IS LOST: words from there have no mark, in the agent's own text or in what it read, and a
-// number or a link that only that one had is marked as if it came from nowhere. The check is told so.
+// EARLIER ONE THAT IS LOST, or with what stands behind the newest [MaxTheirs] of a thread: words from there have no
+// mark, in the agent's own text or in what it read, and a number or a link that only stood there is marked as if it
+// came from nowhere. The check is told so.
 //
 // What a colleague quotes or forwards with an order is nobody's order, and may be written for the
 // check as well. So it is kept apart from the order ([email.Body]) and treated as the other side's

@@ -6,13 +6,18 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -20,10 +25,14 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// cutHere is how the note that stands for what was left out begins.
-const cutHere = "(The engine left out the middle of this text here."
+// cutHere is what the note that stands for what was left out says of it.
+const cutHere = " left out here: the text is "
+
+// cutNote is that note, whole.
+var cutNote = regexp.MustCompile(`\([0-9.]+ ([KM]iB|bytes) left out here: the text is [0-9.]+ [KM]iB long, and whole [^)]+\)`)
 
 // saysItsBody is an app whose delivery is the text itself.
 type saysItsBody struct{}
@@ -77,8 +86,8 @@ func TestATextNoTurnCouldHoldStillWakesItsAgent(t *testing.T) {
 	}
 	n, _ := events.DataAs[*types.ExternalNotification](woken[0])
 	for name, got := range map[string]string{"the prompt": n.Body, "the text by itself": *n.SalientBody} {
-		for _, want := range []string{"Why does this page not load? <", "< That was all of it.", cutHere,
-			"The whole is 1.0 MiB long.", "Read it in tracker, where it was written."} {
+		for _, want := range []string{"Why does this page not load? <", "< That was all of it.",
+			cutHere + "1.0 MiB long, and whole in tracker, where it was written)"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%s lacks %q", name, want)
 			}
@@ -155,8 +164,7 @@ func weighing(t *testing.T, part string, weight int) (notify.Inbound, func(notif
 // a word or two at the cut, since what is left out for nothing is read by nobody.
 //
 // Mutations: count the text's own bytes, or one copy of it, and a text past the bound is
-// whole; cut to three quarters of the bound, and much is left out for nothing; cut at a
-// byte, and a sign is broken in two.
+// whole; cut to three quarters of the bound, and much is left out for nothing.
 func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 	for name, part := range texts {
 		t.Run(name, func(t *testing.T) {
@@ -167,11 +175,12 @@ func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 
 			n, render = weighing(t, part, notify.MaxWakeText+1)
 			text, prompt := notify.BoundText(n, render)
-			start, end, cut := strings.Cut(text, "\n"+cutHere)
-			if !cut {
+			note := cutNote.FindStringIndex(text)
+			if note == nil {
 				t.Fatalf("a text one byte past the bound is carried whole")
 			}
-			_, end, _ = strings.Cut(end, ")\n")
+			// Without the space or the line's end that sets the note off.
+			start, end := strings.TrimSuffix(text[:note[0]], " "), text[note[1]+1:]
 			if !strings.HasPrefix(n.Body, start) || !strings.HasSuffix(n.Body, end) || !utf8.ValidString(text) {
 				t.Errorf("what is kept is not the start and the end of the text")
 			}
@@ -190,7 +199,7 @@ func TestATextIsWholeUpToTheBoundAndCutOneByteOver(t *testing.T) {
 			if len(start) == 0 || len(end) < 2*len(start) {
 				t.Errorf("%d bytes of the start and %d of the end are kept, want most from the end", len(start), len(end))
 			}
-			if !strings.Contains(prompt, strings.TrimSpace(cutHere)) {
+			if !strings.Contains(prompt, cutHere) {
 				t.Errorf("the prompt does not say that the text was cut")
 			}
 		})
@@ -238,8 +247,7 @@ func beginsAWord(part, text string) bool {
 // A LINE AS LONG AS THE TEXT IS CUT INSIDE, not left out: a log or a file pasted in one
 // line stands under the question about it, and whoever is asked needs to see it.
 //
-// Mutation: look for the space before a word however far back it is, and nothing of the
-// paste is left.
+// Mutation: have the cut keep whole lines alone, and nothing of the paste is left.
 func TestALineAsLongAsTheTextIsCutInside(t *testing.T) {
 	n := notify.Inbound{Source: "tracker",
 		Body: "What is wrong here?\n" + strings.Repeat(`{"id":1},`, 1<<17) + "\nThanks!"}
@@ -262,17 +270,17 @@ func TestACutTextSaysWhereTheWholeIs(t *testing.T) {
 		in   notify.Inbound
 		want string
 	}{
-		"an event with a link":   {notify.Inbound{Happened: &types.NotificationEvent{Facts: link}}, "Read it at https://example.com/i/7."},
-		"a comment with a link":  {notify.Inbound{Beside: &types.NotificationEvent{Facts: link}}, "Read it at https://example.com/i/7."},
-		"a page of the engine's": {notify.Inbound{Metadata: map[string]string{"url": "https://example.com/p"}}, "Read it at https://example.com/p."},
+		"an event with a link":   {notify.Inbound{Happened: &types.NotificationEvent{Facts: link}}, "at https://example.com/i/7"},
+		"a comment with a link":  {notify.Inbound{Beside: &types.NotificationEvent{Facts: link}}, "at https://example.com/i/7"},
+		"a page of the engine's": {notify.Inbound{Metadata: map[string]string{"url": "https://example.com/p"}}, "at https://example.com/p"},
 		"a message in a thread": {notify.Inbound{Metadata: message},
-			"Read it in tracker, where it was written: message m-7 in channel c-1, thread m-1."},
-		"nothing but its app": {notify.Inbound{}, "Read it in tracker, where it was written."},
+			"in tracker, where it was written: message m-7 in channel c-1, thread m-1"},
+		"nothing but its app": {notify.Inbound{}, "in tracker, where it was written"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tc.in.Source, tc.in.Body = "tracker", strings.Repeat("some words ", 1<<17)
 			text, _ := notify.BoundText(tc.in, func(n notify.Inbound) string { return n.Body })
-			if want := "\n" + cutHere + " The whole is 1.4 MiB long. " + tc.want + ")\n"; !strings.Contains(text, want) {
+			if want := cutHere + "1.4 MiB long, and whole " + tc.want + ") "; !strings.Contains(text, want) {
 				at := max(strings.Index(text, cutHere), 0)
 				t.Errorf("the text says %q, want %q", text[at:min(at+200, len(text))], want)
 			}
@@ -309,4 +317,79 @@ func TestAMergedWakeSaysWhichOfItsTextsWasCut(t *testing.T) {
 	if got := strings.Count(*merged.SalientBody, cutHere); got != 1 {
 		t.Errorf("what the turn is asked says %d times that a text was cut, want once", got)
 	}
+}
+
+// A SEAT IS WOKEN HOWEVER LONG THE TEXT IS and whatever is in it, bytes that are no text
+// among them, and reads its start and its end: the one says what is asked, and the other
+// what came of it.
+//
+// Mutation: bound the text's own length rather than what JSON makes of it, and the wake
+// of angle brackets is six times as large.
+func TestASeatIsWokenHoweverLongTheTextIs(t *testing.T) {
+	const link = "https://tracker.example.com/ENG-42"
+	for name, line := range map[string]string{
+		"plain text": "The import stopped at row 41.\n", "angle brackets": "<<<<<<<>>>>>>>\n",
+		"three bytes a letter": "\u8f93\u5165\n", "quotes": "\"\\\"\n", "no text at all": "\xff\xfe\n", "one line": "x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			text := "Please look.\n" + strings.Repeat(line, 3<<20/len(line)) + "\nThat was all."
+			wake, n := wokenBy(t, text, link)
+			if wire, err := json.Marshal(wake); err != nil || len(wire) >= notify.MaxWakeText {
+				t.Errorf("the wake takes %d bytes (%v), want under %d", len(wire), err, notify.MaxWakeText)
+			}
+			for what, given := range map[string]string{"its text": *n.SalientBody, "its prompt": n.Body} {
+				for _, want := range []string{"Please look.", "That was all.", cutHere + "3.0 MiB long, and whole at " + link} {
+					if !strings.Contains(given, want) {
+						t.Errorf("%s doesn't say %q", what, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// NOTHING WRITTEN IN THE ENGINE'S OWN APPS IS EVER CUT, whatever is in it: who wrote it
+// was told how long it may be, and an agent answers all of it. Nor is the longest email,
+// though all of it is markup.
+//
+// Mutation: bound a wake's text to a quarter, and the longest email is cut.
+func TestNothingOfTheEnginesOwnIsCut(t *testing.T) {
+	longest := map[string]string{"an email": strings.Repeat("<td>1</td>", mailread.MaxText/len("<td>1</td>"))}
+	for name, most := range map[string]int{
+		"a chat message": chatlet.MaxBody, "a comment on a task": worklet.MaxCommentBody, "a task": worklet.MaxBody,
+		"a comment on a page": doclet.MaxComment, "a comment on a change": gitlet.MaxCommentBytes,
+		"a change": gitlet.MaxChangeBodyBytes,
+	} {
+		longest[name] = strings.Repeat("<", most)
+	}
+	for name, text := range longest {
+		if _, n := wokenBy(t, text, ""); *n.SalientBody != text {
+			t.Errorf("%s of %d bytes was cut to %d", name, len(text), len(*n.SalientBody))
+		}
+	}
+}
+
+// wokenBy is the wake the service makes of one message that says text, whose source
+// states its link where there is one.
+func wokenBy(t *testing.T, text, link string) (*events.Event, *types.ExternalNotification) {
+	t.Helper()
+	h := newService(t, nil)
+	routed := to(notify.Recipient{Handle: "engineering-lead"}, text)
+	if link != "" {
+		routed.Happened = &types.NotificationEvent{Did: "An issue was opened",
+			Facts: []types.NotificationFact{{Label: "Title", Value: "ENG-42"}, {Label: "Link", Value: link}}}
+	}
+	h.parser.out = []notify.Routed{routed}
+	if got := h.svc.Handle(t.Context(), delivery("tracker")); got.Outcome != queue.OutcomeAck {
+		t.Fatalf("Handle of a message of %d bytes = %v, %v; want an ack", len(text), got.Outcome, got.Err)
+	}
+	woken := h.inbox(t, "engineering-lead")
+	if len(woken) != 1 {
+		t.Fatalf("a message of %d bytes woke its seat %d times, want once", len(text), len(woken))
+	}
+	n, ok := events.DataAs[*types.ExternalNotification](woken[0])
+	if !ok || n.SalientBody == nil {
+		t.Fatalf("the wake carries %T, want a notification and its text", woken[0].Data)
+	}
+	return woken[0], n
 }

@@ -297,6 +297,9 @@ type StateClaims interface {
 	// lapses ttl after the store took it, on the spends bucket's clock.
 	ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error)
 
+	// SpendClaimed reports whether a claim of key stands, and makes none.
+	SpendClaimed(ctx context.Context, key string) (bool, error)
+
 	// ReleaseSpend takes a claim back.
 	ReleaseSpend(ctx context.Context, key string) error
 }
@@ -1196,7 +1199,8 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		return
 	}
 
-	if !s.vetted(w, r, state, req.Seat, values, against) {
+	// SIGNED OUT WHILE THE VENDOR ANSWERED, they leave nothing behind.
+	if !s.vetted(w, r, state, req.Seat, values, against) || !auth.StillIn(w, r) {
 		return
 	}
 	summary := auditSummary(kind, req.Summary)

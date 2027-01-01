@@ -17,6 +17,7 @@
   - `internal/api/authapi.TestAStepUpAfterAnIssuersSignInAsksTheEnginesOwnFactor`
   - `internal/api/authapi.TestAnIssuersSessionCannotEnrolOrReplaceASecondFactor`
   - `internal/api/authapi.TestAPersonLinksTheirOwnAccountThroughTheSessionThatAsked`
+  - `internal/api/authapi.TestTheReturnOfALinkAsksWhatItsStartAsked`
   - `internal/api/authapi.TestAnIssuersDisableEndsWhatItsPersonHolds`
   - `internal/api/authapi.TestAReplayedDisableIsRefused`
   - `internal/api/authapi.TestAForgedOrMisaddressedDisableMovesNothing`

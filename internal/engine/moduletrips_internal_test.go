@@ -148,10 +148,18 @@ roles: [{name: Ada, handle: ada, integrations: {desk: {enabled: true}}}]
 		t.Errorf("with a token that another node has just sealed the program is told %+v", got.Agent)
 	}
 
+	const setOutIn = "session:the-one-they-set-out-in"
+	var over error
+	e.starterAsks = func(_ context.Context, name string) error {
+		if name != setOutIn {
+			t.Errorf("what they bring is kept while %q stands, want %q", name, setOutIn)
+		}
+		return over
+	}
 	lands := func(name string, want string) seataccess.LaneAnswer {
 		t.Helper()
 		by := iam.Actor{Name: name, Kind: iam.ActorOperator}
-		landed, err := api.CameBack(t.Context(), q, create, url.Values{"state": {"the-state"}, "code": {"c0de"}}, by)
+		landed, err := api.CameBack(t.Context(), q, create, url.Values{"state": {"the-state"}, "code": {"c0de"}}, by, setOutIn)
 		if err != nil || landed != (connection.Landed{Then: "approve", Brought: true}) {
 			t.Fatalf("%s lands with %+v: %v", name, landed, err)
 		}
@@ -173,6 +181,28 @@ roles: [{name: Ada, handle: ada, integrations: {desk: {enabled: true}}}]
 	}
 	if row = lands("bob.admin", "tok-2"); row.Observed.Credential == nil || row.Observed.Credential.By != "bob.admin" {
 		t.Errorf("after the second the agent signs in with %+v", row.Observed.Credential)
+	}
+
+	over = errStarterOut
+	landed, err := api.CameBack(t.Context(), q, create, url.Values{"state": {"the-state"}, "code": {"c0de"}},
+		iam.Actor{Name: "eve", Kind: iam.ActorOperator}, setOutIn)
+	if refusal, refused := seataccess.RefusalOf(err); !refused || refusal.Said != errStarterOut.Error() || landed != (connection.Landed{}) {
+		t.Errorf("signed out meanwhile, they land with %+v and %v", landed, err)
+	}
+	if got, _ := e.LookupSecret(adasToken); got != "tok-2" {
+		t.Errorf("signed out meanwhile, they leave the agent the token %q, want the one before", got)
+	}
+	if row, _, err := e.backends.Fleet.Secret(t.Context(), adasToken); err != nil || row.UpdatedBy != "bob.admin" {
+		t.Errorf("signed out meanwhile, they leave it as sealed by %q, %v, want whoever did", row.UpdatedBy, err)
+	}
+	// NO LONGER THAN THEIR BROWSER WAITS, where this node can't tell.
+	e.landingWait = time.Nanosecond
+	over = errStarterUnknown
+	e.starterAsks = func(context.Context, string) error { defer func() { over = nil }(); return over }
+	_, err = api.CameBack(t.Context(), q, create, url.Values{"state": {"the-state"}, "code": {"c0de"}},
+		iam.Actor{Name: "eve", Kind: iam.ActorOperator}, setOutIn)
+	if refusal, refused := seataccess.RefusalOf(err); !refused || refusal.Said != errStarterUnknown.Error() {
+		t.Errorf("where this node can't tell while their browser waits, they land with %v", err)
 	}
 
 	if _, err := api.SetOut(t.Context(), q, trips.Trip{Connection: "desk", Agent: "nobody", Name: "create"}, "s"); !errors.Is(err, setupapi.ErrNoSuchAccessSeat) {

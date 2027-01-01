@@ -479,16 +479,24 @@ func TestChoosingARequestsGrantSavesItBeforeTheAnswer(t *testing.T) {
 	for name, c := range map[string]struct {
 		err  error
 		says string
+		as   tools.Refusal
 	}{
-		"lapsed":  {seataccess.ErrNoRequest, "has lapsed or was already settled"},
-		"refused": {&seataccess.GrantRefused{Reason: "Origin Rules: Edit: The provisioner token does not hold it"}, "The provisioner token does not hold it"},
+		"lapsed": {seataccess.ErrNoRequest, "has lapsed or was already settled", tools.RefusalInvalid},
+		"refused": {&seataccess.GrantRefused{Reason: "Origin Rules: Edit: The provisioner token does not hold it"},
+			"The provisioner token does not hold it", tools.RefusalInvalid},
+		"signed out meanwhile": {fmt.Errorf("%w: your session has ended", builtin.ErrUnauthenticated),
+			"setup.access.write didn't run: not allowed: sign in first: your session has ended", tools.RefusalForbidden},
+		"nobody can tell": {fmt.Errorf("%w: no leader", builtin.ErrUndecidable), "can't check access right now", tools.RefusalUnavailable},
 	} {
 		desk := newGrantDesk(t)
 		desk.saveErr = c.err
 		got, trk := answerGrant(grantAdmin(true, ""), t, desk, seataccess.GrantOptionTemporary(id))
-		if !got.Failed || len(trk.patched) != 0 || !strings.Contains(got.Output, c.says) {
-			t.Errorf("%s: answer = %+v with %d writes, want it refused saying %q", name, got,
-				len(trk.patched), c.says)
+		if !got.Failed || len(trk.patched) != 0 || !strings.Contains(got.Output, c.says) || tools.RefusalOf(got) != c.as {
+			t.Errorf("%s: answer = %+v with %d writes, want it refused as %q saying %q", name, got,
+				len(trk.patched), c.as, c.says)
+		}
+		if errors.Is(got.Cause, builtin.ErrUnauthenticated) != errors.Is(c.err, builtin.ErrUnauthenticated) {
+			t.Errorf("%s: its cause is %v", name, got.Cause)
 		}
 	}
 }

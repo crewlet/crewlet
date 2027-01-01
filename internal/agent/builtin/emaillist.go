@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -181,8 +182,8 @@ func heldOf(emails []email.Message) (held executorkeep.EmailHeld) {
 // asTalk is the conversation whose newest email is m.
 func asTalk(m email.Message) emailTalk {
 	e := asRead(m)
-	talk := emailTalk{Conversation: m.Thread, With: m.Party.Address.String(), Name: m.Party.Name, Subject: m.Subject, At: m.At,
-		From: e.From, Stands: e.Stands, AnswerBy: e.AnswerBy}
+	talk := emailTalk{Conversation: m.Thread, With: m.Party.Address.String(), Name: m.Party.Name, Subject: cmp.Or(e.Subject, m.About()),
+		At: m.At, From: e.From, Stands: e.Stands, AnswerBy: e.AnswerBy}
 	if m.Party.Who == email.WhoPerson {
 		talk.Colleague = m.Party.Seat
 	}

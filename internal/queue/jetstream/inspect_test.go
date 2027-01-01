@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // TestBacklogReportsMailThePublishAlreadyAcked is the READ-YOUR-OWN-WRITE
@@ -78,27 +81,15 @@ func TestBacklogReportsMailThePublishAlreadyAcked(t *testing.T) {
 		consumerWasBehind, rounds)
 }
 
-// TestBacklogNamesThisGroupsOwnMail pins the half that IS deterministic: a
-// backlog is the mail this group still holds, not the oldest mail on the
-// subject.
-//
-// Under interest retention a message stays on the subject until every group
-// with interest has acked it, so one group's finished mail sits in front of
-// the other's, and a count taken from the subject's head answers with
-// somebody else's mail.
-func TestBacklogNamesThisGroupsOwnMail(t *testing.T) {
+// TestBacklogNamesTheMailThatIsLeft pins the half that IS deterministic: a
+// backlog is the mail its group hasn't finished with, one handed back included.
+func TestBacklogNamesTheMailThatIsLeft(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	q := newQueue(t)
-	const topic = "seat.shared"
-	const mine, theirs = "mine", "theirs"
-
-	// Both subscriptions exist before the publish, so the stream keeps every
-	// message until BOTH have acked it.
-	for _, g := range []string{mine, theirs} {
-		if _, err := q.EnsureSubscription(ctx, topic, g); err != nil {
-			t.Fatalf("EnsureSubscription(%s): %v", g, err)
-		}
+	const topic, group = "seat.left", "grp"
+	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
+		t.Fatalf("EnsureSubscription: %v", err)
 	}
 	for n := 1; n <= 2; n++ {
 		if err := q.Publish(ctx, topic, ev(n)); err != nil {
@@ -106,11 +97,11 @@ func TestBacklogNamesThisGroupsOwnMail(t *testing.T) {
 		}
 	}
 
-	// This group finishes with the first message and hands the second back,
-	// which is the ordinary shape of a seat losing its lease mid-turn.
+	// The group finishes with the first message and hands the second back, which
+	// is the ordinary shape of a seat losing its lease mid-turn.
 	var once sync.Once
 	handed := make(chan struct{})
-	if err := q.Subscribe(ctx, topic, mine, func(_ context.Context, e *events.Event) queue.Result {
+	if err := q.Subscribe(ctx, topic, group, func(_ context.Context, e *events.Event) queue.Result {
 		if p, _ := events.DataAs[*probe](e); p != nil && p.N == 1 {
 			return queue.Ack()
 		}
@@ -125,73 +116,32 @@ func TestBacklogNamesThisGroupsOwnMail(t *testing.T) {
 		t.Fatal("the second event never reached the handler")
 	}
 
-	if got := settledBacklog(t, q, topic, mine, 1); len(got) != 1 || got[0] != 2 {
-		t.Errorf("Backlog(%s, %s) = %v, want [2] — the first event is this group's finished "+
-			"mail and is on the subject only because %q has not acked it",
-			topic, mine, got, theirs)
+	if got := settledBacklog(t, q, topic, group, 1); len(got) != 1 || got[0] != 2 {
+		t.Errorf("Backlog(%s, %s) = %v, want [2]: the first event is finished with", topic, group, got)
 	}
 }
 
-// TestBacklogExcludesMailThisGroupHasAcked is the guard on the other side of
-// the same arithmetic: reading from the stream must not start reporting mail
-// this group is done with just because another group still holds it.
-//
-// Sizing the read from the stream makes it read-your-own-write, but alone it
-// would answer with every message the subject still carries, so the window's
-// bottom is this group's own ack floor.
-func TestBacklogExcludesMailThisGroupHasAcked(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	q := newQueue(t)
-	const topic = "seat.finished"
-	const mine, theirs = "mine", "theirs"
-
-	for _, g := range []string{mine, theirs} {
-		if _, err := q.EnsureSubscription(ctx, topic, g); err != nil {
-			t.Fatalf("EnsureSubscription(%s): %v", g, err)
-		}
-	}
-	if err := q.Publish(ctx, topic, ev(1)); err != nil {
-		t.Fatalf("Publish: %v", err)
-	}
-
-	acked := make(chan struct{})
-	var once sync.Once
-	if err := q.Subscribe(ctx, topic, mine, func(context.Context, *events.Event) queue.Result {
-		once.Do(func() { close(acked) })
-		return queue.Ack()
-	}); err != nil {
-		t.Fatalf("Subscribe: %v", err)
-	}
-	select {
-	case <-acked:
-	case <-time.After(10 * time.Second): //fixedwait:liveness
-		t.Fatal("the event never reached the handler")
-	}
-
-	if got := settledBacklog(t, q, topic, mine, 0); len(got) != 0 {
-		t.Errorf("Backlog(%s, %s) = %v, want none — this group acked it, and it is on the "+
-			"subject only because %q has not", topic, mine, got, theirs)
-	}
-}
-
-// A READ OF THE MAIL MAKES NO CONSUMER, on a member's own connection and an
-// external broker's client: every router reads its seat's held inbox over and
-// over, and a consumer made for each read is two writes to the metadata group
-// that every stream and mailbox of the fleet shares. The stream's leader hands
+// A READ OF THE MAIL MAKES NO CONSUMER, on a member's own connection, across a
+// leaf's link and on an external broker's client: every router reads its seat's
+// held inbox over and over, a consumer made for each read is two writes to the
+// metadata group that every stream and mailbox of the fleet shares, and a mailbox
+// refuses a second one. A look for mail lost on its way ([Queue.placesOf]) reads
+// the same way. The stream's leader hands
 // over one after the other, the lane's first, as many as are asked for, and says
 // itself where they end.
 //
-// Mutation: read through a consumer ([Queue.peek]) → each read makes some; start
+// Mutation: read through a consumer ([Queue.throwaway]) → each read makes some; start
 // each question at the same sequence → the first letter comes over and over.
 func TestAReadOfTheMailMakesNoConsumer(t *testing.T) {
 	t.Parallel()
 	_, external := accountQueue(t, probeDomain())
+	_, leaf := leafReading(t)
 	for _, c := range []struct {
 		name string
 		q    *Queue
 	}{
 		{"a member's own connection", newQueue(t)},
+		{"a leaf's", leaf},
 		{"a client of a broker somebody else runs", external},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -219,6 +169,10 @@ func TestAReadOfTheMailMakesNoConsumer(t *testing.T) {
 					t.Errorf("Backlog with limit %d = %v, want %v", limit, got, want)
 				}
 			}
+			at, whole, err := c.q.placesOf(ctx, c.q.mustStream(t, topic), topic, 2, 9)
+			if err != nil || !whole || !slices.Equal(at, []uint64{2, 3}) {
+				t.Errorf("placesOf from 2 to 9 = %v, whole %t, %v; want 2 and 3, and that these are all", at, whole, err)
+			}
 			if made := c.q.ConsumerProposals() - before; made != 0 {
 				t.Errorf("the reads made %d consumers, want none: the leader hands the mail over", made)
 			}
@@ -226,20 +180,31 @@ func TestAReadOfTheMailMakesNoConsumer(t *testing.T) {
 	}
 }
 
-// MAIL AT THE TRANSPORT'S CEILING IS READ THROUGH A LEAF, AND THE LEAF'S LINK
+// A DELIVERY MAY BE AS LARGE AS ITS LEADER CAN HAND OVER in one answer, and no
+// larger; a wake is smaller by far.
+func TestAMailboxTakesWhatItsLeaderCanHandOver(t *testing.T) {
+	t.Parallel()
+	if got := jsapi.MaxReadable(queue.MaxPayloadBytes); queue.MaxInboundBytes != got || queue.MaxWakeBytes > got/2 {
+		t.Errorf("a delivery may take %d bytes and a wake %d, and the largest message a leader's answer carries is %d",
+			queue.MaxInboundBytes, queue.MaxWakeBytes, got)
+	}
+}
+
+// THE LARGEST LETTER A MAILBOX TAKES IS READ THROUGH A LEAF, AND THE LEAF'S LINK
 // STAYS UP: the leader's reply to it is a third larger, and a leaf's server closes
-// the whole link on that, cutting off every mailbox the node holds across it.
+// the whole link on one past the transport's ceiling, cutting off every mailbox
+// the node holds across it. (That one byte more is refused, the suite holds.)
 //
-// Mutation: ask the leader for it whatever the connection → the read fails, and
+// Mutation: let a mailbox take what the transport carries → the read fails, and
 // the link is another connection.
-func TestMailAtTheTransportsCeilingIsReadThroughALeafItsLinkUp(t *testing.T) {
+func TestTheLargestMailIsReadThroughALeafItsLinkUp(t *testing.T) {
 	t.Parallel()
 	member, q := leafReading(t)
-	ctx, topic, group := t.Context(), seatInbox("far"), seatGroup("far")
+	ctx, topic, group := t.Context(), topics.NotificationsInbound, "router"
 	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
 		t.Fatalf("EnsureSubscription: %v", err)
 	}
-	largest := eventAtTheCeiling(t, q)
+	largest := eventAtTheCeiling(t, q, topic)
 	for _, e := range []*events.Event{largest, ev(2)} {
 		if err := q.Publish(ctx, topic, e); err != nil {
 			t.Fatalf("Publish: %v", err)
@@ -260,6 +225,30 @@ func TestMailAtTheTransportsCeilingIsReadThroughALeafItsLinkUp(t *testing.T) {
 	}
 	if after := leafLink(t, member); after.ID != before.ID {
 		t.Errorf("the member's link to the leaf is connection %d, was %d: the read closed the link", after.ID, before.ID)
+	}
+}
+
+// A LETTER IS READ GIVEN WHAT THE LARGEST ONE TAKES TO ARRIVE: nothing says how
+// large the next is, and one asked for again while it still crosses the slowest link
+// a leaf may have crosses it twice.
+//
+// Mutation: read the mail through the plain leader, or at no pace.
+func TestMailIsReadGivenWhatTheLargestLetterTakesToArrive(t *testing.T) {
+	t.Parallel()
+	_, leaf := leafReading(t)
+	member := newQueue(t)
+	for name, q := range map[string]*Queue{"a member": member, "a leaf": leaf} {
+		leader, err := q.mailLeader(streamNotifications, queue.LargestMessage(topics.NotificationsInbound))
+		if err != nil {
+			t.Fatalf("mailLeader: %v", err)
+		}
+		want := jsprovision.ReadTerm + jsapi.Handling(queue.MaxInboundBytes) + jsapi.Crossing(queue.MaxInboundBytes, q.link.pace)
+		if got := leader.Term(); got != want {
+			t.Errorf("%s reads a letter at a term of %v, want %v", name, got, want)
+		}
+	}
+	if leaf.link.pace <= member.link.pace {
+		t.Errorf("a leaf's link is given %v a mebibyte and a member's own %v, so this case proves nothing", leaf.link.pace, member.link.pace)
 	}
 }
 

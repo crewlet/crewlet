@@ -59,8 +59,9 @@
 //
 // # A plain put is right for a credential and wrong for a key
 //
-// An operator's rotation is last-write-wins by design. The engine's own keys
-// are not, and neither is a rekey: a key is minted with [Estate.Create], never
+// An operator's rotation is last-write-wins by design. So is a write that may have
+// to be taken back ([Store.Replace]), which goes by the row it replaces to put that
+// back. The engine's own keys are not, and neither is a rekey: a key is minted with [Estate.Create], never
 // over one that exists, so two minters keep one key, and the rekey re-seals every row at the version it
 // read — because a plain write of what either read undoes whatever landed in
 // between.
@@ -81,6 +82,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -175,9 +178,10 @@ func (s *Store) Create(ctx context.Context, name, value string, by secrets.Autho
 	return created, nil
 }
 
-// OpOf is the operation key of the create that sealed name, empty for a row
-// any other write left, when the row was sealed, and whether a row is stored
-// at all. It reads the row's provenance and never opens its value.
+// OpOf is the operation key of the create that sealed name, when the row was
+// sealed, and whether a row is stored at all. A row that another write left has
+// none, or one that nobody was told ([Store.Replace]). It reads the row's
+// provenance and never opens its value.
 //
 // THE SEAL'S TIME IS THE ENGINE'S, stamped as the row was written, never the
 // key's: a caller mints its own key, and the instant a UUIDv7 carries is
@@ -231,6 +235,97 @@ func (s *Store) Reclaim(ctx context.Context, name, value string, by secrets.Auth
 		return false, fmt.Errorf("fleetsecrets: re-seal %s: %w", displayName(name), err)
 	}
 	return wrote, nil
+}
+
+// Replace is [Store.Set] for a write that may have to be taken back. undo has the
+// row it replaced stand again WHOLE, with who stored it and when, or none where
+// there was none, and does so only while the row is still this write's: what
+// somebody else has stored since is theirs, and leaving it is no error.
+//
+// undo comes back beside an error too wherever something may be written: an answer
+// can be lost on its way.
+func (s *Store) Replace(ctx context.Context, name, value string, by secrets.Author,
+	source secrets.Source, now time.Time) (undo func(context.Context) error, err error) {
+
+	if err := s.writable(name, value, by, source); err != nil {
+		return nil, err
+	}
+	rec := provenance(name, by, source, now)
+	rec.OpID = uuid.NewString()
+	for range movedRowAttempts {
+		was, held, err := s.fleet.Secret(ctx, name)
+		if err != nil {
+			return nil, fmt.Errorf("fleetsecrets: read %s: %w", displayName(name), err)
+		}
+		rec.WriteOnly = was.WriteOnly
+		if rec, err = s.seal(rec, value); err != nil {
+			return nil, err
+		}
+		var wrote bool
+		if held {
+			wrote, err = s.fleet.UpdateSecret(ctx, rec, was.Version)
+		} else {
+			wrote, err = s.fleet.CreateSecret(ctx, rec)
+		}
+		unanswered := err != nil
+		undo := func(ctx context.Context) error { return s.putBack(ctx, rec, was, held, unanswered) }
+		if err != nil {
+			return undo, fmt.Errorf("fleetsecrets: replace %s: %w", displayName(name), err)
+		}
+		if wrote {
+			return undo, nil
+		}
+	}
+	return nil, fmt.Errorf("fleetsecrets: %s was rewritten %d times while it was replaced; try again",
+		displayName(name), movedRowAttempts)
+}
+
+// putBack has was stand under rec's name again, or nothing where none was held, while the row
+// there is still rec's: a rekey moves it and leaves it so.
+//
+// UNANSWERED, THE WRITE MAY STILL COME after a look that finds nothing of it. So it is settled
+// first, by another one at the version that it named: the store decides what reaches it in
+// order, and whichever comes second finds the row moved.
+func (s *Store) putBack(ctx context.Context, rec, was coord.SecretRecord, held, unanswered bool) error {
+	name := rec.Name
+	if unanswered {
+		var stands bool
+		var err error
+		if held {
+			stands, err = s.fleet.UpdateSecret(ctx, was, was.Version)
+		} else {
+			_, err = s.fleet.CreateSecret(ctx, rec) // and gone again below
+		}
+		if err != nil {
+			return fmt.Errorf("fleetsecrets: put back %s: %w", displayName(name), err)
+		}
+		if stands {
+			return nil
+		}
+	}
+	for range movedRowAttempts {
+		row, found, err := s.fleet.Secret(ctx, name)
+		if err != nil {
+			return fmt.Errorf("fleetsecrets: read %s: %w", displayName(name), err)
+		}
+		if !found || row.OpID != rec.OpID {
+			return nil
+		}
+		var done bool
+		if held {
+			done, err = s.fleet.UpdateSecret(ctx, was, row.Version)
+		} else {
+			done, err = s.fleet.DeleteSecretAt(ctx, name, row.Version)
+		}
+		if err != nil {
+			return fmt.Errorf("fleetsecrets: put back %s: %w", displayName(name), err)
+		}
+		if done {
+			return nil
+		}
+	}
+	return fmt.Errorf("fleetsecrets: %s was rewritten %d times while it was put back; try again",
+		displayName(name), movedRowAttempts)
 }
 
 // writable holds a write of an operator's secret to the store's rules.

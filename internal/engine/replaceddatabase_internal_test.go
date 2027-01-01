@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -150,7 +151,7 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 			}
 			// THE GONE ONE LEFT ITS ROW AND A TRIM FLOOR, both at the generation it stood in.
 			quietRetention(t, e)
-			if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: 1,
+			if err := coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: running.domain.Name(), Generation: 1,
 				TrimTo: 1, Floor: 1, RemovedFrom: running.runner.StreamCreatedAt(), At: time.Now().UTC(), By: gone}); err != nil {
 				t.Fatalf("publish the floor %s left: %v", gone, err)
 			}
@@ -408,7 +409,7 @@ func TestALoneNodeGoesOnOverAReanchorWhoseRecordATrimTook(t *testing.T) {
 	if err = running.log.Purge(t.Context(), opened+1); err != nil {
 		t.Fatal(err)
 	}
-	if err = e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: 1,
+	if err = coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: running.domain.Name(), Generation: 1,
 		TrimTo: opened + 1, Floor: opened + 1, Removed: opened + 1, RemovedFrom: running.runner.StreamCreatedAt(),
 		At: time.Now().UTC(), By: d.a.Node.ID}); err != nil {
 		t.Fatal(err)

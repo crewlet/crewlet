@@ -1154,6 +1154,10 @@ type generation struct {
 	// sweep among them, never stamps one. Every login generation carries
 	// one, and a refresh's none.
 	Installed LoginInstall `json:"installed,omitzero"`
+	// Asks is whether somebody has yet to say that the login may be kept at all
+	// ([DeviceLogin]). A record left like that is of a process that ended before
+	// they did, and what its home holds is dropped ([Workspace.carryOut]).
+	Asks bool `json:"asks,omitempty"`
 }
 
 // readGeneration reads an open generation's record, and reports false where
@@ -1228,6 +1232,12 @@ func (w *Workspace) carryOut(
 	gen, open, err := readGeneration(record)
 	if err != nil || !open {
 		return false, err
+	}
+	if gen.Asks {
+		// NOBODY CAN SAY IT ANY MORE, and whoever signs in again is asked for anew.
+		log.WarnContext(ctx, "harness_login_discarded", "agent", w.harness, "home", home,
+			"error", "its sign-in ended before it was known whether the login may be kept")
+		return false, w.emptyLoginHome()
 	}
 	if _, err := w.syncCredentialsOut(ctx, home, cache, store, gen); err != nil {
 		return false, &carryOutError{home: home, remedy: remedy, err: err}
