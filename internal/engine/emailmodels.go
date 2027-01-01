@@ -42,10 +42,10 @@ const (
 
 	// emailTrialAtWork is the same while emails may wait for it. For the first model that is wherever this
 	// server works on emails: what agents write waits for its next trial ([Engine.emailModelHeld]). THE SECOND
-	// IS ASKED ABOUT NEW EMAIL ALONE, so for that one it is behind an open door. An email that comes in there is
-	// checked whatever the last trial found, and an operator hears of a no after five minutes (the alarm
-	// `email_not_taken`): one that is over within three raises none. A question is some 3,000 tokens at most,
-	// and none for a model that breaks off at once.
+	// IS ASKED ABOUT NEW EMAIL ALONE, so for that one it is wherever nothing else keeps the door shut. An email that
+	// comes in at an open one is checked whatever the last trial found, and an operator hears of a no after five
+	// minutes (the alarm `email_not_taken`): one that is over within three raises none. A question is some 3,000
+	// tokens at most, and none for a model that breaks off at once.
 	emailTrialAtWork = 3 * time.Minute
 )
 
@@ -129,10 +129,7 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 	if err = c.meter(company, checkFirstOfAll).room(ctx); err != nil {
 		return m.told(err)
 	}
-	of, now, every := m.identity(), e.now(), emailTrialEvery
-	if e.emailDoorOpen() || !second && e.emailWorks() {
-		every = emailTrialAtWork
-	}
+	of, now := m.identity(), e.now()
 	// WHAT EMAILS HAVE SHOWN of this very model since the last test: an answer is as good as a trial's, and
 	// after a failure the yes of the last trial says nothing more.
 	switch heard := e.email.checks.hears(second).Swap(nil); {
@@ -142,7 +139,9 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 	case last.Answer == coord.MailYes:
 		*last = emailTrial{}
 	}
-	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < every) {
+	// LESS HALF A MINUTE, as in [Engine.emailTestDue]: the tick on which the wait is over can come a moment early,
+	// and the model would be asked a minute later than the log says.
+	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < e.emailTrialWait(second)-emailEvery/2) {
 		return last.MailTest
 	}
 	if err = c.trial(ctx, company, second); err != nil {
@@ -152,8 +151,14 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 			if !second {
 				until += ", and what agents write waits for its check"
 			}
+			// THE WAIT IS THAT OF NOW, since the server's other tests may have answered while the model thought. One
+			// that answers later can bring the next question forward, so an hour is the most that it takes.
+			wait, in := e.emailTrialWait(second), "in "
+			if wait != emailTrialAtWork {
+				in = "within "
+			}
 			log.WarnContext(ctx, "email_model_gave_no_word", "setting", m.setting, "model", m.ref, "error", err,
-				"detail", "it was asked about an invented email, and is asked again in "+statelog.SpokenWait(every)+
+				"detail", "it was asked about an invented email, and is asked again "+in+statelog.SpokenWait(wait)+
 					", or as soon as the model or its sign-in changes"+until)
 		default:
 			// That says nothing of the model. What it was is seen without a question for as long as it
@@ -163,6 +168,15 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 	}
 	*last = emailTrial{of: of, at: now, MailTest: m.told(err)}
 	return last.MailTest
+}
+
+// emailTrialWait is how long the first or the second model isn't asked again after it gave no answer, as things
+// stand now.
+func (e *Engine) emailTrialWait(second bool) time.Duration {
+	if e.emailWaitsOnModels() || !second && e.emailWorks() {
+		return emailTrialAtWork
+	}
+	return emailTrialEvery
 }
 
 // trial asks one of the two models of company, and no other, about an invented email. Any of

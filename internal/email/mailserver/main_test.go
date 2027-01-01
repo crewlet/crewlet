@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
@@ -69,7 +70,7 @@ func keeper(folder string) {
 	s := New(Options{Folder: folder})
 	s.texts.free = 0
 	for _, text := range []io.Reader{strings.NewReader("whole"), os.Stdin} {
-		if _, err := s.Keep(context.Background(), netip.MustParseAddr(client), io.TeeReader(text, os.Stdout)); err != nil {
+		if _, err := s.Keep(context.Background(), email.NetworkOf(netip.MustParseAddr(client)), io.TeeReader(text, os.Stdout)); err != nil {
 			panic(err)
 		}
 	}

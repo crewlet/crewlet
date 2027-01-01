@@ -96,13 +96,14 @@ export function Conversation({
   const loading = none ? single.loading : mails.loading && !lone;
 
   if (elsewhere) return <Elsewhere email={found} agent={agent} nameOf={nameOf} />;
+  // A LEAD HEARS THE SAME of an email that they may not read, so what is said is true of that one too.
   if (none && single.error === "not_found") {
     return (
       <EmptyState
         size="compact"
         icon={<AtSignGlyph size={32} />}
         title="It is not there any more"
-        description="Somebody erased it, or its time was over."
+        description={`Somebody erased it, its time was over, or it is none of ${agent.name}'s.`}
       />
     );
   }

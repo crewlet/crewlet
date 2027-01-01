@@ -675,7 +675,7 @@ func TestTheOriginalOpensForPeopleOnly(t *testing.T) {
 	}{
 		"an administrator":            {admin(), http.StatusOK, http.StatusOK},
 		"an administrator's token":    {token, http.StatusOK, http.StatusOK},
-		"the agent's lead":            {lead, http.StatusOK, http.StatusForbidden},
+		"the agent's lead":            {lead, http.StatusOK, http.StatusNotFound},
 		"a colleague with every app":  {person("omar.ali", iam.Apps...), http.StatusForbidden, http.StatusForbidden},
 		"the agent itself":            {agent("maya"), http.StatusForbidden, http.StatusForbidden},
 		"an agent that leads it":      {agent("cto"), http.StatusForbidden, http.StatusForbidden},

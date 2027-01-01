@@ -140,7 +140,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	keeping, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	coming := &arriving{Reader: text, talk: t, over: func() { time.AfterFunc(asking, func() { stop(errClock) }) }}
-	file, err := d.asks.Mail.Keep(keeping, t.client, coming)
+	file, err := d.asks.Mail.Keep(keeping, d.connections.countsAs(t.network), coming)
 	if err == nil {
 		defer func() { _ = file.Close() }()
 	}

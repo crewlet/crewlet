@@ -42,7 +42,7 @@ func (p pieces) Read(b []byte) (int, error) { return p.nothing.Read(b[:min(len(b
 // keeps has a server keep a text of size bytes from client.
 func keeps(t testing.TB, s *Server, client string, size int64) (*os.File, error) {
 	t.Helper()
-	f, err := s.Keep(t.Context(), netip.MustParseAddr(client), io.LimitReader(nothing{}, size))
+	f, err := s.Keep(t.Context(), email.NetworkOf(netip.MustParseAddr(client)), io.LimitReader(nothing{}, size))
 	if (f == nil) == (err == nil) {
 		t.Errorf("there is the file %v beside the error %v", f, err)
 	}
@@ -51,29 +51,38 @@ func keeps(t testing.TB, s *Server, client string, size int64) (*os.File, error)
 }
 
 // STRANGERS CANNOT FILL THE DISK, on which the engine's own store is: what they take has an
-// end for one network, however many addresses that has, and for all of them. It is free again
-// once whoever has a text has closed it, and that is all that anybody has to do for it.
+// end for one address, for one network, however many addresses that has, for all that one hoster has of
+// IPv6, and for all of them. It is free again once whoever has a text has closed it, and that is all that
+// anybody has to do for it.
 func TestStrangersCannotFillTheDisk(t *testing.T) {
 	s := keeping(t)
 	s.texts.most, s.texts.each = 600, 100
-	files := map[string]*os.File{}
+	var first *os.File
 	for n, c := range []struct {
 		client string
 		size   int64
 		fits   bool
 	}{
-		{"93.184.215.1", 100, true},
-		{"93.184.215.2", 1, false}, // the same network
-		{"93.184.216.1", 101, false},
-		{"93.184.216.1", 60, true}, // what the one before had taken is free again
-		{"93.184.216.1", 41, false},
-		{"93.184.216.1", 40, true},
-		{"2606:4700:0:1::1", 100, true},
-		{"2606:4700:0:1::2", 1, false},
-		{"2606:4700:0:2::1", 100, true},
+		{"93.184.215.1", 50, true}, // half of what a network may
+		{"93.184.215.1", 1, false},
+		{"93.184.215.2", 50, true},
+		{"93.184.215.3", 1, false}, // the same network
+		{"93.184.216.1", 51, false},
+		{"93.184.216.1", 30, true}, // what the one before had taken is free again
+		{"93.184.216.1", 21, false},
+		{"93.184.216.1", 20, true},
+		{"93.184.216.2", 50, true},
+		{"2606:4700:0:1::1", 50, true},
+		{"2606:4700:0:1::2", 50, true},
+		{"2606:4700:0:1::3", 1, false},
+		{"2606:4700:0:2::1", 50, true},
+		{"2606:4700:0:2::2", 50, true},
 		{"2606:4700:0:3::1", 1, false}, // whoever has a /48 has it all, and it may take as much as two
-		{"93.184.217.1", 100, true},
-		{"93.184.218.1", 99, true},
+		{"2606:4700:1:1::1", 50, true},
+		{"2606:4700:1:1::2", 50, true},
+		{"2606:4700:2:1::1", 1, false}, // and whoever has a /32 has those
+		{"93.184.217.1", 50, true},
+		{"93.184.218.1", 49, true},
 		{"93.184.219.1", 2, false}, // of all
 		{"93.184.219.1", 1, true},
 		{"93.184.220.1", 1, false},
@@ -82,14 +91,60 @@ func TestStrangersCannotFillTheDisk(t *testing.T) {
 		if (err == nil) != c.fits || err != nil && !errors.Is(err, ErrNoRoom) {
 			t.Errorf("%d: %d bytes from %s come to %v", n, c.size, c.client, err)
 		}
-		files[c.client] = f
+		if first == nil {
+			first = f
+		}
 	}
-	_ = files["93.184.215.1"].Close()
-	if _, err := keeps(t, s, "93.184.220.1", 100); err != nil {
+	_ = first.Close()
+	if _, err := keeps(t, s, "93.184.220.1", 50); err != nil {
 		t.Errorf("a text that was closed still takes its room: %v", err)
 	}
 	if _, err := keeps(t, s, "93.184.221.1", 1); !errors.Is(err, ErrNoRoom) {
 		t.Errorf("there is more room than the closed one had: %v", err)
+	}
+}
+
+// THE ERROR SAYS WHOSE BOUND IT IS AND HOW MUCH THAT IS, since the log has it: an address has one, one that is known
+// has another, and so has each block around it.
+//
+// Mutation, red: say of each what holds for a network.
+func TestTheErrorSaysWhoseRoomIsTaken(t *testing.T) {
+	for want, is := range map[string]struct {
+		texts int    // of the longest there are
+		from  string // the number of the text goes in for the %
+		known bool
+	}{
+		"one address may take 25 MiB": {1, "93.184.1.1", false},
+		"one /24 may take 50 MiB":     {2, "93.184.1.%d", false},
+		"one address may take 50 MiB": {2, "93.184.1.1", true},
+		"one /64 may take 50 MiB":     {2, "2606:4700:0:1::%d", false},
+		"one /48 may take 100 MiB":    {4, "2606:4700:0:%d::1", false},
+		"one /32 may take 150 MiB":    {6, "2606:4700:%d::1", false},
+	} {
+		s := keeping(t)
+		text := func(n int) *text {
+			from := is.from
+			if strings.Contains(from, "%") {
+				from = fmt.Sprintf(from, n)
+			}
+			in := email.NetworkOf(netip.MustParseAddr(from))
+			if is.known {
+				in = in.Alone()
+			}
+			one, err := s.texts.begin(in)
+			if err != nil {
+				t.Fatalf("premise: text %d finds no room before %s: %v", n, want, err)
+			}
+			t.Cleanup(func() { _ = one.file.Close() })
+			return one
+		}
+		last := text(is.texts + 1)
+		for n := range is.texts {
+			text(1 + n).size = mailread.MaxMessage
+		}
+		if err := s.texts.grow(last, 1); !errors.Is(err, ErrNoRoom) || !strings.HasSuffix(err.Error(), ": those from "+want+" of the disk") {
+			t.Errorf("behind %d of the longest from %s one more comes to %v, want that those from %s", is.texts, is.from, err, want)
+		}
 	}
 }
 
@@ -119,7 +174,7 @@ func TestASlowTextTakesWhatHasCome(t *testing.T) {
 	from, into := io.Pipe()
 	over := make(chan error, 1)
 	go func() {
-		f, err := s.Keep(t.Context(), netip.MustParseAddr("93.184.215.1"), from)
+		f, err := s.Keep(t.Context(), email.NetworkOf(netip.MustParseAddr("93.184.215.1")), from)
 		if err == nil {
 			err = f.Close()
 		}
@@ -130,11 +185,11 @@ func TestASlowTextTakesWhatHasCome(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := keeps(t, s, "93.184.215.2", 95); !errors.Is(err, ErrNoRoom) {
+	if _, err := keeps(t, s, "93.184.215.1", 45); !errors.Is(err, ErrNoRoom) {
 		t.Errorf("what has come does not count: %v", err)
 	}
-	if _, err := keeps(t, s, "93.184.215.2", 80); err != nil {
-		t.Errorf("beside a slow text of eleven bytes there is no room for eighty: %v", err)
+	if _, err := keeps(t, s, "93.184.215.1", 35); err != nil {
+		t.Errorf("beside a slow text of eleven bytes there is no room for thirty-five: %v", err)
 	}
 	_ = into.Close()
 	if err := <-over; err != nil {
@@ -157,7 +212,7 @@ func TestSlowSendersKeepNobodyOut(t *testing.T) {
 		one := coming{into, make(chan error, 1)}
 		slow = append(slow, one)
 		go func() {
-			f, err := s.Keep(t.Context(), netip.AddrFrom4([4]byte{93, 184, byte(n), 1}), from)
+			f, err := s.Keep(t.Context(), email.NetworkOf(netip.AddrFrom4([4]byte{93, 184, byte(n), 1})), from)
 			_, _ = f.Close(), from.Close()
 			one.over <- err
 		}()
@@ -194,8 +249,9 @@ func TestSlowSendersKeepNobodyOut(t *testing.T) {
 	}
 }
 
-// WHOEVER TAKES THE MOST GIVES WAY TO WHO TAKES LESS, and nobody for nothing. Here there are 100
-// bytes for all, and 60 for each network.
+// WHOEVER TAKES THE MOST GIVES WAY TO WHO TAKES LESS, and nobody for nothing: an address by what it takes, and
+// a network by half of what all in it do. One that is known counts as a network of its own, so it gives way
+// later. Here there are 100 bytes for all, and 120 for each network, so that nobody has had too much.
 func TestWhoGivesWay(t *testing.T) {
 	const a, b, c, wide, wider = "93.184.1.1", "93.184.2.1", "93.184.3.1", "2606:4700:0:1::1", "2606:4700:0:2::1"
 	type one struct {
@@ -210,24 +266,33 @@ func TestWhoGivesWay(t *testing.T) {
 		give       []int // nil and no for where there is no room
 		no         bool
 	}{
-		"there is room":                     {texts: []one{{a, 50}, {b, 40}}, from: c, more: 10, disk: 10},
-		"the network that takes the most":   {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 1, disk: 99, give: []int{1}},
-		"its oldest text":                   {texts: []one{{b, 45}, {a, 20}, {a, 35}}, from: c, more: 10, disk: 99, give: []int{1}},
-		"as many as it takes":               {texts: []one{{b, 40}, {a, 10}, {a, 50}}, from: c, more: 15, disk: 99, give: []int{1, 2}},
-		"one after the other":               {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 15, disk: -20, give: []int{1}},
-		"the next one too":                  {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 15, disk: -40, give: []int{1, 0}},
-		"none for as much":                  {texts: []one{{a, 50}, {b, 50}}, from: c, more: 50, disk: 99, no: true},
-		"none for one of its own":           {texts: []one{{a, 55}, {b, 45}}, from: a, more: 5, disk: 99, no: true},
-		"none that is whole":                {texts: []one{{a, 50}, {b, 50}}, whole: []int{0}, from: c, more: 1, disk: 99, give: []int{1}},
-		"nor where all are":                 {texts: []one{{a, 50}, {b, 50}}, whole: []int{0, 1}, from: c, more: 1, disk: 99, no: true},
-		"none of which nothing has come":    {texts: []one{{a, 0}, {a, 60}, {b, 40}}, from: c, more: 1, disk: 99, give: []int{1}},
-		"a wide network may have twice":     {texts: []one{{wide, 30}, {wider, 30}, {a, 40}}, from: c, more: 1, disk: 99, give: []int{2}},
+		"there is room":                   {texts: []one{{a, 50}, {b, 40}}, from: c, more: 10, disk: 10},
+		"the network that takes the most": {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 1, disk: 99, give: []int{1}},
+		"its oldest text":                 {texts: []one{{b, 45}, {a, 20}, {a, 35}}, from: c, more: 10, disk: 99, give: []int{1}},
+		"as many as it takes":             {texts: []one{{b, 40}, {a, 10}, {a, 50}}, from: c, more: 15, disk: 99, give: []int{1, 2}},
+		"one after the other":             {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 15, disk: -20, give: []int{1}},
+		"the next one too":                {texts: []one{{a, 30}, {b, 40}, {c, 30}}, from: client, more: 15, disk: -40, give: []int{1, 0}},
+		"none for as much":                {texts: []one{{a, 50}, {b, 50}}, from: c, more: 50, disk: 99, no: true},
+		"none for one of its own":         {texts: []one{{a, 55}, {b, 45}}, from: a, more: 5, disk: 99, no: true},
+		"none that is whole":              {texts: []one{{a, 50}, {b, 50}}, whole: []int{0}, from: c, more: 1, disk: 99, give: []int{1}},
+		"nor where all are":               {texts: []one{{a, 50}, {b, 50}}, whole: []int{0, 1}, from: c, more: 1, disk: 99, no: true},
+		"none of which nothing has come":  {texts: []one{{a, 0}, {a, 60}, {b, 40}}, from: c, more: 1, disk: 99, give: []int{1}},
+		"a wide network may have twice":   {texts: []one{{wide, 30}, {wider, 30}, {a, 40}}, from: c, more: 1, disk: 99, give: []int{2}},
+		"as it is one, whatever is in it": {texts: []one{{a, 19}, {wide, 16}, {wider, 16}, {"2606:4700:0:3::1", 16}, {"2606:4700:0:4::1", 16},
+			{"2606:4700:0:5::1", 16}}, from: c, more: 5, disk: 99, give: []int{1}},
+		"and so is a near one":              {texts: []one{{b, 20}, {a, 14}, {"93.184.1.2", 14}, {"93.184.1.3", 14}}, from: c, more: 5, disk: 0, give: []int{1}},
+		"a known one later":                 {texts: []one{{"known " + a, 40}, {b, 30}}, from: c, more: 5, disk: 0, give: []int{1}},
 		"on a disk that is full before":     {texts: []one{{a, 20}, {b, 10}}, from: c, more: 5, disk: 0, give: []int{0}},
 		"on one where it would not be much": {texts: []one{{a, 20}, {b, 10}}, from: c, more: 5, disk: -26, no: true},
 	} {
-		all := &texts{folder: t.TempDir(), volume: machine.StatVolume, most: 100, each: 60}
+		all := &texts{folder: t.TempDir(), volume: machine.StatVolume, most: 100, each: 120}
 		for n, one := range is.texts {
-			text, err := all.begin(email.NetworkOf(netip.MustParseAddr(one.client)))
+			address, known := strings.CutPrefix(one.client, "known ")
+			from := email.NetworkOf(netip.MustParseAddr(address))
+			if known {
+				from = from.Alone()
+			}
+			text, err := all.begin(from)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -256,7 +321,7 @@ func TestManyAtOnceAreWholeOrNotThere(t *testing.T) {
 	for n := range 60 {
 		all.Go(func() {
 			size := int64(1000 * (n + 1))
-			f, err := s.Keep(t.Context(), netip.AddrFrom4([4]byte{93, 184, byte(n), 1}), io.LimitReader(pieces{}, size))
+			f, err := s.Keep(t.Context(), email.NetworkOf(netip.AddrFrom4([4]byte{93, 184, byte(n), 1})), io.LimitReader(pieces{}, size))
 			if err != nil {
 				if !errors.Is(err, ErrNoRoom) {
 					t.Errorf("%d comes to %v", n, err)
@@ -287,7 +352,7 @@ func TestATextIsWholeOrNotThere(t *testing.T) {
 		"at once": strings.NewReader(letter), "in halves": iotest.HalfReader(strings.NewReader(letter)),
 		"with its end": iotest.DataErrReader(strings.NewReader(letter)),
 	} {
-		f, err := s.Keep(t.Context(), at, from)
+		f, err := s.Keep(t.Context(), email.NetworkOf(at), from)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -300,14 +365,14 @@ func TestATextIsWholeOrNotThere(t *testing.T) {
 
 	why := errors.New("it broke off")
 	for _, no := range []error{why, fmt.Errorf("the talk: %w", io.EOF), io.ErrUnexpectedEOF} {
-		f, err := s.Keep(t.Context(), at, io.MultiReader(strings.NewReader(letter), iotest.ErrReader(no)))
+		f, err := s.Keep(t.Context(), email.NetworkOf(at), io.MultiReader(strings.NewReader(letter), iotest.ErrReader(no)))
 		if f != nil || !errors.Is(err, no) {
 			t.Errorf("one that ends in %q is %v, %v", no, f, err)
 		}
 	}
 	ctx, leave := context.WithCancelCause(t.Context())
 	leave(why)
-	if f, err := s.Keep(ctx, at, nothing{}); f != nil || !errors.Is(err, why) {
+	if f, err := s.Keep(ctx, email.NetworkOf(at), nothing{}); f != nil || !errors.Is(err, why) {
 		t.Errorf("one whose sender has gone is %v, %v", f, err)
 	}
 	if s.texts.most = 1; s.texts.room(email.NetworkOf(at)) != nil {
@@ -360,7 +425,7 @@ func TestWithoutADiskNoTextIsRead(t *testing.T) {
 		want error
 	}{"a full disk": {full, ErrNoRoom}, "no folder": {none, nil}, "one that is not there": {gone, os.ErrNotExist}, "a closed server": {closed, ErrClosed}} {
 		letter := bytes.NewReader([]byte("Hello"))
-		f, err := c.s.Keep(t.Context(), netip.MustParseAddr(client), letter)
+		f, err := c.s.Keep(t.Context(), email.NetworkOf(netip.MustParseAddr(client)), letter)
 		if f != nil || err == nil || c.want != nil && !errors.Is(err, c.want) {
 			t.Errorf("%s: it is %v, %v", name, f, err)
 		}

@@ -442,29 +442,36 @@ func TestWhatGoesWellIsNoFailedWrite(t *testing.T) {
 }
 
 // TWO SERVERS THAT DECIDE AT ONCE DECIDE ONE AFTER THE OTHER: each number both add to holds
-// what both added, and both servers' rows are the same bytes afterwards.
+// what both added, and both servers' rows are the same bytes afterwards. A decision that lost
+// every round to others wrote nothing and says so, and is asked for again: how often that is
+// depends on the machine alone.
 //
 // Mutation: publish with statelog.PatternAdditive.
 func TestTwoServersDecideOneAfterTheOther(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)
 	const each = 20
+	one := func(v book.View, _ book.Limits) (book.Change, error) {
+		counts, err := v.Counts("org", "sent")
+		if err != nil {
+			return book.Change{}, err
+		}
+		next := book.Count{Scope: "org", Counter: "sent", Period: period.Day, Label: "2031-04-07"}
+		if len(counts) == 1 {
+			next.Used = counts[0].Used
+		}
+		next.Used++
+		return book.Change{Counts: []book.Count{next}}, nil
+	}
 	var wg sync.WaitGroup
 	for _, n := range []*node{a, b} {
 		for range each {
 			wg.Go(func() {
-				if err := n.Decide(t.Context(), nil, func(v book.View, _ book.Limits) (book.Change, error) {
-					counts, err := v.Counts("org", "sent")
-					if err != nil {
-						return book.Change{}, err
-					}
-					next := book.Count{Scope: "org", Counter: "sent", Period: period.Day, Label: "2031-04-07"}
-					if len(counts) == 1 {
-						next.Used = counts[0].Used
-					}
-					next.Used++
-					return book.Change{Counts: []book.Count{next}}, nil
-				}); err != nil {
+				err := n.Decide(t.Context(), nil, one)
+				for errors.Is(err, emaildomain.ErrConflict) {
+					err = n.Decide(t.Context(), nil, one)
+				}
+				if err != nil {
 					t.Errorf("count one: %v", err)
 				}
 			})

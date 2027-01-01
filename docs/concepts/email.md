@@ -50,9 +50,9 @@ An email is from the address that SPF or DKIM proves. The name beside it proves 
 - `To` or `Cc` names the agent, or the first of several, who alone is woken. A line that anybody could have added doesn't count: one that no signature covers while the other one is covered, and an uncovered `Cc` where there is no `To`.
 - A signature covers its date, which is at most a week old and at most a day ahead.
 
-They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known, but for the [systems and sites](#systems-and-sign-ups) that you listed.
+They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. Somebody who is suspended counts like one who has left, for as long as that lasts. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known, but for the [systems and sites](#systems-and-sign-ups) that you listed.
 
-So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, or where it came through a forwarding address such as `help@example.com`. The agent is told which of the four is missing, and that the colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. An email from an alias is anybody's, and nobody is told that it is a colleague's.
+So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, or where it came through a forwarding address such as `help@example.com`. One that a mailing list at another domain sends on under its own return address is [turned away](#what-is-turned-away), since SPF proves the list's domain then and not yours. The agent is told which of the four is missing, and that the colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. An email from an alias is anybody's, and nobody is told that it is a colleague's.
 
 **List no server in the SPF entry of your people's domain that you wouldn't trust with their emails.** Within a week it can send on what one of them wrote to the agent, as if they had just sent it. Where their mail service doesn't sign `To`, it can do so with what they wrote to anybody.
 
@@ -71,7 +71,7 @@ The checks read a stray like any other email, and its agent may answer it. **Tha
 
 ## What is turned away
 
-Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`. Crewlet's mail server itself stops reading some emails, and gives the reason without the `contact`: one over 25 MB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow.
+Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`. Crewlet's mail server itself stops reading some emails, and gives the reason without the `contact`: one over 25 MiB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow.
 
 | | Refused |
 |---|---|
@@ -94,15 +94,24 @@ What is only odd turns nobody away. The checks are told of it: hidden text, a li
 
 ### How much at once
 
-One mail server takes 200 connections at once. A network (256 addresses of IPv4, a /64 of IPv6) has at most 10 of them open at a time, and may open 30 one after another and then one every two seconds. A /48 of IPv6, which one customer can have whole, counts as two networks.
+One mail server takes 200 connections at once and checks 12 emails at once. Whoever has one address of a network can have others in it, so both are counted for the address and for what lies around it:
 
-The server checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place. A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute.
+| | Connections open | New ones, before it has to wait | Emails at the check |
+|---|---|---|---|
+| One address | 5 | 15, then one every four seconds | 2 |
+| Its network: 256 addresses of IPv4, a /64 of IPv6 | 10 | 30, then one every two seconds | 2 |
+| A /48 of IPv6, which one customer can have whole | 20 | 60, then one a second | 4 |
+| A /32 of IPv6, the least that a hoster gets | 90 | | 6 |
 
-**Strangers never have all of it.** Until it is proven who wrote, the network stands for the writer. So 20 connections and four places are kept for networks from which one of your people, or a system or a site that you listed, has written since the server opened its door. That an agent has answered an outsider there doesn't count, since anybody can bring that about.
+A writer no agent has answered yet never gets the last free place. A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute, and one address of it for five.
+
+**Strangers never have all of it.** Until it is proven who wrote, the address stands for the writer. So 20 connections and four places are kept for addresses from which one of your people, or a system or a site that you listed, has written since the server opened its door. Such an address is counted by itself, so its neighbours can't use up what it may have, and other addresses of its network may use half of what is kept. That an agent has answered an outsider there doesn't count, since anybody can bring that about.
+
+**Until then its neighbours can stand in its way.** Somebody who holds several addresses in the same network can keep a mail server out that hasn't brought you such an email yet. One address can for some of the time, with two emails at once that each take long at the check. Over IPv6 others at the same hoster can too, at the port as at the check, once they have all that the /48 or the /32 around it may. No alarm says so, since everybody else still finds room.
 
 **Somebody with enough networks can still fill the rest.** Every other stranger is told to try again later then, and so is one who is connected and for ten seconds has neither begun an email nor sent more of one. One who sends slowly keeps the connection, for half an hour at most.
 
-After a minute without room `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. Both say so until there has been room for as long as there was none, two and a half minutes at most. Where networks that the server knows fill it, that is more email than it can take: give another one the role `mail`.
+After a minute without room `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. Both say so until there has been room for as long as there was none, two and a half minutes at most. Where addresses that the server knows fill it, that is more email than it can take: give another one the role `mail`.
 
 ## The checks
 
@@ -519,13 +528,17 @@ In a file without a name, beside the engine's store. It is gone once the email i
 
 | | At most |
 |---|---|
-| One email | 25 MB |
-| Emails of one [network](#what-is-turned-away) | 50 MiB |
+| One email | 25 MiB |
+| Emails of one address | 25 MiB, and 50 MiB for one that [the server knows](#how-much-at-once) |
+| Emails of one [network](#how-much-at-once) | 50 MiB |
+| Emails of one /48 of IPv6, and of one /32 | 100 MiB, and 150 MiB |
 | All of them | 300 MiB |
 
 A server whose disk has less than 1 GiB free takes no email: the other mail server is told to come again before it sends one, and the log says `email_no_room`.
 
-Where the room is all taken, an email that is still coming in from the network with the most gives way to one from a network with less, and its sender is told to come again. So nobody keeps everybody else's email out by sending slowly.
+Of two large emails that one address brings at once the second may find no room. Its sender is told so once the text has been sent, and brings it again.
+
+Where the room is all taken, an email that is still coming in from the address or the network that has taken the most of what it may gives way to one from where less of that is taken, and its sender is told to come again. So nobody keeps everybody else's email out by sending slowly.
 
 ## What is kept
 
@@ -846,9 +859,11 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 
 **An older Crewlet that joins the fleet shuts email everywhere** until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
-**A checking model is asked one real question**, about an invented email: after a start, after a change of the model or of what signs it in, and within a minute after it broke off, was too late or gave none of the words as it checked an email. One that gave no answer is asked again every three minutes while emails may wait for it, and else every hour, or as soon as what kept it from answering is over. An email that it has checked since answers for it. Any other time these two tests cost nothing, however long a door waits for something else.
+**A checking model is asked one real question**, about an invented email: after a start, after a change of the model or of what signs it in, and within a minute after it broke off, was too late or gave none of the words as it checked an email. One that gave no answer is asked again every three minutes while emails may wait for it, which is also so where nothing but these two tests keeps the door shut, and else every hour, or as soon as what kept it from answering is over. An email that it has checked since answers for it. Any other time these two tests cost nothing, however long a door waits for something else.
 
-**While a checking model's test says no, or `room` because the disk or the files are full, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. Where others have filled the server `room` says so [too](#how-much-at-once), though what comes from a network that it knows may still find a place. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
+**After a start a server takes email once both models have answered**, some seconds later. A mail server that comes before that finds nobody at the port and tries again, as with any that is away for a moment.
+
+**While a checking model's test says no, or `room` because the disk or the files are full, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. Where others have filled the server `room` says so [too](#how-much-at-once), though what comes from an address that it knows may still find a place. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
 
 **It is the same while no DNS server answers a server.** It can't tell [who wrote](#who-wrote) then, and doesn't find the mail server of whoever an agent writes to. So nothing leaves there either, but through a relay, whose name the machine's own resolver looks up. A DNS server goes on saying what it has in its cache while the line behind it is down, so `dns_answers` asks for a new name each time, such as `dns-answers-k3v….gmail.com`, and where nobody says anything of that for one below `outlook.com`. It says no after five minutes, since a DNS server that starts anew is back sooner. Then the alarm [`email_not_sent`](../reference/alarms.md) says so as well. Both ways go on within a minute after one answers again.
 
@@ -856,7 +871,7 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 
 A test whose no holds back sending is asked every minute until it says yes, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email. While its door is shut it works on none either, and is asked for no more than `address` and `boxes_25`, and for `lock` once something got past that, until it holds. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
 
-Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one or [had room for a stranger's](#how-much-at-once), or `server_name` led to none, that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there, until the lock holds.
+Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one or [had room for a stranger's](#how-much-at-once), or `server_name` led to none, that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). A server counts those five minutes from its last start on. [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there, until the lock holds.
 
 The mail servers of Gmail and Outlook.com are greeted once an hour at most, and reached from a container no more often. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone. One that is taken away is noticed within the hour too. A server that gets no connection at port 25 asks the two at port 587, where they take the email of their own customers, which address they see it at.
 
