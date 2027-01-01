@@ -97,7 +97,7 @@ func (s *runSteers) unreadMeets(run sandbox.PendingRun) []uuid.UUID {
 }
 
 // mailCarriesOn carries every run of listed that waits in a meet, parked or its job
-// ended and being collected to park, and is not yet carried on, on with the mail evs
+// ended and being collected to park, on with the mail evs, where it is not carried on yet
 // (never one whose job still works, which reads its mail itself): each run whose
 // conversation evs are of, or which one of evs relates to ([Engine.relatedRuns], over
 // work, what each of listed worked on). Other mail ends a wait in a meet, held or
@@ -105,13 +105,13 @@ func (s *runSteers) unreadMeets(run sandbox.PendingRun) []uuid.UUID {
 // router files it as a note. NEVER FOR MAIL THE RUN IS NOT HANDED, which it may not
 // share ([Engine.mayJoin]) or which says nothing of what happened, as an email does
 // ([routeOf]): the run would be started again for nothing, its answer in the meet
-// unheard. It answers the parked run it carried on that the mail waits behind, if
-// there is one.
+// unheard. It answers the parked run that the mail waits behind, if there is one: one
+// carried on already too, by a node that had the seat, or the mail would start a turn beside it.
 func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sandbox.PendingRun,
 	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool) {
 
 	parked := slices.DeleteFunc(slices.Clone(listed), func(run sandbox.PendingRun) bool {
-		return run.MeetWait == nil || run.MeetWait.Over() || !run.EndedToWait()
+		return run.MeetWait == nil || !run.EndedToWait()
 	})
 	if len(parked) == 0 {
 		return sandbox.PendingRun{}, false
@@ -142,6 +142,15 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 	}
 	var behind sandbox.PendingRun
 	for _, run := range carried {
+		if run.MeetWait.Over() {
+			// ITS JOB IS ON ITS WAY, whoever carried it on: the mail waits for that one, and the
+			// seat's watch is asked for it, which a mark whose answer was lost started none of.
+			e.watchWaits(ctx, handle)
+			if behind.TurnID == "" {
+				behind = run
+			}
+			continue
+		}
 		outcome, err := e.hearInMeet(ctx, handle, run,
 			sandbox.Hearing{Launch: run.LaunchID, Meet: run.MeetWait.Meet})
 		if err != nil {
