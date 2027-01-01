@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -119,7 +120,7 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 			if asked && !alike || strings.Contains(want, "force flag") && !strings.Contains(got, "force flag") {
 				t.Errorf("these rows %s, its record %s: over the damaged peer it says\n%q\nand over the readable one\n%q", at, where, got, want)
 			}
-			if alike && !strings.Contains(got, "the database of other-node can't say where its rows are") {
+			if alike && !strings.Contains(got, `the database of "other-node" can't say where its rows are`) {
 				t.Errorf("these rows %s, its record %s: it says %q, and nothing of what comes first there", at, where, got)
 			}
 			of := func(g statelog.GivenUp) bool { return g.Node == "other-node" }
@@ -130,20 +131,20 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 					over.GivenUp, refuses, plan.GivenUp, refused)
 			}
 
-			holdsPresence(t, e.backends.Coord, "other-node", "other-node:1")
+			lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource("other-node"),
+				coord.AcquireOptions{Owner: "other-node:1", TTL: seat.SeatLeaseTTL})
+			if err != nil || lease == nil {
+				t.Fatalf("take other-node's presence up: %v, %v", lease, err)
+			}
 			_, said, running := asks(damaged, true)
 			if passes {
 				stops++
-				if !running || !strings.Contains(said, "stop it first") && !strings.Contains(said, "stop other-node") {
+				if !running || !strings.Contains(said, "stop it first") && !strings.Contains(said, `stop "other-node"`) {
 					t.Errorf("these rows %s, its record %s: while it runs, forced, it says %q (refused: %v), want it stopped first", at, where, said, running)
 				}
-				if strings.Contains(said, "To go on without them instead") && strings.Count(said, "stop other-node") > 1 {
+				if strings.Contains(said, "To go on without them instead") && strings.Count(said, `stop "other-node"`) > 1 {
 					t.Errorf("these rows %s, its record %s: it says twice to stop the node: %q", at, where, said)
 				}
-			}
-			lease, err := e.backends.Coord.Get(t.Context(), coord.NodeResource("other-node"))
-			if err != nil || lease == nil {
-				t.Fatalf("its presence: %v (%v)", lease, err)
 			}
 			if _, err := e.backends.Coord.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil {
 				t.Fatal(err)
