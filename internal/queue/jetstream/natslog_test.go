@@ -21,7 +21,7 @@ import (
 // a death of its own.
 func capture(buf *bytes.Buffer, level slog.Level) natsLogger {
 	return natsLogger{log: slog.New(slog.NewJSONHandler(buf,
-		&slog.HandlerOptions{Level: level})), death: newDeath(), removed: &atomic.Bool{}}
+		&slog.HandlerOptions{Level: level})), death: newDeath(), removed: &atomic.Bool{}, names: strings.NewReplacer()}
 }
 
 func decode(t *testing.T, buf *bytes.Buffer) map[string]any {
