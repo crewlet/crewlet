@@ -1055,7 +1055,11 @@ type Engine struct {
 	// worker is stopped, its in-flight tick waited out, before the new one
 	// starts, so there is never a second loop. Atomic because that write
 	// happens while running ([Engine.rebuildMaintenance]).
-	maintenance  atomic.Pointer[maintenance.Worker]
+	maintenance atomic.Pointer[maintenance.Worker]
+	// sweptNative is the native half its job list was built over, nil for none yet
+	// ([Engine.sweepLacksNative]). Only a boot and then an apply, under applying,
+	// touch it.
+	sweptNative  *native
 	integrations *integration.Worker
 	connections  connections
 

@@ -286,10 +286,10 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	e.installEpoch(ctx, next)
 	applied = append(applied, "epoch")
 
-	// THE SWEEP is rebuilt when this apply started the native runtime, whose
+	// THE SWEEP is rebuilt where it was built before the native halves, whose
 	// arrival changes its job list; horizons need nothing, as every job reads
 	// the current epoch's at each sweep ([Engine.rebuildMaintenance]).
-	if startedNative {
+	if e.sweepLacksNative() {
 		e.rebuildMaintenance(ctx)
 		applied = append(applied, "maintenance")
 	}

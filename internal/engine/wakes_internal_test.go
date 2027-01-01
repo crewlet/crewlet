@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -44,7 +45,8 @@ var wakesCompanyPlusCFO = wakesCompany + `  - name: CFO
     llm: zulu
 `
 
-// ensureWatch is the engine's queue, with a hook on every mailbox it makes.
+// ensureWatch is the engine's queue, with a hook on every mailbox it makes, and one
+// topic that nothing may attach to.
 //
 // The concrete backend is embedded, not the contract: a boot asks the broker
 // for what the contract does not carry (a state log's conditional append),
@@ -54,6 +56,24 @@ type ensureWatch struct {
 	mu       sync.Mutex
 	onEnsure func(topic string)
 	refuse   string
+	shut     string
+}
+
+// refuses has q refuse every reader of topic from here on.
+func (q *ensureWatch) refuses(topic string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.shut = topic
+}
+
+func (q *ensureWatch) Subscribe(ctx context.Context, topic, group string, h queue.Handler) error {
+	q.mu.Lock()
+	shut := q.shut
+	q.mu.Unlock()
+	if topic == shut {
+		return errors.New("the broker did not answer")
+	}
+	return q.Queue.Subscribe(ctx, topic, group, h)
 }
 
 func (q *ensureWatch) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {
