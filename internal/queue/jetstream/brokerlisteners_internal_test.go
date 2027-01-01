@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,15 +26,21 @@ import (
 // [StartServer] waits for the listeners, never for a peer.
 func loneMember(t *testing.T) *Server {
 	t.Helper()
-	cfg := Config{ServerName: "lone", ClusterName: "lone", ClusterHost: "127.0.0.1",
+	return startedAlone(t, "lone", StartServer, (*Server).Shutdown)
+}
+
+// startedAlone is what start makes of a clustered member of this name whose one peer is nobody.
+func startedAlone[T any](t *testing.T, name string, start func(context.Context, Config) (T, error), stop func(T)) T {
+	t.Helper()
+	cfg := Config{ServerName: name, ClusterName: name, ClusterHost: "127.0.0.1",
 		ClusterURLs: []string{fmt.Sprintf("nats://127.0.0.1:%d", freePort(t.Context(), t))},
 		StoreDir:    brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: testFleetAuth()}
 	for attempt := 1; ; attempt++ {
 		cfg.ClusterPort = freePort(t.Context(), t)
-		srv, err := StartServer(t.Context(), cfg)
+		member, err := start(t.Context(), cfg)
 		if err == nil {
-			t.Cleanup(srv.Shutdown)
-			return srv
+			t.Cleanup(func() { stop(member) })
+			return member
 		}
 		// A PORT LOST BEFORE THE START says nothing about the case; anything
 		// else is the answer.

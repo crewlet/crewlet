@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -100,6 +101,24 @@ func (e *Engine) readEvictions(ctx context.Context) logEvictions {
 		}
 	}
 	return evicted
+}
+
+// evictedAnywhere is every node id that a state log has evicted, in order, with an error for the logs that this node can't read it of.
+func (e *Engine) evictedAnywhere(ctx context.Context) ([]string, error) {
+	ids, unread := map[string]bool{}, []string(nil)
+	on := e.readEvictions(ctx)
+	for _, domain := range registeredDomains() {
+		evicted, read := on[domain.Name()]
+		if !read {
+			unread = append(unread, domain.Name())
+		}
+		maps.Copy(ids, evicted)
+	}
+	var err error
+	if len(unread) > 0 {
+		err = fmt.Errorf("engine: this node can't read whom these state logs have evicted: %s", strings.Join(unread, ", "))
+	}
+	return slices.Sorted(maps.Keys(ids)), err
 }
 
 // standingEvictions is that of the nodes called one of ids, but only where the eviction gives up what its node had: nobody was

@@ -706,10 +706,10 @@ stream:
                                     #   BROKER's copies of its streams and
                                     #   buckets — the company's files among
                                     #   them under the default `nats` object
-                                    #   store (`store.objects`). What a new
-                                    #   company's are made with: later, change
-                                    #   it for the whole fleet, without a
-                                    #   restart (`crewlet fleet set
+                                    #   store (`store.objects`). What a new or
+                                    #   restored company's are made with:
+                                    #   later, change it for the whole fleet,
+                                    #   without a restart (`crewlet fleet set
                                     #   stream.replicas=3`)
   # cluster:                        # an EMBEDDED server joining its peers, which
   #   name: crewlet                 #   is the fleet topology: every node embeds

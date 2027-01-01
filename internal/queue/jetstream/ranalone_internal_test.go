@@ -18,8 +18,8 @@ import (
 // the member's next start, by which it has some. ONE THAT WAS A MEMBER is told to copy from the others only while its cluster
 // runs, since it may be all that is left of it; one that never was is told nothing of others.
 //
-// Mutations: refuse any marked store; leave the mark; look at one account's streams alone; take an unreadable mark for
-// none; send a former member to the others whatever is left of them, or to a backup alone; send any other to them.
+// Mutations: refuse any marked store; leave the mark; look at one account's streams alone; take one that was being deleted
+// for a stream; take an unreadable mark for none; send a former member to the others whatever is left of them, or to a backup alone; send any other to them.
 func TestWhichStoreStartsInACluster(t *testing.T) {
 	t.Parallel()
 	stream := func(account, name string) string {
@@ -29,20 +29,21 @@ func TestWhichStoreStartsInACluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const external, back, left = "onto an external NATS server", "If the cluster it was in still runs, give it a new stream.store_dir",
+	const external, back, left = "onto all servers of the new cluster at once", "If the cluster it was in still runs, give it a new stream.store_dir",
 		"If this server is all that is left of that cluster, it has the only copy of the company"
 	for name, tc := range map[string]struct {
 		dirs  []string
 		alone bool
 		says  []string // Nothing where it starts.
 	}{
-		"a new one":                   {},
-		"a member's":                  {dirs: []string{list, stream("$G", "A")}},
-		"ran alone without a stream":  {dirs: []string{stream("$G", "")}, alone: true},
-		"ran alone":                   {dirs: []string{stream("$G", "B"), stream("$G", "A")}, alone: true, says: []string{`("A" and "B")`, external}},
-		"ran alone with many streams": {dirs: []string{stream("$G", "A"), stream("$G", "B"), stream("$G", "C"), stream("$G", "D")}, alone: true, says: []string{`("A", "B", "C" and 1 more)`}},
-		"ran alone, on an account":    {dirs: []string{stream("$G", ""), stream("ACME", "A")}, alone: true, says: []string{`("A")`}},
-		"a member's that ran alone":   {dirs: []string{list, stream("$G", "A")}, alone: true, says: []string{`("A")`, back, left, external}},
+		"a new one":                    {},
+		"a member's":                   {dirs: []string{list, stream("$G", "A")}},
+		"ran alone without a stream":   {dirs: []string{stream("$G", "")}, alone: true},
+		"ran alone, deleting its last": {dirs: []string{stream("$G", ".A.kq2")}, alone: true},
+		"ran alone":                    {dirs: []string{stream("$G", "B"), stream("$G", "A")}, alone: true, says: []string{`("A" and "B")`, external}},
+		"ran alone with many streams":  {dirs: []string{stream("$G", "A"), stream("$G", "B"), stream("$G", "C"), stream("$G", "D")}, alone: true, says: []string{`("A", "B", "C" and 1 more)`}},
+		"ran alone, on an account":     {dirs: []string{stream("$G", ""), stream("ACME", "A")}, alone: true, says: []string{`("A")`}},
+		"a member's that ran alone":    {dirs: []string{list, stream("$G", "A")}, alone: true, says: []string{`("A")`, back, left, external}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

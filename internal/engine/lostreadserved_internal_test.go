@@ -1150,6 +1150,9 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 			}
 		}
 	}
+	// WITH NO BEAT MEANWHILE: one that read the row "in a later one" would believe it and stop the tracker there, as it
+	// should, and what was read in the generation before would be named to nobody.
+	letGo := holdHeartbeat(t, s)
 	for name, c := range map[string]struct {
 		created    time.Time
 		generation uint32
@@ -1181,6 +1184,11 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 			t.Errorf("what it had read %s, by a row gone bad since: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
 		}
 	}
+	// Its row says nothing of any log to the beats from here on.
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-gone"}); err != nil {
+		t.Fatal(err)
+	}
+	letGo()
 	// THE OTHER NODE RUNS ON ITS ROWS FROM BEFORE, which hold what no log does.
 	b, _ := bootPresent(t, &n.node, n.cfg)
 	bs := b.core.Load().log

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
@@ -178,11 +179,11 @@ var brokerStarts = map[string]func(context.Context, Config) (func(), error){
 		return c.Close, nil
 	},
 	"a broker opened for a restore": func(ctx context.Context, cfg Config) (func(), error) {
-		c, err := OpenRestore(ctx, cfg)
+		c, err := OpenRestore(ctx, cfg, nil)
 		if err != nil {
 			return nil, err
 		}
-		return func() { _ = c.Seal() }, nil
+		return func() { _ = c.Seal(time.Minute) }, nil
 	},
 }
 

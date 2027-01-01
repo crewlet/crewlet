@@ -348,6 +348,7 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		GoneBelow: func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error) {
 			return goneFromLog(ctx, e.backends.Fleet, stream, at, first, last, time.Now())
 		},
+		Evicted: e.evictedAnywhere,
 		// Empty on a leaf and beside an external cluster, whose streams are
 		// on their members' disks.
 		StreamDir: streamDir,
