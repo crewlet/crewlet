@@ -132,6 +132,8 @@ A link that carries the write alone at the floor or faster never fails it, the c
 - A consumer whose own leader did not answer in time fails the listing rather than being left out: a mailbox is never judged absent because the broker was slow.
 - Only streams the engine provisions (`CREWLET_*`) are searched, so another application's consumers on a shared account are never listed.
 
+**Which of some known ones are missing is a question of its own.** `MissingSubscriptions` takes pairs and names those the broker doesn't hold whole, an inbox without its [priority lane](#a-person-waiting-goes-first-the-priority-lane) among them. It asks no subscription anything, so one whose server is away is not missing, and an error says nothing of any pair.
+
 **Four outcomes, not two.** A handler acks, naks, **defers** or **passes**:
 
 - **Ack**: done. It is the zero value, so the quiet path is the safe one.
