@@ -24,8 +24,8 @@ import (
 
 // Snapshotting the stream estate, and why it is the wire API.
 //
-// The default broker is EMBEDDED and binds no socket, so the `nats` CLI cannot
-// reach it, and nats.go has no snapshot call (the server's exported "Snapshot"
+// The default broker is EMBEDDED, with this process its only client, so the
+// `nats` CLI cannot reach it, and nats.go has no snapshot call (the server's exported "Snapshot"
 // methods are RAFT metadata). So this speaks the JetStream API on the wire over
 // the connection this process holds, with the server's own types so a protocol
 // change is a compile error. Silent when wrong: EVERY CHUNK MUST BE ANSWERED
