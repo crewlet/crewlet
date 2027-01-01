@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -142,8 +141,8 @@ func verdictArgsOf(args map[string]any) (verdictArgs, *tools.Result) {
 		return refuse("`code` is the code your brief gives beside the request, so your verdict is of the " +
 			"request you were shown. Only escalate goes without it.")
 	}
-	if n := utf8.RuneCountInString(a.reason); n == 0 || n > sandbox.MaxReviewReasonRunes || hasControl(a.reason, false) {
-		return refuse(fmt.Sprintf("`reason` is 1 to %d characters on one line.", sandbox.MaxReviewReasonRunes))
+	if must := wordsMustBe(a.reason, sandbox.MaxReviewReasonRunes, false); must != "" {
+		return refuse("`reason` is " + must + ".")
 	}
 	if raw, ok := args["findings"]; ok && raw != nil {
 		list, isList := argval.List(raw)
@@ -151,12 +150,10 @@ func verdictArgsOf(args map[string]any) (verdictArgs, *tools.Result) {
 			return refuse(fmt.Sprintf("`findings` is a list of at most %d lines.", sandbox.MaxReviewFindings))
 		}
 		for _, item := range list {
-			text, isText := argval.String(item)
+			text, _ := argval.String(item) // "" for what is no text
 			text = strings.TrimSpace(text)
-			if n := utf8.RuneCountInString(text); !isText || n == 0 || n > sandbox.MaxReviewFindingRunes ||
-				hasControl(text, false) {
-				return refuse(fmt.Sprintf("each finding is 1 to %d characters on one line.",
-					sandbox.MaxReviewFindingRunes))
+			if must := wordsMustBe(text, sandbox.MaxReviewFindingRunes, false); must != "" {
+				return refuse("each finding is " + must + ".")
 			}
 			a.findings = append(a.findings, text)
 		}

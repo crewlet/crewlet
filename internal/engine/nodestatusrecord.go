@@ -160,21 +160,20 @@ func (e *Engine) removeStatusRecord(ctx context.Context) {
 
 // statusRecordRows is this node's rows as its record carries them, each read from memory:
 // the MCP rows off the bridges' own record, the model rows off each entry's plan, the runner
-// probe's last finding, what the node's file says it runs on, and the runs of its seats
-// waiting for an operator, off the executor coordinator's memory: what every data node raises
-// executor_resume_blocked from, since this node may hold no data and judge only what it
-// measures of itself ([Engine.executorReading]); its clock where an app
-// refuses what it signs by that, read by every node's notices; which harness memory that waits it can open;
-// where its backup schedule stands; what its machine is doing, as its meter last read it; on
-// the node that counts them, what the boxes on Kubernetes use together; what it logged at
-// error within the last hour; on a data node, the alarms about the company's models and
-// tool servers; its part in the company's email; how far it is with where the
-// company's files are; and which of the fleet's keys it has.
+// probe's last finding, what the node's file says it runs on; off the executor coordinator's
+// memory, its seats' runs waiting for an operator and those it can't close, since this node may
+// hold no data and raise no alarm on them itself ([Engine.executorReading]); its clock where an
+// app refuses it; which harness memory that waits it can open; where its backup schedule stands;
+// what its machine is doing; on the node that counts them, what the boxes on Kubernetes use; what
+// it logged at error within the last hour; on a data node, the alarms about the company's models
+// and tool servers; its part in the company's email; how far it is with where the company's files
+// are; and which of the fleet's keys it has.
 func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 	is := coord.NodeStatusRecord{
 		Runners: e.runnerStatus(),
 		Infra:   NodeInfra(e.backends.Over(e.boot)), ResumesBlocked: e.resumesBlocked(),
 		Clock:        e.refusedClock(),
+		Endings:      e.endingsStuck(),
 		HarnessReads: e.harnessReads(),
 		Backups:      e.backupStatus(),
 		Machine:      e.machine.latest.Load(), BoxPods: e.boxPods.Load(),

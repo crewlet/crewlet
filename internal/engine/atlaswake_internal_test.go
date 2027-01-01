@@ -8,7 +8,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A SEAT THAT TAKES NO WORK IS NOT WOKEN ABOUT ITS ATLAS ENTRY (ADR-0143): the
@@ -81,6 +83,57 @@ func TestASeatHeldOnTheStoresWordTakesItsAtlasWake(t *testing.T) {
 			r.e.adoptSeatPauses(t.Context(), nil)
 			if got, err := r.e.seatTakesWork(t.Context(), "lead"); err != nil || got != tc.want {
 				t.Fatalf("takes work = %v (%v), want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// A SEAT WHOSE INBOX WAITS FOR A RUN THAT CAN'T BE CLOSED IS NOT WOKEN; its holder says so. One whose
+// run takes up a slot alone reads its messages, and another seat's run is nothing to it.
+//
+// Mutations: leave the stuck runs out of seatTakesWork; read any seat's as this one's; or any stuck run
+// as one that holds the inbox.
+func TestASeatWhoseRunCannotBeClosedTakesNoAtlasWake(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		of   uuid.UUID
+		slot bool // it takes up a slot, and the inbox is free
+		want bool
+	}{"its own run": {of: seatOf("lead")}, "its own, beside a free slot": {of: seatOf("lead"), slot: true, want: true},
+		"another seat's": {of: seatOf("dev"), want: true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, ctx := newParkRig(t, "100"), t.Context()
+			r.e.backends.Coord = coordmem.New()
+			for _, resource := range []string{coord.SeatResource(seatOf("lead")), coord.NodeResource("node-a")} {
+				lease, _, err := r.e.backends.Coord.TryAcquire(ctx, resource,
+					coord.AcquireOptions{Owner: "node-a:1", TTL: time.Hour, Ungated: true})
+				if err != nil || lease == nil {
+					t.Fatalf("hold %s: %v", resource, err)
+				}
+				if resource != coord.NodeResource("node-a") {
+					continue
+				}
+				said := &coord.EndingsStuck{Runs: 1, HoldInbox: []string{"t-1"}, Seat: "lead", Since: time.Now()}
+				if tc.slot {
+					said.HoldInbox, said.Others = nil, said.HoldInbox
+				}
+				if err := coordtest.PutNodeStatus(ctx, r.fleet, coord.NodeStatusRecord{Node: "node-a",
+					Epoch: lease.Epoch, At: time.Now(), Endings: said}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runs := sandbox.NewCoordStore(r.fleet, r.e.FleetTime)
+			// Beside one of its own that goes on.
+			for turn, seat := range map[string]uuid.UUID{"t-1": tc.of, "t-2": seatOf("lead")} {
+				if _, err := runs.BeginLaunch(ctx, sandbox.PendingRun{TurnID: turn, AgentHandle: "seat",
+					AgentID: seat.String(), Role: "Seat", Harness: "claude-code"}, sandbox.Fence{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.e.adoptSeatPauses(ctx, nil)
+			if got, err := r.e.seatTakesWork(ctx, "lead"); err != nil || got != tc.want {
+				t.Errorf("takes work = %v (%v), want %v", got, err, tc.want)
 			}
 		})
 	}

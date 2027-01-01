@@ -2,8 +2,10 @@ package worklet_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -65,4 +67,63 @@ func TestOnlyACommentsAuthorMayEditIt(t *testing.T) {
 		"ENG", "cm-9", "anything", nil); !errors.Is(err, worklet.ErrNoComment) {
 		t.Errorf("an edit to a comment that does not exist answered %v", err)
 	}
+}
+
+// A QUESTION THAT CARRIES AN ACT KEEPS THE WORDS IT WAS ASKED IN (ADR-0125):
+// they are what its approving choice approves, so not even its author rewrites
+// them, before the answer or after it, and the refusal says what to do instead:
+// a question that is closed can't be withdrawn any more.
+//
+// Mutation: drop the act's case in EditComment, and the thread shows another
+// command than the one the choice runs; say the same of an open question and a
+// closed one, and the asker is sent to a tool that refuses it.
+func TestAQuestionThatCarriesAnActIsNeverRewritten(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	assign(t, r, "run", "ana")
+	const asked = "May I run `df -h` on api-1?"
+	for _, id := range []string{"c-act", "c-moot"} {
+		askOn(t, r, "op-"+id, "run", worklet.Comment{
+			ID: id, Task: "run", Author: "dev", AuthorKind: worklet.AuthorAgent,
+			Body: asked, Ask: "ana", Decision: decisionFixture(), CreatedAt: wednesday,
+			Act: &delegated.Act{Kind: delegated.KindSSHOperate, Approve: "ship", Host: "api-1",
+				Digest: strings.Repeat("ab", 32)},
+		})
+	}
+	dev := r.writer.As("dev", worklet.AuthorAgent, aTurnNobodyWoke())
+	holds := func(id, when, instead string) {
+		t.Helper()
+		_, err := dev.EditComment(t.Context(), "op-edit-"+when, "run", "ENG", id,
+			"May I run `uptime` on api-1?", nil)
+		if !errors.Is(err, worklet.ErrInvalid) ||
+			!strings.HasSuffix(worklet.Sentence(err), "they stay as they were asked: "+instead) {
+			t.Fatalf("%s, an edit of a question that carries an act: %v, want it refused, and sent to: %s",
+				when, err, instead)
+		}
+		r.drain()
+		detail, err := r.reader.Task(t.Context(), "run", worklet.DetailWants{Comment: id},
+			statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil || len(detail.Comments) != 1 {
+			t.Fatalf("read the question: %v (%d)", err, len(detail.Comments))
+		}
+		if got := detail.Comments[0].Body; got != asked {
+			t.Errorf("%s, the question reads %q, want the words it was asked in", when, got)
+		}
+	}
+	holds("c-act", "open", "its asker withdraws it, saying why, and asks again")
+	answers := "c-act"
+	if _, err := r.writer.UpdateTask(t.Context(), "op-answer", "run", "ENG", worklet.NoIfMatch,
+		worklet.TaskPatch{Comment: &worklet.Comment{ID: "c-no", Task: "run", Author: "ana",
+			AuthorKind: worklet.AuthorHuman, Body: "not today", Answers: &answers,
+			CreatedAt: wednesday}}, worklet.ChangeComment, nil); err != nil {
+		t.Fatalf("answer the question: %v", err)
+	}
+	r.drain()
+	const closed = "it is closed, so its asker asks again"
+	holds("c-act", "answered", closed)
+	if _, err := dev.ResolveComment(t.Context(), "op-resolve", "run", "ENG", "c-moot", nil, nil); err != nil {
+		t.Fatalf("close the other question: %v", err)
+	}
+	r.drain()
+	holds("c-moot", "withdrawn", closed)
 }

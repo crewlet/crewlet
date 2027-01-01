@@ -1336,6 +1336,44 @@ test("a working seat's page bar watches its turn, and an idle one's offers nothi
   expect(pageMore()).not.toContain("Watch live");
 });
 
+// A RUN THAT CAN'T BE CLOSED IS SAID BESIDE WHATEVER ELSE THE SEAT READS: where its messages wait, a
+// person who resumes it paused, or answers it by message, is read by nobody meanwhile; else it takes
+// up a slot. Stopped over it, the seat says it once.
+// Mutations: say it only where it is why the seat stopped; in both banners; or that the messages wait
+// for each.
+test("a run that can't be closed is said on the seat's page beside any state", async () => {
+  const ending = { turn_id: "t-1", at: "2026-09-21T09:00:00Z", stuck: true, holds_inbox: true };
+  const told = async (over: object) => {
+    mount("#/company/org/seats/swe", { agents: [{ ...WORKING, live_calls: [], ending, ...over }] });
+    await settle();
+    const notices = [...document.querySelectorAll(".prof-notices .crewlet-callout")];
+    const saying = notices.filter((n) => /be closed yet/.test(n.textContent ?? ""));
+    // EACH LEADS TO THE RUN. Mutation: leave the link out of either banner.
+    for (const n of saying) {
+      const link = within(n as HTMLElement).getByRole("link", { name: "Open the run" });
+      expect(link.getAttribute("href")).toBe("#/live/executors/t-1");
+      link.remove();
+    }
+    const said = saying.map((n) => n.textContent ?? "");
+    cleanup();
+    return said;
+  };
+  const line = "Its last run can't be closed yet, so its messages wait.";
+  expect(await told({ activity: "needs" })).toEqual([line]);
+  expect(await told({ ...PAUSED_SWE, ending })).toEqual([line]);
+  expect(await told({ activity: "stopped", stopped_reason: "ending" })).toEqual([
+    "This seat is stopped: its last run can't be closed yet, so its messages wait.",
+  ]);
+  const slot = { ...ending, holds_inbox: false };
+  for (const activity of ["idle", "working"]) {
+    expect(await told({ activity, ending: slot })).toEqual([
+      "A finished run can't be closed yet and holds up a slot or messages about its work.",
+    ]);
+  }
+  const closing = { ...slot, stuck: false };
+  expect(await told({ activity: "working", ending: closing })).toEqual([]);
+});
+
 // THE ACTIVITY TAB, WHICH HOLDS THE TURNS, SAYS A TURN IS RUNNING BEHIND IT:
 // the pulsing dot, and the words, since a dot is never the only carrier,
 // while the engine says the seat is working, and only then.
@@ -2280,6 +2318,19 @@ function turnCardIn(heading: string) {
     : [];
   return { card, phases };
 }
+
+// A RUN THAT IS OVER AND CAN'T BE CLOSED has no running turn. Mutation: go by the turn record alone.
+test("the turn of a run that can't be closed isn't under Running now", async () => {
+  const turns = WORKING.turns!.map((t) => ({ ...t, stage: "parked" as const }));
+  const ending = { turn_id: "t-7", at: "2026-09-21T09:52:00Z", stuck: true, holds_inbox: false };
+  const parked = { ...WORKING, turns, live_calls: [] };
+  const { store } = mount("#/company/org/seats/swe?tab=turns", { agents: [parked] });
+  await settle();
+  act(() => store.applyEvent(completed("execute", "2026-09-21T09:52:00Z") as never));
+  expect(screen.getByRole("heading", { name: "Running now" })).toBeTruthy();
+  act(() => store.applyAgents([{ ...parked, ending }] as never));
+  expect(screen.queryByRole("heading", { name: "Running now" })).toBeNull();
+});
 
 // A TURN BETWEEN PHASES IS STILL RUNNING. Its phase completes, the push clears
 // the call, and only then does the next phase start — and split on "has a live

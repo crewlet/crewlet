@@ -106,6 +106,7 @@ import {
   PlusGlyph,
   UserGlyph,
 } from "@crewlethq/icons/glyphs";
+import { pathOf } from "~/app/frame/objects.ts";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import {
   avatarLabel,
@@ -148,6 +149,7 @@ import {
   shownStateOf,
   statusOf,
   stoppedLine,
+  stuckEndingOf,
   toneOf,
   useSeatSetup,
   type Seat,
@@ -867,7 +869,17 @@ function Notices({
   const standing = sandbox ? runStanding(sandbox, nameOf) : null;
   // A PAUSE THE SEAT HAS NOT REACHED YET: its turn still finishing, or its executor asking.
   const note = pauseNoteOf(agent);
-  if (!failure && state !== "stopped" && state !== "paused" && !asking && !note) return null;
+  // A RUN THAT CAN'T BE CLOSED, beside any other state: where its messages wait for it, resuming
+  // the seat or answering by message gets nothing read. The stop's own banner says it.
+  const stuck = stuckEndingOf(agent);
+  const stuckLink = stuck?.turnId ? (
+    <a className="t-link" href={href(pathOf({ kind: "run", id: stuck.turnId }))}>
+      Open the run
+    </a>
+  ) : undefined;
+  if (!failure && state !== "stopped" && state !== "paused" && !asking && !note && !stuck) {
+    return null;
+  }
   // The failed turn's own facts: when, in which phase, and the event that
   // recorded it. Said inside whichever banner owns the cause.
   const facts = failure
@@ -937,6 +949,8 @@ function Notices({
                 name={seat.name}
                 window={waitedOn(agent.budget?.windows, "refusing")}
               />
+            ) : agent.stopped_reason === "ending" ? (
+              stuckLink
             ) : (
               eventLink
             )
@@ -950,6 +964,11 @@ function Notices({
               {failureFacts}
             </>
           )}
+        </Callout>
+      )}
+      {stuck && agent.stopped_reason !== "ending" && (
+        <Callout variant={stuck.tone} action={stuckLink}>
+          {stuck.sentence}
         </Callout>
       )}
       {failure && state !== "stopped" && (

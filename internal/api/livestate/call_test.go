@@ -875,7 +875,7 @@ func TestTheRosterCarriesTheStatusAndNotTheCall(t *testing.T) {
 		}
 	}
 	for _, key := range []string{"activity", "stopped_reason", "current_phase", "turns",
-		"last_turn", "last_error", "budget", "paused", "current_iteration"} {
+		"last_turn", "last_error", "budget", "paused", "ending", "current_iteration"} {
 		if _, present := roster[key]; !present {
 			t.Errorf("the roster row lost %s with the call", key)
 		}

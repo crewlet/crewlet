@@ -15,81 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/alloctest"
 )
-
-// ownAllocations is what f allocates, heap objects and bytes, counted from a
-// memory profile of every allocation made with [allocatingIn]'s frame on the
-// stack: f's own, on its goroutine. The runtime's counts ([runtime.MemStats])
-// are the whole process's, so another goroutine's allocations land in them:
-// a package's leftover goroutines, a linked package's own (#2160). f must
-// allocate on its own goroutine; one it starts allocates outside the count.
-// Not for a reader that uses sync.Pool at a scale near its bound: the two
-// collections before each reading empty the pools, which under -race also drop
-// a quarter of what is put back, so refills land at random (see
-// [allocationsOf]); the line reader's json v2 decoder refill is a few hundred
-// bytes against its 16 KiB. [ownAllocationsWithin] counts such a reader's part.
-func ownAllocations(f func()) (objects, bytes uint64) { return ownAllocationsWithin(f) }
-
-// ownAllocationsWithin is [ownAllocations] of what f allocates within the
-// functions within names, each a prefix of a function's name a frame below
-// f's must open with, a pool's refill aside (a stack through sync.Pool's Get,
-// which under -race drops a quarter of what is put back, so its refills land
-// at random): a part of a reading, counted alone.
-func ownAllocationsWithin(f func(), within ...string) (objects, bytes uint64) {
-	ownMeasuring.Lock()
-	defer ownMeasuring.Unlock()
-	defer func(rate int) { runtime.MemProfileRate = rate }(runtime.MemProfileRate)
-	runtime.MemProfileRate = 1
-	objectsBefore, bytesBefore := profiledIn(within)
-	allocatingIn(f)
-	objectsAfter, bytesAfter := profiledIn(within)
-	return objectsAfter - objectsBefore, bytesAfter - bytesBefore
-}
-
-// ownMeasuring serializes [ownAllocations]' writes of runtime.MemProfileRate,
-// which cases measuring at once would otherwise race on.
-var ownMeasuring sync.Mutex
-
-// allocatingIn is the frame [ownAllocations] counts under.
-//
-//go:noinline
-func allocatingIn(f func()) { f() }
-
-// profiledIn is what the memory profile records allocated under
-// [allocatingIn], and where within names any function, within one of them and
-// through no pool's Get, after two collections publish every allocation made
-// before them (the profile may be up to two cycles old, runtime.MemProfile).
-func profiledIn(within []string) (objects, bytes uint64) {
-	runtime.GC()
-	runtime.GC()
-	marker := runtime.FuncForPC(reflect.ValueOf(allocatingIn).Pointer()).Name()
-	var records []runtime.MemProfileRecord
-	n, ok := runtime.MemProfile(nil, true)
-	for !ok {
-		records = make([]runtime.MemProfileRecord, n+64)
-		n, ok = runtime.MemProfile(records, true)
-	}
-	for _, r := range records[:n] {
-		frames := runtime.CallersFrames(r.Stack())
-		in, pooled := len(within) == 0, false
-		for {
-			f, more := frames.Next()
-			if f.Function == marker {
-				if in && !pooled {
-					objects += uint64(r.AllocObjects)
-					bytes += uint64(r.AllocBytes)
-				}
-				break
-			}
-			in = in || slices.ContainsFunc(within, func(name string) bool { return strings.HasPrefix(f.Function, name) })
-			pooled = pooled || len(within) > 0 && f.Function == poolGet
-			if !more {
-				break
-			}
-		}
-	}
-	return objects, bytes
-}
 
 // poolGet is the frame a pool's refill is made under, its New called from it.
 var poolGet = functionOf((*sync.Pool).Get)
@@ -100,21 +28,19 @@ var poolGet = functionOf((*sync.Pool).Get)
 func allocationsBesidePools(t testing.TB, read func()) uint64 {
 	t.Helper()
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	ownMeasuring.Lock()
-	defer ownMeasuring.Unlock()
-	defer func(rate int) { runtime.MemProfileRate = rate }(runtime.MemProfileRate)
-	runtime.MemProfileRate = 1
-	read()
 	bytes := uint64(math.MaxUint64)
-	var before, after runtime.MemStats
-	for range 3 {
-		requireNoStrays(t)
-		churned := pooledChurn()
-		runtime.ReadMemStats(&before)
+	alloctest.Profiled(func() {
 		read()
-		runtime.ReadMemStats(&after)
-		bytes = min(bytes, after.TotalAlloc-before.TotalAlloc-(pooledChurn()-churned))
-	}
+		var before, after runtime.MemStats
+		for range 3 {
+			requireNoStrays(t)
+			churned := pooledChurn()
+			runtime.ReadMemStats(&before)
+			read()
+			runtime.ReadMemStats(&after)
+			bytes = min(bytes, after.TotalAlloc-before.TotalAlloc-(pooledChurn()-churned))
+		}
+	})
 	return bytes
 }
 
@@ -148,7 +74,7 @@ func pooledChurn() (bytes uint64) {
 	return bytes
 }
 
-// churnStacks is each profiled stack's [churnedOn], read under ownMeasuring.
+// churnStacks is each profiled stack's [churnedOn], read within [alloctest.Profiled].
 var churnStacks = map[[32]uintptr]bool{}
 
 // churnedOn is whether an allocation on stack is a pool's churn.
@@ -168,14 +94,14 @@ func churnedOn(stack []uintptr) bool {
 
 // methodsOf is the name every method of m's receiver type is compiled under
 // up to the method's own, closures inside them included
-// ([ownAllocationsWithin]): a rename moves it with the type.
+// ([alloctest.In]): a rename moves it with the type.
 func methodsOf(m any) string {
 	name := runtime.FuncForPC(reflect.ValueOf(m).Pointer()).Name()
 	return name[:strings.LastIndex(name, ".")+1]
 }
 
 // functionOf is the name f is compiled under, closures inside it included
-// ([ownAllocationsWithin]).
+// ([alloctest.In]).
 func functionOf(f any) string { return runtime.FuncForPC(reflect.ValueOf(f).Pointer()).Name() }
 
 // noiseSink keeps each of [allocateMeanwhile]'s allocations on the heap.
@@ -493,40 +419,6 @@ func TestAMeasurementWaitsOutTheRuntimesQueuedCleanups(t *testing.T) {
 	if said != "" || !released {
 		t.Errorf("a measurement begun while a cleanup ran said %q (the guard waited on the queue: %v); want it "+
 			"to wait the cleanup out and measure", said, released)
-	}
-}
-
-// The heap [TestAPartsOwnAllocationsAreItsFunctionsAlone]'s allocations stay
-// on: the part's own, the rest's around it, and the pool's refill.
-var (
-	partSink   atomic.Pointer[[4 << 10]byte]
-	aroundSink atomic.Pointer[[8 << 10]byte]
-	refillSink atomic.Pointer[[1 << 10]byte]
-)
-
-// allocatingPart allocates 4 KiB of its own and takes a buffer from pool,
-// whose New makes one.
-//
-//go:noinline
-func allocatingPart(pool *sync.Pool) {
-	partSink.Store(new([4 << 10]byte))
-	refillSink.Store(pool.Get().(*[1 << 10]byte))
-}
-
-// A PART'S OWN ALLOCATIONS ARE ITS FUNCTIONS' ALONE, A POOL'S REFILL ASIDE:
-// [ownAllocationsWithin] counts what the functions it names allocate, never
-// what the rest of the read does around them, nor a refill a pool's New makes
-// within them.
-//
-// Mutation: count every frame, or a pool's refill: this goes red.
-func TestAPartsOwnAllocationsAreItsFunctionsAlone(t *testing.T) {
-	pool := &sync.Pool{New: func() any { return new([1 << 10]byte) }}
-	_, bytes := ownAllocationsWithin(func() {
-		aroundSink.Store(new([8 << 10]byte))
-		allocatingPart(pool)
-	}, functionOf(allocatingPart))
-	if bytes != 4<<10 {
-		t.Errorf("the part allocates %d bytes counted alone, want its own 4,096", bytes)
 	}
 }
 
