@@ -251,9 +251,10 @@ func (e *Engine) besideRuns(ctx context.Context, rt *sandboxRuntime, handle stri
 			for _, at := range about {
 				// ONLY WORK STILL ON HOLDS MAIL FROM A TURN OF ITS OWN: never a
 				// run whose turn is over, nor, for a lead's message about no
-				// run's work, one that is parked.
+				// run's work, one that is parked or whose end is decided: it
+				// reads nothing more, and recording its end may take hours.
 				if at.run.Status != sandbox.StatusFinishing &&
-					(at.rule != ruleLead || slices.Contains(sandbox.Holding, at.run.Status)) {
+					(at.rule != ruleLead || at.run.Ending == nil && slices.Contains(sandbox.Holding, at.run.Status)) {
 					behind = append(behind, at.run)
 					apart[at.run.TurnID] = at.rule == ruleOtherWhom
 				}

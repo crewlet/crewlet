@@ -494,6 +494,63 @@ func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispa
 	}
 }
 
+// A LEAD'S MESSAGE ABOUT NO RUN'S WORK WAITS FOR THE RUN AT WORK, NEVER FOR ONE WHOSE END IS DECIDED: that
+// reads nothing more, and recording its end may take hours. One written before is asked about again as the
+// wait for it begins, so it starts its turn before a later message of its conversation. What is about the
+// ended run's work goes on waiting for it, whenever it was written.
+//
+// Mutations: take every message of a lead's for the ended run's, or none about its work.
+func TestALeadsMessageAboutNoRunsWorkStartsBesideAnEndedRun(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newChartRig(t)
+	coordinator := besideRigOf(t, r, 2)
+	ran := subscribeBeside(t, r)
+	var want []string
+	startedOn := func(when string, evs ...*events.Event) {
+		t.Helper()
+		for _, ev := range evs {
+			want = append(want, ev.ID.String())
+		}
+		if got := slices.Concat(ran()...); !slices.Equal(got, want) {
+			t.Fatalf("%s turns had run on %v, want %v", when, got, want)
+		}
+	}
+	ledger := newBridgeLedger(r.store)
+	ledger.bind(sandbox.OpenedJob{LaunchID: r.job, Round: mustRow(t, r.store, "run-1").Round})
+	if err := ledger.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "code_open_change"}, Seq: 1,
+		StartedAt: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC),
+		Wrote:     []types.WrittenRecord{types.ConversationWritten(gitlet.ChangeConversation("c-1"))}}); err != nil {
+		t.Fatalf("record the call that opened the change: %v", err)
+	}
+
+	plan := r.post(t, "boss", "chat:C2", "what is the plan for Friday?", 7)
+	flag := r.commentOn(t, "boss", "c-1", "drop the old flag with it", 8)
+	startedOn("while the run worked")
+	decided, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}})
+	if err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	// AS THE ENDING'S WAIT HANDS IT BACK, which internal/sandbox's own cases hold.
+	if _, err := coordinator.HandBack(ctx, "swe", sandbox.RunKey("run-1")); err != nil {
+		t.Fatalf("HandBack: %v", err)
+	}
+	startedOn("once the end was decided", plan)
+	startedOn("for somebody else in that conversation", r.post(t, "ceo", "chat:C2", "and for Monday?", 9))
+	startedOn("for the lead elsewhere", r.post(t, "boss", "chat:C3", "who is on call?", 10))
+	rename := r.commentOn(t, "boss", "c-1", "and rename the other one", 11)
+	startedOn("for the ended run's change")
+
+	if _, gone, err := r.store.Finish(ctx, "run-1", decided.Ending.ID); err != nil || !gone {
+		t.Fatalf("Finish = %v, %v", gone, err)
+	}
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+	startedOn("once the run was gone", flag, rename)
+}
+
 // runLeaves takes run-1 out of Holding, parked on a question, and has the
 // coordinator recount it: the transition that readmits what waited on it.
 func runLeaves(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator) {
