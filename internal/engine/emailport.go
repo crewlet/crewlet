@@ -395,7 +395,7 @@ func tryFromBox(ctx context.Context, c *Company, to netip.AddrPort) (sandbox.Rea
 	if !ok {
 		return "", errors.New("engine: this node has nothing to make a container with")
 	}
-	return cell.TryAddress(ctx, to, emailBoxTime)
+	return cell.TryAddress(ctx, to.String(), emailBoxTime)
 }
 
 // testEmailBoxes is the test `boxes_25`: whether every container of an agent on this node is kept
