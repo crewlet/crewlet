@@ -22,7 +22,8 @@ import (
 // when a call through the entry answers, the login files change, or
 // [readinessMemory] passes, after which one call is owed. The last bounds a
 // wrong verdict: the sign-in reading cannot see a credential kept where no
-// profile names it, so the doctor lets an answered smoke test overrule.
+// profile names it, so the doctor lets an answered smoke test overrule, and an
+// answered call outdoes the reading ([Provider.SignedOut]).
 
 // readinessMemory is how long a verdict holds without new evidence: two of the
 // dashboard's reads of `/viewer` (every five minutes), so the person who opens
@@ -44,9 +45,6 @@ type readiness struct {
 	// retry is a verdict that lifted with nothing tried since: the entry is
 	// owed one call before the sign-in reading may hold it again.
 	retry bool
-	// answered is a call through this entry that answered: whatever the
-	// sign-in reading says, something signs it in.
-	answered bool
 }
 
 // Unready is the failure this entry's next call would meet as far as it knows
@@ -60,7 +58,7 @@ func (p *Provider) Unready(ctx context.Context) error {
 		return err
 	}
 	stamp := p.LoginStamp()
-	missing := p.missingSignIn(ctx)
+	missing := p.SignedOut(ctx)
 	now := p.now()
 
 	plan := p.Plan()
@@ -70,11 +68,33 @@ func (p *Provider) Unready(ctx context.Context) error {
 	if r.verdict != nil && (r.stamp != stamp || now.Sub(r.since) >= readinessMemory) {
 		r.verdict, r.retry = nil, true
 	}
-	if r.verdict == nil && missing != nil && !r.retry && !r.answered {
+	if r.verdict == nil && missing != nil && !r.retry {
 		r.verdict, r.since, r.stamp = missing, now, stamp
 	}
 	return r.verdict
 }
+
+// SignedOut is what a call of this entry meets on this machine for want of a
+// sign-in ([llm.KindAuth]), or nil: nothing the engine can read signs its harness
+// in, and none of its calls was answered all the same. It makes no call, and it
+// is where the seats are kept from a node that is not signed in for them.
+//
+// AN ANSWER OUTDOES THE READING, which cannot see a credential kept where no
+// profile names it (a wrapper of the harness's program that signs it in). It
+// speaks for the sign-in as it was read then, so a login taken away since is
+// out, and until a call is refused ([Plans.vouch]).
+func (p *Provider) SignedOut(ctx context.Context) error {
+	missing := p.missingSignIn(ctx)
+	if missing != nil && p.registry().vouched(p.key, p.signInRead()) {
+		return nil
+	}
+	return missing
+}
+
+// signInRead is this entry's sign-in as far as the engine can read it: what it
+// is handed or where its login is kept ([Provider.SignInID]), and that login's
+// files.
+func (p *Provider) signInRead() string { return string(p.SignInID()) + " " + p.LoginStamp() }
 
 // KnownUnready is the verdict [Provider.Unready] holds now, resolving no
 // sign-in: what an LLM fleet's pick reads, which makes no call and waits on
@@ -104,13 +124,16 @@ func (p *Provider) remember(err error) {
 	if verdict {
 		stamp = p.LoginStamp()
 	}
+	if llm.KindOf(err) == llm.KindAuth {
+		p.registry().vouch(p.key, "")
+	}
 	now := p.now()
 	plan := p.Plan()
 	plan.mu.Lock()
 	defer plan.mu.Unlock()
 	switch {
 	case err == nil:
-		plan.ready.verdict, plan.ready.retry, plan.ready.answered = nil, false, true
+		plan.ready.verdict, plan.ready.retry = nil, false
 	case verdict:
 		plan.ready.verdict, plan.ready.since, plan.ready.stamp, plan.ready.retry = err, now, stamp, false
 		// WHAT A PERSON IS SHOWN, not only what the next call is told: the

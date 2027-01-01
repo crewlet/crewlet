@@ -181,7 +181,7 @@ export interface ModelAlarmEntry {
   since?: string;
 }
 
-/** One of the five model alarms (statelog), as this node last evaluated it. */
+/** One of the model alarms (statelog), as this node last evaluated it. */
 export interface ModelAlarm {
   kind: ModelAlarmKind;
   detail: string;

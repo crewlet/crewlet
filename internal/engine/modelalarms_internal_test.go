@@ -113,13 +113,15 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 
 // A MODEL NOTHING SIGNS IN IS JUDGED ON EVERY NODE THAT WOULD RUN IT, so every
 // data node says the same of it, one that runs no model included: where an agent
-// on it may be placed, on the mail servers for each check of an email, nowhere
-// while no agent has email, and where the API is served for every other helper that
-// is on. What each node is outlives a listing that fails, as its rows do.
+// on it may go, which is none that it passes over for that sign-in while another has
+// it, on the mail servers for each check of an email, nowhere while no agent has
+// email, and where the API is served for every other helper that is on. What each
+// node is outlives a listing that fails, as its rows do.
 //
 // Mutations, each red: judge the judging node alone; read every node as one with
 // every role; leave the seat's placement out, or a node that is draining its
-// seats; leave a helper out, count one that is off, or look for one where the
+// seats; name one that the seat passes over; leave a helper out, count one that is
+// off, or look for one where the
 // duties run; look for the checks where the API is served, or for the others on a
 // mail server; forget what the nodes are once a listing fails.
 func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
@@ -133,6 +135,7 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 		chainMember{key: "idle", agent: "claude-code", model: "opus"})
 	seat.LLM = org.ProviderKeys{"works"}
 	seat.Placement = placement.SeatPlacement{Labels: map[string]string{"gpu": "yes"}}
+	c.needs = map[string]placement.Needs{seat.Handle(): {SignIns: [][]placement.Thing{{"sign-in:works"}}}}
 	c.Config.Assistant.Model, c.Config.Advisor.Model = "asked", "advises"
 	c.Config.Email = config.Email{Enabled: true, Checks: config.EmailChecks{Model: "checks", SecondModel: "agrees"}}
 	now := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
@@ -147,8 +150,10 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 	judge := node("judge", gpu, "data", "workers")
 	leaving := node("leaving", gpu, "seats")
 	leaving.Withdrawn = true
+	passed := node("passed-over", gpu, "seats")
+	passed.Lacks = []placement.Thing{"sign-in:works"}
 	leases, fleet := &flakyLeases{Backend: coordmemory.New()}, coordmemory.NewFleet()
-	for _, n := range []placement.NodeProfile{judge, leaving, node("other", nil, "seats"),
+	for _, n := range []placement.NodeProfile{judge, leaving, passed, node("other", nil, "seats"),
 		node("serves", gpu, "data", "ingress"), node("mails", gpu, "data", "mail")} {
 		lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(n.ID), coord.AcquireOptions{
 			Owner: n.ID + ":1", TTL: time.Minute, Meta: n.Meta()})

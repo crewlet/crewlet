@@ -105,7 +105,7 @@ func (e *Engine) seatsElsewhere(ctx context.Context) (map[string]bool, error) {
 		return nil, err
 	}
 	elsewhere := map[string]bool{}
-	plan := placement.Compute(e.Company().Seats(), e.profile, others)
+	plan := placement.Compute(e.Company().Seats(), e.itself(), others)
 	for _, seat := range plan.Placeable() {
 		if may, starts := plan.Elsewhere(seat.ID); may {
 			elsewhere[seat.Handle] = starts

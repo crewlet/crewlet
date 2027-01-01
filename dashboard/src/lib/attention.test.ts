@@ -801,7 +801,9 @@ describe("a stopped seat's row", () => {
     const unplaced = items.find((i) => i.id === "seat-state-u");
     expect(paused?.clears).toBe("Clears once someone resumes the seat.");
     expect(paused?.action).toBe("Open the seat to resume it");
-    expect(unplaced?.clears).toBe("Clears once an admin places the seat on a node.");
+    expect(unplaced?.clears).toBe(
+      "Clears once a node takes it. An admin sees why none does under Settings › Nodes.",
+    );
     for (const item of [paused, unplaced]) expect(item?.clears).not.toMatch(/on its own/);
   });
 

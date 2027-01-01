@@ -255,7 +255,19 @@
 // token's expiry from its snapshot ([Engine.storedAt]). A failed read keeps
 // the last good one, and a live node its last record at its presence epoch
 // ([coord.LiveNodeStatusesKept]): a blip neither clears nor raises. This node
-// reads its own memory; the listing feeds [mcpConditions].
+// reads its own memory; the listing feeds [mcpConditions]. Where an agent runs,
+// and so which node's sign-in counts for it and whether any can run it, is
+// [placement.Over] of the live profiles, as the sweep and the fleet's page go by it.
+//
+// # What a node lacks of what its agents need
+//
+// seatneeds.go works out from the company what each agent's work runs in, is
+// signed in by and serves its tools with, and only what is certain of it: one need
+// too many keeps an agent from a node where it works, and one left out shows as
+// its work failing there. seatlacks.go reads which of it this
+// machine has, in the runner probe's loop. The presence row says the rest, and
+// [placement.NodeProfile.Fit] is the one question everybody asks who says where an
+// agent may run.
 //
 // # Whose alarm a status record carries
 //

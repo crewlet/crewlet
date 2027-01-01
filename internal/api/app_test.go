@@ -96,7 +96,7 @@ func runSuite(m *testing.M) int {
 	}
 	defer dashboard.Stop(context.Background())
 	embeddedDashboard = embedded{app: dashboard, crawl: crawl(dashboard)}
-	return sandboxtest.WithBoxRoot(m.Run)
+	return sandboxtest.WithHost(m.Run)
 }
 
 // fakeRuntime is the engine's answers, fixed.

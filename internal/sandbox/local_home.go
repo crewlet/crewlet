@@ -102,7 +102,7 @@ func (l *Local) provisionHome(ctx context.Context, spec Spec, steps []SetupStep,
 	}
 	env := buildEnv(spec.Env, steps)
 	in := homecache.Input{
-		Owner: seat, Runtime: filepath.Base(l.cli.path), ImageID: image, Env: env,
+		Owner: seat, Runtime: filepath.Base(l.cli.binary()), ImageID: image, Env: env,
 		Steps: cachedSteps(steps), Withheld: withheld(spec.Env, env), Secrets: spec.Secrets,
 	}
 	var ends []func()

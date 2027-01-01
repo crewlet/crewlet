@@ -274,13 +274,10 @@ func TestARevisionWithoutASandboxKeepsTheRuntimeForTheRunsInFlight(t *testing.T)
 // A CATALOGUE THAT CANNOT BE BUILT IS REFUSED ON A NODE THAT RUNS NO SANDBOX
 // YET, as on one that does — before anything changes — so no revision whose
 // providers.sandbox can never mint a box is published.
-//
-// NOT PARALLEL: it points PATH where no container runtime is.
 func TestABrokenSandboxCatalogueIsRefusedOnANodeWithoutOne(t *testing.T) {
 	e := sandboxNode(t, nil)
-	broken := containerExecutorDoc(t, "anthropic/claude-sonnet-5")
-	withNoContainerRuntime(t)
-	status, applied, err := e.Apply(t.Context(), parseCompany(t, broken), time.Now())
+	broken := unbuildable(parseCompany(t, containerExecutorDoc(t, "anthropic/claude-sonnet-5")))
+	status, applied, err := e.Apply(t.Context(), broken, time.Now())
 	if err == nil || status != configplane.StatusError {
 		t.Fatalf("Apply = (%s, %v, %v), want a refusal", status, applied, err)
 	}
@@ -301,16 +298,16 @@ func TestABrokenSandboxCatalogueIsRefusedOnANodeWithoutOne(t *testing.T) {
 // storing or activating it, since nothing else builds it before the fleet is
 // pointed at it. Building less than an apply (no sandbox catalogue) passes a
 // file every apply refuses; resolving from the environment alone refuses a
-// variable the node's secret store holds. NOT PARALLEL: it sets PATH.
+// variable the node's secret store holds.
 //
-// Mutations: drop the catalogue from [buildRevision] and the runtime-less
-// cell builds; resolve from the environment alone and the stored model does not.
+// Mutations: drop the catalogue from [buildRevision] and the broken one
+// builds; resolve from the environment alone and the stored model does not.
 func TestBuildableIsTheApplysBuildOverThisNodesChain(t *testing.T) {
+	t.Parallel()
 	company := parseCompany(t, containerExecutorDoc(t, "anthropic/${CREWLET_TEST_MODEL}"))
 	// AN EMPTY ENVIRONMENT, so the process's own can answer nothing here.
 	e := &Engine{environ: config.MapSource{}}
 	e.installSecrets(map[string]string{})
-	stubVendorHarness(t, "docker")
 	if err := e.Buildable(company); err == nil {
 		t.Error("a revision whose model resolves to nothing on this node was buildable")
 	}
@@ -318,8 +315,7 @@ func TestBuildableIsTheApplysBuildOverThisNodesChain(t *testing.T) {
 	if err := e.Buildable(company); err != nil {
 		t.Errorf("a revision whose model this node's secret store holds was refused: %v", err)
 	}
-	withNoContainerRuntime(t)
-	if err := e.Buildable(company); err == nil {
+	if err := e.Buildable(unbuildable(company)); err == nil {
 		t.Error("a revision whose sandbox catalogue cannot be built was buildable")
 	}
 	if e.Company() != nil || e.sandbox.Load() != nil {
@@ -446,11 +442,16 @@ func newSandboxNodeWith(t testing.TB, company *config.Company, set func(*Options
 	return e
 }
 
+// unbuildable is c with a container cell that no engine builds, over a runtime
+// it does not drive, which a document's own check refuses before an apply sees it.
+func unbuildable(c *config.Company) *config.Company {
+	c.Providers.Sandbox.Local.Runtime = "lxc"
+	return c
+}
+
 // containerExecutorDoc is a one-seat company whose executor's entry, on
-// model, runs its runs in the container cell under docker: a catalogue that
-// cannot be built where docker is on no PATH ([withNoContainerRuntime]). An
-// OpenCode entry, which runs as root too, so the case reads the same under
-// any user.
+// model, runs its runs in the container cell. An OpenCode entry, which runs as
+// root too, so the case reads the same under any user.
 func containerExecutorDoc(t *testing.T, model string) string {
 	t.Helper()
 	return fmt.Sprintf(`
