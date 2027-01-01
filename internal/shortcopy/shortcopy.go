@@ -1472,15 +1472,20 @@ func (r *record) leaves(member peerID, own, theirs map[string]streamCopy, anywhe
 
 // lacksSome is whether member's copy of stream lacks messages, by the last look that could tell or
 // by what another one shows now: where this member's own stands still, nothing else compares them.
-// A MAILBOX'S IN DOUBT MAY, though no count shows it. Whoever holds it whole ends that, here too.
+//
+// A MAILBOX'S IN DOUBT MAY, though no count shows it, and is passed over WHILE ANOTHER ONE THAT IS WRITTEN IS IN NONE. After a crash
+// of them all each is, and nothing ends that where this member's own stands still and meets no other: what waits for it waits for good.
 func (r *record) lacksSome(stream string, member peerID, now time.Time) bool {
 	c := r.said[member].copies[stream]
+	doubted := c.dropsOnAcks && r.doubtOf(stream, member) != doubtNone
 	for other, said := range r.said {
-		if !r.away(other, now) && judge(c, said.copies[stream]).missing > 0 {
+		switch is := said.copies[stream]; {
+		case r.away(other, now):
+		case judge(c, is).missing > 0, doubted && is.writes == writingOn && r.doubtOf(stream, other) == doubtNone:
 			return true
 		}
 	}
-	return r.told(pair{stream, member}) == copyLacking || c.dropsOnAcks && r.doubtOf(stream, member) != doubtNone
+	return r.told(pair{stream, member}) == copyLacking
 }
 
 // unlisted is the members whose servers no longer wrote their list of streams when last heard. One

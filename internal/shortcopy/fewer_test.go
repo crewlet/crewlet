@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 // steadyMail is a mailbox that as many letters a second come to and are dropped from, each an entry of its log.
@@ -328,6 +330,7 @@ func TestACopyInDoubtGetsNoLead(t *testing.T) {
 	bucket := func(member string) streamCopy { return held(member, 100, 1, 100) }
 	r = recordOf("a")
 	r.runs[p.member] = run{crashed: true, began: now}
+	r.hears(whole, "B1", copies(bucket("b"), false), now)
 	r.hears(p.member, "C1", copies(bucket("c"), false), now)
 	if got := r.leaves(p.member, copies(stopped(bucket("a")), true), r.said[p.member].copies, false, now); !slices.Equal(got, []string{"S"}) {
 		t.Errorf("c gets the readers of %v where S is a bucket, want S", got)
@@ -382,6 +385,131 @@ func TestAMailboxesLeadGoesByTheLog(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: the lead goes at asking %d, want %d", name, got, tc.want)
 		}
+	}
+}
+
+// WHERE EVERY COPY IS IN DOUBT, as after a crash of all, THE READERS GO ALL THE SAME, to one not found short: this member's own stands
+// still and meets none, so the doubt may never end, and their mail would wait for good. So too where the one in no doubt is away, or
+// stands still itself.
+//
+// Mutation: pass every copy in doubt over; or wait for one in no doubt that is away, or that isn't written.
+func TestReadersWaitForNoDoubtThatMayNeverEnd(t *testing.T) {
+	t.Parallel()
+	whole, other := idOf("b"), idOf("c")
+	for name, tc := range map[string]struct {
+		crashed, away, still, short bool
+		// named is who gets them by name, and chosen whether they go where the server chooses.
+		named  []peerID
+		chosen bool
+	}{
+		"b is in no doubt":              {named: []peerID{whole}},
+		"all crashed":                   {crashed: true, named: []peerID{whole, other}, chosen: true},
+		"all crashed, and c's is short": {crashed: true, short: true, named: []peerID{whole}},
+		"b is away":                     {away: true, named: []peerID{other}, chosen: true},
+		"b's stands still too":          {still: true, named: []peerID{other}, chosen: true},
+	} {
+		b := besideC(40)
+		r, now := b.record, b.began.Add(b.after)
+		r.runs[whole] = run{crashed: tc.crashed, began: b.began}
+		of, seen, lost := b.mailbox.at("b", b.after, 0), now, uint64(0)
+		if tc.still {
+			of = stopped(of)
+		}
+		if tc.away {
+			seen = now.Add(-2 * freshFor)
+		}
+		if tc.short {
+			lost = 300
+		}
+		r.hears(whole, "B1", copies(of, false), seen)
+		r.hears(other, "C1", copies(b.mailbox.at("c", b.after, lost), false), now)
+		mine := copies(stopped(b.mailbox.at("a", b.after, 0)), true)
+		var named []peerID
+		for _, member := range []peerID{whole, other} {
+			if member == whole && tc.away {
+				continue // It answers nobody, so nobody asks.
+			}
+			if len(r.leaves(member, mine, r.said[member].copies, false, now)) > 0 {
+				named = append(named, member)
+			}
+		}
+		if !slices.Equal(named, tc.named) {
+			t.Errorf("%s: the readers go to %v, want %v", name, named, tc.named)
+		}
+		if chosen := len(r.leaves(other, mine, r.said[other].copies, true, now)) > 0; chosen != tc.chosen {
+			t.Errorf("%s: they go where the server chooses: %v, want %v", name, chosen, tc.chosen)
+		}
+	}
+}
+
+// READERS THAT WENT TO A COPY IN DOUBT, WHILE NONE WAS IN NO DOUBT, STAY THERE once another is proven whole: theirs is written, and
+// nothing says that it is short. Only what this member still leads goes to the proven one then, so nobody goes back and forth.
+//
+// Mutation: have a member give up its readers for its own doubt; or go on handing them to the one in doubt.
+func TestReadersStayWhereTheyWentOnceAnotherIsProven(t *testing.T) {
+	t.Parallel()
+	b := besideC(40)
+	now, whole, other := b.began.Add(b.after), idOf("b"), idOf("c")
+	count := func(member string, own bool) map[string]streamCopy {
+		return copies(b.mailbox.at(member, b.after, 0), own)
+	}
+	here, there := b.record, recordOf("c")
+	for _, r := range []*record{here, there} {
+		for _, member := range []peerID{idOf("a"), whole, other} {
+			r.runs[member] = run{crashed: true, began: b.began}
+		}
+		r.hears(whole, "B1", count("b", false), now)
+	}
+	here.hears(other, "C1", count("c", false), now)
+	mine := copies(stopped(b.mailbox.at("a", b.after, 0)), true)
+	goes := func(member peerID) bool {
+		return len(here.leaves(member, mine, here.said[member].copies, false, now)) > 0
+	}
+	if !goes(whole) || !goes(other) {
+		t.Errorf("while nobody is in no doubt the readers go to b: %v, and to c: %v, want both", goes(whole), goes(other))
+	}
+	for _, r := range []*record{here, there} {
+		r.proofs[pair{"S", whole}] = map[peerID]proof{other: {since: now.Add(-time.Hour), last: now}}
+		if is := r.doubtOf("S", whole); is != doubtNone {
+			t.Fatalf("b's copy is in doubt %v once it is proven, want in none", is)
+		}
+	}
+	if !goes(whole) || goes(other) {
+		t.Errorf("once b is proven what is left here goes to b: %v, and to c: %v, want b alone", goes(whole), goes(other))
+	}
+	there.look(count("c", true), count("b", false), now)
+	if left := append(there.giveUp(now), there.leaves(whole, count("c", true), count("b", false), false, now)...); len(left) > 0 {
+		t.Errorf("c gives up the readers of %v that went to it, want none", left)
+	}
+}
+
+// A MEMBER WHOSE OWN LIST OF STREAMS STOPPED TOO KEEPS ITS READERS WHILE ANY COPY IS IN DOUBT, for then its server chooses who gets them.
+// Its restart ends that, the remedy its alarm names: with the list written again it names who gets them, the one in no doubt, also where
+// the stream itself isn't written yet.
+//
+// Mutation: let the server choose while a copy is in doubt; or take every stop for one of the list.
+func TestARestartFreesTheReadersThatADoubtKept(t *testing.T) {
+	t.Parallel()
+	b := besideC(40)
+	now, whole, doubted := b.began.Add(b.after), idOf("b"), idOf("c")
+	still := copies(stopped(b.mailbox.at("a", b.after, 0)), true)
+	b.record.hears(whole, "B1", copies(b.mailbox.at("b", b.after, 0), false), now)
+	b.record.hears(doubted, "C1", copies(b.mailbox.at("c", b.after, 3), false), now)
+	goes := func(stops ...stoppedwrites.Stop) (to []peerID) {
+		_, unlisted := stoppedOf(stops)
+		for _, member := range []peerID{whole, doubted} {
+			if len(b.record.leaves(member, still, b.record.said[member].copies, unlisted, now)) > 0 {
+				to = append(to, member)
+			}
+		}
+		return to
+	}
+	stream, list := stoppedwrites.Stop{Scope: stoppedwrites.Stream, Stream: "S"}, stoppedwrites.Stop{Scope: stoppedwrites.Metadata}
+	if to := goes(stream, list); len(to) > 0 {
+		t.Errorf("before the restart the readers go to %v, want nobody while the server chooses", to)
+	}
+	if to := goes(stream); !slices.Equal(to, []peerID{whole}) {
+		t.Errorf("after the restart the readers go to %v, want b, whose copy is in no doubt", to)
 	}
 }
 
