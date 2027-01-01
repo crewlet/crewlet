@@ -381,16 +381,16 @@ func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 	}
 }
 
-// slowDecide is a store that takes two looks of an ending's wait to decide an end, once slow.
+// slowDecide is a store that does before, once where it is set, and then decides an end.
 type slowDecide struct {
 	PendingStore
-	slow bool
+	before func()
 }
 
 func (s *slowDecide) DecideEnding(ctx context.Context, turn string, d Decision) (PendingRun, bool, error) {
-	if s.slow {
-		s.slow = false
-		time.Sleep(2 * captureWaitTick)
+	if before := s.before; before != nil {
+		s.before = nil
+		before()
 	}
 	return s.PendingStore.DecideEnding(ctx, turn, d)
 }
@@ -445,7 +445,7 @@ func TestAParkedRunsEndingIsOwedThroughItsWait(t *testing.T) {
 					}
 					retry()
 					owed("at its wait")
-					store.slow = true
+					store.before = func() { time.Sleep(2 * captureWaitTick) } // two looks of the wait inside the takeover
 				default:
 					owingEnd(t, rig, "t1")
 					if _, ok, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{Reason: "done",
