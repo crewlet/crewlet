@@ -290,13 +290,14 @@ func TestAStuckEndingStaysSaidThroughItsNextTry(t *testing.T) {
 	rig, _ := refusedEnding(t)
 	first, c := rig.now, rig.coordinator
 	at := func(begin func(string)) { c.mu.Lock(); defer c.mu.Unlock(); begin("t1") }
-	rig.now = first.Add(EndingStuckAfter - time.Second)
+	const took = time.Second // the try before
+	rig.now = first.Add(EndingStuckAfter - took)
 	at(c.endingTryBeginsLocked)
 	rig.now = first.Add(EndingStuckAfter)
 	rig.saysStuck("while the try begun before then is at work")
 	at(c.endingTryEndsLocked)
 	at(c.endingTryBeginsLocked)
-	rig.now = rig.now.Add(endingTryCounts)
+	rig.now = rig.now.Add(took + endingTryCounts)
 	rig.saysStuck("as long as a silent store holds the try", "t1")
 	rig.now = rig.now.Add(time.Second)
 	rig.saysStuck("once the try has got on")
@@ -345,11 +346,11 @@ func TestAnEndingThatHangsAtEveryTryIsSaidOnce(t *testing.T) {
 	}
 }
 
-// endsRefused is a log that takes no turn's end.
+// endsRefused is a log that answers no turn's end.
 type endsRefused struct{ *sessionWrites }
 
 func (endsRefused) End(context.Context, EndRecord) (LogAnswer, error) {
-	return LogRefused, errRefusedCall
+	return LogUnsettled, errRefusedCall
 }
 
 // settledEnding is a run of a keeping node whose turn came back, its ending decided and its turn's
@@ -382,8 +383,9 @@ func (r *coordRig) refuses(calls ...string) {
 	r.coordinator.pending = &refusingStore{inner: r.coordinator.pending, refuse: calls}
 }
 
-// answeredRun is t1 answered by a person, its resume refused: the run holds a reply no turn took.
-func answeredRun(t *testing.T) *coordRig {
+// answeredRun is t1 answered by a person, its resume refused: the run holds a reply no turn took, which
+// its ending hands back.
+func answeredRun(t *testing.T) (*coordRig, PendingRun) {
 	t.Helper()
 	rig := newCoordRig(t)
 	parkOnAQuestion(t, rig)
@@ -392,7 +394,7 @@ func answeredRun(t *testing.T) *coordRig {
 		replyAt("use main", rig.get("t1").AskedAt.Add(time.Minute)))); err != nil || got != AnswerConsumed {
 		t.Fatalf("premise: the answer = %q, %v", got, err)
 	}
-	return rig
+	return rig, rig.get("t1")
 }
 
 // EVERY STEP OF AN ENDING, REFUSED FOR GOOD, IS SAID AFTER EXACTLY TEN MINUTES, whatever its tries go
@@ -451,21 +453,21 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 			return rig
 		},
 		"the reply let go": func(t *testing.T) *coordRig {
-			rig := answeredRun(t)
+			rig, run := answeredRun(t)
 			rig.refuses("OweHandBack")
-			rig.stops()
+			rig.finishes(run, false)
 			return rig
 		},
 		"the reply handed back": func(t *testing.T) *coordRig {
-			rig := answeredRun(t)
+			rig, run := answeredRun(t)
 			rig.failPublishes(errRefusedCall)
-			rig.stops()
+			rig.finishes(run, false)
 			return rig
 		},
 		"the handed reply cleared": func(t *testing.T) *coordRig {
-			rig := answeredRun(t)
+			rig, run := answeredRun(t)
 			rig.refuses("ClearHandBack")
-			rig.stops()
+			rig.finishes(run, false)
 			return rig
 		},
 		"the announcement": func(t *testing.T) *coordRig {
@@ -496,6 +498,14 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 			rig.stops()
 			return rig
 		},
+		"the turn's messages marked worked": func(t *testing.T) *coordRig {
+			rig, _, _ := keepingRig(t)
+			rig.launchedBy("t1", "")
+			rig.coordinator.parks = map[string]*owedPark{"t1": {Park: Park{Turn: "t1", Handle: "swe"}, end: ParkLanded}}
+			rig.coordinator.wakesWorked = func(context.Context, PendingRun) error { return errRefusedCall }
+			rig.stops()
+			return rig
+		},
 		"the run's words kept": func(t *testing.T) *coordRig {
 			rig, run := settledEnding(t)
 			rig.refuses("KeepOver")
@@ -514,6 +524,7 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				rig := begins(t)
 				holds := rig.withHold()
+				rig.coordinator.reconcileHold(t.Context(), "swe")
 				first := rig.now
 				for rig.now.Before(first.Add(EndingStuckAfter)) {
 					if rig.fireRetries() == 0 {
