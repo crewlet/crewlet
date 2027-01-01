@@ -307,8 +307,8 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 	if stands {
 		state.Stop = &stop
 	}
-	// THE BOOK AND THE DNS SIDE BY SIDE: each may take five seconds to say nothing, and `crewlet email
-	// status` gives this node ten for all of it.
+	// THE BOOK AND THE DNS SIDE BY SIDE: each may take five seconds to say nothing, and this node has eight
+	// for the whole answer (EmailAnsweredWithin in internal/api/queries).
 	var asked sync.WaitGroup
 	if state.Enabled {
 		asked.Go(func() { state.WayIn, state.Budgets = e.emailInBook(ctx) })

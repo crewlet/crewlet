@@ -15,7 +15,7 @@ import (
 
 // WHAT THE BOOK OF ALL EMAILS SAYS TO WHOEVER RUNS THE COMPANY, beside the emails: how much of each
 // budget is used up, and whether other mail servers get in. It is asked only while the settings
-// have email on, since the first question makes the company's keys.
+// have email on, since nobody gets in and nothing is received or sent otherwise.
 
 // emailBookWait is how long somebody who asks what the book says of it waits for an answer. A data node
 // answers in milliseconds. But what is used up is judged by the clock of the email log's leader, and while

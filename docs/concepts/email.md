@@ -546,7 +546,7 @@ Where the room is all taken, an email that is still coming in from the address o
 
 ## What is kept
 
-Every email that was taken, checked or written is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. Sealed in it are the other side's address and name, the subject and the ids of messages, under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace). An email is found by keyed hashes of them. In the clear stand
+Every email that was taken, checked or written is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. Sealed in it are the other side's address and name, the subject and the ids of messages, under a key that the engine [makes for the company](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace) and nobody can read back. An email is found by keyed hashes of them. In the clear stand
 
 - the agent's handle, times, sizes, how far an email got, whether it left encrypted, and which emails belong together;
 - the seat and the account of whoever asked for one that answers nobody, and the apps they could use;

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -109,7 +110,13 @@ func (t *signUpEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 				"site can write to you. Go on without it."), nil
 		}
 		address, sites, err := t.deps.SignUp(ctx, agent, site)
-		if err != nil {
+		switch {
+		case errors.Is(err, emaildomain.ErrNoKeys):
+			// NOT READY, AND NO FAULT: an address is made with a key of the company's, which a server makes within a
+			// minute of email being turned on.
+			return refusedBy(tools.RefusalUnavailable, waits(), tool+" can't give you an address yet: the company's email "+
+				"was turned on just now. Nothing was changed. Try again in a minute."), nil
+		case err != nil:
 			return nodeFailure(ctx, tool, err, "Could not look up your address for this site", "Nothing was changed."), nil
 		}
 		if address == "" {

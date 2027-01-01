@@ -63,9 +63,9 @@ func NewKeys(content, lookup string) (*Keys, error) {
 	return &Keys{cipher: cipher, files: files, lookup: blind}, nil
 }
 
-// KeySource is where the book gets the company's keys, asked at each call. The first call in
-// the life of a company makes them, be it only a list, long after every node has built its
-// book. An error says that they could not be had, and is never "no such email".
+// KeySource is where the book gets the company's keys, asked at each call, since a company has
+// none until the first decision about an email makes them ([Options.MakeKeys]), long after every
+// node has built its book: [ErrNoKeys] says so. Any other error says that they could not be had.
 type KeySource func(ctx context.Context) (*Keys, error)
 
 // seal seals plain to the place aad names.

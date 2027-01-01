@@ -394,6 +394,9 @@ var domainErrors = map[string]map[string]classRow{
 	emaildomain.Domain{}.Name(): {
 		"ErrConflict": {err: emaildomain.ErrConflict, means: lostRace},
 		"ErrInvalid":  {err: emaildomain.ErrInvalid, means: malformed},
+		"ErrKeyDeleted": {err: emaildomain.ErrKeyDeleted,
+			why: "a key that somebody deleted from the secret store, which only a backup brings back"},
+		"ErrNoKeys": {err: emaildomain.ErrNoKeys, means: nodeCondition},
 		"ErrUnreadable": {err: emaildomain.ErrUnreadable,
 			why: "what is stored of an email and can't be read, a fault of the store"},
 		"ErrUnsure": {err: emaildomain.ErrUnsure,

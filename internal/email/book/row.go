@@ -64,9 +64,9 @@ type Row struct {
 // waits for that answer then, unless it is a stray.
 func (r Row) Holds() bool { return !r.AnswerBy.IsZero() }
 
-// Show is what others are shown of a row.
-func Show(l Limits, r Row) email.Message {
-	r.Late = l.late(r)
+// Show is what others are shown of a row now, by the log's clock ([Limits.Now]).
+func Show(now time.Time, r Row) email.Message {
+	r.Late = Limits{Now: now}.late(r)
 	return r.Message
 }
 
