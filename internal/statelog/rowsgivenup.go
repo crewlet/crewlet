@@ -3,7 +3,9 @@ package statelog
 import (
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -11,7 +13,7 @@ import (
 // RowsGivenUp is what gave a node's rows up as they are, so that it takes a snapshot which may lack their last records and asks no donor
 // for them. The zero value is that nobody did, and those records keep the node out until a donor shows them.
 type RowsGivenUp struct {
-	// Evicted is that an eviction of the node gave them up, and Since that one is in force which doesn't cover
+	// Evicted is that an eviction of the node gave them up, and Since that one is in force which isn't shown to cover
 	// them ([Standings.EvictedForGood]).
 	Evicted, Since bool
 
@@ -100,12 +102,57 @@ func (s *Standings) EvictedForGood(ctx context.Context, node string, last Positi
 		if row.Back && onLog && (word.at.Before(row.At) || same) {
 			return false, false, nil
 		}
+		if !onLog && s.unplaced {
+			return false, false, nil // nothing says that it is of this log
+		}
 		if !onLog || same || word.at.Before(row.At) { // the last of these is one that a restore took off the log
 			return !row.Back && int64(row.From) >= last.Packed(), !row.Back, nil
 		}
 	}
 	return onLog && s.stoodPast(word, newest), onLog, nil
 }
+
+// EvictedPast is [Standings.EvictedForGood] of rows that can't say how far they go ([RowsPlace.Unread]). latest is the latest instant of
+// a record that anything names as read by node, zero where nothing does, which every eviction came after. named is that of the newest
+// record the rows themselves name, and where that is the eviction they read nothing since.
+//
+// BY THE INSTANTS, AND NEVER BY THE PLACE IT NAMES: that is the node's own last word, which can be a heartbeat behind what its rows
+// name. They read nothing on, so each later eviction would name the same place again, and none would ever give them up.
+func (s *Standings) EvictedPast(ctx context.Context, node string, named, latest time.Time) (gave, stands bool, err error) {
+	if _, stands, err = s.EvictedForGood(ctx, node, Position{}, ConsumedRecord{}); err != nil || !stands {
+		return false, false, err
+	}
+	if s.gated && s.gates.evicting(node) {
+		return true, true, nil // it comes after everything
+	}
+	at, err := s.EvictedAt(ctx, node)
+	if err != nil {
+		return false, false, err
+	}
+	var rows []EvictionRow
+	if s.rows != nil {
+		if rows, err = s.rows(ctx); err != nil {
+			return false, false, err
+		}
+	}
+	for _, row := range rows {
+		if row.NodeID == node && !row.Back && row.At.After(at) {
+			at = row.At // the log lost that one, or a trim took it
+		}
+	}
+	return SameRecord(at, named) && !latest.After(named) || EvictedAfterAll(at, latest), true, nil
+}
+
+// UnplacedRoom is how much later an eviction is than the latest record that anything names as read by a node whose rows can't say how
+// far they go, to have come after all it read. EVERY NAME MAY BE TOO LOW: the node read on for up to a heartbeat after its last word,
+// and the broker's clock may have gone back ([EvictionRoom]). One within that asks, and another one ends it.
+//
+// WHAT STAYS SILENT is a record that came after a long pause and after the eviction, where the node stopped before its next heartbeat
+// and what its rows name of it went too.
+const UnplacedRoom = coord.ReconcileInterval + EvictionRoom
+
+// EvictedAfterAll is whether an eviction written at evicted came after all that such a node had read, by latest ([UnplacedRoom]).
+func EvictedAfterAll(evicted, latest time.Time) bool { return evicted.After(latest.Add(UnplacedRoom)) }
 
 // stoodPast is whether word, an eviction these rows never read, was written once its node held newest, the newest record of its rows.
 //

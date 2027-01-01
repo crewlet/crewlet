@@ -2560,7 +2560,8 @@ generation (`GEN`); a position from a generation the log has left prints
 `left gen N` (or `ahead gen N`) in place of a lag. On a log that was built again the stream decides, not the
 number: rows of the deleted one print `left`, and to a node with such rows every node on the new one prints
 `ahead`. While the log can't be read, a node on another stream than this one's prints `-`. A node that reported its log diverged at its
-checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
+checkpoint is marked `LOG DIVERGED`. One whose database can't say how far its rows have a log prints `-` for its
+place there, with that as its note. Above the node rows, `LOGS THAT LOST RECORDS`
 lists every log this node finds has lost records some node's rows hold, as after a broker restored from
 an older copy, with how far each node's rows reach on it and which reach furthest. A node whose row can't be
 read shows `?` there, and nobody is named the furthest beside it. The block is absent when
@@ -2818,7 +2819,8 @@ compared, and after a reanchor the domain shows `-` in `TRIM FLOOR` until
 the trim's first tick on the adopted stream, so the bound is `FIRST` alone. The
 `GEN` column says whether the position is at the log's current
 generation: one from a generation the log has left prints `left gen N` in place
-of a lag and is refused without `-force` whatever its `SEQ` reads. The
+of a lag and is refused without `-force` whatever its `SEQ` reads. One that prints
+`-` can't say its place, and is refused with `-force` too until it has other rows. The
 position is a heartbeat old, so a node that has only just caught up can be
 refused once more; run the command again.
 
@@ -2836,7 +2838,8 @@ A readmission that cannot be **judged** is refused too, writing nothing:
 floor or a log's first surviving sequence could not be read, or the fleet has
 re-anchored a log and this node hasn't applied that yet. The node
 is not told to catch up; ask
-again, on this node or through another (`-api <that node>`).
+again, on this node or through another (`-api <that node>`). Only through
+another where this node's database can't say what its rows have of a log.
 
 The refusal protects the trim: readmitting a node below the floor puts back the
 pin the eviction had lifted, so the trim stops

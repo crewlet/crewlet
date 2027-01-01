@@ -536,14 +536,21 @@ func TestWhoOpenedAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 // AN EVICTED HOLDER THAT ONLY THE LOG SHOWS IS NAMED ITS WAY TOO. b went on in generation 1, which was opened over room-2, and generation 2
 // brought its eviction along, which doesn't show whether it came before that loss. The register has no row of b. Its readmission lands
 // while the log holds its beginning. Where a trim took that nobody knows whether b lacks what is gone: it has to start first, which
-// writes its row, and is then named the way of any other evicted holder.
+// writes its row, and is then named the way of any other evicted holder. ONE WHOSE ROW SAYS THAT ITS DATABASE IS DAMAGED isn't sent to
+// start for that, since its row would say the same: nothing goes on from its rows, and it's told so.
 //
-// Mutations: ask about it and name no way; take a node without a row for one whose rows can't go on.
+// Mutations: ask about it and name no way; take a node without a row for one whose rows can't go on; take a damaged row for none.
 func TestAnEvictedHolderWithoutARowIsNamedItsWay(t *testing.T) {
 	t.Parallel()
-	for name, trimmed := range map[string]bool{"on a whole log": false, "on a trimmed one": true} {
+	for name, tc := range map[string]struct{ trimmed, damaged bool }{
+		"on a whole log":                         {},
+		"on a trimmed one":                       {trimmed: true},
+		"on a whole log, and its row is damaged": {damaged: true},
+		"on a trimmed one, and it is too":        {trimmed: true, damaged: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			trimmed := tc.trimmed
 			w, a, b, c := fleetOf(t, "d")
 			d := w.nodes[3]
 			w.goesAway(c)
@@ -582,12 +589,23 @@ func TestAnEvictedHolderWithoutARowIsNamedItsWay(t *testing.T) {
 			w.onlyRuns("a")
 			a.build()
 			const uncovered, readmitted = `"b" is evicted, but nothing shows that this covers all it has read`, "retention readmit b -confirm b"
-			delete(w.register, "b")
+			if tc.damaged {
+				w.damages(b)
+			} else {
+				delete(w.register, "b")
+			}
 			if trimmed {
 				w.trimmedTo(2)
 			}
 			said := a.asksUnflagged()
 			a.says(said, voidSaid, uncovered)
+			if tc.damaged {
+				a.says(said, "It can't go on from its rows: ", "as its database is damaged there")
+				if err := d.readmitsAsTold(b); err == nil || strings.Contains(said, readmitted) || strings.Contains(said, "ask here again once") {
+					w.fails("b is readmitted over a damaged row (%v), or a is told to, or to ask again: %s", err, said)
+				}
+				return
+			}
 			if trimmed {
 				a.says(said, "Whether it can go on from its rows isn't known", "Start it if it doesn't run, and ask here again")
 				if err := d.readmitsAsTold(b); err == nil || strings.Contains(said, readmitted) {

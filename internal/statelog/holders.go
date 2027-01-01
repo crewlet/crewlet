@@ -23,8 +23,10 @@ type RegisterRow struct {
 	Opener          Opener
 	Unread, Rowless bool
 
-	// Stood is where its row says that it had read to, whatever rows it has now.
-	Stood coord.StoodIn
+	// Stood is where its row says that it had read to, whatever rows it has now, and Unplaced that the row can't say where those are
+	// ([coord.DomainPosition.Unplaced]): Held is then Stood, and its rows read nothing on.
+	Stood    coord.StoodIn
+	Unplaced bool
 
 	// Seen is where the log shows the node after what its row says, at the record SeenBy, zero where it doesn't
 	// ([openedLines.caughtUp]). IT MAY HOLD WHAT EITHER SHOWS: a reanchor keeps its node's rows, and one that stopped right behind
@@ -827,10 +829,10 @@ type LogPlaces struct {
 // readOn is each evicted node whose rows stand in the generation these go on over and can read on, JUDGED AS THAT NODE JUDGES THEM AT ITS
 // START ([compareRecord]), so by what a trim took of the log too. SUCH A NODE COUNTS AGAIN ONCE IT READ ON, though it's evicted: its row
 // then isn't the one that its eviction names ([Standings.Gone]). One that ends at a record the log lost stays where it is, however far
-// the log goes since.
+// the log goes since, and so does one that can't say where its rows are: it takes another node's first.
 func (in ReanchorInputs) readOn(ctx context.Context, places LogPlaces) (on []ReadsOn, err error) {
 	for _, row := range in.Others {
-		if in.Followed == nil || !row.Evicted || row.Unread || row.Rowless || row.Held.Generation != in.Followed.Generation ||
+		if in.Followed == nil || !row.Evicted || row.Unread || row.Rowless || row.Unplaced || row.Held.Generation != in.Followed.Generation ||
 			!SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) || !Replayable(row.Held.Seq, in.FirstSeq) ||
 			pastEnd(row.Held.Seq, in.LastSeq) {
 			continue

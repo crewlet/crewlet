@@ -444,6 +444,12 @@ func (w *fleetWorld) toldBeforehand(n *fleetNode, in statelog.ReanchorInputs) {
 			w.fails("the reanchor takes %s past %s, and its operator isn't told of that one: %s", n.id, node, said)
 		}
 	}
+	for _, peer := range in.Running {
+		if w.register[peer.Node].unplaced && asked != nil && !regexp.MustCompile(`stop (it|them|[^.]*"`+peer.Node+`")`).MatchString(said) {
+			w.fails("%s would go past %s, which runs and can't say where its rows are, and its operator isn't told to stop it: %s", n.id,
+				peer.Node, said)
+		}
+	}
 	switch {
 	case asked == nil:
 		if forcing != nil || barred != nil {
@@ -2811,7 +2817,7 @@ func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 			b.adoptsFrom("c")
 		})
 	}
-	const already = "This node is evicted already, but that eviction doesn't cover all it has read. Only one made now does"
+	const already = "This node is evicted already, but nothing shows that this covers all it has read. To give that up, evict it once more"
 	t.Run("evicted on another database, and on its older one now", func(t *testing.T) {
 		t.Parallel()
 		w := newFleetWorld(t, "a", "b")

@@ -1044,6 +1044,10 @@ export function donorsCounted(snapshots: RetentionSnapshot[]): number {
  * while nothing is applied is exactly what a retained record produces, and
  * from the position alone it is indistinguishable from being caught up.
  */
+/** Why a log of a node's shows no figures though its row names it. */
+export const UNPLACED =
+  "This node can’t say how far it has this log: its database is damaged there";
+
 /** Why a node's row shows no figures: ABSENT IS NOT UNREADABLE. */
 export function noPosition(node: RetentionNode): string {
   return node.row_unreadable
@@ -1059,6 +1063,7 @@ export function PositionSummary({ node }: { node: RetentionNode }) {
   }
   const flagged = domains.filter(
     (d) =>
+      d.seq === null ||
       d.log_diverged ||
       (d.deferred ?? 0) > 0 ||
       d.generation_state === "left" ||
@@ -1104,14 +1109,20 @@ export function NodePositions({ node }: { node: RetentionNode }) {
               number in ONE generation's space: the readmission refusal tells
               an operator to compare a node's position "at the log's current
               generation", and this screen showed no generation at all. */}
-          <span className="muted">gen {d.generation}</span>
-          <span className="t-num">
-            {d.seq}
-            {d.applied_through !== d.seq && (
-              <span className="muted"> · applied {d.applied_through}</span>
-            )}
-          </span>
-          <PositionStanding d={d} />
+          {d.seq === null ? (
+            <EmptyValue label={UNPLACED} />
+          ) : (
+            <>
+              <span className="muted">gen {d.generation}</span>
+              <span className="t-num">
+                {d.seq}
+                {d.applied_through !== d.seq && (
+                  <span className="muted"> · applied {d.applied_through}</span>
+                )}
+              </span>
+              <PositionStanding d={d} />
+            </>
+          )}
           {d.log_diverged && (
             <Tag
               variant="danger"

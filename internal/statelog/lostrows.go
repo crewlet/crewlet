@@ -30,12 +30,19 @@ type LostRows struct {
 	// zero where all of them are.
 	Count uint64
 
-	// SinceEvicted is that this node is evicted, and that its eviction doesn't cover the newest of them ([Standings.EvictedForGood]).
+	// SinceEvicted is that this node is evicted, and that nothing shows its eviction to cover the newest of them ([Standings.EvictedForGood]).
 	SinceEvicted bool
+
+	// Untold is that nothing says how far the rows go, which leaves the rest zero: they may hold
+	// records that the log lost, and nobody can tell.
+	Untold bool
 }
 
 // String names the records as an operator reads them.
 func (l LostRows) String() string {
+	if l.Untold {
+		return "records of " + l.Stream + ", nobody can tell up to which"
+	}
 	switch l.From {
 	case 0:
 		return fmt.Sprintf("records of %s up to %d", l.Stream, l.To)
@@ -72,7 +79,7 @@ func UnreadSaid(streams []string) string {
 
 // evictedAlready is WHAT ENDS IT for a node whose eviction doesn't cover all it holds, after the words that say so: told to evict it,
 // somebody who sees that it is would do nothing.
-const evictedAlready = ". This node is evicted already, but that eviction doesn't cover all it has read. Only one made now does"
+const evictedAlready = ". This node is evicted already, but nothing shows that this covers all it has read. To give that up, evict it once more"
 
 // BesidesSaid is what follows [LostRowsSaid] of kept: [UnreadSaid] of unread, and [evictedAlready] of a node that is.
 func BesidesSaid(kept []LostRows, unread []string) string {

@@ -19,6 +19,61 @@ func (p evictionsProbe) Evictions(context.Context, store.ReplicatedReader) ([]st
 	return p.rows, nil
 }
 
+// OF ROWS THAT CAN'T SAY HOW FAR THEY GO, AN EVICTION GIVES UP WHAT IT CAME WELL AFTER: every name of theirs may be too low. One that is
+// the last they name came after all, as does one that is still to come, and where nothing names a record there's nothing to ask about.
+//
+// Mutations: take one right after the last name for one after all; go by the place it names; ask over an eviction still to come, or where
+// the last name is the eviction itself; take that for the last where something names a later record; give up what nobody evicted.
+func TestAnEvictionOfRowsOfNoKnownPlaceHasToComeWellAfter(t *testing.T) {
+	t.Parallel()
+	at := reanchorCreated.Add(2 * time.Second) // of the log's second record
+	before := func(by time.Duration) time.Time { return at.Add(-by) }
+	plain := gateLine{writer: "node-a", gen: 3, plain: true}
+	evicted := gateLine{writer: "node-a", gen: 3, node: "node-b", evicts: true,
+		stands: &statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 3, Seq: 9, StoredAt: reanchorCreated.Add(9 * time.Second)}}
+	late := []statelog.EvictionRow{{NodeID: "node-b", By: "ops", At: at.Add(time.Hour)}}
+	for name, tc := range map[string]struct {
+		gate          gateLine
+		rows          []statelog.EvictionRow
+		named, latest time.Time
+		asked         bool // about an eviction that is still to come
+		bare          bool // there are no rows to ask
+		gave, stands  bool
+	}{
+		"well after the last name":                 {gate: evicted, latest: before(statelog.UnplacedRoom + time.Nanosecond), gave: true, stands: true},
+		"within the room":                          {gate: evicted, latest: before(statelog.UnplacedRoom), stands: true},
+		"before the last name":                     {gate: evicted, latest: at.Add(time.Second), stands: true},
+		"before the last name, which the rows say": {gate: evicted, named: at.Add(time.Second), latest: at.Add(time.Second), stands: true},
+		"it is the last that the rows name":        {gate: evicted, named: at, latest: at, gave: true, stands: true},
+		"it is, and something names a later one":   {gate: evicted, named: at, latest: at.Add(time.Second), stands: true},
+		"nothing names a record":                   {gate: evicted, gave: true, stands: true},
+		"the rows read a later one well after":     {gate: evicted, rows: late, latest: at.Add(time.Minute), gave: true, stands: true},
+		"before the last name, and one is to come": {gate: evicted, latest: at.Add(time.Second), asked: true, gave: true, stands: true},
+		"well after it, by the log alone":          {gate: evicted, latest: before(time.Hour), bare: true, gave: true, stands: true},
+		"nobody evicted it":                        {gate: plain, latest: before(time.Hour)},
+		"the rows alone say so":                    {gate: plain, rows: late, latest: before(time.Hour)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			estate, d := rowsAt(t, 9, reanchorCreated, 9), evictionsProbe{rows: tc.rows}
+			placeCursor(t, estate, `UPDATE statelog_cursor SET generation = 'g' WHERE stream = ?`, probeStream)
+			var on statelog.StandingLog = gateLog(plain, tc.gate)
+			if tc.asked {
+				on = statelog.Evicting(on, []string{"node-b"})
+			}
+			rows := estate.Reader()
+			if tc.bare {
+				rows = store.ReplicatedReader{}
+			}
+			s := statelog.StandingsByLog(d, specOf(d), on, rows)
+			gave, stands, err := s.EvictedPast(t.Context(), "node-b", tc.named, tc.latest)
+			if err != nil || gave != tc.gave || stands != tc.stands {
+				t.Errorf("the eviction gave the rows up: %v, and is in force: %v (%v), want %v and %v", gave, stands, err, tc.gave, tc.stands)
+			}
+		})
+	}
+}
+
 // AN EVICTION GIVES UP WHAT THE NODE HELD BY THEN AND NOTHING THAT IT READ SINCE: by the order in which its rows read the two, or, of
 // one that they never read, by the place where it says that the node stood. The broker's instants say it only where it names none, since
 // they are those of two logs once one was deleted, and of a clock that may have run ahead.

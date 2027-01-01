@@ -133,14 +133,13 @@ func weighOnGap(ctx context.Context, name string, l *jetstream.DomainLog, seq ui
 	return logWeighed{}
 }
 
-// lostInside is what the rows at checkpoint at, keyed to the stream created at keyed, hold
-// past above that l lost from between two records it holds; nil for none, and where an
-// eviction of this node gave them up. stats is a reading of l just made.
+// lostInside is what rows hold past above that l lost from between two records it holds; nil for none, and where an
+// eviction of this node gives them up. stats is a reading of l just made.
 func (s *stateLog) lostInside(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
-	at statelog.Position, keyed time.Time, stats jetstream.LogStats, above uint64) (*statelog.LostRows, error) {
+	rows placedRows, stats jetstream.LogStats, above uint64) (*statelog.LostRows, error) {
 
-	spec := domain.Stream()
-	if spec.Replay != statelog.ReplayStrict || at.Seq <= above || !sameStream(stats.CreatedAt, keyed) {
+	spec, at := domain.Stream(), rows.cp.At
+	if spec.Replay != statelog.ReplayStrict || at.Seq <= above || !sameStream(stats.CreatedAt, rows.cp.KeyedTo) {
 		return nil, nil
 	}
 	run, err := l.LostIn(ctx, stats, above+1, at.Seq)
@@ -149,12 +148,9 @@ func (s *stateLog) lostInside(ctx context.Context, domain statelog.Domain, l *je
 	}
 	// AT THE CHECKPOINT'S GENERATION, though they may have read it at an earlier one: it then passes for later than an eviction
 	// made in between, and the node asks once too often.
-	newest, _, err := statelog.NewestConsumed(ctx, s.estate().Reader(), domain)
-	if err != nil {
-		return nil, err
-	}
-	return s.unlessEvicted(ctx, domain, l, statelog.Position{Generation: at.Generation, Seq: run.Last}, newest,
-		&statelog.LostRows{Stream: spec.Name, From: run.First, To: run.Last, Count: run.Count})
+	return s.unlessEvicted(ctx, domain, l, rows, func(statelog.ConsumedRecord) statelog.Position {
+		return statelog.Position{Generation: at.Generation, Seq: run.Last}
+	}, &statelog.LostRows{Stream: spec.Name, From: run.First, To: run.Last, Count: run.Count})
 }
 
 // weighOnRows refuses a copy that stops before a record this node's rows applied and the
@@ -179,15 +175,22 @@ func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *j
 func (s *stateLog) onlyInRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
 	artefact statelog.DomainPosition) (*statelog.LostRows, error) {
 
-	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
-	if err != nil || !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
+	rows, err := s.rowsOf(ctx, domain, l, l.Stats)
+	if err != nil {
 		return nil, err
+	}
+	if rows.untold != nil {
+		return s.untoldRows(ctx, domain, l, rows)
+	}
+	at := rows.cp.At
+	if !rows.found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
+		return nil, nil
 	}
 	stats, err := l.Stats(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
+	return s.lostInside(ctx, domain, l, rows, stats, artefact.Seq)
 }
 
 // appliedThrough is a peer whose rows applied running's log through seq, "" for none: on
