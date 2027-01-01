@@ -482,14 +482,17 @@ A clean restart logs none of these.
 
 **A node starts without a reader that has no leader.** The reader is kept by members that
 keep its log, so while a majority of them is away, or still elects after a whole fleet
-restarted, it can be neither read nor made. The node waits three seconds for one whose log
-is led and none for the others, names those logs in one line
-(`statelog_readers_later`), and each log's applier asks on until it has its reader. Until
-then it applies nothing new of that log. The node serves nothing of a log that nobody leads.
-Where only the reader has no leader, it goes on as a running node does that lost its reader's:
-it serves its rows, and refuses a read that needs a record they lack. A reader that the broker
-refuses for another reason, such as an account's limit, is said on the node's status with what
-to change.
+restarted, it can be neither read nor made. Where the log is led the node waits three
+seconds for its reader, or up to six where it has to be deleted first, and where nobody
+leads the log it doesn't wait. It names those logs in one line (`statelog_readers_later`),
+and each log's applier asks on until it has its reader. Until then it applies nothing new of
+that log. The node serves nothing of a log that nobody leads. Where only the reader has no
+leader, it goes on as a running node does that lost its reader's: it serves its rows. Once
+the log has a record that they lack, `linearizable` reads are refused until the reader is
+there, and on the tracker's, the knowledge base's and chat's log the node takes no new seat
+either. The first such read writes that record itself. A reader that the broker refuses, for
+want of servers or for an account's limit, is said in the log and on the node's status with
+what to change.
 
 **A running node holds its reader to the checkpoint too**, on every log: each time a
 fetch fails, each time the applier starts again, and when the log's end is read below
@@ -1243,7 +1246,7 @@ Two are about a broker restored from an older copy:
 - `statelog_read_before_unjudged` (`WARN`): a heartbeat couldn't read whether they do, so the domain stays refused. `statelog_read_to_unwritten` (`WARN`): how far this node has read a log couldn't be written to its own database. Both are tried again by the next heartbeat.
 - `statelog_own_snapshot_adopted` (`WARN`): this node's rows are those of its own snapshot again, by [`crewlet retention adopt-snapshot`](retention.md#putting-a-nodes-own-snapshot-back). `decide` lists the logs that wait for a reanchor.
 - `statelog_own_snapshot_put_back` (`WARN`): the same without anybody's word, since the node lacked records that its logs no longer hold and [no other data node is running](retention.md#putting-a-nodes-own-snapshot-back). `statelog_own_snapshot_not_put_back` (`WARN`): no node offered a snapshot this node could take, and its own one stays where it is, because it helps none of the logs that wait, this node's rows hold a record that it lacks and a log lost, or another data node runs; `reason` says which and what to do.
-- `statelog_checkpoint_unverified` (`WARN`): at boot or on a heartbeat, the record at the checkpoint could not be read to compare it, or, where a trim removed that record, the trim's floor row could not, or a divergence found there could not be recorded in the node's database (the divergence is still logged and refused on). The applier asks again before it applies past the checkpoint, and so does every heartbeat. Also where a trim removed that record and no floor row says which it was: that is logged once, and the node carries on. [What settles it](retention.md#re-anchoring-a-recreated-or-restored-log) is the snapshot of a data node that was up throughout.
+- `statelog_checkpoint_unverified` (`WARN`): at boot or on a heartbeat, the record at the checkpoint could not be read to compare it, or, where a trim removed that record, the trim's floor row could not, or a divergence found there could not be recorded in the node's database (the divergence is still logged and refused on). The applier asks again before it applies past the checkpoint, and so does every heartbeat. A node that started while the log had no leader serves nothing of it until that record was read: if its leader answers each time that it can't read the record, start the node again while the log has a leader. Also where a trim removed that record and no floor row says which it was: that is logged once, and the node carries on. [What settles it](retention.md#re-anchoring-a-recreated-or-restored-log) is the snapshot of a data node that was up throughout.
 
 Two are about records gone from inside a log, between two it still holds (a damaged file of the broker's, or a purge by subject). The broker's leader for the log answers which: where its copy alone is damaged, a follower may still hold them, and they are back once another member leads:
 

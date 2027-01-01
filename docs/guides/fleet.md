@@ -231,13 +231,17 @@ five members and `stream.replicas: 3`, two stopped members can be two of one log
 three, and that log takes no write until one is back. To survive any two lost,
 keep five copies (`crewlet fleet set stream.replicas=5 -wait`), which costs five
 times each byte in disk. A log without a leader doesn't keep a node from
-starting: the node serves nothing of it until it has one again. A coordination
-bucket that the start reads does. No stream keeps more than five copies (JetStream's
-ceiling), so a sixth member holds no copy anybody asked for and
-only adds a voter every election and create waits on. `crewlet validate` warns
-about a peer list naming more than four other members, and so does every start
-of such a member, as `config_advisory`. **Beyond five, grow by adding leaves,
-not members.**
+starting: the node serves nothing of it until it has one again. Five other
+streams do keep it from starting: `CREWLET_NOTIFICATIONS`, `CREWLET_CUSTODY`, and
+the coordination buckets `crewlet_statelog_positions`, `crewlet_sandbox_runs` and
+`crewlet_secrets`. While `crewlet_leases` has no leader, a node starts and takes
+no seats. Beside `CREWLET_AGENT` or `crewlet_config` without one a start takes
+minutes, beside `CREWLET_AGENT` more with every agent seat, so let it finish. No
+stream keeps more than five copies (JetStream's ceiling), so a sixth member holds
+no copy anybody asked for and only adds a voter every election and create waits
+on. `crewlet validate` warns about a peer list naming more than four other
+members, and so does every start of such a member, as `config_advisory`.
+**Beyond five, grow by adding leaves, not members.**
 
 **A member of a fleet persists.** A member that names a cluster, lists peers or
 opens a leaf listener holds the fleet's streams for every node reaching it
