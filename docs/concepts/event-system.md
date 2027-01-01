@@ -397,7 +397,7 @@ So every node creates the subscription behind **every agent seat in the company*
 So a trigger aimed at a seat nobody is running yet **waits** instead of vanishing:
 
 - during boot and during a rollout, where seats are claimed a few per sweep and the rest are briefly unowned;
-- for a seat whose placement no live node matches (a role pinned to a node that is down, or carrying a label nobody has). The sweep reports those as `seats_unplaceable`; their work accumulates and drains the moment a matching node appears.
+- for a seat that no live node can run: its placement names none (a role pinned to a node that is down, or carrying a label nobody has), or each that it names is without [something its work needs](../guides/fleet.md#what-an-agent-needs-of-its-node). The sweep reports those as `seats_unplaceable`; their work accumulates and drains the moment a node can run them.
 
 When the resolved target is a **[human seat](humans-in-the-org.md)**, the event is skipped: a human has no mailbox and no turn to wake, and on a vendor's surface the engine never sends as itself. These internal events route to agents only; the human is notified natively by the app where the work lives (and agents reach humans through their own colleague-surface tools with an @-mention). Inbound external-surface webhooks addressed to a human are likewise recorded as an info-level skip, not an undeliverable warning.
 
