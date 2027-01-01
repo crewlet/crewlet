@@ -38,6 +38,10 @@ func validStartTime(s StartTime) bool {
 	return s != "" && !strings.ContainsFunc(string(s), unicode.IsSpace)
 }
 
+// Boot names this boot of the machine: the same for every process that runs on
+// its kernel, whatever container it is in, and another after each reboot.
+func Boot() (string, error) { return bootID() }
+
 // Running is one living process, named by its pid AND its start time, so a
 // signal reaches that process and never a later one given its pid.
 type Running struct {
