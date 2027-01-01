@@ -728,7 +728,7 @@ func (e *ReadmissionRefusal) forced() string {
 			"was written in the generations after %[2]d: no node that counts is known to hold it. The re-anchor names the flags it takes. If one "+
 			"that was evicted still has it and is to go on instead, start that one and readmit it, not %[1]s", e.NodeID, e.Generation, on)
 	case e.Lost():
-		return fmt.Sprintf("to go on without what only %[1]s's rows hold, set them aside. %[2]s. To keep them instead, force the readmission and "+
+		return fmt.Sprintf("to go on without what only %[1]s's rows hold, set them aside. %[2]s. To keep those rows instead, force the readmission and "+
 			"re-anchor %[3]s on %[1]s. THAT HAS A PRICE. This node and every other that follows it stop on it and take no "+
 			"work until %[1]s has gone on. Whatever was written on it since the restore is given up: %[1]s asks about it, "+
 			"names it, and goes on only with `-discard`. The others take its snapshot then. If %[1]s doesn't come back, evict it "+
@@ -820,6 +820,28 @@ func (e *ReadmissionRefusal) alsoCosts(done bool) (says string) {
 	return says
 }
 
+// stops is what forcing it does to the nodes that run, as it reads after "that", "" where it stops none. EVERY TEXT THAT PRINTS THE
+// COMMAND WITH THE FLAG says it beside it: who copies that never sees the refusal.
+func (e *ReadmissionRefusal) stops() string {
+	var on []string
+	for _, r := range append([]*ReadmissionRefusal{e}, e.Also...) {
+		if r.Lost() {
+			on = append(on, r.Domain)
+		}
+	}
+	switch len(on) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("stops every node that follows the %s log, with all its work, until %s has re-anchored it", on[0], e.NodeID)
+	}
+	said := make([]words.Said, len(on))
+	for i, log := range on {
+		said[i] = words.Said(log)
+	}
+	return fmt.Sprintf("stops every node that follows the logs %s, with all its work, until %s has re-anchored them", words.And(said), e.NodeID)
+}
+
 // without is how the node goes on without its rows. WHERE THE LOG LOST ITS GENERATION no node has gone on in a later one yet, as
 // the log has it: the one that stands there re-anchors it first, or there is no snapshot to take.
 func (e *ReadmissionRefusal) without() string {
@@ -869,11 +891,13 @@ func (e *ReadmissionRefusal) GoneFirst() (evict, gives string) {
 	return fmt.Sprintf("If %s are gone for good, evict them first (%s)", words.And(gone), words.And(verbs)), "That gives up what only their rows hold"
 }
 
-// setAside is how node goes on without its rows, where nothing takes it back with them.
+// setAside is how node goes on without its rows, where nothing takes it back with them. THE COST IS SAID, since a node that starts with
+// its rows puts those days back on the log ([AdoptDeps.Keep]), and whoever moves them aside chose the way that can't. NOT [AsksOnce]: an
+// evicted node asks nothing of what it had read by then.
 func setAside(node string) string {
-	return fmt.Sprintf("Stop %[1]s, move its replicated database and the `-wal` file beside it aside and KEEP THEM, since they may hold "+
-		"what no other node does. Start it again, let it take the snapshot of a node that is at the log's current generation, and "+
-		"readmit it then", node)
+	return fmt.Sprintf("Stop %[1]s, %[2]s, and KEEP BOTH: what only its rows hold is in no node's rows after that, and the newest of it may be "+
+		"in the `-wal` alone. Start it again, let it take the snapshot of a node that is at the log's current generation, and readmit it then. "+
+		"That gives up the usage days that only its rows hold and its own event log no longer has", node, MoveAside)
 }
 
 // ReanchorNotApplied is a readmission this node can't judge on one log: the
