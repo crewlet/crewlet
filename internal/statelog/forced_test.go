@@ -83,6 +83,10 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 			in.OwnTail.Holders = []statelog.LostHolder{{RegisterRow: in.Others[0], Proven: true}, {RegisterRow: in.Others[1]}}
 		}, says: "let this one take its snapshot. That may give up 3 records up to record 40 of generation 1 for good, as was decided when " +
 			"this node was evicted: nobody can tell whether the rows that come instead hold that. This node is readmitted there then"},
+		"the same, and the log begins after it, and nothing says of the node that counts what it read before": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 40)
+			in.TailGivenUp, in.Others = statelog.RowsGivenUp{Evicted: true}, []statelog.RegisterRow{{Node: "node-b"}}
+		}, says: "let this one take its snapshot. That may give up 3 records up to record 40 of generation 1 for good, as was decided"},
 		"the same, and the log holds later ones, and only an evicted node is shown to hold it": {is: func(in *statelog.ReanchorInputs) {
 			olderCopyEvicted(in, 9_250)
 			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
