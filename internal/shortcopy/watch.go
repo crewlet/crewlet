@@ -671,8 +671,8 @@ func (w *Watch) asksToLead(h handOver) error {
 // stayed is tried again at the next look, and one it wins back at once ([Watch.consumerElected]).
 //
 // A CONSUMER OF ONE COPY HAS NOBODY TO BE LED BY INSTEAD. On a stream that stands still it hears of
-// nothing any more, so one that keeps nothing is removed: a watch or a feed opens another, which
-// the server places on any member, and again until it isn't this one.
+// nothing any more, so one that keeps nothing is removed: a feed opens another, which the server
+// places on any member, and again until it isn't this one.
 //
 // A SERVER WHOSE LIST OF STREAMS STOPPED REFUSES BOTH REQUESTS, since it sees no leader of that
 // list (unlisted). So it is told in process to step down, and chooses itself who comes next. One of

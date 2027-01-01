@@ -73,7 +73,8 @@ type owedPark struct {
 
 // Park writes a turn's parked state onto its run ([PendingStore.MarkSuspended]),
 // and keeps the write where the store did not answer it. cause is why, of an end
-// that is [ParkOwed] or [ParkRefused].
+// that is [ParkOwed] or [ParkRefused], and [ErrSeatNotHeld] of one [ParkLeft] to a newer
+// lease.
 func (c *Coordinator) Park(ctx context.Context, p Park) (end ParkEnd, cause error) {
 	end, cause = c.tryPark(ctx, p)
 	if end != ParkOwed {
@@ -110,7 +111,7 @@ func (c *Coordinator) tryPark(ctx context.Context, p Park) (ParkEnd, error) {
 	case err == nil && landed:
 		return ParkLanded, nil
 	case errors.Is(err, ErrSeatNotHeld):
-		return ParkLeft, nil
+		return ParkLeft, err
 	case p.Suspension.Launch == "", errors.Is(err, ErrStateTooLarge), errors.Is(err, ErrRunUnencodable),
 		errors.Is(err, coord.ErrValueTooLarge):
 		return ParkRefused, err

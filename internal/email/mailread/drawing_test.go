@@ -76,6 +76,7 @@ func TestATextBehindSomethingIsMarked(t *testing.T) {
 		"below a picture":                         {"a.pptx", slides(secret, picture("")), slides(picture(""), secret), over},
 		"below a picture in colors":               {"a.pptx", with(colored, secret+picture("")), with(seal, secret+picture("")), over},
 		"below a picture that is not in the file": {"a.pptx", slides(secret, picture("")), slidesOf(t, slide(secret+picture("")), nil), over},
+		"below a picture that is so in percent":   {"a.pptx", slides(secret, picture(`<a:alphaModFix amt="99%"/>`)), slides(secret, picture(`<a:alphaModFix amt="20%"/>`)), over},
 		"below a faint picture":                   {"a.pptx", slides(secret, picture(`<a:alphaModFix amt="99000"/>`)), slides(secret, picture(`<a:alphaModFix amt="20000"/>`)), over},
 		"below a box":                             {"a.pptx", slides(secret, cover(rectangle+all)), slides(secret, cover(rectangle+`<a:noFill/>`)), over},
 		"below a box of glass":                    {"a.pptx", slides(secret, cover(rectangle+filled(`<a:alpha val="95000"/>`))), slides(secret, cover(rectangle+filled(`<a:alpha val="50000"/>`))), over},

@@ -103,8 +103,8 @@ func carriedWhole(t *testing.T, sign string, takes int) (short, over string) {
 }
 
 // A TURN HOLDS EVERY TEXT ITS WAKE CARRIES, in whatever box its job runs. Its state takes
-// the text three times in the share it has of its run's record, and what the turn was asked
-// once more, cut ([types.MaxTurnAsked]). The longest text carried whole leaves half a MiB
+// the text twice in the share it has of its run's record, and what the turn was asked once
+// more, cut ([types.MaxTurnAsked]). The longest text carried whole leaves half a MiB
 // of that share for the rest of the turn, and so does the next longer one, which is cut: a
 // few KiB either way are the turn's own fields.
 //

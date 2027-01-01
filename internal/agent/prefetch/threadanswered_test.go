@@ -341,7 +341,7 @@ func TestTheThreadBlockNamesEveryMessageItShowed(t *testing.T) {
 	if got := fetch(t, prefetch.Sources{Threads: source}, r).ThreadContextShown; !slices.Equal(got, want) {
 		t.Errorf("shown = %v from a read that stopped short, want what it rendered %v", got, want)
 	}
-	long := strings.Repeat("x", 3000)
+	long := strings.Repeat("x", 4500)
 	bounded := &threads{messages: []notify.Message{msg("100", "UA", "root"), msg("101", "US", long),
 		msg("102", "US", long), msg("103", "UA", long)}}
 	blocks := fetch(t, prefetch.Sources{Threads: bounded}, r)

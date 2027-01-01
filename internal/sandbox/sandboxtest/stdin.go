@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/iotest"
@@ -17,12 +18,14 @@ import (
 // The commands the exec rows run: [StdinSum] says what its input was as
 // POSIX cksum does, a CRC and a length, so a box's output stays a line however
 // much it reads; [StdinUnread] reads none of it; [EnvSaid] says its
-// $CREWLET_ROW, and [EnvSum] what cksum says of that and then of its input.
+// $CREWLET_ROW, [EnvSum] what cksum says of that and then of its input, and
+// [EnvSumFailed] that too, then why on stderr, its last command's exit 3.
 const (
-	StdinSum    = "cksum"
-	StdinUnread = "true"
-	EnvSaid     = `printf '%s' "$CREWLET_ROW"`
-	EnvSum      = `printf '%s' "$CREWLET_ROW" | cksum; cksum`
+	StdinSum     = "cksum"
+	StdinUnread  = "true"
+	EnvSaid      = `printf '%s' "$CREWLET_ROW"`
+	EnvSum       = `printf '%s' "$CREWLET_ROW" | cksum; cksum`
+	EnvSumFailed = EnvSum + `; echo why >&2; (exit 3)`
 )
 
 // stdinBytes is more than any pipe holds (a Linux pipe's buffer grows to 1
@@ -32,10 +35,18 @@ const stdinBytes = 3 << 20
 
 // AnswerExec answers the exec rows' commands for the twin, whose Exec runs
 // none ([sandbox.FakeSandbox.ExecFunc]): [StdinSum] reads what it is handed
-// to its end, as cksum does, [StdinUnread] reads none of it, and [EnvSaid] and
-// [EnvSum] say their environment's row.
-func AnswerExec(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+// to its end, as cksum does, [StdinUnread] reads none of it, and [EnvSaid],
+// [EnvSum] and [EnvSumFailed] say their environment's row. A comment before one
+// is a shell's to pass over.
+func AnswerExec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	if comment, rest, more := strings.Cut(cmd, "\n"); more && strings.HasPrefix(comment, "#") {
+		cmd = rest
+	}
 	switch cmd {
+	case EnvSumFailed:
+		res, err := AnswerExec(ctx, EnvSum, opts)
+		res.ExitCode, res.Stderr = 3, "why\n"
+		return res, err
 	case EnvSaid:
 		return sandbox.ExecResult{Stdout: opts.Env["CREWLET_ROW"]}, nil
 	case StdinSum, EnvSum:
@@ -245,6 +256,33 @@ func testACommandIsHandedAValueByteForByte(t *testing.T, box sandbox.Sandbox, _ 
 			if want := Cksum([]byte(value)) + Cksum(in); err != nil || res.ExitCode != 0 || res.Stdout != want {
 				t.Errorf("%s %s: the command's sums are %q (exit %d, %v: %s), want %q", name, form, res.Stdout,
 					res.ExitCode, err, res.Stderr, want)
+			}
+		}
+	}
+}
+
+// A COMMAND RUNS WHATEVER ITS LENGTH: one no argument holds, Linux taking under
+// 128 KiB of one, runs as a short one does, with its environment, its input or none,
+// and its last command's exit.
+//
+// Mutations, each red: hand a backend's shell every command as its argument; leave a
+// long one's exit to whatever its frame ends in.
+func testACommandRunsWhateverItsLength(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	const row = "it's\na row\n"
+	for _, size := range []int{len(EnvSumFailed), 128<<10 - 1, 128 << 10, 512 << 10} {
+		cmd := EnvSumFailed
+		if comment := size - len(cmd); comment > 0 {
+			cmd = "#" + strings.Repeat("h", comment-2) + "\n" + cmd
+		}
+		for form, in := range map[string][]byte{"with no input": nil, "beside an input": []byte("\x00own\ninput")} {
+			opts := sandbox.ExecOptions{Env: map[string]string{"CREWLET_ROW": row}}
+			if in != nil {
+				opts.Stdin = bytes.NewReader(in)
+			}
+			res, err := box.Exec(t.Context(), cmd, opts)
+			if want := Cksum([]byte(row)) + Cksum(in); err != nil || res.ExitCode != 3 || res.Stdout != want || res.Stderr != "why\n" {
+				t.Errorf("a command of %d bytes %s said %q and %.200q (exit %d, %v), want %q, why and exit 3", len(cmd),
+					form, res.Stdout, res.Stderr, res.ExitCode, err, want)
 			}
 		}
 	}

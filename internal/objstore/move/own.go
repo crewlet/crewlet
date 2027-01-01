@@ -48,7 +48,7 @@ type OwnState struct {
 	Rests, Wakes bool
 
 	// Last is the newest that it ever got, by its own count, and First the oldest that is still there, the one after Last where
-	// nothing is. Neither ever goes down.
+	// nothing is. Neither goes down but where the broker was put back from an older copy of its store, and the record with it.
 	First, Last uint64
 
 	// Bytes is how much it holds.
@@ -246,8 +246,7 @@ func (m *Mover) empties(ctx context.Context, look Look, is OwnState, at *Progres
 func (m *Mover) does(ctx context.Context, step OwnStep, record coord.ObjectBackends) error {
 	switch {
 	case step.Write != nil:
-		_, _, err := m.cfg.Records.SetObjectBackends(ctx, *step.Write) // Another's write that came first is no failure.
-		return err
+		return m.writes(ctx, *step.Write)
 	case step.Look:
 		m.looksAgain(ctx, record)
 	case step.Through > 0:
@@ -263,14 +262,15 @@ func (m *Mover) does(ctx context.Context, step OwnStep, record coord.ObjectBacke
 // looksAgain has a second look under way, unless something is, or this node doesn't go by that record yet or doesn't reach the
 // store that the files are in.
 func (m *Mover) looksAgain(ctx context.Context, record coord.ObjectBackends) {
-	kept := m.cfg.Kept()
+	kept, since, ok := m.cfg.Kept(record)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.passes != nil || kept.Version != record.Version || kept.In.Shut != nil {
+	if m.passes != nil || !ok || since != m.since || kept.In.Shut != nil {
 		return
 	}
-	m.goes(ctx, &passes{version: record.Version, second: true}, func(ctx context.Context) (keep func()) {
-		looked := m.looks(ctx, kept.In.Backend)
+	one := &passes{record: record, second: true}
+	m.goes(ctx, one, func(ctx context.Context) (keep func()) {
+		looked := m.looks(ctx, kept.In.Backend, func(ctx context.Context) error { return m.stands(ctx, one) })
 		looked.Version, looked.Ended = record.Version, m.cfg.Now()
 		return func() { m.looked = &looked }
 	})
@@ -281,7 +281,9 @@ func (m *Mover) looksAgain(ctx context.Context, record coord.ObjectBackends) {
 //
 // THE PLACE COMES FIRST AND THE ROWS AFTER IT, so that none can be missed that names something up to there. WHAT IS LISTED THERE AND NO
 // ROW NAMES STAYS THERE: it came along when they left, and what somebody deleted since would be back.
-func (m *Mover) looks(ctx context.Context, to objstore.Backend) (l Looked) {
+//
+// It ends where stands says so ([Options.Stands]).
+func (m *Mover) looks(ctx context.Context, to objstore.Backend, stands func(context.Context) error) (l Looked) {
 	from, err := m.cfg.Own.Open(ctx)
 	if err == nil {
 		l.Through, l.Waits, err = m.settled(ctx, from, to)
@@ -293,7 +295,7 @@ func (m *Mover) looks(ctx context.Context, to objstore.Backend) (l Looked) {
 		return l
 	}
 	var pass Passed
-	pass.Report, pass.Err = Run(ctx, Options{From: []objstore.Backend{from}, To: to, Rows: m.cfg.Rows, Proves: true, Owed: true})
+	pass.Report, pass.Err = Run(ctx, Options{From: []objstore.Backend{from}, To: to, Rows: m.cfg.Rows, Proves: true, Owed: true, Stands: stands})
 	if l.Report = pass.Report; !pass.whole() {
 		l.Through, l.Waits = 0, pass.why()
 	}

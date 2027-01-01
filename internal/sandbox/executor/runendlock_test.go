@@ -217,7 +217,8 @@ func TestAMuseCodeRunWhoseSettingsAreBackLeavesTheNextRunsAlone(t *testing.T) {
 // Muse Code's settings go back as muse stops, its records read and its session
 // packed after, so one stop comes while they are; the others while the home's own
 // file, Kimi Code's servers or those settings, is put back, to the script and to the
-// put-back's own shell, as a teardown's signal to the job does.
+// put-back's own shell, as it marks the write and before it asks the note helper for it,
+// as a teardown's signal to the job does.
 //
 // Mutation: drop the traps once the harness is gone, and the file put back is the
 // run's.
@@ -225,8 +226,8 @@ func TestAStopAfterItsHarnessPutsTheHomeBack(t *testing.T) {
 	t.Parallel()
 	const own = `{"mcpServers":{},"own":1}`
 	putBack := func(file string) string {
-		return `cat() { case "$#${k-}" in 0*/` + filepath.Base(file) + `.crewlet-shared) if [ /dev/stdin -ef "$k" ] && ( set -C; : > "$HOME/stopped" ) 2> /dev/null; ` +
-			`then kill -s TERM $$; exit 1; fi;; esac; command cat "$@"; }`
+		return `printf() { case ${k-} in */` + filepath.Base(file) + `.crewlet-shared) if [ /dev/stdin -ef "$k" ] && ( set -C; : > "$HOME/stopped" ) 2> /dev/null; ` +
+			`then kill -s TERM $$; exit 1; fi;; esac; command printf "$@"; }`
 	}
 	for when, c := range map[string]struct {
 		harness, stops string

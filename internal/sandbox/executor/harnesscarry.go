@@ -548,12 +548,13 @@ const memoryListingMaxFiles = 1 << 16
 const memoryAloneMaxFiles = 4096
 
 // memoryLaterMaxFiles is what a scope leaves of [memoryListingMaxFiles] for each
-// directory after it, however many files it holds itself: twelve times what a seat
+// directory after it, however many files it holds itself: six times what a seat
 // may keep ([executorkeep.HarnessSetMaxFiles]), so a scope that uses its room up
-// never keeps the memory in another from being taken. A fixed room, not the
+// never keeps the memory in another from being taken, and the first of a row of
+// sixteen directories still has half of the listing. A fixed room, not the
 // equal shares bytes have ([shareListing]): how many files each scope holds is
 // not known before find has named them, which is what this bounds.
-const memoryLaterMaxFiles = 4096
+const memoryLaterMaxFiles = 2048
 
 // memoryBounds is how many files a listing reads: together, alone, and left to
 // each later scope.
@@ -2012,7 +2013,7 @@ func (r *Runner) letGoOfDeadSkills(ctx context.Context, box sandbox.Sandbox, pat
 			continue
 		}
 		dir := path.Join(row.Root(paths), s.dir)
-		res, err := sourced(ctx, box, paths, dropDeadSkills(dir))
+		res, err := box.Exec(ctx, dropDeadSkills(dir), sandbox.ExecOptions{})
 		if err != nil {
 			return fmt.Errorf("executor: letting go of the skills dead runs hold in %s: %w", dir, err)
 		}
@@ -2204,9 +2205,9 @@ func directoryAt(at string) string {
 	return "{ [ -d " + shellword.Quote(at) + " ] && [ ! -L " + shellword.Quote(at) + " ]; }"
 }
 
-// memoryCommandBytes bounds one command over many files, well under the 128
-// KiB a single argument may take on Linux (MAX_ARG_STRLEN), which the box's
-// shell is handed its command as.
+// memoryCommandBytes bounds the paths one command names, which a program it
+// starts is handed beside its environment: Linux takes 128 KiB of the two
+// together at the least (ARG_MAX).
 const memoryCommandBytes = 64 << 10
 
 // execEach runs cmds in box in order, as many to one command as
@@ -3215,7 +3216,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	// at all: named as one that was not taken, whatever the run removed of it staying.
 	notBack := ""
 	if p, settings := row.composed(paths); p != "" {
-		if scope, _ := row.scopeOf(paths, p); !skipped[scope.stored()] && !r.homesOwn(ctx, box, paths, settings, room != nil) {
+		if scope, _ := row.scopeOf(paths, p); !skipped[scope.stored()] && !r.homesOwn(ctx, box, settings, room != nil) {
 			notBack = p
 		}
 	}

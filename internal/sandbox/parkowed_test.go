@@ -261,6 +261,10 @@ func TestAParkIsOwedForSilenceAlone(t *testing.T) {
 			if end != c.want || !end.Valid() {
 				t.Fatalf("Park = %q, %v; want %q", end, cause, c.want)
 			}
+			// WHY IT IS LEFT, which says that the seat moved, and not that the turn launched again.
+			if end == ParkLeft && !errors.Is(cause, c.err) {
+				t.Errorf("Park = %q for %v, want it for %v", end, cause, c.err)
+			}
 			if armed := len(rig.retries.delays()); (armed == 1) != (c.want == ParkOwed) {
 				t.Errorf("%d tries armed for a park that is %s", armed, end)
 			}
@@ -275,16 +279,19 @@ func TestAParkIsOwedForSilenceAlone(t *testing.T) {
 // Mutations: give up on the refused read, and the run stays launching for good;
 // license the ending for every status, and it ends the run whose park had landed;
 // license it for every job, and it ends the launch the turn made since; for none
-// where the frame names none, and that run stays launching.
+// where the frame names none, and that run stays launching; owe nothing where the lease
+// can't be proved, and the run of a node that renews it after all stays launching.
 func TestARunThatNeverParkedIsEndedOnceTheStoreAnswers(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		noJob bool // the turn recorded no conversation, and so no job
+		late  bool // the node can't prove its lease as it asks, and renews it after
 		since func(*coordRig)
 		left  string
 	}{
 		"still launching":                          {},
 		"still launching, its frame naming no job": {noJob: true},
+		"still launching, its lease renewed late":  {late: true},
 		"parked after all":                         {since: func(r *coordRig) { r.suspend("t1") }, left: StatusRunning},
 		"launched again":                           {since: (*coordRig).launchedAgain, left: StatusLaunching},
 	} {
@@ -299,9 +306,11 @@ func TestARunThatNeverParkedIsEndedOnceTheStoreAnswers(t *testing.T) {
 			if c.noJob {
 				job = ""
 			}
-			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", job,
-				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
-				t.Fatalf("FailRun: %v", err)
+			rig.coordinator.provable = func(string) bool { return !c.late }
+			ours, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", job, Fence{},
+				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written")
+			if ours == c.late || errors.Is(err, ErrSeatNotHeld) != c.late {
+				t.Fatalf("FailRun = %v, %v; want the seat lost %v", ours, err, c.late)
 			}
 			rig.fireRetries()
 			if c.since != nil {
@@ -344,7 +353,7 @@ func TestAFailedParkEndsNoLaunchButItsOwn(t *testing.T) {
 			} else {
 				rig.launchedAgain()
 			}
-			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID,
+			if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{},
 				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
 			}

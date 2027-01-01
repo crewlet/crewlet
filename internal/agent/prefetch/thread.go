@@ -9,8 +9,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // The thread so far: what was already said where this turn was woken.
@@ -48,6 +50,13 @@ const (
 	// trigger is answering keep three quarters of the room.
 	threadEarlierShare = 4
 
+	// threadMessageMax is the most of ONE message the block carries, past which its
+	// middle is left out: what the turn's ask keeps of a text ([types.MaxTurnAsked]),
+	// in the bytes JSON writes it in. The root and the newest are exempt from
+	// threadMaxChars, and the block is kept with a parked turn: they take at most 80 KiB
+	// of the 512 KiB that notify.MaxWakeText leaves it, and the ask's three texts 120.
+	threadMessageMax = types.MaxTurnAsked
+
 	// ThreadTimeout bounds the read: the prefetch's wall clock is its
 	// slowest block, which a person sits through.
 	//
@@ -61,6 +70,10 @@ const (
 	//     renders and the seat reads the thread itself.
 	ThreadTimeout = 5 * time.Second
 )
+
+// wokeYouLine stands in for the text of the message that woke the turn, where the turn's
+// task has that very text ([Request.MessageText]) and it is longer than the line.
+const wokeYouLine = "(the message that woke you, which your task has)"
 
 // EmptyThreadHint is what the block says when the thread was read and had
 // nothing in it.
@@ -179,8 +192,9 @@ func (f *Fetcher) threadContext(ctx context.Context, r Request) threadBlock {
 
 // renderThread bounds and renders what came back.
 //
-// Whole messages, never a cut inside one. Past the bound the middle renders
-// where it fits its share, else is left out and counted. The ROOT and the NEWEST are
+// Whole messages, but for one past [threadMessageMax] and the one that woke the turn,
+// where its task has the same words. Past the bound the middle renders where it fits
+// its share, else is left out and counted. The ROOT and the NEWEST are
 // exempt from every bound. The root is the first message, never "the first
 // line that rendered" ([notify.ThreadReader]'s answer): one with nothing
 // renderable keeps its slot as [UnrenderableRootLine], else the oldest reply
@@ -201,8 +215,13 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 	// because the message count reports what was HANDED OVER, and a notice
 	// saying the opening is missing is not a message somebody sent.
 	rootSlot, rootShown := len(read.Messages) > 0, false
+	woke := wokenBy(read, r.Message)
 	for i, m := range read.Messages {
-		line := f.renderPost(m, backend)
+		inTask := ""
+		if i == woke {
+			inTask = r.MessageText
+		}
+		line := f.renderPost(m, backend, inTask)
 		if i == 0 {
 			if line == "" {
 				// THE ENGINE'S WORDS in the root's slot, so the engine is
@@ -431,7 +450,7 @@ func waitingMessages(read notify.Transcript, trigger string, workingFor *types.W
 // Everything renders verbatim when the thread is within [threadMaxChars].
 // Past it, the newest are kept while they fit the bytes left after the
 // middle's share; the root's slot and the newest message survive
-// however long they are.
+// whatever they take.
 func splitThread(lines []string) (kept, middle []string) {
 	if len(lines) <= 2 || len(strings.Join(lines, "\n")) <= threadMaxChars {
 		return lines, nil
@@ -445,11 +464,18 @@ func splitThread(lines []string) (kept, middle []string) {
 	return kept, lines[1:from]
 }
 
-// renderPost renders one message as a bullet.
-func (f *Fetcher) renderPost(m notify.Message, backend string) string {
+// renderPost renders one message as a bullet. inTask is what the turn's task says of it,
+// empty for every message but the one that woke the turn.
+func (f *Fetcher) renderPost(m notify.Message, backend, inTask string) string {
 	text := collapse(m.Text)
-	if text == "" {
+	switch {
+	case text == "":
 		return ""
+	case len(text) > len(wokeYouLine) && text == collapse(inTask):
+		text = wokeYouLine
+	case kept.Len(text) > threadMessageMax:
+		text = textcut.MiddleBy(text, threadMessageMax, "the message is "+textcut.Size(len(m.Text))+
+			" long, and whole in this thread: read it with your chat tools if you need it", kept.Len)
 	}
 	return "- **" + f.speaker(m, backend) + "**: " + text
 }

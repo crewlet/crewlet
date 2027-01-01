@@ -215,6 +215,10 @@ type Config struct {
 	// BatchOptions tunes inbox coalescing. Nil uses the defaults.
 	BatchOptions *queue.BatchOptions
 
+	// TurnHolds is what one turn of the seat holds of a conversation's mail, by the
+	// seat's handle: the rest waits for the next. Nil holds whatever a drain brings.
+	TurnHolds func(handle string) queue.TurnHolds
+
 	// MaxConcurrent bounds how many turns this process runs at once
 	// (Tier A `node.max_concurrent`). Zero takes [DefaultMaxConcurrent];
 	// there is no unbounded — see [gate].
@@ -675,6 +679,9 @@ func (n *Node) OnAcquire(ctx context.Context, s placement.Seat, lease coord.Leas
 	opts := n.cfg.BatchOptions
 	if opts == nil {
 		opts = queue.DefaultBatchOptions()
+	}
+	if n.cfg.TurnHolds != nil {
+		opts = opts.Holding(n.cfg.TurnHolds(handle))
 	}
 	err = n.cfg.Queue.SubscribeBatch(ctx, inbox, group,
 		func(ctx context.Context, evs []*events.Event) queue.Result {

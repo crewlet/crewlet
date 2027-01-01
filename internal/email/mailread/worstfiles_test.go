@@ -322,6 +322,34 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 				"xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `>` + strings.Repeat(anchor, 30_000) + `</xdr:wsDr>`,
 			})
 		},
+		"texts over the boxes of a layout": func() []byte {
+			const place = `<p:spPr><a:xfrm><a:off x="#" y="#"/><a:ext cx="9" cy="9"/></a:xfrm>`
+			return withFile("a.pptx", []byte(deck{
+				layout: strings.Repeat(`<p:sp>`+strings.ReplaceAll(place, "#", "9000000")+`<a:pattFill/></p:spPr></p:sp>`, 20_000),
+				shapes: strings.Repeat(`<p:sp>`+strings.ReplaceAll(place, "#", "9")+`</p:spPr><p:txBody><a:p/></p:txBody></p:sp>`, 40_000),
+			}.file(t)))
+		},
+		"paragraphs that take their looks from others": func() []byte {
+			held := box(`<p:ph/>`, "", lists("a:lstStyle", 1, inks("tx1")))
+			return withFile("a.pptx", []byte(deck{layout: held, master: held + lists("p:bodyStyle", 1, inks("tx1")), shapes: box(`<p:ph/>`, "", strings.Repeat(`<a:p/>`, 2_000_000))}.file(t)))
+		},
+		"lists of looks": func() []byte {
+			return withFile("a.pptx", []byte(deck{shapes: strings.Repeat(box("", "", `<a:lstStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></a:lstStyle>`), 200_000)}.file(t)))
+		},
+		"placeholders of a layout": func() []byte {
+			return withFile("a.pptx", []byte(deck{layout: many(120_000, `<p:sp><p:nvSpPr><p:nvPr><p:ph idx="#"/></p:nvPr></p:nvSpPr></p:sp>`)}.file(t)))
+		},
+		"names for colors": func() []byte {
+			return withFile("a.pptx", []byte(deck{master: strings.Repeat(usualNames, 100_000)}.file(t)))
+		},
+		"names of a theme": func() []byte {
+			return withFile("a.pptx", []byte(deck{theme: `<a:themeElements><a:clrScheme>` + many(min(400_000, length/6), `<a:a#/>`) + `</a:clrScheme></a:themeElements>`}.file(t)))
+		},
+		"slides of nothing": func() []byte {
+			return withFile("a.pptx", []byte(slidesOf(t, "", map[string]string{
+				"ppt/presentation.xml": `<p:presentation` + officeNames + `><p:sldIdLst>` + strings.Repeat(`<p:sldId r:id="rId9"/>`, 1_000_000) + `</p:sldIdLst></p:presentation>`,
+			})))
+		},
 		"slides that are one": func() []byte {
 			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(shape("", "", " "), 20_000)), map[string]string{
 				"ppt/presentation.xml": `<p:presentation` + officeNames + `><p:sldIdLst>` + strings.Repeat(`<p:sldId r:id="rId2"/>`, 500_000) + `</p:sldIdLst></p:presentation>`,

@@ -191,6 +191,11 @@ type Request struct {
 	// it knows which one the trigger is.
 	Message string
 
+	// MessageText is what that message says in the turn's own task. The thread block
+	// names the message without its text only where the thread says the same now: a
+	// message that was edited since is shown as it stands.
+	MessageText string
+
 	// Requester is whose message woke this turn, by handle
 	// ([turnctx.Turn.Requester]), and empty where that is no seat's.
 	Requester string

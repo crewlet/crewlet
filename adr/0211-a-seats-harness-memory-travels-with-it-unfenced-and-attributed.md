@@ -207,6 +207,11 @@
   - `internal/notehelper.TestACodexPluginOfAFolderIsThereAsItStandsNow`
   - `internal/engine.TestALaunchHandsItsBoxEachFilesExecutableBitAndAge`
   - `internal/sandbox/executor.TestARestoredFileIsAsOldAsTheSeatsLastWriteOfIt`
+  - `internal/sandbox/executor.TestWhatAQwenRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesQwenCodeKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatQwenCodeReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestQwensCuratorGoesOnInTheSeatsNextBox`
+  - `internal/executorkeep.TestTwoRunsOfOneSeatKeepEachOthersSkillUses`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -840,6 +845,12 @@ would start, and none could take the setting out.
 `~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
 what is the program's own there was read in its source, held to a real run and committed
 as a fixture. A name that means nothing to anybody is kept, as Claude Code's is.
+
+**Qwen Code's `~/.qwen` is the third**, its program's own names found as Codex's were. The
+skills its review makes where a run starts are the seat's in a repository's checkout too, as
+the review writes them nowhere else, and they keep their curator: without its record of when
+each was last used, or with files that look new in every box, a skill no run uses would be
+offered for good, where a person's machine has it archived after 90 days.
 
 **A skill's name is one across the folders its harness reads.** A harness that reads
 several starts the first skill it lists by a name, so a seat's in one could stand in for

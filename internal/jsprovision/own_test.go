@@ -221,23 +221,3 @@ func TestAMakerNobodyAnswersGivesUpAtAWritesTerm(t *testing.T) {
 		}
 	})
 }
-
-// THE OLDER CLIENT'S WORD FOR AN ELECTION IS ONE TOO: a push consumer is asked
-// for through nats.go's first JetStream API, whose errors are a type of its own.
-//
-// Mutation: read the newer client's alone, and a listing begun in an election
-// fails on its first answer.
-func TestAnElectionToldByEitherClientIsOne(t *testing.T) {
-	t.Parallel()
-	for name, err := range map[string]error{
-		"the client":             noLeader(),
-		"the client's older API": &nats.APIError{Code: 503, ErrorCode: nats.ErrorCode(errCodeNoLeader)},
-	} {
-		if !Leaderless(err) {
-			t.Errorf("%s: %v is not read as an election", name, err)
-		}
-	}
-	if err := error(&nats.APIError{Code: 404, ErrorCode: nats.JSErrCodeStreamNotFound}); Leaderless(err) {
-		t.Errorf("%v is read as an election", err)
-	}
-}

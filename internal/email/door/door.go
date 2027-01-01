@@ -3,7 +3,6 @@ package door
 import (
 	"context"
 	"io"
-	"net/netip"
 	"os"
 
 	"github.com/crewlet/crewlet/internal/costlimit"
@@ -24,7 +23,7 @@ var log = logging.Get("email.door")
 type Mail interface {
 	// Keep puts a message into a file that is gone once it is closed, where there is room
 	// for one more from that network. It reads the message to its end.
-	Keep(ctx context.Context, client netip.Addr, message io.Reader) (*os.File, error)
+	Keep(ctx context.Context, from email.Network, message io.Reader) (*os.File, error)
 	// Prove says who wrote it, and what proves that.
 	Prove(ctx context.Context, e mailproof.Envelope, message *os.File) (mailproof.Result, error)
 	// Read says what it says.
@@ -98,7 +97,7 @@ type Door struct {
 	asks Options
 
 	connections, places *crowd
-	pace                *costlimit.Limiter // of new connections, by network
+	pace, hosts         *costlimit.Limiter // of new connections, by network and by address
 	lines               *costlimit.Limiter // of the log, by outcome
 	rooms               rooms
 	checks              checks
@@ -112,9 +111,10 @@ func New(o Options) *Door {
 	}
 	d := &Door{
 		asks:        o,
-		connections: newCrowd(MaxConnections, maxOfNetwork, keptConnections),
-		places:      newCrowd(maxPlaces, placesOfNetwork, keptPlaces),
-		pace:        newPace(newOfNetwork, email.WideShare),
+		connections: newCrowd(MaxConnections, connectionsOf, keptConnections),
+		places:      newCrowd(maxPlaces, placesOf, keptPlaces),
+		pace:        newPace(newOfNetwork, 2), // a wide network has as many as two
+		hosts:       newPace(newOfAddress, 1),
 		lines:       newPace(1, 1),
 	}
 	d.places.atCheck, d.places.short = true, d.connections.short
@@ -125,7 +125,7 @@ func New(o Options) *Door {
 // [Talk.End] once it is over.
 func (d *Door) Talk() *Talk { return &Talk{door: d} }
 
-// know has whoever writes from n find room that strangers can't use up, at the port and at the check.
+// know has the address of n find room that strangers can't use up, at the port and at the check.
 func (d *Door) know(n email.Network) {
 	d.connections.know(n)
 	d.places.know(n)

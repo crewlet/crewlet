@@ -18,22 +18,24 @@ const (
 	// maxOfNetwork is how many of them one network may have, so that nobody keeps all other
 	// strangers out from fewer than eighteen, or from nine wide ones.
 	maxOfNetwork = 10
-	// keptConnections is how many of them are for networks that are known ([crowd.know]), so that
-	// strangers never keep out those the company wants to hear from. Twenty are two known networks
-	// with all that each may have, as keptPlaces are.
+	// keptConnections is how many of them are for addresses that are known ([crowd.know]), so that
+	// strangers never keep out those the company wants to hear from. The neighbours of these may have half
+	// of them ([crowd.counted]), and the other half is as many as one that is known may have.
 	keptConnections = 2 * maxOfNetwork
 	// newOfNetwork is how many one network may open at once, and in each minute behind that.
 	// Ten messages fit into each, and a company takes 200 a day where it says nothing.
 	newOfNetwork = 30
+	// newOfAddress is how many of those one address may.
+	newOfAddress = newOfNetwork / 2
 	// maxPlaces is how many messages may be read, proven and checked at once: twelve of
 	// the longest ones are 300 MB on the disk. A check takes a few seconds, so that is a
 	// hundred messages a minute.
 	maxPlaces = 12
 	// placesOfNetwork is how many of those one network may have.
 	placesOfNetwork = 2
-	// keptPlaces is how many of them are for networks that are known ([crowd.know]). Before a
-	// message is proven nobody can tell whether a stranger wrote it, so its network stands for
-	// him: strangers never have all, and four are two known networks beside each other.
+	// keptPlaces is how many of them are for addresses that are known ([crowd.know]), in the same two
+	// halves. Before a message is proven nobody can tell whether a stranger wrote it, so its address
+	// stands for him: strangers never have all.
 	keptPlaces = 2 * placesOfNetwork
 	// maxWrong is how many addresses that aren't there a client may name. Stalwart hangs up
 	// after as many, and whoever tries names one by one needs a connection for each five.
@@ -49,6 +51,23 @@ const (
 	payback = 6
 	// credit is how far it may be behind: with twenty seconds, two such messages at once.
 	credit = payback * 20 * time.Second
+)
+
+// bounds are how much of something one address may have, and each block around it ([email.Network]).
+// Zero is no bound.
+type bounds [4]int
+
+// ONE ADDRESS HAS HALF OF WHAT ITS NETWORK MAY, and one network half of what a wide one may, since a
+// neighbour at the same hoster could else keep an honest server out by himself. All that one hoster has of
+// IPv6 has a bound as well, since every /48 in it can be had by one customer. It is more than such a one may
+// have, or he would keep out all others there, and less than strangers may have together.
+var (
+	connectionsOf = bounds{maxOfNetwork / 2, maxOfNetwork, 2 * maxOfNetwork, (MaxConnections - keptConnections) / 2}
+	// placesOf lets one address have both places of its network, since a mail server may well bring two
+	// messages at once. What it holds them for in vain weighs twice for it instead. Of the eight places that
+	// strangers may have a /48 has four, so a /32 has six.
+	placesOf = bounds{placesOfNetwork, placesOfNetwork, 2 * placesOfNetwork, 3 * placesOfNetwork}
+	paysBack = bounds{2 * payback, payback, payback / 2}
 )
 
 // How long a client waits for an answer.
@@ -79,36 +98,39 @@ func newPace(perMinute, share float64) *costlimit.Limiter {
 	}, nil)
 }
 
-// crowd is how many are in at the moment, all together and of each network.
+// crowd is how many are in at the moment, all together, of each address and of each block around it.
 type crowd struct {
-	most, each int  // how many may be
-	kept       int  // how many of those are for networks that are known
-	atCheck    bool // whether they are the places at the check, and not the connections
+	most    int    // how many may be
+	each    bounds // how many of one address and of each block
+	kept    int    // how many of those that may be are for addresses that are known
+	atCheck bool   // whether they are the places at the check, and not the connections
 
 	mu       sync.Mutex
 	held     map[*place]struct{}
 	strange  int // how many of them are strangers'
 	networks map[netip.Prefix]int
-	// known grows by one with an email that is taken from somebody who is no stranger, of which
-	// the budgets let some hundreds in a day.
-	known map[netip.Prefix]bool
-	owes  map[netip.Prefix]time.Time // when a network has paid for what it held
-	short *shortage                  // for how long strangers have found no room at the door
-	hurry *time.Timer                // for the next one who gives way ([crowd.giveWay])
-	turns map[*place]topic           // of the places whose message has its turn ([place.turn])
+	// known are the addresses that somebody has written from who is no stranger, and around the blocks that
+	// these are in. Both grow with an email that is taken from such a one, of which the budgets let some
+	// hundreds in a day.
+	known, around map[netip.Prefix]bool
+	owes          map[netip.Prefix]time.Time // when an address or a block has paid for what it held
+	short         *shortage                  // for how long strangers have found no room at the door
+	hurry         *time.Timer                // for the next one who gives way ([crowd.giveWay])
+	turns         map[*place]topic           // of the places whose message has its turn ([place.turn])
 }
 
-func newCrowd(most, each, kept int) *crowd {
+func newCrowd(most int, each bounds, kept int) *crowd {
 	return &crowd{most: most, each: each, kept: kept, networks: map[netip.Prefix]int{}, known: map[netip.Prefix]bool{},
-		owes: map[netip.Prefix]time.Time{}, turns: map[*place]topic{}, held: map[*place]struct{}{}, short: &shortage{}}
+		around: map[netip.Prefix]bool{}, owes: map[netip.Prefix]time.Time{}, turns: map[*place]topic{},
+		held: map[*place]struct{}{}, short: &shortage{}}
 }
 
 // place is one that is in.
 type place struct {
 	crowd   *crowd
-	network email.Network
+	network email.Network // as it counts here ([crowd.as])
 	since   time.Time
-	strange bool          // its network is not known
+	strange bool          // its address is not known
 	last    bool          // it was the last free one when it was taken
 	holders int           // how many still need it
 	left    chan struct{} // closed once nobody does
@@ -121,44 +143,78 @@ type place struct {
 	goodbye func()
 }
 
+// as is how n counts here. AN ADDRESS THAT IS KNOWN COUNTS BY ITSELF, or its neighbours, who can be anybody, would
+// have what is meant for it: whoever rents a server beside a colleague's mail server could keep that out.
+func (c *crowd) as(n email.Network) email.Network {
+	if c.known[n[email.Host]] {
+		return n.Alone()
+	}
+	return n
+}
+
+// countsAs is [crowd.as] for whoever counts something else by it.
+func (c *crowd) countsAs(n email.Network) email.Network {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.as(n)
+}
+
 // room is whether one more from n would be let in now.
 func (c *crowd) room(n email.Network) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	one, _ := c.counted(n)
+	one, _ := c.counted(c.as(n))
 	return one
 }
 
-// counted is whether one more from n may come in. If not, full is whether others have all that n
-// could have, and else n has as much as one network may.
+// counted is whether one more from n may come in, which is as it counts here. If not, full is whether
+// others have all that n could have, and else n has as much as it may.
 func (c *crowd) counted(n email.Network) (one, full bool) {
-	for part, share := range n.Parts() {
-		if c.networks[part] >= share*c.each || time.Until(c.owes[part]) > credit {
+	for i, block := range n {
+		if c.each[i] > 0 && c.networks[block] >= c.each[i] || time.Until(c.owes[block]) > credit {
 			return false, false
 		}
 	}
-	if len(c.held) >= c.most || !c.known[n.Near] && c.isShort() {
-		return false, true
+	// A NEIGHBOUR OF ONE THAT IS KNOWN has half of what is kept: a large mail service sends from many
+	// addresses, and each is its first time. But he can be anybody too, and never has all of it.
+	theirs := c.most - c.kept
+	switch near := n[email.Near]; {
+	case c.known[near]:
+		theirs = c.most
+	case c.around[near]:
+		theirs += c.kept / 2
 	}
-	return true, false
+	full = len(c.held) >= c.most || c.strange >= theirs
+	return !full, full
 }
 
 // isShort is whether strangers find no room now. Whoever is known may still have some.
 func (c *crowd) isShort() bool { return len(c.held) >= c.most || c.strange >= c.most-c.kept }
+
+// count adds so many to all that n counts in.
+func (c *crowd) count(n email.Network, more int) {
+	for _, block := range n {
+		if !block.IsValid() {
+			continue
+		}
+		if c.networks[block] += more; c.networks[block] == 0 {
+			delete(c.networks, block)
+		}
+	}
+}
 
 // enter lets one more in, until [place.leave]. Without room for it there is no place, and
 // full is what [crowd.counted] has.
 func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	n = c.as(n)
 	one, full := c.counted(n)
 	if !one {
 		return nil, full
 	}
-	for part := range n.Parts() {
-		c.networks[part]++
-	}
-	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], holders: 1, left: make(chan struct{})}
+	c.count(n, 1)
+	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n[email.Near]], holders: 1, left: make(chan struct{})}
 	c.held[p] = struct{}{}
 	p.last = len(c.held) == c.most
 	if p.strange {
@@ -168,15 +224,22 @@ func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	return p, false
 }
 
-// know says that somebody has written from n who is no stranger ([Talk.letter]). Neither is whoever is in
-// from there already.
+// know says that somebody has written from the address of n who is no stranger ([Talk.letter]). Neither is
+// whoever is in from there already.
 func (c *crowd) know(n email.Network) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.known[n.Near] = true
+	c.known[n[email.Host]] = true
+	for _, block := range n[email.Near:] {
+		if block.IsValid() {
+			c.around[block] = true
+		}
+	}
 	for p := range c.held {
-		if p.strange && p.network.Near == n.Near {
-			p.strange = false
+		if p.strange && p.network == n {
+			c.count(n, -1)
+			p.strange, p.network = false, n.Alone()
+			c.count(p.network, 1)
 			c.strange--
 		}
 	}
@@ -190,7 +253,7 @@ func (p *place) hold() {
 	p.holders++
 }
 
-// pay has the network of p pay for the time in which it held p, but where a model was asked.
+// pay has whoever held p pay for that time, but where a model was asked.
 func (p *place) pay() {
 	if p.asked {
 		return
@@ -204,11 +267,14 @@ func (p *place) pay() {
 			delete(c.owes, n)
 		}
 	}
-	for part, share := range p.network.Parts() {
-		if c.owes[part].Before(now) {
-			c.owes[part] = now
+	for i, block := range p.network {
+		if !block.IsValid() || paysBack[i] == 0 {
+			continue
 		}
-		c.owes[part] = c.owes[part].Add(payback * now.Sub(p.since) / time.Duration(share))
+		if c.owes[block].Before(now) {
+			c.owes[block] = now
+		}
+		c.owes[block] = c.owes[block].Add(time.Duration(paysBack[i]) * now.Sub(p.since))
 	}
 }
 
@@ -226,11 +292,7 @@ func (p *place) leave() {
 	if p.strange {
 		c.strange--
 	}
-	for part := range p.network.Parts() {
-		if c.networks[part]--; c.networks[part] == 0 {
-			delete(c.networks, part)
-		}
-	}
+	c.count(p.network, -1)
 	c.moved()
 }
 

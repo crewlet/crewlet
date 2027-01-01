@@ -324,11 +324,11 @@ func (row memoryStore) composed(paths Paths) (string, homeSettings) {
 // homesOwn reports whether s is the home's own again, as its run's script leaves it at its end. A RUN KILLED
 // OUTRIGHT LEFT ITS OWN THERE, with the address of its bridge: once the job is over, that is given back here as
 // the next launch's clear would, what the run changed of the home's in it. An error is a no.
-func (r *Runner) homesOwn(ctx context.Context, box sandbox.Sandbox, paths Paths, s homeSettings, over bool) bool {
+func (r *Runner) homesOwn(ctx context.Context, box sandbox.Sandbox, s homeSettings, over bool) bool {
 	held, err := s.stillHeld(ctx, box)
 	if held && over {
 		var res sandbox.ExecResult
-		if res, err = sourced(ctx, box, paths, everyStep(s.putBack())); err == nil && res.ExitCode != 0 {
+		if res, err = box.Exec(ctx, everyStep(s.putBack()), sandbox.ExecOptions{}); err == nil && res.ExitCode != 0 {
 			err = heldFailure(res)
 		}
 		if err == nil {

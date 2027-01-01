@@ -24,7 +24,7 @@ type quietKV struct {
 }
 
 // watchHeaders is the pass a sweep makes ([watchWalk]).
-func (k quietKV) watchHeaders(context.Context, []string, time.Duration) (jetstream.KeyWatcher, error) {
+func (k quietKV) watchHeaders(context.Context, []string) (jetstream.KeyWatcher, error) {
 	ch := make(chan jetstream.KeyValueEntry, len(k.pass))
 	for _, kve := range k.pass {
 		ch <- kve

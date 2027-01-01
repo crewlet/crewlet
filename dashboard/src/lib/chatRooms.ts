@@ -17,7 +17,7 @@
  * The frames are evidence, not content (`routes/chatlet/live.ts`): a message
  * in any room moves the list's order, its previews and its counts, none of
  * which a frame carries, so the reading asks again when the tab's chat
- * activity moves, and when this person's own read state moves past what the
+ * activity moves, and when this person's own read state is another than the
  * answer drew. Every frame the engine admits for this reader reaches the
  * socket whatever page is open, so the badge is live everywhere. A re-read is
  * coalesced: at the room's own rate ([LIVE_REFETCH_MS]) while a surface that
@@ -197,13 +197,14 @@ export function ChatRoomsProvider({ children }: { children: ReactNode }) {
   // the answer is answered from it. KEYED ON THE RECORD'S REVISION, never on
   // the slice: the seed above re-applies the answer's own state, so a key on
   // the slice would re-read on every answer of its own. A revision the answer
-  // already carries is one it has drawn.
+  // already carries is one it has drawn, and any other is not, a lower one
+  // included: a store put back from an older copy goes on below it.
   const readRevision = useChatRead()?.revision ?? 0;
   const drawnRevision = reading.data?.read?.revision ?? 0;
   useCoalesced(
     readRevision,
     () => {
-      if (readRevision > drawnRevision) moved();
+      if (readRevision !== drawnRevision) moved();
     },
     window,
   );

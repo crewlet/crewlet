@@ -146,8 +146,9 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 		// AND WHICH MESSAGE IN IT WOKE THE TURN, so the block can say which
 		// shown messages were waiting for it
 		// ([prefetch.Blocks.ThreadContextAnswered], workedthrough.go).
-		Message:   triggerMessageOf(req.Ask()),
-		Requester: requester,
+		Message:     triggerMessageOf(req.Ask()),
+		MessageText: triggerTextOf(req.Ask()),
+		Requester:   requester,
 		// WHOM THIS TURN WORKS FOR, its own carrier, from which its ceiling
 		// is composed: never re-derived from the notification, whose message
 		// keeps its post's carrier across an edit made for somebody else.

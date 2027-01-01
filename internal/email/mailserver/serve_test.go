@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
@@ -288,5 +289,42 @@ func TestAYesToATextThatNobodyReadIsNone(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// NOBODY IS PUT OFF BEFORE HIS TEXT FOR WHAT HIS NEIGHBOURS HAVE of the disk: only the door knows whose they count,
+// and says so with the text ([Server.Keep]). Whoever has all that one address can ever have is told to come again
+// before he sends another.
+//
+// Mutations, each red: ask for his whole network, or for none.
+func TestWhatNeighboursHavePutsNobodyOff(t *testing.T) {
+	for client, neighbour := range map[string]string{"93.184.215.3": "93.184.215.%d", "2606:4700:0:1::3": "2606:4700:0:1::%d"} {
+		s, at := keeping(t), netip.MustParseAddr(client)
+		s.texts.each = 100
+		hears := func() int {
+			talk := &conversation{s: s, door: &porter{}}
+			return talk.ask(t.Context(), talking{What: askedMail}, smtptalk.Envelope{Client: at}, nil).Code
+		}
+		for n := range 2 {
+			if _, err := keeps(t, s, fmt.Sprintf(neighbour, 1+n), 50); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := keeps(t, s, client, 1); !errors.Is(err, ErrNoRoom) {
+			t.Fatalf("premise: the network of %s has all that it may, and a text from there comes to %v", client, err)
+		}
+		if code := hears(); code != 250 {
+			t.Errorf("%s hears %d before its text, for what its neighbours have", client, code)
+		}
+		its, err := s.Keep(t.Context(), email.NetworkOf(at).Alone(), io.LimitReader(nothing{}, 100))
+		if err != nil {
+			t.Fatalf("the text of %s, which counts by itself, comes to %v", client, err)
+		}
+		if code := hears(); code != noRoom.Code {
+			t.Errorf("%s has all that an address may, and hears %d", client, code)
+		}
+		if err := its.Close(); err != nil {
+			t.Error(err)
+		}
 	}
 }

@@ -502,9 +502,9 @@ func TestAnIndicatorSurvivesOnlyWhatIsStillWorking(t *testing.T) {
 // AND "STILL WORKING" IS THE RUN'S ROW, NOT THE TURN'S INTENT TO SUSPEND.
 // [Engine.persistSuspension] answers three ways: a park that landed, or that the
 // coordinator makes again until it does, is a turn coming back; one with nowhere to
-// go is a run already settled; and an error is neither. An unknown counts as
-// working, as internal/coord reads an unreachable store: read as loss, a store blip
-// takes the indicator down mid-run.
+// go is a run already settled, as one whose seat moved is its next holder's to settle;
+// and any other error is neither. An unknown counts as working, as internal/coord reads
+// an unreachable store: read as loss, a store blip takes the indicator down mid-run.
 func TestOnlyARecordedSuspensionKeepsTheIndicatorUp(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -517,6 +517,7 @@ func TestOnlyARecordedSuspensionKeepsTheIndicatorUp(t *testing.T) {
 		"a store that could not say either way": {
 			err: errors.New("the coordination store did not answer"), want: true,
 		},
+		"a run that is the seat's next holder's to end": {err: seatLeft(sandbox.ErrSeatNotHeld), want: false},
 	} {
 		if got := stillWorking(tc.resumable, tc.err); got != tc.want {
 			t.Errorf("%s: stillWorking(%v, %v) = %v, want %v",
@@ -770,7 +771,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 
 	// The run is settled rather than resumed: its record is deleted, its box
 	// reclaimed, and the turn suspended into it is over.
-	if err := rt.coordinator.FailRun(t.Context(), "swe", "run-code", "",
+	if _, err := rt.coordinator.FailRun(t.Context(), "swe", "run-code", "", sandbox.Fence{},
 		types.ExecutorFailureSuspensionUnrecorded,
 		"the suspended conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)

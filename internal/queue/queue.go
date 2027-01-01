@@ -1422,16 +1422,39 @@ type EventQueue interface {
 // Mutable and read concurrently is a data race unless it is guarded, so it
 // is: this is safe to write from another goroutine while a loop is reading it.
 type BatchOptions struct {
+	knobs *batchKnobs
+	holds TurnHolds
+}
+
+type batchKnobs struct {
 	mu            sync.RWMutex
 	lingerSeconds float64
 	maxBatch      int
 }
 
+// TurnHolds reports whether one turn holds evs, a conversation's in the order the
+// turn would have them in, for a consumer that can do less with a turn than a drain
+// brings. What it does not hold waits for the next one, unspent ([Dispatch.Gather]).
+//
+// PURE: it reads evs and nothing that waits, for a consume loop asks it before a turn,
+// and it changes none of them. What holds several holds fewer of them, and one alone
+// is never asked about.
+type TurnHolds func(evs []*events.Event) bool
+
 // NewBatchOptions builds options with the given window and cap, clamped on
 // read through the Effective accessors.
 func NewBatchOptions(lingerSeconds float64, maxBatch int) *BatchOptions {
-	return &BatchOptions{lingerSeconds: lingerSeconds, maxBatch: maxBatch}
+	return &BatchOptions{knobs: &batchKnobs{lingerSeconds: lingerSeconds, maxBatch: maxBatch}}
 }
+
+// Holding is o for a subscription whose turns hold what holds says. The knobs stay
+// o's own: a [BatchOptions.Set] of either is one of both.
+func (o *BatchOptions) Holding(holds TurnHolds) *BatchOptions {
+	return &BatchOptions{knobs: o.knobs, holds: holds}
+}
+
+// TurnHolds is what the subscription's turns hold, nil where its consumer never said.
+func (o *BatchOptions) TurnHolds() TurnHolds { return o.holds }
 
 // DefaultBatchOptions is the engine's default: no linger (still drains what
 // the broker holds once the first event is in hand, so backlog accumulated
@@ -1440,9 +1463,9 @@ func DefaultBatchOptions() *BatchOptions { return NewBatchOptions(0, 20) }
 
 // Set replaces both knobs atomically.
 func (o *BatchOptions) Set(lingerSeconds float64, maxBatch int) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.lingerSeconds, o.maxBatch = lingerSeconds, maxBatch
+	o.knobs.mu.Lock()
+	defer o.knobs.mu.Unlock()
+	o.knobs.lingerSeconds, o.knobs.maxBatch = lingerSeconds, maxBatch
 }
 
 // EffectiveLinger is the linger window clamped to [0, MaxLingerSeconds].
@@ -1450,9 +1473,9 @@ func (o *BatchOptions) Set(lingerSeconds float64, maxBatch int) {
 // The window is fixed — measured from the first message of a drain, not
 // sliding — so a steady trickle cannot delay dispatch unboundedly.
 func (o *BatchOptions) EffectiveLinger() time.Duration {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	v := o.lingerSeconds
+	o.knobs.mu.RLock()
+	defer o.knobs.mu.RUnlock()
+	v := o.knobs.lingerSeconds
 	if v < 0 {
 		v = 0
 	}
@@ -1465,12 +1488,9 @@ func (o *BatchOptions) EffectiveLinger() time.Duration {
 // EffectiveMaxBatch is the per-cycle cap, at least 1. A pathological backlog
 // is delivered as successive capped batches rather than one unbounded one.
 func (o *BatchOptions) EffectiveMaxBatch() int {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	if o.maxBatch < 1 {
-		return 1
-	}
-	return o.maxBatch
+	o.knobs.mu.RLock()
+	defer o.knobs.mu.RUnlock()
+	return max(o.knobs.maxBatch, 1)
 }
 
 // --- partitioning and dispatch ordering -----------------------------------

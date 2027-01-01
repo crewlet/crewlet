@@ -297,6 +297,53 @@ func TestAFailedBatchIsNotSplitByNewerMail(t *testing.T) {
 	}
 }
 
+// A FAILED TURN IS TAKEN AS ONE, FIRST, ahead of an older message its drain holds too: where a
+// turn holds two, the older one waits, and doesn't part the two that failed together.
+//
+// Mutation: name no wait of a delivery's ([delivery.failedWith]), and the older one goes first.
+func TestAFailedTurnGoesAheadOfAnOlderMessage(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		inbox := &clockedBox{t: t, name: "inbox"}
+		a := spacingAttachment(t, inbox)
+		a.lane = &clockedBox{t: t, name: "lane"}
+		given := func(label string, seq, nth uint64, at int) *answeredMsg {
+			msg := conversationMsg(t, label, "one", seq, at, false)
+			msg.md.NumDelivered, msg.md.Consumer = nth, "inbox"
+			return msg
+		}
+		var failed []delivery
+		for i, label := range []string{"first", "second"} {
+			d, _ := a.toDelivery(given(label, uint64(i+1), 1, i+1))
+			failed = append(failed, d)
+		}
+		a.nakPartition(t.Context(), "one", failed, false)
+		a.sendSpaced()
+		due := a.waits["one"].due
+		inbox.out = []dueAgain{{due, given("older", 9, 1, 0)}, {due, given("first", 1, 2, 1)}, {due, given("second", 2, 2, 2)}}
+		time.Sleep(time.Until(due))
+		drain := a.drain(t.Context(), queue.DefaultBatchOptions())
+		if len(drain) != 3 {
+			t.Fatalf("the drain holds %d messages, want all three", len(drain))
+		}
+		left := queue.NewDispatch(drain, func(*events.Event) string { return "one" }, a.mailbag(),
+			func(evs []*events.Event) bool { return len(evs) <= 2 }, &a.tried)
+		_, later := left.Gather(nil, queue.DefaultBatchOptions().EffectiveMaxBatch())
+		labels := func(of []delivery) (out []string) {
+			for _, d := range of {
+				out = append(out, d.ev.Type)
+			}
+			return out
+		}
+		if got, want := labels(left.Rest()), []string{"first", "second"}; !slices.Equal(got, want) {
+			t.Errorf("the turn holds %v, want %v", got, want)
+		}
+		if got, want := labels(later), []string{"older"}; !slices.Equal(got, want) {
+			t.Errorf("what waits is %v, want %v", got, want)
+		}
+	})
+}
+
 // largeMsg is [conversationMsg] of one conversation with a text of mib MiB.
 func largeMsg(t *testing.T, typ string, seq uint64, mib int) *answeredMsg {
 	t.Helper()
