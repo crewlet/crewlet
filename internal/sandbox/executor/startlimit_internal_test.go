@@ -149,7 +149,7 @@ func TestARunsScriptWaitsForBothHalvesOfAStart(t *testing.T) {
 			t.Errorf("Codex's check with a limit of %s does not give its other listings %s:\n%s", limit, want.codex, check)
 		}
 		req := sandbox.RunRequest{MCPServers: servers}
-		waits := `"$ce" -ge ` + strconv.Itoa(int(want.openCode/time.Second)) + ` ]; then echo 'crewlet: an MCP server was still connecting`
+		waits := `"$ce" -ge ` + strconv.Itoa(int(want.openCode/time.Second)) + " ]; then\n    if [ -n \"$own\" ]; then lost='still connecting"
 		if script := (OpenCode{}).Script(req, Session{}, paths, ""); !strings.Contains(script, waits) {
 			t.Errorf("OpenCode's script with a limit of %s does not wait %s for the servers:\n%s", limit, want.openCode, script)
 		}

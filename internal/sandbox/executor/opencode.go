@@ -143,9 +143,10 @@ const sinceMostSeconds = 24 * 60 * 60
 
 // openCodeMCPWait is the least the run waits for its declared MCP servers to
 // connect before the brief is sent, their own limits where longer
-// ([startsWait]). OpenCode gives one server thirty seconds to list its tools by
-// default, and they connect concurrently, so one still pending past twice that
-// is stuck: the run starts without it, as OpenCode would, and says so on stderr.
+// ([startsWait]). A server has thirty seconds to connect and thirty to list its tools
+// ([openCodeServerStart]), and they connect concurrently, so one still pending past both
+// is stuck: the run starts without it, as OpenCode would, and says so on stderr, or ends
+// where it is the engine's own ([openCodeOwnServer]).
 const openCodeMCPWait = 60 * time.Second
 
 // openCodeServerStart is how long OpenCode gives a server the engine sets no start limit
@@ -673,7 +674,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`fi`)
 
 	if checks := openCodeReadiness(req.MCPServers); checks != "" {
-		line(`wfrom=$(%s); om=`, times.clock)
+		line(`wfrom=$(%s); om= own= lost=`, times.clock)
 		line(`while :; do`)
 		// A REQUEST HERE starts no run, leaving the tail to export the session
 		// through the server that is up, and ends a call it finds in flight.
@@ -687,14 +688,17 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null || [ -n "$endasked" ] || ! serverended || exit 1`, ans)
 		line(`  s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans)
 		b.WriteString(openCodeShadowCheck(req.MCPServers))
-		line(`  ready=1; crewlet_since wfrom`) // after the call, which may wait for a server itself
+		line(`  ready=1 own=; crewlet_since wfrom`) // after the call, which may wait for a server itself
 		b.WriteString(checks)
-		line(`  [ "$ready" = 1 ] && break`)
-		line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; break; fi`, int(times.mcp.Seconds()), times.mcp)
+		line(`  if [ -n "$lost" ] || [ "$ready" = 1 ]; then break; fi`)
+		line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then`, int(times.mcp.Seconds()))
+		line(`    if [ -n "$own" ]; then lost='still connecting after %s'; else echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; fi; break`, times.mcp, times.mcp)
+		line(`  fi`)
 		line(`  sleep 0.5`)
 		line(`done`)
 	}
 	b.WriteString(openCodeBridgeDeclared(req.MCPServers, ans, secs(times.call)))
+	b.WriteString(openCodeOwnServerLost(req.MCPServers))
 
 	// WHERE THE RUN BEGAN IN THE SESSION IT CONTINUES, recorded before the
 	// run takes it up: see [openCodeRunStart]. Its end's pack trims by it.
@@ -1243,7 +1247,8 @@ func openCodeStaleSteers() string {
 // against every server the run declares: present, and not `pending`; empty
 // when it declares none. Matched as literal text spelled as the answer spells
 // it ([jsonStringify]), since a box may have no JSON parser. An absent name is
-// still connecting: the workspace's servers start when first asked about.
+// still connecting: the workspace's servers start when first asked about. The
+// engine's own is held to more ([openCodeOwnServer]).
 func openCodeReadiness(servers map[string]sandbox.MCPServer) string {
 	names := make([]string, 0, len(servers))
 	for name := range servers {
@@ -1257,6 +1262,7 @@ func openCodeReadiness(servers map[string]sandbox.MCPServer) string {
 		fmt.Fprintf(&b, "  case \"$s\" in *%s*) case \"$s\" in *%s*) ready=0;; esac;; *) ready=0;; esac\n",
 			shellword.Quote(present), shellword.Quote(pending))
 		if servers[name].AlwaysLoaded {
+			b.WriteString(openCodeOwnServer(name, present+`,"status":{"status":"`))
 			continue
 		}
 		// SAID ONCE, when it is first seen to have failed, with the time it was given.
@@ -1265,6 +1271,36 @@ func openCodeReadiness(servers map[string]sandbox.MCPServer) string {
 			shellword.Quote(present+`,"status":{"status":"failed"`), shellword.Quote("/"+name+"/"), shellword.Quote(name))
 	}
 	return b.String()
+}
+
+// openCodeOwnServer reads off the answer how OpenCode has the server the run offers
+// directly ([sandbox.MCPServer.AlwaysLoaded]), the engine's own, whose state the answer
+// gives after status: `own` is its name while it is pending, and `lost` why OpenCode has
+// it neither connected nor pending, in the error OpenCode gives or by the state itself.
+//
+// WITHOUT IT A RUN HAS NONE OF THE TOOLS IT REPORTS AND ASKS THROUGH, so it ends before
+// its brief ([openCodeOwnServerLost]) rather than work and then be failed as it is
+// collected ([bridgeUnconnected]). ONLY ON OPENCODE'S WORD: an answer that never names
+// it, or in a shape this check does not know, starts the run as before.
+func openCodeOwnServer(name, status string) string {
+	state, why := shellword.Quote(status), shellword.Quote(`","error":"`)
+	return fmt.Sprintf("  case \"$s\" in *%[1]sconnected\\\"*) ;; *%[1]s*) own=%[2]s r=${s#*%[1]s}; e=${r%%%%\\\"*}\n"+
+		"    if [ \"$e\" != pending ]; then case \"$r\" in \"$e\"%[3]s*) lost=${r#\"$e\"%[3]s}; lost=${lost%%%%\\\"\\}*};; "+
+		"*) lost=\"OpenCode has it as $e\";; esac; fi;; esac\n", state, shellword.Quote(name), why)
+}
+
+// openCodeOwnServerLost ends a run whose own server OpenCode did not connect
+// ([openCodeOwnServer]), before its brief; empty for a run that has none. AFTER
+// [openCodeBridgeDeclared], which knows better where a document took the server's place.
+func openCodeOwnServerLost(servers map[string]sandbox.MCPServer) string {
+	for _, s := range servers {
+		if s.AlwaysLoaded {
+			return saidShell + `if [ -n "$lost" ] && [ -z "$endasked" ]; then { printf '%s' "crewlet: OpenCode did not connect Crewlet's own ` +
+				`MCP server $own, without which the run has none of its seat's tools, so it was ended before its brief: "; ` +
+				`printf '%s\n' "$lost" | ` + saidStart(openCodeSaidMax) + `; } >&2; exit 1; fi` + "\n"
+		}
+	}
+	return ""
 }
 
 // openCodeShadowCheck ends a run before it starts where the `mcp.list` answer
