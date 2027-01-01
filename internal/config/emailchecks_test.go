@@ -247,14 +247,15 @@ func TestACheckThatBreaksARuleIsHandedNoModel(t *testing.T) {
 	}
 }
 
-// TWO CHECKS THAT ONE TRICK MAY PASS ARE WARNED OF, NEVER REFUSED, by what the settings say
-// and no more: one model that both can run, whoever makes it, or else one provider that all
-// their models come from, with a provider that sells several makers' never called a maker.
+// TWO CHECKS THAT MAY MAKE THE SAME MISTAKE ARE WARNED OF, NEVER REFUSED, by what the settings
+// say and no more: one model that both can run, whoever makes it, or else one provider that all
+// their models come from, with a provider that sells several makers' never called a maker. The
+// mistake is to refuse a good email: that takes both, and to let one in either is enough.
 //
 // Mutation: judge the first member of a fleet alone, call a gateway's model the harness's
 // own, take the provider for the maker of a model of three parts, a variable for a
-// provider, or one name behind two gateways for one model.
-func TestTwoChecksThatOneTrickMayPassAreWarnedOf(t *testing.T) {
+// provider, one name behind two gateways for one model, or give a trick as the reason.
+func TestTwoChecksThatMayMakeTheSameMistakeAreWarnedOf(t *testing.T) {
 	t.Parallel()
 	pi := func(model string) string { return "{harness: pi, model: '" + model + "'}" }
 	behind := func(gateway string) string {
@@ -302,11 +303,14 @@ func TestTwoChecksThatOneTrickMayPassAreWarnedOf(t *testing.T) {
 					got = append(got, w)
 				}
 			}
-			item, says := tc.model, fmt.Sprintf("can both run the model %q", tc.model)
+			item, says := tc.model, fmt.Sprintf("can both run the model %q: an email that comes in is refused only "+
+				"where the two agree, and a model agrees with itself, also where it is wrong. Have the second", tc.model)
+			person := "A model agrees with itself, also where it is wrong, so one mistake turns a good email away."
 			if tc.provider != "" {
-				item, says = tc.provider, fmt.Sprintf("run models that all come from %q: an email is refused only "+
-					"where the two agree, and what tricks one model often tricks others from the same maker. "+
+				item, says = tc.provider, fmt.Sprintf("run models that all come from %q: an email that comes in is "+
+					"refused only where the two agree, and models from one maker often make the same mistake. "+
 					"Unless these come from different makers", tc.provider)
+				person = "Models from one maker often make the same mistake, which turns a good email away."
 			}
 			if item == "" {
 				if len(got) > 0 {
@@ -315,8 +319,8 @@ func TestTwoChecksThatOneTrickMayPassAreWarnedOf(t *testing.T) {
 				return
 			}
 			if len(got) != 1 || got[0].Path != "email.checks.second_model" || got[0].Item != item ||
-				!strings.Contains(got[0].Message, says) {
-				t.Errorf("warnings = %+v, want one at email.checks.second_model saying %q", got, says)
+				!strings.Contains(got[0].Message, says) || !strings.HasPrefix(got[0].Person, person) {
+				t.Errorf("warnings = %+v, want one at email.checks.second_model saying %q, and %q to a person", got, says, person)
 			}
 			if problems := config.Problems(c.Validate()); len(problems) > 0 {
 				t.Errorf("refused, not warned about: %+v", problems)
