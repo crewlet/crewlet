@@ -360,9 +360,6 @@ func TestBootstrapExampleLoads(t *testing.T) {
 	if cfg.Store.Path == "" {
 		t.Error("no store path")
 	}
-	if cfg.Coordination.Type != CoordinationLocal {
-		t.Errorf("coordination = %q, want local for a single node", cfg.Coordination.Type)
-	}
 }
 
 // exampleAnswers answers every ${VAR} a shipped Tier A example data names, as
@@ -446,9 +443,6 @@ store:
 stream:
   type: embedded
   store_dir: /var/lib/crewlet/stream
-
-coordination:
-  type: local
 
 api:
   host: "0.0.0.0"

@@ -50,7 +50,7 @@ func TestTheSnapshotLoopCountsWhatTheTrimCounts(t *testing.T) {
 		{"node-joiner", []string{"data", "seats"}},
 	} {
 		if _, _, err := e.backends.Coord.TryAcquire(ctx, coord.NodeResource(n.id), coord.AcquireOptions{
-			Owner: n.id + ":1", TTL: time.Hour, Meta: map[string]any{"roles": n.roles},
+			Owner: n.id + ":1", TTL: standInLease, Meta: map[string]any{"roles": n.roles},
 		}); err != nil {
 			t.Fatalf("claim %s's presence: %v", n.id, err)
 		}

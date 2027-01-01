@@ -56,10 +56,10 @@ type Dispatcher struct {
 	// type. Only those contribute to the work key.
 	Ledgered func(eventType string) bool
 
-	// Completions is the durable completion ledger. It may be nil, which is
-	// the embedded single-node case: with no peer to race, the seat lease is
-	// the whole mutual exclusion and there is nothing for a completion
-	// ledger to add.
+	// Completions is the durable completion ledger. It may be nil, in an
+	// engine that a case builds: with no peer to race, the seat lease is the
+	// whole mutual exclusion and there is nothing for a completion ledger to
+	// add.
 	Completions ledgerstore.Completions
 
 	// SeenThrough is how far each seat's completed turns read each
@@ -2120,9 +2120,9 @@ func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []
 
 func (d *Dispatcher) conditions(handle string) inbox.Conditions {
 	if d.Conditions == nil {
-		// Nothing wired means nothing to refuse. A dispatcher with no
-		// ownership question is the embedded single-node case, where this
-		// process is the only one that could own the seat.
+		// Nothing wired means nothing to refuse. Only a dispatcher that a
+		// case builds has no ownership question: its process is the only one
+		// that could own the seat.
 		return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}
 	}
 	return d.Conditions(handle)

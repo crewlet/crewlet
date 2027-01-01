@@ -513,8 +513,8 @@ func (o AcquireOptions) EffectiveProtocol() int {
 // what its zero means.
 type AcquireOptions struct {
 	// Owner is who claims the resource, the name every renewal and release of
-	// it must give: a node's process incarnation, or a node id and a uuid for
-	// one hold of its work, and for a browser control a person's take
+	// it must give: a node's process incarnation, or one hold of that process
+	// ([HoldOf]), and for a browser control a person's take
 	// ([BrowserControlOwner.Key]).
 	Owner string
 	// TTL is how long the claim survives without a renew.
@@ -545,6 +545,19 @@ type AcquireOptions struct {
 	// It skips the check, never the stamp: on presence the stamp is what the
 	// gate reads; on a duty it holds nothing back ([ProtocolGateCounts]).
 	Ungated bool
+}
+
+// holdSeparator sets a hold's own name off from its process's, which has none.
+const holdSeparator = "/"
+
+// HoldOf names one hold that process takes beside its others. An owner that
+// claims a lease it has renews it, so two pieces of work in one process that
+// must exclude each other each claim under a name of their own.
+func HoldOf(process string) string { return process + holdSeparator + uuid.NewString() }
+
+// HeldBy reports whether owner is process, or one of its holds ([HoldOf]).
+func HeldBy(owner, process string) bool {
+	return owner == process || strings.HasPrefix(owner, process+holdSeparator)
 }
 
 // Backend is the lease surface: the in-memory twin, the embedded KV or any
@@ -594,8 +607,8 @@ type Backend interface {
 	// package doc, "A lease a read hands out is the store's word").
 	Get(ctx context.Context, resource string) (*Lease, error)
 
-	// ListOwned returns the live leases this owner holds, each live by the
-	// store's word as Get's is.
+	// ListOwned returns the live leases this owner holds, those of its single
+	// holds too ([HeldBy]), each live by the store's word as Get's is.
 	ListOwned(ctx context.Context, owner string) ([]Lease, error)
 
 	// ListLive returns the live leases of one resource class, each live by

@@ -52,10 +52,6 @@ store:
                           #   copy of one of the two, which is why they are
                           #   not one file. See concepts/architecture.md
 
-coordination:
-  type: local             # a single node holding its own seat leases;
-                          #   a fleet needs embedded-kv (see guides/fleet.md)
-
 api:
   host: "0.0.0.0"
   port: 8000        # a port > 0 makes `crewlet run` serve the API EMBEDDED in
@@ -606,8 +602,6 @@ stream:
     host: 127.0.0.1
     port: 7422                      # where the agents node joins, admitted
                                     #   on a key derived from secrets.keys
-coordination:
-  type: embedded-kv                 # leases the agents node can see
 ```
 
 The agents node gets a Tier A of its own. It needs no `company.yaml`, no API
@@ -625,8 +619,6 @@ store:
 stream:
   leaf:
     urls: ["nats-leaf://127.0.0.1:7422"]
-coordination:
-  type: embedded-kv
 secrets:                  # the same keyring as crewlet.yaml — REQUIRED on
                           #   every node: it opens the company's own keys,
                           #   and this one's leaf link is admitted by a key

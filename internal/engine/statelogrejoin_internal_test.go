@@ -233,6 +233,7 @@ func openRejoinNode(t testing.TB) *rejoinNode {
 func openRejoinNodeOver(t testing.TB, wrap func(driver.Driver) driver.Driver) *rejoinNode {
 	t.Helper()
 	b := testBootstrap(t)
+	keepsStandIns(&b)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)

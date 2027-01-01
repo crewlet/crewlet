@@ -191,6 +191,15 @@ func (l *Lock) Release() {
 	_ = file.Close()
 }
 
+// Stat describes the locked file itself, whatever stands at its path by now.
+func (l *Lock) Stat() (os.FileInfo, error) {
+	file := l.file.Load()
+	if file == nil {
+		return nil, fmt.Errorf("flock: a lock that was released: %w", os.ErrClosed)
+	}
+	return file.Stat()
+}
+
 // Held reports whether somebody holds the lock at path ([Try]), and false where there is
 // no such file.
 //

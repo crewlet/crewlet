@@ -103,7 +103,6 @@ func TestStreamSyncRefusals(t *testing.T) {
 func TestStreamSyncAcceptsARealFleet(t *testing.T) {
 	t.Parallel()
 	b := config.RunnableBootstrap()
-	b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 	b.Stream = config.Stream{
 		Replicas: 3, Sync: "30s", StoreDir: t.TempDir(),
 		Cluster: config.StreamCluster{
