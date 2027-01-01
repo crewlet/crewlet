@@ -131,6 +131,62 @@ func TestAMessageBehindARunCarriedOnIsNotLeftWithoutAJob(t *testing.T) {
 	waitFor(t, "the run's job to open", func() bool { return jobs.Load() > 0 })
 }
 
+// A RUN CARRIED ON BY A NODE GONE BEFORE ITS JOB OPENED GOES ON WITH ITS SEAT'S NEXT HOLDER,
+// which opens the job as it recovers the seat: the message waits for that job and is read by it.
+//
+// Mutations, each red: watch no parked run of a seat recovered; or hold no key of one.
+func TestARunCarriedOnGoesOnWhereItsNodeIsGone(t *testing.T) {
+	t.Parallel()
+	r, _ := inboxMeetRigOf(t, newChartRig(t), 2)
+	jobs := opensJobs(r)
+	r.parksIn(t, "run-1", r.meetOf(t, "run-1"))
+	said := messageIn("boss", "chat:C9", "stop the release", 7, true)
+	if at, err := r.e.beside(t.Context(), "swe", []*events.Event{said}); err != nil || at.Key == "" ||
+		!r.carried(t, "run-1") {
+		t.Fatalf("the message waits under %q (%v), want behind the run it carries on", at.Key, err)
+	}
+	// THE NEXT HOLDER KNOWS ONLY WHAT IS ON RECORD.
+	r.e.stopRouters()
+	r.e.stopRunWaits()
+	waits := &r.e.runWaits
+	waits.mu.Lock()
+	waits.stopped, waits.delivered, waits.last = false, nil, nil
+	waits.mu.Unlock()
+	before := jobs.Load()
+
+	ran := subscribeBeside(t, r, routesMeets)
+	next := coordinatorOn(t, r, 2, func(r *routerRig, o *sandbox.CoordinatorOptions) {
+		o.Busy, o.Unresumable, o.Parked = r.e.seatRunsMoved, r.e.parkedRunRecovered, r.e.runParked
+	})
+	at, err := r.q.Attachment(t.Context(), r.subject, r.group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next.RecoverSeat(t.Context(), "swe", "node-b:1", 7, at, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the next holder to open the run's job", func() bool { return jobs.Load() > before })
+	if err := r.q.Publish(t.Context(), r.subject, said); err != nil {
+		t.Fatal(err)
+	}
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("turns ran on %v beside the run the message carried on", got)
+	}
+	holder, was := sandbox.Fence{Owner: "node-b:1", Epoch: 7}, mustRow(t, r.store, "run-1")
+	if _, ok, err := r.store.ClaimWaitOver(t.Context(), "run-1", was.LaunchID, holder); err != nil || !ok {
+		t.Fatalf("ClaimWaitOver = %v, %v", ok, err)
+	}
+	was.LaunchID = ""
+	if _, err := r.store.BeginLaunch(t.Context(), was, holder); err != nil {
+		t.Fatal(err)
+	}
+	r.recount(t, "run-1")
+	r.job = mustRow(t, r.store, "run-1").LaunchID
+	if took := r.readWakes(t, 1).wakes; len(took) != 1 || took[0].ID != said.ID.String() {
+		t.Errorf("the run's job took %v, want the message", took)
+	}
+}
+
 // lostMark is a store whose first mark of a run carried on lands, its answer lost.
 type lostMark struct {
 	sandbox.PendingStore

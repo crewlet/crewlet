@@ -6628,6 +6628,9 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 		return c.recoverRun(ctx, latest, owner, epoch, tally, false)
 	}
 	run = latest
+	c.mu.Lock()
+	c.waitsAsReadLocked(run)
+	c.mu.Unlock()
 	switch run.Status {
 	case StatusRunning:
 		counted = run.Status
@@ -6766,24 +6769,35 @@ func (c *Coordinator) settledUnresumable(ctx context.Context, run PendingRun, fe
 // person's stop) lands under its old lease and, after the fence, its retry is
 // outranked ([PendingStore.DecideEnding]), so the fenced row alone tells it; taken
 // over as listed, a stopped job ran on and the seat stayed held. A RUN GONE BEFORE
-// THE FENCE is not taken over either (as listed it was counted as holding with
-// nothing to recount), so a fence that does not land reads too. A FENCE OR READ THAT
-// FAILS LEAVES THE RUN AS LISTED, as the reap does ([Coordinator.fenceClaim]): an
-// ending decided then waits for the next holder.
+// THE FENCE is not taken over either, so a fence that does not land reads too. A FENCE OR
+// READ THAT FAILS LEAVES THE RUN AS LISTED, as the reap does ([Coordinator.fenceClaim]),
+// AND OWES THE SEAT A RECOUNT: the run may be gone, and nothing else would let go of the
+// mail that waits for it. An ending decided then waits for the next holder.
 func (c *Coordinator) fenceRun(ctx context.Context, run PendingRun, owner string, epoch int64,
 ) (latest PendingRun, served, gone bool) {
+	unread := func() {
+		c.mu.Lock()
+		c.oweRecountLocked(run.AgentHandle)
+		c.mu.Unlock()
+	}
 	won, err := c.pending.ClaimOwnership(ctx, run.TurnID, owner, epoch)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_ownership_claim_failed",
 			"turn_id", run.TurnID, "error", err.Error(),
-			"detail", "the run could not be fenced to this node's lease; it is taken over as listed")
+			"detail", "the run could not be fenced to this node's lease; it is taken over as listed, "+
+				"and the seat's runs are counted again")
+		unread()
 		return run, true, false
 	case !won:
 		// NOT FENCED: gone since the listing (not taken over), or a NEWER LEASE owns
 		// it (taken over as listed, its box's calls not served here, as is a run
 		// this read cannot tell about).
-		if _, found, readErr := c.pending.Get(ctx, run.TurnID); readErr == nil && !found {
+		_, found, readErr := c.pending.Get(ctx, run.TurnID)
+		switch {
+		case readErr != nil:
+			unread()
+		case !found:
 			return PendingRun{}, false, true
 		}
 		return run, false, false
@@ -6793,7 +6807,9 @@ func (c *Coordinator) fenceRun(ctx context.Context, run PendingRun, owner string
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_recovery_read_failed",
 			"turn_id", run.TurnID, "error", err.Error(),
-			"detail", "the fenced run could not be read again; it is taken over as listed")
+			"detail", "the fenced run could not be read again; it is taken over as listed, and the "+
+				"seat's runs are counted again")
+		unread()
 		run.Owner, run.OwnerEpoch = owner, epoch
 		return run, true, false
 	case !found:

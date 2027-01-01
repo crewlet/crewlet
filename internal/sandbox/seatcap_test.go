@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -649,4 +651,172 @@ func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
 	if n, err := c.HandBackFrom(ctx, "another", "t1"); n != 0 || err != nil || len(holds.readmitted()) != 0 {
 		t.Fatalf("HandBackFrom on a seat this node does not hold = %d, %v; want nothing touched", n, err)
 	}
+}
+
+// A RUN THAT WAITS KEEPS ITS KEYS WITH ITS SEAT'S NEXT HOLDER, which never held it: mail of its
+// conversation or about its work waits for it there as well, and a turn beside it is refused. One
+// parked on a person holds none, the next message being the answer, and one gone by the time the
+// holder reads it holds none any more.
+//
+// Mutation: hold a run taken over only where this node held it before, and the waits go red.
+func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ask   Ask
+		keeps bool
+	}{
+		"in a meet": {ask: Ask{Question: MeetWaitQuestion, Meet: &MeetWait{Meet: uuid.New()}}, keeps: true},
+		"on another run": {ask: Ask{Question: "waits for another run", Wait: &RunWait{Turn: "t3", Seat: "swe",
+			Reason: "its branch first"}}, keeps: true},
+		"on a person": {ask: Ask{Question: "which region?", To: AskToRequester, Decision: choosing("which region?")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			rig := newCoordRig(t)
+			rig.withCap(2)
+			job := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "a" }).LaunchID
+			if got, err := rig.pending.RecordAsk(ctx, "t1", job, tc.ask); err != nil || got != AskRecorded {
+				t.Fatalf("RecordAsk = %v, %v", got, err)
+			}
+			if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+				t.Fatalf("MarkAwaiting: %v", err)
+			}
+			next := rig.withResumer(t, &resumeSpy{})
+			if err := next.RecoverSeat(ctx, "swe", "node-b:1", 2, rigInbox, nil); err != nil {
+				t.Fatalf("RecoverSeat: %v", err)
+			}
+			for _, key := range []string{RunKey("t1"), "a"} {
+				if busy, err := next.KeyBusy(ctx, "swe", key); err != nil || busy != tc.keeps {
+					t.Errorf("KeyBusy(%s) = %v, %v; want %v", key, busy, err, tc.keeps)
+				}
+			}
+			if got := next.SeatCount("swe"); (got.Waiting == 1) != tc.keeps || got.Holding != 0 {
+				t.Errorf("the seat counts %+v, want the run waiting %v and holding no slot", got, tc.keeps)
+			}
+			leave(next, "t1", "a")
+			if got := next.SeatCount("swe"); got.Waiting != 0 {
+				t.Errorf("the run over, the seat counts %+v", got)
+			}
+		})
+	}
+}
+
+// NO KEY OUTLIVES A RUN THAT CHANGED AS ITS SEAT WAS TAKEN OVER, after the new holder listed it
+// waiting and before it took the run over: ended, its mail waits behind nothing, and asking a
+// person by then, its next message is the answer. Nor where the store did not answer that
+// holder, which takes the run over as listed: the seat's runs are counted again until it does.
+//
+// Mutations, each red: keep a run taken over as it was listed; take over one the fence did not
+// land on without reading it; or owe no recount where the fence, or a read after it, failed.
+func TestNoKeyOutlivesARunThatChangedAsItsSeatWasTakenOver(t *testing.T) {
+	t.Parallel()
+	ends := func(t *testing.T, rig *coordRig) {
+		run, decided, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{
+			License: License{WhileIn: Active, Launch: EveryLaunch}})
+		if err != nil || !decided {
+			t.Fatalf("DecideEnding = %v, %v", decided, err)
+		}
+		if _, finished, err := rig.pending.Finish(t.Context(), "t1", run.Ending.ID); err != nil || !finished {
+			t.Fatalf("Finish = %v, %v", finished, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		changes   func(t *testing.T, rig *coordRig)
+		unfenced  bool // the fence is not answered
+		unread    bool // it lands, or finds no row, and the read after it is not answered
+		asksFirst bool // the run is found asking a person
+	}{
+		"it ended": {changes: ends},
+		"it went on, and asks a person": {asksFirst: true, changes: func(t *testing.T, rig *coordRig) {
+			ctx := t.Context()
+			run, _, err := rig.pending.Get(ctx, "t1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := rig.pending.HearInMeet(ctx, "t1", Hearing{Launch: run.LaunchID, Meet: run.MeetWait.Meet}); err != nil {
+				t.Fatalf("HearInMeet = %v, %v", got, err)
+			}
+			if _, ok, err := rig.pending.ClaimWaitOver(ctx, "t1", run.LaunchID, rigLease); err != nil || !ok {
+				t.Fatalf("ClaimWaitOver = %v, %v", ok, err)
+			}
+			run.LaunchID = ""
+			next, err := rig.pending.BeginLaunch(ctx, run, rigLease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := rig.pending.SetStatus(ctx, "t1", StatusRunning, rigLease); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := rig.pending.RecordAsk(ctx, "t1", next.LaunchID, Ask{Question: "which region?",
+				To: AskToRequester, Decision: choosing("which region?")}); err != nil || got != AskRecorded {
+				t.Fatalf("RecordAsk = %v, %v", got, err)
+			}
+			if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"it ended, the fence unanswered":   {changes: ends, unfenced: true},
+		"it ended, the read after unheard": {changes: ends, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			rig := newCoordRig(t)
+			job := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "a" }).LaunchID
+			if got, err := rig.pending.RecordAsk(ctx, "t1", job, Ask{Question: MeetWaitQuestion,
+				Meet: &MeetWait{Meet: uuid.New()}}); err != nil || got != AskRecorded {
+				t.Fatalf("RecordAsk = %v, %v", got, err)
+			}
+			if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			store := &listsThen{PendingStore: rig.pending}
+			silent := &silentFence{PendingStore: store}
+			store.arm(func() {
+				tc.changes(t, rig)
+				silent.fence.Store(tc.unfenced)
+				silent.read.Store(tc.unread)
+			})
+			next := reaper(ctx, t, rig, silent, 2, nil)
+			c := next.coordinator
+			if tc.unfenced || tc.unread {
+				// AS LISTED while the store says nothing, and no longer.
+				if got := c.SeatCount("swe"); got.Waiting != 1 {
+					t.Errorf("taken over as listed, the seat counts %+v, want the run waiting", got)
+				}
+				silent.fence.Store(false)
+				silent.read.Store(false)
+				next.fireRetries()
+			}
+			if got := c.SeatCount("swe"); got.Waiting != 0 || got.Holding != 0 || (got.Awaiting == 1) != tc.asksFirst {
+				t.Errorf("the seat counts %+v, want no run waiting with its keys, one asking a person: %v", got, tc.asksFirst)
+			}
+			for _, key := range []string{RunKey("t1"), "a"} {
+				if busy, err := c.KeyBusy(ctx, "swe", key); err != nil || busy {
+					t.Errorf("KeyBusy(%s) = %v, %v; want it free", key, busy, err)
+				}
+			}
+		})
+	}
+}
+
+// silentFence is a store that does not answer a run's fence, or a read of a run, while told to.
+type silentFence struct {
+	PendingStore
+	fence, read atomic.Bool
+}
+
+func (s *silentFence) ClaimOwnership(ctx context.Context, turn, owner string, epoch int64) (bool, error) {
+	if s.fence.Load() {
+		return false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.ClaimOwnership(ctx, turn, owner, epoch)
+}
+
+func (s *silentFence) Get(ctx context.Context, turn string) (PendingRun, bool, error) {
+	if s.read.Load() {
+		return PendingRun{}, false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.Get(ctx, turn)
 }

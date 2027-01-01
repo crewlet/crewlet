@@ -142,7 +142,7 @@ func (c *Coordinator) takingOver(ctx context.Context, handle string, runs []Pend
 		c.writing[run.TurnID].served = served[run.TurnID]
 		// AS LISTED: the takeover's move is answered with the status the pass
 		// takes the run over in ([Coordinator.takeoverAnswered]).
-		c.writing[run.TurnID].waits = keepsKeys(run, run.Status)
+		c.waitsAsReadLocked(run)
 	}
 	// HELD AFRESH TOO: every run listed now has a write out, and its answer
 	// says where it is held ([Coordinator.heldMovedLocked]).
@@ -165,6 +165,22 @@ func (c *Coordinator) takingOver(ctx context.Context, handle string, runs []Pend
 	c.seatFreed(ctx, handle, was, counts)
 	c.reconcileHold(ctx, handle)
 	return takeovers
+}
+
+// waitsAsReadLocked has run, being taken over, hold the keys it waits with as this reading of
+// it says: listed, then as its fence found it ([Coordinator.fenceRun]). THE NODE NEVER HELD
+// IT, so no move of its own puts it there, and its mail would start a turn beside it; the
+// takeover's answer keeps the keys or frees them ([Coordinator.heldMovedLocked]). Under mu.
+func (c *Coordinator) waitsAsReadLocked(run PendingRun) {
+	writes := c.writing[run.TurnID]
+	if writes == nil {
+		return // The seat was let go of meanwhile.
+	}
+	writes.waits = keepsKeys(run, run.Status)
+	if _, held := c.heldRuns[run.TurnID]; !held && writes.waits {
+		c.waitingRuns[run.TurnID] = heldRun{handle: writes.handle,
+			conversations: conversationsOf(run.ConversationKey, writes.served)}
+	}
 }
 
 // takeoverAnswered answers a takeover [Coordinator.takingOver] recorded:
