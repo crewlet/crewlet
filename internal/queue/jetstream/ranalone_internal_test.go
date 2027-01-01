@@ -29,7 +29,7 @@ func TestWhichStoreStartsInACluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const external, back, left = "onto an external NATS server", "If the cluster it was in still runs, give it a new stream.store_dir",
+	const external, back, left = "onto all servers of the new cluster at once", "If the cluster it was in still runs, give it a new stream.store_dir",
 		"If this server is all that is left of that cluster, it has the only copy of the company"
 	for name, tc := range map[string]struct {
 		dirs  []string

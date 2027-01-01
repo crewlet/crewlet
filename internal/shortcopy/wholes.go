@@ -227,6 +227,19 @@ func gapsOwn(storeDir string, logOf func(group string) string) (blocks int, byte
 	return blocks, bytes, err
 }
 
+// StreamsBeside is the streams of which a member keeps files beside its server's own, whatever for: of whole copies, and of those that it
+// took anew.
+func StreamsBeside(storeDir string) ([]string, error) {
+	sets, err := lastwhole.Open(storeDir)
+	streams := sets.Streams()
+	dirs, unread := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
+	for _, dir := range dirs {
+		streams = append(streams, filepath.Base(filepath.Dir(dir)))
+	}
+	slices.Sort(streams)
+	return slices.Compact(streams), errors.Join(err, unread)
+}
+
 // KeptBeside is how much of the volume the files take, before the member's server starts, that it keeps of whole copies and
 // the server doesn't have too, what was set aside of them included. They give way as the volume fills ([Watch.LeaveFree]).
 func KeptBeside(storeDir string) (bytes int64, err error) {

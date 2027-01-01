@@ -306,6 +306,9 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorde
 	if err != nil {
 		return nil, err
 	}
+	if err = restoredIsRun(b); err != nil {
+		return nil, out.abandon(ctx, err)
+	}
 
 	// The node's own observability, registered once both halves exist and
 	// BEFORE anything can publish: a listener attached later races the first

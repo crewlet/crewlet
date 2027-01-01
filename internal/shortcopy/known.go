@@ -223,6 +223,11 @@ func HeldAlone(storeDir, self string) ([]string, error) {
 	return alone, nil
 }
 
+// Forget removes what a member's last run said of its streams, for one whose streams are gone from storeDir.
+func Forget(storeDir string) error {
+	return errors.Join(removeState(storeDir, listFile), removeState(storeDir, knownFile))
+}
+
 func readKnown(storeDir string) (map[string]known, error) {
 	var noted map[string]known
 	err := readState(storeDir, knownFile, &noted)

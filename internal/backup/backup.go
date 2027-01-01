@@ -182,6 +182,9 @@
 // broker a restore writes into must not fsync each message: internal/engine
 // opens the node's own with jetstream.OpenRestore.
 //
+// ITS CONSUMERS ARE HELD TO THE SNAPSHOT, each to the exact place it has there: a server of a cluster can lose one, or its place, while
+// the stream comes in (lostReaders), and answers the restore as if nothing was. That stream is deleted and restored again.
+//
 // # Testing a restore
 //
 // A backup is checked as it is written, which says nothing of its files a week
