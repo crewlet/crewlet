@@ -149,6 +149,8 @@ func heldWords(cause worklet.FlowCause) string {
 		return "its seat was out of budget"
 	case worklet.FlowCauseLimit:
 		return "its seat's model was at its limit"
+	case worklet.FlowCauseEnding:
+		return "its seat's last run could not be closed"
 	case worklet.FlowCauseParkedElsewhere:
 		return "its seat waited on a person for other work"
 	case worklet.FlowCauseDeparted:

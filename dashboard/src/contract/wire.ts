@@ -254,4 +254,4 @@ export type SeatActivity = "working" | "needs" | "stopped" | "idle";
  * is not stopped. EXACTLY THE ENGINE'S `livestate.StoppedReasons`, held by the
  * same gate.
  */
-export type StoppedReason = "paused" | "unplaced" | "budget" | "provider";
+export type StoppedReason = "paused" | "unplaced" | "budget" | "provider" | "ending";

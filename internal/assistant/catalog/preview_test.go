@@ -457,6 +457,8 @@ func TestTheHandoverNoteSaysWhatTheSeatsStateSupports(t *testing.T) {
 		"paused": {stopped("paused"), waits(" is paused", "somebody resumes it")},
 		"out of budget": {stopped("budget"),
 			waits(" has used its token budget", "the budget resets or is raised")},
+		"its last run not closed": {stopped("ending"),
+			waits("'s last run can't be closed yet", "it is")},
 		"stopped for a reason this build does not know": {stopped("eclipse"),
 			waits(" cannot take work right now", "it can")},
 		"unreadable": {nil, func(string, string) string { return "" }},

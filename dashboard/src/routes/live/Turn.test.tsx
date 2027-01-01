@@ -259,6 +259,7 @@ describe("turnFacts", () => {
       workItem: null,
       stage: "",
       parked: false,
+      unclosed: false,
       overlay: true,
       startedAt: 0,
       handle: "",
@@ -397,6 +398,11 @@ describe("turnFacts", () => {
     expect([running?.value, running?.note]).toEqual(["Execute", "round 3 of 25"]);
     const parked = fact(view({ running: true, stage: "parked", parked: true }), "Phase");
     expect([parked?.value, parked?.note]).toEqual(["Execute", "executor running in its box"]);
+    const over = fact(
+      view({ running: true, stage: "parked", parked: true, unclosed: true }),
+      "Phase",
+    );
+    expect(over?.note).toBe("its run can't be closed yet");
   });
 
   test("a settled turn's phases hold one line, with its iterations as the note", () => {

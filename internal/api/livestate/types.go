@@ -382,6 +382,11 @@ type Overlay struct {
 	// again wearing the reason it had stopped for.
 	StoppedReason *StoppedReason `json:"stopped_reason"`
 
+	// Ending is a run of the seat's that is over and not closed yet, null for none:
+	// what the seat still works on, or can't get past ([StoppedEnding]). ALWAYS
+	// PRESENT for the reason Turns is.
+	Ending *SeatEnding `json:"ending"`
+
 	// CurrentPhase and CurrentIteration are the phase a turn of the seat
 	// last started, cleared when THAT turn ends: another turn's end leaves
 	// them. A screen reads a turn's own phase off its call in LiveCalls.
@@ -703,6 +708,10 @@ type ExecutorRecord struct {
 	// it ended, so a record still describing that job after its ending
 	// landed is a record that has not caught up.
 	LaunchID string
+
+	// Ending is what the record says of an ending decided on the run, or of one its node
+	// fails at, nil while the run is in flight (ending.go).
+	Ending *RunEnding
 }
 
 // OrgBudget is the org-wide half of the live meter, plus the identity and

@@ -105,7 +105,7 @@ import type {
   WorkInboxNotice,
   WorkWithdrawn,
 } from "~/protocol/index.ts";
-import { callOf, turnOf, turnsOf } from "~/lib/seatturn.ts";
+import { callOf, turnOf, workTurnsOf } from "~/lib/seatturn.ts";
 
 export type InboxRow =
   | {
@@ -1493,7 +1493,7 @@ export function followThrough(
   if (f) return { state: "acted", at: f.at };
   if (!seat) return null;
   // ANY OF ITS TURNS ON THE ASKED TASK: a seat may run several at once.
-  const acting = turnsOf(seat).find((t) => {
+  const acting = workTurnsOf(seat).find((t) => {
     const on = turnItem(t.work_item);
     return (
       !!on &&
