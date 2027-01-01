@@ -241,6 +241,7 @@ func (w *fleetWorld) tellsWhoHolds(r *rand.Rand) (asked, held bool) {
 		ask = append(ask, n)
 		unflagged := statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt)}
 		w.sees(&in)
+		w.toldBeforehand(n, in)
 		if _, refused := statelog.PermitReanchor(in, unflagged); refused != nil {
 			w.flagsAreNamed(n, in, refused)
 			w.choiceLeadsOn(n, refused)
@@ -411,6 +412,43 @@ func (w *fleetWorld) flagsAreNamed(n *fleetNode, in statelog.ReanchorInputs, ref
 				w.fails("the flags take %s past %s, which runs and holds %s at %d, and the answer without one doesn't say so: %s", n.id, m.id,
 					room.name, room.seq, said)
 			}
+		}
+	}
+}
+
+// toldBeforehand fails where n's operator isn't told what the verb says to these facts: what they're asked for the force flag over, or
+// that no flag helps. AND WHERE THE FLAG GOES PAST A NODE THAT NOTHING OF IT NAMES, by the plan it leads to.
+func (w *fleetWorld) toldBeforehand(n *fleetNode, in statelog.ReanchorInputs) {
+	w.t.Helper()
+	forcing, barred := in.Asked()
+	_, asked := statelog.PermitReanchor(in, fleetGuard(in, false))
+	plan, forced := statelog.PermitReanchor(in, fleetGuard(in, true))
+	switch {
+	case asked == nil:
+		if forcing != nil || barred != nil {
+			w.fails("%s goes on without the force flag, and its operator is told %v and %v", n.id, forcing, barred)
+		}
+		return
+	case forced != nil:
+		if forcing != nil || barred == nil {
+			w.fails("no flag takes %s on (%v), and its operator is told %v and %v", n.id, forced, forcing, barred)
+		}
+		return
+	case barred != nil || forcing == nil || forcing.Error() != asked.Error():
+		w.fails("%s is asked for the force flag over %v, and its operator is told %v and %v", n.id, asked, forcing, barred)
+		return
+	}
+	said := forcing.Error()
+	if discarding := in.Discarding(); discarding != nil {
+		said += discarding.Error()
+	}
+	past := slices.Clone(plan.Unread)
+	for _, given := range plan.GivenUp {
+		past = append(past, given.Node)
+	}
+	for _, node := range past {
+		if !regexp.MustCompile(`\b` + node + `\b`).MatchString(said) {
+			w.fails("the force flag takes %s past %s, and its operator is told of everybody but that one: %s", n.id, node, said)
 		}
 	}
 }

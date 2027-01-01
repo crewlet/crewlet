@@ -1681,6 +1681,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	w.must(err)
 	w.sees(&in)
 	w.facts = in
+	w.toldBeforehand(n, in)
 	landed, by := len(w.log.recs), n.sparedBy(force)
 	w.asksForNothing(n, in)
 	guard := fleetGuard(in, force)
