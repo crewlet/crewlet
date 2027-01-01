@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -479,7 +480,8 @@ func TestEmailResumeLiftsTheStopItShowed(t *testing.T) {
 }
 
 // emailAt is `crewlet email` against the node at base: email runs one that has to work, and once waits until
-// the node's status is as holds says, off being why it has no email.
+// the node's status is as holds says, off being why it has no email. ONCE ASKS A NODE AGAIN THAT GAVE NO ANSWER,
+// or refused for now, as one on a busy machine does: its minute is the test's patience, and no single answer's.
 func emailAt(t *testing.T, base string) (email func(args ...string) string,
 	once func(what string, holds func(s queries.EmailStatus, off []engine.EmailOffWhy) bool),
 ) {
@@ -496,7 +498,13 @@ func emailAt(t *testing.T, base string) (email func(args ...string) string,
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		if err := awaitUntil(ctx, "never "+what, func(context.Context) (bool, string) {
-			out := email("status", "-json")
+			//nolint:contextcheck // A command is a process of its own, and so is its context.
+			out, errs, err := cli(t, "email", "status", "-json", "-api", base)
+			if comesBack(err) {
+				return false, err.Error()
+			} else if err != nil {
+				t.Fatalf("crewlet email status: %v\n%s", err, errs)
+			}
 			var s queries.EmailStatus
 			if err := json.Unmarshal([]byte(out), &s); err != nil {
 				t.Fatalf("the status is %q: %v", out, err)
@@ -509,6 +517,31 @@ func emailAt(t *testing.T, base string) (email func(args ...string) string,
 		}, func() string { return "nothing" }); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A TEST'S WAIT FOR A NODE GOES ON AFTER A QUESTION WITHOUT AN ANSWER, and after one that the node refuses for now:
+// both are what a busy machine makes of it, and neither says that what is waited for won't come.
+//
+// Mutation: ask for the status as a command that has to work.
+func TestAWaitForANodesEmailGoesOnWhileTheNodeIsBusy(t *testing.T) {
+	t.Parallel()
+	var asked atomic.Int32
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch asked.Add(1) {
+		case 1:
+			panic(http.ErrAbortHandler) // and no answer
+		case 2:
+			httpjson.Unavailable(w, httpjson.CodeUnavailable, 1)
+		default:
+			httpjson.Write(w, http.StatusOK, queries.EmailStatus{On: true})
+		}
+	}))
+	t.Cleanup(node.Close)
+	_, once := emailAt(t, node.URL)
+	once("had email", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool { return s.On && len(off) == 0 })
+	if got := asked.Load(); got != 3 {
+		t.Errorf("the node was asked %d times, want until it answered, 3", got)
 	}
 }
 
