@@ -353,9 +353,7 @@ func (s *FleetSettings) now(ctx context.Context, copies int) (now streamsNow) {
 	if !is {
 		return now
 	}
-	reads, cancel := context.WithTimeout(ctx, brokerReadWait)
-	defer cancel()
-	if now.streams, now.unread = broker.FleetStreams(reads); now.unread == nil {
+	if now.streams, now.unread = broker.FleetStreams(ctx); now.unread == nil { // Within [jetstream.FleetLook], whoever leads none.
 		now.servers, now.unsaid = s.e.FleetBroker().members(ctx, now.streams, copies)
 	}
 	return now

@@ -108,27 +108,35 @@ const metaLeaderAsked = "$SYS.REQ.SERVER.PING.JSZ"
 // group counts the voter with this peer id. THE LEADER'S LIST AND NOT THIS MEMBER'S OWN, which can have
 // itself in it a tenth of a second sooner: a leader that stops in that time leaves a group without it.
 func leaderCounts(ctx context.Context, system *nats.Conn, peer string) (bool, error) {
-	body, err := json.Marshal(server.JszEventOptions{JSzOptions: server.JSzOptions{LeaderOnly: true}})
+	meta, err := leaderSays(ctx, system)
 	if err != nil {
 		return false, err
 	}
+	return meta.Peer == peer || slices.ContainsFunc(meta.Replicas, func(p *server.PeerInfo) bool { return p != nil && p.Peer == peer }), nil
+}
+
+// leaderSays asks the metadata group's leader, over a connection to the system account, what it knows of the group.
+func leaderSays(ctx context.Context, system *nats.Conn) (*server.MetaClusterInfo, error) {
+	body, err := json.Marshal(server.JszEventOptions{JSzOptions: server.JSzOptions{LeaderOnly: true}})
+	if err != nil {
+		return nil, err
+	}
 	answer, err := system.RequestWithContext(ctx, metaLeaderAsked, body)
 	if err != nil {
-		return false, fmt.Errorf("jetstream: ask the metadata group's leader for its members: %w", err)
+		return nil, fmt.Errorf("jetstream: ask the metadata group's leader for its members: %w", err)
 	}
 	var said struct {
 		Data  *server.JSInfo   `json:"data"`
 		Error *server.ApiError `json:"error"`
 	}
 	if err := json.Unmarshal(answer.Data, &said); err != nil {
-		return false, fmt.Errorf("jetstream: read the metadata group's members: %w", err)
+		return nil, fmt.Errorf("jetstream: read the metadata group's members: %w", err)
 	}
 	if said.Error != nil {
-		return false, fmt.Errorf("jetstream: the metadata group's leader refused to say who its members are: %w", said.Error)
+		return nil, fmt.Errorf("jetstream: the metadata group's leader refused to say who its members are: %w", said.Error)
 	}
 	if said.Data == nil || said.Data.Meta == nil {
-		return false, errors.New("jetstream: the metadata group's leader didn't say who its members are")
+		return nil, errors.New("jetstream: the metadata group's leader didn't say who its members are")
 	}
-	meta := said.Data.Meta
-	return meta.Peer == peer || slices.ContainsFunc(meta.Replicas, func(p *server.PeerInfo) bool { return p != nil && p.Peer == peer }), nil
+	return said.Data.Meta, nil
 }

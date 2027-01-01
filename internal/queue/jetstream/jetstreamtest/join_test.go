@@ -40,7 +40,7 @@ func TestAMemberThatHearsOfItsRemovalStartsOver(t *testing.T) {
 		awaitGroup(t, s, func(g js.MetaGroup) bool { return g.Leader != "" })
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		if err := c.Servers[0].RemovePeer(ctx, raftpeer.IDOf(c.Configs[goes].ServerName)); err != nil {
+		if err := c.Servers[0].RemovePeer(ctx, raftpeer.IDOf(c.Configs[goes].ServerName), nil); err != nil {
 			t.Error(err)
 		}
 		eventually(t, time.Minute, "it hearing of that", func() bool {
@@ -118,7 +118,7 @@ func TestAServerAsksWhetherItMayJoin(t *testing.T) {
 	c.StopMember(goes)
 	remove, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	if err := c.Servers[0].RemovePeer(remove, peer); err != nil {
+	if err := c.Servers[0].RemovePeer(remove, peer, nil); err != nil {
 		t.Fatal(err)
 	}
 	two := func(g js.MetaGroup) bool { return len(g.Peers) == 2 && !g.Counts(peer) }
@@ -171,11 +171,14 @@ func TestAServerAsksWhetherItMayJoin(t *testing.T) {
 	}
 	at = time.Now()
 	c.Configs[goes].MayJoin = mayJoin
-	c.Configs[goes].MayStay = func(ctx context.Context, _ jetstream.JetStream, group js.MetaGroup) error {
+	c.Configs[goes].MayStay = func(ctx context.Context, _ jetstream.JetStream, heard func(context.Context) (js.MetaGroup, error)) error {
 		if _, ends := ctx.Deadline(); !ends {
 			t.Error("it asks for as long as it takes, want it held to what its client has to make its streams")
 		}
-		stays = group
+		var err error
+		if stays, err = heard(ctx); err != nil {
+			t.Errorf("the group's leader says nothing: %v", err)
+		}
 		return errOut
 	}
 	// STARTED AS THE ENGINE STARTS IT ([js.Join]), up to its client: where the others' log still holds the removal, the member hears of it as

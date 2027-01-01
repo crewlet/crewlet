@@ -102,20 +102,17 @@ var ErrNotAMetaPeer = errors.New("jetstream: the metadata group counts no such v
 var ErrMembershipChanging = errors.New("jetstream: another change to the " +
 	"metadata group's membership is still being committed")
 
-// ErrNoMetaLeader is a removal nobody answered for the whole wait. Only the
-// leader answers, and [Server.RemovePeer] asks again every [removeResend], so
-// an election is waited out: a group silent that long has lost its quorum and
-// can change nothing about itself.
-var ErrNoMetaLeader = errors.New("jetstream: the metadata group has no leader " +
-	"to commit a membership change — it has lost its quorum, or has been " +
-	"electing a leader for longer than the removal waits")
+// ErrNoMetaLeader is that no server answered as the group's leader, within one heartbeat ([Server.Heard]) or the whole wait of a removal
+// ([Server.RemovePeer]), which asks again and so waits an election out: a group silent that long can change nothing about itself.
+var ErrNoMetaLeader = errors.New("jetstream: no server answered as the leader of the metadata group — " +
+	"it has lost its quorum, or is still electing one")
 
 // ErrRemovalUnconfirmed is a removal this member proposed and then couldn't read
-// its own view of the group to settle: the group may have committed it. NEVER
+// its own view of the group to settle, or may not ask for again: the group may have committed it. NEVER
 // the view's own sentinel ([ErrMetaGroupDown]), which says nothing was
 // proposed and would send the removal to another member to propose again.
 var ErrRemovalUnconfirmed = errors.New("jetstream: this member proposed the " +
-	"removal and then couldn't read its own view of the metadata group to confirm it")
+	"removal and couldn't confirm that the metadata group committed it")
 
 // ErrRemovingSelf is a member asked to carry its own removal. nats-server
 // turns its JetStream off the moment the change commits, so the answer would
@@ -140,8 +137,20 @@ type MetaPeer struct {
 	Current bool `json:"current"`
 	// Offline is a peer not seen recently.
 	Offline bool `json:"offline,omitempty"`
-	// Active is how long since this broker last heard from the peer.
-	Active time.Duration `json:"active"`
+	// Active is how long since the group's leader last heard from the peer, NIL WHERE THE MEMBER THAT ANSWERS CAN'T KNOW: the voters answer
+	// the leader alone, so any other member has no such time, nor has a leader that hasn't heard the peer since it leads.
+	Active *time.Duration `json:"active"`
+}
+
+// HeardWithin is how lately the group's leader has to have heard a voter for it to run: nats-server's own bound for that
+// (server/raft.go, lostQuorumInterval), ten heartbeats, each of which a voter that runs answers.
+const HeardWithin = 10 * jsprovision.ReAsk
+
+// Runs is whether the voter runs by the word of the group's leader ([Server.Heard]), and of any other member's always false. NOT BY
+// OFFLINE ALONE: nats-server says that at once of a server that was stopped, which was heard just before, and of one that was killed only
+// once nothing came from it for two and a half minutes.
+func (p MetaPeer) Runs() bool {
+	return p.Self && p.Leader || !p.Offline && p.Active != nil && *p.Active <= HeardWithin
 }
 
 // MetaGroup is the metadata group as one member reports it.
@@ -160,17 +169,45 @@ func (g MetaGroup) Counts(peer string) bool {
 	return slices.ContainsFunc(g.Peers, func(p MetaPeer) bool { return p.Peer == peer })
 }
 
-// DecidesWithout reports whether the group could still decide anything with the voter of this peer id gone: more than half of what it counts
-// has to run for that, and it goes on counting that one until it has decided not to. One that it doesn't count changes nothing. besides are
-// others that nobody is to go by, since each may be about to go too.
-func (g MetaGroup) DecidesWithout(peer string, besides ...string) bool {
-	run := 0
+// Settled is whether the group's leader knows of every voter whether it runs. One that it hasn't heard may only have had no time to
+// answer, where the leader has just taken the lead.
+func (g MetaGroup) Settled() bool {
+	return !slices.ContainsFunc(g.Peers, func(p MetaPeer) bool { return !p.Runs() && !p.Offline })
+}
+
+// Left is a group as one of its voters would leave it.
+type Left struct {
+	// Stay is every other voter, and Up and Down are those of them that run and that don't.
+	Stay, Up, Down []MetaPeer
+}
+
+// LeftBy is g, as its leader sees it, with the voter of this peer id gone. besides are others that nobody is to go by, since each may be about to go too:
+// they stay, and are neither up nor down.
+func (g MetaGroup) LeftBy(peer string, besides ...string) (left Left) {
 	for _, p := range g.Peers {
-		if p.Peer != peer && !p.Offline && !slices.Contains(besides, p.Peer) {
-			run++
+		if p.Peer == peer {
+			continue
+		}
+		left.Stay = append(left.Stay, p)
+		switch {
+		case slices.Contains(besides, p.Peer):
+		case p.Runs():
+			left.Up = append(left.Up, p)
+		default:
+			left.Down = append(left.Down, p)
 		}
 	}
-	return !g.Counts(peer) || run > len(g.Peers)/2
+	return left
+}
+
+// Decides reports whether those left can decide anything without the one that goes: more than half of all that are counted have to run
+// for that, and it is counted until they have decided not to. So one that would be left alone never can.
+func (l Left) Decides() bool { return len(l.Up) > (len(l.Stay)+1)/2 }
+
+// DecidesWithout reports whether the group could still decide anything with the voter of this peer id gone, besides as [MetaGroup.LeftBy]
+// takes them. One that it doesn't count changes nothing.
+func (g MetaGroup) DecidesWithout(peer string, besides ...string) bool {
+	return !g.Counts(peer) || g.LeftBy(peer, besides...).Decides()
 }
 
 // MetaGroup reads the metadata group as this member's broker sees it.
@@ -179,6 +216,31 @@ func (g MetaGroup) DecidesWithout(peer string, besides ...string) bool {
 // view a removal through this member acts on, and a group without a leader
 // still reports its voters, which is when an operator needs them.
 func (s *Server) MetaGroup() (MetaGroup, error) { return s.embedded.group() }
+
+// Heard is the metadata group as its leader sees it, whichever member this is: who runs only the leader knows within seconds
+// ([MetaPeer.Runs]). It is asked for one heartbeat, in which a leader answers, and [ErrNoMetaLeader] is that none did.
+func (s *Server) Heard(ctx context.Context) (MetaGroup, error) { return s.embedded.heard(ctx) }
+
+func (e *embeddedServer) heard(ctx context.Context) (MetaGroup, error) {
+	if e == nil || e.leaf || !e.metaGroup || e.auth == nil || !e.auth.system.declared() {
+		return MetaGroup{}, ErrNoMetaGroup
+	}
+	system, err := e.auth.system.connect(e.ns)
+	if err != nil {
+		return MetaGroup{}, fmt.Errorf("jetstream: connect to ask the metadata group's leader for its members: %w", err)
+	}
+	defer system.Close()
+	ctx, cancel := context.WithTimeout(ctx, jsprovision.ReAsk)
+	defer cancel()
+	meta, err := leaderSays(ctx, system)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrNoResponders) {
+		return MetaGroup{}, fmt.Errorf("%w: %w", ErrNoMetaLeader, err)
+	}
+	if err != nil {
+		return MetaGroup{}, err
+	}
+	return metaGroupOf(meta, meta.Leader, meta.Peer), nil
+}
 
 // group is [Server.MetaGroup] of a server that this process may not run.
 func (e *embeddedServer) group() (MetaGroup, error) {
@@ -233,6 +295,10 @@ func metaGroupOf(meta *server.MetaClusterInfo, selfName, selfPeer string) MetaGr
 			name = ""
 		}
 		self := p.Peer == selfPeer
+		var active *time.Duration
+		if meta.Peer == selfPeer && p.Active > 0 { // The server's own 0 is a peer that it hasn't heard.
+			active = new(p.Active)
+		}
 		if self {
 			listedSelf, name = true, selfName
 		} else {
@@ -240,7 +306,7 @@ func metaGroupOf(meta *server.MetaClusterInfo, selfName, selfPeer string) MetaGr
 		}
 		group.Peers = append(group.Peers, MetaPeer{
 			Name: name, Peer: p.Peer, Self: self, Leader: meta.Peer != "" && p.Peer == meta.Peer,
-			Current: p.Current || self, Offline: p.Offline && !self, Active: p.Active,
+			Current: p.Current || self, Offline: p.Offline && !self, Active: active,
 		})
 	}
 	if !listedSelf && meta.Leader != "" && others < meta.Size {
@@ -274,19 +340,19 @@ const removeResend = jsprovision.ReAsk
 // in-process reads per heartbeat of lag.
 const appliedPoll = removeResend / 10
 
-// RemovePeer removes a voter from the metadata group by its raft peer id, never
-// its name ([raftpeer.IDOf]), and returns once the group committed the change AND
-// this member applied it ([awaitApplied]); the leader answers, on the system
-// account. It refuses only its own removal ([ErrRemovingSelf]): a removed voter
-// still running rejoins on restart, so whether one may go is the caller's call.
+// RemovePeer removes a voter from the metadata group by its raft peer id, never its name ([raftpeer.IDOf]), and returns once the group committed
+// the change AND this member applied it ([awaitApplied]); the leader answers, on the system account. It refuses only its own removal
+// ([ErrRemovingSelf]): a removed voter still running rejoins on restart, so whether one may go is the caller's call.
 //
-// A non-leader DROPS the ask and a deposed leader FORGETS the answers it owed
-// (server/jetstream_api.go, jsLeaderServerRemoveRequest; jetstream_cluster.go,
-// processLeaderChange), so it asks again every [removeResend] on ONE reply
-// inbox, where an earlier ask's late success lands too ([judgeRemoval]). The
-// wait is [jsprovision.Budget] of a clustered metadata change, or ctx's if
-// sooner; either abandons the answer, never the change ([ErrRemovalUnconfirmed]).
-func (s *Server) RemovePeer(ctx context.Context, peer string) error {
+// A non-leader DROPS the ask and a deposed leader FORGETS the answers it owed (server/jetstream_api.go, jsLeaderServerRemoveRequest;
+// jetstream_cluster.go, processLeaderChange), so it asks again after each [removeResend] on ONE reply inbox, where an earlier ask's late success
+// lands too ([judgeRemoval]). The wait is [jsprovision.Budget] of a clustered metadata change, or ctx's if sooner; either abandons the answer,
+// never the change ([ErrRemovalUnconfirmed]).
+//
+// again, where it isn't nil, is asked before each ask but the first whether the voter may go still: whoever led may be down with the ask that it
+// never took, and the next leader would take out one that the others need by now. [ErrNoMetaLeader] has it wait, and any other error ends it unless
+// an earlier ask has had its answer.
+func (s *Server) RemovePeer(ctx context.Context, peer string, again func(context.Context) error) error {
 	e := s.embedded
 	if e == nil || e.leaf || !e.metaGroup || e.auth == nil || !e.auth.system.declared() {
 		return ErrNoMetaGroup
@@ -318,24 +384,45 @@ func (s *Server) RemovePeer(ctx context.Context, peer string) error {
 		return fmt.Errorf("jetstream: open the inbox the removal of %s is answered on: %w", peer, err)
 	}
 	defer func() { _ = answers.Unsubscribe() }()
+	return askUntilRemoved(ctx, peer, listed, again, s.MetaGroup, answers, func() error {
+		return nc.PublishRequest(server.JSApiRemoveServer, answers.Subject, body)
+	})
+}
+
+// askUntilRemoved is [Server.RemovePeer] once it can ask, which ask does, and be answered: view is this member's own of the group, and listed
+// whether that counted the voter before.
+func askUntilRemoved(ctx context.Context, peer string, listed bool, again func(context.Context) error, view func() (MetaGroup, error),
+	answers *nats.Subscription, ask func() error) error {
 
 	asks := 0
 	// pending is the last answer that settled nothing — why the removal is
 	// not yet known to have landed — and nil while nobody has answered.
 	var pending error
 	for {
-		if err := nc.PublishRequest(server.JSApiRemoveServer, answers.Subject, body); err != nil {
-			return fmt.Errorf("jetstream: ask the metadata group to remove %s: %w", peer, err)
+		may := error(nil)
+		if asks > 0 && again != nil {
+			may = again(ctx)
 		}
-		asks++
+		last := ctx.Err() == nil && may != nil && !errors.Is(may, ErrNoMetaLeader)
+		if may == nil && ctx.Err() == nil { // What was judged as the wait ended may not have been judged to the end.
+			if err := ask(); err != nil {
+				return fmt.Errorf("jetstream: ask the metadata group to remove %s: %w", peer, err)
+			}
+			asks++
+		}
 		window, stop := context.WithTimeout(ctx, removeResend)
+		if last {
+			stop()
+		}
 		for {
-			msg, err := answers.NextMsgWithContext(window)
+			msg, err := nextAnswer(window, answers)
 			if err != nil {
 				stop()
 				switch {
 				case ctx.Err() != nil:
 					return removalUnsettled(peer, asks, pending, ctx.Err())
+				case last:
+					return fmt.Errorf("%w: %s isn't asked for again: %w", ErrRemovalUnconfirmed, peer, may)
 				case window.Err() != nil:
 					// This ask's window is over: ask again.
 				default:
@@ -346,12 +433,12 @@ func (s *Server) RemovePeer(ctx context.Context, peer string) error {
 			}
 			settled, why := judgeRemoval(peer, msg.Data, removalAsked{
 				asks: asks, listed: listed,
-				counted: func() (bool, error) { return counts(s.MetaGroup, peer) },
+				counted: func() (bool, error) { return counts(view, peer) },
 			})
 			switch {
 			case settled && why == nil:
 				stop()
-				return awaitApplied(ctx, s.MetaGroup, peer)
+				return awaitApplied(ctx, view, peer)
 			case settled:
 				stop()
 				return why
@@ -359,6 +446,14 @@ func (s *Server) RemovePeer(ctx context.Context, peer string) error {
 			pending = why
 		}
 	}
+}
+
+// nextAnswer is the next answer that there is, or that comes before window ends: nats.go's own passes over one that is there once it has.
+func nextAnswer(window context.Context, answers *nats.Subscription) (*nats.Msg, error) {
+	if msg, err := answers.NextMsg(0); !errors.Is(err, nats.ErrTimeout) {
+		return msg, err
+	}
+	return answers.NextMsgWithContext(window)
 }
 
 // removalAsked is what [judgeRemoval] needs to know about the removal an

@@ -43,7 +43,7 @@ func TestAReadyMemberIsOneTheGroupCounts(t *testing.T) {
 	c.StopMember(goes)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	if err := c.Servers[0].RemovePeer(ctx, raftpeer.IDOf(c.Configs[goes].ServerName)); err != nil {
+	if err := c.Servers[0].RemovePeer(ctx, raftpeer.IDOf(c.Configs[goes].ServerName), nil); err != nil {
 		t.Fatal(err)
 	}
 	back, client, err := js.Join(t.Context(), c.Configs[goes], func(*js.Server) {})
