@@ -3,10 +3,13 @@ package sandbox
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A CELL PROBE answers "can a box start in this cell on this node, now?" for
@@ -61,6 +64,24 @@ func ProbeDirect(stateDir string, engine EngineID) CellProbe {
 		detail += "; " + gap
 	}
 	return CellProbe{Ready: true, Detail: detail}
+}
+
+// DirectPath is PATH as a run in a direct box has it on this machine: what the host's login profile
+// makes of it, and the engine's own behind that ([shellword.LoginPath]). Asked as a box starts its
+// shell, in a home that holds no profile of its own, within [CellProbeBudget].
+func DirectPath(ctx context.Context) (string, error) {
+	nowhere := &directBox{layout: boxLayout{root: os.DevNull}}
+	got, err := runHost(ctx, hostCommand{argv: nowhere.argv(shellword.Login(`printf '%s\n' "$PATH"`)),
+		env: nowhere.childEnv(nil), timeout: CellProbeBudget})
+	said, ready := shellword.LoginSaid(got.Stdout)
+	path, _, whole := strings.Cut(said, "\n")
+	switch {
+	case err != nil || !ready || !whole:
+		return "", fmt.Errorf("sandbox: a login shell on this host did not say its PATH: %s", whyNoAnswer(got, err))
+	case path == "":
+		return "", errors.New("sandbox: a login shell on this host has no PATH")
+	}
+	return path, nil
 }
 
 // unknownEngine is a local cell on a node that cannot read its engine's id.
