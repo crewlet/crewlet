@@ -234,6 +234,16 @@ func (in ReanchorInputs) tailBeside(nodes []string) (own *LostRecord) {
 	return own
 }
 
+// adopting tells this node to adopt snapshot, which nodes give, in an answer that doesn't go into what each way costs. WHERE ITS ROWS KEEP
+// IT OUT the answer says that and what ends it, for a node that is evicted too: an eviction gives up only what it held by then.
+func (in ReanchorInputs) adopting(snapshot string, nodes []string) string {
+	own := in.tailBeside(nodes)
+	if own == nil || in.TailGivenUp.Made() {
+		return fmt.Sprintf("Adopt %s instead", snapshot)
+	}
+	return in.tailKeepsOut(own, snapshot, nodes) + ". To take the snapshot all the same, stop this node. Then " + EvictOrMoveAside + ". " + AsksOnce
+}
+
 // tailKeepsOut says what a snapshot of nodes' takes from this node, that it doesn't take one by itself for it, and of a node evicted
 // before it read that, that it takes another eviction ([evictedAlready]).
 func (in ReanchorInputs) tailKeepsOut(own *LostRecord, snapshot string, nodes []string) string {

@@ -371,12 +371,16 @@ const rowsAside = "stop this node, " + MoveAside + " and start it again. That da
 
 // takesOver is how this node goes on with the rows of one that follows the log: by itself, or not over rows of a deleted one. WHAT THE
 // LOG LOST OF ITS OWN ROWS GOES WITH THAT UNASKED once an eviction or a reanchor gave them up, so it's named here. Where nobody did, the
-// node takes no snapshot without them, and its own answer asks.
+// node takes no snapshot without them, which is named too.
 func (in ReanchorInputs) takesOver() string {
 	if !in.ofDeletedLog() {
 		gives := ""
-		if in.OwnTail != nil && in.tailLost() && in.TailGivenUp.Made() {
-			gives = fmt.Sprintf(". That gives up %s, as was decided %s, unless that node's rows hold it too", in.OwnTail, in.TailGivenUp.said())
+		if in.OwnTail != nil && in.tailLost() {
+			gives = fmt.Sprintf(". It does so by itself only where that node's rows hold %s too: nobody gave that up%s", in.OwnTail,
+				in.TailGivenUp.evictedAlready())
+			if in.TailGivenUp.Made() {
+				gives = fmt.Sprintf(". That gives up %s, as was decided %s, unless that node's rows hold it too", in.OwnTail, in.TailGivenUp.said())
+			}
 		}
 		return ", and let this one take its snapshot" + gives
 	}
@@ -490,15 +494,18 @@ func (back readmission) first(domain, said, open, alone string) string {
 			"isn't evicted there (%s), and re-run. THAT GIVES UP FOR GOOD what was written in the generations after its own. %s", back.verb, alone)
 	default:
 		first = fmt.Sprintf("Its rows are of an earlier generation. To go on with what the others hold, let it take the snapshot of "+
-			"one of them and readmit it there then. That gives up what only its own rows hold. To keep that, readmit it first, on a "+
+			"one of them and readmit it there then. That gives up what only its own rows hold. %s. To keep that, readmit it first, on a "+
 			"node that isn't evicted there (%s), and re-run: the answer names what going on from its rows gives up, if anything. %s",
-			back.verb, alone)
+			afterReadingOn, back.verb, alone)
 	}
 	if others {
 		first += ". The flag goes past other logs too: run the readmission without it first, which names them and what that costs there"
 	}
 	if cannot := back.cannot(); cannot != "" {
-		if first = cannot; alone == flagAlone {
+		if first = cannot; back.left == "" && !back.silent {
+			first += ". " + afterReadingOn
+		}
+		if alone == flagAlone {
 			first += ". " + flagAlone
 		}
 	}

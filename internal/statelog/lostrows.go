@@ -81,6 +81,10 @@ func UnreadSaid(streams []string) string {
 // somebody who sees that it is would do nothing.
 const evictedAlready = ". This node is evicted already, but nothing shows that this covers all it has read. To give that up, evict it once more"
 
+// afterReadingOn follows every text that sends an evicted node to a snapshot and is said elsewhere, where nobody can tell what it has read
+// since: it takes none over that by itself, and only its own alarm says so.
+const afterReadingOn = "If it takes none, since it had read on after its eviction, its alarm `log_stopped` says so: evict it once more then"
+
 // BesidesSaid is what follows [LostRowsSaid] of kept: [UnreadSaid] of unread, and [evictedAlready] of a node that is.
 func BesidesSaid(kept []LostRows, unread []string) string {
 	said := UnreadSaid(unread)

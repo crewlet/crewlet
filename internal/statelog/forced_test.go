@@ -58,7 +58,8 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 			"node was evicted, unless that node's rows hold it too. This node is readmitted there then"},
 		"the same, and nobody gave that up, so the node asks before it takes one": {is: func(in *statelog.ReanchorInputs) {
 			olderCopyEvicted(in, 9_250)
-		}, says: "let this one take its snapshot. This node is readmitted there then"},
+		}, says: "let this one take its snapshot. It does so by itself only where that node's rows hold 3 records up to record 9250 of generation 1 " +
+			"too: nobody gave that up. This node is readmitted there then"},
 		"the same, and a trim took it, so every node that counts had it": {is: func(in *statelog.ReanchorInputs) {
 			olderCopyEvicted(in, 40)
 			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}

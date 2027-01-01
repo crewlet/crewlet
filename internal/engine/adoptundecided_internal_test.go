@@ -553,6 +553,15 @@ func anEvictedNodeKeepsWhatItReadSince(t *testing.T, rebuilt, carried bool) {
 		t.Fatalf("read B's newest record: %v, %v", found, err)
 	}
 	keyed := b.Domain(tracker).runner.KeyedTo()
+	view, err := eb.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
+	if err != nil {
+		t.Fatalf("read how B's log stands: %v", err)
+	}
+	_, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: worklet.Domain{}.Stream().Name, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+		By: reanchorOperator})
+	if err == nil || strings.Contains(err.Error(), "evict it once more") != already || !strings.Contains(err.Error(), "snapshot by itself") {
+		t.Errorf("B's reanchor without a flag = %v, want it to say that B takes no snapshot by itself, and that it takes another eviction: %v", err, already)
+	}
 	stopNode(eb, backB)
 
 	// EVICTED ONCE MORE, by an operator who knows by now what that gives up. The record says where B stands in its own log, which is
