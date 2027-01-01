@@ -348,7 +348,7 @@ func (in ReanchorInputs) voids(ctx context.Context, mine ownRows, read []HeldRec
 	}
 	for _, r := range in.Kept {
 		is := func(other LostRecord) bool { return other.Held.is(r.Held) }
-		if !in.goesPast(in.StreamCreatedAt, r.Opened) || slices.ContainsFunc(voids, is) ||
+		if !in.goesPast(in.StreamCreatedAt, r.Opened) ||
 			in.Followed != nil && slices.ContainsFunc(in.Followed.Held, is) {
 			continue
 		}
