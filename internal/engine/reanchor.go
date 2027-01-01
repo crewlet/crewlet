@@ -726,7 +726,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
 			"read, and a reanchor would give it up without naming them", stream)
 	}
-	if in.Readmits, err = c.log.readmits(ctx, running, in.Others, register); err != nil {
+	if in.Readmits, err = c.log.readmits(ctx, running, in, register); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether this node is evicted from %s couldn't be read", stream)
 	}
 	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
@@ -802,25 +802,16 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 	return out, evicted, nil
 }
 
-// readmits is [statelog.ReanchorInputs.Readmits]: how the readmission of each of others that is evicted from running's log is
-// judged, and this node's, over one reading. ONE THAT CAN'T BE JUDGED ISN'T IN IT, and the command says why.
-func (s *stateLog) readmits(ctx context.Context, running *runningLog, others []statelog.RegisterRow,
+// readmits is [statelog.ReanchorInputs.Readmits]: how the readmission of each node is judged that an answer from in can name
+// ([statelog.ReanchorInputs.Readmitted]), over one reading. ONE THAT CAN'T BE JUDGED ISN'T IN IT, and the command says why.
+func (s *stateLog) readmits(ctx context.Context, running *runningLog, in statelog.ReanchorInputs,
 	register registerRows) (map[string]error, error) {
 
 	out, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), []string{s.nodeID})
 	if err != nil {
 		return nil, err
 	}
-	var nodes []string
-	if out[s.nodeID] {
-		nodes = append(nodes, s.nodeID)
-	}
-	for _, row := range others {
-		if row.Evicted {
-			nodes = append(nodes, row.Node)
-		}
-	}
-	return s.readmitsOf(ctx, nodes, register.read, register.unread), nil
+	return s.readmitsOf(ctx, in.Readmitted(out[s.nodeID]), register.read, register.unread), nil
 }
 
 // readmitsOf judges the readmission of each of nodes by the rows of the register, as the gate does ([permitsReadmission]).

@@ -370,8 +370,8 @@ type ReanchorInputs struct {
 	ReadBy     ReadWitness
 	ReadUnread string
 
-	// Readmits is how a readmission of each evicted node is judged, this one's too, where it's evicted: nil where it's
-	// permitted ([PermitReadmission]). One it doesn't name couldn't be judged. FOR THE WORDS ALONE.
+	// Readmits is how a readmission of each of [ReanchorInputs.Readmitted] is judged: nil where it's permitted
+	// ([PermitReadmission]). One it doesn't name couldn't be judged. FOR THE WORDS ALONE.
 	Readmits map[string]error
 
 	// AsksEvicted is whether this node asks that although it stands evicted ([LostRead.Evicted]). FOR THE WORDS ALONE:

@@ -345,8 +345,8 @@ func (in ReanchorInputs) lostBeginning(evicts bool) error {
 		"among them. If a node that counts there is left, start it%s", never, lost, in.takesOver())
 	if evicts {
 		holds = fmt.Sprintf("holds an eviction of this node, and lost its first records%s, so nobody can tell "+
-			"whether who wrote it was evicted itself. If a node that counts there is left, start it%s. This "+
-			"node is readmitted there then (`crewlet retention readmit %s -confirm %s`)", lost, in.takesOver(), in.Node, in.Node)
+			"whether who wrote it was evicted itself. If a node that counts there is left, start it%s. %s",
+			lost, in.takesOver(), in.readmits(in.Node).afterwards())
 	}
 	if in.KeyedTo.IsZero() || in.Followed != nil {
 		holds += ". " + in.putBack() // an empty database, or an older copy
@@ -369,10 +369,16 @@ func (in ReanchorInputs) lostBeginning(evicts bool) error {
 const rowsAside = "stop this node, " + MoveAside + " and start it again. That database holds the rows of every log, so this gives up " +
 	"what only this node's rows hold of any of them, its usage days too: keep what you moved until this node serves every log again. " + AsksOnce
 
-// takesOver is how this node goes on with the rows of one that follows the log: by itself, or not over rows of a deleted one.
+// takesOver is how this node goes on with the rows of one that follows the log: by itself, or not over rows of a deleted one. WHAT THE
+// LOG LOST OF ITS OWN ROWS GOES WITH THAT UNASKED once an eviction or a reanchor gave them up, so it's named here. Where nobody did, the
+// node takes no snapshot without them, and its own answer asks.
 func (in ReanchorInputs) takesOver() string {
 	if !in.ofDeletedLog() {
-		return ", and let this one take its snapshot"
+		gives := ""
+		if in.OwnTail != nil && in.tailLost() && in.TailGivenUp.Made() {
+			gives = fmt.Sprintf(". That gives up %s, as was decided %s, unless that node's rows hold it too", in.OwnTail, in.TailGivenUp.said())
+		}
+		return ", and let this one take its snapshot" + gives
 	}
 	return ". To take its snapshot then, " + rowsAside
 }

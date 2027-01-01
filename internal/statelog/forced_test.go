@@ -2,10 +2,12 @@ package statelog_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -13,7 +15,8 @@ import (
 // of them, and the flag then lets it through. What an operator is told before they run it is that same refusal.
 //
 // Mutations: leave out any one of them beside another; answer with the first; word the status by a list of its own; leave what a log
-// lost at its beginning to the question that the flag skips, or the eviction of this node that it holds.
+// lost at its beginning to the question that the flag skips, or the eviction of this node that it holds; name what the snapshot gives
+// up nowhere, or where the node asks first, or where a trim took it.
 func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 	t.Parallel()
 	type part struct {
@@ -33,6 +36,32 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 		"another log, which still holds an eviction of this node": {is: func(in *statelog.ReanchorInputs) {
 			in.FirstSeq, in.Trimmed, in.Node, in.Unplaced = 50, true, "node-a", []string{"node-a"}
 		}, says: "holds an eviction of this node, and lost its first records (1 to 49)"},
+		"the same, which a peer has re-anchored since": {is: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Trimmed, in.Node, in.Unplaced, in.ReanchoredPeers = 50, true, "node-a", []string{"node-a"}, []string{"node-2"}
+			in.Readmits = map[string]error{"node-a": ownReadmission(0, 1, 50)}
+		}, says: "This node is readmitted there then (`crewlet retention readmit node-a -confirm node-a -force`, which needs the flag only " +
+			"until this node has that snapshot). "},
+		"the same, and no flag readmits this node before the snapshot": {is: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Trimmed, in.Node, in.Unplaced = 50, true, "node-a", []string{"node-a"}
+			in.Readmits = map[string]error{"node-a": ownReadmission(0, 0, 50)}
+		}, says: "This node is readmitted there then (`crewlet retention readmit node-a -confirm node-a`), and not before: node-a may not be " +
+			"readmitted: its last position in probe is 4"},
+		"the same, and this node is readmitted as it is": {is: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Trimmed, in.Node, in.Unplaced = 50, true, "node-a", []string{"node-a"}
+			in.Readmits = map[string]error{"node-a": nil}
+		}, says: "This node is readmitted there then (`crewlet retention readmit node-a -confirm node-a`). "},
+		"an older copy, whose eviction nobody can place, and what only it holds was given up": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 9_250)
+			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
+		}, says: "let this one take its snapshot. That gives up 3 records up to record 9250 of generation 1, as was decided when this " +
+			"node was evicted, unless that node's rows hold it too. This node is readmitted there then"},
+		"the same, and nobody gave that up, so the node asks before it takes one": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 9_250)
+		}, says: "let this one take its snapshot. This node is readmitted there then"},
+		"the same, and a trim took it, so every node that counts had it": {is: func(in *statelog.ReanchorInputs) {
+			olderCopyEvicted(in, 40)
+			in.TailGivenUp = statelog.RowsGivenUp{Evicted: true}
+		}, says: "let this one take its snapshot. This node is readmitted there then"},
 		"another log without its beginning, which two peers follow and one came up empty on": {is: func(in *statelog.ReanchorInputs) {
 			in.FirstSeq, in.Trimmed = 50, true
 			in.Peers = []statelog.PeerStanding{{Live: true, GivenUp: statelog.GivenUp{Node: "node-e", Seq: 60}},
@@ -109,6 +138,48 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 			if _, err = statelog.PermitReanchor(in, guard); err != nil {
 				t.Errorf("%s, doubts %04b: with the flag it says %v, want it to go on", name, set, err)
 			}
+		}
+	}
+}
+
+// olderCopyEvicted is in over an older copy of node-a's database that opens the next generation of a log without its beginning, which
+// holds an eviction of node-a that nobody can place. The log no longer holds the copy's last record, at tail.
+func olderCopyEvicted(in *statelog.ReanchorInputs, tail uint64) {
+	in.KeyedTo, in.LastSeq, in.FirstSeq = in.StreamCreatedAt, in.Position+500, 50
+	in.Node, in.Unplaced, in.Readmits = "node-a", []string{"node-a"}, map[string]error{"node-a": nil}
+	in.Followed = &statelog.Followed{Opener: statelog.Opener{Generation: 2, Seq: 9_200}, Writer: "node-a", Cursor: 5,
+		Lost: []statelog.ReanchoredRows{{Opened: 2, Held: statelog.HeldRecord{StreamCreatedAt: in.StreamCreatedAt, Generation: 1, Seq: 9_300}}}}
+	in.OwnTail = &statelog.LostRecord{Held: statelog.HeldRecord{StreamCreatedAt: in.StreamCreatedAt, Generation: 1, Seq: tail}, Records: 3}
+}
+
+// ownReadmission is how node-a's readmission is judged that had read to 4 in generation at, on a log that is at generation gen and
+// begins with first.
+func ownReadmission(at, gen uint32, first uint64) error {
+	_, err := statelog.PermitReadmission("node-a", []coord.NodePositions{{NodeID: "node-a", Domains: map[string]coord.DomainPosition{
+		"probe": {Generation: at, Seq: 4}}}}, []statelog.ReadmissionBound{{Domain: "probe", Generation: gen, First: first}}, false)
+	return err
+}
+
+// AN EVICTION THAT NOBODY CAN PLACE IS ONE OF THIS NODE ALL THE SAME: its rows say nothing of it, and the answer names its readmission.
+//
+// Mutations: go by the rows alone; take every other node for evicted.
+func TestTheReadmissionOfANodeWhoseEvictionNobodyPlacesIsJudged(t *testing.T) {
+	t.Parallel()
+	others := []statelog.RegisterRow{{Node: "node-b"}, {Node: "node-c", Evicted: true}}
+	for name, tc := range map[string]struct {
+		evicted  bool
+		unplaced []string
+		want     []string
+	}{
+		"it counts":                              {want: []string{"node-c"}},
+		"it's evicted":                           {evicted: true, want: []string{"node-a", "node-c"}},
+		"nobody can place its eviction":          {unplaced: []string{"node-a"}, want: []string{"node-a", "node-c"}},
+		"both":                                   {evicted: true, unplaced: []string{"node-a"}, want: []string{"node-a", "node-c"}},
+		"nobody can place that of somebody else": {unplaced: []string{"node-x"}, want: []string{"node-c"}},
+	} {
+		in := statelog.ReanchorInputs{Node: "node-a", Others: others, Unplaced: tc.unplaced}
+		if got := in.Readmitted(tc.evicted); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: judged are %q, want %q", name, got, tc.want)
 		}
 	}
 }
