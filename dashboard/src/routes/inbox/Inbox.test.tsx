@@ -2808,7 +2808,11 @@ describe("the pane", () => {
       expect(screen.queryByRole("button", { name: "Always allow" })).toBeNull();
       expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Review and allow once" }));
-      await screen.findByText(/sudo systemctl restart api/);
+      await waitFor(() =>
+        expect(document.querySelector(".exact-text")?.textContent).toContain(
+          "sudo systemctl restart api",
+        ),
+      );
       fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
       await waitFor(() => expect(sent.filter((s) => s.method === "POST")).toHaveLength(2));
       expect(confirmed).toBe(1);

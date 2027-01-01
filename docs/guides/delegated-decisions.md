@@ -245,6 +245,11 @@ and never rewrites it. A standard input that could not be read there whole,
 one past 4 KiB or with a character that nobody sees or a blank that is no
 space, isn't asked there: the agent is sent to `ssh_operate`.
 
+The dashboard draws both exactly: a number for each line, so one that wraps
+isn't taken for two; a mark for each blank and each tab; a line under what
+isn't ASCII, where many a letter looks like another; and a run of empty lines
+in one row that says how many.
+
 **Run it once** is an SSH approval: only an administrator or a person
 `integrations.ssh.approvers` or an `ssh_operate` rule's `escalate_to` names may
 choose it, signed in again within the step-up window. In the turn that answer

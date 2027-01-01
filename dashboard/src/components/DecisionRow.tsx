@@ -41,7 +41,7 @@
 
 import { firstLine } from "~/lib/format.ts";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CodeBlock, Disclosure, Stack, Text, useFitRows } from "@crewlethq/ui";
+import { Disclosure, Stack, Text, useFitRows } from "@crewlethq/ui";
 import { HeldCallButtons } from "./HeldCallButtons.tsx";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import type { AgentAvatar } from "~/lib/avatar.ts";
@@ -74,6 +74,7 @@ import { RunQuestionLine } from "./RunQuestion.tsx";
 import { Said } from "./Said.tsx";
 import { CHECKED_WORDS, renderQuoted } from "~/lib/markdown.ts";
 import { EscalationNote, ReleaseRequestFacts } from "./Delegation.tsx";
+import { ExactArguments } from "./ExactText.tsx";
 import { delegationEscalated, releaseRequestOf } from "~/lib/delegation.ts";
 import { heldCallNamed, heldCallTitle, type HeldCallSubject } from "~/lib/heldCall.ts";
 import type { DelegatedAct, HeldDelegation } from "~/contract/delegated.ts";
@@ -798,7 +799,7 @@ export function HeldCallRow({
               {request ? (
                 <ReleaseRequestFacts request={request} />
               ) : (
-                <CodeBlock language="json" code={JSON.stringify(call.args, null, 2)} />
+                <ExactArguments args={call.args} />
               )}
             </div>
           )}

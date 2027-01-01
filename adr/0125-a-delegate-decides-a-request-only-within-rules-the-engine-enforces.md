@@ -52,6 +52,7 @@
   - `internal/agent/builtin.TestWhatADecisionCannotShowWholeIsNotAskedOnTheItem`
   - `internal/unseen.TestATextThatConcealsSomethingIsKnown`
   - `internal/worklet.TestAQuestionThatCarriesAnActIsNeverRewritten`
+  - the dashboard's `src/components/ExactText.layout.test.tsx` (a command that says something else looks different)
 - **Measured:** in one company over a month, the person answering one agent's requests took its recommendation on 90 of 95, and another agent's on 31 of 32 (the advisor's `approval.rubber_stamp`). Each was a merge, a deploy or a server command waiting in the Inbox.
 - **Tag-status:** unreleased
 
@@ -139,13 +140,14 @@ stdin). **What is approved is what is shown**, so the decision quotes both
 whole: a stdin longer than a command may be (4 KiB), or one with a character
 that nobody sees or a blank that is no space (`unseen.ConcealsInCode`, a
 command's own rule), is not asked there, and the agent is sent to
-`ssh_operate`, whose approver reads the whole call. An ask that carries an act
-is never rewritten, not by its author either: it is withdrawn and asked again.
-Choosing its approving option is an SSH approval, admitted only for an
-administrator or a named approver within the step-up window. The seat's
-`ssh_operate` call in the turn that answer starts runs without a second prompt
-where it matches the act byte for byte, once per decision; any difference asks
-as before.
+`ssh_operate`, whose approver reads the whole call. The dashboard draws what is
+approved with a number at each line and a mark at each blank, so one command
+isn't taken for another (`ExactText.tsx`). An ask that carries an act is never
+rewritten, not by its author either: it is withdrawn and asked again. Choosing
+its approving option is an SSH approval, admitted only for an administrator or
+a named approver within the step-up window. The seat's `ssh_operate` call in
+the turn that answer starts runs without a second prompt where it matches the
+act byte for byte, once per decision; any difference asks as before.
 
 **Amended: a rule names the checks where the code host enforces none.** At some
 code hosts a repository's plan protects no branch, so nothing there requires a

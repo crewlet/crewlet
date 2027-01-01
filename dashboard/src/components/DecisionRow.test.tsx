@@ -19,6 +19,7 @@ import { afterMicrotasks } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { buildPageView } from "~/app/assistant/view.ts";
 import { DecisionRow, HeldCallRow, heldCallOf } from "./DecisionRow.tsx";
+import { HeldCommand } from "./HeldCommand.tsx";
 import { AnswerRunButton } from "./answers.tsx";
 
 const answerHeldCall = vi.fn<(id: string, answer: string) => Promise<McpApprovalAnswer>>();
@@ -203,6 +204,25 @@ test("what the call would send is shown only where the row carries it", async ()
   await mount(heldRun());
   const row = screen.getByRole("listitem");
   expect(within(row).getByText("Arguments")).toBeTruthy();
+});
+
+// A CALL IS ANSWERED BY WHAT ITS ROW OR ITS PANE SHOWS, so both draw exactly what
+// the tool is handed (`ExactText.tsx`). Mutation: draw either as any other text,
+// and a sign that nobody sees is drawn as nothing.
+test("what a call would send is drawn exactly, in its row and in its pane", async () => {
+  const exact = () =>
+    [...document.querySelectorAll(".exact-text")].map((text) => [
+      text.textContent,
+      ...[...text.querySelectorAll<HTMLElement>("[data-says]")].map((mark) => mark.dataset.says),
+    ]);
+  await mount(heldRun({ held_arguments: { note: "close\u{200b}d" } }));
+  expect(exact()).toEqual([['{\n  "note": "close\u{200b}d"\n}', "\\u200b"]]);
+  cleanup();
+  render(<HeldCommand held={{ command: "sh\u{a0}-s", stdin: "echo one\n\u{202e}echo two\n" }} />);
+  expect(exact()).toEqual([
+    ["sh\u{a0}-s", "\\u00a0"],
+    ["echo one\n\u{202e}echo two\n", "\\u202e"],
+  ]);
 });
 
 // ONE BUTTON LANGUAGE ON EVERY DECISION ROW: the first answer filled, every
