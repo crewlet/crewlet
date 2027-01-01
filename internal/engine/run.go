@@ -2649,6 +2649,12 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.Beside == nil {
 		d.Beside = e.beside
 	}
+	if d.AwaitRuns == nil {
+		d.AwaitRuns = e.awaitRuns
+	}
+	if d.RunsRead == nil {
+		d.RunsRead = e.runsRead
+	}
 	if d.Room == nil {
 		d.Room = e.takeRoom
 	}

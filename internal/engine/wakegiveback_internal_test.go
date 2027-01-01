@@ -1023,6 +1023,13 @@ func TestACopyTakenAndNotPublishedYetHoldsItsDelivery(t *testing.T) {
 			if got.Outcome != queue.OutcomeDefer || got.Cause != queue.DeferExecutorHolds {
 				t.Fatalf("the dispatch answered %+v; want it deferred until the ending says", got)
 			}
+			// WHERE THE SEAT'S MAIL CAN WAIT IT DOES, and spends no delivery.
+			d.AwaitRuns = func(context.Context, string, error) bool { return true }
+			if got = d.dispatch(ctx, "swe", []*events.Event{asked}, &holding{events: []*events.Event{asked}}); got.Outcome !=
+				queue.OutcomeAside || got.Key != sandbox.UnreadKey {
+				t.Fatalf("the dispatch answered %+v; want it waiting for what the ending says", got)
+			}
+			d.AwaitRuns = nil
 			if givesUp {
 				// ITS ENDING DONE WITH NOTHING PUBLISHED, the record goes.
 				d.Dropped = goneRun{r.runs}
