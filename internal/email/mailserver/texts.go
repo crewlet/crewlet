@@ -28,11 +28,17 @@ const (
 	staysFree = 1 << 30
 )
 
+// halves is how much of the disk those of one address may take, and of each block around it
+// ([email.Network]), in halves of what one network may: 25 MiB, 50, 100, and 150 for all that one hoster has of
+// IPv6, which is half of the whole. Why each has a bound says the door (internal/email/door). AN ADDRESS THAT IT
+// KNOWS COUNTS AS A NETWORK OF ITS OWN ([email.Network.Alone]), so two of the longest from there find room.
+var halves = [len(email.Network{})]int64{1, 2, 4, 6}
+
 // ErrNoRoom is an email for which there is no place on the disk now. The error says why.
 var ErrNoRoom = errors.New("mailserver: there is no room for another email at the moment")
 
-// Keep puts the text of an email that client brings into a file in [Options].Folder. IT HAS NO
-// NAME there, so it is gone once whoever gets it has closed it, and with the engine, whatever
+// Keep puts the text of an email that somebody brings into a file in [Options].Folder, and counts it as from
+// says. IT HAS NO NAME there, so it is gone once whoever gets it has closed it, and with the engine, whatever
 // ends that.
 //
 // Its room is counted as it comes, so that whoever sends slowly takes no more than he has
@@ -40,13 +46,13 @@ var ErrNoRoom = errors.New("mailserver: there is no room for another email at th
 // ([texts.fits]), the error is [ErrNoRoom], and nothing more of message is read. Any error of
 // message's but [io.EOF] itself is this one's too, so a file always is a whole text. A Read that
 // waits has to end with ctx.
-func (s *Server) Keep(ctx context.Context, client netip.Addr, message io.Reader) (*os.File, error) {
+func (s *Server) Keep(ctx context.Context, from email.Network, message io.Reader) (*os.File, error) {
 	ctx, leave, err := s.enter(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer leave()
-	t, err := s.texts.begin(email.NetworkOf(client))
+	t, err := s.texts.begin(from)
 	if err == nil {
 		if err = s.texts.finish(t, t.take(ctx, message)); err != nil {
 			_ = t.file.Close()
@@ -134,13 +140,13 @@ func (all *texts) finish(t *text, err error) error {
 	all.mu.Lock()
 	defer all.mu.Unlock()
 	if t.done = true; t.gone {
-		return fmt.Errorf("%w: it gave way to one from a network that takes less", ErrNoRoom)
+		return fmt.Errorf("%w: it gave way to one from where less is taken", ErrNoRoom)
 	}
 	return err
 }
 
-// room is nil where there is some for one more from a network, or would be: nobody gives way to
-// one that has not come yet.
+// room is nil where there is some for one more from there, or would be: nobody gives way to one
+// that has not come yet.
 func (all *texts) room(from email.Network) error {
 	disk, err := all.disk()
 	if err != nil {
@@ -193,9 +199,9 @@ func (all *texts) grow(t *text, more int64) error {
 // fits is which texts give way where one takes so many bytes more, on a disk that has so many
 // for them all.
 //
-// WHERE NO ROOM IS LEFT THE NETWORK THAT TAKES THE MOST GIVES WAY to one that would still take less:
-// its oldest text first, and none that is there whole. Six networks could else keep everybody's
-// email out, since a text has no place at the check before it is whole (internal/email/door), and
+// WHERE NO ROOM IS LEFT THE ADDRESS OR BLOCK THAT TAKES THE MOST OF WHAT IT MAY GIVES WAY to one that would
+// still take less: its oldest text first, and none that is there whole. Six networks could else keep
+// everybody's email out, since a text has no place at the check before it is whole (internal/email/door), and
 // whoever sends one slowly has half an hour for it.
 func (all *texts) fits(t *text, more, disk int64) (give []*text, err error) {
 	if t.size+more > mailread.MaxMessage {
@@ -204,15 +210,25 @@ func (all *texts) fits(t *text, more, disk int64) (give []*text, err error) {
 	// Whoever closes a file says so to nobody else.
 	all.kept = slices.DeleteFunc(all.kept, func(one *text) bool { _, closed := one.file.Stat(); return closed != nil })
 	left, of := all.most, map[netip.Prefix]int64{}
-	for _, one := range all.kept {
-		left -= one.size
-		for part := range one.from.Parts() {
-			of[part] += one.size
+	count := func(from email.Network, more int64) {
+		for _, block := range from {
+			if block.IsValid() {
+				of[block] += more
+			}
 		}
 	}
-	for part, share := range t.from.Parts() {
-		if of[part] += more; of[part] > int64(share)*all.each {
-			return nil, fmt.Errorf("%w: those from one network may take %d MiB of the disk", ErrNoRoom, all.each>>20)
+	for _, one := range all.kept {
+		left -= one.size
+		count(one.from, one.size)
+	}
+	count(t.from, more)
+	for i, block := range t.from {
+		if may := halves[i] * all.each / 2; of[block] > may {
+			whose := "one address"
+			if !block.IsSingleIP() {
+				whose = fmt.Sprintf("one /%d", block.Bits())
+			}
+			return nil, fmt.Errorf("%w: those from %s may take %d MiB of the disk", ErrNoRoom, whose, may>>20)
 		}
 	}
 	full := fmt.Errorf("%w: all of them together may take %d MiB of the disk", ErrNoRoom, all.most>>20)
@@ -220,8 +236,8 @@ func (all *texts) fits(t *text, more, disk int64) (give []*text, err error) {
 		left, full = disk, all.lacksDisk()
 	}
 	takes := func(from email.Network) (most int64) {
-		for part, share := range from.Parts() {
-			most = max(most, of[part]/int64(share))
+		for i, block := range from {
+			most = max(most, of[block]/halves[i])
 		}
 		return most
 	}
@@ -237,9 +253,7 @@ func (all *texts) fits(t *text, more, disk int64) (give []*text, err error) {
 			return nil, full
 		}
 		give, left = append(give, next), left+next.size
-		for part := range next.from.Parts() {
-			of[part] -= next.size
-		}
+		count(next.from, -next.size)
 	}
 	return give, nil
 }

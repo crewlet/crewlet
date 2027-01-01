@@ -489,10 +489,7 @@ func unhelped(t *testing.T) (launch func(before func(string) string) error, file
 
 // asksOfFolders reports whether cmd is an unhelped start's question of the folders its
 // file lists, which it asks once it has read the file ([copilotTrustsLeft]).
-func asksOfFolders(cmd string) bool {
-	script, ok := strings.CutPrefix(cmd, ". ")
-	return ok && strings.Contains(readAt(strings.Trim(script, "'")), "printf 'shared")
-}
+func asksOfFolders(cmd string) bool { return strings.Contains(cmd, "printf 'shared") }
 
 // A START THAT STALLED UNDER THE FILE'S LOCK WRITES NOTHING ONCE ANOTHER RUN HAS IT:
 // it looks for its own lock right before its write, leaves that run's, and decides

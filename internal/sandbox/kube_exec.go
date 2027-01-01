@@ -91,13 +91,13 @@ func (b *kubeBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecR
 	// Its input follows the script's line on the exec's stdin, as a write's
 	// content does, held so the exec's stream reads none of it once Exec has
 	// returned ([heldReader]); none is /dev/null, never the frame's stdin.
-	body, input, held := "exec /bin/sh -c "+shellword.Quote(cmd)+" </dev/null", io.Reader(nil), (*heldReader)(nil)
+	input, held := io.Reader(nil), (*heldReader)(nil)
 	if opts.Stdin != nil {
 		held = &heldReader{r: opts.Stdin}
 		defer held.release()
-		body, input = "exec /bin/sh -c "+shellword.Quote(cmd), held
+		input = held
 	}
-	script, err := b.script(body, opts)
+	script, err := b.script(framedRun(cmd, shellword.Quote(cmd), input != nil), opts)
 	if err != nil {
 		return ExecResult{}, err
 	}

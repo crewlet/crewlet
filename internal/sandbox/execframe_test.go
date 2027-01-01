@@ -114,6 +114,49 @@ func TestEveryShellHandsACommandItsEnvironmentAndInputExactly(t *testing.T) {
 	}
 }
 
+// EVERY SHELL RUNS A COMMAND NO ARGUMENT HOLDS as one handed it would: its quotes and
+// here-documents its own, one that ends it too, its environment and its input beside it,
+// /dev/null where it has none, its last command's exit the shell's.
+//
+// Mutations, each red: hand it to a shell of its own; write it into the frame unquoted;
+// leave it the frame's stdin; end on [frameEnd]'s exit.
+func TestEveryShellRunsACommandNoArgumentHolds(t *testing.T) {
+	t.Parallel()
+	script, err := exports(map[string]string{"A": "a value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := "# " + strings.Repeat("h", argMaxBytes) + "\n" +
+		`said() { printf '%s|' "$1" "it's"; }; said "$A"; [ ! -c /dev/stdin ] || printf 'null|'` +
+		"\ncat <<'E'\n$A \\n\nE\ncat; (cat; exit 3) <<'E'\nits last\nE"
+	for name, shell := range boxShells(t, everyShell...) {
+		for form, input := range map[string]string{"without input": "", "with input": "its input\n"} {
+			null := map[string]string{"": "null|"}[input]
+			t.Run(name+" "+form, func(t *testing.T) {
+				t.Parallel()
+				var in io.Reader
+				if input != "" {
+					in = strings.NewReader(input)
+				}
+				frame, stdin, err := framed(script+framedRun(long, "", in != nil), in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cmd := shell(t.Context(), "-c", frame)
+				cmd.Stdin = stdin
+				out, err := cmd.Output()
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+					t.Errorf("a command whose last one exits 3 ended with %v", err)
+				}
+				if want := "a value|it's|" + null + "$A \\n\n" + input + "its last\n"; string(out) != want {
+					t.Errorf("a command of %d bytes said %.300q, want %q", len(long), out, want)
+				}
+			})
+		}
+	}
+}
+
 // A SCRIPT CUT OFF RUNS NOTHING OF ITS COMMAND, wherever it is cut: an exec whose
 // connection dies would otherwise run a command with half an environment.
 //

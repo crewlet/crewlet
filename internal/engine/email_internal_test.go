@@ -48,7 +48,6 @@ roles:
 // is no reason not to.
 func emailCompany(t *testing.T, doc string) *Company {
 	t.Helper()
-	config.RunEmailInTests()
 	cfg, err := config.ParseCompanyDocument([]byte(doc))
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
@@ -436,7 +435,7 @@ func TestACompanyWithoutEmailStartsNothingOfIt(t *testing.T) {
 		if runs, _, _ := always.since(); runs != 11 {
 			t.Errorf("what needs nothing ran %d times in ten minutes, want at the start and every minute", runs)
 		}
-		if got := statusRecordOf(t, e).Mail; got == nil || got.Carries != emailCarries() || got.State != coord.MailOff ||
+		if got := statusRecordOf(t, e).Mail; got == nil || got.Carries != emailCarries || got.State != coord.MailOff ||
 			!got.Since.IsZero() || len(got.Tests) > 0 {
 			t.Errorf("the node's record says %+v of email, want that it is off and what the build carries", got)
 		}
@@ -617,7 +616,6 @@ func TestAnAppliedRevisionTurnsEmailOnAtOnce(t *testing.T) {
 		e.email.workers = []emailWorker{w}
 		e.startEmail(t.Context())
 		defer e.stopEmail()
-		config.RunEmailInTests()
 		next, err := NewCompany(parseCompany(t, emailDoc))
 		if err != nil {
 			t.Fatal(err)
@@ -1160,7 +1158,6 @@ func TestWhatNeedsAnOpenDoorEndsWithEmail(t *testing.T) {
 // teardown, or raise a stop that doesn't decode.
 func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	dir := t.TempDir()
 	runs := func(model string) string {
 		return fmt.Sprintf("%s, state_dir: %s, overrides: {binary: %s}}", model, dir, filepath.Join(dir, "no-such-program"))

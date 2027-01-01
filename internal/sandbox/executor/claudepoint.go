@@ -189,28 +189,17 @@ func claudePointSettings(ctx context.Context, box sandbox.Sandbox, paths Paths,
 		seats[f.Path] = f.Content
 	}
 	home, work := map[string]json.RawMessage{}, map[string]json.RawMessage{}
-	claudeSettingsOver(home, claudesettings.Members(json.RawMessage(seats[claudeSettingsStored])))
+	settingsOver(home, claudesettings.Members(json.RawMessage(seats[claudeSettingsStored])))
 	for _, at := range []string{claudeWorkSettingsStored, claudeWorkLocalSettingsStored} { // the lower first
 		stands, err := box.ReadFile(ctx, path.Join(paths.Home, at))
 		if err != nil {
 			return nil, fmt.Errorf("executor: reading the settings a Claude Code run starts beside: %w", err)
 		}
-		claudeSettingsOver(work, claudesettings.Members(stands))
-		claudeSettingsOver(work, claudesettings.Members(json.RawMessage(seats[at])))
+		settingsOver(work, claudesettings.Members(stands))
+		settingsOver(work, claudesettings.Members(json.RawMessage(seats[at])))
 	}
 	return map[string]map[string]json.RawMessage{
 		path.Base(claudeWorkSettingsStored): home, path.Base(claudeWorkLocalSettingsStored): work}, nil
-}
-
-// claudeSettingsOver puts each of over in its place in under, an object's members in the object's.
-func claudeSettingsOver(under, over map[string]json.RawMessage) {
-	for name, raw := range over {
-		if was, is := claudesettings.Members(under[name]), claudesettings.Members(raw); was != nil && is != nil {
-			claudeSettingsOver(was, is)
-			raw, _ = json.Marshal(was) // of values each of which was read as JSON
-		}
-		under[name] = raw
-	}
 }
 
 // claudePointScript is the question: the harness started as a launch starts it

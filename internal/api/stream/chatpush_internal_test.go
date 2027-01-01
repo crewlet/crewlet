@@ -789,9 +789,17 @@ func TestAReadStateReachesOnlyItsOwnPersonsSockets(t *testing.T) {
 	})
 	h.Start(t.Context())
 	t.Cleanup(h.Stop)
-	h.AttachSockets()
+	// JOINED BEFORE THE WATCH BEGINS, whose first answer names neither: the
+	// state each is sent at its marker says that the watch hears from here on.
 	mine := watcherFor(t, h, chatPerson("alice"))
 	other := watcherFor(t, h, chatPerson("bob"))
+	h.AttachSockets()
+	for who, client := range map[string]*Client{"alice": mine, "bob": other} {
+		got := dataAs[ChatRead](t, nextFrame(t, client, KindChatCursorMoved))
+		if got.Handle != who || got.Revision != 0 || !got.Replaces {
+			t.Fatalf("%s, with no record yet, was sent %+v as the watch began", who, got)
+		}
+	}
 
 	written, err := fleet.AdvanceChatRead(t.Context(), "alice", coord.ChatReadDelta{
 		Cursors: map[string]int64{publicRoom: 7}, At: chatClock,
@@ -799,10 +807,10 @@ func TestAReadStateReachesOnlyItsOwnPersonsSockets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pushed := dataAs[coord.PersonChatRead](t, nextFrame(t, mine, KindChatCursorMoved))
+	pushed := dataAs[ChatRead](t, nextFrame(t, mine, KindChatCursorMoved))
 	if pushed.Handle != "alice" || pushed.Cursors[publicRoom] != 7 ||
-		pushed.Revision != written.Revision {
-		t.Errorf("the push is %+v, want alice's state at revision %d", pushed,
+		pushed.Revision != written.Revision || pushed.Replaces {
+		t.Errorf("the push is %+v, want alice's state at revision %d, which orders it", pushed,
 			written.Revision)
 	}
 	// AND NOT BOB'S: a write of his own, after hers, is what he hears first.
@@ -811,17 +819,15 @@ func TestAReadStateReachesOnlyItsOwnPersonsSockets(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := dataAs[coord.PersonChatRead](t, nextFrame(t, other, KindChatCursorMoved)); got.Handle != "bob" {
+	if got := dataAs[ChatRead](t, nextFrame(t, other, KindChatCursorMoved)); got.Handle != "bob" {
 		t.Errorf("bob's socket was handed %s's read state", got.Handle)
 	}
 }
 
-// AND WHAT IS PUSHED IS THE PERSON'S OWN STATE, NEWER THAN WHAT WAS: never the
-// reconcile's absence stamp, which is the sweep's machinery; nothing for a
-// forgotten record, whose seat left the company and whose sockets closed with
-// it; and nothing again for a record a watch begun again re-delivers at a
-// revision already pushed.
-func TestAPushedReadStateIsThePersonsOwnAndOnlyWhenItMoved(t *testing.T) {
+// AND WHAT IS PUSHED IS THE PERSON'S OWN STATE: never the reconcile's absence
+// stamp, which is the sweep's machinery, and nothing for a forgotten record,
+// whose seat left the company and whose sockets closed with it.
+func TestAPushedReadStateIsThePersonsOwn(t *testing.T) {
 	t.Parallel()
 	h := hubOver(t, twoRooms())
 	client := watcherFor(t, h, chatPerson("alice"))
@@ -829,7 +835,7 @@ func TestAPushedReadStateIsThePersonsOwnAndOnlyWhenItMoved(t *testing.T) {
 		Revision: 5, Absence: coord.Absence[coord.InChatReads]{Absent: true,
 			Since: coord.StoredOn[coord.InChatReads](chatClock)}}
 
-	h.pushRead(coord.ChatReadUpdate{Handle: "alice", State: &stamped})
+	h.pushRead(coord.ChatReadUpdate{Handle: "alice", State: &stamped}, false)
 	frames := drainClient(client)
 	if len(frames) != 1 {
 		t.Fatalf("the update pushed %d frames", len(frames))
@@ -842,32 +848,9 @@ func TestAPushedReadStateIsThePersonsOwnAndOnlyWhenItMoved(t *testing.T) {
 		t.Errorf("the push carries the reconcile's stamp: %v", raw["data"])
 	}
 
-	h.pushRead(coord.ChatReadUpdate{Handle: "alice", State: &stamped})
-	older := stamped
-	older.Revision = 4
-	h.pushRead(coord.ChatReadUpdate{Handle: "alice", State: &older})
-	if got := chatKinds(client); len(got) != 0 {
-		t.Errorf("a revision already pushed was pushed again: %v", got)
-	}
-	h.pushRead(coord.ChatReadUpdate{Handle: "alice", State: nil})
+	h.pushRead(coord.ChatReadUpdate{Handle: "alice", State: nil}, false)
 	if got := chatKinds(client); len(got) != 0 {
 		t.Errorf("a forgotten record pushed %v", got)
-	}
-	// AND IT IS FORGOTTEN HERE TOO: the revisions are kept per seat, and a
-	// seat the company lost would otherwise be a row this hub holds for the
-	// life of the process.
-	h.mu.Lock()
-	_, held := h.pushed["alice"]
-	h.mu.Unlock()
-	if held {
-		t.Error("a forgotten record's revision is still held")
-	}
-	// AND A RECORD WRITTEN AGAIN AFTER IT WAS FORGOTTEN is pushed: its
-	// revision is past every one the old record ever had.
-	again := coord.ChatReadState{Revision: 9}
-	h.pushRead(coord.ChatReadUpdate{Handle: "alice", State: &again})
-	if got := chatKinds(client); !slices.Equal(got, []Kind{KindChatCursorMoved}) {
-		t.Errorf("a record written again pushed %v", got)
 	}
 }
 
@@ -891,6 +874,23 @@ func (c *countingReads) WatchChatReads(ctx context.Context) (<-chan coord.ChatRe
 	default:
 	}
 	return open, nil
+}
+
+// deliver hands updates to the watch the hub holds, in order, and returns once
+// the hub took each.
+func (c *countingReads) deliver(t *testing.T, updates ...coord.ChatReadUpdate) {
+	t.Helper()
+	c.mu.Lock()
+	open := c.open
+	c.mu.Unlock()
+	taken := make(chan struct{})
+	go func() {
+		defer close(taken)
+		for _, u := range updates {
+			open <- u
+		}
+	}()
+	waitFor(t, taken, "the hub taking what its watch was handed")
 }
 
 // end closes the watch the hub holds, as a store does when its watch fails.
@@ -936,6 +936,114 @@ func TestTheReadWatchRunsWhereSocketsAreServedAndIsBegunAgain(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() { h.Stop(); close(stopped) }()
 	waitFor(t, stopped, "the hub stopping while its read watch was open")
+}
+
+// readOf is a seat's record as a watch delivers it: read through seq in the
+// public room, written at revision.
+func readOf(seat string, seq int64, revision uint64) coord.ChatReadUpdate {
+	return coord.ChatReadUpdate{Handle: seat, State: &coord.ChatReadState{
+		Cursors: map[string]int64{publicRoom: seq}, Revision: revision,
+	}}
+}
+
+// sentRead is what a case compares of a read state a socket was sent.
+type sentRead struct {
+	seat     string
+	seq      int64
+	revision uint64
+	replaces bool
+}
+
+// nextRead is the next read state client is sent.
+func nextRead(t *testing.T, client *Client) sentRead {
+	t.Helper()
+	got := dataAs[ChatRead](t, nextFrame(t, client, KindChatCursorMoved))
+	return sentRead{got.Handle, got.Cursors[publicRoom], got.Revision, got.Replaces}
+}
+
+// WHAT THE STORE HOLDS AS A WATCH BEGINS TAKES THE PLACE OF WHAT A TAB HOLDS,
+// WHATEVER THE TWO REVISIONS, and the revision orders what the watch delivers
+// after it.
+//
+// A store put back from an older copy goes on below the revisions the tabs
+// hold, and every watch of it is begun again: sent like any other, each of its
+// states would be late to a tab that was open meanwhile, for as long as the
+// store took to pass them.
+//
+// Mutation: send the first answer's states unmarked, or mark what follows it.
+func TestAWatchsFirstAnswerReplacesWhatATabHolds(t *testing.T) {
+	t.Parallel()
+	reads := &countingReads{asked: make(chan struct{}, 4)}
+	h := NewChatHub(ChatHubOptions{Reads: reads})
+	h.Start(t.Context())
+	t.Cleanup(h.Stop)
+	tab := watcherFor(t, h, chatPerson("alice"))
+	h.AttachSockets()
+
+	waitFor(t, reads.asked, "the watch once sockets were served")
+	reads.deliver(t, readOf("alice", 9, 500), coord.ChatReadUpdate{Current: true},
+		readOf("alice", 10, 501))
+	reads.end()
+	waitFor(t, reads.asked, "the watch begun again after it ended")
+	reads.deliver(t, readOf("alice", 4, 50), coord.ChatReadUpdate{Current: true},
+		readOf("alice", 5, 51))
+
+	for _, want := range []sentRead{
+		{"alice", 9, 500, true}, {"alice", 10, 501, false},
+		{"alice", 4, 50, true}, {"alice", 5, 51, false},
+	} {
+		if got := nextRead(t, tab); got != want {
+			t.Fatalf("the tab was sent %+v, want %+v", got, want)
+		}
+	}
+}
+
+// A SEAT THAT A WATCH'S FIRST ANSWER DOES NOT NAME HAS NO RECORD, and its tabs
+// are told so: a store put back from an older copy may lack a record they were
+// sent, and a tab told nothing keeps marks, mutes and a do-not-disturb that
+// nobody holds any more.
+//
+// Mutation: send nothing at the marker, or an empty state to a seat it named.
+func TestASeatTheFirstAnswerDoesNotNameIsSentAnEmptyState(t *testing.T) {
+	t.Parallel()
+	reads := &countingReads{asked: make(chan struct{}, 4)}
+	h := NewChatHub(ChatHubOptions{Reads: reads})
+	h.Start(t.Context())
+	t.Cleanup(h.Stop)
+	tab, second := watcherFor(t, h, chatPerson("alice")), watcherFor(t, h, chatPerson("alice"))
+	bob := watcherFor(t, h, chatPerson("bob"))
+	h.AttachSockets()
+
+	waitFor(t, reads.asked, "the watch once sockets were served")
+	reads.deliver(t, readOf("alice", 9, 500), readOf("bob", 3, 480),
+		coord.ChatReadUpdate{Current: true})
+	reads.end()
+	waitFor(t, reads.asked, "the watch begun again after it ended")
+	// THE OLDER COPY HOLDS NOTHING OF ALICE'S. What she writes after it is what
+	// each tab hears next, so nothing more was sent for the one empty state.
+	reads.deliver(t, readOf("bob", 3, 40), coord.ChatReadUpdate{Current: true},
+		readOf("alice", 2, 41), readOf("bob", 4, 42))
+
+	for name, heard := range map[string]struct {
+		client *Client
+		want   []sentRead
+	}{
+		"alice's tab": {tab, []sentRead{
+			{"alice", 9, 500, true}, {"alice", 0, 0, true}, {"alice", 2, 41, false},
+		}},
+		"alice's second tab": {second, []sentRead{
+			{"alice", 9, 500, true}, {"alice", 0, 0, true}, {"alice", 2, 41, false},
+		}},
+		"bob's tab": {bob, []sentRead{
+			{"bob", 3, 480, true}, {"bob", 3, 40, true}, {"bob", 4, 42, false},
+		}},
+	} {
+		for _, want := range heard.want {
+			if got := nextRead(t, heard.client); got != want {
+				t.Fatalf("%s was sent %+v, want %+v", name, got, want)
+			}
+		}
+	}
 }
 
 // waitFor fails the case unless ch yields within a bound.

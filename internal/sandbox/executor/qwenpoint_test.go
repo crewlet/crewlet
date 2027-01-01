@@ -247,11 +247,13 @@ func TestAQwenPointIsMarkedWhereABoxSettingMovesIt(t *testing.T) {
 // THE QUESTION IS ASKED AS THE RUN WILL START AND CHANGES NOTHING: on the
 // launch's model and sign-in, under the variables the run is started with, its
 // endpoint the entry's; in safe mode, unrecorded, unscheduled and with no
-// statistics sent, naming no identity file, which the run writes only later; in
-// a new session of the working directory; and no message is sent.
+// statistics sent, naming no identity file and not the run's settings, which the
+// run writes only later, but settings of its own; in a new session of the working
+// directory; and no message is sent.
 //
 // Mutation: drop a flag or a variable, ask on a model or an endpoint of the
-// engine's own, or send a prompt, and it goes red.
+// engine's own, under the settings a job before left, or send a prompt, and it
+// goes red.
 func TestTheQwenPointIsAskedAsTheRunStarts(t *testing.T) {
 	t.Parallel()
 	for signIn, env := range map[string]map[string]string{
@@ -275,11 +277,17 @@ func TestTheQwenPointIsAskedAsTheRunStarts(t *testing.T) {
 			endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 		}
 		for _, want := range []string{"QWEN_USAGE_STATISTICS_ENABLED=false", "QWEN_CODE_DISABLE_CRON=1",
-			"QWEN_SYSTEM_IDENTITY_MD=false", "OPENAI_MODEL=a model", "OPENAI_BASE_URL=" + endpoint,
-			"QWEN_CODE_SYSTEM_SETTINGS_PATH=" + executor.PathsFor(box).QwenSettings()} {
+			"QWEN_SYSTEM_IDENTITY_MD=false", "OPENAI_MODEL=a model", "OPENAI_BASE_URL=" + endpoint} {
 			if !slices.Contains(started, want) {
 				t.Errorf("%s: the question's Qwen Code was started without %s", signIn, want)
 			}
+		}
+		const settings = "QWEN_CODE_SYSTEM_SETTINGS_PATH="
+		at := slices.IndexFunc(started, func(kv string) bool { return strings.HasPrefix(kv, settings) })
+		if at < 0 || started[at] == settings+executor.PathsFor(box).QwenSettings() {
+			t.Errorf("%s: the question's Qwen Code was started under no settings of its own", signIn)
+		} else if own := boxFile(t, box, strings.TrimPrefix(started[at], settings)); !strings.Contains(own, "folderTrust") {
+			t.Errorf("%s: the question's settings are\n%s\nwant them to leave trust off", signIn, own)
 		}
 		for _, name := range []string{"QWEN_HOME=", "QWEN_CODE_SAFE_MODE=", "QWEN_CODE_MODELS_DEV="} {
 			if slices.ContainsFunc(started, func(kv string) bool { return strings.HasPrefix(kv, name) }) {

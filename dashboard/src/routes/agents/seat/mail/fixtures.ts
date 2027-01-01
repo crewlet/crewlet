@@ -97,6 +97,7 @@ export const TALK: EmailRow[] = [
     answers: id(1),
     subject: "Re: Invoice 2231",
     at: "2026-12-28T10:12:00Z",
+    encryption: "to_server",
   }),
   email({ state: "answered" }),
 ];
@@ -111,6 +112,7 @@ export const LIST: EmailRow[] = [
     party: JANE,
     subject: "Re: Numbers for Friday",
     at: "2026-12-28T09:40:00Z",
+    encryption: "none",
   }),
   email({
     id: id(11),

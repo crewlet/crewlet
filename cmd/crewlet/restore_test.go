@@ -80,6 +80,11 @@ func TestRestoreNeedsTheBackupDirectory(t *testing.T) {
 			t.Errorf("restore %v = %v, want it refused, naming -list", args, err)
 		}
 	}
+	for _, args := range [][]string{{"-from", "/var/backups/one"}, {"-list"}, {"-node", "node-a"}, {"-dry-run"}, {"-force"}, {"-rename-node"}} {
+		if _, _, err := cli(t, append([]string{"restore", cfg, "-serve"}, args...)...); err == nil || !strings.Contains(err.Error(), "-serve goes with nothing else") {
+			t.Errorf("restore -serve %v = %v, want it refused, naming -serve", args, err)
+		}
+	}
 	if _, _, err := cli(t, "restore", cfg, "-list"); !errors.Is(err, engine.ErrNoCopy) ||
 		!strings.Contains(err.Error(), "backup.offsite.s3") {
 		t.Errorf("restore -list on a node with no bucket = %v, want it to name the setting", err)
@@ -308,5 +313,64 @@ func TestRestoreDryRunListsALeftoverStreamOnce(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "replacing the stream "+m.Streams[0].Name) {
 		t.Errorf("the dry run does not say it replaces the backup's streams:\n%s", stdout)
+	}
+}
+
+// ON A CLUSTER THAT SOMEBODY ELSE RUNS the restore doesn't know whether every copy is whole, and says so with what tells: nothing where each
+// stream is kept once, or none came.
+//
+// Mutations: say it of one copy; say it never.
+func TestARestoreSaysWhichCopiesItDidNotSee(t *testing.T) {
+	t.Parallel()
+	for copies, want := range map[int]bool{0: false, 1: false, 3: true} {
+		var m backup.Manifest
+		if copies > 0 {
+			m.Streams = []backup.StreamArtifact{{Name: "EVENTS", Config: fmt.Appendf(nil, `{"num_replicas":%d}`, copies), State: []byte("{}")}}
+		}
+		if says := copiesElsewhere(m); strings.Contains(says, "nats server request jetstream --all") != want {
+			t.Errorf("of streams in %d copies it says %q, want how to compare them: %t", copies, says, want)
+		}
+	}
+}
+
+// WHAT THE BACKUP DOESN'T LIST IS SAID TO BE UNCHECKED, by the name of its stream, and nothing where it lists everything.
+//
+// Mutations: say it never; say it always.
+func TestARestoreSaysWhichMessagesItCouldNotCheck(t *testing.T) {
+	t.Parallel()
+	if says := unreadUnchecked(nil); says != "" {
+		t.Errorf("of a backup that lists its messages it says %q", says)
+	}
+	if says := unreadUnchecked([]string{"CREWLET_AGENT"}); !strings.Contains(says, "Not checked") || !strings.Contains(says, "CREWLET_AGENT") {
+		t.Errorf("of one that doesn't it says %q, want the stream and that it wasn't checked", says)
+	}
+}
+
+// WITH ONE SERVER SILENT THE OTHERS START, AND WITH TWO NONE DOES: a stream may have two of its three copies there, and nothing is lost by
+// doing the restore again as long as nobody has written.
+//
+// Mutations: start the others beside two that are silent; hold them back for one; don't name them.
+func TestAfterARestoreTwoSilentServersKeepTheOthersFromStarting(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		silent []string
+		start  bool
+		says   []string
+		not    string
+	}{
+		"none":  {start: true, says: []string{"Start each server's engine"}, not: "didn't say"},
+		"one":   {silent: []string{"node-3"}, start: true, says: []string{`"node-3" didn't say`, "Start the engines of the others"}, not: "-force"},
+		"two":   {silent: []string{"node-3", "node-4"}, says: []string{`"node-3" and "node-4" didn't say`, "Start no engine", "-serve", "-force"}, not: "Start each server's engine"},
+		"three": {silent: []string{"a", "b", "c"}, says: []string{`"a", "b" and "c" didn't say`, "Start no engine"}, not: "Start each server's engine"},
+	} {
+		next, start := afterOnCluster(tc.silent)
+		if start != tc.start || strings.Contains(next, tc.not) || !strings.HasSuffix(next, ".\n") {
+			t.Errorf("%s: engines start: %t, want %t; it says %q, want nothing of %q", name, start, tc.start, next, tc.not)
+		}
+		for _, says := range tc.says {
+			if !strings.Contains(next, says) {
+				t.Errorf("%s: it says %q, want %q in it", name, next, says)
+			}
+		}
 	}
 }

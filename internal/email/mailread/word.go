@@ -29,7 +29,8 @@ type officeText struct {
 	notes    map[string]int // the footnotes that the text named so far, by what they are counted as
 	comments map[string]string
 
-	unseen map[int64]SignKind // the things of a slide that nobody sees where they lie, by how far in its part their tags end
+	slide *slideLook  // the slide whose text is written now, or nil
+	drawn *drawnThing // and the shape on it
 }
 
 // wordField is a part of a text that Word works out, such as the number of a page: how that
@@ -143,13 +144,16 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "w:p", "a:p":
 		w.newline()
 		w.around = next
-		next = next.with(w.usual)
+		next = next.with(w.usual).with(w.slide.look(w.drawn, 0))
 		first := true
 		w.x.each(func(e *officeTag) {
 			if first && e.name != "w:pPr" { // which would say of which list it is
 				w.label(&next)
 			}
-			first = false
+			if first = false; e.name == "a:pPr" {
+				w.drawnParagraph(e, &next)
+				return
+			}
 			w.element(e, &next)
 		})
 		w.lineEnd()
@@ -191,9 +195,15 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "w:r", "a:r", "a:fld":
 		w.linked(&next, false)
 	case "sp", "pic", "graphicFrame":
-		next.way = cmp.Or(next.way, w.unseen[w.x.at])
+		if t := w.slide.thing(w.x.at); t != nil {
+			next.way = cmp.Or(next.way, t.way)
+			if e.name == "sp" {
+				w.drawn, next.behind = t, w.slide.groundOf(w.r, t)
+			}
+		}
 		// What a picture in a letter shows is said around it.
 		w.linked(&next, e.name == "graphicFrame" || e.name == "pic" && w.styles == nil)
+		w.drawn = nil
 	case "w:hyperlink":
 		next.link = w.r.linkOf(w.uses, e.used())
 		w.linked(&next, false)
@@ -221,12 +231,6 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		}
 	case "a:rPr":
 		w.drawnLook(e, l)
-	case "a:pPr":
-		w.x.each(func(e *officeTag) {
-			if e.name == "a:buChar" || e.name == "a:buAutoNum" {
-				w.item = "- "
-			}
-		})
 	case "positionH", "positionV":
 		w.x.each(func(e *officeTag) {
 			// In 635 parts of what farAway is in.
@@ -247,8 +251,12 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 			l.way = SignNoRoom
 		}
 	case "spPr", "grpSpPr":
+		if w.slide != nil { // where this was read before
+			w.x.leave(e)
+			return
+		}
 		w.shape(l)
-	case "w:sectPr", "w:tblGrid", "w:sdtPr", "style", "a:lstStyle", "a:endParaRPr": // they have no text
+	case "w:sectPr", "w:tblGrid", "w:sdtPr", "style", "a:lstStyle", "a:pPr", "a:endParaRPr": // they have no text
 	default:
 		w.inside(&next)
 	}
@@ -443,17 +451,23 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 		case "w:cs", "w:rtl":
 			l.complex = new(isOn(value))
 		case "w14:textFill":
-			l.fill = &pattern
-			w.x.each(func(e *officeTag) {
-				switch e.name {
-				case "w14:solidFill":
-					l.fill = w.filled()
-				case "w14:noFill":
-					l.fill = &color{}
-				}
-			})
-		case "w:w": // how wide its letters are, in hundredths
-			if e.number("val", 100) <= 10 {
+			l.fill = cmp.Or(w.wordFill(), &pattern)
+		case "w14:textOutline":
+			l.line = cmp.Or(w.wordFill(), l.line)
+		case "w14:shadow":
+			l.lights[outerShadow] = w.cast(e)
+		case "w14:glow":
+			l.lights[glowAround] = w.cast(e)
+		case "w:shadow", "w:emboss", "w:imprint":
+			if isOn(value) {
+				l.lights[otherLight] = &pattern
+			}
+		case "w14:props3d":
+			if w.isBody(e) {
+				l.lights[otherLight] = &pattern
+			}
+		case "w:w": // how wide its letters are
+			if e.share("val", 100, 1) <= 0.1 {
 				l.size = new(0.0)
 			}
 		case "w:spacing", "w:trHeight": // lines and rows, which cut off what is higher where theirs is exact
@@ -479,8 +493,39 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 	})
 }
 
+// wordFill is what the element begun last fills letters or the line around them with, or nil
+// where it doesn't say it.
+func (w *officeText) wordFill() (fill *color) {
+	w.x.each(func(e *officeTag) {
+		switch e.name {
+		case "w14:solidFill":
+			fill = w.filled()
+		case "w14:gradFill":
+			fill = &pattern
+		case "w14:noFill":
+			fill = &color{}
+		}
+	})
+	return fill
+}
+
 // wordPlaces are the attributes that move a paragraph, a frame or a table.
 var wordPlaces = map[string]string{"w:ind": "left start firstLine hanging", "w:framePr": "x y", "w:tblInd": "w", "w:tblpPr": "tblpX tblpY"}
+
+// drawnParagraph reads what is said of a paragraph in a drawing into l.
+func (w *officeText) drawnParagraph(e *officeTag, l *officeLook) {
+	if level := levelOf(e, "lvl"); level > 0 && w.drawn != nil {
+		*l = w.around.with(w.slide.look(w.drawn, level))
+	}
+	w.x.each(func(e *officeTag) {
+		switch e.name {
+		case "a:buChar", "a:buAutoNum":
+			w.item = "- "
+		case "a:defRPr":
+			w.drawnLook(e, l)
+		}
+	})
+}
 
 // drawnLook reads what is said of the look of a text in a drawing into l.
 func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
@@ -489,18 +534,90 @@ func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
 	}
 	w.x.each(func(e *officeTag) {
 		switch e.name {
+		case "a:ln":
+			w.x.each(func(e *officeTag) { l.line = cmp.Or(w.fillOf(e), l.line) })
 		case "a:solidFill":
 			l.ink = w.filled()
-		case "a:noFill":
+		case "a:noFill", "a:grpFill": // which Office takes for none in a text
 			l.ink = &color{}
 		case "a:gradFill", "a:blipFill", "a:pattFill":
 			l.ink = &pattern
+		case "a:effectLst", "a:effectDag":
+			l.lights = w.effects()
 		case "a:highlight":
-			l.behind = w.filled()
+			l.behind = w.filled().on(l.behind)
 		case "a:hlinkClick":
 			l.link = w.r.linkOf(w.uses, e.used())
+			l.ink = w.linkInk(l.ink)
+		case "a:hlinkMouseOver": // which no source says the color of
+			l.ink = &pattern
 		}
 	})
+}
+
+// effects are the lights in the element begun last, which has all that there are: what was said
+// before it does not count.
+func (w *officeText) effects() lights {
+	none := &color{}
+	l := lights{none, none, none, none}
+	w.x.each(func(e *officeTag) {
+		switch e.name {
+		case "a:blur", "a:reflection", "a:softEdge": // which have no color but that of the letters
+		case "a:outerShdw":
+			l[outerShadow] = w.cast(e)
+		case "a:innerShdw":
+			l[innerShadow] = w.cast(e)
+		case "a:glow":
+			l[glowAround] = w.cast(e)
+		default:
+			l[otherLight] = w.filled()
+		}
+	})
+	return l
+}
+
+// leastEdge is the least that gives letters an edge, in the units of a drawing: half a point. Of
+// 2,700 shadows in public presentations each reaches a whole one or more.
+const leastEdge = 12_700 / 2
+
+// cast is the color of a shadow or a glow, or a clear one where nobody sees it: where it lies right
+// behind what has it, or has no size, as the one that Word writes for none.
+func (w *officeText) cast(e *officeTag) *color {
+	const degree = 60_000
+	wide, high := e.share("sx", 100_000, 1), e.share("sy", 100_000, 1)
+	isLarger := math.Abs(wide-1) > 0.05 || math.Abs(high-1) > 0.05 // which is half a point of a letter of ten
+	isSlanted := math.Abs(e.number("kx", 0)) >= degree || math.Abs(e.number("ky", 0)) >= degree
+	isBeside := max(e.number("dist", 0), e.number("blurRad", 0), e.number("rad", 0)) >= leastEdge
+	if wide == 0 || high == 0 || !isLarger && !isSlanted && !isBeside {
+		return &color{}
+	}
+	return w.filled()
+}
+
+// isBody is whether an element makes bodies of letters, whose sides have a shade of their own. One
+// that is flat and of a dull stuff changes nothing.
+func (w *officeText) isBody(e *officeTag) bool {
+	is := max(e.number("extrusionH", 0), e.number("contourW", 0)) >= leastEdge || !isAmong(cmp.Or(e.attr("prstMaterial"), "none"), " none flat matte warmMatte ")
+	w.x.each(func(e *officeTag) {
+		const usual = 76_200
+		is = is || strings.Contains(e.name, ":bevel") && min(e.number("w", usual), e.number("h", usual)) >= leastEdge
+	})
+	return is
+}
+
+// linkInk is what the link begun last is written in: the theme's color for links, whichever its
+// letters have themselves, unless it says that it keeps that one.
+func (w *officeText) linkInk(own *color) *color {
+	ink := w.slide.named(w.o.themed("hlink"))
+	var look func(e *officeTag)
+	look = func(e *officeTag) {
+		if e.name == "hlinkClr" && e.attr("val") == "tx" {
+			ink = own
+		}
+		w.x.each(look)
+	}
+	w.x.each(look)
+	return ink
 }
 
 // filled is the color in the element begun last.
@@ -512,21 +629,25 @@ func (w *officeText) filled() *color {
 			if own, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok {
 				c = own
 			}
+		case "a:prstClr": // whose names CSS has as well
+			if own, ok := hexColor(namedColors()[strings.ToLower(e.attr("val"))]); ok {
+				c = own
+			}
 		case "a:schemeClr", "w14:schemeClr":
 			c = *w.o.themed(e.attr("val"))
 		}
 		w.x.each(func(e *officeTag) {
 			switch e.name {
 			case "a:alpha":
-				c.a = e.number("val", 100_000) / 100_000
+				c.a = e.share("val", 100_000, 1)
 			case "w14:alpha": // how much is seen of what is behind it: a shadow has 60,000 here and 40,000 there
-				c.a = 1 - e.number("val", 0)/100_000
+				c.a = 1 - e.share("val", 100_000, 0)
 			default: // lighter, darker, and more like that
-				c.any = true
+				c.any, c.name = true, 0
 			}
 		})
 	})
-	return &c
+	return w.slide.named(&c)
 }
 
 // named reads what a drawing says about one of its things.
@@ -542,20 +663,23 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 	})
 }
 
-// shape reads what is behind the text of a shape. One that does not say what fills it has that
-// from elsewhere, and through one that fills it with glass shows what is behind all of it.
+// shape reads what is behind the text of a shape that is on no slide. One that does not say what
+// fills it has that from elsewhere, and through one that fills it with glass shows what is behind
+// all of it.
 func (w *officeText) shape(l *officeLook) {
-	was := cmp.Or(l.behind, &pattern)
+	was, hollow := l.behind, false
 	l.behind = &pattern
 	w.x.each(func(e *officeTag) {
+		hollow = hollow || isHollow(e)
 		if e.name == "a:custGeom" {
 			w.x.leave(e)
 			return
 		}
 		if fill := w.fillOf(e); fill != nil {
-			if l.behind = fill; fill.a <= 1-faint {
-				l.behind = new(fill.over(*was))
-			}
+			l.behind = fill.on(was)
 		}
 	})
+	if hollow {
+		l.behind = &pattern
+	}
 }

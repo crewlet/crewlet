@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -244,6 +245,67 @@ func TestTheByteCeilingNeverTrimsAwayTheRootOrTheNewest(t *testing.T) {
 	// And nothing was cut INSIDE a message: both survivors are whole.
 	if strings.Count(blocks.ThreadContext, long) != 2 {
 		t.Error("a surviving message was shortened rather than kept whole")
+	}
+}
+
+// A TURN KEEPS NO TEXT OF ITS THREAD TWICE, NOR ONE WITHOUT END: the message that woke it
+// is in its task, so the block names it and says so, and one longer than the engine's own
+// chat takes is cut in its middle, saying where it is whole. Both go on counting as shown.
+// ONLY WHERE THE TASK HAS THE SAME WORDS: one edited since stands as it is now.
+//
+// Mutations, each red: render the waking message's words; replace a short one too, or one
+// that was edited, or only shortened; cut nothing; cut at half the bound; count the text's
+// own bytes, not what a run's record takes for them; leave the waking message out.
+func TestAThreadRepeatsNoTaskAndCutsWhatHasNoEnd(t *testing.T) {
+	t.Parallel()
+	whole, long := strings.Repeat("x", 32<<10-10), strings.Repeat("word ", 20<<10)
+	asked := "Please deploy the importer to production on Friday, after the export is done, and only then."
+	at := func(id, who, what string) notify.Message {
+		return notify.Message{ID: id, SenderID: who, Text: what}
+	}
+	for name, tc := range map[string]struct {
+		messages  []notify.Message
+		task      string
+		has, not  []string
+		most, few int
+	}{
+		"the waking message": {[]notify.Message{at("1", "U1", "Where is it?"), at("2", "U2", long)}, long,
+			[]string{"Where is it?", "**U2**: (the message that woke you, which your task has)"}, []string{"word"}, 2 << 10, 0},
+		"a waking message edited since": {[]notify.Message{at("1", "U1", "Where is it?"), at("2", "U2", strings.Replace(asked, "deploy", "don't deploy", 1))}, asked,
+			[]string{"**U2**: Please don't deploy"}, []string{"which your task has"}, 2 << 10, 0},
+		"a waking message shortened since": {[]notify.Message{at("1", "U1", "Where is it?"), at("2", "U2", strings.TrimSuffix(asked, ", and only then."))}, asked,
+			[]string{"after the export is done"}, []string{"which your task has"}, 2 << 10, 0},
+		"a short waking message": {[]notify.Message{at("1", "U1", "Where is it?"), at("2", "U2", "yes")}, "yes",
+			[]string{"**U2**: yes"}, []string{"which your task has"}, 2 << 10, 0},
+		"a root without end": {[]notify.Message{at("1", "U1", "ROOT "+long+"END"), at("2", "U2", "yes")}, "yes",
+			[]string{"**U1**: ROOT word", "word END", "the message is 100 KiB long, and whole in this thread"}, nil, 42 << 10, 38 << 10},
+		"a root as long as a message may be": {[]notify.Message{at("1", "U1", "ROOT "+whole), at("2", "U2", "yes")}, "yes",
+			[]string{"ROOT " + whole}, []string{"whole in this thread"}, 34 << 10, 32 << 10},
+		"a root of signs that a record writes in six bytes": {[]notify.Message{at("1", "U1", strings.Repeat("<", 32<<10)), at("2", "U2", "yes")}, "yes",
+			[]string{"the message is 32 KiB long, and whole in this thread"}, nil, 42 << 10, 38 << 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := threadRequest(t)
+			r.Message, r.MessageText = "2", tc.task
+			got := fetch(t, prefetch.Sources{Threads: &threads{messages: tc.messages}}, r)
+			for _, want := range tc.has {
+				if !strings.Contains(got.ThreadContext, want) {
+					t.Errorf("the block lacks %.80q", want)
+				}
+			}
+			for _, no := range tc.not {
+				if strings.Contains(got.ThreadContext, no) {
+					t.Errorf("the block has %.80q", no)
+				}
+			}
+			if n := kept.Len(got.ThreadContext); n > tc.most || n < tc.few {
+				t.Errorf("the block takes %d bytes, want %d to %d", n, tc.few, tc.most)
+			}
+			if got.ThreadContextPosts != 2 {
+				t.Errorf("the block counts %d messages, want both", got.ThreadContextPosts)
+			}
+		})
 	}
 }
 

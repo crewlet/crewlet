@@ -46,7 +46,9 @@ type storageRecords interface {
 // under mu, so a check and the bytes it lets through are one step.
 type storageRoom struct {
 	records storageRecords
-	now     func() time.Time
+	// now is this node's clock, which whoever tells it a ledger dates the
+	// asking on too.
+	now func() time.Time
 	// clock is the fleet's time the ledger's holds lapse on, the engine's
 	// FleetTime() (artifactupload.Reserved).
 	clock fleettime.Clock
@@ -67,8 +69,10 @@ type storageRoom struct {
 	// taking is what open holds have taken and not yet ended.
 	taking int64
 
-	// reserved is the upload ledger's live holds at reservedRev, counted
-	// while reservedHeld reports the last of them still holds.
+	// reserved is the upload ledger's live holds at reservedRev, told at
+	// reservedAt, counted while reservedHeld reports the last of them still
+	// holds.
+	reservedAt   time.Time
 	reservedRev  uint64
 	reserved     int64
 	reservedHeld func() bool
@@ -98,6 +102,7 @@ func (r *storageRoom) Hold(ctx context.Context) (objstore.Hold, error) {
 	if err != nil {
 		return nil, err
 	}
+	asked := r.now()
 	raw, rev, err := r.records.UploadLedger(ctx)
 	if err != nil {
 		return nil, err
@@ -110,15 +115,15 @@ func (r *storageRoom) Hold(ctx context.Context) (objstore.Hold, error) {
 	defer r.mu.Unlock()
 	r.limited = true
 	r.counted(count)
-	r.reserve(rev, reserved, held)
+	r.reserve(asked, rev, reserved, held)
 	return &storageHold{room: r, limit: *limits.MaxStorageBytes, backups: limits.StorageCountsBackups}, nil
 }
 
 // Reserved keeps the newest ledger this node read or wrote.
-func (r *storageRoom) Reserved(revision uint64, bytes int64, held func() bool) {
+func (r *storageRoom) Reserved(asked time.Time, revision uint64, bytes int64, held func() bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.reserve(revision, bytes, held)
+	r.reserve(asked, revision, bytes, held)
 }
 
 // Named counts bytes a record named out of a reservation, as a put's.
@@ -146,13 +151,18 @@ func (r *storageRoom) counted(c coord.StorageCount) {
 	r.took, r.tookBytes = kept, n
 }
 
-// reserve takes a ledger read or written at revision unless a later one is
-// held. Under mu.
-func (r *storageRoom) reserve(revision uint64, bytes int64, held func() bool) {
-	if revision < r.reservedRev {
+// reserve takes a ledger that was asked for at asked, and read or written at
+// revision, unless a newer one is held. Under mu.
+//
+// A REVISION ORDERS ONLY WHAT WAS ON ITS WAY AT ONCE, where either answer may
+// come last. What was asked for after the held one was told is newer whatever
+// its revision: a broker put back from an older copy of its store counts on
+// from there.
+func (r *storageRoom) reserve(asked time.Time, revision uint64, bytes int64, held func() bool) {
+	if !asked.After(r.reservedAt) && revision < r.reservedRev {
 		return
 	}
-	r.reservedRev, r.reserved, r.reservedHeld = revision, bytes, held
+	r.reservedAt, r.reservedRev, r.reserved, r.reservedHeld = r.now(), revision, bytes, held
 }
 
 // add counts n stored bytes until a count names them, where a limit holds.

@@ -23,7 +23,7 @@ import (
 // prepare the block first. What only running email needs is asked of a block that is on
 // ([Company.validateEmail]).
 type Email struct {
-	Enabled    bool       `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused."`
+	Enabled    bool       `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. True needs domain, server_name, contact, postmaster and both models of checks."`
 	Domain     DomainName `yaml:"domain,omitempty" json:"domain,omitempty" js:"maxlen=189" desc:"What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle."`
 	ServerName DomainName `yaml:"server_name,omitempty" json:"server_name,omitempty" js:"maxlen=253" desc:"The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself."`
 	// OutgoingName is for a mail server that sends from another address than email comes in at,
@@ -84,7 +84,7 @@ func (n *DomainName) UnmarshalText(text []byte) error {
 func (e Email) SendsAs() string { return string(cmp.Or(e.OutgoingName, e.ServerName)) }
 
 // EmailOn reports whether the company's settings have its agents' email on.
-func (c *Company) EmailOn() bool { return EmailRuns() && c.Email.Enabled }
+func (c *Company) EmailOn() bool { return c.Email.Enabled }
 
 // ValidateEmail reports what the rules of agents' email say against this company, nil for
 // nothing. They are admission rules, so a revision that breaks one runs all the same
@@ -94,13 +94,11 @@ func (c *Company) ValidateEmail() error {
 	return index.locate(c.validateEmail())
 }
 
-// validateEmail holds the `email:` block to its rules, and last of all refuses to have
-// it on in a version that can't run it.
+// validateEmail holds the `email:` block to its rules, and one that is on to what running
+// email needs.
 //
 // AN ADMISSION RULE, every part of it: no seat's run depends on the block, so applying
 // a revision that breaks one is safe, and refusing it would stop every seat over email.
-// [Company.validateAdmission] joins it last, so whoever turns email on reads everything
-// else that stands in the way before the refusal they can't fix.
 func (c *Company) validateEmail() error {
 	path := field("email")
 	var p problems
@@ -119,11 +117,6 @@ func (c *Company) validateEmail() error {
 	p.wrap(c.validateEmailComplete(path))
 	p.wrap(c.validateEmailPlacement())
 	p.wrap(c.validateEmailHandles())
-	if !EmailRuns() {
-		p.addSaying(at(path, "enabled"), ErrUnknownValue, EmailDoesNotRun,
-			"this version of Crewlet can't run email yet, so it can't be turned on: leave "+
-				"`enabled` out, or set it to false. The rest of the block may stay")
-	}
 	return p.err()
 }
 

@@ -167,6 +167,10 @@
 //     what the format of a cell does not write, a layer of a PDF that is off, and a field or a
 //     note that is.
 //
+// Letters of an office file are seen by the line around them as well as by their ink, and by a
+// shadow or a glow that is larger than they are and has another color than what is behind it. A
+// relief shows them in any color.
+//
 // Comments, the notes of a slide and what people wrote on a page have a remark of their own.
 //
 // A PDF has no text, only letters at places. They are put on lines as they stand on the page,
@@ -181,6 +185,12 @@
 // 2026-12-31. Where the file has no value for a formula, because a program works it out as it
 // opens the book, the formula is in a remark.
 //
+// What the letters of a slide have behind them is what fills their shape, or else what fills the
+// slide, and each can stand on the slide, its layout, its master or in the theme. So can the
+// color of the letters. THEY ARE MARKED ONLY WHERE ALL OF THAT IS KNOWN: many slides are dark, and
+// white letters there are what everybody reads. A model is told of each mark, so one that is wrong
+// costs more than one that is missing.
+//
 // PASSED OVER, beside what holds for a page, are
 //
 //   - in a PDF: text that is drawn as lines or stands in a picture, which is not read at all;
@@ -190,11 +200,16 @@
 //   - in a letter: a picture or a box over a text, since where a text stands takes laying it out
 //   - on a slide: what lies over a text and is no box, is smaller than the text's own, or can
 //     let something through, as many kinds of pictures can. A turned thing counts as if it were
-//     not, and where things come and go none lies over another
+//     not, and where things come and go none lies over another. The words that its layout and its
+//     master put on it are not read
+//   - behind the letters of a slide: a picture, a gradient, a pattern, the cells of a table, and
+//     whatever is not their own shape. Letters on any of these count as seen, and so do those on
+//     the ground of a slide where things come and go
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
-//   - in every office file: what stands behind all slides, with the looks that it gives them,
-//     the looks of letters by the style of their table and of a cell by a condition, shades of a
-//     color of the theme, and the styles of drawings in the form of before 2010
+//   - in every office file: the looks of letters by the style of their table and of a cell by a
+//     condition, shades of a color and those that are given by their hue or by parts of light,
+//     the shadows that the theme has for a shape, and the styles of drawings in the form of
+//     before 2010
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //
@@ -243,10 +258,10 @@
 // style, the text of a cell. Every loop over what stands in one asks for its share, which was
 // measured, and ends where nothing is left. All of it is about a second.
 //
-// Of 157 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3
-// seconds (files with eleven thousand names each), and none needs a process of more than 280 MB,
-// the message in it (a page of nothing but short lines). Of the 76 with a document these are 2.1
-// seconds (formats of numbers with a million letters each) and 240 MB (a PDF of texts that do
-// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 28 December
+// Of 164 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3
+// seconds (files with eleven thousand names each), and none needs a process of more than 290 MB,
+// the message in it (a page of nothing but short lines). Of the 83 with a document these are 2.1
+// seconds (formats of numbers with a million letters each) and 220 MB (a PDF of texts that do
+// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 31 December
 // 2026, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
 package mailread

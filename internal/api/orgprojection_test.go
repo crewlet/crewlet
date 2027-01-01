@@ -683,8 +683,10 @@ func (f *filler) company() *config.Company {
 	// rest of it, so its one resolved fact must reach the answer while every
 	// repository, owner, rule and limit filled beside it reaches nothing.
 	c.Code.Backend = config.CodeGitlet
+	// SO IS THE EMAIL BLOCK, of which the domain of the agents' addresses alone is told while email is on.
+	c.Email.Enabled, c.Email.Domain = true, "agents.example.com"
 	f.publicValues = append(f.publicValues,
-		`"tracker":"vendor"`, `"knowledge":"vendor"`, `"chat":"vendor"`, `"code":"gitlet"`)
+		`"tracker":"vendor"`, `"knowledge":"vendor"`, `"chat":"vendor"`, `"code":"gitlet"`, `"email":"agents.example.com"`)
 	c.Roles = f.seats()
 	c.Units = []config.Unit{f.unit(2)}
 	// Every provider key a seat names is configured, each entry filled with
@@ -1130,7 +1132,7 @@ func TestTheOrgProjectionNamesTheAgentsMailDomain(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		company := &config.Company{Name: "Acme", Email: config.Email{Enabled: enabled, Domain: domain, ServerName: "mx." + domain}}
 		var want any
-		if company.EmailOn() {
+		if enabled {
 			want = domain
 		}
 		a := orgReaders(t, company)
@@ -1151,12 +1153,6 @@ func TestTheOrgProjectionNamesTheAgentsMailDomain(t *testing.T) {
 			if strings.Contains(string(body), "mx."+domain) {
 				t.Errorf("%s names the mail server, which is an administrator's to read", surface)
 			}
-		}
-	}
-	company := &config.Company{Email: config.Email{Domain: domain}}
-	for on, want := range map[bool]string{false: "", true: domain} {
-		if got := api.ServicesOf(company, on, nil).Email; got != want {
-			t.Errorf("with email on: %t readers are told of the domain %q, want %q", on, got, want)
 		}
 	}
 }

@@ -31,6 +31,7 @@ const guestMark = "~"
 const (
 	guestToAsk   = guestMark + "asks"
 	guestToReach = guestMark + "guest"
+	guestToWait  = guestMark + "waits"
 )
 
 // guestName is what a guest of the node called name is called. NEVER AS THE NODE'S OWN SERVER,
@@ -69,7 +70,9 @@ func joinAsGuest(ctx context.Context, cfg Config, purpose string) (*embeddedServ
 	if err != nil {
 		return nil, err
 	}
-	opts.Routes = byAddress(ctx, net.DefaultResolver.LookupHost, opts.Routes)
+	if purpose != guestToWait { // Which has minutes for a name to be there.
+		opts.Routes = byAddress(ctx, net.DefaultResolver.LookupHost, opts.Routes)
+	}
 	ns, err := server.NewServer(opts)
 	if err != nil {
 		removeScratch(scratch)
@@ -105,7 +108,9 @@ func guestOptions(cfg Config, auth *brokerAuth, purpose string) (*server.Options
 	}
 	opts.ServerName = guestName(opts.ServerName, purpose)
 	opts.JetStream, opts.JetStreamDomain, opts.StoreDir = false, guestDomain, ""
-	opts.Cluster.Host, opts.Cluster.Port, opts.Cluster.Advertise = "127.0.0.1", server.RANDOM_PORT, ""
+	if purpose != guestToWait {
+		opts.Cluster.Host, opts.Cluster.Port, opts.Cluster.Advertise = "127.0.0.1", server.RANDOM_PORT, ""
+	}
 	opts.LeafNode = server.LeafNodeOpts{}
 	return opts, scratch, nil
 }
@@ -151,24 +156,32 @@ const (
 // askToJoin asks the other members, as a guest of theirs, whether this one may join ([Config.MayJoin]), and answers the
 // guest for what else is to be asked: nil where nobody was asked, or none of them answered.
 func askToJoin(ctx context.Context, cfg Config) (*Coordination, error) {
-	if cfg.MayJoin == nil || !anyListens(ctx, cfg.ClusterURLs) {
+	if cfg.MayJoin == nil && cfg.MayMeet == nil || !anyListens(ctx, cfg.ClusterURLs) {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, joinAskFor)
 	defer cancel()
-	guest, err := guestOfMembers(ctx, cfg, guestToAsk)
+	guest, err := guestOfMembers(ctx, cfg, guestToAsk, cfg.MayMeet)
+	if no, is := errors.AsType[*unwelcome](err); is {
+		return nil, no.error
+	}
 	if err != nil {
 		logging.Get("queue.jetstream").Info("join_unasked", "server", cfg.ServerName, "error", err,
 			"detail", "no other member answered in time, as none can while too few of them run, so this one joins without having "+
 				"asked whether it may")
 		return nil, nil
 	}
-	if err = cfg.MayJoin(ctx, guest.js); err != nil {
-		guest.Close()
-		return nil, err
+	if cfg.MayJoin != nil {
+		if err = cfg.MayJoin(ctx, guest.js); err != nil {
+			guest.Close()
+			return nil, err
+		}
 	}
 	return guest, nil
 }
+
+// unwelcome is what [Config.MayMeet] ended a guest's stay with.
+type unwelcome struct{ error }
 
 // anyListens is whether any of peers takes a connection within listenWait.
 func anyListens(ctx context.Context, peers []string) bool {
@@ -240,11 +253,11 @@ func OpenGuest(ctx context.Context, cfg Config) (*Coordination, error) {
 	if len(cfg.ClusterURLs) == 0 {
 		return nil, ErrNoFleet
 	}
-	return guestOfMembers(ctx, cfg, guestToReach)
+	return guestOfMembers(ctx, cfg, guestToReach, nil)
 }
 
-// guestOfMembers is a guest in the cluster, there for purpose, once a member answers it.
-func guestOfMembers(ctx context.Context, cfg Config, purpose string) (*Coordination, error) {
+// guestOfMembers is a guest in the cluster, there for purpose, once a member answers it, unless mayMeet ends that ([Config.MayMeet]).
+func guestOfMembers(ctx context.Context, cfg Config, purpose string, mayMeet func(context.Context, *nats.Conn) error) (*Coordination, error) {
 	guest, err := joinAsGuest(ctx, cfg, purpose)
 	if err != nil {
 		return nil, fmt.Errorf("join the fleet's broker: %w", err)
@@ -257,8 +270,22 @@ func guestOfMembers(ctx context.Context, cfg Config, purpose string) (*Coordinat
 		c.Close()
 		return nil, err
 	}
-	reached := func() bool { return len(guest.routePeers()) > 0 }
-	if answered, last := guest.awaitAnswer(ctx, c.js, reached); !answered {
+	ctx, end := context.WithCancel(ctx)
+	defer end()
+	var refused error
+	reached := func() bool {
+		// OVER A ROUTE TO WHOEVER IT IS: a server that waits without streams is no peer ([OpenRestoreWait]).
+		if mayMeet != nil && refused == nil && guest.ns.NumRoutes() > 0 {
+			if refused = mayMeet(ctx, c.conn); refused != nil {
+				end()
+			}
+		}
+		return refused == nil && len(guest.routePeers()) > 0
+	}
+	if answered, last := guest.awaitAnswer(ctx, c.js, reached); refused != nil {
+		c.Close()
+		return nil, &unwelcome{refused}
+	} else if !answered {
 		if last == nil {
 			last = fmt.Errorf("none could be reached: stream.cluster.peers names none that is up, a firewall "+
 				"is between them, or each refused this node's key (it presents secrets.keys id %q; see "+

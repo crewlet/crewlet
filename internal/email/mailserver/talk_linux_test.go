@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -183,7 +184,7 @@ func TestTheLongestEmailComesWhole(t *testing.T) {
 	s := keeping(t)
 	var sum []byte
 	door := &porter{reads: func(ctx context.Context, e smtptalk.Envelope, message io.Reader) error {
-		f, err := s.Keep(ctx, e.Client, message)
+		f, err := s.Keep(ctx, email.NetworkOf(e.Client), message)
 		if err != nil {
 			return err
 		}

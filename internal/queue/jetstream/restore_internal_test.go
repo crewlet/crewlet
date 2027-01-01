@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -158,7 +160,7 @@ func TestASealedRestoreKeepsWhatItStored(t *testing.T) {
 		c.Close()
 		t.Fatalf("publish: %v", err)
 	}
-	if err := c.Seal(); err != nil {
+	if err := c.Seal(time.Minute); err != nil {
 		t.Fatalf("seal: %v", err)
 	}
 	if err := syncPath(filepath.Join(dir, "gone")); err != nil {
@@ -180,5 +182,41 @@ func TestASealedRestoreKeepsWhatItStored(t *testing.T) {
 	}
 	if got := string(msg.Data); got != "kept" {
 		t.Fatalf("the restored stream holds %q, want %q", got, "kept")
+	}
+}
+
+// A BROKER THAT DOESN'T STOP HOLDS UP NO COMMAND: the one that ends says so within its time, whether it seals or only closes, and the broker stops
+// on. Its store stays locked until it has.
+//
+// Mutations: wait for it; let go of the lock at the end of the time; say nothing.
+func TestABrokerThatDoesntStopHoldsUpNoCommand(t *testing.T) {
+	t.Parallel()
+	for name, ends := range map[string]func(*Coordination, time.Duration) error{
+		"sealed": (*Coordination).Seal, "closed": (*Coordination).CloseWithin,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes}
+			c, err := OpenRestore(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hangs, broker := make(chan struct{}), c.owned
+			goes := sync.OnceFunc(func() { close(hangs) })
+			t.Cleanup(goes)
+			broker.started = hangs // Each shutdown waits for it first.
+			if err := ends(c, time.Millisecond); !errors.Is(err, ErrStillStopping) {
+				t.Errorf("a broker that hangs ends with %v, want ErrStillStopping", err)
+			}
+			if second, err := OpenRestore(t.Context(), cfg); err == nil {
+				t.Error("its store is open to another one while it still runs")
+				second.Close()
+			}
+			if err := ends(c, time.Millisecond); err != nil {
+				t.Errorf("once more: %v, want nothing left to do", err)
+			}
+			goes()
+			broker.ns.WaitForShutdown()
+		})
 	}
 }

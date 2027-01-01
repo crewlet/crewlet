@@ -337,6 +337,40 @@ test("Try again asks a read again only while its own question failed", async () 
   expect(turns()).toEqual(["A", "A", "B", "B"]);
 });
 
+// WHAT A SCREEN SAVED IS DRAWN UNTIL AN ASK SENT AFTER IT IS ANSWERED, and no
+// longer, whatever that answer holds: a broker put back from an older copy of
+// its store goes on below the revisions it gave before. An ask out as the save
+// landed was sent before it, and its answer is drawn at no moment.
+//
+// Mutations: give up the ask out only as the next one goes, and its answer is
+// drawn over the save; send none, and the save stands for ever.
+test("what a screen saved is drawn until an ask sent after it is answered", async () => {
+  const asks = heldAsks();
+  const { result } = renderHook(() => useQuery("home_board"));
+  const board = (revision: number) => ({ seat: "pm", board: null, revision });
+  await settled(() => asks.length);
+  await act(async () => asks[0]!.answer(board(7)));
+  act(() => result.current.refetch());
+  await settled(() => asks.length);
+  expect(asks).toHaveLength(2);
+  await act(async () => {
+    result.current.saved(board(8));
+    asks[1]!.answer(board(7));
+  });
+  expect(result.current.data).toEqual(board(8));
+  await settled(() => asks.length);
+  expect(asks).toHaveLength(3);
+  await act(async () => asks[2]!.answer(board(3)));
+  expect(result.current.data).toEqual(board(3));
+  // THE WRITE BEHIND A SAVE ASKS AGAIN AS WELL: one ask answers both.
+  await act(async () => {
+    session.written(null, null, ["home_board"]);
+    result.current.saved(board(4));
+  });
+  await settled(() => asks.length);
+  expect(asks).toHaveLength(4);
+});
+
 // AN ASK SENT IN THE COMMIT THAT BRINGS A MOVE ANSWERS IT: a question enabled
 // together with a move is asked once, not once and again for the move, and a
 // later move asks once more. The newest move is taken before the commit's

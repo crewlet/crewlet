@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -251,7 +252,8 @@ func boxShellsHere(t *testing.T) []shellHere {
 }
 
 // underShellBox is a box that runs every command it is handed under the shell argv
-// names.
+// names, whatever its length, as a box does: one past the argument Linux takes is
+// the shell's to read as a file.
 type underShellBox struct {
 	homeBox
 
@@ -263,7 +265,13 @@ func (b underShellBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOp
 	for _, a := range b.argv {
 		words = append(words, shellword.Quote(a))
 	}
-	return b.homeBox.Exec(ctx, strings.Join(append(words, "-c", shellword.Quote(cmd)), " "), opts)
+	if len(cmd) < 128<<10 {
+		return b.homeBox.Exec(ctx, strings.Join(append(words, "-c", shellword.Quote(cmd)), " "), opts)
+	}
+	if slices.Contains(b.argv, "-c") {
+		return sandbox.ExecResult{}, fmt.Errorf("a command of %d bytes is no argument of %q", len(cmd), b.argv)
+	}
+	return b.homeBox.Exec(ctx, strings.Join(words, " ")+" /dev/fd/3 3<<'UNDER_SHELL'\n"+cmd+"\nUNDER_SHELL", opts)
 }
 
 // A PUT-BACK THAT FAILS FOR ANY OTHER REASON STILL FAILS THE CLEAR: only what

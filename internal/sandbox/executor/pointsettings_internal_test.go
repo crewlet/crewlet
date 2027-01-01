@@ -10,8 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // claudeSettledStandIn says where it compacts and which agent the session runs as by the settings files
@@ -63,15 +66,39 @@ debug) cat "$HOME/models" ;;
 esac
 `
 
+// qwenSettledStandIn is a Qwen Code that says it is RELEASE, and over ACP states where it compacts by the window its
+// settings files give its model: those of its home, over them those of the directory it is asked in, and over both its
+// system settings.
+const qwenSettledStandIn = `#!/bin/sh
+[ "$1" = --acp ] || { echo RELEASE; exit 0; }
+window=200000
+for f in "$HOME/.qwen/settings.json" .qwen/settings.json "$QWEN_CODE_SYSTEM_SETTINGS_PATH"; do
+	v=$(cat "$f" 2> /dev/null | tr -d ' \t\n' | sed -n 's/.*"contextWindowSize":\([0-9]*\).*/\1/p'); window=${v:-$window}
+done
+while read -r line; do
+	case $line in
+	*'"method":"initialize"'*) said='{"agentInfo":{"version":"RELEASE"}}' ;;
+	*'"method":"session/new"'*) said='{"sessionId":"s"}' ;;
+	*) said='{"usage":{"breakdown":{"thresholds":{"auto":'$((window - 33000))'}}}}' ;;
+	esac
+	printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')" "$said"
+done
+`
+
 // settledBox is a box whose harness, r's, is its stand-in above, and the directory Claude Code's keeps what it saw in.
 func settledBox(t *testing.T, r *Runner) (box sandbox.Sandbox, saw string) {
 	t.Helper()
 	_, box, _ = memoryBox(t)
 	paths, saw := PathsFor(box), t.TempDir()
 	name, program := "/claude", strings.ReplaceAll(strings.Replace(claudeSettledStandIn, "%s", saw, 1), "%%", "%")
-	if r.harness.Name() == CodexName {
+	switch r.harness.Name() {
+	case CodexName:
 		name, program = "/codex", codexSettledStandIn
 		put(t, paths.Home, "models", codexPointCatalogue)
+	case QwenCodeName:
+		name, program = "/qwen", strings.ReplaceAll(qwenSettledStandIn, "RELEASE", qwenRelease())
+		node := prereqtest.OnPath(t, "node", "Qwen Code's question runs under it", "install any current node")
+		writeHostProgram(t, paths.BinDir()+"/node", []byte("#!/bin/sh\nexec "+shellword.Quote(node)+` "$@"`+"\n"), 0o755)
 	}
 	if err := errors.Join(os.MkdirAll(paths.BinDir(), 0o755),
 		programtest.WriteFile(paths.BinDir()+name, []byte(program), 0o755)); err != nil {
@@ -95,7 +122,8 @@ func setOfFiles(files map[string]string) *sandbox.HarnessMemory {
 //
 // Mutations, each red: hand the question nothing of the seat's, or all of it; ask Claude Code of its home's settings
 // in one file with the workspace's, or of the workspace's before the home's; put what the seat keeps for Codex over a
-// layer above its home; read a box made for the job as the job before's; pass over what that job changed, or what it
+// layer above its home, or for Qwen Code over the file above its own; pass over what a setting of Qwen Code's no longer
+// says, or an older release's name for one; read a box made for the job as the job before's; pass over what that job changed, or what it
 // took out of the setup's; lay what a start leaves alone (a repository's, behind a link, a file it can't part, a folder
 // whose setup is not known), or have it undo what a job changed there; or leave alone what it lays.
 func TestAPointIsTheOneTheRunStartsWith(t *testing.T) {
@@ -103,10 +131,13 @@ func TestAPointIsTheOneTheRunStartsWith(t *testing.T) {
 	const (
 		home, work, local = claudeSettingsStored, claudeWorkSettingsStored, claudeWorkLocalSettingsStored
 		codexs, there     = codexConfigStored, codexWorkConfigStored
+		qwens, qwenWorks  = qwenSettingsStored, qwenWorkSettingsStored
 		dark              = `{"theme":"dark"}`
 		limit             = "model_auto_compact_token_limit = "
 	)
 	window := func(n int) string { return `{"autoCompactWindow":` + strconv.Itoa(n) + `}` }
+	generates := func(says string) string { return `{"model":{"generationConfig":{` + says + `}}}` }
+	models := func(n int) string { return generates(`"contextWindowSize":` + strconv.Itoa(n)) } // compacts 33,000 below
 	type files = map[string]string
 	for name, tc := range map[string]struct {
 		setups files                            // what the box's setup left, by path under its home
@@ -191,13 +222,37 @@ func TestAPointIsTheOneTheRunStartsWith(t *testing.T) {
 			links: files{codexWorkFolder: "../dotfiles/codex"}, seats: files{codexs: limit + "100000\n"}, tokens: 100_000},
 		"deleted since a Codex job, where it starts": {before: files{there: limit + "100000\n"}, seats: files{},
 			undone: "model_auto_compact_token_limit in " + there},
+
+		"what a Qwen Code seat keeps": {seats: files{qwens: models(64_000)}, tokens: 31_000},
+		"over a Qwen Code setup's":    {setups: files{qwens: models(100_000)}, seats: files{qwens: models(64_000)}, tokens: 31_000},
+		"a Qwen Code setup's beside another of the seat's": {setups: files{qwens: models(100_000)},
+			seats: files{qwens: `{"ui":{"theme":"dark"}}`}, tokens: 67_000},
+		"what a Qwen Code seat keeps where the run starts": {seats: files{qwens: models(64_000), qwenWorks: models(80_000)},
+			tokens: 47_000},
+		"the setup's where a Qwen Code run starts, over what the seat keeps in its home": {setups: files{qwenWorks: models(100_000)},
+			seats: files{qwens: models(64_000)}, tokens: 67_000},
+		"the seat's beside the setup's there, each a part of one setting": {
+			setups: files{qwenWorks: generates(`"samplingParams":{"top_p":1}`)}, seats: files{qwens: models(64_000)}, tokens: 31_000},
+		"in a repository's own, where a Qwen Code run starts": {
+			setups: files{"workspace/.git/HEAD": "ref: refs/heads/main\n", qwenWorks: models(100_000)},
+			seats:  files{qwenWorks: models(64_000)}, tokens: 67_000},
+		"deleted since a Qwen Code job": {before: files{qwens: models(64_000)}, seats: files{},
+			undone: "model.generationConfig in " + qwens},
+		"in the setup's alone, whose place the seat's takes": {setups: files{qwens: models(64_000)},
+			seats: files{qwens: generates(`"samplingParams":{"top_p":1}`)}, undone: "model.generationConfig.contextWindowSize"},
+		"under a name of an older Qwen Code's": {seats: files{qwens: `{"contentGenerator":{"contextWindowSize":64000}}`},
+			undone: "contentGenerator"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := NewClaudeCode()
+			ask := sandbox.PointAsk{Release: codexCarryRelease, Writer: codexCarryRelease, Memory: setOfFiles(tc.seats)}
 			for _, set := range []files{tc.before, tc.seats} {
 				if set[codexs] != "" || set[there] != "" {
 					r = NewCodex()
+				}
+				if set[qwens] != "" || set[qwenWorks] != "" {
+					r, ask.Model, ask.Release, ask.Writer = NewQwenCode(), "m", qwenRelease(), qwenRelease()
 				}
 			}
 			box, _ := settledBox(t, r)
@@ -228,7 +283,7 @@ func TestAPointIsTheOneTheRunStartsWith(t *testing.T) {
 			if tc.src != nil {
 				src = tc.src(src.From)
 			}
-			ask := sandbox.PointAsk{Release: codexCarryRelease, Writer: codexCarryRelease, Memory: setOfFiles(tc.seats), MemorySetup: src}
+			ask.MemorySetup = src
 			point, err := r.ReadBoxPoint(t.Context(), box, ask)
 			if err != nil {
 				t.Fatal(err)
@@ -302,6 +357,57 @@ func TestASeatsSettingsLeaveTheQuestionItsOwn(t *testing.T) {
 	for at, want := range map[string]string{claudeWorkSettingsStored: `{"env":{"FROM":"workspace"}}`, claudeSettingsStored: `{"env":{"FROM":"home"}}`} {
 		if got := readAt(filepath.Join(paths.Home, at)); got != want {
 			t.Errorf("the question left %s as %s, want %s", at, got, want)
+		}
+	}
+}
+
+// A QWEN CODE POINT IS ASKED UNDER THE SETTINGS THAT MOVE ONE AND NO OTHER, in system settings of the question's own: the
+// seat's over the box's, those of the directory a run starts in over the home's, each a part of an object where the
+// other says the rest. What a run is not given is not in them, nor a hook or a server; trust is off in them, as a home's
+// own may leave the start directory's settings out; and no file of the box's is changed. One whose setting its Qwen Code
+// reads but does not say the whole of is marked as the seat's, by no path.
+//
+// Mutations, each red: hand it every setting of the seat's; the box's alone; put the home's over the start directory's;
+// leave trust to the home's settings; name the question's own file as the one that moves it.
+func TestAQwenPointIsAskedUnderTheSettingsThatMoveIt(t *testing.T) {
+	t.Parallel()
+	r := NewQwenCode()
+	box, _ := settledBox(t, r)
+	paths := PathsFor(box)
+	stands := map[string]string{qwenSettingsStored: `{"context":{"autoCompactThreshold":0.5},"ui":{"theme":"homes"}}`,
+		qwenWorkSettingsStored: `{"model":{"generationConfig":{"samplingParams":{"top_p":1}}}}`}
+	for at, text := range stands {
+		put(t, paths.Home, at, text)
+	}
+	ask := func(what string, seats map[string]string, want string) sandbox.BoxPoint {
+		t.Helper()
+		point, err := r.ReadBoxPoint(t.Context(), box, sandbox.PointAsk{Model: "m", Writer: qwenRelease(), Memory: setOfFiles(seats),
+			MemorySetup: sandbox.MemorySetup{Made: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if order := executorkeep.QwenSettings.(executorkeep.AnyOrder).AnyOrder; order(readAt(paths.qwenPointSettings())) != order(want) {
+			t.Errorf("%s, Qwen Code was asked under\n%s\nwant\n%s", what, readAt(paths.qwenPointSettings()), want)
+		}
+		return point
+	}
+	const trust = `{"security":{"folderTrust":{"enabled":false}}`
+	ask("with nothing of the seat's", nil, trust+`}`)
+	ask("with none of the seat's that moves it", map[string]string{qwenSettingsStored: `{"ui":{"theme":"seats"}}`}, trust+`}`)
+	ask("over the box's", map[string]string{
+		qwenSettingsStored: `{"model":{"generationConfig":{"contextWindowSize":64000},"maxSessionTurns":1},"ui":{"theme":"seats"},` +
+			`"hooks":{"Stop":[{"hooks":[{"type":"command","command":"a-hook"}]}]}}`,
+		qwenWorkSettingsStored: `{"context":{"autoCompactThreshold":0.3},"mcpServers":{"docs":{"command":"docs"}},` +
+			`"modelProviders":{"openai":[{"id":"m","contextWindowSize":1}]}}`},
+		trust+`,"context":{"autoCompactThreshold":0.3},"model":{"generationConfig":{"contextWindowSize":64000,"samplingParams":{"top_p":1}}}}`)
+	point := ask("with one it says little of", map[string]string{qwenSettingsStored: `{"chatCompression":{"x":1}}`},
+		trust+`,"chatCompression":{"x":1},"context":{"autoCompactThreshold":0.5},"model":{"generationConfig":{"samplingParams":{"top_p":1}}}}`)
+	if point.Mark != sandbox.PointSettings || !strings.HasSuffix(point.Why, "the seat's settings") {
+		t.Errorf("the point reads %+v, want it marked by the seat's settings", point)
+	}
+	for at, text := range stands {
+		if now := readBoxFile(paths.Home, at); now != text {
+			t.Errorf("the questions left %s as\n%s\nwas\n%s", at, now, text)
 		}
 	}
 }

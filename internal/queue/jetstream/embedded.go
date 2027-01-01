@@ -171,13 +171,13 @@ type embeddedServer struct {
 	// pings before the leaf closes it ([leafPingTolerance]); zero on a
 	// member.
 	pings time.Duration
-	// copies compares this member's copies with the others'; nil on a leaf
-	// and on a member with no metadata group ([embeddedServer.watchCopies]).
+	// copies compares this member's copies with the others'; nil on a leaf,
+	// on a member with no metadata group ([embeddedServer.watchCopies]) and in a restore.
 	copies *shortcopy.Watch
 	// alone looks after what a member with no metadata group kept in its last one. Nil where that is nothing.
 	alone *shortcopy.Alone
 	// stopped is which streams this member no longer writes; nil on a leaf, which
-	// holds none.
+	// holds none, and in a restore ([embeddedServer.looksAfterCopies]).
 	stopped *stoppedwrites.Watch
 	// steps answers the members that want to leave, and has this one step aside where its
 	// list of streams stopped (stepaside.go). Nil where copies is.
@@ -391,6 +391,24 @@ func (s *Server) RoutePeers() []string {
 		return nil
 	}
 	return s.embedded.routePeers()
+}
+
+// looksAfterCopies starts what asks the server how its streams are: which it no longer writes, and on a cluster member what the others
+// have of them.
+//
+// NOT IN A RESTORE ONTO A CLUSTER, on any of its servers. Each copy is short there until it is filled, and nobody should hand a lead
+// over for that, or leave. And nats-server writes, without its lock, in what its health check reads as a restored stream is done
+// (v2.15.4, jetstream_cluster.go monitorStream, monitor.go healthz). The restore sees itself that every copy is whole, and stops where
+// they don't get any further.
+func (e *embeddedServer) looksAfterCopies(ctx context.Context) error {
+	if e.leaf {
+		return nil // Its streams are the members'.
+	}
+	e.stopped = stoppedwrites.For(e.ns)
+	if err := e.watchCopies(ctx); err != nil {
+		return err
+	}
+	return e.watchList(ctx)
 }
 
 // watchCopies compares a cluster member's copies with the other members'
@@ -1043,22 +1061,9 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 		}
 	}
 	if clustered && opts.Cluster.Port != 0 {
-		free, probeErr := PortAvailable(ctx, opts.Cluster.Host, opts.Cluster.Port)
-		switch {
-		case probeErr != nil:
-			// The probe could not answer (an address this host lacks, a
-			// privileged port, a cancel): not "in use", which sends the
-			// reader hunting for a process that does not exist.
+		if err = routePortFree(ctx, opts.Cluster.Host, opts.Cluster.Port); err != nil {
 			removeScratch(scratch)
-			return nil, fmt.Errorf("stream.cluster.port %d on %s cannot be "+
-				"bound by this node: %w", opts.Cluster.Port,
-				routeHostLabel(opts.Cluster.Host), probeErr)
-		case !free:
-			removeScratch(scratch)
-			return nil, fmt.Errorf("%w: stream.cluster.port %d is already in use on %s, "+
-				"so this member's route listener cannot bind and it could never form "+
-				"a route to a peer — free that port or give this node a different one",
-				ErrRoutePortTaken, opts.Cluster.Port, routeHostLabel(opts.Cluster.Host))
+			return nil, err
 		}
 	}
 
@@ -1186,14 +1191,10 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	}
 	e.said = storeOf(cfg, opts.StoreDir, metaGroup)
 	if !leaf {
-		e.stopped = stoppedwrites.For(ns)
 		err = jsapi.ServeEveryAnswer(ns)
 	}
-	if err == nil {
-		err = e.watchCopies(ctx)
-	}
-	if err == nil {
-		err = e.watchList(ctx)
+	if err == nil && !cfg.restores {
+		err = e.looksAfterCopies(ctx)
 	}
 	if err != nil {
 		e.shutdown()
@@ -2248,4 +2249,18 @@ func routeHostLabel(host string) string {
 		return "every interface"
 	}
 	return host
+}
+
+// routePortFree refuses a route listener that couldn't bind.
+func routePortFree(ctx context.Context, host string, port int) error {
+	switch free, err := PortAvailable(ctx, host, port); {
+	case err != nil:
+		// The probe could not answer (an address this host lacks, a privileged port, a cancel): not "in use", which sends the
+		// reader hunting for a process that does not exist.
+		return fmt.Errorf("stream.cluster.port %d on %s cannot be bound by this node: %w", port, routeHostLabel(host), err)
+	case !free:
+		return fmt.Errorf("%w: stream.cluster.port %d is already in use on %s, so this member's route listener cannot bind and it "+
+			"could never form a route to a peer — free that port or give this node a different one", ErrRoutePortTaken, port, routeHostLabel(host))
+	}
+	return nil
 }

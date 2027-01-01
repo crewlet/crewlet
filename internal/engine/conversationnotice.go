@@ -30,26 +30,55 @@ var _ sandbox.ConversationTeller = conversationNotice{}
 func (n conversationNotice) NotContinued(ctx context.Context, run sandbox.PendingRun,
 	verdict executorkeep.NotContinued) {
 
-	if _, _, ok := chatlet.ConversationPlace(run.ConversationKey); !ok {
+	n.engine.tellTurnsConversation(ctx, run.TurnID, run.WorkKey, run.WorkSince, run.ConversationKey,
+		continuedNotice(verdict))
+}
+
+// conversationSaying is one thing a turn's conversation is told: the sentence, what the
+// log says was not told where it can't be, and the facts its operation is named by.
+type conversationSaying struct {
+	sentence, what string
+	facts          []string
+}
+
+func continuedNotice(v executorkeep.NotContinued) conversationSaying {
+	return conversationSaying{sentence: v.Sentence(), what: "its run did not continue a session", facts: verdictFacts(v)}
+}
+
+// tooLongNotice is said of a turn whose messages take more than a turn can keep: whoever
+// wrote them waits for an answer that no turn will give.
+var tooLongNotice = conversationSaying{
+	sentence: "This was too long to work on. Please send it again in a shorter form, for example with the " +
+		"long part as a file.",
+	what:  "it was too long to work on",
+	facts: []string{"too-long"},
+}
+
+// tellTurnsConversation says it where turnID's conversation is on this company's chat and
+// this node writes it; logged where it cannot be told.
+func (e *Engine) tellTurnsConversation(ctx context.Context, turnID, workKey string, workSince time.Time,
+	conversation string, say conversationSaying) {
+
+	if _, _, ok := chatlet.ConversationPlace(conversation); !ok {
 		return
 	}
-	rooms, ok := n.engine.chatUsedOrNot()
+	rooms, ok := e.chatUsedOrNot()
 	if !ok {
-		log.WarnContext(ctx, "conversation_notice_unsaid", "turn_id", run.TurnID,
-			"detail", "this node writes nothing now, so the turn's conversation is not told that its run "+
-				"did not continue a session; the turn's page says so")
+		log.WarnContext(ctx, "conversation_notice_unsaid", "turn_id", turnID,
+			"detail", "this node writes nothing now, so the turn's conversation is not told that "+say.what+
+				"; the turn's page says so")
 		return
 	}
 	// MINTED AS THE TURN'S OTHER OPERATIONS ARE, rebased past the ledger's
 	// horizon, so a second ask of the turn's end is the same line, never two.
-	at, err := n.engine.turnMintedAt(ctx, run.TurnID, run.WorkKey, run.WorkSince)
+	at, err := e.turnMintedAt(ctx, turnID, workKey, workSince)
 	if err != nil {
-		log.WarnContext(ctx, "conversation_notice_unsaid", "turn_id", run.TurnID, "error", err.Error(),
-			"detail", "the turn's operations could not be dated, so its conversation is not told that its "+
-				"run did not continue a session; the turn's page says so")
+		log.WarnContext(ctx, "conversation_notice_unsaid", "turn_id", turnID, "error", err.Error(),
+			"detail", "the turn's operations could not be dated, so its conversation is not told that "+say.what+
+				"; the turn's page says so")
 		return
 	}
-	tellConversation(ctx, rooms, at, run.TurnID, run.ConversationKey, verdict)
+	tellConversation(ctx, rooms, at, turnID, conversation, say)
 }
 
 // conversationWriter is the half of the chat's write side a notice is said
@@ -60,15 +89,15 @@ type conversationWriter interface {
 		in chatlet.NewMessage) (chatlet.Written, error)
 }
 
-// tellConversation says verdict where conversation is on the engine's chat
+// tellConversation says it where conversation is on the engine's chat
 // ([chatlet.ConversationPlace]): in the thread it names, or in its direct room.
 // AS THE ENGINE ([chatlet.AuthorSystem]), never the seat: a line the seat never
 // wrote would read as its answer. UNDER ONE OPERATION the turn derives from at
-// and the verdict's facts ([verdictFacts]), never its words, which chat leaves
+// and what it states ([conversationSaying]), never its words, which chat leaves
 // out of the engine's line's id: asked again, by this build or one that words
 // it anew, it is the same line.
 func tellConversation(ctx context.Context, rooms conversationWriter, at time.Time, turnID, conversation string,
-	verdict executorkeep.NotContinued) {
+	say conversationSaying) {
 
 	room, anchor, ok := chatlet.ConversationPlace(conversation)
 	if !ok {
@@ -76,8 +105,8 @@ func tellConversation(ctx context.Context, rooms conversationWriter, at time.Tim
 	}
 	actor := chatlet.Actor{Handle: conversationNoticeActor, Kind: chatlet.AuthorSystem, TurnID: turnID,
 		OpKey: statelog.DeriveOpID(at, "", append([]string{conversationNoticeNamespace, turnID},
-			verdictFacts(verdict)...)...)}
-	said := chatlet.NewMessage{Body: verdict.Sentence()}
+			say.facts...)...)}
+	said := chatlet.NewMessage{Body: say.sentence}
 	var err error
 	if anchor == "" {
 		_, err = rooms.Post(ctx, actor, room, said)
@@ -86,8 +115,7 @@ func tellConversation(ctx context.Context, rooms conversationWriter, at time.Tim
 	}
 	if err != nil {
 		log.WarnContext(ctx, "conversation_notice_unsaid", "turn_id", turnID, "channel", room,
-			"error", err.Error(), "detail", "the conversation is not told that the turn's run did not "+
-				"continue a session; the turn's page says so")
+			"error", err.Error(), "detail", "the conversation is not told that "+say.what+"; the turn's page says so")
 	}
 }
 

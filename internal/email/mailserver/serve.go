@@ -260,7 +260,9 @@ func (u unwanted) Write(p []byte) (int, error) {
 func (t *conversation) ask(ctx context.Context, q talking, e smtptalk.Envelope, text *io.PipeReader) smtptalk.Answer {
 	switch q.What {
 	case askedMail:
-		if err := t.s.texts.room(email.NetworkOf(e.Client)); err != nil {
+		// WHETHER ITS NETWORK HAS TAKEN TOO MUCH is asked with the text ([Server.Keep]), since only the door knows
+		// whose neighbours count.
+		if err := t.s.texts.room(email.NetworkOf(e.Client).Alone()); err != nil {
 			t.s.tell(event{JobTalk, outcomeNoRoom}, err.Error())
 			return noRoom
 		}

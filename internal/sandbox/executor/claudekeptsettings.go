@@ -204,11 +204,9 @@ func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switche
 	if err := box.WriteFile(ctx, home+"/settings.json", []byte(paths.laid(content))); err != nil {
 		return nil, fmt.Errorf("executor: writing the seat's settings to ask Claude Code about: %w", err)
 	}
-	const nowhere = "http://127.0.0.1:9"
 	ask := "PATH=" + q(paths.BinDir()) + `:"$PATH"; export PATH; ` + switches + "cd -- " + q(home) + " || exit 1\n" +
-		"HOME=" + q(home) + " CLAUDE_CONFIG_DIR=" + q(home) + " CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1" +
-		" HTTPS_PROXY=" + nowhere + " https_proxy=" + nowhere + " HTTP_PROXY=" + nowhere + " http_proxy=" + nowhere +
-		" NO_PROXY= no_proxy= TERM=dumb NO_COLOR=1 claude doctor < /dev/null; ce=$?; cd /; (" + room + "); exit $ce"
+		"HOME=" + q(home) + " CLAUDE_CONFIG_DIR=" + q(home) + " CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 " +
+		noWayOut + "TERM=dumb NO_COLOR=1 claude doctor < /dev/null; ce=$?; cd /; (" + room + "); exit $ce"
 	res, err := box.Exec(ctx, shellword.Login(ask), sandbox.ExecOptions{TimeoutSec: claudeFaultsWait.Seconds()})
 	said, ready := shellword.LoginSaid(res.Stdout)
 	switch {

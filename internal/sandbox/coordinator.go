@@ -664,6 +664,13 @@ type CoordinatorOptions struct {
 	// nothing). Nil answers the zero fence, held.
 	Lease func(handle string) (fence Fence, held bool)
 
+	// Provable reports whether this node can still prove that it holds a seat's lease,
+	// which Lease doesn't ask: a node that was frozen past its lease holds the seat by
+	// Lease until its next heartbeat, while another has taken it and ended its runs. Asked
+	// only before a run that is over is taken for one this node ended ([Coordinator.FailRun]).
+	// Nil proves every seat.
+	Provable func(handle string) bool
+
 	// BoxHost says where the node that hosts a box is, as the fleet sees it, asked by a seat's
 	// holder whose settled run left its box on another node ([Coordinator.awaitHost]). An error is
 	// not known, never gone. Nil is a node with no fleet: such a box is let go.
@@ -1139,6 +1146,9 @@ type Coordinator struct {
 	// parks is each turn's park the store has not answered, by turn id, made
 	// again until it does (parkowed.go). Under mu.
 	parks map[string]*owedPark
+	// recounts is each seat's recount the store has not answered, made again
+	// until it does (recount.go). Under mu.
+	recounts map[string]*owedRecount
 	// refused are the completions the node's gate refused on a condition, by turn
 	// id, kept so the condition clearing re-fires each at once
 	// ([Coordinator.Readmit]), not a poll later. Under mu.
@@ -1218,6 +1228,8 @@ type Coordinator struct {
 	wasSpent func(ctx context.Context, handle string, ev *events.Event) bool
 	// lease is [CoordinatorOptions.Lease]; see [Coordinator.leaseOf].
 	lease func(handle string) (Fence, bool)
+	// provable is [CoordinatorOptions.Provable].
+	provable func(handle string) bool
 	// boxHost is [CoordinatorOptions.BoxHost].
 	boxHost func(ctx context.Context, node string) (BoxHost, error)
 
@@ -1404,6 +1416,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		unsettled:    map[string]hostUnsettled{},
 		republish:    map[string]*refirePublish{},
 		parks:        map[string]*owedPark{},
+		recounts:     map[string]*owedRecount{},
 		refused:      map[string]refusedCompletion{},
 		refiring:     map[string]int{},
 		liftedDuring: map[string]rowHold{},
@@ -1430,6 +1443,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		spent:        opts.Spent,
 		wasSpent:     opts.WasSpent,
 		lease:        opts.Lease,
+		provable:     opts.Provable,
 		boxHost:      opts.BoxHost,
 	}
 	if c.now == nil {
@@ -1510,6 +1524,9 @@ func (c *Coordinator) Stop() {
 		c.dropRepublishLocked(turnID)
 	}
 	c.dropParksLocked("")
+	for handle := range c.recounts {
+		c.dropRecountLocked(handle)
+	}
 	// Kept completions' re-fires too: nothing waits for them
 	// ([Coordinator.keepLocked]) and the next holder owes the announcement.
 	for turnID := range c.refused {
@@ -1867,19 +1884,19 @@ func (c *Coordinator) OnStarted(ctx context.Context, ev types.ExecutorLaunched) 
 
 // syncSeat sets both of a seat's counts from one listing of the store, the
 // arbiter, so redeliveries, restarts and takeovers converge; an unreadable store
-// leaves them alone. A recount during which this node moved the seat, or
-// another recount was written, reads again, up to [seatRecountRounds]; a run
-// with a write of this node's out is counted where those writes leave it
-// ([Coordinator.countedLocked]), so a write's answer moves the count once. See
-// the package doc, "Recounting a seat".
+// leaves them alone and the recount owed (recount.go). A recount during which
+// this node moved the seat, or another recount was written, reads again, up to
+// [seatRecountRounds]; a run with a write of this node's out is counted where
+// those writes leave it ([Coordinator.countedLocked]), so a write's answer moves
+// the count once. See the package doc, "Recounting a seat".
 func (c *Coordinator) syncSeat(ctx context.Context, handle string) {
 	for range seatRecountRounds {
 		c.mu.Lock()
-		moved := c.moves[handle]
+		moved, owed := c.moves[handle], c.recounts[handle]
 		c.mu.Unlock()
 		runs, err := c.pending.ListActiveForSeat(ctx, handle)
 		if err != nil {
-			log.WarnContext(ctx, "sandbox_busy_sync_failed", "agent", handle, "error", err.Error())
+			c.oweRecount(ctx, handle, "sandbox_busy_sync_failed", "error", err.Error())
 			return
 		}
 		served := c.servedOf(ctx, runs)
@@ -1895,6 +1912,7 @@ func (c *Coordinator) syncSeat(ctx context.Context, handle string) {
 		c.heldFromListingLocked(handle, runs, served)
 		// THIS RECOUNT MOVES THE SEAT TOO, for an older recount still on its way.
 		c.moves[handle]++
+		c.recountedLocked(handle, owed)
 		was := c.runs[handle]
 		if counts == (seatRuns{}) {
 			delete(c.runs, handle)
@@ -1907,9 +1925,8 @@ func (c *Coordinator) syncSeat(ctx context.Context, handle string) {
 		c.reconcileHold(ctx, handle)
 		return
 	}
-	log.WarnContext(ctx, "sandbox_busy_sync_unsettled", "agent", handle,
-		"detail", "the seat's runs kept moving under the recount, so the counts this node "+
-			"already kept stand")
+	c.oweRecount(ctx, handle, "sandbox_busy_sync_unsettled", "error",
+		"the seat's runs kept moving under the recount")
 }
 
 // countedLocked is handle's seat's counts from a listing of its runs: each run
@@ -1944,8 +1961,8 @@ func (c *Coordinator) countedLocked(handle string, runs []PendingRun) seatRuns {
 // longer than an answered question's: answer recorded, run claimed, claim given
 // back, next launch, four store writes at a listing's pace. Eight rounds is that
 // burst twice over, so a recount starting at a burst's head still settles; a
-// recount giving up may leave counts uncorrected a while (a park and a recorded
-// answer trigger no recount). A bound rather than more, because every round
+// recount giving up is owed (recount.go), as nothing else may ask for one (a park
+// and a recorded answer don't). A bound rather than more, because every round
 // lists every run the fleet holds.
 const seatRecountRounds = 8
 
@@ -5069,38 +5086,64 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 
 // FailRun settles a run the turn that launched it cannot suspend into: its job runs
 // in a box, and no recovery pass or poll reads a run left launching. ONLY THE FRAME'S
-// OWN JOB, STILL LAUNCHING, on the row as read and as the ending is decided: a park
-// reported failed can have landed, which the poll resumes, a row gone was ended by
-// somebody else, and one the turn launched again is that launch's. launch is that
-// job, empty where the turn recorded no conversation and so names none: then it is
-// whichever job the row launches, since nothing else says that it is over. A RECORD
-// THE STORE DID NOT READ OUT is ended all the same, on that license, kept until the
-// store answers ([Coordinator.oweEnding]): nothing else on this node looks at one.
-// Where the seat is no longer this node's, [ErrSeatNotHeld].
-func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reason, detail string) error {
+// OWN JOB, STILL LAUNCHING, on the row as read and as the ending is decided. launch is
+// that job, empty where the turn recorded no conversation: then whichever the row launches.
+//
+// ours is whether that job was still the turn's to end: false where the turn comes back
+// without it, parked after all or launched again, or somebody else ended the run.
+// [ErrSeatNotHeld] where the seat this node had under launched is lost, or can't be proved
+// and the run is over or can't be read: a next holder may have ended it. A RECORD NOT READ
+// is owed its ending either way until the store answers ([Coordinator.oweEnding]), for a
+// lease that is renewed after all: a later holder's run refuses it.
+func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch string, launched Fence,
+	reason, detail string) (ours bool, err error) {
 	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true,
 		note: &failureNote{reason: reason, detail: detail}, counted: true}
 	run, found, err := c.pending.Get(ctx, turnID)
+	if err == nil && found &&
+		(launch != "" && run.LaunchID != launch || run.Ending == nil && run.Status != StatusLaunching) {
+		return false, nil
+	}
+	fence, held := c.launchedHere(handle, launched)
+	over := err == nil && (!found || run.Ending != nil)
+	if !held || over && !c.proves(handle) {
+		return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
+	}
 	if err != nil {
-		fence, held := c.leaseOf(handle)
-		if !held {
-			return notHeld(ctx, handle, turnID, "ending a run that never parked")
-		}
 		log.WarnContext(ctx, "sandbox_finish_kept", "turn_id", turnID, "error", err.Error(),
 			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
 		e.fence = fence
 		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
-		return nil
+		if !c.proves(handle) {
+			return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
+		}
+		return true, nil
 	}
-	if !found || run.Status != StatusLaunching || (launch != "" && run.LaunchID != launch) {
-		return nil
+	if !found || run.Status != StatusLaunching {
+		return false, nil
 	}
 	e.fence, e.launch = fenceOf(run), run.LaunchID
-	if _, ours := c.finishLicensed(ctx, run, e); !ours {
-		c.syncSeat(ctx, run.AgentHandle)
+	if _, ours = c.finishLicensed(ctx, run, e); ours {
+		return true, nil
 	}
-	return nil
+	c.syncSeat(ctx, run.AgentHandle)
+	// ENDED SINCE IT WAS READ, by this node or the seat's next holder.
+	if _, held = c.launchedHere(handle, launched); !held || !c.proves(handle) {
+		return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
+	}
+	return false, nil
 }
+
+// launchedHere is [Coordinator.leaseOf], held only while it is the lease a job was
+// launched under: a seat this node lost and took again is a new holder's, whose recovery
+// ended that job. The zero launched names no lease, so any is taken.
+func (c *Coordinator) launchedHere(handle string, launched Fence) (Fence, bool) {
+	now, held := c.leaseOf(handle)
+	return now, held && (launched == Fence{} || now == launched)
+}
+
+// proves is [CoordinatorOptions.Provable], true where none is wired.
+func (c *Coordinator) proves(handle string) bool { return c.provable == nil || c.provable(handle) }
 
 // announceEnding publishes a decided ending's announcement (the lost run, to the
 // board and its seat) under the identity the decision recorded: TWO PUBLISHES, the
@@ -7026,6 +7069,8 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.mu.Lock()
 	// AND ANY PARK STILL OWED, whose run the successor finds launching.
 	c.dropParksLocked(handle)
+	// AND A RECOUNT STILL OWED: the successor counts the seat afresh.
+	c.dropRecountLocked(handle)
 	delete(c.runs, handle)
 	// AND THE WRITES OUT ON THE SEAT'S RUNS, same step: a later answer moves
 	// nothing and a recovery here counts each run afresh (countwrite.go).
