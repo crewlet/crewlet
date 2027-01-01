@@ -587,8 +587,9 @@ type officeLook struct {
 	// table is what the style of the table that it stands in says of the paragraphs in that, or nil.
 	table *officeLook
 
-	// A letter says a second size, for the writings that Word calls complex, as Arabic is.
-	complexSize *float64
+	// A letter says a second size, for the writings that Word calls complex, as Arabic is. A guide above
+	// other words has one that holds whatever its letters say.
+	complexSize, guideSize *float64
 
 	list  string // the number of the list that it is an item of, or 0 for none
 	level *int   // on which of its levels, counted from 0
@@ -655,6 +656,7 @@ func (l officeLook) with(next officeLook) officeLook {
 		size:        cmp.Or(next.size, l.size),
 		thin:        cmp.Or(next.thin, l.thin),
 		complexSize: cmp.Or(next.complexSize, l.complexSize),
+		guideSize:   cmp.Or(next.guideSize, l.guideSize),
 		list:        cmp.Or(next.list, l.list),
 		level:       cmp.Or(next.level, l.level),
 		link:        l.link,
@@ -689,6 +691,7 @@ func (l *officeLook) hides() SignKind {
 	if isTrue(l.switches[ofComplex]) || isTrue(l.switches[toLeft]) {
 		size = l.complexSize
 	}
+	size = cmp.Or(l.guideSize, size)
 	isLit := slices.ContainsFunc(l.switches[shadowed:], isTrue)
 	isThere := func(c *color) bool { return c != nil && c.a > faint }
 	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*ground) }

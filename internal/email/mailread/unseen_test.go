@@ -541,6 +541,8 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one that is for paragraphs":             {cell(as("tbl", "P"), "", in("", word(""))), "", page},
 		"one of all tables":                      {cell("", "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
 		"and of one that is not there":           {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
+		"a run around a word with a guide":       {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word("")+`</w:rubyBase></w:ruby></w:r>`), "", unknown},
+		"that word itself":                       {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word(dark)+`</w:rubyBase></w:ruby></w:r>`), "", fill},
 	} {
 		for _, ink := range []string{page, fill} {
 			m := mailread.Read(withFile("a.docx", []byte(wordOf(t, strings.ReplaceAll(c.body, "INK", ink), styles(c.more+looks)))))

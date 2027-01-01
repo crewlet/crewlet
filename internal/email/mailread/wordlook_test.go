@@ -1,6 +1,7 @@
 package mailread_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
@@ -17,11 +18,12 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		same   = mailread.SignSameColor
 		noRoom = mailread.SignNoRoom
 
-		vanish, white = `<w:vanish/>`, `<w:color w:val="FFFFFF"/>`
-		left          = `<w:ind w:left="-20000"/>`
-		flat          = `<w:spacing w:line="14" w:lineRule="exact"/>` // a line without height
+		vanish, white, lit = `<w:vanish/>`, `<w:color w:val="FFFFFF"/>`, `<w:shadow/>`
+		left               = `<w:ind w:left="-20000"/>`
+		flat               = `<w:spacing w:line="14" w:lineRule="exact"/>` // a line without height
 	)
-	word := func(look string) string { return `<w:r><w:rPr>` + look + `</w:rPr><w:t>SECRET</w:t></w:r>` }
+	run := func(look, inside string) string { return `<w:r><w:rPr>` + look + `</w:rPr>` + inside + `</w:r>` }
+	word := func(look string) string { return run(look, `<w:t>SECRET</w:t>`) }
 	in := func(look, inside string) string { return `<w:p><w:pPr>` + look + `</w:pPr>` + inside + `</w:p>` }
 	by := func(kind, name string) string { return `<w:` + kind + `Style w:val="` + name + `"/>` }
 	style := func(about, name, looks string) string {
@@ -36,6 +38,18 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	listed := func(level string) string {
 		return wordOf(t, in(`<w:numPr><w:numId w:val="1"/></w:numPr>`, word("")), map[string]string{"word/numbering.xml": `<w:numbering` + officeNames + `>` +
 			`<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="-"/><w:pPr>` + level + `</w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`})
+	}
+	// guided is a word with a guide above it, by the look of the run around both and by those of theirs.
+	ruby := func(size, guide, base string) string {
+		return `<w:ruby><w:rubyPr><w:hps w:val="` + size + `"/><w:hpsRaise w:val="2"/></w:rubyPr><w:rt>` + guide + `</w:rt><w:rubyBase>` + base + `</w:rubyBase></w:ruby>`
+	}
+	guided := func(around, base string) string { return in("", run(around, ruby("12", "", word(base)))) }
+	backward := func(base string) string { // two in one run, of which the first has its guide last
+		one := strings.Replace(ruby("2", `<w:r/>`, `<w:r/>`), `<w:rt><w:r/></w:rt><w:rubyBase><w:r/></w:rubyBase>`, `<w:rubyBase><w:r/></w:rubyBase><w:rt><w:r/></w:rt>`, 1)
+		return in("", run("", one+ruby("12", "", word(base))))
+	}
+	behind := func(base string) string { // one behind a box whose paragraph is white
+		return in("", run("", `<w:drawing><wp:inline><w:txbxContent>`+in(by("p", "S"), `<w:r/>`)+`</w:txbxContent></wp:inline></w:drawing>`+ruby("12", "", word(base))))
 	}
 	table := func(place, row, inside string) string {
 		return `<w:tbl><w:tblPr>` + place + `</w:tblPr><w:tr><w:trPr>` + row + `</w:trPr><w:tc>` + inside + `</w:tc></w:tr></w:tbl>`
@@ -81,6 +95,16 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"a paragraph that is moved by inches":      {of(in(`<w:ind w:start="-20in"/>`, word("")), ""), of(in(`<w:ind w:start="0.5in"/>`, word("")), ""), off},
 		"one that is moved by picas":               {of(in(`<w:ind w:start="-120pc"/>`, word("")), ""), of(in(`<w:ind w:start="3pi"/>`, word("")), ""), off},
 		"one that is moved by letters":             {of(in(`<w:ind w:left="0" w:leftChars="-20000"/>`, word("")), ""), of(in(`<w:ind w:left="480" w:leftChars="200"/>`, word("")), ""), off},
+
+		// A guide above a word, and that word, begin with the look of their paragraph.
+		"a word with a guide":                                {of(guided("", white), ""), of(guided(white, ""), ""), same},
+		"one in a style that both runs name":                 {of(guided(by("r", "S"), white), style(letter, "S", letters(lit))), of(guided(by("r", "S"), by("r", "S")+white), style(letter, "S", letters(lit))), same},
+		"one in a run that is not shown":                     {of(guided(vanish, `<w:vanish w:val="0"/>`), ""), of(guided(`<w:vanish w:val="0"/>`, ""), ""), none},
+		"a guide, which has a size of its own":               {of(in("", run("", ruby("1pt", word(`<w:sz w:val="24"/>`), ""))), ""), of(in("", run("", ruby("12", word(`<w:sz w:val="2"/>`), ""))), ""), tiny},
+		"the word below it, which has not that":              {of(in("", run("", ruby("12", "", word(`<w:sz w:val="2"/>`)))), ""), of(in("", run("", ruby("2", "", word("")))), ""), tiny},
+		"a guide without one, which has that of its letters": {of(in("", run("", ruby("0", word(`<w:sz w:val="2"/>`), ""))), ""), of(in("", run("", ruby("0", word(""), ""))), ""), tiny},
+		"the second word with one in a run":                  {of(backward(white), ""), of(backward(""), ""), same},
+		"one behind a box in that run":                       {of(behind(white), style(paragraph, "S", letters(white))), of(behind(""), style(paragraph, "S", letters(white))), same},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

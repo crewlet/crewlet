@@ -20,11 +20,10 @@ type officeText struct {
 	uses *officeUses // of the part
 
 	// Of a letter:
-	styles   map[string]*wordStyle // by their names
-	usual    map[string]*wordStyle // by their kinds, for what names none
-	first    officeLook            // of all its paragraphs, whatever their styles say besides
-	around   officeLook            // what is said of the paragraph that began last from outside it
-	ending   wordSaid              // and what it says of its end, which holds for its label as well
+	styles map[string]*wordStyle // by their names
+	usual  map[string]*wordStyle // by their kinds, for what names none
+	first  officeLook            // of all its paragraphs, whatever their styles say besides
+	wordParagraph
 	lists    map[string]*wordList
 	colored  bool   // whether its pages are seen in their color, which Word shows only where it is told to
 	paper    *color // and that color, or nil where they have none
@@ -35,6 +34,13 @@ type officeText struct {
 	slide  *slideLook       // the slide whose text is written now, or nil
 	drawn  *drawnThing      // and the shape on it
 	titles map[int64]*color // what the titles of the chart stand on whose text is written now, or nil
+}
+
+// wordParagraph is what is known of the paragraph that is read now.
+type wordParagraph struct {
+	around officeLook // what is said of it from outside
+	bare   officeLook // and how its words look that say nothing else
+	ending wordSaid   // what it says of its end, which holds for its label as well
 }
 
 // wordField is a part of a text that Word works out, such as the number of a page: how that
@@ -188,7 +194,10 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.mark("a part in another format, which was not read")
 
 	case "w:r", "a:r", "a:fld":
+		w.bare = *l
 		w.linked(&next, false)
+	case "w:ruby":
+		w.guided(&next)
 	case "sp", "pic", "graphicFrame":
 		if t := w.slide.thing(w.x.at); t != nil {
 			next.way = cmp.Or(next.way, t.way)
@@ -206,7 +215,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		next.link = w.linkIn(e.attr("instr"))
 		w.linked(&next, false)
 	case "inline", "anchor", "w:pict", "w:object":
-		w.linked(&next, true)
+		w.drawing(&next)
 	case "w:instrText":
 		if n := len(w.fields) - 1; n >= 0 {
 			w.fields[n].code = textcut.Bytes(w.fields[n].code+w.x.text(), maxLink)
@@ -296,6 +305,13 @@ func (w *officeText) paragraph(isWord bool, around officeLook, table *officeLook
 	}
 	w.lineEnd()
 	w.item = ""
+}
+
+// drawing writes what stands in a drawing on a line. A box in it has paragraphs of its own.
+func (w *officeText) drawing(l *officeLook) {
+	was := w.wordParagraph
+	w.linked(l, true)
+	w.wordParagraph = was
 }
 
 // noteID is what a footnote is known by, or one that stands at the end of the letter.
@@ -871,4 +887,31 @@ func (w *officeText) shape(l *officeLook) {
 	if hollow {
 		l.behind = &pattern
 	}
+}
+
+// guided writes words with a guide above them that says how they are spoken. Both have runs of their
+// own, which look as those of their paragraph do where they say nothing else. The run around them
+// hides them, and whether its shading lies behind them no source says.
+func (w *officeText) guided(l *officeLook) {
+	bare := w.bare
+	words := bare
+	if words.way = l.within().way; l.shade != words.shade {
+		words.shade = &pattern
+	}
+	guide := words
+	w.x.each(func(e *officeTag) {
+		switch e.name {
+		case "w:rubyPr":
+			w.x.each(func(e *officeTag) {
+				if size := e.length("val", 2, 0); e.name == "w:hps" && size > 0 { // whatever its runs say (section 17.3.3.10)
+					guide.guideSize = new(size / 2)
+				}
+			})
+		case "w:rt":
+			w.element(e, &guide)
+		default:
+			w.element(e, &words)
+		}
+	})
+	w.bare = bare
 }
