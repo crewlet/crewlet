@@ -2,12 +2,15 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
@@ -347,6 +350,64 @@ func TestAWaitGrowsUntilItsMessageIsDecided(t *testing.T) {
 			waitFor(t, "the next message to wait", func() bool { return u.seat.AwaitsRuns(ctx, "swe") })
 			if got := u.looks.fire(t); got > 2*time.Second {
 				t.Errorf("the next silence was first asked about after %s, want about a second", got)
+			}
+		})
+	}
+}
+
+// ONLY A DELIVERY THAT WAS DECIDED ENDS A WAIT, whatever was decided: one that is offered again,
+// for the store's silence, this node's state or a failure, leaves the next wait as long as it
+// would have been.
+//
+// Mutations, each red: count a deferral, a NAK or a wait for the seat's runs as decided; count
+// only a delivery that a turn starts on.
+func TestOnlyADecidedDeliveryEndsAWait(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("the record did not answer")
+	gate := func(r queue.Result, settles bool) func(*Dispatcher) {
+		return func(d *Dispatcher) {
+			d.Meet = func(context.Context, string, []*events.Event, inbox.Conditions,
+				inbox.Screening) (*sandbox.RoomClaim, queue.Result, bool) {
+				return nil, r, settles
+			}
+		}
+	}
+	paused := func(parks error) func(*Dispatcher) {
+		return func(d *Dispatcher) {
+			d.Conditions = func(string) inbox.Conditions {
+				return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true, Paused: true}
+			}
+			d.Park = func(context.Context, string, []*events.Event) error { return parks }
+		}
+	}
+	notOurs := func(d *Dispatcher) {
+		d.Conditions = func(string) inbox.Conditions { return inbox.Conditions{} }
+	}
+	for name, tc := range map[string]struct {
+		gate    func(*Dispatcher)
+		decided bool
+	}{
+		"a turn starts on it":               {gate(queue.Result{}, false), true},
+		"it is done with":                   {gate(queue.Ack(), true), true},
+		"it waits for a run":                {gate(queue.Aside("chat:C1", "a run works it"), true), true},
+		"it is parked":                      {paused(nil), true},
+		"it waits for the runs to be read":  {gate(queue.Aside(sandbox.UnreadKey, unreadReason), true), false},
+		"it is deferred":                    {gate(queue.Defer(queue.DeferExecutorHolds, "not now"), true), false},
+		"a record it needs did not answer":  {gate(queue.NakNode(failed), true), false},
+		"it failed":                         {gate(queue.Nak(failed), true), false},
+		"it could not be parked":            {paused(failed), false},
+		"this node may not work it for now": {notOurs, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			told := 0
+			d := &Dispatcher{RunsRead: func(context.Context, string) { told++ }}
+			tc.gate(d)
+			ev := events.New(types.MeetMessage{MeetID: uuid.New(), Seq: 2, From: "cto", Text: "hi", AsksAnswer: true},
+				events.NewTrace())
+			_, outcome, _ := d.decide(t.Context(), "swe", []*events.Event{ev}, &holding{events: []*events.Event{ev}})
+			if (told == 1) != tc.decided || told > 1 {
+				t.Errorf("answered %v, the wait was ended %d times; want it ended: %v", outcome, told, tc.decided)
 			}
 		})
 	}

@@ -601,13 +601,16 @@ type holding struct {
 
 // decide is [Dispatcher.gates], and says so where that decided evs ([Dispatcher.RunsRead]). NOT
 // BEFORE THE LAST GATE: a delivery whose runs were read may still wait for the store, told so
-// by a write it refused, and a wait forgotten each time asks it every second for ever.
+// by a write it refused, and a wait forgotten each time asks it every second for ever. One that
+// is offered again, deferred or NAKed, was not decided: a gate NAKs only what it could not
+// settle, a meet whose record did not answer or a park that could not be requeued.
 func (d *Dispatcher) decide(ctx context.Context, handle string, evs []*events.Event,
 	held *holding) ([]*events.Event, queue.Result, bool) {
 
 	surviving, outcome, settled := d.gates(ctx, handle, evs, held)
-	waits := settled && (outcome.Key == sandbox.UnreadKey || outcome.Outcome == queue.OutcomeDefer)
-	if d.RunsRead != nil && !waits {
+	again := settled && (outcome.Key == sandbox.UnreadKey || outcome.Outcome == queue.OutcomeDefer ||
+		outcome.Outcome == queue.OutcomeNak)
+	if d.RunsRead != nil && !again {
 		d.RunsRead(ctx, handle)
 	}
 	return surviving, outcome, settled
