@@ -117,7 +117,8 @@ func (n *lostRead) saysEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 	if err != nil || own.Stood.Seq == 0 {
 		t.Fatalf("the node's own database says %+v of %s (%v)", own, stream, err)
 	}
-	own.Stood.StoredAt = own.Stood.StoredAt.Add(-by)
+	read := own.Stood.StoredAt
+	own.Stood.StoredAt = read.Add(-by)
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
