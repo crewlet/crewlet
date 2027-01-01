@@ -101,6 +101,11 @@ let engine: { seat: string; board: unknown; revision: number } = {
 let refusing: string | null = null;
 /** Every act the page sent, in order. */
 let posted: { tool: string; args: Record<string, unknown> }[] = [];
+/** The revision each save of the board named, in order. */
+const saves = () => posted.filter((p) => p.tool === "save_home_board").map((p) => p.args.if_match);
+/** How many times the page asked for the board, and whether the engine answers it. */
+let boardAsks = 0;
+let boardSilent = false;
 
 function actAnswer(url: string, init: RequestInit): Response {
   const tool = decodeURIComponent(url.split("/operator/act/")[1] ?? "");
@@ -145,6 +150,8 @@ beforeEach(() => {
   noteReader(reader);
   engine = { seat: "jane", board: null, revision: 0 };
   posted = [];
+  boardAsks = 0;
+  boardSilent = false;
   refusing = null;
   // THE FRAME LEARNS WHO READS THE TAB from `GET /auth/session`, so the
   // session answers as this case's reader and the board is kept under them.
@@ -183,6 +190,10 @@ function mount({
   store.applySeats([] as never);
   const socket = new LiveSocket(store);
   socket.query = ((what: string) => {
+    if (what === "home_board") {
+      boardAsks++;
+      if (boardSilent) return new Promise(() => {});
+    }
     const all: Record<string, unknown> = { ...QUIET, viewer, home_board: { ...engine } };
     return Promise.resolve(what in all ? all[what] : {});
   }) as typeof socket.query;
@@ -209,6 +220,44 @@ function mount({
 
 async function settle() {
   await afterMicrotasks();
+}
+
+/** A note and a group as a board stores them. */
+const NOTE = {
+  id: "w-mine",
+  kind: "note",
+  text: "Mine",
+  tone: "amber",
+  align: "start",
+  size: "md",
+  w: 4,
+  h: null,
+};
+const GROUP = {
+  id: "g-week",
+  kind: "group",
+  title: "This week",
+  tone: "none",
+  collapsed: false,
+  w: 12,
+  h: null,
+  children: [NOTE],
+};
+
+/** Where this browser keeps the reader's Home, and what it holds there now. */
+const homeKey = () => `${STORAGE_KEYS.homeBoard}${reader}`;
+const keptHere = () => JSON.parse(localStorage.getItem(homeKey()) ?? "null");
+const copyOf = (kept: { revision: number; board: unknown }) =>
+  JSON.stringify({ kind: "cache", v: 1, seat: "jane", ...kept });
+
+/** Another tab of this browser keeps a Home here, and this one hears of it. */
+async function anotherTabKeeps(kept: { revision: number; board: unknown }) {
+  const newValue = copyOf(kept);
+  localStorage.setItem(homeKey(), newValue);
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent("storage", { key: homeKey(), newValue }));
+  });
+  await settle();
 }
 
 /** The blocks on the page, outside any group. */
@@ -428,21 +477,7 @@ describe("Edit Home", () => {
   });
 
   test("a board this browser kept alone moves onto the engine once, and is then the engine's", async () => {
-    const mine = {
-      widgets: [
-        {
-          id: "w-mine",
-          kind: "note",
-          text: "Mine",
-          tone: "amber",
-          align: "start",
-          size: "md",
-          w: 4,
-          h: null,
-        },
-      ],
-    };
-    localStorage.setItem(`${STORAGE_KEYS.homeBoard}${reader}`, JSON.stringify(mine));
+    localStorage.setItem(homeKey(), JSON.stringify({ widgets: [NOTE] }));
     mount();
     await settle();
     await settle();
@@ -451,11 +486,7 @@ describe("Edit Home", () => {
     expect(saves[0]!.args).toMatchObject({ if_match: 0, board: { widgets: [{ id: "w-mine" }] } });
     expect(notes()).toBe(1);
     // What this browser holds now is the engine's answer, not a board of its own.
-    expect(JSON.parse(localStorage.getItem(`${STORAGE_KEYS.homeBoard}${reader}`)!)).toMatchObject({
-      v: 1,
-      seat: "jane",
-      revision: 1,
-    });
+    expect(keptHere()).toMatchObject({ v: 1, seat: "jane", revision: 1 });
 
     cleanup();
     mount();
@@ -463,54 +494,126 @@ describe("Edit Home", () => {
     expect(posted.filter((p) => p.tool === "save_home_board")).toHaveLength(1);
   });
 
-  test("another tab's newer save kept in this browser is read again, never written over", async () => {
+  test("a Home saved here is drawn from the moment it lands", async () => {
     engine = { seat: "jane", board: { widgets: [] }, revision: 5 };
     mount();
     await settle();
-    const key = `${STORAGE_KEYS.homeBoard}${reader}`;
-    // ANOTHER TAB SAVES revision 6 and keeps it here; this tab still draws 5.
-    const newer = JSON.stringify({
-      kind: "cache",
-      v: 1,
-      seat: "jane",
-      revision: 6,
-      board: { widgets: [] },
-    });
-    engine = { ...engine, revision: 6 };
-    localStorage.setItem(key, newer);
-    await act(async () => {
-      window.dispatchEvent(new StorageEvent("storage", { key, newValue: newer }));
-    });
+    await editHome();
+    await addNote();
+    boardSilent = true;
+    fireEvent.click(within(editBar()).getByRole("button", { name: "Done" }));
     await settle();
+    expect(screen.getByRole("button", { name: "Edit Home" })).toBeTruthy();
+    expect(notes()).toBe(1);
+    expect(keptHere()).toMatchObject({ revision: 6 });
+  });
+
+  // WHAT ANOTHER TAB KEPT IN THIS BROWSER MAY BE NEWER than the answer drawn
+  // here, whichever revision is the higher, and where this tab holds none: the
+  // engine is asked again, and never an answer from before it written over it.
+  // Mutations: keep the answer on hand without asking; ask, and not wait.
+  test.each([
+    ["a newer save", { board: { widgets: [] }, revision: 5 }, 6],
+    ["an older one the engine has gone back to", { board: { widgets: [] }, revision: 5 }, 3],
+    ["the first one saved", { board: null, revision: 0 }, 1],
+  ])("%s that another tab kept here is asked about, never written over", async (_, was, now) => {
+    engine = { seat: "jane", ...was };
+    mount();
     await settle();
-    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ revision: 6 });
+    expect(boardAsks).toBe(1);
+    engine = { ...engine, board: { widgets: [NOTE] }, revision: now };
+    const written = vi.spyOn(Storage.prototype, "setItem");
+    await anotherTabKeeps({ revision: now, board: engine.board });
+    const homes = written.mock.calls.filter(([key]) => key === homeKey());
+    written.mockRestore();
+    expect(homes, "the other tab's own write, and none here").toHaveLength(1);
+    expect(boardAsks).toBe(2);
+    expect(notes()).toBe(1);
+    expect(keptHere()).toMatchObject({ kind: "cache", revision: now });
+  });
+
+  // A BROKER PUT BACK FROM AN OLDER COPY of its store holds an older board, and
+  // goes on below the revisions it gave before. Mutations: draw this tab's own
+  // save for as long as its revision is the higher; keep a copy of a higher one.
+  describe("an older Home the engine has gone back to", () => {
+    const older = { seat: "jane", board: { widgets: [] }, revision: 5 };
+
+    /** Home with a note on it that this tab saved beside `widgets`, as revision 9. */
+    async function savedHere(widgets: unknown[] = []) {
+      engine = { seat: "jane", board: { widgets }, revision: 8 };
+      mount();
+      await settle();
+      await editHome();
+      await addNote();
+      fireEvent.click(within(editBar()).getByRole("button", { name: "Done" }));
+      await settle();
+      expect(engine.revision).toBe(9);
+      expect(boardAsks, "one ask after the save").toBe(2);
+      expect(keptHere()).toMatchObject({ revision: 9 });
+    }
+
+    test("is drawn over this tab's own save once the engine is asked again, and saved over", async () => {
+      await savedHere();
+      expect(notes()).toBe(1);
+      engine = older;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await settle();
+      expect(notes()).toBe(0);
+      expect(keptHere()).toMatchObject({ revision: 5 });
+      await editHome();
+      await addNote();
+      fireEvent.click(within(editBar()).getByRole("button", { name: "Done" }));
+      await settle();
+      expect(saves()).toEqual([8, 5]);
+      expect([notes(), engine.revision]).toEqual([1, 6]);
+    });
+
+    test("met only by the next Done can be replaced", async () => {
+      await savedHere();
+      engine = older;
+      await editHome();
+      await addNote();
+      fireEvent.click(within(editBar()).getByRole("button", { name: "Done" }));
+      await settle();
+      fireEvent.click(screen.getByRole("button", { name: "Replace it with mine" }));
+      await settle();
+      expect(saves()).toEqual([8, 9, 5]);
+      expect([notes(), engine.revision]).toEqual([2, 6]);
+    });
+
+    test("met only by a group folded at rest is folded there", async () => {
+      await savedHere([GROUP]);
+      engine = { ...older, board: { widgets: [GROUP] } };
+      fireEvent.click(screen.getByRole("button", { name: /This week/, expanded: true }));
+      await settle();
+      expect(saves()).toEqual([8, 9, 5]);
+      expect(engine).toMatchObject({
+        revision: 6,
+        board: { widgets: [{ id: "g-week", collapsed: true }] },
+      });
+      expect(screen.getByRole("button", { name: /This week/, expanded: false })).toBeTruthy();
+    });
+
+    test("is kept here over a copy of a higher revision", async () => {
+      engine = older;
+      localStorage.setItem(homeKey(), copyOf({ revision: 9, board: { widgets: [NOTE] } }));
+      mount();
+      await settle();
+      expect(notes()).toBe(0);
+      expect(keptHere()).toMatchObject({ kind: "cache", revision: 5 });
+    });
   });
 
   test("the engine's board wins over one this browser kept alone, which is dropped", async () => {
     engine = { seat: "jane", board: { widgets: [] }, revision: 5 };
-    const mine = {
-      widgets: [
-        {
-          id: "w-mine",
-          kind: "note",
-          text: "Mine",
-          tone: "amber",
-          align: "start",
-          size: "md",
-          w: 4,
-          h: null,
-        },
-      ],
-    };
-    localStorage.setItem(`${STORAGE_KEYS.homeBoard}${reader}`, JSON.stringify(mine));
+    localStorage.setItem(homeKey(), JSON.stringify({ widgets: [NOTE] }));
     mount();
     await settle();
     expect(posted.filter((p) => p.tool === "save_home_board")).toHaveLength(0);
     expect(notes()).toBe(0);
-    expect(JSON.parse(localStorage.getItem(`${STORAGE_KEYS.homeBoard}${reader}`)!)).toMatchObject({
-      v: 1,
-      revision: 5,
-    });
+    expect(keptHere()).toMatchObject({ v: 1, revision: 5 });
   });
 
   test("a Done beaten by a save from another browser asks, and Replace saves at the newer revision", async () => {

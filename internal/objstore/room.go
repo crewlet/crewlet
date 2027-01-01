@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Room is the company's storage limit as this node holds it (ADR-0199). HELD
@@ -18,10 +19,11 @@ type Room interface {
 	Hold(ctx context.Context) (Hold, error)
 
 	// Reserved tells the room the upload reservation ledger as it was read
-	// or written at revision: its live holds' bytes, counted while held
-	// reports the last of them still holds, as the ledger's reader judges it
-	// on the fleet's time (ADR-0203). The newest revision stands.
-	Reserved(revision uint64, bytes int64, held func() bool)
+	// or written at revision, by a question sent at asked: its live holds'
+	// bytes, counted while held reports the last of them still holds, as the
+	// ledger's reader judges it on the fleet's time (ADR-0203). Of two on
+	// their way at once the higher revision stands, and else the later.
+	Reserved(asked time.Time, revision uint64, bytes int64, held func() bool)
 
 	// Named counts n bytes a record named out of a reservation: stored, they
 	// count until a count of the rows names them.
@@ -104,9 +106,9 @@ func (s *Store) Hold(ctx context.Context) (Held, error) {
 
 // Reserved tells the storage limit what the upload reservation ledger holds
 // ([Room.Reserved]).
-func (s *Store) Reserved(revision uint64, bytes int64, held func() bool) {
+func (s *Store) Reserved(asked time.Time, revision uint64, bytes int64, held func() bool) {
 	if s.room != nil {
-		s.room.Reserved(revision, bytes, held)
+		s.room.Reserved(asked, revision, bytes, held)
 	}
 }
 

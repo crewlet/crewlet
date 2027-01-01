@@ -341,7 +341,6 @@ var allowed = []Entry{
 	{File: "internal/coord/kv/contention_test.go", Func: "benchmarkOrgCounter", ExemptElapsed: 1, Piece: 11},
 	{File: "internal/coord/kv/droppedreads_test.go", Func: "TestADroppedBucketLookupIsAskedAgainAfterAReadsTerm", ElapsedBound: 1, Piece: 11},
 	{File: "internal/coord/kv/floors_bench_test.go", Func: "benchmarkFloorRead", ExemptElapsed: 1, Piece: 11},
-	{File: "internal/coord/kv/gate_test.go", Func: "TestTheViewStopsWhenIdleAndStartsAgainWhenAsked", ExemptWait: 1, Piece: 11},
 	{File: "internal/coord/kv/kv_test.go", Func: "TestAnAdmittedChargeLeavesANewerRefusalStanding", ExemptWait: 1, ElapsedBound: 1, Piece: 11},
 	{File: "internal/coord/kv/kv_test.go", Func: "TestAnUnchargedCounterAgesOut", ExemptWait: 1, ExemptElapsed: 1, Piece: 11},
 	{File: "internal/coord/kv/kv_test.go", Func: "TestServerSideExpiryHandsTheSeatOver", PositiveDeadline: 1, ExemptWait: 1, Piece: 11},

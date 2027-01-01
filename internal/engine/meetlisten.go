@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -173,9 +172,12 @@ const (
 	meetOtherMail meetHold = "other_mail"
 	// meetNothingYet is a hold that reached its bound with nothing heard.
 	meetNothingYet meetHold = "no_message_yet"
-	// meetHoldLeft is a hold whose seat the meet's record says is out of the
-	// meet: nothing more is said to it there.
+	// meetHoldLeft is a hold whose seat the meet's record says declined or left
+	// the meet: nothing more is said to it there.
 	meetHoldLeft meetHold = "left"
+	// meetHoldNotIn is a hold whose seat the meet's record does not have in the
+	// meet, though it neither declined nor left ([outOfMeet]).
+	meetHoldNotIn meetHold = "not_in"
 )
 
 // errHoldCut is a hold whose job moved on under it: the run's record ended,
@@ -185,23 +187,26 @@ var errHoldCut = errors.New("engine: the job holding the wait moved on")
 // holdInMeet holds job of turn's run, on handle's seat, waiting as key's
 // participant, in meet id for at most bound: until the meet's next messages are
 // handed to it ([meetListens]), its job has other mail ([waitMail]), or the meet's
-// record, states (a [meet.Store.Watch]; nil watches none), says the seat is out of
-// it, or that it closed, heard as its closing word ([closingWord]): the record is
-// written before the word is sent. Registered before the first view, so no message
-// falls between the two. A hold cut, its call's context ended or its job moved on,
-// files what it was handed as notes for the job, each once by its id, and tells the
-// writer of one the job's record has no room for that it was not delivered
-// ([Engine.tellNotDelivered]), so no message a delivery acknowledged as heard is
-// lost unsaid to a call nobody returned.
+// record says the seat is out of it, or that it closed, heard as its closing word
+// ([closingWord]): the record is written before the word is sent. Registered before
+// the first view, so no message falls between the two. A hold cut, its call's
+// context ended or its job moved on, files what it was handed as notes for the job,
+// each once by its id, and tells the writer of one the job's record has no room for
+// that it was not delivered ([Engine.tellNotDelivered]), so no message a delivery
+// acknowledged as heard is lost unsaid to a call nobody returned.
 func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, id uuid.UUID,
-	bound time.Duration, states <-chan meet.Meet) ([]meetHeardMsg, meetHold, error) {
+	bound time.Duration) ([]meetHeardMsg, meetHold, error) {
 
+	// THE HOLD ENDS ITS OWN WATCHES, since nothing else does: the bridge runs a tool's call
+	// under a context that never ends.
 	watch, stop := context.WithCancel(ctx)
 	defer stop()
 	listened, take := e.meetListens.listen(handle, id, turn, job)
 	e.handBackWords(ctx, handle, turn)
-	cut := func(why error, handed ...meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
-		for _, h := range append(handed, take()...) {
+	// cut is the hold cut for why, its call answered nothing, and what it was handed filed
+	// for its job.
+	cut := func(why error, handed []meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
+		for _, h := range handed {
 			w := h.wake
 			refused := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w)
 			if h.msg.Kind == types.MeetKindClosing {
@@ -229,10 +234,16 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 	}
 	mail := e.runSteers.mailFor(turn, job)
 	// end is the hold over and its call answered: with what it heard, the
-	// message in hand ahead of the rest, else with how it ended.
+	// message in hand ahead of the rest, else with how it ended. NOBODY READS THE ANSWER
+	// OF A CALL CUT BY THEN: asked once no more messages can be handed to the hold, so
+	// each is answered or filed.
 	end := func(how meetHold, heard ...meetHeardMsg) ([]meetHeardMsg, meetHold, error) {
+		heard = append(heard, take()...)
+		if ctx.Err() != nil {
+			return cut(ctx.Err(), heard)
+		}
 		mail.answered()
-		if heard = append(heard, take()...); len(heard) > 0 {
+		if len(heard) > 0 {
 			return heard, meetHeard, nil
 		}
 		return nil, how, nil
@@ -242,55 +253,74 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 	// RUN'S ROW BEFORE THE HOLD STOPS LISTENING, so the word on its way is handed to
 	// it or finds the run out of the meet, and is never heard twice.
 	over := func(m meet.Meet) ([]meetHeardMsg, meetHold, error) {
+		if ctx.Err() != nil {
+			// THE RUN HEARS NO CLOSE HERE, so its row keeps the meet for the word to find.
+			return cut(ctx.Err(), take())
+		}
 		e.dropMeet(ctx, sandbox.PendingRun{TurnID: turn}, id)
-		heard, _, _ := end(meetHeard)
+		heard, _, err := end(meetHeard)
+		if err != nil {
+			return nil, "", err
+		}
 		if !slices.ContainsFunc(heard, func(h meetHeardMsg) bool { return h.msg.Kind == types.MeetKindClosing }) {
 			heard = append(heard, meetHeardMsg{msg: closingWord(m, key)})
 		}
 		return heard, meetHeard, nil
 	}
-	views, err := e.runSteers.store.WatchNotes(watch, turn)
-	if err != nil {
-		return cut(err)
-	}
+	// THE END OF A WATCH IS NOT THE END OF THE HOLD: the notes and the meet's record are
+	// each watched again beside it ([rewatch]), on channels nobody closes, while it hears
+	// its messages, its bound and its call's end.
+	views, states := make(chan sandbox.NotesView), make(chan meet.Meet)
+	go e.runSteers.followNotes(watch, turn, handTo(watch, views))
+	go e.followMeet(watch, handle, id, handTo(watch, states))
 	timer := time.NewTimer(bound)
 	defer timer.Stop()
 	for {
 		select {
 		case first := <-listened.heard:
-			if ctx.Err() != nil {
-				// CUT AS IT WAS HANDED: nobody reads this call's answer.
-				return cut(ctx.Err(), first)
-			}
 			return end(meetHeard, first)
-		case view, ok := <-views:
+		case view := <-views:
 			switch {
-			case !ok:
-				return cut(fmt.Errorf("engine: the notes of run %s stopped: %w", turn, ctx.Err()))
 			case !view.Found || view.EndingDecided || view.LaunchID != job:
-				return cut(errHoldCut)
+				return cut(errHoldCut, take())
 			case mail.ends(view):
 				return end(meetOtherMail)
 			}
-		case m, ok := <-states:
-			p, in := m.Participant(key)
-			switch {
-			case !ok:
-				// THE WATCH ENDED (its meet purged, or the call cut): the
-				// bound and the notes still end the hold.
-				states = nil
-			case ctx.Err() != nil:
-				// CUT AS THE RECORD CHANGED: nobody reads this call's answer.
-				return cut(ctx.Err())
-			case !in || p.State != meet.StateJoined:
+		case m := <-states:
+			switch out := outOfMeet(m, key); {
+			case errors.Is(out, errMeetLeft):
 				return end(meetHoldLeft)
-			case !m.Open():
+			case errors.Is(out, meet.ErrClosed):
 				return over(m)
+			case out != nil:
+				return end(meetHoldNotIn)
 			}
 		case <-timer.C:
 			return end(meetNothingYet)
 		case <-ctx.Done():
-			return cut(ctx.Err())
+			return cut(ctx.Err(), take())
+		}
+	}
+}
+
+// followMeet hands take each state of meet id's record until ctx ends, for a hold of
+// handle's seat ([rewatch]). A MEET THAT IS GONE IS WATCHED NO MORE, since nothing writes
+// it again: the notes and the bound still end the hold.
+func (e *Engine) followMeet(ctx context.Context, handle string, id uuid.UUID, take func(meet.Meet)) {
+	rewatch(ctx, func(ctx context.Context) (<-chan meet.Meet, error) {
+		return e.meets.Watch(ctx, id)
+	}, func(err error) bool {
+		log.DebugContext(ctx, "meet_wait_unwatched", "seat", handle, "meet", id.String(), "error", err.Error())
+		return !errors.Is(err, meet.ErrNoMeet)
+	}, take)
+}
+
+// handTo hands each state on to out, but for one still in hand as ctx ends.
+func handTo[T any](ctx context.Context, out chan<- T) func(T) {
+	return func(state T) {
+		select {
+		case out <- state:
+		case <-ctx.Done():
 		}
 	}
 }

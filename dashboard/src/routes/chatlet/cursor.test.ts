@@ -206,6 +206,311 @@ describe("flushing", () => {
   });
 });
 
+// "MARK UNREAD" IS THE READER'S OWN WORD about what they read before it, some
+// of which still waits for the next flush. The record's cursors only move
+// forward, so written after the press it would mark the room read again.
+describe("a room marked unread", () => {
+  const twelve = packPosition(at(1, 12))!;
+  const five = packPosition(at(1, 5))!;
+
+  test("is not read again by what was still waiting to be written", () => {
+    const flush = vi.fn(async () => undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.see("room-2", five);
+    cursors.rewind("room-1");
+    // WHAT STAYS ON SCREEN is reported again, no further than it was read.
+    cursors.see("room-1", twelve);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(flush).toHaveBeenCalledWith({ "room-2": five }, {});
+  });
+
+  test("is not read again by a flush that was under way and is put back", async () => {
+    let fail: (err: Error) => void = () => undefined;
+    const flush = vi.fn(
+      (_cursors: Record<string, number>, _threads: Record<string, number>) =>
+        new Promise<undefined>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.see("room-2", five);
+    cursors.flushNow();
+    cursors.rewind("room-1");
+    fail(new Error("unreachable"));
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush).toHaveBeenCalledTimes(2);
+    expect(flush).toHaveBeenLastCalledWith({ "room-2": five }, {});
+  });
+
+  test("is read again, and its write put back, once the reader reads past what they had read", async () => {
+    const thirteen = packPosition(at(1, 13))!;
+    const flush = vi
+      .fn<(c: Record<string, number>, t: Record<string, number>) => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("unreachable"))
+      .mockResolvedValue(undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.rewind("room-1");
+    cursors.see("room-1", thirteen);
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([
+      [{ "room-1": thirteen }, {}],
+      [{ "room-1": thirteen }, {}],
+    ]);
+  });
+
+  // MARKED READ AGAIN BY A PRESS, it is a place like any other. Mutation: have
+  // `mark` leave the room held back.
+  test("is written by Mark as read, and again where that write failed", async () => {
+    const flush = vi
+      .fn<(c: Record<string, number>, t: Record<string, number>) => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("unreachable"))
+      .mockResolvedValue(undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.rewind("room-1");
+    cursors.mark("room-1", twelve);
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([
+      [{ "room-1": twelve }, {}],
+      [{ "room-1": twelve }, {}],
+    ]);
+  });
+
+  // A PRESS THAT DID NOT LAND moved nothing, so what had been read there is
+  // still to be written: held back while the press was out, never dropped.
+  test("by a press that did not land is written as far as it had been read", () => {
+    const flush = vi.fn(async () => undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    const takeBack = cursors.rewind("room-1");
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+    takeBack();
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": twelve }, {}]]);
+  });
+
+  test("by a press that did not land is written where a flush under way failed as well", async () => {
+    const flush = vi
+      .fn<(c: Record<string, number>, t: Record<string, number>) => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("unreachable"))
+      .mockResolvedValue(undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    cursors.flushNow();
+    const takeBack = cursors.rewind("room-1");
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush).toHaveBeenCalledTimes(1);
+    takeBack();
+    await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([
+      [{ "room-1": twelve }, {}],
+      [{ "room-1": twelve }, {}],
+    ]);
+  });
+
+  test("by more presses than one stays unread until none of them holds it", () => {
+    const flush = vi.fn(async () => undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    const first = cursors.rewind("room-1");
+    const second = cursors.rewind("room-1");
+    second();
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+    // NOR DOES A PRESS FROM BEFORE the reader read on end the hold of a later one.
+    cursors.see("room-1", packPosition(at(1, 13)));
+    cursors.rewind("room-1");
+    first();
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  test("by a press that did not land times nothing for a stopped writer, whose screen has gone", () => {
+    const flush = vi.fn(async () => undefined);
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", twelve);
+    const takeBack = cursors.rewind("room-1");
+    cursors.stop();
+    takeBack();
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+  });
+});
+
+// WHAT THE SEAT'S RECORD SAYS, AGAINST WHAT WAS READ HERE. A broker put back
+// from an older copy of its store has lost marks, and its revisions go on
+// below the ones it gave: what this tab read is still true, and is written
+// again. A mark that went back by the reader's own hand never is.
+describe("a record read again", () => {
+  const read = (seq: number) => packPosition(at(1, seq))!;
+  /** The chat log's place at each answer, past everything read here. */
+  const end = read(100);
+
+  /** The seat's record at `revision`: room-1 read as far as `seq`, all else as [reading] left it. */
+  const record = (revision: number, seq: number) => ({
+    handle: "ada",
+    revision,
+    cursors: { "room-1": read(seq), "room-2": read(20) },
+    thread_cursors: { "root-1": read(9) },
+  });
+
+  /** A writer that has read two rooms and a thread, all of it written at revision 40. */
+  function reading() {
+    const flush = vi.fn(
+      async (_cursors: Record<string, number>, _threads: Record<string, number>) => undefined,
+    );
+    const cursors = new ReadCursors({ flush });
+    cursors.see("room-1", read(12));
+    cursors.see("room-2", read(20));
+    cursors.seeThread("root-1", read(9));
+    cursors.flushNow();
+    flush.mockClear();
+    cursors.follow(record(40, 12), end);
+    return { flush, cursors };
+  }
+
+  test("older than it was has lost marks: each place read beyond it is written again, by the usual flush", () => {
+    const { flush, cursors } = reading();
+    cursors.see("room-3", read(30));
+    cursors.follow({ handle: "ada", revision: 7, cursors: { "room-1": read(12) } }, end);
+    expect(flush).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    // WHAT WAS WAITING GOES WITH IT, and nothing for the room it still holds.
+    expect(flush.mock.calls).toEqual([
+      [{ "room-2": read(20), "room-3": read(30) }, { "root-1": read(9) }],
+    ]);
+  });
+
+  // THE LOG CAN HAVE BEEN PUT BACK WITH IT, and gives its later places out a
+  // second time: written, a mark past its end would have messages nobody has
+  // read counted as read.
+  test("offers nothing past the place in the log it was read at, what was waiting included", () => {
+    const { flush, cursors } = reading();
+    cursors.see("room-3", read(30));
+    cursors.follow({ handle: "ada", revision: 7 }, read(15));
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(12) }, { "root-1": read(9) }]]);
+  });
+
+  test("that is no older offers nothing, whatever it lacks: a mark went back in another tab", () => {
+    const { flush, cursors } = reading();
+    cursors.follow({ handle: "ada", revision: 41, cursors: { "room-1": read(3) } }, end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    cursors.flushNow();
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  test("with a room marked unread in another tab drops what was waiting for that room", () => {
+    const { flush, cursors } = reading();
+    cursors.see("room-1", read(13));
+    cursors.see("room-2", read(21));
+    cursors.follow(
+      { handle: "ada", revision: 41, cursors: { "room-1": read(3), "room-2": read(20) } },
+      end,
+    );
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-2": read(21) }, {}]]);
+  });
+
+  test("older than it was offers no room marked unread, here or in another tab, until it is read further", () => {
+    const { flush, cursors } = reading();
+    cursors.rewind("room-1");
+    cursors.follow({ handle: "ada", revision: 42, cursors: { "room-1": read(3) } }, end);
+    cursors.follow({ handle: "ada", revision: 7 }, end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+    // READ FURTHER, it is the reader's again, and lost once more it is offered.
+    cursors.see("room-1", read(14));
+    cursors.flushNow();
+    cursors.follow({ handle: "ada", revision: 8, cursors: { "room-1": read(14) } }, end);
+    flush.mockClear();
+    cursors.follow({ handle: "ada", revision: 5 }, end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(14) }, {}]]);
+  });
+
+  test("older than it was offers a room held back by a press once that press did not land", () => {
+    const { flush, cursors } = reading();
+    const takeBack = cursors.rewind("room-1");
+    cursors.follow(record(7, 3), end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+    takeBack();
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(12) }, {}]]);
+  });
+
+  // A STATE THAT CAME ALONE, a push's or a flush's own answer, is the record all
+  // the same. Mutation: follow only what says how far the log goes.
+  test("older than the last flush's own answer has lost what that flush wrote", () => {
+    const { flush, cursors } = reading();
+    cursors.see("room-1", read(13));
+    cursors.flushNow();
+    flush.mockClear();
+    cursors.follow(record(41, 13), null);
+    cursors.follow(record(40, 12), end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(13) }, {}]]);
+  });
+
+  // Mutation: take it as the last record there and then, and what comes with the
+  // log's end is no older.
+  test("older than it was offers nothing before the log's end is known, and offers it then", () => {
+    const { flush, cursors } = reading();
+    cursors.follow(record(7, 3), null);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+    cursors.follow(record(7, 3), end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(12) }, {}]]);
+  });
+
+  // THE STORE GOES ON FROM WHERE IT WENT BACK TO: a mark that moves back from
+  // there is "Mark unread" again. Mutation: measure against the first record.
+  test("is measured against the last one, so a room marked unread since the store went back stays so", () => {
+    const { flush, cursors } = reading();
+    cursors.follow(record(7, 12), end);
+    cursors.follow(record(8, 3), end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  // READ AGAIN IN ANOTHER TAB, a room marked unread is a place like any other.
+  // Mutation: have a record that holds all of it leave the room held back.
+  test("that holds a room marked unread as read again has it offered once it is lost", () => {
+    const { flush, cursors } = reading();
+    cursors.rewind("room-1");
+    cursors.follow(record(41, 4), end);
+    cursors.follow(record(42, 12), end);
+    cursors.follow(record(7, 5), end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush.mock.calls).toEqual([[{ "room-1": read(12) }, {}]]);
+  });
+
+  test("that holds what is waiting already is not written again", () => {
+    const { flush, cursors } = reading();
+    cursors.see("room-1", read(13));
+    cursors.follow({ handle: "ada", revision: 41, cursors: { "room-1": read(13) } }, end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    expect(flush).not.toHaveBeenCalled();
+  });
+
+  test("offers nothing for a stopped writer, whose screen has gone", () => {
+    const { flush, cursors } = reading();
+    cursors.stop();
+    cursors.follow({ handle: "ada", revision: 7 }, end);
+    vi.advanceTimersByTime(READ_FLUSH_MS);
+    cursors.flushNow();
+    expect(flush).not.toHaveBeenCalled();
+  });
+});
+
 // A STOP IS NOT AN END. React tears an effect down and sets it up again over
 // one component's state in development, so the writer the teardown stopped is
 // the one the next setup uses — and a stop that could not be undone left the

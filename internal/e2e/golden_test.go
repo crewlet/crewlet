@@ -112,7 +112,7 @@ type frame struct {
 	// `chat_cursor_moved` frame's.
 	chat     stream.ChatChange
 	presence stream.ChatPresence
-	read     coord.PersonChatRead
+	read     stream.ChatRead
 }
 
 // decodeFrame reads one frame's envelope. A frame that does not decode keeps
@@ -471,8 +471,8 @@ func (c *capture) sawPresence(room string, match func(presence.Member) bool) boo
 }
 
 // chatReads reports every read state a frame carried, in order.
-func (c *capture) chatReads() []coord.PersonChatRead {
-	var out []coord.PersonChatRead
+func (c *capture) chatReads() []stream.ChatRead {
+	var out []stream.ChatRead
 	for _, f := range c.snapshot() {
 		if f.kind == string(stream.KindChatCursorMoved) && f.decoded {
 			out = append(out, f.read)
@@ -1444,7 +1444,7 @@ func captureChat(t *testing.T, n *node, founder *browser, conn *websocket.Conn,
 				return false
 			}
 		}
-		return slices.ContainsFunc(frames.chatReads(), func(r coord.PersonChatRead) bool {
+		return slices.ContainsFunc(frames.chatReads(), func(r stream.ChatRead) bool {
 			return r.Handle == who.Handle && r.Cursors[made.Channel] == out.Cursor
 		})
 	}, func() string {

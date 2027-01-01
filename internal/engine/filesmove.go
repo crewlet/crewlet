@@ -92,7 +92,7 @@ func (e *Engine) filesMoveOver(refs collect.References, copies []string) (*files
 // filesMovedBy is how f moves them: what it reads and writes, and whom it asks.
 func (e *Engine) filesMovedBy(f *filesMoveDuty) move.Config {
 	cfg := move.Config{Records: askedStores{e.backends.Fleet}, Rows: f.rows,
-		Name: objectStoreNamed, Kept: e.backends.Objects.Kept, Nodes: e.filesNodes, Now: f.now, Changed: f.loop.wake,
+		Name: objectStoreNamed, Kept: e.backends.Objects.KeptBy, Nodes: e.filesNodes, Now: f.now, Changed: f.loop.wake,
 		Hinders: func(ctx context.Context, wish coord.ObjectBackend, anew bool) (string, error) {
 			return e.filesHindered(ctx, f.rows, wish, anew)
 		},
@@ -433,6 +433,12 @@ func (s askedStores) SetObjectBackends(ctx context.Context, b coord.ObjectBacken
 	return askBriefly(ctx, func(ctx context.Context) (coord.ObjectBackends, bool, error) {
 		return s.ObjectStores.SetObjectBackends(ctx, b)
 	})
+}
+
+func (s askedStores) ObjectBackendsStand(ctx context.Context, version uint64) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, filesMoveAsk)
+	defer cancel()
+	return s.ObjectStores.ObjectBackendsStand(ctx, version)
 }
 
 // filesRows is what names the company's files, as a move of them asks it.

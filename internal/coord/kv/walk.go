@@ -164,7 +164,7 @@ func watchWalk(ctx context.Context, kv jetstream.KeyValue, keys, what string) (m
 			"so nothing watches its headers alone", what, kv.Bucket())
 	}
 	// Markers included: the sweep is after them.
-	w, err := h.watchHeaders(ctx, []string{keys}, jsapi.PassIdle)
+	w, err := h.watchHeaders(ctx, []string{keys})
 	if err != nil {
 		return nil, unavailable("read "+what, err)
 	}
@@ -172,8 +172,8 @@ func watchWalk(ctx context.Context, kv jetstream.KeyValue, keys, what string) (m
 	return passOver(ctx, w, what, jsapi.PassIdle)
 }
 
-// passOver is one walk over an ordered ephemeral consumer, which any member's copy may
-// serve, answering the newest revision it saw of each key, markers included (a key
+// passOver is one walk over a watcher that begins with what the bucket holds,
+// answering the newest revision it saw of each key, markers included (a key
 // deleted mid-pass arrives as its value, then its marker). A closed channel is a
 // failure. It ENDS on the nil entry, or after quiet without a delivery: a marker the
 // sweep misses goes next tick, and the nil entry NEVER comes for a pass whose pending
