@@ -3,6 +3,7 @@ package queries
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -100,6 +101,7 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	nodeRows := make([]map[string]any, 0, len(nodes))
 	profiles := make([]placement.NodeProfile, 0, len(nodes))
 	alarms := s.alarmsOf(nodes)
+	wanted := s.seatsWanted()
 	for i, lease := range nodes {
 		id := nameIn(coord.ClassNode, lease.Resource)
 		profile := placement.FromMeta(id, lease.Meta)
@@ -228,6 +230,11 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 			}
 			row["alarms"] = marks
 		}
+		// WHAT ITS MACHINE IS WITHOUT of what agents that may run there need. ABSENT
+		// where nothing is: agents that need it go to the nodes that have it.
+		if lacks := lacksOf(profile, wanted); len(lacks) > 0 {
+			row["lacks"] = lacks
+		}
 		// WHAT ITS MACHINE IS DOING, as the node itself last measured it.
 		// ABSENT from a node not saying (one mid-boot, a build older than the
 		// field), as is each figure inside it that machine does not give: a zero
@@ -256,7 +263,7 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 
 	out := map[string]any{
 		"nodes": nodeRows, "seats": seatRows, "duties": dutyRows,
-		"unplaceable":    s.unplaceable(profiles, seatRows),
+		"unplaceable":    s.unplaceable(ctx, wanted, profiles, seatRows, removals),
 		"unmanned_roles": unmannedRoles(nodeRows, s.currentCompany()),
 		"this_node":      s.NodeID,
 		// What the fleet is converging ON, so a lagging node reads as "3
@@ -528,75 +535,135 @@ func seatHandleOf(byID map[uuid.UUID]string, resource string) string {
 	return id.String()
 }
 
-// unplaceable are the seats the company declares that no live node may run.
-//
-// The question a fleet view exists to answer and the one a list of leases
-// cannot: a seat pinned to a label no node carries is not "unclaimed yet", it
-// is unclaimable, and it stays that way until somebody changes the config or
-// starts a node that matches.
-//
-// THE PROFILES AS PLACEMENT READS THEM ([placement.FromMeta]), so this view
-// and the seat hosts' seats_unplaceable judge a node by the same reading —
-// a node whose roles this build cannot read counts as running every role,
-// and a node that has withdrawn from placement counts as no home at all.
-func (s Sources) unplaceable(nodes []placement.NodeProfile, seats []map[string]any) []map[string]any {
-	if s.Company == nil {
-		return []map[string]any{}
+// seatsWanted are the company's agent seats as placement weighs them, by handle.
+func (s Sources) seatsWanted() []placement.Seat {
+	if s.PlacementSeats == nil {
+		return nil
 	}
-	company, roster := s.Company()
-	if company == nil {
-		return []map[string]any{}
-	}
-	// THE COMPANY'S OWN ORG, the one this node built when it applied the
-	// epoch, rather than one re-derived from the document per read: both
-	// come from ONE read of the epoch, so they never describe two revisions.
-	if roster == nil {
-		return []map[string]any{}
-	}
-	claimed := make(map[string]bool, len(seats))
+	return s.PlacementSeats()
+}
+
+// machineThing is something of a node's machine that agents need ([placement.Thing]).
+type machineThing struct {
+	Kind placement.ThingKind `json:"kind"`
+	Name string              `json:"name"`
+
+	// Seats are the agents that need it of the node whose row it is on, by handle.
+	Seats []string `json:"seats,omitempty"`
+}
+
+// lacksOf is what node's machine is without, by its own word, of what the seats that may run
+// there by their placement need: what these go elsewhere for, and what leaves one with fewer
+// tools there. A fallback's sign-in that no agent waits for is not said here.
+func lacksOf(node placement.NodeProfile, seats []placement.Seat) []machineThing {
+	needed := map[placement.Thing][]string{}
 	for _, seat := range seats {
-		claimed[seat["handle"].(string)] = true
+		if seat.Placement.Matches(node.ID, node.Labels) {
+			for _, t := range seat.Needs.Missing(node.Lacks) {
+				needed[t] = append(needed[t], seat.Handle)
+			}
+		}
 	}
-	out := []map[string]any{}
-	for role := range roster.AllRoles() {
-		if !role.IsAgent() {
-			continue
+	var out []machineThing
+	for _, t := range node.Lacks {
+		if by := needed[t]; len(by) > 0 {
+			out = append(out, machineThing{Kind: t.Kind(), Name: t.Name(), Seats: by})
 		}
-		handle := role.Handle()
-		if claimed[handle] {
-			continue
-		}
-		if placementFits(role.Placement, nodes) {
-			// Unclaimed but placeable: a node could take it, so this is
-			// a moment rather than a fault.
-			continue
-		}
-		out = append(out, map[string]any{
-			"handle":    handle,
-			"placement": role.Placement,
-		})
 	}
-	slices.SortFunc(out, func(a, b map[string]any) int {
-		return cmp.Compare(a["handle"].(string), b["handle"].(string))
-	})
 	return out
 }
 
-// placementFits reports whether any live node may run a seat with this
-// placement.
+// unplaceable are the agent seats that run nowhere and that no live node takes, with why.
 //
-// A node that is not placing seats does not count, however well it matches:
-// the placement selector and the node's ROLE are different constraints, and a
-// company whose only label-matching node is an ingress-only node has a seat
-// nothing will ever claim — as does one whose only match has withdrawn,
-// because it cannot serve its seats at all, for as long as that lasts.
-func placementFits(p placement.SeatPlacement, nodes []placement.NodeProfile) bool {
-	for _, node := range nodes {
-		if node.PlacesSeats() && p.Matches(node.ID, node.Labels) {
-			return true
-		}
+// The question a fleet view exists to answer and the one a list of leases
+// cannot: such a seat is not "unclaimed yet", and it stays so until somebody
+// changes the config, starts a node, or gives one what it is without. Or until a node takes
+// seats again, where each that could run it takes none now.
+//
+// THE PLAN THE SEAT HOSTS GO BY ([placement.Over]), over the same rows, so this view
+// names every seat that their seats_unplaceable does: a node whose roles this build
+// cannot read counts as running every role, and one that has withdrawn from
+// placement as no home at all.
+func (s Sources) unplaceable(ctx context.Context, wanted []placement.Seat, nodes []placement.NodeProfile,
+	held []map[string]any, removals []engine.NodeRemovalView) []map[string]any {
+
+	claimed := make(map[string]bool, len(held))
+	for _, seat := range held {
+		claimed[seat["handle"].(string)] = true
 	}
-	return false
+	plan := placement.Over(wanted, nodes)
+	var last map[string]string
+	out := []map[string]any{}
+	for _, seat := range wanted {
+		if claimed[seat.Handle] {
+			continue
+		}
+		row, on := map[string]any{"handle": seat.Handle, "placement": seat.Placement}, ""
+		best, kept := plan.Best(seat.Handle), plan.KeptFrom(seat)
+		if best == placement.Unsigned {
+			if last == nil {
+				last = s.lastNodes(ctx, removals)
+			}
+			on = last[coord.SeatResource(seat.ID)]
+		}
+		if plan.Waits(seat, on) {
+			row["waits_for"] = on // SIGNED IN NOWHERE, it waits for the node it was on.
+		} else if best < placement.Unfit {
+			// Unclaimed but placeable is a moment rather than a fault: a
+			// node could take it, unless every one that could takes none.
+			closed := plan.Closed(seat.Handle)
+			if len(closed) == 0 {
+				continue
+			}
+			row["closed"] = closed
+			for _, node := range closed { // A sign-in missing there would not keep it away.
+				delete(kept, node)
+			}
+		}
+		// WHAT KEEPS IT FROM EACH OTHER NODE IT MAY RUN ON, absent where its placement names none.
+		if missing := missingOn(kept); len(missing) > 0 {
+			row["missing"] = missing
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// nodeMissing is what one node is without of what a seat needs.
+type nodeMissing struct {
+	Node  string         `json:"node"`
+	Lacks []machineThing `json:"lacks"`
+}
+
+func missingOn(by map[string][]placement.Thing) []nodeMissing {
+	out := make([]nodeMissing, 0, len(by))
+	for _, node := range slices.Sorted(maps.Keys(by)) {
+		row := nodeMissing{Node: node}
+		for _, t := range by[node] {
+			row.Lacks = append(row.Lacks, machineThing{Kind: t.Kind(), Name: t.Name()})
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// lastNodes is the node that each seat's lease last named, by its resource, less any that
+// somebody removed: no seat waits for one.
+//
+// DEGRADES: without it a seat that waits for its node reads as one that a node is
+// about to take, which the next answer puts right.
+func (s Sources) lastNodes(ctx context.Context, removals []engine.NodeRemovalView) map[string]string {
+	last, err := s.Coord.PreferredNodes(ctx, coord.ClassSeat)
+	if err != nil {
+		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_last_nodes_failed", "error", err)
+		return map[string]string{}
+	}
+	maps.DeleteFunc(last, func(_, node string) bool {
+		return slices.ContainsFunc(removals, func(r engine.NodeRemovalView) bool {
+			return r.Node == node && r.Step != coord.RemovalReturns
+		})
+	})
+	return last
 }
 
 // unmannedRoles are the node roles the company needs and no live node is

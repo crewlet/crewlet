@@ -463,7 +463,7 @@ function stopRemedy(agent: AgentRow): { action: string; clears: string } {
     case "unplaced":
       return {
         action: "Open the seat",
-        clears: "Clears once an admin places the seat on a node.",
+        clears: "Clears once a node takes it. An admin sees why none does under Settings › Nodes.",
       };
     case "provider":
       return { action: "Open the seat", clears: "Clears on its own when the limit lifts." };

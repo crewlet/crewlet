@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -62,7 +63,19 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 			AlarmsEvaluated: true,
 			Alarms:          []coord.AlarmMark{{Kind: "backup_age", Since: at.Add(-4 * time.Minute)}},
 		}.Meta(),
+		// AND A MACHINE WITHOUT WHAT TWO AGENTS NEED, which run nowhere, nor does a third
+		// while this node takes none.
+		placement.LacksKey: []any{"cell:container", "sign-in:claude"}, placement.ClosedKey: true,
 	})
+	waits := placement.Seat{ID: uuid.New(), Handle: "writer", Needs: placement.Needs{Work: [][]placement.Way{{{SignIn: "sign-in:claude"}}}}}
+	was, _, err := backend.TryAcquire(t.Context(), coord.SeatResource(waits.ID),
+		coord.AcquireOptions{Owner: "laptop-1:3c1d", TTL: time.Minute, Preferred: "laptop-1"})
+	if err != nil || was == nil {
+		t.Fatalf("premise: laptop-1 held no writer: %v", err)
+	}
+	if _, err := backend.Release(t.Context(), was.Resource, was.Owner, was.Epoch); err != nil {
+		t.Fatal(err)
+	}
 	seat := uuid.New()
 	claim(coord.SeatResource(seat), "core-1:8f2a", nil)
 	claim(coord.WorkerResource("maintenance"), "core-1:8f2a", nil)
@@ -101,6 +114,11 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	registry := queries.NewRegistry()
 	queries.Register(registry, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: plane, NodeStatuses: plane, SeatUses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
+		PlacementSeats: func() []placement.Seat {
+			return []placement.Seat{{ID: uuid.New(), Handle: "gpu-eng", Placement: placement.SeatPlacement{Labels: map[string]string{"gpu": "true"}}},
+				{ID: uuid.New(), Handle: "qa", Needs: placement.Needs{
+					Work: [][]placement.Way{{{In: []placement.Thing{"cell:container"}}}}}}, {ID: uuid.New(), Handle: "support"}, waits}
+		},
 		FleetNodes:   &fakeFleetNodes{away: []engine.AwayNode{wholeAwayNode(at)}},
 		NodeRemovals: &fakeNodeRemovals{removals: []engine.NodeRemovalView{wholeNodeRemoval(at)}},
 		// AND ONE ALARM ABOUT A TOOL SERVER, which is no node's.
@@ -156,6 +174,8 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	example, _ := documented["activation"].(map[string]any)
 	holdFields(t, "the activation", example, activation)
 	holdEveryField(t, "a node's machine", node["machine"], firstEntry(t, rendered, "nodes")["machine"])
+	holdEveryField(t, "what a node lacks", node["lacks"], firstEntry(t, rendered, "nodes")["lacks"])
+	holdEveryField(t, "an agent that runs nowhere", documented["unplaceable"], rendered["unplaceable"])
 	holdEveryField(t, "a seat's last runs", firstEntry(t, documented, "seats")["last_runs"],
 		firstEntry(t, rendered, "seats")["last_runs"])
 	holdEveryField(t, "the boxes on Kubernetes", documented["box_pods"], rendered["box_pods"])

@@ -17,7 +17,7 @@ import { ClientContext } from "~/lib/store-hooks.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
-import type { FleetActivation, FleetNode } from "~/protocol/types.ts";
+import type { FleetActivation, FleetNode, UnplaceableSeat } from "~/protocol/types.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { widgets } from "./home.widgets.tsx";
@@ -66,11 +66,15 @@ const other = node("other-0", {
   config_serving_revision_id: PREVIOUS,
 });
 
-const fleet = (nodes: FleetNode[], active: FleetActivation | null = activation) => ({
+const fleet = (
+  nodes: FleetNode[],
+  active: FleetActivation | null = activation,
+  unplaceable: UnplaceableSeat[] = [],
+) => ({
   nodes,
   seats: [],
   duties: [],
-  unplaceable: [],
+  unplaceable,
   unmanned_roles: [],
   away: [],
   removals: [],
@@ -120,7 +124,7 @@ function mountAnswering(key: string, answers: Record<string, unknown>) {
 
 /** The figure on the stat card labelled `label`, once it is drawn. */
 async function figure(container: HTMLElement, label: string) {
-  await screen.findByText(label);
+  await screen.findAllByText(label); // A tag of a row may say it too.
   const card = [...container.querySelectorAll<HTMLElement>(".crewlet-statcard")].find((c) =>
     c.textContent?.includes(label),
   );
@@ -151,6 +155,20 @@ describe("the Nodes widget", () => {
     const elsewhere = within(item("other-0")).getByText("Elsewhere");
     expect(elsewhere.closest(".crewlet-tag")!.className).toContain("crewlet-tag--warning");
     expect(screen.queryByText("current-0")).toBeNull();
+  });
+
+  // Mutation: name every agent that runs nowhere.
+  test("names an agent that no node can run, not one that waits for a node to take agents again", async () => {
+    const view = mount(
+      "settings.nodes",
+      fleet([current], activation, [
+        { handle: "stranded", placement: { node: "gone-1" } },
+        { handle: "waits", placement: {}, closed: ["current-0"] },
+      ]),
+    );
+    expect(await figure(view.container, "Unplaceable")).toBe("1");
+    expect(screen.getByText("stranded")).toBeDefined();
+    expect(screen.queryByText("waits")).toBeNull();
   });
 
   test("an answer with no activation counts no node behind", async () => {
