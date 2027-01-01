@@ -96,6 +96,7 @@ func TestAMessageReadAgainWhileItsRunIsCarriedOnStartsNoTurn(t *testing.T) {
 		if !r.carried(t, "run-1") {
 			t.Fatal("the lead's message did not carry the run on")
 		}
+		r.e.carriedMail.forgetSeat("swe")
 	}
 }
 
@@ -152,6 +153,7 @@ func TestARunCarriedOnGoesOnWhereItsNodeIsGone(t *testing.T) {
 	waits.mu.Lock()
 	waits.stopped, waits.delivered, waits.last = false, nil, nil
 	waits.mu.Unlock()
+	r.e.carriedMail.forgetSeat("swe")
 	before := jobs.Load()
 
 	ran := subscribeBeside(t, r, routesMeets)

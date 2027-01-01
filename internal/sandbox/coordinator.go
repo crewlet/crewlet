@@ -623,9 +623,9 @@ type CoordinatorOptions struct {
 	// a run with none, reads the event stream from its first byte.
 	Readings ReadingTaker
 
-	// Busy is told a seat's runs holding it went from none to some on this
-	// node or back, or that this node let the seat go: the engine's router of
-	// the seat's held inbox follows it, reading [Coordinator.SeatRuns]. Not an
+	// Busy is told that a seat's runs on this node moved, or that this node let
+	// the seat go: the engine's router of the seat's inbox follows it, reading
+	// [Coordinator.SeatRuns] and [Coordinator.WaitsInMeet]. Not an
 	// owed answer's hold, which leaves no run to hand a wake to. Called outside
 	// the coordinator's lock, possibly out of order, hence a read rather than a
 	// value. Nil tells nobody.
@@ -1104,11 +1104,9 @@ type Coordinator struct {
 	// waits aside behind it (ADR-0176's amendment). Under mu.
 	waitingRuns map[string]heldRun
 	// freed is each seat's keys its runs leaving [Holding] freed, readmitted
-	// on its inbox where no run still holds them ([Coordinator.readmitFreed]),
-	// and asideFull each seat whose inbox holds as many deliveries aside as it
-	// keeps ([Coordinator.HoldForAside]). Under mu.
-	freed     map[string][]freedKey
-	asideFull map[string]bool
+	// on its inbox where no run still holds them ([Coordinator.readmitFreed]).
+	// Under mu.
+	freed map[string][]freedKey
 	// unread is each seat whose mail waits for its runs to be read (unread.go). Under mu.
 	unread map[string]*unreadRuns
 
@@ -1424,7 +1422,6 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		claims:       map[uuid.UUID]*meetClaim{},
 		waitingRuns:  map[string]heldRun{},
 		freed:        map[string][]freedKey{},
-		asideFull:    map[string]bool{},
 		marksFailed:  map[string]int{},
 		marksPutOff:  map[string]time.Time{},
 		unread:       map[string]*unreadRuns{},
@@ -1843,7 +1840,7 @@ func (c *Coordinator) seatFreed(ctx context.Context, handle string, was, now sea
 	if now.holding < was.holding && now.holding < c.capOf(handle) {
 		c.Readmit(SeatFull, handle)
 	}
-	if (was.holding > 0) != (now.holding > 0) && c.busy != nil {
+	if was != now && c.busy != nil {
 		c.busy(handle)
 	}
 }
@@ -7237,7 +7234,6 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	delete(c.reserved, handle)
 	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
-	delete(c.asideFull, handle)
 	// AND ITS PLACE IN LINE FOR ROOM: its mail is the successor's.
 	delete(c.room.seats, handle)
 	c.kickRoomLine()

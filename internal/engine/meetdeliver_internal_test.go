@@ -236,7 +236,7 @@ func TestAMeetMessageToAPausedSeatIsNeverDelivered(t *testing.T) {
 }
 
 // A MEET'S MESSAGE NEVER WAITS ON A HELD INBOX: the router decides it on a seat
-// held at its cap, and a seat with no run there to take it leaves at capacity.
+// held at its cap, and a seat whose run at work is not in the meet leaves at capacity.
 // The rest of the mail is left to routing.
 //
 // Mutation: leave meet wakes in the mail routeMeets returns, and this goes red.
@@ -244,10 +244,11 @@ func TestAMeetMessageNeverWaitsOnAHeldInbox(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
+	r.launchSwe(t, "swe-other", "chatlet:c9")
 	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "ping", false, "")),
 		tracing.TraceOf(t.Context()))
 	mail := events.New(types.TaskAssigned{TaskID: "t-1", Agent: "swe"}, tracing.TraceOf(t.Context()))
-	rest, _ := r.e.routeMeets(t.Context(), "swe", nil, []*events.Event{ev, mail})
+	rest, _ := r.e.routeMeets(t.Context(), "swe", []sandbox.PendingRun{r.row(t, "swe-other")}, []*events.Event{ev, mail})
 	if len(rest) != 1 || rest[0] != mail {
 		t.Errorf("routing was left %v, want the other mail alone", rest)
 	}

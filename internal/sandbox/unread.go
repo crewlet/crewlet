@@ -11,9 +11,8 @@ import (
 // of them is on: until the store says, the deliveries in hand wait aside under [UnreadKey],
 // spending nothing, and the inbox is held. One wait a seat, which asks for the seat's runs
 // itself, so a silent store is asked once a wait whatever the seat has waiting, and a list
-// with no room left costs one delivery in all while the listing is silent. Deferred instead,
-// each renewal of the seat would spend a delivery of its mail, and a few minutes of silence
-// retire it.
+// with no room left costs no delivery. Deferred instead, each renewal of the seat would spend
+// a delivery of its mail, and a few minutes of silence retire it.
 
 // UnreadKey is the key a delivery waits aside under until its seat's runs can be read
 // ([Coordinator.AwaitRuns]). It is no run's and no conversation's, as [EmailKey] is.

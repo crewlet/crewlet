@@ -346,7 +346,7 @@ func (w *waitsRig) answers() []wokenRun {
 
 // A WAIT PARKS AND IS ANSWERED ON EACH WAY ITS RUN LEAVES. A run's wait is
 // recorded on its job as a question put to nobody, and nothing answers it while
-// the run it waits for holds its slot; once that run parks on a person, ends
+// the run it waits for holds its slot; once that run parks on a person or in a meet, ends
 // with its end owed (the first lines of its reviewer's account told, whoever it
 // worked for), finishes (its turn over and its end owed, or logged where it could
 // not be owed, its harness's passes after it running), or is gone with nothing on
@@ -375,6 +375,9 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 		"parks on a person": {requester: "ana", left: types.RunLeftParked,
 			outcome: string(sandbox.StageParkedQuestion),
 			leave:   func(t *testing.T, w *waitsRig, job string) { w.park(t, "run-t", job) }},
+		"parks in a meet": {requester: "ana", left: types.RunLeftParked,
+			outcome: string(sandbox.StageWaiting),
+			leave:   func(t *testing.T, w *waitsRig, job string) { w.parkInMeet(t, "run-t", job, uuid.New()) }},
 		"ends": {requester: "ana", left: types.RunLeftEnded, outcome: "completed",
 			report: "landed the logout button\non branch logout",
 			leave: func(_ *testing.T, w *waitsRig, _ string) {

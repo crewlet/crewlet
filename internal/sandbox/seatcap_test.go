@@ -186,13 +186,10 @@ func TestAConversationARunWorksStartsNoSecondRun(t *testing.T) {
 }
 
 // THE INBOX IS HELD AT THE CAP AND RELEASED BELOW IT. At a cap of two one run
-// leaves the inbox open and two hold it; one leaving opens it again. Below the
-// cap an inbox holding as many aside as it keeps is held
-// ([Coordinator.HoldForAside]) until a readmit hands some back, not until a run
-// leaves with nothing aside. At the default cap of one, one run holds it.
+// leaves the inbox open and two hold it; one leaving opens it again. At the
+// default cap of one, one run holds it.
 //
-// Mutation: hold at the first run and one run holds it; lift the aside hold on
-// any run leaving and "b" leaving opens it.
+// Mutation: hold at the first run and one run holds it.
 func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -217,22 +214,6 @@ func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 		t.Fatal("the inbox stayed held after a run left a seat at its cap")
 	}
 
-	holds.setAside("swe", "a", 1)
-	if !c.HoldForAside(t.Context(), "swe", "a", func() bool { return true }) || !holds.holding("swe") {
-		t.Fatal("an inbox holding as many aside as it keeps was left open")
-	}
-	if err := enter(c, "t3", "b"); err != nil {
-		t.Fatal(err)
-	}
-	leave(c, "t3", "b")
-	if !holds.holding("swe") {
-		t.Fatal("a run leaving with nothing aside lifted the hold on a full inbox")
-	}
-	leave(c, "t1", "a")
-	if holds.holding("swe") {
-		t.Fatal("the inbox stayed held after a readmit handed back what waited aside")
-	}
-
 	one := newCoordRig(t)
 	oneHolds := one.withHold()
 	if err := enter(one.coordinator, "x", "a"); err != nil {
@@ -240,46 +221,6 @@ func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 	}
 	if !oneHolds.holding("swe") {
 		t.Fatal("at the default cap of one a run left its seat's inbox open")
-	}
-}
-
-// A FULL LIST HOLDS THE INBOX ONLY WHILE IT IS FULL. One with room again as it would
-// be held is left open, and a seat handing back what waits by its choice
-// ([Coordinator.HandBack]) lifts the hold, whether or not the list held any of it:
-// what found the list full may have waited by that choice.
-//
-// Mutation: hold without asking whether the list is still full, or lift the hold
-// only for what was handed back, and the inbox stays held for mail free to start.
-func TestAFullListHoldsTheInboxOnlyWhileItIsFull(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	rig := newCoordRig(t)
-	rig.withCap(2)
-	holds := rig.withHold()
-	c := rig.coordinator
-	if err := enter(c, "t1", "a"); err != nil {
-		t.Fatal(err)
-	}
-	if c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return false }) || holds.holding("swe") {
-		t.Fatal("an inbox with room again was held for a full list")
-	}
-
-	holds.setAside("swe", AnyRunKey, 2)
-	if !c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return true }) || !holds.holding("swe") {
-		t.Fatal("an inbox whose list is full was left open")
-	}
-	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 2 || err != nil || holds.holding("swe") {
-		t.Fatalf("handing back what the seat put off = %d, %v, held %v; want both and an open inbox", n, err,
-			holds.holding("swe"))
-	}
-
-	holds.setAside("swe", "a", 2)
-	if !c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return true }) || !holds.holding("swe") {
-		t.Fatal("an inbox full of what waits on a run was left open")
-	}
-	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 0 || err != nil || holds.holding("swe") {
-		t.Fatalf("ending the seat's choice = %d, %v, held %v; want nothing handed back and an open inbox", n, err,
-			holds.holding("swe"))
 	}
 }
 
@@ -596,63 +537,6 @@ func TestARunsNextJobHandsBackWhatWaitedOnTheLast(t *testing.T) {
 	}
 }
 
-// WHAT WAITS ON A RUN IS HANDED BACK THOUGH THE RUN WORKS ON, ON THE SEAT'S HOLDER
-// ALONE ([Coordinator.HandBackFrom]): what waits under the run's own key, and under a
-// conversation its record says it serves no longer, once a recount has read so. What
-// waits on the seat's other runs, or on a conversation the run still works, stays, and so
-// does a message the run's record still holds.
-//
-// Mutation: hand back what the record holds too; hand back only the run's own key, and a second message of a conversation the
-// run gave back waits until it leaves; hand every key back, and "c" and t2's move too;
-// or do it where the seat's inbox is another node's.
-func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	rig := newCoordRig(t)
-	rig.withCap(3)
-	holds := rig.withHold()
-	c := rig.coordinator
-	served := []string{"gift"}
-	c.served = func(_ context.Context, run PendingRun) []string {
-		if run.TurnID == "t1" {
-			return served
-		}
-		return nil
-	}
-	kept := uuid.New()
-	run := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "c" })
-	if _, err := rig.pending.FileWake(ctx, "t1", WakeFiling{Launch: run.LaunchID,
-		Wake: SealedWake{ID: kept.String(), Sealed: []byte("words"), Units: 64}}); err != nil {
-		t.Fatalf("FileWake: %v", err)
-	}
-	rig.launchWith("t2", func(run *PendingRun) { run.ConversationKey = "d" })
-	for _, turn := range []string{"t1", "t2"} {
-		if err := c.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
-			t.Fatalf("OnStarted(%s): %v", turn, err)
-		}
-	}
-	holds.setAside("swe", RunKey("t1"), 2)
-	holds.setAside("swe", RunKey("t2"), 1)
-	holds.readmitted()
-
-	served = nil
-	if n, err := c.HandBackFrom(ctx, "swe", "t1"); n != 2 || err != nil {
-		t.Fatalf("HandBackFrom = %d, %v; want the two that waited on t1", n, err)
-	}
-	if got, want := holds.readmitted(), []string{"swe/gift", "swe/" + RunKey("t1")}; !slices.Equal(got, want) {
-		t.Fatalf("handing back from t1 readmitted %v, want %v: the run still works c, and t2 its own", got, want)
-	}
-	if !slices.Equal(holds.except, []uuid.UUID{kept}) {
-		t.Errorf("it left %v waiting on t1, want %s, which t1's record holds", holds.except, kept)
-	}
-
-	c.lease = func(handle string) (Fence, bool) { return Fence{}, handle == "swe" }
-	holds.setAside("another", RunKey("t1"), 1)
-	if n, err := c.HandBackFrom(ctx, "another", "t1"); n != 0 || err != nil || len(holds.readmitted()) != 0 {
-		t.Fatalf("HandBackFrom on a seat this node does not hold = %d, %v; want nothing touched", n, err)
-	}
-}
-
 // A RUN THAT WAITS KEEPS ITS KEYS WITH ITS SEAT'S NEXT HOLDER, which never held it: mail of its
 // conversation or about its work waits for it there as well, and a turn beside it is refused. One
 // parked on a person holds none, the next message being the answer, and one gone by the time the
@@ -662,10 +546,10 @@ func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
 func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		ask   Ask
-		keeps bool
+		ask           Ask
+		keeps, inMeet bool
 	}{
-		"in a meet": {ask: Ask{Question: MeetWaitQuestion, Meet: &MeetWait{Meet: uuid.New()}}, keeps: true},
+		"in a meet": {ask: Ask{Question: MeetWaitQuestion, Meet: &MeetWait{Meet: uuid.New()}}, keeps: true, inMeet: true},
 		"on another run": {ask: Ask{Question: "waits for another run", Wait: &RunWait{Turn: "t3", Seat: "swe",
 			Reason: "its branch first"}}, keeps: true},
 		"on a person": {ask: Ask{Question: "which region?", To: AskToRequester, Decision: choosing("which region?")}},
@@ -694,8 +578,11 @@ func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
 			if got := next.SeatCount("swe"); (got.Waiting == 1) != tc.keeps || got.Holding != 0 {
 				t.Errorf("the seat counts %+v, want the run waiting %v and holding no slot", got, tc.keeps)
 			}
+			if got := next.WaitsInMeet("swe"); got != tc.inMeet {
+				t.Errorf("WaitsInMeet = %v, want %v", got, tc.inMeet)
+			}
 			leave(next, "t1", "a")
-			if got := next.SeatCount("swe"); got.Waiting != 0 {
+			if got := next.SeatCount("swe"); got.Waiting != 0 || next.WaitsInMeet("swe") {
 				t.Errorf("the run over, the seat counts %+v", got)
 			}
 		})
@@ -797,6 +684,9 @@ func TestNoKeyOutlivesARunThatChangedAsItsSeatWasTakenOver(t *testing.T) {
 					t.Errorf("KeyBusy(%s) = %v, %v; want it free", key, busy, err)
 				}
 			}
+			if c.WaitsInMeet("swe") {
+				t.Error("the seat has a run waiting in a meet")
+			}
 		})
 	}
 }
@@ -819,4 +709,146 @@ func (s *silentFence) Get(ctx context.Context, turn string) (PendingRun, bool, e
 		return PendingRun{}, false, errors.New("the store did not answer")
 	}
 	return s.PendingStore.Get(ctx, turn)
+}
+
+// A RUN THAT PARKS IN A MEET HANDS BACK WHAT WAITS UNDER ITS KEYS, which it keeps: mail for
+// the run carries it on, and what does not waits aside again. Once the park is on the row, and
+// once: what waits on any of the seat's runs goes with it, and a recount that finds it parked
+// does the same where no write of this node's said so. Parked on another run, or on its own
+// calls, it hands back no more than what waits on any run: no mail ends those waits.
+//
+// Mutations, each red: hand nothing back; hand it back before the write lands; or for every
+// wait the engine ends.
+func TestARunParkingInAMeetHandsBackWhatWaitsOnIt(t *testing.T) {
+	t.Parallel()
+	every := []string{"swe/a", "swe/" + AnyRunKey, "swe/" + MeetWordKey("t1"), "swe/" + RunKey("t1")}
+	for name, tc := range map[string]struct {
+		ask    Ask
+		want   []string
+		inMeet bool
+	}{
+		"in a meet": {ask: Ask{Question: MeetWaitQuestion, Meet: &MeetWait{Meet: uuid.New()}}, want: every,
+			inMeet: true},
+		"on another run": {ask: Ask{Question: "waits for another run", Wait: &RunWait{Turn: "t3", Seat: "swe",
+			Reason: "its branch first"}}, want: []string{"swe/" + AnyRunKey}},
+		"on its own calls": {ask: Ask{Call: &CallWait{Tool: "run_tests", Seq: 1}},
+			want: []string{"swe/" + AnyRunKey}},
+	} {
+		handed := func(t *testing.T, holds *holdSpy) {
+			t.Helper()
+			got := holds.readmitted()
+			slices.Sort(got)
+			if !slices.Equal(got, slices.Sorted(slices.Values(tc.want))) { // a copy: the rows share it
+				t.Errorf("the run parking readmitted %v, want %v", got, tc.want)
+			}
+		}
+		t.Run(name+", as this node writes it", func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			rig.withCap(2)
+			holds := rig.withHold()
+			c := rig.coordinator
+			if err := enter(c, "t1", "a"); err != nil {
+				t.Fatal(err)
+			}
+			run := PendingRun{TurnID: "t1", AgentHandle: "swe", ConversationKey: "a", MeetWait: tc.ask.Meet,
+				WaitsFor: tc.ask.Wait}
+			if tc.ask.Call != nil {
+				run.ParkedCalls = []CallWait{{Tool: "run_tests", Seq: 1, Ask: true}}
+			}
+			w := c.writingCount(run, StatusRunning, StatusAwaiting)
+			if got := holds.readmitted(); len(got) != 0 || c.WaitsInMeet("swe") {
+				t.Fatalf("before the park is on the row, %v was readmitted", got)
+			}
+			land(c, w)
+			handed(t, holds)
+			if got := c.WaitsInMeet("swe"); got != tc.inMeet {
+				t.Errorf("WaitsInMeet = %v, want %v", got, tc.inMeet)
+			}
+			leave(c, "t1", "a")
+			if c.WaitsInMeet("swe") {
+				t.Error("a run that is over waits in a meet")
+			}
+		})
+		t.Run(name+", as a recount finds it", func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			rig := newCoordRig(t)
+			rig.withCap(2)
+			holds := rig.withHold()
+			c := rig.coordinator
+			job := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "a" }).LaunchID
+			c.syncSeat(ctx, "swe")
+			holds.readmitted()
+			if got, err := rig.pending.RecordAsk(ctx, "t1", job, tc.ask); err != nil || got != AskRecorded {
+				t.Fatalf("RecordAsk = %v, %v", got, err)
+			}
+			if err := rig.pending.MarkAwaiting(ctx, "t1", Clarification{AskedAt: time.Now().UTC()}); err != nil {
+				t.Fatalf("MarkAwaiting: %v", err)
+			}
+			c.syncSeat(ctx, "swe")
+			handed(t, holds)
+			c.syncSeat(ctx, "swe")
+			if got := holds.readmitted(); len(got) != 0 {
+				t.Errorf("a recount that moved no run readmitted %v", got)
+			}
+		})
+	}
+}
+
+// WHAT WAITS ON A RUN IS HANDED BACK THOUGH THE RUN WORKS ON, ON THE SEAT'S HOLDER
+// ALONE ([Coordinator.HandBackFrom]): what waits under the run's own key, and under a
+// conversation its record says it serves no longer, once a recount has read so. What
+// waits on the seat's other runs, or on a conversation the run still works, stays, and so
+// does a message the run's record still holds.
+//
+// Mutation: hand back what the record holds too; hand back only the run's own key, and a second message of a conversation the
+// run gave back waits until it leaves; hand every key back, and "c" and t2's move too;
+// or do it where the seat's inbox is another node's.
+func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	rig.withCap(3)
+	holds := rig.withHold()
+	c := rig.coordinator
+	served := []string{"gift"}
+	c.served = func(_ context.Context, run PendingRun) []string {
+		if run.TurnID == "t1" {
+			return served
+		}
+		return nil
+	}
+	kept := uuid.New()
+	run := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "c" })
+	if _, err := rig.pending.FileWake(ctx, "t1", WakeFiling{Launch: run.LaunchID,
+		Wake: SealedWake{ID: kept.String(), Sealed: []byte("words"), Units: 64}}); err != nil {
+		t.Fatalf("FileWake: %v", err)
+	}
+	rig.launchWith("t2", func(run *PendingRun) { run.ConversationKey = "d" })
+	for _, turn := range []string{"t1", "t2"} {
+		if err := c.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
+			t.Fatalf("OnStarted(%s): %v", turn, err)
+		}
+	}
+	holds.setAside("swe", RunKey("t1"), 2)
+	holds.setAside("swe", RunKey("t2"), 1)
+	holds.readmitted()
+
+	served = nil
+	if n, err := c.HandBackFrom(ctx, "swe", "t1"); n != 2 || err != nil {
+		t.Fatalf("HandBackFrom = %d, %v; want the two that waited on t1", n, err)
+	}
+	if got, want := holds.readmitted(), []string{"swe/gift", "swe/" + RunKey("t1")}; !slices.Equal(got, want) {
+		t.Fatalf("handing back from t1 readmitted %v, want %v: the run still works c, and t2 its own", got, want)
+	}
+	if !slices.Equal(holds.except, []uuid.UUID{kept}) {
+		t.Errorf("it left %v waiting on t1, want %s, which t1's record holds", holds.except, kept)
+	}
+
+	c.lease = func(handle string) (Fence, bool) { return Fence{}, handle == "swe" }
+	holds.setAside("another", RunKey("t1"), 1)
+	if n, err := c.HandBackFrom(ctx, "another", "t1"); n != 0 || err != nil || len(holds.readmitted()) != 0 {
+		t.Fatalf("HandBackFrom on a seat this node does not hold = %d, %v; want nothing touched", n, err)
+	}
 }

@@ -452,15 +452,12 @@ func TestARevisionPublishedAsASeatIsAskedEndsItsChoice(t *testing.T) {
 	}
 }
 
-// AN INBOX IS HELD FOR A FULL LIST ONLY WHILE THE LIST IS FULL. Past what an inbox
-// keeps aside it is held until a hand-back makes room, and one that comes from
-// the seat makes it as a run's leaving does: mail regrouped is counted as it
-// stands then, and a revision that ends the choice starts everything.
+// MORE THAN AN INBOX KEEPS ASIDE WAITS BY THE SEAT'S CHOICE AS LESS DOES: none of it is
+// lost or holds the inbox, and a revision that ends the choice starts all of it, with what
+// arrived after the inbox took no more.
 //
-// Mutation: count the room once as the handler begins, and the inbox is held with
-// room to spare; hand back past the coordinator, and the hold outlives the list
-// it was taken for, so nothing starts.
-func TestAnInboxIsHeldForAFullListOnlyWhileItIsFull(t *testing.T) {
+// Mutation: defer the one past the bound, and it is not among what runs.
+func TestAFullListOfWhatTheSeatPutOffRunsOnceTheChoiceEnds(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	decisions := make([]llmtest.Run, maxIntakeAsks)
@@ -471,44 +468,15 @@ func TestAnInboxIsHeldForAFullListOnlyWhileItIsFull(t *testing.T) {
 	held := func() bool {
 		return slices.Contains(r.q.PauseHolds(r.subject, r.group), string(inbox.HoldSandbox))
 	}
-	var seq uint64
-	ask := func(conversation string) *events.Event {
-		seq++
-		return r.post(t, "ceo", conversation, "question "+strconv.FormatUint(seq, 10), seq)
-	}
 	var due []string
-	for i := range queue.MaxAside {
-		ev := ask("chat:W" + strconv.Itoa(i))
-		if i%2 == 1 {
-			workedElsewhere(t, r, ev)
-			continue
-		}
-		due = append(due, ev.ID.String())
+	for i := range queue.MaxAside + 3 {
+		due = append(due, r.post(t, "ceo", "chat:W"+strconv.Itoa(i), "question "+strconv.Itoa(i), uint64(i+1)).ID.String())
 	}
 	if got := ran(); len(got) != 0 || held() {
-		t.Fatalf("%d turns ran and the inbox is held %v, want a full list and an open inbox", len(got), held())
-	}
-
-	due = append(due, ask("chat:W0").ID.String())
-	if held() {
-		t.Fatal("the inbox is held for a full list that a hand-back had just half emptied")
-	}
-
-	for i := 0; !held(); i++ {
-		if i > queue.MaxAside {
-			t.Fatal("the inbox took more aside than it keeps")
-		}
-		due = append(due, ask("chat:X"+strconv.Itoa(i)).ID.String())
-	}
-	if len(due) != queue.MaxAside+1 {
-		t.Fatalf("the inbox was held after %d messages, want one past the %d it keeps aside", len(due), queue.MaxAside)
+		t.Fatalf("%d turns ran and the inbox is held %v, want all of it waiting and no hold", len(got), held())
 	}
 	setConcurrency(r, org.ConcurrencyFixed)
 	r.e.releaseIntakes(ctx)
-	// The deferral stopped the attachment, which the seat's next renew resumes.
-	if _, err := r.q.Unquiesce(ctx, r.subject, r.group); err != nil {
-		t.Fatalf("Unquiesce: %v", err)
-	}
 	var got []string
 	for _, wakes := range ran() {
 		got = append(got, wakes...)

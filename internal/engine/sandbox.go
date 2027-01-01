@@ -3578,16 +3578,6 @@ func (e *Engine) startsBeside(handle string) bool {
 	return rt != nil && !rt.coordinator.SeatCount(handle).AtCap()
 }
 
-// holdAside is the dispatcher's [Dispatcher.HoldAside], through the
-// coordinator current when the delivery arrives; with none no run holds the
-// seat, and the deferral alone stands. So it does for the wake of an email: that
-// one waits for the book to hear of it ([Engine.standingEmails]), and a hold would
-// outlast that, until a run leaves or email is on.
-func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
-	rt := e.sandbox.Load()
-	return rt == nil || key == sandbox.EmailKey || rt.coordinator.HoldForAside(ctx, handle, key, full)
-}
-
 // answerParkedRun offers a delivery to a parked executor, through the
 // runtime current when it arrives; with none, nothing is parked here to take
 // it.
@@ -4552,6 +4542,7 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	e.Status().ClearFor(ctx, handle)
 	e.waitsTold.forgetSeat(handle)
 	e.intakes.forgetSeat(handle)
+	e.carriedMail.forgetSeat(handle)
 
 	rt := e.sandbox.Load()
 	if rt == nil {

@@ -9,14 +9,15 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
-// The seat's inbox is held while its runs hold every slot of its cap, its mail
-// set aside fills what the inbox keeps, its runs cannot be read (unread.go), or an
-// answer is owed: a pause hold under one reason ([SeatHold]), lifted the moment
-// none holds, at the transition itself. Held, the mail waits in order at no cost, on the broker but for what
-// this node had in hand ([queue.EventQueue.PauseTopic]), read by the engine's
-// router of the seat without being consumed (ADR-3065); a delivery that reaches a
-// held seat anyway is deferred. Below the cap a delivery waiting
-// on one of the runs waits aside, readmitted as the run leaves (seatcap.go). An
+// The seat's inbox is held while its runs hold every slot of its cap, its runs cannot
+// be read (unread.go), or an answer is owed: a pause hold under one reason
+// ([SeatHold]), lifted the moment none holds, at the transition itself. Held, the
+// mail waits in order at no cost, on the broker but for what this node had in hand
+// ([queue.EventQueue.PauseTopic]); a delivery that reaches a held seat anyway is
+// deferred. Below the cap a delivery waiting on one of the runs waits aside,
+// readmitted as the run leaves (seatcap.go); an inbox with more aside than it keeps
+// takes no new mail of its own accord ([queue.MaxAside]). HELD OR NOT, while a run
+// holds the seat the engine's router reads the inbox without consuming it (ADR-3065). An
 // answer by turn travels on the control topic and its resume waits ([SeatFull],
 // [ConversationBusy]). This node's alone; each hold names its inbox attachment
 // ([queue.Attachment]). See the package doc, "The seat's inbox hold".
@@ -38,13 +39,11 @@ type SeatHold interface {
 }
 
 // wantsHoldLocked reports whether a seat's inbox must be held: its runs hold
-// every slot of its cap, its mail set aside fills what the inbox keeps
-// ([Coordinator.HoldForAside]), its mail waits for its runs to be read
+// every slot of its cap, its mail waits for its runs to be read
 // ([Coordinator.AwaitRuns]), or the seat owes one of its runs an answer's
 // resume. The caller holds c.mu.
 func (c *Coordinator) wantsHoldLocked(handle string) bool {
-	return c.runs[handle].holding >= c.capOf(handle) || c.asideFull[handle] ||
-		c.awaitsRunsLocked(handle) || len(c.owed[handle]) > 0
+	return c.runs[handle].holding >= c.capOf(handle) || c.awaitsRunsLocked(handle) || len(c.owed[handle]) > 0
 }
 
 // HoldSeat brings a seat's inbox hold into line with what the seat needs, for

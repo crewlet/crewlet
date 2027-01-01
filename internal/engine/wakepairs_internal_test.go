@@ -138,12 +138,12 @@ func pairChart(r *routerRig) {
 }
 
 // WHO GETS A MESSAGE THAT TWO OF A SEAT'S RUNS ARE ABOUT, FOR EVERY PAIR OF STATES
-// (ADR-3065, "How a wake is handed over"), written in run-1's conversation, and the
-// same whether the seat's router or its dispatcher reads it. A row is run-1's state, a
-// column run-2's: the run it is filed on (1, 2) or waits for (w1, w2), or none (-).
-// FIRST A RUN THAT CAN TAKE IT, run-1 of two; then one that waits; then one left to a
-// person. Skipped (_) is what cannot occur: two runs share a conversation only while
-// one waits on a person, whose answer is no wake below the cap.
+// (ADR-3065), written in run-1's conversation, whoever reads it, the seat's router or its
+// dispatcher. A row is run-1's state, a column run-2's: the run it is filed on (1, 2) or
+// waits for (w1, w2), or none (-). FIRST A RUN THAT CAN TAKE IT, run-1 of two; then one that
+// waits; then one left to a person. Skipped (_) is what cannot occur: two runs share a
+// conversation only while one waits on a person, whose answer is no wake below the cap. Where
+// neither holds the seat, the router leaves the mail to the dispatcher, untold.
 //
 // Mutation: rank a waiting run by its relation alone, no better than one left to a
 // person, only once it is parked, once it is carried on, or for its own calls too; rank
@@ -223,6 +223,7 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped, r
 
 	state := map[string]string{"1": first, "w1": first, "2": second, "w2": second, "-": runAsksPerson}[want]
 	asks := first == runAsksPerson || second == runAsksPerson && conversation == "chat:C1"
+	held := holdsSeat([]sandbox.PendingRun{mustRow(t, r.store, "run-1"), mustRow(t, r.store, "run-2")})
 	route := newSeatRoute()
 	for n, by := range []string{"ceo", "lead", "boss", "peer"} {
 		answers := by == "ceo" && asks
@@ -232,6 +233,7 @@ func checkPair(t *testing.T, conversation, first, second, want string, capped, r
 		ev := r.writes(t, by, uint64(7+n))
 		filed, told := "", ""
 		switch {
+		case capped && !held:
 		case answers:
 			told = runsAfterLine
 		case want == "1" || want == "2":

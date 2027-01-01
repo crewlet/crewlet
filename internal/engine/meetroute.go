@@ -100,6 +100,10 @@ type meetSeat struct {
 	c            inbox.Conditions
 	mayCarryOn   func(sandbox.PendingRun) meet.Reason
 	hear         func(meet.Meet) (meetVerdict, bool)
+
+	// hearsOnly leaves what no run of the seat hears undecided, for the dispatcher: the
+	// router's, of a seat that no run holds ([Engine.routeMeets]).
+	hearsOnly bool
 }
 
 // meetStaleFor reports whether a message of m says nothing to the participant
@@ -351,6 +355,9 @@ func decideMeet(m meet.Meet, s meetSeat, from string, start func() meetVerdict) 
 			return v
 		}
 	}
+	if s.hearsOnly {
+		return meetVerdict{act: meetUndecided}
+	}
 	if v, ok := meetRuleNote(m, s, from); ok {
 		return v
 	}
@@ -386,6 +393,9 @@ func (e *Engine) meetSeatOf(ctx context.Context, handle, key string, msg *types.
 // a turn, so what no run takes leaves the meet at capacity (rule 6). answered is false
 // where the record of a meet, or of the run a message is for, did not answer: that
 // message is undecided, and the next read decides it.
+//
+// WHERE NO RUN HOLDS THE SEAT it may well have the room, and the dispatcher reads its inbox:
+// a message that carries a run parked in its meet on is decided here, and no other.
 func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox.PendingRun,
 	mail []*events.Event) (rest []*events.Event, answered bool) {
 
@@ -410,7 +420,7 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			continue
 		}
 		s := e.meetSeatOf(ctx, handle, key, msg, listed, e.conditionsFor(nil)(handle))
-		s.hear = e.meetHearing(ctx, handle, key, ev, msg, listed)
+		s.hear, s.hearsOnly = e.meetHearing(ctx, handle, key, ev, msg, listed), !holdsSeat(listed)
 		v := decideMeet(m, s, msg.From, func() meetVerdict {
 			return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
 		})
@@ -489,10 +499,9 @@ var errMeetSilent = errors.New("engine: a record the meet's message needs did no
 
 // meetWordAside sets a meet's message to run aside until run's next job opens, it
 // leaves the seat or it waits in a meet ([Engine.handBackWords]), under a key of
-// its own ([sandbox.MeetWordKey]). An inbox that keeps no more aside is held, as
-// for any other mail; one to a run that holds no key now, which left meanwhile, was just
-// answered or is about to go on from its wait, is decided again, since nothing would
-// readmit it.
+// its own ([sandbox.MeetWordKey]). One to a run that holds no key now, which left
+// meanwhile, was just answered or is about to go on from its wait, is decided again,
+// since nothing would readmit it.
 func (e *Engine) meetWordAside(ctx context.Context, handle string, run sandbox.PendingRun) queue.Result {
 	key := sandbox.MeetWordKey(run.TurnID)
 	rt := e.sandbox.Load()
@@ -504,13 +513,6 @@ func (e *Engine) meetWordAside(ctx context.Context, handle string, run sandbox.P
 		return queue.NakNode(err)
 	case !held:
 		return queue.NakNode(fmt.Errorf("engine: run %s holds no key a meet's word could wait aside under", run.TurnID))
-	}
-	full := func() bool {
-		room, known := queue.AsideRoom(ctx)
-		return known && room == 0
-	}
-	if full() && e.holdAside(ctx, handle, key, full) {
-		return queue.Defer(queue.DeferExecutorHolds, "the seat's inbox holds as many deliveries aside as it keeps")
 	}
 	return queue.Aside(key, "the run cannot take the meet's message before its next job")
 }
