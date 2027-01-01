@@ -137,6 +137,11 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 				t.Fatalf("take other-node's presence up: %v, %v", lease, err)
 			}
 			_, said, running := asks(damaged, true)
+			if still, err := e.backends.Coord.Get(t.Context(), lease.Resource); err != nil || still == nil || still.Epoch != lease.Epoch {
+				t.Errorf("these rows %s, its record %s: its presence lapsed before the answer, which so says nothing of a node that runs: %v (%v)",
+					at, where, still, err)
+				continue
+			}
 			if passes {
 				stops++
 				if !running || !strings.Contains(said, "stop it first") && !strings.Contains(said, `stop "other-node"`) {
