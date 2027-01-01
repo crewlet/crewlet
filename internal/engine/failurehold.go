@@ -242,11 +242,12 @@ const engineActor = "engine"
 // liftChangedFailurePauses lifts every failure's pause whose settings next
 // changes: the change is what the failure waited on, and a failure that
 // still holds pauses the seat again on its second time.
-func (e *Engine) liftChangedFailurePauses(ctx context.Context, next *Company) {
+func (e *Engine) liftChangedFailurePauses(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
+	if !pass.current(ctx) {
 		return
 	}
 	e.pauses.mu.Lock()
@@ -261,7 +262,7 @@ func (e *Engine) liftChangedFailurePauses(ctx context.Context, next *Company) {
 		}
 	}
 	e.pauses.mu.Unlock()
-	e.liftFailurePauses(ctx, next, changed, "the settings the failure depended on changed")
+	pass.unanswered(e.liftFailurePauses(ctx, next, changed, "the settings the failure depended on changed"))
 }
 
 // liftPodPauses lifts the pause of every seat whose pod reached port 25, now that this
@@ -280,16 +281,20 @@ func (e *Engine) liftPodPauses(ctx context.Context) {
 	over = slices.DeleteFunc(over, func(p coord.SeatPause) bool {
 		return c.Org.AgentSeatByID(p.Seat) == nil || !e.holdsSeat(p.Seat)
 	})
-	e.liftFailurePauses(ctx, c, over, "the cluster keeps pods from port 25 again")
+	_ = e.liftFailurePauses(ctx, c, over, "the cluster keeps pods from port 25 again")
 }
 
-// liftFailurePauses lifts pauses of seats that c has, since detail.
-func (e *Engine) liftFailurePauses(ctx context.Context, c *Company, pauses []coord.SeatPause, detail string) {
+// liftFailurePauses lifts pauses of seats that c has, since detail. It ends at the
+// first the store doesn't answer, which it logs and answers: the next would wait as long.
+func (e *Engine) liftFailurePauses(ctx context.Context, c *Company, pauses []coord.SeatPause, detail string) error {
 	for _, p := range pauses {
 		lifted, err := e.backends.Fleet.DeleteSeatPause(ctx, p.Seat, p.Version)
 		if err != nil {
 			log.WarnContext(ctx, "seat_failure_pause_not_lifted", "agent_id", p.Seat.String(),
 				"error", err.Error(), "detail", "the seat stays paused until this works another time, or a person resumes it")
+			if errors.Is(err, coord.ErrUnavailable) {
+				return err
+			}
 			continue
 		}
 		if !lifted {
@@ -302,6 +307,7 @@ func (e *Engine) liftFailurePauses(ctx context.Context, c *Company, pauses []coo
 			ResumedByKind: string(iam.ActorSystem), PausedBy: p.By, PausedByKind: string(p.ByKind),
 			PausedAt: p.At}, events.TraceContext{}))
 	}
+	return nil
 }
 
 // roleName is what screens call seat: its role's name, or its handle.

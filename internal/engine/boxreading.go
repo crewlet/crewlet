@@ -132,15 +132,19 @@ func (e *Engine) boxReadings() coord.BoxReadings {
 
 // clearRemovedBoxReadings drops the readings of every seat next no longer has;
 // only the fleet's company clears.
-func (e *Engine) clearRemovedBoxReadings(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedBoxReadings(ctx context.Context, pass *clearing) {
+	next := pass.next
 	readings := e.boxReadings()
 	if next == nil || next.Org == nil || readings == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
+	if !pass.current(ctx) {
 		return
 	}
 	all, err := readings.ListBoxReadings(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "box_readings_not_swept", "error", err.Error(),
 			"detail", "a removed seat's box readings are dropped by the next apply")
@@ -150,7 +154,9 @@ func (e *Engine) clearRemovedBoxReadings(ctx context.Context, next *Company) {
 		if next.Org.AgentSeatByID(r.Seat) != nil {
 			continue
 		}
-		if err := readings.DeleteBoxReading(ctx, r.Seat, r.Cell); err != nil {
+		if err := readings.DeleteBoxReading(ctx, r.Seat, r.Cell); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "box_reading_not_dropped", "seat", r.Seat.String(), "error", err.Error())
 		}
 	}

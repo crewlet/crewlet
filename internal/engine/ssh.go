@@ -65,17 +65,18 @@ func (p *sshPass) run(context.Context, setup.PassInput) ([]integration.Finding, 
 // server's does ([Engine.clearRemovedMCPChecks]), and only the company the
 // fleet points at sweeps, so a node converging an older revision never deletes
 // a newer server's test.
-func (e *Engine) clearRemovedSSHTests(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedSSHTests(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Config == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "ssh_tests_not_swept", "reason", err.Error(),
-			"detail", "a removed server's tests are cleared by the company the fleet is pointed "+
-				"at; this one is not it yet")
+	if !pass.current(ctx) {
 		return
 	}
 	tests, err := e.backends.Fleet.ListSSHTests(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "ssh_tests_not_swept", "error", err,
 			"detail", "a removed server's tests stay until the next apply clears them")
@@ -85,7 +86,9 @@ func (e *Engine) clearRemovedSSHTests(ctx context.Context, next *Company) {
 		if _, declared := next.Config.Integrations.SSH.Host(test.Host); declared {
 			continue
 		}
-		if _, err := e.backends.Fleet.DeleteSSHTest(ctx, test.Host, test.Authority, test.Version); err != nil {
+		if _, err := e.backends.Fleet.DeleteSSHTest(ctx, test.Host, test.Authority, test.Version); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "ssh_test_not_cleared", "host", test.Host, "error", err)
 		}
 	}

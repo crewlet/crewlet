@@ -751,7 +751,9 @@ func serviceInstruments() []Instrument {
 			Shows: "Steps of the last config apply on this node (the tracker's " +
 				"roster and projects, the knowledge containers, the unit and " +
 				"auto-join rooms, the founder's invitation) whose write the " +
-				"state log refused for now and the reconciler's tick runs " +
+				"state log refused for now, and the clearing of what removed " +
+				"seats, models and servers left where the coordination store " +
+				"didn't answer: the reconciler's tick runs each " +
 				"again until it lands. Above zero through a broker stall is " +
 				"expected; above zero for long is a stall that has not " +
 				"cleared, which the `follow_step_pending` line names.",
