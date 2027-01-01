@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -60,6 +62,87 @@ func TestARunParkedInAMeetHearsItPastALongInbox(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A LETTER THAT DOESN'T DECODE HIDES NOTHING BEHIND IT EITHER: the inbox drops such a one as it
+// fetches it, and with the list full it fetches none until the run is over, which waits for a
+// message behind that letter. Once the list has room the letter is gone.
+//
+// Mutations, each red: fail the read as a whole, of the oldest letters or of those past them; go by
+// the letters that decoded for whether there is more.
+func TestARunParkedInAMeetHearsItPastALetterThatDoesNotDecode(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ ahead, behind int }{
+		"among the oldest":                     {ahead: 2, behind: 2},
+		"among the oldest, the message beyond": {ahead: 2, behind: lettersAhead},
+		"past the oldest":                      {ahead: lettersAhead, behind: 2},
+		"past the oldest, the message beyond":  {ahead: lettersAhead, behind: lettersAhead},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			broker := unreadQueues["jetstream"](t)
+			r, _ := inboxMeetRigOf(t, newRouterRigOn(t, broker, "lead", "chat:C1"), 2)
+			m := r.meetOf(t, "run-1")
+			var aside atomic.Int64
+			ran := subscribeBeside(t, r, countsAside(&aside))
+			for i := range queue.MaxAside + 1 {
+				r.postFor(t, "lead", bob, "chat:C1", "and this", uint64(100+i))
+			}
+			waitFor(t, "the list to be full", func() bool { return aside.Load() > queue.MaxAside })
+			r.parksIn(t, "run-1", m)
+			for i := range tc.ahead + tc.behind {
+				if i == tc.ahead {
+					if _, err := broker.(*jetstream.Queue).JetStream().Publish(t.Context(), r.subject, []byte("no event")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
+			}
+			r.says(t, m, 2, "lead", "The API is ready.", "")
+			waitFor(t, "the meet's message to carry the run on", func() bool { return r.carried(t, "run-1") })
+			var undecoded *queue.UndecodedError
+			if _, err := r.q.Backlog(t.Context(), r.subject, r.group, 2*lettersAhead+8); !errors.As(err, &undecoded) {
+				t.Errorf("the inbox reads with %v, want the letter that doesn't decode still on it", err)
+			}
+			r.runEnds(t, "run-1")
+			waitFor(t, "what waited on the run to run", func() bool { return len(ran()) > 0 })
+			waitFor(t, "the letter that doesn't decode to be gone", func() bool {
+				_, err := r.q.Backlog(t.Context(), r.subject, r.group, 2*lettersAhead+8)
+				return err == nil
+			})
+		})
+	}
+}
+
+// A LETTER THAT DOESN'T DECODE IS LOGGED ONCE, however often the inbox is read, and the next of its
+// mailbox is too.
+//
+// Not parallel: it reads the process's log.
+//
+// Mutation: log each at every read.
+func TestALetterThatDoesNotDecodeIsLoggedOnce(t *testing.T) {
+	logs, memo := captureLogs(t), newRouteMemo()
+	read := func(places ...uint64) error {
+		err := &queue.UndecodedError{}
+		for _, at := range places {
+			err.Letters = append(err.Letters, queue.UndecodedLetter{Subject: "inbox", Place: at, Err: errSilent})
+		}
+		return err
+	}
+	for _, err := range []error{read(7), read(7), read(7, 9), read(7, 9)} {
+		if _, ok := memo.undecoded(t.Context(), "swe", err); !ok {
+			t.Errorf("a read beside %v counts as none", err)
+		}
+	}
+	var at []any
+	for _, line := range logs.records(t) {
+		if line["msg"] == "seat_mail_undecoded" {
+			at = append(at, line["sequence"])
+		}
+	}
+	if !slices.Equal(at, []any{7.0, 9.0}) {
+		t.Errorf("logged at %v, want 7 and 9, once each", at)
 	}
 }
 
