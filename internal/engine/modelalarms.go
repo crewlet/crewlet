@@ -325,6 +325,22 @@ func entryJobs(c *Company) []entryJob {
 	return out
 }
 
+// lackSaid says that a machine is without t, up to where its node's name follows.
+func lackSaid(t placement.Thing) string {
+	switch t {
+	case placement.CellThing.Named(string(config.PlacementDirect)):
+		return "no run starts beside the engine on"
+	case placement.CellThing.Named(string(config.PlacementContainer)):
+		return "no container starts on"
+	case placement.CellThing.Named(string(config.PlacementKubernetes)):
+		return "no pod starts from"
+	}
+	if t.Kind() == placement.BoxProgramThing {
+		return "a run doesn't find `" + t.Name() + "` on"
+	}
+	return "the engine doesn't find `" + t.Name() + "` on"
+}
+
 // helperRuns is which nodes ask a helper's model: a mail server each check of an email,
 // which it has just taken or is about to send, and whatever serves the API every other
 // ([Engine.AdvisorClaim]).
