@@ -379,6 +379,7 @@ func TestACloserLookFindsWhatAnyStreamLacks(t *testing.T) {
 			c.least, c.most, c.place, c.leads = index, index, place{1, index}, member == "a"
 		})
 	}
+	anew := func(c streamCopy) streamCopy { return with(c, func(c *streamCopy) { c.group = "S-2" }) }
 	for name, c := range map[string]struct {
 		before, own, other streamCopy
 		lacks              bool
@@ -389,6 +390,8 @@ func TestACloserLookFindsWhatAnyStreamLacks(t *testing.T) {
 		"whole": {bucket("a", 100, 100, 500), bucket("a", 100, 100, 500), bucket("b", 100, 100, 500), false},
 		"whole, one came, and two went after that":   {bucket("a", 100, 100, 500), bucket("a", 99, 101, 503), bucket("b", 101, 101, 501), false},
 		"whole, and one went before the other's did": {bucket("a", 99, 100, 501), bucket("a", 99, 100, 501), bucket("b", 100, 100, 500), false},
+		"filled since the question, and one came":    {bucket("a", 99, 100, 500), bucket("a", 101, 101, 501), bucket("b", 101, 101, 501), false},
+		"in another group since the question":        {bucket("a", 99, 100, 500), anew(bucket("a", 100, 100, 500)), anew(bucket("b", 100, 100, 500)), false},
 	} {
 		w := &Watch{record: recordOf("a"), closer: make(chan struct{}, 1)}
 		r, b := w.record, idOf("b")

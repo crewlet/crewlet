@@ -309,6 +309,9 @@ func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Ti
 	if before.most == 0 || other.least < before.most {
 		return nil, false
 	}
+	if !before.isStill(mine) {
+		return nil, false // The answer would be held against a copy that is gone.
+	}
 	v, twice := judge(before, other), false
 	switch {
 	case mine.dropsOnAcks:

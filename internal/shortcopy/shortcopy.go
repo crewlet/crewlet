@@ -614,10 +614,9 @@ func compare(own, before, other streamCopy) verdict {
 		own = before
 	}
 	v := judge(own, other)
-	filled := before.last > own.last || own.msgs > before.msgs && own.msgs-before.msgs > own.last-before.last
 	switch {
 	case !v.compared:
-	case before.group == own.group && !filled && before.last <= other.last:
+	case before.isStill(own) && before.last <= other.last:
 		if b := judge(before, other); b.missing > v.missing {
 			b.hidden = v.missing == 0
 			return b
@@ -626,6 +625,12 @@ func compare(own, before, other streamCopy) verdict {
 		v.open, v.lags = true, true
 	}
 	return v.met(own, other, other)
+}
+
+// isStill is whether own is the same copy as this earlier count of it: one filled meanwhile goes less far for a while, or holds more than
+// was written since, and a stream made anew has another group.
+func (c streamCopy) isStill(own streamCopy) bool {
+	return c.group == own.group && c.last <= own.last && (own.msgs <= c.msgs || own.msgs-c.msgs <= own.last-c.last)
 }
 
 // beside is judge of c, another member's copy, held against the fullest one, read after c's answer came,
@@ -1183,7 +1188,8 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 //
 // WHAT ONE MEMBER HAS DROPPED AND THE OTHER NOT YET LOOKS LOST TOO, and the more a look sees or the
 // more there are, the more of that. So what none found before moves a lead from the second one on. What a look finds rests on an own
-// count read after the other's answer came in, or on two looks a second apart that only the one before it told of.
+// count read after the other's answer came in, or on two looks a second apart that only the one before it told of; what a closer
+// answer finds rests on the count before its question, for an answer whose log had come as far.
 func (r *record) handsOver(p pair, v verdict, d difference, mine, theirs streamCopy, now time.Time) []handOver {
 	more := (v.hidden || r.lagged[p.stream]) && d.known.IsZero()
 	if !mine.leads || (v.settles && !d.stands()) || (more && !d.lasts()) {
