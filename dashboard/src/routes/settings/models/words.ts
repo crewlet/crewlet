@@ -107,12 +107,14 @@ export const DEVICE: Record<ModelDeviceStatus, { label: string; tone: Tone }> = 
 };
 
 /**
- * Each alarm's tone (design QA M15): a model that cannot sign in is the one
- * that stops work, so it is the loud one; an expiry and a limit are warnings,
- * and seats waiting on a limit are the limit's consequence, said in its tone.
+ * Each alarm's tone (design QA M15): a model that cannot sign in, or that no
+ * node can run, stops work, so it is a loud one; an expiry and a limit are
+ * warnings, and seats waiting on a limit are the limit's consequence, said in
+ * its tone.
  */
 export const ALARM_TONE: Record<ModelAlarmKind, "danger" | "warning"> = {
   llm_sign_in_refused: "danger",
+  llm_no_server: "danger",
   llm_credential_expiring: "warning",
   llm_credential_expires_soon: "warning",
   llm_limit: "warning",

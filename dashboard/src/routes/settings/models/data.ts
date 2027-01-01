@@ -81,7 +81,7 @@ export interface ModelsData {
   models: ModelView[];
   /** Every agent seat, for names and pictures. */
   seats: Seat[];
-  /** The five model alarms as this node last evaluated them; empty for a member. */
+  /** The model alarms as this node last evaluated them; empty for a member. */
   alarms: ModelAlarm[];
   /** The LLM fleets and what each seat and helper runs on; null until the engine answers. */
   fleets: FleetsAnswer | null;

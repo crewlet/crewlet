@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +120,64 @@ func TestAModelThatCannotSignInSaysOnWhichNodes(t *testing.T) {
 			t.Errorf("the alarm says %+v, want %q", got, want)
 		}
 	}
+}
+
+// AGENTS THAT NO NODE CAN RUN ARE SAID WITH WHAT IS MISSING WHERE, once they have waited for longer than
+// a node takes to restart: until then one of them may be the node that has it. Such a wait neither raises
+// the alarm nor ends one that stands, or whoever has just begun to judge would end it.
+//
+// Mutations, each red: raise it at once; judge the wait as none; count from the reading; name the nodes
+// without saying of what.
+func TestAgentsThatNoNodeCanRunAreSaidWithWhatIsMissing(t *testing.T) {
+	t.Parallel()
+	waits := func(waited time.Duration, seats []string, lacks ...statelog.ModelLack) statelog.ModelCondition {
+		return statelog.ModelCondition{Key: "codex", Unserved: &statelog.ModelUnserved{Seats: seats, Lacks: lacks, For: waited}}
+	}
+	one := statelog.ModelLack{Said: "the engine doesn't find `codex` on", Nodes: []string{"n1"}}
+	for name, tc := range map[string]struct {
+		condition statelog.ModelCondition
+		want      string // "" is no alarm
+		unjudged  bool
+	}{
+		"none waits":               {statelog.ModelCondition{Key: "codex"}, "", false},
+		"one that only just waits": {waits(0, []string{"dev"}, one), "", true},
+		"one a second short of it": {waits(statelog.UnservedGrace-time.Second, []string{"dev"}, one), "", true},
+		"one that has waited so long": {waits(statelog.UnservedGrace, []string{"dev"}, one), "no node can run \"dev\" on codex: " +
+			"the engine doesn't find `codex` on \"n1\"", false},
+		"several, for two things": {waits(time.Hour, []string{"dev", "qa"}, statelog.ModelLack{Said: "no container starts on",
+			Nodes: []string{"n1", "n2", "n3", "n4"}}, one), "no node can run \"dev\" and \"qa\" on codex: no container starts on " +
+			"\"n1\", \"n2\", \"n3\" and 1 more; the engine doesn't find `codex` on \"n1\"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reading := models(tc.condition)
+			said, since := "", time.Time{}
+			for _, a := range statelog.Evaluate(reading) {
+				if a.Kind != statelog.KindLLMNoServer || len(a.Entries) != 1 || a.Entries[0].Key != "codex" {
+					t.Fatalf("raised %+v, want the one of codex alone", a)
+				}
+				said, since = a.Entries[0].Detail, a.Entries[0].Since
+			}
+			if said != tc.want {
+				t.Errorf("the alarm says %q,\nwant           %q", said, tc.want)
+			}
+			if want := modelsAt.Add(-waitedFor(tc.condition)); said != "" && !since.Equal(want) {
+				t.Errorf("since %v, want %v", since, want)
+			}
+			ref := statelog.AlarmRef{Kind: statelog.KindLLMNoServer, Entry: "codex"}
+			if got := slices.Contains(statelog.Unjudged(reading), ref); got != tc.unjudged {
+				t.Errorf("it can't be judged yet: %v, want %v", got, tc.unjudged)
+			}
+		})
+	}
+}
+
+// waitedFor is how long m's agents have waited for a node.
+func waitedFor(m statelog.ModelCondition) time.Duration {
+	if m.Unserved == nil {
+		return 0
+	}
+	return m.Unserved.For
 }
 
 // limitWait is the owner's fifteen minutes, named once for the table above.
