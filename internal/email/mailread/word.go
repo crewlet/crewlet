@@ -24,6 +24,7 @@ type officeText struct {
 	first    officeLook // of all its paragraphs, whatever their styles say besides
 	usual    officeLook // of a paragraph that names no style
 	around   officeLook // what is said of the paragraph that began last from outside it
+	ending   wordSaid   // and what it says of its end, which holds for its label as well
 	lists    map[string]*wordList
 	colored  bool   // whether its pages are seen in their color, which Word shows only where it is told to
 	paper    *color // and that color, or nil where they have none
@@ -151,6 +152,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.inside(&next)
 	case "w:p", "a:p":
 		w.newline()
+		w.ending = wordSaid{}
 		if w.around = next.within(); e.name == "w:p" {
 			w.around = w.around.with(w.first)
 			next = w.around.with(w.usual)
@@ -168,6 +170,9 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 			}
 			w.element(e, &next)
 		})
+		if first { // Word counts one with nothing in it as well
+			w.label(&next)
+		}
 		w.lineEnd()
 		w.item = ""
 	case "w:t", "a:t", "m:t":
@@ -467,11 +472,29 @@ const (
 	notInStyles = notInLabels + "w:cs w:rtl "
 )
 
+// notOfEnds is what the end of a paragraph says of itself alone, and not of the label before it. An end
+// that is not shown joins two paragraphs into one, whose label stays (IsIgnoredCharFormatForNumbering in
+// LibreOffice's sw/source/core/txtnode/thints.cxx has the shading).
+const notOfEnds = " w:shd w:vanish "
+
+// wordSaid is what an element with properties says of a text: the style it names, and the rest.
+type wordSaid struct {
+	style string
+	own   officeLook
+}
+
 // wordLook reads what an element with properties says into l, but for what Word passes over there.
 // What it says itself holds before what its style does, whichever of the two comes first (section
 // 17.7.2 of the format).
 func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
-	var own officeLook
+	said := w.wordSays(of, l, passed)
+	*l = w.inStyle(*l, w.styles[said.style]).with(said.own)
+}
+
+// wordSays is what an element with properties says, but for the style of a paragraph or a table, which
+// goes into l.
+func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said wordSaid) {
+	own := &said.own
 	var marker *color // which covers a shading (section 17.3.2.15)
 	w.x.each(func(e *officeTag) {
 		if isAmong(e.name, passed) {
@@ -482,7 +505,9 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
 		case "w:pStyle":
 			*l = w.around.with(w.styles[value])
 		case "w:rStyle":
-			*l = w.inStyle(*l, w.styles[value])
+			said.style = value
+		case "w:rPr": // of the end of a paragraph
+			w.ending = w.wordSays(e, &officeLook{}, notOfEnds)
 		case "w:tblStyle":
 			*l = l.with(officeLook{behind: w.styles[value].behind})
 		case "w:vanish", "w:shadow", "w:emboss", "w:imprint":
@@ -552,7 +577,7 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
 		}
 	})
 	own.shade = cmp.Or(marker, own.shade)
-	*l = l.with(own)
+	return said
 }
 
 // wordSwitches are the switches of Word by the elements that turn them.

@@ -199,6 +199,8 @@
 // cell or of the page. Each of these can have it from a style, and can take away the one of its style,
 // which Word calls "No color". A word can turn off a shadow of its style as well, and Word turns it off
 // where the style of the paragraph and that of the word both turn it on.
+// The label of a list's item looks as the end of its paragraph does, but for a shading there, and has
+// over that what the list says.
 //
 // The title of a chart in a letter or a book stands on what fills it or the chart, unless somebody
 // moved it. Any other word of a chart can be a label on a bar as well as beside it, so its color

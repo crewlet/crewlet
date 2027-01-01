@@ -61,12 +61,18 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	shaded := func(clear string) string {
 		return `<w14:shadow w14:dist="38100"><w14:srgbClr w14:val="000000"><w14:alpha w14:val="` + clear + `"/></w14:srgbClr></w14:shadow>`
 	}
-	listed := func(own, label, text string) string { // an item whose level has these looks, in a letter with a white style
-		return wordOf(t, `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>`+text+`</w:t></w:r></w:p>`, map[string]string{
-			"word/styles.xml": styles(`<w:style w:styleId="a"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>`)["word/styles.xml"],
+	listed := func(about, own, label, text string) string { // an item, what its paragraph says, and the looks of its level
+		return wordOf(t, `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr>`+about+`</w:pPr><w:r><w:t>`+text+`</w:t></w:r></w:p>`, map[string]string{
+			"word/styles.xml": styles(`<w:style w:styleId="white"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>` +
+				`<w:style w:type="paragraph" w:styleId="lit"><w:rPr><w:color w:val="FFFFFF"/><w:shadow/></w:rPr></w:style>` +
+				`<w:style w:type="character" w:styleId="lit too"><w:rPr><w:shadow/><w:shd w:val="clear" w:fill="000000"/></w:rPr></w:style>` +
+				`<w:style w:type="character" w:styleId="gone"><w:rPr><w:vanish/></w:rPr></w:style>`)["word/styles.xml"],
 			"word/numbering.xml": `<w:numbering` + officeNames + `><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="` + label + `"/>` + own + `</w:lvl></w:abstractNum>` +
 				`<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
 		})
+	}
+	label := func(end, own string) string { // one whose words are its label, by the looks of the end of its paragraph and of its level
+		return listed(`<w:rPr>`+end+`</w:rPr>`, `<w:rPr>`+own+`</w:rPr>`, "SECRET", "x")
 	}
 	table := func(look, letters string) string {
 		return `<w:tbl><w:tblPr>` + look + `</w:tblPr><w:tr><w:tc>` + run(letters) + `</w:tc></w:tr></w:tbl>`
@@ -186,6 +192,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		one := strings.Replace(boxed(`<a:noFill/>`), `<w:r><w:drawing>`, `<w:r><w:rPr>`+line+`</w:rPr><w:drawing>`, 1)
 		return word(strings.Replace(one, `<w:color `, letters+`<w:color `, 1), "")
 	}
+	const navy, byStyle, onBlack = `<w:color w:val="000080"/>`, `<w:rStyle w:val="white"/>`, `<w:shd w:val="clear" w:fill="000000"/>`
 	const ink, shadow, noShadow, shown, notShown = `<w:color w:val="FFFFFF"/>`, `<w:shadow/>`, `<w:shadow w:val="0"/>`, `<w:vanish w:val="0"/>`, `<w:vanish/>`
 
 	for name, c := range map[string]struct {
@@ -308,10 +315,17 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a box without room":                     {"a.docx", word(strings.Replace(drawing("0", ""), "<wp:docPr", `<wp:extent cx="900000" cy="9"/><wp:docPr`, 1), ""), word(strings.Replace(drawing("0", ""), "<wp:docPr", `<wp:extent cx="900000" cy="900000"/><wp:docPr`, 1), ""), noRoom},
 		"a table off the page":                   {"a.docx", word(table(`<w:tblInd w:w="-20000"/>`, ""), ""), word(table(`<w:tblInd w:w="-108"/>`, ""), ""), off},
 		"a table that is moved below it":         {"a.docx", word(table(`<w:tblpPr w:tblpX="9" w:tblpY="20000"/>`, ""), ""), word(table(`<w:tblpPr w:tblpX="9" w:tblpY="2000"/>`, ""), ""), off},
-		"a white label of an item":               {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:color w:val="000080"/></w:rPr>`, "SECRET", "x"), same},
-		"one with a white style":                 {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:rStyle w:val="a"/></w:rPr>`, "SECRET", "x"), same},
-		"one that is white on a marker":          {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/><w:highlight w:val="black"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="000000"/></w:rPr>`, "SECRET", "x"), same},
-		"an item off the page":                   {"a.docx", listed(`<w:pPr><w:ind w:left="-20000"/></w:pPr>`, "", "SECRET"), listed(`<w:pPr><w:ind w:left="720"/></w:pPr>`, "", "SECRET"), off},
+		"a white label of an item":               {"a.docx", label("", ink), label("", navy), same},
+		"one with a white style":                 {"a.docx", label("", ink), label("", byStyle), same},
+		"one that is white on a marker":          {"a.docx", label("", ink+`<w:highlight w:val="black"/>`), label("", ink+onBlack), same},
+		"one by the end of its paragraph":        {"a.docx", label(ink, ""), label(ink, navy), same},
+		"one by the style of that":               {"a.docx", label(byStyle, ""), label(byStyle+navy, ""), same},
+		"one as small as that":                   {"a.docx", label(`<w:sz w:val="2"/>`, ""), label(`<w:sz w:val="2"/>`, `<w:sz w:val="24"/>`), tiny},
+		"one on its marker":                      {"a.docx", label(navy+`<w:highlight w:val="darkBlue"/>`, ""), label(ink+`<w:highlight w:val="darkBlue"/>`, ""), same},
+		"one, and not on its shading":            {"a.docx", label(ink+onBlack, ""), label(`<w:color w:val="000000"/>`+onBlack, ""), same},
+		"one whose shadow it turns off":          {"a.docx", listed(`<w:rPr><w:rStyle w:val="lit too"/></w:rPr><w:pStyle w:val="lit"/>`, "", "SECRET", "x"), listed(`<w:pStyle w:val="lit"/>`, "", "SECRET", "x"), same},
+		"one that is not shown, as its end is":   {"a.docx", label("", notShown), label(`<w:rStyle w:val="gone"/>`+notShown, ""), none},
+		"an item off the page":                   {"a.docx", listed("", `<w:pPr><w:ind w:left="-20000"/></w:pPr>`, "", "SECRET"), listed("", `<w:pPr><w:ind w:left="720"/></w:pPr>`, "", "SECRET"), off},
 		"an element that no program knows":       {"a.docx", word(`<w:p>`+other+run("")[5:len(run(""))-6]+`</zzz:x></w:p>`, ""), word(`<w:p><w:smartTag>`+run("")[5:len(run(""))-6]+`</w:smartTag></w:p>`, ""), none},
 		"a box off the page":                     {"a.docx", word(drawing("-20000000", ""), ""), word(drawing("2000000", ""), ""), off},
 		"a white title of a chart":               {"a.docx", charted("", titled("FFFFFF", ""), "", ""), charted("", titled("FFFFFF", ""), "", area(blue)), same},

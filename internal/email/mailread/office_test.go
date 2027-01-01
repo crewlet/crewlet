@@ -332,6 +332,8 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 		"a box on an item": {one(steps) + own, strings.Replace(items(0, 0), `</w:r></w:p>`,
 			`</w:r><w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>y</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>`, 1), "1. x\ny\n\n2. x"},
 		"a list that is not there": {one(steps) + own, item(9, 0, "x") + item(0, 0, "x"), "- x\nx"},
+		"an item whose end is white, and one behind it": {one(steps) + own, strings.Replace(items(0, 0), `</w:pPr>`, `<w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:pPr>`, 1),
+			"\u27e6hidden, in the color behind it: 1.\u27e7\nx\n2. x"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -346,8 +348,8 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 		`<w:style w:type="paragraph" w:styleId="B"><w:basedOn w:val="A"/><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>`)
 	more["word/numbering.xml"] = `<w:numbering` + officeNames + `>` + one(steps) + own + `</w:numbering>`
 	text := func(look string) string { return `<w:p>` + look + `<w:r><w:t>x</w:t></w:r></w:p>` }
-	body := text("") + text(`<w:pPr><w:pStyle w:val="B"/></w:pPr>`) + text(`<w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr>`) + text("")
-	if got, _ := textOfFile(t, "a.docx", wordOf(t, body, more)); got != "1. x\n1.1 x\nx\n2. x" {
+	body := text("") + text(`<w:pPr><w:pStyle w:val="B"/></w:pPr>`) + text(`<w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr>`) + `<w:p/>` + text("")
+	if got, _ := textOfFile(t, "a.docx", wordOf(t, body, more)); got != "1. x\n1.1 x\nx\n2.\n3. x" {
 		t.Errorf("items by their style read as\n%s", got)
 	}
 }
