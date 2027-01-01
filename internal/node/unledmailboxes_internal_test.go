@@ -149,6 +149,34 @@ func TestABrokerThatSaysNothingLeavesNoAgentWithoutAMailbox(t *testing.T) {
 	})
 }
 
+// A QUEUE THAT IS NOT LIVE AND A NODE THAT STOPS ARE NO SILENCE OF THE BROKER'S: neither
+// starts its clock, so a broker silent for the first time a lease later is not said yet.
+//
+// Mutation: take either for an unanswered question.
+func TestAPassThatCouldNotAskStartsNoClock(t *testing.T) {
+	for name, stop := range map[string]bool{"the queue is not live": false, "the node stops": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, q, logged := unledNode(t, "ceo", "swe", "pm")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				q.silent = queue.ErrNotLive
+				if stop {
+					q.silent = errNoLeader
+					time.AfterFunc(time.Second, cancel)
+				}
+				n.EnsureMailboxes(ctx)
+				time.Sleep(time.Minute)
+				q.silent = errNoLeader
+				n.EnsureMailboxes(t.Context())
+				if logged.Len() != 0 {
+					t.Errorf("logged %s, want nothing: the broker has been silent for 30s", logged)
+				}
+			})
+		})
+	}
+}
+
 // A CREATE THAT FAILS FOR ALL ENDS THE PASS; ONE THAT CAN BE A MAILBOX'S OWN DOES NOT. Too
 // few servers is the next agent's answer too, and each is waited out. The broker said that
 // those left are missing, so each counts as one without a mailbox. No leader and no answer
@@ -185,6 +213,9 @@ func TestACreateThatFailsForAllEndsThePass(t *testing.T) {
 				}
 				if !slices.Equal(unmade, tc.unmade) {
 					t.Errorf("a lease later %v are said to have no mailbox, want %v:\n%s", unmade, tc.unmade, logged)
+				}
+				if got, want := strings.Count(logged.String(), "the pass ended at ceo's mailbox"), len(tc.unmade)-1; got != want {
+					t.Errorf("%d lines name the mailbox the pass ended at, want %d:\n%s", got, want, logged)
 				}
 			})
 		})

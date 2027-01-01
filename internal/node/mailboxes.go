@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -192,7 +193,7 @@ func (n *Node) EnsureMailboxes(ctx context.Context) {
 				// "No leader" and silence end nothing: each can be this
 				// mailbox's alone, a group of its own.
 				for _, rest := range unmade[i+1:] {
-					n.alarmMissingMailbox(rest, err)
+					n.alarmMissingMailbox(rest, fmt.Errorf("the pass ended at %s's mailbox: %w", handle, err))
 				}
 				break
 			}
@@ -265,7 +266,7 @@ func (n *Node) missingMailboxes(ctx context.Context, seats []placement.Seat) ([]
 // reportUnsaid says that the broker did not answer which mailboxes exist, asked at
 // asked: one line for the whole pass, once that has lasted a seat lease, on the terms
 // [Node.alarmMissingMailbox] states for one seat's. unknown is how many of the seats
-// this node has never been told of.
+// this node doesn't know to have a mailbox.
 func (n *Node) reportUnsaid(ctx context.Context, asked time.Time, seats, unknown int, err error) {
 	switch {
 	case errors.Is(err, queue.ErrNotLive):
