@@ -472,21 +472,15 @@ func (h *mailboxHarness) held(handle string) int {
 	return len(mail)
 }
 
-// exists reports whether a subscription is there, without creating one.
+// exists reports whether a subscription is there, by the broker's own listing: a
+// probe that made one and took it away again would take the letters that wait.
 func (h *mailboxHarness) exists(topic, group string) bool {
 	h.t.Helper()
-	made, err := h.queue.EnsureSubscription(h.t.Context(), topic, group)
+	subs, err := h.queue.Queue.ListSubscriptions(h.t.Context(), topic)
 	if err != nil {
-		h.t.Fatalf("probe %s/%s: %v", topic, group, err)
+		h.t.Fatalf("list %s: %v", topic, err)
 	}
-	if made {
-		// The probe created what was not there; take it away again so the
-		// probe does not change the state it reports on.
-		if _, err := h.queue.Queue.DeleteSubscription(h.t.Context(), topic, group, 0); err != nil {
-			h.t.Fatalf("undo probe %s/%s: %v", topic, group, err)
-		}
-	}
-	return !made
+	return slices.Contains(subs, queue.Subscription{Topic: topic, Group: group})
 }
 
 func (h *mailboxHarness) inboxExists(handle string) bool {
@@ -1342,9 +1336,8 @@ func TestASeatHiredAgainDuringItsRetirementGetsWhatItIsSentSince(t *testing.T) {
 					t.Errorf("the inbox holds %d letters, want %d", len(mail), back.held)
 				}
 				if len(mail) > 0 {
-					newest, _ := events.DataAs[letter](mail[len(mail)-1])
-					if newest.Body != "welcome back" {
-						t.Errorf("the newest letter is %q, want the one sent on the seat's return", newest.Body)
+					if newest, _ := events.DataAs[*letter](mail[len(mail)-1]); newest == nil || newest.Body != "welcome back" {
+						t.Errorf("the newest letter is %+v, want the one sent on the seat's return", newest)
 					}
 				}
 				if rec, found := h.record("swe"); !found || !rec.Present() {
