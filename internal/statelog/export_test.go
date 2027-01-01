@@ -77,3 +77,8 @@ func FetchArtefactReporting(ctx context.Context, nc *nats.Conn, offer Offer, des
 func (in ReanchorInputs) ReadOnBy(ctx context.Context, places LogPlaces) ([]ReadsOn, error) {
 	return in.readOn(ctx, places)
 }
+
+// ReadmitVerb is [ReanchorInputs.readmitVerb].
+func (in ReanchorInputs) ReadmitVerb(nodes ...string) (verb string, can bool) {
+	return in.readmitVerb(nodes...)
+}

@@ -1017,7 +1017,9 @@ price first:
 
 - The node you ask and every other that follows the log **stop on it and take no work**
   until node-4 has gone on. Re-anchor the log on node-4 right after the readmission. The
-  others take its snapshot then.
+  others take its snapshot then. Every answer that prints the forced command for such a
+  node says so beside it. Where node-4 is to take a snapshot first, the answer prints the
+  command without the flag: forced before that, it would stop them for nothing.
 - **What was written on the log since the restore is given up**, if there is any: node-4
   asks about it, names it, and goes on only with `-discard`.
 - If node-4 doesn't come back, evict it again and re-anchor the log on the node you ask.
@@ -1028,8 +1030,10 @@ generation that was opened over rows which never stood in node-4's, and node-4 g
 from its own would void what the others wrote there. The refusal names two ways:
 
 - **Without node-4's rows.** Stop it, move its replicated database and the `-wal` file
-  beside it aside and keep them, since they may hold what no other node does. Start it
-  again, let it take a snapshot, and readmit it then.
+  beside it aside, and keep both: what only its rows held is in no node's rows after that,
+  and the newest of it may be in the `-wal` alone. Start it again, let it take a snapshot,
+  and readmit it then. That gives up the usage days that only its rows hold and its own
+  event log no longer has.
 - **With them, where every node that went past it is gone for good.** Evict those first, on
   a node that didn't go past it, or on a new data node with an empty database where there is
   none. Then readmit node-4 there with `-force`, and re-anchor the log on node-4, which names

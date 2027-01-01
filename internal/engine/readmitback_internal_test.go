@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/usage"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -131,27 +132,40 @@ func TestANodeReadmittedWithRowsOfADeletedLogSaysWhatItKeeps(t *testing.T) {
 
 // A READMISSION THAT WOULD HELP NOTHING IS REFUSED WITH THE FLAG TOO, AND WHAT IS NAMED IN ITS PLACE LEADS ON. The broker is restored
 // twice, so the log lost A's reanchor and B goes on past it: over A's rows no readmission would stand. B says before it does that what
-// it gives up, and afterwards both name the one way on: without A's rows, which are kept aside.
+// it gives up, and afterwards both name the one way on: without A's rows, which are kept aside. THAT COSTS THE USAGE DAYS that only they
+// held and A's event log doesn't. Started with its rows, an evicted A takes B's snapshot too, and puts those days back on the log.
 //
 // WHERE B IS GONE FOR GOOD the way with A's rows is open again: a new node with an empty database evicts B and readmits A by the flag,
-// and A goes on, giving up what B wrote.
+// and A goes on, giving up what B wrote. [TestANodeWhoseGenerationARestoreTookGoesOnWithItsRows] is the way before B re-anchors.
 //
 // Mutations: permit it by force; leave out of B's first refusal what its reanchor gives up; send A to a readmission; ask nobody
-// whether B is evicted, or take it for evicted.
-//
-// [TestANodeWhoseGenerationARestoreTookGoesOnWithItsRows] is the way that is open before B re-anchors.
+// whether B is evicted, or take it for evicted; save no usage day before a snapshot replaces the rows.
 func TestNothingReadmitsANodeWhoseGenerationARestoreTook(t *testing.T) {
 	t.Parallel()
-	for name, gone := range map[string]bool{"B stays": false, "B is gone for good": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, way := range []wayBack{rowsAside, rowsInPlace, wentPastGone} {
+		t.Run(string(way), func(t *testing.T) {
 			t.Parallel()
-			readmitsNobodyPassed(t, gone)
+			readmitsNobodyPassed(t, way)
 		})
 	}
 }
 
-func readmitsNobodyPassed(t *testing.T, gone bool) {
+// wayBack is how A comes back in [TestNothingReadmitsANodeWhoseGenerationARestoreTook].
+type wayBack string
+
+const (
+	rowsAside    wayBack = "B stays, and A's rows are moved aside"
+	rowsInPlace  wayBack = "B stays, and A starts with its rows"
+	wentPastGone wayBack = "B is gone for good"
+)
+
+func readmitsNobodyPassed(t *testing.T, way wayBack) {
 	t.Helper()
+	// Further back than any event log reaches, so that A can't derive it again.
+	day := time.Now().UTC().AddDate(0, 0, -60).Format(time.DateOnly)
+	holdsDay := func(e *Engine) bool {
+		return countRows(t, e, `SELECT COUNT(*) FROM usage_turns WHERE day = ?`, day) > 0
+	}
 	g := openGenerationBack(t)
 	a, b := g.d.a, g.d.b
 	restoreBroker(t, g.d.a.Stream.StoreDir, &a, &b)
@@ -160,6 +174,13 @@ func readmitsNobodyPassed(t *testing.T, gone bool) {
 	g.run(t, &g.d.a, func(e *Engine) {
 		reanchorWhatItIsAheadOn(t, e)
 		g.opens(t, e, "t-since-a", sinceOnA)
+		if way != wentPastGone {
+			days := e.core.Load().log.Domain(usage.Domain{}.Name())
+			publishTurns(t, days, a.Node.ID, day, 1)
+			if waitApplied(t, days); !holdsDay(e) {
+				t.Fatal("the premise: A's rows don't hold the usage day")
+			}
+		}
 	})
 	g.run(t, &a, func(*Engine) {}) // the register of the broker restored once more learns where it stands
 	asks := func(e *Engine, force bool) error {
@@ -187,7 +208,7 @@ func readmitsNobodyPassed(t *testing.T, gone bool) {
 		waitUntil(t, 60*time.Second, "B to admit seats", hydrated(t, e))
 		for _, force := range []bool{false, true} {
 			refused, is := errors.AsType[*statelog.ReadmissionRefusal](asks(e, force))
-			if !is || !refused.Left() || refused.Forceable() || !strings.Contains(refused.Remedy().Detail, "KEEP THEM") {
+			if !is || !refused.Left() || refused.Forceable() || !strings.Contains(refused.Remedy().Detail, "gives up the usage days that only its rows hold") {
 				t.Fatalf("B's readmission of A, force %v, answers %v, want it refused for good and the way on without its rows", force, refused)
 			}
 			t.Logf("B is told, force %v: %s. %s", force, refused.Tell(), refused.Remedy().Detail)
@@ -197,29 +218,37 @@ func readmitsNobodyPassed(t *testing.T, gone bool) {
 	})
 	g.run(t, &a, func(e *Engine) {
 		_, err := g.reanchors(t, e, e.core.Load().log.Domain(tracker), true, true)
-		if said := toldOrError(err); err == nil || !strings.Contains(said, "It can't go on from its rows") || !strings.Contains(said, "KEEP THEM") {
+		if said := toldOrError(err); err == nil || !strings.Contains(said, "It can't go on from its rows") || !strings.Contains(said, "gives up the usage days that only its rows hold") {
 			t.Fatalf("A re-anchors with %v, want it refused and the way on without its rows", err)
 		}
 	})
 
-	if gone {
+	if way == wentPastGone {
 		wentPastIsGone(t, g, a, b)
 		return
 	}
 
-	// THE WAY THAT BOTH NAME.
-	a.Store.Path = filepath.Join(t.TempDir(), "empty", filepath.Base(a.Store.Path))
-	g.c = a
+	if way == rowsAside { // THE WAY THAT BOTH NAME.
+		losesItsRows(t, &a)
+	}
 	e, back := adoptsAtBoot(t, &a, g.d.cfg, offered)
 	e.core.Load().log.publishPositions(t.Context())
 	stopNode(e, back)
 	g.run(t, &b, func(e *Engine) { g.readmits(t, e, false) })
 	g.run(t, &a, func(e *Engine) {
 		waitUntil(t, 60*time.Second, "A to admit seats", hydrated(t, e))
-		if own := titled(t, e, onlyOnC); own != 1 {
-			t.Errorf("A holds %d of what B wrote, want 1", own)
+		if own, theirs := titled(t, e, sinceOnA), titled(t, e, onlyOnC); own != 0 || theirs != 1 {
+			t.Errorf("A holds %d of what its rows alone held and %d of what B wrote, want 0 and 1", own, theirs)
 		}
 		g.opens(t, e, "t-back", "written by A once it was back")
+		if way == rowsInPlace {
+			waitUntil(t, 60*time.Second, "A to put the usage day back that only its rows held", func() bool { return holdsDay(e) })
+			return
+		}
+		copyAnswered(t, e) // by then it has published all it can
+		if waitApplied(t, e.core.Load().log.Domain(usage.Domain{}.Name())); holdsDay(e) {
+			t.Error("A holds the usage day that only the rows moved aside had: what moving them aside is said to cost is wrong")
+		}
 	})
 }
 

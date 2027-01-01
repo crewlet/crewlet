@@ -1325,7 +1325,7 @@
         ],
         "detail": "Couldn't judge whether node-4 can be counted again on tracker, because the fleet has re-anchored that log, this node hasn't applied it yet and the log doesn't show it, so nothing was written.",
         "error": "readmission_unjudged",
-        "hint": "This node hasn't applied the fleet's re-anchor of tracker yet, and finds no record of it on the log. So it can't judge the readmission of node-4 there and wrote nothing: ask a node that has applied it, or ask here again once this node has. Where no such node is left, evict those that are gone for good and re-anchor the log here first. The log then goes on without what only node-4's rows hold of that generation, and no readmission takes node-4 back with them while this node counts: keep a copy of its replicated database before.",
+        "hint": "This node hasn't applied the fleet's re-anchor of tracker yet, and finds no record of it on the log. So it can't judge the readmission of node-4 there and wrote nothing: ask a node that has applied it, or ask here again once this node has. Where no such node is left, evict those that are gone for good and re-anchor the log here first. The log then goes on without what only node-4's rows hold of that generation, and no readmission takes node-4 back with them while this node counts: keep a copy of its replicated database and of the `-wal` file beside it before.",
         "log": "tracker",
         "message": "This node could not read what a readmission is decided on, so nothing was written. The hint says how to go on.",
         "node": "node-4",

@@ -241,7 +241,8 @@ func TestAReadmissionIsTakenAsTheNodesOwnAnswerPrintsIt(t *testing.T) {
 			c.sync()
 			says := c.asksUnflagged()
 			w.say("c is told: %s", says)
-			c.says(says, "(`crewlet retention readmit c -confirm c -force`, which needs the flag only until this node has that snapshot)")
+			c.says(says, "(`crewlet retention readmit c -confirm c -force`, which needs the flag only while this node's "+
+				"rows are of another generation of a log than the one it is at)")
 			if _, err := e.readmissible(t.Context(), "c", false); err == nil {
 				w.fails("the premise: c's readmission needs the flag before the snapshot")
 			}

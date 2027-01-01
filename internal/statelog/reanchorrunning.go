@@ -485,11 +485,21 @@ func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	if at != nil && (deleted && !at.Live || !deleted && at.Generation <= in.Generation) {
 		return nil, false
 	}
+	return in.tailWithout(node)
+}
+
+// tailWithout is this node's own tail where nothing shows that node's rows hold it, WHATEVER GENERATION THEY ARE OF, nil where that is
+// shown. Sure is that they lack it: it isn't among the holders, it has a row to go by, and the log lost the record.
+func (in ReanchorInputs) tailWithout(node string) (own *LostRecord, sure bool) {
+	t := in.OwnTail
+	if t == nil {
+		return nil, false
+	}
 	holds := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
 	if holds >= 0 && t.Holders[holds].Proven {
 		return nil, false
 	}
-	return t, holds < 0 && at != nil && in.tailLost()
+	return t, holds < 0 && in.standing(node) != nil && in.tailLost()
 }
 
 // tailLost is whether the log lost this node's own tail, not a trim that removed it: every record of a deleted log is lost, and its
@@ -508,13 +518,13 @@ func (in ReanchorInputs) apartFrom(others []string, themselves bool, none, stale
 	if _, _, err := in.Case(); err != nil && slices.Contains(in.ReanchoredPeers, others[0]) {
 		return refuseReanchor("%s. This node is stopped at the generation that %s opened, and no flag takes its rows past "+
 			"it. So go on with the other's: run the verb on %s. Its answer says when to stop this node, which then takes its "+
-			"snapshot. That gives up what only this node's rows hold, so keep a copy of its database. %s", none,
+			"snapshot. That gives up what only this node's rows hold, so keep "+copyOfRows+". %s", none,
 			words.And(others), words.And(others), stale)
 	}
 	if in.OwnOpened > in.Generation && in.standing(others[0]).waits(in.OwnOpened) {
 		return refuseReanchor("%s. %s is stopped at generation %d, which this node opened, and no flag takes its rows past "+
 			"it. Go on with this node's, so stop %s, re-run here with the force flag, and start %s again. It then takes this "+
-			"node's snapshot. That gives up what only its rows hold, so keep a copy of its database. %s", none,
+			"node's snapshot. That gives up what only its rows hold, so keep "+copyOfRows+". %s", none,
 			words.And(others), in.OwnOpened, words.And(others), words.And(others), stale)
 	}
 	return nil
@@ -706,12 +716,12 @@ func (in ReanchorInputs) pastRunning() error {
 	if len(gives) > 0 {
 		way = fmt.Sprintf("This node takes a snapshot of %s by itself, so there's nothing to re-anchor here",
 			words.And(gives))
-		if own := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
+		if own, sure := in.tailBeside(gives); own != nil && !in.TailGivenUp.Made() {
 			way = fmt.Sprintf("This node's rows hold %s, which %s may lack, so it takes no snapshot of theirs by itself%s. Run the verb "+
 				"without a flag: its answer says how each is kept", own, words.And(gives), in.TailGivenUp.evictedAlready())
 		} else if own != nil {
-			way = fmt.Sprintf("This node takes a snapshot of %s by itself, so there's nothing to re-anchor here. That gives up %s, as "+
-				"was decided %s", words.And(gives), own, in.TailGivenUp.said())
+			way = fmt.Sprintf("This node takes a snapshot of %s by itself, so there's nothing to re-anchor here. That %s",
+				words.And(gives), in.givesTailUp(own, sure))
 		}
 	}
 	if len(gives) == 0 && len(aside) > 0 {

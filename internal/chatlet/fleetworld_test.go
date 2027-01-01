@@ -970,17 +970,58 @@ func (n *fleetNode) readmitsAnyhow(node string) (statelog.Result, error) {
 }
 
 // readmitsAsTold is n's readmission of asker by an operator who does what the answers say: with the flag, once the refusal without it
-// names that. ASKER'S OWN ANSWER MAY NOT NAME ONE WITHOUT that is refused.
+// names that, or, where none goes past it, once asker put its rows aside ([fleetNode.readmitsEmptied]). ASKER'S OWN ANSWER MAY NOT NAME ONE
+// WITHOUT THE FLAG that is refused.
 func (n *fleetNode) readmitsAsTold(asker *fleetNode) error {
 	op := n.w.op()
 	_, err := n.gates(asker.id, true, op)
-	if refused, is := errors.AsType[*statelog.ReadmissionRefusal](err); is && refused.Forceable() {
+	refused, is := errors.AsType[*statelog.ReadmissionRefusal](err)
+	switch {
+	case !is:
+	case refused.Forceable():
 		if says := asker.asksUnflagged(); strings.Contains(says, fmt.Sprintf("readmit %s -confirm %s`)", asker.id, asker.id)) {
 			return fmt.Errorf("refused, though %s's own answer names it without the flag (%s): %w", asker.id, says, err)
 		}
 		_, err = n.gatesForced(asker.id, true, true, op)
+	case refused.Left():
+		if says := refused.Remedy().Detail; !strings.Contains(says, "Stop "+asker.id+", move its replicated database") ||
+			!strings.Contains(says, "let it take the snapshot of a node that is at the log's current generation, and readmit it then") {
+			return fmt.Errorf("refused, and the answer names no way on (%s): %w", says, err)
+		}
+		return n.readmitsEmptied(asker)
 	}
 	return err
+}
+
+// readmitsEmptied is n's readmission of asker, whose database is moved aside and which takes n's snapshot first. IT COUNTS AGAIN WITH
+// NOTHING ELSE DONE: it follows the log, neither holds it evicted, and it has every room that n has.
+func (n *fleetNode) readmitsEmptied(asker *fleetNode) error {
+	n.w.say("  %s PUTS ITS ROWS ASIDE for %s's", asker.id, n.id)
+	asker.startsEmpty()
+	if asker.beat(true, map[string]bool{n.id: true}); !asker.up() {
+		return fmt.Errorf("%s put its rows aside as it was told and doesn't take %s's snapshot", asker.id, n.id)
+	}
+	if res, err := n.gates(asker.id, true, n.w.op()); err != nil {
+		return fmt.Errorf("%s put its rows aside as it was told and its readmission failed: %w", asker.id, err)
+	} else if res.Outcome != statelog.OutcomeApplied {
+		return fmt.Errorf("%s put its rows aside as it was told and its readmission is %q", asker.id, res.Outcome)
+	}
+	n.sync()
+	asker.sync()
+	for _, m := range []*fleetNode{n, asker} {
+		if out, err := m.evictedOn(n.w.t.Context(), asker.id); err != nil {
+			return fmt.Errorf("%s was readmitted as it was told, and %s can't say whether it counts: %w", asker.id, m.id, err)
+		} else if out[asker.id] || !m.up() {
+			return fmt.Errorf("%s was readmitted as it was told, and on %s it counts: %v, which follows the log: %v", asker.id, m.id,
+				!out[asker.id], m.up())
+		}
+	}
+	for _, room := range n.rooms() {
+		if !slices.Contains(asker.rooms(), room) {
+			return fmt.Errorf("%s was readmitted as it was told, without %s, which %s has", asker.id, room, n.id)
+		}
+	}
+	return nil
 }
 
 // gatesForced is [fleetNode.gates], a readmission with the flag where force says so.
