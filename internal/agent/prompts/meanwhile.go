@@ -144,7 +144,7 @@ func seatTurn(b provenance.Boundary, seat string, t SeatTurn, prose bool) string
 		w.WriteString("\n" + line)
 	}
 	if t.StoppedBy != "" {
-		w.WriteString("\nIt was stopped by `" + provenance.Neutralise(b, t.StoppedBy) + "`.")
+		w.WriteString("\nIt was stopped by `" + wakeName(b, t.StoppedBy, "somebody") + "`.")
 	}
 	accounts := endingAccounts(seat, t.TurnEnding)
 	if !prose && len(accounts) > 0 {
@@ -159,7 +159,7 @@ func seatTurn(b provenance.Boundary, seat string, t SeatTurn, prose bool) string
 
 // seatTurnFor is whom t worked for, in the engine's words.
 func seatTurnFor(b provenance.Boundary, t SeatTurn) string {
-	name := "`" + provenance.Neutralise(b, t.For) + "`"
+	name := "`" + wakeName(b, t.For, "unnamed") + "`"
 	switch t.ForKind {
 	case "":
 		return "For whom it worked is not recorded."

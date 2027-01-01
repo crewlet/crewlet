@@ -36,8 +36,7 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 				waitApplied(t, p.core.Load().log.Domain(tracker))
 				stopNode(p, back)
 			}
-			e, back := bootNode(t, &n.node, n.cfg)
-			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+			e, back := n.bootsApart(t)
 			for i := range 2 {
 				retitle(t, e, fmt.Sprintf("op-both-%d", i), "t-1", fmt.Sprintf("both read this %d", i))
 			}

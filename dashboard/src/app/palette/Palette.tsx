@@ -97,6 +97,7 @@ import { useQuiet } from "~/lib/useQuiet.ts";
 import { isRepoPrefix, repoPath } from "~/lib/code.ts";
 import { groupHits, hitAt } from "~/lib/codeSearch.ts";
 import { useAct } from "~/lib/useAct.ts";
+import { oneLine } from "~/lib/format.ts";
 import { useRecents, forgetAll } from "~/lib/recents.ts";
 import { previewPalette, useViewerPrefs } from "~/lib/prefs.ts";
 import { useKeyHints } from "~/app/layout.ts";
@@ -570,13 +571,14 @@ export function CommandPalette({
 
   const doAsk = async (seat: Seat, question: string, where: string) => {
     const result = await create.run(
-      { title: question, assignee: seat.handle, ask: seat.handle, project: where },
+      { title: oneLine(question), assignee: seat.handle, ask: seat.handle, project: where },
       { done: `Asked ${seat.name}` },
     );
     if (settle(result)) onClose();
   };
 
-  const doCreate = async (title: string, where: string) => {
+  const doCreate = async (named: string, where: string) => {
+    const title = oneLine(named);
     const result = await create.run({ title, project: where }, { done: `Created “${title}”` });
     if (!settle(result)) return;
     // THE NEW TASK IS WHERE THE PERSON GOES NEXT: they named it to work on

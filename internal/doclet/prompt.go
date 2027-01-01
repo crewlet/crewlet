@@ -164,7 +164,7 @@ func promptLead(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 
 func promptHeader(b *strings.Builder, n notify.Inbound, parties notify.Parties) {
 	meta := n.Metadata
-	b.WriteString("\n\n**Page:** " + n.Subject)
+	b.WriteString("\n\n**Page:** " + n.Titled(meta[MetaTitle]))
 	if lead := changeLead(meta, promptSender(n, parties)); lead != "" {
 		b.WriteString("\n**What happened:** " + lead)
 	}

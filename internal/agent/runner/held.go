@@ -376,9 +376,4 @@ func saidWith(words string, label *provenance.Label, b provenance.Boundary) stri
 }
 
 // heldBy is who answered a held call, as the prompts name them.
-func (a Asked) heldBy(b provenance.Boundary) string {
-	if a.By != "" {
-		return provenance.Neutralise(b, a.By)
-	}
-	return "A person"
-}
+func (a Asked) heldBy(b provenance.Boundary) string { return heldBy(a.By, b) }

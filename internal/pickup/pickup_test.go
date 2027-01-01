@@ -255,7 +255,7 @@ func TestADeadWaitIsKeyedOnItsHeadsAlone(t *testing.T) {
 	ev := pickup.Event(seat, "engineer", dead, key, 1, false, events.TraceContext{})
 	handed, _ := events.DataAs[*types.WorkPickup](ev)
 	brief := handed.Brief()
-	for _, want := range []string{pull + " at aaaaaaa (opened by engineer)", "nothing is moving",
+	for _, want := range []string{pull + ` at aaaaaaa (opened by "engineer")`, "nothing is moving",
 		"`reviewer`", "`ask`", "ask_to_merge", "new head"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the brief of a dead wait lacks %q:\n%s", want, brief)

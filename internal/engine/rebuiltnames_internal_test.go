@@ -196,9 +196,13 @@ func TestAReanchorNamesEverybodyWhoHoldsMore(t *testing.T) {
 }
 
 // snapshotOfItsRows has s's loop take its one snapshot, of the rows it has now, and names it. The loop takes none until another node is
-// there, and no second one within its interval.
+// there, no second one within its interval, and none of a log that counts as stalled: one that no heartbeat has looked at for a minute
+// ([statelog.StallGrace]), so a test that holds the heartbeat has each looked at here.
 func snapshotOfItsRows(t *testing.T, s *stateLog) (artefact string) {
 	t.Helper()
+	for _, running := range s.running() {
+		running.progress.observe(time.Now(), coord.DomainPosition{Seq: running.runner.Committed().Seq}, false)
+	}
 	s.nudgeSnapshot()
 	waitUntil(t, snapshotSkipRetry+30*time.Second, "a snapshot of the node's rows", func() bool {
 		newest, have := newestSnapshot(s.snapshotDir)

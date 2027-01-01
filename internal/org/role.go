@@ -7,12 +7,12 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/unseen"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -887,7 +887,7 @@ func titleFault(title string) string {
 		return ""
 	case strings.TrimSpace(title) == "":
 		return "it is blank; write what the seat does, or leave title out"
-	case strings.ContainsFunc(title, breaksTheLine):
+	case strings.ContainsFunc(title, unseen.BreaksLine):
 		return "it holds a line break or another control character; keep it to one line"
 	case utf8.RuneCountInString(title) > MaxTitleLen:
 		return fmt.Sprintf("it is %d characters and the limit is %d; shorten it",
@@ -895,10 +895,6 @@ func titleFault(title string) string {
 	}
 	return ""
 }
-
-// breaksTheLine is a control character or one of Unicode's line and paragraph
-// separators, which break a line as a newline does but are not controls.
-func breaksTheLine(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp) }
 
 // fieldFaults is every rule about what the seat carries beside its name and
 // handle: the fields a seat of the other kind may not carry, the contact's own,

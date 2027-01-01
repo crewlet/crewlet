@@ -422,11 +422,12 @@ test("a folder named in place is a page with an empty body, written at once", as
   fireEvent.keyDown(field, { key: "Enter" });
   await settle();
   expect(posted).toEqual([]);
-  fireEvent.change(field, { target: { value: "Postmortems" } });
+  // A PASTED TAB IS A SPACE, since a title is one line.
+  fireEvent.change(field, { target: { value: "Our\tpostmortems" } });
   fireEvent.keyDown(field, { key: "Enter" });
   await settle();
   expect(posted).toEqual([
-    { tool: "write_page", args: { title: "Postmortems", body: "", container: "ENG" } },
+    { tool: "write_page", args: { title: "Our postmortems", body: "", container: "ENG" } },
   ]);
 });
 

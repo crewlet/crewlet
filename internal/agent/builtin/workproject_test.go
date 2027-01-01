@@ -385,10 +385,10 @@ func TestLabelsAreDeclaredBeforeTheTaskIsFiled(t *testing.T) {
 }
 
 // A REFUSED CALL DECLARES NO LABEL. The declare is the call's first PUBLISH, so
-// it comes after every check that can still refuse (ask, decision, blockers,
-// re-route), or every refused retry adds a label nobody uses. And an update
-// that cannot write its dependency change writes NOTHING, or the caller is told
-// "failed" about an item whose fields did change.
+// it comes after every check that can still refuse (title, description, ask,
+// decision, blockers, re-route), or every refused retry adds a label nobody uses.
+// And an update that cannot write its dependency change writes NOTHING, or the
+// caller is told "failed" about an item whose fields did change.
 func TestARefusedWriteDeclaresNoLabel(t *testing.T) {
 	t.Parallel()
 	labels := func(args map[string]any) map[string]any {
@@ -400,6 +400,17 @@ func TestARefusedWriteDeclaresNoLabel(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
+		"create without a title": {worklet.CreateWorkItemTool, labels(map[string]any{"title": " "})},
+		"create under a title of two lines": {worklet.CreateWorkItemTool,
+			labels(map[string]any{"title": "A task\nand more"})},
+		"create under a title past its cap": {worklet.CreateWorkItemTool,
+			labels(map[string]any{"title": strings.Repeat("a", worklet.MaxTitle+1)})},
+		"create with a description past its cap": {worklet.CreateWorkItemTool,
+			labels(map[string]any{"title": "A task", "body": strings.Repeat("a", worklet.MaxBody+1)})},
+		"update to a title of two lines": {worklet.UpdateWorkItemTool,
+			labels(map[string]any{"item": "ENG-1", "title": "A task\nand more"})},
+		"update to a title past its cap": {worklet.UpdateWorkItemTool,
+			labels(map[string]any{"item": "ENG-1", "title": strings.Repeat("a", worklet.MaxTitle+1)})},
 		"create with a decision asked of nobody": {worklet.CreateWorkItemTool,
 			labels(map[string]any{"title": "Which?", "decision": decisionArg()})},
 		"create with a malformed decision": {worklet.CreateWorkItemTool,

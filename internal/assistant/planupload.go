@@ -208,14 +208,14 @@ func heldSaid(card wire.PlanCard, held []wire.HeldFile) string {
 		if i < 0 {
 			continue
 		}
-		step := card.Steps[i].Title
+		step := quoted(card.Steps[i].Title)
 		switch f.Where {
 		case wire.HeldInApp:
-			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step “%s” is held by the "+
+			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step %s is held by the "+
 				"Crewlet app for that step until %s; the app also saved a copy in their Downloads "+
 				"folder as it arrived, where it could.", step, f.Until.UTC().Format(time.RFC3339))
 		case wire.HeldInDownloads:
-			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step “%s” is in the "+
+			fmt.Fprintf(&b, "\nThe file a browser step downloaded for step %s is in the "+
 				"person's Downloads folder; they choose it from there on the page that step opens.",
 				step)
 		}

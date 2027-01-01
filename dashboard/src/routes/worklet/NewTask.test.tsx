@@ -198,10 +198,10 @@ async function settle() {
 // type is the catalogue's `task`, no status is `todo`, no assignee is the
 // project's own routing. Sending the sheet's idea of each would file the same
 // task today and a different one the day a company changes its own.
-test("only what the person set is sent", () => {
+test("only what the person set is sent, the title on one line", () => {
   const bare = createArgs({
     project: "ENG",
-    title: "  Fix the race  ",
+    title: "  Fix\tthe race  ",
     body: " ",
     type: "",
     status: "",

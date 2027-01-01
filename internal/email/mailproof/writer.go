@@ -103,7 +103,7 @@ func another(writer mailtext.Address, texts ...string) mailtext.Address {
 // engine's ([mailtext.Unmarked]).
 func visible(text string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
+		if unseen.BreaksLine(r) {
 			return ' '
 		}
 		return mailtext.Unmarked(r)

@@ -183,7 +183,7 @@ func TestAnAgentsGoalIsBoundByTheEngine(t *testing.T) {
 	}
 	answer, _ := lastToolAnswer(f, "ok")
 	ids := sreAt("operator")
-	for _, want := range []string{"Set up Acme Cloud for SRE", "[" + ids.On + "] Turn SRE on at \"Operator\"",
+	for _, want := range []string{"Set up Acme Cloud for SRE", "[" + ids.On + `] "Turn SRE on at \"Operator\""`,
 		`SRE works on Acme Cloud at "Operator", which does not hold yet`} {
 		if !strings.Contains(answer.Content, want) {
 			t.Errorf("the model read %q, want %q", answer.Content, want)

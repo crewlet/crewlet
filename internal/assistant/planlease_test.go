@@ -349,7 +349,7 @@ func TestAPlanStepsQuestionIsTheEnginesAndNeverThePersonsWords(t *testing.T) {
 		t.Errorf("the turn recorded the question %q, want the engine's own", asked)
 	}
 	if prompts := f.Model.Prompts(); !strings.Contains(prompts,
-		"step 1 of 1, “Invite the ops account listed at example.com”") {
+		`step 1 of 1, "Invite the ops account listed at example.com"`) {
 		t.Errorf("the turn was not told the step beside its question:\n%s", prompts)
 	}
 	answer, ok := lastToolAnswer(f, "p2")

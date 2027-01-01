@@ -809,6 +809,8 @@ func TestAReviewAndAnAnswerAreRefusedBeforeAnythingIsRead(t *testing.T) {
 			"review.findings[0]"},
 		"a finding's title of two lines": {withFinding(func(f *gitlet.Finding) { f.Title = "No\nbackoff" }),
 			"review.findings[0]"},
+		"a finding's title broken by a line separator": {withFinding(func(f *gitlet.Finding) { f.Title = "No\u2028backoff" }),
+			"review.findings[0]"},
 		"a finding's title past its bound": {withFinding(func(f *gitlet.Finding) {
 			f.Title = strings.Repeat("t", gitlet.MaxFindingTitleBytes+1)
 		}), "review.findings[0]"},

@@ -937,7 +937,10 @@ func (w *Writer) updateTask(ctx context.Context, opID, id, project string,
 	if patch.Comment != nil {
 		commentBody = &patch.Comment.Body
 	}
-	if err := checkTextCaps(patch.Title, patch.Body, commentBody); err != nil {
+	if err := CheckTexts(patch.Title, patch.Body); err != nil {
+		return WriteResult{}, err
+	}
+	if err := checkTextCaps(nil, nil, commentBody); err != nil {
 		return WriteResult{}, err
 	}
 	if patch.Comment != nil {

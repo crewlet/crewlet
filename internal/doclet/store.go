@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -821,16 +822,21 @@ func recipientsOf(watchers, muted []string) []string {
 // checkTitle, checkBody and checkLabels refuse a value at WRITE naming the
 // field, never cut: a value silently truncated is a value a person will look
 // for later.
-func (s *Store) checkTitle(title string) error {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return invalid("title", "a page needs a title, because it is its address")
+//
+// checkTitle answers the title as the page keeps it, one line with one space for
+// every run of white space. Any other control character shows nothing in a line, so
+// it is refused, never taken out of a page's address.
+func (s *Store) checkTitle(title string) (string, error) {
+	title = strings.Join(strings.Fields(title), " ")
+	switch {
+	case title == "":
+		return "", invalid("title", "a page needs a title, because it is its address")
+	case len(title) > MaxTitle:
+		return "", invalid("title", "%d bytes, past the %d-byte cap", len(title), MaxTitle)
+	case strings.ContainsFunc(title, unseen.BreaksLine):
+		return "", invalid("title", "it holds a control character, which shows nothing: write it without one")
 	}
-	if len(title) > MaxTitle {
-		return invalid("title", "%d bytes, past the %d-byte cap",
-			len(title), MaxTitle)
-	}
-	return nil
+	return title, nil
 }
 
 func (s *Store) checkBody(body string) error {

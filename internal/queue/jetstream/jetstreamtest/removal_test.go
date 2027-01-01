@@ -187,7 +187,7 @@ func TestAServerThatPromisedTooMuchCanBeEmptied(t *testing.T) {
 	if moved := movesOff(t, c, q, goes); !slices.Contains(moved, alone) {
 		t.Fatalf("%v moved, want the stream it had alone", moved)
 	}
-	s, err := api.Stream(t.Context(), alone)
+	s, err := onceLed(func() (jetstream.Stream, error) { return api.Stream(t.Context(), alone) })
 	if err != nil {
 		t.Fatal(err)
 	}

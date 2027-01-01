@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -150,13 +151,7 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 	// the sender key, so an absent sender arrives as an empty string and
 	// a default would never fire — leaving the prompt to say "posted by
 	// ****" and render a blank From line.
-	who := n.Sender
-	if who == "" {
-		who = meta[UserField]
-	}
-	if who == "" {
-		who = "unknown"
-	}
+	who := cmp.Or(p.called(n, n.Sender), p.called(n, meta[UserField]), "unknown")
 	// Annotate a known colleague, and a HUMAN one especially: the agent
 	// then treats the counterparty as a person — who replies on their own
 	// time and is never called into a meet — rather than as
@@ -170,7 +165,7 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 				// handle, as it is on the engine's own chat, which the
 				// label already carries.
 				if id := meta[UserField]; id != party.Handle {
-					who = label + " — `" + id + "`"
+					who = label + " — `" + OneLine(n.Fence, id) + "`"
 				}
 			}
 		}
@@ -236,14 +231,15 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 		// recognise in the conversation, and the id is what its chat
 		// tools take. Rendering only the id makes the trigger name a
 		// room nobody can place.
-		if name := meta[ChannelNameField]; name != "" {
+		channel = OneLine(n.Fence, channel)
+		if name := p.called(n, meta[ChannelNameField]); name != "" {
 			channel = name + " (`" + channel + "`)"
 		}
 		b.WriteString("\n**Channel:** " + channel)
 	}
 	// Through [Anchor], which is the same value the working indicator
 	// raises on: the reply and the spinner must land in one place.
-	switch anchor := Anchor(meta); {
+	switch anchor := OneLine(n.Fence, Anchor(meta)); {
 	case anchor == "":
 	case thread != "":
 		b.WriteString("\n**Thread:** " + anchor + " (existing thread)")
@@ -251,7 +247,7 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 		b.WriteString("\n**Thread:** " + anchor +
 			" (top-level: reply as a thread)")
 	}
-	if ts := meta[MessageIDField]; ts != "" {
+	if ts := OneLine(n.Fence, meta[MessageIDField]); ts != "" {
 		b.WriteString("\n**Message id:** " + ts + " (for reacting to it)")
 	}
 	if meta[ReplayedField] != "" {
@@ -269,6 +265,17 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 		}
 	}
 	return b.String()
+}
+
+// called is what this surface calls a sender or a room, as the prompt says it: in
+// quotes on a vendor's, where its users choose what they and their rooms go by
+// ([Inbound.Quoted]), and as it is on the engine's own, whose handles and room names
+// are words it has checked, beside which it says what a sender is.
+func (p ChatPrompt) called(n Inbound, name string) string {
+	if p.Hosted {
+		return OneLine(n.Fence, name)
+	}
+	return n.Quoted(name)
 }
 
 // Provenance implements [Prompt]: a message in a room or a thread, written by
