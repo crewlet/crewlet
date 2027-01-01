@@ -21,8 +21,8 @@ import (
 // fleetsOwn is the fleet's own address here, which leads wherever a case's client does.
 const fleetsOwn = "https://crewlet.example.com"
 
-// member is a node's bridge that knows the fleet's own address alone, of the fleet that signs with key.
-func member(t *testing.T, key string) *mcpbridge.Bridge {
+// fleetsNode is a node's bridge that knows the fleet's own address alone, of the fleet that signs with key.
+func fleetsNode(t *testing.T, key string) *mcpbridge.Bridge {
 	t.Helper()
 	return bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", key),
 		FleetURL: fleetsOwn})
@@ -48,7 +48,7 @@ func (fct dialled) RoundTrip(r *http.Request) (*http.Response, error) { return f
 // name the URL that failed, whose token admits an ask.
 func TestABoxIsSentToTheFleetsOwnAddressOnceItHasAnswered(t *testing.T) {
 	t.Parallel()
-	node := member(t, "fleet-key")
+	node := fleetsNode(t, "fleet-key")
 	if node.Reaches(false) != "" || node.Reaches(true) != "" || node.Fleet() != "" ||
 		!errors.Is(node.Unanswered(), mcpbridge.ErrNotAsked) {
 		t.Errorf("before any ask a box dials %q, and the address is unanswered for %v, want none and not asked",
@@ -68,7 +68,7 @@ func TestABoxIsSentToTheFleetsOwnAddressOnceItHasAnswered(t *testing.T) {
 	}
 
 	var asked atomic.Int64
-	peer := servedBy(member(t, "fleet-key"))
+	peer := servedBy(fleetsNode(t, "fleet-key"))
 	heard := httpxtest.InProcess(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
 		peer.ServeHTTP(w, r)
@@ -107,12 +107,12 @@ func TestOnlyThisFleetsBridgeIsBelievedAtItsAddress(t *testing.T) {
 	moved.HandleFunc(mcpbridge.ReachPattern, func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/elsewhere/"+r.PathValue("token"), http.StatusTemporaryRedirect)
 	})
-	moved.Handle("/elsewhere/{token}", member(t, "fleet-key").ReachHandler())
+	moved.Handle("/elsewhere/{token}", fleetsNode(t, "fleet-key").ReachHandler())
 	for name, tc := range map[string]struct {
 		answers http.Handler
 		wants   string
 	}{
-		"another company's engine":            {servedBy(member(t, "another-key")), "(status 401) isn't this fleet's"},
+		"another company's engine":            {servedBy(fleetsNode(t, "another-key")), "(status 401) isn't this fleet's"},
 		"a page that answers everything":      {says(200, always("<html>welcome</html>")), "(status 200) isn't this fleet's"},
 		"an answer with no proof":             {says(200, always("{}")), "(status 200) isn't this fleet's"},
 		"an answer with an empty proof":       {says(200, always(`{"proof":""}`)), "(status 200) isn't this fleet's"},
@@ -122,7 +122,7 @@ func TestOnlyThisFleetsBridgeIsBelievedAtItsAddress(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			node := member(t, "fleet-key")
+			node := fleetsNode(t, "fleet-key")
 			err := node.TryFleet(t.Context(), httpxtest.InProcess(t, tc.answers))
 			if err == nil || !strings.Contains(err.Error(), fleetsOwn) || !strings.Contains(err.Error(), tc.wants) {
 				t.Errorf("asked, it was believed or refused for %v, want %q", err, tc.wants)
@@ -140,7 +140,7 @@ func TestOnlyThisFleetsBridgeIsBelievedAtItsAddress(t *testing.T) {
 // Mutation: keep whichever ask ends last, and the address is lost.
 func TestAFailedAskTakesNothingBackFromAnAnsweredOne(t *testing.T) {
 	t.Parallel()
-	node := member(t, "fleet-key")
+	node := fleetsNode(t, "fleet-key")
 	underway, end := make(chan struct{}), make(chan struct{})
 	slow := &http.Client{Transport: dialled(func(*http.Request) (*http.Response, error) {
 		close(underway)
@@ -150,7 +150,7 @@ func TestAFailedAskTakesNothingBackFromAnAnsweredOne(t *testing.T) {
 	failed := make(chan error, 1)
 	go func() { failed <- node.TryFleet(t.Context(), slow) }()
 	<-underway
-	if err := node.TryFleet(t.Context(), httpxtest.InProcess(t, servedBy(member(t, "fleet-key")))); err != nil {
+	if err := node.TryFleet(t.Context(), httpxtest.InProcess(t, servedBy(fleetsNode(t, "fleet-key")))); err != nil {
 		t.Fatalf("asking where a member of this fleet answers = %v", err)
 	}
 	close(end)
@@ -181,7 +181,7 @@ func TestWhatTheVariableNamesIsNeverAsked(t *testing.T) {
 	}
 	options.FleetURL = fleetsOwn
 	both := bridgeFor(t, options)
-	if err := both.TryFleet(t.Context(), httpxtest.InProcess(t, servedBy(member(t, "fleet-key")))); err != nil {
+	if err := both.TryFleet(t.Context(), httpxtest.InProcess(t, servedBy(fleetsNode(t, "fleet-key")))); err != nil {
 		t.Fatalf("asking where a member of this fleet answers = %v", err)
 	}
 	if both.Reaches(false) != named || both.Fleet() != fleetsOwn {
@@ -212,8 +212,8 @@ func TestTheTokenOfAnAskIsGoodForAnAskAlone(t *testing.T) {
 	}
 
 	synctest.Test(t, func(t *testing.T) {
-		routes, seen := servedBy(member(t, "fleet-key")), make(chan string, 1)
-		if err := member(t, "fleet-key").TryFleet(t.Context(), httpxtest.InProcess(t,
+		routes, seen := servedBy(fleetsNode(t, "fleet-key")), make(chan string, 1)
+		if err := fleetsNode(t, "fleet-key").TryFleet(t.Context(), httpxtest.InProcess(t,
 			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				seen <- r.URL.Path
 				routes.ServeHTTP(w, r)
@@ -227,7 +227,7 @@ func TestTheTokenOfAnAskIsGoodForAnAskAlone(t *testing.T) {
 		if got := answer(routes, http.MethodPost, ask); got != http.StatusMethodNotAllowed {
 			t.Errorf("a POST to it is answered %d, want 405", got)
 		}
-		for _, route := range []string{"", "/steer/poll", "/skill", "/hold", "/memory", "/server/files"} {
+		for _, route := range []string{"", "/steer/read", "/skill", "/hold", "/memory", "/server/files"} {
 			if got := answer(routes, http.MethodPost, strings.TrimSuffix(ask, "/reach")+route); got != http.StatusUnauthorized {
 				t.Errorf("a run's route %q takes the token of an ask: %d, want 401", route, got)
 			}

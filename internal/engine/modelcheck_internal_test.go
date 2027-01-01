@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
@@ -44,6 +46,41 @@ func TestACheckDiagnosesTheEntryOrItsDraft(t *testing.T) {
 	got, err = e.CheckModel(t.Context(), "plan", &draft, nil, false)
 	if err != nil || got.Model != "haiku" {
 		t.Fatalf("CheckModel(plan, draft) = %+v, %v; want the draft's diagnosis", got, err)
+	}
+}
+
+// A CHECK SAYS WHAT A LAUNCH ON THE ENTRY WOULD MEET HERE NOW: that its box reaches
+// none of its agent's tools, why and the fix, in the words the launch is refused
+// with, and where it reaches them the address it dials, as the fleet's own where it
+// is that.
+//
+// Mutations, each red: report on the variable alone; judge another cell than the
+// entry's.
+func TestACheckSaysWhereTheEntrysBoxesReachTheirTools(t *testing.T) {
+	t.Parallel()
+	c, _ := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus", runIn: config.PlacementContainer})
+	e := epochEngine(c)
+	e.bridge = fleetBridge(t, "http://127.0.0.1:8080")
+	_ = e.bridge.Handler() // Mounted, as on a node that serves the API.
+	check := func() harness.Diagnosis {
+		t.Helper()
+		got, err := e.CheckModel(t.Context(), "plan", nil, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	_ = e.bridge.TryFleet(t.Context(), reachUnanswered(t))
+	_, why := e.toolsOutOfReach(config.PlacementContainer)
+	if got := check(); why == nil || !strings.Contains(strings.Join(got.Problems, "\n"), why.Error()) {
+		t.Errorf("where the address doesn't lead to the fleet the problems are %q, want %v among them", got.Problems, why)
+	}
+	client, _ := reachAnswers(t)
+	if err := e.bridge.TryFleet(t.Context(), client); err != nil {
+		t.Fatal(err)
+	}
+	if got := check(); !slices.Contains(got.Executor, "tool bridge: "+fleetsAddress+", the fleet's own address") {
+		t.Errorf("once it has answered the executor lines are %q, want the fleet's own address", got.Executor)
 	}
 }
 

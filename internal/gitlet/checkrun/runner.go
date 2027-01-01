@@ -434,13 +434,12 @@ var stale = statelog.Freshness{Level: statelog.ReadStale}
 // node's rank, zero for none.
 //
 // IT READS ONLY WHAT IT CAN ACT ON (package doc, "Every Gitlet node runs
-// checks, ranked per repository"): under a company that runs checks, only
-// while this node makes boxes in their cell that reach Gitlet
-// (Runner.configured) and has a slot free (Runner.room);
-// under one that runs none (config.Company.ChecksRefusal), all of it, each
-// attempt ended unrun by the node whose turn it is, whatever this node's
-// catalogue, since such a company may configure none, and an attempt no node
-// ends waits queued for code_checks_backlog.
+// checks, ranked per repository"): under a company that runs checks, only while
+// this node makes boxes for them that reach Gitlet (Runner.configured) and has a
+// slot free (Runner.room); under one that runs none (config.Company.ChecksRefusal),
+// all of it, each attempt ended unrun by the node whose turn it is, whatever its
+// catalogue, since such a company may configure none, and an attempt no node ends
+// waits queued for code_checks_backlog.
 func (r *Runner) walk(ctx context.Context) time.Time {
 	company, ok := r.o.Company()
 	if !ok || company.Config == nil || company.Config.CodeBackendFor() != config.CodeGitlet {

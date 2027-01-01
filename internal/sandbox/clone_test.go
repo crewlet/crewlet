@@ -299,6 +299,40 @@ exit 0`)
 	}
 }
 
+// A CLONE IN A RUN THAT WAS GIVEN NO GIT SAYS SO: its launch knew no address of
+// Gitlet's, which a later checkout may, so the shell ends the step with those
+// words rather than git with a URL that has no host.
+//
+// Mutation: expand the base unguarded → git is asked for "/web.git", red.
+func TestACloneInARunWithNoGitSaysSo(t *testing.T) {
+	t.Parallel()
+	stub := gittest.Fake(t, "git version 2.56.0", `echo "$@" >> "$CREWLET_WORKSPACE/asked"`)
+	for _, tc := range []struct {
+		r       sandbox.RunRepo
+		purpose sandbox.ClonePurpose
+	}{{cloned(), sandbox.CloneCoding}, {checked(), sandbox.CloneSingleSHA}} {
+		step, err := sandbox.CloneRecipe(tc.r, tc.purpose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := t.TempDir()
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", step.Commands[0])
+		cmd.Env = []string{"PATH=" + filepath.Dir(stub) + string(os.PathListSeparator) + os.Getenv("PATH"),
+			sandbox.WorkspaceVar + "=" + work}
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "this run started with no access to Gitlet") {
+			t.Errorf("%s: %v\n%s\nwant it failed, saying that the run has no access to Gitlet", step.Name, err, out)
+		}
+		asked, err := os.ReadFile(filepath.Join(work, "asked"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(asked), "web.git") {
+			t.Errorf("%s: git was asked for a URL all the same:\n%s", step.Name, asked)
+		}
+	}
+}
+
 // syntax fails t unless a POSIX shell parses command.
 func syntax(t *testing.T, name, command string) {
 	t.Helper()

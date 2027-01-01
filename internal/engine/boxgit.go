@@ -14,18 +14,13 @@ import (
 // executor ([sandbox.LaunchRequest.RunEnv]), minted per launch by
 // [Engine.boxGitEnv] over run, the run environment the launch assembled, for
 // the engine host's name in the box the launch makes; nil where this node
-// gives a box no git: no address of Gitlet's for one ([Engine.boxGitBase]), or
-// Gitlet not served now.
+// gives a box no git: no address of Gitlet's ([Engine.boxGitBase]), or Gitlet
+// not served now.
 //
-// SERVED IS [OperatorCode]'s ANSWER, the seam every `code_checkout` of the run
-// resolves through ([CodeToolDeps]), so a box gets git exactly where a checkout
-// can grant it a repository. Never [Engine.CodeUnserved]: it answers only once
-// Gitlet was found absent, so gating on it gives no box git on any node and
-// every checkout clones from an empty base.
-//
-// WHERE NO ADDRESS IS KNOWN IT IS ASKED FOR ONCE MORE, since a run keeps for its
-// life what its launch gave it: a checkout says why it has none
-// ([Engine.resolveRunRepos]), and the clone, where there is one by then.
+// SERVED IS [OperatorCode]'s ANSWER, which every `code_checkout` of the run goes
+// by ([CodeToolDeps]), so a box gets git exactly where a checkout can grant it a
+// repository. Never [Engine.CodeUnserved], which answers only once Gitlet was
+// found absent: a box would get no git on any node.
 func (e *Engine) launchBoxGit(ctx context.Context, seat *org.Role, turnID string) func(launchID string,
 	engineHost sandbox.EngineHost, run map[string]string) (sandbox.LaunchEnv, error) {
 
@@ -34,6 +29,8 @@ func (e *Engine) launchBoxGit(ctx context.Context, seat *org.Role, turnID string
 	}
 	base, err := e.boxGitBase()
 	if err != nil {
+		// ASKED FOR ONCE MORE: a run keeps for its life what its launch gave it. Without one a checkout
+		// says why ([Engine.resolveRunRepos]), and a clone where it is made once the address answers.
 		e.askFleet(ctx)
 		if base, err = e.boxGitBase(); err != nil {
 			return nil

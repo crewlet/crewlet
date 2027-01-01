@@ -122,6 +122,38 @@ func TestABadBoxURLRefusesTheBoot(t *testing.T) {
 	}
 }
 
+// A BOX IS GIVEN THE FLEET'S OWN ADDRESS WHERE IT MAY REACH IT: where the box
+// routes are served, which is the public listener's address once there is one,
+// and never this host's loopback, which no other machine reaches, nor one that
+// holds a credential, which a box would be handed.
+//
+// Mutations, each red: read api.external_url alone; give a box a loopback
+// address; hand it the user information.
+func TestTheFleetsOwnAddressIsOneThatABoxMayReach(t *testing.T) {
+	t.Parallel()
+	const address = "https://crewlet.example.com"
+	for name, tc := range map[string]struct {
+		api  config.API
+		want string
+	}{
+		"where people open it": {api: config.API{Port: 8000, ExternalURL: address + "/"}, want: address},
+		"the public listener's": {api: config.API{Port: 8000, ExternalURL: address,
+			Public: config.APIPublic{Port: 8080, ExternalURL: "http://192.0.2.7:8080"}}, want: "http://192.0.2.7:8080"},
+		"a public listener that names none": {api: config.API{Port: 8000, ExternalURL: address,
+			Public: config.APIPublic{Port: 8080}}},
+		"this host's loopback":    {api: config.API{Port: 8000, ExternalURL: "http://127.0.0.1:8000"}},
+		"its loopback by name":    {api: config.API{Port: 8000, ExternalURL: "http://localhost:8000"}},
+		"user information in it":  {api: config.API{Port: 8000, ExternalURL: "https://ops:hunter2@crewlet.example.com"}},
+		"a file that names none":  {api: config.API{Port: 8000}},
+		"no port on this node":    {api: config.API{ExternalURL: address}, want: address},
+		"a path before the route": {api: config.API{Port: 8000, ExternalURL: address + "/crewlet"}, want: address + "/crewlet"},
+	} {
+		if got := engine.FleetBoxURL(tc.api); got != tc.want {
+			t.Errorf("%s: a box dials %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // A RUN'S TELEMETRY TOKEN LIVES THE RECEIVER'S FIXED LIFETIME: the receiver
 // the engine builds mints for [sandbox.OtelTokenTTL], the only bound its
 // tokens have. The token's expiry is read off the token itself, bracketed by
