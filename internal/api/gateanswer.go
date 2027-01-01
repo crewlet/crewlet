@@ -246,9 +246,12 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 		if readmissionUnjudged.Log != "" {
 			fields["log"] = readmissionUnjudged.Log
 		}
+		wait := authz.RetryUndecidedSeconds
+		if errors.Is(readmissionUnjudged, statelog.ErrNoPlace) {
+			wait = 0 // no wait mends a damaged row
+		}
 		return GateRefusal{Status: http.StatusServiceUnavailable,
-			Code: httpjson.CodeReadmissionUnjudged, RetryAfter: authz.RetryUndecidedSeconds,
-			Fields: fields}, true
+			Code: httpjson.CodeReadmissionUnjudged, RetryAfter: wait, Fields: fields}, true
 	case errors.As(err, &readmission):
 		// 409 WITH THE NUMBERS, because the inequality is the reason — an
 		// operator told only "500 gate_failed" would read an engine problem

@@ -2806,7 +2806,8 @@ A readmission that cannot be **judged** is refused too, writing nothing:
 floor or a log's first surviving sequence could not be read, or the fleet has
 re-anchored a log and this node hasn't applied that yet. The node
 is not told to catch up; ask
-again, on this node or through another (`-api <that node>`).
+again, on this node or through another (`-api <that node>`). Only through
+another where this node's database can't say what its rows have of a log.
 
 The refusal protects the trim: readmitting a node below the floor puts back the
 pin the eviction had lifted, so the trim stops
