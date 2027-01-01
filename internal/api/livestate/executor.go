@@ -130,6 +130,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		launch := str(payload, "launch_id")
 		s.endedRuns.put(runKey(turnID, launch), s.clock())
 		s.endedRuns.put(endingKey(env.Type, turnID, launch), s.clock())
+		s.leaveEnding(turnID)
 		switch held := s.executors[turnID]; {
 		case held == nil:
 			return endUnheld
@@ -263,10 +264,11 @@ func (s *LiveState) ReconcileExecutors(records []ExecutorRecord, asOf time.Time)
 	before := s.states()
 	defer s.noteMoved(before, &change)
 	s.runsRead = true
+	s.reconcileEndings(records, asOf)
 
 	listed := make(map[string]ExecutorRecord, len(records))
 	for _, rec := range records {
-		if rec.Entry.TurnID != "" && rec.Entry.Status.Valid() {
+		if rec.Ending == nil && rec.Entry.TurnID != "" && rec.Entry.Status.Valid() {
 			listed[rec.Entry.TurnID] = rec
 		}
 	}

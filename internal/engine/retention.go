@@ -213,8 +213,8 @@ type retention struct {
 	feeds func(now time.Time, out *statelog.Reading)
 
 	// executors fills the executor runtime's half of a reading: the runs of
-	// seats whose resume waits for an operator, across the fleet
-	// ([Engine.executorReading]). Nil reads as nothing to report.
+	// seats whose resume waits for an operator, and those whose ending can't be
+	// finished, across the fleet ([Engine.executorReading]). Nil reads as nothing to report.
 	executors func(ctx context.Context, now time.Time, out *statelog.Reading)
 
 	// feedSources is the wake feed each log declares, by domain — the
@@ -1623,7 +1623,7 @@ func reportedPositions(rows []coord.NodePositions, domain string) []statelog.Nod
 			continue
 		}
 		out = append(out, statelog.NodePosition{
-			NodeID: row.NodeID, Generation: at.Generation, Seq: at.Seq,
+			NodeID: row.NodeID, Generation: at.Generation, Seq: at.Seq, Unplaced: at.Unplaced,
 			StreamCreatedAt: at.StreamCreatedAt, LogDiverged: at.LogDiverged,
 			SnapshotSeq: at.SnapshotSeq,
 			// FROM THE INSTANT RATHER THAN THE SEQUENCE. A snapshot

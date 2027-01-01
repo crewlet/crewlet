@@ -126,6 +126,35 @@ func TestAnAnswerIsBoundToTheQuestionItPreviewed(t *testing.T) {
 	}
 }
 
+// The option that approves one exact thing is chosen under the whole question
+// (ADR-0125), which a card names by its headline: it stays with the person, who is
+// told where, and every other answer is proposed. Mutation: drop the check, and the
+// card offers to approve what it does not show.
+func TestTheOptionThatApprovesAnActStaysWithThePerson(t *testing.T) {
+	t.Parallel()
+	read := threadOf([]any{asked("c-9", "ana", map[string]any{"act": map[string]any{
+		"kind": "ssh_operate", "approve": "worker", "digest": "ab12", "host": "api-1"}})})
+	for name, args := range map[string]map[string]any{
+		"alone":                    {"item": "ENG-41", "answers": "c-9", "choice": "worker"},
+		"with words":               {"item": "ENG-41", "answers": "c-9", "choice": "worker", "body": "Go."},
+		"of the one open question": {"item": "ENG-41", "choice": "worker"},
+	} {
+		p, err := previewAnswer(t, read, args)
+		if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "Inbox") {
+			t.Errorf("the approving option %s is proposed as %q (%v), want it left to the person, naming where",
+				name, p.Title, err)
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"another option": {"item": "ENG-41", "answers": "c-9", "choice": "defer"},
+		"words":          {"item": "ENG-41", "answers": "c-9", "body": "Drain the node first."},
+	} {
+		if p, err := previewAnswer(t, read, args); err != nil || p.ApproveLabel != "Approve and answer" {
+			t.Errorf("an answer by %s is proposed as %q (%v), want its card", name, p.ApproveLabel, err)
+		}
+	}
+}
+
 // An answer is only to an open question put to the person: anything else is
 // refused naming why, and unnamed, the one such question on the whole thread.
 func TestAnAnswerAnswersOnlyAnOpenQuestionPutToThePerson(t *testing.T) {

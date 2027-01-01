@@ -119,14 +119,14 @@ afterEach(() => {
   location.hash = "";
 });
 
-async function mount(width: number) {
+async function mount(width: number, answers = ANSWERS) {
   host = document.createElement("div");
   host.style.cssText = `display: flex; flex-direction: column; width: ${width}px; height: 720px;`;
   document.body.append(host);
   root = createRoot(host);
   flushSync(() =>
     root!.render(
-      <LayoutClient answers={ANSWERS} org={ORG}>
+      <LayoutClient answers={answers} org={ORG}>
         <Inbox />
       </LayoutClient>,
     ),
@@ -396,6 +396,31 @@ test("a held call's 400-character command and reason stay inside the reading col
   );
   expect(outside).toEqual([]);
 });
+
+// THE PANE SENDS AN APPROVING CHOICE AT ONCE (ADR-0125), so what it approves is read there to its
+// end: a command as long as one may be is one word to a line breaker. Mutation: draw the fence
+// unwrapped, and its end is past the column.
+test.each([390, 1440])(
+  "at %ipx a question's 4 KiB command stays inside the column",
+  async (width) => {
+    await page.viewport(width, 720);
+    const command = `tar --create --file=${"/srv/releases/nightly-backup-volume".repeat(115)}.tar`;
+    const item = ask(1, FIRST);
+    const body = `sre asks to run this.\n\n\`\`\`text\n${command}\n\`\`\``;
+    const asked = {
+      ...item,
+      ask: { ...item.ask, body, act: { kind: "ssh_operate", approve: "keep" } },
+    };
+    const decisions = { handle: "jane", items: [asked], total: 1, capped: false };
+    await mount(width, { ...ANSWERS, decisions });
+    const code = document.querySelector(".crewlet-reading-pane__lead .exact-text")!;
+    expect(code.textContent).toBe(command);
+    expect(overflowing(code)).toEqual([]);
+    expect(code.scrollHeight).toBeLessThanOrEqual(code.clientHeight);
+    const pane = scroller()!;
+    expect(pane.scrollWidth).toBeLessThanOrEqual(pane.clientWidth);
+  },
+);
 
 /** A run asking two questions at once, each as long as one may be, with a path that has no break. */
 function askingRun() {

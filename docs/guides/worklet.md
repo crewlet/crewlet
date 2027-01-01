@@ -856,7 +856,7 @@ An `in_progress` item nobody is moving reads like one somebody is. So every item
 | `working` | a turn or an executor run of the assignee is on the item now | `turn`, `run` | since it started |
 | `blocked` | the item has an open blocker | | since the [flow duty](#notices) recorded it blocked |
 | `waiting` | its start is in the future, the assignee's own question on it is unanswered, or the assignee's run is parked on it waiting on a person | `start`, `question`, `parked` | `until` the start, with the wait's words as `reason` |
-| `held` | the assignee cannot take a turn: paused, placed on no node, out of token budget, out of model limit, parked on another item waiting on a person, gone from the chart, or no assignee | `paused`, `unplaced`, `budget`, `limit`, `parked_elsewhere`, `departed`, `nobody` | since the stop or park began; with nobody assigned, since it entered progress unassigned or lost its assignee; `until` the limit's or budget's reset, where known |
+| `held` | the assignee cannot take a turn: paused, placed on no node, out of token budget, out of model limit, its last run not to be closed yet, parked on another item waiting on a person, gone from the chart, or no assignee | `paused`, `unplaced`, `budget`, `limit`, `ending`, `parked_elsewhere`, `departed`, `nobody` | since the stop or park began, where known; with nobody assigned, since it entered progress unassigned or lost its assignee; `until` the limit's or budget's reset, where known |
 | `due` | its start has passed and nothing of the assignee's is on it since: no turn of theirs on it ended and they wrote nothing on it | | since the start |
 | `stuck` | nothing changed on it for its project's [stuck window](#a-projects-stuck-window) | | since the last change |
 | `moving` | none of the above: the ordinary case | | since the last change |
@@ -864,7 +864,7 @@ An `in_progress` item nobody is moving reads like one somebody is. So every item
 `waiting` comes before `held`: a hold matters only to an item that wants a turn now, so an item parked until tomorrow on a seat limited until noon is waiting, and held once its start passes with the limit still on.
 
 - **Where it is read.** `flow: {state, cause, since, until, reason}` is on every board row, the item's detail, `my_work` and a seat's ready work, and `null` on an item not in progress. [Workload](#who-is-carrying-how-much) counts it per seat. It is one SQL expression inside each statement those already run, so no screen or tool derives its own.
-- **The live facts.** Which items a turn or run is on, which item a run waits on a person over, and why a seat cannot take a turn come from the live projection, in the ranking the seat's own row states (`paused`, then `unplaced`, `budget`, `limit`), so an item and its seat never disagree. Only a node serving the API (the `ingress` role, with an `api.port`) folds the projection, and it reads these once the seat placement, pause record, run record and a budget report have each been read. Every other answer says `flow_live: false`: its rows read no live fact, rather than reading every stopped seat's work as moving. A model limit is learned from its park: a node that started while a seat was parked reads it at the engine's next park or probe, as the seat's row does.
+- **The live facts.** Which items a turn or run is on, which item a run waits on a person over, and why a seat cannot take a turn come from the live projection, in the ranking the seat's own row states (`paused`, then `unplaced`, `budget`, `limit`, `ending`), so an item and its seat never disagree. Only a node serving the API (the `ingress` role, with an `api.port`) folds the projection, and it reads these once the seat placement, pause record, run record and a budget report have each been read. Every other answer says `flow_live: false`: its rows read no live fact, rather than reading every stopped seat's work as moving. A model limit is learned from its park: a node that started while a seat was parked reads it at the engine's next park or probe, as the seat's row does.
 - **On the dashboard.** A card, a list row and the task's page draw state, cause and instants as sent: a badge for every state but `moving`, a **Flow** row in the task's rail, and load beside open work on a seat's Open work and the person picker.
 - **In the agents' tools.** `list_work_items`, `get_work_item` and `my_work` carry each item's flow and the answer's `flow_live`, read by the data node
   that answers the call, and their descriptions say what both mean.
@@ -1211,7 +1211,10 @@ Its author may correct a question's wording afterwards
 (`PATCH /worklet/items/{key}/comments/{cid}`); that changes its words and
 nothing else: an answered question stays answered, nobody is asked again, and
 the person asked, the answer it closed and the decision it carries stay as its
-post made them. A remark that asks or answers nothing can also be taken down
+post made them. A question whose answer approves something exact (a command
+[put to a person as a decision](delegated-decisions.md#approve-once-at-the-decision))
+keeps its wording too, since that wording is what is approved: withdraw it and
+ask again. A remark that asks or answers nothing can also be taken down
 (`DELETE` on the same address), by its author or by an admin moderating: the row
 stays on the thread with its words blanked so replies still read in order, and
 neither the item's history nor anybody's inbox goes on quoting it. A question or
@@ -1329,7 +1332,9 @@ the asker's turn.
 The asker is woken with the choice **by its label** (the card reads
 `Chose “Ship Friday”: <the note>`), and the ask's row in `asked_of_me` carries
 the decision with the recommendation already filled in as the `choice` of its
-`answer_with` call, so a reader who agrees sends it as written.
+`answer_with` call, so a reader who agrees sends it as written. Where an option
+approves one exact thing (the row's `act` names it) and the row left the question
+out, the call names no `choice`: what is approved is read whole first.
 
 **Asking.** `comment_on_work_item` takes `ask` and `decision` together (a
 `decision` without `ask` is refused, since options put to nobody wake nobody),
@@ -1391,8 +1396,8 @@ question to them, with how many there are in all and when the longest began. Wit
 no `handle` it is the caller's own (your own asks are listed whether or not you
 hold `worklet`, since [you may answer what you were asked](#who-may-do-what));
 naming somebody else's is a lead's or an administrator's to ask, with `worklet`.
-The dashboard's Home answers them in place: each option of a structured ask is a
-button that sends the choice, and a parked run is answered by its turn.
+The dashboard's Home answers them in place: a question
+[as **Asked of me** does](#a-persons-own-state), and a parked run by its turn.
 
 **What a person decided lately** is the other half (`GET
 /worklet/decisions/answered`, `answered_decisions`): the asks put to them and
@@ -1650,7 +1655,7 @@ for the binding.
 
 **No notice names a credential.** A token or service account bound to no seat files and watches items like anybody, and the item lists it as reporter or watcher, but no notice is written for it under any reason: it holds no turn and nobody reads its inbox. The writer leaves every credential out of a change's recipients; everybody else hears as before. A token bound to a seat writes as that seat and hears as it.
 
-**Asked of me is answered where it stands.** Each question put to the person is drawn as the landing screen's "Needs your decision" draws it: grouped under who asked, with the role they are asked in and one line naming what the asker recommends. **Accept** sends that option; **Change** opens every option with its detail, plus **Something else** for a reply in your own words, and **Submit** sends the choice (`comment_on_work_item{answers, choice}` or `{answers, body}`). A question with no options offers **Reply**. **Asked by me** is the other end: work this person asked a question on that still waits for its answer (`asked_by=`, every task status, since an open question on finished work is still waited on). It asks under their seat, which their assistant also writes as, so questions put through it appear beside dashboard ones.
+**Asked of me is answered where it stands.** Each question put to the person is drawn as the landing screen's "Needs your decision" draws it: grouped under who asked, with the role they are asked in and one line naming what the asker recommends. **Accept** sends that option; **Change** opens every option with its detail, plus **Something else** for a reply in your own words, and **Send** sends the choice (`comment_on_work_item{answers, choice}` or `{answers, body}`). An option that approves one exact thing, such as [a command for a server](delegated-decisions.md#approve-once-at-the-decision), is sent from under the whole question, which **Review and accept** opens. A question with no options offers **Answer**. **Asked by me** is the other end: work this person asked a question on that still waits for its answer (`asked_by=`, every task status, since an open question on finished work is still waited on). It asks under their seat, which their assistant also writes as, so questions put through it appear beside dashboard ones.
 
 **Somebody else's day is read, not worked.** Whoever may read a person's day (whoever leads them, or an administrator) opens it with the whose-day picker; every change on the page is disabled with a sentence saying whose day it is. Questions put to them are theirs to answer (the engine refuses anybody else), and their work is changed from the work screens. The one exception: somebody **above them in the chart** may reorder their queue, and the page says before the press that they are told.
 

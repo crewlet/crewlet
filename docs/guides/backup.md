@@ -707,6 +707,24 @@ crewlet restore -from copy
 
 The second line brings the files of every copy there; the restore takes the ones this backup lists.
 
+### Putting back the database alone
+
+A node alone whose replicated database is damaged or gone, and whose broker still has the logs, needs no `crewlet restore`, which would put the logs back to the backup as well. The backup's database gives the rows as they were, and the logs bring what came after.
+
+**Take the newest backup.** The logs still hold all that came after it, since [the trim never goes past the newest backup it counts](retention.md#a-company-that-never-backs-up-never-trims). An older one can be too old.
+
+1. Stop the node.
+2. Move the file at `store.replicated_path` (default `crewlet-replicated.db` beside `store.path`) aside, with the `-wal` beside it, and keep both until the node serves again. Leave `store.path` as it is.
+3. Copy the backup's `store-replicated.db` there, readable and writable for the user that the engine runs as.
+4. Start the node. `crewlet retention status` shows each log as the node reads on.
+
+**Where the backup is too old**, `crewlet retention status` says `below_floor` of each log that was trimmed past it. The node answers nothing from that log, and where it is the tracker's, the knowledge base's or the chat's it takes on no agents. Stop it and put a newer backup's database there. With none, there are two ways on, and each gives something up:
+
+- `crewlet retention reanchor -stream <log>` says which records are missing. With `-force` the node goes on without them and keeps what the log holds after them.
+- `crewlet restore -force` puts everything back to the backup, and all that any log took since is gone.
+
+With another data node none of this is needed: started without the file, the node takes that node's copy.
+
 ### Restoring by hand
 
 Where `crewlet restore` can't be used, these steps move what `crewlet backup`

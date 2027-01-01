@@ -1164,8 +1164,8 @@ type Coordinator struct {
 	// id, retried on this node's timer until one lands or this node settles the
 	// run ([refirePublish]). Under mu.
 	republish map[string]*refirePublish
-	// parks is each turn's park the store has not answered, by turn id, made
-	// again until it does (parkowed.go). Under mu.
+	// parks is each park the store has not answered, by the job it parks its turn on,
+	// made again until it does (parkowed.go). Under mu.
 	parks map[string]*owedPark
 	// recounts is each seat's recount the store has not answered, made again
 	// until it does (recount.go). Under mu.
@@ -5142,6 +5142,7 @@ func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch string
 			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
 		e.fence = fence
 		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
+		c.endingTried(turnID, err)
 		if !c.proves(handle) {
 			return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
 		}
@@ -5395,6 +5396,8 @@ func (c *Coordinator) endRecord(ctx context.Context, run PendingRun, e ending) (
 // there and finished by that retry at once, off the frame.
 func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayAsk bool,
 ) (*RecordedEnding, error) {
+	var tried error // JUDGED ONCE, as the try is over and kept ([Coordinator.endingTried]).
+	defer func() { c.endingTried(run.TurnID, tried) }()
 	decideCtx, decideDone := c.endingCall(ctx)
 	decided, ok, err := c.pending.DecideEnding(decideCtx, run.TurnID, e.decision())
 	decideDone()
@@ -5404,8 +5407,8 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// landed, and a count for a run nothing will offer a delivery again is a map
 		// entry never dropped ([answerBudget]).
 		c.clearAnswerAttempts(run.AgentHandle, run.TurnID)
-		return nil, c.keepEnding(ctx, run, e, fmt.Errorf("sandbox: deciding the end of run %s: %w",
-			run.TurnID, err))
+		tried = fmt.Errorf("sandbox: deciding the end of run %s: %w", run.TurnID, err)
+		return nil, c.keepEnding(ctx, run, e, tried)
 	}
 	if !ok {
 		return nil, nil
@@ -5424,10 +5427,14 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	ending := *decided.Ending
 	if e.retires && decided.KeepingBox() {
 		if decided, err = c.letGoRetired(ctx, decided); err != nil {
+			tried = err
 			return &ending, c.keepEnding(ctx, decided, e, err)
 		}
 	}
 	finished, err := c.finishOnce(ctx, decided, e.fence, mayAsk, e.counted)
+	if tried = err; !finished {
+		tried = errEndingBusy
+	}
 	switch {
 	case !finished && !mayAsk:
 		// ANOTHER ATTEMPT ON THIS NODE IS FINISHING IT, and this node's retry keeps
@@ -5526,6 +5533,7 @@ func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, fence Fenc
 		return false, nil
 	}
 	c.finishing[run.TurnID] = true
+	c.endingTryBeginsLocked(run.TurnID)
 	c.mu.Unlock()
 	defer c.endFinishing(run.TurnID)
 	return true, c.finishEnding(ctx, run, fence, mayAsk, counted)
@@ -5536,6 +5544,7 @@ func (c *Coordinator) endFinishing(turnID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.finishing, turnID)
+	c.endingTryEndsLocked(turnID)
 	if r := c.retries[turnID]; r != nil && r.ending != nil && r.stop != nil {
 		c.scheduleOwedLocked(turnID, 0)
 	}
@@ -6347,7 +6356,9 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 // by then the run may be over and its row gone. A run still launching is ended as lost and
 // its messages are to be worked, so it marks none. WITHOUT ITS MARKS THE SEAT IS NOT
 // TAKEN: opened, its inbox would have the turn's work done a second time beside its run.
-// Asked again within [wakeMarksBudget] ([Coordinator.untilMarked]).
+// Asked again within [wakeMarksBudget] ([Coordinator.untilMarked]), EVERY MESSAGE EACH TIME:
+// what an earlier try found marked is not remembered, since a holder in between may have given
+// a run's messages back as it ended it, and each then needs a second mark.
 func (c *Coordinator) markWakes(ctx context.Context, handle string, runs []PendingRun) error {
 	parked := slices.DeleteFunc(slices.Clone(runs), func(run PendingRun) bool {
 		return len(run.ExecuteState) == 0 || len(run.WakeIDs) == 0

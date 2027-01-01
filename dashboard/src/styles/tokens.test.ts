@@ -60,6 +60,11 @@ const SCRIPT_DECLARED: { name: string; by: string; why: string }[] = [
     by: "routes/gitlet/FileStack.tsx",
     why: "the digits of a diff's longest line number, set on .code-gap so its controls fill the numbers' gutter the kit's DiffView draws",
   },
+  {
+    name: "--exact-digits",
+    by: "components/ExactText.tsx",
+    why: "the digits of a text's last line number, set on .exact-text so that each row leaves its number room",
+  },
 ];
 
 /** Every stylesheet under `dashboard/src`, wherever a screen keeps one. */

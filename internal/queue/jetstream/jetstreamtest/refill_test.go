@@ -600,7 +600,7 @@ func TestASettingReachesAStreamWhoseMarkNobodyCanLift(t *testing.T) {
 
 func streamConfig(t *testing.T, api jetstream.JetStream, name string) jetstream.StreamConfig {
 	t.Helper()
-	s, err := api.Stream(t.Context(), name)
+	s, err := onceLed(func() (jetstream.Stream, error) { return api.Stream(t.Context(), name) })
 	if err != nil {
 		t.Fatalf("read stream %s: %v", name, err)
 	}

@@ -165,9 +165,21 @@ func decodeInstant(micros int64) time.Time {
 	return store.DecodeTime(micros)
 }
 
-// readCursor reads this domain's checkpoint, reporting false when the applier
-// has never committed on this stream.
-func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, error) {
+// readCursor reads this domain's checkpoint, at the log's beginning where the
+// applier has never committed on this stream.
+func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, error) {
+	row, found, err := t.readRow(ctx, tx)
+	if err != nil || !found {
+		return row, err
+	}
+	if err = t.readOpened(ctx, tx, &row); err != nil {
+		return cursorRow{}, err
+	}
+	return row, nil
+}
+
+// readRow is [tables.readCursor] without the reanchors, which [tables.readOpened] adds.
+func (t tables) readRow(ctx context.Context, tx *sql.Tx) (cursorRow, bool, error) {
 	var gen, seq, created, storedAt, newest int64
 	err := tx.QueryRowContext(ctx, `
 		SELECT generation, seq, stream_created_at, stored_at, newest_stored_at
@@ -177,20 +189,24 @@ func (t tables) readCursor(ctx context.Context, tx *sql.Tx) (cursorRow, bool, er
 	case errors.Is(err, sql.ErrNoRows):
 		return cursorRow{at: Position{Stream: t.stream}}, false, nil
 	case err != nil:
-		return cursorRow{}, false, fmt.Errorf("statelog: read the cursor: %w", err)
-	}
-	reanchors, err := readReanchors(ctx, tx, t.stream)
-	if err != nil {
-		return cursorRow{}, false, err
+		return cursorRow{}, false, fmt.Errorf("statelog: read %s's checkpoint: %w", t.stream, err)
 	}
 	return cursorRow{
-		at:        Position{Stream: t.stream, Generation: uint32(gen), Seq: uint64(seq)},
-		created:   store.DecodeTime(created),
-		storedAt:  decodeInstant(storedAt),
-		newest:    decodeInstant(newest),
-		reanchors: reanchors,
-		opener:    reanchors.opener(uint64(seq)),
+		at:       Position{Stream: t.stream, Generation: uint32(gen), Seq: uint64(seq)},
+		created:  store.DecodeTime(created),
+		storedAt: decodeInstant(storedAt),
+		newest:   decodeInstant(newest),
 	}, true, nil
+}
+
+// readOpened adds to row the reanchors that it stands after.
+func (t tables) readOpened(ctx context.Context, tx *sql.Tx, row *cursorRow) error {
+	reanchors, err := readReanchors(ctx, tx, t.stream)
+	if err != nil {
+		return err
+	}
+	row.reanchors, row.opener = reanchors, reanchors.opener(row.at.Seq)
+	return nil
 }
 
 // setCursor writes the checkpoint in the SAME transaction as the rows it
@@ -960,19 +976,19 @@ func (t tables) scopeOf(ctx context.Context, tx *sql.Tx, packed int64) (ScopeSet
 	rows, err := tx.QueryContext(ctx,
 		`SELECT path FROM `+t.scope+` WHERE position = ? ORDER BY path`, packed)
 	if err != nil {
-		return ScopeSet{}, fmt.Errorf("statelog: read a deferred record's scope: %w", err)
+		return ScopeSet{}, fmt.Errorf("statelog: read the scope of a record of %s held back: %w", t.stream, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {
-			return ScopeSet{}, fmt.Errorf("statelog: scan a deferred scope: %w", err)
+			return ScopeSet{}, fmt.Errorf("statelog: read the scope of a record of %s held back: %w", t.stream, err)
 		}
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
-		return ScopeSet{}, fmt.Errorf("statelog: iterate a deferred scope: %w", err)
+		return ScopeSet{}, fmt.Errorf("statelog: read the scope of a record of %s held back: %w", t.stream, err)
 	}
 	return ScopeSet{Paths: out}, nil
 }
@@ -1005,7 +1021,7 @@ func (t tables) oldestDeferred(ctx context.Context, tx *sql.Tx) (Deferral, bool,
 	case errors.Is(err, sql.ErrNoRows):
 		return Deferral{}, false, nil
 	case err != nil:
-		return Deferral{}, false, fmt.Errorf("statelog: read the oldest deferred record: %w", err)
+		return Deferral{}, false, fmt.Errorf("statelog: read the oldest record of %s held back: %w", t.stream, err)
 	}
 	scope, err := t.scopeOf(ctx, tx, packed)
 	if err != nil {

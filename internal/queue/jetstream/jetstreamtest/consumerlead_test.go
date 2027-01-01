@@ -2,8 +2,10 @@ package jetstreamtest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -115,7 +117,7 @@ func mailboxOf(t *testing.T, api jetstream.JetStream, name string, readers []str
 // taken and the confirmation lost never does.
 func lettersFor(t *testing.T, api jetstream.JetStream, mailbox, reader string, had map[uint64]bool, want int) {
 	t.Helper()
-	consumer, err := api.Consumer(t.Context(), mailbox, reader)
+	consumer, err := onceLed(func() (jetstream.Consumer, error) { return api.Consumer(t.Context(), mailbox, reader) })
 	if err != nil {
 		t.Fatalf("open reader %s: %v", reader, err)
 	}
@@ -151,6 +153,55 @@ func lettersFor(t *testing.T, api jetstream.JetStream, mailbox, reader string, h
 	}
 	if len(had) != want {
 		t.Errorf("reader %s was handed %d letters, want %d", reader, len(had), want)
+	}
+}
+
+// onceLed asks until the answer isn't that nobody leads, for a minute at most, and answers the last one. A stream or a reader
+// whose lead has just moved has one that names itself, and beside it a member that lost the old one and hasn't heard of the new:
+// that member says so at once (nats-server v2.15.4, jetstream_cluster.go isGroupLeaderless), and the first answer counts.
+func onceLed[T any](ask func() (T, error)) (got T, err error) {
+	for deadline := time.Now().Add(time.Minute); ; {
+		got, err = ask()
+		if refused, is := errors.AsType[*jetstream.APIError](err); !is || refused.ErrorCode != clusterNotAvailable ||
+			time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
+			return got, err
+		}
+		time.Sleep(50 * time.Millisecond) //fixedwait:liveness
+	}
+}
+
+// ONLY THE ANSWER THAT NOBODY LEADS IS ASKED AGAIN. Any other, and that one a minute later, is the test's to fail on.
+//
+// Mutations: take the first answer; ask again over any error; ask without end.
+func TestWhatNobodyLeadsIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	unled := &jetstream.APIError{Code: 503, ErrorCode: clusterNotAvailable}
+	for name, c := range map[string]struct {
+		first []error // what is answered before then, which stays
+		then  error
+		asked time.Duration
+	}{
+		"led at once":             {},
+		"led at the third answer": {first: []error{unled, fmt.Errorf("ask: %w", unled)}, asked: 100 * time.Millisecond},
+		"no such reader":          {then: jetstream.ErrConsumerNotFound},
+		"gone by the time it led": {first: []error{unled}, then: jetstream.ErrConsumerNotFound, asked: 50 * time.Millisecond},
+		"never led":               {then: unled, asked: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				began, asks := time.Now(), 0
+				_, err := onceLed(func() (int, error) {
+					if asks++; asks <= len(c.first) {
+						return 0, c.first[asks-1]
+					}
+					return asks, c.then
+				})
+				if took := time.Since(began); !errors.Is(err, c.then) || took != c.asked {
+					t.Errorf("it's answered %v after %s, want %v after %s", err, took, c.then, c.asked)
+				}
+			})
+		})
 	}
 }
 
