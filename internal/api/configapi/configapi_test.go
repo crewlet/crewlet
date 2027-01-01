@@ -611,7 +611,6 @@ func TestADiffNeverCarriesEitherSecret(t *testing.T) {
 func TestAConfigWriteAnswersTheCrossTierWarnings(t *testing.T) {
 	t.Parallel()
 	b := config.DefaultBootstrap()
-	b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 	b.Stream.StoreDir = t.TempDir()
 	b.Stream.Replicas = 3
 	b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222,

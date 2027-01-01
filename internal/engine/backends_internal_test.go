@@ -56,10 +56,10 @@ func TestTheLeaseTTLInForceBeatsThisNodesOwnConfig(t *testing.T) {
 		t.Errorf("a bucket of %v resolved to %v", longer, got)
 	}
 
-	// A BACKEND WITH NO CEILING TO REPORT leaves the configured value
-	// alone: the in-process one is this node's own and nobody else's.
+	// A BACKEND WITH NO CEILING TO REPORT, a case's store in memory, leaves
+	// the configured value alone.
 	if got := effectiveLeaseTTL(&b, coordmem.New()); got != configured {
-		t.Errorf("the in-process backend resolved to %v, want the configured %v",
+		t.Errorf("a store in memory resolved to %v, want the configured %v",
 			got, configured)
 	}
 

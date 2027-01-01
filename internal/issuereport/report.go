@@ -208,9 +208,6 @@ type Harness struct {
 // StreamKind is the value `stream.type` holds.
 type StreamKind string
 
-// CoordinationKind is the value `coordination.type` holds.
-type CoordinationKind string
-
 // SandboxKind is where a company's executors run, or `none`.
 type SandboxKind string
 
@@ -220,10 +217,9 @@ type NodeBucket string
 
 // Topology is how the engine runs: enums, its size among them.
 type Topology struct {
-	Nodes        NodeBucket       `json:"nodes"`
-	Stream       StreamKind       `json:"stream"`
-	Coordination CoordinationKind `json:"coordination"`
-	Sandbox      SandboxKind      `json:"sandbox"`
+	Nodes   NodeBucket  `json:"nodes"`
+	Stream  StreamKind  `json:"stream"`
+	Sandbox SandboxKind `json:"sandbox"`
 }
 
 // Occurrence is how often and over what span, to the hour.
@@ -271,12 +267,11 @@ func (f FactValue) MarshalJSON() ([]byte, error) {
 }
 
 var (
-	knownNodeBuckets  = []NodeBucket{"1", "2-3", "4-8", "9+"}
-	knownOS           = []OS{"linux", "darwin", unknownValue}
-	knownArch         = []Arch{"amd64", "arm64", unknownValue}
-	knownStreams      = []StreamKind{"embedded", "nats", unknownValue}
-	knownCoordination = []CoordinationKind{"local", "embedded-kv", unknownValue}
-	knownSandboxes    = []SandboxKind{"none", "direct", "container", "kubernetes", unknownValue}
+	knownNodeBuckets = []NodeBucket{"1", "2-3", "4-8", "9+"}
+	knownOS          = []OS{"linux", "darwin", unknownValue}
+	knownArch        = []Arch{"amd64", "arm64", unknownValue}
+	knownStreams     = []StreamKind{"embedded", "nats", unknownValue}
+	knownSandboxes   = []SandboxKind{"none", "direct", "container", "kubernetes", unknownValue}
 
 	// knownHarnesses is the harnesses that run a seat's executor, as the
 	// built-in profiles list them (harnessprofile.ExecutorRunners, which
@@ -467,12 +462,11 @@ func closedOr[T ~string](v T, set []T) T {
 }
 
 // NewTopology holds how the engine runs to the closed sets.
-func NewTopology(nodes int, stream, coordination, sandbox string) Topology {
+func NewTopology(nodes int, stream, sandbox string) Topology {
 	return Topology{
-		Nodes:        nodeBucketOf(nodes),
-		Stream:       closedOr(StreamKind(stream), knownStreams),
-		Coordination: closedOr(CoordinationKind(coordination), knownCoordination),
-		Sandbox:      closedOr(SandboxKind(sandbox), knownSandboxes),
+		Nodes:   nodeBucketOf(nodes),
+		Stream:  closedOr(StreamKind(stream), knownStreams),
+		Sandbox: closedOr(SandboxKind(sandbox), knownSandboxes),
 	}
 }
 

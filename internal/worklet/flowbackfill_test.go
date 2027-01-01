@@ -58,7 +58,7 @@ func backfillDutyOn(t *testing.T, r *roundTrip, postures worklet.Postures,
 		t.Fatalf("tracker reader: %v", err)
 	}
 	writer, err := worklet.NewWriter(worklet.WriterDeps{
-		Publisher: r.publisher, DB: r.db.Reader(), NodeID: r.nodeID, Claims: r.claims,
+		Publisher: r.publisher, DB: r.db.Reader(), Process: r.nodeID, Claims: r.claims,
 		Actor: r.nodeID, ActorKind: worklet.AuthorSystem,
 		Now:   func() time.Time { return r.at },
 		Fleet: fleettime.New(func() time.Time { return r.at }, nil),

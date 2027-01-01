@@ -47,7 +47,6 @@ func externalLeaseNode(t *testing.T) (*Backends, *kv.Store) {
 func leaseNodeOf(t *testing.T, b config.Bootstrap, opts ...queue.Option) (*Backends, *kv.Store) {
 	t.Helper()
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
-	b.Coordination.Type = config.CoordinationEmbeddedKV
 	SeedStore(t, &b)
 	back, err := OpenBackends(t.Context(), &b, nil, opts...)
 	if err != nil {
@@ -255,7 +254,6 @@ func TestALeafsHoldIsRefusedOnceItsDataLinkFallsSilent(t *testing.T) {
 func openLeaseNode(t *testing.T, of *bootstrapOf) (*Backends, *kv.Store) {
 	t.Helper()
 	of.b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
-	of.b.Coordination.Type = config.CoordinationEmbeddedKV
 	SeedStore(t, of.b)
 	back, err := OpenBackends(t.Context(), of.b, nil)
 	if err != nil {

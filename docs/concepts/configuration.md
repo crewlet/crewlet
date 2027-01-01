@@ -77,9 +77,6 @@ stream:
 store:
   path: "./crewlet-data/company.db"   # ONE file, owned exclusively
 
-coordination:
-  type: local           # one node; a fleet needs `embedded-kv`
-
 api:
   host: "0.0.0.0"
   port: 8000

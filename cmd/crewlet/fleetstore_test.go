@@ -26,8 +26,6 @@ func clusterMemberConfig(t *testing.T) string {
   id: node-a
 store:
   path: %s
-coordination:
-  type: embedded-kv
 stream:
   store_dir: %s
   replicas: 3

@@ -17,6 +17,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -24,9 +25,11 @@ import (
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
@@ -125,15 +128,16 @@ func TestBothSlotsCloseTogether(t *testing.T) {
 	back.Close(t.Context())
 }
 
-func TestAnEmbeddedKVStoreLivesOnTheStreamsOwnBroker(t *testing.T) {
+// A SINGLE NODE'S LEASES ARE WHERE ANOTHER NODE WOULD LOOK FOR THEM: in the KV of
+// the stream's own broker, so one that joins it is refused what this one holds. A
+// second estate would also fail independently: a node could hold live leases on one
+// while the other lost its inbox, alive to its peers and deaf to its work (ADR-0001).
+//
+// Mutation: keep them in this process.
+func TestASingleNodesLeasesAreOnTheStreamsOwnBroker(t *testing.T) {
 	t.Parallel()
-	// A second estate would fail independently: a node could hold live leases
-	// on one while the other lost its inbox, alive to its peers and deaf to its
-	// work (ADR-0001). Observable as the KV slot building at all on an embedded
-	// stream, which it can only do by reaching the in-process server.
 	b := bootstrap(t, func(b *config.Bootstrap) {
 		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 	})
 	back, err := openBackends(t, b)
 	if err != nil {
@@ -141,22 +145,53 @@ func TestAnEmbeddedKVStoreLivesOnTheStreamsOwnBroker(t *testing.T) {
 	}
 	t.Cleanup(func() { back.Close(t.Context()) })
 
-	// It is a real store: a lease acquired through it is held.
 	lease, _, err := back.Coord.TryAcquire(t.Context(), "seat:ceo",
-		coord.AcquireOptions{Owner: "owner-1", TTL: 30 * time.Second})
+		coord.AcquireOptions{Owner: "node-a:1", TTL: 30 * time.Second})
+	if err != nil || lease == nil {
+		t.Fatalf("the node's first claim = %v, %v", lease, err)
+	}
+	js, err := back.API().Client(back.Conn())
 	if err != nil {
-		t.Fatalf("Acquire: %v", err)
+		t.Fatal(err)
 	}
-	if lease == nil {
-		t.Fatal("the coordination slot refused a first acquire")
+	joined, err := kv.Open(t.Context(), js, js, kv.Config{TTL: seat.SeatLeaseTTL, Reach: kv.InProcess})
+	if err != nil {
+		t.Fatalf("open the other node's store: %v", err)
 	}
-	// And EXCLUSIVE, which a memory stand-in would also be: the build above
-	// says it is the KV store, this says it works.
-	if got, _, err := back.Coord.TryAcquire(t.Context(), "seat:ceo",
-		coord.AcquireOptions{Owner: "owner-2", TTL: 30 * time.Second}); err != nil {
-		t.Fatalf("second Acquire: %v", err)
-	} else if got != nil {
-		t.Error("two owners held one seat")
+	t.Cleanup(joined.Close)
+	if got, refused, err := joined.TryAcquire(t.Context(), "seat:ceo",
+		coord.AcquireOptions{Owner: "node-b:1", TTL: 30 * time.Second}); err != nil || got != nil || refused != coord.RefusedHeld {
+		t.Errorf("another node's claim of the seat = %+v, %q, %v; want it refused as held", got, refused, err)
+	}
+}
+
+// A SINGLE NODE TAKES THE LEASE TIME IN ITS FILE AT EACH START, also where its leases' bucket was made with another, and
+// beside nodes that join it as leaves.
+//
+// Mutation: open the leases as a fleet's.
+func TestASingleNodeTakesTheLeaseTimeInItsFileAtEachStart(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(brokertest.TempDir(t), "stream")
+	for _, start := range []struct {
+		seconds float64
+		leaves  bool
+		want    time.Duration
+	}{{seconds: 0, want: seat.SeatLeaseTTL}, {seconds: 20, want: 20 * time.Second}, {seconds: 120, leaves: true, want: 2 * time.Minute}} {
+		b := bootstrap(t, func(b *config.Bootstrap) {
+			brokertest.StoreIn(&b.Stream, dir)
+			b.Coordination.LeaseTTLSeconds = start.seconds
+			if start.leaves {
+				b.Stream.Leaf.Host, b.Stream.Leaf.Port = "127.0.0.1", jetstream.AnyPort
+			}
+		})
+		back, err := openBackends(t, b)
+		if err != nil {
+			t.Fatalf("with %v seconds in its file: %v", start.seconds, err)
+		}
+		if leases, ok := back.Coord.(interface{ TTL() time.Duration }); !ok || leases.TTL() != start.want {
+			t.Errorf("with %v seconds in its file the node's leases are %T's, want them held for %v", start.seconds, back.Coord, start.want)
+		}
+		back.Close(t.Context())
 	}
 }
 
@@ -176,7 +211,6 @@ func TestTheCoordinationConnectionIsWatched(t *testing.T) {
 	t.Parallel()
 	b := bootstrap(t, func(b *config.Bootstrap) {
 		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 	})
 	back, err := openBackends(t, b)
 	if err != nil {
@@ -194,29 +228,6 @@ func TestTheCoordinationConnectionIsWatched(t *testing.T) {
 	if !conn.Opts.NoCallbacksAfterClientClose {
 		t.Error("the coordination store's connection reports the node's own " +
 			"Close at shutdown as a lost broker")
-	}
-}
-
-func TestLocalCoordinationNeedsNoBroker(t *testing.T) {
-	t.Parallel()
-	// The default: one node, no quorum, no network, and still a real backend,
-	// because a nil one surfaces as a panic in the seat host rather than a
-	// configuration error.
-	b := bootstrap(t, func(b *config.Bootstrap) {
-		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-		b.Coordination.Type = config.CoordinationLocal
-	})
-	back, err := openBackends(t, b)
-	if err != nil {
-		t.Fatalf("OpenBackends: %v", err)
-	}
-	t.Cleanup(func() { back.Close(t.Context()) })
-	if back.Coord == nil {
-		t.Fatal("local coordination produced no backend")
-	}
-	if _, _, err := back.Coord.TryAcquire(t.Context(), "seat:ceo",
-		coord.AcquireOptions{Owner: "owner-1", TTL: 30 * time.Second}); err != nil {
-		t.Errorf("Acquire: %v", err)
 	}
 }
 
@@ -622,17 +633,12 @@ func TestAnUnsetTimeoutTakesTheStoreDefault(t *testing.T) {
 	}
 }
 
-func TestTheFleetStoreSurvivesARestartOnLocalCoordination(t *testing.T) {
+func TestASingleNodesFleetStoreSurvivesARestart(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(brokertest.TempDir(t), "stream")
 	mk := func() *engine.Backends {
 		t.Helper()
-		b := bootstrap(t, func(b *config.Bootstrap) {
-			brokertest.StoreIn(&b.Stream, dir)
-			// The default, stated rather than assumed: this test is
-			// about the topology an operator gets without asking.
-			b.Coordination.Type = config.CoordinationLocal
-		})
+		b := bootstrap(t, func(b *config.Bootstrap) { brokertest.StoreIn(&b.Stream, dir) })
 		back, err := openBackends(t, b)
 		if err != nil {
 			t.Fatalf("OpenBackends: %v", err)
@@ -693,7 +699,6 @@ func TestAnExternalStreamURLIsActuallyDialled(t *testing.T) {
 		// Port 1 on loopback: reserved, and nothing binds it.
 		b.Stream.URL = "nats://127.0.0.1:1"
 		b.Stream.Token = externaltest.Token
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 	})
 	back, err := openBackends(t, b)
 	if err == nil {
@@ -717,7 +722,6 @@ func TestAnExternalStreamsTLSMaterialReachesTheDial(t *testing.T) {
 		b.Stream.URL = "nats://127.0.0.1:1"
 		b.Stream.Token = externaltest.Token
 		b.Stream.TLS = config.NATSTLS{CA: "/nope/ca.pem"}
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 	})
 	back, err := openBackends(t, b)
 	if err == nil {
@@ -760,7 +764,6 @@ func TestABootAgainstAServerBelowTheContractIsRefusedByName(t *testing.T) {
 				b.Stream.Type = config.StreamNATS
 				b.Stream.URL = url
 				b.Stream.Token = externaltest.Token
-				b.Coordination.Type = config.CoordinationEmbeddedKV
 			})
 			back, err := openBackends(t, b)
 			if !tc.refused {

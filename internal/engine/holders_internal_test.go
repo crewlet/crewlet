@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -276,12 +277,21 @@ func TestTheRoutersMaintainerWeighsWhatEachGitletNodeAdvertises(t *testing.T) {
 	}
 }
 
+// standInLease is how long a case holds a lease for a node that it only stands in for: nobody renews it,
+// so it outlasts any case.
+const standInLease = time.Hour
+
+// keepsStandIns has b's node keep leases for as long: a claim for longer than the time in force is refused.
+func keepsStandIns(b *config.Bootstrap) {
+	b.Coordination.LeaseTTLSeconds = standInLease.Seconds()
+}
+
 // claimMeta claims a presence lease for every node, carrying its meta.
 func claimMeta(t testing.TB, backend coord.Backend, metas map[string]map[string]any) {
 	t.Helper()
 	for id, meta := range metas {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
-			Owner: id + ":1", TTL: time.Hour, Meta: meta,
+			Owner: id + ":1", TTL: standInLease, Meta: meta,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -295,7 +305,7 @@ func claimPresences(t testing.TB, backend coord.Backend, roles map[string][]stri
 		// Asked again under the same owner, whose live lease a claim renews.
 		askStore(t, "claim "+id+"'s presence", func(ctx context.Context) (*coord.Lease, error) {
 			lease, _, err := backend.TryAcquire(ctx, coord.NodeResource(id), coord.AcquireOptions{
-				Owner: id + ":1", TTL: time.Hour, Meta: map[string]any{"roles": r},
+				Owner: id + ":1", TTL: standInLease, Meta: map[string]any{"roles": r},
 			})
 			return lease, err
 		})

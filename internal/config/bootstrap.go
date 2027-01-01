@@ -300,11 +300,10 @@ func (b *Bootstrap) LogSettings() (slog.Level, logging.Format) {
 // absent key, or one with no value (`api:`), leaves the default.
 func DefaultBootstrap() Bootstrap {
 	return Bootstrap{
-		Node:         Node{},
-		Store:        Store{Path: DefaultStorePath},
-		Stream:       Stream{Type: StreamEmbedded, Replicas: 1},
-		Coordination: Coordination{Type: CoordinationLocal},
-		API:          API{Host: DefaultAPIHost},
+		Node:   Node{},
+		Store:  Store{Path: DefaultStorePath},
+		Stream: Stream{Type: StreamEmbedded, Replicas: 1},
+		API:    API{Host: DefaultAPIHost},
 	}
 }
 
@@ -572,25 +571,10 @@ func (b *Bootstrap) otherMembers() (int, clusterMembers) {
 	return len(members.Others), members
 }
 
-// clustered reports whether this file puts this node in a FLEET: it names other
-// members, a cluster name or an external broker; it is a leaf; or it is a member
-// that opens a leaf listener.
-//
-// ONE PREDICATE for every rule asking it (ADR-0008); the `container` box warning
-// asks a narrower question ([tierWarnings]). A member opening a leaf listener is
-// in a fleet even with no peers: joining nodes hold presence leases a lease kept
-// in this process could never show them.
-func (b *Bootstrap) clustered() bool {
-	peers, _ := b.otherMembers()
-	leaf := b.BrokerKind() == placement.BrokerLeaf
-	servesLeaves := b.BrokerKind() == placement.BrokerMember && b.Stream.Leaf.Port != 0
-	return peers > 0 || b.Stream.Cluster.Name != "" || b.Stream.Type != StreamEmbedded || leaf || servesLeaves
-}
-
 // validateTopology refuses slot combinations that cannot work.
 //
-// Each pairing fails LATER as a different-looking problem: local coordination in
-// a fleet has every node claim every seat; a two-node quorum wedges on a restart.
+// Each fails LATER as a different-looking problem: a two-node quorum wedges on a
+// restart, and more copies than members fail every stream at boot.
 func (b *Bootstrap) validateTopology() error {
 	var p problems
 
@@ -605,29 +589,19 @@ func (b *Bootstrap) validateTopology() error {
 	}
 
 	peers, members := b.otherMembers()
-	clustered := b.clustered()
 	leaf := b.BrokerKind() == placement.BrokerLeaf
 
 	// NOT HERE: a broker MEMBER with no store directory, which [Stream.Durable]
 	// refuses for every member, solo or in a fleet, via [Stream.validate].
 
-	if b.Coordination.Type == CoordinationLocal && clustered {
-		p.add(field("coordination.type"), ErrConflict,
-			"local coordination holds its leases in this process, so every "+
-				"node in a fleet would claim every seat. A fleet needs "+
-				"coordination.type %q", CoordinationEmbeddedKV)
-	}
-
-	// A fleet is one node or three: two embedded KV members have no quorum without
+	// A fleet is one node or three: two embedded members have no quorum without
 	// each other. Counted over the STREAM's members, as the coordination store
 	// lives on the stream's own broker.
-	if b.Coordination.Type == CoordinationEmbeddedKV {
-		if nodes := peers + 1; nodes == 2 {
-			p.add(field("stream.cluster.peers"), ErrConflict,
-				"a two-node fleet has no coordination quorum: run one node "+
-					"or three or more (this config names %d other member, so %d "+
-					"nodes%s)", peers, nodes, members.discountedClause())
-		}
+	if nodes := peers + 1; nodes == 2 {
+		p.add(field("stream.cluster.peers"), ErrConflict,
+			"a two-node fleet has no coordination quorum: run one node "+
+				"or three or more (this config names %d other member, so %d "+
+				"nodes%s)", peers, nodes, members.discountedClause())
 	}
 
 	// A LIST THAT NAMES ONLY THIS NODE names no other member. Refused rather than
@@ -2018,27 +1992,10 @@ func (s *Stream) EventRetention() time.Duration {
 
 // ---- coordination ---------------------------------------------------- //
 
-// CoordinationType is the coordination slot: where leases, the shared
-// counters and the ledgers live.
-type CoordinationType string
-
-const (
-	// CoordinationLocal keeps coordination inside this process: correct for one
-	// node only, since every node would hold every lease and run every seat.
-	CoordinationLocal CoordinationType = "local"
-	// CoordinationEmbeddedKV is the replicated KV a fleet coordinates through. It
-	// needs a quorum, so two-node fleets are refused.
-	CoordinationEmbeddedKV CoordinationType = "embedded-kv"
-)
-
-// CoordinationTypes is the closed set.
-var CoordinationTypes = []CoordinationType{CoordinationLocal, CoordinationEmbeddedKV}
-
-// Coordination is the coordination slot.
+// Coordination is how this node coordinates, always through the KV of the stream's
+// own broker, one node too: where its leases are is nothing to choose, or another
+// node could join a company of one only after that one's file had changed.
 type Coordination struct {
-	// Type selects the slot. Default local.
-	Type CoordinationType `yaml:"type,omitempty" json:"type,omitempty" js:"enum=local|embedded-kv" desc:"local (single node, default) or embedded-kv (a fleet)."`
-
 	// LeaseTTLSeconds overrides how long a seat or presence lease survives without a
 	// renew. 0 takes the coordination layer's measured default; shortening speeds
 	// failover at the cost of shedding seats over a store blip. Anything else is at
@@ -2108,9 +2065,6 @@ func (t NATSTLS) validate(path Path) error {
 
 func (c *Coordination) validate(path Path) error {
 	var p problems
-	if c.Type != "" && !slices.Contains(CoordinationTypes, c.Type) {
-		p.add(at(path, "type"), ErrUnknownValue, "%q (want %s)", c.Type, words.Or(CoordinationTypes))
-	}
 	// THE js TAG CANNOT EXPRESS "0 OR AT LEAST 15", so the schema publishes
 	// min=0 and the floor lives here, in a message naming both forms.
 	switch ttl := c.LeaseTTL(); {

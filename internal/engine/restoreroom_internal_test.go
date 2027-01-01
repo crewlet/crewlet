@@ -292,7 +292,7 @@ func TestFilesOutOfABucketAreRestoredOntoTheBroker(t *testing.T) {
 	ctx := t.Context()
 	srv := s3fake.Start(t, "files")
 	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
-		b.Node.ID, b.Coordination.Type = coverageNodeID, config.CoordinationEmbeddedKV
+		b.Node.ID = coverageNodeID
 		b.Store.Objects = bucketOn(srv)
 	})
 	applyIdentityRecord(t, e)
@@ -405,7 +405,7 @@ func TestABucketAtRestTakesRestoredFiles(t *testing.T) {
 	t.Parallel()
 	ctx, srv, bucket := t.Context(), externaltest.Start(t, queue.MaxPayloadBytes), s3fake.Start(t, "files")
 	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
-		b.Node.ID, b.Coordination.Type = coverageNodeID, config.CoordinationEmbeddedKV
+		b.Node.ID = coverageNodeID
 		b.Stream = config.Stream{Type: config.StreamNATS, URL: srv.URL(), Token: externaltest.Token}
 		b.Store.Objects = bucketOn(bucket)
 	})
