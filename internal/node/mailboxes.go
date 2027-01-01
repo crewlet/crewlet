@@ -53,9 +53,14 @@ type mailboxes struct {
 	// once yet.
 	seededAt time.Time
 
-	// unmade is each seat whose mailbox the broker said is missing and this
-	// node could not make, cleared only once it has made or found it itself:
-	// the broker goes on naming a consumer none of its servers could open.
+	// begun is each seat this node began to ensure and has not seen come
+	// through, whatever ended that: a refusal, the pass's deadline, a stop. Its
+	// mailbox's NAME proves nothing meanwhile, since the broker goes on naming
+	// a consumer that none of its servers could open.
+	begun map[uuid.UUID]struct{}
+
+	// unmade is the alarm's clock of each seat known to have no mailbox. APART
+	// FROM begun: a create cut off says of no seat that it has none.
 	unmade map[uuid.UUID]*overdue
 
 	// unsaid is the broker not saying which mailboxes exist, cleared by its
@@ -82,6 +87,7 @@ func newMailboxes() *mailboxes {
 	return &mailboxes{
 		pass:    make(chan struct{}, 1),
 		ensured: map[uuid.UUID]struct{}{},
+		begun:   map[uuid.UUID]struct{}{},
 		unmade:  map[uuid.UUID]*overdue{},
 	}
 }
@@ -169,6 +175,7 @@ func (n *Node) EnsureMailboxes(ctx context.Context) {
 						"registers it, it cannot be retired if this seat is removed")
 			}
 		}
+		n.mail.begin(s.ID)
 		made, err := n.cfg.Queue.EnsureSubscription(ctx, inbox, group)
 		if errors.Is(err, queue.ErrNotLive) {
 			// Returning rather than continuing: every remaining seat would
@@ -389,8 +396,8 @@ func (m *mailboxes) diff(seats []placement.Seat, ttl time.Duration, now time.Tim
 }
 
 // adopt replaces the set with what the broker answered, and reports which of the
-// company's seats to ensure: the missing, and each that this node failed to make before,
-// since a name alone does not say that its create came through ([mailboxes.unmade]).
+// company's seats to ensure: the missing, and each whose create this node has begun and
+// not seen come through, which a name does not settle ([mailboxes.begun]).
 func (m *mailboxes) adopt(seats, missing []placement.Seat, now time.Time) []placement.Seat {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -402,11 +409,12 @@ func (m *mailboxes) adopt(seats, missing []placement.Seat, now time.Time) []plac
 	var ensure []placement.Seat
 	for _, s := range seats {
 		_, gone := absent[s.ID]
-		if _, failed := m.unmade[s.ID]; gone || failed {
+		if _, open := m.begun[s.ID]; gone || open {
 			ensure = append(ensure, s)
 			continue
 		}
 		m.ensured[s.ID] = struct{}{}
+		delete(m.unmade, s.ID)
 	}
 	m.seededAt = now
 	m.unsaid = overdue{}
@@ -424,11 +432,20 @@ func (m *mailboxes) unanswered(asked time.Time, ttl time.Duration, now time.Time
 	return m.unsaid.outlasts(ttl, now)
 }
 
+// begin records that this node is about to ensure a seat's mailbox. BEFORE the call, so
+// that no way out of it has to remember to; only [mailboxes.ensuredNow] takes it back.
+func (m *mailboxes) begin(id uuid.UUID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.begun[id] = struct{}{}
+}
+
 // ensuredNow records a mailbox this node has just been told exists.
 func (m *mailboxes) ensuredNow(id uuid.UUID) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensured[id] = struct{}{}
+	delete(m.begun, id)
 	delete(m.unmade, id)
 }
 
@@ -453,6 +470,11 @@ func (m *mailboxes) pruneLocked(seats []placement.Seat) {
 	for id := range m.ensured {
 		if _, ok := keep[id]; !ok {
 			delete(m.ensured, id)
+		}
+	}
+	for id := range m.begun {
+		if _, ok := keep[id]; !ok {
+			delete(m.begun, id)
 		}
 	}
 	for id := range m.unmade {

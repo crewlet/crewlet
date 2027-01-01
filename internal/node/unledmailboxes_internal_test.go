@@ -16,6 +16,7 @@ import (
 
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	qmem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -26,14 +27,19 @@ import (
 var errNoLeader = fmt.Errorf("%w: %w", queue.ErrUnavailable,
 	&jetstream.APIError{Code: 503, ErrorCode: 10008, Description: "JetStream system temporarily unavailable"})
 
-// unledQueue is a broker whose answers a case takes away: silent is what the question
-// for the missing mailboxes ends in, refused what ensuring a seat's does.
+// errHangs is a create that is answered only by the end of its context.
+var errHangs = errors.New("no answer")
+
+// unledQueue is a fleet's broker whose answers a case takes away: silent is what the
+// question for the missing mailboxes ends in, refused what ensuring a seat's does.
 type unledQueue struct {
 	*qmem.Queue
 	silent  error
 	refused map[string]error
 	ensured []string
 }
+
+func (q *unledQueue) Clustered() jsprovision.Clustered { return true }
 
 func (q *unledQueue) MissingSubscriptions(ctx context.Context, pairs []queue.Subscription) ([]queue.Subscription, error) {
 	if q.silent != nil {
@@ -47,7 +53,10 @@ func (q *unledQueue) EnsureSubscription(ctx context.Context, topic, group string
 	for _, s := range testSeats("ceo", "swe", "pm") {
 		if topic == topics.AgentInbox(s.ID) {
 			q.ensured = append(q.ensured, s.Handle)
-			if err := q.refused[s.Handle]; err != nil {
+			if err := q.refused[s.Handle]; errors.Is(err, errHangs) {
+				<-ctx.Done()
+				return false, ctx.Err()
+			} else if err != nil {
 				time.Sleep(30 * time.Second) //fixedwait:simulated a create that is waited out
 				return false, err
 			}
@@ -222,11 +231,84 @@ func TestACreateThatFailsForAllEndsThePass(t *testing.T) {
 	}
 }
 
+// A CREATE THAT DID NOT COME THROUGH IS MADE AGAIN, HOWEVER IT ENDED, though the broker names
+// its mailbox by then; one that was never begun is settled by the name. The alarm's clock is
+// another question: only an agent known to have no mailbox has one, which a pass that was
+// cut off says of nobody.
+//
+// Mutation: note a create only where it was refused, or an agent no create was begun for.
+func TestOnlyASuccessSettlesACreateThatWasBegun(t *testing.T) {
+	refused := func(code jetstream.ErrorCode) error { return &jetstream.APIError{Code: 400, ErrorCode: code} }
+	for name, tc := range map[string]struct {
+		ends   error
+		within time.Duration // the caller's deadline, if it has one
+		stops  bool
+		again  []string
+		clocks []string
+	}{
+		"it is made":                       {},
+		"refused":                          {ends: refused(10012), again: []string{"ceo"}, clocks: []string{"ceo"}},
+		"no leader":                        {ends: errNoLeader, again: []string{"ceo"}, clocks: []string{"ceo"}},
+		"no answer in time":                {ends: queue.ErrUnavailable, again: []string{"ceo"}, clocks: []string{"ceo"}},
+		"too few servers":                  {ends: refused(10023), again: []string{"ceo"}, clocks: []string{"ceo", "swe", "pm"}},
+		"cut off by the caller's deadline": {ends: errHangs, within: time.Second, again: []string{"ceo"}},
+		"cut off by the pass's ceiling":    {ends: errHangs, again: []string{"ceo"}},
+		"cut off as the node stops":        {ends: errHangs, stops: true, again: []string{"ceo"}},
+		"the queue stopped meanwhile":      {ends: queue.ErrNotLive, again: []string{"ceo"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, q, logged := unledNode(t)
+				clocks := func() (out []string) {
+					for _, s := range testSeats("ceo", "swe", "pm") {
+						if n.mail.unmade[s.ID] != nil {
+							out = append(out, s.Handle)
+						}
+					}
+					return out
+				}
+				if tc.ends != nil {
+					q.refused["ceo"] = tc.ends
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				if tc.within != 0 {
+					ctx, cancel = context.WithTimeout(t.Context(), tc.within)
+				}
+				defer cancel()
+				if tc.stops {
+					time.AfterFunc(time.Second, cancel)
+				}
+				n.EnsureMailboxes(ctx)
+				if got := clocks(); !slices.Equal(got, tc.clocks) {
+					t.Errorf("the alarm's clock runs for %v, want %v", got, tc.clocks)
+				}
+
+				// EVERY MAILBOX IS NAMED by the next pass, the one that never opened too.
+				for _, s := range testSeats("ceo", "swe", "pm") {
+					if _, err := q.Queue.EnsureSubscription(t.Context(), topics.AgentInbox(s.ID), topics.AgentInboxGroup(s.ID)); err != nil {
+						t.Fatalf("name %s's mailbox: %v", s.Handle, err)
+					}
+				}
+				delete(q.refused, "ceo")
+				for pass, want := range [][]string{tc.again, nil} {
+					q.ensured = nil
+					time.Sleep(2 * time.Minute)
+					n.EnsureMailboxes(t.Context())
+					if !slices.Equal(q.ensured, want) || clocks() != nil {
+						t.Errorf("pass %d after it ensured %v with clocks for %v, want %v and none:\n%s",
+							pass+1, q.ensured, clocks(), want, logged)
+					}
+				}
+			})
+		})
+	}
+}
+
 // A NAME DOES NOT SETTLE A CREATE THAT FAILED. The broker goes on naming a consumer that none
 // of its servers could open, so an agent whose mailbox this node failed to make is ensured at
 // each pass until that succeeds, and is spoken of until then.
 //
-// Mutation: take the seat out of unmade once the broker names its mailbox.
+// Mutation: end the alarm's clock once the broker names its mailbox.
 func TestAFailedCreateIsTriedAgainThoughItsMailboxIsNamed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, q, logged := unledNode(t, "swe", "pm")

@@ -72,6 +72,7 @@ func TestASeatThatLeavesTheCompanyLeavesTheSet(t *testing.T) {
 	now := time.Now()
 
 	m.adopt(testSeats("ceo", "swe"), nil, now)
+	m.begin(testSeat("swe").ID)
 	m.missing(testSeat("swe").ID, ttl, now)
 
 	if missing, _ := m.diff(testSeats("ceo"), ttl, now); len(missing) != 0 {
@@ -84,6 +85,10 @@ func TestASeatThatLeavesTheCompanyLeavesTheSet(t *testing.T) {
 	if _, held := m.unmade[testSeat("swe").ID]; held {
 		t.Fatal("a removed seat still carries an outstanding-mailbox clock, which both grows " +
 			"for ever and alarms about a seat nobody has")
+	}
+
+	if _, held := m.begun[testSeat("swe").ID]; held {
+		t.Fatal("a removed seat's create is still held as begun, which grows for ever")
 	}
 
 	// And on its return it is missing again, whatever this node remembered.
