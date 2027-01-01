@@ -1971,8 +1971,8 @@ func TestTheGenerationADamagedPeerStoodInCountsForAReanchor(t *testing.T) {
 		rows := []coord.NodePositions{{NodeID: "peer", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{name: at}}}
 		for what, ok := range map[string]func() (any, bool){
 			"is seen in its generation": func() (any, bool) {
-				seen := standIn(rows, name, next, live)
-				return seen, slices.Equal(seen, []string{"peer"}) && len(standIn(rows, name, 0, live)) == 0
+				seen := stoodIn(rows, name, next, live)
+				return seen, slices.Equal(seen, []string{"peer"}) && len(stoodIn(rows, name, 0, live)) == 0
 			},
 			"gives it up once evicted": func() (any, bool) {
 				in := statelog.ReanchorInputs{Generation: own.At.Generation}
