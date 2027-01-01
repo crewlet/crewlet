@@ -414,14 +414,14 @@ func TestALetterUndecidedBeforeALongInboxIsTriedAgainSoon(t *testing.T) {
 	})
 }
 
-// cutShort is a store that carries no run on while it is down. Once cut, it refuses one such write
+// cutPass is a store that carries no run on while it is down. Once cut, it refuses one such write
 // more and, after it, one listing of the seat's runs.
-type cutShort struct {
+type cutPass struct {
 	sandbox.PendingStore
 	down, cut, unlisted atomic.Bool
 }
 
-func (s *cutShort) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
+func (s *cutPass) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
 	if !s.down.Load() {
 		return s.PendingStore.HearInMeet(ctx, turn, h)
 	}
@@ -432,7 +432,7 @@ func (s *cutShort) HearInMeet(ctx context.Context, turn string, h sandbox.Hearin
 	return "", errSilent
 }
 
-func (s *cutShort) ListActiveForSeat(ctx context.Context, seat string) ([]sandbox.PendingRun, error) {
+func (s *cutPass) ListActiveForSeat(ctx context.Context, seat string) ([]sandbox.PendingRun, error) {
 	if s.unlisted.Swap(false) {
 		return nil, errSilent
 	}
@@ -447,7 +447,7 @@ func TestALetterUndecidedInAPassCutShortIsTriedAgainSoon(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r := newRouterRig(t)
-		store := &cutShort{PendingStore: r.runs.store}
+		store := &cutPass{PendingStore: r.runs.store}
 		r.runs.store = store // Before the seat's router reads it.
 		inboxMeetRigOf(t, r, 2)
 		m := r.meetOf(t, "run-1")
