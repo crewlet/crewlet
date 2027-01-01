@@ -3553,7 +3553,7 @@ func (n joinNeed) nothing() bool { return len(n.behind)+len(n.passed) == 0 }
 
 // lacking is [stateLog.replayable] before it weighs what the rows may hold alone, with what it read of each log and of
 // its generations.
-func (s *stateLog) lacking(ctx context.Context, logs map[string]*jetstream.DomainLog) (joinNeed, map[string]jetstream.LogStats,
+func (s *stateLog) lacking(ctx context.Context, logs map[string]*jetstream.DomainLog) (joinNeed, map[string]logRead,
 	map[string]fleetGeneration, error) {
 
 	var behind, passed, unplaced []string
@@ -3589,7 +3589,7 @@ func (s *stateLog) lacking(ctx context.Context, logs map[string]*jetstream.Domai
 			"domain is on: %w", err)
 	}
 	rows = s.goByReadmissions(ctx, logs, rows, s.readmittedTo)
-	held := map[string]jetstream.LogStats{}
+	held := map[string]logRead{}
 	read := s.readFloors(ctx)
 	fleet := s.fleetGenerations(ctx, rows, read, logs, statsAsked(logs), above)
 	// Every domain: an artefact covers them all, so a join with any domain
@@ -3615,15 +3615,13 @@ func (s *stateLog) lacking(ctx context.Context, logs map[string]*jetstream.Domai
 		// One round trip for every stream term, so they describe one moment:
 		// the first sequence and the creation instant read separately can
 		// straddle a rebuild.
-		stats, err := s.statsFor(name, appendTo)(ctx)
+		on, err := s.readsRowsFirst(ctx, domain, appendTo, s.statsFor(name, appendTo))
 		if err != nil {
 			return joinNeed{}, nil, nil, err
 		}
+		held[name] = on
+		stands, stats := on.rows, on.stats
 		first := stats.FirstSeq
-		stands, err := s.rowsOf(ctx, domain, appendTo, func(context.Context) (jetstream.LogStats, error) { return stats, nil })
-		if err != nil {
-			return joinNeed{}, nil, nil, err
-		}
 		cp, found := stands.cp, stands.found
 		at := cp.At
 		// A node with no checkpoint is at no generation, not generation 0: in
@@ -3657,7 +3655,6 @@ func (s *stateLog) lacking(ctx context.Context, logs map[string]*jetstream.Domai
 			want.Generations[name] = generation
 		}
 		want.StreamCreatedAt[name] = stats.CreatedAt
-		held[name] = stats
 		gone, err := floors.removed(name, stats.CreatedAt, stats.LastSeq)
 		if err != nil {
 			return joinNeed{}, nil, nil, err
@@ -3714,6 +3711,27 @@ func (s *stateLog) lacking(ctx context.Context, logs map[string]*jetstream.Domai
 	}
 	need := joinNeed{behind: behind, passed: passed, unplaced: unplaced, want: want, rows: rows.judged(), lost: map[string]statelog.LostRows{}}
 	return need, held, fleet, nil
+}
+
+// logRead is where this node's rows have a log, and what the log held AFTER that was read.
+type logRead struct {
+	rows  placedRows
+	stats jetstream.LogStats
+}
+
+// readsRowsFirst reads both of l, each once. THE ROWS FIRST: the appliers run on beside a rejoin, and a record that one applied
+// after the log's end was read would count as one the log lost ([statelog.RowsTheLogLost]). Whoever judges the two goes by this
+// pair, and never reads the rows again beside these stats.
+func (s *stateLog) readsRowsFirst(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
+	stats func(context.Context) (jetstream.LogStats, error)) (logRead, error) {
+
+	once := sync.OnceValues(func() (jetstream.LogStats, error) { return stats(ctx) })
+	rows, err := s.rowsOf(ctx, domain, l, func(context.Context) (jetstream.LogStats, error) { return once() })
+	if err != nil {
+		return logRead{}, err
+	}
+	live, err := once()
+	return logRead{rows: rows, stats: live}, err
 }
 
 // statsFor reads name's log l for a join. A START TAKES A MEMBER'S WORD while the log has no leader, and goes on. A copy

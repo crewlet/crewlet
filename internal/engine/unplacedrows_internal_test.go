@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -546,6 +547,45 @@ func TestARejoinWithNothingToTakeStartsNoLogAgain(t *testing.T) {
 	}
 	if now := applyLoops(s); len(now) == 0 || !maps.Equal(now, before) {
 		t.Errorf("it started logs again: %d loops, %d before", len(now), len(before))
+	}
+}
+
+// A RECORD APPLIED WHILE A JOIN ASKS IS NOT ONE THE LOG LOST: the other logs run on beside the one that needs a snapshot. Counted
+// as lost, it kept the node from asking any peer, and had it tell somebody to give up what nothing had taken.
+//
+// Mutations: read the log's end before the rows; or the rows again beside the end that was read before them.
+func TestARecordAppliedBesideAnAskIsNotLost(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	stopsAsking(t, s)
+	tracker, logs := s.Domain(worklet.Domain{}.Name()), s.openLogs()
+	name, applied := tracker.domain.Name(), 0
+	applies := func() {
+		t.Helper()
+		applied++
+		if _, err := writesProject(t, e, fmt.Sprintf("beside-%d", applied), fmt.Sprintf("B%d", applied)); err != nil {
+			t.Fatal(err)
+		}
+		waitApplied(t, tracker)
+	}
+	applies()
+	on, err := s.readsRowsFirst(t.Context(), tracker.domain, logs[name], func(ctx context.Context) (jetstream.LogStats, error) {
+		stats, err := logs[name].Stats(ctx)
+		applies() // after the log's end was read
+		return stats, err
+	})
+	if err != nil || applied != 2 || on.rows.cp.At.Seq == 0 || on.rows.cp.At.Seq > on.stats.LastSeq {
+		t.Errorf("the rows are read at %d beside a log that ends at %d (%v), want them no further than it", on.rows.cp.At.Seq, on.stats.LastSeq, err)
+	}
+	need, read, fleet, err := s.lacking(t.Context(), logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applies() // before what was read is judged
+	if err := s.undecided(t.Context(), &need, logs, read, fleet); err != nil || len(need.kept)+len(need.lost) != 0 {
+		t.Errorf("beside a record that was applied meanwhile the rows are said to hold %v and %v alone (%v), want nothing", need.kept, need.lost, err)
 	}
 }
 

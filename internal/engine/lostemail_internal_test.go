@@ -266,15 +266,16 @@ func (b *lossBench) keeps() (joinNeed, bool) {
 	b.Helper()
 	need := joinNeed{want: statelog.OfferRequest{Holding: map[string]statelog.AskedRecord{}, Lost: map[string]uint64{},
 		Need: map[string]uint64{}}, lost: map[string]statelog.LostRows{}}
-	logs, stats := b.s.openLogs(), map[string]jetstream.LogStats{}
-	for name, log := range logs {
+	logs, read := b.s.openLogs(), map[string]logRead{}
+	for _, domain := range registeredDomains() {
+		name := domain.Name()
 		var err error
-		if stats[name], err = log.Stats(b.Context()); err != nil {
+		if read[name], err = b.s.readsRowsFirst(b.Context(), domain, logs[name], logs[name].Stats); err != nil {
 			b.Fatal(err)
 		}
 	}
 	passed := map[string]fleetGeneration{b.running.domain.Name(): {newest: b.here().Generation + 1}}
-	if err := b.s.undecided(b.Context(), &need, logs, stats, passed); err != nil {
+	if err := b.s.undecided(b.Context(), &need, logs, read, passed); err != nil {
 		b.Fatal(err)
 	}
 	return need, slices.ContainsFunc(need.kept, func(l statelog.LostRows) bool { return l.Stream == b.running.spec.Name })
