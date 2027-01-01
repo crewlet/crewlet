@@ -137,10 +137,12 @@ func TestAnAnsweredCallOutdoesAReadingThatFindsNoSignIn(t *testing.T) {
 }
 
 // AN ANSWER SPEAKS FOR THE SIGN-IN IT WAS GIVEN ON, over every apply, which builds the
-// entry anew, and for no other entry: a login taken away since is out.
+// entry anew, and for no other entry: a login taken away since is out. And one that began on an
+// earlier sign-in takes nothing from what was answered on this one.
 //
 // Mutations, each red: keep the answer on the provider; on its plan, which an entry that
-// nothing signs in loses at an apply; leave out which files hold a login.
+// nothing signs in loses at an apply; leave out which files hold a login, or which sign-in it
+// is; take whatever answers last.
 func TestAnAnswerSpeaksForTheSignInItWasGivenOn(t *testing.T) {
 	t.Parallel()
 	plans, dir, now := NewPlans([]byte("a fleet key")), t.TempDir(), time.Now()
@@ -159,6 +161,8 @@ func TestAnAnswerSpeaksForTheSignInItWasGivenOn(t *testing.T) {
 		out("the entry as an apply built it anew", entry("plan", mode), false)
 		out("another entry on the same directory", entry("other", mode), true)
 	}
+	elsewhere := onPlans(t, plans, "plan", "opus", Auth{Mode: AuthSubscription}, t.TempDir())
+	out("the entry on another directory", elsewhere, true)
 
 	login := filepath.Join(entry("plan", AuthSubscription).ws.CredentialsDir(), ".credentials.json")
 	if err := os.MkdirAll(filepath.Dir(login), 0o700); err != nil {
@@ -169,10 +173,14 @@ func TestAnAnswerSpeaksForTheSignInItWasGivenOn(t *testing.T) {
 	}
 	answers(entry("plan", AuthSubscription))
 	out("signed in by the files", entry("plan", AuthSubscription), false)
+	began := entry("plan", AuthSubscription).signInRead()
 	if err := os.Remove(login); err != nil {
 		t.Fatal(err)
 	}
 	out("with that login taken away", entry("plan", AuthSubscription), true)
+	answers(entry("plan", AuthSubscription))
+	entry("plan", AuthSubscription).answered(now, began)
+	out("answered without it, and then a call that began on it", entry("plan", AuthSubscription), false)
 }
 
 // AN ANSWER SPEAKS FOR NO SIGN-IN THAT CHANGED WHILE IT WAS GIVEN: a harness answers on with the token

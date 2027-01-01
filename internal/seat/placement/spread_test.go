@@ -1047,7 +1047,7 @@ func TestASeatWaitsLongerForANodeThatServesItBetter(t *testing.T) {
 //
 // Mutations: give it only where that evens the fleet; give the first one in name; give it to the
 // emptiest that serves it better; give two; give it beside an evening move; say that it goes for what
-// both are without, or for nothing.
+// both are without, for what its work doesn't miss here, or for nothing.
 func TestASeatGoesWhereItIsServedBetter(t *testing.T) {
 	t.Parallel()
 	b := boardOf(3).holds("n1", 1, 1, 1).holds("n2", 20).holds("n3", 30)
@@ -1085,6 +1085,12 @@ func TestASeatGoesWhereItIsServedBetter(t *testing.T) {
 	b = boardOf(2).holds("n1", 1).needs("n1-a", either).lacks("n1", docker, signed).lacks("n2", signed)
 	if other := b.arrange(&Spread{Moves: 2}, "n1", 0).Give; len(other) != 1 || !slices.Equal(other[0].For, []Thing{docker}) {
 		t.Errorf("to a node where its work goes the other way it gives %+v, want it for the container", other)
+	}
+
+	b = boardOf(2).holds("n1", 1).needs("n1-a", Needs{Work: either.Work, Tools: []Thing{npx}})
+	b.lacks("n1", docker, npx).lacks("n2", direct)
+	if tools := b.arrange(&Spread{Moves: 2}, "n1", 0).Give; len(tools) != 1 || !slices.Equal(tools[0].For, []Thing{npx}) {
+		t.Errorf("to a node where its work goes the other way, and no better, it gives %+v, want it for the tool", tools)
 	}
 }
 
@@ -1129,8 +1135,8 @@ func TestASeatIsGivenOnlyWhereItIsServedBetterNow(t *testing.T) {
 // which holds up no other node's evening. While that one is busy it goes to no other for its room
 // either; one that starts nothing it tries, which may be for long, holds nothing up.
 //
-// Mutations: even it out to one that serves it worse, or better; even it out beside a better one
-// that is busy; or not beside one that starts nothing.
+// Mutations: even it out to one that serves it worse, or better; count on a fuller node's move of a
+// seat that a third one serves better; or even nothing out beside one that starts nothing.
 func TestASeatIsEvenedOutOnlyAmongNodesThatServeItAsWell(t *testing.T) {
 	t.Parallel()
 	full := func(needs Needs) *board {
@@ -1151,6 +1157,8 @@ func TestASeatIsEvenedOutOnlyAmongNodesThatServeItAsWell(t *testing.T) {
 	b.seat("pinned", 3, "n3")
 	b.look.Holders["pinned"] = "n3"
 	want(t, "n3 is fuller, and all it may give is better off with n2", b.given(), "n1-a n2", "n3-a n2")
+	b.lacks("n2", npx)
+	want(t, "n3 is fuller, and all it may give is better off with n1", b.given(), "n1-a n2", "n3-a n1")
 
 	b = full(coder).lacks("n1", npx).lacks("n2", npx)
 	b.nodes = append(b.nodes, NodeProfile{ID: "n3", Room: b.node("n1").Room, Starting: true})

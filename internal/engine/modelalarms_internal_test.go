@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -108,6 +109,28 @@ func TestAModelsConditionIsTheFleetsStatusRecords(t *testing.T) {
 	}
 	if !kinds[statelog.KindLLMSignInRefused] || !kinds[statelog.KindLLMLimitWaiting] || !kinds[statelog.KindLLMCredentialExpiresSoon] {
 		t.Errorf("the table raised %v, want a refusal, a wait and a token expiring within seven days", kinds)
+	}
+}
+
+// A MEMBER OF A FLEET IS NOT MISSED ON A NODE THAT CAN'T RUN IT, where the others do its work: nobody is
+// asked to sign it in there.
+//
+// Mutation: count every member wherever the agent may go.
+func TestAFleetsMemberIsNotMissedWhereItCannotRun(t *testing.T) {
+	t.Parallel()
+	c := companyFor(t, needsDoc(onTheHost, "    llm: claude\n    llm_review: \"fleet:both\"", ""))
+	atWorkOn(epochEngine(c), c)
+	seats, err := placement.ParseRoles([]string{"seats"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := map[string]placement.NodeProfile{"whole": {ID: "whole", Roles: seats},
+		"without": {ID: "without", Roles: seats, Lacks: []placement.Thing{"program:/opt/wrapped/claude"}}}
+	runs := entriesRun(c, nodes, placement.Over(c.Seats(), slices.Collect(maps.Values(nodes))))
+	for id, want := range map[string][]string{"whole": {"claude", "own"}, "without": {"claude"}} {
+		if got := slices.Sorted(maps.Keys(runs[id])); !slices.Equal(got, want) {
+			t.Errorf("the node %s runs %v, want %v", id, got, want)
+		}
 	}
 }
 

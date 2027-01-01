@@ -106,9 +106,9 @@ func (e *Engine) seatsElsewhere(ctx context.Context) (map[string]bool, error) {
 		return nil, err
 	}
 	elsewhere := map[string]bool{}
-	plan, returns := placement.Over(e.Company().Seats(), others), !e.nodeRemoved(e.id)
+	plan, removed := placement.Over(e.Company().Seats(), others), e.nodeRemoved(e.id)
 	for _, seat := range plan.Placeable() {
-		if may, starts := plan.Elsewhere(seat.ID); may && !(returns && plan.Waits(seat, e.id)) {
+		if may, starts := plan.Elsewhere(seat.ID); may && (removed || !plan.Waits(seat, e.id)) {
 			elsewhere[seat.Handle] = starts
 		}
 	}

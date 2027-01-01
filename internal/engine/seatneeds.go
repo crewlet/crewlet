@@ -53,7 +53,7 @@ func (e *Engine) seatNeeds(c *Company) (map[string][]workPart, map[string]placem
 		if seat.IsAgent() {
 			declared := e.declaredNow(c, seat)
 			parts := c.workOf(seat, models, declared)
-			work[seat.Handle()], needs[seat.Handle()] = parts, c.needsOf(seat, parts, declared)
+			work[seat.Handle()], needs[seat.Handle()] = parts, c.needsOf(seat, parts)
 		}
 	}
 	return work, needs
@@ -108,27 +108,20 @@ func (c *Company) runsIn(key string, agent *harness.Provider, brings bool) []pla
 	return certain(in...)
 }
 
-// needsOf is what seat, whose work has parts, needs of its node.
-func (c *Company) needsOf(seat *org.Role, parts []workPart, declared map[string]declaredLayer) placement.Needs {
+// needsOf is what seat, whose work has parts, needs of its node. Of a tool server that its box starts too it
+// is no more: a direct box finds what the engine does ([placement.BoxProgramThing]).
+func (c *Company) needsOf(seat *org.Role, parts []workPart) placement.Needs {
 	var n placement.Needs
-	direct := false
 	for _, part := range parts {
 		same := func(ways []placement.Way) bool { return slices.EqualFunc(ways, part.ways(), placement.Way.Equal) }
 		if len(part.on) > 0 && !slices.ContainsFunc(n.Work, same) {
 			n.Work = append(n.Work, part.ways())
 		}
-		direct = direct || slices.ContainsFunc(part.firsts(), func(m seatModel) bool {
-			return slices.Contains(m.In, placement.CellThing.Named(string(config.PlacementDirect)))
-		})
 	}
 	for i := range c.Config.MCPServers {
 		server := &c.Config.MCPServers[i] // One that is reached over HTTP has no command, and needs nothing here.
 		if server.Grants(seat) {
 			n.Tools = append(n.Tools, placement.ProgramThing.Named(server.Command))
-		}
-		if direct && seat.Sandbox != nil && slices.Contains(seat.Sandbox.MCP.Servers, server.Name) &&
-			boxHolds(server, seat) == nil && !bringsPrograms(c, seat, declared) {
-			n.Tools = append(n.Tools, placement.BoxProgramThing.Named(server.Command))
 		}
 	}
 	n.Tools = certain(n.Tools...)

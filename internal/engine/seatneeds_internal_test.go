@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
@@ -105,9 +106,7 @@ mcp_servers:
 		"its tool servers": {onTheHost, "    llm: claude", servers,
 			"cell:direct box-program:claude sign-in:claude | program:claude sign-in:claude + program:npx"},
 		"a tool server in its box": {onTheHost, "    llm: claude\n    sandbox: {mcp: {servers: [files, wiki]}}", servers,
-			"cell:direct box-program:claude sign-in:claude | program:claude sign-in:claude + program:npx box-program:npx"},
-		"a tool server in its container": {inContainers, "    llm: claude\n    sandbox: {mcp: {servers: [files]}}", servers,
-			"cell:container sign-in:claude | program:claude sign-in:claude + program:npx"},
+			"cell:direct box-program:claude sign-in:claude | program:claude sign-in:claude + program:npx"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -197,6 +196,22 @@ roles:
 				t.Errorf("auth.mode %s, %s: the agent needs %q, want %q", auth, name, needsSaid(needs["dev"]), want)
 			}
 		}
+	}
+}
+
+// WHAT A NODE'S OWN ENVIRONMENT SIGNS IN COUNTS FOR NOTHING HERE: it is in no document, and the other nodes
+// have another one.
+//
+// Mutation: read the entry by its mode.
+func TestNoNodeWeighsAnAgentByItsOwnEnvironment(t *testing.T) {
+	profile, known := harnessprofile.Builtin("claude-code")
+	if !known {
+		t.Fatal("no claude-code profile")
+	}
+	t.Setenv(profile.APIKeyEnv, "a-key-of-this-host")
+	entry := config.LLMProvider{Harness: "claude-code", Auth: config.HarnessAuth{Mode: config.AuthInheritEnv}}
+	if env := writtenEnv("cloud", entry, profile); env[profile.APIKeyEnv] != "" {
+		t.Errorf("the entry brings %v into a box, want nothing of this host's", slices.Sorted(maps.Keys(env)))
 	}
 }
 
