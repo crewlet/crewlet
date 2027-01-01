@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/speech"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -102,6 +103,12 @@ type Sources struct {
 	// one and the roster from the next would describe a company that never
 	// existed.
 	Company func() (*config.Company, *org.Organization)
+
+	// PlacementSeats reads the current company's agent seats as placement
+	// weighs them, with what each needs of its node's machine
+	// ([engine.Company.Seats]): what each node of the fleet question is
+	// without, and which seats no node can run. Nil leaves both out.
+	PlacementSeats func() []placement.Seat
 
 	// Research reads the web pages Ask Crewlet may read (ADR-0151), and
 	// Searcher searches them.

@@ -45,7 +45,7 @@ const REMOVAL: NodeRemoval = {
 /** What a check of its removal warns of, each a sentence of the engine's. */
 const WARNINGS = [
   `It has to wait for something first: ${WAITS}.`,
-  `No other node that takes work may run ${SITE}-reviewer and ${SITE}-releaser: give them another placement first, or they stop with this one.`,
+  `No other node that takes work can run ${SITE}-reviewer and ${SITE}-releaser: give them another placement first, or another node what they need, or they stop with this one.`,
 ];
 
 let root: Root | null = null;
