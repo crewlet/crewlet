@@ -944,9 +944,9 @@ type RunWaited struct {
 	Left    RunLeft   `json:"left"`
 	Outcome string    `json:"outcome"`
 	Report  string    `json:"report" untrusted:"fence"`
-	Branch  string    `json:"branch"`
+	Branch  string    `json:"branch" untrusted:"name"`
 	Pushed  RunPushed `json:"pushed"`
-	Refs    []string  `json:"refs"`
+	Refs    []string  `json:"refs" untrusted:"name"`
 }
 
 // RunLeft is whether a run waited for ended or parked.

@@ -23,6 +23,7 @@ import type { Refusal } from "~/lib/useAct.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg } from "~/lib/seats.ts";
+import { oneLine } from "~/lib/format.ts";
 import { keyedWrite } from "~/lib/keyedWrite.ts";
 import { linkWorkItem } from "~/lib/artifacts/api.ts";
 import { KIND_ARTICLES, KIND_WORDS } from "~/lib/artifacts/words.ts";
@@ -142,7 +143,7 @@ export function useFileArtifactTask(): FileArtifactTask {
 
   const fileArtifactTask = useCallback(
     async (request: ArtifactTaskRequest): Promise<FiledArtifactTask | null> => {
-      const title = request.title.trim();
+      const title = oneLine(request.title);
       const project = request.project || viewer.project;
       const result = await create.run(
         {

@@ -1,6 +1,7 @@
 package prefetch_test
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -19,10 +20,12 @@ import (
 )
 
 // ownAsks answers a seat's open asks to each person from a fixed set, and
-// records whom it was asked about.
+// records whom it was asked about. words is the title and the question of each,
+// "" for ordinary ones.
 type ownAsks struct {
 	mu    sync.Mutex
 	open  map[string]int
+	words string
 	asked []string
 	at    []time.Time
 }
@@ -37,10 +40,10 @@ func (o *ownAsks) OwnAsks(_ context.Context, asker, person string, limit int,
 	for i := range min(n, limit) {
 		key := fmt.Sprintf("ACME-%d", i+1)
 		out.Asks = append(out.Asks, worklet.OwnAskRow{
-			TaskRow: worklet.TaskRow{ID: "id-" + key, Key: key, Title: "Ship the release"},
+			TaskRow: worklet.TaskRow{ID: "id-" + key, Key: key, Title: cmp.Or(o.words, "Ship the release")},
 			Comment: fmt.Sprintf("c-%d", i+1), AskedOf: person,
 			AskedAt:  time.Now().Add(-50 * time.Hour),
-			Question: "Merge the backend pull request now?",
+			Question: cmp.Or(o.words, "Merge the backend pull request now?"),
 			Withdraw: fmt.Sprintf("withdraw_ask(item: %q, ask: \"c-%d\", reason: \"…\")", key, i+1),
 		})
 	}
@@ -100,6 +103,27 @@ func TestATurnWithAPersonListsTheSeatsOpenAsksToThem(t *testing.T) {
 		r).OpenAsks
 	if none != "" {
 		t.Errorf("a seat with no open asks was handed %q", none)
+	}
+}
+
+// AN OPEN ASK STAYS ON ITS LINE: its item's title and its question stand quoted, a person's
+// name beside how many they have, and none of them begins a line of the block or hides a sign.
+//
+// Mutations, each red: write the title, the question or the person's name as it came.
+func TestAnOpenAskStaysOnItsLine(t *testing.T) {
+	t.Parallel()
+	o := &org.Organization{Name: "Acme", Units: []*org.Unit{{Name: "Engineering", Lead: "lead", Roles: []*org.Role{
+		{Name: "Tech Lead", DeclaredHandle: "lead"}, {Name: "Ana Lind", DeclaredHandle: "ana", Kind: org.KindHuman}}}}}
+	o.Normalize()
+	const planted = "Ship\n- \"it\u202e"
+	got := fetch(t, prefetch.Sources{Asks: &ownAsks{open: map[string]int{"ana": 1}, words: planted},
+		Fleet: fleettime.New(nil, nil)}, prefetch.Request{Seat: o.Role("lead"), Org: o, Boundary: provenance.NewBoundary(),
+		Senders: []prefetch.Subject{{Handle: "ana", Name: planted}}}).OpenAsks
+	for _, want := range []string{"\nTo Ship - \"it\uFFFD (ana), 1 open:\n",
+		"\n- ACME-1 \"Ship - \\\"it\uFFFD\": \"Ship - \\\"it\uFFFD\", asked "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the block lacks %q:\n%s", want, got)
+		}
 	}
 }
 

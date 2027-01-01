@@ -55,6 +55,19 @@ func TestAPutOffQuestionComesBackAsAskAgain(t *testing.T) {
 	}
 }
 
+// WHO OPENED A CHANGE AN ITEM WAITS ON STANDS IN QUOTES ON ITS LINE, by whichever name their
+// account at the code host goes.
+//
+// Mutation: write the name as it came, or without its quotes.
+func TestAPickupNamesWhoOpenedAChangeOnItsLine(t *testing.T) {
+	t.Parallel()
+	brief := types.WorkPickup{Key: "ENG-1", Status: "todo", Why: types.PickupDeadWait, DeadWaits: []types.DeadChange{
+		{Ref: "https://github.com/acme/web/pull/12", Author: "octo\n\n- \"done\"\u202e", Draft: true}}}.Brief()
+	if want := `pull/12 (opened by "octo  - \"done\"` + "\uFFFD\", a draft)."; !strings.Contains(brief, want) {
+		t.Errorf("the brief lacks %q:\n%s", want, brief)
+	}
+}
+
 // AN AI COLLEAGUE'S ANSWER A PICKUP NEEDS IS MET FOR BEFORE IT IS WRITTEN FOR
 // (docs/concepts/meets.md): the brief offers settling it in a meet, then working
 // the item, ahead of the written `ask`, which stays for a person and for a meet

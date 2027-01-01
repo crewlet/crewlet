@@ -13,6 +13,7 @@ import {
   ASSISTANT_PAGE_DRAFT_SECRET_PATH,
   type AssistantViewFieldKind,
 } from "~/contract/assistant.ts";
+import { oneLine } from "~/lib/format.ts";
 
 /**
  * The attribute that keeps a subtree out of the outline: the page's subtree,
@@ -34,12 +35,6 @@ export function emailWords(emails: string | boolean | undefined): {
 
 const SECRET = new RegExp(ASSISTANT_PAGE_DRAFT_SECRET_PATH);
 const SECRET_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code"]);
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
-
-/** Text as one line, its runs of space folded. */
-export function fold(text: string): string {
-  return text.replace(CONTROL, " ").replace(/\s+/g, " ").trim();
-}
 
 /**
  * Whether an element is drawn: not hidden, inert, `display: none` or invisible.
@@ -91,7 +86,7 @@ function isControl(el: Element): boolean {
 
 /** What an attribute says, as one line: "" where it is missing or blank. */
 function says(el: Element, attribute: string): string {
-  return fold(el.getAttribute(attribute) ?? "");
+  return oneLine(el.getAttribute(attribute) ?? "");
 }
 
 /** The text `el` draws, spaced as it is written: never a control's value or a private subtree. */
@@ -111,7 +106,7 @@ function drawnIn(el: Element): string {
 
 /** The text a person reads in `el`, as one line ([drawnIn]). */
 export function textOf(el: Element): string {
-  return fold(drawnIn(el));
+  return oneLine(drawnIn(el));
 }
 
 /**
@@ -222,7 +217,7 @@ function named(
   names: readonly string[],
   read: (el: Element) => string,
 ): Element[] {
-  const wanted = new Set(names.map((n) => fold(n).toLowerCase()).filter(Boolean));
+  const wanted = new Set(names.map((n) => oneLine(n).toLowerCase()).filter(Boolean));
   return Array.from(root.querySelectorAll(selector)).filter(
     (el) => wanted.has(read(el).toLowerCase()) && reachable(el),
   );

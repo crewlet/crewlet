@@ -280,3 +280,22 @@ func FuzzExposed(f *testing.F) {
 		}
 	})
 }
+
+// WHAT ENDS A LINE IS NO PART OF ONE, whichever sign a program takes for its end: Unicode has two that
+// are no control characters. A blank is a part, and so is a sign that takes no room, which has a rule of
+// its own.
+//
+// Mutation: take the control characters alone.
+func TestWhatEndsALineIsNoPartOfOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range "\n\r\t\v\f\x00\x1b\x7f\u0085\u2028\u2029" {
+		if !unseen.BreaksLine(c) {
+			t.Errorf("U+%04X is a part of a line", c)
+		}
+	}
+	for _, c := range "a \u00a0\u3000\u00ad\u200b\u200d\u202e\ufeff" {
+		if unseen.BreaksLine(c) {
+			t.Errorf("U+%04X ends a line", c)
+		}
+	}
+}

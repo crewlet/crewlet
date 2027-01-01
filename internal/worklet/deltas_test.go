@@ -555,10 +555,11 @@ func TestTheScalarTaskFieldsRecordWhatMoved(t *testing.T) {
 	}
 }
 
-// What a card carries and what a history row carries differ in exactly one
-// field: only the applier holds the project's catalogue, so a custom-field move
-// is history-only. [TaskDeltas] answers both frames, so holding any other field
-// back from the card would reintroduce the disagreement it prevents.
+// What the card a caller builds and a history row carry differ in exactly one
+// field: naming a custom value takes the project's catalogue, which the caller
+// does not hold, so an update's decide adds it ([Notify.restated]). [TaskDeltas]
+// answers both frames, so holding any other field back from the card would
+// reintroduce the disagreement it prevents.
 func TestACardCarriesEveryDeltaButTheCatalogueOne(t *testing.T) {
 	t.Parallel()
 	declared := map[string]FieldDef{

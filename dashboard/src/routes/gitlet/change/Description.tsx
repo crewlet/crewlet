@@ -21,6 +21,7 @@ import { useDraftState } from "~/app/assistant/draft.ts";
 import { RefusalsTo, WriteButton, pressable, useRefusalPlace } from "~/components/WriteButton.tsx";
 import { changeLive } from "~/lib/code.ts";
 import { useNow } from "~/lib/clock.ts";
+import { oneLine } from "~/lib/format.ts";
 import { renderMarkdown } from "~/lib/markdown.ts";
 import { copyLink } from "~/lib/pageLink.ts";
 import { useAct } from "~/lib/useAct.ts";
@@ -162,7 +163,7 @@ function EditForm({ change, onDone }: { change: CodeChangeDetail; onDone: () => 
   const bodyMoved = body !== opened.body;
   const blocked = stale
     ? EDIT_MOVED
-    : !title.trim()
+    : !oneLine(title)
       ? "A change needs a title."
       : !titleMoved && !bodyMoved
         ? "Change the title or the description first."
@@ -175,7 +176,7 @@ function EditForm({ change, onDone }: { change: CodeChangeDetail; onDone: () => 
       {
         change: change.ref,
         expected_version: change.version,
-        ...(titleMoved ? { title } : {}),
+        ...(titleMoved ? { title: oneLine(title) } : {}),
         ...(bodyMoved ? { body } : {}),
       },
       { done: `Saved ${change.ref}'s ${which}` },

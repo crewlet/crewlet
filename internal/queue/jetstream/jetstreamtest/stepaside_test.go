@@ -179,7 +179,7 @@ func TestAMemberWhoseListStoppedStepsAside(t *testing.T) {
 	})
 	f.serves()
 	_, api := memberAPI(t, f.Cluster, leads)
-	s, err := api.Stream(t.Context(), keptStream)
+	s, err := onceLed(func() (jetstream.Stream, error) { return api.Stream(t.Context(), keptStream) })
 	if err != nil {
 		t.Fatal(err)
 	}

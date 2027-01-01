@@ -32,14 +32,14 @@ type Prompt interface {
 	//
 	// n.Body ARRIVES FENCED: [Render], the one caller, has already put it
 	// inside a fence of the wake's token labelled by [Prompt.Provenance]
-	// (ADR-0040), so a prompt renders it where it likes and cannot hand a
-	// seat somebody's words bare. A blank body arrives as it is. What a prompt
-	// fences of its own AHEAD of the body is what the conversation began with,
-	// which a merged trigger tells once ([Coalesce]).
+	// (ADR-0040), and a blank one as it is. WHATEVER ELSE SOMEBODY CHOSE, a
+	// title, a name, a link, stands outside that fence, so a prompt writes it
+	// in quotes ([Inbound.Quoted], [Inbound.Titled],
+	// [types.NotificationFact.Said]): bare, it reads as the engine's. What a
+	// prompt fences of its own AHEAD of the body is what the conversation began
+	// with, which a merged trigger tells once ([Coalesce]).
 	//
-	// Parties resolves external ids to colleagues; a nil one is valid and
-	// means the raw ids are rendered, which is what a node with no org
-	// context can honestly do.
+	// A nil parties renders the raw ids, as a node with no org context has to.
 	Build(n Inbound, parties Parties) string
 
 	// Provenance is what the notification's body is (the surface it was read
@@ -214,6 +214,33 @@ type Inbound struct {
 	// A FIELD, not a [Prompt] method: it is one first-party promise, and nine
 	// prompts answering "" would be nine places to forget a merge must carry it.
 	Owes string
+}
+
+// Quoted is value, which somebody chose, as a prompt writes it outside every fence: in
+// quotes, on one line, held to [types.MaxFactRunes] characters and defused under b
+// ([provenance.Quoted]). "" for nothing to show.
+func Quoted(b provenance.Boundary, value string) string {
+	return provenance.Quoted(b, value, types.MaxFactRunes)
+}
+
+// OneLine is value as [Quoted] writes it, without the quotes ([provenance.OneLine]): a
+// name whose every character was checked, such as a handle, and one within a fence.
+func OneLine(b provenance.Boundary, value string) string {
+	return provenance.OneLine(b, value, types.MaxFactRunes)
+}
+
+// Quoted is [Quoted] under n's own token, in which the fence of n's body is written.
+func (n Inbound) Quoted(value string) string { return Quoted(n.Fence, value) }
+
+// Titled is n's subject as its prompt writes it, title being the one of what it is about,
+// which its parser ended the subject with: what the engine wrote before it as it is, and
+// the title quoted ([Inbound.Quoted]). Quoted whole where title does not end it, so that
+// no title stands bare for a parser that wrote its subject otherwise.
+func (n Inbound) Titled(title string) string {
+	if lead, ok := strings.CutSuffix(n.Subject, title); ok && title != "" {
+		return lead + n.Quoted(title)
+	}
+	return n.Quoted(n.Subject)
 }
 
 // FirstPartyWriter is the writer a first-party notice states

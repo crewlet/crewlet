@@ -763,6 +763,15 @@ export const fmtCores = (n: number) => numberFormat(undefined, TWO_FIGURES).form
 // ---------------------------------------------------------------------------
 
 /**
+ * Text as one line: a space for each run of white space and control characters,
+ * none at its ends. What a title is sent as: a field keeps the tab a paste
+ * brought, where nobody sees it, and the engine takes no title that holds one.
+ */
+export function oneLine(text: string): string {
+  return text.replace(/[\s\p{Cc}]+/gu, " ").trim();
+}
+
+/**
  * A first word of PROSE is letters alone, with an apostrophe within. Any other
  * is a literal: an address (`http://localhost:5199`, `example.com`), a path, a
  * handle, a login (`token:review`), a node (`core-2`), an identifier

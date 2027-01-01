@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/envref"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // EmailSystem is one entry of `email.systems`: a program whose emails start a job of one
@@ -83,7 +84,7 @@ func validateSystemName(path Path, name string) error {
 	if n := utf8.RuneCountInString(name); n > maxSystemName {
 		p.add(path, ErrOutOfRange, "has %d characters; shorten it to at most %d", n, maxSystemName)
 	}
-	if strings.TrimSpace(name) != name || strings.ContainsFunc(name, breaksALine) {
+	if strings.TrimSpace(name) != name || strings.ContainsFunc(name, unseen.BreaksLine) {
 		p.add(path, ErrShape, "is not one line of text without a space at either end")
 	}
 	p.addCredentials(path, name, "the agent and an alarm name the system by it")

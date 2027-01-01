@@ -76,7 +76,11 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	meta := n.Metadata
 	var b strings.Builder
 	b.WriteString(opener(OpKind(n.EventType), NotifyReason(meta[MetaVia]), meta))
-	b.WriteString("\n\n**Artifact:** " + n.Subject)
+	title := n.Subject
+	if title != untitled {
+		title = n.Quoted(title)
+	}
+	b.WriteString("\n\n**Artifact:** " + title)
 	if kind := meta[MetaKind]; kind != "" {
 		b.WriteString(" (" + kind + ")")
 	}
@@ -87,8 +91,8 @@ func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	if head := meta[MetaHead]; head != "" {
 		b.WriteString("\n**Current version:** " + head)
 	}
-	if label := meta[MetaLabel]; label != "" {
-		b.WriteString("\n**Where:** " + provenance.OneLine(n.Fence, label, provenance.MaxPlaceRunes))
+	if where := provenance.Place(n.Fence, meta[MetaLabel]); where != "" {
+		b.WriteString("\n**Where:** " + where)
 	}
 	b.WriteString("\n")
 	if n.Body != "" {

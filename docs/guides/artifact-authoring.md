@@ -53,7 +53,7 @@ rule, and warns on success about what is legal but likely wrong.
 | New bytes in one publish | 64 MiB |
 | Files in one version | 511 |
 | Bytes in one version | 256 MiB |
-| Title, description, icon, version label | 120, 1000, 40 and 60 bytes |
+| Title, description, icon, version label | 120, 1000, 40 and 60 bytes; the title is one line |
 | Edits in one publish | 64 |
 
 **Scripts and styles**

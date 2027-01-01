@@ -364,15 +364,19 @@ func (r *leaderReader) each(ctx context.Context, keys []string, past uint64) ([]
 		})
 	}
 	found, err := atOnce(ctx, keys, readsAtOnce, one)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		var large []jetstream.KeyValueEntry
+		large, err = atOnce(ctx, alone, 1, one)
+		found = append(found, large...)
 	}
-	large, err := atOnce(ctx, alone, 1, one)
-	return append(found, large...), err
+	if err != nil {
+		return nil, fmt.Errorf("a key the pass did not deliver: %w", err)
+	}
+	return found, nil
 }
 
-// atOnce is [leaderReader.each] with so many of its reads out at a time. The first that
-// fails ends it.
+// atOnce is the newest message of each of keys there is one for, as one reads it, with so many
+// of its reads out at a time. The first that fails ends it.
 func atOnce(ctx context.Context, keys []string, out int,
 	one func(context.Context, string) (jetstream.KeyValueEntry, error)) ([]jetstream.KeyValueEntry, error) {
 	held := make([]jetstream.KeyValueEntry, len(keys))
@@ -385,7 +389,7 @@ func atOnce(ctx context.Context, keys []string, out int,
 			case errors.Is(err, jetstream.ErrKeyNotFound):
 				return nil
 			case err != nil:
-				return fmt.Errorf("read %q, which the pass did not deliver: %w", key, err)
+				return fmt.Errorf("read %q: %w", key, err)
 			}
 			held[i] = kve
 			return nil
@@ -397,7 +401,7 @@ func atOnce(ctx context.Context, keys []string, out int,
 	return slices.DeleteFunc(held, func(kve jetstream.KeyValueEntry) bool { return kve == nil }), nil
 }
 
-// readsAtOnce is how many keys a listing asks its leader for at a time. Sixteen: a
+// readsAtOnce is how many keys a read of many asks its leader for at a time. Sixteen: a
 // server answers at most so many requests at once that reach it through another member
 // or a link (v2.15.4 server/jetstream_api.go, maxProcs), so more would wait there; and a
 // link's round trip is then shared by sixteen keys, where one after another a few
