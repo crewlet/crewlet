@@ -173,7 +173,7 @@
   - `internal/engine.TestAMeetHearsNoWordsThatCameToARunSinceItJoined`
   - `internal/engine.TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded`
   - `internal/engine.TestAChoiceOfAnApprovalOpensNoOtherEmails`
-  - `internal/agent/builtin.TestAnOutsidersWorkWritesFirstToNobodyOutside`
+  - `internal/agent/builtin.TestAnOutsidersWorkWritesToNobodyFirst`
   - `internal/agent/builtin.TestAPersonsWordGoesAlongWithAFollowUpThatFiresOnce`
   - `internal/engine.TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail`
   - `internal/sandbox.TestARunNobodyKnowsWhoWokeWorksForAStranger`
@@ -833,9 +833,14 @@ An agent's own act there whose outcome comes later, such as a failed check of wh
 say when it was made. It takes the words of a run whose record is still there, however long ago that
 began or stopped, and of none that is over: each one of that week would answer for it.
 
-**What is not tracked** is what an agent reads: a page, a repository, a file, its own notes, an older
-email that it looks up, and the outcome of its act in an app of somebody else's once the run that acted
-is over. That is something it read, and the check of what leaves is told so.
+**What is not tracked** is what an agent reads: a page, a repository, a file, its own notes, an item or a
+conversation that its work isn't about, an older email that it looks up, and the outcome of its act in an
+app of somebody else's once the run that acted is over. That is something it read, and the company's own
+work may write first all the same. The check of an email to somebody outside sees what the engine's tools
+gave the agent apart from the order. It hears nothing of an email that was looked up, nor that the words
+on an item are an outsider's. **Counting each read was refused**: a schedule that goes through the items
+would write to nobody first as soon as one of them had such words, and a file or a note would still bring
+them.
 
 **During a roll** an older node keeps back a record that carries the field, and hands its wake on, as
 with every field it does not read. What it writes itself says nothing of the words. A person's word is
