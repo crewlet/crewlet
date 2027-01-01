@@ -169,9 +169,9 @@ const KeepsNoRows = "This node's rows can't go on as they are: its database can'
 	"Without a backup, only the peer's rows can go on"
 
 // ReplacesFile is what somebody does about a replicated database that is damaged itself ([ErrFileBroken]).
-const ReplacesFile = "Stop this node, " + MoveAside + ", keep both, and start it: it takes another data node's snapshot, or reads the logs " +
-	"again where they still begin at their first record. On a node alone with trimmed logs, put `store-replicated.db` of its " +
-	"newest backup at `store.replicated_path` first"
+const ReplacesFile = "Stop this node, " + MoveAside + ", keep both, and start it, which gives up the usage days that only its " +
+	"rows hold: it takes another data node's snapshot, or reads the logs again where they still begin at their first record. " +
+	"On a node alone with trimmed logs, put `store-replicated.db` of its newest backup at `store.replicated_path` first. " + AsksOnce
 
 // UnplacedWays is what somebody does about a database that can't say what its rows have of a log.
 const UnplacedWays = "With another data node, this one asks for that one's snapshot by itself. Where its line " +
