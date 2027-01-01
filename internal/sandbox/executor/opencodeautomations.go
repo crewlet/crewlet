@@ -2,6 +2,8 @@ package executor
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -13,10 +15,21 @@ import (
 // outside it, and a person's own firing in one of ours is outside one too.
 //
 // UNDER BOTH NAMES: from 2.4.0 OpenCode reads the top-level one, on unless a document
-// turns it off; 2.3.2 reads the older one alone, off unless one turns it on (measured).
-func openCodeAutomationsOff(cfg map[string]any) map[string]any {
-	cfg["automations"] = false
-	cfg["experimental"] = map[string]any{"automations": false}
+// turns it off; 2.3.2 reads the older one alone, off unless one turns it on, and takes
+// every other experimental setting from the highest document that has any. So what the
+// highest of docs, lowest first, has is stated again beside it: a person's other
+// experimental settings count in their run. Of docs, the one without a path is ours,
+// which the box was asked for them under (measured).
+func openCodeAutomationsOff(cfg map[string]any, docs []openCodePolicyDoc) map[string]any {
+	experimental := map[string]any{}
+	for _, doc := range slices.Backward(docs) {
+		if doc.Path != "" && doc.Info.Experimental != nil {
+			maps.Copy(experimental, doc.Info.Experimental)
+			break
+		}
+	}
+	experimental["automations"] = false
+	cfg["automations"], cfg["experimental"] = false, experimental
 	return cfg
 }
 
@@ -26,6 +39,6 @@ func openCodeAutomationsOff(cfg map[string]any) map[string]any {
 // the box's environment carries. Such a server lives a second or two, and fired what
 // was due in it (measured). The run's own server is handed the run's over it.
 func openCodeQuiet() string {
-	cfg, _ := json.Marshal(openCodeAutomationsOff(map[string]any{})) // booleans cannot fail to encode
+	cfg, _ := json.Marshal(openCodeAutomationsOff(map[string]any{}, nil)) // booleans cannot fail to encode
 	return "export OPENCODE_CONFIG_CONTENT=" + shellword.Quote(string(cfg)) + "\n"
 }

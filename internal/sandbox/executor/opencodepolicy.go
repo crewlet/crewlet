@@ -42,7 +42,8 @@ type openCodePolicyDoc struct {
 			Disabled    *bool                `json:"disabled"`
 			Permissions []openCodePolicyRule `json:"permissions"`
 		} `json:"agents"`
-		MCP struct {
+		Experimental map[string]any `json:"experimental"`
+		MCP          struct {
 			Servers map[string]struct {
 				Disabled *bool `json:"disabled"`
 			} `json:"servers"`
@@ -300,7 +301,7 @@ func openCodeDocs(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 // answers no list refuses the run, as config.get's absence does.
 func openCodeAgentRules(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	top []openCodePolicyRule) ([]openCodePolicyRule, error) {
-	content, err := json.Marshal(openCodeAutomationsOff(map[string]any{"permissions": openCodeRuleList(top)}))
+	content, err := json.Marshal(openCodeAutomationsOff(map[string]any{"permissions": openCodeRuleList(top)}, nil))
 	if err != nil {
 		return nil, fmt.Errorf("executor: encoding the run's rules for OpenCode: %w", err)
 	}

@@ -1422,7 +1422,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	}
 	// NO AUTOMATIONS, whatever a home's or a repository's document beneath this
 	// one says: OpenCode offers the run no scheduling tool and fires no schedule.
-	openCodeAutomationsOff(cfg)
+	openCodeAutomationsOff(cfg, docs)
 	// THE RUN'S AGENT STATED ON, for the reason its servers are; a home's or a
 	// repository's switching it off refuses the run instead ([openCodePolicy]).
 	agent := map[string]any{"disabled": false}

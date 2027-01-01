@@ -405,6 +405,52 @@ func TestTheEntriesTheRunOwnsStateDisabledFalse(t *testing.T) {
 	}
 }
 
+// A PERSON'S OTHER EXPERIMENTAL OPENCODE SETTINGS COUNT IN THEIR RUN. OpenCode
+// 2.3.2 takes them all from the highest document that has any, which the run's
+// is, for automations off: so it says again what the highest of the box's says,
+// and nothing of a lower one's, which OpenCode would not have read either. The
+// stand-in lists last, as OpenCode does, the document it is asked under.
+//
+// Mutations, each red: state automations alone; take the lowest document's;
+// every document's; the one asked under; let a person's turn automations on.
+func TestAPersonsExperimentalOpenCodeSettingsCountInTheirRun(t *testing.T) {
+	t.Parallel()
+	doc := func(info string) string { return `{"type":"document","path":"/h/opencode.json","info":` + info + `}` }
+	for name, tc := range map[string]struct{ docs, want string }{
+		"no document has any":      {doc(`{"share":"manual"}`), `{"automations":false}`},
+		"one turns automations on": {doc(`{"experimental":{"automations":true,"todo":true}}`), `{"automations":false,"todo":true}`},
+		"the highest that has any": {doc(`{"experimental":{"todo":true}}`) + "," + doc(`{"experimental":{"subagent_depth":3}}`) +
+			"," + doc(`{}`), `{"automations":false,"subagent_depth":3}`},
+		"a bare one above": {doc(`{"experimental":{"todo":true}}`) + "," + doc(`{"experimental":{}}`), `{"automations":false}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box := openCodeBox(t, t.TempDir())
+			p := executor.PathsFor(box)
+			writeBoxStandIn(t, box, p.BinDir()+"/opencode", `#!/bin/sh
+case "$*" in
+*config.get*) printf '[%s,{"type":"document","info":%s}]' "$(cat "$HOME/documents")" "$OPENCODE_CONFIG_CONTENT" ;;
+*) echo '[]' ;;
+esac
+`)
+			plant(t, box, map[string]string{"documents": tc.docs})
+			at, err := (executor.OpenCode{}).WriteConfig(t.Context(), box, sandbox.RunRequest{Brief: "go"}, executor.Session{}, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Experimental map[string]any `json:"experimental"`
+			}
+			if err := json.Unmarshal([]byte(hostFile(t, at)), &cfg); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := json.Marshal(cfg.Experimental); err != nil || string(got) != tc.want {
+				t.Errorf("the run's experimental settings are %s (%v), want %s", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // A RUN FIRES NO OPENCODE AUTOMATION, its model's or a person's: a prompt, a
 // script or a shell command on a timer, kept in the box's database and fired by
 // its next server, with no turn behind it. The run's document turns them off
