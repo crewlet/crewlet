@@ -232,6 +232,7 @@ func brokerVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbResul
 		}},
 		{"ListMail", func() error { return topicsErr(q.ListMail(ctx, ns+".>")) }},
 		{"Backlog", func() error { return mailErr(q.Backlog(ctx, topic, "g", backlogRead)) }},
+		{"BacklogFrom", func() error { return pageErr(q.BacklogFrom(ctx, topic, "g", queue.MailPlace{}, backlogRead)) }},
 		{"Waiting", func() error { return waitingErr(q.Waiting(ctx, topic, "g")) }},
 		{"SubscribeStream", func() error {
 			unsub, err := q.SubscribeStream(ctx, topics.EventsPrefix+ns+".>", func(context.Context, string, *events.Event) {})

@@ -603,6 +603,11 @@ var ErrNobodyServes = errors.New("queue: nobody serves the subject, so the reque
 // the caller's decision was never about.
 var ErrAttachmentGone = errors.New("queue: the attachment the hold was taken for has ended")
 
+// MailPlace is how far a caller has read a subscription's mail ([EventQueue.BacklogFrom]), its
+// lane and the topic's own each by itself, since either goes on behind the other's back. The zero
+// place is before all of it; any other is the backend's word, for that subscription alone.
+type MailPlace struct{ Lane, Own uint64 }
+
 // CheckBacklogLimit refuses an [EventQueue.Backlog] limit below one: a read of
 // nothing is a caller's bug, never an empty mailbox.
 func CheckBacklogLimit(limit int) error {
@@ -1194,6 +1199,13 @@ type EventQueue interface {
 	// What a seat's router reads a held inbox by (internal/engine); a
 	// subscription that does not exist holds nothing.
 	Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error)
+
+	// BacklogFrom is Backlog read on from a place, in the order the mail arrived, and the place
+	// behind what it answers: from the zero place on, read after read, each letter that waits is
+	// answered once, one published since the last read included. So a caller that has decided what
+	// it read reads no more than what it hasn't, however much waits before that. Fewer than limit
+	// is all there is for now.
+	BacklogFrom(ctx context.Context, topic, group string, from MailPlace, limit int) ([]*events.Event, MailPlace, error)
 
 	// SubscribeStream creates an ephemeral per-caller broadcast
 	// subscription — every subscriber receives every matching event.
