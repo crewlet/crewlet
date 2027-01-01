@@ -48,8 +48,8 @@ func continuedNotice(v executorkeep.NotContinued) conversationSaying {
 // tooLongNotice is said of a turn whose messages take more than a turn can keep: whoever
 // wrote them waits for an answer that no turn will give.
 var tooLongNotice = conversationSaying{
-	sentence: "This was too long to work on, so nothing was done about it. Please send it again in a shorter " +
-		"form, for example with the long part as a file.",
+	sentence: "This was too long to work on. Please send it again in a shorter form, for example with the " +
+		"long part as a file.",
 	what:  "it was too long to work on",
 	facts: []string{"too-long"},
 }

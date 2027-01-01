@@ -108,7 +108,7 @@ func TestATextNoTurnCouldHoldStillWakesItsAgent(t *testing.T) {
 func turnHolds(t *testing.T, prompt, text string) int {
 	t.Helper()
 	held := 0
-	for _, s := range []string{prompt, text, textcut.Middle(text, types.MaxTurnAsked, "")} {
+	for _, s := range []string{prompt, text, textcut.MiddleBy(text, types.MaxTurnAsked, "", kept.Len)} {
 		wire, err := json.Marshal(s)
 		if err != nil {
 			t.Fatal(err)
@@ -147,10 +147,11 @@ func weighing(t *testing.T, part string, weight int) (notify.Inbound, func(notif
 		return turnHolds(t, render(n), n.Body)
 	}
 	// FROM WHERE THE TURN KEEPS NO MORE OF IT as what it was asked, each part adds the
-	// same; and one part less than would fit, for what the note there is longer by.
+	// same; and as many parts less than would fit as the note there is longer by.
 	some := 2 * types.MaxTurnAsked / len(part)
 	few, many := weighs(some), weighs(2*some)
-	weighs(some + (weight-few)*some/(many-few) - 1)
+	for parts := some + (weight-few)*some/(many-few) - 1; weighs(parts) > weight; parts-- {
+	}
 	pad = strings.Repeat(".", weight-turnHolds(t, render(n), n.Body))
 	if got := turnHolds(t, render(n), n.Body); got != weight {
 		t.Fatalf("the case weighs %d, want %d", got, weight)

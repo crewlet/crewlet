@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -253,8 +254,8 @@ func TestTheByteCeilingNeverTrimsAwayTheRootOrTheNewest(t *testing.T) {
 // ONLY WHERE THE TASK HAS THE SAME WORDS: one edited since stands as it is now.
 //
 // Mutations, each red: render the waking message's words; replace a short one too, or one
-// that was edited, or only shortened; cut nothing; cut at half the bound; leave the waking
-// message out.
+// that was edited, or only shortened; cut nothing; cut at half the bound; count the text's
+// own bytes, not what a run's record takes for them; leave the waking message out.
 func TestAThreadRepeatsNoTaskAndCutsWhatHasNoEnd(t *testing.T) {
 	t.Parallel()
 	whole, long := strings.Repeat("x", 32<<10-10), strings.Repeat("word ", 20<<10)
@@ -277,9 +278,11 @@ func TestAThreadRepeatsNoTaskAndCutsWhatHasNoEnd(t *testing.T) {
 		"a short waking message": {[]notify.Message{at("1", "U1", "Where is it?"), at("2", "U2", "yes")}, "yes",
 			[]string{"**U2**: yes"}, []string{"which your task has"}, 2 << 10, 0},
 		"a root without end": {[]notify.Message{at("1", "U1", "ROOT "+long+"END"), at("2", "U2", "yes")}, "yes",
-			[]string{"**U1**: ROOT word", "word END", "the message is 100 KiB long, and whole in this thread"}, nil, 34 << 10, 31 << 10},
+			[]string{"**U1**: ROOT word", "word END", "the message is 100 KiB long, and whole in this thread"}, nil, 42 << 10, 38 << 10},
 		"a root as long as a message may be": {[]notify.Message{at("1", "U1", "ROOT "+whole), at("2", "U2", "yes")}, "yes",
 			[]string{"ROOT " + whole}, []string{"whole in this thread"}, 34 << 10, 32 << 10},
+		"a root of signs that a record writes in six bytes": {[]notify.Message{at("1", "U1", strings.Repeat("<", 32<<10)), at("2", "U2", "yes")}, "yes",
+			[]string{"the message is 32 KiB long, and whole in this thread"}, nil, 42 << 10, 38 << 10},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -296,7 +299,7 @@ func TestAThreadRepeatsNoTaskAndCutsWhatHasNoEnd(t *testing.T) {
 					t.Errorf("the block has %.80q", no)
 				}
 			}
-			if n := len(got.ThreadContext); n > tc.most || n < tc.few {
+			if n := kept.Len(got.ThreadContext); n > tc.most || n < tc.few {
 				t.Errorf("the block takes %d bytes, want %d to %d", n, tc.few, tc.most)
 			}
 			if got.ThreadContextPosts != 2 {

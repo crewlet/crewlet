@@ -405,7 +405,7 @@ When the resolved target is a **[human seat](humans-in-the-org.md)**, the event 
 
 ### A long text is cut, and the agent still wakes
 
-A wake carries the text it is about whole as long as its turn has room for it. A turn's state keeps that text twice, and up to 32 KiB of it once more as what the turn was asked, in the 2 MiB it may take on [its run's record](code-sandbox.md#what-a-runs-record-and-its-log-keep). A quarter of that is left for the rest of the turn's context. So the room is for about 750 KiB as the event stores it, where `<`, `>`, `&` and a control character take six bytes each, and a quote or a line's end two.
+A wake carries the text it is about whole as long as its turn has room for it. A turn's state keeps that text twice, and up to 40 KiB of it once more as what the turn was asked, in the 2 MiB it may take on [its run's record](code-sandbox.md#what-a-runs-record-and-its-log-keep). A quarter of that is left for the rest of the turn's context. So the room is for about 750 KiB as the event stores it, where `<`, `>`, `&` and a control character take six bytes each, and a quote or a line's end two.
 
 Of a longer text, such as an issue with a whole log in it, the agent reads the start and the end, in whole lines, or inside a line that is too long to keep, and no more is left out than that takes. Between them stands how much was left out, how long the text is and where it is whole: its link where the app gave one, else the message as the app names it. The agent can read the rest there with its tools. The log has `notification_text_cut` for each agent woken so.
 

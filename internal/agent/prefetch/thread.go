@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -50,12 +51,11 @@ const (
 	threadEarlierShare = 4
 
 	// threadMessageMax is the most of ONE message the block carries, past which its
-	// middle is left out: 32 KiB, the most a message of the engine's own chat may be
-	// (chatlet.MaxBody), so only a vendor's longer one is ever cut. The root and the
-	// newest are exempt from threadMaxChars, and the block is kept with a parked turn:
-	// at the six bytes JSON writes some characters in, the two take 384 KiB of the
-	// 512 KiB that notify.MaxWakeText leaves it.
-	threadMessageMax = 32 << 10
+	// middle is left out: what the turn's ask keeps of a text ([types.MaxTurnAsked]),
+	// in the bytes JSON writes it in. The root and the newest are exempt from
+	// threadMaxChars, and the block is kept with a parked turn: they take at most 80 KiB
+	// of the 512 KiB that notify.MaxWakeText leaves it, and the ask's three texts 120.
+	threadMessageMax = types.MaxTurnAsked
 
 	// ThreadTimeout bounds the read: the prefetch's wall clock is its
 	// slowest block, which a person sits through.
@@ -473,9 +473,9 @@ func (f *Fetcher) renderPost(m notify.Message, backend, inTask string) string {
 		return ""
 	case len(text) > len(wokeYouLine) && text == collapse(inTask):
 		text = wokeYouLine
-	case len(text) > threadMessageMax:
-		text = textcut.Middle(text, threadMessageMax, "the message is "+textcut.Size(len(m.Text))+
-			" long, and whole in this thread: read it with your chat tools if you need it")
+	case kept.Len(text) > threadMessageMax:
+		text = textcut.MiddleBy(text, threadMessageMax, "the message is "+textcut.Size(len(m.Text))+
+			" long, and whole in this thread: read it with your chat tools if you need it", kept.Len)
 	}
 	return "- **" + f.speaker(m, backend) + "**: " + text
 }

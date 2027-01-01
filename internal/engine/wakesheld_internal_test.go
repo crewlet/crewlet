@@ -61,7 +61,7 @@ func TestEveryTurnThatLongMessagesMakeCanBeParked(t *testing.T) {
 		"twenty texts":                     {func(n int) string { return fmt.Sprint("text ", n, "\n") + ticket }, 4},
 		"twenty of signs that take six bytes": {func(n int) string {
 			return fmt.Sprint("text ", n, " ") + strings.Repeat("<", 40<<10)
-		}, 10},
+		}, 7},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
