@@ -670,6 +670,74 @@ func TestWhoGivesANodesRowsUp(t *testing.T) {
 	}
 }
 
+// ONE MORE EVICTION ENDS THE QUESTION WHATEVER THE BROKER'S CLOCK SAYS: put back on another machine, it can stamp that one earlier than
+// the gate the rows hold, and the place it names still shows that it came later. A question that only time ended would be none.
+//
+// Mutation: take the earlier instant for the earlier gate.
+func TestOneMoreEvictionCoversTheRowsOnAClockThatIsBehind(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"they read an eviction": false, "they read a readmission": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := aRunningNode(t)
+			s := e.core.Load().log
+			running := s.Domain(worklet.Domain{}.Name())
+			quietHeartbeat(s)
+			stats, err := running.log.Stats(t.Context())
+			if err != nil {
+				t.Fatalf("read the log: %v", err)
+			}
+			from, gate := running.runner.Committed().Generation, time.Now().Add(time.Hour).UTC()
+			newest := gate.Add(time.Minute)
+			cp := statelog.Checkpoint{At: statelog.Position{Stream: running.spec.Name, Generation: from, Seq: 900}, StoredAt: newest, KeyedTo: stats.CreatedAt}
+			appendGeneration(t, running, from+1, []uint32{from}, "node-x", nil)
+			waitUntil(t, 20*time.Second, "the applier to stop", func() bool {
+				_, stopped := running.runner.Halted(time.Now())
+				return stopped
+			})
+			at := func(seq uint64) int64 {
+				return statelog.Position{Stream: running.spec.Name, Generation: from, Seq: seq}.Packed()
+			}
+			var readmitted, readmittedAt any
+			if back {
+				readmitted, readmittedAt = at(850), store.EncodeTime(gate.Add(time.Second))
+			}
+			if err = s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+				_, execErr := tx.ExecContext(t.Context(), `INSERT INTO statelog_cursor (stream, generation, seq, stream_created_at, updated_at, stored_at)
+					VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (stream) DO UPDATE SET generation = excluded.generation, seq = excluded.seq,
+					stream_created_at = excluded.stream_created_at, stored_at = excluded.stored_at`, running.spec.Name, from, cp.At.Seq,
+					store.EncodeTime(stats.CreatedAt), store.EncodeTime(newest), store.EncodeTime(newest))
+				if execErr != nil {
+					return execErr
+				}
+				if _, execErr = tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+					running.spec.Name, cp.At.Packed(), store.EncodeTime(newest)); execErr != nil {
+					return execErr
+				}
+				_, execErr = tx.ExecContext(t.Context(), `INSERT INTO tracker_evictions (node_id, log_stream, from_position, at, readmitted_position,
+					readmitted_at) VALUES (?, ?, ?, ?, ?, ?)`, s.nodeID, running.spec.Name, at(800), store.EncodeTime(gate), readmitted, readmittedAt)
+				return execErr
+			}); err != nil {
+				t.Fatalf("stage the rows: %v", err)
+			}
+			if err = e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: s.nodeID, Domains: map[string]coord.DomainPosition{
+				running.domain.Name(): {StreamCreatedAt: stats.CreatedAt, Generation: from, Seq: cp.At.Seq, CheckpointStoredAt: newest}}}); err != nil {
+				t.Fatalf("publish the node's place: %v", err)
+			}
+			asks := func(when string, want bool) {
+				t.Helper()
+				got, since, asksErr := s.asksFor(t.Context(), running.domain, running.log, cp, from+1)
+				if asksErr != nil || (got != nil) != want || since { // the peer that re-anchored carried no eviction on
+					t.Errorf("%s, the node asks for %+v, evicted already: %v (%v), want it to ask: %v, and not to be evicted", when, got, since, asksErr, want)
+				}
+			}
+			asks("before", true)
+			appendEvictionOf(t, s, running, "op-once-more", s.nodeID)
+			asks("evicted once more", false)
+		})
+	}
+}
+
 // WHAT THE REANCHOR SAYS THIS NODE DOES BY ITSELF IS WHAT THE JOIN DOES, over the one store and log that both read: nobody decided,
 // a reanchor named its rows, whoever made that is evicted since, while it ran or for good, and the node is evicted itself.
 //

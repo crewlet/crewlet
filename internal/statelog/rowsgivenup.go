@@ -96,15 +96,17 @@ func (s *Standings) EvictedForGood(ctx context.Context, node string, last Positi
 		if row.NodeID != node {
 			continue
 		}
-		// The row keeps microseconds, so the same eviction is a little older there.
-		same := onLog && SameRecord(word.at, row.At)
-		if row.Back && onLog && (word.at.Before(row.At) || same) {
+		// Some logs' rows keep milliseconds, so the same eviction can be a little older there.
+		same := onLog && sameEviction(word.at, row.At)
+		// WHATEVER THE INSTANTS: a broker put back elsewhere can stamp it earlier than what its node had read by then.
+		before := word.at.Before(row.At) && !s.namesPast(word, row)
+		if row.Back && onLog && (before || same) {
 			return false, false, nil
 		}
 		if !onLog && s.unplaced {
 			return false, false, nil // nothing says that it is of this log
 		}
-		if !onLog || same || word.at.Before(row.At) { // the last of these is one that a restore took off the log
+		if !onLog || same || before { // the last of these is one that a restore took off the log
 			return !row.Back && int64(row.From) >= last.Packed(), !row.Back, nil
 		}
 	}
@@ -139,6 +141,7 @@ func (s *Standings) EvictedPast(ctx context.Context, node string, named, latest 
 			at = row.At // the log lost that one, or a trim took it
 		}
 	}
+	// TO THE MICROSECOND, also where the row keeps less and the log lost the eviction: another record can share its millisecond.
 	return SameRecord(at, named) && !latest.After(named) || EvictedAfterAll(at, latest), true, nil
 }
 
@@ -154,6 +157,19 @@ const UnplacedRoom = 3*PositionHeartbeat + EvictionRoom
 
 // EvictedAfterAll is whether an eviction written at evicted came after all that such a node had read, by latest ([UnplacedRoom]).
 func EvictedAfterAll(evicted, latest time.Time) bool { return evicted.After(latest.Add(UnplacedRoom)) }
+
+// namesPast is whether word, a gate on the log, says that its node had read row by then, the last gate on it that these rows hold: it
+// names a place at or past that one, so it came later. ONLY IN THIS LOG, AND THE GENERATION BEFORE THE NUMBER, since a number that a
+// restore took is given out again. Whether the record there is the same one is for [Standings.stoodPast], which alone gives rows up.
+// What a node last said before it lost its rows is no such place, and an eviction that a reanchor brought along names none.
+func (s *Standings) namesPast(word standingRecord, row EvictionRow) bool {
+	at, gate := word.names, row.From
+	if row.Back {
+		gate = row.Readmitted
+	}
+	return at != nil && at.SaidAt.IsZero() && !at.StreamCreatedAt.IsZero() && SameRecord(at.StreamCreatedAt, s.cp.KeyedTo) &&
+		Position{Generation: at.Generation, Seq: at.Seq}.Packed() >= int64(gate)
+}
 
 // stoodPast is whether word, an eviction these rows never read, was written once its node held newest, the newest record of its rows.
 //
