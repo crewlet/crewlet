@@ -254,15 +254,16 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 		if own, sure := in.tailBeside([]string{"node-b", "node-without-a-row"}); (own != nil) != tc.lacks || sure {
 			t.Errorf("where %s, and beside a node without a row: lost %v, for sure %v, want %v and not sure", name, own != nil, sure, tc.lacks)
 		}
-		// WHO GOES ON FROM THESE ROWS IS TOLD THE SAME OF THE OTHER WAY. Mutations: say nothing where it isn't sure; say it for sure.
-		if len(tc.peers) > 0 && tc.peers[0].Generation == 1 {
-			continue // it didn't re-anchor past these rows, so there is no other way
-		}
+		// WHO GOES ON FROM THESE ROWS IS TOLD THE SAME OF THE OTHER WAY. Mutations: say nothing where it isn't sure; say it for sure;
+		// say nothing of one whose row is of this generation.
 		in.AfterEviction = VoidedBy{Uncounted: true}
-		want := ""
-		if tc.lacks {
+		want, lacks, sure := "", tc.lacks, tc.sure
+		if len(tc.peers) > 0 && tc.peers[0].Generation == 1 {
+			lacks, sure = true, true // it re-anchored, and its row is of this generation again, as with a new database: it isn't among the holders
+		}
+		if lacks {
 			want = "which then may give up "
-			if tc.sure {
+			if sure {
 				want = "which then gives up "
 			}
 		}

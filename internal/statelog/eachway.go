@@ -295,7 +295,8 @@ func (in ReanchorInputs) evictingGivesUp(refusal error) error {
 }
 
 // instead is what the log holds of others and this node gives up as it goes on before them, and the way that keeps it: that one
-// gives up what only these rows hold, THEIR OWN TAIL TOO where the other isn't shown to hold it ([ReanchorInputs.tailLostTo]).
+// gives up what only these rows hold, THEIR OWN TAIL TOO where the other isn't shown to hold it. By [ReanchorInputs.tailWithout], since
+// one that re-anchored can have a row of this generation again, as where its database is new.
 func (in ReanchorInputs) instead(others []string) string {
 	if in.AfterEviction.none() {
 		return ""
@@ -306,7 +307,7 @@ func (in ReanchorInputs) instead(others []string) string {
 		return gives
 	}
 	lacks := slices.DeleteFunc(slices.Clone(in.Kept), func(r LostRecord) bool { return !r.heldBy(in.Node) || r.heldBy(others[at]) })
-	own, sure := in.tailLostTo(others[at])
+	own, sure := in.tailWithout(others[at])
 	if own != nil && slices.ContainsFunc(lacks, func(r LostRecord) bool { return r.Held.is(own.Held) }) {
 		own = nil
 	}

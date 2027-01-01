@@ -485,11 +485,21 @@ func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	if at != nil && (deleted && !at.Live || !deleted && at.Generation <= in.Generation) {
 		return nil, false
 	}
+	return in.tailWithout(node)
+}
+
+// tailWithout is this node's own tail where nothing shows that node's rows hold it, WHATEVER GENERATION THEY ARE OF, nil where that is
+// shown. Sure is that they lack it: it isn't among the holders, it has a row to go by, and the log lost the record.
+func (in ReanchorInputs) tailWithout(node string) (own *LostRecord, sure bool) {
+	t := in.OwnTail
+	if t == nil {
+		return nil, false
+	}
 	holds := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
 	if holds >= 0 && t.Holders[holds].Proven {
 		return nil, false
 	}
-	return t, holds < 0 && at != nil && in.tailLost()
+	return t, holds < 0 && in.standing(node) != nil && in.tailLost()
 }
 
 // tailLost is whether the log lost this node's own tail, not a trim that removed it: every record of a deleted log is lost, and its
