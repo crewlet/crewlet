@@ -260,8 +260,8 @@ func TestTheEngineRegistersEverySeatMailboxWithTheFleet(t *testing.T) {
 // under the same prefix belongs to a pass that may still be running, and
 // giving it back would let a second writer in mid-pass.
 //
-// The test owns the backends so their lifetime is its own: on embedded-kv an
-// engine-owned Close would make the reads below error rather than observe.
+// The test owns the backends so their lifetime is its own: an engine-owned
+// Close would make the reads below error rather than observe.
 // What makes them observable is the hold's name (see holdName).
 func TestAStoppedEngineGivesItsDutiesBackAndKeepsItsHolds(t *testing.T) {
 	t.Parallel()

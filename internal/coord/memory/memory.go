@@ -1,6 +1,6 @@
-// Package memory is the in-process coord.Backend — the twin every other
-// backend is measured against, and the whole coordination layer for a
-// single-node company.
+// Package memory is the in-process coord.Backend and coord.Fleet: the twin of
+// the KV stores a node runs on (internal/coord/kv), certified by the same suite
+// (internal/coord/coordtest), for a test and for a trial that is one process.
 //
 // A semantic twin, not a stub. It models a STORE: records that outlive the
 // leases written on them, an epoch counter that is only ever incremented, and
@@ -16,37 +16,25 @@
 // previous tenure is still fencing its writes with. The one exception is a
 // browser control's record, whose counter is its class's (below).
 //
-// # The counter outlives the process; the leases do not
+// # A claim stands while its token is minted
 //
-// A single node's leases are rightly this process's: it has nobody to fence
-// against, and it re-claims everything at boot. Its fencing tokens are not,
-// because the rows they are compared with (the owner_epoch on an executor's row
-// above all) are the fleet store's and outlive the process. So the counter is
-// pluggable ([Backend.Epochs]): the engine hands a single node the same
-// persistent counter a fleet's lease store mints from (coord/kv.Epochs), and
-// a token minted after a restart is strictly above every token minted before
-// it. Nil keeps the counter in this process, which is right for a test and
-// for nothing that persists a token. A token is minted on the counter its
-// resource counts on (coord.CounterResource), so the persistent counter keeps
-// no record per process start for the one lease every process claims afresh,
-// its taker lease, whose record here is this process's own and goes with it,
-// and none per launch for a person's control of a run's browser.
-//
-// A token is minted OUTSIDE the store's lock, because a persistent counter is
-// a round trip and every renew, release and read of every other resource
-// waits on that lock. The resource is held meanwhile by a CLAIMING marker,
-// the in-process form of the KV store's claiming record: a peer reads it as
-// held, and a claim that cannot mint gives it back.
+// The KV store mints a token over the broker: a round trip, which can take long
+// or fail, and during which the resource is held by a CLAIMING record. So the
+// twin mints outside its lock too, which every renew, release and read of every
+// other resource waits on, and holds the resource meanwhile by a CLAIMING marker:
+// a peer reads it as held, and a claim that cannot mint gives it back.
+// [Backend.Epochs] is where a case holds or fails a mint; nil counts in this
+// process. A token is minted on the counter its resource counts on
+// (coord.CounterResource).
 //
 // # A browser control's record is forgotten at the duty bucket's age
 //
-// On a single node the twin is the production lease store, and a person takes
-// a run's browser under a lease of its own per launch (coord.BrowserControls),
-// so a row per launch anybody ever took would otherwise grow for the life of
-// the process. So every take of the class first removes each row of it that
-// holds nothing live and claims nothing, once its end — its expiry, which a
-// release sets to its own instant and a lapse leaves at the deadline — is
-// coord.MaxDutyTTL past on the twin's clock. That is the KV duty bucket's age,
+// A person takes a run's browser under a lease of its own per launch
+// (coord.BrowserControls), and nobody claims that name again. So every take of
+// the class first removes each row of it that holds nothing live and claims
+// nothing, once its end — its expiry, which a release sets to its own instant
+// and a lapse leaves at the deadline — is coord.MaxDutyTTL past on the twin's
+// clock. That is the KV duty bucket's age,
 // which removes a key that long after its last write, at most a TTL before
 // its end, so the two stores keep an end readable for as long, within a TTL.
 // Removing the row loses no token: "never deleted" exists to keep a
@@ -82,7 +70,6 @@ var (
 
 // EpochCounter mints fencing tokens. Next returns a token strictly above every
 // one it has returned for the resource, or an error that mints nothing usable.
-// coord/kv.Epochs is the persistent one.
 type EpochCounter interface {
 	Next(ctx context.Context, resource string) (int64, error)
 }
@@ -96,10 +83,8 @@ type Backend struct {
 	// moment it chooses rather than at a moment it waits for.
 	Clock func() time.Time
 
-	// Epochs mints every fencing token this store hands out. Nil counts in
-	// this process, so a token restarts with it: right for a test, and
-	// wrong for any deployment whose tokens are written to records that
-	// outlive the process. See the package doc.
+	// Epochs mints every fencing token this store hands out, so that a case
+	// can hold or fail a mint (package doc). Nil counts in this process.
 	Epochs EpochCounter
 
 	mu    sync.Mutex
@@ -308,9 +293,7 @@ func (b *Backend) tryAcquire(ctx context.Context, resource string, opts coord.Ac
 
 // next mints resource's next token from [Backend.Epochs], or from this
 // process's own count when there is none — on the counter the resource counts
-// on ([coord.CounterResource]), as the KV store mints it: a taker lease's is
-// its class's one, so the persistent counter a single node mints from keeps no
-// record per process start.
+// on ([coord.CounterResource]), as the KV store mints it.
 func (b *Backend) next(ctx context.Context, resource string) (int64, error) {
 	counter := coord.CounterResource(resource)
 	if b.Epochs != nil {
@@ -748,8 +731,8 @@ func validate(resource, owner string) error {
 //
 // The twin refuses a TTL above coord.MaxDutyTTL on every lease outside seats
 // and presence, through the contract's own check (coord.CheckLeaseTTL). A twin
-// that accepted what the KV store refuses lets long claims pass every
-// single-node test while no fleet could ever run them.
+// that accepted what the KV store refuses lets long claims pass every test
+// while no node could ever run them.
 //
 // A seat or presence lease is not bounded here: the KV store holds one to the
 // seat lease TTL it was opened with, which the twin is never given, and its

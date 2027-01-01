@@ -70,7 +70,6 @@ func s3Objects(endpoint string) config.StoreObjects {
 func restoreBoot(endpoint, dir string, ring keyring) func(*config.Bootstrap) {
 	return func(b *config.Bootstrap) {
 		b.Node.ID = restoreNodeID
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 		b.Store.Path = filepath.Join(dir, "crewlet.db")
 		brokertest.StoreIn(&b.Stream, filepath.Join(dir, "stream"))
 		brokertest.GitletCacheIn(&b.Gitlet)

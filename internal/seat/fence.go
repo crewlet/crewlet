@@ -24,7 +24,7 @@ var ErrSeatMoved = errors.New("seat: the seat moved to another node")
 // (an ordinary rebalance would kill an hour of work); its LAUNCH (the engine's
 // seatFence), RESUME and each tool-bridge call (internal/api/mcpbridge) are, and a
 // person's stop ends it through sandbox.Coordinator.StopSeat, never this fence. A nil
-// Host, or a handle no grant covers (the single-node case), returns a nil, open fence.
+// Host, or a handle no grant covers, returns a nil, open fence.
 func (h *Host) Fence(handle string) func() error {
 	if h == nil {
 		return nil
