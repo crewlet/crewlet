@@ -77,7 +77,7 @@ func claimANodeIsTakenOutAndHadBack(t *testing.T, c *cluster) {
 	if _, err := queue.EnsureSubscription(t.Context(), topics.AgentInbox(hired), topics.AgentInboxGroup(hired)); err != nil {
 		t.Errorf("with %s out, whoever is hired gets no mailbox: %v", gone, err)
 	}
-	if _, err := queue.DeleteSubscription(t.Context(), topics.AgentInbox(hired), topics.AgentInboxGroup(hired)); err != nil {
+	if _, err := queue.DeleteSubscription(t.Context(), topics.AgentInbox(hired), topics.AgentInboxGroup(hired), 0); err != nil {
 		t.Error(err)
 	}
 

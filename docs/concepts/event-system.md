@@ -547,7 +547,7 @@ While the company configures no model provider (an empty `providers.llm`, a vali
 
 - `Quiesce` stops taking new work while attached; `Unquiesce` undoes it.
 - `Detach` closes this process's consumers and leaves the durable subscription (cursor and mail survive, so a seat handoff is cheap and an unowned seat safe).
-- `DeleteSubscription` destroys the subscription and its mail. It needs no local attachment, because decommissioning a role must not depend on which node ran the seat.
+- `DeleteSubscription` destroys the subscription and its mail, up to the end that the caller asked for earlier (`MailEnd`), or all there is. It needs no local attachment, because decommissioning a role must not depend on which node ran the seat.
 
 Creating an inbox subscription is idempotent per seat, keyed by the seat's agent id (derived from its handle): the node's start and every apply walk the company's seats (`node.EnsureMailboxes`), and only the first call per seat creates a consumer.
 

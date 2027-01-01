@@ -204,7 +204,7 @@ func (s *suite) runNegativePaths(t *testing.T) {
 		})
 		before := s.snapshot(ctx, t, q, topic, neighbour)
 
-		deleted, err := q.DeleteSubscription(ctx, topic, doomed)
+		deleted, err := q.DeleteSubscription(ctx, topic, doomed, 0)
 		if err != nil || !deleted {
 			t.Fatalf("DeleteSubscription = (%v, %v), want (true, nil)", deleted, err)
 		}
@@ -213,7 +213,7 @@ func (s *suite) runNegativePaths(t *testing.T) {
 
 		// And deleting one that is already gone must not reach the
 		// neighbour either.
-		if deleted, err = q.DeleteSubscription(ctx, topic, doomed); err != nil || deleted {
+		if deleted, err = q.DeleteSubscription(ctx, topic, doomed, 0); err != nil || deleted {
 			t.Fatalf("second DeleteSubscription = (%v, %v), want (false, nil)", deleted, err)
 		}
 		s.assertUntouched(ctx, t, q, topic, neighbour, before, "deleting an absent subscription")
@@ -238,7 +238,7 @@ func (s *suite) runNegativePaths(t *testing.T) {
 		if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
 			t.Fatalf("EnsureSubscription: %v", err)
 		}
-		if deleted, err := q.DeleteSubscription(ctx, topic, group); err != nil || !deleted {
+		if deleted, err := q.DeleteSubscription(ctx, topic, group, 0); err != nil || !deleted {
 			t.Fatalf("DeleteSubscription = (%v, %v), want (true, nil)", deleted, err)
 		}
 

@@ -743,6 +743,10 @@ type BatchKeyFunc func(ev *events.Event) string
 // logged and never prevent the publish.
 type PublishListener func(ctx context.Context, topic string, ev *events.Event)
 
+// MailEnd is a place in the mail of the topic it was asked for
+// ([EventQueue.MailEnd]), and means nothing on another.
+type MailEnd uint64
+
 // Subscription names one durable subscription by the (topic, group) pair it
 // was created with, exactly as the caller spelled both.
 //
@@ -1108,17 +1112,24 @@ type EventQueue interface {
 	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
 
 	// DeleteSubscription destroys the subscription and its retained mail, its
-	// priority lane's included: every letter on a mailbox's topic, where no
-	// subscription is found too, so a retry finishes one that stopped half way.
-	// A letter published after it waits for a new group. Where ANOTHER group
-	// reads the mailbox it is refused ([AnothersMailbox]). Must not require a
-	// local consumer: decommissioning a role cannot depend on which node ran it.
+	// priority lane's included: every letter on a mailbox's topic before end
+	// ([EventQueue.MailEnd]), or all there are where end is zero. Where it finds
+	// no subscription too, so a retry finishes one that stopped half way. A later
+	// letter waits for a new group. Where ANOTHER group reads the mailbox it is
+	// refused ([AnothersMailbox]). It needs no local consumer: decommissioning a
+	// role cannot depend on which node ran it.
 	//
-	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not
-	// hear — ErrUnavailable — has still done that: what it leaves is a
-	// mailbox no node holds, which the retry finishes, never this node
-	// still consuming one its caller asked to destroy.
-	DeleteSubscription(ctx context.Context, topic, group string) (bool, error)
+	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not hear
+	// (ErrUnavailable) has still done that: what it leaves is a mailbox no node
+	// holds, which the retry finishes, never this node still consuming it.
+	DeleteSubscription(ctx context.Context, topic, group string, end MailEnd) (bool, error)
+
+	// MailEnd reports where the mail on a mailbox's topic and its priority lane
+	// ends now, never zero: every letter stored so far is before it, every later
+	// one at or after it. For a caller that decides whether a mailbox goes: asked
+	// BEFORE what the decision rests on is read, it keeps
+	// [EventQueue.DeleteSubscription] from a letter the decision knew nothing of.
+	MailEnd(ctx context.Context, topic string) (MailEnd, error)
 
 	// ListSubscriptions reports every durable subscription whose topic matches
 	// topicPattern (SubscribeStream's grammar), as the pair it was created with,

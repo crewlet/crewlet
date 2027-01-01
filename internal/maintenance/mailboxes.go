@@ -43,14 +43,14 @@ import (
 const MailboxRetirementGrace = 24 * time.Hour
 
 // mailboxRetireBudget bounds the work of one retirement, from before its mark
-// to the delete of its record. Thirty seconds: a lease claim, a read of the
-// roster, two deletes and two conditional writes (each bounded by the client's
-// five-second API timeout), plus a box kill and record delete per left-behind
-// run, the session removal's publish and a tracker write per open item. A
-// retirement that outruns it is undone and resumes next tick, where the items it
-// re-homed are no longer the seat's, so a long backlog is re-homed over several
-// ticks. A registering node that finds a retirement in flight waits twice this
-// long before taking the record over, so the retiring sweep can no longer delete a
+// to the delete of its record. Thirty seconds: a lease claim, three reads, two
+// deletes and two conditional writes (each bounded by the client's five-second
+// API timeout), plus a box kill and record delete per left-behind run, the
+// session removal's publish and a tracker write per open item. A retirement that
+// outruns it is undone and resumes next tick, where the items it re-homed are no
+// longer the seat's, so a long backlog is re-homed over several ticks. A
+// registering node that finds a retirement in flight waits twice this long
+// before taking the record over, so the retiring sweep can no longer delete a
 // subscription the node is about to create. Capped at half the seat lease TTL
 // when shorter; see [Mailboxes.workLimit].
 const mailboxRetireBudget = 30 * time.Second
@@ -123,10 +123,11 @@ type MailboxRecords interface {
 
 // MailboxQueue is the slice of the event queue a sweep calls: the two listings
 // that find a mailbox nothing registered, by its readers and by its letters, and
-// the two verbs a retirement acts with.
+// the three verbs a retirement acts with.
 type MailboxQueue interface {
 	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
-	DeleteSubscription(ctx context.Context, topic, group string) (bool, error)
+	DeleteSubscription(ctx context.Context, topic, group string, end queue.MailEnd) (bool, error)
+	MailEnd(ctx context.Context, topic string) (queue.MailEnd, error)
 	ListSubscriptions(ctx context.Context, topicPattern string) ([]queue.Subscription, error)
 	ListMail(ctx context.Context, topicPattern string) ([]string, error)
 }
@@ -789,10 +790,17 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, 
 		m.unmark(ctx, marked)
 		return false, fmt.Errorf("delete the emails of retired seat %q: %w", handle, emailsErr)
 	}
+	// WHERE ITS MAIL ENDS, BEFORE THE REVISION IS READ AGAIN: a letter sent once
+	// that read has found the seat absent is for its return, and lies past the end.
+	subs, endErr := m.subscriptionsOf(work, rec.Seat, handle)
+	if endErr != nil {
+		m.unmark(ctx, marked)
+		return false, endErr
+	}
 	if gone, goneErr := m.stillGone(ctx, work, marked); goneErr != nil || !gone {
 		return false, goneErr
 	}
-	if deleteErr := m.deleteSubscriptions(work, rec.Seat, handle); deleteErr != nil {
+	if deleteErr := m.deleteSubscriptions(work, subs, handle); deleteErr != nil {
 		m.unmark(ctx, marked)
 		return false, deleteErr
 	}
@@ -837,7 +845,8 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, 
 // THE TICK'S ROSTER IS AS OLD AS THE TICK, and no wake looks at the mark: one is
 // sent to a seat as soon as a node has applied a revision that has it. The fleet's
 // pointer names that revision before any node applies it, so where this read finds
-// the seat absent, no letter sent before it was for the seat's return.
+// the seat absent, no letter sent before it was for the seat's return, and the
+// delete takes none sent after it ([queue.MailEnd]).
 //
 // A seat that is back keeps its mailbox, and so does one this read can't answer
 // for: the retirement is undone, and the next tick judges the seat.
@@ -890,20 +899,40 @@ func (m *Mailboxes) releaseSeat(ctx context.Context, lease coord.Lease) {
 	}
 }
 
-// deleteSubscriptions deletes every durable subscription a seat's mailbox
-// comprises: the inbox every node creates, and the sandbox control topic the
-// seat's owner subscribes — every one named by the seat's ID, as the seat host
-// names them. Each is attempted even when one
-// fails, so a retirement that is retried has less left to do.
-func (m *Mailboxes) deleteSubscriptions(ctx context.Context, seat uuid.UUID, handle string) error {
+// seatSubscription is one durable subscription of a seat's mailbox, and where the
+// mail on it ended when a retirement asked.
+type seatSubscription struct {
+	topic, group string
+	end          queue.MailEnd
+}
+
+// subscriptionsOf is every durable subscription a seat's mailbox comprises: the
+// inbox every node creates, and the sandbox control topic the seat's owner
+// subscribes, both named by the seat's ID, as the seat host names them.
+func (m *Mailboxes) subscriptionsOf(ctx context.Context, seat uuid.UUID, handle string) ([]seatSubscription, error) {
+	subs := []seatSubscription{
+		{topic: topics.AgentInbox(seat), group: topics.AgentInboxGroup(seat)},
+		{topic: topics.AgentControl(seat), group: topics.AgentControlGroup(seat)},
+	}
+	for i := range subs {
+		end, err := m.queue.MailEnd(ctx, subs[i].topic)
+		if err != nil {
+			return nil, fmt.Errorf("ask where the mail of retired seat %q ends: %w", handle, err)
+		}
+		subs[i].end = end
+	}
+	return subs, nil
+}
+
+// deleteSubscriptions deletes a seat's subscriptions and their mail up to the end
+// each has. Each is attempted even when one fails, so a retirement that is retried
+// has less left to do.
+func (m *Mailboxes) deleteSubscriptions(ctx context.Context, subs []seatSubscription, handle string) error {
 	var errs []error
-	for _, sub := range [][2]string{
-		{topics.AgentInbox(seat), topics.AgentInboxGroup(seat)},
-		{topics.AgentControl(seat), topics.AgentControlGroup(seat)},
-	} {
-		if _, err := m.queue.DeleteSubscription(ctx, sub[0], sub[1]); err != nil {
+	for _, sub := range subs {
+		if _, err := m.queue.DeleteSubscription(ctx, sub.topic, sub.group, sub.end); err != nil {
 			errs = append(errs, fmt.Errorf("delete subscription %s/%s of retired seat %q: %w",
-				sub[0], sub[1], handle, err))
+				sub.topic, sub.group, handle, err))
 		}
 	}
 	return errors.Join(errs...)

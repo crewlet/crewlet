@@ -43,25 +43,30 @@ type roster struct {
 	mu      sync.Mutex
 	handles []string
 	err     error
-	// during, when set, runs inside the next read, once. It is how a test
-	// changes the company while a sweep is between its reads.
-	during func()
+	// after, when set, runs once the next read has its answer and before the
+	// reader has it, once: how a test changes the company right behind a read.
+	after func()
 }
 
 func (r *roster) read(context.Context) ([]placement.Seat, error) {
 	r.mu.Lock()
-	hook := r.during
-	r.during = nil
+	after, handles, err := r.after, r.handles, r.err
+	r.after = nil
 	r.mu.Unlock()
-	if hook != nil {
-		hook()
+	if after != nil {
+		after()
 	}
+	if err != nil {
+		return nil, err
+	}
+	return seats(handles...), nil
+}
+
+// then has f run right behind the next read ([roster.after]).
+func (r *roster) then(f func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.err != nil {
-		return nil, r.err
-	}
-	return seats(r.handles...), nil
+	r.after = f
 }
 
 func (r *roster) set(handles ...string) {
@@ -106,7 +111,7 @@ func (q *gatedQueue) failListings(err error) {
 	q.listFailure = err
 }
 
-func (q *gatedQueue) DeleteSubscription(ctx context.Context, topic, group string) (bool, error) {
+func (q *gatedQueue) DeleteSubscription(ctx context.Context, topic, group string, end queue.MailEnd) (bool, error) {
 	q.mu.Lock()
 	gate, entered, failure := q.gate, q.entered, q.failure
 	q.gate, q.entered = nil, nil
@@ -128,7 +133,7 @@ func (q *gatedQueue) DeleteSubscription(ctx context.Context, topic, group string
 		return false, failure
 	}
 	q.deletes.Add(1)
-	return q.Queue.DeleteSubscription(ctx, topic, group)
+	return q.Queue.DeleteSubscription(ctx, topic, group, end)
 }
 
 // holdNextDelete makes the next subscription delete wait until release is
@@ -477,7 +482,7 @@ func (h *mailboxHarness) exists(topic, group string) bool {
 	if made {
 		// The probe created what was not there; take it away again so the
 		// probe does not change the state it reports on.
-		if _, err := h.queue.Queue.DeleteSubscription(h.t.Context(), topic, group); err != nil {
+		if _, err := h.queue.Queue.DeleteSubscription(h.t.Context(), topic, group, 0); err != nil {
 			h.t.Fatalf("undo probe %s/%s: %v", topic, group, err)
 		}
 	}
@@ -1150,7 +1155,7 @@ func TestAnAbandonedRetirementOfAReturningSeatRestoresItsInbox(t *testing.T) {
 	marked := base.Add(grace)
 	h.markRetiring("swe", marked)
 	if _, err := h.queue.Queue.DeleteSubscription(t.Context(),
-		inbox("swe"), inboxGroup("swe")); err != nil {
+		inbox("swe"), inboxGroup("swe"), 0); err != nil {
 		t.Fatalf("simulate the partial retirement: %v", err)
 	}
 
@@ -1275,14 +1280,16 @@ func TestASeatAddedBackDuringItsRetirementIsRestored(t *testing.T) {
 	}
 }
 
-// A SEAT THAT IS BACK BEFORE ITS MAIL IS DELETED KEEPS IT. A wake is sent to it as
-// soon as a node has applied the revision that has it, and waits for no mark: a
-// retirement that went by its tick's roster deleted the letter. So it asks for the
-// active revision again once all else is done, with the seat's mailbox there or only
-// its letters, and leaves a record that starts a new grace if the seat goes again.
+// NO LETTER SENT TO A SEAT SINCE ITS RETURN IS DELETED. A wake is sent to it as soon
+// as a node has applied the revision that has it, and waits for no mark. So the
+// retirement asks for the active revision again once all else is done: a seat that is
+// back keeps all its mail, and a letter sent right behind that read is past the end
+// the delete goes up to. With the seat's mailbox there, or only its letters. Its
+// record starts a new grace if it goes again.
 //
-// Mutation: delete without the second read, or undo the mark and leave the absence.
-func TestASeatHiredAgainDuringItsRetirementKeepsItsMail(t *testing.T) {
+// Mutation: delete without the second read, ask where the mail ends after it, or undo
+// the mark of a seat that is back and leave the absence.
+func TestASeatHiredAgainDuringItsRetirementGetsWhatItIsSentSince(t *testing.T) {
 	for _, before := range []struct {
 		name  string
 		leave func(h *mailboxHarness)
@@ -1295,34 +1302,56 @@ func TestASeatHiredAgainDuringItsRetirementKeepsItsMail(t *testing.T) {
 			h.mustTick(base)
 		}},
 	} {
-		t.Run(before.name, func(t *testing.T) {
-			h := newMailboxHarness(t, nil)
-			before.leave(h)
-			h.work.observe = func(uuid.UUID) runRetirement {
-				if rec, _ := h.record("swe"); !rec.Retiring {
-					t.Errorf("premise: the seat comes back outside its retirement: %+v", rec)
+		for _, back := range []struct {
+			name    string
+			returns func(h *mailboxHarness, comeBack func())
+			retired int64
+			held    int
+		}{
+			{"back before the revision is read again", func(_ *mailboxHarness, comeBack func()) { comeBack() }, 0, 2},
+			{"back right behind that read", func(h *mailboxHarness, comeBack func()) { h.roster.then(comeBack) }, 1, 1},
+		} {
+			t.Run(before.name+", "+back.name, func(t *testing.T) {
+				h := newMailboxHarness(t, nil)
+				before.leave(h)
+				h.work.observe = func(uuid.UUID) runRetirement {
+					back.returns(h, func() {
+						if rec, _ := h.record("swe"); !rec.Retiring {
+							t.Errorf("premise: the seat comes back outside its retirement: %+v", rec)
+						}
+						h.roster.set("ceo", "swe")
+						h.send("swe", "welcome back")
+					})
+					return runRetirement{}
 				}
-				h.roster.set("ceo", "swe")
-				h.send("swe", "welcome back")
-				return runRetirement{}
-			}
 
-			if n := h.mustTick(base.Add(grace + time.Minute)); n != 0 {
-				t.Errorf("the sweep retired %d mailboxes, want none: the seat is back", n)
-			}
-			if len(h.work.recorded()) != 1 {
-				t.Fatalf("premise: the retirement ran %d times, want once", len(h.work.recorded()))
-			}
-			if !h.inboxExists("swe") {
-				t.Fatal("the seat that is back has no inbox")
-			}
-			if got := h.held("swe"); got != 2 {
-				t.Errorf("the inbox holds %d letters, want the one from before and the one sent on the seat's return", got)
-			}
-			if rec, found := h.record("swe"); !found || !rec.Present() {
-				t.Errorf("the seat's record is %+v (found %v), want it present, so that a later removal starts a new grace", rec, found)
-			}
-		})
+				if n := h.mustTick(base.Add(grace + time.Minute)); n != back.retired {
+					t.Errorf("the sweep retired %d mailboxes, want %d", n, back.retired)
+				}
+				if len(h.work.recorded()) != 1 {
+					t.Fatalf("premise: the retirement ran %d times, want once", len(h.work.recorded()))
+				}
+				if !h.inboxExists("swe") {
+					t.Fatal("the seat that is back has no inbox")
+				}
+				mail, err := h.queue.Backlog(t.Context(), inbox("swe"), inboxGroup("swe"), 8)
+				if err != nil {
+					t.Fatalf("Backlog: %v", err)
+				}
+				if len(mail) != back.held {
+					t.Errorf("the inbox holds %d letters, want %d", len(mail), back.held)
+				}
+				if len(mail) > 0 {
+					newest, _ := events.DataAs[letter](mail[len(mail)-1])
+					if newest.Body != "welcome back" {
+						t.Errorf("the newest letter is %q, want the one sent on the seat's return", newest.Body)
+					}
+				}
+				if rec, found := h.record("swe"); !found || !rec.Present() {
+					t.Errorf("the seat's record is %+v (found %v), want it present, so that a later removal starts a new grace", rec, found)
+				}
+			})
+		}
 	}
 }
 
@@ -1952,32 +1981,47 @@ func TestAMailboxTheRegistryMissedIsFoundAndRetired(t *testing.T) {
 }
 
 // A LETTER TO A SEAT THAT GETS NO READER GOES TOO: one sent after the seat's mailbox
-// was retired, or to a seat whose mailbox no node ever made, as by a node still on an
-// older revision. Nobody makes a reader for it, so it would stay for the life of the
-// deployment. It is found, kept through a grace period of its own and then deleted,
-// from the priority lane too.
+// was retired or while it was deleted, or to a seat whose mailbox no node ever made, as
+// by a node still on an older revision. Nobody makes a reader for it, so it would stay
+// for the life of the deployment. It is found, kept through a grace period of its own
+// and then deleted, from the priority lane too.
 //
 // Mutation: ask the broker for its subscriptions alone, and the letters stay.
 func TestALetterToASeatWithoutAReaderIsFoundAndDeleted(t *testing.T) {
 	for _, seat := range []struct {
 		name, handle string
-		first        func(h *mailboxHarness)
+		comes        func(h *mailboxHarness, send func())
 	}{
-		{"its mailbox was retired", "swe", func(h *mailboxHarness) {
+		{"its mailbox was retired", "swe", func(h *mailboxHarness, send func()) {
 			h.removed()
 			if n := h.mustTick(base.Add(grace + time.Minute)); n != 1 {
 				h.t.Fatalf("premise: the sweep retired %d mailboxes, want 1", n)
 			}
+			send()
 		}},
-		{"it never had a mailbox", "ghost", func(h *mailboxHarness) {
+		{"its mailbox was being deleted", "swe", func(h *mailboxHarness, send func()) {
+			h.removed()
+			h.work.observe = func(uuid.UUID) runRetirement {
+				h.roster.then(send)
+				return runRetirement{}
+			}
+			if n := h.mustTick(base.Add(grace + time.Minute)); n != 1 {
+				h.t.Fatalf("premise: the sweep retired %d mailboxes, want 1", n)
+			}
+			if _, registered := h.record("swe"); registered {
+				h.t.Fatal("premise: the seat is still registered after its retirement")
+			}
+			h.work.observe = nil
+		}},
+		{"it never had a mailbox", "ghost", func(h *mailboxHarness, send func()) {
 			h.seat("ceo")
 			h.roster.set("ceo")
+			send()
 		}},
 	} {
 		for _, box := range []string{"inbox", "lane"} {
 			t.Run(seat.name+", a letter in the "+box, func(t *testing.T) {
 				h := newMailboxHarness(t, nil)
-				seat.first(h)
 				waits := func() bool {
 					t.Helper()
 					mail, err := h.queue.ListMail(t.Context(), inbox(seat.handle))
@@ -1990,9 +2034,11 @@ func TestALetterToASeatWithoutAReaderIsFoundAndDeleted(t *testing.T) {
 				if box == "lane" {
 					queue.Prioritize(late)
 				}
-				if err := h.queue.Publish(t.Context(), inbox(seat.handle), late); err != nil {
-					t.Fatalf("publish: %v", err)
-				}
+				seat.comes(h, func() {
+					if err := h.queue.Publish(t.Context(), inbox(seat.handle), late); err != nil {
+						t.Errorf("publish: %v", err)
+					}
+				})
 				if !waits() {
 					t.Fatal("premise: the letter was not kept")
 				}

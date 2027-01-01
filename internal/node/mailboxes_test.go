@@ -226,7 +226,7 @@ func TestTheEnsuredSetIsSeededFromTheBroker(t *testing.T) {
 	// simply not there any more.
 	for _, handle := range []string{"ceo", "swe"} {
 		if _, err := q.Queue.DeleteSubscription(t.Context(),
-			inbox(handle), inboxGroup(handle)); err != nil {
+			inbox(handle), inboxGroup(handle), 0); err != nil {
 			t.Fatalf("recreate the stream (delete %s): %v", handle, err)
 		}
 	}
