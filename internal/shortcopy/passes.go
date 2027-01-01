@@ -23,7 +23,7 @@ const (
 // THE SERVER ASKS NOBODY ABOUT THAT: as it stops it gives each lead to any member that has the whole log, one whose copy lacks letters
 // among them. Consumers step over those there, and this member drops them too as it starts beside that leader.
 //
-// WHERE ALL ARE KNOWN ALIKE ([trust]) IT ASKS NOTHING, and the server chooses. Nor does it hold up or refuse a stop.
+// WHERE IT CAN'T TELL ([record.passes]) IT ASKS NOTHING, and the server chooses. Nor does it hold up or refuse a stop.
 func (w *Watch) PassLeads() {
 	if w == nil {
 		return
@@ -87,53 +87,63 @@ func (w *Watch) passes(stream, member string, leads bool, consumers []string) {
 	}
 }
 
-// trust is how well a copy is known to be whole as its mailbox's leads are handed on: not at all where it is in doubt or no look found it
-// whole, which is what a stop waits for too ([record.uncompared]), and less where a short leader may have cut it down since.
+// trust is what is known of a copy as its mailbox's leads are handed on.
 type trust int
 
 const (
-	trustNone trust = iota
-	trustSeems
+	// trustShort was found short, or stands still.
+	trustShort trust = iota
+	// trustUnsure is in doubt since a crash, or no look found it whole, which a stop asks for too ([record.uncompared]). TO BE IN NO DOUBT
+	// ISN'T ENOUGH ([record.doubtOf]), for one that no look has reached yet is in none.
+	trustUnsure
+	// trustCut was found whole, but a short leader may have cut it down since. It stays so for as long as a short copy is left.
+	trustCut
 	trustWhole
 )
 
-// trusts is how well member's copy is known to be whole, which this member has one of the same group of. TO BE IN NO DOUBT ISN'T ENOUGH
-// ([record.doubtOf]), for one that no look has reached yet is in none.
+// trusts is what is known of member's copy, beside mine of the same stream.
 func (r *record) trusts(stream string, member peerID, mine streamCopy) trust {
-	p, c := pair{stream, member}, r.said[member].copies[stream]
+	p, c, doubt := pair{stream, member}, r.said[member].copies[stream], r.doubtOf(stream, member)
 	switch {
-	case c.writes != writingOn || c.group != mine.group || r.doubtOf(stream, member) != doubtNone || r.told(p) != copyWhole:
-		return trustNone
+	case c.writes == writingStopped || doubt == doubtShort:
+		return trustShort
+	case c.writes != writingOn || c.group != mine.group || doubt != doubtNone || r.told(p) != copyWhole:
+		return trustUnsure
 	case !r.countsWhole(p):
-		return trustSeems
+		return trustCut
 	}
 	return trustWhole
 }
 
-// passes is who gets the leads of each mailbox of own by name as this member stops: of the copies that are there the most trusted one,
-// and of several the one that is furthest in its log. Nobody where all are trusted alike.
+// passes is who gets the leads of each mailbox of own by name as this member stops, of the copies that are there: one that counts as
+// whole, where another doesn't. Of several it is the one that is furthest in its log.
 //
-// ONE THAT A SHORT LEADER MAY HAVE CUT DOWN GETS THEM WHERE THE REST IS TRUSTED LESS. It stays like that for as long as a short copy is
-// left, and lacks no more than that leader, while the rest may be that one.
+// WITHOUT ONE IT IS A COPY THAT MAY HAVE BEEN CUT DOWN, BUT ONLY WHERE ALL OTHERS ARE SHORT. One that is unsure may alone hold what the
+// short leader lacked, which may be this very member, and would lose it under that lead for certain. The server may choose it.
 func (r *record) passes(own map[string]streamCopy, now time.Time) map[string]string {
 	to := map[string]string{}
 	for stream, mine := range own {
 		if !mine.dropsOnAcks {
 			continue
 		}
-		least, most, best := trustWhole, trustNone, peerID("")
+		best := map[trust]peerID{}
 		for _, member := range slices.Sorted(slices.Values(mine.members)) {
 			if member == r.self || r.away(member, now) {
 				continue
 			}
 			is := r.trusts(stream, member, mine)
-			least = min(least, is)
-			if is > most || is == most && best != "" && r.said[member].copies[stream].last > r.said[best].copies[stream].last {
-				most, best = is, member
+			if was, any := best[is]; !any || r.said[member].copies[stream].last > r.said[was].copies[stream].last {
+				best[is] = member
 			}
 		}
-		if most > least {
-			to[stream] = r.names.of(best)
+		whole, known := best[trustWhole]
+		cut, maybe := best[trustCut]
+		_, short := best[trustShort]
+		switch _, unsure := best[trustUnsure]; {
+		case known && len(best) > 1:
+			to[stream] = r.names.of(whole)
+		case !known && maybe && short && !unsure:
+			to[stream] = r.names.of(cut)
 		}
 	}
 	return to
