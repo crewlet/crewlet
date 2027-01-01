@@ -586,13 +586,16 @@ func (r *record) filled(stream string, own map[string]streamCopy, ends ends, now
 // holdsNoMore is whether c, another member's copy, shows nothing that made, this one's new copy of stream, lacks: v says so, or is open only for what
 // was written between the two counts, as made has all there was up to its own last message. Nor can c come to hold more by catching
 // up: v reckons with all that it may still get, and behind the same entry both get the same. OF A MAILBOX'S ONLY THE CLOSER LOOKS
-// TELL, which know where each log stands.
+// TELL, which know where each log stands: that the two met, WHICHEVER OF THEM WAS LOOKED AT. Once each other one met this one's, this member
+// takes no look at its own any more ([record.metEvery]), and would wait for one for good. Not what c met before this copy was made, or
+// before the lead changed: that is past.
 func (r *record) holdsNoMore(stream string, made, c streamCopy, v verdict) bool {
 	if !made.dropsOnAcks {
 		return v.whole() || v.open && made.first <= c.first && made.gapless()
 	}
 	_, met := r.proofs[pair{stream, r.self}][c.member]
-	return met || r.noMore[pair{stream, c.member}]
+	its, meets := r.proofs[pair{stream, c.member}][r.self]
+	return met || meets && !its.past || r.noMore[pair{stream, c.member}]
 }
 
 // leading is the copy that leads. One that stands still leads nothing, whatever its server says.

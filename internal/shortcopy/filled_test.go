@@ -247,6 +247,63 @@ func TestALookAtTheOldCopyIsNoneAtTheNewOne(t *testing.T) {
 	}
 }
 
+// A REFILL ENDS BY WHAT THE OTHERS' COPIES MET OF THE NEW ONE TOO. Once the lead moves to it before it is judged, its own meetings are void,
+// and the others' with it come first: then they all met, and this member takes no look at its own any more. What they met of the old copy,
+// or before the lead moved, ends nothing, nor does one alone.
+//
+// Mutations: go by this member's own meetings alone; or by what is past too.
+func TestARefillEndsByWhatTheOthersMet(t *testing.T) {
+	t.Parallel()
+	group := ids("a", "b", "c")
+	for name, tc := range map[string]struct {
+		old, filled, moved []string // Whose copies met a's twice: the old one, the new one, and that since the lead moved.
+		want               groupState
+		rests              bool // Whether a takes no look at its own copy any more.
+	}{
+		"all since the lead moved":  {moved: []string{"b", "c"}, want: groupWhole, rests: true},
+		"all before the lead moved": {filled: []string{"b", "c"}, want: groupUnknown},
+		"all met the old copy":      {old: []string{"b", "c"}, want: groupUnknown},
+		"one since the lead moved":  {old: []string{"c"}, moved: []string{"b"}, want: groupUnknown},
+	} {
+		r, at := recordOf("a"), noon
+		in := func(member string) streamCopy {
+			return with(mail(member, 40), func(c *streamCopy) { c.members, c.copies = group, 3 })
+		}
+		own := copies(in("a"), true)
+		r.own, r.groups["S"] = own, group
+		meet := func(members []string) {
+			for _, after := range []time.Duration{0, staysFor} {
+				for _, m := range members {
+					r.meetsAt(versus{pair{"S", idOf(m)}, r.self}, false, at.Add(after))
+				}
+			}
+			at = at.Add(lookEvery)
+		}
+		judged := func() groupState {
+			for _, m := range []string{"b", "c"} {
+				r.said[idOf(m)] = report{at: at, copies: copies(in(m), false), since: noon.Add(-settledFor)}
+			}
+			return r.refilled("S", own, before(1000), at)
+		}
+		meet(tc.old)
+		if got := judged(); got != groupUnknown {
+			t.Fatalf("premise, %s: the new copy is %d at the first look, want %d", name, got, groupUnknown)
+		}
+		meet(tc.filled)
+		r.endsMet("S", &led{then: map[peerID]stood{}}, group, false)
+		if got := judged(); got != groupUnknown {
+			t.Errorf("%s: it is %d as the lead moved, want %d", name, got, groupUnknown)
+		}
+		meet(tc.moved)
+		if r.vouched("S"); r.met["S"] != tc.rests {
+			t.Errorf("premise, %s: each met every other one: %t, want %t", name, r.met["S"], tc.rests)
+		}
+		if got := judged(); got != tc.want {
+			t.Errorf("%s: it is %d, want %d", name, got, tc.want)
+		}
+	}
+}
+
 // WHOEVER SHOWS MORE THAN THE NEW COPY HOLDS IS COMPARED WITH IT ANEW, though an earlier look found the two alike: once that one is silent the
 // new copy isn't whole for what it showed before. Nor does one that holds more behind the same entry of a mailbox's log count as alike.
 //
