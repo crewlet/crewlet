@@ -226,8 +226,14 @@ wherever that is the safe reading.
 
 **The broker is a fixed few members.** Three survive one member lost; five
 survive two, and five is recommended for a fleet whose company runs Worklet at
-scale. No stream keeps more than five copies (`stream.replicas` stops at five,
-JetStream's ceiling), so a sixth member holds no copy anybody asked for and
+scale. **The logs survive what their copies do, not what the members do**: with
+five members and `stream.replicas: 3`, two stopped members can be two of one log's
+three, and that log takes no write until one is back. To survive any two lost,
+keep five copies (`crewlet fleet set stream.replicas=5 -wait`), which costs five
+times each byte in disk. A log without a leader doesn't keep a node from
+starting: the node serves nothing of it until it has one again. A coordination
+bucket that the start reads does. No stream keeps more than five copies (JetStream's
+ceiling), so a sixth member holds no copy anybody asked for and
 only adds a voter every election and create waits on. `crewlet validate` warns
 about a peer list naming more than four other members, and so does every start
 of such a member, as `config_advisory`. **Beyond five, grow by adding leaves,

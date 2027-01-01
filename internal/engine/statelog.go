@@ -74,6 +74,9 @@ type domainHost interface {
 	DomainStreamCeiling(ctx context.Context, stream string) (int64, bool, error)
 	DomainLog(ctx context.Context, stream string) (*jetstream.DomainLog, error)
 	DomainConsumer(ctx context.Context, stream, nodeID string, after uint64) (*jetstream.DomainConsumer, error)
+
+	// UnplacedDomainConsumer is the reader of a log that nobody leads, which its loop opens.
+	UnplacedDomainConsumer(stream, nodeID string) (*jetstream.DomainConsumer, error)
 }
 
 // runningLog is one domain's log as this node runs it, with everything it
@@ -888,6 +891,17 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		}
 		started = append(started, running)
 	}
+	var later []string
+	for _, running := range started {
+		if !running.consumer.Placed() {
+			later = append(later, running.domain.Name())
+		}
+	}
+	if len(later) > 0 {
+		log.InfoContext(ctx, "statelog_readers_later", "domains", later, "detail", "nobody led these logs, or this "+
+			"node's readers of them, as it started; each is opened once somebody does, and until then the node "+
+			"serves nothing of its log")
+	}
 	// The set, once and before any loop that reads it ([stateLog.logs]).
 	s.logs = newLogSet(started)
 	// The state log's own context, never the boot call's: [stateLog.Stop]
@@ -1218,8 +1232,14 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	}
 	at := checkpoint.At
 	// The consumer ceiling, shared by every domain, so a wedged metadata
-	// group cannot spend a full per-create budget per domain.
-	consumer, err := host.DomainConsumer(provisionCtx, spec.Name, s.nodeID, at.Seq)
+	// group cannot spend a full per-create budget per domain. A log that
+	// nobody leads has no reader to ask for yet: its loop opens it.
+	var consumer *jetstream.DomainConsumer
+	if stats.Led {
+		consumer, err = host.DomainConsumer(provisionCtx, spec.Name, s.nodeID, at.Seq)
+	} else {
+		consumer, err = host.UnplacedDomainConsumer(spec.Name, s.nodeID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("engine: open %s's consumer: %w", domain.Name(), err)
 	}

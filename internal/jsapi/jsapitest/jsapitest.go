@@ -405,6 +405,15 @@ func (r *Read) say(what any, err error) error {
 // [Held.Release] or the case ends. signIn is [Hold]'s.
 func UnledAll(t testing.TB, srv *server.Server, subject string, signIn ...nats.Option) *Held {
 	t.Helper()
+	return AnswerAll(t, srv, subject, (*Read).Unled, signIn...)
+}
+
+// AnswerAll has every request asked on subject answered by answer, until [Held.Release] or the
+// case ends. signIn is [Hold]'s.
+func AnswerAll(t testing.TB, srv *server.Server, subject string, answer func(*Read) error,
+	signIn ...nats.Option) *Held {
+
+	t.Helper()
 	var answering sync.WaitGroup
 	t.Cleanup(answering.Wait) // waited for once the interception has ended, as in OwnCopyFirst
 	h := Hold(t, srv, subject, signIn...)
@@ -414,7 +423,7 @@ func UnledAll(t testing.TB, srv *server.Server, subject string, signIn ...nats.O
 			if err != nil {
 				return
 			}
-			if err = r.Unled(); err != nil && h.done.Err() == nil {
+			if err = answer(r); err != nil && h.done.Err() == nil {
 				t.Errorf("jsapitest: answer a read on %s: %v", subject, err)
 			}
 		}
