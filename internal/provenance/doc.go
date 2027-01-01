@@ -97,6 +97,19 @@
 // and the agent runtime's read tools refuse to answer a declared field they
 // did not label.
 //
+// # A name among the engine's own words
+//
+// A prompt says what it is about by a name somebody chose: a title, the part of a page a
+// comment is on, a link, a branch, a file, what an account goes by. It is too short for a
+// fence and stands in a line the engine writes. So it stands there ON ONE LINE, since a
+// break in it would begin a line that reads as the engine's; with a mark wherever a sign
+// shows nothing and where a long one is cut; with the two escapes; and IN QUOTES, which
+// nothing in it ends ([Quoted], [Place]). A name whose every character the engine checks,
+// such as a handle or a key, needs no quotes ([OneLine]). A wake's prompt reaches these
+// through what internal/notify hands each source. The title of a work item, a change, a
+// review's finding or an artifact is refused where it is written if it holds what no line
+// can ([unseen.BreaksLine]), and a page's is once its white space is folded.
+//
 // # A label travels with its text
 //
 // A fence's three facts — the surface, the trust, the writers — are a value,

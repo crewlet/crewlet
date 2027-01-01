@@ -609,8 +609,8 @@ func nextMarker(s, opening, closing string) (int, bool) {
 const MaxPlaceRunes = 256
 
 // OneLine is value, a name, a title or a path somebody else chose, as the engine
-// may write it in a line of its own outside every fence: on one line, at most
-// limit characters of it, defused under b, and "" where nothing is left to show. A
+// may write it in a line of its own outside every fence: on one line, held to limit
+// characters ([Shortened]), defused under b, and "" where nothing is left to show. A
 // line break could otherwise end the engine's line and open another. A rune that
 // shows nothing hides something from a reader, so U+FFFD shows in its place, but for
 // one that the letters or the pictures beside it need or that people write there all
@@ -618,15 +618,15 @@ const MaxPlaceRunes = 256
 func OneLine(b Boundary, value string, limit int) string {
 	value = strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
-		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
+		case unseen.BreaksLine(r):
 			return ' '
 		case !unicode.IsGraphic(r) && !unicode.Is(unicode.Cf, r): // each of those that is left shows, or is needed
 			return unicode.ReplacementChar
 		}
 		return r
 	}, unseen.Exposed(value)))
-	if runes := []rune(value); len(runes) > limit {
-		value = unseen.WithoutNeedless(string(runes[:limit])) // a joiner at the cut joins nothing
+	if short := Shortened(value, limit); short != value {
+		value = unseen.WithoutNeedless(short) // a joiner at the cut joins nothing
 	}
 	if value == "" {
 		return ""
@@ -652,12 +652,10 @@ func InQuotes(text string) string { return `"` + escaped.Replace(text) + `"` }
 var escaped = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // Place is on, the part of an item a comment was written on, as [Quoted] shows it.
-func Place(b Boundary, on string) string {
-	return Quoted(b, Shortened(on, MaxPlaceRunes), MaxPlaceRunes)
-}
+func Place(b Boundary, on string) string { return Quoted(b, on, MaxPlaceRunes) }
 
-// Shortened is value held to limit characters with its middle left out, so a long
-// path keeps the line it ends in.
+// Shortened is value held to limit characters, a longer one with "…" in place of its
+// middle: a reader sees that it was cut, and a long path keeps the line it ends in.
 func Shortened(value string, limit int) string {
 	runes := []rune(value)
 	if len(runes) <= limit {

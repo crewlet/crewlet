@@ -51,7 +51,7 @@ import { href, useNavigator } from "~/app/router.tsx";
 import type { PageMenuEntry } from "~/app/header/PageHeader.tsx";
 import { PAGE_LABEL_MAX_BYTES, PAGE_LABELS_MAX, PAGE_TITLE_MAX_BYTES } from "~/contract/pages.ts";
 import { holds } from "~/lib/access.ts";
-import { utf8Bytes } from "~/lib/format.ts";
+import { oneLine, utf8Bytes } from "~/lib/format.ts";
 import { useKeyedGesture, type KeyedAnswer } from "~/lib/keyedWrite.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -141,7 +141,7 @@ export function RenameDialog({ page, onClose }: { page: Page; onClose: () => voi
   const write = useKeyedGesture();
   const toast = useToast();
   const [title, setTitle] = useState(page.title);
-  const wanted = title.trim();
+  const wanted = oneLine(title);
   const held =
     wanted === ""
       ? "A page needs a title."

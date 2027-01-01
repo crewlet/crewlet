@@ -3,8 +3,11 @@
 
 import { describe, expect, test } from "vitest";
 import {
+  createDesign,
   createFolder,
   createFromStarter,
+  createFromUpload,
+  createPage,
   createSheet,
   cropBody,
   editRemark,
@@ -13,6 +16,7 @@ import {
   linkWorkItem,
   moveFolder,
   openComment,
+  patchArtifact,
   removeFolder,
   removeRemark,
   renameFolder,
@@ -41,6 +45,25 @@ describe("linkWorkItem", () => {
   test("sends no after for an empty position", () => {
     expect(linkWorkItem("a1", "ENG-12", "").body).toEqual({ work_item: "ENG-12" });
   });
+});
+
+// A TITLE IS SENT AS ONE LINE, however it was typed: a field keeps a pasted tab, and the engine
+// takes no title that holds one.
+// Mutation: send the title of any of these writes as it was typed.
+test("every write of an artifact's title sends it as one line", () => {
+  const title = " Region\tQ3\u2028sales ";
+  const files = { upload: "u1", files: [], entry: "index.html" };
+  for (const write of [
+    createSheet({ title }),
+    createFromStarter({ kind: "doc", title }),
+    createDesign({ title, layout: { boards: [] } as never }),
+    createFromUpload({ kind: "dashboard", title, ...files }),
+    createPage({ title, capabilities: [], ...files }),
+    patchArtifact("a1", { title }),
+  ]) {
+    expect(write.body).toMatchObject({ title: "Region Q3 sales" });
+  }
+  expect(patchArtifact("a1", { icon: "chart" }).body).toEqual({ icon: "chart" });
 });
 
 describe("folders", () => {

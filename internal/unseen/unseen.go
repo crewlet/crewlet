@@ -1,5 +1,6 @@
 // Package unseen knows the signs that take no room where a text is shown, and is the one rule for
-// which of them a text needs.
+// which of them a text needs. It knows those that end a line too ([BreaksLine]), which no title and
+// no other line may hold.
 //
 // Such a sign parts a word that a person reads whole, and enough of them carry a message past
 // everybody's eyes to a program or a model that reads the text. Yet many a text needs one: a
@@ -47,6 +48,11 @@ func Is(c rune) bool {
 	return c >= 0xad && unicode.In(c, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) &&
 		!unicode.Is(unicode.Prepended_Concatenation_Mark, c)
 }
+
+// BreaksLine is whether c is what no line of a text holds: one of the signs that end it, or any other
+// control character. Whoever keeps a title refuses one that holds it, and whoever writes a name into
+// a line of their own has a blank in its place.
+func BreaksLine(c rune) bool { return unicode.In(c, unicode.Cc, unicode.Zl, unicode.Zp) }
 
 // Signs is what a text has of the signs that nobody sees.
 type Signs struct {

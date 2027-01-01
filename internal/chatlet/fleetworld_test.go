@@ -1546,7 +1546,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, n.standing(), in); err != nil {
 		return in, err
 	}
-	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, n.standing(), in); err != nil {
+	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, db, n.standing(), in); err != nil {
 		return in, err
 	}
 	which, _, _ := in.Case()

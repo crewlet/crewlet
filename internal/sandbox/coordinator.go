@@ -1164,8 +1164,8 @@ type Coordinator struct {
 	// id, retried on this node's timer until one lands or this node settles the
 	// run ([refirePublish]). Under mu.
 	republish map[string]*refirePublish
-	// parks is each turn's park the store has not answered, by turn id, made
-	// again until it does (parkowed.go). Under mu.
+	// parks is each park the store has not answered, by the job it parks its turn on,
+	// made again until it does (parkowed.go). Under mu.
 	parks map[string]*owedPark
 	// recounts is each seat's recount the store has not answered, made again
 	// until it does (recount.go). Under mu.
@@ -6356,7 +6356,9 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 // by then the run may be over and its row gone. A run still launching is ended as lost and
 // its messages are to be worked, so it marks none. WITHOUT ITS MARKS THE SEAT IS NOT
 // TAKEN: opened, its inbox would have the turn's work done a second time beside its run.
-// Asked again within [wakeMarksBudget] ([Coordinator.untilMarked]).
+// Asked again within [wakeMarksBudget] ([Coordinator.untilMarked]), EVERY MESSAGE EACH TIME:
+// what an earlier try found marked is not remembered, since a holder in between may have given
+// a run's messages back as it ended it, and each then needs a second mark.
 func (c *Coordinator) markWakes(ctx context.Context, handle string, runs []PendingRun) error {
 	parked := slices.DeleteFunc(slices.Clone(runs), func(run PendingRun) bool {
 		return len(run.ExecuteState) == 0 || len(run.WakeIDs) == 0

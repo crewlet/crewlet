@@ -218,7 +218,8 @@ function firstHeading(markdown: string): string {
 test("Publish writes the page as the person, filed where it was asked for", async () => {
   mount();
   await settle();
-  fireEvent.change(title(), { target: { value: "Postmortem template" } });
+  // A PASTED TAB IS A SPACE, since a title is one line.
+  fireEvent.change(title(), { target: { value: "Postmortem\ttemplate" } });
   await fill(body(), [{ text: "What happened", heading: 2 }, { text: "One line." }]);
   await settle();
   fireEvent.click(screen.getByRole("button", { name: "Publish" }));

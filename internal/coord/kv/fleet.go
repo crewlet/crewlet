@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -1033,71 +1034,64 @@ type ledgerRecord struct {
 	At     time.Time `json:"at"`
 }
 
-// Worked returns the subset of keys already recorded under scope.
-func (f *FleetStore) Worked(ctx context.Context, scope string, keys []string) (map[string]bool, error) {
-	out := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		if key == "" {
-			continue
-		}
-		_, err := f.get(ctx, f.ledger, ledgerKey(scope, key))
-		switch {
-		case err == nil:
-			out[key] = true
-		case errors.Is(err, jetstream.ErrKeyNotFound):
-			// Not worked. The ordinary answer.
-		default:
-			// RAISED though the caller fails open: running anyway is its
-			// decision, and its log line says why a turn ran twice.
-			return nil, unavailable("read the completion ledger", err)
-		}
+// recorded is what the ledger holds of keys under scope, by key. READ SIDE BY SIDE ([atOnce]):
+// a batch of messages is two or three keys for each, and one after another a few hundred reads
+// of a store that is slow, or behind a link, are past their caller's deadline. One unread fails
+// them all: RAISED though most callers fail open, since running anyway is their decision, and
+// their log line says why a turn ran twice.
+func (f *FleetStore) recorded(ctx context.Context, scope string, keys []string) (map[string]ledgerRecord, error) {
+	names := slices.Compact(slices.Sorted(slices.Values(keys)))
+	names = slices.DeleteFunc(names, func(key string) bool { return key == "" })
+	var mu sync.Mutex
+	out := make(map[string]ledgerRecord, len(names))
+	_, err := atOnce(ctx, names, readsAtOnce,
+		func(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
+			entry, err := f.get(ctx, f.ledger, ledgerKey(scope, key))
+			if err != nil {
+				return nil, err
+			}
+			// A RECORD THAT DOES NOT DECODE IS STILL WORKED, by nobody it names and at no instant
+			// anybody can state.
+			var record ledgerRecord
+			_ = json.Unmarshal(entry.Value(), &record)
+			mu.Lock()
+			defer mu.Unlock()
+			out[key] = record
+			return entry, nil
+		})
+	if err != nil {
+		return nil, unavailable("read the completion ledger", err)
 	}
 	return out, nil
+}
+
+// Worked returns the subset of keys already recorded under scope.
+func (f *FleetStore) Worked(ctx context.Context, scope string, keys []string) (map[string]bool, error) {
+	return workedAs(ctx, f, scope, keys, func(ledgerRecord) bool { return true })
 }
 
 // WorkedAt returns the keys already recorded under scope, each with the
 // instant its first record stated.
 func (f *FleetStore) WorkedAt(ctx context.Context, scope string, keys []string) (map[string]time.Time, error) {
-	out := make(map[string]time.Time, len(keys))
-	for _, key := range keys {
-		if key == "" {
-			continue
-		}
-		entry, err := f.get(ctx, f.ledger, ledgerKey(scope, key))
-		switch {
-		case err == nil:
-			// A RECORD THAT DOES NOT DECODE IS STILL WORKED, at no
-			// instant anybody can state.
-			var record ledgerRecord
-			_ = json.Unmarshal(entry.Value(), &record)
-			out[key] = record.At
-		case errors.Is(err, jetstream.ErrKeyNotFound):
-		default:
-			return nil, unavailable("read the completion ledger", err)
-		}
-	}
-	return out, nil
+	return workedAs(ctx, f, scope, keys, func(r ledgerRecord) time.Time { return r.At })
 }
 
 // WorkedBy returns the keys already recorded under scope, each with the detail
 // its first record stated.
 func (f *FleetStore) WorkedBy(ctx context.Context, scope string, keys []string) (map[string]string, error) {
-	out := make(map[string]string, len(keys))
-	for _, key := range keys {
-		if key == "" {
-			continue
-		}
-		entry, err := f.get(ctx, f.ledger, ledgerKey(scope, key))
-		switch {
-		case err == nil:
-			// A RECORD THAT DOES NOT DECODE IS STILL WORKED, by nobody it names.
-			var record ledgerRecord
-			_ = json.Unmarshal(entry.Value(), &record)
-			out[key] = record.Detail
-		case errors.Is(err, jetstream.ErrKeyNotFound):
-		default:
-			return nil, unavailable("read the completion ledger", err)
-		}
+	return workedAs(ctx, f, scope, keys, func(r ledgerRecord) string { return r.Detail })
+}
+
+// workedAs is [FleetStore.recorded] with of each record what says takes.
+func workedAs[T any](ctx context.Context, f *FleetStore, scope string, keys []string,
+	says func(ledgerRecord) T) (map[string]T, error) {
+	records, err := f.recorded(ctx, scope, keys)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]T, len(records))
+	for key, record := range records {
+		out[key] = says(record)
 	}
 	return out, nil
 }

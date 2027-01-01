@@ -70,7 +70,7 @@ func TestTheTurnsAskIsFencedAsItsTriggerIs(t *testing.T) {
 			prompts = notify.NewPrompts()
 		}
 		wakes["surface "+source] = wake{func(t *testing.T) *events.Event {
-			return s.wake(t, o, reg, said)
+			return s.wake(t, o, reg, said, anyName)
 		}, prompts, true}
 	}
 	for kind, w := range wakeTypes(o, reg, said) {
@@ -154,8 +154,8 @@ func TestAMergedAsksFenceNamesEveryWriterAtTheLeastTrust(t *testing.T) {
 			meta[notify.BodyAuthorField] = author
 			meta[notify.BodyAuthorKindField] = kind
 		}
-		wake := routedWake(worklet.Source, worklet.Prompt{}, string(worklet.ChangeComment), meta)
-		return func(t *testing.T) *events.Event { return wake(t, o, reg, said) }
+		wake := routedWake(worklet.Source, worklet.Prompt{}, string(worklet.ChangeComment), itsName, meta)
+		return func(t *testing.T) *events.Event { return wake(t, o, reg, said, anyName) }
 	}
 	burst := func(t *testing.T, wakes ...func(*testing.T) *events.Event) []*events.Event {
 		t.Helper()

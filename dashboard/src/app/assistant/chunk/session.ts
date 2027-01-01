@@ -80,6 +80,7 @@ import {
   RestError,
 } from "~/protocol/rest.ts";
 import { rereadViewer } from "~/lib/viewer.ts";
+import { oneLine } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { EVERY_QUESTION, session as floors, type SessionDomain } from "~/protocol/session.ts";
 import { writeFailed } from "~/protocol/writeOutcome.ts";
@@ -1599,16 +1600,17 @@ export function openFailure(err: unknown): { missing: boolean; sentence: string 
 }
 
 /**
- * Rename a conversation of the person's to the trimmed title; a title the
+ * Rename a conversation of the person's to the title, on one line; a title the
  * engine does not take rejects with its `RestError`, in its own words.
  */
 export async function renameConversation(id: string, title: string): Promise<string> {
+  const wanted = oneLine(title);
   const named = await call(
     "PATCH /assistant/conversations/{id}",
-    { ...versioned, title: title.trim() },
+    { ...versioned, title: wanted },
     { id, opKey: newActOpID() },
   );
-  const now = named.title ?? title.trim();
+  const now = named.title ?? wanted;
   dispatch({ type: "renamed", id, title: now });
   listMoved();
   tell({ kind: "moved", conversation: id });
