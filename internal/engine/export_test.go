@@ -123,8 +123,11 @@ func CodeReadingForTest(ctx context.Context, e *Engine) statelog.Reading {
 	return r
 }
 
-// KeepsStandInsForTest has b's node keep a lease for as long as [LiveForTest]
-// takes one.
+// StandInLeaseForTest is how long a case outside the package holds a lease that
+// nobody renews.
+const StandInLeaseForTest = standInLease
+
+// KeepsStandInsForTest has b's node keep a lease for as long as that.
 func KeepsStandInsForTest(b *config.Bootstrap) { keepsStandIns(b) }
 
 // LiveForTest has e's node stand live among its fleet's, holding roles, as a

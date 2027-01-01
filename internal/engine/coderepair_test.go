@@ -1,7 +1,6 @@
 package engine_test
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
+	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -22,6 +22,10 @@ import (
 // the alarm's reading is empty once the copy is whole, with a second asking
 // answered that none is damaged.
 //
+// The damage is to the README's blob, which nothing on the node reads by itself:
+// whatever met it would have the copy repaired before anybody asks. An indexed
+// web has every blob of its tip read, so this one is searched by grep.
+//
 // Mutation: fill nothing from the host in codeReading, and the alarm never
 // fires; register no answerer beside the host (buildGitletHost), and the asking
 // names the node as silent.
@@ -29,7 +33,8 @@ func TestADamagedCopyIsRepairedAtOneAskingOfTheEngine(t *testing.T) {
 	t.Parallel()
 	b := gitletNodeBootstrap(t, nil)
 	engine.KeepsStandInsForTest(b)
-	e, err := newGitletNode(t, b, gitCompany)
+	e, err := newGitletNode(t, b, strings.Replace(gitCompany, "owner: {seat: founder}\n",
+		"owner: {seat: founder}\n      search: grep\n", 1))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -54,12 +59,12 @@ func TestADamagedCopyIsRepairedAtOneAskingOfTheEngine(t *testing.T) {
 		t.Errorf("with nothing damaged the asking came to %+v (%v), want none and every node answered", got, err)
 	}
 
-	packs, err := filepath.Glob(filepath.Join(b.Gitlet.CacheDirFor(b.Store.Path), "repos", "*", "objects", "pack",
-		"pack-*.pack"))
-	if err != nil || len(packs) != 1 {
-		t.Fatalf("the node's copy of web holds packs %v (%v), want one", packs, err)
+	copies, err := filepath.Glob(filepath.Join(b.Gitlet.CacheDirFor(b.Store.Path), "repos", "*.git"))
+	if err != nil || len(copies) != 1 {
+		t.Fatalf("the node's copies of web are %v (%v), want one", copies, err)
 	}
-	flipLastByte(t, packs[0])
+	gittest.Damage(t, copies[0], gittest.EntryBytes,
+		strings.TrimSpace(founder.Git().Run(t, dir, "rev-parse", "HEAD:README.md")))
 	h, _ := e.GitletHost()
 	checked, err := h.StartVerify(t.Context(), "web", false, statelog.Position{})
 	if err != nil {
@@ -92,21 +97,5 @@ func TestADamagedCopyIsRepairedAtOneAskingOfTheEngine(t *testing.T) {
 	}
 	if got, err := e.RepairCode(t.Context()); err != nil || got.Copies != 0 || !got.Coverage.Complete {
 		t.Errorf("once it is whole another asking came to %+v (%v), want none damaged", got, err)
-	}
-}
-
-// flipLastByte damages the file at name: its last byte is another.
-func flipLastByte(t *testing.T, name string) {
-	t.Helper()
-	raw, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw[len(raw)-1] ^= 0xff
-	if err := os.Chmod(name, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(name, raw, 0o600); err != nil {
-		t.Fatal(err)
 	}
 }

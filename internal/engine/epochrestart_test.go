@@ -37,6 +37,7 @@ func (r *restartRig) boot(t *testing.T) *engine.Backends {
 	t.Helper()
 	b := bootstrap(t, func(b *config.Bootstrap) {
 		brokertest.StoreIn(&b.Stream, r.dir)
+		engine.KeepsStandInsForTest(b)
 	})
 	back, err := openBackends(t, b)
 	if err != nil {
@@ -50,7 +51,7 @@ func (r *restartRig) boot(t *testing.T) *engine.Backends {
 func (r *restartRig) claim(t *testing.T, back *engine.Backends, owner string) *coord.Lease {
 	t.Helper()
 	lease, refused, err := back.Coord.TryAcquire(t.Context(), r.seat,
-		coord.AcquireOptions{Owner: owner, TTL: time.Minute})
+		coord.AcquireOptions{Owner: owner, TTL: engine.StandInLeaseForTest})
 	if err != nil || lease == nil {
 		t.Fatalf("TryAcquire(%s) = %v, %q, %v", owner, lease, refused, err)
 	}
