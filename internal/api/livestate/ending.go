@@ -35,8 +35,9 @@ type SeatEnding struct {
 	At string `json:"at"`
 
 	// Stuck is that it can't be closed ([RunEnding.Stuck]), and HoldsInbox that the seat's
-	// messages wait for it. One that is stuck and doesn't hold them takes up a slot of the
-	// seat's. WHATEVER THE SEAT READS: another run that works, or asks, is said before this.
+	// messages all wait for it. One that is stuck and doesn't hold them takes up a slot of the
+	// seat's, or keeps those about its work. WHATEVER THE SEAT READS: another run that works,
+	// or asks, is said before this.
 	Stuck      bool `json:"stuck"`
 	HoldsInbox bool `json:"holds_inbox"`
 }

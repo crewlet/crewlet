@@ -239,7 +239,7 @@ test("a seat this tab just added has no state until it is placed", () => {
 });
 
 // A RUN THE ENGINE CAN'T CLOSE IS A PROBLEM of its seat's, whatever the seat reads: its messages wait for
-// it, one that asks a person taking no answer by message, or it takes up a slot and no more.
+// it, one that asks a person taking no answer by message, or it holds up a slot or those about its work.
 // Mutations: say it only on a seat stopped over it, or of a run that is only being closed; say that the
 // messages wait for each, or for none.
 test("a seat whose last run can't be closed names that problem, whatever else it reads", () => {
@@ -265,7 +265,7 @@ test("a seat whose last run can't be closed names that problem, whatever else it
     expect(problems.map((p) => [p.tag, p.sentence, p.tone])).toEqual([
       [
         "Run not closed",
-        "A finished run can't be closed yet and takes up one of its slots.",
+        "A finished run can't be closed yet and holds up a slot or messages about its work.",
         "warning",
       ],
     ]);

@@ -54,7 +54,7 @@ func (s endingSeries) stuck(now time.Time) bool {
 }
 
 // EndingStuck is a run whose ending this node can't finish. It takes up one of its seat's slots, or
-// keeps the seat's whole inbox waiting, or both.
+// keeps mail waiting: the seat's whole inbox ([EndingStuck.HoldsInbox]) or what is about its work.
 type EndingStuck struct {
 	TurnID string
 	Seat   string
@@ -137,8 +137,8 @@ func (c *Coordinator) endingTryEndsLocked(turnID string) {
 // a count of its own, since its first try may well finish what this node's couldn't.
 //
 // WHATEVER THE SEAT'S OTHER RUNS DO: whether the inbox waits goes with them, so it is said of each
-// run ([EndingStuck.HoldsInbox]) and never decides who is listed. One that takes neither a slot nor
-// the inbox, as a parked run whose keep is undecided, costs the seat nothing and isn't.
+// run ([EndingStuck.HoldsInbox]) and never decides who is listed. Only one that holds nothing up isn't:
+// it was parked on a person, so it takes no slot, and its conversation's next message starts a turn.
 func (c *Coordinator) EndingsStuck() []EndingStuck {
 	c.mu.Lock()
 	now := c.now()
@@ -153,7 +153,8 @@ func (c *Coordinator) EndingsStuck() []EndingStuck {
 		_, takes := c.heldRuns[turnID]
 		holding, limit := c.runs[r.handle].holding, c.capOf(r.handle)
 		fills := takes && holding >= limit && holding-slots[r.handle] < limit
-		if r.stuck.stuck(now) && (takes || r.stuck.owed) {
+		waits, keeps := c.waitingRuns[turnID]
+		if r.stuck.stuck(now) && (takes || r.stuck.owed || keeps && waits.holdsMail()) {
 			out = append(out, EndingStuck{TurnID: turnID, Seat: r.handle, Since: r.stuck.since,
 				Error: r.stuck.last, HoldsInbox: r.stuck.owed || fills})
 		}

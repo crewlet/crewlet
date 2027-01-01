@@ -8,8 +8,8 @@ import (
 
 // EndingsStuck is what a node says of the runs of seats it holds whose ending has failed at every
 // try for as long as internal/sandbox counts as stuck (its EndingStuckAfter): each takes up
-// one of its seat's slots or keeps its inbox waiting. Every data node raises `executor_ending_waits` off it, and every node's live state
-// says it of the seat.
+// one of its seat's slots or keeps mail waiting. Every data node raises `executor_ending_waits` off it,
+// and every node's live state says it of the seat.
 type EndingsStuck struct {
 	// Runs is how many there are; at least one wherever the row says any.
 	Runs int `json:"runs"`
@@ -31,8 +31,8 @@ type EndingsStuck struct {
 // some 330 agents one node is good for with its memory as it is set
 // (docs/getting-started/configuration.md), since a log or a store that doesn't answer keeps the
 // endings of ALL a node's seats at once. A turn's id takes 39 bytes in the row, so they take 14,976 of
-// its [MaxNodeStatusRowBytes]. A seat past them reads as if its run were closed, and its runs are in
-// the count all the same.
+// its [MaxNodeStatusRowBytes]. A seat past them reads as if its run were only being closed, and its
+// runs are in the count all the same.
 const MaxEndingsStuck = 384
 
 // MaxEndingErrorBytes bounds [EndingsStuck.Error] as stored: 512 bytes, a store's or a log's own

@@ -348,22 +348,111 @@ func TestAStuckRunStaysSaidAsItsSeatWorks(t *testing.T) {
 	})
 }
 
-// A RUN THAT TAKES NEITHER A SLOT NOR THE INBOX ISN'T SAID: it holds nothing up. A parked run is one,
-// whose keep the store leaves undecided.
+// A RUN THAT TAKES NO SLOT IS SAID WHILE MAIL WAITS FOR IT, and one that holds nothing up isn't: a
+// finishing run keeps its conversations alone, so with none it keeps nothing, and one parked on another
+// run or on its own calls keeps what is about its work too. Counted from a move of the run or from a
+// listing of its seat's alike.
 //
-// Mutation: say every run whose tries fail.
-func TestAStuckRunThatHoldsNothingUpIsNotSaid(t *testing.T) {
+// Mutations: say only a run that takes a slot, or every one whose tries fail; take a finishing run that
+// has no conversation for one that holds mail up, or a parked one for none; forget that it's finishing in
+// the move, or in the listing.
+func TestAStuckRunWithNoSlotIsSaidWhileMailWaitsForIt(t *testing.T) {
+	t.Parallel()
+	wait := &RunWait{Turn: "t2", Seat: "swe", Reason: "it pushes first"}
+	for name, tc := range map[string]struct {
+		waits        *RunWait // the run it's parked on; else it's finishing
+		conversation string
+		said         bool
+	}{
+		"finishing":                           {conversation: "chat:C1", said: true},
+		"finishing, of no conversation":       {},
+		"parked on a run":                     {waits: wait, conversation: "chat:C1", said: true},
+		"parked on a run, in no conversation": {waits: wait, said: true},
+	} {
+		moved := func(t *testing.T, rig *coordRig) {
+			t.Helper()
+			c, to := rig.coordinator, StatusFinishing
+			if tc.waits != nil {
+				to = StatusAwaiting
+			}
+			if err := enter(c, "t1", tc.conversation); err != nil {
+				t.Fatal(err)
+			}
+			land(c, c.writingCount(PendingRun{TurnID: "t1", AgentHandle: "swe", ConversationKey: tc.conversation,
+				WaitsFor: tc.waits}, StatusRunning, to))
+		}
+		listed := func(t *testing.T, rig *coordRig) {
+			t.Helper()
+			edit := func(run *PendingRun) { run.ConversationKey = tc.conversation }
+			if tc.waits == nil {
+				answeredAndFinishing(t, rig, Result{Text: "done"}, edit)
+			} else {
+				rig.launchWith("t1", edit)
+				rig.ask("t1", Ask{Question: RunWaitQuestion(wait.Reason), Wait: tc.waits})
+				rig.runner.Finish(Result{})
+				if err := rig.complete("t1"); err != nil {
+					t.Fatalf("the park's completion: %v", err)
+				}
+			}
+			rig.coordinator.syncSeat(t.Context(), "swe")
+		}
+		for how, counted := range map[string]func(*testing.T, *coordRig){"moved": moved, "listed": listed} {
+			t.Run(name+", "+how, func(t *testing.T) {
+				t.Parallel()
+				rig := newCoordRig(t)
+				counted(t, rig)
+				c := rig.coordinator
+				c.mu.Lock()
+				_, takes := c.heldRuns["t1"]
+				_, keeps := c.waitingRuns["t1"]
+				c.retries["t1"] = &answerRetry{handle: "swe",
+					stuck: endingSeries{since: rig.now.Add(-EndingStuckAfter), last: "undecided"}}
+				c.mu.Unlock()
+				if takes || !keeps {
+					t.Fatalf("premise: the run takes a slot %v and keeps its keys %v, want the second alone", takes, keeps)
+				}
+				if tc.said {
+					rig.saysStuck("its keys alone its own", "t1")
+				} else {
+					rig.saysStuck("nothing its own")
+				}
+			})
+		}
+	}
+}
+
+// A RUN THAT HAS FAILED FOR LESS THAN TEN MINUTES ISN'T ONE THAT CAN'T BE CLOSED: where it fills the cap,
+// the inbox would wait without the stuck one too, which isn't said to hold it. Once both are stuck, both do.
+//
+// Mutation: count the slot of every run whose tries fail.
+func TestAStuckRunDoesNotHoldTheInboxThatAFailingOneFills(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	rig.coordinator.mu.Lock()
-	rig.coordinator.retries["t1"] = &answerRetry{handle: "swe",
-		stuck: endingSeries{since: rig.now.Add(-EndingStuckAfter), last: "undecided"}}
-	rig.coordinator.mu.Unlock()
-	rig.saysStuck("neither its slot nor the inbox its own")
-	rig.coordinator.mu.Lock()
-	rig.coordinator.heldRuns["t1"] = heldRun{handle: "swe"}
-	rig.coordinator.mu.Unlock()
-	rig.saysStuck("its slot its own", "t1")
+	rig.withCap(1)
+	c := rig.coordinator
+	for _, turn := range []string{"t1", "t2"} {
+		rig.launchedBy(turn, "")
+	}
+	c.syncSeat(t.Context(), "swe")
+	fails := func(turn string, since time.Time) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.runs["swe"].holding != 2 {
+			t.Fatalf("premise: the seat counts %d runs, want 2", c.runs["swe"].holding)
+		}
+		c.retries[turn] = &answerRetry{handle: "swe", stuck: endingSeries{since: since, last: "refused"}}
+	}
+	fails("t1", rig.now.Add(-EndingStuckAfter))
+	fails("t2", rig.now.Add(-EndingStuckAfter+time.Second))
+	if got := rig.saysStuck("with the other failing for less", "t1")[0]; got.HoldsInbox {
+		t.Error("the inbox is said to wait for the stuck run, and waits for the other without it")
+	}
+	rig.now = rig.now.Add(time.Second)
+	for _, got := range rig.saysStuck("with both stuck", "t1", "t2") {
+		if !got.HoldsInbox {
+			t.Errorf("the inbox isn't said to wait for %s, and would be free without the two", got.TurnID)
+		}
+	}
 }
 
 // WHAT A TRY WAITS FOR ISN'T TIME IT FAILED, and while it waits nothing is said: here twenty minutes

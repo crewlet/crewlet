@@ -871,7 +871,7 @@ export interface BudgetMeter {
 }
 
 /** A run that is over and not closed yet, when its ending was decided, "" where nobody
- *  knows, whether it can't be closed, and whether the seat's messages wait for it then,
+ *  knows, whether it can't be closed, and whether all its messages wait for it then,
  *  whatever the seat reads. */
 export interface SeatEnding {
   turn_id: string;

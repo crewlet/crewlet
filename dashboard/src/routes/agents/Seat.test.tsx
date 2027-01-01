@@ -1360,7 +1360,7 @@ test("a run that can't be closed is said on the seat's page beside any state", a
   const slot = { ...ending, holds_inbox: false };
   for (const activity of ["idle", "working"]) {
     expect(await told({ activity, ending: slot })).toEqual([
-      "A finished run can't be closed yet and takes up one of its slots.",
+      "A finished run can't be closed yet and holds up a slot or messages about its work.",
     ]);
   }
   const closing = { ...slot, stuck: false };

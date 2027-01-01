@@ -841,8 +841,9 @@ describe("what a seat is doing", () => {
     expect(line([{ turn_id: "t-1", stage: "parked" }])).toBe("Finishing its last run");
     expect(line([{ turn_id: "t-2", stage: "parked" }])).toBe("Executing");
     expect(line([{ turn_id: "t-2", stage: "running" }])).toBe("Working");
-    // ONE THAT CAN'T BE CLOSED is no work: the seat works on another run.
-    expect(line([{ turn_id: "t-1", stage: "parked" }], true)).toBe("Executing");
+    // ONE THAT CAN'T BE CLOSED is no work: another run of the seat is, at it or being closed.
+    expect(line([{ turn_id: "t-1", stage: "parked" }], true)).toBe("Working");
+    expect(line([], true)).toBe("Working");
   });
 
   test("a seat with no handle prints none, rather than a bare @", () => {

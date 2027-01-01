@@ -380,7 +380,7 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ExecutorEndingsStuck: 1, ExecutorEndingStuckSeat: "swe",
 				ExecutorEndingStuckNode: "sat-1", ExecutorEndingStuckFor: 40 * time.Minute,
 				ExecutorEndingStuckError: "the executors' log did not answer"},
-			"1 finished run(s) can't be closed: each takes up a slot of its seat or holds up its messages (the longest: " +
+			"1 finished run(s) can't be closed: each takes up a slot of its seat or holds up messages (the longest: " +
 				"swe's, held by sat-1, for 40m; its last try: the executors' log did not answer)",
 		},
 		"a service objective burning its budget": {

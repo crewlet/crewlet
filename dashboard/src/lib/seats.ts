@@ -1563,7 +1563,7 @@ export function stoppedLine(row: AgentRow | null | undefined, nameOf: NameOf = A
 }
 
 /** What a run that can't be closed costs the seat, whatever else the seat reads: its
- *  messages, which wait for it, or a slot alone. Null where there is none. */
+ *  messages, which all wait for it, or a slot or those about its work. Null where there is none. */
 export function stuckEndingOf(
   row: AgentRow | null | undefined,
 ): { sentence: string; tone: "danger" | "warning" } | null {
@@ -1574,7 +1574,8 @@ export function stuckEndingOf(
         tone: "danger",
       }
     : {
-        sentence: "A finished run can't be closed yet and takes up one of its slots.",
+        sentence:
+          "A finished run can't be closed yet and holds up a slot or messages about its work.",
         tone: "warning",
       };
 }
@@ -1733,6 +1734,9 @@ export function stateLine(
       // A SEAT ON SEVERAL TURNS (`sandbox.max_concurrent_runs`) says so: the
       // line reads its first, and a list of running turns draws each.
       const more = turnsOf(row).length > 1 ? ` · ${turnsOf(row).length} turns` : "";
+      // ONE THAT CAN'T BE CLOSED may have left the parked turn that the row names first,
+      // and the work be another run's, at it or being closed: no more is known of it.
+      if (row?.ending?.stuck && turnOf(row)?.stage === "parked") return "Working";
       if (turnOf(row)?.stage === "parked") {
         const execute = PHASE_DOING.execute!;
         return (item ? `${execute.on} ${item}` : execute.alone) + more;

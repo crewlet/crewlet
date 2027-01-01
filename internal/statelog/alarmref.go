@@ -479,8 +479,9 @@ var alarmMeaning = map[Kind]string{
 		"again from its own attempts. A node that restarts says it again at " +
 		"the run's next failed attempt.",
 	KindExecutorEndingWaits: "A seat's run is over, and every try to close it has failed " +
-		"for ten minutes. Until it is closed it takes up the slot it ran in. Where that is the seat's " +
-		"last, or a step of the closing has to be tried again first, the seat's whole inbox waits, and the seat " +
+		"for ten minutes. Until it is closed it takes up a slot of the seat or keeps messages about its work " +
+		"waiting, or both. Where it takes the last slot, or a step of the closing has to be tried again first, " +
+		"the seat's whole inbox waits, and the seat " +
 		"reads as stopped with the reason `ending` unless other work of its goes on. A try counts for a minute " +
 		"at most, so time it waits beyond that, for the run's session to be saved or for a call it " +
 		"made, isn't counted, and one that ends in a wait, as for a silent host, is no failure. " +

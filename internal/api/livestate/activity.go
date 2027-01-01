@@ -136,12 +136,15 @@ func (s *LiveState) stateOf(agentID string, agent *agentLive) seatState {
 	if ending != nil {
 		st.ending = *ending
 	}
-	st.activity, st.reason = s.activityOf(agentID, agent, ending != nil && !ending.Stuck)
+	// THE ROW NAMES ONE, so every one is asked: one that can't be closed mustn't hide another's closing.
+	closing := ending != nil && slices.ContainsFunc(s.endingsHeldBy(agentID),
+		func(rec ExecutorRecord) bool { return !rec.Ending.Stuck })
+	st.activity, st.reason = s.activityOf(agentID, agent, closing)
 	return st
 }
 
 // activityOf is stateOf's word and reason; closing is whether a run of the seat's is
-// being closed, and none of them stuck.
+// being closed, and isn't stuck, whatever another is.
 //
 // Called under s.mu.
 func (s *LiveState) activityOf(agentID string, agent *agentLive, closing bool) (Activity, StoppedReason) {

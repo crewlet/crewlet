@@ -130,9 +130,12 @@ func TestTheRowNamesTheRunThatCannotBeClosed(t *testing.T) {
 		want    string
 	}{
 		"one stuck, decided last": {runs(decided("tn-1", time.Hour, false), decided("tn-2", time.Minute, true)), "tn-2"},
-		"one holds the inbox":     {runs(takesASlot(decided("tn-1", time.Hour, true)), decided("tn-2", time.Minute, true)), "tn-2"},
-		"both stuck":              {runs(decided("tn-1", time.Minute, true), decided("tn-2", time.Hour, true)), "tn-2"},
-		"none stuck":              {runs(decided("tn-1", time.Minute, false), decided("tn-2", time.Hour, false)), "tn-2"},
+		"one holds the inbox": {runs(takesASlot(decided("tn-1", time.Hour, true)),
+			decided("tn-2", time.Minute, true)), "tn-2"},
+		"one takes up a slot": {runs(decided("tn-1", time.Hour, false),
+			takesASlot(decided("tn-2", time.Minute, true))), "tn-2"},
+		"both stuck": {runs(decided("tn-1", time.Minute, true), decided("tn-2", time.Hour, true)), "tn-2"},
+		"none stuck": {runs(decided("tn-1", time.Minute, false), decided("tn-2", time.Hour, false)), "tn-2"},
 	} {
 		s := sandboxState(t)
 		s.SetPlacement(map[string]bool{"Coder": true})
@@ -144,13 +147,14 @@ func TestTheRowNamesTheRunThatCannotBeClosed(t *testing.T) {
 }
 
 // A RUN THAT CAN'T BE CLOSED STOPS THE SEAT WHOSE INBOX WAITS FOR IT, with the reason `ending`, and no
-// other: one that reads its messages reads as it would without the run. Every other stop of the seat's is said before it; and a seat whose other run goes on
-// works, one whose other run asks needs somebody. ITS ROW SAYS SO WHATEVER THE SEAT READS, since its
+// other: one that reads its messages reads as it would without the run. Every other stop of the seat's is
+// said before it; and a seat whose other run goes on, or is being closed, works, one whose other run asks
+// needs somebody. ITS ROW SAYS SO WHATEVER THE SEAT READS, since its
 // messages wait all the same.
 //
-// Mutations: read a stuck ending as work; stop a seat whose inbox is free over it; rank it before a
-// pause; before the seat's other runs; say on the row that it can't be closed only where the seat is
-// stopped over it, or that the messages wait wherever it can't be.
+// Mutations: read a stuck ending as work; let it hide that another run is being closed; stop a seat whose
+// inbox is free over it; rank it before a pause; before the seat's other runs; say on the row that it can't
+// be closed only where the seat is stopped over it, or that the messages wait wherever it can't be.
 func TestARunThatCannotBeClosedStopsItsSeat(t *testing.T) {
 	t.Parallel()
 	stuck := closing("tn-1", "Coder", livestate.ExecutorAwaiting, true)
@@ -172,10 +176,11 @@ func TestARunThatCannotBeClosedStopsItsSeat(t *testing.T) {
 		activity       livestate.Activity
 		reason         livestate.StoppedReason
 	}{
-		"alone":                {records: runs(stuck), activity: stopped, reason: livestate.StoppedEnding},
-		"its row says it runs": {records: runs(undecided), activity: stopped, reason: livestate.StoppedEnding},
-		"beside one being closed": {records: runs(stuck, closes("tn-0")), activity: stopped,
-			reason: livestate.StoppedEnding},
+		"alone":                   {records: runs(stuck), activity: stopped, reason: livestate.StoppedEnding},
+		"its row says it runs":    {records: runs(undecided), activity: stopped, reason: livestate.StoppedEnding},
+		"beside one being closed": {records: runs(stuck, closes("tn-0")), activity: livestate.ActivityWorking},
+		"a slot to spare, one being closed": {records: runs(takesASlot(closing("tn-1", "Coder", "resumed", true)),
+			closes("tn-0")), slot: true, activity: livestate.ActivityWorking},
 		"on a paused seat": {records: runs(stuck), paused: true, activity: stopped, reason: livestate.StoppedPaused},
 		"on a seat no node holds": {records: runs(stuck), unheld: true, activity: stopped,
 			reason: livestate.StoppedUnplaced},

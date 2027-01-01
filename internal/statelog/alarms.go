@@ -3275,10 +3275,10 @@ var table = []rule{
 		// that answers again ends it without a person.
 		kind:  KindExecutorEndingWaits,
 		title: "An agent's finished run can't be closed",
-		person: "Each finished run that can't be closed takes up a slot of its agent or keeps its messages waiting. " +
+		person: "Each finished run that can't be closed takes up a slot of its agent or keeps messages waiting. " +
 			"Follow the steps in its details.",
 		fires: func(r Reading) (string, bool) {
-			return fmt.Sprintf("%d finished run(s) can't be closed: each takes up a slot of its seat or holds up its messages "+
+			return fmt.Sprintf("%d finished run(s) can't be closed: each takes up a slot of its seat or holds up messages "+
 					"(the longest: %s's, held by %s, for %s; its last try: %s)",
 					r.ExecutorEndingsStuck, r.ExecutorEndingStuckSeat, r.ExecutorEndingStuckNode,
 					spoken(r.ExecutorEndingStuckFor), r.ExecutorEndingStuckError),
