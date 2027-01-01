@@ -743,9 +743,9 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 	written := &turnctx.Written{}
 	written.Add(workletTask)
 	deadline := time.Date(2026, 9, 1, 9, 30, 0, 0, time.UTC)
-	if resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
+	if resumable, _, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: written, ask: "the ask", deadline: fleettime.StoredDeadline(deadline),
-	}, segmentCharge{}); err != nil || !resumable {
+	}, segmentCharge{}, nil); err != nil || !resumable {
 		t.Fatalf("persistSuspension = %v, %v; want the run recorded", resumable, err)
 	}
 	state, ok, err := execstate.Decode(rig.row(t, "run-code").ExecuteState)

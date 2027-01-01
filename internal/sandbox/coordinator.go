@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/seat"
 )
 
 // ErrResumeUnavailable reports that this node cannot resume the run a
@@ -529,6 +530,15 @@ type CoordinatorOptions struct {
 	// error keeps the ending for retry. Nil closes nothing.
 	CloseStopped func(ctx context.Context, run PendingRun, calls RunCalls) (executorkeep.Ending, error)
 
+	// WakesWorked records the messages that started run's turn
+	// ([PendingRun.WakeIDs]) as worked, where they are not yet: asked by
+	// [Coordinator.RecoverSeat] of every run with a parked turn, whose park may have
+	// landed with nobody left to say so, and by an ending whose late park's frame still
+	// owes them ([Coordinator.markSettling]). An error keeps the seat from being taken,
+	// or the record from being deleted.
+	// Nil records nothing.
+	WakesWorked func(ctx context.Context, run PendingRun) error
+
 	// TurnLost is handed every run whose decided ending is a LOSS
 	// ([PendingRun.lost]), to record how the parked turn ended
 	// ([Coordinator.publishEnd], [RunCalls]). THE ONE TERMINAL OF A PARKED TURN
@@ -918,6 +928,15 @@ type Coordinator struct {
 	waitedFor func(ctx context.Context, run PendingRun) (types.RunWaited, bool)
 	// unresumable is [CoordinatorOptions.Unresumable].
 	unresumable func(ctx context.Context, run PendingRun) (*Unresumable, error)
+	// wakesWorked is [CoordinatorOptions.WakesWorked].
+	wakesWorked func(ctx context.Context, run PendingRun) error
+	// marksQuietUntil is until when no takeover tries to mark messages
+	// ([Coordinator.untilMarked]). Guarded by mu.
+	marksQuietUntil time.Time
+	// marksFailed is how often in a row each seat's takeover gave its marks up, and
+	// marksPutOff when each was last refused for another's ([Coordinator.marksWait]).
+	marksFailed map[string]int
+	marksPutOff map[string]time.Time
 	// closeStopped is [CoordinatorOptions.CloseStopped].
 	closeStopped func(ctx context.Context, run PendingRun, calls RunCalls) (executorkeep.Ending, error)
 	// turnLost is [CoordinatorOptions.TurnLost].
@@ -1343,6 +1362,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		stopped:            opts.Stopped,
 		parked:             opts.Parked,
 		waitedFor:          opts.WaitedFor,
+		wakesWorked:        opts.WakesWorked,
 		closeStopped:       opts.CloseStopped,
 		turnLost:           opts.TurnLost,
 		steersEnded:        opts.SteersEnded,
@@ -1403,6 +1423,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		waitingRuns:  map[string]heldRun{},
 		freed:        map[string][]freedKey{},
 		asideFull:    map[string]bool{},
+		marksFailed:  map[string]int{},
+		marksPutOff:  map[string]time.Time{},
 		moves:        map[string]uint64{},
 		attempts:     map[answerKey]map[string]answerBudget{},
 		retries:      map[string]*answerRetry{},
@@ -5808,6 +5830,10 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			c.nameDeletedInFlight(ctx, run)
 			named = true
 		}
+		if err := c.markSettling(ctx, run); err != nil {
+			return fmt.Errorf("sandbox: ending run %s, whose turn's messages could not be marked as "+
+				"worked: %w", run.TurnID, err)
+		}
 		settled, deleted, err := c.deleteRecord(ctx, run, counted)
 		switch {
 		case err == nil:
@@ -6292,6 +6318,9 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 	if err != nil {
 		return fmt.Errorf("sandbox: recovering %s: %w", handle, err)
 	}
+	if err := c.markWakes(ctx, handle, active); err != nil {
+		return err
+	}
 	takeovers = c.takingOver(ctx, handle, active)
 	if len(active) == 0 {
 		return nil
@@ -6304,6 +6333,111 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 		"parked", tally.parked, "abandoned", tally.abandoned, "finished", tally.finished,
 		"finishing", tally.finishing, "keeping", tally.keeping, "revived", tally.revived, "owed", len(tally.owed), "held", len(tally.held), "active", len(active))
 	return nil
+}
+
+// markWakes has the messages that started each parked turn among runs marked worked
+// ([CoordinatorOptions.WakesWorked]), BEFORE the seat's inbox opens or any run of it is
+// resumed: one comes back to this holder where its last went before acknowledging it, and
+// by then the run may be over and its row gone. A run still launching is ended as lost and
+// its messages are to be worked, so it marks none. WITHOUT ITS MARKS THE SEAT IS NOT
+// TAKEN: opened, its inbox would have the turn's work done a second time beside its run.
+// Asked again within [wakeMarksBudget] ([Coordinator.untilMarked]).
+func (c *Coordinator) markWakes(ctx context.Context, handle string, runs []PendingRun) error {
+	parked := slices.DeleteFunc(slices.Clone(runs), func(run PendingRun) bool {
+		return len(run.ExecuteState) == 0 || len(run.WakeIDs) == 0
+	})
+	if c.wakesWorked == nil || len(parked) == 0 {
+		return nil
+	}
+	return c.untilMarked(ctx, handle, func(ctx context.Context) error {
+		for _, run := range parked {
+			if err := c.wakesWorked(ctx, run); err != nil {
+				return fmt.Errorf("sandbox: recovering %s: the messages that started the parked run %s could "+
+					"not be marked as worked, so its inbox stays shut: %w", handle, run.TurnID, err)
+			}
+		}
+		return nil
+	})
+}
+
+// wakeMarksBudget is how long one seat's takeover goes on asking a silent completion ledger
+// for its marks, and wakeMarksQuiet how long no other takeover of this node asks once one
+// gave up. A node takes its seats one after the other, so every second here is one the next
+// seat waits, whatever it needs. TEN SECONDS outlast one read a silent store answers with its
+// request term's end (five) and a try after it, which a passing silence needs; THIRTY keep a
+// longer one to a quarter of a node's time, and end before a refused seat's own backoff does
+// ([seat.AcquireBackoff], 45 s).
+const (
+	wakeMarksBudget = 10 * time.Second
+	wakeMarksQuiet  = 30 * time.Second
+)
+
+// untilMarked has mark tried until it answers nil, waiting one second and then twice as
+// long each time, within [wakeMarksBudget]. FOR SILENCE ALONE: what the ledger answers
+// otherwise is this seat's own, which no later try changes and no other seat waits out.
+func (c *Coordinator) untilMarked(ctx context.Context, handle string, mark func(context.Context) error) error {
+	if why := c.marksWait(handle); why != "" {
+		return fmt.Errorf("sandbox: recovering %s: %s: %w", handle, why, seat.ErrPutOff)
+	}
+	within, done := context.WithTimeout(ctx, wakeMarksBudget)
+	defer done()
+	for wait := time.Second; ; wait *= 2 {
+		err := mark(within)
+		if err == nil || ctx.Err() != nil || within.Err() == nil && !errors.Is(err, coord.ErrUnavailable) {
+			if ctx.Err() == nil {
+				c.mu.Lock()
+				delete(c.marksFailed, handle)
+				delete(c.marksPutOff, handle)
+				c.mu.Unlock()
+			}
+			return err
+		}
+		pause := time.NewTimer(wait)
+		select {
+		case <-pause.C:
+			continue
+		case <-within.Done():
+			pause.Stop()
+		}
+		if ctx.Err() == nil {
+			c.mu.Lock()
+			c.marksQuietUntil = c.now().Add(wakeMarksQuiet)
+			c.marksFailed[handle]++
+			delete(c.marksPutOff, handle)
+			c.mu.Unlock()
+			log.WarnContext(ctx, "sandbox_seat_marks_unanswered", "agent", handle, "error", err.Error(),
+				"again_in", wakeMarksQuiet.String(), "detail", "the completion ledger did not answer, so this "+
+					"node takes no seat with a parked run until it is asked again; seats with none are taken")
+		}
+		return err
+	}
+}
+
+// marksWait is why handle's takeover does not ask for its marks now, "" where it does: the
+// ledger was silent a moment ago, or IT GAVE UP TWICE RUNNING WHILE ANOTHER SEAT WAITS that
+// gave up less often. The refused seats come back in one pass, the same one first each time, so one whose
+// marks alone never come would else keep every other away for good. Once is no sign of
+// that: a silence just over meets the first seat to ask. Waiting is a seat refused within
+// the last two [seat.AcquireBackoff]s, by when one that still comes here has come again.
+func (c *Coordinator) marksWait(handle string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now, why := c.now(), ""
+	maps.DeleteFunc(c.marksPutOff, func(_ string, at time.Time) bool { return now.Sub(at) > 2*seat.AcquireBackoff })
+	switch {
+	case now.Before(c.marksQuietUntil):
+		why = "the completion ledger did not answer another seat's takeover a moment ago, and is not asked again yet"
+	case c.marksFailed[handle] > 1:
+		for other := range c.marksPutOff {
+			if other != handle && c.marksFailed[other] < c.marksFailed[handle] {
+				why = "the completion ledger did not answer its last takeovers, so a seat that gave up less often asks first"
+			}
+		}
+	}
+	if why != "" {
+		c.marksPutOff[handle] = now
+	}
+	return why
 }
 
 // recovery counts what a seat's recovery pass found, for its one log line:
