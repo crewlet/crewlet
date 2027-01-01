@@ -1327,7 +1327,7 @@ func rowsAreLeft(t *testing.T) {
 		w.fails("b stands at %+v, want it stopped at 3 in generation 0", at)
 	}
 	said := b.asksUnflagged()
-	b.says(said, "`crewlet retention readmit b -confirm b -force`", "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else")
+	b.says(said, "`crewlet retention readmit b -confirm b -force`", "An empty node can't follow a log without its beginning. Keep a copy of this node's database and of the `-wal` file beside it before anything else")
 	if strings.Contains(said, "start a data node under another id") || strings.Contains(said, "force flag") {
 		w.fails("b is told %q, want no way named that leads nowhere", said)
 	}
@@ -1491,7 +1491,7 @@ func TestTheFlagIsNamedForAnEvictedNodeWhereItGoesOn(t *testing.T) {
 				w.fails("the answer names the force flag for b's rows: %v, and it takes them on: %v, want both %v\nfirst %s\nthen %s", named, done,
 					!c.replaced, said, after)
 			}
-			const keeps = "Keep a copy of this node's database before anything else"
+			const keeps = "Keep a copy of this node's database and of the `-wal` file beside it before anything else"
 			if c.replaced && (!strings.Contains(said, keeps) || !strings.Contains(after, keeps) ||
 				strings.Contains(after, "start a data node under another id")) {
 				w.fails("nobody can go on with b's rows, and it's told %q, and with the flags %q", said, after)

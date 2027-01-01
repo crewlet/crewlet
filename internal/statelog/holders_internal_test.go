@@ -307,7 +307,7 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 			"The register shows no such node. If there's none, the force flag takes them on all the same"},
 		"nor does the flag": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.Elsewhere = 4, []ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-c"}}
-		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"},
+		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database and of the `-wal` file beside it before anything else"},
 		"one that is evicted too can't": {func(in *ReanchorInputs) {
 			in.Peers = []PeerStanding{out(peer("node-b", true, false, true)), out(peer("node-c", true, false, false)), peer("node-d", false, true, false)}
 		}, `start "node-d" and readmit it there FIRST (`},
@@ -316,7 +316,7 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		}, "The register shows no such node. If there's none, start a data node under another id"},
 		"the flag wouldn't go through on this log": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.LastSeq, in.ReadBefore = 4, 20, &HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 12}
-		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"},
+		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database and of the `-wal` file beside it before anything else"},
 		"its readmission takes the flag": {func(in *ReanchorInputs) {
 			in.Peers, in.Readmits = []PeerStanding{peer("node-c", false, true, true)}, map[string]error{"node-a": back}
 		}, "readmit it FIRST on \"node-c\" (`crewlet retention readmit node-a -confirm node-a -force`), and ask here again"},

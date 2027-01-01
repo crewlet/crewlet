@@ -283,7 +283,7 @@ func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
 				"it, or ask here again once this node has. Where no such node is left, "+
 				"evict those that are gone for good and re-anchor the log here first. The log then goes on without what "+
 				"only %[2]s's rows hold of that generation, and no readmission takes %[2]s back with them while this node counts: keep a copy of its "+
-				"replicated database before", e.Log, e.Node),
+				"replicated database and of the `-wal` file beside it before", e.Log, e.Node),
 		}
 	}
 	if errors.Is(e.Err, statelog.ErrNoPlace) {
