@@ -2473,14 +2473,14 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 			}
 		}
 	}
-	adopt := []string{"adopts a snapshot", "evicts that peer", "re-anchors this stream"}
+	adopt := []string{"adopts a snapshot", "If none comes, ask `crewlet retention reanchor -stream " + probeStream + "` here before you evict any node"}
 	nothingToAdopt := []string{"only nodes the fleet has evicted", "re-anchors this stream"}
 	nobody := func(string) bool { return false }
 
 	t.Run("a live peer's record is adopted from", func(t *testing.T) {
 		t.Parallel()
 		h := passedBy(t, "node-peer", nobody)
-		says(t, h.runner.StreamIdentity(), append(adopt, "node-peer"), []string{"re-runs"})
+		says(t, h.runner.StreamIdentity(), append(adopt, "node-peer"), []string{"re-runs", "retention evict"})
 	})
 
 	t.Run("an evicted node's record is re-anchored past", func(t *testing.T) {
