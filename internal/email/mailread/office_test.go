@@ -309,6 +309,8 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 			item(1, 0, "x") + item(2, 0, "x") + item(2, 0, "x") + item(1, 0, "x"), "1. x\n5. x\n6. x\n7. x"},
 		"one with a level of its own": {one(steps) + own + `<w:num w:numId="2"><w:abstractNumId w:val="7"/><w:lvlOverride w:ilvl="0">` + level(0, "decimal", "No. %1", "") + `</w:lvlOverride></w:num>`,
 			item(1, 0, "x") + item(2, 0, "x"), "1. x\nNo. 2 x"},
+		"a box on an item": {one(steps) + own, strings.Replace(items(0, 0), `</w:r></w:p>`,
+			`</w:r><w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>y</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>`, 1), "1. x\ny\n\n2. x"},
 		"a list that is not there": {one(steps) + own, item(9, 0, "x") + item(0, 0, "x"), "- x\nx"},
 	} {
 		t.Run(name, func(t *testing.T) {

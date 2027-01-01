@@ -172,6 +172,19 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		return turned(`<w:p/>`, chart(`<c:style val="`+number+`"/>`, titled("FFFFFF", ""), "", ""))
 	}
 
+	// turning is a word by what the styles of its paragraph and of its letters say, what it says itself,
+	// and what its letter says of all words.
+	turning := func(paragraph, letters, own, all string) string {
+		return word(`<w:p><w:pPr><w:pStyle w:val="P"/></w:pPr><w:r><w:rPr><w:rStyle w:val="C"/>`+own+`</w:rPr><w:t>SECRET</w:t></w:r></w:p>`,
+			`<w:docDefaults><w:rPrDefault><w:rPr>`+all+`</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:styleId="P"><w:rPr>`+paragraph+`</w:rPr></w:style>`+
+				`<w:style w:type="character" w:styleId="C"><w:rPr>`+letters+`</w:rPr></w:style>`)
+	}
+	onLine := func(line, letters string) string { // white letters in a box of glass, on a line of letters that look so
+		one := strings.Replace(boxed(`<a:noFill/>`), `<w:r><w:drawing>`, `<w:r><w:rPr>`+line+`</w:rPr><w:drawing>`, 1)
+		return word(strings.Replace(one, `<w:color `, letters+`<w:color `, 1), "")
+	}
+	const ink, shadow, noShadow, shown, notShown = `<w:color w:val="FFFFFF"/>`, `<w:shadow/>`, `<w:shadow w:val="0"/>`, `<w:vanish w:val="0"/>`, `<w:vanish/>`
+
 	for name, c := range map[string]struct {
 		file         string
 		hides, shows string
@@ -250,6 +263,14 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one with an even edge":                  {"a.docx", word(run(`<w14:props3d><w14:bevelT w14:w="0" w14:h="0"/></w14:props3d><w:color w:val="FFFFFF"/>`), ""), word(run(`<w14:props3d w14:contourW="12700"/><w:color w:val="FFFFFF"/>`), ""), same},
 		"one of a dull stuff":                    {"a.docx", word(run(`<w14:props3d w14:prstMaterial="matte"/><w:color w:val="FFFFFF"/>`), ""), word(run(`<w14:props3d w14:prstMaterial="metal"/><w:color w:val="FFFFFF"/>`), ""), same},
 		"one that is raised":                     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:emboss w:val="0"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:emboss/>`), ""), same},
+		"one without color in relief":            {"a.docx", word(run(`<w14:textFill><w14:noFill/></w14:textFill>`), ""), word(run(`<w14:textFill><w14:noFill/></w14:textFill><w:imprint/>`), ""), clear},
+		"one that turns its shadow off":          {"a.docx", turning(shadow, "", noShadow+ink, ""), turning(shadow, "", `<w:emboss w:val="0"/>`+ink, ""), same},
+		"one whose two styles have a shadow":     {"a.docx", turning(shadow, shadow, ink, ""), turning(shadow, noShadow, ink, ""), same},
+		"one that makes its letters flat":        {"a.docx", turning(`<w14:props3d w14:contourW="12700"/>`, "", `<w14:props3d/>`+ink, ""), turning(`<w14:props3d w14:contourW="12700"/>`, "", ink, ""), same},
+		"one in a box on a line with a shadow":   {"a.docx", onLine(shadow, ""), onLine("", shadow), same},
+		"a word that only one style hides":       {"a.docx", turning(notShown, shown, "", ""), turning(notShown, notShown, "", ""), none},
+		"one that two styles show":               {"a.docx", turning(shown, shown, "", notShown), turning(shown, "", "", notShown), none},
+		"one in a box on a line that is hidden":  {"a.docx", onLine(notShown, shown+shadow), onLine("", shown+shadow), none},
 		"a white word on a color nobody sees":    {"a.docx", wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape w:val="0"/>`)), wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), same},
 		"one in a tint of black":                 {"a.docx", tinted(`<w:color w:val="112233" w:themeColor="text1" w:themeTint="0D"/>`), tinted(`<w:color w:val="112233" w:themeColor="text1" w:themeTint="80"/>`), same},
 		"one in a shade of white":                {"a.docx", tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeShade="F2"/>`), tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeShade="80"/>`), same},
@@ -272,6 +293,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one whose style goes to the left":       {"a.docx", word(run(`<w:rStyle w:val="a"/><w:sz w:val="2"/><w:szCs w:val="24"/>`), `<w:style w:styleId="a"><w:rPr><w:rtl/></w:rPr></w:style>`), word(run(`<w:rStyle w:val="a"/><w:rtl/>`), `<w:style w:styleId="a"><w:rPr><w:sz w:val="2"/><w:szCs w:val="24"/></w:rPr></w:style>`), tiny},
 		"one that goes to the left":              {"a.docx", word(run(`<w:rtl/><w:sz w:val="24"/><w:szCs w:val="2"/>`), ""), word(run(`<w:rtl/><w:sz w:val="2"/><w:szCs w:val="24"/>`), ""), tiny},
 		"one that is narrow in percent":          {"a.docx", word(run(`<w:w w:val="1%"/>`), ""), word(run(`<w:w w:val="80%"/>`), ""), tiny},
+		"a narrow word of a usual size":          {"a.docx", word(run(`<w:w w:val="1"/><w:sz w:val="24"/>`), ""), turning(`<w:w w:val="1"/>`, "", `<w:w w:val="100"/>`, ""), tiny},
 		"a narrow word":                          {"a.docx", word(run(`<w:w w:val="1"/>`), ""), word(run(`<w:w w:val="80"/>`), ""), tiny},
 		"a paragraph off the page":               {"a.docx", word(`<w:p><w:pPr><w:ind w:left="-20000"/></w:pPr>`+run("")[5:], ""), word(`<w:p><w:pPr><w:ind w:left="720"/></w:pPr>`+run("")[5:], ""), off},
 		"a deleted word":                         {"a.docx", word(`<w:p><w:del><w:r><w:delText>SECRET</w:delText></w:r></w:del></w:p>`, ""), word(`<w:p><w:ins><w:r><w:t>SECRET</w:t></w:r></w:ins></w:p>`, ""), gone},

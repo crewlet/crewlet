@@ -482,11 +482,11 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
 		case "w:pStyle":
 			*l = w.around.with(w.styles[value])
 		case "w:rStyle":
-			*l = l.with(w.styles[value])
+			*l = w.inStyle(*l, w.styles[value])
 		case "w:tblStyle":
 			*l = l.with(officeLook{behind: w.styles[value].behind})
-		case "w:vanish":
-			own.hidden = new(isOn(value))
+		case "w:vanish", "w:shadow", "w:emboss", "w:imprint":
+			own.switches[wordSwitches[e.name]] = new(isOn(value))
 		case "w:hidden": // a row
 			if isOn(value) {
 				own.way = SignNotShown
@@ -523,18 +523,13 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
 			own.lights[outerShadow] = w.cast(e)
 		case "w14:glow":
 			own.lights[glowAround] = w.cast(e)
-		case "w:shadow", "w:emboss", "w:imprint":
-			if isOn(value) {
-				own.lights[otherLight] = &pattern
-			}
 		case "w14:props3d":
+			own.lights[otherLight] = &color{}
 			if w.isBody(e) {
 				own.lights[otherLight] = &pattern
 			}
 		case "w:w": // how wide its letters are
-			if e.share("val", 100, 1) <= 0.1 {
-				own.size = new(0.0)
-			}
+			own.thin = new(e.share("val", 100, 1) <= 0.1)
 		case "w:spacing", "w:trHeight": // lines and rows, which cut off what is higher where theirs is exact
 			if e.attr("lineRule")+e.attr("hRule") == "exact" && e.number("line", e.number("val", 240)) <= tinyPoints*20 {
 				own.way = SignNoRoom
@@ -558,6 +553,23 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
 	})
 	own.shade = cmp.Or(marker, own.shade)
 	*l = l.with(own)
+}
+
+// wordSwitches are the switches of Word by the elements that turn them.
+var wordSwitches = map[string]int{"w:vanish": vanished, "w:shadow": shadowed, "w:emboss": raised, "w:imprint": sunk}
+
+// inStyle is the look l of a paragraph for letters in it that have a style of their own. What that
+// turns otherwise than the letter as a whole is turned once more: of two styles that both turn a switch
+// on, the second turns it off (section 17.7.3 of the format, and Microsoft's notes on it).
+func (w *officeText) inStyle(l, style officeLook) officeLook {
+	next := l.with(style)
+	for i, turned := range style.switches {
+		if turned != nil {
+			isOther := *turned != isTrue(w.first.switches[i])
+			next.switches[i] = new(isTrue(l.switches[i]) != isOther)
+		}
+	}
+	return next
 }
 
 // shading is what a shading of Word lays behind a text: a color, or a clear one where it takes away
