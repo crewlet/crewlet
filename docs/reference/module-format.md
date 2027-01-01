@@ -4,7 +4,7 @@ Every key of a module's file, `module.yaml`: what it holds, and what it is held 
 
 This is version 1 of the format. The engine reads the whole file when a module is packed, installed or loaded, and refuses one with anything wrong in it. It names each problem with its line, and a key it doesn't know is a problem.
 
-**Every version [Crewlet's store](https://github.com/crewlet/integrations/tree/main/store) lists is held to each change of the engine**: before the change is merged, its checks read the version and compile its program. No release of Crewlet reads modules yet, so the format can still change on purpose. A version that both engines read is then listed first, and the old one leaves the list.
+**Every version [Crewlet Hub](https://hub.crewlet.com) lists is held to each change of the engine**: before the change is merged, its checks read the version and compile its program. No release of Crewlet reads modules yet, so the format can still change on purpose. A version that both engines read is then listed first, and the old one leaves the list.
 
 ## How the file is written
 
