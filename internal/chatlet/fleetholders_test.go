@@ -3,6 +3,7 @@ package chatlet_test
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand"
@@ -426,40 +427,50 @@ func (n *fleetNode) forcing(in statelog.ReanchorInputs) error {
 	return forcing
 }
 
-// toldBeforehand fails where n's operator isn't told what the verb says to these facts: what they're asked for the force flag over, or
-// that no flag helps. AND WHERE THE FLAG GOES PAST A NODE THAT NOTHING OF IT NAMES, by the plan it leads to.
+// toldBeforehand fails where n's operator isn't told beforehand of a node that the reanchor these facts lead to goes past, WHATEVER IS
+// ASKED, or isn't told what the verb says to them: what they're asked for the force flag over, or that no flag helps.
 func (w *fleetWorld) toldBeforehand(n *fleetNode, in statelog.ReanchorInputs) {
 	w.t.Helper()
 	forcing, barred := in.Asked()
-	_, asked := statelog.PermitReanchor(in, fleetGuard(in, false))
+	unforced, asked := statelog.PermitReanchor(in, fleetGuard(in, false))
 	plan, forced := statelog.PermitReanchor(in, fleetGuard(in, true))
+	said := fmt.Sprint(forcing, barred, in.Discarding())
+	past := slices.Concat(plan.Unread, unforced.Unread)
+	for _, given := range slices.Concat(plan.GivenUp, unforced.GivenUp) {
+		past = append(past, given.Node)
+	}
+	for _, node := range past {
+		if !regexp.MustCompile(`\b` + node + `\b`).MatchString(said) {
+			w.fails("the reanchor takes %s past %s, and its operator isn't told of that one: %s", n.id, node, said)
+		}
+	}
 	switch {
 	case asked == nil:
 		if forcing != nil || barred != nil {
 			w.fails("%s goes on without the force flag, and its operator is told %v and %v", n.id, forcing, barred)
 		}
-		return
 	case forced != nil:
-		if forcing != nil || barred == nil {
-			w.fails("no flag takes %s on (%v), and its operator is told %v and %v", n.id, forced, forcing, barred)
+		stopped := in
+		stopped.Running = nil // what is left once every node is stopped that the flag won't go past
+		_, still := statelog.PermitReanchor(stopped, fleetGuard(in, true))
+		if still == nil || forced.Error() == asked.Error() { // the flag changes nothing of what the verb says now
+			still = asked
 		}
-		return
+		if said, _ := statelog.Tell(still); forcing != nil || barred == nil || !strings.Contains(barred.Error(), said) {
+			w.fails("no flag takes %s on (%v), and its operator is told %v and %v", n.id, still, forcing, barred)
+		}
 	case barred != nil || forcing == nil || forcing.Error() != asked.Error():
 		w.fails("%s is asked for the force flag over %v, and its operator is told %v and %v", n.id, asked, forcing, barred)
-		return
 	}
-	said := forcing.Error()
-	if discarding := in.Discarding(); discarding != nil {
-		said += discarding.Error()
-	}
-	past := slices.Clone(plan.Unread)
-	for _, given := range plan.GivenUp {
-		past = append(past, given.Node)
-	}
-	for _, node := range past {
-		if !regexp.MustCompile(`\b` + node + `\b`).MatchString(said) {
-			w.fails("the force flag takes %s past %s, and its operator is told of everybody but that one: %s", n.id, node, said)
-		}
+}
+
+// doesAsShown fails where the verb refuses, over err, the very command that its status printed for n: it names the force flag, and the
+// status asked for none, nor sent n's operator to readmit it first.
+func (w *fleetWorld) doesAsShown(n *fleetNode, in statelog.ReanchorInputs, err error) {
+	w.t.Helper()
+	forcing, barred := in.Asked()
+	if forcing == nil && barred == nil && in.OutFirst() == "" && errors.Is(err, statelog.ErrReanchorRefused) && strings.Contains(err.Error(), "force flag") {
+		w.fails("%s is told to go on without the force flag, and that is refused: %v", n.id, err)
 	}
 }
 

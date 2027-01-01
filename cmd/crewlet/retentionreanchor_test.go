@@ -26,7 +26,7 @@ type fakeReanchorNode struct {
 	reanchorConfirm string
 
 	// reanchorCase is the case the node's status reports — "recreated" when
-	// unset, and none at all when it is "-" — with reanchorCursor the
+	// unset, none at all when it is "-", and "no case" where reanchorBarred comes first — with reanchorCursor the
 	// sequence it would put the checkpoint at.
 	reanchorCase   string
 	reanchorCursor uint64
@@ -100,6 +100,7 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		switch n.reanchorCase {
 		case "-":
 			body["nothing_to_reanchor"] = "it still holds every record the rows are missing"
+		case "no case": // what bars it comes first
 		case "":
 			body["case"], body["cursor"] = "recreated", n.reanchorCursor
 		default:
@@ -227,8 +228,7 @@ func TestAReanchorPrintsTheValueItWillConfirmAgainst(t *testing.T) {
 // TestAReanchorNamesTheCaseTheOperatorConfirms: a restored log is followed from
 // its END and a recreated one from its first record, which is the one fact
 // about the transition the operator has to agree with — so the prompt says
-// which, before the confirmation, and the report says which again after. And a
-// log with nothing to re-anchor offers no command to run.
+// which, before the confirmation, and the report says which again after.
 func TestAReanchorNamesTheCaseTheOperatorConfirms(t *testing.T) {
 	t.Parallel()
 	node := newFakeReanchorNode(t)
@@ -256,13 +256,35 @@ func TestAReanchorNamesTheCaseTheOperatorConfirms(t *testing.T) {
 		}
 	}
 
-	node.reanchorCase, node.reanchorConfirm = "-", ""
-	stdout, _, err = cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
-	if err == nil || !strings.Contains(stdout, "nothing to re-anchor") {
-		t.Fatalf("a log with nothing to re-anchor = %v:\n%s", err, stdout)
-	}
-	if strings.Contains(stdout, "-confirm") {
-		t.Errorf("a log with nothing to re-anchor was offered a command to run:\n%s", stdout)
+}
+
+// NOTHING IS TO BE DONE only where the node follows its log. Where something comes before a reanchor the prompt doesn't begin with that,
+// though there is no case then either: whoever reads it stops there. No command is printed in any of them.
+//
+// Mutations: go by the case first; print that there is nothing to re-anchor before what bars it.
+func TestTheVerbSaysThereIsNothingToDoOnlyWhereThereIsNot(t *testing.T) {
+	t.Parallel()
+	const nothing, barred = "There is nothing to re-anchor: ", "No flag lets this reanchor through: "
+	for name, tc := range map[string]struct{ which, bars, begins string }{
+		"the node follows its log":                {"-", "", nothing},
+		"another node re-anchored it past this":   {"no case", `"node-b" has re-anchored it past this node. Adopt its snapshot instead`, barred},
+		"its database was replaced by an old one": {"no case", "its database was replaced by an older copy. Put the replaced one back", barred},
+		"each node stopped at the log":            {"no case", "none of them follows it", barred},
+		"a case, and a node that runs":            {"restored", "node-b is running", barred},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := newFakeReanchorNode(t)
+			node.reanchorCase, node.reanchorBarred = tc.which, tc.bars
+			stdout, _, err := cli(t, "retention", "reanchor", bootstrapForURL(t, node.server.URL), "-stream", "CREWLET_TRACKER_LOG")
+			other := map[string]string{nothing: barred, barred: nothing}[tc.begins]
+			if err == nil || !strings.Contains(stdout, "\n\n"+tc.begins+tc.bars) || strings.Contains(stdout, other) {
+				t.Errorf("it prints (%v)\n%s\nwant %q before %q, and no %q", err, stdout, tc.begins, tc.bars, other)
+			}
+			if strings.Contains(stdout, "-confirm") {
+				t.Errorf("it prints a command:\n%s", stdout)
+			}
+		})
 	}
 }
 

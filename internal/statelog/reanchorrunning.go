@@ -317,6 +317,13 @@ func (in ReanchorInputs) standing(node string) *PeerStanding {
 	return &in.Peers[at]
 }
 
+// FollowsIt is whether these rows follow their log as it is, so that nothing is to be done. Where [ReanchorInputs.Case] refuses for
+// another reason, its answer says what comes first.
+func (in ReanchorInputs) FollowsIt() bool {
+	_, _, err := in.Case()
+	return err != nil && len(in.ReanchoredPeers) == 0 && in.OwnOpened <= in.Generation
+}
+
 // apart refuses, with a flag or without, where this node and each one it would go past run and none follows
 // the log, nil elsewhere: no snapshot is there to give, and each would be sent to the other.
 //
@@ -327,8 +334,8 @@ func (in ReanchorInputs) apart() error {
 		slices.ContainsFunc(in.Peers, func(p PeerStanding) bool { return p.Serves }) {
 		return nil
 	}
-	if _, _, err := in.Case(); err != nil && len(in.ReanchoredPeers) == 0 && in.OwnOpened <= in.Generation {
-		return nil // these rows follow it
+	if in.FollowsIt() {
+		return nil
 	}
 	others, themselves := make([]string, len(in.Running)), true
 	for i, peer := range in.Running {
@@ -339,7 +346,7 @@ func (in ReanchorInputs) apart() error {
 		others[i], themselves = peer.Node, themselves && at.Evicts
 	}
 	none := fmt.Sprintf("%s and this node run, and none of them follows %s: each stopped there, so none has a snapshot "+
-		"to give, and no flag goes past a node that runs", words.And(others), in.Stream)
+		"to give, and no flag gives up the rows of a node that runs", words.And(others), in.Stream)
 	const stale = "That's by the positions they last published: where one of them re-anchored only now, wait a minute " +
 		"and ask again first"
 	if refusal := in.apartFrom(others, themselves, none, stale); refusal != nil {
@@ -576,9 +583,31 @@ func (in ReanchorInputs) pastAnyway() []string {
 	return slices.DeleteFunc(slices.Compact(past), func(node string) bool { return node == "" || node == in.Node })
 }
 
-// untrimmed is the peers whose rows read what a trim took before these did.
+// untrimmed is the peers whose rows read what a trim took before these did, or may have ([ReanchorInputs.onRebuilt]).
 func (in ReanchorInputs) untrimmed() []GivenUp {
-	return slices.DeleteFunc(slices.Clone(in.OnLog), func(g GivenUp) bool { return !in.below() || !in.beyond(g) })
+	return append(slices.DeleteFunc(slices.Clone(in.OnLog), func(g GivenUp) bool { return !in.below() || !in.beyond(g) }), in.onRebuilt()...)
+}
+
+// onRebuilt is the peers that follow a log built again without its first records, where these rows are still of the deleted one: they
+// may have read those, which nobody else holds then. NO POSITION COMPARES THE TWO, so neither Ahead nor OnLog has them. One that
+// re-anchored the log is among ReanchoredPeers, and whoever opened a generation that stands open went past them then.
+func (in ReanchorInputs) onRebuilt() (rows []GivenUp) {
+	if in.Followed != nil || in.beginning() == nil || !in.ofDeletedLog() {
+		return nil
+	}
+	for _, peer := range in.Peers {
+		if peer.Live && (peer.Generation > 0 || peer.Seq > 0) && !slices.Contains(in.ReanchoredPeers, peer.Node) {
+			rows = append(rows, peer.GivenUp)
+		}
+	}
+	return rows
+}
+
+// ofDeletedLog is whether these rows are of a log that was deleted since. ITS NODE TAKES NO SNAPSHOT BY ITSELF then ([RowsTheLogLost]),
+// unless a peer re-anchored the one built after it, and an eviction of this node doesn't change that wherever its old position is past
+// what the new log lost.
+func (in ReanchorInputs) ofDeletedLog() bool {
+	return IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) == StreamRecreated
 }
 
 // fuller is the peers whose rows hold what these lack though nothing of theirs lies past these: what a trim took before these
@@ -611,15 +640,19 @@ func (in ReanchorInputs) pastRunning() error {
 		return nil
 	}
 	are, nodes := make([]words.Said, len(in.Running)), make([]string, len(in.Running))
-	var gives []string
+	var gives, aside []string
 	for i, peer := range in.Running {
 		nodes[i], are[i] = peer.Node, words.Said(peer.Node+" is running")
 		if peer.Away != "" {
 			are[i] = words.Said(peer.Node + " " + peer.Away + ", so it still runs or comes back")
 		}
 		at := in.standing(peer.Node)
-		if (at == nil || at.Serves) && !slices.Contains(in.UnreadRows, peer.Node) && (slices.Contains(in.ReanchoredPeers, peer.Node) ||
-			slices.ContainsFunc(in.fuller(), func(g GivenUp) bool { return g.Node == peer.Node })) {
+		is := func(g GivenUp) bool { return g.Node == peer.Node }
+		switch {
+		case at != nil && !at.Serves || slices.Contains(in.UnreadRows, peer.Node):
+		case slices.ContainsFunc(in.onRebuilt(), is):
+			aside = append(aside, peer.Node)
+		case slices.Contains(in.ReanchoredPeers, peer.Node) || slices.ContainsFunc(in.fuller(), is):
 			gives = append(gives, peer.Node)
 		}
 	}
@@ -639,14 +672,22 @@ func (in ReanchorInputs) pastRunning() error {
 				"was decided %s", words.And(gives), own, in.TailGivenUp.said())
 		}
 	}
+	if len(gives) == 0 && len(aside) > 0 {
+		way = fmt.Sprintf("This node's rows are of the log that was deleted, so it takes no snapshot by itself. To go on with the rows "+
+			"of %s, "+rowsAside, words.And(aside))
+	}
 	return refuseReanchor("%s, and this reanchor of %s would go past %s: what only %s rows hold would be gone, on "+
 		"every node. No flag does that to a node that runs. %s. If %s %s to go for good, stop %s first and re-run",
 		words.And(are), in.Stream, words.And(nodes), its, way, words.And(nodes), is, it)
 }
 
 // unlooked is refusal, and that nobody could tell which of the peers it goes past still run: the force flag
-// decides that, as it does for an eviction, so what it decides is said before it is given.
+// decides that, as it does for an eviction, so what it decides is said before it is given. NOT WHERE NO FLAG LEADS ON, which the
+// refusal says itself.
 func (in ReanchorInputs) unlooked(refusal error) error {
+	if _, _, err := in.Case(); err != nil || in.apart() != nil || !in.goesOn() {
+		return refusal
+	}
 	var told *Telling
 	past := in.Passes()
 	if in.RunningUnread == nil || len(past) == 0 || !errors.As(refusal, &told) {

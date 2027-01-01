@@ -238,7 +238,7 @@ type ReanchorInputs struct {
 	Highest  uint64
 
 	// Trimmed is whether the log was built again under these rows and lost its beginning
-	// since, Unplaced the nodes whose eviction there releases nobody for that, and Lasting
+	// since, Unplaced the nodes whose eviction on a log without it releases nobody for that, and Lasting
 	// those among them whose eviction this node then applies ([Rebuilt]). PassedAt is the
 	// highest generation ReanchoredPeers opened or stand at, and Passed the rows the register
 	// has of theirs on the live log, or that log up to LastSeq for one with no row: what a
@@ -1487,15 +1487,6 @@ func (in ReanchorInputs) beginning() *GoneRecords {
 	return &GoneRecords{From: 1, To: in.FirstSeq - 1}
 }
 
-// WithoutBeginning is the records that a trim took off a log built again before these rows could read them: a reanchor
-// goes on without what they wrote, and asks for the force flag only as it is confirmed ([ReanchorInputs.lostBeginning]).
-func (in ReanchorInputs) WithoutBeginning() *GoneRecords {
-	if which, _, err := in.Case(); err != nil || which != ReanchorRecreated || !in.ClaimsIdentity {
-		return nil //nolint:nilerr // Case's refusal is reported by Case
-	}
-	return in.beginning()
-}
-
 // Discarding is the refusal a reanchor of these facts makes unless the operator
 // accepts discarding what it names ([ReanchorGuard.Discard]), and nil when it
 // discards nothing: the restored case over a log holding records these rows do
@@ -1973,11 +1964,11 @@ func (in ReanchorInputs) weigh(guard ReanchorGuard) (ReanchorPlan, error) {
 //   - forcing is all that the force flag goes past ([ReanchorInputs.forced]), where that flag lets it through.
 //   - barred is why nothing does. Where [ReanchorInputs.Case] refuses, that is its answer.
 //
-// BY THE PERMISSION ITSELF, never by a list beside it: one that left somebody out printed a command that gave up their rows
-// without a word. in.Running has to be filled in, or a node that runs is taken for one that the flag goes past.
+// BY THE PERMISSION ITSELF, its last words included, never by a list beside it: one that left somebody out printed a command that gave
+// up their rows without a word. in.Running has to be filled in, or a node that runs is taken for one that the flag goes past.
 func (in ReanchorInputs) Asked() (forcing, barred error) {
 	guard := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
-	_, asked := in.permit(guard)
+	_, asked := PermitReanchor(in, guard)
 	if asked == nil {
 		return nil, nil
 	}
@@ -1987,10 +1978,10 @@ func (in ReanchorInputs) Asked() (forcing, barred error) {
 	guard.Force = true
 	stopped := in
 	stopped.Running = nil
-	if _, err := stopped.permit(guard); err != nil {
+	if _, err := PermitReanchor(stopped, guard); err != nil {
 		return nil, err
 	}
-	if _, err := in.permit(guard); err != nil {
+	if _, err := PermitReanchor(in, guard); err != nil {
 		nodes, run, it := make([]string, len(in.Running)), "runs", "it is"
 		for i, peer := range in.Running {
 			nodes[i] = peer.Node
@@ -1998,10 +1989,10 @@ func (in ReanchorInputs) Asked() (forcing, barred error) {
 		if len(nodes) > 1 {
 			run, it = "run", "they are"
 		}
-		return nil, joined(asked, fmt.Sprintf("THE FORCE FLAG DOESN'T HELP WHILE %s %s or may come back: no flag goes past a node "+
-			"that runs. If %s to go for good, stop %s first and ask again", words.And(nodes), run, it, words.And(nodes)))
+		return nil, joined(asked, fmt.Sprintf("THE FORCE FLAG DOESN'T HELP WHILE %s %s or may come back: no flag gives up the "+
+			"rows of a node that runs. If %s to go for good, stop %s first and ask again", words.And(nodes), run, it, words.And(nodes)))
 	}
-	return in.unlooked(asked), nil
+	return asked, nil
 }
 
 // forced is ALL that the force flag goes past in a reanchor from these facts in the case which, in one refusal; nil where it goes
@@ -2048,31 +2039,10 @@ func (in ReanchorInputs) forced(which ReanchorCase) error {
 	case !in.RegisterReadable && (in.Followed == nil || !in.Followed.Unread):
 		refusal = andAlso(refusal, in.registerUnread(which))
 	}
-	if refusal != nil && which == ReanchorRecreated {
-		// ON ITS OWN THIS ISN'T ASKED HERE but as the reanchor is confirmed ([ReanchorInputs.lostBeginning]), and not of whoever
-		// gave the flag for something else.
-		refusal = andAlso(refusal, in.beginningElsewhere())
+	if in.beginning() != nil && (which == ReanchorRecreated || which == ReanchorReplaced && in.opensOver()) {
+		refusal = andAlso(refusal, in.lostBeginning(slices.Contains(in.Unplaced, in.Node)))
 	}
 	return refusal
-}
-
-// beginningElsewhere is the refusal of a reanchor of a log built again that lost its first records while a peer had read more of
-// them than these rows, nil where none had.
-func (in ReanchorInputs) beginningElsewhere() error {
-	gone, holds := in.beginning(), in.fuller()
-	if gone == nil || len(holds) == 0 {
-		return nil
-	}
-	nodes, their, they := make([]string, len(holds)), "its", "it"
-	for i, peer := range holds {
-		nodes[i] = peer.Node
-	}
-	if len(nodes) > 1 {
-		their, they = "their", "one of them"
-	}
-	return in.evictedBefore(refuseReanchor("%s lost its first records (%d to %d), and %s had read more of them than this node. Going "+
-		"on here gives up what only %s rows hold. If %s can still come back, start it first and ask again", in.Stream, gone.From,
-		gone.To, words.And(nodes), their, they), nodes...)
 }
 
 // andAlso is refusal and also in one, each of which may be nil: the same flag accepts both.

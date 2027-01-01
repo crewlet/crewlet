@@ -359,7 +359,7 @@ const reanchorCount = 5 * time.Second
 // serveReanchorStatus answers GET /worklet/retention/reanchor: the stream's own
 // creation instant, which the confirmation has to echo, the case a reanchor would
 // answer now ([statelog.ReanchorCase]) and the sequence the checkpoint would go to, or why
-// there is nothing to re-anchor. The rest of the answer is [engine.ReanchorView]'s.
+// there is nothing to re-anchor, or what comes before it (`barred`). The rest of the answer is [engine.ReanchorView]'s.
 //
 // A SEPARATE READ, so the confirmation says "I looked at the thing I am
 // re-anchoring", not one call confirming against its own output.

@@ -337,7 +337,7 @@ func TestALoneNodeGoesBackOnlyWhereThatHelps(t *testing.T) {
 			t.Errorf("the status says %s, want %q in it", said, way)
 		}
 		view, err := e.ReanchorStatus(t.Context(), docs.Stream().Name)
-		if err != nil || view.Case == "" || !strings.Contains(view.LeavesOut, "lost its first records") {
+		if err != nil || view.Case == "" || !strings.Contains(view.Forcing, "lost its first records") || view.LeavesOut == "" {
 			t.Errorf("a reanchor of %s is offered as %+v (%v), want it to say what is given up", docs.Stream().Name, view, err)
 		}
 	})

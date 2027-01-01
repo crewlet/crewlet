@@ -1176,8 +1176,9 @@ type ReanchorView struct {
 	// Case is what a reanchor run now would answer — the log recreated,
 	// restored from an older copy, continuing in a generation only an evicted
 	// peer held, or to be re-anchored again — and Cursor the sequence it would put the new
-	// checkpoint at. Case is empty when there is nothing to re-anchor, and
-	// Refusal then says why, in the transition's own words.
+	// checkpoint at. Case is empty when there is nothing to re-anchor, since this node follows the log as it is
+	// ([statelog.ReanchorInputs.FollowsIt]): Refusal then says so, in the transition's own words. And where something else comes
+	// first, as Barred says.
 	Case    statelog.ReanchorCase
 	Cursor  uint64
 	Refusal string
@@ -1198,10 +1199,10 @@ type ReanchorView struct {
 
 	// Uncounted says that the time was up before every record a reanchor could lose was
 	// looked at ([Engine.ReanchorStatusWithin]): without Discarding, whether it loses any is then
-	// unknown, and without a Case and a Refusal nothing is. Empty once the count is whole.
+	// unknown, and without a Case, a Refusal and a Barred nothing is. Empty once the count is whole.
 	Uncounted string
 
-	// Forcing is all that [ReanchorRequest.Force] goes past, in the transition's own words, where that flag lets a reanchor
+	// Forcing is all that [ReanchorRequest.Force] gives up, in the transition's own words, where that flag lets a reanchor
 	// through that is refused without it. Empty where it isn't needed.
 	Forcing string
 
@@ -1277,7 +1278,7 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 		e.runningPast(ctx, &in, budget)
 	}
 	forcing, barred := in.Asked()
-	if view.Case, view.Cursor, err = in.Case(); err != nil {
+	if view.Case, view.Cursor, _ = in.Case(); in.FollowsIt() {
 		view.Refusal = toldOrError(barred)
 	} else if barred != nil {
 		view.Barred = toldOrError(barred)
@@ -1319,10 +1320,8 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 // WHAT IS SHOWN OF IT, which is one refusal alone where there is one.
 func (v *ReanchorView) sayFirst(in statelog.ReanchorInputs) {
 	shown := []string{v.Discarding, v.Forcing}
-	if v.Case == "" {
-		shown = []string{v.Refusal}
-	} else if v.Barred != "" {
-		shown = []string{v.Barred}
+	if alone := v.Refusal + v.Barred; alone != "" { // at most one is set
+		shown = []string{alone}
 	}
 	v.Evicted = in.OutFirst(shown...)
 }
@@ -1333,23 +1332,17 @@ type givesBack interface{ GivesBack() string }
 
 // sayWhatElseGoes sets [ReanchorView.LeavesOut] and [ReanchorView.GivesBack] where the reanchor of in gives something up,
 // once the rest of the view says so. SO DOES ONE THAT SENDS THE OPERATOR TO EVICT what wrote it: nothing asks about that after the
-// eviction. A LOG BUILT AGAIN THAT LOST ITS BEGINNING says it here: the force flag for that is
-// asked for only once somebody has confirmed ([statelog.ReanchorInputs.WithoutBeginning]).
+// eviction.
 func (v *ReanchorView) sayWhatElseGoes(in statelog.ReanchorInputs, leavesOut bool, back givesBack) {
-	gone, first := in.WithoutBeginning(), ""
-	if gone != nil {
-		first = fmt.Sprintf("%s lost its first records (%d to %d), so what they wrote is given up unless a node that "+
-			"holds it is left. ", in.Stream, gone.From, gone.To)
-	} else if v.Discarding+v.Forcing == "" && (v.Barred+v.Refusal == "" || !in.EvictingGivesUp()) {
+	if v.Discarding+v.Forcing == "" && (v.Barred == "" || !in.EvictingGivesUp()) {
 		return
 	}
 	if leavesOut {
-		v.LeavesOut = first + "Records that were written later and build on what is given up may be left out too. " +
+		v.LeavesOut = "Records that were written later and build on what is given up may be left out too. " +
 			"`crewlet retention status` counts them afterwards and names the newest"
-		first = ""
 	}
 	if back != nil {
-		v.GivesBack = first + back.GivesBack()
+		v.GivesBack = back.GivesBack()
 	}
 }
 

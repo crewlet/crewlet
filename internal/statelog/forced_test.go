@@ -13,13 +13,12 @@ import (
 // of them, and the flag then lets it through. What an operator is told before they run it is that same refusal.
 //
 // Mutations: leave out any one of them beside another; answer with the first; word the status by a list of its own; leave what a log
-// built again lost to the question that the flag skips.
+// lost at its beginning to the question that the flag skips, or the eviction of this node that it holds.
 func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 	t.Parallel()
 	type part struct {
-		is     func(*statelog.ReanchorInputs)
-		says   string
-		beside bool // it's asked only beside a doubt: on its own it is as the reanchor is confirmed
+		is   func(*statelog.ReanchorInputs)
+		says string
 	}
 	same := func(in *statelog.ReanchorInputs) { in.KeyedTo, in.LastSeq = in.StreamCreatedAt, in.Position+500 }
 	cases := map[string]part{
@@ -27,7 +26,30 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 		"an empty database, and a peer that had read what the log lost": {is: func(in *statelog.ReanchorInputs) {
 			in.KeyedTo, in.Generation, in.Position, in.FirstSeq = time.Time{}, 0, 0, 50
 			in.OnLog = []statelog.GivenUp{{Node: "node-e", Seq: 60}}
-		}, says: `lost its first records (1 to 49), and "node-e" had read more of them`, beside: true},
+		}, says: `"node-e" had read more of them than this node`},
+		"an empty database, and nobody known to have read that": {is: func(in *statelog.ReanchorInputs) {
+			in.KeyedTo, in.Generation, in.Position, in.FirstSeq = time.Time{}, 0, 0, 50
+		}, says: "lost its first records, which this node's rows never had (1 to 49), and an eviction of this node can be among them"},
+		"another log, which still holds an eviction of this node": {is: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Trimmed, in.Node, in.Unplaced = 50, true, "node-a", []string{"node-a"}
+		}, says: "holds an eviction of this node, and lost its first records (1 to 49)"},
+		"another log without its beginning, which two peers follow and one came up empty on": {is: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Trimmed = 50, true
+			in.Peers = []statelog.PeerStanding{{Live: true, GivenUp: statelog.GivenUp{Node: "node-e", Seq: 60}},
+				{Live: true, GivenUp: statelog.GivenUp{Node: "node-f", Seq: 49}}, {Live: true, GivenUp: statelog.GivenUp{Node: "node-g"}},
+				{GivenUp: statelog.GivenUp{Node: "node-h", Seq: 60}}}
+		}, says: `. "node-e" and "node-f" had read more of them than this node. `},
+		"another log without its beginning, which an evicted peer read on": {is: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Trimmed = 50, true
+			in.Peers = []statelog.PeerStanding{{Live: true, Evicted: true, GivenUp: statelog.GivenUp{Node: "node-e", Seq: 60}}}
+			in.Others = []statelog.RegisterRow{{Node: "node-e", Evicted: true, Held: statelog.HeldRecord{StreamCreatedAt: in.StreamCreatedAt, Seq: 60}}}
+		}, says: `"node-e" is evicted, but nothing shows that this covers all it has read`},
+		"an older copy that opens the next generation of such a log": {is: func(in *statelog.ReanchorInputs) {
+			same(in)
+			in.FirstSeq = 50
+			in.Followed = &statelog.Followed{Opener: statelog.Opener{Generation: 2, Seq: 9_200}, Writer: "node-a", Cursor: 5,
+				Lost: []statelog.ReanchoredRows{{Opened: 2, Held: statelog.HeldRecord{StreamCreatedAt: in.StreamCreatedAt, Generation: 1, Seq: 9_300}}}}
+		}, says: "an eviction of this node can be among them"},
 		"a trim passed these rows": {is: func(in *statelog.ReanchorInputs) {
 			same(in)
 			in.FirstSeq = in.Position + 100
@@ -58,7 +80,7 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 	for name, which := range cases {
 		for set := range 1 << len(doubts) {
 			in, want := reanchorInputs(), []string{}
-			if which.is(&in); which.says != "" && (!which.beside || set > 0) {
+			if which.is(&in); which.says != "" {
 				want = append(want, which.says)
 			}
 			for i, doubt := range doubts {
@@ -95,7 +117,8 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 // past a node that runs they also hear what it holds. One that needs no flag asks for none, whoever runs.
 //
 // Mutations: take the force flag for one that helps wherever one is asked for; leave out who runs; leave out what the first answer
-// says; ask for a flag because somebody runs; leave out that one is evicted, or say it of each whose row can't be read.
+// says; ask for a flag because somebody runs; leave out that one is evicted, or say it of each whose row can't be read; ask about a
+// floor where no number is given out.
 func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 	t.Parallel()
 	running := func(node string) []statelog.SeenPeer {
@@ -120,6 +143,10 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 			in.RegisterReadable, in.UnreadRows, in.Running = false, []string{"node-x", "node-y"}, running("node-x")
 			in.Others = []statelog.RegisterRow{{Node: "node-x", Unread: true, Evicted: true}, {Node: "node-y", Unread: true}}
 		}, []string{`. "node-x" is evicted, which gives up nothing of what it read since`, `stop "node-x" first and ask again`}},
+		"who follows the log built again without its beginning runs": {func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Trimmed, in.Running = 50, true, running("node-e")
+			in.Peers = []statelog.PeerStanding{{Live: true, Serves: true, GivenUp: statelog.GivenUp{Node: "node-e", Seq: 60}}}
+		}, []string{`"node-e" had read more of them`, "To take its snapshot then, stop this node, " + statelog.MoveAside, "gives up what only this node's rows hold of any of them", `stop "node-e" first`}},
 		"a peer whose eviction counts": {func(in *statelog.ReanchorInputs) { in.ReanchoredPeers = []string{"node-2"} },
 			[]string{"evict it here (`crewlet retention evict <peer> -confirm <peer>`)"}},
 		"the last generation there is": {func(in *statelog.ReanchorInputs) {
@@ -130,6 +157,14 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 			in.KeyedTo, in.FirstSeq, in.LastSeq = in.StreamCreatedAt, 1, in.Position+1
 		}, []string{"nothing to re-anchor"}},
 		"somebody runs whom it doesn't go past": {func(in *statelog.ReanchorInputs) { in.Running = running("node-c") }, nil},
+		"the floor can't be read, and these rows go on in the generation that is open": {func(in *statelog.ReanchorInputs) {
+			in.KeyedTo, in.FirstSeq, in.LastSeq, in.FloorUnread = in.StreamCreatedAt, 1, 9_500, errNoAnswer
+			in.Followed = &statelog.Followed{Opener: statelog.Opener{Generation: 2, Seq: 9_200}, Writer: "node-a", Cursor: 9_199}
+		}, nil},
+		"who follows the log built again runs, and that has its beginning": {func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Running = 1, running("node-e")
+			in.Peers = []statelog.PeerStanding{{Live: true, Serves: true, GivenUp: statelog.GivenUp{Node: "node-e", Seq: 60}}}
+		}, nil},
 	} {
 		in := reanchorInputs()
 		tc.is(&in)
@@ -147,6 +182,51 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 		guard.Discard, guard.Force = true, tc.says != nil
 		if _, err := statelog.PermitReanchor(in, guard); (err != nil) != (tc.says != nil) {
 			t.Errorf("%s: the reanchor says %v", name, err)
+		}
+	}
+}
+
+// THE FLAG GIVEN ALL THE SAME IS REFUSED WITH THE WAY TO THAT NODE'S ROWS: a node whose rows are of a deleted log takes no snapshot by
+// itself, unless the other one re-anchored the log built after it.
+//
+// Mutation: say that it takes one.
+func TestTheRefusedFlagSaysHowTheOthersRowsAreTaken(t *testing.T) {
+	t.Parallel()
+	for says, reanchored := range map[string][]string{
+		"it takes no snapshot by itself. To go on with the rows of \"node-e\", stop this node, " + statelog.MoveAside: nil,
+		"This node takes a snapshot of \"node-e\" by itself":                                                          {"node-e"},
+	} {
+		in := reanchorInputs()
+		in.FirstSeq, in.Trimmed, in.ReanchoredPeers = 50, true, reanchored
+		in.Peers = []statelog.PeerStanding{{Live: true, Serves: true, GivenUp: statelog.GivenUp{Node: "node-e", Seq: 60}}}
+		in.Running = []statelog.SeenPeer{{Node: "node-e", NodeSeen: statelog.NodeSeen{Live: true}}}
+		guard := confirmed()
+		guard.Discard, guard.Force = true, true
+		if _, err := statelog.PermitReanchor(in, guard); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), says) {
+			t.Errorf("beside node-e, which runs, the flag is answered %v, want it refused, and %q in it", err, says)
+		}
+	}
+}
+
+// WHAT THE REFUSAL SAYS LAST STANDS IN THE STATUS TOO: where nobody can tell which nodes run, the flag goes past one that does, so
+// its operator makes sure first. Where no flag leads on, neither speaks of giving one.
+//
+// Mutations: take the status from the permission before its last words; say them where no flag helps.
+func TestTheStatusHasTheLastWordsOfTheRefusal(t *testing.T) {
+	t.Parallel()
+	const last = "WHICH NODES RUN COULDN'T BE READ"
+	for name, helps := range map[string]bool{"the flag goes past it": true, "its eviction counts": false} {
+		in := reanchorInputs()
+		in.ReanchoredPeers, in.Trimmed, in.RunningUnread = []string{"node-2"}, helps, errNoAnswer
+		guard := confirmed()
+		guard.Discard = true
+		_, refused := statelog.PermitReanchor(in, guard)
+		told, barred := in.Asked()
+		if !helps {
+			told, barred = barred, told
+		}
+		if refused == nil || told == nil || barred != nil || told.Error() != refused.Error() || strings.Contains(refused.Error(), last) != helps {
+			t.Errorf("%s: the status says %v (and %v), the refusal %v, want one text, and %q in it: %v", name, told, barred, refused, last, helps)
 		}
 	}
 }

@@ -296,8 +296,8 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 	for _, unread := range []string{"", pages.domain.Name()} {
 		cantRead(unread)()
 		view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
-		if err != nil || !strings.Contains(view.Refusal, `"node-c" has re-anchored it past this node`) ||
-			strings.Contains(view.Refusal, doubt) != (unread != "") {
+		if err != nil || !strings.Contains(view.Barred, `"node-c" has re-anchored it past this node`) ||
+			strings.Contains(view.Barred, doubt) != (unread != "") {
 			t.Errorf("with the floor of %q unread the pages' status says %+v (%v), want node-c named and that doubt if "+
 				"it's the pages'", unread, view, err)
 		}
@@ -312,8 +312,8 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 	}
 	cantRead(tracker.domain.Name())()
 	view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
-	if err != nil || !strings.Contains(view.Refusal, `"node-c" has re-anchored it past this node`) ||
-		!strings.Contains(view.Refusal, "The floor that the trim published of "+tracker.spec.Name+" couldn't be read") {
+	if err != nil || !strings.Contains(view.Barred, `"node-c" has re-anchored it past this node`) ||
+		!strings.Contains(view.Barred, "The floor that the trim published of "+tracker.spec.Name+" couldn't be read") {
 		t.Errorf("with the tracker's floor unread the refusal over the pages' log says %+v (%v), want that floor named", view,
 			err)
 	}

@@ -1301,6 +1301,58 @@ func TestRowsPastTheLogsEndGoOnOnlyWhole(t *testing.T) {
 	}
 }
 
+// WHO READ WHAT A LOG BUILT AGAIN HAS LOST SINCE ISN'T GONE PAST UNNAMED by a node whose rows are of the deleted one, WHATEVER THE PLAN
+// SAYS: what only e's rows hold is counted among the rooms. While e runs no flag goes past it, and a goes on with e's rows once its own
+// are moved aside. Once it's stopped e is named before the flag and in the answer, and takes a's rows when it's back.
+//
+// Mutation: take the peers that had read more from those on the log of a's rows alone.
+func TestNobodyGoesPastWhoReadWhatALogBuiltAgainLost(t *testing.T) {
+	t.Parallel()
+	for name, aside := range map[string]bool{"a's rows are moved aside": true, "e is stopped": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, _, _ := fleetOf(t)
+			w.deleted()
+			e := w.join("e")
+			ops := []string{e.opensRoom(1), e.opensRoom(2)}
+			e.takes("z1", false)
+			w.trimmedTo(3)
+			for _, op := range ops {
+				if !e.holdsOp(op) || a.holdsOp(op) || w.log.first <= 2 {
+					w.fails("e holds %s: %v, a: %v, and the log begins at %d, want it on e alone", op, e.holdsOp(op), a.holdsOp(op), w.log.first)
+				}
+			}
+			w.runs = map[string]bool{"a": true, "e": true}
+			if _, err := a.reanchorsAs(true, false, true); !errors.Is(err, statelog.ErrReanchorRefused) {
+				w.fails("a goes past e, which runs and holds rooms 1 and 2 alone: %v", err)
+			} else {
+				a.says(err.Error(), "e is running", "it takes no snapshot by itself", statelog.MoveAside, "stop it first and re-run")
+			}
+			if aside {
+				a.replaced(nil)
+				a.adoptsFrom("e")
+				a.goesOnByWord("room-1", "room-2")
+				return
+			}
+			w.runs["e"] = false
+			if _, err := a.reanchorsAs(false, false, true); err == nil {
+				w.fails("a goes past e unasked")
+			} else {
+				a.says(err.Error(), `"e" had read more of them than this node`, "force flag")
+			}
+			plan, err := a.reanchorsAs(true, false, true)
+			if err != nil || !slices.ContainsFunc(plan.GivenUp, func(g statelog.GivenUp) bool { return g.Node == "e" }) {
+				w.fails("a's answer names %+v (%v), want e among them", plan.GivenUp, err)
+			}
+			a.sync()
+			e.adoptsFrom("a")
+			w.runs["e"] = true
+			a.runs()
+			e.runs()
+		})
+	}
+}
+
 // A NODE THAT HAS TO PASS ITS OWN REANCHOR IS ASKED ABOUT WHAT THAT ONE HOLDS: it was evicted
 // since, on a log a trim shortened, so the record it left stands and opens nothing. The force
 // flag goes past the peers and not past those records. Its record is one of a build that said
@@ -1380,14 +1432,14 @@ func TestNobodyGoesPastAnEarlierGenerationThatHoldsWhatIsLost(t *testing.T) {
 			if _, err := b.reanchorsAs(false, false, false); err == nil {
 				w.fails("b goes on without what a holds, unasked")
 			} else {
-				b.says(err.Error(), `no flag goes past a node that runs. "a" holds more than this node, so go on with those rows: run `+
+				b.says(err.Error(), `no flag gives up the rows of a node that runs. "a" holds more than this node, so go on with those rows: run `+
 					`the verb on "a". Its answer says whether this node is evicted first and readmitted afterwards. This node then `+
 					"takes its snapshot. That's by the positions they last published")
 			}
 			if _, err := b.reanchorsAs(true, false, true); err == nil {
 				w.fails("b goes past a, which runs and holds room-2")
 			} else {
-				b.says(err.Error(), "no flag goes past a node that runs", `run the verb on "a"`)
+				b.says(err.Error(), "no flag gives up the rows of a node that runs", `run the verb on "a"`)
 			}
 			a.takes("b", false)
 			a.goesOnByWord("room-1", "room-2")

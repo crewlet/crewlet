@@ -171,12 +171,17 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 	}
 }
 
-// nothingToDo holds e to answering that its tracker's log needs no reanchor, whatever the flags.
-func nothingToDo(t *testing.T, when string, e *Engine) {
+// nothingToDo holds e to answering that its tracker's log needs no reanchor, whatever the flags: because this node follows it, or
+// because what the status says in first comes before one, "" for none.
+func nothingToDo(t *testing.T, when, first string, e *Engine) {
 	t.Helper()
 	view, err := e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
-	if err != nil || view.Case != "" || !strings.Contains(view.Refusal, "nothing to re-anchor") {
-		t.Errorf("%s the status says %+v (%v), want that there is nothing to re-anchor", when, view, err)
+	said, other := view.Refusal, view.Barred
+	if first != "" {
+		said, other = other, said
+	}
+	if err != nil || view.Case != "" || other != "" || !strings.Contains(said, "nothing to re-anchor") || !strings.Contains(said, first) {
+		t.Errorf("%s the status says %+v (%v), want that there is nothing to re-anchor, and %q first", when, view, err, first)
 	}
 	for _, force := range []bool{false, true} {
 		_, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: worklet.Domain{}.Stream().Name, By: reanchorOperator,
@@ -229,7 +234,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 		"its record is on the log": {false, true, func(t *testing.T, p *besidePeer) { goesPastX(t, "beside its record", p.e) }, []string{"node-x"}},
 		"its row reads again": {false, false, func(t *testing.T, p *besidePeer) {
 			p.says("node-x", false)
-			nothingToDo(t, "once node-x's row reads again and is level", p.e)
+			nothingToDo(t, "once node-x's row reads again and is level", "", p.e)
 		}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -247,7 +252,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 			}
 			p.beats()
 			if view, err := p.e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name); err != nil || view.Case != "" ||
-				!strings.Contains(view.Refusal, "re-anchored it past this node") || !strings.Contains(view.Refusal, "That goes by an earlier reading of the register: node-x's row") {
+				!strings.Contains(view.Barred, "re-anchored it past this node") || !strings.Contains(view.Barred, "That goes by an earlier reading of the register: node-x's row") {
 				t.Errorf("before node-x is evicted the status says %+v (%v), want no case, since its generation is the fleet's, and by what", view, err)
 			}
 			evictsX(t, p.e)
@@ -262,7 +267,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 			p.starts()
 			p.refuses("decided, and started again", false)
 			asksNothing(t, p.e)
-			nothingToDo(t, "decided, and started again", p.e)
+			nothingToDo(t, "decided, and started again", "", p.e)
 		})
 	}
 	t.Run("it was never ahead", func(t *testing.T) {
@@ -274,7 +279,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 		evictsX(t, p.e)
 		p.beats()
 		p.refuses("beside a level peer that is evicted", false)
-		nothingToDo(t, "beside a level peer that is evicted", p.e)
+		nothingToDo(t, "beside a level peer that is evicted", "", p.e)
 	})
 }
 
@@ -294,7 +299,7 @@ func TestAReanchorGoesPastNobodyThatWentOnAfterItsEviction(t *testing.T) {
 	p.readsTo(at, nil)
 	unreadRow(t, p.back, "node-x", false)
 	p.beats()
-	nothingToDo(t, "once it went on", p.e)
+	nothingToDo(t, "once it went on", `"node-x" has re-anchored it past this node`, p.e)
 	evictsX(t, p.e)
 	p.beats()
 	goesPastX(t, "evicted once more", p.e)
@@ -378,7 +383,7 @@ func TestTheOtherNodesFollowAReanchorPastAnEvictedNodeWhoseRowCantBeRead(t *test
 	c, _ := bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, c)
 	servesEveryLog(t, "the node that never read the row", c)
-	nothingToDo(t, "on the node that never read the row", c)
+	nothingToDo(t, "on the node that never read the row", "", c)
 
 	goesPastX(t, "on the node that refuses", b)
 	servesEveryLog(t, "the node that re-anchored", b)
