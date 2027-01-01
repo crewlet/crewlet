@@ -108,6 +108,8 @@ func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 	}
 	thousandth, another := stood(3, 1000), stood(3, 9)
 	thousandth.StreamCreatedAt, another.StoredAt = reanchorCreated.Add(-time.Hour), stored(4)
+	wordOnly := stood(3, 12)
+	wordOnly.SaidAt = stored(1)
 	// inNext is an eviction that rows read in the next generation at 31, a number which the log had given out before a restore.
 	inNext := []statelog.EvictionRow{{NodeID: "node-b", By: "ops", At: stored(121),
 		From: uint64(statelog.Position{Stream: probeStream, Generation: 4, Seq: 31}.Packed())}}
@@ -175,6 +177,7 @@ func TestAnEvictionGivesUpWhatWasHeldByThen(t *testing.T) {
 		"from a log deleted since, where it stood far further":         {lines: []gateLine{plain, names(thousandth)}, to: 1, rows: read(5), held: held(12), stands: true},
 		"from before a restore, at a number given out again":           {lines: []gateLine{plain, names(stood(3, 50))}, to: 1, rows: inNext, held: next, stands: true},
 		"from a log deleted since, and the rows end at a later one":    {lines: []gateLine{plain, names(thousandth)}, to: 1, rows: read(5), held: held(5), gave: true, stands: true},
+		"its last word alone names a later place":                      {lines: []gateLine{plain, names(wordOnly)}, to: 1, rows: read(9), held: held(9), gave: true, stands: true},
 		"from before a restore, and the rows end at a later one":       {lines: []gateLine{plain, names(stood(3, 50))}, to: 1, rows: inNext, held: nextGate, gave: true, stands: true},
 		"brought along from before a restore":                          {lines: []gateLine{plain, brought}, to: 1, rows: inNext, held: next, stands: true},
 		"at the number of its readmission, another record":             {lines: []gateLine{plain, names(another)}, to: 1, rows: readBack(9), held: held(9), stands: true},
