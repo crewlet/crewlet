@@ -382,6 +382,7 @@
 | `fixedwait` | The gate that refuses a new fixed wait or elapsed-time reading in test code that no marker, bubble or inventory entry covers. |
 | `metaterm` | The gate that refuses a JetStream metadata request in non-test code that no term's helper or marker covers, so none waits the client's five-second request term. |
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
+| `alloctest` | TEST-ONLY: what a call allocates by itself, read from a memory profile under the call's own frame, so nothing else that the process does meanwhile is in it. |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
 | `solo/treegate` | Declares a test package a gate over the source tree, which `make test-gates` runs without the race detector |
 | `wordsgate` | Test-only: refuses a set printed in brackets or joined by hand in the module's text, and an em dash in person-facing text |
