@@ -159,6 +159,226 @@ func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 	}
 }
 
+// OF TWO EVICTED NODES EACH IS NAMED WITH ITS OWN WAY: behind a trim's floor these rows readmit only the one of which the log still
+// holds a word. The same goes for two that read on after their evictions.
+//
+// Mutations: let one decide for all; send all to another node; name a new data node though the log lost its beginning; say it again
+// where it's said already.
+func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	held := HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 9, StoredAt: live.Add(time.Hour)}
+	row := func(node string, runs bool) RegisterRow {
+		return RegisterRow{Node: node, Held: held, Evicted: true, Runs: runs}
+	}
+	counted := map[string]error{"node-b": nil, "node-c": nil} // each readmission is allowed as it stands
+	for name, tc := range map[string]struct {
+		runs  bool
+		first uint64
+		here  string
+	}{
+		"they run":      {true, 1, "readmit it here (`crewlet retention readmit node-b -confirm node-b`), and re-run."},
+		"they are away": {false, 1, "and readmit it (`crewlet retention readmit node-b -confirm node-b`), and re-run."},
+	} {
+		rows := []RegisterRow{row("node-b", tc.runs), row("node-c", tc.runs)}
+		lost := LostRecord{Held: held, Holders: []LostHolder{{RegisterRow: rows[0]}, {RegisterRow: rows[1]}}}
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
+			Position: 6, FirstSeq: tc.first, LastSeq: 20, RegisterReadable: true, Others: rows, ReanchoredPeers: []string{"node-d"},
+			Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8}, Readmits: counted}
+		if !in.belowFloor() || !in.evicts("node-b") || in.evicts("node-c") {
+			t.Fatalf("the premise: below the floor %v, a gate of node-b lands %v, of node-c %v", in.belowFloor(), in.evicts("node-b"), in.evicts("node-c"))
+		}
+		f := &Followed{Generation: 1, Lost: []ReanchoredRows{{Held: held}}, Held: []LostRecord{lost}}
+		said := f.held(in)
+		for _, want := range []string{tc.here, "(`crewlet retention readmit node-c -confirm node-c`) on another node that isn't evicted"} {
+			if !strings.Contains(said, want) {
+				t.Errorf("where %s: %s, want it to say %q", name, said, want)
+			}
+		}
+	}
+	ahead := []AheadPeer{{GivenUp: GivenUp{Node: "node-b", Generation: 1, Seq: 9, StoredAt: held.StoredAt}, Held: HeldUntold},
+		{GivenUp: GivenUp{Node: "node-c", Generation: 1, Seq: 9, StoredAt: held.StoredAt}, Held: HeldUntold}}
+	for first, none := range map[uint64]string{1: "start a data node under another id", 5: "run the verb on it all the same"} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
+			Position: 6, FirstSeq: first, LastSeq: 20, RegisterReadable: true, Others: []RegisterRow{row("node-b", true), row("node-c", true)},
+			Ahead: ahead, ReanchoredPeers: []string{"node-d"}, Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8},
+			Readmits: counted}
+		once := in.evictedBefore(refuseReanchor("node-b holds more"))
+		said := once.Error()
+		// As where the same answer asks for the discard flag because of what the two hold.
+		if twice := in.evictedBefore(once, "node-b", "node-c").Error(); twice != said {
+			t.Errorf("where the log begins at %d what is said of the two is said again: %s", first, twice)
+		}
+		for _, want := range []string{`"node-b" is evicted, but nothing shows that this covers all it has read`, "stop it and evict it again", `"node-c" is evicted, but nothing shows that this covers all it has read`,
+			"follows the log, which this one doesn't. If there's none, " + none, "stop it and re-run with the force flag"} {
+			if !strings.Contains(said, want) {
+				t.Errorf("where the log begins at %d: %s, want it to say %q", first, said, want)
+			}
+		}
+	}
+}
+
+// WHAT ANOTHER NODE'S ROWS LACK OF THESE IS SURE ONLY WHERE SOMETHING SHOWS IT: a node without a row in the register, which the log
+// alone shows, may hold the record.
+//
+// Mutations: be sure of a node nobody has a row of; of one that may hold it; of a record that a trim can have taken.
+func TestOnlyALossThatIsShownIsSure(t *testing.T) {
+	t.Parallel()
+	held := HeldRecord{StreamCreatedAt: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC), Generation: 1, Seq: 9}
+	holds := func(proven bool) []LostHolder {
+		return []LostHolder{{RegisterRow: RegisterRow{Node: "node-b"}, Proven: proven}}
+	}
+	at := func(gen uint32) []PeerStanding {
+		return []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Generation: gen}}}
+	}
+	for name, tc := range map[string]struct {
+		peers       []PeerStanding
+		holders     []LostHolder
+		first       uint64
+		lacks, sure bool
+	}{
+		"its rows are of a later generation, without it": {at(2), nil, 1, true, true},
+		"nobody has a row of it":                         {nil, nil, 1, true, false},
+		"it may hold it":                                 {at(2), holds(false), 1, true, false},
+		"a trim can have taken it":                       {at(2), nil, 10, true, false},
+		"it holds it":                                    {at(2), holds(true), 1, false, false},
+		"its rows are of this generation":                {at(1), nil, 1, false, false},
+	} {
+		in := ReanchorInputs{Node: "node-a", StreamCreatedAt: held.StreamCreatedAt, Generation: 1, FirstSeq: tc.first,
+			ReanchoredPeers: []string{"node-b"}, Peers: tc.peers,
+			OwnTail: &LostRecord{Held: held, Holders: tc.holders}}
+		if own, sure := in.tailLostTo("node-b"); (own != nil) != tc.lacks || sure != tc.sure {
+			t.Errorf("where %s: lost %v, for sure %v, want %v and %v", name, own != nil, sure, tc.lacks, tc.sure)
+		}
+	}
+}
+
+// A NODE THAT IS EVICTED SAYS SO BEFORE ANYTHING ELSE, and who readmits it: whoever follows an answer that has it evict another node
+// first has two that are. Nothing is said where its rows needn't be readmitted, or where the rest says how.
+//
+// Mutations: say it last; say it twice; send to a node whose readmission doesn't count; say it of one that isn't evicted; of a log that is
+// followed, or that another node serves to it; of one that only gives up what its own database asks about; send to an empty node that
+// can't read on; to one that is evicted as well; to the force flag where that is refused; to a readmission that is refused, or to one
+// without the flag it takes; leave out the force flag of the verb beside a refused one.
+func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	const readmits = "`crewlet retention readmit node-a -confirm node-a`"
+	peer := func(node string, serves, evicts, runs bool) PeerStanding {
+		return PeerStanding{GivenUp: GivenUp{Node: node}, Serves: serves, Evicts: evicts, Runs: runs}
+	}
+	out := func(p PeerStanding) PeerStanding { p.Evicted = true; return p }
+	back := &ReadmissionRefusal{NodeID: "node-a", Domain: "probe", Published: true, Seq: 9, Generation: 1, Bound: ReadmissionBound{Domain: "probe", Generation: 2, First: 1}}
+	below := &ReadmissionRefusal{NodeID: "node-a", Domain: "probe", Published: true, Seq: 9, Generation: 1,
+		Bound: ReadmissionBound{Domain: "probe", Generation: 1, Floor: 12, First: 11}}
+	for name, tc := range map[string]struct {
+		alters func(*ReanchorInputs)
+		says   string // "" where nothing is said
+	}{
+		"one that runs readmits it": {func(in *ReanchorInputs) {
+			in.Peers = []PeerStanding{peer("node-b", false, false, true), peer("node-c", false, true, true), peer("node-d", false, true, false)}
+		}, `readmit it FIRST on "node-c" (` + readmits + "), and ask here again"},
+		"so does one that serves the log": {func(in *ReanchorInputs) { in.Peers = []PeerStanding{peer("node-c", true, false, true)} }, `FIRST on "node-c" (`},
+		"one has to be started for it": {func(in *ReanchorInputs) {
+			in.Peers = []PeerStanding{peer("node-c", false, true, false), peer("node-d", true, false, false)}
+		}, `start "node-c" or "node-d" and readmit it there FIRST (` + readmits},
+		"nobody is known to": {func(*ReanchorInputs) {}, "The register shows no such node. If there's none, start a data node under another id"},
+		"nor can a new one": {func(in *ReanchorInputs) { in.FirstSeq = 4 },
+			"The register shows no such node. If there's none, the force flag takes them on all the same"},
+		"nor does the flag": {func(in *ReanchorInputs) {
+			in.FirstSeq, in.Elsewhere = 4, []ReanchoredElsewhere{{Stream: "OTHER", Peer: "node-c"}}
+		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"},
+		"one that is evicted too can't": {func(in *ReanchorInputs) {
+			in.Peers = []PeerStanding{out(peer("node-b", true, false, true)), out(peer("node-c", true, false, false)), peer("node-d", false, true, false)}
+		}, `start "node-d" and readmit it there FIRST (`},
+		"all that serve it are": {func(in *ReanchorInputs) {
+			in.Peers = []PeerStanding{out(peer("node-b", true, false, true)), out(peer("node-c", true, false, false))}
+		}, "The register shows no such node. If there's none, start a data node under another id"},
+		"the flag wouldn't go through on this log": {func(in *ReanchorInputs) {
+			in.FirstSeq, in.LastSeq, in.ReadBefore = 4, 20, &HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 12}
+		}, "The register shows no such node. An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"},
+		"its readmission takes the flag": {func(in *ReanchorInputs) {
+			in.Peers, in.Readmits = []PeerStanding{peer("node-c", false, true, true)}, map[string]error{"node-a": back}
+		}, "readmit it FIRST on \"node-c\" (`crewlet retention readmit node-a -confirm node-a -force`), and ask here again"},
+		"its readmission is refused": {func(in *ReanchorInputs) {
+			in.Peers, in.Readmits = []PeerStanding{peer("node-c", false, true, true)}, map[string]error{"node-a": below}
+		}, "It can't go on from its rows: " + below.Tell() + ". It takes the snapshot of a node that has one to give by itself"},
+		"so it is, and the flag goes past that": {func(in *ReanchorInputs) {
+			in.FirstSeq, in.Readmits = 4, map[string]error{"node-a": below}
+		}, "Keep a copy of its database before that. " + flagAlone},
+		"it isn't evicted":   {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
+		"it follows the log": {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
+		"another node serves the log": {func(in *ReanchorInputs) {
+			in.Generation, in.Position, in.ReadBefore = 0, 3, &HeldRecord{StreamCreatedAt: live, Seq: 12, StoredAt: live}
+			in.Peers = []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: live}, Live: true, Created: live, Runs: true,
+				AsksNothing: true, Serves: true, Evicts: true, Reads: true, onLog: true}}
+		}, ""},
+		"it asks about its own database's loss": {func(in *ReanchorInputs) { in.KeyedTo, in.Followed = time.Time{}, &Followed{Generation: 1} }, ""},
+	} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
+			Position: 9, FirstSeq: 1, LastSeq: 5, RegisterReadable: true, OwnEvicted: true, Readmits: map[string]error{"node-a": nil}}
+		tc.alters(&in)
+		const rest = `Evict "node-b" here`
+		fault := errors.New("the broker is gone")
+		refused := in.told(refuseReanchor(rest))
+		said, _ := Tell(refused)
+		if !errors.Is(refused, ErrReanchorRefused) || said == "" || !strings.HasPrefix(refused.Error(), said) || !errors.Is(in.told(fault), fault) {
+			t.Errorf("where %s it loses what the refusal stands on: %v", name, refused)
+		}
+		if tc.says == "" {
+			if !strings.HasPrefix(said, rest) || in.OutFirst() != "" {
+				t.Errorf("where %s it says %q, want nothing of an eviction", name, said)
+			}
+			continue
+		}
+		if !strings.HasPrefix(said, "This node is evicted, so no node applies what it writes") || !strings.Contains(said, tc.says) ||
+			strings.Index(said, tc.says) > strings.Index(said, rest) {
+			t.Errorf("where %s it says %q, want %q before %q", name, said, tc.says, rest)
+		}
+		if told := in.OutFirst("Readmit it first (" + readmits + ")"); told != "" {
+			t.Errorf("where %s it says %q beside an answer that says how", name, told)
+		}
+	}
+}
+
+// NO GATE OF AN EVICTED NODE LANDS, though it runs, follows the log and has a snapshot to give. So nobody is told to evict another there.
+//
+// Mutations: take an evicted node's gate for one that counts, on the live log or one built again; name whoever serves first.
+func TestNoGateIsAskedOfAnEvictedNode(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	peer := func(node string, of time.Time, evicted bool) PeerStanding {
+		return PeerStanding{GivenUp: GivenUp{Node: node, Seq: 5, StoredAt: live}, Live: of.Equal(live), Created: live, Evicted: evicted,
+			Runs: true, AsksNothing: true}
+	}
+	for name, of := range map[string]time.Time{"the live log": live, "a deleted one": live.Add(-time.Hour)} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5}
+		peers := []PeerStanding{peer("node-b", of, true), peer("node-c", of, false)}
+		if err := in.Weigh(t.Context(), stoodLog{5: live}, peers, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if in.Peers[0].Evicts || !in.Peers[1].Evicts || in.Peers[0].Serves != in.Peers[1].Serves {
+			t.Errorf("with rows of %s an evicted node is weighed as %+v beside %+v, want no gate of it to count, and all else alike", name,
+				in.Peers[0], in.Peers[1])
+		}
+	}
+	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5, Position: 5}
+	for _, tc := range []struct {
+		peers []PeerStanding
+		on    string
+	}{
+		{[]PeerStanding{peer("node-b", live, true), peer("node-c", live, false)}, `on node-c (`},
+		{[]PeerStanding{peer("node-b", live, true)}, "on a node that isn't evicted and follows the log ("},
+	} {
+		if err := in.Weigh(t.Context(), stoodLog{5: live}, tc.peers, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if said, _ := Tell(in.beside([]string{"node-d"}, nil, "node-d holds more")); !strings.Contains(said, `evict "node-d" `+tc.on) {
+			t.Errorf("beside %+v it says %q, want node-d evicted %q", tc.peers, said, tc.on)
+		}
+	}
+}
+
 // ON A LOG THAT WAS BUILT AGAIN a node keeps rows of the old one that nobody is known to have, and the answer beside a node that
 // re-anchored the new one says so. Whoever is told that it takes that one's snapshot by itself waits for what never comes.
 //
@@ -430,5 +650,24 @@ func TestARowFromBeforeItsNodesGenerationIsCaughtUp(t *testing.T) {
 		if at := (Position{Generation: got.Generation, Seq: got.Seq}); at != want {
 			t.Errorf("%s wrote in generation %d, and the register has it at %+v, want %+v", node, want.Generation, at, want)
 		}
+	}
+}
+
+// WHAT THE OPEN GENERATION NAMES ISN'T LISTED ONCE MORE where a later one was opened over that very record. Two nodes that had read the
+// same go on in one generation, so no history of the fleet comes to this. The rule stays, since nothing proves that none can.
+//
+// Mutations: list it among what goes void all the same; leave out each record of a later generation.
+func TestALaterGenerationOverTheSameRecordIsListedOnce(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	over := func(opened uint32, seq uint64) LostRecord {
+		return LostRecord{Opened: opened, Records: 1, Held: HeldRecord{StreamCreatedAt: live, Seq: seq, StoredAt: live.Add(time.Duration(seq) * time.Second)}}
+	}
+	in := ReanchorInputs{Node: "a", ClaimsIdentity: true, RegisterReadable: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 9,
+		Followed: &Followed{Opener: Opener{Generation: 1, Seq: 3}, Held: []LostRecord{over(1, 4)}},
+		Kept:     []LostRecord{over(3, 7), over(2, 4), over(1, 4)}}
+	voids, err := in.voids(t.Context(), ownRows{}, nil, nil)
+	if err != nil || len(voids) != 1 || voids[0].Opened != 3 {
+		t.Errorf("%+v goes void (%v), want only what generation 3 was opened over: the open one names the other", voids, err)
 	}
 }

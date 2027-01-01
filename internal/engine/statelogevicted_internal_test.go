@@ -137,7 +137,7 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 		return errors.Is(running.runner.Stopped(), statelog.ErrGenerationPassed)
 	})
 	refusal := running.runner.StreamIdentity()
-	for _, says := range []string{"adopts a snapshot", "evicts that peer"} {
+	for _, says := range []string{"adopts a snapshot", "If none comes, ask `crewlet retention reanchor -stream " + spec.Name + "` here"} {
 		if refusal == nil || !strings.Contains(refusal.Error(), says) {
 			t.Fatalf("before the eviction the refusal is %v, want it to say %q", refusal, says)
 		}
@@ -192,6 +192,12 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 		!strings.Contains(refusal.Error(), "re-anchors this stream") {
 		t.Fatalf("after node-x's eviction the refusal is %v, want it to name the "+
 			"reanchor as the one remedy — no live node holds that generation", refusal)
+	}
+
+	// NOR CAN A NEW NODE TAKE THESE ROWS until then: this one gives no snapshot of them, evicted or not.
+	var skipped *statelog.ErrSkipped
+	if _, err = donatesTo(t, s, t.TempDir()).Take(t.Context()); !errors.As(err, &skipped) || skipped.Reason != statelog.SkipGenerationPassed {
+		t.Fatalf("beside the abandoned generation a snapshot of these rows answers %v, want it skipped as %s", err, statelog.SkipGenerationPassed)
 	}
 
 	// THE REANCHOR: the abandoned case, into the generation after the peer's,

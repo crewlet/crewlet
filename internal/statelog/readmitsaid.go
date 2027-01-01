@@ -44,6 +44,18 @@ func (in ReanchorInputs) readmits(node string) readmission {
 	return r
 }
 
+// cannot is what is left for a node whose readmission is refused with the flag too, "" for one that can be readmitted.
+func (back readmission) cannot() string {
+	switch {
+	case back.left != "":
+		return "It can't go on from its rows: " + back.refuse + ". " + back.left
+	case back.refuse != "":
+		return "It can't go on from its rows: " + back.refuse + ". It takes the snapshot of a node that has one to give by itself, which " +
+			"gives up what only its rows hold. Keep a copy of its database before that"
+	}
+	return ""
+}
+
 // ReadmissionSaid is how node is readmitted once it has re-anchored a log, judged as [ReanchorInputs.Readmits] has it: the command, or
 // why there is none. WHERE ANOTHER LOG'S ROWS ARE STILL A GENERATION BACK that log comes first: evicted after the others went on there
 // too, the node goes on in it without the flag.
@@ -85,7 +97,7 @@ func (in ReanchorInputs) readmitVerb(nodes ...string) (verb string, can bool) {
 		verb += ", with `-force` for " + words.And(forced)
 	}
 	if len(left) < len(nodes) {
-		verb += "; only " + words.And(left) + " can be"
+		verb += "; only " + words.And(left) + " can be, and for any other the command says why not"
 	}
 	return verb, true
 }

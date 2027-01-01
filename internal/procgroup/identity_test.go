@@ -5,6 +5,7 @@ package procgroup
 import (
 	"errors"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -330,5 +331,25 @@ func TestALeaderRoundTripsAndNothingElseParses(t *testing.T) {
 		if current, err := leader.Current(); err != nil || current {
 			t.Errorf("Current of the malformed %+v = %v, %v; want false", leader, current, err)
 		}
+	}
+}
+
+// A BOOT HAS ONE NAME, the kernel's own, so that two processes that never met can tell
+// whether they ran on the same boot of one machine.
+//
+// Mutation: make a name up, or name the boot after its time, which a stepped clock moves.
+func TestABootIsNamedAsItsKernelNamesIt(t *testing.T) {
+	t.Parallel()
+	ask := []string{"cat", "/proc/sys/kernel/random/boot_id"}
+	if runtime.GOOS == "darwin" {
+		ask = []string{"sysctl", "-n", "kern.bootsessionuuid"}
+	}
+	said, err := exec.CommandContext(t.Context(), ask[0], ask[1:]...).Output()
+	if err != nil {
+		t.Fatalf("%s: %v", strings.Join(ask, " "), err)
+	}
+	want := strings.TrimSpace(string(said))
+	if boot, err := Boot(); err != nil || want == "" || boot != want {
+		t.Errorf("this boot is %q (%v), want %q as another process reads it", boot, err, want)
 	}
 }

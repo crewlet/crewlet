@@ -2,14 +2,18 @@ package engine
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // A DONOR WHOSE ROWS END RIGHT BELOW A TRIM ON ANOTHER RECORD IS NOT TAKEN: the log holds nothing there any more, so
@@ -158,5 +162,91 @@ func TestANodeRightBelowATrimIsHeldToWhatItTook(t *testing.T) {
 				t.Errorf("the applier holds the log for another history: %v, want %v", got, parted)
 			}
 		})
+	}
+}
+
+// AN EVICTED NODE READS ON BESIDE A DAMAGED TRIM ROW, so a reanchor's answer can send people to start it ([statelog.ReadsOn]).
+// Away while its peer wrote and trimmed, it ends right below the log's first record, where the row alone would tell whether the
+// record that is gone was its own. It says that it can't tell, and reads what was written since its eviction.
+//
+// Mutations: refuse the start beside that row; stop where no row says what the trim took.
+func TestAnEvictedNodeReadsOnBesideADamagedTrimRow(t *testing.T) {
+	logs := captureLogs(t)
+	base := brokertest.TempDir(t)
+	fleet := testBootstrap(t) // one keyring
+	brokertest.StoreIn(&fleet.Stream, filepath.Join(base, "stream"))
+	node := func(id string) *config.Bootstrap {
+		b := fleet
+		b.Node.ID, b.Store.Path = id, filepath.Join(base, id, "crewlet.db")
+		SeedStore(t, &b)
+		return &b
+	}
+	a, b := node("node-a"), node("node-b")
+	cfg, err := config.ParseCompany([]byte(nativeCleanupCompany))
+	if err != nil {
+		t.Fatalf("parse the company: %v", err)
+	}
+	tracker, spec := worklet.Domain{}.Name(), worklet.Domain{}.Stream().Name
+	evicted := func(e *Engine) bool {
+		return countRows(t, e, `SELECT COUNT(*) FROM tracker_evictions WHERE node_id = ?`, b.Node.ID) == 1
+	}
+
+	e, back := bootNode(t, a, cfg)
+	waitUntil(t, 20*time.Second, "node A to admit seats", hydrated(t, e))
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) { return writesProject(t, e, "op-project", "ENG") })
+	mustApply(t, e, "the task", func() (worklet.WriteResult, error) {
+		at := time.Now().UTC()
+		return e.native.Load().writer.CreateTask(t.Context(), "op-create", worklet.Task{V: worklet.DocumentVersion, ID: "t-1",
+			Project: "ENG", Type: "task", Title: "before the eviction", Status: worklet.StatusTodo,
+			StatusGroup: worklet.GroupNotStarted, Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
+	})
+	mustEvict(t, e, "the eviction of node B", "op-evict", b.Node.ID)
+	stopNode(e, back)
+
+	e, back = bootNode(t, b, cfg)
+	waitUntil(t, 20*time.Second, "node B to read its own eviction", func() bool { return evicted(e) })
+	stopNode(e, back)
+	ends := stoppedCheckpoint(t, b, spec).Seq
+
+	const since = "after the eviction"
+	e, back = bootNode(t, a, cfg)
+	waitUntil(t, 20*time.Second, "node A to admit seats again", hydrated(t, e))
+	quietRetention(t, e)
+	retitle(t, e, "op-since", "t-1", since)
+	running := e.core.Load().log.Domain(tracker)
+	trimBelow(t, back, running, ends+1)
+	stats, err := running.log.Stats(t.Context())
+	if err != nil || stats.FirstSeq != ends+1 {
+		t.Fatalf("the premise: the log starts at %d (%v), want right above node B's rows, which end at %d", stats.FirstSeq, err, ends)
+	}
+	stopNode(e, back)
+
+	from := len(logs.records(t))
+	e, back = bootNodeWith(t, b, cfg, func(back *Backends) {
+		damagesRow(t, back, tracker, "not a floor")
+		// ANOTHER NODE HAS THE TRIM'S DUTY, or this one's own trim could write the row anew before it is looked at. Refused,
+		// the claim of node A still stands, which does as well.
+		if _, _, err := back.Coord.TryAcquire(t.Context(), coord.WorkerResource(retentionDutyName),
+			coord.AcquireOptions{Owner: "node-c:1", TTL: standInLease}); err != nil {
+			t.Fatalf("another node claims the trim's duty: %v", err)
+		}
+	})
+	running = e.core.Load().log.Domain(tracker)
+	waitUntil(t, 20*time.Second, "node B to read what was written since its eviction", func() bool {
+		return running.runner.Committed().Seq >= stats.LastSeq
+	})
+	if _, _, err = back.Fleet.Floor(t.Context(), tracker); !errors.Is(err, coord.ErrFloorUnreadable) {
+		t.Fatalf("the premise: once node B has read on, the trim's row reads (%v), want it damaged still", err)
+	}
+	if title := taskState(t, e, "t-1").title; title != since || !evicted(e) {
+		t.Errorf("node B reads the task as %q, evicted: %v, want %q, and evicted", title, evicted(e), since)
+	}
+	if n, refusal := adoptions(t, back), running.runner.StreamIdentity(); n != 0 || refusal != nil {
+		t.Errorf("node B took %d snapshots, and is held to %v, want it to read the log on by itself", n, refusal)
+	}
+	if !slices.ContainsFunc(logs.records(t)[from:], func(line map[string]any) bool {
+		return line["msg"] == "statelog_checkpoint_unverified" && line["stream"] == spec
+	}) {
+		t.Error("node B doesn't say that it couldn't tell whether the record below the log was its own")
 	}
 }

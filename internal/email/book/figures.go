@@ -135,8 +135,9 @@ const (
 	domainPart = 5
 	// answersInThread is for one outsider: as many as he may write emails.
 	answersInThread = fromOutsider
-	// firstByAgent and firstByCompany are the emails to outsiders who did not write first.
-	// More than a few a day is advertising, which costs the domain its good name.
+	// firstByAgent and firstByCompany are the emails that begin a conversation with an outsider,
+	// also with one who wrote before. More than a few a day is advertising, which costs the
+	// domain its good name.
 	firstByAgent   = 5
 	firstByCompany = 20
 	// maxLines is how many rows of what no model read are kept: refused by a rule, an

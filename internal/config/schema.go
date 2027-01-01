@@ -730,43 +730,7 @@ func has(key string, inner map[string]any) map[string]any {
 func companyRules() []any { return nil }
 
 func (g *schemaGen) bootstrapRules() []any {
-	// A literal embedded-kv, for a rule that fires ON it.
-	embeddedKV := has("coordination", has("type",
-		map[string]any{"const": string(CoordinationEmbeddedKV)}))
-	// embedded-kv or something that may resolve to it, for a rule that fires
-	// on its ABSENCE.
-	mayBeEmbeddedKV := has("coordination", has("type", map[string]any{
-		"anyOf": []any{
-			map[string]any{"const": string(CoordinationEmbeddedKV)},
-			referenceSchema(),
-		},
-	}))
-
-	// Local coordination holds its leases in one process, so a fleet on it
-	// would have every node claim every seat. The condition is written as
-	// "not possibly embedded-kv" rather than "explicitly local" because
-	// local is the DEFAULT: a config with a cluster and no coordination
-	// key is the same mistake. And "possibly", because a Tier A
-	// `type: "${COORDINATION}"` is a fleet's config until the node that
-	// resolves it says otherwise.
-	//
-	// The stream half refuses a literal external NATS rather than demanding
-	// a literal "embedded", for the same reason: null, a reference and an
-	// absent key may all be the embedded default.
-	noFleetOnLocal := map[string]any{
-		"$comment": "local coordination cannot serve a fleet: use coordination.type embedded-kv.",
-		"if":       map[string]any{"not": mayBeEmbeddedKV},
-		"then": map[string]any{
-			"properties": map[string]any{"stream": map[string]any{
-				"properties": map[string]any{
-					"type":    map[string]any{"not": map[string]any{"const": string(StreamNATS)}},
-					"cluster": map[string]any{"properties": map[string]any{"peers": map[string]any{"maxItems": 0}}},
-				},
-			}},
-		},
-	}
-
-	// One node or three or more. Two embedded KV members have no quorum
+	// One node or three or more. Two embedded members have no quorum
 	// without each other, so a rolling restart makes the outage certain.
 	//
 	// It counts ENTRIES, which is as far as a schema can go: the validator
@@ -779,11 +743,8 @@ func (g *schemaGen) bootstrapRules() []any {
 	// here and is refused there, which is the safe direction.
 	noTwoNodeFleet := map[string]any{
 		"$comment": "a two-node fleet has no coordination quorum: run one node or three or more.",
-		"if":       embeddedKV,
-		"then": map[string]any{
-			"not": has("stream", has("cluster", has("peers",
-				map[string]any{"type": "array", "minItems": 1, "maxItems": 1}))),
-		},
+		"not": has("stream", has("cluster", has("peers",
+			map[string]any{"type": "array", "minItems": 1, "maxItems": 1}))),
 	}
 
 	// Copies need members to hold them — on an EMBEDDED stream that JOINS
@@ -841,8 +802,7 @@ func (g *schemaGen) bootstrapRules() []any {
 		},
 	}
 
-	return []any{noFleetOnLocal, noTwoNodeFleet, replicasNeedPeers, externalNeedsURL,
-		keyringOnEveryNode}
+	return []any{noTwoNodeFleet, replicasNeedPeers, externalNeedsURL, keyringOnEveryNode}
 }
 
 // SchemaTiers is every tier a schema can be generated for — what a

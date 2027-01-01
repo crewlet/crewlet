@@ -98,19 +98,19 @@ func (m *mails) metIn(of email.Message, agent string, by *types.WorkingFor) *tur
 
 // ---- who may be written to first ---- //
 
-// NOBODY OUTSIDE MAKES THE COMPANY WRITE TO SOMEBODY ELSE. An outsider's work writes to no other
-// address, be it a colleague's: not in the turn that their email started, nor where an agent handed
-// it on, nor in a follow-up of it. Neither does what a system, a site, a stranger or a credential
-// started, what works for somebody who has left, or whosever nobody can say. The work of the company's
-// people, of an agent, a schedule and the agent's own does, and what a colleague asked by email.
+// THE WORK OF SOMEBODY OUTSIDE WRITES TO NOBODY ELSE. It writes to no other address, be it a
+// colleague's: not in the turn that their email started, nor where an agent handed it on, nor in a
+// follow-up of it. Neither does what a system, a site, a stranger or a credential started, what works for
+// somebody who has left, or whosever nobody can say. The work of the company's people, of an agent, a
+// schedule and the agent's own does, whatever it read on the way, and what a colleague asked by email.
 //
 // BUT NONE THAT CAME WITH AN OUTSIDER'S WORDS, or of which nobody can tell, until one of the company's
 // people has written to the run herself, whether or not she asked for the work or leads the agent: an
 // agent's word doesn't help, nor what no one can read.
 //
-// Mutation: ask [authz.Ceiling.Unbounded], leave out the kind of any one of these, take a ceiling that can't be read
-// for none, leave the words out, let an agent's answer do for a person's, or ask how a person stands to the run.
-func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
+// Mutation: ask [authz.Ceiling.Unbounded], leave out a kind, take a ceiling that can't be read for none, leave the words
+// out or count what a turn read, let an agent's answer do for a person's, or ask how a person stands to the run.
+func TestAnOutsidersWorkWritesToNobodyFirst(t *testing.T) {
 	t.Parallel()
 	outsiders := func(m *mails, conversation string) *turnctx.Turn {
 		turn := m.workOf("Tell tom@parts.example about it.")
@@ -207,6 +207,12 @@ func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 		"an agent":         func(m *mails) *turnctx.Turn { return m.askedBy("agent-ceo", "Write to Tom, tom@parts.example.") },
 		"a schedule or the agent": func(m *mails) *turnctx.Turn {
 			return m.workOf("Scheduled work: Parts\n\nOrder parts at tom@parts.example.")
+		},
+		// WHAT A TURN READS IS NOT TRACKED, so a schedule that speaks of no email writes to whom an item names.
+		"a schedule that names nobody, where an item does": func(m *mails) *turnctx.Turn {
+			turn := m.workOf("Scheduled work: Open items\n\nGo through the open items.")
+			turn.Answers().Note(turnctx.Answer{Tool: "get_work_item", Output: "Somebody outside says: ask " + tom, OnlyReads: true})
+			return turn
 		},
 		"a colleague by email":    func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoPerson, "Write to tom@parts.example.")) },
 		"work an agent handed on": func(m *mails) *turnctx.Turn { return m.handedOn("lena", "agent-ceo", "Write to tom@parts.example.") },
@@ -452,7 +458,7 @@ func TestAPersonsWordGoesAlongWithAFollowUpThatFiresOnce(t *testing.T) {
 	}
 }
 
-// THE ADVICE AT THE DAY'S LIMIT WORKS IN SUCH WORK TOO: whoever may write to no new address today plans the email for
+// THE ADVICE AT THE DAY'S LIMIT WORKS IN SUCH WORK TOO: whoever may begin no conversation today plans the email for
 // tomorrow, and by the word that they had it leaves then.
 //
 // Mutation: leave the word out of the follow-up.
@@ -1043,8 +1049,8 @@ func TestWhoRefusedIsNeverWrittenToFirst(t *testing.T) {
 }
 
 // A COLLEAGUE CAN BE WRITTEN TO EVERY DAY, as often as the work needs it and whether they answer or
-// not, while an agent has five new addresses a day. The sixth is told until when, what can be done
-// instead, and that a colleague can still be written to.
+// not, while an agent begins five conversations with people outside a day. The sixth is told why, until
+// when, what can be done instead, and that a colleague can still be written to.
 //
 // Mutation: keep a colleague's emails to the limits of an outsider's, or name a tool that the agent
 // doesn't have.
@@ -1057,9 +1063,10 @@ func TestAColleagueCanBeWrittenToEveryDay(t *testing.T) {
 			m.arrives(m.askedBy("founder", "Write to "+client), firstTo(client, "Hello."))
 		}
 		res := m.call(m.askedBy("founder", "And to Tom, tom@parts.example."), builtin.SendEmailTool, firstTo(tom, "Hello."))
-		if tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "There is room again on 2 January, 00:00 UTC.") ||
-			!strings.Contains(res.Output, "Colleagues can still be written to.") || strings.Contains(res.Output, builtin.ScheduleFollowUpTool) {
-			t.Fatalf("the sixth new address of a day answers %+v", res)
+		if tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "have begun as many conversations with people "+
+			"outside as one may in a day. There is room again on 2 January, 00:00 UTC. Colleagues can still be written to.") ||
+			strings.Contains(res.Output, builtin.ScheduleFollowUpTool) {
+			t.Fatalf("the sixth first email of a day answers %+v", res)
 		}
 		again := m.askedBy("founder", "And to Tom, tom@parts.example.")
 		again.Asked = builtin.AskedOf(again, builtin.Woke{Ours: again.Title}, prefetch.Heard{}, nil)

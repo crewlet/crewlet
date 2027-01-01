@@ -412,8 +412,9 @@ func TestAProcessHasNoRightOfRoots(t *testing.T) {
 		{0, nil, "many", refuse, fmt.Sprintf(starting, "many") +
 			"giving up root's rights, for which a filter around the engine has to let it call capset: operation not permitted"},
 		{aUser, []uintptr{unix.CAP_NET_BIND_SERVICE}, "many", unix.SECCOMP_RET_KILL_PROCESS, fmt.Sprintf(starting, "many") +
-			"a system call filter ended its process: one around the engine has to allow the call that the kernel's audit log names " +
-			"(capset, where the engine has a right of root's)"},
+			"a system call filter ended its process: one around the engine has to allow seccomp, landlock_create_ruleset, " +
+			"landlock_add_rule, landlock_restrict_self and, where the engine has a right of root's, capset (the kernel's audit " +
+			"log names the call that it ended it for)"},
 		{0, nil, "keeps its rights", allow, fmt.Sprintf(starting, "keeps its rights") +
 			"the lock on this process does not hold: a thread of it has rights of root's (Linux " + release() + ")"},
 	} {
@@ -491,6 +492,42 @@ func TestABinaryThatIsClosed(t *testing.T) {
 		" has to be root's own, or executable for everybody (chmod a+x)"
 	if said, err := exec.CommandContext(t.Context(), binary, "closed").Output(); err != nil || string(said) != want {
 		t.Errorf("starting it again came to %q (%v), want %q", said, err, want)
+	}
+}
+
+// A FILE THAT ROOT'S PROCESS MAY NOT READ IS TOLD WITH WHAT THERE IS TO DO, also where a dynamic
+// loader met it, which has no error but its words. Anybody else's process may read what its engine
+// may, so nothing is said there.
+func TestAFileThatIsClosed(t *testing.T) {
+	const todo = " (this process has none of root's rights: what it reads has to be root's own, or open to everybody with the " +
+		"folders above it, chmod -R o+rX)"
+	opened := fmt.Errorf("opening /a for a Landlock rule: %w", unix.EACCES)
+	loaded := errors.New("libonnxruntime.so: cannot open shared object file: Permission denied")
+	for _, c := range []struct {
+		uid  int
+		err  error
+		told string
+	}{
+		{0, opened, todo}, {0, loaded, todo}, {1000, opened, ""}, {1000, loaded, ""},
+		{0, unix.ENOENT, ""}, {0, unix.EPERM, ""}, // the second is a filter's answer
+	} {
+		if told := closedTo(c.uid, c.err); told.Error() != c.err.Error()+c.told || !errors.Is(told, c.err) {
+			t.Errorf("the user %d is told %q as %q", c.uid, c.err, told)
+		}
+	}
+}
+
+// A PROCESS'S FOLDER IS CALLED WHAT ITS ENGINE CALLS IT, whatever the process was told.
+func TestAFolderIsCalledByItsName(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for said, want := range map[string]string{
+		"open " + Here + "/a: no such file": "open " + dir + "/a: no such file",
+		"open /b: no such file":             "open /b: no such file",
+	} {
+		if got := NameFolder(errors.New(said)); got.Error() != want {
+			t.Errorf("%q is told as %q, want %q", said, got, want)
+		}
 	}
 }
 

@@ -441,8 +441,9 @@ func controlIn(text string) (line int, sign rune) {
 
 // readings are what an agent read before it wrote an email.
 type readings struct {
-	// sources is what the check is shown, and theirs what whoever wrote said. That bears
-	// nothing out, so the check only compares it with the answer.
+	// sources is what the check is shown. theirs is what others wrote by email: whoever gets the
+	// answer, and in emails that the agent looked up. That bears nothing out, so only the fixed
+	// rules see it ([EmailDeps.Finish]).
 	sources, theirs []email.Source
 	// again is whether the check wanted other words than these very ones before the agent had
 	// read all that is among the sources now.

@@ -253,7 +253,6 @@ func everyRule(t *testing.T) []config.Warning {
 	// boxes on the broker's files bucket, and a cache below the repository
 	// limit.
 	boot := config.DefaultBootstrap()
-	boot.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 	boot.Stream.StoreDir = "/var/lib/crewlet/stream"
 	boot.Stream.Replicas = 3
 	boot.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222,

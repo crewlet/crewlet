@@ -494,10 +494,12 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 	}
 }
 
-// EVERY LOG THAT THE FLAG GOES PAST IS NAMED BEFORE ANYBODY PASSES IT, with what it costs there, each kind of price once and the
-// dearest first: a node stands on each log by itself, and the flag goes past all of them at once.
+// EVERY LOG THAT THE FLAG GOES PAST IS NAMED BEFORE ANYBODY PASSES IT, with what it costs there, each reason and each kind of price
+// once and the dearest first: a node stands on each log by itself, and the flag goes past all of them at once. Whoever has passed it
+// is told the same, and what comes next in place of the advice to pass it.
 //
-// Mutations: name the first log alone; leave the order to the register; say the cheapest price of all.
+// Mutations: name the first log alone; leave the order to the register; say the cheapest price of all; say a reason once more for each
+// log; quote the refusal's advice once it's forced.
 func TestARefusalNamesWhatTheFlagCostsOnEveryLog(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
@@ -507,14 +509,19 @@ func TestARefusalNamesWhatTheFlagCostsOnEveryLog(t *testing.T) {
 		at    uint32
 		first string // what the remedy says where it's the dearest
 		also  string // and where another is
+		next  string // what comes next once it's forced, where it's the dearest
 	}{
 		{"alone", statelog.ReadmissionBound{Generation: 3, Openings: []statelog.Opening{{Generation: 3, From: 0}}}, 1,
-			"re-anchor the alone log on node-4. THAT GIVES UP FOR GOOD what was written in the generations after 1", "On alone THAT GIVES UP FOR GOOD"},
-		{"lost", statelog.ReadmissionBound{Lost: true}, 1, "re-anchor the lost log on node-4. THAT HAS A PRICE", "ON lost EVERY NODE STOPS TOO"},
+			"re-anchor the alone log on node-4. THAT GIVES UP FOR GOOD what was written in the generations after 1", "On alone THAT GIVES UP FOR GOOD",
+			"on node-4 next, to go on from its rows. THAT GIVES UP FOR GOOD what was written in the generations after 1"},
+		{"lost", statelog.ReadmissionBound{Lost: true}, 1, "re-anchor the lost log on node-4. THAT HAS A PRICE", "ON lost EVERY NODE STOPS TOO",
+			"on node-4 next. Until then this node and every other that follows it stop on it and take no work"},
 		{"back", statelog.ReadmissionBound{Generation: 2, Openings: []statelog.Opening{{Generation: 2, From: 1}}}, 1,
-			"re-anchor the back log on node-4: its answer names", "has re-anchored back as well, nothing is trimmed there"},
+			"re-anchor the back log on node-4: its answer names", "has re-anchored back as well, nothing is trimmed there",
+			"on node-4 next, to keep what only its own rows hold"},
 		{"old", statelog.ReadmissionBound{Generation: 3, Openings: []statelog.Opening{{Generation: 3, From: 2}}}, 1,
-			"re-anchor the old log on node-4: its answer names", "went on without generation 1 of old: "},
+			"re-anchor the old log on node-4: its answer names", "went on without generation 1 of old: ",
+			"stays evicted for all that. Let it take the snapshot"},
 	}
 	for _, order := range [][]int{{0, 1, 2}, {2, 1, 0}, {1, 0, 2}, {2, 0, 1}, {2, 1}, {1, 2}, {2, 3}, {3, 1}, {2}, {1}, {0}} {
 		var bounds []statelog.ReadmissionBound
@@ -542,7 +549,7 @@ func TestARefusalNamesWhatTheFlagCostsOnEveryLog(t *testing.T) {
 			t.Errorf("%q: refused over %s, want %s first and %q: %s", logs, refusal.Domain, first.log, first.first, says)
 		}
 		for _, i := range order {
-			if n := strings.Count(why, "its last position in "+kinds[i].log); n != 1 {
+			if n := strings.Count(why, "its last position in "+kinds[i].log+" ") + strings.Count(why, kinds[i].log+" (9 at generation 1, the log is at "); n != 1 {
 				t.Errorf("%q: the reason names %s %d times: %s", logs, kinds[i].log, n, why)
 			}
 			if n := strings.Count(says, kinds[i].also); i != dearest && n != 1 {
@@ -552,10 +559,26 @@ func TestARefusalNamesWhatTheFlagCostsOnEveryLog(t *testing.T) {
 		if len(order) == 1 && strings.Contains(says, "the "+kinds[dearest].log+" log") {
 			t.Errorf("%q: one log alone is told from others: %s", logs, says)
 		}
-		// WHO FORCES AT ONCE GETS THE SAME ANSWER, by what the flag went past.
+		// "back" AND "old" SHARE THEIR REASON, which is said once.
+		if n := strings.Count(why, "a sequence space that no longer exists"); n > 1 {
+			t.Errorf("%q: the same reason is said %d times: %s", logs, n, why)
+		}
+		// WHO FORCES AT ONCE IS TOLD THE SAME, by what the flag went past.
 		went, err := statelog.PermitReadmission("node-4", register, bounds, true)
 		if err != nil || len(went) != len(order) || went[0].Tell() != why || went[0].Remedy().Detail != says {
 			t.Errorf("%q: forced, it goes past %v (%v), want what the refusal names", logs, went, err)
+			continue
+		}
+		done := went[0].Forced()
+		if !strings.HasPrefix(done, "The force flag went past this: "+strings.TrimPrefix(why, "node-4 may not be readmitted: ")) ||
+			!strings.Contains(done, kinds[dearest].next) || strings.Contains(done, "force the readmission") || strings.Contains(done, "first way") ||
+			strings.Contains(done, "before the readmission") {
+			t.Errorf("%q: forced, it says %s, want each log, %q, and no advice to force", logs, done, kinds[dearest].next)
+		}
+		for _, i := range order {
+			if n := strings.Count(done, kinds[i].also); i != dearest && n != 1 {
+				t.Errorf("%q: forced, it says %q %d times: %s", logs, kinds[i].also, n, done)
+			}
 		}
 	}
 }

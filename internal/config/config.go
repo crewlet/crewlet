@@ -4,8 +4,8 @@
 //
 // [Bootstrap] (Tier A) is ops-owned: it lives on disk beside the binary and
 // changing it means restarting the process. It carries only what the engine
-// needs to bring its own infrastructure up — the store file, the stream and
-// coordination slots, the API socket and its auth posture, the secret
+// needs to bring its own infrastructure up — the store file, the stream, how
+// long a lease stands, the API socket and its auth posture, the secret
 // keyring, and this node's identity — and the retention estate (backups, the
 // replay window its disk holds), the operator's facts rather than the
 // company's. Nothing in it describes the company.

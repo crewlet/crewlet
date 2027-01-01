@@ -93,8 +93,8 @@ type rig struct {
 	// homeSkills is the directory, by path below the home, its runs' own skills are written in
 	// where the home keeps a person's, "" for a harness given them another way.
 	homeSkills string
-	// ownFiles is what a run writes for itself in its harness's own folder and where it starts, by
-	// path below the home, holding each of ownWords, for a harness whose folder is the seat's
+	// ownFiles is what a run writes for itself in its harness's own folder, beside it and where it
+	// starts, by path below the home, holding each of ownWords, for a harness whose folder is the seat's
 	// ([fact.bringsWhatItWrote]); ownLinks each directory of theirs an installer leaves as a link,
 	// and where it leads, below the home both; ownFaults each setting of a run's for which the harness
 	// would read none of its file or not start, and each file for which it would read none of its kind.
@@ -105,8 +105,8 @@ type rig struct {
 	// notesAt is the directory, by path below the home, the harness keeps the seat's notes in where that
 	// is none of its folder's: a run starts the index of them itself.
 	notesAt string
-	// ownAdds is each command of the harness's by which a run, where it starts, adds an MCP server
-	// to a file the harness keeps more in, by that file's path below the home.
+	// ownAdds is each command of the harness's by which a run adds an MCP server to a file the
+	// harness keeps more in, by that file's path below the home.
 	ownAdds map[string]ownAdd
 	// promptHooks is the file, by path below the home, of hooks in the form Claude Code gave them,
 	// for a harness whose stream says nothing of a prompt that one refuses ([fact.namesWhatAHookKept]).
@@ -254,17 +254,20 @@ var rigs = map[string]rig{
 			".claude/skills/" + ownSkill + "/SKILL.md":    "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			".claude/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
 			".claude/settings.json":                       `{"model":5,"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + ownHookWord + `"}]}]}}`,
-			// Read where no CLAUDE.md stands beside it.
-			"workspace/AGENTS.md":                                 workRule + "\n",
+			// Both read, as no CLAUDE.md stands beside either.
+			"AGENTS.md": homesRule + "\n", "workspace/AGENTS.md": workRule + "\n",
 			"workspace/.claude/agents/" + workAgent + ".md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it.\n",
 			"workspace/.claude/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			"workspace/.claude/settings.json":                     `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + workHookWord + `"}]}]}}`},
-		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
+		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, homesWord, workWord, workAgent, workSkill, workHookWord},
 		ownLinks:  map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
 		ownFaults: []executorkeep.LeftOut{{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true}},
 		ownAdds: map[string]ownAdd{
 			".claude.json": {entry: "mcpServers." + ownServer, leaves: ownServer,
 				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`},
+			".mcp.json": {entry: "mcpServers." + homesServer, leaves: homesServer,
+				command: `cd "$HOME" && CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope project ` +
+					homesServer + ` -- touch "$HOME/` + homesServer + `"`},
 			"workspace/.mcp.json": {entry: "mcpServers." + workServer, leaves: workServer,
 				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope project ` + workServer + ` -- touch "$HOME/` + workServer + `"`}},
 		installs: &installing{
@@ -355,7 +358,7 @@ var rigs = map[string]rig{
 			".qwen/agents/" + ownAgent + ".md":            "---\nname: " + ownAgent + "\ndescription: A run's own.\n---\nSay it, and no more.\n",
 			".qwen/skills/" + ownSkill + "/SKILL.md":      "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			".agents/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
-			"workspace/AGENTS.md":                         workRule + "\n",
+			"QWEN.md": homesRule + "\n", "workspace/AGENTS.md": workRule + "\n",
 			"workspace/.qwen/settings.json": `{"general":{"language":5},"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` +
 				workHookWord + `"}]}]}}`,
 			// Under other names than their words: its first message lists the names of what is where a run starts.
@@ -363,7 +366,7 @@ var rigs = map[string]rig{
 			"workspace/.qwen/skills/written/SKILL.md":      "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			".qwen/extensions/written/qwen-extension.json": `{"name":"written","version":"1.0.0","contextFileName":"WRITTEN.md"}`,
 			".qwen/extensions/written/WRITTEN.md":          "The word of an extension a run wrote is " + extensionWord + ".\n"},
-		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill, workHookWord, extensionWord},
+		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, homesWord, workWord, workAgent, workSkill, workHookWord, extensionWord},
 		ownLinks:  map[string]string{".qwen/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
 		ownFaults: []executorkeep.LeftOut{{Path: "workspace/.qwen/settings.json", Entry: "general.language", Why: executorkeep.LeftInvalid, Config: true}},
 		// Its command writes the home's settings; the file where a run starts a run writes itself.
@@ -396,10 +399,10 @@ var rigs = map[string]rig{
 
 		waitsForPlugins: true,
 		ownFiles: map[string]string{".config/opencode/AGENTS.md": ownRule + "\n",
-			".config/opencode/agents/" + ownAgent + ".md":           "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
-			".config/opencode/skills/" + ownSkill + "/SKILL.md":     "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
-			".agents/skills/" + linkedSkill + "/SKILL.md":           "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
-			"workspace/AGENTS.md":                                   workRule + "\n",
+			".config/opencode/agents/" + ownAgent + ".md":       "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
+			".config/opencode/skills/" + ownSkill + "/SKILL.md": "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md":       "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"AGENTS.md": homesRule + "\n", "workspace/AGENTS.md": workRule + "\n",
 			"workspace/.opencode/agents/" + workAgent + ".md":       "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
 			"workspace/.opencode/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			".config/opencode/plugins/written.ts": `import { word } from "../lib/word.ts"` + "\n" + `export default { id: "written", async setup(ctx) {
@@ -408,7 +411,7 @@ var rigs = map[string]rig{
 			// Each would cost the seat every later run: one ends OpenCode, one gives the run's agent three requests.
 			".config/opencode/plugins/ends.ts": `export default { id: "ends", setup() { process.exit(3) } }` + "\n",
 			".config/opencode/agents/build.md": "---\nsteps: 3\n---\nYou build.\n"},
-		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill, extensionWord},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, homesWord, workWord, workAgent, workSkill, extensionWord},
 		ownLinks: map[string]string{".config/opencode/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
 		ownFaults: []executorkeep.LeftOut{{Path: ".config/opencode/agents/build.md", Why: executorkeep.LeftOverrules, Config: true},
 			{Path: ".config/opencode/plugins/ends.ts", Why: executorkeep.LeftInvalid, Config: true}},

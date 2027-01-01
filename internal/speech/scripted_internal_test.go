@@ -34,7 +34,7 @@ func dispatchScriptedWorker() {
 		_, _ = bufio.NewReader(os.Stdin).ReadString(0)
 		os.Exit(0)
 	}
-	if err := serve(os.Stdin, out, scripted{mode: os.Args[2]}); err != nil {
+	if err := serve(os.Stdin, out, scripted{mode: os.Args[2]}, nil); err != nil {
 		os.Exit(1)
 	}
 	os.Exit(0)

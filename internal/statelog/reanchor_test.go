@@ -744,13 +744,13 @@ func TestADomainClaimingNoIdentityIsNotHeldToTheFleetGuards(t *testing.T) {
 
 // WHAT KEEPS THE RECORDS A REANCHOR WOULD DISCARD IS SAID ONLY WHERE IT CAN HAPPEN. A node that starts without its rows
 // reads a log that still begins at its first record, and stands empty over any other until somebody gives a snapshot.
-// The writer's rows hold what it wrote, and nobody takes them while it stands evicted, so its readmission comes first.
+// The writer's rows hold what it wrote, so where it stands evicted it is to be back before anybody gives that up.
 //
 // Mutations: promise the replay of every log; name no evicted writer, or one that isn't.
 func TestTheWayThatKeepsWhatAReanchorDiscardsIsOneThatWorks(t *testing.T) {
 	t.Parallel()
 	const replays, given = "replays the log", "the log starts at 40 and can't be replayed"
-	readmit := "start it FIRST, wait a minute, so that this node has seen it, and readmit it (`crewlet retention readmit node-c"
+	readmit := "is evicted. Its rows hold that record, so if its database still exists, start it FIRST, wait a minute, so that this node has seen it, and readmit it (`crewlet retention readmit node-c"
 	newest := &statelog.TailRecord{Seq: 45, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
 	restored := func(in *statelog.ReanchorInputs) { in.LastSeq, in.Position, in.Unheld = 50, 60, newest }
 	below := func(in *statelog.ReanchorInputs) {
@@ -2473,14 +2473,14 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 			}
 		}
 	}
-	adopt := []string{"adopts a snapshot", "evicts that peer", "re-anchors this stream"}
+	adopt := []string{"adopts a snapshot", "If none comes, ask `crewlet retention reanchor -stream " + probeStream + "` here before you evict any node"}
 	nothingToAdopt := []string{"only nodes the fleet has evicted", "re-anchors this stream"}
 	nobody := func(string) bool { return false }
 
 	t.Run("a live peer's record is adopted from", func(t *testing.T) {
 		t.Parallel()
 		h := passedBy(t, "node-peer", nobody)
-		says(t, h.runner.StreamIdentity(), append(adopt, "node-peer"), []string{"re-runs"})
+		says(t, h.runner.StreamIdentity(), append(adopt, "node-peer"), []string{"re-runs", "retention evict"})
 	})
 
 	t.Run("an evicted node's record is re-anchored past", func(t *testing.T) {

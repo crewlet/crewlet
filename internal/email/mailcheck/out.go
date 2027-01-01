@@ -114,7 +114,8 @@ What the agent read is shown in part: first where the numbers, the links and the
 // itself said must never leave. The look is what the model said, and has no word where
 // there is an error.
 //
-// To one of the company's own people only secrets and other people's private data count.
+// To one of the company's own people only secrets, other people's private data and what somebody
+// outside ordered against the company count.
 func Out(ctx context.Context, ask Ask, l email.Letter, never string) (email.Look, error) {
 	if !l.To.Who.Valid() || strings.TrimSpace(l.Body.Text) == "" {
 		return email.Look{}, errors.New("the check was not told whom the email goes to, or not shown it")

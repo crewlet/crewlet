@@ -644,7 +644,7 @@ test-capture: ## run the cases that are macOS's own: flock's pins, the harness c
 # CREWLET_SPEECH_CACHE, about 230 MB on a cold cache, so `make test` leaves it
 # to the speech workflow.
 test-speech: ## run the real recognizer on its fixture (ci: speech)
-	$(GO) test -count=1 -tags speechmodel -run '^TestTheRealRecognizerTranscribesTheFixture$$' -v ./internal/speech/
+	CGO_ENABLED=0 $(GO) test -count=1 -tags speechmodel -run '^TestTheRealRecognizerTranscribesTheFixture$$' -v ./internal/speech/
 
 ##@ The pinned Chromiums
 

@@ -45,6 +45,9 @@ type Standings struct {
 
 	// rows lists the evictions these rows hold.
 	rows func(ctx context.Context) ([]EvictionRow, error)
+
+	// holds is [RowsHold] of these rows.
+	holds func(ctx context.Context, at GivenUp) (Held, error)
 }
 
 // evictionLister is a domain that lists the evictions its rows hold, as each that keeps an
@@ -79,6 +82,7 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 	}
 	s.rebuilt = IdentityOf(s.cp.KeyedTo, created, true) == StreamRecreated
 	s.db, s.tables = db, tables{stream: spec.Name}
+	s.holds = func(ctx context.Context, at GivenUp) (Held, error) { return RowsHold(ctx, d, spec, db, at) }
 	return s, nil
 }
 
@@ -92,6 +96,82 @@ func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bo
 	}
 	word, found, err := s.word(ctx, node)
 	return word.evicts, found, err
+}
+
+// evictedAfter is whether the eviction of node that is in force was written once the log had lost what r was opened over. BY WHERE IT
+// STANDS ON THIS LOG, never by the clock: a restored log goes on at the first record that those rows lacked, or with gates they never
+// read, which the reanchor of r names ([CarriedEviction.Unread]), and one built again holds nothing older. WRONG WHERE A LONGER COPY WAS RESTORED
+// AFTER A SHORTER ONE: an eviction from before the loss then stands past what was read on the shorter. FALSE WHERE THE LOG DOESN'T
+// SHOW THAT, as of one it lost too, which a generation record brought along.
+func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
+	if s.gated && s.gates.evicting(node) {
+		return true, nil
+	}
+	word, found, err := s.word(ctx, node)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		if word, err = s.rowsWord(ctx, node); err != nil {
+			return false, err
+		}
+	}
+	if !word.evicts || word.listed || word.carried {
+		return false, nil
+	}
+	created, _, _, err := s.gates.log.Span(ctx)
+	if err != nil {
+		return false, fmt.Errorf("statelog: read which stream %s is: %w", s.gates.stream, err)
+	}
+	switch {
+	case !SameRecord(created, r.Held.StreamCreatedAt), r.Lacked > 0 && word.seq >= r.Lacked, r.Lacked == 0 && r.Seq > 0 && word.seq > r.Seq:
+		return true, nil
+	}
+	return s.unreadBy(ctx, node, r)
+}
+
+// unreadBy is whether the reanchor of r says that its rows never read the eviction of node. r.Held is THOSE VERY ROWS' last record, so
+// it was lost before that was written. Of a record that others read there meanwhile it says nothing. A later eviction of node stands
+// past that reanchor's record, and [Standings.evictedAfter] knows it by its place.
+func (s *Standings) unreadBy(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
+	gates, err := s.ordered(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range gates.events {
+		if !e.opens || e.gen != r.Opened || r.Seq > 0 && e.seq != r.Seq {
+			continue
+		}
+		for _, c := range e.decided.Gates.Evicted {
+			if c.Unread && c.Node == node {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// rowsWord is the eviction of node that these rows hold, as the log's own record, zero where the log no longer holds that one.
+func (s *Standings) rowsWord(ctx context.Context, node string) (standingRecord, error) {
+	if s.rows == nil {
+		return standingRecord{}, nil
+	}
+	rows, err := s.rows(ctx)
+	if err != nil {
+		return standingRecord{}, err
+	}
+	for _, row := range rows {
+		if row.NodeID != node || row.Back {
+			continue
+		}
+		from := Unpack(s.gates.stream, int64(row.From))
+		there, onLogErr := HoldsRecord(ctx, s.gates.log, from.Seq, row.At)
+		if onLogErr != nil || !there {
+			return standingRecord{}, onLogErr
+		}
+		return standingRecord{node: node, by: row.By, seq: from.Seq, at: row.At, gen: from.Generation, evicts: true}, nil
+	}
+	return standingRecord{}, nil
 }
 
 // EvictedAt is the broker's instant of the eviction of node that is the log's last word on

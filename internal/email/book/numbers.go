@@ -22,7 +22,7 @@ const (
 	CounterReceived = "received"
 	// CounterSent is the emails that went out, each once however often it is tried.
 	CounterSent = "sent"
-	// CounterFirst is the emails to outsiders who had not written first.
+	// CounterFirst is the emails that began a conversation with an outsider.
 	CounterFirst = "first"
 	// CounterLines is the rows of what no model read.
 	CounterLines = "lines"

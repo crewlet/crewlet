@@ -125,6 +125,26 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 	}
 }
 
+// AN EVICTED NODE'S SNAPSHOT IS TAKEN AS ANY OTHER'S, where its rows follow the log: it may be the only one there. So nobody has to
+// readmit that node first for it.
+//
+// Mutation: leave out the offer of a node that these rows hold evicted.
+func TestTheSnapshotOfAnEvictedNodeIsTaken(t *testing.T) {
+	t.Parallel()
+	e, back, q := bootRejoinNode(t)
+	evictedAt(t, e, "donor", "out", worklet.Domain{})
+	waitUntil(t, 20*time.Second, "its rows to hold the eviction", func() bool { return len(unevictedOn(t, e, "donor")) == 0 })
+	running, at, last := pushBelowTheFloor(t, e, q)
+	serveAdvancedDonor(t, e, back, q, running, at, last, nil)
+	e.core.Load().log.publishPositions(t.Context())
+	waitUntil(t, 90*time.Second, "the node to adopt the evicted donor's snapshot", func() bool {
+		return running.runner.Committed().Seq == last
+	})
+	if left := unevictedOn(t, e, "donor"); len(left) != 0 {
+		t.Errorf("after the adoption the donor isn't evicted on %v, so this shows nothing of an evicted one", left)
+	}
+}
+
 // A STOP THAT LANDS MID-REJOIN ENDS THE JOIN, AND WAITS FOR WHAT IT RELAUNCHED.
 //
 // A running rejoin is a goroutine Stop waits for, and it relaunches the
@@ -233,6 +253,7 @@ func openRejoinNode(t testing.TB) *rejoinNode {
 func openRejoinNodeOver(t testing.TB, wrap func(driver.Driver) driver.Driver) *rejoinNode {
 	t.Helper()
 	b := testBootstrap(t)
+	keepsStandIns(&b)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)

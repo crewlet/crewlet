@@ -183,9 +183,7 @@ func floorUnknown(ctx context.Context, stream string, err error) error {
 		return &Unavailable{
 			Reason: ReasonFloorUnknown,
 			Detail: fmt.Sprintf("%v. A peer re-anchored %s past this node, which takes that peer's "+
-				"snapshot to go on. If the peer is gone for good, evict it (`crewlet retention evict <node> "+
-				"-confirm <node>`), then run `crewlet retention reanchor -stream %s` here, which says what it "+
-				"would do before you confirm it", err, stream, stream),
+				"snapshot to go on. %s", err, stream, asksReanchor(stream)),
 			Cause: err,
 		}
 	}

@@ -118,8 +118,9 @@ func (rc *launchRepoConfig) startInside(state, work string, first []string, gete
 // Code knows the one it starts in, or why a run does not start there, its config trusted
 // all the same: above, the script's own reason ([claudeStartAbove]); a link that leads to
 // work or above it, every checkout's parent; one below a repository or an `.mcp.json`,
-// which Claude Code reads from the folders above its start; or a worktree, where it reads
-// the main checkout's settings.local.json beside this one's (measured on 2.1.358).
+// which Claude Code reads from the folders above its start, but for those that work lies
+// in too, the home among them, which a start in work reads as well; or a worktree, where it
+// reads the main checkout's settings.local.json beside this one's (measured on 2.1.358).
 func startDir(work, name, above string) (real, why string) {
 	if above != "" {
 		return "", above
@@ -138,7 +139,7 @@ func startDir(work, name, above string) (real, why string) {
 	if err != nil {
 		return "", "the workspace could not be followed to its directory"
 	}
-	for dir := filepath.Dir(real); dir != root && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+	for dir := filepath.Dir(real); !within(dir, root) && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		for _, name := range []string{".git", ".mcp.json"} {
 			if _, err = os.Lstat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
 				return "", "it is a link to below " + dir + ", a repository or a folder with an .mcp.json, which Claude Code would load too"

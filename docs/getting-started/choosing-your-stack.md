@@ -41,12 +41,10 @@ Configure several named entries and pick per role (`role.llm`), plus a cheap mod
 
 **There is none to choose.** The engine is one binary: it embeds a NATS JetStream server as its event stream, and owns two local files as its store. One host runs a whole company in development and production.
 
-Two slots differ between one node and a fleet. A company that already runs on one node [moves with a backup](../guides/fleet.md#from-one-node-to-several), not by changing them:
+One slot differs between one node and a fleet, the **stream**. A company that already runs on one node [moves with a backup](../guides/fleet.md#from-one-node-to-several), not by changing it:
 
-| Slot | Options |
-|---|---|
-| **Stream** | `embedded` (default) — and a fleet is the *same* embedded server with `stream.cluster.name/port/peers` naming its peers and `stream.replicas: 3` · or `nats` + `stream.url` to dial a NATS server or cluster somebody else runs |
-| **Coordination** | `local` (one node) · `embedded-kv` (a fleet — one node or three; two has no quorum and is refused by name) |
+- `embedded` (default). A fleet is the *same* embedded server with `stream.cluster.name/port/peers` naming its peers and `stream.replicas: 3`: one node or three, since two have no quorum and are refused by name.
+- `nats` with `stream.url`, to dial a NATS server or cluster somebody else runs.
 
 Coordination takes no address: its KV (leases, ledgers, token counter) lives on the stream's **own** broker. On the embedded broker it holds a second connection beside the queue's, and the node's holds ride a lease connection of their own on every broker. Each is watched: any closing for good stops the node, so it cannot keep renewing leases while its inbox link is gone.
 
