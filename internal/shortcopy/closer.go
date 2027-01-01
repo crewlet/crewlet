@@ -104,11 +104,13 @@ type fewer struct {
 // loses takes what an asking said of a copy of a mailbox. ONE DECIDES NOTHING: a loss is one that the next asking that
 // can tell shows too, behind another entry of the log, or behind the same one dropsWithin later. IT MAY HAVE SHRUNK, by one letter for
 // each entry between the two at most: what is lost here is read and dropped at the others. It is kept from look to look, since few can
-// tell while mail comes, until the copy is seen to hold everything, or more, or the log ends in another term.
+// tell while mail comes, until the log ends in another term or the copy is seen to hold as many as the other did, or more. THAT DOESN'T
+// PROVE IT WHOLE, since letters read long ago may stand in for lost ones. But those only get fewer, so where one asking showed a loss
+// they hide it later only once it has shrunk to as many, and then none shows it until they are gone, and two do after that.
 func (r *record) loses(of versus, by span, now time.Time) {
 	was, seen := r.fewer[of]
 	switch {
-	case by.more:
+	case by.more, by.tells && by.most == 0:
 		delete(r.fewer, of)
 	case !by.tells || by.least == 0:
 	case !seen || by.ends != was.ends || by.least > was.most || was.least > by.most+by.at-min(by.at, was.at):
@@ -177,8 +179,8 @@ func (r *record) inDoubt(of versus, c streamCopy) bool {
 
 // looksCloser takes v, what one asking said of a copy beside another, and answers what they all say: that it is whole as
 // soon as the two met, and else, once that has gone on for long enough, that it is short or can't be told. While it
-// [record.rests] none begins. ANOTHER MEMBER'S IS JUDGED BY THE LOG ALONE ([streamCopy.lacks]), which also tells that it is
-// whole while mail never rests: where it lacks nothing at most.
+// [record.rests] none begins. ANOTHER MEMBER'S IS CALLED SHORT BY THE LOG ALONE ([streamCopy.lacks]), which never tells that one is
+// whole: it may hold as many as it should by letters read long ago, in place of those it lost.
 func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, over bool) {
 	l, goesOn := r.closer[of]
 	if !goesOn || now.Sub(l.latest) > closeGap {
@@ -193,7 +195,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		l.more++
 	}
 	switch {
-	case (v.sure() || v.by.tells && v.by.most == 0) && of.member != of.against:
+	case v.sure() && of.member != of.against:
 		delete(r.closer, of)
 		delete(r.fewer, of)
 		r.rest[of] = now.Add(staysFor) // The next one is so late that the two prove it.

@@ -91,7 +91,8 @@ func TestOneAskingThatShowsFewerDecidesNothing(t *testing.T) {
 	}{
 		"once, and no other can tell":             {mailbox: 40, way: slow, lost: map[int]uint64{60: 200}},
 		"twice, and not the same":                 {mailbox: 40, way: slow, lost: map[int]uint64{10: 200, 20: 400}},
-		"twice, and everything was there between": {mailbox: 40, way: quick, lost: map[int]uint64{0: 200, 2: 200}, whole: true},
+		"twice, and everything was there between": {mailbox: 40, way: quick, lost: map[int]uint64{0: 200, 2: 200}},
+		"never, and the two meet":                 {mailbox: 2, way: quick, whole: true},
 		"twice, and it held more between":         {mailbox: 40, way: slow, lost: map[int]uint64{10: 200, 15: holdsMore, 20: 200}},
 	} {
 		b := besideC(tc.mailbox)
@@ -199,13 +200,13 @@ func TestWhichTwoAskingsShowOneLoss(t *testing.T) {
 	}
 }
 
-// WHAT CALLS A COPY SHORT ENDS WITHOUT A PAUSE IN THE MAIL: once it holds everything it is whole by two looks half a minute apart, though the two
-// copies never rest behind one entry.
+// WHAT CALLS A COPY SHORT ENDS WHILE SOME MAIL COMES: once it holds everything it is whole by two looks half a minute apart, where the two copies
+// met behind one entry.
 //
-// Mutation: take a copy for whole only where the two met.
+// Mutation: take no look for one that met the other.
 func TestACopyCalledShortIsWholeAgainWhileMailComes(t *testing.T) {
 	t.Parallel()
-	for _, mailbox := range []steadyMail{0, 2, 40} {
+	for _, mailbox := range []steadyMail{0, 2} {
 		b := besideC(mailbox)
 		if _, short := b.looks(time.Minute, 15*time.Millisecond, copyLacking, lacking(3)); !short {
 			t.Fatalf("at %d letters a second it is never called short", mailbox)
@@ -213,6 +214,37 @@ func TestACopyCalledShortIsWholeAgainWhileMailComes(t *testing.T) {
 		if took, whole := b.looks(3*time.Minute, 15*time.Millisecond, copyWhole, lacking(0)); !whole || took > time.Minute {
 			t.Errorf("at %d letters a second it is whole again: %t, after %v; want it within a minute", mailbox, whole, took)
 		}
+	}
+}
+
+// NO COUNT PROVES A COPY WHOLE THAT DIDN'T MEET ANOTHER. A member that crashed may still hold letters read long ago, and as many as it lacks
+// and the others dropped meanwhile. Then it holds what the other one had and all that was written since, twice here, half a minute apart.
+//
+// Mutation: call it whole by the log again.
+func TestLettersReadLongAgoDoNotMakeACopyWhole(t *testing.T) {
+	t.Parallel()
+	r, c, began := recordOf("a"), pair{"S", idOf("c")}, time.Now()
+	r.runs[c.member] = run{crashed: true, began: began}
+	at := func(member string, msgs, last, entry uint64) streamCopy {
+		return with(mail(member, msgs), func(c *streamCopy) {
+			c.last, c.place, c.least, c.most = last, place{1, entry}, entry, entry
+		})
+	}
+	// c lacks three, and holds thirty that were read. Between the two counts 28 came and 27 were read, and then 24 and 21.
+	for _, is := range []struct {
+		after        time.Duration
+		mine, theirs streamCopy
+	}{
+		{0, at("a", 209, 2286, 5361), at("c", 237, 2314, 5416)},
+		{34 * time.Second, at("a", 212, 3699, 8184), at("c", 236, 3723, 8229)},
+	} {
+		if by := is.theirs.lacks(is.mine, is.mine); !by.tells || by.most > 0 {
+			t.Fatalf("after %v it lacks %+v by the log, want nothing at most", is.after, by)
+		}
+		r.weighs(c, is.theirs, is.mine, is.mine, began.Add(is.after))
+	}
+	if got := r.told(c); got == copyWhole || len(r.proofs[c]) > 0 {
+		t.Errorf("a copy that lacks three letters counts as %q, with the proofs %+v", got, r.proofs[c])
 	}
 }
 

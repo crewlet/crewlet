@@ -63,7 +63,7 @@
 // NEVER ITS COUNT ALONE: while a mailbox is read empty, a short one behind on the drops holds
 // as many as a whole one. But a drop is an entry of the raft log, as a write is. A copy in
 // doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one entry
-// under the same consumers, and alike, or lacking none by the log ([streamCopy.lacks]).
+// under the same consumers, and alike.
 // TWICE, half a minute apart. The other may not be in doubt. After a power cut all are, and
 // one is whole that met EVERY other ([record.metEvery]): two that lost different letters can be alike. What was found short
 // stays so until such a proof, or until nobody holds a letter of that time
@@ -1263,9 +1263,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 			if closer, asked := r.counted[fullest.member][p.stream]; asked { // The regular looks ask for no places.
 				first, then = closer, closer // May be the one of the asking before: a copy behind one entry doesn't change.
 			}
-			if v.by = r.ages(of, c, then).lacks(first, then); v.by.tells && v.by.most == 0 {
-				v.readers = c.readers
-			}
+			v.by = r.ages(of, c, then).lacks(first, then)
 		}
 		var over bool
 		if v, over = r.looksCloser(of, v, now); !over {

@@ -317,9 +317,6 @@ func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Ti
 		before = r.ages(of, before, other)
 		mine.keepsFor = before.keepsFor
 		by := before.trails(other, mine)
-		if by.tells && by.most == 0 {
-			delete(r.fewer, of)
-		}
 		r.loses(of, by, now)
 		v = compare(mine, before, other).asAsked(mine, before, other)
 		if twice = by.least > 0 && r.fewer[of].again && r.doubtOf(p.stream, p.member) == doubtNone; twice && v.missing == 0 {
