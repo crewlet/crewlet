@@ -139,6 +139,9 @@ type rig struct {
 	// ([fact.takesItsSettings]).
 	configured func(executor.Paths) string
 	older      []string
+	// waitsForPlugins is a harness that sends its model nothing before each of a person's plugins has started,
+	// so that a launch asks what the box brings once they have ([fact.waitsForAPersonsPlugins]).
+	waitsForPlugins bool
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -390,6 +393,8 @@ var rigs = map[string]rig{
 		edge:       &edge{},
 		configured: executor.Paths.OpenCodeConfig,
 		older:      []string{"$.experimental.automations"}, // 2.3.2's
+
+		waitsForPlugins: true,
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",

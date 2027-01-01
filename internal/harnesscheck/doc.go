@@ -68,7 +68,8 @@
 // a session begun with a key since replaced, told from a provider that refuses the request,
 // and that a run whose model takes no connection says it waits for it and goes on once it does;
 // and, of OpenCode, that it takes each setting a run configures it by, and makes and fires no
-// automation under them though a person turned them on.
+// automation under them though a person turned them on, and that a launch reads what a box
+// brings past a person's slow plugin.
 // What a runner reads of its harness's own code is held by a run that says it went without
 // nothing: each says what it did without on its error stream, a name gone from that code
 // among it.
