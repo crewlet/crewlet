@@ -606,7 +606,7 @@ func (l *officeLook) hides() SignKind {
 	if l.complex != nil && *l.complex {
 		size = l.complexSize
 	}
-	isSeen := func(c *color) bool { return c != nil && contrast(c.over(*l.behind), *l.behind) >= noContrast }
+	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*l.behind) }
 	switch {
 	case l.way != "":
 		return l.way

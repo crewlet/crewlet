@@ -250,24 +250,34 @@ func (c color) over(behind color) color {
 }
 
 // contrast is how much two colors differ, from 1 for one and the same to 21 for black and
-// white, by the rule of WCAG 2 for the text of a page. One that is not known differs from
-// every other.
+// white, by the rule of WCAG 2 for the text of a page, which asks how light they are. Two that are
+// as light as each other are told apart where one is redder, as red words in a blue box are, and
+// so that is asked by the same rule. Where they differ in their blue alone, as yellow does from
+// white, people see that there is a letter but hardly which. A color that is not known differs
+// from every other.
 func contrast(a, b color) float64 {
 	if a.any || b.any {
 		return 21
 	}
-	light := func(c color) float64 {
-		linear := func(v float64) float64 {
-			if v <= 0.04045 {
-				return v / 12.92
-			}
-			return math.Pow((v+0.055)/1.055, 2.4)
+	linear := func(v float64) float64 {
+		if v <= 0.04045 {
+			return v / 12.92
 		}
-		return 0.2126*linear(c.r) + 0.7152*linear(c.g) + 0.0722*linear(c.b)
+		return math.Pow((v+0.055)/1.055, 2.4)
 	}
-	la, lb := light(a), light(b)
-	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+	// What the eye gets of a color, all in all and as red against green: by its cells for long
+	// waves and for middle ones, in the numbers of Hunt, Pointer and Estevez.
+	seen := func(c color) (light, red float64) {
+		r, g, b := linear(c.r), linear(c.g), linear(c.b)
+		return 0.2126*r + 0.7152*g + 0.0722*b + 0.05, (0.3140*r + 0.6395*g + 0.0465*b + 0.05) / (0.1554*r + 0.7579*g + 0.0867*b + 0.05)
+	}
+	lightA, redA := seen(a)
+	lightB, redB := seen(b)
+	return max(lightA/lightB, lightB/lightA, redA/redB, redB/redA)
 }
+
+// isSeenOn is whether letters in the color c can be told from what is behind them.
+func (c color) isSeenOn(behind color) bool { return contrast(c.over(behind), behind) >= noContrast }
 
 // newColors are the functions that give a color in another way than by red, green and blue
 // or by its hue.

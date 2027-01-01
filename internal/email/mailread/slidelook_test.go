@@ -179,6 +179,7 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 	}{
 		// What the slide is filled with:
 		"on a slide that says nothing":           {slides(secret(white)), slides(secret(navy)), same},
+		"on one as light as they are":            {on(ground(inks("0F9ED5")), secret("0F9ED0")), on(ground(inks("0F9ED5")), secret("E97132")), same},
 		"nearly in its color":                    {slides(secret("EEEEEE")), slides(secret("DDDDDD")), same},
 		"on its own ground":                      {on(ground(inks(navy)), secret(navy)), on(ground(inks(navy)), secret(white)), same},
 		"on one that the theme names":            {on(ground(inks("accent2")), secret("C0504D")), on(ground(inks("accent2")), secret(white)), same},
@@ -212,6 +213,7 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 		// What the shape is filled with:
 		"in a shape filled by its style":     {plain(styled(box("", at(1, 1, 4, 2)+form, run(inks("4F81BD"))), fillOf("1", "accent1"))), plain(styled(box("", at(1, 1, 4, 2)+form, run(inks("4F81BD"))), fillOf("2", "accent1"))), same},
 		"in one that says it otherwise":      {plain(styled(box("", at(1, 1, 4, 2)+form+inks(navy), run(inks(navy))), fillOf("1", "accent1"))), plain(styled(box("", at(1, 1, 4, 2)+form+inks(navy), run(inks("4F81BD"))), fillOf("1", "accent1"))), same},
+		"in one as light as they are":        {plain(box("", at(1, 1, 4, 2)+form+inks("4472C4"), run(inks("4A78C8")))), plain(box("", at(1, 1, 4, 2)+form+inks("4472C4"), run(inks("FF0000")))), same},
 		"in one filled as its slide":         {on(ground(inks(navy)), picture(at(1, 1, 4, 2))+strings.Replace(secret(navy), `<p:sp>`, `<p:sp useBgFill="1">`, 1)), on(ground(inks(navy)), picture(at(1, 1, 4, 2))+secret(navy)), same},
 		"in a placeholder that says it":      {held(body, inks(white), inks(white)), held(body, inks(white), inks(navy)), same},
 		"in one whose layout says it":        {held(body, "", inks(navy)), held(body, "", inks(white)), same},

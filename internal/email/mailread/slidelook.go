@@ -310,7 +310,7 @@ func (s *slideLook) groundOf(r *reader, t *drawnThing) *color {
 		return ground
 	}
 	inside := fill.over(*ground)
-	if t.tight && contrast(inside, *ground) >= noContrast { // they stand on both
+	if t.tight && inside.isSeenOn(*ground) { // they stand on both
 		return &pattern
 	}
 	return &inside
