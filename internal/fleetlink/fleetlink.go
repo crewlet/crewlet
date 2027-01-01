@@ -14,6 +14,8 @@
 // EACH END SAYS WHAT IT HAS PASSED ON. A proxy acknowledges what it only holds, so an end's socket tells
 // nothing of the node behind it, while the queue judges by that count whether a link still moves
 // (jetstream.LinkMeter). The counts go in text messages, and the link's own bytes in binary ones.
+//
+// ADR-4623 records what was weighed against it, and what was measured.
 package fleetlink
 
 import (
