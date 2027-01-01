@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/nodetls"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -101,12 +102,12 @@ type Config struct {
 
 	// LeafURLs makes this embedded broker a LEAF of the fleet rather than a
 	// member of it: JetStream switched off, so it holds no stream replica,
-	// sits in no raft group and counts toward no quorum, and one OUTBOUND
-	// link to the members' leaf listeners at these URLs carries everything
-	// its clients ask of the fleet — the JetStream API included, across
-	// [jsapi.Domain]. It is what a node without the `data` role runs: a
-	// broker holding replicas or voting in a quorum is durable state, and
-	// such a node keeps none.
+	// sits in no raft group and counts toward no quorum. Everything its
+	// clients ask of the fleet, the JetStream API included, goes out to the
+	// members at these URLs, across [jsapi.Domain]: to their leaf listeners,
+	// or for an https:// or http:// one to their API ([Config.LeavesOverAPI]).
+	// It is what a node without the `data` role runs: a broker holding
+	// replicas or voting in a quorum is durable state, and it keeps none.
 	//
 	// Exclusive with every member setting — a cluster, a leaf listener, a
 	// store directory — because each of them is a way of holding something.
@@ -140,6 +141,16 @@ type Config struct {
 	// LeafAdvertise is the address this member tells leaves to reach it
 	// on, when the one it binds is not the one they can route to.
 	LeafAdvertise string
+
+	// LeavesOverAPI lets leaves in that come through this node's API, which
+	// hands each to the leaf listener ([Server.DialLeafListener]): nats-server
+	// takes a leaf nowhere else. Where LeafPort opens none, one is opened for
+	// that alone: on loopback, at a port of the OS's, and told to no leaf.
+	LeavesOverAPI bool
+
+	// Identity is what this node proves itself with to a member that it
+	// reaches over that member's API, and holds the member to.
+	Identity *nodetls.Identity
 
 	// FleetAuth is what this broker presents and accepts on its fleet
 	// listeners: credentials derived from Tier A's secrets.keys

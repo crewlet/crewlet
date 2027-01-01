@@ -1277,6 +1277,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 			opts.SettingsFile.Keep, opts.Log = start.keep, nodeLog
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
+			opts.TakesLinks = listeners.takesLinks
 			// Where a direct box dials the bridge and telemetry receiver:
 			// [engine.Options.BoxHostURL].
 			opts.BoxHostURL = listeners.boxHostURL(boot, nodeID)
@@ -2309,6 +2310,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// for good through a member's system account, reachable only from
 		// inside a member.
 		FleetBroker:   e.FleetBroker(),
+		FleetLinks:    e.Backends().FleetLinks(),
 		FleetNodes:    e.FleetNodes(),
 		NodeRemovals:  e.NodeRemovals(),
 		FleetSettings: e.FleetSettings(),

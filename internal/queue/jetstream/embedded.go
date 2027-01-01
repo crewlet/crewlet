@@ -693,31 +693,48 @@ func (e *embeddedServer) routePeers() []string {
 const AnyPort = -1
 
 // LeafPort is the port this member's LEAF listener bound, and 0 when it opened
-// none. Read off Varz, the one place nats-server reports it: it offers no
-// leaf listener address as it does for routes (ClusterAddr).
+// none.
 func (s *Server) LeafPort() int {
+	_, port := s.leafListener()
+	return port
+}
+
+// leafListener is where this member's leaf listener stands, port 0 where it
+// opened none. Read off Varz, the one place nats-server reports it: it offers no
+// leaf listener address as it does for routes (ClusterAddr).
+func (s *Server) leafListener() (host string, port int) {
 	if s.embedded == nil {
-		return 0
+		return "", 0
 	}
 	varz, err := s.embedded.ns.Varz(nil)
 	if err != nil || varz.LeafNode.Port < 0 {
-		return 0
+		return "", 0
 	}
-	return varz.LeafNode.Port
+	return varz.LeafNode.Host, varz.LeafNode.Port
 }
 
-// LeaseLinkPort is the port of the member leaf listener this leaf's lease link
-// is connected to, and 0 while it has none. The lease link dials members
-// directly, never through the tunnel, so Leafz names its far end.
-func (s *Server) LeaseLinkPort() int {
+// DialLeafListener connects to this member's own leaf listener, for a leaf that
+// came through the node's API ([Config.LeavesOverAPI]).
+func (s *Server) DialLeafListener(ctx context.Context) (net.Conn, error) {
+	host, port := s.leafListener()
+	if port == 0 {
+		return nil, errors.New("jetstream: this node has no broker that other nodes' leaves join")
+	}
+	// One on every interface is dialled on this machine (net.Dial).
+	return (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+}
+
+// LeaseLinkTo is the server name of the member this leaf's lease link is
+// connected to, and "" while it has none.
+func (s *Server) LeaseLinkTo() string {
 	if s.embedded == nil {
-		return 0
+		return ""
 	}
 	leafz, err := s.embedded.ns.Leafz(&server.LeafzOptions{Account: LeaseAccount})
 	if err != nil || len(leafz.Leafs) == 0 {
-		return 0
+		return ""
 	}
-	return leafz.Leafs[0].Port
+	return leafz.Leafs[0].Name
 }
 
 // ClientListener is this member's client listener, as host:port on loopback,
@@ -778,7 +795,7 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		case clustered || len(cfg.ClusterURLs) > 0 || cfg.ClusterPort != 0:
 			return nil, "", errors.New("jetstream: a leaf is not a cluster " +
 				"member — drop the cluster settings or the leaf URLs")
-		case cfg.LeafPort != 0:
+		case cfg.LeafPort != 0 || cfg.LeavesOverAPI:
 			return nil, "", errors.New("jetstream: a leaf opens no leaf " +
 				"listener of its own — other leaves join a member")
 		case cfg.StoreDir != "":
@@ -790,12 +807,13 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		return nil, "", fmt.Errorf("jetstream: leaf port %d is not a port — "+
 			"name one in 1..65535, 0 for no listener, or AnyPort", cfg.LeafPort)
 	}
-	if cfg.LeafPort != 0 && cfg.StoreDir == "" {
+	takesLeaves := cfg.LeafPort != 0 || cfg.LeavesOverAPI
+	if takesLeaves && cfg.StoreDir == "" {
 		// A member that lets leaves in keeps everything they do, and a leaf
 		// creates the streams it uses first in the FILE store. A memory-store
 		// member would lose all of it on restart and refuse the leaves'
 		// streams as a configuration mismatch.
-		return nil, "", errors.New("jetstream: a member with a leaf listener " +
+		return nil, "", errors.New("jetstream: a member that leaves join " +
 			"needs a store directory — the nodes that join it keep nothing, so " +
 			"this member keeps everything they do")
 	}
@@ -803,7 +821,7 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 	// never forms, saying only that connections were refused; refused here
 	// instead. A cluster only named, routing nowhere, needs no key.
 	if cfg.FleetAuth.IsZero() && (cfg.ClusterPort != 0 || len(cfg.ClusterURLs) > 0 ||
-		cfg.LeafPort != 0 || len(cfg.LeafURLs) > 0) {
+		takesLeaves || len(cfg.LeafURLs) > 0) {
 		return nil, "", ErrNoFleetKeys
 	}
 	name := cfg.ServerName
@@ -901,7 +919,7 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		opts.JetStreamDomain = jsapi.Domain
 	}
 	if leaf {
-		remotes, err := leafRemotes(cfg.LeafURLs, cfg.FleetAuth.leafSeed(), cfg.LeafURLsInOrder)
+		remotes, err := leafRemotes(cfg)
 		if err != nil {
 			return nil, "", err
 		}
@@ -914,10 +932,14 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		opts.DontListen = true
 		return opts, "", nil
 	}
-	if cfg.LeafPort != 0 {
+	if takesLeaves {
 		opts.LeafNode.Host = cfg.LeafHost
 		opts.LeafNode.Port = cfg.LeafPort
 		opts.LeafNode.Advertise = cfg.LeafAdvertise
+		if cfg.LeafPort == 0 {
+			opts.LeafNode.Host, opts.LeafNode.Port = "127.0.0.1", AnyPort
+			opts.LeafNode.NoAdvertise = true
+		}
 		// A LEAF'S CONNECT CROSSES ITS LINK behind the member's INFO: see
 		// [leafHandshakeTerm].
 		opts.LeafNode.AuthTimeout = leafHandshakeTerm.Seconds()
@@ -1096,11 +1118,11 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// The death is made before what can declare it: the logger and a leaf's
 	// tunnel ([Death]).
 	death := newDeath()
-	// A leaf's link dials through its tunnel, listening before the server is
+	// A leaf's links dial through its tunnel, listening before the server is
 	// built and closed only after it stops ([tunnel]).
 	var tun *tunnel
 	if len(opts.LeafNode.Remotes) > 0 {
-		if tun, err = startTunnel(ctx, death); err != nil {
+		if tun, err = startTunnel(ctx, cfg, death); err != nil {
 			dirLock.Release()
 			removeScratch(scratch)
 			return nil, err
@@ -1119,7 +1141,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// off (a line per protocol message); Debug is [Config.Debug], not the log
 	// level. The logger is also how a Fatalf ends the waits below ([Death]).
 	removed := &atomic.Bool{}
-	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death, removed), cfg.Debug, false, false)
+	ns.SetLoggerV2(newNATSLogger(cfg, death, removed), cfg.Debug, false, false)
 	// Read off the options before Start, which writes the ports it bound back
 	// into them from its goroutine. A death is judged against the listeners.
 	listeners := listenerSpecs{
@@ -1644,12 +1666,16 @@ func (e *embeddedServer) awaitLinked(ctx context.Context, js jetstream.JetStream
 	if !e.linked(account) {
 		// The key is named: a refusing member looks like an absent one from
 		// here, and only the members' broker_peer_refused lines say which.
+		last := ""
+		if err := e.tunnel.refusal(account); err != nil {
+			last = ". The last that it asked: " + err.Error()
+		}
 		return fmt.Errorf("leaf %q made no %slink to any member (account %s) within %s — "+
-			"stream.leaf.urls names no member that is up and listening on its "+
-			"stream.leaf.port, a firewall is between them, or every member "+
-			"refused this node's key (it presents secrets.keys id %q; see "+
-			"broker_peer_refused on the members)",
-			e.ns.Name(), which, account, timeout, e.presentedKey())
+			"stream.leaf.urls names no member that is up and answers there, on its "+
+			"stream.leaf.port or at its dashboard's address, a firewall is between "+
+			"them, or every member refused this node's key (it presents secrets.keys "+
+			"id %q; see broker_peer_refused on the members)%s",
+			e.ns.Name(), which, account, timeout, e.presentedKey(), last)
 	}
 	return fmt.Errorf("leaf %q's %slink (account %s) is up but the fleet's JetStream did "+
 		"not answer across it within %s: %w", e.ns.Name(), which, account, timeout, last)
@@ -1782,10 +1808,10 @@ func (e *embeddedServer) reached() nats.InProcessConnProvider {
 	return e.ns
 }
 
-// acrossTunnel is a leaf's own server, counting how often its link was made anew by
-// the sockets the tunnel opened. NOTHING ELSE OPENS ONE: no probe goes through the
-// tunnel, so a link that stands counts none. The lease link is counted with the
-// data link, so its drop costs a read under way one request more, and no answer.
+// acrossTunnel is a leaf's own server, counting how often its data link was made
+// anew by the sockets its meter was given. NOTHING ELSE GIVES IT ONE: no probe goes
+// through the tunnel, so a link that stands counts none. The lease link's drop is
+// not counted, so it costs a read under way one request more, and no answer.
 type acrossTunnel struct {
 	nats.InProcessConnProvider
 	meter *LinkMeter
@@ -1878,9 +1904,44 @@ func (e *embeddedServer) presentedKey() string {
 	return e.auth.fleet.activeID
 }
 
-// leafRemotes parses a leaf's URLs into its two remotes, the DATA LINK in the
-// global account and the isolated LEASE LINK in [LeaseAccount] (package doc),
-// each presenting seed ([FleetAuth]) and dialled in order where inOrder.
+// memberAddress is one entry of a leaf's list ([Config.LeafURLs]).
+type memberAddress struct {
+	// dial is what the leaf's server is given, and asks the tunnel for.
+	dial *url.URL
+	// api is the address of the member's API where the entry names that, and
+	// "" where it names the member's leaf listener.
+	api string
+}
+
+// memberAddresses reads a leaf's list.
+//
+// AN API'S ADDRESS IS GIVEN TO NATS-SERVER AS ONE THAT NOBODY HAS (RFC 5737),
+// its place in the list as the port: the server looks a name up before it asks
+// its proxy for it (leafnode.go connectToRemoteLeafNode, v2.15.4), and a node
+// behind a proxy of its own may resolve none. Only the tunnel reads it, and the
+// log has the address in its place ([newNATSLogger]).
+func memberAddresses(urls []string) ([]memberAddress, error) {
+	out := make([]memberAddress, 0, len(urls))
+	for i, raw := range urls {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || u.Host == "" {
+			return nil, fmt.Errorf("jetstream: leaf URL %d is not an address "+
+				"behind a nats-leaf://, nats://, https:// or http:// scheme", i)
+		}
+		u.User = nil
+		m := memberAddress{dial: u}
+		if u.Scheme == "https" || u.Scheme == "http" {
+			m.api = u.String()
+			m.dial = &url.URL{Scheme: "nats-leaf", Host: net.JoinHostPort("192.0.2.1", strconv.Itoa(i+1))}
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// leafRemotes is a leaf's two remotes, each with all of cfg's URLs: the DATA
+// LINK in the global account and the isolated LEASE LINK in [LeaseAccount]
+// (package doc), each presenting the leaf's seed ([FleetAuth]).
 //
 // ONE REMOTE WITH EVERY URL FOR EACH ACCOUNT: a remote per member would bring
 // interest in by every link; a remote rotates through its own shuffled copy,
@@ -1890,36 +1951,23 @@ func (e *embeddedServer) presentedKey() string {
 // nkey, never a credential in the URL (Tier A refuses one): CONNECT signs the
 // member's nonce, where a userinfo would cross in clear. The member's first
 // INFO is waited for [leafHandshakeTerm].
-func leafRemotes(urls []string, seed string, inOrder bool) ([]*server.RemoteLeafOpts, error) {
-	parsed := func() ([]*url.URL, error) {
-		out := make([]*url.URL, 0, len(urls))
-		for i, raw := range urls {
-			u, err := url.Parse(strings.TrimSpace(raw))
-			if err != nil || u.Host == "" {
-				return nil, fmt.Errorf("jetstream: leaf URL %d is not host:port "+
-					"behind a nats-leaf:// or nats:// scheme", i)
-			}
-			u.User = nil
-			out = append(out, u)
+func leafRemotes(cfg Config) ([]*server.RemoteLeafOpts, error) {
+	data, leases := &server.RemoteLeafOpts{}, &server.RemoteLeafOpts{LocalAccount: LeaseAccount, RequestIsolation: true}
+	for _, r := range []*server.RemoteLeafOpts{data, leases} {
+		members, err := memberAddresses(cfg.LeafURLs)
+		if err != nil {
+			return nil, err
 		}
-		return out, nil
+		r.Nkey, r.FirstInfoTimeout, r.NoRandomize = cfg.FleetAuth.leafSeed(), leafHandshakeTerm, cfg.LeafURLsInOrder
+		for _, m := range members {
+			r.URLs = append(r.URLs, m.dial)
+			// A MEMBER TELLS A LEAF WHERE THE OTHERS LISTEN, and the leaf dials
+			// those first when it links again. A node that was given the address
+			// of an API may reach none of them.
+			r.IgnoreDiscoveredServers = r.IgnoreDiscoveredServers || m.api != ""
+		}
 	}
-	data, err := parsed()
-	if err != nil {
-		return nil, err
-	}
-	leases, err := parsed()
-	if err != nil {
-		return nil, err
-	}
-	return []*server.RemoteLeafOpts{
-		{URLs: data, Nkey: seed, FirstInfoTimeout: leafHandshakeTerm, NoRandomize: inOrder},
-		// PAST THE TUNNEL, so it dials for itself: given the tunnel's term
-		// ([tunnelDial]), since nats-server's one second leaves a lease link
-		// that dropped unable to dial again behind a deep queue.
-		{URLs: leases, Nkey: seed, FirstInfoTimeout: leafHandshakeTerm, DialTimeout: tunnelDial,
-			LocalAccount: LeaseAccount, RequestIsolation: true, NoRandomize: inOrder},
-	}, nil
+	return []*server.RemoteLeafOpts{data, leases}, nil
 }
 
 // leafHandshakeTerm bounds a leaf link's handshake at both ends: the leaf's

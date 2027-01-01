@@ -1,0 +1,446 @@
+package fleetlink_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/crewlet/crewlet/internal/fleetlink"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/nodetls"
+	"github.com/crewlet/crewlet/internal/runtoken"
+)
+
+// address is where every case's node is reached.
+const address = "https://crewlet.example.com"
+
+// greeting is what a broker says first, to whoever connects.
+const greeting = "INFO {}\r\n"
+
+// identity is node's, with the key given.
+func identity(t *testing.T, node, key string) *nodetls.Identity {
+	t.Helper()
+	id, err := nodetls.New(runtoken.OneKey("k1", key), node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// serve has h answer at [address], over connections that a synctest bubble can wait on, and gives the client
+// that reaches it.
+func serve(t *testing.T, h http.Handler) *http.Client {
+	t.Helper()
+	l := httpxtest.NewMemory()
+	srv := &http.Server{Handler: h}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = srv.Serve(l)
+	}()
+	t.Cleanup(func() {
+		_ = srv.Close()
+		<-served
+	})
+	return &http.Client{Transport: &http.Transport{DialContext: l.Dial, DialTLSContext: l.Dial}}
+}
+
+// onAPI is s where a node's API has it.
+func onAPI(s *fleetlink.Server) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.Take(w, r, r.RemoteAddr) })
+}
+
+// node is a node that takes links, and the broker's end of each one it took.
+type node struct {
+	client *http.Client
+	broker chan net.Conn
+	asked  atomic.Int64
+}
+
+// aNode is one with the company's key, whose broker greets.
+func aNode(t *testing.T) *node {
+	t.Helper()
+	n := &node{broker: make(chan net.Conn, 1)}
+	n.client = serve(t, onAPI(fleetlink.NewServer(identity(t, "node-0", "ours"), func(context.Context) (net.Conn, error) {
+		n.asked.Add(1)
+		near, far := net.Pipe()
+		go func() {
+			if _, err := io.WriteString(far, greeting); err == nil {
+				n.broker <- far
+			}
+		}()
+		return near, nil
+	})))
+	return n
+}
+
+// dial opens a link to n as a server with key: what it gives is the link, and the connection under its TLS.
+func (n *node) dial(t *testing.T, key string) (l net.Conn, raw interface{ Taken() uint64 }, err error) {
+	t.Helper()
+	l, err = fleetlink.Dialer{Client: n.client, Identity: identity(t, "agents-1", key)}.Dial(t.Context(), address,
+		func(c net.Conn) net.Conn {
+			var ok bool
+			if raw, ok = c.(interface{ Taken() uint64 }); !ok {
+				t.Errorf("a %T doesn't say what the far end has taken", c)
+			}
+			return c
+		})
+	if err == nil {
+		t.Cleanup(func() { _ = l.Close() })
+	}
+	return l, raw, err
+}
+
+// uncounted leaves the connection under a link as it is.
+func uncounted(c net.Conn) net.Conn { return c }
+
+// noise is a few hundred KiB, more than any buffer on the way holds.
+func noise(t *testing.T) []byte {
+	t.Helper()
+	b := make([]byte, 300<<10)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestALinkCarriesWhatTheBrokerAndTheServerSay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := aNode(t)
+		server, _, err := n.dial(t, "ours")
+		if err != nil {
+			t.Fatalf("a server with the company's keys: %v", err)
+		}
+		broker := <-n.broker
+		first := make([]byte, len(greeting))
+		if _, err := io.ReadFull(server, first); err != nil || string(first) != greeting {
+			t.Fatalf("the server first read %q, %v; want the broker's greeting", first, err)
+		}
+		for name, way := range map[string]struct{ to, from net.Conn }{
+			"to the broker": {server, broker}, "to the server": {broker, server},
+		} {
+			said := noise(t)
+			go func() { _, _ = way.to.Write(said) }()
+			heard := make([]byte, len(said))
+			if _, err := io.ReadFull(way.from, heard); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if !bytes.Equal(heard, said) {
+				t.Errorf("%s: what was heard isn't what was said", name)
+			}
+		}
+		// EITHER END'S CLOSE ENDS THE OTHER, or a server would trust a link whose broker is gone.
+		_ = broker.Close()
+		if _, err := server.Read(make([]byte, 1)); err == nil {
+			t.Error("the server still reads after the broker has closed its end")
+		}
+	})
+}
+
+func TestAServerWithOtherKeysNeverReachesTheBroker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := aNode(t)
+		if _, _, err := n.dial(t, "a stranger's"); !errors.Is(err, fleetlink.ErrOtherKeys) {
+			t.Errorf("a server with other keys was told %v, want %v", err, fleetlink.ErrOtherKeys)
+		}
+		if asked := n.asked.Load(); asked != 0 {
+			t.Errorf("the broker was asked for %d connections, want none", asked)
+		}
+	})
+}
+
+// A server takes nobody for the company's either, whatever answers at the address. This one proves itself and
+// has other keys, and takes any certificate that it is shown.
+func TestAServerTalksToNoBrokerOfAnotherCompany(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		theirs := identity(t, "node-0", "a stranger's")
+		client := serve(t, onAPI(fleetlink.NewServer(theirs, func(context.Context) (net.Conn, error) {
+			t.Error("the other company's broker was asked for a connection")
+			return nil, net.ErrClosed
+		})))
+		_, err := fleetlink.Dialer{Client: client, Identity: identity(t, "agents-1", "ours")}.
+			Dial(t.Context(), address, uncounted)
+		if !errors.Is(err, fleetlink.ErrOtherKeys) {
+			t.Errorf("a server that reached another company's node was told %v, want %v", err, fleetlink.ErrOtherKeys)
+		}
+	})
+}
+
+// silent opens a WebSocket to n and says nothing on it.
+func (n *node) silent(t *testing.T) *websocket.Conn {
+	t.Helper()
+	ws, _, err := websocket.Dial(t.Context(), address+fleetlink.Path, &websocket.DialOptions{HTTPClient: n.client})
+	if err != nil {
+		t.Fatalf("a caller that says nothing: %v", err)
+	}
+	t.Cleanup(func() { _ = ws.CloseNow() })
+	return ws
+}
+
+func TestACallerThatProvesNothingIsLetGo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := aNode(t)
+		ws := n.silent(t)
+		began := time.Now()
+		if _, said, err := ws.Read(t.Context()); err == nil {
+			t.Errorf("a caller that proved nothing was told %q", said)
+		}
+		if held := time.Since(began); held > 10*time.Second {
+			t.Errorf("it was held for %v", held)
+		}
+		if asked := n.asked.Load(); asked != 0 {
+			t.Errorf("the broker was asked for %d connections, want none", asked)
+		}
+	})
+}
+
+func TestCallersThatProveNothingKeepNoServerOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := aNode(t)
+		began := time.Now()
+		for range 80 {
+			n.silent(t)
+		}
+		if _, _, err := n.dial(t, "ours"); err != nil {
+			t.Errorf("a server of the company beside eighty callers that prove nothing: %v", err)
+		}
+		if waited := time.Since(began); waited > 0 {
+			t.Errorf("it waited %v for its turn", waited)
+		}
+	})
+}
+
+// A proxy acknowledges what it only holds, so the count has to come from the far end, and has to stand still
+// while the broker there takes nothing.
+func TestTheFarEndSaysWhatItsBrokerHasTaken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := aNode(t)
+		server, raw, err := n.dial(t, "ours")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The counts come among what the far end sends, so whoever reads that hears them.
+		go func() { _, _ = io.Copy(io.Discard, server) }()
+		broker := <-n.broker
+		said := noise(t)
+		wrote := make(chan struct{})
+		go func() {
+			defer close(wrote)
+			_, _ = server.Write(said)
+		}()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if stuck := raw.Taken(); stuck >= uint64(len(said)) {
+			t.Fatalf("the far end says it has taken %d bytes, and its broker has read none of %d", stuck, len(said))
+		}
+		if _, err := io.ReadFull(broker, make([]byte, len(said))); err != nil {
+			t.Fatal(err)
+		}
+		<-wrote
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if taken := raw.Taken(); taken < uint64(len(said)) {
+			t.Errorf("a second after the broker has read all of %d bytes, the far end says %d", len(said), taken)
+		}
+	})
+}
+
+// Neither waits for the other to read a goodbye.
+func TestEitherEndClosesALinkThatTheOtherDoesNotRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := aNode(t)
+		server, _, err := n.dial(t, "ours")
+		if err != nil {
+			t.Fatal(err)
+		}
+		broker := <-n.broker
+		// Nobody reads at the broker's end, nor at the server's.
+		for _, stuck := range []net.Conn{server, broker} {
+			go func() { _, _ = stuck.Write(noise(t)) }()
+		}
+		synctest.Wait()
+		began := time.Now()
+		_ = server.Close()
+		if _, err := io.Copy(io.Discard, broker); err != nil {
+			t.Errorf("the broker's end: %v", err)
+		}
+		if took := time.Since(began); took > 0 {
+			t.Errorf("closing it took %v", took)
+		}
+	})
+}
+
+// taking answers with a WebSocket, and does with it what then says.
+func taking(t *testing.T, o *websocket.AcceptOptions, then func(context.Context, *websocket.Conn)) *http.Client {
+	t.Helper()
+	return serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, o)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.CloseNow() }()
+		then(context.WithoutCancel(r.Context()), ws)
+	}))
+}
+
+// nginx and the large load balancers give a connection up after a minute without a byte.
+func TestALinkIsNeverIdleForAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pings := make(chan time.Time, 16)
+		client := taking(t, &websocket.AcceptOptions{OnPingReceived: func(context.Context, []byte) bool {
+			pings <- time.Now()
+			return true
+		}}, func(ctx context.Context, ws *websocket.Conn) { _, _, _ = ws.Read(ctx) })
+		last := time.Now()
+		raw, err := fleetlink.Dialer{Client: client}.Open(t.Context(), address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = raw.Close() }()
+		go func() { _, _ = io.Copy(io.Discard, raw) }()
+		for range 4 {
+			at := <-pings
+			if silent := at.Sub(last); silent >= time.Minute {
+				t.Fatalf("the link was silent for %v", silent)
+			}
+			last = at
+		}
+	})
+}
+
+func TestACountThatIsNoneEndsTheLink(t *testing.T) {
+	for _, said := range []string{"", "many", "-1", "18446744073709551616", "000000000000000000000000000007"} {
+		t.Run("said "+said, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				raw, err := fleetlink.Dialer{Client: taking(t, nil, func(ctx context.Context, ws *websocket.Conn) {
+					_ = ws.Write(ctx, websocket.MessageText, []byte(said))
+					_, _, _ = ws.Read(ctx)
+				})}.Open(t.Context(), address)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = raw.Close() }()
+				if _, err := raw.Read(make([]byte, 1)); err == nil {
+					t.Errorf("a count of %q was taken for one", said)
+				}
+				if taken := raw.(interface{ Taken() uint64 }).Taken(); taken != 0 {
+					t.Errorf("a count of %q reads as %d", said, taken)
+				}
+			})
+		})
+	}
+}
+
+func TestADialThatOpensNoLinkSaysWhy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for name, c := range map[string]struct {
+			answer http.HandlerFunc
+			says   string
+		}{
+			"something else answers there": {
+				func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "<html>", http.StatusNotFound) },
+				"404 Not Found, and not as a Crewlet server does",
+			},
+			"the node refuses": {
+				func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, `{"error":"starting","message":"This node is still starting."}`)
+				},
+				"503 Service Unavailable: This node is still starting.",
+			},
+			"the address sends on to another": {
+				func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, "https://moved.example.com"+r.URL.Path, http.StatusMovedPermanently)
+				},
+				"it sends whoever asks on to https://moved.example.com: name that address",
+			},
+			"the node says nothing once it is open": {
+				func(w http.ResponseWriter, r *http.Request) {
+					if ws, err := websocket.Accept(w, r, nil); err == nil {
+						_, _, _ = ws.Read(context.WithoutCancel(r.Context()))
+						_, _, _ = ws.Read(context.WithoutCancel(r.Context()))
+					}
+				},
+				"the node there has not taken the link within",
+			},
+			"the node closes what it has opened": {
+				func(w http.ResponseWriter, r *http.Request) {
+					if ws, err := websocket.Accept(w, r, nil); err == nil {
+						_ = ws.CloseNow()
+					}
+				},
+				"the node there closed the link before its broker said anything",
+			},
+		} {
+			began := time.Now()
+			_, err := fleetlink.Dialer{Client: serve(t, c.answer), Identity: identity(t, "agents-1", "ours")}.
+				Dial(t.Context(), address, uncounted)
+			if err == nil || !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), address) {
+				t.Errorf("%s: %v; want it to name %s and to say %q", name, err, address, c.says)
+			}
+			if took := time.Since(began); took > fleetlink.DialTerm {
+				t.Errorf("%s: it took %v, want at most %v", name, took, fleetlink.DialTerm)
+			}
+		}
+	})
+}
+
+// A browser sends a page's WebSocket with whatever the person is signed in with, and names the page's origin.
+func TestAPageOfAnotherOriginOpensNoLink(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(onAPI(fleetlink.NewServer(identity(t, "node-0", "ours"), func(context.Context) (net.Conn, error) {
+		t.Error("the broker was asked for a connection")
+		return nil, net.ErrClosed
+	})))
+	defer srv.Close()
+	_, answer, err := websocket.Dial(t.Context(), srv.URL+fleetlink.Path, &websocket.DialOptions{
+		HTTPClient: srv.Client(), HTTPHeader: http.Header{"Origin": {"https://elsewhere.example.com"}},
+	})
+	if err == nil || answer == nil || answer.StatusCode != http.StatusForbidden {
+		t.Errorf("a page of another origin was answered %v, %v; want 403", answer, err)
+	}
+}
+
+// [fleetlink.Client] is what a running node dials with: an upgrade is a request of HTTP/1.1, whatever else an
+// address behind TLS speaks.
+func TestANodeDialsAnAddressThatSpeaksHTTP2(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ws, err := websocket.Accept(w, r, nil); err == nil {
+			_ = ws.CloseNow()
+		}
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	client := fleetlink.Client()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("the client's transport is a %T", client.Transport)
+	}
+	trusted, ok := srv.Client().Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("the test server's transport is a %T", srv.Client().Transport)
+	}
+	transport.TLSClientConfig.RootCAs = trusted.TLSClientConfig.RootCAs
+	raw, err := fleetlink.Dialer{Client: client}.Open(t.Context(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := raw.RemoteAddr().String(); said != srv.URL {
+		t.Errorf("the link names its far end %q, want %q", said, srv.URL)
+	}
+	_ = raw.Close()
+}
