@@ -239,7 +239,6 @@ streams, these matter to a start once nobody leads them any more:
 | `crewlet_sandbox_runs` | ends with an error after more than five minutes. `/health` answers `503` until then, so a shorter startup probe ends it sooner |
 | `crewlet_secrets` | waits, and goes on by itself. Meanwhile `/health` answers `200` and `/ready` `503`, and each try logs `secret_store_unreadable` with `no company is built until the secret store answers` |
 | `crewlet_leases` | starts, and takes no seats |
-| `CREWLET_AGENT` | starts late, and later with every agent: after about six minutes with three, and more than 17 with twelve. Let it finish |
 
 **A member of a fleet persists.** A member that names a cluster, lists peers or
 opens a leaf listener holds the fleet's streams for every node reaching it
