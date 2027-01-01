@@ -388,8 +388,10 @@ func TestAGroupIsWholeWhileEveryCopyIsSeenWhole(t *testing.T) {
 	}
 }
 
-// This member's new copy is whole once it lacks nothing that anybody holds who answers. What
-// another member's copy lacks, or that it is away, is no reason to wait.
+// This member's new copy is whole once every other one showed nothing that it lacks. What another member's copy lacks is no reason to
+// wait, and that one is away or can't be compared is for two minutes: then one that is like it is enough.
+//
+// Mutation: take one that is like it for enough at once, or never; or wait for a copy that is short.
 func TestAMembersOwnNewCopyIsJudgedAlone(t *testing.T) {
 	t.Parallel()
 	mine, whole, short := held("a", 266, 1, 266), leader(held("b", 266, 1, 266)), held("c", 197, 70, 266)
@@ -397,26 +399,35 @@ func TestAMembersOwnNewCopyIsJudgedAlone(t *testing.T) {
 		a, b, c streamCopy
 		later   time.Duration
 		want    groupState
+		then    groupState // Two minutes later.
 	}{
-		"all whole":                              {mine, whole, held("c", 266, 1, 266), 0, groupWhole},
-		"the third short":                        {mine, whole, short, 0, groupWhole},
-		"the third stuck":                        {mine, whole, held("c", 40, 1, 40), 0, groupWhole},
-		"the third away":                         {mine, whole, streamCopy{}, 0, groupWhole},
-		"the leader short":                       {mine, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, groupWhole},
-		"it leads itself":                        {leader(mine), held("b", 266, 1, 266), short, 0, groupWhole},
-		"short of the leader's":                  {held("a", 197, 70, 266), whole, short, 0, groupShort},
-		"short of the third's":                   {held("a", 197, 70, 266), leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, groupShort},
-		"the third holds more, and stands still": {leader(mine), held("b", 266, 1, 266), stopped(held("c", 400, 1, 400)), 0, groupWhole},
-		"nobody else is known to be written":     {leader(mine), stopped(held("b", 266, 1, 266)), untold(held("c", 266, 1, 266)), 0, groupUnknown},
-		"still filling":                          {held("a", 249, 1, 249), whole, held("c", 266, 1, 266), 0, groupUnknown},
-		"nobody answers":                         {leader(mine), whole, held("c", 266, 1, 266), time.Minute, groupUnknown},
-		"no leader":                              {mine, held("b", 266, 1, 266), held("c", 266, 1, 266), 0, groupUnknown},
-		"another group's":                        {mine, with(whole, func(c *streamCopy) { c.group = "S-2" }), streamCopy{}, 0, groupUnknown},
-		"the count lowered":                      {with(mine, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0, groupUnknown},
+		"all whole":                              {mine, whole, held("c", 266, 1, 266), 0, groupWhole, groupWhole},
+		"the third short":                        {mine, whole, short, 0, groupWhole, groupWhole},
+		"the third stuck":                        {mine, whole, held("c", 40, 1, 40), 0, groupWhole, groupWhole},
+		"the third away":                         {mine, whole, streamCopy{}, 0, groupUnknown, groupAlike},
+		"the third on its way in":                {mine, whole, with(held("c", 266, 1, 266), func(c *streamCopy) { c.moving = true }), 0, groupUnknown, groupAlike},
+		"the leader short":                       {mine, leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, groupWhole, groupWhole},
+		"it leads itself":                        {leader(mine), held("b", 266, 1, 266), short, 0, groupWhole, groupWhole},
+		"short of the leader's":                  {held("a", 197, 70, 266), whole, short, 0, groupShort, groupShort},
+		"short of the third's":                   {held("a", 197, 70, 266), leader(held("b", 197, 70, 266)), held("c", 266, 1, 266), 0, groupShort, groupShort},
+		"the third holds more, and stands still": {leader(mine), held("b", 266, 1, 266), stopped(held("c", 400, 1, 400)), 0, groupUnknown, groupAlike},
+		"nobody else is known to be written":     {leader(mine), stopped(held("b", 266, 1, 266)), untold(held("c", 266, 1, 266)), 0, groupUnknown, groupUnknown},
+		"still filling":                          {held("a", 249, 1, 249), whole, held("c", 266, 1, 266), 0, groupUnknown, groupUnknown},
+		"nobody answers":                         {leader(mine), whole, held("c", 266, 1, 266), time.Minute, groupUnknown, groupUnknown},
+		"no leader":                              {mine, held("b", 266, 1, 266), held("c", 266, 1, 266), 0, groupUnknown, groupUnknown},
+		"another group's":                        {mine, with(whole, func(c *streamCopy) { c.group = "S-2" }), streamCopy{}, 0, groupUnknown, groupUnknown},
+		"the count lowered":                      {with(mine, func(c *streamCopy) { c.lowered = true }), whole, held("c", 266, 1, 266), 0, groupUnknown, groupUnknown},
 	} {
-		r, own := threeCopies(c.a, c.b, c.c, noon)
-		if got := r.filled("S", idOf("a"), own, before(250), noon.Add(c.later)); got != c.want {
-			t.Errorf("%s: state %d, want %d", name, got, c.want)
+		so := &likened{held: map[peerID]bool{}}
+		for at, want := range map[time.Time]groupState{noon: c.want, noon.Add(2 * lookEvery): c.then} {
+			r, own := threeCopies(c.a, c.b, c.c, at)
+			if at.After(noon) { //fixedwait:stated the two instants this test looks at
+				so.since = noon
+			}
+			if got := r.filled("S", idOf("a"), own, before(250), so, at.Add(c.later)); got != want {
+				t.Errorf("%s: %s on the state is %d, want %d", name, at.Sub(noon), got, want) //fixedwait:stated the same
+			}
+			so = &likened{held: map[peerID]bool{}}
 		}
 	}
 }

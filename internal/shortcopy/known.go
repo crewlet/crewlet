@@ -384,6 +384,7 @@ func (r *record) recall(short map[string]known, kept []*aside) {
 	for _, a := range kept {
 		if _, lost := short[a.Stream]; !lost && a.Outcome == outcomeOpen && !a.used {
 			r.filling[a.Stream] = a.short()
+			r.unmeets(a.Stream) // The new copy met none, as in [Watch.fills].
 			r.learn(a.Stream, a.Members)
 		}
 	}

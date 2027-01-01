@@ -1,0 +1,234 @@
+package shortcopy
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// fillCase is a's copy made anew beside b, which leads, and c, looked at every quarter of a second, and judged every five seconds.
+type fillCase struct {
+	mailbox  bool
+	members  []string
+	a, b, c  uint64 // How many messages each holds.
+	known    bool   // b is known to a as short, beside c.
+	crashed  bool   // b's member came back from a crash.
+	doubtful bool   // And so did the third one.
+	c2       uint64 // How many c's holds once it has caught up, and by when.
+	caughtUp time.Duration
+	ahead    bool          // c's goes further than a's, by more entries than it holds messages more.
+	silent   time.Duration // For how long c's member gives no answer.
+}
+
+// judged is what a's new copy is called for the first time that it is called anything, and when.
+func (f fillCase) judged(until time.Duration) (groupState, time.Duration) {
+	r, began := recordOf("a"), time.Now()
+	in := func(c *streamCopy) { c.members, c.copies, c.first = ids(f.members...), 3, 1 }
+	is := func(m string, msgs, last uint64) streamCopy {
+		if f.mailbox {
+			return with(with(mail(m, msgs), in), func(c *streamCopy) { c.last, c.least, c.most, c.place.index = last, last, last, last })
+		}
+		return with(held(m, msgs, 1, last), in)
+	}
+	third := f.members[2]
+	r.runs[idOf("b")] = run{began: began.Add(-time.Hour), crashed: f.crashed}
+	r.runs[idOf(third)] = run{began: began.Add(-time.Hour), crashed: f.doubtful}
+	r.filling["S"] = Short{Stream: "S", member: idOf("c")}
+	r.unmeets("S")
+	if f.known {
+		r.weighed(pair{"S", idOf("b")}, copyLacking, lack{Missing: 8, Messages: f.b, Last: 1000, Own: 1000, Beside: idOf("c")})
+	}
+	so, end := &likened{held: map[peerID]bool{}}, before(1000)
+	for d := time.Duration(0); d <= until; d += closeEvery {
+		now, mine := began.Add(d), is("a", f.a, 1000)
+		theirs := []streamCopy{leader(is("b", f.b, 1000))}
+		switch {
+		case d < f.silent:
+		case f.ahead:
+			theirs = append(theirs, atWork(is(third, f.c+12, 1020)))
+		case d < f.caughtUp:
+			theirs = append(theirs, is(third, f.c, 980))
+		case f.caughtUp > 0:
+			theirs = append(theirs, is(third, f.c2, 1000))
+		default:
+			theirs = append(theirs, is(third, f.c, 1000))
+		}
+		for _, o := range theirs {
+			r.before = copies(mine, false)
+			if d%relookEvery == 0 {
+				r.newLeads(copies(mine, false), now)
+			}
+			r.hears(o.member, "s", copies(o, o.leads), now)
+			r.look(copies(mine, false), copies(o, o.leads), now)
+		}
+		if d%relookEvery == 0 {
+			if got := r.filled("S", idOf("a"), r.own, end, so, now); got != groupUnknown {
+				return got, d
+			}
+		}
+	}
+	return groupUnknown, until
+}
+
+// A COPY THAT WAS MADE ANEW IS WHOLE ONCE NOBODY CAN HOLD MORE, and not for being like one other: a short one that led may have
+// filled it. Whoever can't be compared is waited for, for two minutes where the one that is like it is in no doubt, and else until
+// it is back or another one has its place.
+//
+// Mutation: take any that is like it for enough; or wait for nobody, or for good; or take one that is catching up for compared.
+func TestARefilledCopyIsWholeOnceNobodyCanHoldMore(t *testing.T) {
+	t.Parallel()
+	const until = 6 * time.Minute
+	abc, abd := []string{"a", "b", "c"}, []string{"a", "b", "d"}
+	at := func(d time.Duration) [2]time.Duration { return [2]time.Duration{0, d} }
+	soon, late, never := at(lookEvery), [2]time.Duration{2 * lookEvery, 2*lookEvery + staysFor}, [2]time.Duration{until, until}
+	for name, tc := range map[string]struct {
+		fillCase
+		want   groupState
+		within [2]time.Duration
+	}{
+		"b whole, c answers":                  {fillCase{a: 48, b: 48, c: 48}, groupWhole, soon},
+		"b whole, c silent for a while":       {fillCase{a: 48, b: 48, c: 48, silent: 20 * time.Second}, groupWhole, soon},
+		"b whole, c never at rest":            {fillCase{a: 48, b: 48, c: 48, ahead: true}, groupAlike, late},
+		"b whole, c down":                     {fillCase{a: 48, b: 48, silent: until * 2}, groupAlike, late},
+		"b whole, c short":                    {fillCase{a: 48, b: 48, c: 40}, groupWhole, soon},
+		"b whole, c replaced":                 {fillCase{members: abd, a: 48, b: 48, c: 48}, groupWhole, soon},
+		"b short, c answers":                  {fillCase{a: 40, b: 40, c: 48, known: true}, groupShort, soon},
+		"b short, c silent for a while":       {fillCase{a: 40, b: 40, c: 48, known: true, silent: 20 * time.Second}, groupShort, soon},
+		"b short, c never at rest":            {fillCase{a: 40, b: 40, c: 48, known: true, ahead: true}, groupUnknown, never},
+		"b short, c down":                     {fillCase{a: 40, b: 40, known: true, silent: until * 2}, groupUnknown, never},
+		"b short, c replaced":                 {fillCase{members: abd, a: 40, b: 40, c: 40, known: true}, groupWhole, soon},
+		"b short, c replaced by one in doubt": {fillCase{members: abd, a: 40, b: 40, c: 40, known: true, doubtful: true}, groupWhole, soon},
+		"b short, c short":                    {fillCase{a: 40, b: 40, c: 32, known: true}, groupWhole, soon},
+		"b in doubt, c answers":               {fillCase{a: 40, b: 40, c: 48, crashed: true}, groupShort, soon},
+		"b in doubt, c silent at first":       {fillCase{a: 40, b: 40, c: 48, crashed: true, silent: 20 * time.Second}, groupShort, soon},
+		"b in doubt, c never at rest":         {fillCase{a: 40, b: 40, c: 48, crashed: true, ahead: true}, groupUnknown, never},
+		"b in doubt, c down":                  {fillCase{a: 40, b: 40, crashed: true, silent: until * 2}, groupUnknown, never},
+		"b in doubt, c replaced":              {fillCase{members: abd, a: 40, b: 40, c: 40, crashed: true}, groupWhole, soon},
+		"b in doubt, c short":                 {fillCase{a: 40, b: 40, c: 32, crashed: true}, groupWhole, soon},
+		"b short unseen, c answers":           {fillCase{a: 40, b: 40, c: 48}, groupShort, soon},
+		"b short unseen, c silent":            {fillCase{a: 40, b: 40, c: 48, silent: 20 * time.Second}, groupShort, soon},
+		"b short unseen, c never at rest":     {fillCase{a: 40, b: 40, c: 48, ahead: true}, groupAlike, late}, // The limit: nothing tells.
+		"b short unseen, c down":              {fillCase{a: 40, b: 40, silent: until * 2}, groupAlike, late},  // And here.
+		"b short unseen, c replaced":          {fillCase{members: abd, a: 40, b: 40, c: 40}, groupWhole, soon},
+		"b short unseen, c short":             {fillCase{a: 40, b: 40, c: 32}, groupWhole, soon},
+		"b short unseen, c catches up":        {fillCase{a: 40, b: 40, c: 28, c2: 48, caughtUp: lookEvery}, groupShort, [2]time.Duration{lookEvery, lookEvery + relookEvery}},
+	} {
+		for _, mailbox := range []bool{false, true} {
+			if tc.mailbox = mailbox; tc.members == nil {
+				tc.members = abc
+			}
+			got, after := tc.judged(until)
+			if got != tc.want || after < tc.within[0] || after > tc.within[1] {
+				t.Errorf("%s, a mailbox %t: %d after %s, want %d within %v", name, mailbox, got, after, tc.want, tc.within)
+			}
+		}
+	}
+}
+
+// A COPY MADE ANEW MET NO OTHER, whether a start emptied it or the running member did, so this member's own vouches for none before it
+// met them.
+//
+// Mutation: trust a copy that is on its way as the member starts.
+func TestACopyOnItsWayAtAStartMetNoOther(t *testing.T) {
+	t.Parallel()
+	r := recordOf("a")
+	r.recall(nil, []*aside{{Stream: "S", At: noon}, {Stream: "T", At: noon, Outcome: outcomeAlike}})
+	if r.met["S"] || !r.mustMeet["S"] {
+		t.Errorf("the copy on its way met the others: %t, and has to: %t", r.met["S"], r.mustMeet["S"])
+	}
+	if !r.met["T"] || r.mustMeet["T"] {
+		t.Errorf("a copy whose refill is over has to meet them again: %t", r.mustMeet["T"])
+	}
+}
+
+// WHAT WAS COMPARED WITH ONE OTHER ONLY IS A TRY, so that a copy found short after that is made anew once more, and nobody is told that
+// the volume loses files. And where another member got the new copy, this one judges that by the same rule.
+//
+// Mutation: note such a copy as whole; or take the group's word for a copy that another member got.
+func TestACopyLikeOneOtherOnlyIsATry(t *testing.T) {
+	t.Parallel()
+	is := func(m string, msgs, last uint64, members ...string) streamCopy {
+		return with(held(m, msgs, 1, last), func(c *streamCopy) { c.members, c.copies = ids(members...), 3 })
+	}
+	for name, tc := range map[string]struct {
+		own    map[string]streamCopy
+		theirs []streamCopy
+		writes uint64 // How many messages come between two looks.
+		want   map[time.Duration]outcome
+	}{
+		"this member's, c down": {
+			copies(is("a", 40, 1000, "a", "b", "c"), false), []streamCopy{leader(is("b", 40, 1000, "a", "b", "c"))}, 0,
+			map[time.Duration]outcome{lookEvery: outcomeOpen, 2 * lookEvery: outcomeOpen, 3 * lookEvery: outcomeAlike},
+		},
+		"another one's, c further on": {
+			map[string]streamCopy{}, []streamCopy{leader(is("b", 40, 1000, "b", "c", "d")), is("c", 60, 1020, "b", "c", "d"), is("d", 40, 1000, "b", "c", "d")}, 20,
+			map[time.Duration]outcome{lookEvery: outcomeOpen, 2 * lookEvery: outcomeOpen, 3 * lookEvery: outcomeAlike},
+		},
+	} {
+		storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
+		a, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("c"), Missing: 8, Since: noon, Members: groupIs(nil)}, noon)
+		if err == nil {
+			err = os.RemoveAll(filepath.Dir(msgs))
+		}
+		if err == nil {
+			err = os.RemoveAll(GroupDir(storeDir, "S-1"))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := menderOf(recordOf("a"), storeDir)
+		for d := time.Duration(0); d <= 3*lookEvery; d += lookEvery {
+			now := noon.Add(d)
+			for _, o := range tc.theirs {
+				o.msgs, o.last = o.msgs+tc.writes*uint64(d/lookEvery), o.last+tc.writes*uint64(d/lookEvery)
+				m.w.record.said[o.member] = report{at: now, copies: map[string]streamCopy{"S": o}, since: noon.Add(-settledFor)}
+			}
+			m.ends.next()
+			kept, err := m.keep(t.Context(), tc.own, now)
+			if err != nil || len(kept["S"]) != 1 {
+				t.Fatalf("%s: after %s %d are kept (%v)", name, d, len(kept["S"]), err)
+			}
+			got, asked := kept["S"][0], false
+			if want, looked := tc.want[d]; looked {
+				asked = true
+				if short := len(m.w.Short()) > 0; got.Outcome != want || short != (want == outcomeOpen) {
+					t.Errorf("%s: after %s it is noted as %q, and its alarm stands: %t; want %q", name, d, got.Outcome, short, want)
+				}
+			}
+			if why := refusal(kept["S"], tc.own["S"]); asked && why != "" {
+				t.Errorf("%s: after %s it isn't made anew again: %s", name, d, why)
+			}
+		}
+		if again, err := setAsideIn(storeDir, nil, never, noon.Add(3*lookEvery)); len(tc.own) > 0 && (err != nil || len(again) != 1 || again[0].Outcome != outcomeAlike) {
+			t.Errorf("%s: the note in %s says %+v (%v)", name, a.dir, again, err)
+		}
+	}
+}
+
+// WHAT A LOOK SHOWED BESIDE THE OLD COPY SAYS NOTHING OF THE NEW ONE, and the server has the old one for a while after the refill began.
+//
+// Mutation: keep what was found before the new copy's first look.
+func TestALookAtTheOldCopyIsNoneAtTheNewOne(t *testing.T) {
+	t.Parallel()
+	in := func(c *streamCopy) { c.members, c.copies = ids("a", "b", "c"), 3 }
+	at := func(c streamCopy, index uint64) streamCopy {
+		return with(with(c, in), func(c *streamCopy) { c.last, c.least, c.most, c.place.index = index, index, index, index })
+	}
+	r := recordOf("a")
+	r.unmeets("S")
+	old := at(mail("a", 40), 1000)
+	for _, other := range []string{"b", "c"} {
+		r.itself("S", old, old, at(mail(other, 40), 1000), noon)
+	}
+	if len(r.noMore) != 2 {
+		t.Fatalf("%d copies showed no more than the old one, want 2", len(r.noMore))
+	}
+	own := copies(at(mail("a", 40), 1100), false)
+	for _, c := range []streamCopy{leader(at(mail("b", 40), 1100)), at(mail("c", 60), 1200)} {
+		r.said[c.member] = report{at: noon, copies: copies(c, c.leads), since: noon.Add(-settledFor)}
+	}
+	if got := r.refilled(&aside{Stream: "S", Members: groupIs(nil)}, own, before(1000), noon); got != groupUnknown {
+		t.Errorf("the new copy's state is %d by looks at the old one, want %d", got, groupUnknown)
+	}
+}

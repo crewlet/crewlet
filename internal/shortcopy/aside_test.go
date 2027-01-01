@@ -200,7 +200,7 @@ func errOf(errs ...error) error {
 
 // A copy that lost messages after it had been made anew whole is on a volume that loses files.
 // One that came out short itself is made anew once more, and then no more until a person had
-// a look: the alarm says how. One made on the old copy's log doesn't count.
+// a look: the alarm says how. One made on the old copy's log doesn't count. One that was compared with one other only is a try.
 func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
 	t.Parallel()
 	of := func(outcomes ...outcome) (kept []*aside) {
@@ -224,6 +224,9 @@ func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
 		"whole copies' blocks":  {of(outcomeUntold, outcomeUntold, outcomeUntold), ""},
 		"and one try":           {of(outcomeUntold, outcomeShort, outcomeUntold), ""},
 		"and two":               {of(outcomeUntold, outcomeShort, outcomeUntold, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then copy /kept/S elsewhere and remove it here to have it tried again"},
+		"like one other":        {of(outcomeAlike), ""},
+		"and short after that":  {of(outcomeAlike, outcomeShort), "it was refilled 2 times and came out short each time, so look at this node's volume, then copy /kept/S elsewhere and remove it here to have it tried again"},
+		"a later build's":       {of("something new"), ""},
 		"whole":                 {of(outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"whole the second time": {of(outcomeShort, outcomeWhole), "it was refilled within the last days and the old blocks are still in /kept/S/here, so this volume keeps losing files"},
 		"a try not finished":    {used, "the last try was not finished, and is given up at 2026-12-23T12:10:00Z"},
@@ -231,6 +234,37 @@ func TestACopyIsMadeAnewOnceMoreWhereTheNewOneCameOutShort(t *testing.T) {
 		if got := refusal(c.kept, streamCopy{}); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// A NOTE WITH AN OUTCOME THAT THIS BUILD DOESN'T KNOW, as a later one may write, is read like any other, and so are those beside it.
+//
+// Mutation: skip a note whose outcome isn't known, or answer an error for it.
+func TestANoteWithAnotherOutcomeIsRead(t *testing.T) {
+	t.Parallel()
+	storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one"})
+	a, err := setAside(storeDir, known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 1, Since: noon}, noon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(filepath.Join(streamDir(storeDir, "S"), blocksDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(GroupDir(storeDir, "S-1")); err != nil {
+		t.Fatal(err)
+	}
+	other := *a
+	other.dir = a.dir + "9"
+	if err = os.Mkdir(other.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.Outcome, other.Outcome = "something new", outcomeWhole
+	if err = errors.Join(a.note(), other.note()); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := setAsideIn(storeDir, nil, never, noon)
+	if err != nil || len(kept) != 2 || kept[0].Outcome != "something new" || kept[1].Outcome != outcomeWhole {
+		t.Errorf("%d notes are read (%v), want both, each with its outcome", len(kept), err)
 	}
 }
 

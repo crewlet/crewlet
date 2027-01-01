@@ -338,6 +338,9 @@ func (r *record) proving(member peerID, now time.Time) bool {
 // for stay open. While one does, its askings serve both.
 func (r *record) itself(stream string, mine, before, other streamCopy, now time.Time) {
 	of := versus{pair{stream, r.self}, other.member}
+	if mine.level(other) && other.msgs <= mine.msgs || before.level(other) && other.msgs <= before.msgs {
+		r.noMore[pair{stream, other.member}] = true
+	}
 	if r.runs[r.self].crashed || r.mendsBeside(of) || r.hasToMeet(stream) {
 		v, doubt, over := compare(mine, before, other), r.inDoubt(of, mine), true
 		if v.compared && doubt {

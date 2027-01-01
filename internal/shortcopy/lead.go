@@ -275,6 +275,7 @@ func (r *record) unmeets(stream string) {
 	delete(r.met, stream)
 	r.mustMeet[stream] = true
 	r.disproves(pair{stream, r.self})
+	maps.DeleteFunc(r.noMore, func(p pair, _ bool) bool { return p.stream == stream })
 	if l := r.led[stream]; l != nil {
 		l.met = false
 		if l.undo != nil {
