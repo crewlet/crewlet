@@ -316,6 +316,33 @@ func TestALedgerSilentForTheDispatcherAloneHoldsNothingUp(t *testing.T) {
 	}
 }
 
+// A DELIVERY THAT STILL ARRIVES DURING THE WAIT JOINS IT, and asks the silent store nothing: each
+// question of its own would hold it for as long as the store takes not to answer.
+//
+// Mutation: have every delivery ask for itself.
+func TestADeliveryDuringASilentWaitAsksNothing(t *testing.T) {
+	t.Parallel()
+	u := newSilentStoreRig(t, unreadQueues["memory"](t))
+	u.silent(partRuns)
+	arrives := func(seq uint64) {
+		t.Helper()
+		ev := messageIn("ceo", "chat:C2", "what is the build status", seq, true)
+		if at, err := u.e.beside(t.Context(), "swe", []*events.Event{ev}); err != nil || at.Key != sandbox.UnreadKey {
+			t.Fatalf("a delivery beside runs nobody can list was answered %+v, %v; want it to wait for them", at, err)
+		}
+	}
+	before := u.asked.Load()
+	arrives(9)
+	first := u.asked.Load()
+	if first == before {
+		t.Fatal("the premise: the first delivery did not ask for the seat's runs")
+	}
+	arrives(10)
+	if again := u.asked.Load() - first; again != 0 {
+		t.Errorf("a delivery during the wait asked for the seat's runs %d times, want none", again)
+	}
+}
+
 // WITH NO ROOM LEFT ASIDE THE WAIT STILL COSTS ONE DELIVERY AT MOST, however long the listing
 // is silent: the inbox stays held from one look to the next.
 //
