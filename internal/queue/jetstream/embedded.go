@@ -1809,6 +1809,7 @@ func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
 	off := e.steps.close()
 	stopped := func() error { return nil }
 	if !off { // Else it was written as the member stepped aside, and there is nothing to read now.
+		e.copies.PassLeads()
 		stopped = e.copies.LeaveList()
 	}
 	e.copies.Close()
