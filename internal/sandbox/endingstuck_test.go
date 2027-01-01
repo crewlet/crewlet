@@ -323,19 +323,19 @@ func (s hangingStore) Finish(ctx context.Context, turnID, ending string) (Pendin
 func TestAnEndingThatHangsAtEveryTryIsSaidOnce(t *testing.T) {
 	t.Parallel()
 	rig, store := refusedEnding(t)
-	first, said, changes := rig.now, false, 0
+	said, changes, gone := false, 0, time.Duration(0)
 	passes := func(d time.Duration) {
 		for range int(d / time.Second) {
-			rig.now = rig.now.Add(time.Second)
+			rig.now, gone = rig.now.Add(time.Second), gone+time.Second
 			if now := len(rig.coordinator.EndingsStuck()) > 0; now != said {
 				said = now
 				changes++
-				t.Logf("said %v after %s", said, rig.now.Sub(first))
+				t.Logf("said %v after %s", said, gone)
 			}
 		}
 	}
 	rig.coordinator.pending = hangingStore{store, func() { passes(90 * time.Second) }}
-	for rig.now.Before(first.Add(time.Hour)) {
+	for gone < time.Hour {
 		passes(answerRetryCeiling)
 		if rig.fireRetries() == 0 {
 			t.Fatal("premise: nothing tries the ending again")
