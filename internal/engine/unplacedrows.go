@@ -36,7 +36,8 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 	}
 	out := placedRows{cp: place.Checkpoint, found: place.Found, unread: place.Unread}
 	if place.Unread == nil || !domain.ClaimsIdentity() {
-		return out, nil // what only this node has of its usage is kept beside a snapshot, whatever the row says
+		// What only this node has of its usage is kept beside a snapshot, whatever the row says.
+		return out, nil //nolint:nilerr // why the row can't be read is in the answer
 	}
 	if place.Unnamed != nil {
 		out.untold = place.Unnamed
