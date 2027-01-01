@@ -75,10 +75,9 @@ var openCodeScopes = func() []memoryScope {
 		scopes = append(scopes, openCodeSkills(dir), openCodeSkills(path.Join(sandbox.WorkspaceSubdir, dir)))
 	}
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		scopes = append(scopes, workspaceFile(name, executorkeep.FileInstructions),
-			memoryScope{Dir: name, Kind: executorkeep.FileInstructions, File: true, Shared: true})
+		scopes = append(scopes, workspaceFile(name, executorkeep.FileInstructions), homeFile(name, executorkeep.FileInstructions))
 	}
-	return append(scopes, memoryScope{Dir: claudeFolder + "/CLAUDE.md", Kind: executorkeep.FileInstructions, File: true, Shared: true},
+	return append(scopes, homeFile(claudeFolder+"/CLAUDE.md", executorkeep.FileInstructions),
 		// Its server's record, with a password, and what it writes its screen's settings through.
 		openCodeFolderScope(openCodeFolder, []string{"service.json*", "service-*", "cli.json.*"}, "AGENTS.md"),
 		// What its installer puts there, and the plans its plan agent writes.

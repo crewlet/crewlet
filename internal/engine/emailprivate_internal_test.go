@@ -582,7 +582,7 @@ func TestASystemsAttackIsHeldAndTold(t *testing.T) {
 
 // THE KEYS ARE THERE BEFORE EMAIL IS ON, so that an administrator can enter a system's address
 // beforehand: the status of every node shows the address that the door knows, also of one that has
-// no emails and so can't make the keys. A company that lists nobody has no such keys made, and one
+// no emails and so can't make the keys. A company that lists nobody has no such keys made yet, and one
 // whose keys can't be read is shown the systems without an address.
 //
 // Mutation: make the keys only with the first email or as a node with the emails is asked; or fail
@@ -597,7 +597,7 @@ func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 		}
 	}
 	if keep(); e.emailKeysHeld.Load() != nil {
-		t.Error("a company that lists no system has keys")
+		t.Error("a company that lists no system and has email off has keys")
 	}
 	doc := emailSettingsDoc(9) + "  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n"
 	without := emailNode(coordmem.NewFleet(), "node-b", seatedEmailCompany(t, doc)) // a node without the emails

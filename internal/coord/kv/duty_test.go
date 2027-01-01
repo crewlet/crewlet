@@ -227,7 +227,7 @@ func TestEveryLeaseOutsideSeatsAndPresenceLivesInTheDutyBucketAlone(t *testing.T
 // nothing to raise takes the member's, and one that has says which bucket, what it wanted to raise,
 // and that nobody leads; the bucket stays as it was.
 //
-// Mutation: in [raiseAge] write back the facts it is given.
+// Mutation: in [retime] write back the facts it is given.
 func TestABucketsAgeIsRaisedOnlyOnItsLeadersWord(t *testing.T) {
 	t.Parallel()
 	ns, nc := embeddedServer(t)

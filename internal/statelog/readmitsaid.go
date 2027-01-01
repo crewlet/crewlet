@@ -44,6 +44,33 @@ func (in ReanchorInputs) readmits(node string) readmission {
 	return r
 }
 
+// Readmitted is the nodes whose readmission an answer from these facts can name, which [ReanchorInputs.Readmits] judges: the evicted
+// ones of Others, and this one where it's evicted or NOBODY CAN PLACE AN EVICTION of it (Unplaced), of which its rows may say nothing.
+func (in ReanchorInputs) Readmitted(evicted bool) (nodes []string) {
+	if evicted || slices.Contains(in.Unplaced, in.Node) {
+		nodes = append(nodes, in.Node)
+	}
+	for _, other := range in.Others {
+		if other.Evicted {
+			nodes = append(nodes, other.Node)
+		}
+	}
+	return nodes
+}
+
+// afterwards is how this node is readmitted where it took the snapshot of a node that counts. WHAT REFUSES IT BEFORE, with the flag or
+// without, is that the log left or lost the generation of the rows it has, or that they are behind a trim: that snapshot ends each of
+// them, on every log. So the command is the one that is taken before it too, and says what it has the flag for.
+func (back readmission) afterwards() string {
+	switch {
+	case back.refuse != "":
+		return fmt.Sprintf("This node is readmitted there then (%s), and not before: %s", back.verb, back.refuse)
+	case back.forced:
+		return fmt.Sprintf("This node is readmitted there then (%s, which needs the flag only until this node has that snapshot)", back.verb)
+	}
+	return fmt.Sprintf("This node is readmitted there then (%s)", back.verb)
+}
+
 // cannot is what is left for a node whose readmission is refused with the flag too, "" for one that can be readmitted.
 func (back readmission) cannot() string {
 	switch {
@@ -97,7 +124,7 @@ func (in ReanchorInputs) readmitVerb(nodes ...string) (verb string, can bool) {
 		verb += ", with `-force` for " + words.And(forced)
 	}
 	if len(left) < len(nodes) {
-		verb += "; only " + words.And(left) + " can be"
+		verb += "; only " + words.And(left) + " can be, and for any other the command says why not"
 	}
 	return verb, true
 }

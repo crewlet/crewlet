@@ -39,7 +39,7 @@ func (e *Engine) wordsBetween(ctx context.Context, handle string, from, to time.
 	if err != nil {
 		log.WarnContext(ctx, "vendor_notice_writer_unread", "agent", handle, "error", err.Error(),
 			"detail", "an agent wrote in another app and its runs could not be read, so what it wrote starts work "+
-				"that begins no email to somebody who has not written")
+				"that writes to nobody first")
 		return untold, true
 	}
 	say := func(words string, came bool) {

@@ -79,7 +79,10 @@ func (f *fakeMember) MetaGroup() (jetstream.MetaGroup, error) {
 	return f.group, f.groupOK
 }
 
-func (f *fakeMember) Heard(context.Context) (jetstream.MetaGroup, error) {
+func (f *fakeMember) Heard(ctx context.Context) (jetstream.MetaGroup, error) {
+	if end, ok := ctx.Value(endsOnce{}).(context.CancelFunc); ok {
+		end()
+	}
 	f.mu.Lock()
 	leads := f.leads
 	f.mu.Unlock()
@@ -88,6 +91,16 @@ func (f *fakeMember) Heard(context.Context) (jetstream.MetaGroup, error) {
 	}
 	group, err := f.MetaGroup()
 	return ledBy(group), err
+}
+
+// endsOnce is where [endsOnceAsked] keeps the end of its context.
+type endsOnce struct{}
+
+// endsOnceAsked is a context for a wait for the group's leader that ends once that wait has asked a [fakeMember] for one. It is that wait's
+// ask alone that ends it: one that an earlier wait gave up may be answered during it, and would end it before it asked anybody.
+func endsOnceAsked(ctx context.Context) context.Context {
+	ctx, cancel := context.WithCancel(ctx)
+	return context.WithValue(ctx, endsOnce{}, cancel)
 }
 
 // ledAs has the group's leader answer as leads from here on: an ask that was given up may be answered still.

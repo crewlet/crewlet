@@ -412,7 +412,10 @@ describe("the form that sets email up", () => {
       "One model reads every email that an agent is to read or has written. A second one has to agree before one that comes in is refused.",
     );
     expect(sheet.textContent).toContain(
-      "Every email that an agent is to read or has written, before it goes any further.",
+      "Every email that an agent is to read or has written, before it goes any further. It alone reads what leaves, so choose the more careful of your two models.",
+    );
+    expect(sheet.textContent).toContain(
+      "It has to agree before an email that comes in is refused. Best from another maker than the first.",
     );
     const never = await screen.findByLabelText(/^What must never leave/);
     const described = never.getAttribute("aria-describedby")!.split(" ");

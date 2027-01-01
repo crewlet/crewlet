@@ -108,5 +108,6 @@ var qwenFolderScopes = func() []memoryScope {
 		{Dir: qwenWorkCurator, Kind: executorkeep.FileMemory, File: true, Shared: true},
 		qwenSkills(qwenFolder + "/skills"), qwenSkills(agentsSkillsStored), shared, qwenExtensionsScope,
 		workspaceFile("QWEN.md", executorkeep.FileInstructions), workspaceFile("AGENTS.md", executorkeep.FileInstructions),
-		workspaceFile(path.Base(claudeWorkServersStored), executorkeep.FileConfig), qwenWorkFolderScope, qwenFolderScope}
+		homeFile("QWEN.md", executorkeep.FileInstructions), homeFile("AGENTS.md", executorkeep.FileInstructions),
+		workspaceFile(claudeHomeServersStored, executorkeep.FileConfig), qwenWorkFolderScope, qwenFolderScope}
 }()

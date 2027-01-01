@@ -286,12 +286,12 @@ type Writer struct {
 	// an expectation.
 	db store.ReplicatedReader
 
-	// claims is where a walking sequence takes its claim, and nodeID the prefix
-	// of every claim's owner, never the owner ([Writer.claimOwner]). Either may
+	// claims is where a walking sequence takes its claim, and process who it
+	// takes one for, as the fleet knows it ([Writer.claimOwner]). Either may
 	// be unset on a writer making only single-append writes; a sequence that
 	// needs one refuses by name.
-	claims Claims
-	nodeID string
+	claims  Claims
+	process string
 
 	// Actor and ActorKind are who this writer acts as, and OperatorID, TurnID
 	// and Chain the provenance that travels with it. ON THE WRITER, never per
@@ -372,7 +372,9 @@ type WriterDeps struct {
 	Publisher *statelog.Publisher
 	DB        store.ReplicatedReader
 	Claims    Claims
-	NodeID    string
+	// Process is this process as the fleet knows it (internal/incarnation),
+	// which every claim is taken for.
+	Process string
 
 	// World is the chart seam the custom-field coercion needs for the one
 	// field type whose value is a colleague — see [Writer.World].
@@ -641,7 +643,7 @@ func NewWriter(d WriterDeps) (*Writer, error) {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &Writer{
-		publisher: d.Publisher, db: d.DB, claims: d.Claims, nodeID: d.NodeID,
+		publisher: d.Publisher, db: d.DB, claims: d.Claims, process: d.Process,
 		Actor: d.Actor, ActorKind: d.ActorKind, Leads: d.Leads, World: d.World,
 		Now: now, fleet: d.Fleet, Zone: d.Zone,
 	}, nil

@@ -490,11 +490,11 @@ func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 }
 
 // WHAT AN EMAIL SAYS IS READ WHERE NOBODY CAN SAY WHAT THE LIMITS ARE, since it depends on
-// none, and one is erased there. What does depend on them is refused, and never taken for a
-// company without any.
+// none, and so is a list, and one is erased there. What does depend on them is refused, and never
+// taken for a company without any.
 //
-// Mutation: ask for the limits in Log.read or for a deletion, or pass over their error in
-// Log.judge or Log.decide.
+// Mutation: ask for the limits in Log.read, for a list or for a deletion, or pass over their error
+// in Log.judge or Log.decide.
 func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -502,6 +502,9 @@ func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 	n.noLimits.Store(true)
 	if body, err := n.Body(t.Context(), in); err != nil || body.Text != "Text 1" {
 		t.Errorf("Body: %+v, %v", body, err)
+	}
+	if shown, _, err := n.List(t.Context(), email.Filter{}); err != nil || len(shown) != 1 || shown[0].ID != in {
+		t.Errorf("List: %+v, %v", shown, err)
 	}
 	if _, err := n.Await(t.Context(), in); err != nil {
 		t.Errorf("Await: %v", err)
@@ -535,11 +538,12 @@ func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 func TestAnEndWaitsForNobodyWhoAsksForTheRoom(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
-	in, keys := n.accepted(t, 1), testKeys(t)
+	in := n.accepted(t, 1)
+	keys := func(context.Context) (*emaildomain.Keys, error) { return testKeys(t), nil }
 	var log *emaildomain.Log
 	asked, ended := 0, errors.New("it wasn't tried")
-	log, err := emaildomain.NewLog(emaildomain.Options{Publisher: n.publisher, Reader: n.reader,
-		Keys:   func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
+	log, err := emaildomain.NewLog(emaildomain.Options{Publisher: n.publisher, Reader: n.reader, Keys: keys, MakeKeys: keys,
+		Clock:  func(context.Context) (time.Time, error) { return monday, nil },
 		Limits: func(context.Context) (book.Limits, error) { return atMonday(), nil },
 		Room: func(ctx context.Context) (int64, error) {
 			if asked++; asked == 1 {

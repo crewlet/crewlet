@@ -87,7 +87,7 @@ type gaveRig struct {
 	joined map[string]string
 }
 
-func newGaveRig(t *testing.T, limit int) *gaveRig {
+func newGaveRig(t *testing.T, limit int, with ...func(*routerRig, *sandbox.CoordinatorOptions)) *gaveRig {
 	t.Helper()
 	r := newChartRig(t)
 	g := &gaveRig{routerRig: r, out: &inboxPub{pub: r.runs.pub.(*pub), r: r},
@@ -99,7 +99,7 @@ func newGaveRig(t *testing.T, limit int) *gaveRig {
 	r.runs.weighedIn(&r.e.intakes)
 	g.attaches(t)
 	// THE CAP AFTER THE SUBSCRIPTION, which the hold run-1 may take is on.
-	besideRigOf(t, r, limit)
+	besideRigOf(t, r, limit, with...)
 	return g
 }
 
@@ -359,12 +359,13 @@ func TestWhatARunGivesAwayIsTheNamedRunsWholeAndOnce(t *testing.T) {
 	}
 }
 
-// A GIFT THE LEDGER DOES NOT ANSWER FOR DECIDES NOTHING: the dispatcher starts no turn on
-// the message and the router leaves it for none, and the run named is handed it as soon as
-// the ledger answers.
+// A GIFT THE LEDGER DOES NOT ANSWER FOR DECIDES NOTHING: no turn starts on the message, which
+// waits for the coordinator's next look, and the router, which never reads what waits aside on
+// its node, hands it to none meanwhile. Once the ledger answers, that look has it handed to the
+// run named, and it is WORKED ONCE.
 //
-// Mutation: pass over any of the marks that cannot be read, and the message is taken for
-// one nobody gave away.
+// Mutations, each red: pass over any of the marks that cannot be read, and the message is taken
+// for one nobody gave away; take what comes back for new.
 func TestAGiftThatCannotBeReadIsReadAgain(t *testing.T) {
 	t.Parallel()
 	for name, unread := range map[string]func(id string) string{
@@ -374,26 +375,41 @@ func TestAGiftThatCannotBeReadIsReadAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			g := newGaveRig(t, 1)
+			ctx, alarms := t.Context(), &looks{}
+			g := newGaveRig(t, 2, func(_ *routerRig, o *sandbox.CoordinatorOptions) { o.After = alarms.after })
+			waits := func() bool { return g.e.sandbox.Load().coordinator.AwaitsRuns(ctx, "swe") }
 			g.starts(t, "giver", "ceo", "chat:C2", twoAsks(t)...)
 			run := g.owes(t, "giver", gaveTo("run-1"))
-			if err := g.runs.ended(t.Context(), run); err != nil {
+			if err := g.runs.ended(ctx, run); err != nil {
 				t.Fatal(err)
 			}
 			given := g.out.landed()
 			g.runs.claimingIn(keyUnread{g.ledger, unread(given[0].ID.String())})
 			g.goes(t, run)
-			g.routes(t)
-			if held := g.idsOn(t, "run-1"); len(held) != 0 {
-				t.Errorf("the router handed run-1 %v, not knowing whose they are", held)
+			undecided := func(when string) {
+				t.Helper()
+				g.routes(t)
+				if held := g.idsOn(t, "run-1"); len(held) != 0 {
+					t.Errorf("%s, run-1 was handed %v", when, held)
+				}
+				g.ranOnce(t, when, nil)
+				if !waits() {
+					t.Fatalf("%s, they wait for no look", when)
+				}
 			}
-			if at, err := g.e.beside(t.Context(), "swe", given); err == nil {
-				t.Errorf("the dispatcher took them to wait on %+v, not knowing whose they are", at)
-			}
+			undecided("nobody knowing whose they are")
 			g.runs.claimingIn(g.ledger)
-			g.routes(t)
+			undecided("the ledger back and nobody having looked")
+
+			alarms.fire(t)
 			g.givenTo(t, "run-1", []steer.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted,
 				GaveTo: "run-1"}}, given...)
+			if waits() {
+				t.Error("they were handed over and still wait for a look")
+			}
+			readBy(t, g.routerRig, "run-1")
+			g.ends(t, "run-1", `{"outcome":"completed"}`, wakeIDsOf(given)...)
+			g.ranOnce(t, "answered by run-1", nil)
 		})
 	}
 }

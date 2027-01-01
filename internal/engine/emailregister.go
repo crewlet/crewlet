@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/config"
@@ -116,7 +115,8 @@ func (e *Engine) emailRows() (*emaildomain.Log, error) {
 		return b.rows, nil
 	}
 	b.rows, err = emaildomain.NewLog(emaildomain.Options{
-		Publisher: running.publisher, Reader: running.reader, Keys: e.emailKeys, Room: e.roomForEmail,
+		Publisher: running.publisher, Reader: running.reader, Keys: e.emailKeys, MakeKeys: e.makeEmailKeys,
+		Clock: running.log.Clock, Room: e.roomForEmail,
 		Limits: func(ctx context.Context) (book.Limits, error) { return e.emailLimits(ctx, running) },
 	})
 	return b.rows, err
@@ -157,22 +157,54 @@ func (e *Engine) emailLimits(ctx context.Context, running *runningLog) (book.Lim
 	return limits, nil
 }
 
-// emailKeys are the company's two keys for email, made when the book is first asked for
-// anything and kept once they were read: they never change while a company runs. A failure
-// is not kept.
+// emailKeys are the company's two keys for email as they are: [emaildomain.ErrNoKeys] where it
+// lacks one. EVERY QUESTION ASKS FOR THESE and makes none, since whoever asks has a few seconds.
 func (e *Engine) emailKeys(ctx context.Context) (*emaildomain.Keys, error) {
+	return e.holdEmailKeys(
+		func() (string, error) { return e.presentEmailKey(ctx, emaildomain.ContentKeyName) },
+		func() (string, error) { return e.presentEmailKey(ctx, emaildomain.LookupKeyName) })
+}
+
+// presentEmailKey is one of them, as the secret store has it.
+func (e *Engine) presentEmailKey(ctx context.Context, name string) (string, error) {
+	store, err := e.keyStore(name)
+	if err != nil {
+		return "", err
+	}
+	key, err := presentKey(ctx, store, name)
+	if err == nil && key == "" {
+		err = emaildomain.ErrNoKeys
+	}
+	return key, err
+}
+
+// makeEmailKeys is [Engine.emailKeys] for what makes those that are missing: a decision about an
+// email, and the worker that has them there before ([Engine.keepEmailKeys]).
+func (e *Engine) makeEmailKeys(ctx context.Context) (*emaildomain.Keys, error) {
+	return e.holdEmailKeys(
+		func() (string, error) {
+			return e.companyKey(ctx, emaildomain.ContentKeyName, randomKey, e.mayMintEmailKey)
+		},
+		func() (string, error) {
+			return e.companyKey(ctx, emaildomain.LookupKeyName, randomKey, e.mayMintEmailKey)
+		})
+}
+
+// holdEmailKeys are the keys that this node holds, or else what content and lookup read, which it
+// holds from then on: they never change while a company runs. A failure is not kept.
+func (e *Engine) holdEmailKeys(content, lookup func() (string, error)) (*emaildomain.Keys, error) {
 	if keys := e.emailKeysHeld.Load(); keys != nil {
 		return keys, nil
 	}
-	content, err := e.companyKey(ctx, emaildomain.ContentKeyName, randomKey, e.mayMintEmailKey)
+	sealsWith, err := content()
 	if err != nil {
 		return nil, err
 	}
-	lookup, err := e.companyKey(ctx, emaildomain.LookupKeyName, randomKey, e.mayMintEmailKey)
+	findsBy, err := lookup()
 	if err != nil {
 		return nil, err
 	}
-	keys, err := emaildomain.NewKeys(content, lookup)
+	keys, err := emaildomain.NewKeys(sealsWith, findsBy)
 	if err != nil {
 		return nil, err
 	}
@@ -192,12 +224,7 @@ func (e *Engine) mayMintEmailKey(ctx context.Context) error {
 		return err
 	}
 	if held {
-		return errEmailKeyDeleted
+		return emaildomain.ErrKeyDeleted
 	}
 	return nil
 }
-
-// errEmailKeyDeleted is a company with emails that lacks a key of theirs.
-var errEmailKeyDeleted = fmt.Errorf("a key of the company's emails (%s or %s) was deleted from the secret "+
-	"store, and they can't be opened without it. Restore the secrets from a backup "+
-	"(docs/guides/backup.md, Restoring)", emaildomain.ContentKeyName, emaildomain.LookupKeyName)

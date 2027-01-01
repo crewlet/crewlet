@@ -24,11 +24,6 @@
       "pi",
       "antigravity-cli"
     ],
-    "topology.coordination": [
-      "local",
-      "embedded-kv",
-      "unknown"
-    ],
     "topology.nodes": [
       "1",
       "2-3",

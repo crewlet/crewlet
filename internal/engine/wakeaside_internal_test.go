@@ -474,7 +474,8 @@ func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispa
 			ran = append(ran, wakeIDsOf(req.Events))
 			return turn.Result{Decision: phase.Done}, nil
 		},
-		Beside: r.e.beside, Intake: r.e.intake, Started: r.e.noteStarted, SetAside: r.e.setAside,
+		Beside: r.e.beside, AwaitRuns: r.e.awaitRuns, RunsRead: r.e.runsRead, Intake: r.e.intake,
+		Started: r.e.noteStarted, SetAside: r.e.setAside,
 		HoldAside: r.e.holdAside, HoldSandbox: r.e.holdSandboxSeat, Settled: r.e.settleWaiting,
 		Gone: r.e.deliveryGone,
 	}

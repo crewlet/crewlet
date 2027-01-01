@@ -47,6 +47,21 @@ func trackerStands(e *Engine) statelog.Position {
 	return e.core.Load().log.Domain(worklet.Domain{}.Name()).runner.Committed()
 }
 
+// trackerEnds is the last record of the tracker's log on the broker of node, which is stopped.
+func trackerEnds(t *testing.T, node *config.Bootstrap) uint64 {
+	t.Helper()
+	back, err := OpenBackends(t.Context(), node, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.Close(context.Background())
+	stream, err := jetStreamOn(t, back).Stream(t.Context(), worklet.Domain{}.Stream().Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stream.CachedInfo().State.LastSeq
+}
+
 // reanchorsAndOffers boots node on its broker, re-anchors what it is ahead on, and stops it
 // with its snapshot ready to offer: what it stood at on the tracker's log before, and that.
 func reanchorsAndOffers(t *testing.T, node *config.Bootstrap, cfg *config.Company) (statelog.Position, func(*Backends)) {
@@ -103,6 +118,7 @@ func TestANodeDownAcrossTwoRestoresKeepsItsRows(t *testing.T) {
 		last = fmt.Sprintf("on B alone %d", i)
 		retitle(t, eb, fmt.Sprintf("op-b-%d", i), "t-1", last)
 	}
+	stood := trackerStands(eb).Seq
 	stopNode(eb, backB)
 
 	reanchorsAndOffers(t, &d.a, d.cfg)
@@ -114,6 +130,9 @@ func TestANodeDownAcrossTwoRestoresKeepsItsRows(t *testing.T) {
 	_, offered := reanchorsAndOffers(t, &again, d.cfg)
 
 	d.b.Stream.StoreDir = again.Stream.StoreDir
+	if ends := trackerEnds(t, &d.b); ends >= stood {
+		t.Fatalf("the log ends at %d, want it short of B's rows, which end at %d", ends, stood)
+	}
 	keepsItsRows(t, &d.b, d.cfg, offered, statelog.StopUndecided, "t-1", last)
 }
 

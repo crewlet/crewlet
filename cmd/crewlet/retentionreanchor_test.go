@@ -26,7 +26,7 @@ type fakeReanchorNode struct {
 	reanchorConfirm string
 
 	// reanchorCase is the case the node's status reports — "recreated" when
-	// unset, and none at all when it is "-" — with reanchorCursor the
+	// unset, none at all when it is "-", and "no case" where reanchorBarred comes first — with reanchorCursor the
 	// sequence it would put the checkpoint at.
 	reanchorCase   string
 	reanchorCursor uint64
@@ -49,16 +49,13 @@ type fakeReanchorNode struct {
 	reanchorGone    bool
 	reanchorDiscard bool
 
-	// reanchorSplitting is why the status says no reanchor is taken here, and
+	// reanchorBarred is why the status says no reanchor is taken here, and
 	// report the retention report it is printed beside, unanswered when nil.
-	reanchorSplitting string
+	reanchorBarred string
 
-	// reanchorLacking is why the status says a reanchor takes -force on a log each
-	// node keeps its own copy of, and reanchorOwnCopy whether this is one.
-	reanchorLacking string
-
-	// reanchorElsewhere is why it says that another node comes first.
-	reanchorElsewhere string
+	// reanchorForcing is why the status says a reanchor takes -force, and
+	// reanchorOwnCopy whether each node keeps its own copy of the log.
+	reanchorForcing string
 
 	// reanchorLeavesOut is what it says of later records that build on a loss.
 	reanchorLeavesOut string
@@ -103,6 +100,7 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		switch n.reanchorCase {
 		case "-":
 			body["nothing_to_reanchor"] = "it still holds every record the rows are missing"
+		case "no case": // what bars it comes first
 		case "":
 			body["case"], body["cursor"] = "recreated", n.reanchorCursor
 		default:
@@ -117,14 +115,11 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 			body["gone"] = map[string]any{"from": 31, "to": 35}
 			body["discarding"] = "its records from 31 to 35 are gone; re-run with the discard flag"
 		}
-		if n.reanchorSplitting != "" {
-			body["splitting"] = n.reanchorSplitting
+		if n.reanchorBarred != "" {
+			body["barred"] = n.reanchorBarred
 		}
-		if n.reanchorLacking != "" {
-			body["lacking"] = n.reanchorLacking
-		}
-		if n.reanchorElsewhere != "" {
-			body["read_elsewhere"] = n.reanchorElsewhere
+		if n.reanchorForcing != "" {
+			body["forcing"] = n.reanchorForcing
 		}
 		if n.reanchorLeavesOut != "" {
 			body["leaves_out"] = n.reanchorLeavesOut
@@ -233,8 +228,7 @@ func TestAReanchorPrintsTheValueItWillConfirmAgainst(t *testing.T) {
 // TestAReanchorNamesTheCaseTheOperatorConfirms: a restored log is followed from
 // its END and a recreated one from its first record, which is the one fact
 // about the transition the operator has to agree with — so the prompt says
-// which, before the confirmation, and the report says which again after. And a
-// log with nothing to re-anchor offers no command to run.
+// which, before the confirmation, and the report says which again after.
 func TestAReanchorNamesTheCaseTheOperatorConfirms(t *testing.T) {
 	t.Parallel()
 	node := newFakeReanchorNode(t)
@@ -262,13 +256,35 @@ func TestAReanchorNamesTheCaseTheOperatorConfirms(t *testing.T) {
 		}
 	}
 
-	node.reanchorCase, node.reanchorConfirm = "-", ""
-	stdout, _, err = cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
-	if err == nil || !strings.Contains(stdout, "nothing to re-anchor") {
-		t.Fatalf("a log with nothing to re-anchor = %v:\n%s", err, stdout)
-	}
-	if strings.Contains(stdout, "-confirm") {
-		t.Errorf("a log with nothing to re-anchor was offered a command to run:\n%s", stdout)
+}
+
+// NOTHING IS TO BE DONE only where the node follows its log. Where something comes before a reanchor the prompt doesn't begin with that,
+// though there is no case then either: whoever reads it stops there. No command is printed in any of them.
+//
+// Mutations: go by the case first; print that there is nothing to re-anchor before what bars it.
+func TestTheVerbSaysThereIsNothingToDoOnlyWhereThereIsNot(t *testing.T) {
+	t.Parallel()
+	const nothing, barred = "There is nothing to re-anchor: ", "No flag lets this reanchor through: "
+	for name, tc := range map[string]struct{ which, bars, begins string }{
+		"the node follows its log":                {"-", "", nothing},
+		"another node re-anchored it past this":   {"no case", `"node-b" has re-anchored it past this node. Adopt its snapshot instead`, barred},
+		"its database was replaced by an old one": {"no case", "its database was replaced by an older copy. Put the replaced one back", barred},
+		"each node stopped at the log":            {"no case", "none of them follows it", barred},
+		"a case, and a node that runs":            {"restored", "node-b is running", barred},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := newFakeReanchorNode(t)
+			node.reanchorCase, node.reanchorBarred = tc.which, tc.bars
+			stdout, _, err := cli(t, "retention", "reanchor", bootstrapForURL(t, node.server.URL), "-stream", "CREWLET_TRACKER_LOG")
+			other := map[string]string{nothing: barred, barred: nothing}[tc.begins]
+			if err == nil || !strings.Contains(stdout, "\n\n"+tc.begins+tc.bars) || strings.Contains(stdout, other) {
+				t.Errorf("it prints (%v)\n%s\nwant %q before %q, and no %q", err, stdout, tc.begins, tc.bars, other)
+			}
+			if strings.Contains(stdout, "-confirm") {
+				t.Errorf("it prints a command:\n%s", stdout)
+			}
+		})
 	}
 }
 
@@ -319,15 +335,15 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 
 	// ONE THAT HAD READ FURTHER COMES FIRST, in the table and before the command, which then says what it is for.
 	node.report.Domains[0].LostRecords[1].Read, node.report.Domains[0].LostRecords[0].Furthest = 112, false
-	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
+	node.reanchorForcing = "node-b had read CREWLET_TRACKER_LOG up to 112."
 	node.reanchorLeavesOut = "Records that build on what is given up may be left out too"
 	node.reanchorGivesBack = "Go through who lost access lately"
 	node.reanchorOut = "This node is evicted, and node-b readmits it"
 	said = prompt()
 	at := -1
-	for _, want := range []string{node.reanchorOut + ".\n", "within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
+	for _, want := range []string{node.reanchorOut + ".\n", "within the log, had read 112\n", "says what it can put back", node.reanchorForcing,
 		node.reanchorLeavesOut + ".\n", node.reanchorGivesBack + ".\n",
-		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
+		"Only if you accept that, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
 		next := strings.Index(said, want)
 		if next <= at {
 			t.Fatalf("the prompt doesn't show %q, or not in its place:\n%s", want, said)
@@ -348,8 +364,8 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	node.report.Domains[0].LostRecords = lost
 
 	// NO COMMAND WHERE NONE GETS THROUGH.
-	node.reanchorSplitting = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
-	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
+	node.reanchorBarred = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
+	if said := prompt(); !strings.Contains(said, node.reanchorBarred) || strings.Contains(said, "-confirm") {
 		t.Errorf("a reanchor that would split the fleet prints:\n%s", said)
 	}
 	// BUT WHAT ELSE GOES with the eviction that it asks for, and so where the case itself is refused.
@@ -384,8 +400,8 @@ func TestAReanchorOfALogEachNodeKeepsSaysWhereItGoesOn(t *testing.T) {
 		strings.Contains(said, "-force") {
 		t.Errorf("the prompt says:\n%s", said)
 	}
-	node.reanchorLacking = "CREWLET_USAGE_LOG no longer holds records this node's rows lack"
-	if said = prompt(); !strings.Contains(said, node.reanchorLacking) ||
+	node.reanchorForcing = "CREWLET_USAGE_LOG no longer holds records this node's rows lack"
+	if said = prompt(); !strings.Contains(said, node.reanchorForcing) ||
 		!strings.Contains(said, "-confirm 2031-04-02T03:00:00Z -force") {
 		t.Errorf("a reanchor that goes on without records prints:\n%s", said)
 	}

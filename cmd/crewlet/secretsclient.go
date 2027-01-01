@@ -329,11 +329,10 @@ func (c *secretsClient) callWith(ctx context.Context, method, path, contentType 
 	if body != nil {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := callNode(c.http, c.base, req, "the node's API is where the fleet's secret store is written; check it "+
+		"is running and that -api names its address")
 	if err != nil {
-		return fmt.Errorf("reaching %s: %w\n\nthe node's API is where the "+
-			"fleet's secret store is written; check it is running and that "+
-			"-api names its address", c.base, err)
+		return err
 	}
 	defer resp.Body.Close()
 	// BOUNDED, AND REFUSED PAST THE BOUND, by the longest answer the route

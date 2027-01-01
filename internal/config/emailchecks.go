@@ -15,14 +15,15 @@ import (
 // EmailChecks is `email.checks`: the models that check emails, in and out, before they go
 // any further, what they may spend, and what the company never wants sent.
 //
-// TWO MODELS, since what turns somebody away is never to be one model's word: an email is
-// refused only where the second agrees with the first. They share no entry, and where the
-// settings say that one trick may pass both all the same, the company is warned
-// ([Company.checksShare]). Each is a helper's (helpermodel.go), so it runs with no tool of
-// its own, and reads what the engine hands it and nothing else.
+// TWO MODELS, since what turns somebody away is never to be one model's word: an email that
+// comes in is refused only where the second agrees with the first. They share no entry, and
+// where the settings say that both may still make the same mistake, the company is warned
+// ([Company.checksShare]). WHAT LEAVES IS THE FIRST'S ALONE, so it is best the more careful
+// one. Each is a helper's (helpermodel.go), so it runs with no tool of its own, and reads what
+// the engine hands it and nothing else.
 type EmailChecks struct {
-	Model       string `yaml:"model,omitempty" json:"model,omitempty" desc:"The model that reads every email that an agent is to read or has written, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says."`
-	SecondModel string `yaml:"second_model,omitempty" json:"second_model,omitempty" desc:"The model that has to agree before an email is refused, held to the same rule. It shares no entry with model, and is best another maker's, since what tricks one model often tricks others from the same maker."`
+	Model       string `yaml:"model,omitempty" json:"model,omitempty" desc:"The model that reads every email that an agent is to read or has written, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says. It alone reads what leaves, so name the more careful of your two models here."`
+	SecondModel string `yaml:"second_model,omitempty" json:"second_model,omitempty" desc:"The model that has to agree before an email that comes in is refused, held to the same rule. It is asked only where the first objects, and lets in what it finds nothing wrong with. It shares no entry with model, and is best another maker's: the two refuse a good email only where both are wrong about it, and models from one maker often make the same mistake."`
 
 	// TokenBudget is the two checks' together, in the shape every token budget takes, on
 	// top of the company's own.
@@ -38,7 +39,7 @@ const maxNeverSend = 4000
 // What each check's model is there for, where email can't be on without it.
 const (
 	checkReads  = "the model that reads every email before it goes any further, a providers.llm key or fleet:<key>"
-	checkAgrees = "the model that has to agree before an email is refused, a providers.llm key or fleet:<key>"
+	checkAgrees = "the model that has to agree before an email that comes in is refused, a providers.llm key or fleet:<key>"
 )
 
 // ErrEmailOff is what [Company.EmailCheckModel] and [Company.EmailSecondCheckModel] answer
@@ -53,7 +54,7 @@ func (c *Company) EmailCheckModel() (string, error) {
 }
 
 // EmailSecondCheckModel is [Company.EmailCheckModel] for `email.checks.second_model`: what
-// has to agree before an email is refused.
+// has to agree before an email that comes in is refused.
 func (c *Company) EmailSecondCheckModel() (string, error) {
 	ref, path := c.Email.Checks.SecondModel, field("email.checks.second_model")
 	return c.checkHanded(ref, c.checkMissing(path, ref, checkAgrees), c.secondCheckProblem(path))
@@ -105,8 +106,8 @@ func (c *Company) secondCheckProblem(path Path) error {
 		both = slices.DeleteFunc(c.FleetMembers(second), func(key string) bool { return !slices.Contains(firsts, key) })
 	}
 	if len(both) > 0 {
-		p.add(path, ErrConflict, "both checks could run on %s: an email is refused only where a "+
-			"second model agrees with the first, and one that agrees with itself is no second. "+
+		p.add(path, ErrConflict, "both checks could run on %s: an email that comes in is refused only "+
+			"where a second model agrees with the first, and one that agrees with itself is no second. "+
 			"Name one that shares no entry with email.checks.model", words.And(both))
 	}
 	return p.err()
@@ -129,9 +130,9 @@ func (c *Company) validateEmailChecks(path Path) error {
 	return p.err()
 }
 
-// emailCheckWarnings is what makes the checks weaker than they read: a second model that the
-// trick which passed the first may well pass too, and a ceiling on their tokens that another
-// always reaches first, as [Company.budgetWarnings] judges a seat's.
+// emailCheckWarnings is what makes the checks weaker than they read: a second model that may
+// well be wrong where the first is, and a ceiling on their tokens that another always reaches
+// first, as [Company.budgetWarnings] judges a seat's.
 func (c *Company) emailCheckWarnings() []Warning {
 	checks, path := c.Email.Checks, field("email.checks")
 	budget := at(path, "token_budget")
@@ -147,16 +148,16 @@ func (c *Company) emailCheckWarnings() []Warning {
 	both := fmt.Sprintf("email.checks.model (%s) and email.checks.second_model (%s)", checks.Model, checks.SecondModel)
 	model, provider := c.checksShare()
 	if model != "" {
-		w := oneModelAdvice.raise(path, fmt.Sprintf("%s can both run the model %q: an email is refused "+
-			"only where the two agree, and a model agrees with itself, whatever tricked it. Have the "+
-			"second run another, best from another maker", both, model))
+		w := oneModelAdvice.raise(path, fmt.Sprintf("%s can both run the model %q: an email that comes in "+
+			"is refused only where the two agree, and a model agrees with itself, also where it is wrong. "+
+			"Have the second run another, best from another maker", both, model))
 		w.Item = model
 		out = append(out, w)
 	}
 	if provider != "" {
-		w := oneProviderAdvice.raise(path, fmt.Sprintf("%s run models that all come from %q: an email is "+
-			"refused only where the two agree, and what tricks one model often tricks others from the "+
-			"same maker. Unless these come from different makers, have the second run another maker's",
+		w := oneProviderAdvice.raise(path, fmt.Sprintf("%s run models that all come from %q: an email that "+
+			"comes in is refused only where the two agree, and models from one maker often make the same "+
+			"mistake. Unless these come from different makers, have the second run another maker's",
 			both, provider))
 		w.Item = provider
 		out = append(out, w)
@@ -164,9 +165,9 @@ func (c *Company) emailCheckWarnings() []Warning {
 	return out
 }
 
-// checksShare is what may let one trick pass both checks: a model that each of them can run,
-// or else the one provider that every model of theirs comes from. Each is "" where the
-// settings don't say so.
+// checksShare is what may have both checks make the same mistake: a model that each of them
+// can run, or else the one provider that every model of theirs comes from. Each is "" where
+// the settings don't say so.
 func (c *Company) checksShare() (model, provider string) {
 	first, second := c.checkRuns(c.Email.Checks.Model), c.checkRuns(c.Email.Checks.SecondModel)
 	if len(first) == 0 || len(second) == 0 {
@@ -231,9 +232,9 @@ var (
 		"The company's limit is always reached first, so this one never holds the email checks "+
 			"back. Lower it below the company's or remove it.")
 	oneModelAdvice = says("Both email checks can run one model",
-		"A model agrees with itself, whatever tricked it. Choose another model for the second "+
-			"check, best one from another maker.")
+		"A model agrees with itself, also where it is wrong, so one mistake turns a good email "+
+			"away. Choose another model for the second check, best one from another maker.")
 	oneProviderAdvice = says("Both email checks use one provider's models",
-		"What tricks one model often tricks others from the same maker. Unless these two come "+
-			"from different makers, choose another maker's model for the second check.")
+		"Models from one maker often make the same mistake, which turns a good email away. Unless "+
+			"these two come from different makers, choose another maker's model for the second check.")
 )

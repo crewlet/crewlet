@@ -20,11 +20,13 @@ import (
 	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -382,7 +384,7 @@ func TestAServerThatCameBackIsReadyForNothing(t *testing.T) {
 	asks, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var said []string
-	err := r.all(asks, conn, wantStart, r.begun, func(line string) {
+	err := r.all(ranOut{asks}, conn, wantStart, r.begun, func(line string) {
 		if said = append(said, line); line == `waiting for "node-2" to be ready` { // The other one may take a moment to be back, and is named till then.
 			cancel()
 		}
@@ -397,6 +399,53 @@ func TestAServerThatCameBackIsReadyForNothing(t *testing.T) {
 		w.goes()
 		if <-w.ended; !slices.Equal(w.opened, want) {
 			t.Errorf("its brokers were %q, want %q", w.opened, want)
+		}
+	}
+}
+
+// ranOut is a context whose end is that of its time.
+type ranOut struct{ context.Context }
+
+func (c ranOut) Err() error {
+	if c.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A RESTORE THAT IS ENDED BY HAND SAYS NOTHING OF THE OTHER SERVERS, which are there and wait: whoever read that they went away would
+// look for what went wrong there.
+//
+// Mutations: name whoever isn't ready, or isn't counted, however the wait ends.
+func TestARestoreEndedByHandBlamesNoOtherServer(t *testing.T) {
+	t.Parallel()
+	dial := restoreTalk(t)
+	conn, other := dial(), dial()
+	jsapitest.Handle(t, other, restoreSubject, func(m *nats.Msg) { _ = m.Respond([]byte(`{"node":"node-1"}`)) })
+	if err := other.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	r := &restoreCluster{others: 1, self: "node-0", copies: 2, id: "this", there: []string{"node-1"}}
+	for name, waits := range map[string]func(context.Context, backup.Progress) error{
+		"until all have stopped": func(ctx context.Context, progress backup.Progress) error {
+			return r.all(ctx, conn, wantStop, r.ready, progress)
+		},
+		"until all are counted": func(ctx context.Context, progress backup.Progress) error {
+			return r.counted(ctx, func() (jetstream.MetaGroup, error) { return jetstream.MetaGroup{Leader: "node-0"}, nil }, progress)
+		},
+	} {
+		ctx, end := context.WithCancel(t.Context())
+		var said []string
+		err := waits(ctx, func(line string) {
+			said = append(said, line)
+			end()
+		})
+		end()
+		if len(said) != 1 || !strings.Contains(said[0], `"node-1"`) {
+			t.Errorf("%s: it says %q as it waits, want node-1 once", name, said)
+		}
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrRestoreServer) || strings.Contains(err.Error(), "node-1") {
+			t.Errorf("%s: ended by hand it says %v, want only that it was ended", name, err)
 		}
 	}
 }

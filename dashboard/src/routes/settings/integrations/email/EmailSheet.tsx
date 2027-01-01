@@ -320,12 +320,14 @@ const MODEL_FIELDS = [
   {
     field: "checks.model",
     label: "Reads every email",
-    helper: "Every email that an agent is to read or has written, before it goes any further.",
+    helper:
+      "Every email that an agent is to read or has written, before it goes any further. It alone reads what leaves, so choose the more careful of your two models.",
   },
   {
     field: "checks.second_model",
     label: "Has to agree to a no",
-    helper: "It has to agree before an email is refused. Best from another maker than the first.",
+    helper:
+      "It has to agree before an email that comes in is refused. Best from another maker than the first.",
   },
 ] as const satisfies readonly { field: EmailField; label: string; helper: string }[];
 

@@ -100,8 +100,8 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 			}
 			ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
 			if readsAll {
-				if view.ReadElsewhere != "" {
-					t.Errorf("these rows hold all of it, and the status says %s", view.ReadElsewhere)
+				if view.Forcing != "" {
+					t.Errorf("these rows hold all of it, and the status says %s", view.Forcing)
 				}
 				if plan, err := p.Reanchor(t.Context(), ask); err != nil || len(plan.GivenUp) != 0 {
 					t.Errorf("the reanchor gives up %+v (%v), want nothing and no question", plan.GivenUp, err)
@@ -115,8 +115,8 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 			}
 			for _, want := range []string{n.node.Node.ID + " had read " + stream, fmt.Sprintf("record %d of generation 0", read),
 				"newest snapshot reads up to", "look there FIRST", "force flag"} {
-				if !strings.Contains(view.ReadElsewhere, want) || !strings.Contains(said, want) {
-					t.Errorf("neither may leave out %q: the status says\n%s\nand the refusal\n%s", want, view.ReadElsewhere, said)
+				if !strings.Contains(view.Forcing, want) || !strings.Contains(said, want) {
+					t.Errorf("neither may leave out %q: the status says\n%s\nand the refusal\n%s", want, view.Forcing, said)
 				}
 			}
 			ask.Force = true

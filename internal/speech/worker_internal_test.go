@@ -14,7 +14,7 @@ func TestTheWorkerAnswersEveryStreamAndEndsEachWithDone(t *testing.T) {
 	toWorker, engineSide := io.Pipe()
 	fromWorker, workerOut := io.Pipe()
 	served := make(chan error, 1)
-	go func() { served <- serve(toWorker, &frameWriter{w: workerOut}, scripted{}) }()
+	go func() { served <- serve(toWorker, &frameWriter{w: workerOut}, scripted{}, nil) }()
 	out := bufio.NewReader(fromWorker)
 	in := &frameWriter{w: engineSide}
 
