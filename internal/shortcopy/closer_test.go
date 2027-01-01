@@ -24,11 +24,15 @@ import (
 func mail(member string, msgs uint64) streamCopy {
 	return with(held(member, msgs, 1, 1000), func(c *streamCopy) {
 		c.dropsOnAcks, c.leader, c.place = true, idOf("b"), place{1, 2000}
+		c.least, c.most, c.ends = 2000, 2000, 1
 	})
 }
 
 // atWork is c counted while its member still had drops to apply, so that it meets no other.
-func atWork(c streamCopy) streamCopy { c.place = place{}; return c }
+func atWork(c streamCopy) streamCopy {
+	c.place, c.least, c.most = place{}, c.least-1, c.most+1
+	return c
+}
 
 // staysHeard has r hear member until at as it does one that it isn't cut off from ([record.apart]): once a minute, saying what it said.
 func staysHeard(r *record, member peerID, at time.Time) {
@@ -59,7 +63,7 @@ func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 	untell, open := verdict{compared: true, hides: true}, verdict{compared: true, open: true}
 	met := verdict{compared: true, level: true}
 	whole := verdict{compared: true}
-	of := versus{pair{"S", idOf("c")}, idOf("a")}
+	of := versus{pair{"S", idOf("a")}, idOf("c")} // Another member's copy is called short by the log alone ([record.loses]).
 	outOf := func(levels, shorts int) []verdict {
 		return slices.Concat(slices.Repeat([]verdict{level}, levels), slices.Repeat([]verdict{short}, shorts), slices.Repeat([]verdict{untell}, 40-levels-shorts))
 	}
@@ -216,7 +220,7 @@ func TestTheNextLookAtACopyWaits(t *testing.T) {
 // Mutation: give a look up after a second without an answer.
 func TestALookGoesOnWhereAnswersAreSlow(t *testing.T) {
 	t.Parallel()
-	r, now, of := recordOf("a"), time.Now(), versus{pair{"S", idOf("c")}, idOf("a")}
+	r, now, of := recordOf("a"), time.Now(), versus{pair{"S", idOf("a")}, idOf("c")}
 	for d := time.Duration(0); d < closeFor; d += 2 * time.Second {
 		if _, _, over := r.looksCloser(of, verdict{compared: true, missing: 1, hides: true}, now.Add(d)); over {
 			t.Fatalf("over after %v", d)
@@ -333,17 +337,18 @@ func TestTheSharesOfWrongAskingsDecideNothing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		meets, level, short float64 // Of all askings.
 		crashed, lacking    bool
+		rests               bool // whether it is short at rest too
 		want                fullness
 	}{
-		"whole, after a crash, at 87 a second":  {0.20, 0.35, 0.06, true, false, copyWhole},
-		"whole, after a crash, at 474 a second": {0.10, 0.17, 0.18, true, false, copyWhole},
-		"whole, called short, never crashed":    {0.10, 0.19, 0.18, false, true, copyWhole},
-		"whole, called short, after a crash":    {0.10, 0.17, 0.18, true, true, copyWhole},
-		"16 letters short":                      {0, 0.0064, 0.90, true, false, copyLacking},
-		"4 letters short":                       {0, 0.032, 0.515, true, false, copyLacking},
-		"4 letters short, never crashed":        {0, 0.032, 0.515, false, true, copyLacking},
-		"short, and read empty":                 {0, 0.90, 0.05, true, false, copyUnseen},
-		"called short, and read empty":          {0, 0.90, 0.05, true, true, copyLacking},
+		"whole, after a crash, at 87 a second":  {0.20, 0.35, 0.06, true, false, false, copyWhole},
+		"whole, after a crash, at 474 a second": {0.10, 0.17, 0.18, true, false, false, copyWhole},
+		"whole, called short, never crashed":    {0.10, 0.19, 0.18, false, true, false, copyWhole},
+		"whole, called short, after a crash":    {0.10, 0.17, 0.18, true, true, false, copyWhole},
+		"16 letters short":                      {0, 0.0064, 0.90, true, false, true, copyLacking},
+		"4 letters short":                       {0, 0.032, 0.515, true, false, true, copyLacking},
+		"4 letters short, never crashed":        {0, 0.032, 0.515, false, true, true, copyLacking},
+		"short, and read empty":                 {0, 0.90, 0.05, true, false, false, copyUnseen},
+		"called short, and read empty":          {0, 0.90, 0.05, true, true, false, copyLacking},
 	} {
 		rng, wrong, longest := rand.New(rand.NewPCG(1, 2)), 0, time.Duration(0)
 		for range runs {
@@ -359,7 +364,9 @@ func TestTheSharesOfWrongAskingsDecideNothing(t *testing.T) {
 					theirs = mail("c", 990)
 				case x < tc.meets+tc.level:
 				case x < tc.meets+tc.level+tc.short:
-					theirs = atWork(mail("c", 980))
+					if theirs = mail("c", 980); !tc.rests {
+						theirs = atWork(theirs)
+					}
 				default:
 					before = mail("a", 995) // Five letters were dropped here meanwhile, which may hide a loss.
 				}

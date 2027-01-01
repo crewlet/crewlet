@@ -13,8 +13,8 @@ func shows(r *record, mine, theirs streamCopy, server string, at time.Time) {
 	r.look(copies(mine, false), copies(theirs, false), at)
 }
 
-// fewer is member's copy as one look at it finds it now and then while mail is read: three letters that a still counts are gone.
-func fewer(member string) streamCopy {
+// holdsLess is member's copy as one look at it finds it now and then while mail is read: three letters that a still counts are gone.
+func holdsLess(member string) streamCopy {
 	return with(atWork(mail(member, 987)), func(c *streamCopy) { c.first += 3 })
 }
 
@@ -67,7 +67,7 @@ func TestANewLeaderIsJudgedByHowItStoodBefore(t *testing.T) {
 	} {
 		r, at, term := ledFleet(), noon.Add(relookEvery), uint64(1)
 		if tc.before {
-			shows(r, underLead(mail("a", 990), term, "c"), fewer("c"), "1", at)
+			shows(r, underLead(mail("a", 990), term, "c"), holdsLess("c"), "1", at)
 			r.newLeads(r.own, at.Add(time.Second))
 			at = at.Add(relookEvery)
 		}
@@ -94,7 +94,7 @@ func TestANewLeaderIsJudgedByHowItStoodBefore(t *testing.T) {
 			}
 			theirs := mail("c", 990)
 			if tc.unlike && after <= freshFor+relookEvery {
-				theirs = fewer("c")
+				theirs = holdsLess("c")
 			}
 			shows(r, mine, theirs, "1", at.Add(after))
 			if after == freshFor+relookEvery+time.Second && r.met["S"] != tc.met {
@@ -401,7 +401,7 @@ func TestAProvenCopyIsProvenAfterALookThatShowsLess(t *testing.T) {
 	r, c, mine := ledFleet(), pair{"S", idOf("c")}, underLead(mail("a", 990), 1, "c")
 	r.notes(versus{c, idOf("b")}, proof{since: noon.Add(-staysFor), last: noon})
 	r.cut[pair{"S", idOf("b")}] = cut{}
-	shows(r, mine, fewer("c"), "1", noon.Add(relookEvery))
+	shows(r, mine, holdsLess("c"), "1", noon.Add(relookEvery))
 	less := r.countsWhole(c)
 	shows(r, mine, mail("c", 990), "1", noon.Add(2*relookEvery))
 	if whole := r.countsWhole(c); less || !whole {

@@ -298,7 +298,10 @@ func (r *record) leavesNoted(p pair, now time.Time) {
 }
 
 // lacksCloser is whether a closer look finds that this member's own copy, mine and before the question before, lacks messages beside p's,
-// other: its consumers go then as at a regular look, and the lead of its stream where hand says so. A mailbox's lead waits for one.
+// other: its consumers go then as at a regular look, and the lead of its stream where hand says so. A MAILBOX'S LEAD goes once two
+// askings showed the loss by the log ([streamCopy.trails], [record.loses]), to a copy in no doubt: whoever leads is whose state a member
+// that starts takes on, so letters that only the others hold are gone after their next restart. Its consumers go then too, if no one
+// asking told it of what was there before the question.
 //
 // HERE ANY STREAM GOES BY ITS LOG: other had applied what was in before, or both were counted behind one entry. Judged by the counts, as at
 // a regular look, one that gets smaller all the time hides a small lack ([verdict.sinceAsked]), and forty askings call whole copies short.
@@ -306,10 +309,18 @@ func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Ti
 	if before.most == 0 || other.least < before.most {
 		return nil, false
 	}
-	v := judge(before, other)
+	v, twice := judge(before, other), false
 	switch {
 	case mine.dropsOnAcks:
+		by, of := before.trails(other, mine), versus{pair{p.stream, r.self}, p.member}
+		if by.tells && by.most == 0 {
+			delete(r.fewer, of)
+		}
+		r.loses(of, by, now)
 		v = compare(mine, before, other).asAsked(mine, before, other)
+		if twice = by.least > 0 && r.fewer[of].again && r.doubtOf(p.stream, p.member) == doubtNone; twice && v.missing == 0 {
+			v = verdict{compared: true, missing: by.least, unsure: v.unsure}
+		}
 	case mine.level(other):
 		v = judge(mine, other)
 	}
@@ -317,8 +328,12 @@ func (r *record) lacksCloser(p pair, mine, before, other streamCopy, now time.Ti
 		return nil, false
 	}
 	delete(r.undecided, p)
-	if d := r.finds(p, v, mine, other, now); !mine.dropsOnAcks {
-		hand = r.handsOver(p, v, d, mine, other, now)
+	d := r.finds(p, v, mine, other, now)
+	if mine.dropsOnAcks {
+		if !twice {
+			return nil, true
+		}
+		v.settles = false
 	}
-	return hand, true
+	return r.handsOver(p, v, d, mine, other, now), true
 }

@@ -21,7 +21,7 @@ const (
 	// ONE ASKING SHOWS NO LOSS WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
 	// after. Measured with three members, by looks of ten seconds: 2 of 292 at whole copies were below a quarter, and 1 of
 	// 421 at copies that lacked 4 letters above it. A second is too short: at 474 letters whole ones showed none for up to 3.
-	// SO THE SHARE ONLY EVER CALLS A COPY SHORT. Whole it is by one asking, where the two copies met ([streamCopy.meets]).
+	// SO THE SHARE ONLY EVER CALLS A COPY SHORT, and this member's own. Whole it is by one asking, where the two copies met ([streamCopy.meets]).
 	closeFor   = 10 * time.Second
 	closeEvery = 250 * time.Millisecond
 	levelIn    = 4
@@ -43,6 +43,11 @@ const (
 	fewestAsked = 20
 	// nearFor is for how long what one such look found waits for the next to say so too: one that can't tell may come between.
 	nearFor = 3 * lookEvery
+
+	// dropsWithin is how far apart two askings behind one entry of the log have to show a loss for it to be one ([record.loses]), since a
+	// member may be at the next drop meanwhile. Half a look, so that one is enough where no mail comes, and more than the longest synced
+	// write seen on a machine with thirty times as much to do as it has cores, 3.4 s.
+	dropsWithin = closeFor / 2
 )
 
 // closeLook is such a look: how many askings there were, and showed nothing missing, the copy short, and it with more. One of none only
@@ -57,6 +62,81 @@ type closeLook struct {
 // alike is whether enough of the askings that could tell showed nothing missing.
 func (l closeLook) alike() bool { return l.level*levelIn >= l.level+l.short }
 
+// span is how many messages a copy lacks, at least and at most, of what another held ([streamCopy.lacks]), at the entry of the log
+// past which nothing was in it, and ends the term of the log's last one. tells is whether anything can be said, and more whether it
+// holds more than that other did instead.
+type span struct {
+	least, most, at, ends uint64
+	tells, more           bool
+}
+
+// lacks is how much c lacks of what another member's copy held just before c was counted and just after, BY THE LOG: a drop is an
+// entry of it, as a write is. All that the first count had is settled in c too, so what was written since and isn't in c was dropped
+// by then or is lost. At most all of it is, and at least what is more than that other copy dropped between its two counts, which has
+// c's whole log behind it at the second. TWO COUNTS ALONE SAY NEITHER: the member that is further on has dropped more.
+func (c streamCopy) lacks(before, after streamCopy) span {
+	held := before.msgs + c.last - before.last
+	if c.group != before.group || before.most == 0 || c.least < before.most || c.last < before.last ||
+		c.ends == 0 || c.ends != before.ends || c.msgs == held && c.first != before.first {
+		return span{}
+	}
+	if c.msgs > held {
+		return span{more: true, at: c.most, ends: c.ends}
+	}
+	out := span{most: held - c.msgs, at: c.most, ends: c.ends, tells: true}
+	dropped := before.msgs + after.last - before.last - after.msgs
+	switch {
+	case before.least == c.most && before.last == c.last:
+		out.least = out.most // The two stood behind one entry.
+	case after.group == c.group && after.ends == c.ends && after.least >= c.most && after.last >= c.last && after.msgs <= before.msgs+after.last-before.last:
+		out.least = out.most - min(out.most, dropped)
+	}
+	return out
+}
+
+// trails is how much c, this member's own copy, lacks of what other held just after, and after is c counted again after that. What other
+// holds beyond all that c had and all that was written since is lost here, AT LEAST, and with all that c dropped until after, AT MOST.
+// Where other and after stood behind one entry, whatever after has fewer is.
+func (c streamCopy) trails(other, after streamCopy) span {
+	if c.group != other.group || c.most == 0 || other.least < c.most || other.last < c.last ||
+		c.ends == 0 || c.ends != other.ends {
+		return span{}
+	}
+	held := c.msgs + other.last - c.last
+	out := span{least: other.msgs - min(other.msgs, held), most: other.msgs, at: other.most, ends: other.ends, tells: true}
+	if wrote := c.msgs + after.last - c.last; after.group == c.group && after.ends == c.ends && after.least >= other.most && after.last >= other.last && after.msgs <= wrote {
+		out.most = other.msgs + wrote - after.msgs - min(other.msgs+wrote-after.msgs, held)
+		if other.least == after.most && other.last == after.last {
+			out.least = out.most
+		}
+	}
+	return out
+}
+
+// fewer is a loss that an asking showed of a copy, when that one was first seen, and whether it showed again.
+type fewer struct {
+	span
+	since time.Time
+	again bool
+}
+
+// loses takes what an asking said of a copy of a mailbox. ONE DECIDES NOTHING: a loss is one that the next asking that
+// can tell shows too, behind another entry of the log, or behind the same one dropsWithin later. IT MAY HAVE SHRUNK, by one letter for
+// each entry between the two at most: what is lost here is read and dropped at the others. It is kept from look to look, since few can
+// tell while mail comes, until the copy is seen to hold everything, or more, or the log ends in another term.
+func (r *record) loses(of versus, by span, now time.Time) {
+	was, seen := r.fewer[of]
+	switch {
+	case by.more:
+		delete(r.fewer, of)
+	case !by.tells || by.least == 0:
+	case !seen || by.ends != was.ends || by.least > was.most || was.least > by.most+by.at-min(by.at, was.at):
+		r.fewer[of] = fewer{span: by, since: now}
+	case by.at != was.at || now.Sub(was.since) >= dropsWithin:
+		r.fewer[of] = fewer{span: by, since: was.since, again: true}
+	}
+}
+
 // holdsAll is whether c, read after earlier, holds everything that one did, which only a copy does that dropped
 // nothing since. BY FEWER THAN THAT ONE CAN'T TELL whether what is gone was acknowledged or lost.
 func (c streamCopy) holdsAll(earlier streamCopy) bool {
@@ -70,7 +150,8 @@ func (r *record) inDoubt(of versus, c streamCopy) bool {
 
 // looksCloser takes v, what one asking said of a copy beside another, and answers what they all say: that it is whole as
 // soon as the two met, and else, once that has gone on for long enough, that it is short or can't be told. While it
-// [record.rests] none begins. l is what it was over.
+// [record.rests] none begins. l is what it was over. ANOTHER MEMBER'S IS JUDGED BY THE LOG ALONE ([streamCopy.lacks]), which also tells that it is
+// whole while mail never rests: where it lacks nothing at most.
 func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, l closeLook, over bool) {
 	l, goesOn := r.closer[of]
 	if !goesOn || l.asked == 0 || r.brokeOff(of, l, now) {
@@ -85,8 +166,9 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		l.more++
 	}
 	switch {
-	case v.sure() && of.member != of.against:
+	case (v.sure() || v.by.tells && v.by.most == 0) && of.member != of.against:
 		delete(r.closer, of)
+		delete(r.fewer, of)
 		r.rest[of] = now.Add(staysFor) // The next one is so late that the two prove it.
 		return verdict{compared: true}, l, true
 	case v.level:
@@ -94,13 +176,17 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	case v.missing > 0:
 		l.short, l.missing = l.short+1, max(l.missing, v.missing)
 	}
+	r.loses(of, v.by, now)
 	if now.Sub(l.began) < closeFor {
 		r.closer[of] = l
 		return verdict{}, l, false
 	}
 	delete(r.closer, of)
 	r.rest[of] = now.Add(r.restsFor(of, now))
-	if !l.alike() {
+	if was := r.fewer[of]; was.again && of.member != r.self {
+		return verdict{compared: true, missing: was.least, settles: true}, l, true
+	}
+	if of.member == r.self && !l.alike() {
 		return verdict{compared: true, missing: l.missing, settles: true}, l, true
 	}
 	return verdict{compared: true, open: true, more: 2*l.more > l.asked}, l, true
@@ -124,7 +210,7 @@ func (r *record) nears(p pair, l closeLook, v verdict, mine, other streamCopy, n
 		d.near.last, d.past = now, max(d.past, mine.last, other.last)
 		r.foundShort(p, d, told)
 	case found && !d.stands() && !d.near.last.IsZero() && (v.sure() || l.level > 0 && l.alike()):
-		if d.near = (span{}); d.since.After(d.last) {
+		if d.near = (spell{}); d.since.After(d.last) {
 			delete(r.differs, p)
 		} else {
 			r.differs[p] = d

@@ -128,7 +128,7 @@ func TestACopyWronglyFoundShortIsKeptBesideAShortLeader(t *testing.T) {
 		"both others hold more than this one's": {993, 993, ""},
 	} {
 		r, own := threeCopies(mail("a", 990), leader(mail("b", tc.leads)), mail("c", tc.other), now)
-		r.differs[pair{"S", idOf("b")}] = difference{since: now, near: span{since: now.Add(-70 * time.Second), last: now}, missing: 3}
+		r.differs[pair{"S", idOf("b")}] = difference{since: now, near: spell{since: now.Add(-70 * time.Second), last: now}, missing: 3}
 		m := menderOf(r, t.TempDir())
 		m.ends = before(1000)
 		if _, why := m.spareNow("S", own, now); !strings.HasPrefix(why, tc.want) || tc.want == "" && why != "" {
