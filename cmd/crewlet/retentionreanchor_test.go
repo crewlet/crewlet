@@ -64,7 +64,9 @@ type fakeReanchorNode struct {
 	reanchorLeavesOut string
 	// reanchorGivesBack is what it says a loss gives back.
 	reanchorGivesBack string
-	reanchorOwnCopy   bool
+	// reanchorOut is what it says of a node that is evicted itself.
+	reanchorOut     string
+	reanchorOwnCopy bool
 
 	// reanchorSnapshot is the node's own snapshot that holds more, where the status names one.
 	reanchorSnapshot *engine.OwnSnapshot
@@ -129,6 +131,9 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		}
 		if n.reanchorGivesBack != "" {
 			body["gives_back"] = n.reanchorGivesBack
+		}
+		if n.reanchorOut != "" {
+			body["own_eviction"] = n.reanchorOut
 		}
 		if n.reanchorOwnCopy {
 			body["own_copy"] = true
@@ -317,9 +322,10 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
 	node.reanchorLeavesOut = "Records that build on what is given up may be left out too"
 	node.reanchorGivesBack = "Go through who lost access lately"
+	node.reanchorOut = "This node is evicted, and node-b readmits it"
 	said = prompt()
 	at := -1
-	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
+	for _, want := range []string{node.reanchorOut + ".\n", "within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
 		node.reanchorLeavesOut + ".\n", node.reanchorGivesBack + ".\n",
 		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
 		next := strings.Index(said, want)
@@ -349,8 +355,9 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	// BUT WHAT ELSE GOES with the eviction that it asks for, and so where the case itself is refused.
 	for _, refused := range []string{node.reanchorCase, "-"} {
 		node.reanchorCase = refused
-		if said := prompt(); !strings.Contains(said, "\n"+node.reanchorLeavesOut+".\n") || !strings.Contains(said, "\n"+node.reanchorGivesBack+".\n") {
-			t.Errorf("a refusal that sends to evict leaves out what else goes:\n%s", said)
+		if said := prompt(); !strings.Contains(said, "\n"+node.reanchorLeavesOut+".\n") || !strings.Contains(said, "\n"+node.reanchorGivesBack+".\n") ||
+			!strings.HasPrefix(said[strings.Index(said, "\n\n")+2:], node.reanchorOut) {
+			t.Errorf("a refusal that sends to evict leaves out what else goes, or first that this node is evicted:\n%s", said)
 		}
 	}
 }

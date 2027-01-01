@@ -98,6 +98,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Elsewhere  string                `json:"read_elsewhere"`
 		LeavesOut  string                `json:"leaves_out"`
 		GivesBack  string                `json:"gives_back"`
+		Evicted    string                `json:"own_eviction"`
 		OwnCopy    bool                  `json:"own_copy"`
 		Snapshot   *engine.OwnSnapshot   `json:"own_snapshot"`
 	}
@@ -119,8 +120,12 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		instant := statelog.ConfirmationOf(status.CreatedAt)
 		fmt.Fprintf(stdout, "%s is at generation %d and was created at %s.\n\n",
 			status.Stream, status.Generation, instant)
-		// WHEREVER A LOSS IS DECIDED, an eviction that a refusal sends to included.
-		whatElseGoes := func(as string) {
+		if status.Evicted != "" {
+			// BEFORE ANYTHING ELSE, whatever that sends to: an eviction from here only makes two evicted nodes.
+			fmt.Fprintf(stdout, "%s.\n\n", status.Evicted)
+		}
+		// WITH EVERY ANSWER: what else a loss takes, an eviction that a refusal sends to included.
+		besides := func(as string) {
 			for _, said := range []string{status.LeavesOut, status.GivesBack} {
 				if said != "" {
 					fmt.Fprintf(stdout, as, said)
@@ -131,13 +136,13 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			// NOTHING TO CONFIRM: the node would refuse the transition, and
 			// printing a command it would refuse invites running it.
 			fmt.Fprintf(stdout, "There is nothing to re-anchor: %s\n", status.Nothing)
-			whatElseGoes("\n%s.\n")
+			besides("\n%s.\n")
 			return errors.New("nothing to re-anchor")
 		}
 		if status.Splitting != "" {
 			// NOR ONE NO FLAG LETS THROUGH.
 			fmt.Fprintf(stdout, "%s\n", status.Splitting)
-			whatElseGoes("\n%s.\n")
+			besides("\n%s.\n")
 			return errors.New("another node's rows come first")
 		}
 		if own := status.Snapshot; own != nil {
@@ -173,7 +178,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 				flags += " -force"
 			}
 		}
-		whatElseGoes("%s.\n\n")
+		besides("%s.\n\n")
 		fmt.Fprintf(stdout, "%s\n\n%s:\n  crewlet retention reanchor "+
 			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy), run,
 			status.Stream, instant, flags)

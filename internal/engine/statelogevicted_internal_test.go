@@ -194,6 +194,12 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 			"reanchor as the one remedy — no live node holds that generation", refusal)
 	}
 
+	// NOR CAN A NEW NODE TAKE THESE ROWS until then: this one gives no snapshot of them, evicted or not.
+	var skipped *statelog.ErrSkipped
+	if _, err = donatesTo(t, s, t.TempDir()).Take(t.Context()); !errors.As(err, &skipped) || skipped.Reason != statelog.SkipGenerationPassed {
+		t.Fatalf("beside the abandoned generation a snapshot of these rows answers %v, want it skipped as %s", err, statelog.SkipGenerationPassed)
+	}
+
 	// THE REANCHOR: the abandoned case, into the generation after the peer's,
 	// from this node's own checkpoint — and with no force.
 	view, err := e.ReanchorStatus(t.Context(), spec.Name)

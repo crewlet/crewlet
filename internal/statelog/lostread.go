@@ -223,7 +223,7 @@ func takenBack(stream string, servedBy []string, evicted bool) string {
 	if evicted {
 		return way + "readmit this node first"
 	}
-	return way + "put it back and re-anchor there, which gives up what was written to the log since"
+	return way + "put it back, keep the present one, and re-anchor there, which gives up what was written to the log since"
 }
 
 // evictedAgain is what ends the question on a node that is evicted while nobody serves the log. NO EVICTION GIVES UP what can't be named, so that takes

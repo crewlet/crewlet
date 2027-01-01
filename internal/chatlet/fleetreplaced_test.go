@@ -571,7 +571,9 @@ func TestWhatASkippedGenerationWasOpenedWithIsAskedAbout(t *testing.T) {
 // the node is told so before it writes a record, never after. a wrote in d's generation before it
 // read of b's, so d's is the one it goes on over and b's the one it skips.
 //
-// Mutation: weigh the peers past the generation it goes on over as the log stands.
+// THE ANSWER LISTS WHAT THE SKIPPED ONE WAS OPENED OVER, which only the evicted had.
+//
+// Mutations: weigh the peers past the generation it goes on over as the log stands; leave that out of the answer.
 func TestAnEvictionInASkippedGenerationLetsAReplacedNodePastNobody(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")
@@ -586,6 +588,7 @@ func TestAnEvictionInASkippedGenerationLetsAReplacedNodePastNobody(t *testing.T)
 	stood := w.register["c"]
 	w.register["a"], w.register["c"] = before["a"], before["c"] // their rows don't say so yet
 	b.takes("d", false)
+	held, _ := b.checkpoint(t.Context())
 	b.goesOn(false)
 	a.writesUnread(2)
 	w.register["c"] = stood
@@ -602,7 +605,12 @@ func TestAnEvictionInASkippedGenerationLetsAReplacedNodePastNobody(t *testing.T)
 	}
 	a.takes("c", false)
 	w.nodes = []*fleetNode{a}
-	a.goesOn(true)
+	plan, err := a.reanchorsAs(true, false, true)
+	lost := statelog.HeldRecord{Generation: held.At.Generation, Seq: held.At.Seq, StoredAt: held.StoredAt, StreamCreatedAt: held.KeyedTo}
+	if err != nil || plan.Case != statelog.ReanchorReplaced || !holdsRecord(plan.Lost, lost) {
+		w.fails("a goes on as %s without %+v (%v), want what b opened the skipped generation over among it, %s", plan.Case, plan.Lost, err, lost)
+	}
+	a.sync()
 	a.runs()
 }
 

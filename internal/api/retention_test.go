@@ -725,15 +725,15 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 	gate.readmit = fmt.Errorf("engine: readmit node node-4: %w", &back)
 	_, body = postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4")
 	if also := fmt.Sprint(body["also"]); also != "[pages]" || body["domain"] != "tracker" ||
-		!slices.Contains(actionsOf(body), string(statelog.GateForce)) || !strings.Contains(fmt.Sprint(body["detail"]), "its last position in pages") ||
+		!slices.Contains(actionsOf(body), string(statelog.GateForce)) || !strings.Contains(fmt.Sprint(body["detail"]), "The same holds for pages (") ||
 		!strings.Contains(fmt.Sprint(body["hint"]), "pages") {
 		t.Errorf("a refusal over two logs that the flag goes past = %v, want both named", body)
 	}
 
-	// WHO FORCES AT ONCE IS TOLD THE SAME, by the answer of the readmission. Mutation: leave it out there.
+	// WHO FORCES AT ONCE IS TOLD WHAT THAT WENT PAST, by the answer of the readmission. Mutation: leave it out there.
 	forced := api.RenderGate(false, engine.GateResult{Node: "node-4", WentPast: &back})
-	if !strings.Contains(forced.GivesUp, back.Tell()) || !strings.Contains(forced.GivesUp, back.Remedy().Detail) {
-		t.Errorf("a readmission forced past two logs says %q, want what the refusal says", forced.GivesUp)
+	if forced.GivesUp != back.Forced() {
+		t.Errorf("a readmission forced past two logs says %q, want %q", forced.GivesUp, back.Forced())
 	}
 	if plain := api.RenderGate(false, engine.GateResult{Node: "node-4"}); plain.GivesUp != "" {
 		t.Errorf("a readmission that went past nothing says %q", plain.GivesUp)
@@ -1013,6 +1013,11 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 	node.view.GivesBack = "Go through who lost access lately"
 	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["gives_back"] != node.view.GivesBack {
 		t.Fatalf("a reanchor that gives access back answered %v, want its word", body)
+	}
+	// AND THAT THE NODE IS EVICTED, before it evicts another.
+	node.view.Evicted = "This node is evicted"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["own_eviction"] != node.view.Evicted {
+		t.Fatalf("a reanchor on an evicted node answered %v, want its word", body)
 	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||

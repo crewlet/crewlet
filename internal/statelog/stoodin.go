@@ -153,14 +153,15 @@ func (in ReanchorInputs) lostRead() bool { return in.ReadBefore != nil || in.Rea
 func (in ReanchorInputs) asksRowless() bool { return in.KeyedTo.IsZero() && in.lostRead() }
 
 // voidsAsked is which of [ReanchorInputs.Voids] the operator is asked about: what a node that isn't evicted may still hold. WHAT ONLY
-// EVICTED NODES HAD IS VOID WITHOUT A QUESTION, as what they wrote is: evicting them was the decision. The plan lists it. With the
-// register unread nobody can say that it was only those.
+// EVICTED NODES HAD IS VOID WITHOUT A QUESTION, as what they wrote is: evicting them was the decision. The plan lists it. NOT WHERE
+// THE LOG STILL HELD IT THEN: nobody decided to do without that ([LostHolder.Before]). With the register unread nobody can say that
+// it was only those.
 func (in ReanchorInputs) voidsAsked() []LostRecord {
 	if in.unlisted() {
 		return in.Voids
 	}
 	return slices.DeleteFunc(slices.Clone(in.Voids), func(r LostRecord) bool {
-		return !slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return !h.Evicted })
+		return !slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return !h.consents() })
 	})
 }
 
@@ -222,7 +223,21 @@ func (in ReanchorInputs) alsoVoids(refusal error, guard ReanchorGuard) error {
 	if refusal == nil || guard.Discard || len(in.voidsAsked()) == 0 {
 		return refusal
 	}
-	return joined(refusal, in.voidsSaid()+". Otherwise give the discard flag as well")
+	return in.withVoids(refusal, "give the discard flag as well")
+}
+
+// withVoids is refusal, which may be nil, and [ReanchorInputs.voidsSaid], with the way to the rows of each evicted holder whose eviction
+// gave nothing of it up, and how else it goes on.
+func (in ReanchorInputs) withVoids(refusal error, otherwise string) error {
+	var before []string
+	for _, r := range in.voidsAsked() {
+		for _, h := range r.Holders {
+			if h.Evicted && h.Before && !slices.Contains(before, h.Node) {
+				before = append(before, h.Node)
+			}
+		}
+	}
+	return in.evictedBefore(joined(refusal, in.voidsSaid()+". Otherwise "+otherwise), before...)
 }
 
 // alsoUnlisted is refusal, which the discard flag accepts, and that the positions register couldn't be read, which takes the force
@@ -239,7 +254,7 @@ func (in ReanchorInputs) alsoUnlisted(refusal error, guard ReanchorGuard) error 
 // generations it goes past were opened over ([ReanchorInputs.Voids]): ONE FLAG ACCEPTS ALL OF IT, so one refusal says it.
 func (in ReanchorInputs) losing(refusal error) error {
 	if len(in.voidsAsked()) > 0 {
-		refusal = joined(refusal, in.voidsSaid()+". Otherwise re-run with the discard flag")
+		refusal = in.withVoids(refusal, "re-run with the discard flag")
 	}
 	if in.ReadBefore == nil {
 		if in.ReadUnread == "" {
@@ -290,11 +305,15 @@ func (in ReanchorInputs) thenReadmit(lead string, nodes ...string) string {
 	if !can {
 		return ""
 	}
-	goesOn := ""
-	if strings.Contains(verb, "-force`") {
-		goesOn = ", and re-anchor there what it names"
+	return fmt.Sprintf("%swait a minute, so that this node has seen it, and readmit it (%s)%s", lead, verb, thenReanchor(verb))
+}
+
+// thenReanchor is what follows a readmission by verb that takes the force flag, or may.
+func thenReanchor(verb string) string {
+	if !strings.Contains(verb, "-force`") {
+		return ""
 	}
-	return fmt.Sprintf("%swait a minute, so that this node has seen it, and readmit it (%s)%s", lead, verb, goesOn)
+	return ", and re-anchor there what it names"
 }
 
 // evictedOthers is every node evicted from the log but this one, by its row in the register.
