@@ -24,10 +24,10 @@ var log = logging.Get("browser.control")
 // doubling to 5 s and jittered a fifth, so a store that is down is asked at
 // most every five seconds a job, by a fleet's nodes out of step. A read takes
 // the watch's pace because the store that failed it is the one the watch
-// waits on. The note inbox starts over at the state each watch begins with;
-// this watch begins with none, so one that lasted the ceiling starts it over:
-// begun no oftener than a failing one, it had not failed, while one that ends
-// as it begins backs off, each beginning costing a read of every job's lease.
+// waits on. A watch that lasted the ceiling starts it over, as the note
+// inbox's does: begun no oftener than a failing one, it had not failed, while
+// one that ends as it begins backs off, each beginning costing a read of every
+// job's lease.
 const (
 	paceBase    = 100 * time.Millisecond
 	paceCeiling = 5 * time.Second

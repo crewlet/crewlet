@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
@@ -38,7 +39,7 @@ func (r *fixedRoom) Hold(context.Context) (objstore.Hold, error) {
 	return &fixedHold{room: r}, nil
 }
 
-func (*fixedRoom) Reserved(uint64, int64, func() bool) {}
+func (*fixedRoom) Reserved(time.Time, uint64, int64, func() bool) {}
 
 func (r *fixedRoom) Named(n int64) {
 	r.mu.Lock()

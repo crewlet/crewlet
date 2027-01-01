@@ -3,6 +3,7 @@ package executor_test
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -183,8 +184,15 @@ func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, tur
 func startQwenHelperAmong(t *testing.T, mode string, held []byte, files map[string]string, notes string,
 	turn string, config map[string]any, env ...string) *qwenHelperRun {
 	t.Helper()
+	return startQwenHelperIn(t, t.TempDir(), mode, held, files, notes, turn, config, env...)
+}
+
+// startQwenHelperIn is [startQwenHelperAmong] with dir, which may hold more, as
+// the run's directory.
+func startQwenHelperIn(t *testing.T, dir, mode string, held []byte, files map[string]string, notes string,
+	turn string, config map[string]any, env ...string) *qwenHelperRun {
+	t.Helper()
 	node := nodeForQwen(t)
-	dir := t.TempDir()
 	for rel, content := range files {
 		at := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
@@ -2079,6 +2087,85 @@ func TestAQwenRunHandsQwenCrewletsDefaultsUnderTheBoxsOwn(t *testing.T) {
 			_ = json.Unmarshal([]byte(tc.want), &want)
 			if g, w := mustJSON(t, got), mustJSON(t, want); !bytes.Equal(g, w) {
 				t.Errorf("Qwen Code reads the defaults %s, want %s", g, w)
+			}
+		})
+	}
+}
+
+// QWEN CODE IS STARTED TRUSTING THE DIRECTORY ITS RUN STARTS IN, so that it runs the hooks of the settings there, which
+// are the seat's: it passes over those of a directory nobody trusted (measured, 0.28.4 and 0.35.1). The list of the
+// trusted names the whole box, or a `qwen` the run starts itself elsewhere would have no tools, and the run's own
+// settings switch trust on, all else in them as it was and closed to everybody else as they were, since they hold the
+// run's key. NOT IN A REPOSITORY'S CHECKOUT, whose hooks are the repository's: as it stands, by a `.git` that leads
+// nowhere, or as a launch in the box found it. A run that can't say so goes on with trust off, and says that.
+//
+// Mutations, each red: trust a checkout, or one a launch found, under whatever name; trust the run's directory alone;
+// switch trust on before the list is there; write the settings anew, open to all; keep silent where it fails.
+func TestAQwenRunTrustsWhereItStartsButNotACheckout(t *testing.T) {
+	t.Parallel()
+	const settings = `{"security":{"folderTrust":{"enabled":false},"auth":{"apiKey":"key-placeholder"}},"ui":{"theme":"x"}}`
+	for name, tc := range map[string]struct {
+		files, links map[string]string // by their path under the run's directory, `<dir>` standing for it
+		list         string            // where the list goes, "" for a place it can be written to
+		trusts       bool
+		says         string
+	}{
+		"a directory of the seat's":         {trusts: true},
+		"beside a checkout a launch found":  {files: map[string]string{"found.json": `["<dir>/work/repo"]`}, trusts: true},
+		"beside a record that doesn't read": {files: map[string]string{"found.json": `{`}, trusts: true},
+		"a checkout":                        {files: map[string]string{"work/.git/HEAD": "ref: refs/heads/main\n"}},
+		"a worktree of one":                 {files: map[string]string{"work/.git": "gitdir: /elsewhere\n"}},
+		"one whose .git leads nowhere":      {links: map[string]string{"work/.git": "nowhere"}},
+		"one a launch found":                {files: map[string]string{"found.json": `["<dir>/work"]`}},
+		"one it found by another name": {files: map[string]string{"found.json": `["<dir>/box/work"]`},
+			links: map[string]string{"box": "."}},
+		"where the list can't be written": {list: "none/trusted.json",
+			says: "/.qwen/settings.json don't run: ENOENT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			at := func(rel string) string { return filepath.Join(dir, rel) }
+			if err := os.MkdirAll(at("work"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for rel, to := range tc.links {
+				if err := os.Symlink(to, at(rel)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files := map[string]string{"system.json": settings}
+			for rel, text := range tc.files {
+				files[rel] = strings.ReplaceAll(text, "<dir>", dir)
+			}
+			run := startQwenHelperIn(t, dir, "new", nil, files, newQwenBridge(t).steer(), "acp-note.jsonl",
+				map[string]any{"checkouts": at("found.json")}, "QWEN_CODE_SYSTEM_SETTINGS_PATH=<dir>/system.json",
+				"QWEN_CODE_TRUSTED_FOLDERS_PATH=<dir>/"+cmp.Or(tc.list, "trusted.json"))
+			if _, code := run.finish(t); code != 0 {
+				t.Fatalf("the run ended with %d:\n%s", code, run.stderr.String())
+			}
+			var trusted any
+			if tc.trusts {
+				trusted = map[string]any{"/": "TRUST_FOLDER"}
+			}
+			if start := run.standinSaw(t)[0]; start["trust"] != tc.trusts || !reflect.DeepEqual(start["trusted"], trusted) {
+				t.Errorf("Qwen Code started with trust %v in %v, want %t in %v", start["trust"], start["trusted"], tc.trusts, trusted)
+			}
+			raw, err := os.ReadFile(at("system.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want any
+			if err = errors.Join(json.Unmarshal(raw, &got), json.Unmarshal([]byte(strings.Replace(settings, "false",
+				strconv.FormatBool(tc.trusts), 1)), &want)); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("the run's settings are\n%s\n(%v), want\n%v", raw, err, want)
+			}
+			if info, statErr := os.Stat(at("system.json")); statErr != nil || info.Mode().Perm() != 0o600 {
+				t.Errorf("the run's settings are open as %v (%v), want to their owner alone", info.Mode(), statErr)
+			}
+			if said := strings.Contains(run.stderr.String(), "don't run"); said != (tc.says != "") ||
+				!strings.Contains(run.stderr.String(), tc.says) {
+				t.Errorf("the run says\n%s\nwant it to say %q of the directory's hooks", run.stderr.String(), tc.says)
 			}
 		})
 	}

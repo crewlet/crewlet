@@ -2,6 +2,7 @@ package queue
 
 import (
 	"maps"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -99,6 +100,15 @@ func HasLane(topic string) bool {
 // it lives on the topic's stream. It is no inbox to [topics.SeatFromInbox], so
 // it carries no lane of its own.
 func LaneOf(topic string) string { return topics.AgentInboxLane(topic) }
+
+// TopicOf is the topic whose mail subject holds: the inbox a lane belongs to, and
+// any other subject itself.
+func TopicOf(subject string) string {
+	if topic, ok := strings.CutSuffix(subject, topics.AgentInboxLaneSuffix); ok && HasLane(topic) {
+		return topic
+	}
+	return subject
+}
 
 // SubjectFor is the subject a publish of ev to topic is written to: the
 // topic's lane for a marked event on a laned topic, and the topic itself for

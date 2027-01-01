@@ -331,7 +331,7 @@ func filledBy(full *door.Full) string {
 	if full.AtCheck {
 		where, what = "strangers' emails find no place at this server's check", "places"
 	}
-	const known = "networks from which one of your people, or a system or a site that you listed, has written since its door opened"
+	const known = "addresses from which one of your people, or a system or a site that you listed, has written since its door opened"
 	since := fmt.Sprintf("Since %s UTC %s: ", full.Since.UTC().Format("15:04 on 2 January"), where)
 	if full.Held+full.Kept < full.Most {
 		return fmt.Sprintf("%s%d of its %d %s are taken by %s. That is more email at once than it can take, and nobody is to be shut "+
@@ -339,7 +339,11 @@ func filledBy(full *door.Full) string {
 	}
 	from := make([]words.Said, len(full.From))
 	for i, n := range full.From {
-		from[i] = words.Said(fmt.Sprintf("%s (%d)", n.Network, n.Held))
+		whose := n.Network.String()
+		if n.Network.IsSingleIP() {
+			whose = n.Network.Addr().String()
+		}
+		from[i] = words.Said(fmt.Sprintf("%s (%d)", whose, n.Held))
 	}
 	return fmt.Sprintf("%s%s %d of its %d %s. These are %s. Shut out those that you expect no email from, in a firewall or at the load "+
 		"balancer that they come by, or wait until they are gone. The other %d are kept for %s.", since,

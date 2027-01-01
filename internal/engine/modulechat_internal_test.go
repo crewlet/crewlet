@@ -141,7 +141,6 @@ func TestATurnIsShownAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 // Mutation: make its chats without a word of its email.
 func TestAConnectedChatKnowsWhetherTheCompanyHasEmail(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	e, _ := loungeEngine(t, asktest.Program{"chat_thread": func(context.Context, asktest.Question) (any, error) {
 		return map[string]any{"messages": []any{map[string]string{"id": "2.0", "by": "u-bo", "text": "The build is red."}}}, nil
 	}})

@@ -96,7 +96,7 @@ func TestARunWhoseClaimARetryTookWritesNothing(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
-			s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(),
+			s := &Service{objects: bareObjects(t), leases: memory.New(), mono: time.Now, res: memory.NewFleet(),
 				now:   func() time.Time { return now },
 				fleet: fleettime.New(func() time.Time { return now }, nil)}
 			body := []byte("notes")
@@ -160,7 +160,7 @@ func TestAnUnkeyedClaimKeepsTheEpochFloor(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	now := time.Now().UTC()
-	s := &Service{objects: bareObjects(t), leases: memory.New(), res: memory.NewFleet(),
+	s := &Service{objects: bareObjects(t), leases: memory.New(), mono: time.Now, res: memory.NewFleet(),
 		now:   func() time.Time { return now },
 		fleet: fleettime.New(func() time.Time { return now }, nil)}
 	id := artifacts.IDFor("an artifact")

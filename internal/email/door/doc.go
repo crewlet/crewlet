@@ -153,15 +153,23 @@
 //
 // What must hold over all servers of a company is the book's: budgets, how many emails one
 // writer has, who is shut out. Here is only what one server can hold itself, in memory: its
-// connections, and its places at the check. They are counted by network, since whoever has
-// one address of a block has them all.
+// connections, and its places at the check. They are counted by address and by each block around it that one
+// customer can have ([email.Network]): whoever has one address can have others there. ONE ADDRESS HAS HALF OF ITS
+// BLOCK'S CONNECTIONS, since the next one can be somebody else's.
 //
-// UNTIL AN EMAIL IS PROVEN ITS NETWORK STANDS FOR WHOEVER WROTE IT. So a part of both is kept for the
-// networks from which one of the company's people, or a system or a site that it listed, has written
-// since the door was opened. AN OUTSIDER'S NETWORK IS NOT KEPT ROOM FOR, even where an agent has answered
-// him: somebody who means to fill a server could get an answer to each of his networks first. And a
-// network pays for the time in which its emails held a place and no model was asked: a stranger chooses
-// the DNS servers that a proof waits for, and none of those emails counts in the book.
+// UNTIL AN EMAIL IS PROVEN ITS ADDRESS STANDS FOR WHOEVER WROTE IT. So a part of both is kept for the addresses
+// from which one of the company's people, or a system or a site that it listed, has written since the door was
+// opened. Each of them counts by itself, whatever its neighbours take. And half of that part is for the others in
+// its network, since a large mail service sends from many addresses and has a first time with each. AN OUTSIDER'S
+// ADDRESS IS NOT KEPT ROOM FOR, even where an agent has answered him: somebody who means to fill a server could
+// get an answer to each of his first. And whoever sends pays for the time in which his emails held a place and no
+// model was asked: a stranger chooses the DNS servers that a proof waits for, and none of those emails counts in
+// the book.
+//
+// WHAT REMAINS: until a server has brought one such email, somebody with a few addresses beside it can keep it out,
+// and with a single one for some of the time, by two emails at once that each take long at the check. So can those at
+// its hoster who have all that the /48 or the /32 around it may. While others find room that is no shortage, so
+// [Door.Full] says nothing of it.
 //
 // Somebody with enough networks can still fill the strangers' part, and only the operator can shut him
 // out. So the door knows since when strangers have found no room, and which networks have it

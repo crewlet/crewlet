@@ -22,6 +22,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/e2e/standintest"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -145,7 +147,6 @@ roles:
 		return res.StatusCode
 	}
 
-	box := watchInbox(t, n, "ceo")
 	const comment = `{"type":"comment","action":"created","project":{"key":"WEB"},
 		"issue":{"id":41,"number":7,"title":"Fix the login"},
 		"comment":{"body":"@ada can you look at this?","user":{"id":"u-1","login":"sam"}}}`
@@ -157,7 +158,7 @@ roles:
 			t.Fatalf("a good delivery is answered %d", got)
 		}
 	}
-	woken := box.settled(t, 1)[0]
+	woken, _ := events.DataAs[*types.ExternalNotification](wokenBy(t, n, "ceo", 1)[0])
 	for _, want := range []string{
 		"Somebody commented.", "You were named.", "Fix the login", "can you look at this?",
 		"Answer with the `comment` tool of tracker, with issue = \"41\".",
@@ -178,8 +179,9 @@ roles:
 		"issue":{"id":42,"number":8,"title":"Add a logout","state":"open"}}`, secret); got != http.StatusOK {
 		t.Fatalf("a new issue is answered %d", got)
 	}
-	if body := box.settled(t, 2)[1].Body; !strings.Contains(body, "Nobody owns it") {
-		t.Errorf("the agent who gets what nobody owns is told:\n%s", body)
+	unowned, _ := events.DataAs[*types.ExternalNotification](wokenBy(t, n, "ceo", 2)[1])
+	if !strings.Contains(unowned.Body, "Nobody owns it") {
+		t.Errorf("the agent who gets what nobody owns is told:\n%s", unowned.Body)
 	}
 	if got := n.engine.VerifiableSources(); !slices.Contains(got, connection) {
 		t.Errorf("the node can check deliveries of %q, and has just checked this one's", got)

@@ -33,9 +33,8 @@
 //
 // # Wakes
 //
-// A wake reaches a mailbox or is refused. The agent stream discards what no
-// consumer covers, so every producer of a seat's wake publishes through
-// [Node.Wakes], which checks the seat's mailbox, inbox and priority lane
+// A wake reaches a mailbox that is there, or is refused: every producer of a
+// seat's wake publishes through [Node.Wakes], which checks the seat's mailbox, inbox and priority lane
 // against an in-memory set first and refuses with [queue.ErrUnavailable]
 // otherwise. It backstops boot (every mailbox exists before a producer starts)
 // and apply ([Node.EnsureMailboxesFor] before parties are indexed). A producer
@@ -217,6 +216,10 @@ type Config struct {
 
 	// BatchOptions tunes inbox coalescing. Nil uses the defaults.
 	BatchOptions *queue.BatchOptions
+
+	// TurnHolds is what one turn of the seat holds of a conversation's mail, by the
+	// seat's handle: the rest waits for the next. Nil holds whatever a drain brings.
+	TurnHolds func(handle string) queue.TurnHolds
 
 	// MaxConcurrent bounds how many turns this process runs at once
 	// (Tier A `node.max_concurrent`). Zero takes [DefaultMaxConcurrent];
@@ -678,6 +681,9 @@ func (n *Node) OnAcquire(ctx context.Context, s placement.Seat, lease coord.Leas
 	opts := n.cfg.BatchOptions
 	if opts == nil {
 		opts = queue.DefaultBatchOptions()
+	}
+	if n.cfg.TurnHolds != nil {
+		opts = opts.Holding(n.cfg.TurnHolds(handle))
 	}
 	err = n.cfg.Queue.SubscribeBatch(ctx, inbox, group,
 		func(ctx context.Context, evs []*events.Event) queue.Result {

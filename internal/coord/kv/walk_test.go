@@ -64,7 +64,18 @@ func openFleetAlone(t testing.TB, client jetstream.JetStream, reach Reach, prefi
 // openFleetOf is a fleet store of prefix, its configuration what set leaves.
 func openFleetOf(t testing.TB, client jetstream.JetStream, prefix string, set func(*FleetConfig)) *FleetStore {
 	t.Helper()
-	cfg := FleetConfig{
+	cfg := fleetConfigOf(prefix)
+	set(&cfg)
+	store, err := OpenFleet(context.Background(), client, cfg)
+	if err != nil {
+		t.Fatalf("OpenFleet: %v", err)
+	}
+	return jumpable(store, prefix)
+}
+
+// fleetConfigOf is what a case opens the fleet's records under prefix with.
+func fleetConfigOf(prefix string) FleetConfig {
+	return FleetConfig{
 		Reach:            InProcess,
 		BucketPrefix:     prefix,
 		MaxRateWindow:    time.Minute,
@@ -77,12 +88,6 @@ func openFleetOf(t testing.TB, client jetstream.JetStream, prefix string, set fu
 		StatusFreshness:  10 * time.Minute,
 		CustodyRetention: 10 * time.Minute,
 	}
-	set(&cfg)
-	store, err := OpenFleet(context.Background(), client, cfg)
-	if err != nil {
-		t.Fatalf("OpenFleet: %v", err)
-	}
-	return jumpable(store, prefix)
 }
 
 // jumpable hands store the clock jump every handle on its prefix shares
@@ -520,7 +525,7 @@ func (k replayKV) askTerm() time.Duration { return k.KeyValue.(askTermer).askTer
 
 // watchHeaders is [replayKV.Watch] of the one filter its sweep watches: a
 // recorded pass is handed whole.
-func (k replayKV) watchHeaders(ctx context.Context, keys []string, _ time.Duration) (jetstream.KeyWatcher, error) {
+func (k replayKV) watchHeaders(ctx context.Context, keys []string) (jetstream.KeyWatcher, error) {
 	return k.Watch(ctx, keys[0])
 }
 

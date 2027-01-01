@@ -350,10 +350,9 @@ succeeded as a problem.
 
 ### Agents' email
 
-One address for every agent, at the company's own mail domain. This version of
-Crewlet can't run email yet, so `enabled: true` is refused; the rest may be
-written. [Agents' Email](../concepts/email.md) has an example, what each setting
-is for, and what turning email on asks for;
+One address for every agent, at the company's own mail domain. All of it may be
+written before `enabled` is. [Agents' Email](../concepts/email.md) has an
+example, what each setting is for, and what turning email on asks for;
 [Setting Up Agents' Email](../guides/email.md) is the way there, step by step.
 
 | Field | Default | Meaning |
@@ -692,7 +691,7 @@ stream:
                                     #   the boot naming it too — and set
                                     #   `default_max_consumers: -1` there, or a
                                     #   stream holds 1,000 consumers, too few
-                                    #   past some 250 agents at work — see
+                                    #   past some 330 agents — see
                                     #   Deployment. A file's bytes cross in
                                     #   messages of 128 KiB, which a server's
                                     #   default already carries
@@ -707,10 +706,10 @@ stream:
                                     #   BROKER's copies of its streams and
                                     #   buckets — the company's files among
                                     #   them under the default `nats` object
-                                    #   store (`store.objects`). What a new
-                                    #   company's are made with: later, change
-                                    #   it for the whole fleet, without a
-                                    #   restart (`crewlet fleet set
+                                    #   store (`store.objects`). What a new or
+                                    #   restored company's are made with:
+                                    #   later, change it for the whole fleet,
+                                    #   without a restart (`crewlet fleet set
                                     #   stream.replicas=3`)
   # cluster:                        # an EMBEDDED server joining its peers, which
   #   name: crewlet                 #   is the fleet topology: every node embeds
@@ -1905,7 +1904,7 @@ units:
 |-------|------|----------|-------------|
 | `name` | string | yes | Unique within the role/unit; part of the idempotency key and of the [conversation](../concepts/scheduling.md#each-fire-continues-the-last-fires-session) every fire is on its runner seat, so a rename starts the schedule's sessions afresh. At most 400 bytes escaped as a URL path segment (a space or slash takes three bytes, a non-ASCII letter six or more) |
 | `cron` | string | yes | Standard 5-field cron (`min hour dom month dow`), evaluated in `timezone` |
-| `task` | string | yes | Task prompt handed to the runner agent |
+| `task` | string | yes | Task prompt handed to the runner agent, at most 32 KiB |
 | `timezone` | string | no | IANA timezone this schedule fires in (default: the company's [`timezone`](#the-companys-clock)). Not `Local` or `localtime` |
 | `target` | string | no | **Unit schedules only**: `each` (default; every direct member) or `lead` (the effective unit lead). Ignored for role schedules; for a per-person task, use a role schedule |
 | `enabled` | bool | no | `false` keeps the schedule in config without firing (default `true`) |

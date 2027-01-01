@@ -3,6 +3,7 @@ package org
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +144,28 @@ func TestAScheduleNameIsBoundedAsItsKeySpellsIt(t *testing.T) {
 				t.Fatalf("a name within the bound once escaped was refused: %v", atName[0].err)
 			}
 		})
+	}
+}
+
+// A SCHEDULE'S TASK IS BOUNDED, and refused at its field past the bound: each fire
+// carries it to a mailbox that takes only so much.
+//
+// Mutation: leave the task unmeasured, or refuse one at the bound.
+func TestAScheduleTaskIsBounded(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		bytes   int
+		refused bool
+	}{"at the bound": {bytes: ScheduleTaskMaxBytes}, "a byte past it": {bytes: ScheduleTaskMaxBytes + 1, refused: true}} {
+		s := Schedule{Name: "standup", Cron: "0 9 * * 1-5", Task: strings.Repeat("t", tc.bytes)}
+		faults := s.faults("unit \"Team\"")
+		if !tc.refused && len(faults) != 0 {
+			t.Errorf("a task %s was refused: %v", name, faults[0].err)
+		}
+		if tc.refused && (len(faults) != 1 || !slices.Equal(faults[0].field, []any{"task"}) ||
+			!strings.Contains(faults[0].err.Error(), fmt.Sprintf("the limit is %d", ScheduleTaskMaxBytes))) {
+			t.Errorf("a task %s was refused as %v, want once at its field, saying the limit", name, faults)
+		}
 	}
 }
 

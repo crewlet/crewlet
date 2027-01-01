@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -547,12 +548,13 @@ const memoryListingMaxFiles = 1 << 16
 const memoryAloneMaxFiles = 4096
 
 // memoryLaterMaxFiles is what a scope leaves of [memoryListingMaxFiles] for each
-// directory after it, however many files it holds itself: twelve times what a seat
+// directory after it, however many files it holds itself: six times what a seat
 // may keep ([executorkeep.HarnessSetMaxFiles]), so a scope that uses its room up
-// never keeps the memory in another from being taken. A fixed room, not the
+// never keeps the memory in another from being taken, and the first of a row of
+// sixteen directories still has half of the listing. A fixed room, not the
 // equal shares bytes have ([shareListing]): how many files each scope holds is
 // not known before find has named them, which is what this bounds.
-const memoryLaterMaxFiles = 4096
+const memoryLaterMaxFiles = 2048
 
 // memoryBounds is how many files a listing reads: together, alone, and left to
 // each later scope.
@@ -2011,7 +2013,7 @@ func (r *Runner) letGoOfDeadSkills(ctx context.Context, box sandbox.Sandbox, pat
 			continue
 		}
 		dir := path.Join(row.Root(paths), s.dir)
-		res, err := sourced(ctx, box, paths, dropDeadSkills(dir))
+		res, err := box.Exec(ctx, dropDeadSkills(dir), sandbox.ExecOptions{})
 		if err != nil {
 			return fmt.Errorf("executor: letting go of the skills dead runs hold in %s: %w", dir, err)
 		}
@@ -2203,9 +2205,9 @@ func directoryAt(at string) string {
 	return "{ [ -d " + shellword.Quote(at) + " ] && [ ! -L " + shellword.Quote(at) + " ]; }"
 }
 
-// memoryCommandBytes bounds one command over many files, well under the 128
-// KiB a single argument may take on Linux (MAX_ARG_STRLEN), which the box's
-// shell is handed its command as.
+// memoryCommandBytes bounds the paths one command names, which a program it
+// starts is handed beside its environment: Linux takes 128 KiB of the two
+// together at the least (ARG_MAX).
 const memoryCommandBytes = 64 << 10
 
 // execEach runs cmds in box in order, as many to one command as
@@ -2222,6 +2224,20 @@ func execEach(ctx context.Context, box sandbox.Sandbox, cmds []string, what stri
 		cmds = cmds[n:]
 	}
 	return nil
+}
+
+// agedCommands gives each file, by its path in the box, the time the seat last wrote it: a
+// launch writes every one anew, and a harness goes by that time. NEVER A LAUNCH'S FAILURE: a
+// file whose time is not known, or that the box's touch cannot set, stays as new as the launch.
+func agedCommands(written map[string]time.Time) []string {
+	var cmds []string
+	for _, at := range slices.Sorted(maps.Keys(written)) {
+		if when := written[at]; !when.IsZero() {
+			cmds = append(cmds, "{ TZ=UTC0 touch -c -t "+when.UTC().Format("200601021504.05")+" -- "+
+				shellword.Quote(at)+" 2> /dev/null || :; }")
+		}
+	}
+	return cmds
 }
 
 // judgeSetup judges each file setup lists against the box, never by its path
@@ -2482,6 +2498,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		}
 	}
 	var runnable []string
+	written := map[string]time.Time{}
 	for i, f := range files {
 		if f.Store != nil {
 			if err = restoreStore(ctx, box, f, boxPaths[i]); err != nil {
@@ -2502,7 +2519,8 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			continue
 		}
 		content := f.Content
-		if _, layered := row.Layered[f.Path]; layered {
+		_, layered := row.Layered[f.Path]
+		if layered {
 			if f, content = r.lay(ctx, box, paths, row, &rec, f, delivered.files, mem.Files); content == "" {
 				continue
 			}
@@ -2516,7 +2534,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 				if err = box.WriteFile(ctx, at, []byte(rest)); err != nil {
 					return "", fmt.Errorf("executor: restoring the rest of the seat's memory index %q: %w", f.Path, err)
 				}
-				rec.More = setIn(rec.More, f.Path, rest)
+				rec.More, written[at] = setIn(rec.More, f.Path, rest), f.WrittenAt
 			}
 			rec.First = setIn(rec.First, f.Path, content)
 		}
@@ -2524,6 +2542,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			err = s.putPart(ctx, box, paths, delivered.partOf[f.Path], content)
 		} else {
 			err = box.WriteFile(ctx, boxPaths[i], []byte(content))
+			if !layered { // which holds more than the seat's, and a home file's hold goes by its time ([heldReapBy])
+				written[boxPaths[i]] = f.WrittenAt
+			}
 		}
 		if err != nil {
 			return "", fmt.Errorf("executor: restoring the seat's memory file %q: %w", f.Path, err)
@@ -2544,6 +2565,9 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	}
 	// A BOX'S WRITE GIVES EVERY FILE 0600, so an executable one is made so after.
 	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
+		return "", err
+	}
+	if err = execEach(ctx, box, agedCommands(written), "giving the seat's memory files their age"); err != nil {
 		return "", err
 	}
 	if row.Threads != nil {
@@ -3192,7 +3216,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	// at all: named as one that was not taken, whatever the run removed of it staying.
 	notBack := ""
 	if p, settings := row.composed(paths); p != "" {
-		if scope, _ := row.scopeOf(paths, p); !skipped[scope.stored()] && !r.homesOwn(ctx, box, paths, settings, room != nil) {
+		if scope, _ := row.scopeOf(paths, p); !skipped[scope.stored()] && !r.homesOwn(ctx, box, settings, room != nil) {
 			notBack = p
 		}
 	}

@@ -39,8 +39,11 @@ cd "$HOME" && cat settings.json > `+asked+`/about && env > `+asked+`/env && : > 
 
 // settingsOf is where a seat's set keeps r's settings, and their format.
 func settingsOf(r *Runner) (string, executorkeep.Format) {
-	if r.harness.Name() == CodexName {
+	switch r.harness.Name() {
+	case CodexName:
 		return codexConfigStored, executorkeep.CodexConfig
+	case QwenCodeName:
+		return qwenSettingsStored, executorkeep.QwenSettings
 	}
 	return claudeSettingsStored, executorkeep.ClaudeSettings
 }

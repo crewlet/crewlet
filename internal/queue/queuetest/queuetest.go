@@ -440,7 +440,7 @@ type Capabilities struct {
 	// A capability because both answers are legitimate (on JetStream, Open
 	// connects and Start is a no-op), but the CONSISTENCY is not optional:
 	// an_unstarted_queue_answers_the_same_way_for_every_verb sends all
-	// twenty-three verbs and refuses a backend that answers some one way and some
+	// twenty-five verbs and refuses a backend that answers some one way and some
 	// the other. After Stop there is no choice: see
 	// a_stopped_queue_refuses_every_verb.
 	RequiresStart bool
@@ -520,6 +520,8 @@ func RunWith(t *testing.T, newQueue Factory, caps Capabilities) {
 	group("FailedBatch", s.runFailedBatches)
 	// The other end of a drain than its count. See runDrainBytes.
 	group("DrainBytes", s.runDrainBytes)
+	// And the end its consumer states. See runTurnHolds.
+	group("TurnHolds", s.runTurnHolds)
 	group("Lane", s.runLane)
 	// A delivery kept unacknowledged under a key until a Readmit. See
 	// runAside.
@@ -533,6 +535,7 @@ func RunWith(t *testing.T, newQueue Factory, caps Capabilities) {
 	// Which mailboxes exist, asked of the broker rather than of any
 	// record. See runListing.
 	group("Listing", s.runListing)
+	group("Mailbox", s.runMailbox)
 	// What a reader that settles its own deliveries keeps when it gives
 	// up, in the one place every dead letter lives. See runDeadLetters.
 	group("DeadLetters", s.runDeadLetters)

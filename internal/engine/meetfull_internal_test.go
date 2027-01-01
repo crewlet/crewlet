@@ -236,7 +236,7 @@ func TestACloseACutWaitWasHandedEndsTheMeetForItsRun(t *testing.T) {
 	defer cut()
 	ended := make(chan error, 1)
 	go func() {
-		_, _, err := r.e.holdInMeet(ctx, "swe", "swe", "run-1", r.job, m.ID, time.Minute, nil)
+		_, _, err := r.e.holdInMeet(ctx, "swe", "swe", "run-1", r.job, m.ID, time.Minute)
 		ended <- err
 	}()
 	(&meetRig{e: r.e}).listening(t, m.ID)
@@ -425,7 +425,7 @@ func TestAWaitInAMeetHearsTheWordSetAsideForItsRun(t *testing.T) {
 					return wait != nil && wait.Heard != nil && wait.Heard.ID == word.ID.String()
 				})
 			} else {
-				heard, ended, err := r.e.holdInMeet(ctx, "swe", "swe", "run-1", run.LaunchID, m.ID, time.Minute, nil)
+				heard, ended, err := r.e.holdInMeet(ctx, "swe", "swe", "run-1", run.LaunchID, m.ID, time.Minute)
 				if err != nil || ended != meetHeard || len(heard) != 1 || heard[0].msg.Seq != 2 {
 					t.Fatalf("the held wait ended %q with %d messages (%v), want the word heard", ended, len(heard), err)
 				}

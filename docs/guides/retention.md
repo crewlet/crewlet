@@ -686,13 +686,13 @@ Its own verb rather than a block of `status`, because the repository is **per no
 
 **The manifest names the position the file keeps.** The checkpoint commits with the rows, so the position inside the copy is the only one that describes it. The donor reads it back out of the copy after the scrub, not from its live applier, which has moved on. A recipient verifies the two agree and refuses an artefact where they do not. A domain nobody has written to is at position zero in both, and adoptable.
 
-**On a single node the loop does not run.** It skips with the published reason `sole_node` (the fleet counts no data node but this one), because a daily full copy buys an artefact no peer can fetch. A solo deployment's recovery artefact is its [backup](backup.md). Who counts is the estate's counted set, as the trim counts it: every node whose row names one of its logs and every live data node, so a joining node is counted before its first report and the lone data node already there takes the artefact the joiner needs.
+**On a single node the loop does not run.** It skips with the published reason `sole_node` (no other data node runs, and the fleet counts none), because a daily full copy buys an artefact no peer can fetch. A solo deployment's recovery artefact is its [backup](backup.md). A snapshot is taken for every live data node, evicted or not, and for every node the trim counts, by its row. So the lone data node already there takes the artefact a joining node needs before that one's first report, and the one an evicted node needs after a [reanchor](#a-node-a-peer-re-anchored-past).
 
 Every skip is published on the node's own register row, so a failed join has an answer rather than a silence:
 
 | Reason | What it means |
 |---|---|
-| `sole_node` | no counted node but this one; nothing to donate to. This node need not be counted itself: one an eviction removed, back with its files, still donates to a joiner beside it. Counted as the trim counts: every node whose row names one of the estate's logs, every live data node (so a joiner with no row yet is somebody to donate to), less nodes evicted longer ago than the fence window. A view of the data nodes this node cannot confirm leaves them out, and the rows alone are counted |
+| `sole_node` | nobody to donate to: no other data node is live, evicted or not, and the trim counts none (a node whose row names one of the estate's logs, less one evicted longer ago than the fence window). This node need not be counted itself: one an eviction removed, back with its files, still donates to a joiner beside it. A view of the data nodes this node cannot confirm leaves the live ones out, and the rows alone decide |
 | `lagging` | this node is more than 1 000 records behind |
 | `unhydrated` | this node has not established a complete copy of some domain, or its replicated estate is closed: while it adopts a peer's snapshot, or after a reopen that failed. A take still copying as it closed is discarded |
 | `deferred` | this node holds a record it cannot decode |

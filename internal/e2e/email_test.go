@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
@@ -286,7 +285,6 @@ func emailStatus(t *testing.T, n *node) queries.EmailStatus {
 //
 // Mutation: have a claim of the book hold no other member off.
 func claimAnEmailToAFleetIsAnsweredOnce(t *testing.T, c *cluster) {
-	config.RunEmailInTests()
 	c.outside.open(t)
 	member := c.nodes[1]
 	set := func(on bool, never, summary string) {

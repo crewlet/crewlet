@@ -336,6 +336,18 @@ export function ChatFrameRoot({
   const read = useChatRead();
   const readRevision = read?.revision ?? 0;
 
+  // WHAT THIS TAB HAS READ IS HELD AGAINST THE SEAT'S RECORD each time the
+  // state the tab holds of it moves ([ReadCursors.follow]), never against an
+  // answer that state has overtaken. The rooms' answer that carries the same
+  // state says how far the chat log went. What the tab holds can still be the
+  // last seat's for a moment, which this writer has read nothing for.
+  const rooms = rail.data;
+  useEffect(() => {
+    if (read?.handle !== seat.current) return;
+    const carries = rooms?.read && rooms.read.revision === read.revision;
+    cursors.follow(read, carries ? (packPosition(rooms.position) ?? 0) : null);
+  }, [cursors, read, rooms, seat]);
+
   // WHAT WAITS IN THE PANEL'S VIEWS: the reader's unread mentions and the new
   // replies in the threads they follow, one row asked for since the counts
   // are what is wanted. Re-read on what moves either: a frame, or the read
@@ -390,8 +402,7 @@ export function ChatFrameRoot({
   const markReadThrough = useCallback(
     (target: string, through?: LogPosition | null) => {
       const position = through ?? channels.find((row) => row.channel.id === target)?.last?.position;
-      cursors.see(target, packPosition(position));
-      cursors.flushNow();
+      cursors.mark(target, packPosition(position));
     },
     [channels, cursors],
   );

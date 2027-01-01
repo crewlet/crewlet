@@ -22,7 +22,8 @@ import { MAX_READER_MARKS } from "~/contract/chat.ts";
 import { href, samePath } from "~/app/router.tsx";
 import { currentReader, noteReader } from "~/lib/reader.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
-import { QueryError, type QueryName } from "~/protocol/index.ts";
+import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
+import { QueryError, type ChatReadState, type QueryName } from "~/protocol/index.ts";
 import {
   ADA,
   ADA_SESSION,
@@ -34,7 +35,7 @@ import {
 } from "~/test/chat.tsx";
 import { fakeTransition } from "~/test/motion.ts";
 
-import { READ_FLUSH_MS, useReadCursors, type ReadCursors } from "./cursor.ts";
+import { packPosition, READ_FLUSH_MS, useReadCursors, type ReadCursors } from "./cursor.ts";
 import { mountScreen } from "./frameKit.tsx";
 import { resetDockForTest } from "./nav.tsx";
 import { afterMicrotasks, runOutConfirmWaits, SENDS_UNCONFIRMED, settled } from "~/test/settle.ts";
@@ -97,7 +98,7 @@ type Waits = { posts?: number; threads?: Record<string, number>; floor?: boolean
  * engine counts it (`chatlet.Waiting`): a conversation's unread posts, a named
  * room's `posts`, each of its `threads`, nothing in a muted room.
  */
-function rail(channels: unknown[], read: Record<string, unknown> = {}) {
+function rail(channels: unknown[], read: Partial<ChatReadState> = {}) {
   const waiting: { channel_id: string; root_id: string; count: number; capped: boolean }[] = [];
   const rows = (channels as (Record<string, unknown> & Waits)[]).map(
     ({ posts, threads, floor = false, ...row }) => {
@@ -143,7 +144,7 @@ function detail(id: string, name: string, over: Record<string, unknown> = {}) {
 }
 
 /** A socket answering the rail, each room's detail and an empty transcript. */
-function chatAnswers(channels: unknown[], read: Record<string, unknown> = {}) {
+function chatAnswers(channels: unknown[], read: Partial<ChatReadState> = {}) {
   return async (what: string, params?: Record<string, unknown>) => {
     const id = String(params?.channel_id ?? "");
     const row = (channels as { channel: { id: string; name: string; kind: string } }[]).find(
@@ -983,6 +984,230 @@ test("an unanswered message and its same-id retry survive a look at another room
   expect(new Set(again.map((p) => p.opId))).toEqual(new Set([first!.opId]));
 });
 
+/** The arguments of each read-state write among `presses`, in order. */
+const marks = (presses: { tool: string; args: unknown }[]) =>
+  presses.filter(({ tool }) => tool === "mark_chat_read").map(({ args }) => args);
+
+// THE PLACE IN A ROOM IS WHERE THE READER PUTS IT, by hand as much as by
+// reading, and what the seat's record loses of it is written again: a room of
+// two messages, read on screen as it opens.
+describe("a room's place", () => {
+  const said = (seq: number) => ({
+    message: {
+      v: 1,
+      id: `m-${seq}`,
+      channel_id: GENERAL,
+      author: "bo",
+      author_kind: "agent",
+      body: `line ${seq}`,
+      created_at: "2026-01-01T00:00:00Z",
+    },
+    channel_seq: seq,
+    position: { stream: "CREWLET_CHAT_LOG", generation: 1, seq },
+  });
+  const twelve = packPosition(said(12).position)!;
+
+  /**
+   * The open room, with the menu of the newest message in it to press in.
+   * `record` is the read state the rooms' answer carries and `log` how far it
+   * says the chat log goes; `answer` is what the engine answers a press with.
+   */
+  async function openRoom(
+    record: ChatReadState = { handle: "ada", revision: 40 },
+    answer?: Parameters<typeof actEngine>[0],
+  ) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const presses = actEngine(answer);
+    const answers = chatAnswers(
+      [
+        room(GENERAL, "general", {
+          unread: 1,
+          last: { message_id: "m-12", channel_seq: 12, position: said(12).position },
+        }),
+      ],
+      record,
+    );
+    const log = { ...served.position };
+    const { store } = mountScreen({
+      hash: `#/chatlet/${GENERAL}`,
+      answer: async (what, params) =>
+        what === "chat_messages"
+          ? { ...served, channel_id: GENERAL, messages: [said(12), said(11)] }
+          : { ...(await answers(what, params)), position: { ...log } },
+    });
+    const row = (await screen.findByText("line 12")).closest<HTMLElement>("[data-message-id]")!;
+    const markUnread = async () => {
+      fireEvent.click(within(row).getByRole("button", { name: "More actions" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Mark unread" }));
+    };
+    const interval = () =>
+      flush(async () => {
+        await vi.advanceTimersByTimeAsync(READ_FLUSH_MS);
+      });
+    return { presses, row, markUnread, interval, record, log, store };
+  }
+
+  // Mutation: leave the cursor writer out of the press, and the reading that
+  // waited for the interval marks the room read again.
+  test("Mark unread is not undone by what the reader read before it", async () => {
+    const { presses, markUnread, interval } = await openRoom();
+    await markUnread();
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([{ rewind: { [GENERAL]: twelve - 1 } }]);
+  });
+
+  // A PRESS THAT DID NOT MOVE THE PLACE leaves it where reading put it.
+  // Mutation: leave the writer holding the room back, and what had been read
+  // there is never written.
+  test("is written as read after all where the engine refuses Mark unread", async () => {
+    const refusals = [refusedForNow("mark_chat_read", "this node is draining")];
+    const { presses, markUnread, interval } = await openRoom(
+      undefined,
+      (tool) => refusals.shift() ?? applied(tool),
+    );
+    await markUnread();
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([
+      { rewind: { [GENERAL]: twelve - 1 } },
+      { cursors: { [GENERAL]: twelve } },
+    ]);
+  });
+
+  test("is written as read after all where Mark unread was pressed offline and never sent", async () => {
+    const { presses, markUnread, interval, store } = await openRoom();
+    flush(() => store.setConnected(false));
+    await markUnread();
+    flush(() => store.setConnected(true));
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+  });
+
+  // IT MAY HAVE LANDED, and a "Mark unread" undone is not seen. Mutation: let
+  // the writer go on whatever the press came to.
+  test("stays unread where nobody can say whether Mark unread landed", async () => {
+    const { presses, markUnread, interval } = await openRoom(undefined, unknown);
+    await markUnread();
+    await runOutConfirmWaits(() => marks(presses).length, SENDS_UNCONFIRMED);
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual(
+      Array.from({ length: SENDS_UNCONFIRMED }, () => ({ rewind: { [GENERAL]: twelve - 1 } })),
+    );
+  });
+
+  // WHY A MARK WAS NOT TAKEN IS SAID, since it was pressed in a message's tray
+  // or menu, which draw no refusal. Mutation: say nothing of what it came to.
+  test.each([
+    ["refused", "this node is draining"],
+    ["pressed offline", WRITE_REASONS.offline],
+  ])("a mark on a message that was %s says why", async (how, why) => {
+    const { row, markUnread, store } = await openRoom(undefined, (tool) =>
+      refusedForNow(tool, why),
+    );
+    if (how === "pressed offline") flush(() => store.setConnected(false));
+    await markUnread();
+    fireEvent.click(within(row).getByRole("button", { name: "Save for later" }));
+    for (const title of ["Not marked unread", "Not saved for later"]) {
+      const [toast] = await screen.findAllByText(title);
+      expect(toast!.parentElement!.textContent).toBe(title + why);
+    }
+  });
+
+  // Mutation: have the press only `see` the room, which this tab had read as
+  // far already, and it says "Marked as read" and writes nothing.
+  test("a room marked unread is marked read again by a press, which writes it at once", async () => {
+    const { presses, markUnread } = await openRoom();
+    await markUnread();
+    await waitFor(() => expect(marks(presses)).toHaveLength(1));
+    press("Escape");
+    await waitFor(() => expect(screen.getByText("Marked as read")).toBeTruthy());
+    await afterMicrotasks();
+    expect(marks(presses)).toEqual([
+      { rewind: { [GENERAL]: twelve - 1 } },
+      { cursors: { [GENERAL]: twelve } },
+    ]);
+  });
+
+  // A BROKER PUT BACK FROM AN OLDER COPY of its store: the state it sends takes
+  // the place of the tab's, which asks for the rooms again, and their answer
+  // holds what the copy knew: here no record of this seat, so no revision
+  // either. Mutation: tell the writer of no state.
+  test("is written again where the record comes back older and without it", async () => {
+    const { presses, interval, record, store } = await openRoom();
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+    record.revision = undefined;
+    flush(() => store.applyChatRead({ handle: "ada", replaces: true }));
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([
+      { cursors: { [GENERAL]: twelve } },
+      { cursors: { [GENERAL]: twelve } },
+    ]);
+  });
+
+  // THE CHAT LOG CAN HAVE BEEN PUT BACK WITH IT, which the answer that carries
+  // the older record says and the one drawn until then does not. Mutation: take
+  // the log's end from whichever answer the rooms gave last.
+  test("is not written again past where the chat log was put back to", async () => {
+    const { presses, interval, record, log, store } = await openRoom();
+    await interval();
+    record.revision = 7;
+    log.seq = 5;
+    flush(() => store.applyChatRead({ handle: "ada", revision: 7, replaces: true }));
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+  });
+
+  // WHAT THE LAST FLUSH WROTE IS THE RECORD'S from the flush's own answer on:
+  // the rooms may not have been answered since, and a store that went back to
+  // what they last said has lost it all the same. Mutation: tell the writer of
+  // the rooms' answers alone.
+  test("is written again where the store lost it before the rooms were answered since", async () => {
+    const five = packPosition(said(5).position)!;
+    const before = { handle: "ada", revision: 40, cursors: { [GENERAL]: five } };
+    const after = { handle: "ada", revision: 41, cursors: { [GENERAL]: twelve } };
+    const { presses, interval, store } = await openRoom({ ...before }, (tool) =>
+      applied(tool, { read: after }),
+    );
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+    // AN ANSWER THE FLUSH OVERTOOK is no store gone back: the rooms are asked
+    // again as the record moves, and answer with it as it was before. Mutation:
+    // tell the writer of each of the rooms' answers as well as of the flush's.
+    await interval();
+    await interval();
+    expect(marks(presses)).toHaveLength(1);
+    flush(() => store.applyChatRead({ ...before, replaces: true }));
+    await interval();
+    await interval();
+    expect(marks(presses)).toEqual([
+      { cursors: { [GENERAL]: twelve } },
+      { cursors: { [GENERAL]: twelve } },
+    ]);
+  });
+
+  // WHAT THE TAB HOLDS IS THE LAST SEAT'S for a moment where its seat has moved:
+  // how far they had read says nothing about this one. Mutation: follow the
+  // state the tab holds, whoever it names.
+  test("is not taken for put back by what another seat had read there", async () => {
+    const record: ChatReadState = {
+      handle: "bo",
+      revision: 30,
+      cursors: { [GENERAL]: twelve + 100 },
+    };
+    const { presses, interval, store } = await openRoom(record);
+    Object.assign(record, { handle: "ada", revision: 40, cursors: { [GENERAL]: 5 } });
+    flush(() => store.applyChatRead({ handle: "ada", revision: 40, replaces: false }));
+    await interval();
+    expect(marks(presses)).toEqual([{ cursors: { [GENERAL]: twelve } }]);
+  });
+});
+
 // A TAB HANDED TO ANOTHER READER, OR READING AS ANOTHER SEAT, WRITES NOTHING
 // OF THE LAST ONE. A different person signing in hands the whole tab over by
 // a reload (`lib/session.ts`): its storage emptied and the new reader noted
@@ -1016,9 +1241,6 @@ describe("a tab handed to another reader, or a seat that moves", () => {
     });
     return { presses, seat, current: () => cursors! };
   }
-
-  const marks = (presses: { tool: string; args: unknown }[]) =>
-    presses.filter(({ tool }) => tool === "mark_chat_read").map(({ args }) => args);
 
   test("a hand-over writes nothing of the last reader, not even on the way out", async () => {
     const { presses, current } = await mountReader();

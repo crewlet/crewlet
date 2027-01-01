@@ -71,23 +71,11 @@ export interface Drawn {
   migrate: Board | null;
 }
 
-/** A save this tab made that landed, held until an answer catches up with it. */
-export interface Landed {
-  seat: string;
-  revision: number;
-  board: Board;
-}
-
 /**
  * The board to draw. The browser's copy fills only the wait for the first answer;
- * after it the answer wins, unless this tab's own landed save is newer.
+ * after it the answer wins, whatever revision the copy was kept at.
  */
-export function drawnOf(
-  answer: HomeBoardAnswer | null,
-  local: Local,
-  fallback: Board,
-  landed: Landed | null = null,
-): Drawn {
+export function drawnOf(answer: HomeBoardAnswer | null, local: Local, fallback: Board): Drawn {
   if (answer === null) {
     const board = local.kind === "none" ? fallback : local.board;
     const revision = local.kind === "cache" ? local.revision : 0;
@@ -100,9 +88,6 @@ export function drawnOf(
       home: "browser",
       migrate: null,
     };
-  }
-  if (landed !== null && landed.seat === answer.seat && landed.revision > answer.revision) {
-    return { board: landed.board, revision: landed.revision, home: "engine", migrate: null };
   }
   if (answer.board !== null) {
     return {
@@ -138,6 +123,14 @@ function landedOf(receipt: unknown): { seat: string; revision: number } | null {
     : null;
 }
 
+/** Whether two copies are of one save, or both of none. */
+function sameCopy(a: Local, b: Local): boolean {
+  if (a.kind === "cache" && b.kind === "cache") {
+    return a.seat === b.seat && a.revision === b.revision;
+  }
+  return a.kind === "none" && b.kind === "none";
+}
+
 /** Said where a board is past [MAX_BOARD_BYTES]. */
 export const TOO_LARGE =
   "This Home is too large to keep. Remove some notes or links, then press Done again.";
@@ -155,31 +148,31 @@ function useKept(local: Local, keep: (next: Local) => void, fallback: Board) {
   const query = useQuery("home_board", undefined, { refetchOnFocus: true });
   const answer = useMemo(() => answerOf(query.data), [query.data]);
   const write = useAct("save_home_board");
-  const [landed, setLanded] = useState<Landed | null>(null);
-  const asked = useRef(0);
-  const drawn = useMemo(
-    () => drawnOf(answer, local, fallback, landed),
-    [answer, local, fallback, landed],
-  );
+  const drawn = useMemo(() => drawnOf(answer, local, fallback), [answer, local, fallback]);
 
   // WHAT IS DRAWN UNDER A SEAT IS KEPT HERE for the next cold load, and a
-  // board this browser kept alone is dropped once the engine holds one.
+  // board this browser kept alone is dropped once the engine holds one. OVER A
+  // COPY OF ANY REVISION: a broker put back from an older copy of its store
+  // goes on below the revisions it gave before.
+  //
+  // NOT OVER WHAT ANOTHER TAB KEPT SINCE THIS ANSWER, which may be newer than
+  // it: the engine is asked again, and its next answer is kept. Two tabs that
+  // each put their own answer back would take turns for ever.
+  const seen = useRef<{ copy: Local; at: HomeBoardAnswer | null }>({ copy: local, at: null });
   useEffect(() => {
     if (drawn.home !== "engine" || drawn.migrate !== null || answer === null) return;
-    if (drawn.revision === 0) {
-      if (local.kind !== "none") keep(NONE);
-      return;
+    const { revision, board } = drawn;
+    const next: Local =
+      revision === 0 ? NONE : { kind: "cache", v: 1, seat: answer.seat, revision, board };
+    if (sameCopy(local, next)) return;
+    if (seen.current.copy !== local) {
+      seen.current = { copy: local, at: answer };
+      query.refetch();
+    } else if (seen.current.at !== answer) {
+      seen.current = { copy: next, at: null };
+      keep(next);
     }
-    // NEVER OLDER THAN WHAT IS KEPT: another tab's newer save is read again, not overwritten.
-    if (local.kind === "cache" && local.seat === answer.seat && local.revision >= drawn.revision) {
-      if (local.revision > drawn.revision && asked.current !== local.revision) {
-        asked.current = local.revision;
-        query.refetch();
-      }
-      return;
-    }
-    keep({ kind: "cache", v: 1, seat: answer.seat, revision: drawn.revision, board: drawn.board });
-  }, [drawn.home, drawn.migrate, drawn.revision, drawn.board, answer, local, keep, query]);
+  }, [drawn, answer, local, keep, query]);
 
   const save = useCallback(
     async (
@@ -205,7 +198,8 @@ function useKept(local: Local, keep: (next: Local) => void, fallback: Board) {
       }
       if (result.kind === "applied" || result.kind === "pending") {
         const at = landedOf(result.receipt);
-        if (at !== null) setLanded({ ...at, board: next });
+        // WHAT WAS SAVED IS DRAWN until the engine answers an ask sent after it.
+        if (at !== null) query.saved({ ...at, board: next });
         return "saved";
       }
       if (result.kind === "refused") {

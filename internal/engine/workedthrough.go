@@ -126,6 +126,25 @@ func triggerMessageOf(evs []*events.Event) string {
 	return ""
 }
 
+// triggerTextOf is what that message says in the turn's task: of a coalesced trigger, the
+// last text it carries of it, since an edit's wake carries the message again. Not the whole
+// ask, which would also match a message that an edit only shortened.
+func triggerTextOf(evs []*events.Event) string {
+	id := triggerMessageOf(evs)
+	for _, n := range notificationsIn(evs) {
+		if _, ok := notify.ThreadOf(n.Metadata); !ok {
+			continue
+		}
+		for _, m := range slices.Backward(n.Messages) {
+			if m.Metadata["ts"] == id {
+				return m.Body
+			}
+		}
+		return salientBody(n)
+	}
+	return ""
+}
+
 // workedThroughKeys are the completion-ledger keys for the messages a turn's
 // thread block showed it waiting for an answer, as
 // [prefetch.Blocks.ThreadContextAnswered] chooses them (the trigger's writer's,

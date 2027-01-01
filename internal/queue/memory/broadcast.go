@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -88,16 +89,63 @@ func (q *Queue) Broadcast(_ context.Context, subject string, payload []byte) err
 		q.broker.mu.Unlock()
 		return ErrBrokerDown
 	}
+	targets := q.broker.listeningLocked(subject)
+	q.broker.mu.Unlock()
+	hand(targets, subject, payload)
+	return nil
+}
+
+// Hear calls h after a letter was stored on topic, a mailbox, or its lane: one listener
+// on each of [queue.HeardOn]'s subjects, and one call at a time over both. Nothing is
+// missed here, where no link and no leader stands between.
+func (q *Queue) Hear(ctx context.Context, topic string, h func()) (queue.Unsubscribe, error) {
+	if h == nil {
+		return nil, ErrNilHandler
+	}
+	subjects, err := queue.HeardOn(topic)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		calling sync.Mutex
+		stops   []queue.Unsubscribe
+	)
+	stop := func(ctx context.Context) error {
+		errs := make([]error, 0, len(stops))
+		for _, s := range stops {
+			errs = append(errs, s(ctx))
+		}
+		return errors.Join(errs...)
+	}
+	for _, subject := range subjects {
+		one, err := q.Listen(ctx, subject, func(string, []byte) {
+			calling.Lock()
+			defer calling.Unlock()
+			h()
+		})
+		if err != nil {
+			return nil, errors.Join(err, stop(context.WithoutCancel(ctx)))
+		}
+		stops = append(stops, one)
+	}
+	return stop, nil
+}
+
+// listeningLocked is the listeners whose pattern matches subject. Called with mu held.
+func (b *Broker) listeningLocked(subject string) []*listenSub {
 	var targets []*listenSub
-	for _, l := range q.broker.listeners {
+	for _, l := range b.listeners {
 		// topics.Match, never a private copy, for the reason
 		// feedStreamsLocked gives.
 		if topics.Match(l.pattern, subject) {
 			targets = append(targets, l)
 		}
 	}
-	q.broker.mu.Unlock()
+	return targets
+}
 
+// hand gives each of targets the message, but one that has no room for it.
+func hand(targets []*listenSub, subject string, payload []byte) {
 	dropped := 0
 	for _, l := range targets {
 		// EACH LISTENER ITS OWN COPY, because a broker is a serialization
@@ -115,7 +163,6 @@ func (q *Queue) Broadcast(_ context.Context, subject string, payload []byte) err
 		log.Debug("broadcast_dropped_for_slow_listeners", "subject", subject,
 			"listeners", dropped)
 	}
-	return nil
 }
 
 // Listen makes this client a listener on pattern.

@@ -13,7 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/queuetest"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -67,13 +67,7 @@ func TestATurnsRecordAtEveryBoundFitsOneMessage(t *testing.T) {
 	if record == nil {
 		t.Fatalf("no turn record was published (published: %s)", typesOf(p.events))
 	}
-	wire, err := json.Marshal(record)
-	if err != nil {
-		t.Fatalf("the record does not encode: %v", err)
-	}
-	if len(wire) > queue.MaxPayloadBytes {
-		t.Fatalf("the turn's record weighs %d bytes, past the queue's %d", len(wire), queue.MaxPayloadBytes)
-	}
+	queuetest.RequireCarried(t, "the turn's record", record)
 	got := only[*types.AgentTurnCompleted](t, p, "agent_turn_completed")
 	if len(got.ToolExecutions) != sandbox.MaxBridgeCalls || got.CallsElided == 0 || len(got.ElidedCalls) == 0 {
 		t.Errorf("the record lists %d calls and counts %d more in %d tallies, want the cap's and the rest counted",

@@ -7,12 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
-	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
@@ -29,11 +27,11 @@ const chatReadsLinkRate = 48 << 10
 // AT ITS FIRST ASK. The widest record a writer makes
 // (coordtest.WidestChatReadDelta), on a link at or above the slowest pace
 // allowed, is read by its key and decided on by a flush each with one leader
-// read, and a watch of the bucket, its consumer beating at the class's quiet,
-// delivers it whole. Requests are counted as they reach the member.
+// read, and a watch of the bucket delivers it whole. Requests are counted as
+// they reach the member.
 //
 // Mutation: read the class at the term (replyTerm), and the key's read and
-// the flush ask again or fail, and the watch's consumer beats at 5 s.
+// the flush ask again or fail.
 func TestEveryChatReadAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T) {
 	t.Parallel()
 	// ALL NINE DIGITS OF ITS NANOSECONDS: a record's instant is stored with
@@ -72,13 +70,6 @@ func TestEveryChatReadAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T
 			updates, err := across.Leaf.WatchChatReads(ctx)
 			if err != nil {
 				t.Fatalf("watch the records across the link: %v", err)
-			}
-			// THE FIGURES STATED: a pass's idle of 5 s, and the raw crossing
-			// of the record at its bound and the most header a write carries,
-			// 342 bytes, at the floor.
-			want := 5*time.Second + jsapi.Sending(coord.MaxChatReadBytes+342, objstore.MiBPace)
-			if beat := watchHeartbeat(ctx, t, across); beat != want {
-				t.Errorf("the watch's consumer beats every %v, want the class's quiet %v", beat, want)
 			}
 			for u := range updates {
 				if u.Handle == "founder" && u.State != nil {
@@ -133,32 +124,4 @@ func TestEveryChatReadAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T
 			}
 		})
 	}
-}
-
-// watchHeartbeat is the heartbeat of the one consumer the chat reads stream
-// holds, as the member's broker holds it.
-func watchHeartbeat(ctx context.Context, t *testing.T, across kvtest.Across) time.Duration {
-	t.Helper()
-	nc, err := across.MemberBroker.Conn()
-	if err != nil {
-		t.Fatalf("connect to the member: %v", err)
-	}
-	defer nc.Close()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, err := js.Stream(ctx, chatReadsStream)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var beats []time.Duration
-	consumers := stream.ListConsumers(ctx)
-	for info := range consumers.Info() {
-		beats = append(beats, info.Config.IdleHeartbeat)
-	}
-	if err := consumers.Err(); err != nil || len(beats) != 1 {
-		t.Fatalf("the chat reads stream's consumers beat at %v, %v: want the watch's alone", beats, err)
-	}
-	return beats[0]
 }

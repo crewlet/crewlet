@@ -1857,6 +1857,45 @@ func TestAMailboxTheRegistryMissedIsFoundAndRetired(t *testing.T) {
 	}
 }
 
+// A LETTER SENT TO A SEAT AFTER ITS MAILBOX WAS RETIRED GOES TOO: nobody makes a
+// reader for it, so it would stay for the life of the deployment. It is found,
+// kept through a grace period of its own and then deleted.
+//
+// Mutation: ask the broker for its subscriptions alone, and the letter stays.
+func TestALetterToARetiredSeatIsFoundAndDeleted(t *testing.T) {
+	h := newMailboxHarness(t, nil)
+	h.removed()
+	if n := h.mustTick(base.Add(grace + time.Minute)); n != 1 {
+		t.Fatalf("premise: the sweep retired %d mailboxes, want 1", n)
+	}
+	waits := func() bool {
+		t.Helper()
+		mail, err := h.queue.ListMail(t.Context(), inbox("swe"))
+		if err != nil {
+			t.Fatalf("ListMail: %v", err)
+		}
+		return len(mail) > 0
+	}
+	h.send("swe", "late")
+	if !waits() {
+		t.Fatal("premise: the letter was not kept")
+	}
+
+	found := base.Add(2 * grace)
+	if n := h.mustTick(found); n != 0 || !waits() {
+		t.Fatalf("the tick that found the letter retired %d mailboxes (letter kept: %t), want it kept through the grace", n, waits())
+	}
+	if rec, registered := h.record("swe"); !registered || !rec.AbsentSince.Equal(stamped(found)) {
+		t.Fatalf("the letter's seat is registered as %+v (found %t), want it absent since %s", rec, registered, found)
+	}
+	if n := h.mustTick(found.Add(grace + time.Minute)); n != 1 || waits() {
+		t.Fatalf("the sweep after the grace retired %d mailboxes (letter kept: %t), want the letter gone", n, waits())
+	}
+	if got := h.held("ceo"); got != 1 {
+		t.Fatalf("the seat in the company lost mail: ceo holds %d letters, want 1", got)
+	}
+}
+
 // Only a pair the mailbox grammar produces is a mailbox. A subscription on a
 // seat's inbox subject under some other group is somebody else's consumer, and
 // registering it would send a retirement to delete the seat-named pair while

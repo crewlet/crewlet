@@ -6,7 +6,7 @@
  * list of the reasons is kept here: a rule that a newer engine adds is said as it says it.
  */
 
-import type { EmailParty, EmailRow, EmailRowState } from "~/contract/email.ts";
+import type { EmailEncryption, EmailParty, EmailRow, EmailRowState } from "~/contract/email.ts";
 import { fmtAt } from "~/lib/format.ts";
 
 /** A filter of the list, and the states it asks for: none is every state. */
@@ -150,6 +150,18 @@ export function proofOf(row: EmailRow): string {
   const proven = proof ? `Proven by ${proof}.` : "Nothing proves who wrote it.";
   return doubt ? `${proven} ${doubt}` : proven;
 }
+
+const LEFT: Record<EmailEncryption, string> = {
+  to_server: "It was encrypted on its way to the other mail server.",
+  to_relay: "It was encrypted on its way to your relay. Nobody here sees how it went on.",
+  none: "It went in the clear: the other mail server offered no encryption that worked.",
+};
+
+/**
+ * Whether an email of the agent's left encrypted, and how far anybody knows. Nothing where no mail server
+ * has taken it yet, and for a word that only a newer engine knows.
+ */
+export const leftOf = (row: EmailRow): string => (row.encryption && LEFT[row.encryption]) ?? "";
 
 /**
  * What a line is that is no letter, and "" for a letter. The engine keeps its kind, its time and its

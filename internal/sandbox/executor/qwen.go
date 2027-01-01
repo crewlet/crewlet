@@ -248,14 +248,16 @@ const qwenDashScope = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 // fills each variable its environment lacks from an `.env` file, the variables
 // that move the key or replace the prompt: OPENAI_BASE_URL the entry's or Qwen
 // Code's own (its subscription sign-in reads none), the prompt files off, the
-// run's settings as its system tier ([Paths.QwenSettings]), and its managed
-// memory in a directory of its own, keyed by the working directory however a
-// `.git` above it lies (s0-qwen16, s0-qwen18; [qwenProjectKey]).
+// run's settings as its system tier ([Paths.QwenSettings]) with the list of
+// directories it trusts ([Paths.QwenTrusted]), and its managed memory in a
+// directory of its own, keyed by the working directory however a `.git` above
+// it lies (s0-qwen16, s0-qwen18; [qwenProjectKey]).
 func (QwenCode) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{{Name: "QWEN_SYSTEM_IDENTITY_MD", Value: paths.System()},
 		{Name: "QWEN_SYSTEM_MD", Value: "false"}, {Name: "QWEN_WRITE_SYSTEM_MD", Value: "false"},
 		{Name: "OPENAI_BASE_URL", Value: cmp.Or(req.Env["OPENAI_BASE_URL"], qwenDashScope)},
 		{Name: "QWEN_CODE_SYSTEM_SETTINGS_PATH", Value: paths.QwenSettings()},
+		{Name: "QWEN_CODE_TRUSTED_FOLDERS_PATH", Value: paths.QwenTrusted()},
 		{Name: qwenMemoryBase, Value: paths.QwenMemoryDir()},
 		{Name: "QWEN_CODE_MEMORY_PROJECT_SCOPE", Value: "workspace"}}
 	if req.Model != "" {
@@ -297,14 +299,14 @@ func (QwenCode) artifactFiles(p Paths) []string {
 	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenSystemDefaults(), p.QwenHelper(),
 		p.HoldClient(), p.QwenHelperConfig(), p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(),
 		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextFile(),
-		p.QwenDreamNext()}
+		p.QwenDreamNext(), p.QwenTrusted(), p.qwenPointSettings()}
 }
 
 // artifactDirs is the directories a Qwen Code run leaves of its own
-// ([artifactDirHolder]), removed whole: its skills and its checkouts'
-// instructions.
+// ([artifactDirHolder]), removed whole: its skills, its checkouts'
+// instructions and the home its kept settings were asked about in.
 func (QwenCode) artifactDirs(p Paths) []string {
-	return []string{p.QwenSkills(), p.QwenInstructions()}
+	return []string{p.QwenSkills(), p.QwenInstructions(), p.qwenAskedHome()}
 }
 
 // WriteConfig writes what a run's helper and harness read: the run's system
@@ -412,17 +414,15 @@ func qwenSkillName(s sandbox.Skill) string { return sandbox.SkillNamespace + "-"
 // ([qwenEvents.Requests]).
 var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}
 
-// qwenSettings is the run's settings, Qwen Code's system tier
-// ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
-// stays in the run's environment too); every MCP server, each tool offered
-// from the start ([qwenMCP]); off: Qwen Code's own co-author trailer (the
-// run's git hook credits a commit), the follow-up suggestion, usage statistics
-// and the update check; managed memory on, its requests counted off the usage
-// file ([markTotal]), off where its path is too long to key ([qwenMemoryFits]); the chat file kept, since a note is
-// confirmed by its record there; the tools denied ([qwenDenied]); the round
-// cap, as model.maxSessionTurns; the run's skills beside every other level's,
-// with the hook reporting each load. The dream and the skill review are
-// Crewlet's defaults ([qwenDefaults]), for a home or a repository to decide.
+// qwenSettings is the run's settings, Qwen Code's system tier ([Paths.QwenSettings]): the key, read by the OpenAI
+// sign-in (OPENAI_API_KEY stays in the run's environment too); every MCP server, each tool offered from the start
+// ([qwenMCP]); off: Qwen Code's own co-author trailer (the run's git hook credits a commit), the follow-up
+// suggestion, usage statistics and the update check; managed memory on, its requests counted off the usage file
+// ([markTotal]), off where its path is too long to key ([qwenMemoryFits]); the chat file kept, since a note is
+// confirmed by its record there; the tools denied ([qwenDenied]); the round cap, as model.maxSessionTurns; the run's
+// skills beside every other level's, with the hook reporting each load; and trust in directories off, until the
+// helper switches it on (qwen_helper.mjs, trustStart). The dream and the skill review are Crewlet's
+// defaults ([qwenDefaults]), for a home or a repository to decide.
 func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[string]any {
 	settings := map[string]any{
 		"general": map[string]any{
@@ -468,9 +468,14 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 	if req.Limits.MaxTurns > 0 {
 		settings["model"].(map[string]any)["maxSessionTurns"] = req.Limits.MaxTurns
 	}
+	// NOT LEFT TO THE HOME'S SETTINGS: with it on there, and no list naming the
+	// directory a run starts in, a run had neither its tools nor its documents
+	// (measured, 0.28.4 and 0.35.1).
+	security := map[string]any{"folderTrust": map[string]any{"enabled": false}}
 	if key := req.Env["OPENAI_API_KEY"]; key != "" {
-		settings["security"] = map[string]any{"auth": map[string]any{"apiKey": key}}
+		security["auth"] = map[string]any{"apiKey": key}
 	}
+	settings["security"] = security
 	if len(req.MCPServers) > 0 {
 		servers := make(map[string]any, len(req.MCPServers))
 		for name, s := range req.MCPServers {
@@ -495,22 +500,28 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 	var used []any
 	if len(req.Skills) > 0 {
 		settings["skills"] = map[string]any{"directories": []string{paths.QwenSkills()}}
-		used = append(used, map[string]any{
-			"matcher": "skill",
-			"hooks": []any{map[string]any{
-				"type": "command", "timeout": int(qwenHookTimeout / time.Second),
-				"command": "node " + shellword.Quote(paths.QwenHelper()) + " skill " +
-					shellword.Quote(paths.QwenHelperConfig()),
-			}},
-		})
+		used = append(used, qwenHook("skill", qwenSkillReport(paths)))
 	}
 	if helped {
-		used = append(used, qwenCheckoutsEntry(paths))
+		used = append(used, qwenHook("", qwenCheckoutsReport(paths)))
 	}
 	if len(used) > 0 {
 		settings["hooks"] = map[string]any{"PostToolUse": used}
 	}
 	return settings
+}
+
+// qwenHook is the PostToolUse entry that runs command after each call of the tool
+// matcher names, "" for every tool.
+func qwenHook(matcher, command string) map[string]any {
+	return map[string]any{"matcher": matcher, "hooks": []any{map[string]any{
+		"type": "command", "timeout": int(qwenHookTimeout / time.Second), "command": command}}}
+}
+
+// qwenSkillReport is the command of the run's hook on the tool that loads its
+// skills, the helper's.
+func qwenSkillReport(paths Paths) string {
+	return "node " + shellword.Quote(paths.QwenHelper()) + " skill " + shellword.Quote(paths.QwenHelperConfig())
 }
 
 // qwenHookTimeout bounds one firing of the skill hook, in Qwen Code's whole
@@ -610,6 +621,10 @@ type qwenHelperConfig struct {
 	// the helper hands Qwen Code under the keys of a defaults file the box
 	// names itself (QWEN_CODE_SYSTEM_DEFAULTS_PATH), 0.28.4 reading only one.
 	Defaults string `json:"defaults"`
+	// Checkouts is where a launch records the directories of the workspace it found
+	// to be a repository's checkout ([Paths.memoryCheckouts]): a run that starts in
+	// one trusts no directory's hooks (the helper's trustStart).
+	Checkouts string `json:"checkouts"`
 	// MemoryChainMs and MemoryAnswerMs make the helper's bound on its wait for
 	// memory's own agents past the turn, with Qwen Code's own limit on them
 	// ([qwenMemoryChain], [qwenMemoryAnswer]).
@@ -751,6 +766,7 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		Namespace:       sandbox.SkillNamespace,
 		Kept:            paths.QwenRunStart(),
 		Defaults:        paths.QwenSystemDefaults(),
+		Checkouts:       paths.memoryCheckouts(),
 		MemoryChainMs:   qwenMemoryChain.Milliseconds(),
 		MemoryAnswerMs:  qwenMemoryAnswer.Milliseconds(),
 		MemoryExtractMs: qwenMemoryExtract.Milliseconds(),

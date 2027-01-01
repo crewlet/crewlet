@@ -319,7 +319,8 @@ Usage:
                               beside its scheduled backups
   crewlet restore -from PATH  Put a verified backup back onto this node with its
                               engine stopped (-dry-run reports, -force replaces),
-                              or one from its bucket by the address -list prints
+                              or one from its bucket by the address -list prints;
+                              onto a cluster with -serve on its other servers
   crewlet retention <cmd>     What the state log is holding, why it is not
                               shrinking, and the gestures that change it
   crewlet worklet <cmd>       The gestures on Worklet's work items that belong to
@@ -1363,8 +1364,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// starts, because seat claiming waits for per-role MCP children (21 on
 	// the Nimbus example) and the inbound edge would go unserved meanwhile.
 	// Nothing here needs a started engine: /health reports no seats yet and a
-	// webhook in the window is retained (mailboxes exist before claiming; see
-	// Node.Start).
+	// webhook in the window waits in the inbound mailbox, whether anything
+	// reads there yet or not.
 	surface, err := serveAPI(ctx, boot, e, reconciler, cipher, configSurface,
 		chatLive.Hub(), dev, listeners, log)
 	if err != nil {

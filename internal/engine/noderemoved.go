@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -61,9 +62,18 @@ func asksToJoin(b *config.Bootstrap, cfg *jetstream.Config) {
 			log.WarnContext(ctx, "node_removal_unread", "node", id, "error", err.Error(),
 				"detail", "whether somebody removed this node couldn't be read before it joins the others, so it is read once it has")
 		}
-		return nil
+		return nil // What couldn't be read is, once it has joined.
+	}
+	cfg.MayMeet = func(ctx context.Context, conn *nats.Conn) error {
+		if err := refuseWhileRestored(ctx, b, conn); errors.Is(err, ErrRestoreIncomplete) {
+			return err
+		}
+		return nil // What couldn't be asked is, once it has joined.
 	}
 	cfg.MayStay = func(ctx context.Context, js natsjs.JetStream, group jetstream.MetaGroup) error {
+		if err := refuseWhileRestored(ctx, b, js.Conn()); err != nil {
+			return err
+		}
 		removed := removedFrom(ctx, b, js, id)
 		if _, is := errors.AsType[*NodeRemoved](removed); !is {
 			return removed

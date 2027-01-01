@@ -14,6 +14,16 @@
  * at once instead of waiting — leaving a room, hiding the tab, and closing it
  * — because each is a moment where the next flush might never happen.
  *
+ * WHAT THIS TAB HAS READ IS TRUE WHATEVER THE RECORD LOST. A broker put back
+ * from an older copy of its store has lost marks, so where the seat's record
+ * comes back older than it was, each place this tab read beyond it is offered
+ * again ([ReadCursors.follow]). THE READER'S OWN WORD COMES FIRST: a room they
+ * marked unread, here or in another tab, stays where they put it until they
+ * read further in it. ONE CASE THIS TAB CANNOT TELL: a room marked unread in
+ * another tab at a place past the one the record held has its mark moved
+ * forward, as reading moves it, so what was read here and still waits to be
+ * written goes over it.
+ *
  * AND A WRITER IS ONE SEAT'S. What it holds is how far somebody read as one
  * seat, and the flush that writes it is made as whoever the session is when it
  * goes out, under whatever seat the engine resolves them to THEN — so a reader
@@ -116,6 +126,34 @@ export interface ReadCursorOptions {
   delay?: number;
 }
 
+/** What this tab has read of one kind of place, a room or a thread, by its id. */
+interface Reading {
+  /** Read and not yet written: what the next flush carries, but for [rewound]. */
+  pending: Record<string, number>;
+  /**
+   * The furthest point this tab has accepted for each place, written or not.
+   *
+   * SEPARATE FROM `pending`, and not derived from whether a write succeeded:
+   * the advance-only rule is about what the person has READ, which is true the
+   * moment they read it. A map that recorded only what the engine had
+   * acknowledged would re-offer every message again for as long as one flush
+   * was in flight.
+   */
+  highest: Record<string, number>;
+  /**
+   * The places this person has since marked unread, whose mark stands below
+   * `highest` because they put it there, each with what holds it there: every
+   * "Mark unread" pressed here, and [ELSEWHERE]. Nothing read here before is
+   * written while one of them holds. Reading further there takes a place out.
+   */
+  rewound: Map<string, Set<symbol>>;
+}
+
+const nothingRead = (): Reading => ({ pending: {}, highest: {}, rewound: new Map() });
+
+/** Holds a place whose mark was seen to go back, by a press in another tab. */
+const ELSEWHERE = Symbol("marked unread in another tab");
+
 /**
  * The read cursor for however many rooms a tab passes through.
  *
@@ -126,26 +164,16 @@ export interface ReadCursorOptions {
  */
 export class ReadCursors {
   private readonly opts: ReadCursorOptions;
-  /** Read and not yet written. */
-  private pending: Record<string, number> = {};
+  private rooms = nothingRead();
   /**
-   * The furthest point this tab has accepted for each room, written or not.
-   *
-   * SEPARATE FROM `pending`, and not derived from whether a write succeeded:
-   * the advance-only rule is about what the person has READ, which is true the
-   * moment they read it. A map that recorded only what the engine had
-   * acknowledged would re-offer every message again for as long as one flush
-   * was in flight.
+   * The same for a THREAD'S own place, keyed by its root: a thread pane reads
+   * replies the room's cursor does not reach, and the badge on a thread line
+   * is counted against the furthest of the two. One writer for both, so a
+   * reader moving between a room and its thread makes one flush.
    */
-  private highest: Record<string, number> = {};
-  /**
-   * The same two maps for a THREAD'S own place, keyed by its root: a thread
-   * pane reads replies the room's cursor does not reach, and the badge on a
-   * thread line is counted against the furthest of the two. One writer for
-   * both, so a reader moving between a room and its thread makes one flush.
-   */
-  private pendingThreads: Record<string, number> = {};
-  private highestThreads: Record<string, number> = {};
+  private threads = nothingRead();
+  /** The seat's record as [follow] last took it. */
+  private record: ChatReadState | null = null;
   /** Who draws from [threadSeen]: told when a thread's place moves here. */
   private readonly watchers = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | 0 = 0;
@@ -167,11 +195,7 @@ export class ReadCursors {
    * that case, and it is the common one.
    */
   see(channelID: string, packed: number | null): void {
-    if (this.stopped || !channelID || packed === null) return;
-    if (packed <= (this.highest[channelID] ?? 0)) return;
-    this.highest[channelID] = packed;
-    this.pending[channelID] = packed;
-    this.schedule();
+    this.accept(this.rooms, channelID, packed);
   }
 
   /**
@@ -180,12 +204,98 @@ export class ReadCursors {
    * the same flush.
    */
   seeThread(rootID: string, packed: number | null): void {
-    if (this.stopped || !rootID || packed === null) return;
-    if (packed <= (this.highestThreads[rootID] ?? 0)) return;
-    this.highestThreads[rootID] = packed;
-    this.pendingThreads[rootID] = packed;
-    this.schedule();
+    if (!this.accept(this.threads, rootID, packed)) return;
     for (const watcher of this.watchers) watcher();
+  }
+
+  /** Take `packed` as read at `id`, unless this tab had read as far already. */
+  private accept(places: Reading, id: string, packed: number | null): boolean {
+    if (this.stopped || !id || packed === null) return false;
+    if (packed <= (places.highest[id] ?? 0)) return false;
+    places.highest[id] = packed;
+    places.pending[id] = packed;
+    places.rewound.delete(id);
+    this.schedule();
+    return true;
+  }
+
+  /**
+   * This person marks this room read as far as `packed` by a press, written at
+   * once: also over a room they marked unread, which [see] leaves alone where
+   * this tab had read as far before.
+   */
+  mark(channelID: string, packed: number | null): void {
+    if (this.stopped || !channelID || packed === null) return;
+    const { pending, highest, rewound } = this.rooms;
+    highest[channelID] = Math.max(packed, highest[channelID] ?? 0);
+    pending[channelID] = Math.max(packed, pending[channelID] ?? 0);
+    rewound.delete(channelID);
+    this.flushNow();
+  }
+
+  /**
+   * This person is marking this room unread, told before that is sent so that
+   * no flush passes it: nothing read here before is written over the place they
+   * choose, neither what waits for the next flush nor what a flush now under
+   * way puts back.
+   *
+   * RETURNS WHAT TAKES IT BACK, for a press that did not land: the room stands
+   * where it stood, and what was read there is still to be written. It ends
+   * this press's hold alone, so one that landed before it, or was made after
+   * it, still holds.
+   */
+  rewind(channelID: string): () => void {
+    const press = Symbol("marked unread here");
+    holdBack(this.rooms, channelID, press);
+    return () => {
+      const { rewound } = this.rooms;
+      const holds = rewound.get(channelID);
+      if (!holds?.delete(press) || holds.size > 0) return;
+      rewound.delete(channelID);
+      this.schedule();
+    };
+  }
+
+  /**
+   * The seat's `record` as the tab holds it now, and the place in the chat log
+   * it was read at, packed: null where nothing says, as of a push.
+   *
+   * A RECORD OLDER THAN THE LAST, by its revision, comes from an older copy of
+   * the broker's store, and what was read here beyond its marks is offered
+   * again, by the usual flush. Only up to `end`, and not before it is known: a
+   * log that was put back as well gives its later places out a second time, to
+   * messages nobody has read.
+   *
+   * A MARK MOVED BACK IN ONE THAT IS NOT OLDER is "Mark unread" in another tab
+   * ([rewind]), or a copy that has passed the last revision. Taken for the
+   * first: a room left unread is seen, a "Mark unread" undone is not.
+   */
+  follow(record: ChatReadState, end: number | null): void {
+    const last = this.record;
+    const older = (record.revision ?? 0) < (last?.revision ?? 0);
+    if (older && end === null) return;
+    this.record = record;
+    if (this.stopped || !last) return;
+    for (const [places, marks, before] of [
+      [this.rooms, record.cursors, last.cursors],
+      [this.threads, record.thread_cursors, last.thread_cursors],
+    ] as const) {
+      for (const [id, packed] of Object.entries(places.highest)) {
+        const mark = marks?.[id] ?? 0;
+        if (packed <= mark) {
+          // THE RECORD HOLDS IT: a write of it would say nothing.
+          delete places.pending[id];
+          places.rewound.delete(id);
+        } else if (!older) {
+          if (mark < (before?.[id] ?? 0)) holdBack(places, id, ELSEWHERE);
+        } else if (end !== null && packed <= end) {
+          places.pending[id] = packed;
+        } else {
+          delete places.pending[id];
+        }
+      }
+    }
+    this.schedule();
   }
 
   /**
@@ -194,7 +304,7 @@ export class ReadCursors {
    * learns of it only at the next flush. Read with [watch].
    */
   threadSeen(rootID: string): number {
-    return this.highestThreads[rootID] ?? 0;
+    return this.threads.highest[rootID] ?? 0;
   }
 
   /** Be told when [threadSeen] moves; returns the way to stop. */
@@ -234,9 +344,7 @@ export class ReadCursors {
   resume(): void {
     if (this.forgotten) return;
     this.stopped = false;
-    if (Object.keys(this.pending).length + Object.keys(this.pendingThreads).length > 0) {
-      this.schedule();
-    }
+    this.schedule();
   }
 
   /**
@@ -261,19 +369,23 @@ export class ReadCursors {
   forget(): void {
     this.forgotten = true;
     this.stop();
-    this.pending = {};
-    this.highest = {};
-    this.pendingThreads = {};
-    this.highestThreads = {};
+    this.rooms = nothingRead();
+    this.threads = nothingRead();
+    this.record = null;
   }
 
+  /** Time a flush for what is due, where something is, none is timed and this writer runs. */
   private schedule(): void {
     // A TRAILING EDGE, AND ONLY ONE TIMER. Re-arming on every message would
     // make a person who reads continuously never flush at all, which is the
     // opposite failure and the harder one to notice: the cursor would move
     // only when they stopped.
-    if (this.timer) return;
+    if (this.stopped || this.timer || !this.owes()) return;
     this.arm(this.opts.delay ?? READ_FLUSH_MS);
+  }
+
+  private owes(): boolean {
+    return !isEmpty(due(this.rooms)) || !isEmpty(due(this.threads));
   }
 
   /** The one timer, for a flush `ms` from now, in place of any armed. */
@@ -291,11 +403,9 @@ export class ReadCursors {
   }
 
   private async write(): Promise<void> {
-    const cursors = this.pending;
-    const threads = this.pendingThreads;
-    if (Object.keys(cursors).length === 0 && Object.keys(threads).length === 0) return;
-    this.pending = {};
-    this.pendingThreads = {};
+    if (!this.owes()) return;
+    const cursors = take(this.rooms);
+    const threads = take(this.threads);
     try {
       await this.opts.flush(cursors, threads);
     } catch (err) {
@@ -306,12 +416,8 @@ export class ReadCursors {
       // backwards on the way in. And never for a seat that has since gone
       // ([forget]): the next flush would be somebody else's.
       if (this.forgotten) return;
-      for (const [id, packed] of Object.entries(cursors)) {
-        if (packed > (this.pending[id] ?? 0)) this.pending[id] = packed;
-      }
-      for (const [id, packed] of Object.entries(threads)) {
-        if (packed > (this.pendingThreads[id] ?? 0)) this.pendingThreads[id] = packed;
-      }
+      putBack(this.rooms, cursors);
+      putBack(this.threads, threads);
       if (this.stopped) return;
       // ON THE ENGINE'S WAIT where it named one, reading meanwhile riding it:
       // the interval would ask a draining node again in half its thirty seconds.
@@ -319,6 +425,31 @@ export class ReadCursors {
       if (after === undefined) this.schedule();
       else this.arm(after);
     }
+  }
+}
+
+const isEmpty = (marks: Record<string, number>): boolean => Object.keys(marks).length === 0;
+
+/** Leave a place where the reader put it back to, below what was read here. */
+function holdBack({ rewound }: Reading, id: string, by: symbol): void {
+  rewound.set(id, (rewound.get(id) ?? new Set()).add(by));
+}
+
+/** What waits and is not held back where the reader marked it unread. */
+function due({ pending, rewound }: Reading): Record<string, number> {
+  return Object.fromEntries(Object.entries(pending).filter(([id]) => !rewound.has(id)));
+}
+
+/** Take what is [due] out of what waits, for a flush to carry. */
+function take(places: Reading): Record<string, number> {
+  const carried = due(places);
+  for (const id of Object.keys(carried)) delete places.pending[id];
+  return carried;
+}
+
+function putBack({ pending }: Reading, carried: Record<string, number>): void {
+  for (const [id, packed] of Object.entries(carried)) {
+    pending[id] = Math.max(packed, pending[id] ?? 0);
   }
 }
 

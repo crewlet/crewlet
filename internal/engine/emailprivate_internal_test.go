@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
@@ -518,7 +517,6 @@ func TestASignUpsEmailOwesNoAnswer(t *testing.T) {
 // day old less a minute; or take a failed reading for none.
 func TestASystemsAttackIsHeldAndTold(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	turns := collectorTurns{over: make(chan struct{}), next: make(chan struct{})}
 	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(9)+
 		"  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n"),

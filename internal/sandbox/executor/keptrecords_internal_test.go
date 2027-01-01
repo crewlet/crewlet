@@ -41,6 +41,8 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memoryStoreRead":        Paths.memoryStoreRead,
 	"memoryStated":           func(p Paths) string { return p.memoryStated("x") },
 	"memoryCheckouts":        Paths.memoryCheckouts,
+	"qwenAskedHome":          Paths.qwenAskedHome,
+	"qwenPointSettings":      Paths.qwenPointSettings,
 	"claudeMemoryDir":        Paths.claudeMemoryDir,
 	"memorySaves":            Paths.memorySaves,
 	"memorySavesDir":         Paths.memorySavesDir,

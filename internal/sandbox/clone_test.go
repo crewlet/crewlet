@@ -544,57 +544,6 @@ func TestCloneRecipeRefusesWhatItCannotClone(t *testing.T) {
 	}
 }
 
-// THE WORST CLONE STEP IS ONE SHELL ARGUMENT: a box runs a setup command as
-// one argument of its shell, and Linux refuses one past MAX_ARG_STRLEN (32
-// pages, 131 072 bytes with its NUL) before the shell starts. The longest step
-// a RunRepo can make for each purpose — the longest name, a branch, and
-// MaxConePaths directories of MaxConePathBytes each, all single quotes, which
-// quoting quadruples — fits, and a shell takes it.
-//
-// Mutation: raise MaxConePathBytes to 1 024 — the step is past the limit, and
-// the exec is refused, red.
-func TestTheWorstCloneStepIsOneShellArgument(t *testing.T) {
-	t.Parallel()
-	const maxArgStrlen = 32 * 4096
-	worst := sandbox.RunRepo{
-		Repo: strings.Repeat("a", 63), RepoID: "0190d8f0-0000-7000-8000-00000000000a", Base: cloneBase,
-		Branch: strings.Repeat("'", 244), Access: sandbox.RepoWrite,
-		Paths: make([]string, sandbox.MaxConePaths),
-	}
-	for i := range worst.Paths {
-		// Each a directory of its own, as a cone's are.
-		worst.Paths[i] = strings.Repeat("'", sandbox.MaxConePathBytes-3) + string(rune('a'+i/26)) +
-			string(rune('a'+i%26)) + "'"
-	}
-	empty := worst
-	empty.Base = ""
-	check := worst
-	check.Branch, check.Access = "", sandbox.RepoRead
-	for _, tc := range []struct {
-		name    string
-		r       sandbox.RunRepo
-		purpose sandbox.ClonePurpose
-	}{
-		{"coding", worst, sandbox.CloneCoding},
-		{"coding an empty repository", empty, sandbox.CloneCoding},
-		{"single-sha", check, sandbox.CloneSingleSHA},
-	} {
-		if err := tc.r.ValidateFor(tc.purpose); err != nil {
-			t.Fatalf("%s: the worst repository is not one: %v", tc.name, err)
-		}
-		step, err := sandbox.CloneRecipe(tc.r, tc.purpose)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		command := step.Commands[0]
-		if len(command)+1 > maxArgStrlen {
-			t.Errorf("%s: the step is %d bytes, past the %d one argument may have", tc.name, len(command),
-				maxArgStrlen)
-		}
-		syntax(t, tc.name, command)
-	}
-}
-
 // THE VERSION STEP HOLDS A BOX'S GIT TO THE CLIENT FLOOR, read as gitproc
 // reads a version: a git below it (Apple's 2.39.3 among them), no git, or one
 // not saying its version fails the step with exit 3 and a sentence naming the

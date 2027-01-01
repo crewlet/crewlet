@@ -388,9 +388,14 @@ func TestANodeIsSizedAsIfItsOwnBackupsWereFree(t *testing.T) {
 		b, backups := node(t)
 		file(t, 1, backups, "node-0", taken, "store.db")
 		file(t, tib, b.Stream.StoreDir, "jetstream", "1.blk")
-		if got := brokerLimit(t.Context(), b); got < tib/4*3 {
+		stores := brokerLimit(t.Context(), b)
+		if stores < tib/4*3 {
 			t.Errorf("a broker storing a tebibyte beside a backup is given %d bytes, want room for it "+
-				"as nats-server gives itself", got)
+				"as nats-server gives itself", stores)
+		}
+		file(t, tib, b.Stream.StoreDir, "crewlet.db")
+		if got := brokerLimit(t.Context(), b); got >= stores+tib/4*3/2 {
+			t.Errorf("with a tebibyte of the node's database in its directory the broker is given %d bytes, want no more for that than %d", got, stores)
 		}
 	})
 }

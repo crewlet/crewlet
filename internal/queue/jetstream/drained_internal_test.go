@@ -31,7 +31,7 @@ func TestAReadEndedAtItsBytesIsFull(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			q := newQueue(t)
-			seat := seatMailOn(t, q)
+			seat := largeMailOn(t, q)
 			for n := range 3 {
 				if err := q.Publish(t.Context(), seat.topic, sized(n+1, 3)); err != nil {
 					t.Fatalf("Publish: %v", err)
@@ -74,7 +74,7 @@ func TestAReadEndedAtItsBytesIsFull(t *testing.T) {
 func TestARedeliveryIsNeverTurnedAwayForItsSize(t *testing.T) {
 	t.Parallel()
 	q := newQueue(t)
-	seat := seatMailOn(t, q)
+	seat := largeMailOn(t, q)
 	for _, e := range []*events.Event{sized(1, 5), sized(2, 7), sized(3, 2), ev(4)} {
 		if err := q.Publish(t.Context(), seat.topic, e); err != nil {
 			t.Fatalf("Publish: %v", err)
@@ -138,7 +138,7 @@ func ranInOrder(t *testing.T, q *Queue, topic, group string, want ...int) map[in
 func TestAFullDrainEndsItsWindow(t *testing.T) {
 	t.Parallel()
 	q := newQueueWith(t, Config{clock: &queuetest.Clock{}})
-	seat := seatMailOn(t, q)
+	seat := largeMailOn(t, q)
 	for n := range 2 {
 		if err := q.Publish(t.Context(), seat.topic, sized(n+1, 5)); err != nil {
 			t.Fatalf("Publish: %v", err)
@@ -176,8 +176,8 @@ func TestLaneMailThatCannotJoinStaysAtTheBroker(t *testing.T) {
 			t.Fatalf("Publish: %v", err)
 		}
 	}
-	person := func(n, mib int) *events.Event {
-		e := sized(n, mib)
+	person := func(n int) *events.Event {
+		e := sized(n, 1)
 		queue.Prioritize(e)
 		return e
 	}
@@ -189,9 +189,13 @@ func TestLaneMailThatCannotJoinStaysAtTheBroker(t *testing.T) {
 		}
 		return int(info.NumPending)
 	}
+	// SEVEN OF A MEBIBYTE and what frames them leave no room for an eighth.
 	publish(ev(1))
-	publish(sized(2, 5))
-	waitUntil(t, "the topic to count both, for one drain to hold them", func() bool { return unread(seat.topic) == 2 })
+	held := []int{2, 3, 4, 5, 6, 7, 8}
+	for _, n := range held {
+		publish(sized(n, 1))
+	}
+	waitUntil(t, "the topic to count them all, for one drain to hold them", func() bool { return unread(seat.topic) == 8 })
 	turns, goOn := make(chan []int, 4), make(chan struct{})
 	t.Cleanup(sync.OnceFunc(func() { close(goOn) }))
 	if err := q.SubscribeBatch(t.Context(), seat.topic, seat.group, func(ctx context.Context, evs []*events.Event) queue.Result {
@@ -225,16 +229,16 @@ func TestLaneMailThatCannotJoinStaysAtTheBroker(t *testing.T) {
 		}
 	}
 	next(1)
-	publish(person(3, 4))
-	publish(person(4, 3))
+	publish(person(9))
+	publish(person(10))
 	waitUntil(t, "the lane to count both", func() bool { return unread(queue.LaneOf(seat.topic)) == 2 })
 	goOn <- struct{}{}
-	next(2)
+	next(held...)
 	if got := unread(queue.LaneOf(seat.topic)); got != 1 {
 		t.Errorf("the broker still holds %d of the person's two messages, want 1", got)
 	}
 	goOn <- struct{}{}
-	next(3, 4)
+	next(9, 10)
 }
 
 // A FAILED BATCH KEEPS ITS ROOM, whichever of it and a newer message comes first: the
@@ -291,6 +295,53 @@ func TestAFailedBatchIsNotSplitByNewerMail(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A FAILED TURN IS TAKEN AS ONE, FIRST, ahead of an older message its drain holds too: where a
+// turn holds two, the older one waits, and doesn't part the two that failed together.
+//
+// Mutation: name no wait of a delivery's ([delivery.failedWith]), and the older one goes first.
+func TestAFailedTurnGoesAheadOfAnOlderMessage(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		inbox := &clockedBox{t: t, name: "inbox"}
+		a := spacingAttachment(t, inbox)
+		a.lane = &clockedBox{t: t, name: "lane"}
+		given := func(label string, seq, nth uint64, at int) *answeredMsg {
+			msg := conversationMsg(t, label, "one", seq, at, false)
+			msg.md.NumDelivered, msg.md.Consumer = nth, "inbox"
+			return msg
+		}
+		var failed []delivery
+		for i, label := range []string{"first", "second"} {
+			d, _ := a.toDelivery(given(label, uint64(i+1), 1, i+1))
+			failed = append(failed, d)
+		}
+		a.nakPartition(t.Context(), "one", failed, false)
+		a.sendSpaced()
+		due := a.waits["one"].due
+		inbox.out = []dueAgain{{due, given("older", 9, 1, 0)}, {due, given("first", 1, 2, 1)}, {due, given("second", 2, 2, 2)}}
+		time.Sleep(time.Until(due))
+		drain := a.drain(t.Context(), queue.DefaultBatchOptions())
+		if len(drain) != 3 {
+			t.Fatalf("the drain holds %d messages, want all three", len(drain))
+		}
+		left := queue.NewDispatch(drain, func(*events.Event) string { return "one" }, a.mailbag(),
+			func(evs []*events.Event) bool { return len(evs) <= 2 }, &a.tried)
+		_, later := left.Gather(nil, queue.DefaultBatchOptions().EffectiveMaxBatch())
+		labels := func(of []delivery) (out []string) {
+			for _, d := range of {
+				out = append(out, d.ev.Type)
+			}
+			return out
+		}
+		if got, want := labels(left.Rest()), []string{"first", "second"}; !slices.Equal(got, want) {
+			t.Errorf("the turn holds %v, want %v", got, want)
+		}
+		if got, want := labels(later), []string{"older"}; !slices.Equal(got, want) {
+			t.Errorf("what waits is %v, want %v", got, want)
+		}
+	})
 }
 
 // largeMsg is [conversationMsg] of one conversation with a text of mib MiB.

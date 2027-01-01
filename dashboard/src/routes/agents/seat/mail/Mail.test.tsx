@@ -379,6 +379,25 @@ describe("one conversation", () => {
     expect(mail.of("email_messages").at(-1)!.params).toEqual({ agent: "maya", thread: id(1) });
   });
 
+  // Mutation: draw it only where it was encrypted, or on an email that still waits.
+  test("one that left says whether it was encrypted, and that it went in the clear", async () => {
+    await opened([
+      sent({ id: id(4), encryption: "none" }),
+      sent({ id: id(3), encryption: "to_relay" }),
+      sent({ id: id(2), encryption: "to_server" }),
+      sent({ state: "waiting" }),
+    ]);
+    await choose(/Invoice 2231/);
+    await waitFor(() => expect(emails()).toHaveLength(4));
+    const said = emails().map((e) => e.querySelector(":scope > .t-caption")?.textContent?.trim());
+    expect(said).toEqual([
+      undefined,
+      "It was encrypted on its way to the other mail server.",
+      "It was encrypted on its way to your relay. Nobody here sees how it went on.",
+      "It went in the clear: the other mail server offered no encryption that worked.",
+    ]);
+  });
+
   // WHOEVER WRITES A NAME WRITES NO WORD OF THE PAGE'S. In a sentence of ours a name that closes its
   // quotation marks goes on as that sentence. Mutation: put it into one, or leave the line out that
   // says what a name is worth.
@@ -627,12 +646,16 @@ describe("one conversation", () => {
     const list = { email_messages: page([]) };
     await opened([old], { hash: `${MAIL_AT}&email=${id(77)}`, over: list });
     expect(await screen.findByRole("heading", { name: "An old one" })).toBeTruthy();
-    cleanup();
-    await opened([], {
-      hash: `${MAIL_AT}&email=${id(78)}`,
-      over: { ...list, email_message: () => Promise.reject(new QueryError("not_found")) },
-    });
-    expect(await screen.findByText("It is not there any more")).toBeTruthy();
+    for (const viewer of [ADMIN_VIEWER, reader("jane")]) {
+      cleanup();
+      await opened([], {
+        viewer,
+        hash: `${MAIL_AT}&email=${id(78)}`,
+        over: { ...list, email_message: () => Promise.reject(new QueryError("not_found")) },
+      });
+      expect(await screen.findByText("It is not there any more")).toBeTruthy();
+      expect(screen.getByText(/, or it is none of Maya's\.$/)).toBeTruthy();
+    }
     for (const [row, said, at] of [
       [refused({ id: id(79), agent: "bo", subject: "To Bo" }), "It is an email of Bo Lee's", "bo"],
       [email({ id: id(80), subject: "The second" }), "It is part of a conversation", "maya"],

@@ -1,6 +1,7 @@
 package mailread
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -236,8 +237,9 @@ func isBelow(value []token) bool {
 // color is a color by its parts from 0 to 1, a how much of what is behind it it covers.
 type color struct {
 	r, g, b, a float64
-	ink        bool // whether it is that of the letters, whichever they have
-	any        bool // whether it is one that this package can't work out
+	ink        bool  // whether it is that of the letters, whichever they have
+	any        bool  // whether it is one that this package can't work out
+	name       uint8 // which of [slideColors] an office file calls it, or 0. A string would make each color of a page larger
 }
 
 var white, black = color{r: 1, g: 1, b: 1, a: 1}, color{a: 1}
@@ -245,28 +247,46 @@ var white, black = color{r: 1, g: 1, b: 1, a: 1}, color{a: 1}
 // over is how c looks on what is behind it.
 func (c color) over(behind color) color {
 	mix := func(front, back float64) float64 { return front*c.a + back*(1-c.a) }
-	return color{mix(c.r, behind.r), mix(c.g, behind.g), mix(c.b, behind.b), 1, false, c.any || behind.any && c.a < 1}
+	return color{r: mix(c.r, behind.r), g: mix(c.g, behind.g), b: mix(c.b, behind.b), a: 1, any: c.any || behind.any && c.a < 1}
+}
+
+// on is what a fill looks like on what is behind it, which is not known where nobody has said it.
+func (c *color) on(behind *color) *color {
+	if c.a > 1-faint {
+		return c
+	}
+	return new(c.over(*cmp.Or(behind, &pattern)))
 }
 
 // contrast is how much two colors differ, from 1 for one and the same to 21 for black and
-// white, by the rule of WCAG 2 for the text of a page. One that is not known differs from
-// every other.
+// white, by the rule of WCAG 2 for the text of a page, which asks how light they are. Two that are
+// as light as each other are told apart where one is redder, as red words in a blue box are, and
+// so that is asked by the same rule. Where they differ in their blue alone, as yellow does from
+// white, people see that there is a letter but hardly which. A color that is not known differs
+// from every other.
 func contrast(a, b color) float64 {
 	if a.any || b.any {
 		return 21
 	}
-	light := func(c color) float64 {
-		linear := func(v float64) float64 {
-			if v <= 0.04045 {
-				return v / 12.92
-			}
-			return math.Pow((v+0.055)/1.055, 2.4)
+	linear := func(v float64) float64 {
+		if v <= 0.04045 {
+			return v / 12.92
 		}
-		return 0.2126*linear(c.r) + 0.7152*linear(c.g) + 0.0722*linear(c.b)
+		return math.Pow((v+0.055)/1.055, 2.4)
 	}
-	la, lb := light(a), light(b)
-	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+	// What the eye gets of a color, all in all and as red against green: by its cells for long
+	// waves and for middle ones, in the numbers of Hunt, Pointer and Estevez.
+	seen := func(c color) (light, red float64) {
+		r, g, b := linear(c.r), linear(c.g), linear(c.b)
+		return 0.2126*r + 0.7152*g + 0.0722*b + 0.05, (0.3140*r + 0.6395*g + 0.0465*b + 0.05) / (0.1554*r + 0.7579*g + 0.0867*b + 0.05)
+	}
+	lightA, redA := seen(a)
+	lightB, redB := seen(b)
+	return max(lightA/lightB, lightB/lightA, redA/redB, redB/redA)
 }
+
+// isSeenOn is whether letters in the color c can be told from what is behind them.
+func (c color) isSeenOn(behind color) bool { return contrast(c.over(behind), behind) >= noContrast }
 
 // newColors are the functions that give a color in another way than by red, green and blue
 // or by its hue.

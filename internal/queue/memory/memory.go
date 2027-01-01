@@ -146,6 +146,10 @@ type Broker struct {
 	servers   []*serveSub
 	listeners []*listenSub
 
+	// unread is the letters of each mailbox that no group reads yet, oldest
+	// first, for the first one that does ([Broker.ensureLocked]).
+	unread map[string][]unread
+
 	// deadLetters is every dead-letter subject's entries, oldest first —
 	// a subscription's retired events and what a reader kept
 	// ([Queue.KeepDeadLetter]) alike, as one stream holds both on the
@@ -200,6 +204,7 @@ func NewBroker() *Broker {
 	close(idle)
 	return &Broker{
 		subs:        map[subKey]*subscription{},
+		unread:      map[string][]unread{},
 		deadLetters: map[string][]letter{},
 		keptIDs:     map[keptID]time.Time{},
 		repeatIDs:   map[uuid.UUID]struct{}{},
@@ -328,10 +333,21 @@ type subscription struct {
 type arrival struct {
 	nth   uint64
 	bytes int
+	// failed is the failed turn that sent it back last, by lastBatch's count, and zero
+	// for one that something else did or nothing.
+	failed uint64
 }
 
 // bytesOf is what ev, which s holds, encodes to. Read under the broker's lock.
 func (s *subscription) bytesOf(ev *events.Event) int { return s.arrived[ev].bytes }
+
+// sentBackLocked records the failed turn that sent ev back, zero for none.
+func (s *subscription) sentBackLocked(ev *events.Event, failed uint64) {
+	if a, ok := s.arrived[ev]; ok {
+		a.failed = failed
+		s.arrived[ev] = a
+	}
+}
 
 func (s *subscription) membersOf(client *Queue) []*consumer {
 	var out []*consumer
@@ -678,10 +694,8 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	// must never be wrong in. Measured on the wire bytes rather than on any
 	// input length, for the reason queue.ErrTooLarge gives — what a body
 	// costs encoded is a property of its bytes.
-	if !queue.EventFits(wire) {
-		return fmt.Errorf("memory: publish %s: %d bytes exceeds the %d-byte limit less the %d "+
-			"an event is framed in: %w", topic, len(wire), queue.MaxPayloadBytes, queue.EventFraming,
-			queue.ErrTooLarge)
+	if err := queue.EventFits(topic, wire); err != nil {
+		return fmt.Errorf("memory: publish %s: %w", ev.Type, err)
 	}
 
 	var received events.Event
@@ -712,7 +726,7 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	q.broker.recordHistoryLocked(&received)
 	// A DEAD-LETTER SUBJECT KEEPS WHAT IS PUBLISHED TO IT, subscription or
 	// none: on the broker this twin stands for it is a stream kept by age
-	// rather than by interest, so a publish there is retained, and DeadLettersOn
+	// rather than for a group, so a publish there is retained, and DeadLettersOn
 	// lists it — with no header, since a publish carries none, and the event's
 	// bytes its body. Dropped here, as every unsubscribed publish is, the twin
 	// certified a dead letter that vanished where the broker keeps it.
@@ -726,12 +740,19 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	var targets []*subscription
 	for _, sub := range q.broker.subs {
 		if sub.topic == topic {
-			copied := decodeWire(wire, &received)
-			sub.lastArrival++
-			sub.arrived[copied] = arrival{nth: sub.lastArrival, bytes: len(wire)}
-			sub.mail = append(sub.mail, copied)
+			sub.arrive(decodeWire(wire, &received), len(wire))
 			targets = append(targets, sub)
 		}
+	}
+	mailbox := topics.IsMailbox(topic)
+	if mailbox && len(targets) == 0 {
+		q.broker.unread[topic] = append(q.broker.unread[topic],
+			unread{ev: decodeWire(wire, &received), bytes: len(wire)})
+	}
+	var hearing []*listenSub
+	heard := topics.HeardPrefix + queue.SubjectFor(topic, &received)
+	if mailbox {
+		hearing = q.broker.listeningLocked(heard)
 	}
 	listeners := slices.Clone(q.listeners)
 	fed := q.broker.feedStreamsLocked(topic, wire, &received)
@@ -750,13 +771,10 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	for _, sub := range fed {
 		q.broker.drainStream(sub)
 	}
+	hand(hearing, heard, nil)
 
 	if len(targets) == 0 {
-		// No durable subscription exists, so there is nothing to retain
-		// the event — a real broker drops it too. EnsureSubscription
-		// exists precisely so a seat's mail never depends on someone
-		// being attached at the time.
-		log.DebugContext(ctx, "event_unsubscribed", "topic", topic, "event_type", ev.Type)
+		log.DebugContext(ctx, "event_unsubscribed", "topic", topic, "event_type", ev.Type, "waits", mailbox)
 		return nil
 	}
 	// Sorted so a multi-group topic drains in a stable order; map
@@ -876,21 +894,58 @@ func (q *Queue) attach(topic, group string, c *consumer) (*subscription, error) 
 	// un-quiesce it. A real broker quiesces per attachment, so the twin
 	// would have been the only one to strand the seat.
 	delete(q.quiescing, key)
-	sub := q.broker.ensureLocked(topic, group)
+	sub, err := q.broker.ensureLocked(topic, group)
+	if err != nil {
+		return nil, err
+	}
 	c.client, c.key = q, key
 	sub.members = append(sub.members, c)
 	return sub, nil
 }
 
-func (b *Broker) ensureLocked(topic, group string) *subscription {
+// unread is one letter that waits for its mailbox's first group.
+type unread struct {
+	ev    *events.Event
+	bytes int
+}
+
+// arrive puts one event at the end of the subscription's mail.
+func (s *subscription) arrive(ev *events.Event, size int) {
+	s.lastArrival++
+	s.arrived[ev] = arrival{nth: s.lastArrival, bytes: size}
+	s.mail = append(s.mail, ev)
+}
+
+// readerLocked is the group that reads the mailbox topic, and false where none does.
+func (b *Broker) readerLocked(topic string) (string, bool) {
+	for key := range b.subs {
+		if key.topic == topic {
+			return key.group, true
+		}
+	}
+	return "", false
+}
+
+// ensureLocked is the subscription of (topic, group), made with the letters that wait
+// for one where there was none. A mailbox's second group is refused, as its stream does.
+func (b *Broker) ensureLocked(topic, group string) (*subscription, error) {
 	key := subKey{topic, group}
 	if sub, ok := b.subs[key]; ok {
-		return sub
+		return sub, nil
+	}
+	if topics.IsMailbox(topic) {
+		if _, read := b.readerLocked(topic); read {
+			return nil, queue.SecondGroup(topic, group)
+		}
 	}
 	sub := &subscription{topic: topic, group: group, redeliveries: map[uuid.UUID]int{},
 		failed: map[uuid.UUID]struct{}{}, arrived: map[*events.Event]arrival{}}
 	b.subs[key] = sub
-	return sub
+	for _, letter := range b.unread[topic] {
+		sub.arrive(letter.ev, letter.bytes)
+	}
+	delete(b.unread, topic)
+	return sub, nil
 }
 
 // notStartedLocked reports whether this client is down, for the verbs that
@@ -1011,9 +1066,12 @@ func (q *Queue) EnsureSubscription(_ context.Context, topic, group string) (bool
 		// because nothing was created.
 		return false, nil
 	}
-	q.subscriptionCreates.Add(1)
-	q.broker.ensureLocked(topic, group)
+	_, err := q.broker.ensureLocked(topic, group)
 	q.broker.mu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	q.subscriptionCreates.Add(1)
 
 	log.Info("subscription_created", "topic", topic, "group", group)
 	return true, nil
@@ -1065,12 +1123,21 @@ func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bo
 		return false, ErrBrokerDown
 	}
 	sub, ok := q.broker.subs[key]
-	if !ok {
-		q.broker.mu.Unlock()
-		return false, nil
+	if !ok && topics.IsMailbox(topic) {
+		if reader, read := q.broker.readerLocked(topic); read {
+			q.broker.mu.Unlock()
+			return false, queue.AnothersMailbox(topic, group, reader)
+		}
 	}
+	var discarded []*events.Event
+	for _, letter := range q.broker.unread[topic] {
+		discarded = append(discarded, letter.ev)
+	}
+	delete(q.broker.unread, topic)
 	delete(q.broker.subs, key)
-	discarded := slices.Clone(sub.mail)
+	if ok {
+		discarded = append(discarded, sub.mail...)
+	}
 	q.broker.mu.Unlock()
 
 	// One line per discarded event, and deliberately after the unlock:
@@ -1080,14 +1147,44 @@ func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bo
 		log.InfoContext(ctx, "event_discarded", "topic", topic, "group", group,
 			"event_type", ev.Type, "reason", "subscription_deleted")
 	}
-	log.InfoContext(ctx, "subscription_deleted", "topic", topic, "group", group)
-	return true, nil
+	if ok {
+		log.InfoContext(ctx, "subscription_deleted", "topic", topic, "group", group)
+	}
+	return ok, nil
 }
 
 // ErrNoPattern refuses a listing that names no topic pattern. Reading an empty
 // pattern as "everything" would turn a caller's missing argument into the
 // widest possible answer; ">" is how a caller asks for everything.
 var ErrNoPattern = errors.New("memory: a subscription listing needs a topic pattern; pass \">\" for every subscription")
+
+// ListMail reports every mailbox topic that holds a letter, read by a group or not.
+func (q *Queue) ListMail(_ context.Context, topicPattern string) ([]string, error) {
+	if topicPattern == "" {
+		return nil, ErrNoPattern
+	}
+	q.broker.mu.Lock()
+	defer q.broker.mu.Unlock()
+	if q.notStartedLocked() {
+		return nil, ErrNotStarted
+	}
+	if q.broker.down {
+		return nil, ErrBrokerDown
+	}
+	holding := map[string]bool{}
+	for topic := range q.broker.unread {
+		holding[topic] = true
+	}
+	for key, sub := range q.broker.subs {
+		// THE UNACKNOWLEDGED TOO, which the broker still stores.
+		if topics.IsMailbox(key.topic) && len(sub.arrived) > 0 {
+			holding[key.topic] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(holding)), func(topic string) bool {
+		return !topics.Match(topicPattern, topic)
+	}), nil
+}
 
 // ListSubscriptions reports every durable subscription on this broker whose
 // topic matches topicPattern.
@@ -1143,6 +1240,9 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 	_ ...queue.StreamOption) (queue.Unsubscribe, error) {
 	if h == nil {
 		return nil, ErrNilHandler
+	}
+	if err := queue.StreamPattern(pattern); err != nil {
+		return nil, err
 	}
 	sub := &streamSub{owner: q, pattern: pattern, handler: h, ctx: context.WithoutCancel(ctx)}
 	q.broker.mu.Lock()
