@@ -1113,7 +1113,7 @@ func TestAServerServesAgainByWhatStandsThere(t *testing.T) {
 		"one that waited for one":      {mark: &restoreSays{From: onAnotherServer}, left: &restoreSays{From: onAnotherServer}, without: true},
 		"one that is done":             {note: &restoreSays{Restore: "this"}, was: "this", done: true, starts: true},
 		"a power cut as it was":        {mark: &restoreSays{Restore: "this", From: onAnotherServer}, note: &restoreSays{Restore: "this"}, was: "this", done: true, starts: true},
-		"the next one's mark is there": {mark: &restoreSays{Restore: "next", From: onAnotherServer}, note: &restoreSays{Restore: "this"}, was: "next", noted: true, left: &restoreSays{Restore: "next", From: onAnotherServer}, says: "next"},
+		"the next one's mark is there": {mark: &restoreSays{Restore: "next", From: onAnotherServer}, note: &restoreSays{Restore: "this"}, was: "next", noted: true, left: &restoreSays{Restore: "next", From: onAnotherServer}, says: "of restore next, from " + onAnotherServer},
 		"an engine ran since":          {note: &restoreSays{Restore: "this", Ran: true}, left: &restoreSays{From: onAnotherServer}, without: true},
 		"it was stopped inside":        {mark: &restoreSays{Restore: "this", From: onAnotherServer}, was: "this", left: &restoreSays{Restore: "this", From: onAnotherServer}},
 		"before it was a cluster's":    {mark: &restoreSays{From: "/backup"}, left: &restoreSays{From: "/backup"}},
