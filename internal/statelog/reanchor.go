@@ -2070,9 +2070,9 @@ func (in ReanchorInputs) beginningElsewhere() error {
 	if len(nodes) > 1 {
 		their, they = "their", "one of them"
 	}
-	return refuseReanchor("%s lost its first records (%d to %d), and %s had read more of them than this node. Going on here gives up "+
-		"what only %s rows hold. If %s can still come back, start it first and ask again", in.Stream, gone.From, gone.To,
-		words.And(nodes), their, they)
+	return in.evictedBefore(refuseReanchor("%s lost its first records (%d to %d), and %s had read more of them than this node. Going "+
+		"on here gives up what only %s rows hold. If %s can still come back, start it first and ask again", in.Stream, gone.From,
+		gone.To, words.And(nodes), their, they), nodes...)
 }
 
 // andAlso is refusal and also in one, each of which may be nil: the same flag accepts both.
