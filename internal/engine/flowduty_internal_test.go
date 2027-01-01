@@ -62,16 +62,15 @@ func TestTheFlowDutyIsHeldWhereThePostureIsLive(t *testing.T) {
 	}
 }
 
-// A LONE NODE HOLDS THE DUTY WHENEVER ITS POSTURE IS LIVE, with no lease to
-// take: the single-node company's API and tracker are one node.
-func TestALoneNodeHoldsTheFlowDutyWhileLive(t *testing.T) {
+// WITHOUT A COORDINATION STORE THE DUTY IS HELD WHENEVER THE NODE'S POSTURE IS LIVE, with no lease to take.
+func TestWithoutACoordinationStoreTheFlowDutyIsHeldWhileLive(t *testing.T) {
 	t.Parallel()
-	lone := (&Engine{}).liveDuty(flowDutyName, flowDutyTTL)
-	if held, err := lone.holds(t.Context(), true); err != nil || !held {
-		t.Fatalf("a lone live node held the duty %v (%v)", held, err)
+	alone := (&Engine{}).liveDuty(flowDutyName, flowDutyTTL)
+	if held, err := alone.holds(t.Context(), true); err != nil || !held {
+		t.Fatalf("a live node held the duty %v (%v)", held, err)
 	}
-	if held, err := lone.holds(t.Context(), false); err != nil || held {
-		t.Fatalf("a lone node that is not live held the duty %v (%v)", held, err)
+	if held, err := alone.holds(t.Context(), false); err != nil || held {
+		t.Fatalf("a node that is not live held the duty %v (%v)", held, err)
 	}
 }
 

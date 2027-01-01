@@ -32,13 +32,9 @@ func (b *Bootstrap) normalize() error {
 	}
 	// An empty type is how a file says "unset" (or a ${VAR} resolved to nothing):
 	// set it to the default here once, since readers disagreed (the topology rule
-	// took empty as CLUSTERED, the engine as embedded).
-	defaults := DefaultBootstrap()
+	// took empty as an external broker, the engine as embedded).
 	if b.Stream.Type == "" {
-		b.Stream.Type = defaults.Stream.Type
-	}
-	if b.Coordination.Type == "" {
-		b.Coordination.Type = defaults.Coordination.Type
+		b.Stream.Type = DefaultBootstrap().Stream.Type
 	}
 	return p.err()
 }

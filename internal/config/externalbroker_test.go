@@ -50,7 +50,6 @@ func TestAnExternalBrokerNeedsACredential(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			b := config.RunnableBootstrap()
-			b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 			b.Stream = config.Stream{Type: config.StreamNATS, URL: plain}
 			tc.stream(&b.Stream)
 			err := b.Validate()

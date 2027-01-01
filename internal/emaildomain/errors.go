@@ -31,6 +31,16 @@ var (
 	// ErrInvalid reports a write or a query whose input the domain refuses, naming the
 	// field and what to change.
 	ErrInvalid = errors.New("emaildomain: invalid")
+
+	// ErrNoKeys reports a company that lacks a key for email: nobody has made one yet, or it was
+	// lost. Which of the two it is the book says ([Log.read]).
+	ErrNoKeys = errors.New("emaildomain: the company has no keys for email, which a node with its data makes once they are needed")
+
+	// ErrKeyDeleted reports a company whose book holds something and that lacks a key all the same.
+	// None is made in its place, since a new one opens nothing of the book and finds nothing in it.
+	ErrKeyDeleted = fmt.Errorf("emaildomain: a key of the company's emails (%s or %s) was deleted from the secret "+
+		"store, and they can't be opened without it. Restore the secrets from a backup "+
+		"(docs/guides/backup.md, Restoring)", ContentKeyName, LookupKeyName)
 )
 
 // invalid is an [ErrInvalid] naming what to change.

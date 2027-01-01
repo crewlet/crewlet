@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +141,10 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 			}
 			getsRows(t, left, rows[tc.rows])
 			e, _ := bootNode(t, left, d.cfg)
+			if there, err := livePresences(t.Context(), e.backends.Coord); err != nil ||
+				slices.Contains(there, statelog.Presence{NodeID: gone}) {
+				t.Fatalf("the premise: %v are there (%v), want %s gone", there, err, gone)
+			}
 			running := e.core.Load().log.Domain(worklet.Domain{}.Name())
 			waitUntil(t, 20*time.Second, "the replaced rows to stop at the reanchor", func() bool {
 				return tc.rows != before && running.runner.Stopped() != nil || tc.rows == before && knowsItWasPassed(t, e, gone)
@@ -173,18 +178,18 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 			ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
 			if tc.rows != before {
 				_, err := e.Reanchor(t.Context(), ask)
-				if !errors.Is(err, statelog.ErrReanchorRefused) || toldOrError(err) != view.Lacking {
-					t.Fatalf("the reanchor answers %v and the status asks %q, want both to ask the same", err, view.Lacking)
+				if !errors.Is(err, statelog.ErrReanchorRefused) || toldOrError(err) != view.Forcing {
+					t.Fatalf("the reanchor answers %v and the status asks %q, want both to ask the same", err, view.Forcing)
 				}
 				for _, want := range []string{"of generation 0", "force flag", gone, "FINAL", advisordomain.Domain{}.Stream().Name} {
-					if !strings.Contains(view.Lacking, want) {
-						t.Errorf("no %q in what it asks: %q", want, view.Lacking)
+					if !strings.Contains(view.Forcing, want) {
+						t.Errorf("no %q in what it asks: %q", want, view.Forcing)
 					}
 				}
 				ask.Force = true
-			} else if view.Lacking != "" || view.Splitting != "" {
+			} else if view.Forcing != "" || view.Barred != "" {
 				t.Fatalf("it asks %q and refuses with %q over rows that hold all the replaced ones did, after the eviction %+v",
-					view.Lacking, view.Splitting, res.Domains)
+					view.Forcing, view.Barred, res.Domains)
 			}
 			// WITH SOMETHING LOST, THE NEXT GENERATION, over the one that stands open.
 			goesOnIn := uint32(1)
@@ -281,7 +286,7 @@ func TestANodeWithASnapshotOfItsOwnNeedsNoReanchor(t *testing.T) {
 				if running.runner.Committed().Seq == 0 {
 					continue // it holds no record, so there is no row to judge
 				}
-				if view, err := e.ReanchorStatus(t.Context(), running.spec.Name); err != nil || view.Case != "" || view.Lacking != "" {
+				if view, err := e.ReanchorStatus(t.Context(), running.spec.Name); err != nil || view.Case != "" || view.Forcing != "" {
 					t.Errorf("%s: the status answers %+v (%v), want nothing to re-anchor and nothing lost", running.spec.Name, view, err)
 				}
 			}

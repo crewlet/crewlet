@@ -345,8 +345,8 @@ func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
 			if err != nil || view.Case != statelog.ReanchorRecreated {
 				t.Fatalf("ReanchorStatus = %+v (%v), want the log built again", view, err)
 			}
-			if !strings.Contains(view.Splitting, d.a.Node.ID) {
-				t.Errorf("over the other logs A re-anchored the status says %q, want A named", view.Splitting)
+			if !strings.Contains(view.Barred, d.a.Node.ID) {
+				t.Errorf("over the other logs A re-anchored the status says %q, want A named", view.Barred)
 			}
 			_, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
 				Force: true, Discard: true, By: reanchorOperator})
@@ -439,7 +439,7 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	eb, _ = bootNode(t, &d.b, d.cfg)
 	stream := findsItsTrackerElsewhere(t, eb).spec.Name
 	// THAT EVICTION IS OF THE GENERATION A OPENED, which this re-anchor gives up along with it.
-	if view, err := eb.ReanchorStatus(t.Context(), stream); err != nil || !strings.Contains(view.Splitting, d.a.Node.ID) {
+	if view, err := eb.ReanchorStatus(t.Context(), stream); err != nil || !strings.Contains(view.Barred, d.a.Node.ID) {
 		t.Fatalf("over an eviction B's re-anchor makes void, ReanchorStatus = %+v (%v), want A named", view, err)
 	}
 	res, err = eb.NodeGate().Evict(t.Context(), GateRequest{Node: d.a.Node.ID, OpID: statelog.NewOpID(time.Now(), "evict-a-again"),
@@ -504,7 +504,7 @@ func TestAPeerFurtherOnTheDeletedLogsReanchorsThemFirst(t *testing.T) {
 		if !errors.Is(err, statelog.ErrReanchorRefused) {
 			t.Fatalf("A's reanchor of %s = %v, want it refused over B's rows", stream, err)
 		}
-		for what, said := range map[string]string{"the refusal": toldOrError(err), "the status": view.Splitting} {
+		for what, said := range map[string]string{"the refusal": toldOrError(err), "the status": view.Barred} {
 			if !strings.Contains(said, d.b.Node.ID+" first. This node then adopts its snapshot by itself") ||
 				!strings.Contains(said, string(statelog.StopUndecidedRebuilt)) || strings.Contains(said, "already re-anchored") ||
 				!strings.Contains(said, "evict it (`crewlet retention evict "+d.b.Node.ID) {

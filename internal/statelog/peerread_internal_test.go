@@ -27,7 +27,7 @@ func TestAFleetThatLostTheSameRecordIsAskedOnce(t *testing.T) {
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0),
 			KeyedTo: atHour(0), FirstSeq: 1, LastSeq: 4, Position: 4, RegisterReadable: true, ReadBefore: &own,
 			PeersRead: []PeerRead{{Node: "node-b", Read: read(c.peer), Snapshot: 8}}}
-		elsewhere := in.ReadElsewhere()
+		elsewhere := in.withReadElsewhere(nil)
 		said, _ := Tell(in.losing(nil))
 		if (elsewhere == nil) != c.asWell || strings.Contains(said, "node-b had read") != c.asWell {
 			t.Errorf("%s: asked apart: %v, and beside this node's own: %s", name, elsewhere, said)
@@ -592,7 +592,7 @@ func TestANodeThatCannotEvictIsOfferedNoEviction(t *testing.T) {
 			if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
 				t.Fatal(err)
 			}
-			status, _ := Tell(in.ReadElsewhere())
+			status, _ := Tell(in.withReadElsewhere(nil))
 			if !strings.Contains(status, `"node-b" isn't running`) || !strings.Contains(status, "re-run with the force flag") ||
 				strings.Contains(status, "retention evict") != c.evicted {
 				t.Errorf("%s, and the other %s: the status says %q, want the force flag, and the eviction offered: %v", name, which,

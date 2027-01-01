@@ -35,7 +35,6 @@ func TestTheStopReachesANodeThatRanThroughItsBrokersReturn(t *testing.T) {
 		node.Node.ID, node.Secrets = id, keys // one fleet's, or neither reads the other's records
 		node.Store.Path = filepath.Join(t.TempDir(), id, "crewlet.db")
 		node.Stream.Type, node.Stream.URL, node.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
-		node.Coordination.Type = config.CoordinationEmbeddedKV
 		SeedStore(t, &node)
 		e, _ := bootNode(t, &node, cfg)
 		waitUntil(t, 60*time.Second, id+" to admit seats", hydrated(t, e))

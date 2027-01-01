@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,11 +91,13 @@ func (c *configClient) Import(ctx context.Context, doc []byte, summary string) (
 	// is the one an operator is looking at six months later.
 	req.Header.Set("X-Summary", summary)
 
-	resp, err := c.http.Do(req)
+	resp, err := callNode(c.http, c.base, req, "the node's API is what activates a revision fleet-wide; check it is "+
+		"running and that -api names its address")
+	if errors.As(err, new(*busyNode)) {
+		err = unheardImport(c.base, err)
+	}
 	if err != nil {
-		return "", 0, fmt.Errorf("reaching %s: %w\n\nthe node's API is what "+
-			"activates a revision fleet-wide; check it is running and that "+
-			"-api names its address", c.base, err)
+		return "", 0, err
 	}
 	defer resp.Body.Close()
 	// +1 SO THE OVERRUN IS VISIBLE. io.LimitReader stops at its cap with a
@@ -103,7 +106,7 @@ func (c *configClient) Import(ctx context.Context, doc []byte, summary string) (
 	// fault that is not there, on a write that may well have landed.
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(c.answerCap)+1))
 	if err != nil {
-		return "", 0, fmt.Errorf("reading the answer from %s: %w", c.base, err)
+		return "", 0, unheardImport(c.base, fmt.Errorf("reading the answer from %s: %w", c.base, err))
 	}
 	if len(raw) > c.answerCap {
 		landed := "so whether the revision was stored is unknown"
@@ -207,6 +210,15 @@ func (c *configClient) refusal(status int, header http.Header, raw []byte) error
 	}
 	return fmt.Errorf("%s answered %d for PUT /config: %s", c.base, status,
 		withRefusalDetail(msg, body.refusalWords))
+}
+
+// unheardImport is err for an import that the node took and never answered to
+// the end. It may have stored the document and activated it, so here too the
+// remedy is to look, and never to run it again at once ([unansweredImport]).
+func unheardImport(base string, err error) error {
+	return fmt.Errorf("%w\n\nThe node may have stored this document all the same. Read "+
+		"%s/config once it answers again to see which revision is live before running this "+
+		"import again", err, base)
 }
 
 // unansweredImport is an import the node stored and whose activation the

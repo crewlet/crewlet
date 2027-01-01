@@ -54,13 +54,12 @@ func (e *Engine) companyKey(ctx context.Context, name string, mint func() (strin
 			"minted with none is minted over a deleted one the day somebody "+
 			"deletes it", name)
 	}
-	if e.backends == nil || e.backends.Fleet == nil || e.cipher == nil {
-		return "", fmt.Errorf("engine: this node has no company secret store, "+
-			"so it cannot read %s", name)
+	store, err := e.keyStore(name)
+	if err != nil {
+		return "", err
 	}
-	store := fleetsecrets.New(e.backends.Fleet, e.cipher).Estate()
-	if value, err := presentKey(ctx, store, name); value != "" || err != nil {
-		return value, err
+	if value, readErr := presentKey(ctx, store, name); value != "" || readErr != nil {
+		return value, readErr
 	}
 	leave, err := e.keyMint.Take(ctx, name)
 	if err != nil {
@@ -94,6 +93,15 @@ func (e *Engine) companyKey(ctx context.Context, name string, mint func() (strin
 		case <-time.After(companyKeyPoll):
 		}
 	}
+}
+
+// keyStore is where the company key called name lies, or why this node reads none.
+func (e *Engine) keyStore(name string) (*fleetsecrets.Estate, error) {
+	if e.backends == nil || e.backends.Fleet == nil || e.cipher == nil {
+		return nil, fmt.Errorf("engine: this node has no company secret store, "+
+			"so it cannot read %s", name)
+	}
+	return fleetsecrets.New(e.backends.Fleet, e.cipher).Estate(), nil
 }
 
 // mintKey mints a company key under the hold, unless it has appeared since.

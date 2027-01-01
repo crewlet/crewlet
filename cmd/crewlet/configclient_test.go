@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 )
 
 // largeHierarchy is a derived hierarchy the size a company of a few hundred
@@ -221,6 +223,43 @@ func TestAnImportStoredAndNotAnsweredNamesTheRevisionAndHowToLook(t *testing.T) 
 	for _, deny := range []string{"nothing was written", "run this import again"} {
 		if strings.Contains(err.Error(), deny) {
 			t.Errorf("%q says %q of a write that may have landed", err, deny)
+		}
+	}
+}
+
+// AN IMPORT THE NODE TOOK AND NEVER ANSWERED TO THE END SAYS TO LOOK FIRST. The
+// document may be what the fleet runs by then, and importing it again makes
+// another revision over it. One that nobody took says nothing of that: it was
+// not stored. Mutation: hand on the error of a busy node, or of an answer cut
+// off, as it is, or say so of every import without an answer.
+func TestAnImportTheNodeNeverAnsweredSaysToLookFirst(t *testing.T) {
+	t.Parallel()
+	cut := httptest.NewServer(asEngine(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "64")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"revision_id": `))
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	})))
+	t.Cleanup(cut.Close)
+	for name, tc := range map[string]struct {
+		base  string
+		ctx   context.Context
+		looks bool
+	}{
+		"a busy node":       {silentNode(t, "").URL, overOnceSent(t.Context(), 1), true},
+		"an answer cut off": {cut.URL, t.Context(), true},
+		"nobody there":      {"http://127.0.0.1:1", t.Context(), false},
+	} {
+		client := &configClient{base: tc.base, http: httpxtest.Pool(t), answerCap: maxConfigResponseBytes}
+		_, _, err := client.Import(tc.ctx, []byte("name: Acme\n"), "import")
+		if err == nil {
+			t.Errorf("%s: an import without an answer was reported as a write", name)
+			continue
+		}
+		look := "The node may have stored this document all the same. Read " + tc.base + "/config once it answers again"
+		if strings.Contains(err.Error(), look) != tc.looks {
+			t.Errorf("%s: %v\nwant it to say where to look: %t", name, err, tc.looks)
 		}
 	}
 }

@@ -17,8 +17,8 @@ import (
 
 // WHAT IS OVER IS FOUND BY ITS AGE, and what an agent left behind by its handle:
 // its numbers too, or the next one of that name begins with a budget that is used up. NOBODY
-// ASKS FOR THE COMPANY'S KEYS FOR IT, which would be made for it: these questions are asked
-// each hour, and of each agent that goes, in a company that never had an email.
+// ASKS FOR THE COMPANY'S KEYS FOR IT: these questions are asked each hour, and of each agent that
+// goes, in a company that never had an email, which has none to find.
 //
 // Mutation: read what is over newest first, leave the numbers out of Log.Agents, or ask one of
 // these questions with Log.read.
@@ -26,13 +26,14 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	t.Parallel()
 	now := monday
 	n := newNode(t, broker(t), "node-a", &memFiles{}, func() book.Limits { return limitsAt(now) })
-	log, err := emaildomain.NewLog(emaildomain.Options{Publisher: n.publisher, Reader: n.reader,
+	keys := func(context.Context) (*emaildomain.Keys, error) {
+		t.Error("it asks for the company's keys")
+		return nil, errors.New("there are none")
+	}
+	log, err := emaildomain.NewLog(emaildomain.Options{Publisher: n.publisher, Reader: n.reader, Keys: keys, MakeKeys: keys,
+		Clock:  func(context.Context) (time.Time, error) { return now, nil },
 		Limits: func(context.Context) (book.Limits, error) { return limitsAt(now), nil },
-		Room:   func(context.Context) (int64, error) { return 1 << 30, nil },
-		Keys: func(context.Context) (*emaildomain.Keys, error) {
-			t.Error("it asks for the company's keys")
-			return nil, errors.New("there are none")
-		}})
+		Room:   func(context.Context) (int64, error) { return 1 << 30, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
