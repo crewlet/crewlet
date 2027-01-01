@@ -1341,16 +1341,14 @@ func TestAReanchorOfTheUsageLogLetsTodaysSpendMoveAgain(t *testing.T) {
 
 // A REANCHOR OF THE USAGE LOG ENDS BY PUBLISHING EVERY DAY AGAIN.
 //
-// What a node published into the records a restored usage log lost is in its own
-// rows alone, and a day unmoved after stays stale on every other node.
-// Its reanchor is a rise in its generation, which every data node's publisher
-// answers by republishing every day its event log holds (internal/usage's
-// republish.go). The heartbeat hands the publisher each data node's generation
-// off the positions register, this node's own off its runner, so its own
-// reanchor is a rise at once; the relaunched applier wakes the publisher on its
-// first drain. The publisher here ticks hourly, so only that wake can run the
-// pass. Mutations, each red: this node's generation off its row, not its
-// runner; no wake in the usage applier's drain; no heartbeat observation.
+// What a node published into the records a restored usage log lost is in its own rows alone, and a day unmoved after
+// stays stale on every other node. Its reanchor is a rise in its generation, which every data node's publisher answers by
+// republishing every day its event log holds (internal/usage's republish.go). The heartbeat hands the publisher each data
+// node's generation off the positions register, this node's own off its runner, so its own reanchor is a rise at once; the
+// relaunched applier wakes the publisher on its first drain. The publisher here ticks hourly, so only that wake can run the
+// pass. Mutations, each red: this node's generation off its row, not its runner; no wake in the usage applier's drain; no
+// heartbeat observation; a damaged peer's generation off the zeros in its row; a place that the log has to have a
+// generation record for.
 func TestAReanchorOfTheUsageLogEndsByPublishingEveryDayAgain(t *testing.T) {
 	t.Parallel()
 	b := testBootstrap(t)
@@ -1421,6 +1419,23 @@ func TestAReanchorOfTheUsageLogEndsByPublishingEveryDayAgain(t *testing.T) {
 		got, ok, err := e.backends.Store.UsageRepublished(t.Context())
 		return err == nil && ok && got.Generations == want
 	})
+
+	// ITS ROW KEEPS THAT GENERATION ONCE THE ROWS CAN'T SAY WHERE THEY ARE, for a peer that goes by it, from the first
+	// record on that it reads in it.
+	publishTurns(t, s.Domain(name), c.nodeID, time.Now().UTC().Format(time.DateOnly), 1)
+	var own coord.DomainPosition
+	waitUntil(t, 20*time.Second, "this node's row to say that it read on in its new generation", func() bool {
+		s.publishPositions(t.Context())
+		row, _, err := e.backends.Fleet.PositionsOf(t.Context(), c.nodeID)
+		own = row.Domains[name]
+		return err == nil && own.Generation == plan.Generation && own.Stood.Seq > 0 && own.Stood.Generation == plan.Generation
+	})
+	s.observeUsageGenerations([]coord.NodePositions{{NodeID: "node-damaged", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{name: {Unplaced: true, Stood: own.Stood}}}})
+	if seen, _ := s.usageGenerations(); seen["node-damaged"] != plan.Generation {
+		t.Errorf("a peer that re-anchored its usage log and has a damaged row since is seen at %v, want generation %d: "+
+			"with its rows back it would look like a rise, and every node would publish its days once more", seen, plan.Generation)
+	}
 }
 
 // ONE DOMAIN'S LOOP HALTS AND RESUMES WITHOUT THE OTHERS.
