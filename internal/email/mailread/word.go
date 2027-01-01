@@ -405,6 +405,8 @@ func (w *officeText) readStyles(part string, page *officeLook) {
 		table := false
 		look = func(e *officeTag) {
 			switch {
+			case e.name == "w:style" && now != nil:
+				// None stands in another.
 			case e.name == "w:style":
 				now, table = &style{}, e.attr("type") == "table"
 				x.each(look)

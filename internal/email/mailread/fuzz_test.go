@@ -116,7 +116,7 @@ func FuzzWord(f *testing.F) {
 	f.Add(`<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK "x"</w:instrText><w:fldChar w:fldCharType="separate"/><w:t>a</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>`, `<w:docDefaults/>`, "")
 	f.Add(`<w:p><w:pPr><w:pStyle w:val="a"/></w:pPr><w:del><w:r><w:delText>a</w:delText></w:r></w:del><w:r><w:drawing><wp:docPr descr="b"/></w:drawing></w:r></w:p>`, `<w:style w:styleId="a"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>`, "")
 	f.Add(`<w:p><w:r><w:rPr><w:highlight w:val="green"/><w14:textFill><w14:solidFill><w14:schemeClr w14:val="tx1"><w14:lumMod w14:val="5%"/><w14:alpha w14:val="9"/></w14:schemeClr></w14:solidFill></w14:textFill></w:rPr><w:t>a</w:t></w:r></w:p>`,
-		`<w:docDefaults><w:rPrDefault><w:rPr><w:color w:themeColor="text1" w:themeTint="0D"/><w:shd w:val="clear" w:themeFill="background2" w:themeFillShade="BF"/></w:rPr></w:rPrDefault></w:docDefaults>`,
+		`<w:docDefaults><w:rPrDefault><w:rPr><w:color w:themeColor="text1" w:themeTint="0D"/><w:shd w:val="clear" w:themeFill="background2" w:themeFillShade="BF"/></w:rPr></w:rPrDefault></w:docDefaults><w:style><w:style/></w:style>`,
 		`<c:style val="142"/><c:chart><c:title><c:tx><a:p><a:r><a:rPr>`+inks("bg1")+`</a:rPr><a:t>a</a:t></a:r></a:p></c:tx><c:layout/><c:overlay val="0"/><c:spPr>`+inks("accent1")+`</c:spPr></c:title><c:ser><c:v>1</c:v></c:ser></c:chart><c:spPr><a:noFill/></c:spPr>`)
 	f.Fuzz(func(t *testing.T, body, looks, chart string) {
 		const first = "the first words"
