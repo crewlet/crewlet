@@ -7,10 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -1040,26 +1040,27 @@ type ledgerRecord struct {
 // them all: RAISED though most callers fail open, since running anyway is their decision, and
 // their log line says why a turn ran twice.
 func (f *FleetStore) recorded(ctx context.Context, scope string, keys []string) (map[string]ledgerRecord, error) {
-	asked := make(map[string]string, len(keys))
-	for _, key := range keys {
-		if key != "" {
-			asked[ledgerKey(scope, key)] = key
-		}
-	}
-	found, err := atOnce(ctx, slices.Collect(maps.Keys(asked)), readsAtOnce,
+	names := slices.Compact(slices.Sorted(slices.Values(keys)))
+	names = slices.DeleteFunc(names, func(key string) bool { return key == "" })
+	var mu sync.Mutex
+	out := make(map[string]ledgerRecord, len(names))
+	_, err := atOnce(ctx, names, readsAtOnce,
 		func(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
-			return f.get(ctx, f.ledger, key)
+			entry, err := f.get(ctx, f.ledger, ledgerKey(scope, key))
+			if err != nil {
+				return nil, err
+			}
+			// A RECORD THAT DOES NOT DECODE IS STILL WORKED, by nobody it names and at no instant
+			// anybody can state.
+			var record ledgerRecord
+			_ = json.Unmarshal(entry.Value(), &record)
+			mu.Lock()
+			defer mu.Unlock()
+			out[key] = record
+			return entry, nil
 		})
 	if err != nil {
 		return nil, unavailable("read the completion ledger", err)
-	}
-	out := make(map[string]ledgerRecord, len(found))
-	for _, entry := range found {
-		// A RECORD THAT DOES NOT DECODE IS STILL WORKED, by nobody it names and at no instant
-		// anybody can state.
-		var record ledgerRecord
-		_ = json.Unmarshal(entry.Value(), &record)
-		out[asked[entry.Key()]] = record
 	}
 	return out, nil
 }
