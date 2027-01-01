@@ -70,6 +70,8 @@ type mutedRig struct {
 	looks *looks
 	// asides counts the meets' messages the dispatch had wait.
 	asides atomic.Int64
+	// spent is the most deliveries one of them had spent as it was handed over.
+	spent atomic.Int64
 }
 
 // routes is [routesMeets], counting.
@@ -79,6 +81,9 @@ func (q *mutedRig) routes(r *routerRig, d *Dispatcher) {
 	d.Meet = func(ctx context.Context, seat string, evs []*events.Event, c inbox.Conditions,
 		s inbox.Screening) (*sandbox.RoomClaim, queue.Result, bool) {
 
+		if left, known := queue.DeliveriesLeft(ctx); known {
+			q.spent.Store(max(q.spent.Load(), int64(unreadAttempts-1-left)))
+		}
 		room, result, decided := decides(ctx, seat, evs, c, s)
 		if result.Outcome == queue.OutcomeAside {
 			q.asides.Add(1)
@@ -97,11 +102,11 @@ func (q *mutedRig) left(t *testing.T) int {
 	return w.Total()
 }
 
-func newMutedRig(t *testing.T) *mutedRig {
+func newMutedRig(t *testing.T, on parkQueue) *mutedRig {
 	t.Helper()
 	ctx := t.Context()
-	q := &mutedRig{looks: &looks{}}
-	q.routerRig, _ = besideRigCapped(t, 2, func(_ *routerRig, o *sandbox.CoordinatorOptions) { o.After = q.looks.after })
+	q := &mutedRig{looks: &looks{}, routerRig: newRouterRigOn(t, on, "lead", "chat:C1")}
+	besideRigOf(t, q.routerRig, 2, func(_ *routerRig, o *sandbox.CoordinatorOptions) { o.After = q.looks.after })
 	chart := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE"}, {Name: "Ops"}}}
 	q.e.epoch.current.Store(&Company{Org: chart})
 	q.e.notify.registry = notify.NewRegistry(chart)
@@ -169,30 +174,39 @@ func (q *mutedRig) hears(t *testing.T, ev *events.Event) bool {
 }
 
 // A MEET'S MESSAGE OUTLIVES AN HOUR IN WHICH THE MEET'S RECORD DOES NOT ANSWER, and is its
-// run's once it does, in the order it was written. Given up, nothing offers it again.
+// run's once it does, in the order it was written and with no delivery spent. Given up, nothing
+// offers it again.
 //
 // Mutation: NAK it, and it is given up.
 func TestAMeetsMessageOutlivesItsSilentRecord(t *testing.T) {
 	t.Parallel()
-	q := newMutedRig(t)
-	q.meets.only(q.in[0].ID)
-	subscribeBeside(t, q.routerRig, q.routes)
-	first := q.says(t, q.in[0], 1, "look at the canary")
-	q.waits(t)
-	second := q.says(t, q.in[0], 2, "its error rate, I mean")
-	for silence := time.Duration(0); silence < time.Hour; {
-		silence += q.looks.fire(t)
-		q.waits(t)
-	}
-	if q.hears(t, first) || q.hears(t, second) {
-		t.Fatal("the premise: the run was handed a message of a meet nobody could read")
-	}
-	q.meets.only()
-	q.looks.fire(t)
-	waitFor(t, "both messages to reach the run", func() bool { return q.hears(t, first) && q.hears(t, second) })
-	ids := q.idsOn(t, "run-1")
-	if slices.Index(ids, first.ID.String()) > slices.Index(ids, second.ID.String()) {
-		t.Errorf("the run was handed %v, want %s before %s", ids, first.ID, second.ID)
+	for backend, open := range unreadQueues {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+			q := newMutedRig(t, open(t))
+			q.meets.only(q.in[0].ID)
+			subscribeBeside(t, q.routerRig, q.routes)
+			first := q.says(t, q.in[0], 1, "look at the canary")
+			q.waits(t)
+			second := q.says(t, q.in[0], 2, "its error rate, I mean")
+			for silence := time.Duration(0); silence < time.Hour; {
+				silence += q.looks.fire(t)
+				q.waits(t)
+			}
+			if q.hears(t, first) || q.hears(t, second) {
+				t.Fatal("the premise: the run was handed a message of a meet nobody could read")
+			}
+			q.meets.only()
+			q.looks.fire(t)
+			waitFor(t, "both messages to reach the run", func() bool { return q.hears(t, first) && q.hears(t, second) })
+			ids := q.idsOn(t, "run-1")
+			if slices.Index(ids, first.ID.String()) > slices.Index(ids, second.ID.String()) {
+				t.Errorf("the run was handed %v, want %s before %s", ids, first.ID, second.ID)
+			}
+			if n := q.spent.Load(); n != 0 {
+				t.Errorf("a message had spent %d deliveries on the wait, want none", n)
+			}
+		})
 	}
 }
 
@@ -202,22 +216,27 @@ func TestAMeetsMessageOutlivesItsSilentRecord(t *testing.T) {
 // Mutation: have each look ask for the same meet, and they never are.
 func TestASilentMeetHoldsUpNoOthersMessages(t *testing.T) {
 	t.Parallel()
-	q := newMutedRig(t)
-	silent, other := q.in[0], q.in[1]
-	q.meets.only(silent.ID, other.ID)
-	subscribeBeside(t, q.routerRig, q.routes)
-	stays := q.says(t, silent, 1, "look at the canary")
-	q.waits(t)
-	goes := q.says(t, other, 1, "and the release date")
-	q.waits(t)
-	q.meets.only(silent.ID)
-	for range 2 {
-		q.looks.fire(t)
-		q.waits(t)
-	}
-	waitFor(t, "the message of the meet that answers to reach the run", func() bool { return q.hears(t, goes) })
-	if q.hears(t, stays) {
-		t.Error("the run was handed a message of the meet nobody could read")
+	for backend, open := range unreadQueues {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+			q := newMutedRig(t, open(t))
+			silent, other := q.in[0], q.in[1]
+			q.meets.only(silent.ID, other.ID)
+			subscribeBeside(t, q.routerRig, q.routes)
+			stays := q.says(t, silent, 1, "look at the canary")
+			q.waits(t)
+			goes := q.says(t, other, 1, "and the release date")
+			q.waits(t)
+			q.meets.only(silent.ID)
+			for range 2 {
+				q.looks.fire(t)
+				q.waits(t)
+			}
+			waitFor(t, "the message of the meet that answers to reach the run", func() bool { return q.hears(t, goes) })
+			if q.hears(t, stays) {
+				t.Error("the run was handed a message of the meet nobody could read")
+			}
+		})
 	}
 }
 
@@ -226,7 +245,7 @@ func TestASilentMeetHoldsUpNoOthersMessages(t *testing.T) {
 // Mutation: hold the inbox for it, as for runs that cannot be read.
 func TestASilentMeetStopsNoOtherMail(t *testing.T) {
 	t.Parallel()
-	q := newMutedRig(t)
+	q := newMutedRig(t, unreadQueues["memory"](t))
 	q.meets.only(q.in[0].ID)
 	ran := subscribeBeside(t, q.routerRig, q.routes)
 	q.says(t, q.in[0], 1, "look at the canary")
@@ -244,13 +263,18 @@ func TestASilentMeetStopsNoOtherMail(t *testing.T) {
 // Mutation: wait for it as for a silent store, and it never is.
 func TestAMeetsMessageWhoseRecordCannotBeReadIsGivenUp(t *testing.T) {
 	t.Parallel()
-	q := newMutedRig(t)
-	q.meets.garble()
-	subscribeBeside(t, q.routerRig, q.routes)
-	q.says(t, q.in[0], 1, "look at the canary")
-	waitFor(t, "the message to be kept with the unhandled", func() bool { return q.givenUp(t) == 1 })
-	if q.asides.Load() != 0 {
-		t.Error("the message waited for a record that can't be read")
+	for backend, open := range unreadQueues {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+			q := newMutedRig(t, open(t))
+			q.meets.garble()
+			subscribeBeside(t, q.routerRig, q.routes)
+			q.says(t, q.in[0], 1, "look at the canary")
+			waitFor(t, "the message to be kept with the unhandled", func() bool { return q.givenUp(t) == 1 })
+			if q.asides.Load() != 0 {
+				t.Error("the message waited for a record that can't be read")
+			}
+		})
 	}
 }
 
@@ -261,7 +285,7 @@ func TestAMeetsMessageWhoseRecordCannotBeReadIsGivenUp(t *testing.T) {
 // Mutation: take a record that is not there for a silence, and its message waits for good.
 func TestAWaitingMessageIsDecidedOnWhatItsMeetBecame(t *testing.T) {
 	t.Parallel()
-	q := newMutedRig(t)
+	q := newMutedRig(t, unreadQueues["memory"](t))
 	closed, gone := q.in[0], meet.Meet{ID: uuid.New()}
 	q.meets.only(closed.ID, gone.ID)
 	subscribeBeside(t, q.routerRig, q.routes)
@@ -289,23 +313,28 @@ func TestAWaitingMessageIsDecidedOnWhatItsMeetBecame(t *testing.T) {
 // Mutation: ask the store as a message arrives, and no look ever does.
 func TestAFullListOfWaitingMessagesComesBackWithNoNewMail(t *testing.T) {
 	t.Parallel()
-	q := newMutedRig(t)
-	m := q.in[0]
-	q.meets.only(m.ID)
-	subscribeBeside(t, q.routerRig, q.routes)
-	const many = queue.MaxAside + 1
-	sent := make([]*events.Event, 0, many)
-	for seq := range many {
-		sent = append(sent, q.says(t, m, seq+1, "line"))
-	}
-	waitFor(t, "every message to wait", func() bool { return q.asides.Load() == many })
-	q.meets.only()
-	q.looks.fire(t)
-	waitFor(t, "every message to be settled", func() bool {
-		return !slices.ContainsFunc(sent, func(ev *events.Event) bool { return !q.e.meetSettled(t.Context(), "swe", ev) })
-	})
-	if n := q.givenUp(t); n != 0 {
-		t.Errorf("%d messages were given up", n)
+	for backend, open := range unreadQueues {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+			q := newMutedRig(t, open(t))
+			m := q.in[0]
+			q.meets.only(m.ID)
+			subscribeBeside(t, q.routerRig, q.routes)
+			const many = queue.MaxAside + 1
+			sent := make([]*events.Event, 0, many)
+			for seq := range many {
+				sent = append(sent, q.says(t, m, seq+1, "line"))
+			}
+			waitFor(t, "every message to wait", func() bool { return q.asides.Load() == many })
+			q.meets.only()
+			q.looks.fire(t)
+			waitFor(t, "every message to be settled", func() bool {
+				return !slices.ContainsFunc(sent, func(ev *events.Event) bool { return !q.e.meetSettled(t.Context(), "swe", ev) })
+			})
+			if n := q.givenUp(t); n != 0 {
+				t.Errorf("%d messages were given up", n)
+			}
+		})
 	}
 }
 
@@ -315,7 +344,7 @@ func TestAFullListOfWaitingMessagesComesBackWithNoNewMail(t *testing.T) {
 // Mutation: decide each message for itself, and the run hears the second before the first.
 func TestALaterMessageOfAWaitingMeetStaysBehindIt(t *testing.T) {
 	t.Parallel()
-	q := newMutedRig(t)
+	q := newMutedRig(t, unreadQueues["memory"](t))
 	m := q.in[0]
 	q.meets.only(m.ID)
 	subscribeBeside(t, q.routerRig, q.routes)
@@ -356,7 +385,7 @@ func (s *mutedRuns) ListActiveForSeat(ctx context.Context, handle string) ([]san
 // Mutations, each red: NAK it; ask at a look for the record alone.
 func TestAMeetsMessageWaitsForTheSeatsListingToo(t *testing.T) {
 	t.Parallel()
-	q := newMutedRig(t)
+	q := newMutedRig(t, unreadQueues["memory"](t))
 	runs := &mutedRuns{PendingStore: q.store}
 	runs.silent.Store(true)
 	q.runs.store = runs
