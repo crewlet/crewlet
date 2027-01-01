@@ -129,8 +129,11 @@ func TestACommentsPlaceQuotesThePageAsItIsWritten(t *testing.T) {
 	}
 }
 
-// A comment's prompt says who, where and how to answer, the quote fenced as the
-// page's words; a burst on one artifact is one partition and one conversation.
+// A comment's prompt says who, where and how to answer, the title and the place quoted and
+// the quote fenced as the page's words; a burst on one artifact is one partition and one
+// conversation. An artifact whose record names no title is called one in the engine's words.
+//
+// Mutations: write the title, or the place, as it came; quote the engine's words.
 func TestACommentsPromptSaysWhereItWasMadeAndHowToAnswer(t *testing.T) {
 	t.Parallel()
 	rec, artifact := commentRecord(t, artifactsdomain.OpCommentOpen, artifactsdomain.CommentOpenPayload{
@@ -149,13 +152,25 @@ func TestACommentsPromptSaysWhereItWasMadeAndHowToAnswer(t *testing.T) {
 	in.Fence = provenance.NewBoundary()
 	p := artifactsdomain.Prompt{}
 	text := notify.Render(p, in, nil)
-	for _, want := range []string{"Launch deck (slides)", "**Thread made on version:** 3",
-		"**Current version:** 4", "Slide 2: “Results”", "source=artifact_file",
+	for _, want := range []string{`**Artifact:** "Launch deck" (slides)`, "**Thread made on version:** 3",
+		"**Current version:** 4", `**Where:** "Slide 2: “Results”"`, "source=artifact_file",
 		"list_artifact_comments", "publish_artifact", "`base_version: 4`", "resolve_artifact_comment",
 		"comment_on_artifact", "source=artifact_comment"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, text)
 		}
+	}
+	unnamed := snapshot()
+	unnamed.About = nil
+	rec, _ = commentRecord(t, artifactsdomain.OpCommentOpen, artifactsdomain.CommentOpenPayload{Remark: uuid.NewString(),
+		Body: "Too dark.", Version: 3, Anchor: commentanchor.Whole(), MaxThreads: 1, Notify: unnamed})
+	if delivery, _, err = artifactsdomain.NewTranslator().Translate(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	routed, err = artifactsdomain.NewParser(artifactsdomain.ParserOptions{}).Parse(t.Context(),
+		types.RawWebhook{Body: delivery.Body}, nil)
+	if err != nil || len(routed) == 0 || !strings.Contains(p.Build(routed[0].Inbound, nil), "\n**Artifact:** an artifact\n") {
+		t.Errorf("a wake about an artifact without a title (%v) says %+v", err, routed)
 	}
 	if !p.Addressed(in) || p.PartitionKey(in.Metadata, in.Subject) != "artifact:"+artifact ||
 		p.ConversationIdentity(in.Metadata, in.Subject) != "artifact:"+artifact {
