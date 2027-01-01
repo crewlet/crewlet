@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
 // statelessDoc is a node without `data`, on the embedded stream, as the
@@ -80,10 +82,14 @@ func TestRolesThatContradictTheNodeAreRefused(t *testing.T) {
 			"node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
 				"stream:\n  store_dir: /var/js\n  leaf:\n    urls: [\"nats-leaf://a.example.com:7422\"]\n",
 			"stream.store_dir", ErrConflict},
-		{"a leaf url that is not a leaf listener",
+		{"a leaf url that is neither a dashboard's address nor a leaf listener",
 			"node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
-				"stream:\n  leaf:\n    urls: [\"http://a.example.com\"]\n",
+				"stream:\n  leaf:\n    urls: [\"ftp://a.example.com\"]\n",
 			"stream.leaf.urls[0]", ErrUnknownValue},
+		{"a dashboard's address with a page of it",
+			"node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
+				"stream:\n  leaf:\n    urls: [\"nats-leaf://a.example.com:7422\", \"https://a.example.com/dashboard#/work\"]\n",
+			"stream.leaf.urls[1]", ErrShape},
 		{"a leaf block on an external cluster",
 			"node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
 				"stream:\n  type: nats\n  url: nats://x:4222\n  credentials: /etc/crewlet/engine.creds\n  leaf:\n    urls: [\"nats-leaf://a.example.com:7422\"]\n",
@@ -105,6 +111,28 @@ func TestRolesThatContradictTheNodeAreRefused(t *testing.T) {
 				t.Fatalf("want %v, got %v", tc.kind, err)
 			}
 		})
+	}
+}
+
+// A LEAF'S LIST NAMES ITS MEMBERS BY THEIR DASHBOARD'S ADDRESS, BY THEIR LEAF LISTENER, OR BOTH, and whichever it is
+// makes the node a leaf.
+//
+// Mutant: the address refused as no leaf listener.
+func TestALeafNamesItsMembersByTheirDashboardOrTheirListener(t *testing.T) {
+	t.Parallel()
+	for _, urls := range []string{
+		`"https://crewlet.example.com"`, `"http://10.0.0.7:8080/company/"`,
+		`"https://crewlet.example.com", " nats-leaf://member-a.example.com:7422 "`,
+	} {
+		b, err := ParseRunnableBootstrap([]byte("node:\n  roles: [seats]\nstore:\n  scratch: true\n"+
+			"stream:\n  leaf:\n    urls: ["+urls+"]\n"), EnvOnly())
+		if err != nil {
+			t.Errorf("a leaf of %s was refused: %v", urls, err)
+			continue
+		}
+		if kind := b.BrokerKind(); kind != placement.BrokerLeaf {
+			t.Errorf("a node with the leaf urls %s runs its broker as a %s", urls, kind)
+		}
 	}
 }
 

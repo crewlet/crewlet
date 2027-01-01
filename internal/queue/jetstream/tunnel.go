@@ -10,14 +10,17 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 
+	"github.com/crewlet/crewlet/internal/fleetlink"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -32,12 +35,13 @@ const tunnelDial = jsapi.RequestTerm
 
 // tunnelConnectTerm bounds a leaf's whole CONNECT exchange with its tunnel
 // (nats-server's Proxy.Timeout), the tunnel's dial to the member inside it:
-// that dial ([tunnelDial]) plus a read's term ([jsprovision.ReadTerm]), so a
-// failed dial reaches the leaf as the tunnel's 502 naming why. A term no
-// longer than the dial cuts the leaf first, leaving it only a timeout to log;
-// nats-server's default, a one-second dial timeout, leaves a leaf whose link
-// dropped unable to dial again while other flows keep the link's queue deep.
-const tunnelConnectTerm = tunnelDial + jsprovision.ReadTerm
+// the longest dial ([fleetlink.DialTerm], past [tunnelDial]) plus a read's term
+// ([jsprovision.ReadTerm]), so a failed dial reaches the leaf as the tunnel's
+// 502 naming why. A term no longer than the dial cuts the leaf first, leaving
+// it only a timeout to log; nats-server's default, a one-second dial timeout,
+// leaves a leaf whose link dropped unable to dial again while other flows keep
+// the link's queue deep.
+const tunnelConnectTerm = fleetlink.DialTerm + jsprovision.ReadTerm
 
 // tunnelCredentialTerm bounds the wait for a connection's CONNECT: a read's
 // term ([jsprovision.ReadTerm]). The leaf writes its request as its loopback
@@ -58,7 +62,7 @@ const tunnelHeaderMax = 4 << 10
 // only if this many more arrive first. 64 makes that a flood that already
 // starves any loopback listener's backlog, and costs at most 64 descriptors
 // and goroutines for a second each ([tunnelCredentialTerm]); the leaf needs
-// two (an attempt beside the one it abandoned).
+// four (for each of its links, an attempt beside the one it abandoned).
 const tunnelHandshakes = 64
 
 // tunnelBuffer is what each direction of a tunnelled link is copied through:
@@ -76,22 +80,41 @@ const (
 	tunnelAcceptBackoffMax = time.Second
 )
 
+// The names a leaf's two links ask the tunnel under, with its one secret. Only
+// the data link is the meter's to read ([LinkMeter]).
+const (
+	dataLink  = "data"
+	leaseLink = "leases"
+)
+
+// linkIn is the name of a leaf's link in account, "" being the global one.
+func linkIn(account string) string {
+	if account == "" || account == server.DEFAULT_GLOBAL_ACCOUNT {
+		return dataLink
+	}
+	return leaseLink
+}
+
 // tunnel is a leaf's way to the members: an HTTP CONNECT proxy on loopback,
-// in the engine's process, that the leaf's link dials through (nats-server's
+// in the engine's process, that the leaf's links dial through (nats-server's
 // leaf remote Proxy option, the one supported way onto a path whose dialer is
-// unexported), so the upstream socket is the meter's (package doc, "What a
-// link carries is read at its socket"). The leaf still signs the member's
+// unexported). So the upstream socket of the data link is the meter's (package
+// doc, "What a link carries is read at its socket"), and a member can be
+// reached through its API ([memberAddress]). The leaf still signs the member's
 // nonce through it, so the keyed link (ADR-0094) is unchanged.
 //
 // It FORWARDS WHEREVER ITS CREDENTIAL'S HOLDER ASKS, so only the in-process
 // leaf server holds that credential, minted at each start; anything else on
 // loopback is answered 407. IT LIVES AND DIES WITH THE LEAF SERVER: started
-// before it, closed after it. A link needing TLS takes an https proxy, since
-// nats-server refuses TLS on a proxied remote (v2.15.2, leafnode.go).
+// before it, closed after it.
 type tunnel struct {
-	ln          net.Listener
-	user, pass  string
-	dialer      memberDialer
+	ln     net.Listener
+	pass   string
+	dialer memberDialer
+	// api dials the members that are reached through their API, and apis is the
+	// address of each by what the leaf asks the tunnel for ([memberAddress]).
+	api         fleetlink.Dialer
+	apis        map[string]string
 	meter       *LinkMeter
 	death       *Death
 	log         *slog.Logger
@@ -111,19 +134,27 @@ type tunnel struct {
 	// conns is every connection the tunnel holds: each side of every link it
 	// carries, and every one still in its handshake.
 	conns map[net.Conn]struct{}
+	// refused is why each member that a link asked took none, when it was last
+	// asked: by the link's name, and then by what the leaf calls the member.
+	refused map[string]map[string]error
 	// unproven is every connection that has not yet shown the credential,
 	// oldest first: [tunnelHandshakes] at most.
 	unproven []net.Conn
 	wg       sync.WaitGroup
 }
 
-// startTunnel listens on loopback for a leaf's CONNECTs, metering every link
-// it carries with a meter of its own ([tunnel.meter]), closed with it, and
-// declaring death if it stops accepting before it is closed.
+// startTunnel listens on loopback for the CONNECTs of a leaf that joins the
+// members cfg names, metering its data link with a meter of its own
+// ([tunnel.meter]), closed with it, and declaring death if it stops accepting
+// before it is closed.
 //
 // ctx bounds the listen alone: the tunnel lives until it is closed, and its
 // dials end with it.
-func startTunnel(ctx context.Context, death *Death) (*tunnel, error) {
+func startTunnel(ctx context.Context, cfg Config, death *Death) (*tunnel, error) {
+	members, err := memberAddresses(cfg.LeafURLs)
+	if err != nil {
+		return nil, err
+	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: the leaf's link tunnel cannot listen on loopback (127.0.0.1): %w; "+
@@ -135,6 +166,16 @@ func startTunnel(ctx context.Context, death *Death) (*tunnel, error) {
 	// util.go natsDialTimeout): the leaf's pings find a member that vanished.
 	dialer.connect = (&net.Dialer{KeepAlive: -1}).DialContext
 	t := newTunnel(context.WithoutCancel(ctx), ln, dialer, newLinkMeter(), death)
+	t.api = fleetlink.Dialer{Client: fleetlink.Client(), Identity: cfg.Identity}
+	for _, m := range members {
+		if m.api != "" {
+			t.apis[m.dial.Host] = m.api
+		}
+	}
+	if len(t.apis) > 0 && cfg.Identity == nil {
+		t.close()
+		return nil, ErrNoFleetKeys
+	}
 	t.start()
 	return t, nil
 }
@@ -147,13 +188,14 @@ func newTunnel(ctx context.Context, ln net.Listener, dialer memberDialer, meter 
 	ctx, cancel := context.WithCancel(ctx)
 	return &tunnel{
 		ctx: ctx, cancel: cancel,
-		ln: ln, user: "leaf", pass: rand.Text(),
-		dialer: dialer, meter: meter, death: death,
+		ln: ln, pass: rand.Text(),
+		dialer: dialer, apis: map[string]string{}, meter: meter, death: death,
 		log:            logging.Get("queue.jetstream"),
 		connectTerm:    tunnelConnectTerm,
 		credentialTerm: tunnelCredentialTerm,
 		stop:           make(chan struct{}),
 		conns:          map[net.Conn]struct{}{},
+		refused:        map[string]map[string]error{dataLink: {}, leaseLink: {}},
 	}
 }
 
@@ -163,18 +205,37 @@ func (t *tunnel) start() {
 	go t.accept()
 }
 
-// proxy sends the leaf's link to the members in the global account — its
-// data link, which the queue's and the coordination store's connections ride
-// — through the tunnel, within its connect term ([tunnelConnectTerm]). A
-// remote binding another account is left to dial for itself.
+// proxy sends the leaf's links to the members through the tunnel, within its
+// connect term ([tunnelConnectTerm]), each under its name.
 func (t *tunnel) proxy(remotes []*server.RemoteLeafOpts) {
 	for _, r := range remotes {
-		if r.LocalAccount != "" && r.LocalAccount != server.DEFAULT_GLOBAL_ACCOUNT {
-			continue
-		}
 		r.Proxy.URL = "http://" + t.ln.Addr().String()
-		r.Proxy.Username, r.Proxy.Password = t.user, t.pass
+		r.Proxy.Username, r.Proxy.Password = linkIn(r.LocalAccount), t.pass
 		r.Proxy.Timeout = t.connectTerm
+	}
+}
+
+// refusals is why the members that the leaf's link in account asked took none,
+// one after the other, each as it was last asked. One that took it since says
+// nothing.
+func (t *tunnel) refusals(account string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	refused := t.refused[linkIn(account)]
+	said := make([]string, 0, len(refused))
+	for _, member := range slices.Sorted(maps.Keys(refused)) {
+		said = append(said, refused[member].Error())
+	}
+	return strings.Join(said, "; ")
+}
+
+// heard keeps what came of asking member for link ([tunnel.refusals]).
+func (t *tunnel) heard(link, member string, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.refused[link], member)
+	if err != nil {
+		t.refused[link][member] = err
 	}
 }
 
@@ -342,9 +403,8 @@ func (t *tunnel) serve(down net.Conn) {
 }
 
 // handshake reads the CONNECT on down and, where it presents the credential,
-// dials the member it names as the external dial does ([memberDialer]): up is
-// the metered upstream socket, and pending what down sent after its request
-// that the read took in with it.
+// dials the member it names ([tunnel.dial]): up is the upstream connection, and
+// pending what down sent after its request that the read took in with it.
 func (t *tunnel) handshake(down net.Conn) (up net.Conn, pending io.Reader, ok bool) {
 	// THE REQUEST WITHIN A READ'S TERM, and held to its bound, so a
 	// connection that sends nothing, or anything but a CONNECT, holds
@@ -356,8 +416,9 @@ func (t *tunnel) handshake(down net.Conn) (up net.Conn, pending io.Reader, ok bo
 		tunnelAnswer(down, http.StatusBadRequest, "")
 		return nil, nil, false
 	}
+	link := t.admits(req.Header.Get("Proxy-Authorization"))
 	switch {
-	case !t.admits(req.Header.Get("Proxy-Authorization")):
+	case link == "":
 		tunnelAnswer(down, http.StatusProxyAuthRequired, `Proxy-Authenticate: Basic realm="crewlet"`+"\r\n")
 		return nil, nil, false
 	case req.Method != http.MethodConnect:
@@ -369,7 +430,8 @@ func (t *tunnel) handshake(down net.Conn) (up net.Conn, pending io.Reader, ok bo
 	// term.
 	t.proven(down)
 	_ = down.SetDeadline(time.Now().Add(t.connectTerm))
-	up, err = t.dialer.dialMember(t.ctx, "tcp", req.Host)
+	up, err = t.dial(link, req.Host)
+	t.heard(link, req.Host, err)
 	if err != nil {
 		// THE LEAF LOGS IT, not the tunnel: nats-server prints the status
 		// line it was answered, the dial's error in it ([reason]), and
@@ -388,14 +450,36 @@ func (t *tunnel) handshake(down net.Conn) (up net.Conn, pending io.Reader, ok bo
 	// limited reader holds nothing past the request's bound, so the buffer
 	// holds the rest of what that one read took in.
 	buffered, _ := br.Peek(br.Buffered())
-	return t.meter.wrap(up), strings.NewReader(string(buffered)), true
+	return up, strings.NewReader(string(buffered)), true
 }
 
-// admits reports whether a Proxy-Authorization header presents the tunnel's
-// credential, compared in constant time.
-func (t *tunnel) admits(header string) bool {
-	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(t.user+":"+t.pass))
-	return subtle.ConstantTimeCompare([]byte(header), []byte(want)) == 1
+// dial opens link to member: over the address of its API where that is how the
+// leaf's list names it, and else as the external dial does ([memberDialer]).
+func (t *tunnel) dial(link, member string) (net.Conn, error) {
+	var meter *LinkMeter
+	if link == dataLink {
+		meter = t.meter
+	}
+	if api, ok := t.apis[member]; ok {
+		return t.api.Dial(t.ctx, api, meter.wrap)
+	}
+	up, err := t.dialer.dialMember(t.ctx, "tcp", member)
+	if err != nil {
+		return nil, err
+	}
+	return meter.wrap(up), nil
+}
+
+// admits is the link that a Proxy-Authorization header asks for with the
+// tunnel's credential, compared in constant time, and "" for any other header.
+func (t *tunnel) admits(header string) string {
+	for _, link := range []string{dataLink, leaseLink} {
+		want := "Basic " + base64.StdEncoding.EncodeToString([]byte(link+":"+t.pass))
+		if subtle.ConstantTimeCompare([]byte(header), []byte(want)) == 1 {
+			return link
+		}
+	}
+	return ""
 }
 
 // tunnelAnswer writes a bodiless response of status, with extra header lines.
@@ -421,12 +505,16 @@ func reason(err error) string {
 }
 
 // pipe copies from src to dst through one [tunnelBuffer] until src ends or dst
-// fails.
-func pipe(dst io.Writer, src io.Reader) {
+// fails, which it has where it takes nothing for a whole [fleetlink.SendTerm]:
+// TCP alone waits a quarter of an hour for a member that vanished, and nobody
+// reads meanwhile that the leaf gave the link up. One through an API has the
+// same end and no deadline to set.
+func pipe(dst net.Conn, src io.Reader) {
 	buf := make([]byte, tunnelBuffer)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
+			_ = dst.SetWriteDeadline(time.Now().Add(fleetlink.SendTerm))
 			if _, werr := dst.Write(buf[:n]); werr != nil {
 				return
 			}

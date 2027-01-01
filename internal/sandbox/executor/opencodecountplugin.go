@@ -19,8 +19,9 @@ var openCodeCountPlugin []byte
 // each step the server had answered, every session's, one retried after a 429 or
 // a 500 once (measured: 7 for 7, 17 for 17 with two subagents and a 429, 6 for 6
 // beside a 429 and a 500), about 0.1 s after the answer. So the count is their
-// larger, live and at collection. A compaction's summary is in neither, being
-// spend, nor is a request the server never answered.
+// larger, live and at collection. A request that is no step is in neither, being
+// spend (a compaction's summary, one that keeps the prompt cache warm), nor is one
+// the server never answered.
 func (OpenCode) keptCounters() []keptCounter { return []keptCounter{openCodeCountCounter{}} }
 
 // openCodeCountLostEvent is the line the script adds to the stream where the
