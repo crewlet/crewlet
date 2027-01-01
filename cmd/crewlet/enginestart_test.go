@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodestart"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -258,5 +259,36 @@ func TestANodeWhosePastCannotBeReadSaysSo(t *testing.T) {
 	start.over(errors.New("no store"), slog.New(slog.NewTextHandler(&log, nil)))
 	if len(parent.failed) != 1 || parent.failed[0].Ran || !strings.Contains(log.String(), "start_history_unread") {
 		t.Errorf("it told its parent %+v, and its log says %q", parent.failed, log.String())
+	}
+}
+
+// A NODE THAT WAS KILLED HAS WHAT IT HELD AGAIN AS SOON AS IT IS STARTED: its next process finds who the last one was
+// beside the store, and gives back what that one left before it claims, so that its own name isn't refused to it.
+//
+// Mutation: start the engine without what its node is kept by.
+func TestAKilledNodeHasWhatItHeldAtOnce(t *testing.T) {
+	// Not parallel, as every case that boots a whole node here.
+	dir := brokertest.TempDir(t)
+	cfg, company := bootstrapForStore(t, dir), companyFile(t, dir, "company.yaml", nil)
+	for _, killed := range []bool{true, false} {
+		var out lockedBuffer
+		// THE ENGINE ALONE: below a parent it would drain once that one is killed.
+		node := runProgram(t, &out, engineparent.Command, "-config", cfg, "-company", company,
+			"-log-format", "json", "-roles", "data,ingress,workers")
+		alive, stop := startedNode(t, node, &out)
+		eventually(t, "the engine to start", alive, func() bool { return logOrder(out.String(), "engine_started")[0] >= 0 })
+		if killed {
+			if err := node.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the kill to end it", func() bool { return true }, func() bool { return !alive() })
+			continue
+		}
+		stop()
+		at := logOrder(out.String(), "leases_given_back", "engine_started", "node_presence_refused")
+		if at[0] < 0 || at[0] > at[1] || at[2] >= 0 {
+			t.Errorf("its next process gave back at line %d of its log what the killed one held, started at %d and "+
+				"was refused its own presence at %d; want the first before the second, and never the third", at[0], at[1], at[2])
+		}
 	}
 }
