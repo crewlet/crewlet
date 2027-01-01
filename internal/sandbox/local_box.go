@@ -329,6 +329,9 @@ func (b *directBox) childEnv(extra map[string]string) map[string]string {
 	for key, value := range extra {
 		env[key] = value
 	}
+	// What the login shells of a run put behind the PATH that the host's profile
+	// gives them ([shellword.LoginPath]).
+	env[shellword.HostPathVar] = os.Getenv("PATH")
 	// LAST, so no run environment can take it away: it is how a process that
 	// outlived what started it is known to be this box's ([endMarked]).
 	env[BoxMarkVar] = b.layout.id
