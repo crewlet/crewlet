@@ -458,7 +458,7 @@ func TestAPersonsWordGoesAlongWithAFollowUpThatFiresOnce(t *testing.T) {
 	}
 }
 
-// THE ADVICE AT THE DAY'S LIMIT WORKS IN SUCH WORK TOO: whoever may write to no new address today plans the email for
+// THE ADVICE AT THE DAY'S LIMIT WORKS IN SUCH WORK TOO: whoever may begin no conversation today plans the email for
 // tomorrow, and by the word that they had it leaves then.
 //
 // Mutation: leave the word out of the follow-up.
@@ -1049,8 +1049,8 @@ func TestWhoRefusedIsNeverWrittenToFirst(t *testing.T) {
 }
 
 // A COLLEAGUE CAN BE WRITTEN TO EVERY DAY, as often as the work needs it and whether they answer or
-// not, while an agent has five new addresses a day. The sixth is told until when, what can be done
-// instead, and that a colleague can still be written to.
+// not, while an agent begins five conversations with people outside a day. The sixth is told why, until
+// when, what can be done instead, and that a colleague can still be written to.
 //
 // Mutation: keep a colleague's emails to the limits of an outsider's, or name a tool that the agent
 // doesn't have.
@@ -1063,9 +1063,10 @@ func TestAColleagueCanBeWrittenToEveryDay(t *testing.T) {
 			m.arrives(m.askedBy("founder", "Write to "+client), firstTo(client, "Hello."))
 		}
 		res := m.call(m.askedBy("founder", "And to Tom, tom@parts.example."), builtin.SendEmailTool, firstTo(tom, "Hello."))
-		if tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "There is room again on 2 January, 00:00 UTC.") ||
-			!strings.Contains(res.Output, "Colleagues can still be written to.") || strings.Contains(res.Output, builtin.ScheduleFollowUpTool) {
-			t.Fatalf("the sixth new address of a day answers %+v", res)
+		if tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "have begun as many conversations with people "+
+			"outside as one may in a day. There is room again on 2 January, 00:00 UTC. Colleagues can still be written to.") ||
+			strings.Contains(res.Output, builtin.ScheduleFollowUpTool) {
+			t.Fatalf("the sixth first email of a day answers %+v", res)
 		}
 		again := m.askedBy("founder", "And to Tom, tom@parts.example.")
 		again.Asked = builtin.AskedOf(again, builtin.Woke{Ours: again.Title}, prefetch.Heard{}, nil)

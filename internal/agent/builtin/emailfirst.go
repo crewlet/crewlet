@@ -523,8 +523,9 @@ func notBegun(ctx context.Context, s email.Standing) tools.Result {
 			"other words, and nobody gets a second one beside it. If that agent writes none, there is room again in about a day."+
 			tellWhoAsked)
 	case book.LimitFirst:
-		return refused(tools.RefusalQuotaExceeded, sentence(nothing+"You, or the whole company, have written to as many new "+
-			"addresses as one may in a day. There is room again on "+spokenTime(s.Room.Until)+". Colleagues can still be written to.",
+		return refused(tools.RefusalQuotaExceeded, sentence(nothing+"You, or the whole company, have begun as many conversations "+
+			"with people outside as one may in a day. There is room again on "+spokenTime(s.Room.Until)+". Colleagues can still be "+
+			"written to.",
 			ifOffers(ctx, ScheduleFollowUpTool, "If the email can wait, plan it for then with "+ScheduleFollowUpTool+"."))+
 			tellWhoAsked)
 	}
