@@ -1091,7 +1091,7 @@ Where `${XDG_DATA_HOME:-~/.local/share}/opencode`, or the `opencode.db` in it, l
 
 A plugin of the home's, [the seat's own](#what-an-opencode-run-writes-for-itself) among them, the repository's or a document's loads beside the run's, and OpenCode sends no model a brief before every plugin has finished its setup (measured on 2.3.2 and 2.7.0). So the launch's question waits for them, up to a minute, as long as the run's own server gets to listen: **a slow plugin delays the run by what it takes, here and again in the run's own server, and one that never finishes, or that ends OpenCode, refuses it**, naming every plugin the box brings and which of them the seat keeps, since OpenCode does not say which one it waits for. Started, such a run would have said nothing until its time limit. One that fails its setup costs itself alone, and one that ends OpenCode once the run has begun fails the run, which says so with the exit.
 
-**A plugin under the id of one of the run's refuses the run too**, naming its file or package: OpenCode loads the first of an id alone, and the box's come before a configuration's, so the run would go on without its own, its tool environment's among them, which keeps the run's configuration from the model's shell (measured on both). Under its checkouts' plugin's, the run goes without that one, as where a [policy](#opencodes-notes-plugin) denies it. One in place of a reader of OpenCode's own configuration (`opencode.config.<part>`) refuses the run as well, since each reads what the run's configuration states and OpenCode says nothing of one that is gone: without `opencode.config.instruction` a run goes on without its standing instructions, and without `opencode.config.agent` no rule of its agent holds (measured on both).
+**A plugin under the id of one of the run's refuses the run too**, naming its file or package: OpenCode loads the first of an id alone, and the box's come before a configuration's, so the run would go on without its own, its tool environment's among them, which keeps the run's configuration from the model's shell (measured on both). Under its checkouts' plugin's, the run goes without that one, as where a [policy](#opencodes-notes-plugin) denies it. One in place of a reader of OpenCode's own configuration (`opencode.config.<part>`) refuses the run as well, since each reads what the run's configuration states and OpenCode says nothing of one that is gone: without `opencode.config.instruction` a run goes on without its standing instructions, and without `opencode.config.agent` no rule of its agent holds (measured on both). So does a `plugins` entry that takes out one of those the run works by, as `-opencode.config.*` does, naming the document and the entry: the readers of its agent, its compaction, its instructions, its MCP servers and its skills, `opencode.agent`, which brings the run's agent, and `opencode.tool.skill`, which loads the seat's skills. One that takes out another of OpenCode's own is the person's.
 
 #### An OpenCode run is handed its repositories' instructions and skills
 
@@ -5015,11 +5015,14 @@ the same execution, after the answer it superseded, is untested on 2.3.2. The ru
 **last** message's text, so a run steered past its answer reports the answer it
 gave after the note.
 
-**A policy that stops one of the run's plugins, skills or server refuses the
-run.** OpenCode loads no plugin, lists no skill and starts no MCP server a
-configuration document's `policies` entry denies with `plugin.use`,
-`skill.use` or `mcp.use` (or `integration.use` on `<kind>:<target>`), without
-a word (each measured on 2.3.2): the home's
+**A policy that takes what a run works by refuses the run.** OpenCode loads no
+plugin, lists no skill, starts no MCP server, answers no call of a tool and has
+no model of a provider a configuration document's `policies` entry denies with
+`plugin.use`, `skill.use`, `mcp.use`, `tool.use` (or, on 2.7.0,
+`experimental.tool.auto`) or `provider.use` (or `integration.use` on
+`<kind>:<target>`), and names no policy: a run goes on without the plugin, the
+skill or the server, has each denied call refused, or ends at
+`Model unavailable` (each measured on 2.3.2 and 2.7.0). Such a document is the home's
 `~/.config/opencode/opencode.json`, a repository's `.opencode/opencode.json` or
 root `opencode.json`, an `OPENCODE_CONFIG_DIR`'s (measured on 2.3.2), and the
 machine's `/etc/opencode` (read in its code: root's to write). Within a
@@ -5035,7 +5038,8 @@ count's, which every run loads, so a rule that stops it refuses a run with no ca
 too;
 its [checkouts'](#an-opencode-run-is-handed-its-repositories-instructions-and-skills)
 is left out instead),
-its skills as listed (`crewlet:<name>`) and its bridge, and refuses the run
+its skills as listed (`crewlet:<name>`) and their loading, its bridge and the
+calls of the bridge's tools, and its model's provider, and refuses the run
 naming the document, the rule and what it stops. An opencode that answers no
 documents or no agent (an error, a timeout, a release without the call) refuses the
 run too, naming its exit and its error stream, since without them the run would

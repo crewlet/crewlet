@@ -1520,7 +1520,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if len(skillNames) > 0 {
 		own = append(own, paths.OpenCodeSkillsPlugin())
 	}
-	if err := openCodePolicy(home, openCodeGiven{servers: req.MCPServers, skills: skillNames, plugins: own, top: top,
+	if err := openCodePolicy(home, openCodeGiven{model: req.Model, servers: req.MCPServers, skills: skillNames, plugins: own, top: top,
 		agent: openCodeRunRules("agents."+openCodeAgent+".permissions", rules...)}); err != nil {
 		return "", openCodeRefusal(req, err)
 	}

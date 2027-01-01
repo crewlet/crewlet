@@ -2,8 +2,10 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -68,6 +70,55 @@ func (h openCodeHome) standsIn() (openCodePlugin, bool) {
 		}
 	}
 	return openCodePlugin{}, false
+}
+
+// openCodeRunReaders are those of them that read what a run's configuration states, each of
+// which every run does ([OpenCode.WriteConfig]).
+var openCodeRunReaders = []string{"agent", "compaction", "instruction", "mcp", "skill"}
+
+// Two more plugins of OpenCode's own that a run works by: openCodeAgents brings the agent it
+// is, and openCodeSkillTool is the tool its model loads a skill with.
+const (
+	openCodeAgents    = "opencode.agent"
+	openCodeSkillTool = "opencode.tool.skill"
+)
+
+// takenOut is the `plugins` entry of the box's documents that takes out the plugin id of
+// OpenCode's own, and its document; "" where none does. OPENCODE'S OWN LIST DECIDES: a
+// later entry may have brought the plugin back, and one that is missing though no entry
+// names it is a release's without it.
+func (h openCodeHome) takenOut(id string) (doc, entry string) {
+	if slices.ContainsFunc(h.plugins, func(p openCodePlugin) bool { return p.ID == id }) {
+		return "", ""
+	}
+	for _, d := range slices.Backward(h.docs) {
+		for _, raw := range slices.Backward(d.Info.Plugins) {
+			var said string
+			if json.Unmarshal(raw, &said) != nil {
+				continue
+			}
+			if pattern, out := strings.CutPrefix(said, "-"); out && openCodeIDMatches(pattern, id) {
+				return d.Path, said
+			}
+		}
+	}
+	return "", ""
+}
+
+// readersOut is each entry that takes out some of [openCodeRunReaders], with what it takes.
+func (h openCodeHome) readersOut() []string {
+	out := map[string][]string{}
+	for _, reader := range openCodeRunReaders {
+		if doc, entry := h.takenOut(openCodeReaders + reader); entry != "" {
+			by := fmt.Sprintf("%s's plugins entry %q", doc, entry)
+			out[by] = append(out[by], openCodeReaders+reader)
+		}
+	}
+	said := make([]string, 0, len(out))
+	for _, by := range slices.Sorted(maps.Keys(out)) {
+		said = append(said, by+" takes out OpenCode's own "+words.And(out[by]))
+	}
+	return said
 }
 
 // openCodeStopped is why no run works in a box for what it brings its OpenCode, said after "the
@@ -307,6 +358,10 @@ func openCodeHomeOf(ctx context.Context, box sandbox.Sandbox, dir string, listin
 	if p, stands := home.standsIn(); stands {
 		return home, openCodeStopped{left: executorkeep.LeftOverrules, error: fmt.Errorf("would not read all of a run's own "+
 			"configuration: %s; remove that plugin", p.inPlaceOf("OpenCode's own"))}
+	}
+	if out := home.readersOut(); len(out) > 0 {
+		return home, openCodeStopped{left: executorkeep.LeftOverrules, error: fmt.Errorf("would not read all of a run's own "+
+			"configuration: %s; remove that entry", strings.Join(out, "; "))}
 	}
 	var agent struct {
 		Tag  string `json:"_tag"`
