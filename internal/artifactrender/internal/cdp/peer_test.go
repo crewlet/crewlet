@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,6 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 )
 
 // bounded is the case's context under a liveness bound: what a case waits on
@@ -202,7 +203,7 @@ func socketPair(t testing.TB, log *slog.Logger) (*Conn, *peer) {
 // socketPairDialled is socketPair, its connection dialled under ctx.
 func socketPairDialled(ctx context.Context, t testing.TB, log *slog.Logger) (*Conn, *peer) {
 	t.Helper()
-	l := &memListener{conns: make(chan net.Conn), done: make(chan struct{})}
+	l := httpxtest.NewMemory()
 	accepted := make(chan *websocket.Conn, 1)
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, nil)
@@ -221,7 +222,7 @@ func socketPairDialled(ctx context.Context, t testing.TB, log *slog.Logger) (*Co
 		_ = srv.Close()
 		<-served
 	})
-	client := &http.Client{Transport: &http.Transport{DialContext: l.dial}}
+	client := &http.Client{Transport: &http.Transport{DialContext: l.Dial}}
 	c, err := Dial(ctx, "ws://browser.test/devtools/browser/case", DialOptions{HTTPClient: client, Logger: log})
 	if err != nil {
 		t.Fatal(err)
@@ -245,48 +246,6 @@ func socketPairDialled(ctx context.Context, t testing.TB, log *slog.Logger) (*Co
 	})
 	return c, p
 }
-
-// memListener is a listener whose connections are net.Pipe's far ends, each
-// handed over as dial makes it.
-type memListener struct {
-	conns chan net.Conn
-	done  chan struct{}
-	once  sync.Once
-}
-
-func (l *memListener) Accept() (net.Conn, error) {
-	select {
-	case c := <-l.conns:
-		return c, nil
-	case <-l.done:
-		return nil, net.ErrClosed
-	}
-}
-
-func (l *memListener) Close() error {
-	l.once.Do(func() { close(l.done) })
-	return nil
-}
-
-func (l *memListener) Addr() net.Addr { return memAddr{} }
-
-// dial is a new connection's near end, once Accept has taken its far end.
-func (l *memListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
-	near, far := net.Pipe()
-	select {
-	case l.conns <- far:
-		return near, nil
-	case <-l.done:
-	case <-ctx.Done():
-	}
-	_, _ = near.Close(), far.Close()
-	return nil, net.ErrClosed
-}
-
-type memAddr struct{}
-
-func (memAddr) Network() string { return "memory" }
-func (memAddr) String() string  { return "memory" }
 
 // records is a log handler that keeps every record a connection logs, at
 // every level, and signals each one.
