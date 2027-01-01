@@ -88,7 +88,7 @@ func (r *SnapshotRows) Snapshot(ctx context.Context, subj Subject, scope ScopeSe
 		// it commits with the rows. The expectation-zero fence compares it
 		// rather than the applier's live position ([Snap.Checkpoint]), and it
 		// is read BEFORE the decision, which is stamped with its generation.
-		row, _, err := r.tables.readCursor(ctx, tx)
+		row, err := r.tables.readCursor(ctx, tx)
 		if err != nil {
 			return err
 		}

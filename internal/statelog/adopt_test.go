@@ -28,6 +28,9 @@ import (
 // joinHarness is a donor holding a real replicated estate and a joiner about
 // to replace its own with it.
 type joinHarness struct {
+	// still is [statelog.AdoptDeps.Still].
+	still func(context.Context) (statelog.OfferRequest, error)
+
 	// keep is [statelog.AdoptDeps.Keep].
 	keep func(context.Context, statelog.ReadEstate) error
 
@@ -289,7 +292,8 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 			}
 			return h.closeErr
 		},
-		Keep: h.keep,
+		Keep:  h.keep,
+		Still: h.still,
 		Reopen: func(ctx context.Context) error {
 			h.reopens.Add(1)
 			h.reopenCtxErr = ctx.Err()
@@ -329,6 +333,128 @@ func (h *joinHarness) debris(t *testing.T) []string {
 		t.Fatalf("list the artefact's files: %v", err)
 	}
 	return found
+}
+
+// A NODE'S ROWS STAND STILL ONLY FOR A COPY THAT IS HERE, and the copy is held to what they need THEN: they moved on while it
+// came. Without an offer nothing is stopped at all. What ends the join there is said as it is, no donor's refusal.
+//
+// Mutations: ask before the copy is fetched; hold it to the first answer; or count the end of the join as a refusal.
+func TestAJoinStopsTheRowsOnlyForACopyThatIsHere(t *testing.T) {
+	t.Parallel()
+	needs := func(from uint64, holding map[string]statelog.AskedRecord) statelog.OfferRequest {
+		return statelog.OfferRequest{Need: map[string]uint64{"probe": from}, Generations: map[string]uint32{"probe": 1}, Holding: holding}
+	}
+	over := errors.New("nothing is needed any more")
+	for name, c := range map[string]struct {
+		now       statelog.OfferRequest
+		err       error
+		installed bool
+		ends      error
+	}{
+		"they need what they did":       {now: needs(4_000, nil), installed: true},
+		"they need more than it covers": {now: needs(1<<40, nil), ends: statelog.ErrNoOffer},
+		"they hold a record it lacks": {now: needs(4_000, map[string]statelog.AskedRecord{"probe": {
+			ConsumedRecord: statelog.ConsumedRecord{Seq: 1 << 40, StoredAt: time.Unix(1, 0)}}}), ends: statelog.ErrNoOffer},
+		"they need nothing": {err: over, ends: over},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newJoinHarness(t)
+			asked := 0
+			h.still = func(context.Context) (statelog.OfferRequest, error) {
+				asked++
+				if !slices.Contains(h.debris(t), h.joinPath+statelog.AdoptPartSuffix) || h.closes.Load() != 0 {
+					t.Error("the rows are stopped with no copy here yet, or after the database was closed")
+				}
+				return c.now, c.err
+			}
+			adoption, err := h.adopter(t).Join(t.Context())
+			if !errors.Is(err, c.ends) || errors.Is(err, statelog.ErrNoOffer) != errors.Is(c.ends, statelog.ErrNoOffer) ||
+				errors.Is(err, statelog.ErrJoinerFault) {
+				t.Errorf("the join ends with %v, want %v", err, c.ends)
+			}
+			if installed := h.closes.Load() == 1; installed != c.installed || asked != 1 {
+				t.Errorf("installed: %v after %d asks, want %v after one", installed, asked, c.installed)
+			}
+			if adoption.Release != nil {
+				adoption.Release()
+			}
+		})
+	}
+	h := newJoinHarness(t)
+	h.lost = map[string]uint64{"probe": 1 << 40}
+	h.still = func(context.Context) (statelog.OfferRequest, error) {
+		t.Error("the rows are stopped for a snapshot that is refused by its manifest")
+		return needs(4_000, nil), nil
+	}
+	if _, err := h.adopter(t).Join(t.Context()); !errors.Is(err, statelog.ErrNoOffer) {
+		t.Errorf("a join that no snapshot suits ends with %v, want %v", err, statelog.ErrNoOffer)
+	}
+}
+
+// A COPY TAKES NO ROOM THAT A RUNNING NODE'S LOGS NEED: they go on writing beside it, so one that would fill the volume isn't
+// begun, by the margin of a take, and that is this node's fault and no donor's. A boot writes nothing beside it.
+//
+// Mutations: measure nothing; take the copy's own size for enough; or refuse at a boot too.
+func TestACopyLeavesRoomForTheLogsBesideIt(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		running bool
+		more    int64 // than the copy's own size
+		unread  error
+		fetched bool
+	}{
+		"room for the copy and its margin":  {running: true, more: 1 << 30, fetched: true},
+		"room for the copy alone":           {running: true},
+		"room for the copy alone at a boot": {fetched: true},
+		"a volume that can't be measured":   {running: true, unread: errors.New("no such volume"), fetched: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newJoinHarness(t)
+			if c.running {
+				h.still = func(context.Context) (statelog.OfferRequest, error) {
+					return statelog.OfferRequest{Need: map[string]uint64{"probe": 4_000}, Generations: map[string]uint32{"probe": 1}}, nil
+				}
+			}
+			a := h.adopter(t)
+			statelog.MeasureJoinVolumeWith(a, func(dir string) (int64, error) {
+				if dir != filepath.Dir(h.joinPath) {
+					t.Errorf("the room is measured at %s, and the copy goes beside %s", dir, h.joinPath)
+				}
+				return h.manifest.Bytes + c.more, c.unread
+			})
+			adoption, err := a.Join(t.Context())
+			if c.fetched != (err == nil) || !c.fetched && !errors.Is(err, statelog.ErrJoinerFault) {
+				t.Errorf("the join ends with %v, want the copy fetched: %v", err, c.fetched)
+			}
+			if fetched := h.closes.Load() == 1; fetched != c.fetched || h.held.Load() != 1 {
+				t.Errorf("installed: %v, want %v", fetched, c.fetched)
+			}
+			if adoption.Release != nil {
+				adoption.Release()
+			}
+		})
+	}
+}
+
+// A COPY OF THE NODE'S OWN SNAPSHOT THAT FAILS HALFWAY LEAVES NOTHING BEHIND, as a peer's doesn't: on a full disk what it wrote
+// is the room that the logs beside it need.
+//
+// Mutation: discard the copy only once it is whole.
+func TestAnUnfinishedCopyOfTheOwnSnapshotIsRemoved(t *testing.T) {
+	t.Parallel()
+	h := newJoinHarness(t)
+	// A directory opens, and reads as an error once the copy is begun.
+	if _, err := h.adopter(t).AdoptOwn(t.Context(), h.manifest, nil, t.TempDir()); err == nil || h.closes.Load() != 0 {
+		t.Fatalf("a snapshot that can't be read was put back (%v)", err)
+	}
+	if left := h.debris(t); len(left) != 0 {
+		t.Errorf("the unfinished copy is still there: %v", left)
+	}
+	if h.held.Load() != 1 || h.released.Load() != 1 {
+		t.Errorf("the tail was pinned %d times and let go %d, want one of each", h.held.Load(), h.released.Load())
+	}
 }
 
 // A NODE BELOW THE FLOOR ADOPTS A PEER'S SNAPSHOT WHOLESALE, and every claim

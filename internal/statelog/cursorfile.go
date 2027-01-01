@@ -69,7 +69,7 @@ func CursorsInFile(ctx context.Context, path string) (map[string]FileCursor, err
 // estate, keyed by stream: [CursorsInFile]'s read over a handle the caller
 // already holds (a backup pins the live estate's positions before copying it).
 // Only logs with a row appear: a log's first apply writes it, so a caller
-// naming every log places an absent one at the zero position itself.
+// naming every log places an absent one at the zero position itself. A row that is damaged is [ErrNoPlace].
 func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) {
 	out := map[string]FileCursor{}
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
@@ -113,6 +113,9 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 		}
 		return nil
 	}); err != nil {
+		if !store.Unanswered(err) {
+			err = fmt.Errorf("%w: %w", ErrNoPlace, err)
+		}
 		return nil, err
 	}
 	return out, nil

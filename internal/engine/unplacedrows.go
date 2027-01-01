@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -18,8 +19,9 @@ type placedRows struct {
 	cp    statelog.Checkpoint
 	found bool
 
-	// unread is why the checkpoint's row can't say. cp is then that furthest record, FOR JUDGING ALONE, since nothing
-	// shows that the rows hold all below it: no log is read on from there.
+	// unread is why no log is read on from these rows. cp is their checkpoint where that still reads
+	// ([statelog.RowsPlace.Stands]), and else the furthest record, FOR JUDGING ALONE, since nothing
+	// shows that the rows hold all below it.
 	unread error
 
 	// untold is why nothing tells how far these rows go either, so that nobody can say whether the log holds what they do.
@@ -35,7 +37,7 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 		return placedRows{}, err
 	}
 	out := placedRows{cp: place.Checkpoint, found: place.Found, unread: place.Unread}
-	if place.Unread == nil || !domain.ClaimsIdentity() {
+	if place.Unread == nil || place.Stands || !domain.ClaimsIdentity() {
 		return out, nil // what only this node has of its usage is kept beside a snapshot, whatever the row says
 	}
 	if place.Unnamed != nil {
@@ -117,6 +119,47 @@ func (s *stateLog) untoldRows(ctx context.Context, domain statelog.Domain, l *je
 		return nil, err
 	}
 	return &statelog.LostRows{Stream: domain.Stream().Name, Untold: true}, nil
+}
+
+// placeToReanchor is where the rows have running's log, as the loop and the join read it ([statelog.PlaceOf]), and the
+// refusal of a reanchor, or of a way back to this node's snapshot, where they have no place: both go by where they stand. A STORE THAT GAVE NO ANSWER IS
+// ASKED AGAIN, and only a row that can't be read sends somebody for another database; neither is the broker's fault.
+func (s *stateLog) placeToReanchor(ctx context.Context, running *runningLog) (statelog.Checkpoint, error) {
+	stream := running.spec.Name
+	place, err := statelog.PlaceOf(ctx, s.estate().Reader(), running.domain)
+	if err != nil {
+		return statelog.Checkpoint{}, &statelog.Telling{Say: fmt.Sprintf("what this node's rows have of %s couldn't be read, since its "+
+			"database didn't answer. Nothing was changed. Run it again in a minute", stream),
+			Err: fmt.Errorf("%w: %w", statelog.ErrReanchorRefused, err)}
+	}
+	if place.Unread != nil {
+		return statelog.Checkpoint{}, &statelog.Telling{Say: fmt.Sprintf("this node's database can't say what its rows have of %s, and that "+
+			"decides what can be done here. %s", stream, statelog.UnplacedWays),
+			Err: fmt.Errorf("%w: %w: %w", statelog.ErrReanchorRefused, statelog.ErrNoPlace, place.Unread)}
+	}
+	return place.Checkpoint, nil
+}
+
+// reanchorable refuses a reanchor of on where it, or another log that claims identity, has no place, since every reanchor looks
+// at where the others stand ([Engine.reanchoredElsewhere]). ASKED BEFORE ANY LOOP IS STOPPED for it.
+func (s *stateLog) reanchorable(ctx context.Context, on *runningLog) error {
+	for _, each := range s.running() {
+		if each != on && (!each.domain.ClaimsIdentity() || !on.domain.ClaimsIdentity()) {
+			continue
+		}
+		if _, err := s.placeToReanchor(ctx, each); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keepsNoRows is whether one of domains that has no place claims identity, so that no such log can be re-anchored here.
+func (s *stateLog) keepsNoRows(domains []string) bool {
+	return slices.ContainsFunc(domains, func(name string) bool {
+		running := s.Domain(name)
+		return running != nil && running.domain.ClaimsIdentity()
+	})
 }
 
 // asksUnplaced is [stateLog.asksFor] of rows whose checkpoint can't be read. WHO GAVE THEM UP BY A REANCHOR can't be told

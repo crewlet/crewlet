@@ -94,6 +94,18 @@ func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
 // there says when it was written.
 func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Duration) statelog.KnownRead {
 	t.Helper()
+	own, read := n.saysEarlier(t, domain, by)
+	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
+		if statelog.SameRecord(at.Holds.StoredAt, read) {
+			at.Holds.StoredAt = own.Stood.StoredAt
+		}
+	})
+	return own
+}
+
+// saysEarlier is [lostRead.keptEarlier] in the node's own database alone, for one that keeps no snapshot, with when it had read it.
+func (n *lostRead) saysEarlier(t *testing.T, domain statelog.Domain, by time.Duration) (statelog.KnownRead, time.Time) {
+	t.Helper()
 	ctx, stream := t.Context(), domain.Stream().Name
 	db, err := store.OpenNode(ctx, n.node.Store.Path, storeOptions(&n.node, 0))
 	if err != nil {
@@ -109,12 +121,7 @@ func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
-	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
-		if statelog.SameRecord(at.Holds.StoredAt, read) {
-			at.Holds.StoredAt = own.Stood.StoredAt
-		}
-	})
-	return own
+	return own, read
 }
 
 // manifestsSay has the manifests of the stopped node's snapshots say of domain's log what change makes of it.

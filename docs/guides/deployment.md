@@ -1749,6 +1749,10 @@ traffic:
 | A node with `ingress` | `200` while the process is alive, from the moment the node has recovered what it holds (through the rest of its boot, serving life and a drain); `503` before | Should traffic come here: `503` until the node serves, then `503` while draining, unconfigured, on a `shed` or `stuck` posture, or while its own copy of the estate is out of service and it cannot name a data node to route to (`estate_behind`) |
 | A node without it | The same, with the node's half of the health envelope | Is it doing its work: also `503` while its broker link is down, it does not hold its presence lease, or (running seats) it has not been admitted to claim them |
 
+**A node with `ingress` doesn't answer for one log.** Where its database [can't say what it has of one
+of its logs](retention.md#the-join-runbook), only that log is out of service and `/ready` stays `200`, so
+watch `log_stopped`. One without it says `admission_withheld` while the log keeps it from taking on agents.
+
 A node without `ingress` serves the network **nothing else** on that port:
 no API, dashboard, webhook or tool bridge. A box off
 its host reaches its tools through an ingress node, which relays each call to

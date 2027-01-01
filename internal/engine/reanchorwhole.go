@@ -51,11 +51,15 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 		if other == on || !other.domain.ClaimsIdentity() {
 			continue
 		}
+		own, err := c.log.placeToReanchor(ctx, other)
+		if err != nil {
+			return nil, err
+		}
 		rebuilt, err := c.log.rebuiltOf(ctx, other)
 		if err != nil {
 			return nil, unread(err, other)
 		}
-		peers, err := c.log.reanchorersOf(ctx, other, rows, created[other.domain.Name()], rebuilt.Dropped)
+		peers, err := c.log.reanchorersOf(ctx, other, own, rows, created[other.domain.Name()], rebuilt.Dropped)
 		if err != nil {
 			return nil, unread(err, other)
 		}
@@ -138,17 +142,13 @@ func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string, created map[
 type reanchorer struct{ level, deleted bool }
 
 // reanchorersOf is every live peer that opened, or stands in, a generation of
-// running past this node's rows ([pastRows]), and how. created is its live stream's, and
+// running past this node's rows, which stand at own ([pastRows]), and how. created is its live stream's, and
 // dropped the generations whose record there applies nowhere. ROWS THAT NEVER CONSUMED A RECORD of it
 // count as any: whoever re-anchored it is past them, and this node could give that one no snapshot.
-func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions,
+func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, own statelog.Checkpoint, rows []coord.NodePositions,
 	created time.Time, dropped []uint32) (map[string]reanchorer, error) {
 
 	domain := running.domain.Name()
-	own, _, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
-	if err != nil {
-		return nil, err
-	}
 	past := pastOf(own.At.Generation, own.KeyedTo, created)
 	enc, err := generationEncoder(running.domain)
 	if err != nil {

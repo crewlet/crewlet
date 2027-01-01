@@ -466,6 +466,9 @@ type stateLog struct {
 	// and unaskedSaid when that was said.
 	unaskedOver string
 	unaskedSaid time.Time
+	// tookNothing is whether the last ask found every log current, which is said once ([errNothingTaken]),
+	// until a beat asks for nothing any more.
+	tookNothing bool
 
 	// tailHoldEvery is how often the join's pin on the replay tail is
 	// renewed: [statelog.TrimHoldHeartbeat], set once at start. A field so
@@ -628,6 +631,10 @@ var errNoDonor = errors.New("engine: no peer could donate a usable snapshot")
 var errJoinUnable = errors.New("engine: this node could not adopt a " +
 	"snapshot, for a fault of its own")
 
+// errNothingTaken reports a runtime join that found every log current ([joinCurrent]). It WIDENS THE RETRY like
+// [errNoDonor]: a beat that goes on asking is no reason to go through it all at every beat.
+var errNothingTaken = errors.New("engine: no log needs a snapshot")
+
 // errKeptOut reports a runtime join that left this node its rows for what only they are
 // known to hold ([joinKeptOut]). Retried like [errNoDonor]: a reanchor elsewhere, or a
 // donor that holds them, ends it with nothing said to this node.
@@ -671,19 +678,31 @@ func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {
 		return nil
 	}
-	if err := openEstate(ctx, db, nil); err != nil {
+	err := openEstate(ctx, db, nil)
+	// THE FILE IS REPLACED ONLY WHERE IT IS DAMAGED: a full disk or a busy one leaves it whole, and the next start reads it.
+	switch {
+	case errors.Is(err, statelog.ErrFileBroken):
+		return fmt.Errorf("engine: open the replicated estate this node holds: %w. %s", err, statelog.ReplacesFile)
+	case errors.Is(err, statelog.ErrFileUnread):
+		return fmt.Errorf("engine: open the replicated estate this node holds: %w. Look at what the error names first, such as "+
+			"this node's disk. If it stays so at each start, the file may be damaged. %s", err, statelog.ReplacesFile)
+	case err != nil:
 		return fmt.Errorf("engine: open the replicated estate this node holds: %w", err)
 	}
 	return nil
 }
 
-// openEstate opens the replicated estate, the one way the engine does. Before anybody
+// openEstate opens the replicated estate, the one way the engine does, and keeps one closed
+// that is damaged itself ([statelog.ReadsPlaces]). Before anybody
 // else can read the file it names one the migrations just made ([statelog.NameEstate]) and
 // has each of logs, whose loops are stopped, stand where the file does
 // ([statelog.TakePlaces]): it may be a snapshot's, with rows older than a log had reached.
 // THE PLACES LAST: nothing after them fails, so no log stands in a file that isn't opened.
 func openEstate(ctx context.Context, db *store.DB, logs []*runningLog) error {
 	_, err := db.OpenReplicated(ctx, estateLogs(), func(ctx context.Context, opened *store.DB) error {
+		if err := statelog.ReadsPlaces(ctx, opened, registeredDomains()); err != nil {
+			return err
+		}
 		if err := statelog.NameEstate(ctx, opened, time.Now()); err != nil {
 			return err
 		}
@@ -864,7 +883,7 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// which needs no transaction holding it open (an applier mid-batch would
 	// write into an unnamed inode). Each runner is built after this. A fault of
 	// this node's own ([joinUnable]) is no failure of the boot: `join` logged it.
-	outcome, _, joinErr := e.join(ctx, s, logs)
+	outcome, _, joinErr := e.join(ctx, s, logs, nil)
 	if joinErr != nil && outcome != joinUnable {
 		s.Stop()
 		return nil, joinErr
@@ -1245,7 +1264,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	}
 	checkpoint := place.Checkpoint
 	if place.Unread != nil {
-		checkpoint.At = statelog.Position{Stream: spec.Name}
+		checkpoint = statelog.Checkpoint{At: statelog.Position{Stream: spec.Name}}
 	}
 	at := checkpoint.At
 	// The consumer ceiling, shared by every domain, so a wedged metadata
@@ -2093,7 +2112,9 @@ func (s *stateLog) readmissionBound(ctx context.Context, running *runningLog,
 func (s *stateLog) openGeneration(ctx context.Context, running *runningLog, created time.Time) (uint32, error) {
 	stance := running.runner.Stance()
 	if stance.Unread != nil {
-		return 0, stance.Unread
+		return 0, &statelog.Telling{Say: fmt.Sprintf("this node's database can't say what its rows have of %s, and asking again "+
+			"finds the same. The alarm `log_stopped` says what ends that, and another data node goes by its own rows", running.spec.Name),
+			Err: fmt.Errorf("%w: %w", statelog.ErrNoPlace, stance.Unread)}
 	}
 	at := stance.At.Generation
 	if !sameStream(stance.KeyedTo, created) {
@@ -2623,13 +2644,13 @@ func (e *Engine) applyEpoch() map[string]any { return e.Company().Epoch() }
 // registered domain. A fresh node asks nobody, sparing a round trip that
 // refuses reads for up to [statelog.OfferWindow]. No offer, or a fault of this
 // node's own before install ([statelog.ErrJoinerFault]), leaves it on its
-// intact rows, gated by seat admission, retrying on a widening interval. An
-// unrecorded install ([statelog.ErrAdoptionUnrecorded]) is an adoption, the
-// rename being the point of no return; a lost estate
-// ([statelog.ErrEstateNotRestored]) stops a boot, and a running node reopens
-// it ([stateLog.restoreEstate]).
+// intact rows, gated by seat admission, retrying on a widening interval. An unrecorded
+// install ([statelog.ErrAdoptionUnrecorded]) is an adoption, the rename being the point
+// of no return; a lost estate ([statelog.ErrEstateNotRestored]) stops a boot, and a
+// running node reopens it ([stateLog.restoreEstate]). still ends a running node's appliers, once a verified copy is here and
+// not before, so that no log stops over an ask nobody answers; nil at a boot, which has none.
 func (e *Engine) join(ctx context.Context, s *stateLog,
-	logs map[string]*jetstream.DomainLog) (joinOutcome, joinNeed, error) {
+	logs map[string]*jetstream.DomainLog, still func(context.Context) error) (joinOutcome, joinNeed, error) {
 
 	conn, ok := e.backends.Queue.(interface{ Conn() *nats.Conn })
 	if !ok || conn.Conn() == nil {
@@ -2650,15 +2671,19 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	if len(need.unplaced) > 0 {
 		log.WarnContext(ctx, "statelog_unplaced_needs_snapshot",
 			"node", s.nodeID, "domains", need.unplaced,
-			"detail", "this node's replicated database can't say how far its rows have these logs, so it needs a peer's "+
+			"detail", "this node's replicated database can't say what its rows have of these logs, so it needs a peer's "+
 				"snapshot, which replaces the whole database")
 	}
 	if below := slices.DeleteFunc(slices.Clone(behind), func(name string) bool { return slices.Contains(need.unplaced, name) }); len(below) > 0 {
+		without := ". Where no node has one, crewlet retention reanchor with -force goes on without them"
+		if need.noRows {
+			without = "" // refused until every log has a place again ([stateLog.reanchorable])
+		}
 		log.WarnContext(ctx, "statelog_below_the_floor",
 			"node", s.nodeID, "domains", below,
 			"detail", "these logs no longer hold every record this node is "+
 				"missing, or nothing says any more whether they do, so it cannot replay them and needs a peer's "+
-				"snapshot. Where no node has one, crewlet retention reanchor with -force goes on without them")
+				"snapshot"+without)
 	}
 	if len(passed) > 0 {
 		generations := make(map[string]uint32, len(passed))
@@ -2690,6 +2715,12 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	}
 	deps.StillUsable = func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
 		return s.stillUsable(ctx, logs, m)
+	}
+	if still != nil {
+		deps.Still = func(ctx context.Context) (_ statelog.OfferRequest, err error) {
+			need, err = s.standsStill(ctx, logs, still)
+			return need.want, err
+		}
 	}
 	adopter, err := statelog.NewAdopter(deps)
 	if err != nil {
@@ -2723,6 +2754,11 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 				"snapshot and asks again on a widening interval")
 		}
 		return outcome, need, nil
+	case errors.Is(err, errNothingTaken):
+		return joinCurrent, need, nil // what its rows lacked came, or read again, while the copy did
+	case errors.Is(err, errKeptOut):
+		s.sayUndecided(ctx, need, "their logs lost them while a snapshot was on its way, so it was not installed")
+		return joinKeptOut, need, nil
 	case errors.Is(err, statelog.ErrAdoptionUnrecorded):
 		// Adopted (see the doc comment). The adopter has logged
 		// `statelog_adopted` and the history row it could not advance.
@@ -2750,6 +2786,23 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 	return joinAdopted, need, nil
 }
 
+// standsStill ends the appliers by still and answers what this node's rows need now, for the last check before an install.
+// [errNothingTaken] where nothing any more, and [errKeptOut] where they hold what somebody has to give up first.
+func (s *stateLog) standsStill(ctx context.Context, logs map[string]*jetstream.DomainLog, still func(context.Context) error) (joinNeed, error) {
+	if err := still(ctx); err != nil {
+		return joinNeed{}, err
+	}
+	need, err := s.replayable(ctx, logs)
+	switch {
+	case err != nil:
+	case need.nothing():
+		err = errNothingTaken
+	case len(need.kept) > 0:
+		err = errKeptOut
+	}
+	return need, err
+}
+
 // adoptDeps is what installing a snapshot over this node's rows takes, a peer's and its own alike.
 func (e *Engine) adoptDeps(s *stateLog, conn *nats.Conn, want statelog.OfferRequest) statelog.AdoptDeps {
 	return statelog.AdoptDeps{
@@ -2759,8 +2812,8 @@ func (e *Engine) adoptDeps(s *stateLog, conn *nats.Conn, want statelog.OfferRequ
 		Conn:     conn,
 		Need:     func(context.Context) (statelog.OfferRequest, error) { return want, nil },
 		Hold:     s.holdTail,
-		// The usage days the copy lacks. The appliers are stopped here, at a boot and
-		// on a running node alike, so no row moves between this and the install.
+		// The usage days the copy lacks. The appliers are stopped here, at a boot and on a
+		// running node ([statelog.AdoptDeps.Still]) alike, so no row moves between this and the install.
 		Keep: func(ctx context.Context, copied statelog.ReadEstate) error {
 			return s.usageSaver().Unheld(ctx, copied)
 		},
@@ -3004,14 +3057,14 @@ func namesArtefact(row coord.NodePositions) bool {
 // rejoin is the runtime adoption, over an open estate ([stateLog.requestRejoin]
 // reopens a lost one first with [stateLog.restoreEstate]). The order:
 //
-//  1. The appliers end: each pins a connection on the file to be replaced.
-//     Their waiters are told, so a read in flight refuses `behind`.
-//  2. The boot's own join ([Engine.join]), and where that found no snapshot to take,
-//     a lone data node's own one ([Engine.goesBackAlone]).
+//  1. The boot's own join ([Engine.join]), unless nothing needs a snapshot ([stateLog.nothingToTake]), and where that
+//     found none to take, a lone data node's own one ([Engine.goesBackAlone]). The appliers run on beside it.
+//  2. Once a verified copy is here, and not before, the appliers end: each pins a connection on the file to be
+//     replaced. Their waiters are told, so a read in flight refuses `behind`.
 //  3. Each runner is re-keyed to the file's checkpoint ([statelog.Runner.Rejoined])
 //     and its consumer reset there ([stateLog.resetConsumers]), even after a CURRENT
 //     join: the file may be an artefact an earlier rejoin installed and couldn't open.
-//  4. The appliers start again whatever happened: none is worse than one below
+//  4. The appliers start again wherever they ended, whatever happened: none is worse than one below
 //     the floor. A beat asked for then judges adopted rows ([runningLog.unjudged]).
 func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	adopted := false
@@ -3020,10 +3073,10 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	// is about to replace would write into a file with no name.
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
-	// EVERY LOG'S WORD FIRST, while the appliers run: the join needs each one's ([stateLog.replayable]),
-	// and would wait for that of a log without a leader with all of them stopped.
+	// EVERY LOG'S WORD FIRST: the join needs each one's ([stateLog.replayable]).
 	held := s.running()
-	for i, look := range looksAt(ctx, held, nil) {
+	looks := looksAt(ctx, held, nil)
+	for i, look := range looks {
 		if look.err == nil && held[i].waitsForBeat() {
 			look.err = errUnverified // A donor's rows would answer for what this node had read.
 		}
@@ -3032,15 +3085,40 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 			return &fleetUnasked{domain: held[i].domain.Name(), err: look.err}
 		}
 	}
+	if nothing, err := s.nothingToTake(ctx, held, looks); err != nil {
+		s.snapshotUnasked()
+		return err
+	} else if nothing {
+		s.snapshotAsked(joinCurrent, joinNeed{})
+		return errNothingTaken
+	}
 	log.WarnContext(ctx, "statelog_rejoin_started", "node", s.nodeID,
 		"detail", "this node cannot replay its way to where the fleet is — it is "+
 			"below a log's floor, or a peer re-anchored a log past its "+
-			"generation, or its database can't say how far its rows have one — "+
+			"generation, or its database can't say what its rows have of one — "+
 			"or an applier holds a recreation verdict its rows no longer bear "+
-			"out, so its appliers pause while it asks the fleet for a snapshot "+
-			"if it needs one and re-keys each applier to the rows it holds")
-	takeBack := s.replacesRows()
-	s.haltAppliers()
+			"out, so it asks the fleet for a snapshot if it needs one. Its appliers "+
+			"pause only for the install, and while it re-keys each to the rows it holds")
+	// Once, and only where rows are about to be replaced or a runner re-keyed.
+	stopped, takeBack := false, func() {}
+	stops := func() {
+		if !stopped {
+			stopped, takeBack = true, s.replacesRows()
+			s.haltAppliers()
+		}
+	}
+	still := func(context.Context) error {
+		for _, running := range held {
+			if running.waitsForBeat() { // since this was asked above: a row that read again
+				return &fleetUnasked{domain: running.domain.Name(), err: errUnverified}
+			}
+		}
+		stops()
+		return nil
+	}
+	if !s.estateOpen() {
+		stops()
+	}
 	// replaced is whether the join may have put a donor's rows in place,
 	// which no committed batch will ever say ([stateLog.estateReplaced]).
 	replaced := false
@@ -3048,7 +3126,9 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	// relaunched appliers get the boot launch's lifetime. On every exit,
 	// failures included: a rejoin that found no donor changed no rows.
 	defer func() {
-		s.launchAppliers(ctx)
+		if stopped {
+			s.launchAppliers(ctx)
+		}
 		if replaced {
 			s.estateReplaced()
 		} else {
@@ -3057,10 +3137,10 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	}()
 
 	gaps := s.gapsNow()
-	outcome, need, err := e.join(ctx, s, s.openLogs())
+	outcome, need, err := e.join(ctx, s, s.openLogs(), still)
 	need.gaps = gaps
 	if outcome == joinNoDonor || outcome == joinUnfit { // a donor that isn't ready yet will be, with nobody acting
-		outcome, err = e.goesBackAlone(ctx, s, outcome, need)
+		outcome, err = e.goesBackAlone(ctx, s, outcome, need, still)
 	}
 	switch {
 	case outcome != "":
@@ -3091,26 +3171,41 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	case outcome == joinKeptOut:
 		return errKeptOut
 	}
+	stops()
 	// Against the instant the join judged the artefact by, not a fresh read
 	// that could fail and leave a runner keyed to the replaced history.
 	s.resetConsumers(ctx, func(name string) (time.Time, error) {
 		return need.want.StreamCreatedAt[name], nil
 	})
 	if outcome == joinCurrent {
-		// NOT A REJOIN, or an operator reads a lost record as brought back: the beat
-		// that asked for this may have withdrawn its finding, the record still gone.
-		log.InfoContext(ctx, "statelog_rejoin_adopted_nothing", "node", s.nodeID,
-			"detail", "nothing this node knows of keeps it from reading its logs on from the "+
-				"rows it has, so it asked no peer for a snapshot and its appliers go on from "+
-				"those rows; records a log lost that no peer is known to hold are named by "+
-				"`statelog_records_lost`, and a heartbeat that finds a peer holding them asks again")
-		return nil
+		return errNothingTaken
 	}
 	replaced, adopted = true, true
 	s.forgetSkip()
 	s.nudgeSnapshot()
 	log.InfoContext(ctx, "statelog_rejoined", "node", s.nodeID)
 	return nil
+}
+
+// nothingToTake is whether the join would find every log current and no runner to re-key. Asked WHILE THE APPLIERS RUN: what
+// made a beat ask may be over, or judged otherwise here, and a start of every log for nothing would come again with each ask.
+// Never of a database that isn't open, which the join opens.
+func (s *stateLog) nothingToTake(ctx context.Context, held []*runningLog, looks []logLook) (bool, error) {
+	if !s.estateOpen() {
+		return false, nil
+	}
+	for i, look := range looks {
+		// Nor where a runner stands elsewhere than the open file: an artefact that no runner was moved to yet.
+		runner := held[i].runner
+		before := runner.Committed()
+		at, _, _, err := statelog.CursorFor(ctx, s.estate().Reader(), held[i].spec.Name)
+		if err != nil || at.Packed() < before.Packed() || at.Packed() > runner.Committed().Packed() ||
+			runner.RecreationStale(look.stats.CreatedAt) {
+			return false, nil //nolint:nilerr // the join says what it is
+		}
+	}
+	need, _, _, err := s.lacking(ctx, s.openLogs())
+	return err == nil && need.nothing(), err
 }
 
 // snapshotUnasked tells every applier that nobody was asked for a snapshot.
@@ -3129,7 +3224,7 @@ func (s *stateLog) snapshotAsked(outcome joinOutcome, need joinNeed) {
 	kept := need.toDecide()
 	for _, running := range s.running() {
 		if outcome == joinKeptOut && len(kept) > 0 {
-			running.runner.SnapshotKeptOut(kept, need.unread)
+			running.runner.SnapshotKeptOut(kept, need.unread, need.noRows)
 			continue
 		}
 		if outcome == joinKeptOut || outcome == joinDonorUnready {
@@ -3170,6 +3265,7 @@ func (s *stateLog) restoreEstate(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", statelog.ErrEstateNotRestored, err)
 	}
 	reopened = true
+	s.tellLost(nil) // here, or a caller that forgets leaves every log out of service over an open file
 	log.WarnContext(ctx, "statelog_estate_restored", "node", s.nodeID,
 		"path", s.db.ReplicatedFile(),
 		"detail", "the replicated database an earlier join left closed is "+
@@ -3276,9 +3372,7 @@ func (s *stateLog) requestRejoin(now time.Time) bool {
 		defer s.done.Done()
 		var err error
 		if lost {
-			if err = s.restoreEstate(s.run); err == nil {
-				s.tellLost(nil)
-			}
+			err = s.restoreEstate(s.run)
 		}
 		asked := err == nil && ask
 		if asked {
@@ -3295,7 +3389,7 @@ func (s *stateLog) requestRejoin(now time.Time) bool {
 		}
 		if err == nil {
 			if asked {
-				s.rejoinPause = 0
+				s.rejoinPause, s.tookNothing = 0, false
 			}
 			return
 		}
@@ -3324,6 +3418,21 @@ func (s *stateLog) requestRejoin(now time.Time) bool {
 					"refuses to open) for an operator to fix")
 			return
 		}
+		if errors.Is(err, errNothingTaken) {
+			if s.tookNothing {
+				return
+			}
+			s.tookNothing = true
+			// NOT A REJOIN, or an operator reads a lost record as brought back: the beat
+			// that asked for this may have withdrawn its finding, the record still gone.
+			log.InfoContext(s.run, "statelog_rejoin_adopted_nothing", "node", s.nodeID,
+				"detail", "nothing this node knows of keeps it from reading its logs on from the "+
+					"rows it has, so it asked no peer for a snapshot and its appliers go on from "+
+					"those rows; records a log lost that no peer is known to hold are named by "+
+					"`statelog_records_lost`, and a heartbeat that finds a peer holding them asks again")
+			return
+		}
+		s.tookNothing = false
 		retry := s.rejoinPause
 		if unasked != nil {
 			// SAID AS IT BEGINS, and as another log keeps it from asking, else no more often than an ask that
@@ -3348,6 +3457,9 @@ type joinNeed struct {
 
 	// unplaced is those of both whose checkpoint can't be read ([placedRows.unread]).
 	unplaced []string
+
+	// noRows is whether, over those, no log can be re-anchored on these rows ([stateLog.keepsNoRows]).
+	noRows bool
 
 	want statelog.OfferRequest
 	rows []coord.NodePositions
@@ -3383,6 +3495,25 @@ type joinNeed struct {
 // be read need a snapshot whatever the log holds, and count as behind where nobody passed
 // them ([stateLog.rowsOf]).
 func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.DomainLog) (joinNeed, error) {
+	need, held, fleet, err := s.lacking(ctx, logs)
+	if err != nil || need.nothing() {
+		return need, err
+	}
+	if err := s.undecided(ctx, &need, logs, held, fleet); err != nil {
+		return joinNeed{}, err
+	}
+	need.noRows = s.keepsNoRows(need.unplaced)
+	return need, nil
+}
+
+// nothing is whether every log can be read on from this node's rows, so that no snapshot is asked for.
+func (n joinNeed) nothing() bool { return len(n.behind)+len(n.passed) == 0 }
+
+// lacking is [stateLog.replayable] before it weighs what the rows may hold alone, with what it read of each log and of
+// its generations.
+func (s *stateLog) lacking(ctx context.Context, logs map[string]*jetstream.DomainLog) (joinNeed, map[string]jetstream.LogStats,
+	map[string]fleetGeneration, error) {
+
 	var behind, passed, unplaced []string
 	want := statelog.OfferRequest{
 		NodeID:          s.nodeID,
@@ -3400,7 +3531,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		name := domain.Name()
 		rows, readErr := s.rowsOf(ctx, domain, logs[name], s.statsFor(name, logs[name]))
 		if readErr != nil {
-			return joinNeed{}, readErr
+			return joinNeed{}, nil, nil, readErr
 		}
 		if rows.found {
 			above[name] = rows.cp.At.Generation
@@ -3411,7 +3542,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	// second read.
 	rows, err := s.readRegister(ctx)
 	if err != nil {
-		return joinNeed{}, fmt.Errorf("engine: read the "+
+		return joinNeed{}, nil, nil, fmt.Errorf("engine: read the "+
 			"fleet's published positions to establish which generation each "+
 			"domain is on: %w", err)
 	}
@@ -3423,7 +3554,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	// unanswered cannot say what to ask for.
 	for _, name := range registeredNames() {
 		if err := fleet[name].err; err != nil {
-			return joinNeed{}, err
+			return joinNeed{}, nil, nil, err
 		}
 	}
 	floors, damaged := read.unsaid()
@@ -3436,7 +3567,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		name := domain.Name()
 		appendTo, provisioned := logs[name]
 		if !provisioned {
-			return joinNeed{}, fmt.Errorf("engine: the %s "+
+			return joinNeed{}, nil, nil, fmt.Errorf("engine: the %s "+
 				"log was not provisioned before the join asked what it holds", name)
 		}
 		// One round trip for every stream term, so they describe one moment:
@@ -3444,12 +3575,12 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		// straddle a rebuild.
 		stats, err := s.statsFor(name, appendTo)(ctx)
 		if err != nil {
-			return joinNeed{}, err
+			return joinNeed{}, nil, nil, err
 		}
 		first := stats.FirstSeq
 		stands, err := s.rowsOf(ctx, domain, appendTo, func(context.Context) (jetstream.LogStats, error) { return stats, nil })
 		if err != nil {
-			return joinNeed{}, err
+			return joinNeed{}, nil, nil, err
 		}
 		cp, found := stands.cp, stands.found
 		at := cp.At
@@ -3472,7 +3603,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		var floor uint64
 		if row, _, _ := floors.row(name); !domain.ClaimsIdentity() || row.Generation <= generation {
 			if floor, err = floors.reach(domain, generation, stats.CreatedAt, stats.LastSeq); err != nil {
-				return joinNeed{}, err
+				return joinNeed{}, nil, nil, err
 			}
 		}
 		// NO GENERATION ASKED FOR ON A LOG EACH NODE RE-ANCHORS FOR ITSELF: donor
@@ -3487,7 +3618,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		held[name] = stats
 		gone, err := floors.removed(name, stats.CreatedAt, stats.LastSeq)
 		if err != nil {
-			return joinNeed{}, err
+			return joinNeed{}, nil, nil, err
 		}
 		if !domain.ClaimsIdentity() && !gone.Unstated {
 			// A replaced record raises the start too, and no artefact has to cover it. One
@@ -3531,7 +3662,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			// and as it is now: the log may have lost more since the beat.
 			through, gapErr := gapAfter(ctx, appendTo, at.Seq)
 			if gapErr != nil {
-				return joinNeed{}, gapErr
+				return joinNeed{}, nil, nil, gapErr
 			}
 			if through > 0 {
 				behind = append(behind, name)
@@ -3540,12 +3671,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		}
 	}
 	need := joinNeed{behind: behind, passed: passed, unplaced: unplaced, want: want, rows: rows.judged(), lost: map[string]statelog.LostRows{}}
-	if len(behind)+len(passed) > 0 {
-		if err := s.undecided(ctx, &need, logs, held, fleet); err != nil {
-			return joinNeed{}, err
-		}
-	}
-	return need, nil
+	return need, held, fleet, nil
 }
 
 // statsFor reads name's log l for a join. A START TAKES A MEMBER'S WORD while the log has no leader, and goes on. A copy
@@ -4946,6 +5072,10 @@ func (s *stateLog) publish(ctx context.Context) {
 	// run on a verdict lifted since, and nothing else would open it again.
 	if below || !s.estateOpen() {
 		s.requestRejoin(row.At)
+	} else {
+		s.rejoinMu.Lock()
+		s.tookNothing = false
+		s.rejoinMu.Unlock()
 	}
 	stampSnapshot(&row, s.snapshot.Load())
 	s.positionGauges(ctx, row, floors, held, looks)

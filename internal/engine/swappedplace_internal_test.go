@@ -376,6 +376,10 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		t.Errorf("a backup can be of generations up to %v, want any of the damaged log alone", upTo)
 	}
 
+	if _, err := e.Backups().Take(t.Context(), filepath.Join(t.TempDir(), "backup")); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a backup over the damaged row = %v, want the refusal that names it", err)
+	}
+
 	// A peer past the beginning's generation, which says nothing of rows nobody can place.
 	stats, err := pages.log.Stats(t.Context())
 	if err != nil {
@@ -449,8 +453,21 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		t.Errorf("what a reanchor of the identity log is judged by = %v, want the damaged log unread", err)
 	}
 	var unjudged *ReadmissionUnjudged
-	if err := n.s.Readmissible(t.Context(), "node-away"); !errors.As(err, &unjudged) || unjudged.Log != pages.domain.Name() {
-		t.Errorf("a readmission = %v, want it unjudged over the damaged log", err)
+	if err := n.s.Readmissible(t.Context(), "node-away"); !errors.As(err, &unjudged) || unjudged.Log != pages.domain.Name() ||
+		!errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a readmission = %v, want it unjudged over the damaged log's row", err)
+	}
+	// NOR IS THIS NODE'S SNAPSHOT SAID TO HOLD NO MORE than rows nobody can place.
+	if _, _, err := e.OwnSnapshotStatus(t.Context(), pages.spec.Name); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a look at the way back to this node's snapshot = %v, want it refused over the damaged log's row", err)
+	}
+	// WHAT A REMOVAL SAYS OF IT names the log and where the way on is said, in no driver's words.
+	for _, on := range n.s.Holders(t.Context(), nil) {
+		said := removalSays(on.unread)
+		if on.log == pages.domain.Name() && (!strings.Contains(said, pages.spec.Name) || !strings.Contains(said, "`log_stopped`") ||
+			strings.Contains(said, "statelog:")) {
+			t.Errorf("who has all of the damaged log is told as %q, want the log and the way on", said)
+		}
 	}
 
 	if slices.ContainsFunc(trim.floorSubjects(), func(of floorSubject) bool { return of.domain == pages.domain }) {
@@ -483,8 +500,8 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err := back.Store.CloseReplicated(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := statelog.CursorsInFile(t.Context(), back.Store.ReplicatedFile()); err == nil {
-		t.Error("a copy with the damaged row was read as whole, and a snapshot is one")
+	if _, err := statelog.CursorsInFile(t.Context(), back.Store.ReplicatedFile()); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a copy with the damaged row was read as whole (%v), and a snapshot is one", err)
 	}
 	setGenerations(t, back.Store.ReplicatedFile(), readablePlace, []*runningLog{pages})
 	if err := n.s.restoreEstate(n.s.run); err != nil {

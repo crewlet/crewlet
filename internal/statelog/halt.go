@@ -87,8 +87,8 @@ const (
 	// open again, so every log's copy is out of service ([Runner.EstateLost]).
 	StopNotOpen StopCause = "not_open"
 
-	// StopUnplaced is a log of which the replicated database can't say how far the rows
-	// have it, while it can of others ([TakePlaces]).
+	// StopUnplaced is a log of which the replicated database can't say what the rows
+	// have, while it can of others ([TakePlaces]).
 	StopUnplaced StopCause = "unplaced"
 
 	// StopRetrying is no stop of the loop: it has failed for longer than
@@ -157,6 +157,30 @@ const undecidedWhat = "a peer re-anchored the log past this node's rows, and thi
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
 	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then " +
 	EvictOrMoveAside + ". An eviction that only this node's rows hold has to be made again then. " + AsksOnce + ". "
+
+// KeepsNoRows stands for the way to keep a node's own rows where its database can't say what they have of one of its logs
+// ([RowsPlace.Unread]): a generation opens where the rows stand, so no log can be re-anchored there. THE PEER IS STOPPED
+// FIRST, or the node started over the backup adopts its snapshot after all.
+const KeepsNoRows = "This node's rows can't go on as they are: its database can't say what they have of one of its logs, so " +
+	"no log can be re-anchored on them. Those of a backup can: stop the peer, whose snapshot this node would take otherwise, and this node, " + MoveAside + " and keep both, put " +
+	"`store-replicated.db` of this node's newest backup at `store.replicated_path`, and start this node. Then evict the peer " +
+	"(`crewlet retention evict <peer> -confirm <peer>`), re-anchor here each log that this node or that answer then names (one that would give records up names them first, and goes on with `-discard`), and run the eviction again " +
+	"where a log refused it until then. That gives up what came after the backup and neither a log nor another node holds. " +
+	"Without a backup, only the peer's rows can go on"
+
+// ReplacesFile is what somebody does about a replicated database that is damaged itself ([ErrFileBroken]).
+const ReplacesFile = "Stop this node, " + MoveAside + ", keep both, and start it: it takes another data node's snapshot, or reads the logs " +
+	"again where they still begin at their first record. On a node alone with trimmed logs, put `store-replicated.db` of its " +
+	"newest backup at `store.replicated_path` first"
+
+// UnplacedWays is what somebody does about a database that can't say what its rows have of a log.
+const UnplacedWays = "With another data node, this one asks for that one's snapshot by itself. Where its line " +
+	"`statelog_adoption_undecided` says that it takes none, decide what that asks first. Where `statelog_join_unable` " +
+	"says that it can't, fix what that names, such as a full disk. Without another data node, " +
+	"where the logs still begin at their first record: stop this node, put the database (`store.replicated_path`, " +
+	"with its `-wal`) aside and start it, and it reads the logs again. On a node alone with trimmed " +
+	"logs, copy `store-replicated.db` of its newest backup there first, and the logs bring what came after: " +
+	"`crewlet restore` would replace them too. Keep the database that was put aside until the node serves again"
 
 // EvictOrMoveAside is how a stopped node comes to adopt over rows it keeps. ONLY AN
 // ADOPTION saves the usage days that no other node holds; a file moved aside takes them along.
@@ -236,15 +260,12 @@ var stopWords = map[StopCause][2]string{
 	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers + rebuiltRemedy},
 	StopNotOpen: {"its replicated database is not open, so it answers nothing from any log's copy ({why})",
 		"This node tries to open the file again every few seconds, and the alarm ends once it does. Until " +
-			"then fix what the error names: the disk, the file's permissions, or a file the store refuses to open"},
-	StopUnplaced: {"its replicated database can't say how far this node's rows have the log ({why})",
-		"The other logs go on, and the alarm ends once this node can read it, which it goes on trying, or has taken " +
-			"another data node's snapshot, which it asks for by itself. A restart doesn't repair it. Where its line " +
-			"`statelog_adoption_undecided` says that it takes none, decide what that asks first. Without another data node, " +
-			"where the logs still begin at their first record: stop this node, put the database (`store.replicated_path`, " +
-			"with its `-wal`) aside and start it, and it reads the logs again. On a node alone with trimmed " +
-			"logs, copy `store-replicated.db` of its newest backup there first, and the logs bring what came after: " +
-			"`crewlet restore` would replace them too. Keep the database that was put aside until the node serves again"},
+			"then fix what the error names: the disk, the file's permissions, or a file the store refuses to open. " +
+			"Only one that the error calls damaged itself, or that stays unreadable with each start, is replaced. " + ReplacesFile},
+	StopUnplaced: {"its replicated database can't say what this node's rows have of the log ({why})",
+		"The logs it can place go on, and the alarm ends once this node can read it, which it goes on trying, or has another " +
+			"database. Until then this node trims no log, so a verdict of the trim may be old, and takes no backup. " +
+			"A restart doesn't repair it. " + UnplacedWays},
 	StopRetrying: {"its applier keeps failing: {why}", "It goes on trying, and the alarm ends with the first " +
 		"try that succeeds. Until then look at what the error names: the message broker, or this node's disk " +
 		"and database"},
@@ -293,6 +314,9 @@ type Halt struct {
 	// what is said of the logs that could not be asked ([UnreadSaid]).
 	Kept, Besides string
 
+	// KeepsNoRows is whether those rows can't be chosen as they are ([KeepsNoRows]).
+	KeepsNoRows bool
+
 	// Why is the error [StopNotOpen], [StopUnplaced] and [StopRetrying] stand on, and what [StopReadBefore] is over.
 	Why string
 
@@ -328,6 +352,9 @@ func (h Halt) said() string {
 	where := fmt.Sprintf("this node applies nothing past %s", h.At)
 	if h.Cause == StopReadBefore || h.Cause == StopUnplaced {
 		where = "this node answers nothing from " + h.At.Stream
+	}
+	if h.KeepsNoRows {
+		remedy = keepPeers + KeepsNoRows
 	}
 	if h.Cause == StopUnplaced && h.Gates {
 		remedy = noMoreAgents + remedy
@@ -378,7 +405,7 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 			cause = rebuilt
 		}
 		waiting := halt(cause)
-		waiting.Kept, waiting.Besides = r.passed.kept, r.passed.besides
+		waiting.Kept, waiting.Besides, waiting.KeepsNoRows = r.passed.kept, r.passed.besides, r.passed.noRows
 		return waiting, cause != ""
 	case foundDiverged:
 		return halt(StopDiverged), true

@@ -87,6 +87,9 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	// replicated file whole, and this writes a checkpoint in it.
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
+	if err = s.reanchorable(ctx, running); err != nil {
+		return Reanchored{}, err
+	}
 	if err = running.unheld(); err != nil {
 		return Reanchored{}, err
 	}
@@ -344,7 +347,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// THE CHECKPOINT ROW, not the runner's memory of it: the generation the
 	// transition derives from and the instant the rows are keyed to are the
 	// durable ones, and the loop that would move them is halted.
-	checkpoint, _, err := statelog.CheckpointOf(ctx, e.domainEstate(), stream)
+	checkpoint, err := e.core.Load().log.placeToReanchor(ctx, running)
 	if err != nil {
 		return statelog.ReanchorInputs{}, err
 	}
@@ -1207,6 +1210,9 @@ func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorVie
 func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within time.Duration) (ReanchorView, error) {
 	running, err := e.runningStream(stream)
 	if err != nil {
+		return ReanchorView{}, err
+	}
+	if err = e.core.Load().log.reanchorable(ctx, running); err != nil {
 		return ReanchorView{}, err
 	}
 	in, left, err := e.reanchorInputsWithin(ctx, running, within)

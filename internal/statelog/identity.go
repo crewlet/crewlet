@@ -412,6 +412,9 @@ type passedGeneration struct {
 	// already, so two verdicts stay comparable.
 	kept, besides string
 
+	// noRows is whether, over those, this node's own rows can't be chosen ([KeepsNoRows]).
+	noRows bool
+
 	// vanished is a writer that opened the generation and is gone, with nobody in
 	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
 	vanished bool

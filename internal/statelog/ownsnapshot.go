@@ -171,7 +171,7 @@ func lastHeld(ctx context.Context, at DomainPosition, log OwnLog, rebuilt bool) 
 
 // AdoptOwn installs this node's own snapshot of m, whose bytes are at artefact, by the steps of [Adopter.Join] but for
 // the transfer: the file is copied, so the snapshot stays. The caller weighed it, which said places ([OwnSnapshotFits]),
-// and halted every applier. What it answers is as [Adopter.Join]'s, a fault of this node's own among it ([ErrJoinerFault]).
+// and halted every applier, or [AdoptDeps.Still] does. What it answers is as [Adopter.Join]'s, a fault of this node's own among it ([ErrJoinerFault]).
 func (a *Adopter) AdoptOwn(ctx context.Context, m Manifest, places map[string]Placement, artefact string) (Adoption, error) {
 	known, err := store.KnownMigrations(store.EstateReplicated)
 	if err != nil {
