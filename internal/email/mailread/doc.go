@@ -228,6 +228,9 @@
 // What stands in a file and no program shows on a page is not in the copy at all: its
 // properties, names that it uses inside, its scripts.
 //
+// Of a chart the copy has the words that somebody typed: its titles, labels, and the boxes drawn
+// into it. Its numbers and what it takes from cells, as the names of its bars, are not in it.
+//
 // The reader of PDFs is our own, because the one that could be had is too slow here. It is
 // Chrome's, as WebAssembly: it adds 7 MB to the engine, takes 0.6 seconds and 200 MB to start,
 // which is for every email with a PDF, and in a process that may not make code it reads a

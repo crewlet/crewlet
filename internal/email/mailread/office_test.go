@@ -115,6 +115,17 @@ func slide(shapes string) string {
 		shapes + `</p:spTree></p:cSld></p:sld>`
 }
 
+// drawnInto are the parts of a chart, which lies in a folder, with this shape drawn into it.
+func drawnInto(folder, chart, shape string) map[string]string {
+	return map[string]string{
+		folder + "/charts/chart1.xml":            `<c:chartSpace` + officeNames + `>` + chart + `</c:chartSpace>`,
+		folder + "/charts/_rels/chart1.xml.rels": usedBy("rId1", "image", "../media/image1.png", "rId2", "chartUserShapes", "../drawings/drawing7.xml"),
+		folder + "/drawings/drawing7.xml": officeWords + `<c:userShapes` + officeNames + ` xmlns:cdr="` + officeOpen + `drawingml/2006/chartDrawing"><cdr:relSizeAnchor>` +
+			`<cdr:from><cdr:x>0.5</cdr:x><cdr:y>0.1</cdr:y></cdr:from><cdr:to><cdr:x>0.7</cdr:x><cdr:y>0.2</cdr:y></cdr:to>` +
+			strings.NewReplacer("<p:", "<cdr:", "</p:", "</cdr:").Replace(shape) + `</cdr:relSizeAnchor></c:userShapes>`,
+	}
+}
+
 // shape is a shape on a slide with these properties and a text. look is what stands behind the
 // name of the element for the look of that.
 func shape(own, look, text string) string {
@@ -140,6 +151,10 @@ func TestOfficeFilesAreRead(t *testing.T) {
 	para := func(inside string) string { return `<w:p>` + inside + `</w:p>` }
 	cell := func(inside string) string { return `<w:tc><w:tcPr/>` + inside + `</w:tc>` }
 	text := func(text string) string { return para(run("", text)) }
+	const sales = `<c:chart><c:title><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:title></c:chart>`
+	overCells := drawnInto("xl", sales, shape("", "", "a record"))
+	overCells["xl/drawings/drawing1.xml"] = `<xdr:wsDr` + officeNames + `/>`
+	overCells["xl/drawings/_rels/drawing1.xml.rels"] = usedBy("rId1", "chart", "../charts/chart1.xml")
 	for name, c := range map[string]struct{ file, data, want string }{
 		"a letter": {"a.docx", wordOf(t, `<w:body>`+
 			text("Dear Kim,")+
@@ -213,6 +228,11 @@ func TestOfficeFilesAreRead(t *testing.T) {
 			"ppt/charts/chart1.xml":           `<c:chartSpace` + officeNames + `><c:title><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:title></c:chartSpace>`,
 			"ppt/diagrams/data1.xml":          `<d:dataModel xmlns:d="` + officeOpen + `drawingml/2006/diagram"` + officeNames + `><d:pt><d:t><a:p><a:r><a:t>step</a:t></a:r></a:p></d:t></d:pt></d:dataModel>`,
 		}), "\u27e6slide 1\u27e7\nOur offer \u27e6link 1: https://example.com/more\u27e7\n- one\ntwo\na | b\n\u27e6picture: a lamp\u27e7\nSales\nstep\n\u27e6comment: say hello\u27e7"},
+		"a box drawn into the chart of a letter": {"a.docx", wordOf(t, text("See below."), drawnInto("word", sales, shape("", "", "a record"))),
+			"See below.\n\n\u27e6the top and the foot of the pages, and what stands in drawings\u27e7\nSales\na record"},
+		"one drawn into the chart of a book": {"a.xlsx", excelOf(t, `<sheetData><row><c><v>7</v></c></row></sheetData><drawing r:id="rId3"/>`, overCells), "\u27e6sheet 1: Prices\u27e7\n7\nSales\na record"},
+		"one drawn into the chart of a slide": {"a.pptx", slidesOf(t, slide(shape("", "", "Our year")), drawnInto("ppt", sales, shape("", "", "a record"))),
+			"\u27e6slide 1\u27e7\nOur year\nSales\na record"},
 		"a drawing in a drawing": {"a.pptx", slidesOf(t, slide(`<p:graphicFrame><a:graphic><a:graphicFrame><a:graphic><a:sp><a:txBody><a:p><a:r><a:t>in both</a:t></a:r></a:p></a:txBody></a:sp></a:graphic></a:graphicFrame></a:graphic></p:graphicFrame>`), nil),
 			"\u27e6slide 1\u27e7\nin both"},
 	} {

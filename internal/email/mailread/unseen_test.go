@@ -151,6 +151,9 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	said := func(color string) string {
 		return `<c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="` + color + `"/></a:solidFill></a:rPr><a:t>SECRET</a:t></a:r></a:p></c:rich></c:tx>`
 	}
+	drawn := func(fill, ink string) string { // a letter with a box that is drawn into its chart
+		return wordOf(t, `<w:p/>`, drawnInto("word", "", shape(fill, ">"+ink, "SECRET")))
+	}
 	titled := func(color, own string) string { return `<c:title>` + said(color) + own + `</c:title>` }
 	area := func(fill string) string { return `<c:spPr>` + fill + `</c:spPr>` }
 
@@ -325,6 +328,9 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one of a chart in the theme's light":    {"a.docx", styled("34"), styled("2"), same}, // whatever the letter calls that
 		"a word of a diagram":                    {"a.docx", diagram(`<dgm:spPr>`+blue+`</dgm:spPr>`, "000080"), diagram("", "FFFFFF"), same},
 		"one in a box in the color of a text":    {"a.docx", turned(boxed(`<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>`), chart("", "", "", "")), word(boxed(`<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>`), ""), same},
+		"a box in a chart, in its color":         {"a.docx", drawn(blue, blue), drawn(blue, white), same},
+		"one that lets the chart through":        {"a.docx", drawn(white, white), drawn(`<a:noFill/>`, white), same},
+		"one in a chart that is not shown":       {"a.docx", wordOf(t, `<w:p/>`, drawnInto("word", "", strings.Replace(shape("", "", "SECRET"), `name="x"`, `name="x" hidden="1"`, 1))), drawn("", ""), none},
 		"a box that is not shown":                {"a.docx", word(drawing("0", `hidden="1"`), ""), word(drawing("0", `hidden="0"`), ""), none},
 
 		"a table that is not shown":        {"a.xlsx", state(`state="hidden"`), state(`state="visible"`), none},

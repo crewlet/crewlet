@@ -2,13 +2,15 @@ package mailread
 
 import "cmp"
 
-// showChart writes the words of a chart that lies on what is behind l. Only its titles stand on
-// something that is known: any other word can be a label on a bar as well as beside it.
+// showChart writes the words of a chart that lies on what is behind l, and then those of the boxes
+// that somebody drew into it. Only its titles stand on something that is known: any other word can
+// be a label on a bar as well as beside it, and a box that is not filled can lie on either.
 func (w *officeText) showChart(part string, l officeLook) {
 	w.titles = w.readTitles(part, l.ground())
 	l.behind = &pattern
 	w.show(part, l)
 	w.titles = nil
+	w.showUsed(part, l, "chartUserShapes")
 }
 
 // readTitles finds what each title of a chart stands on, by where its tag ends in the part: what
