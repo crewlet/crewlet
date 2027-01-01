@@ -47,6 +47,9 @@ func (t tables) placeIn(ctx context.Context, tx *sql.Tx) (p filePlace, err error
 	if p.leftOut, err = t.readLeftOut(ctx, tx); err != nil {
 		return p, err
 	}
+	if t.deferred == "" {
+		return p, nil // asked by the log's name alone ([Cursors])
+	}
 	p.deferred, p.hasDefer, err = t.oldestDeferred(ctx, tx)
 	return p, err
 }

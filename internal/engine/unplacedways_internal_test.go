@@ -328,6 +328,44 @@ func TestADamagedNodeEvictedRightAfterItsLastRecordServesOnceAnswered(t *testing
 	writesPage(t, b, "after all")
 }
 
+// NO BACKUP IS MADE OF ROWS THAT CAN'T SAY WHERE THEY ARE, whichever row it is: the newest backup's database is what a node
+// alone is sent to, and one with the damage in it would bring that back. Nor does a file with it pass for a snapshot.
+//
+// Mutations: ask the checkpoint's row alone; leave out the re-anchors, or what the rows left out.
+func TestNoBackupCarriesADamagedRow(t *testing.T) {
+	e, back, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	quietHeartbeat(e.core.Load().log)
+	createEventually(t, e.PagesStore(), doclet.Actor{Handle: "jane", Kind: doclet.AuthorHuman},
+		doclet.NewPage{Container: "HOME", Title: "Kept", Body: "a"})
+	stream := doclet.Domain{}.Stream().Name
+	damages := besideTheRow()
+	damages["their checkpoint"] = unplacesRow(stream)
+	repairs := map[string]string{
+		"its reanchors":      `DELETE FROM statelog_reanchored WHERE held = '{'`,
+		"what they left out": `DELETE FROM statelog_left_out WHERE seq = 'g1'`,
+		"their checkpoint":   placesRow(stream),
+	}
+	for what, damage := range damages {
+		execsOnRows(t, back, damage)
+		_, err := e.Backups().Take(t.Context(), filepath.Join(t.TempDir(), "backup"))
+		if !errors.Is(err, statelog.ErrNoPlace) {
+			t.Errorf("%s damaged: a backup = %v, want the refusal that says so", what, err)
+		}
+		file := filepath.Join(t.TempDir(), "copy.db")
+		if _, err := storetest.ReplicatedDB(t, back.Store.Replicated()).Backup(t.Context(), file); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := statelog.CursorsInFile(t.Context(), file); !errors.Is(err, statelog.ErrNoPlace) {
+			t.Errorf("%s damaged: a copy of the file = %v, want it to be no snapshot", what, err)
+		}
+		execsOnRows(t, back, repairs[what])
+	}
+	if _, err := e.Backups().Take(t.Context(), filepath.Join(t.TempDir(), "backup")); err != nil {
+		t.Errorf("once all rows read, a backup = %v, want one", err)
+	}
+}
+
 // A NODE ALONE WHOSE LOGS STILL BEGIN AT THEIR FIRST RECORD needs no backup, as [statelog.UnplacedWays] says: without the damaged
 // database it reads them again, and asks about nothing.
 func TestANodeAloneReadsItsWholeLogsAgain(t *testing.T) {

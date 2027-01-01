@@ -223,7 +223,7 @@ const takenAnew = time.Second
 // A backup while another runs on this node is a 409, as are the refusals A
 // ROLLING UPGRADE, a keyring rotation or a rebuilt log makes (a record this
 // build cannot read, one signed under a key this node lacks, a copy keyed to an
-// earlier instance of a log) and a damaged checkpoint: another node takes the backup. A record whose
+// earlier instance of a log) and rows that can't say how far they have a log: another node takes the backup. A record whose
 // signature no key opens is not among them: no fleet node wrote it, a 500.
 // A copy naming objects the object store did not answer for is a 503, as is a
 // log a restore could not replay to the snapshot: both clear with time.

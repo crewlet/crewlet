@@ -69,7 +69,11 @@ func CursorsInFile(ctx context.Context, path string) (map[string]FileCursor, err
 // estate, keyed by stream: [CursorsInFile]'s read over a handle the caller
 // already holds (a backup pins the live estate's positions before copying it).
 // Only logs with a row appear: a log's first apply writes it, so a caller
-// naming every log places an absent one at the zero position itself. A row that is damaged is [ErrNoPlace].
+// naming every log places an absent one at the zero position itself.
+//
+// A COPY NO LOOP CAN GO ON FROM IS NONE: whatever an opening couldn't read of a log is [ErrNoPlace] here too, by the
+// same read ([tables.placeIn]). But for the records held back, whose table a log's name alone doesn't give: no value
+// there can be wrong, only a page, and a copy reads each page as it is made.
 func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) {
 	out := map[string]FileCursor{}
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
@@ -106,7 +110,11 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 			return err
 		}
 		for stream, at := range out {
-			if at.Holds, _, err = (tables{stream: stream}).newestConsumed(ctx, tx); err != nil {
+			t := tables{stream: stream}
+			if _, err = t.placeIn(ctx, tx); err != nil {
+				return err
+			}
+			if at.Holds, _, err = t.newestConsumed(ctx, tx); err != nil {
 				return err
 			}
 			out[stream] = at
