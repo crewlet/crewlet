@@ -108,7 +108,8 @@ func (p DomainPosition) Judged() DomainPosition {
 }
 
 // LastPlace is p, and of a node that can't say where its rows are the place it had read to: for WHICH GENERATION A NODE STOOD IN, and
-// whether an eviction still names it. Its damage takes neither back. NEVER FOR WHAT ITS ROWS HOLD, or what it can give.
+// whether an eviction still names it. Its damage takes neither back. NEVER FOR WHAT ITS ROWS HOLD, or what it can give, but where a reanchor
+// asks what it MAY GIVE UP of them: nobody can show that they hold less.
 func (p DomainPosition) LastPlace() DomainPosition {
 	if p.Unplaced {
 		p.Generation, p.Seq = p.Stood.Generation, p.Stood.Seq

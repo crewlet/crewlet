@@ -1905,9 +1905,9 @@ func TestOnALogBuiltAgainAnyOfItsNumbersIsPastTheRows(t *testing.T) {
 }
 
 // A NODE THAT CAN'T SAY WHERE ITS ROWS ARE IS WEIGHED BY WHERE IT LAST STOOD, as if its row still read: who is past these rows, by which
-// number, on which log, and whether an eviction still names its place. Of its rows nothing is said: they're on no stream.
+// number, on which log, whether an eviction still names its place, and what its rows may hold.
 //
-// Mutations: go by the zeros on its row in any of them; take its row for one on the live log.
+// Mutations: go by the zeros on its row in any of them; leave out that it can't say.
 func TestAPeerThatCantSayWhereItIsIsWeighedByWhereItLastStood(t *testing.T) {
 	t.Parallel()
 	old := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
@@ -1944,10 +1944,11 @@ func TestAPeerThatCantSayWhereItIsIsWeighedByWhereItLastStood(t *testing.T) {
 		if at := standingIn(rowsOf(damaged)[0], domain); !at.Same(standingIn(rowsOf(read)[0], domain)) {
 			t.Errorf("%s: an eviction that names its place reads it as gone on, to %+v", name, at)
 		}
-		for _, peer := range standingPeers(rowsOf(damaged), domain.Name(), "self", live, func(coord.NodePositions) bool { return true }, nil, nil) {
-			if peer.Live || !peer.Unplaced || peer.Seq != 0 {
-				t.Errorf("%s: its rows are weighed as %+v, want nothing said of them", name, peer)
-			}
+		weighed := func(at coord.DomainPosition) statelog.PeerStanding {
+			return standingPeers(rowsOf(at), domain.Name(), "self", live, func(coord.NodePositions) bool { return true }, nil, nil)[0]
+		}
+		if got, want := weighed(damaged), weighed(read); !got.Unplaced || got.GivenUp != want.GivenUp || got.Live != want.Live {
+			t.Errorf("%s: its rows are weighed as %+v, want them where they last stood, as %+v, and that it can't say", name, got, want)
 		}
 	}
 }

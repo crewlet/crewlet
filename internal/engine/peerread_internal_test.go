@@ -133,9 +133,9 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = p.Reanchor(t.Context(), ask)
-			if damaged, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(damaged, n.node.Node.ID+" had read "+stream) ||
-				!strings.Contains(damaged, fmt.Sprintf("record %d of generation 0", read)) || !strings.Contains(damaged, "force flag") {
-				t.Errorf("past what a stopped node with a damaged database had read = %v, want the same question", err)
+			if damaged, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(damaged, fmt.Sprintf("%s reached %d", n.node.Node.ID, read)) ||
+				!strings.Contains(damaged, "the database of "+n.node.Node.ID+" can't say where its rows are") || !strings.Contains(damaged, "force flag") {
+				t.Errorf("past what a stopped node with a damaged database had read = %v, want that it may hold it, and what comes first there", err)
 			}
 			ask.Force = true
 			plan, err := p.Reanchor(t.Context(), ask)

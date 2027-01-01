@@ -44,8 +44,9 @@ type PeerStanding struct {
 	Diverged bool
 	Stood    coord.StoodIn
 
-	// Unplaced is whether its row says that it can't tell how far its rows go ([coord.DomainPosition.Unplaced]): IT HAS SOME, so it's
-	// no node that holds nothing, and it writes no gate.
+	// Unplaced is whether its row says that it can't tell how far its rows go ([coord.DomainPosition.Unplaced]). It counts where it last
+	// stood, for what may be given up of them. IT HAS SOME, so it's no node that holds nothing, and it serves no log, gives no
+	// snapshot and writes no gate.
 	Unplaced bool
 
 	// onLog is whether its rows are the log's own and all that it had read is there, and parted whether they are from
@@ -254,6 +255,28 @@ func (in ReanchorInputs) mayServeFirst() string {
 	return strings.Join(said, ". Besides, ")
 }
 
+// saidOfDamaged is refusal, which may be nil, with what comes first on each node it goes past or asks to start whose database can't say
+// where its rows are: no reanchor goes on from those, and it has no snapshot to give.
+func (in ReanchorInputs) saidOfDamaged(refusal error) error {
+	if _, tells := Tell(refusal); refusal == nil || !tells {
+		return refusal
+	}
+	may := in.mayServe()
+	named := slices.Concat(in.Passes(), may.away, may.parted, may.silent)
+	var nodes []string
+	for _, peer := range in.Peers {
+		if peer.Unplaced && slices.Contains(named, peer.Node) {
+			nodes = append(nodes, peer.Node)
+		}
+	}
+	if len(nodes) == 0 {
+		return refusal
+	}
+	slices.Sort(nodes)
+	return joined(refusal, fmt.Sprintf("the database of %s can't say where its rows are, so nothing goes on from them until that is put "+
+		"right: `crewlet retention reanchor -stream %s` there says how", words.And(nodes), in.Stream))
+}
+
 // waits is whether its rows are stopped below generation opened with nothing to re-anchor: the log holds all that they
 // lack, and they can't write the eviction that would let them past.
 func (p PeerStanding) waits(opened uint32) bool {
@@ -304,8 +327,8 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 				in.waitsOn = append(in.waitsOn, peer.Node)
 			}
 		}
-		peer.Evicts = !peer.Evicted && peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
-		peer.Serves = peer.Reads && peer.Generation >= newest && !peer.Asks
+		peer.Evicts = !peer.Evicted && !peer.Unplaced && peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
+		peer.Serves = peer.Reads && peer.Generation >= newest && !peer.Asks && !peer.Unplaced
 	}
 	in.Peers = peers
 	slices.Sort(in.waitsOn)

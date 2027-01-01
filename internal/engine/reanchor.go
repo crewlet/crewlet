@@ -607,8 +607,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			// stream (a node up with no rows after the rebuild counts the new
 			// one from 1) is in another number space and says nothing about
 			// who went further along the one this node's rows came from.
+			//
+			// ONE THAT CAN'T SAY WHERE ITS ROWS ARE COUNTS WHERE IT LAST STOOD, like one whose row still reads there.
 			at, runs := row.Domains[domain]
-			at = at.Judged()
+			at = at.LastPlace().Judged()
 			if !runs || !in.Weighs(at.Generation) || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
@@ -648,8 +650,9 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		}
 		for _, row := range rows {
 			at, runs := row.Domains[domain]
-			if !runs || row.NodeID == self || evicted[row.NodeID] {
-				continue
+			if !runs || row.NodeID == self || evicted[row.NodeID] ||
+				at.Unplaced && slices.ContainsFunc(in.Ahead, func(p statelog.AheadPeer) bool { return p.Node == row.NodeID }) {
+				continue // the last by what it had read already
 			}
 			lost, readErr := statelog.PeerReadBefore(ctx, running.domain, running.spec, c.log.estate().Reader(), running.log, in,
 				row.NodeID, at)
@@ -749,7 +752,7 @@ func standingPeers(rows []coord.NodePositions, domain, self string, created time
 		if !holds || row.NodeID == self || gone[row.NodeID] {
 			continue
 		}
-		at = at.Judged()
+		at = at.LastPlace().Judged()
 		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created), Created: created,
 			Runs: runs(row), Asks: at.Asks != nil && *at.Asks, AsksNothing: at.Asks != nil && !*at.Asks,
 			Diverged: at.LogDiverged, Stood: at.Stood, Unplaced: at.Unplaced, Evicted: evicted[row.NodeID],
@@ -770,6 +773,7 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 		if !holds || row.NodeID == self {
 			continue
 		}
+		at = at.LastPlace()
 		nodes = append(nodes, row.NodeID)
 		out = append(out, statelog.RegisterRow{Node: row.NodeID, Runs: runs(row),
 			Held: statelog.HeldRecord{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq,

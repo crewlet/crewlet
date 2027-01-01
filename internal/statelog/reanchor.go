@@ -1770,7 +1770,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	if err != nil && !guard.Force {
 		err = in.unlooked(err)
 	}
-	return plan, err
+	return plan, in.saidOfDamaged(err)
 }
 
 func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {

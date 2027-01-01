@@ -364,9 +364,12 @@ func TestNoGateIsAskedOfAnEvictedNode(t *testing.T) {
 		}
 	}
 	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5, Position: 5}
-	damaged := PeerStanding{GivenUp: GivenUp{Node: "node-b"}, Created: live, Runs: true, Unplaced: true}
-	if err := in.Weigh(t.Context(), stoodLog{5: live}, []PeerStanding{damaged}, nil, nil); err != nil || in.Peers[0].Evicts || in.Peers[0].Serves {
-		t.Errorf("one that can't say where its rows are is weighed as %+v (%v), want no gate and no snapshot of it", in.Peers, err)
+	for _, of := range []time.Time{live, live.Add(-time.Hour)} {
+		damaged := peer("node-b", of, false)
+		damaged.Unplaced, damaged.AsksNothing = true, false
+		if err := in.Weigh(t.Context(), stoodLog{5: live}, []PeerStanding{damaged}, nil, nil); err != nil || in.Peers[0].Evicts || in.Peers[0].Serves {
+			t.Errorf("one that can't say where its rows are, of the log made %s, is weighed as %+v (%v), want no gate and no snapshot of it", of, in.Peers, err)
+		}
 	}
 	for _, tc := range []struct {
 		peers []PeerStanding
