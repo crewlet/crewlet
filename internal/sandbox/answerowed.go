@@ -1632,12 +1632,13 @@ func (c *Coordinator) oweEndingAfter(ctx context.Context, run PendingRun, e endi
 	c.reconcileHold(ctx, run.AgentHandle)
 }
 
-// finishKeeping has this node's retry finish the ending e of run, whose box is still to be
-// kept, after delay. NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: the keep takes
-// minutes, and holds up only what waits for this run (its slot, its conversation), counted by
-// the caller. One that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
+// finishWaiting has this node's retry finish the ending e of run after delay, where what it waits
+// for may take long: its box's keep, its turn's captures, its messages' marks beside a silent ledger.
+// NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: it holds up only what waits for this
+// run (its slot, its conversation), which the run must be counted for ([Coordinator.holdsItsOwn]).
+// A step that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
 // unlooked is one whose cell did not answer ([errKeepUnlooked]), tried from the first of them.
-func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duration, unlooked bool) {
+func (c *Coordinator) finishWaiting(run PendingRun, e ending, delay time.Duration, unlooked bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	r := c.retries[run.TurnID]
@@ -1652,18 +1653,58 @@ func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duratio
 	c.scheduleOwedLocked(run.TurnID, delay)
 }
 
-// keepBegins lifts what run's seat owed for its ending: owed for a step before the keep (its
-// decision or its row unanswered), the ending would hold the whole seat for the keep's minutes,
-// where the replies it owed the seat are handed back by now and only the run's slot and
-// conversation wait. A later step that fails owes it again ([Coordinator.keepEnding]).
-func (c *Coordinator) keepBegins(ctx context.Context, run PendingRun) {
+// waitBegins lifts what run's seat owed for its ending, as a wait of [Coordinator.finishWaiting]'s
+// kind begins: owed for a step before it, the ending would hold the whole seat for as long, where the
+// replies it owed the seat are handed back by now and only the run's slot and conversation wait. A
+// later step that fails owes it again ([Coordinator.keepEnding]).
+//
+// NOT WHERE THIS NODE COUNTS THE RUN NOWHERE, as one its takeover finished with: lifted, its
+// conversation's next message would start a turn beside an end still to be recorded.
+func (c *Coordinator) waitBegins(ctx context.Context, run PendingRun) {
 	c.mu.Lock()
+	if !c.holdsItsOwnLocked(run.TurnID) {
+		c.mu.Unlock()
+		return
+	}
+	if c.finishing[run.TurnID] {
+		c.endWaits[run.TurnID] = true
+	}
 	_, owed := c.owed[run.AgentHandle][run.TurnID]
 	c.unoweLocked(run.AgentHandle, run.TurnID)
 	c.mu.Unlock()
 	if owed {
 		c.reconcileHold(ctx, run.AgentHandle)
 	}
+}
+
+// holdsItsOwn reports whether this node counts turnID's run, so that its slot and its conversation
+// are held without the seat owing it.
+func (c *Coordinator) holdsItsOwn(turnID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.holdsItsOwnLocked(turnID)
+}
+
+// holdsItsOwnLocked is [Coordinator.holdsItsOwn] under mu. A run with a write out counts: its
+// answer says where it is held (countwrite.go).
+func (c *Coordinator) holdsItsOwnLocked(turnID string) bool {
+	_, holds := c.heldRuns[turnID]
+	_, waits := c.waitingRuns[turnID]
+	return holds || waits || c.writing[turnID] != nil
+}
+
+// waitsApart reports whether run's ending, which another attempt on this node is finishing, is at a wait
+// that holds the run's slot and its conversation alone ([Coordinator.waitBegins]) or has its box's keep
+// ahead. At one, what the seat owes for the ending is lifted for this attempt too: a seat taken back
+// beside the wait owes it afresh, and the attempt that waits came to it before that.
+func (c *Coordinator) waitsApart(ctx context.Context, run PendingRun) bool {
+	c.mu.Lock()
+	at := c.endWaits[run.TurnID]
+	c.mu.Unlock()
+	if at {
+		c.waitBegins(ctx, run)
+	}
+	return at || c.keepAhead(run)
 }
 
 // unlookedSince is when run's box first got no answer of its cell here, zero where it has
