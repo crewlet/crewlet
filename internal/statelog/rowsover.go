@@ -546,10 +546,32 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 	if err != nil {
 		return VoidBehind{}, err
 	}
+	// ONE THAT IS REPEATED ASKS TOO: the log can hold more by now than when it was asked first.
+	reads := which != ReanchorRestored && len(wrote.since) > 0
+	missed := own.missed()
+	// unasked is whether nobody is asked about a record at all, and otherAsks whether another sentence than the one on
+	// what these rows lack does, or [Regained] on what these went on without: what a reanchor of theirs made void besides is
+	// of those that are over or trimmed.
+	unasked := func(env Envelope, seq uint64, subject string) bool {
+		opener, _ := enc.GenerationSubject(env.Gen)
+		if frameworkRecord(env.Subject.Kind) || d.NodeGate(env) || subject == wireSubject(spec.SubjectPrefix, opener) ||
+			wrote.refused(env, seq) {
+			return true
+		}
+		_, decided := stands.voids(env.Gen, seq, false)
+		return decided
+	}
+	otherAsks := func(env Envelope, seq uint64) bool {
+		_, trims := trimmed.voids(env.Gen, seq, false)
+		return trims || over.gaveUp(env.Gen, seq) > 0 || reads && env.Gen <= in.Generation && wrote.drops(env, seq) ||
+			missed.lacks(env.Gen, seq)
+	}
 	var out VoidBehind
 	lacked := uint64(0)
 	if which == ReanchorRepeated {
-		if lacked, out.Unsure, err = lackedUpTo(ctx, d, spec, db, log, in); err != nil {
+		if lacked, out.Unsure, err = lackedUpTo(ctx, d, spec, db, log, in, func(env Envelope, seq uint64, subject string) bool {
+			return !unasked(env, seq, subject) && !otherAsks(env, seq)
+		}); err != nil {
 			return VoidBehind{}, err
 		}
 	}
@@ -572,13 +594,10 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 			kinds = append(kinds, &out.Before, &out.Since)
 		}
 	}
-	// ONE THAT IS REPEATED ASKS TOO: the log can hold more by now than when it was asked first.
-	reads := which != ReanchorRestored && len(wrote.since) > 0
 	if reads {
 		kinds = append(kinds, &out.Evicted)
 	}
 	last, after := behindWithin(over, trimmed, reads, ends)
-	missed, dropped := own.missed(), own.withoutMissed()
 	if lacked > 0 {
 		kinds = append(kinds, &out.Lacked)
 		last, after = max(last, min(in.Position, ends.Last)), min(after, lacked-1)
@@ -589,12 +608,7 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 		if readErr != nil {
 			return true, readErr
 		}
-		opener, _ := enc.GenerationSubject(env.Gen)
-		if frameworkRecord(env.Subject.Kind) || d.NodeGate(env) || read.subject == wireSubject(spec.SubjectPrefix, opener) ||
-			wrote.refused(env, seq) {
-			return false, nil
-		}
-		if _, decided := stands.voids(env.Gen, seq, false); decided {
+		if unasked(env, seq, read.subject) {
 			return false, nil
 		}
 		var of *SkippedRecords
@@ -611,8 +625,7 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 			of, out.GivenUpBy, out.GivenUpFrom = &out.GivenUp, max(out.GivenUpBy, by), min(cmp.Or(out.GivenUpFrom, by), by)
 		} else if reads && env.Gen <= in.Generation && wrote.drops(env, seq) {
 			of = &out.Evicted
-		} else if _, void = dropped.voids(env.Gen, seq, false); lacked > 0 && seq >= lacked && seq <= in.Position &&
-			(void || !missed.lacks(env.Gen, seq)) { // what these went on without is [Regained]'s to ask about
+		} else if lacked > 0 && seq >= lacked && seq <= in.Position && !otherAsks(env, seq) {
 			of = &out.Lacked
 		}
 		if of != nil {
@@ -626,21 +639,32 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 	return out, err
 }
 
-// lackedUpTo is the first record of the log, up to where the rows of in stand, that writes rows and that they don't hold, 0
+// lackedUpTo is the lowest record of the log, up to where the rows of in stand, that asks names and that they don't hold, 0
 // for none, and the instant before which their ledger may have lost names, where one from there on is as old. BACK TO THE
 // FIRST THEY ARE SHOWN TO HOLD: whoever goes on after a place that a reanchor set, and read nothing there, can have gone
 // another way below it. Doubt asks here, unlike in [lackedFrom], since the answer applies nothing.
-func lackedUpTo(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader, in ReanchorInputs) (
-	lacked uint64, unsure time.Time, err error) {
+//
+// OR TO THE PLACE WHERE A COUNT OF THEM IS THROUGH ([skippedCounted]), which it answers then: each costs reads of the rows,
+// and a walk that outlasts its caller would refuse the reanchor at every try.
+func lackedUpTo(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader, in ReanchorInputs,
+	asks func(env Envelope, seq uint64, subject string) bool) (lacked uint64, unsure time.Time, err error) {
 
 	t, err := newTables(d, spec)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
+	newest := uint64(0)
 	err = walkBack(ctx, log, min(in.Position, in.LastSeq), max(in.FirstSeq, 1)-1, func(seq uint64, read loggedRecord) (bool, error) {
 		env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
-		if readErr != nil || frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
-			return false, readErr
+		if readErr != nil {
+			return true, readErr
+		}
+		if newest > 0 && newest-seq > skippedCounted {
+			lacked = seq
+			return true, nil
+		}
+		if !asks(env, seq, read.subject) {
+			return false, nil
 		}
 		held, lostBefore, readErr := t.holdsLogged(ctx, db, env, logRecord{opID: env.OpID, seq: seq, storedAt: read.storedAt},
 			in.Generation)
@@ -650,7 +674,7 @@ func lackedUpTo(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 		if readErr != nil || held {
 			return true, readErr
 		}
-		if lacked = seq; !lostBefore.IsZero() {
+		if lacked, newest = seq, max(newest, seq); !lostBefore.IsZero() {
 			unsure = lostBefore
 		}
 		return false, nil
