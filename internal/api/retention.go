@@ -21,8 +21,8 @@ import (
 )
 
 // THE THREE RETENTION GESTURES THAT WRITE, over HTTP for one reason: each
-// changes FLEET state held in the broker, and the default embedded broker binds
-// no socket, so a CLI cannot reach it while the engine is UP
+// changes FLEET state held in the broker, and the default embedded broker has no
+// client but the engine, so a CLI cannot reach it while that is UP
 // (internal/queue/jetstream's StoreDirLock). `crewlet retention ack`, `evict`
 // and `readmit` are clients of these routes.
 //

@@ -1277,6 +1277,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 			opts.SettingsFile.Keep, opts.Log = start.keep, nodeLog
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
+			opts.TakesLinks = listeners.takesLinks
 			// Where a direct box dials the bridge and telemetry receiver:
 			// [engine.Options.BoxHostURL].
 			opts.BoxHostURL = listeners.boxHostURL(boot, nodeID)
@@ -2309,16 +2310,17 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// for good through a member's system account, reachable only from
 		// inside a member.
 		FleetBroker:   e.FleetBroker(),
+		FleetLinks:    e.Backends().FleetLinks(),
 		FleetNodes:    e.FleetNodes(),
 		NodeRemovals:  e.NodeRemovals(),
 		FleetSettings: e.FleetSettings(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim
 		// every node's expiry count reads, kept in the broker's dead-letter
-		// stream (no socket on the default topology).
+		// stream (which this process alone reaches on the default topology).
 		DeadLetters: feedDeadLetters(e),
 		// Both estates a node holds, reachable only from inside it: the store
-		// is locked to this process and the broker binds no socket
+		// is locked to this process, and the broker has no other client
 		// (internal/backup). The engine's one service, so a request and the
 		// node's own schedule never copy at once.
 		Backup: e.Backups(),
@@ -2451,7 +2453,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// read until it lands ([observe.Seeding]): in sequence a slow history seed
 	// starved the others. Read again whenever the feed below may have missed
 	// events.
-	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), app.Stream())
+	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), e.EndingsStuck,
+		app.Stream())
 	composedOrg := func() *org.Organization {
 		_, composed := companyConfig(e)
 		return composed
@@ -2471,8 +2474,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		observe.BootSeed{
 			Name:      "the executors in flight",
 			NotSeeded: "sandbox_panel_not_seeded", Seeded: "sandbox_panel_seeded",
-			Hint: "the running-runs panel starts from what this process hears until " +
-				"the durable run record is read",
+			Hint: "until what the error names is read, the running-runs panel starts from what this " +
+				"process hears, or a seat with a run that can't be closed reads as working",
 			Attempt: runs.Reconcile,
 		})
 

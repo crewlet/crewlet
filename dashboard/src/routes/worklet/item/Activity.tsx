@@ -855,6 +855,8 @@ function CommentRow({
             asker={name}
             askedBy={comment.author}
             question={comment.decision?.question}
+            act={comment.act}
+            body={comment.body}
             options={comment.decision?.options ?? []}
             {...(comment.decision?.recommended
               ? { recommended: comment.decision.recommended }

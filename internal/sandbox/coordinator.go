@@ -1109,6 +1109,8 @@ type Coordinator struct {
 	// keeps ([Coordinator.HoldForAside]). Under mu.
 	freed     map[string][]freedKey
 	asideFull map[string]bool
+	// unread is each seat whose mail waits for its runs to be read (unread.go). Under mu.
+	unread map[string]*unreadRuns
 
 	// moves counts what this node has done to each seat's runs that a recount
 	// from the store must not be read across (every [Coordinator.adjustLocked]
@@ -1425,6 +1427,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		asideFull:    map[string]bool{},
 		marksFailed:  map[string]int{},
 		marksPutOff:  map[string]time.Time{},
+		unread:       map[string]*unreadRuns{},
 		moves:        map[string]uint64{},
 		attempts:     map[answerKey]map[string]answerBudget{},
 		retries:      map[string]*answerRetry{},
@@ -1548,6 +1551,9 @@ func (c *Coordinator) Stop() {
 	c.dropParksLocked("")
 	for handle := range c.recounts {
 		c.dropRecountLocked(handle)
+	}
+	for handle := range c.unread {
+		c.dropUnreadLocked(handle)
 	}
 	// Kept completions' re-fires too: nothing waits for them
 	// ([Coordinator.keepLocked]) and the next holder owes the announcement.
@@ -5136,6 +5142,7 @@ func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch string
 			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
 		e.fence = fence
 		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
+		c.endingTried(turnID, err)
 		if !c.proves(handle) {
 			return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
 		}
@@ -5389,6 +5396,8 @@ func (c *Coordinator) endRecord(ctx context.Context, run PendingRun, e ending) (
 // there and finished by that retry at once, off the frame.
 func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayAsk bool,
 ) (*RecordedEnding, error) {
+	var tried error // JUDGED ONCE, as the try is over and kept ([Coordinator.endingTried]).
+	defer func() { c.endingTried(run.TurnID, tried) }()
 	decideCtx, decideDone := c.endingCall(ctx)
 	decided, ok, err := c.pending.DecideEnding(decideCtx, run.TurnID, e.decision())
 	decideDone()
@@ -5398,8 +5407,8 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// landed, and a count for a run nothing will offer a delivery again is a map
 		// entry never dropped ([answerBudget]).
 		c.clearAnswerAttempts(run.AgentHandle, run.TurnID)
-		return nil, c.keepEnding(ctx, run, e, fmt.Errorf("sandbox: deciding the end of run %s: %w",
-			run.TurnID, err))
+		tried = fmt.Errorf("sandbox: deciding the end of run %s: %w", run.TurnID, err)
+		return nil, c.keepEnding(ctx, run, e, tried)
 	}
 	if !ok {
 		return nil, nil
@@ -5418,10 +5427,14 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	ending := *decided.Ending
 	if e.retires && decided.KeepingBox() {
 		if decided, err = c.letGoRetired(ctx, decided); err != nil {
+			tried = err
 			return &ending, c.keepEnding(ctx, decided, e, err)
 		}
 	}
 	finished, err := c.finishOnce(ctx, decided, e.fence, mayAsk, e.counted)
+	if tried = err; !finished {
+		tried = errEndingBusy
+	}
 	switch {
 	case !finished && !mayAsk:
 		// ANOTHER ATTEMPT ON THIS NODE IS FINISHING IT, and this node's retry keeps
@@ -5520,6 +5533,7 @@ func (c *Coordinator) finishOnce(ctx context.Context, run PendingRun, fence Fenc
 		return false, nil
 	}
 	c.finishing[run.TurnID] = true
+	c.endingTryBeginsLocked(run.TurnID)
 	c.mu.Unlock()
 	defer c.endFinishing(run.TurnID)
 	return true, c.finishEnding(ctx, run, fence, mayAsk, counted)
@@ -5530,6 +5544,7 @@ func (c *Coordinator) endFinishing(turnID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.finishing, turnID)
+	c.endingTryEndsLocked(turnID)
 	if r := c.retries[turnID]; r != nil && r.ending != nil && r.stop != nil {
 		c.scheduleOwedLocked(turnID, 0)
 	}
@@ -7205,6 +7220,8 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.dropParksLocked(handle)
 	// AND A RECOUNT STILL OWED: the successor counts the seat afresh.
 	c.dropRecountLocked(handle)
+	// AND ITS MAIL'S WAIT for its runs to be read: the release hands the mail back.
+	c.dropUnreadLocked(handle)
 	delete(c.runs, handle)
 	// AND THE WRITES OUT ON THE SEAT'S RUNS, same step: a later answer moves
 	// nothing and a recovery here counts each run afresh (countwrite.go).

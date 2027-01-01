@@ -12,18 +12,17 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// A CONFIGURATION'S POLICY MAY NOT STOP THE RUN'S PLUGINS, SKILLS OR SERVER
-// UNSEEN. OpenCode loads no plugin, lists no skill and starts no MCP server a
-// `policies` entry ({action, resource, effect}) of a configuration document
-// denies (`plugin.use`, `skill.use`, `mcp.use`, or `integration.use` on
-// `<kind>:<target>`), with no word: the home's, a repository's `.opencode/` or
-// root opencode.json, an OPENCODE_CONFIG_DIR's, and (read in its code, root's
-// to write) /etc/opencode's (measured). Its rule, read from its code: the
-// documents reversed, their policies flattened, the last matching rule
-// deciding, so an earlier document's beats a later one's (measured both
-// ways). The launch asks the box's OpenCode for those documents ([openCodeAsked])
-// and refuses a run whose own they deny, or whose seat skill they deny its agent
-// the `skill` permission for ([openCodePolicy]).
+// A CONFIGURATION'S POLICY MAY NOT TAKE WHAT A RUN WORKS BY UNSEEN. OpenCode loads no
+// plugin, lists no skill, starts no MCP server, allows no tool's call and has no model of a
+// provider that a `policies` entry ({action, resource, effect}) of a configuration document
+// denies (`plugin.use`, `skill.use`, `mcp.use`, `tool.use`, `provider.use`, or
+// `integration.use` on `<kind>:<target>`), and names no policy: the home's, a repository's
+// `.opencode/` or root opencode.json, an OPENCODE_CONFIG_DIR's, and (read in its code,
+// root's to write) /etc/opencode's (measured). Its rule, read from its code: the documents
+// reversed, their policies flattened, the last matching rule deciding, so an earlier
+// document's beats a later one's (measured both ways). The launch asks the box's OpenCode
+// for those documents ([openCodeAsked]) and refuses a run whose own they deny, or whose seat
+// skill they deny its agent the `skill` permission for ([openCodePolicy]).
 
 // openCodePolicyDoc is one entry of `opencode api config.get`'s answer. A
 // document's `permission` and `agent.<name>.permission` come as
@@ -34,6 +33,7 @@ type openCodePolicyDoc struct {
 	Info struct {
 		Policies    []openCodePolicyRule `json:"policies"`
 		Plugins     []json.RawMessage    `json:"plugins"`
+		Skills      []string             `json:"skills"`
 		Permissions []openCodePolicyRule `json:"permissions"`
 		Agents      map[string]struct {
 			Disabled    *bool                `json:"disabled"`
@@ -290,34 +290,61 @@ func openCodePluginStopped(home openCodeHome, p string) []string {
 }
 
 // openCodeGiven is what a launch gives its run of its own that what the box brings could take
-// away: its MCP servers, its seat skills by the names they are listed under, its plugins by
-// their directories, and the rules it states for every agent (top) and for its own (agent).
+// away: its model, its MCP servers, its seat skills by the names they are listed under, its
+// plugins by their directories, and the rules it states for every agent (top) and for its
+// own (agent).
 type openCodeGiven struct {
+	model      string
 	servers    map[string]sandbox.MCPServer
 	skills     []string
 	plugins    []string
 	top, agent []openCodePolicyRule
 }
 
+// openCodeCallPolicies are the policies that judge a tool's call, each by itself: a denied
+// `tool.use` refuses it, and a denied `experimental.tool.auto` makes it ask, which a headless
+// run refuses, whatever the other allows (2.7.0; 2.3.2 knows no such policy and drops it).
+var openCodeCallPolicies = []string{"tool.use", "experimental.tool.auto"}
+
 // openCodePolicy refuses a run where home ([openCodeAsked]) would deny
-// one of given's plugins, its seat skills (skill.use) or its own MCP server
-// (mcp.use), or, under the run's own rules (top and agent), its agent the
-// `skill` permission for a seat skill, which hides it, or a tool of the
-// bridge, ranked without the run's agent rules, which would otherwise
-// override it (each measured on 2.3.2): naming the document and the rule.
+// one of given's plugins, its seat skills (skill.use), its own MCP server
+// (mcp.use), a call of either's or its model, or, under the run's own rules
+// (top and agent), its agent the `skill` permission for a seat skill, which
+// hides it, or a tool of the bridge, ranked without the run's agent rules,
+// which would otherwise override it (each measured on 2.3.2): naming the
+// document and the rule.
 func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 	docs, resolved, top, agent := home.docs, home.rules(given.top), given.top, given.agent
 	var said []string
-	deny := func(action, target, what string) {
-		if r, denied := openCodePolicyDenies(docs, action, target); denied {
+	deny := func(action, target, what string) bool {
+		r, denied := openCodePolicyDenies(docs, action, target)
+		if denied {
 			said = append(said, openCodeDenial(r, what))
 		}
+		return denied
+	}
+	denyCall := func(call, what string) bool {
+		return slices.ContainsFunc(openCodeCallPolicies, func(policy string) bool { return deny(policy, call, what) })
 	}
 	for _, p := range given.plugins {
 		said = append(said, openCodePluginStopped(home, p)...)
 	}
+	if provider, _ := sandbox.ModelProvider(given.model); provider != "" {
+		what := "the run's model " + given.model
+		deny("provider.use", provider, what)
+		// Judged on a sign-in as `<provider>` or, where it names an account, `<provider>#<account>`:
+		// which of the two the run's is, its login alone says, so only a rule over both is certain.
+		if _, bare := openCodePolicyDenies(docs, "integration.use", provider); bare {
+			deny("integration.use", provider+"#\x00", what)
+		}
+	}
+	if doc, entry := home.takenOut(openCodeSkillTool); entry != "" && len(given.skills) > 0 {
+		said = append(said, fmt.Sprintf("%s's plugins entry %q takes out OpenCode's own %s, which loads the seat's skills",
+			doc, entry, openCodeSkillTool))
+	}
 	for _, skill := range given.skills {
 		deny("skill.use", skill, "the seat skill "+skill)
+		denyCall("skill:"+skill, "the loading of the seat skill "+skill)
 		if r, denied := openCodePermissionDenies(docs, top, agent, "skill", skill); denied {
 			said = append(said, fmt.Sprintf("%s's %s denies skill %q, which hides the seat skill %s from the "+
 				"run's agent %s", r.doc, r.key, r.Resource, skill, openCodeAgent))
@@ -351,9 +378,12 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 	if agentOff != "" {
 		said = append(said, fmt.Sprintf("%s switches the agent %s off (agent.%s.disable), the agent the run is",
 			agentOff, openCodeAgent, openCodeAgent))
+	} else if doc, entry := home.takenOut(openCodeAgents); home.agentless && entry != "" {
+		said = append(said, fmt.Sprintf("%s's plugins entry %q takes out OpenCode's own %s, which brings the agent %s, the "+
+			"agent the run is", doc, entry, openCodeAgents, openCodeAgent))
 	} else if home.agentless {
 		said = append(said, fmt.Sprintf("OpenCode has no agent %s there, the agent the run is: an agent file (agents/%s.md, "+
-			"say) switches it off, or a plugins entry removes what brings OpenCode's own", openCodeAgent, openCodeAgent))
+			"say) switches it off", openCodeAgent, openCodeAgent))
 	}
 	for _, name := range crewletServers(given.servers) {
 		if serverOff[name] != "" {
@@ -377,12 +407,15 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 					"agent file config.get does not list holds that rule", r.doc, r.Action, name))
 				break
 			}
+			if denyCall(action+":*", "the calls of Crewlet's MCP server "+name+"'s tools") {
+				break
+			}
 		}
 	}
 	if len(said) == 0 {
 		return nil
 	}
-	return fmt.Errorf("executor: OpenCode would start without what the run brings of its own (its plugins, "+
-		"skills or MCP server), and with no word: %s; remove that policy, permission rule or plugin, or "+
-		"allow after the deny what it denies", strings.Join(said, "; "))
+	return fmt.Errorf("executor: this box's OpenCode takes away what the run works by, and no run there would say "+
+		"what did: %s; remove that policy, permission rule or plugin, or allow after the deny what it denies",
+		strings.Join(said, "; "))
 }

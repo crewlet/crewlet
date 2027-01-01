@@ -19,8 +19,10 @@ import (
 // documents and the run's agent. What the box brings is in the stand-in's variables: docs,
 // a JSON array; plugins and before, a comma after each entry, and after, one before each;
 // agentless, where no agent build is left; steps, the most requests an agent file gives it;
-// looks, the empty answers before the plugins have started, one by default; ends, the exit
-// its server ends with once it was asked for them, which then never start, said what it says.
+// looks, the empty answers before the plugins have started, one by default; fetched, as plugins,
+// the packages it lacks, listed with a question's own ([openCodeNowhere]) after the fetches
+// answers, one by default, that name the others alone; ends, the exit its server ends with once
+// it was asked for them, which then never start, said what it says.
 const AskedOpenCode = `case "${OPENCODE_CONFIG_CONTENT-}" in *'"crewlet:the-rules-of-the-run"'*)
   asked="$HOME/.crewlet/opencode-point/asked"; echo "$*" >> "$asked"
   case "$*" in
@@ -32,8 +34,12 @@ const AskedOpenCode = `case "${OPENCODE_CONFIG_CONTENT-}" in *'"crewlet:the-rule
   [ "${OPENCODE_PASSWORD-}" = pw-asked ] || { echo 'the server rejected the password' >&2; exit 1; }
   case "$*" in
   'api --server http://127.0.0.1:4243 plugin.list')
-    if [ -n "${ends-}" ] || [ "$(grep -c plugin.list "$asked")" -le "${looks:-1}" ]; then echo '{"data":[]}'; else
-      printf '{"data":[%s{"id":"opencode.tool.shell","source":{"type":"builtin"},"state":{"status":"active"}}]}' "${plugins-}"; fi ;;
+    n=$(($(grep -c plugin.list "$asked") - ${looks:-1})); come=
+    if [ "$n" -gt "${fetches:-1}" ]; then come=${fetched-}
+      case "${nowhere-listed}$OPENCODE_CONFIG_CONTENT" in listed*'"file:/crewlet/none"'*)
+        come="$come"'{"id":null,"source":{"type":"package","target":"file:/crewlet/none"},"state":{"status":"failed","error":"Plugin failed to load","ref":"err_0"}},' ;; esac; fi
+    if [ -n "${ends-}" ] || [ "$n" -le 0 ]; then echo '{"data":[]}'; else
+      printf '{"data":[%s{"id":"opencode.tool.shell","source":{"type":"builtin"},"state":{"status":"active"}}]}' "${plugins-}$come"; fi ;;
   'api --server http://127.0.0.1:4243 config.get')
     own='{"type":"document","info":'"$OPENCODE_CONFIG_CONTENT"'}'
     case "${docs:-[]}" in '[]') printf '[%s]' "$own" ;; *) printf '%s,%s]' "${docs%]}" "$own" ;; esac ;;
@@ -71,19 +77,25 @@ func askedClock(ends bool) string {
 // the run's agent, parted where the run's own will stand. Nothing of it stays in the box, its
 // server included.
 //
+// SO IT IS WHERE ITS DOCUMENTS NAME NO PACKAGE IT LACKS: one the box has, a plugin by its id, a path, and one that
+// its own policies deny are fetched by no question.
+//
 // Mutations, each red: ask for the agent before the plugins have started; read the answers off the
 // command's output; keep the question's document; part the rules one off; leave the answers
-// or the server.
+// or the server; ask again for one of those packages.
 func TestOneServerAnswersWhatALaunchAsksTheBoxsOpenCode(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("You build, and say so. ", 15_000) // 345 KB
 	forEachBoxShell(t, func(t *testing.T, sh shellHere) {
 		plain := bringingBox(t, `echo "$*" >> "$HOME/calls"; [ "$1" != serve ] || echo $$ > "$HOME/server"
 docs=$(cat "$HOME/docs")
-plugins='{"id":"mine","source":{"type":"local","path":"/c/plugins/mine.ts"},"state":{"status":"active"}},'
+plugins='{"id":"mine","source":{"type":"local","path":"/c/plugins/mine.ts"},"state":{"status":"active"}},
+{"id":"there","source":{"type":"package","target":"there@1.0.0"},"state":{"status":"active"}},'
 before='{"action":"edit","resource":"*","effect":"deny"},' after=',{"action":"shell","resource":"rm *","effect":"ask"}'`)
 		home := plain.Home()
-		put(t, home, "docs", `[{"type":"document","path":"/c/opencode.json","info":{"agents":{"plan":{"system":"`+long+`"}}}},{"type":"directory","path":"/c"}]`)
+		put(t, home, "docs", `[{"type":"document","path":"/c/opencode.json","info":{"agents":{"plan":{"system":"`+long+`"}},`+
+			`"plugins":["mine","there@1.0.0","./notes","denied@1"],"policies":[{"action":"plugin.use","resource":"denied*","effect":"deny"}]}},`+
+			`{"type":"directory","path":"/c"}]`)
 		box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
 		got, err := openCodeAsked(t.Context(), box, sandbox.RunRequest{}, PathsFor(box))
 		if err != nil {
@@ -92,8 +104,8 @@ before='{"action":"edit","resource":"*","effect":"deny"},' after=',{"action":"sh
 		if len(got.docs) != 2 || got.docs[0].Path != "/c/opencode.json" || got.docs[1].Path != "/c" || got.agentless {
 			t.Errorf("the box brings %d documents, %+.300v, want its two", len(got.docs), got.docs)
 		}
-		if len(got.plugins) != 2 || got.plugins[0].ID != "mine" || got.plugins[0].Source.Path != "/c/plugins/mine.ts" {
-			t.Errorf("the box brings the plugins %+v, want mine and a built-in one", got.plugins)
+		if len(got.plugins) != 3 || got.plugins[0].ID != "mine" || got.plugins[0].Source.Path != "/c/plugins/mine.ts" {
+			t.Errorf("the box brings the plugins %+v, want mine, the one there and a built-in one", got.plugins)
 		}
 		top := openCodePolicyRule{Action: "*", Resource: "*", Effect: "allow"}
 		var rules []string
@@ -121,13 +133,15 @@ before='{"action":"edit","resource":"*","effect":"deny"},' after=',{"action":"sh
 // A BOX'S SLOW PLUGINS ARE WAITED FOR, AND THOSE THAT NEVER START STOP THE RUN BY NAME: every
 // session in such a box waits for them, so its run would say nothing until its time limit.
 // The refusal names every plugin the box brings, as files and in its documents, since OpenCode
-// does not say which one it waits for. So it is where one ends OpenCode, with what was said
-// last. On a clock that moves eight seconds a call, under the ten one may take.
+// does not say which one it waits for, but the packages, which it was asked without by then. So
+// it is where one ends OpenCode, with what was said last. On a clock that moves eight seconds a
+// call, under the ten one may take.
 //
 // Mutations, each red: give the plugins five seconds; go on where they have not started; name none of a
-// document or under a dot name, or a removal, or a file or folder OpenCode doesn't load; blame plugins
-// where the server never listened or there are none; take a server that ended for one that waits; drop
-// what it said; name none in the place of what reads a run's configuration, or refuse one in another's.
+// document or under a dot name, or a removal, or a file or folder OpenCode doesn't load, or a package that
+// was ruled out; blame plugins where the server never listened or there are none; take a server that ended
+// for one that waits; drop what it said; name none in the place of what reads a run's configuration, or
+// refuse one in another's; name no address of skills, a directory as one, or any where OpenCode ended.
 func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 	t.Parallel()
 	plugins := map[string]string{".config/opencode/plugins/slow.ts": "", ".opencode/plugins/.hidden.js": "",
@@ -135,9 +149,13 @@ func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 	theirs := map[string]string{"workspace/elsewhere/plugins/theirs.ts": ""}
 	maps.Copy(theirs, plugins)
 	named := []string{"/.config/opencode/plugins/slow.ts", "/.opencode/plugins/.hidden.js", "/workspace/.opencode/plugin/mine",
-		"notes@1.2.3"}
-	const docs = `docs='[{"type":"document","path":"/c/opencode.json","info":{"plugins":["notes@1.2.3","-other"]}}]'` + "\n"
+		"/c/notes"}
+	const docs = `docs='[{"type":"document","path":"/c/opencode.json","info":{"plugins":["/c/notes","other@1.2.3","-other"]}}]'` + "\n"
 	const waited, unruled = "had not started its plugins after 1m0s", `echo '{"data":{"id":"build","permissions":[]}}'; exit 0`
+	const fetching = `docs='[{"type":"document","path":"/c/opencode.json","info":{"skills":["https://a.example/s","~/mine","HTTP://b.example"]}},
+{"type":"document","path":"/d/opencode.json","info":{"skills":["http://c.example/"]}}]'` + "\n"
+	const addresses = `/c/opencode.json's skills name "https://a.example/s" and "HTTP://b.example", /d/opencode.json's skills name ` +
+		`"http://c.example/": remove an address that does not answer`
 	at := func(call, does string) string { return `case "$*" in *` + call + "*) " + does + " ;; esac" }
 	for name, c := range map[string]struct {
 		standIn string
@@ -150,6 +168,11 @@ func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 		"never start":      {standIn: docs + "looks=1000", files: plugins, wants: append(named, waited), not: "other"},
 		"none of its own": {standIn: "looks=1000", wants: []string{waited, "; fix that opencode or its configuration"},
 			not: "the box brings"},
+		"none, and addresses of skills": {standIn: fetching + "looks=1000", wants: []string{waited, addresses}, not: "the box brings"},
+		"some, and addresses of skills": {standIn: fetching + "looks=1000", files: plugins,
+			wants: append(named[:3:3], waited, "ends OpenCode; "+addresses), not: "~/mine"},
+		"addresses of skills, and one ends OpenCode": {standIn: fetching + "ends=7", files: plugins,
+			wants: append(named[:3:3], "ended by itself as it started (exit 7)"), not: "example"},
 		"those of the folders it reads alone": {standIn: "looks=1000", files: theirs,
 			env:   map[string]string{"OPENCODE_CONFIG_DIR": "elsewhere", "OPENCODE_CONFIG_PROJECT_DISABLE": "True"},
 			wants: []string{`"elsewhere/plugins/theirs.ts": remove or mend`}, not: `" and "`},
