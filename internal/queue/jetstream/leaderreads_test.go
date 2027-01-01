@@ -698,38 +698,51 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 	timing := q.provisioning()
 	wait := 2*(timing.ReadTerm+timing.ReAsk) + timing.ReadTerm/2
 	for _, c := range []struct {
-		name     string
-		read     func(context.Context) error
-		first    string // what it asks first, whose count it is; nothing else is answered either
-		min, max int
+		name  string
+		read  func(context.Context) error
+		first string // what it asks first, whose count it is; nothing else is answered either
+		asked int
 	}{
 		{"a record by its position", func(ctx context.Context) error {
 			_, _, _, _, err := log.At(ctx, 1)
 			return err
-		}, jsapitest.MsgGet(spec.Name), 1, 1},
-		// AT NONE, TWO AND FOUR SECONDS: the third half a second inside the
-		// wait, which a timer the load delays may miss.
+		}, jsapitest.MsgGet(spec.Name), 1},
+		// AT NONE, TWO AND FOUR SECONDS.
 		{"a subject's newest record", func(ctx context.Context) error {
 			_, _, err := log.LastSeq(ctx, subject)
 			return err
-		}, jsapitest.StreamInfo(spec.Name), 2, 3},
+		}, jsapitest.StreamInfo(spec.Name), 3},
 	} {
 		held := map[string]*jsapitest.Held{}
-		for _, subject := range []string{jsapitest.MsgGet(spec.Name), jsapitest.StreamInfo(spec.Name)} {
+		for _, subject := range []string{jsapitest.MsgGet(spec.Name), jsapitest.StreamInfo(spec.Name),
+			jsapitest.ConsumerCreate(spec.Name)} {
 			held[subject] = jsapitest.Hold(t, ns, subject, nats.Token(leaderReadsToken))
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), wait)
-		err := c.read(ctx)
+		// IN A BUBBLE, so the wait ends at exactly its instant; the broker, outside
+		// it, may answer nothing that is asked in one.
+		inBubble(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), wait)
+			defer cancel()
+			if err := c.read(ctx); !jsprovision.Unanswered(context.Background(), err) {
+				t.Errorf("%s nobody answered ended with %v, not as a read nobody answered", c.name, err)
+			}
+		})
+		// BEHIND ALL THE READ SENT, on every subject: a record's read asks for two
+		// infos as well, the second a sixth of a second before its wait ends, and
+		// one still on its way would be counted for the read after it.
+		// LIVENESS: the fence reaches the interception once they have; this only
+		// ends a wait for one that never does.
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		n, err := held[c.first].Fence(ctx, q.nc)
 		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != c.asked {
+			t.Errorf("%s across a link was asked %d times in %v, want %d", c.name, n, wait, c.asked)
+		}
 		for _, h := range held {
 			h.Release()
-		}
-		if !jsprovision.Unanswered(context.Background(), err) {
-			t.Errorf("%s nobody answered ended with %v, not as a read nobody answered", c.name, err)
-		}
-		if n := held[c.first].Count(); n < c.min || n > c.max {
-			t.Errorf("%s across a link was asked %d times in %v, want %d to %d", c.name, n, wait,
-				c.min, c.max)
 		}
 	}
 }
