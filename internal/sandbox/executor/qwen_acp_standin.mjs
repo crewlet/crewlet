@@ -208,7 +208,19 @@ const env = process.env
 const log = (entry) => fs.appendFileSync(env.QWEN_FAKE_LOG, JSON.stringify(entry) + "\n")
 const capture = (file) => fs.readFileSync(file, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l))
 
-log({ argv: process.argv.slice(2), defaults: env.QWEN_CODE_SYSTEM_DEFAULTS_PATH ?? null })
+const settled = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"))
+  } catch {
+    return null
+  }
+}
+
+// Its start: what it was started with, and, of its settings, whether it goes by
+// trust and the directories it then trusts.
+log({ argv: process.argv.slice(2), defaults: env.QWEN_CODE_SYSTEM_DEFAULTS_PATH ?? null,
+  trust: settled(env.QWEN_CODE_SYSTEM_SETTINGS_PATH)?.security?.folderTrust?.enabled ?? null,
+  trusted: settled(env.QWEN_CODE_TRUSTED_FOLDERS_PATH) })
 const start = capture(env.QWEN_FAKE_START)
 
 // replayedHistory is the text of the history a load replays.

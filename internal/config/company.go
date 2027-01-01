@@ -324,7 +324,7 @@ func (c *Company) ValidateRunnable() error {
 // WHOLE-DOCUMENT rules, [Company.validateAssistant] the `assistant:` block,
 // whose chain is held again wherever it is handed out,
 // [Company.validateBrowserSeats] where a seat's browser may run, and
-// [Company.validateEmail], last, agents' email.
+// [Company.validateEmail] agents' email.
 func (c *Company) ValidateAdmission() error {
 	o, index := c.organization()
 	return index.locate(c.validateAdmission(o))

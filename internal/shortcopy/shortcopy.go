@@ -1,6 +1,6 @@
 // Package shortcopy finds a member's copy of a stream that holds fewer
 // messages than another member's, takes every lead off it, and has it filled
-// anew.
+// anew. A restore asks every server for its count too ([ShortOfRestored]).
 //
 // # Why the engine compares what the broker replicates
 //
@@ -9,7 +9,7 @@
 // nats-server compares only the last sequence, so it never refills the copy and
 // lets it be elected. As the leader it answers every read, every count and
 // every conditional write from what it has left: a lease another node holds
-// reads as free, a stored file as missing (crewlet/crewlet#3267). As the
+// reads as free, a stored file as missing. As the
 // leader of a mailbox's consumer it steps over what it lacks, and what every
 // consumer has stepped over is deleted from the whole copies too: measured, 32
 // letters of one lost block never reached either of the two that waited for them.
@@ -23,11 +23,11 @@
 //
 // # Where the counts come from
 //
-// From the servers: each member answers `JSZ` on the system account, which only this
-// fleet's members share, and is read in process for its own half. Just before, each says
-// how far it is in a mailbox's log (RAFTZ) and whether it still writes its copies
-// (HEALTHZ), below. An answer counts for a stream only where it speaks of the same raft
-// group and comes from a server the group counts ([judge]).
+// Each member answers `JSZ` on the system account, which only this fleet's members share,
+// and is read in process for its own half. Just before, each says how far it is in a
+// mailbox's log (RAFTZ) and whether it still writes its copies (HEALTHZ), below. An answer
+// counts for a stream only where it speaks of the same raft group and comes from a server
+// the group counts ([judge]).
 //
 // A MEMBER IS ITS PEER ID, and has a name only where a text is made ([peerID]). The servers
 // that started while a member was down list it by its id alone.
@@ -99,11 +99,11 @@
 // ([record.spare]).
 //
 // ITS MEMBER GIVES UP WHAT IS READ THROUGH IT ([record.leaves]). The server moves the stream's
-// lead alone. Measured: a mailbox's consumer led there was handed none of 263 letters in 270 s,
-// and none of 28 watches kept there heard the next write. So a consumer goes to a member that
-// writes its copy, and one that this member alone holds, which keeps nothing, is removed: its
-// reader opens another. Not to a copy that was seen to lack messages: a consumer steps over
-// those for good, and what waits is lost to nobody.
+// lead alone. Measured: a mailbox's consumer led there got none of 263 letters in 270 s, and
+// none of 28 readers there heard the next write. So a consumer goes to a member that writes its
+// copy, and one this member alone holds, which keeps nothing, is removed: its reader opens
+// another. Not to a copy seen to lack messages: a consumer steps over those for good, and what
+// waits is lost to nobody. A watch leaves by itself (jsapi.Follow).
 //
 // # Who acts, and what ends it
 //
@@ -575,20 +575,23 @@ func judge(own, other streamCopy) verdict {
 		return v
 	}
 	v.missing, v.settles = more-apart, own.dropsOnAcks
-	if v.settles || own.keepsFor == 0 || own.at.Sub(other.firstAt) < own.keepsFor-expiryMargin {
+	if v.settles {
 		return v
 	}
-	// By this member's clock the other's first message has expired: what is missing
-	// may be gone from this copy's start for that alone.
-	if own.first <= other.first || v.missing > own.first-other.first {
-		return v
+	may, did := own.expired(other, v.missing)
+	if did {
+		v.missing = 0
 	}
-	if own.msgs > 0 && own.firstAt.Sub(other.firstAt) <= max(own.at.Sub(other.at), 0)+expiryMargin {
-		v.missing, v.settles = 0, false
-		return v
-	}
-	v.settles = true
+	v.settles = may && !did
 	return v
+}
+
+// expired is whether c may lack so many of other's messages for its age limit alone, and whether it does. THEY MAY BE GONE FROM ITS START where
+// by its own server's clock other's first message has expired. They are where its own first one is no younger than that clock and the time
+// between the two reports account for.
+func (c streamCopy) expired(other streamCopy, missing uint64) (may, did bool) {
+	may = c.agedOut(other.firstAt) && c.first > other.first && missing <= c.first-other.first
+	return may, may && c.msgs > 0 && c.firstAt.Sub(other.firstAt) <= max(c.at.Sub(other.at), 0)+expiryMargin
 }
 
 // compare is judge of own, read once other had answered, and of before, own as it was when that was asked:

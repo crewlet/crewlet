@@ -104,9 +104,9 @@ func TestAStreamInfoAMemberDropsIsAskedAgain(t *testing.T) {
 		t.Cleanup(s.Close)
 		held := jsapitest.DropFirst(t, ns, jsapitest.StreamInfo(s.leases.stream), 1)
 
-		if _, at, err := s.streamPoint(context.Background(), s.leases); err != nil || at.IsZero() {
+		if end, err := s.streamEnd(context.Background(), s.leases); err != nil || end.at.IsZero() {
 			t.Fatalf("the gate's barrier behind a dropped read = (%v, %v): it was "+
-				"not asked again", at, err)
+				"not asked again", end.at, err)
 		}
 		if n := held.Count(); n != 1 {
 			t.Errorf("the broker held %d stream infos, want the 1 the barrier's read "+
@@ -168,9 +168,9 @@ func TestAMembersOwnCopyIsAskedPast(t *testing.T) {
 		claimUngated(t.Context(), t, s, coord.ClassSeat.Resource("ada"), "node-a/1", time.Minute)
 		held := jsapitest.OwnCopyFirst(t, ns, jsapitest.StreamInfo(s.leases.stream))
 
-		last, at, err := s.streamPoint(context.Background(), s.leases)
-		if err != nil || last == 0 || at.Equal(jsapitest.OwnClock) {
-			t.Errorf("the gate's barrier = (%d, %v, %v), want the held lease's by its leader's clock", last, at, err)
+		end, err := s.streamEnd(context.Background(), s.leases)
+		if err != nil || end.last == 0 || end.at.Equal(jsapitest.OwnClock) {
+			t.Errorf("the gate's barrier = (%+v, %v), want the held lease's by its leader's clock", end, err)
 		}
 		once(t, held)
 	})

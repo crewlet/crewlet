@@ -244,7 +244,7 @@ func (h *placedHome) do(err error) {
 // runs runs cmd, a lock a killed one left broken after a few polls.
 func (h *placedHome) runs(cmd string) (int, string) {
 	h.t.Helper()
-	if cmd = soonLock(h.t, cmd); len(cmd) >= 128<<10 { // past one argument: from a file, as the engine hands it ([Paths.ClearScript])
+	if cmd = soonLock(h.t, cmd); len(cmd) >= 128<<10 { // past one argument: from a file, which a box's shell reads as it does its own
 		file := h.t.TempDir() + "/script.sh"
 		putAt(h.t, file, cmd)
 		cmd = ". " + shellword.Quote(file)
@@ -1161,6 +1161,7 @@ func (h *placedHome) stepsPast(cmd string, n int, other string) []homeStep {
 	h.do(err)
 	c := exec.CommandContext(h.t.Context(), h.argv[0], append(h.argv[1:len(h.argv):len(h.argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
 	c.Dir, c.Stderr = h.root, said
+	c.Env = append(os.Environ(), "WRITES=stepped") // [writesCut], where cmd says nothing else
 	err = errors.Join(c.Run(), said.Close())
 	if missed := readAt(trees + "/uncopied"); err != nil || missed != "" {
 		h.t.Fatalf("the script ended %v, not copied as programs %q started; it said %q", err, missed, readAt(heard))
@@ -1297,9 +1298,10 @@ func TestWhatChangedAfterTheRunDiedIsKept(t *testing.T) {
 	}
 }
 
-// A FILE SET ASIDE IS FOR ITS OWNER ALONE TO READ, however open the one it was, each way one is.
+// A FILE SET ASIDE IS FOR ITS OWNER ALONE TO READ, however open the one it was, each way one is, and a second name the
+// same file has elsewhere keeps its mode.
 //
-// Mutations, each red: close it on no one of those ways.
+// Mutations, each red: close it on no one of those ways; close the file itself whatever names it has.
 func TestAFileSetAsideIsItsOwnersAlone(t *testing.T) {
 	t.Parallel()
 	const later = "the person's, later\n"
@@ -1360,25 +1362,96 @@ func TestAFileSetAsideIsItsOwnersAlone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			underEveryShell(t, func(t *testing.T, argv []string) {
-				h := newPlacedHome(t, argv, c.layout)
-				h.aged()
-				c.does(h)
-				for _, at := range []string{h.held, h.live, h.live + heldAside} {
-					if is, err := os.Lstat(at); err == nil && is.Mode().IsRegular() {
-						h.do(os.Chmod(at, 0o644)) //nolint:gosec // the mode the case is about
+				for _, twice := range []bool{false, true} {
+					h := newPlacedHome(t, argv, c.layout)
+					h.aged()
+					c.does(h)
+					second := t.TempDir() + "/second"
+					for _, at := range []string{h.held, h.live, h.live + heldAside} {
+						if is, err := os.Lstat(at); err == nil && is.Mode().IsRegular() {
+							h.do(os.Chmod(at, 0o644)) //nolint:gosec // the mode the case is about
+							if twice && readAt(at) == c.kept {
+								_ = os.Remove(second)
+								h.do(os.Link(at, second))
+							}
+						}
 					}
-				}
-				said, kept := h.over(true), h.kept()
-				at := kept[c.kept]
-				if at == "" || !strings.Contains(said, at) {
-					t.Fatalf("kept is %q, want %q kept and named; said %q", kept, c.kept, said)
-				}
-				if is, err := os.Stat(at); err != nil || is.Mode().Perm() != 0o600 {
-					t.Errorf("%s has the mode %v (%v), want it its owner's alone", at, is.Mode(), err)
+					said, kept := h.over(true), h.kept()
+					at := kept[c.kept]
+					if at == "" || !strings.Contains(said, at) {
+						t.Fatalf("kept is %q, want %q kept and named; said %q", kept, c.kept, said)
+					}
+					if is, err := os.Stat(at); err != nil || is.Mode().Perm() != 0o600 {
+						t.Errorf("%s has the mode %v (%v), want it its owner's alone", at, is.Mode(), err)
+					}
+					stands, _ := os.Stat(h.live)
+					// A piece is written over where it stands, so its other name is the home's file still.
+					if is, err := os.Stat(second); twice && (err != nil || is.Mode().Perm() != 0o644) && !os.SameFile(is, stands) {
+						t.Errorf("the second name of the file set aside is %v (%v), want its mode kept; said %q", is, err, said)
+					}
 				}
 			})
 		})
 	}
+}
+
+// A FILE SET ASIDE THAT HAS A SECOND NAME IS CLOSED THOUGH ITS COPY ISN'T MADE WHOLE: cut short by an error it is closed itself, and
+// killed anywhere it is by the next end. Neither leaves half a copy.
+//
+// Mutations, each red: leave the copy where it can't be made whole; leave the file open there.
+func TestAFileSetAsideIsClosedThoughItsCopyIsCutShort(t *testing.T) {
+	t.Parallel()
+	const later = "the person's, later\n"
+	open := func(t *testing.T, argv []string) *placedHome {
+		h := newPlacedHome(t, argv, "a link")
+		h.aged()
+		h.do(os.Remove(h.live))
+		putAt(t, h.live, later)
+		seen := time.Now().Truncate(time.Second)
+		h.do(os.Chmod(h.live, 0o644)) //nolint:gosec // the mode the case is about
+		h.aliveAt(seen)
+		h.do(os.Chtimes(h.live, time.Time{}, seen.Add(5*time.Second)))
+		h.do(os.Link(h.live, h.root+"/second"))
+		return h
+	}
+	closed := func(t *testing.T, h *placedHome, when, said string) {
+		t.Helper()
+		kept := h.kept()
+		at := kept[later]
+		if at == "" || len(kept) != 1 {
+			t.Errorf("%s: set aside is %q, want %q alone; said %q", when, kept, later, said)
+			return
+		}
+		if info, err := os.Stat(at); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %s has the mode %v (%v), want it its owner's alone", when, at, info.Mode(), err)
+		}
+	}
+	t.Run("by an error", func(t *testing.T) {
+		t.Parallel()
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			h := open(t, argv)
+			said := h.runsWhole(`cp() { case $2 in *.new) printf the > "$2"; : > ` + h.root + `/cut; return 1;; esac; command cp "$@"; }; ` + h.putBack(true))
+			if _, err := os.Lstat(h.root + "/cut"); err != nil {
+				t.Fatal("no copy was begun")
+			}
+			closed(t, h, "cut short", said)
+		})
+	})
+	t.Run("by a kill", func(t *testing.T) {
+		t.Parallel()
+		h := open(t, []string{"dash"})
+		back := h.putBack(true)
+		for _, step := range h.steps(back) {
+			h.do(os.RemoveAll(h.root))
+			h.do(os.Rename(step.tree, h.root))
+			locks, err := filepath.Glob(h.root + "/*/*" + heldShared + ".lock")
+			h.do(err)
+			for _, lock := range locks {
+				h.do(os.RemoveAll(lock))
+			}
+			closed(t, h, fmt.Sprintf("killed at program %d, %s", step.n, step.program), h.runsWhole(back))
+		}
+	})
 }
 
 // ONLY A FILE SET ASIDE IS CLOSED TO OTHERS: one that goes back to its place has the mode it had there, where a

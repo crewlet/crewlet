@@ -201,8 +201,11 @@ func TestAFullServerNamesWhoCanBeShutOut(t *testing.T) {
 			" (20) and 85 more. Shut out ", "The other 20 are kept"}},
 		{door.Full{AtCheck: true, Most: 12, Kept: 4, Held: 8, From: from[:2]}, []string{
 			"at this server's check: 2 networks that it doesn't know have 8 of its 12 places. ", "Shut out ", "The other 4 are kept"}},
+		{door.Full{AtCheck: true, Most: 12, Kept: 4, Held: 10, From: []door.Holder{
+			{Network: netip.MustParsePrefix("94.7.2.0/24"), Held: 8}, {Network: netip.MustParsePrefix("94.7.1.2/32"), Held: 2}}}, []string{
+			"2 networks that it doesn't know have 10 of its 12 places. These are 94.7.2.0/24 (8) and 94.7.1.2 (2). Shut out ", "The other 2 are kept"}},
 		{door.Full{AtCheck: true, Most: 12, Kept: 4, Held: 1, From: from[:1]}, []string{
-			"11 of its 12 places are taken by networks from which one of your people, ", "nobody is to be shut out", "the role `mail`"}},
+			"11 of its 12 places are taken by addresses from which one of your people, ", "nobody is to be shut out", "the role `mail`"}},
 	} {
 		said := filledBy(&c.full)
 		if len(said) > coord.MaxMailSaidBytes {

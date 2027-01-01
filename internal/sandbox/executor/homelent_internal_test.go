@@ -959,7 +959,8 @@ func TestEveryDeletedLinkOnTheWayIsTheLinkAgain(t *testing.T) {
 // said why not, by what is so: never that a link is gone that stands and leads nowhere.
 //
 // Mutations, each red: ask whether what it led to leads to a file; go by where the home's path or the file lies; go by the file
-// alone; forget the links on the way as the hold becomes one of the path; ask nothing of the link's own directory.
+// alone; forget the links on the way as the hold becomes one of the path; ask nothing of the link's own directory, or of what
+// it led to.
 func TestADeletedLinkBesideAnotherChangeOnTheWay(t *testing.T) {
 	t.Parallel()
 	const again, not = " was deleted during the run, and is the link to ../between/tool.json again\n", " was not made the link to ../between/tool.json again that it was: "
@@ -981,6 +982,8 @@ func TestADeletedLinkBesideAnotherChangeOnTheWay(t *testing.T) {
 			s.do(os.Rename(filepath.Dir(s.path), s.root+"/moved"))
 			linkTo(s.t, "moved", filepath.Dir(s.path))
 		}, not + "its directory leads elsewhere by now, or cannot be looked into\n", false},
+		"the next gone with its directory": {func(s *sharedLink, _, third string) { s.do(os.RemoveAll(filepath.Dir(third))) },
+			not + "%s/between/tool.json is gone\n", false},
 		"its own directory takes no new file": {func(s *sharedLink, _, _ string) {
 			s.do(os.Remove(s.path))
 			s.do(os.Chmod(filepath.Dir(s.path), 0o500)) //nolint:gosec // a directory that takes no new file
@@ -1005,7 +1008,7 @@ func TestADeletedLinkBesideAnotherChangeOnTheWay(t *testing.T) {
 					s.do(err)
 				}
 				said := s.must(s.back[0])
-				if want := s.path + strings.ReplaceAll(c.said, "%s", s.root); strings.Count(said, want) != 1 || strings.Contains(said, third+" is gone") {
+				if want := s.path + strings.ReplaceAll(c.said, "%s", s.root); strings.Count(said, want) != 1 || name != "the next gone with its directory" && strings.Contains(said, third+" is gone") {
 					t.Errorf("it said %q, want %q once", said, want)
 				}
 				if to, err := os.Readlink(s.path); c.made != (to == "../between/tool.json") || !c.made && err == nil {

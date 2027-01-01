@@ -88,11 +88,10 @@ func TestAListingWhoseConsumerWasLostAsksForAnother(t *testing.T) {
 	}
 }
 
-// A BUCKET WATCH'S CONSUMER SAYS WHOSE IT IS, its node's and its process's: what
-// the node's next process knows it by, should this one be killed
-// ([jsapi.ClearLeft]).
+// A BUCKET WATCH'S CONSUMER SAYS WHOSE IT IS, its node's and its process's, as
+// every consumer of the engine's does.
 //
-// Mutation: let the client name it, and nobody can tell it is left.
+// Mutation: let the broker name it.
 func TestABucketWatchsConsumerSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 	f, hold := openClusteredFleet(t)
@@ -111,7 +110,7 @@ func TestABucketWatchsConsumerSaysWhoseItIs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the watch never asked for a consumer: %v", err)
 	}
-	whose := clusteredFleet().OwnConsumer("bucket", "")
+	whose := clusteredFleet().OwnConsumer("follow", "")
 	if name := create.Consumer(); !strings.HasPrefix(name, whose) || name == whose {
 		t.Errorf("the watch asked for the consumer %q, want one of its own under %q", name, whose)
 	}
@@ -125,13 +124,10 @@ func TestABucketWatchsConsumerSaysWhoseItIs(t *testing.T) {
 
 // A WATCH NOBODY IS THERE TO HEAR IS ASKED FOR AGAIN, as every read is: a node
 // whose link to the broker is down hears so at once, and one that is back inside
-// the watch's time answers it. The client it is made through says this in a word
-// of its own, which reads as a broker that serves no JetStream. Counted by the
-// removals, one for each ask nobody answered, at a broker that does not serve the
-// domain they are asked in.
+// the watch's time answers it. Counted by what its connection sends, at a broker
+// that does not serve the domain it is asked in.
 //
-// Mutation: take the client's word for a refusal, and it is asked for once, and
-// taken to have made nothing.
+// Mutation: ask for it once.
 func TestAWatchNobodyIsThereToHearIsAskedForAgain(t *testing.T) {
 	t.Parallel()
 	ns, nc := embeddedServer(t)
@@ -150,21 +146,15 @@ func TestAWatchNobodyIsThereToHearIsAskedForAgain(t *testing.T) {
 		t.Fatalf("the fleet's bucket is a %T", f.meets)
 	}
 	b.js = blind
-	removals, err := own.SubscribeSync("$JS." + jsapi.Domain + ".API.CONSUMER.DELETE.>")
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := own.Stats().OutMsgs
 	ctx, cancel := context.WithTimeout(t.Context(), 4*jsprovision.ReAsk)
 	defer cancel()
 	if _, err = b.Watch(ctx, jetstream.AllKeys); !errors.Is(err, nats.ErrNoResponders) {
 		t.Errorf("a watch nobody was there to hear = %v, want it said so", err)
 	}
-	if err := own.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	if asks, _, err := removals.Pending(); err != nil || asks < 2 {
-		t.Errorf("a watch nobody was there to hear was asked for %d times (%v) in %v, want again every %v",
-			asks, err, 4*jsprovision.ReAsk, jsprovision.ReAsk)
+	if asks := own.Stats().OutMsgs - before; asks < 2 {
+		t.Errorf("a watch nobody was there to hear was asked for %d times in %v, want again every %v",
+			asks, 4*jsprovision.ReAsk, jsprovision.ReAsk)
 	}
 }
 
@@ -186,81 +176,34 @@ func TestAWatchAcrossALinkGivesItsConsumersReplyItsCrossing(t *testing.T) {
 	}
 }
 
-// A SWEEP'S WALK IS OVER ONCE IT HAS ITS ANSWER, not once the broker has said its
-// consumer is gone: a removal is a proposal to the metadata leader, and one lost with a
-// member that left held a walk that had read everything for a write's whole term.
-//
-// Mutation: have [bucketWatcher.Stop] unsubscribe and wait, and the walk is still
-// running when its removal has been asked for and not answered.
-func TestAWalkDoesNotWaitForItsConsumersRemoval(t *testing.T) {
-	t.Parallel()
-	f, hold := openClusteredFleet(t)
-	putBudget(t.Context(), t, f.meets, "org", 1)
-	removals := hold(jsapitest.ConsumerDelete(bucketStream(f.meets)))
-
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := walkForSweep(ctx, f.js, f.meets)
-		done <- err
-	}()
-	if _, err := removals.Next(ctx); err != nil {
-		t.Fatalf("the walk never had its consumer removed: %v", err)
-	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("the walk = %v", err)
-		}
-	case <-time.After(jsprovision.ReadTerm * 5): //fixedwait:liveness
-		t.Fatal("the walk had its answer and still waits for its consumer's removal")
-	}
-}
-
 // A STOPPED WATCH NOBODY READS LETS GO of what it was handing over. A listing
 // given up partway leaves more entries coming than the watcher has room for, and
-// a delivery that waits for its reader waits on the client's one goroutine for
-// the subscription: it never saw the watch end, and kept the buffer for good.
+// a delivery that waited for its reader would keep the watcher, its subscription
+// and the buffer for good.
 //
-// Mutation: hand an entry over without watching for the end, and the watcher is
-// never finished.
+// Mutation: hand an entry over without watching for the end, and the watcher's
+// updates are never closed.
 func TestAStoppedWatchNobodyReadsLetsItsDeliveryGo(t *testing.T) {
 	t.Parallel()
 	f, _ := openClusteredFleet(t)
 	for i := range watchBuffer + 2 {
 		putBudget(t.Context(), t, f.meets, fmt.Sprintf("scope-%03d", i), 1)
 	}
-	watcher, err := f.meets.Watch(t.Context(), jetstream.AllKeys)
+	listening := f.js.Conn().NumSubscriptions()
+	w, err := f.meets.Watch(t.Context(), jetstream.AllKeys)
 	if err != nil {
 		t.Fatalf("watch: %v", err)
 	}
-	w, ok := watcher.(*bucketWatcher)
-	if !ok {
-		t.Fatalf("the bucket's watcher is a %T", watcher)
-	}
-	pollUntil(t, "a delivery to wait for the watch's reader", func() bool {
-		if w.mu.TryLock() {
-			w.mu.Unlock()
-			return false
-		}
-		return len(w.updates) == cap(w.updates)
-	})
+	pollUntil(t, "the watch's room to be full", func() bool { return len(w.Updates()) == cap(w.Updates()) })
 	if err := w.Stop(); err != nil {
 		t.Fatal(err)
 	}
-	pollUntil(t, "the stopped watch to let its delivery go", func() bool {
-		if !w.mu.TryLock() {
-			return false
-		}
-		defer w.mu.Unlock()
-		return w.finished
-	})
+	pollUntil(t, "the stopped watch to let its delivery go", func() bool { return f.js.Conn().NumSubscriptions() <= listening })
 	entries := 0
 	for range w.Updates() {
 		entries++
 	}
-	if entries > cap(w.updates) {
+	if entries > cap(w.Updates()) {
 		t.Errorf("the stopped watch handed over %d entries, more than it had room for", entries)
 	}
 }

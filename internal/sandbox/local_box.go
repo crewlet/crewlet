@@ -299,12 +299,18 @@ func (b *directBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (Exe
 	if err != nil {
 		return ExecResult{}, err
 	}
+	cmd, stdin := inWorkdir(rel, cmd), opts.Stdin
+	if !fitsArgument(cmd) { // its frame is never left unread: this process hands it over
+		if cmd, stdin, err = framed(framedRun(cmd, "", stdin != nil), stdin); err != nil {
+			return ExecResult{}, err
+		}
+	}
 	return runHost(ctx, hostCommand{
-		argv:    b.argv(inWorkdir(rel, cmd)),
+		argv:    b.argv(cmd),
 		cwd:     b.layout.home(),
 		env:     b.childEnv(opts.Env),
 		timeout: time.Duration(opts.TimeoutSec * float64(time.Second)),
-		stdin:   opts.Stdin,
+		stdin:   stdin,
 	})
 }
 
@@ -818,7 +824,7 @@ func (b *containerBox) explain(path, rel string, err error) error {
 // exec is the runtime's command for cmd in the container, bounded by timeout
 // (none where zero), stdin following the environment on its input. The box's
 // environment and opts.Env over it are the script of [framed]; cmd carries no
-// secret, and stays an argument.
+// secret, and stays an argument where one holds it.
 func (b *containerBox) exec(cmd string, opts ExecOptions, timeout time.Duration) (hostCommand, error) {
 	cwd := opts.Cwd
 	if cwd == "" {
@@ -833,17 +839,16 @@ func (b *containerBox) exec(cmd string, opts ExecOptions, timeout time.Duration)
 	if err != nil {
 		return hostCommand{}, err
 	}
-	stdin, shell := opts.Stdin, []string{"/bin/sh", "-c", cmd}
-	if len(env) > 0 {
-		run := `exec /bin/sh -c "$1"`
-		if opts.Stdin == nil {
-			run += " </dev/null" // never the frame's stdin
-		}
+	stdin, shell, long := opts.Stdin, []string{"/bin/sh", "-c", cmd}, !fitsArgument(cmd)
+	if long || len(env) > 0 {
 		var frame string
-		if frame, stdin, err = framed(script+run, opts.Stdin); err != nil {
+		if frame, stdin, err = framed(script+framedRun(cmd, `"$1"`, opts.Stdin != nil), opts.Stdin); err != nil {
 			return hostCommand{}, err
 		}
-		shell = []string{"/bin/sh", "-c", frame, "sh", cmd}
+		shell = []string{"/bin/sh", "-c", frame}
+		if !long {
+			shell = append(shell, "sh", cmd)
+		}
 	}
 	args := []string{"exec", "-w", cwd}
 	if stdin != nil {

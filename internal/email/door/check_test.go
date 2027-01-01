@@ -421,9 +421,9 @@ func TestSlowTextsTakeNoPlace(t *testing.T) {
 	})
 }
 
-// TestTwelveAreCheckedAtOnce, two of them from one network, and eight at most of networks that
+// TestTwelveAreCheckedAtOnce, two of them from one network, and eight at most from addresses that
 // nobody known has written from. The next hears "later", and so does whoever would send a text
-// now. A network is known once somebody has written from there who is no stranger.
+// now. An address is known once somebody has written from there who is no stranger.
 func TestTwelveAreCheckedAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
@@ -477,7 +477,7 @@ func (s slowDNS) Prove(ctx context.Context, e mailproof.Envelope, file *os.File)
 
 // TestASilentDNSServerKeepsNobodyOut: six networks bring one email after the other whose DNS
 // server never answers, which costs them nothing in the book. They get in the way of others who
-// are strangers too now and then, and never in the way of a network that is known.
+// are strangers too now and then, and never in the way of an address that is known.
 func TestASilentDNSServerKeepsNobodyOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
@@ -512,7 +512,7 @@ func TestASilentDNSServerKeepsNobodyOut(t *testing.T) {
 		stop()
 		attack.Wait()
 		if rooms[known] != tries || rooms[stranger] < tries*3/4 {
-			t.Errorf("of %d tries the known network had room at %d, and a stranger at %d", tries, rooms[known], rooms[stranger])
+			t.Errorf("of %d tries the known address had room at %d, and a stranger at %d", tries, rooms[known], rooms[stranger])
 		}
 	})
 }

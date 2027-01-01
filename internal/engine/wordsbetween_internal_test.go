@@ -39,7 +39,6 @@ import (
 // that are over are kept for clean; or say of nobody's that no words came with it.
 func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	now := time.Now().UTC()
 	untold := types.WithWords(nil, "cto", types.WordsUntold)
 	ran := func(turn string, began time.Time, whom *types.WorkingFor) sandbox.PendingRun {
@@ -219,7 +218,6 @@ func TestAnAgentsOwnActIsAskedOfNoRunThatIsOver(t *testing.T) {
 // Mutation: ask the runs of nobody, or those of that time that are left.
 func TestNoRunIsAskedOfWhatNoneCanSay(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	now := time.Now().UTC()
 	for name, tc := range map[string]struct {
 		handle string

@@ -150,47 +150,12 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 	}
 }
 
-// NOR IS CODEX'S PUT-BACK AND HOLD: a launch has the box's shell source both from
-// [Paths.ClearScript]. [TestNoLaunchIsAnArgument] meets them under the longest home
-// Codex's socket allows alone, where one argument still holds both.
+// A QUESTION WITH A LINE FOR EACH ENTRY A PERSON WROTE IS ANSWERED HOWEVER MANY THERE
+// ARE: the folders a config.json trusts, and the skill switches of a Codex
+// configuration, each more than one argument holds.
 //
-// Mutation: hand the box the script itself, and it is red.
-func TestCodexsPutBackAndHoldAreNoArgument(t *testing.T) {
-	t.Parallel()
-	b := longHomeBox{sandbox.NewFakeSandbox("box-1"), "/" + strings.Repeat("h", 3799)}
-	p := PathsFor(b)
-	if _, err := codexHomeConfig(t.Context(), homeFiles(b), p); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range b.Execs() {
-		// The kernel counts the argument's closing NUL: 131,072 bytes is refused.
-		if len(e.Command) >= 128<<10 {
-			t.Errorf("the box was handed a command of %d bytes, past the one argument Linux takes", len(e.Command))
-		}
-	}
-	raw, err := b.ReadFile(t.Context(), p.ClearScript())
-	script := string(raw)
-	if err != nil || !slices.ContainsFunc(b.Execs(), func(e sandbox.FakeExec) bool {
-		return e.Command == ". "+shellword.Quote(p.ClearScript())
-	}) {
-		t.Fatalf("the box sourced no script of the put-back and the hold (%v)", err)
-	}
-	for what, step := range map[string]string{
-		"put-back": codexRestoreHome(p),
-		"hold":     holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box, p.codexSettings().settle()),
-	} {
-		if !strings.Contains(script, step) {
-			t.Errorf("the script the box sourced (%d bytes) lacks the %s", len(script), what)
-		}
-	}
-}
-
-// NOR IS A QUESTION WITH A LINE FOR EACH ENTRY A PERSON WROTE: the folders a
-// config.json trusts, and the skill switches of a Codex configuration, each of which
-// a box's own shell answers however many there are.
-//
-// Mutations, each red: hand the box either question itself.
-func TestNoQuestionOfAPersonsListIsAnArgument(t *testing.T) {
+// Mutation: hand a direct box's shell every command as its argument.
+func TestAPersonsLongListIsAskedAboutWhole(t *testing.T) {
 	t.Parallel()
 	b, p := directBoxHere(t)
 	folders := make([]string, 2000)

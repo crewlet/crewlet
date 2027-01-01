@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
@@ -206,7 +205,6 @@ func sized(t *testing.T, n int) email.Arrival {
 // Mutation: make room in Book.Take, or leave the sample out of the collector's turn.
 func TestAFullSpaceSaysLaterAndDeletesNothing(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	turns := collectorTurns{over: make(chan struct{}), next: make(chan struct{})}
 	company := parseCompany(t, emailSettingsDoc(50))
 	company.Email.Enabled = true

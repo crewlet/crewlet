@@ -1520,6 +1520,7 @@ var contract = []Entry{
 	{"EmailWho", ReadUnion, "internal/api.TestTheDashboardReadsExactlyWhatEmailsAre"},
 	{"EmailKind", ReadUnion, "internal/api.TestTheDashboardReadsExactlyWhatEmailsAre"},
 	{"EmailRowState", ReadUnion, "internal/api.TestTheDashboardReadsExactlyWhatEmailsAre"},
+	{"EmailEncryption", ReadUnion, "internal/api.TestTheDashboardReadsExactlyWhatEmailsAre"},
 	{"EmailParty", ReadInterface, "internal/api.TestTheDashboardReadsExactlyWhatEmailsAre"},
 	{"EmailRow", ReadInterface, "internal/api.TestTheDashboardReadsExactlyWhatEmailsAre"},
 	{"EmailsAnswer", ReadInterface, "internal/api.TestTheDashboardReadsExactlyWhatEmailsAre"},

@@ -188,6 +188,28 @@ func (w Word) Valid() bool { return slices.Contains(WordsIn, w) || slices.Contai
 // Rewrite reports a word that hands an email back to its agent.
 func (w Word) Rewrite() bool { return slices.Contains(Rewrites, w) }
 
+// Encryption is how an email of ours went to the mail server that took it. NONE SAYS WHAT CAME BEHIND
+// THAT SERVER, which nobody here sees.
+type Encryption string
+
+// The three.
+const (
+	// EncryptionToServer: encrypted to the receiver's own mail server. Whose certificate that has is not
+	// checked, as internal/email/smtptalk says why.
+	EncryptionToServer Encryption = "to_server"
+	// EncryptionToRelay: encrypted to the company's relay, whose certificate is checked.
+	EncryptionToRelay Encryption = "to_relay"
+	// EncryptionNone: in the clear to the receiver's own mail server, which offered no encryption, or
+	// none that worked.
+	EncryptionNone Encryption = "none"
+)
+
+// Encryptions is every [Encryption].
+var Encryptions = []Encryption{EncryptionToServer, EncryptionToRelay, EncryptionNone}
+
+// Valid reports one of [Encryptions].
+func (e Encryption) Valid() bool { return slices.Contains(Encryptions, e) }
+
 // Party is the other side of an email.
 type Party struct {
 	Who     Who
@@ -496,6 +518,9 @@ type Message struct {
 	// Tries is how often it was tried to deliver it, and Rewrites how often its agent
 	// was asked for other words.
 	Tries, Rewrites int
+	// Encryption is of the try that delivered it, also where it came back later. It is empty while
+	// none has, and where one did whose yes nobody heard: nobody can tell then.
+	Encryption Encryption
 	// Size is how many bytes of its file are its own: all of them, or its part where the
 	// rows of one email to several agents have one file between them.
 	Size int64
@@ -653,6 +678,8 @@ type Outcome struct {
 	Reason string `untrusted:"name"`
 	// Silent is a model that works and gave no word.
 	Silent bool
+	// Encryption is how a delivery went whose State is delivered. Of any other nothing is kept.
+	Encryption Encryption
 	// Unsure is a delivery that ended after its last bytes and before its answer.
 	Unsure bool
 	// Dead is an address the other side says does not exist.

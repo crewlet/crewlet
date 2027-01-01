@@ -5,7 +5,7 @@
 - **Enforced-by:**
   - `internal/email.TestAnAgentsAddressIsItsHandleAtTheCompanysDomain`
   - `internal/email.TestTheNamesNoAgentMayHaveAreHandles`
-  - `internal/config.TestThisVersionRefusesToTurnEmailOn`
+  - `internal/config.TestACompanyWithAllThatEmailNeedsTurnsItOn`
   - `internal/config.TestEmailOnAsksForEverythingItRunsWith`
   - `internal/config.TestEmailIsRefusedWhereAnAgentRunsOnTheEnginesMachine`
   - `internal/config.TestNoAgentIsCalledWhatAMailDomainMeansOtherwise`
@@ -18,7 +18,6 @@
   - `internal/email/mailout.TestNoSecretWeHoldLeaves`
   - `internal/email/mailout.TestALinkFromNoSourceIsAFault`
   - `internal/email/mailout.TestTheLastBytesWaitForAhead`
-  - `internal/config.TestOnlyATestRunsEmail`
   - `internal/engine.TestWhatIsNotReadYetIsANo`
   - `internal/engine.TestTheStopWinsUntilItIsLifted`
   - `internal/engine.TestLiftingAStopTurnsNothingOn`

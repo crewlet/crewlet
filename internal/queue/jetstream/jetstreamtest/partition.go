@@ -64,6 +64,10 @@ type way struct {
 	// for none waited for ([Cluster.LoseFrom]).
 	mark  []byte
 	until int
+	// stray is the text that arrives with its last letter but one changed, and strayed
+	// how many did ([Cluster.Misdirect]).
+	stray   []byte
+	strayed int
 }
 
 // wayTo writes to a connection what its way does not lose.
@@ -73,10 +77,21 @@ type wayTo struct {
 	// tail is the end of what conn was given while a mark is waited for, short of a
 	// whole one: a mark may come in two writes.
 	tail []byte
+	// begun is the beginning of what may be a text that is to stray, which conn has not
+	// been given yet.
+	begun []byte
 }
 
 func (w *wayTo) Write(p []byte) (int, error) {
 	w.mu.Lock()
+	if len(w.stray) > 0 {
+		astray := w.leadAstray(p)
+		w.mu.Unlock()
+		if _, err := w.conn.Write(astray); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
 	if !w.losing && w.until > 0 {
 		w.watch(p)
 	}
@@ -87,6 +102,27 @@ func (w *wayTo) Write(p []byte) (int, error) {
 	// Unlocked: a peer slow to read one connection holds up no other.
 	w.mu.Unlock()
 	return w.conn.Write(p)
+}
+
+// leadAstray is what conn is given for p: with each text that is to stray changed, and
+// without the beginning of one, which waits for its end. w.mu is held.
+func (w *wayTo) leadAstray(p []byte) []byte {
+	all := slices.Concat(w.begun, p)
+	for at := 0; ; {
+		next := bytes.Index(all[at:], w.stray)
+		if next < 0 {
+			break
+		}
+		at += next + len(w.stray)
+		all[at-2]++
+		w.strayed++
+	}
+	begun := min(len(w.stray)-1, len(all))
+	for !bytes.HasSuffix(all, w.stray[:begun]) {
+		begun--
+	}
+	w.begun = slices.Clone(all[len(all)-begun:])
+	return all[:len(all)-begun]
 }
 
 // watch counts the marks p ends, and has the way lose p and all after it at the last one
@@ -108,6 +144,7 @@ func (w *way) heal() {
 	defer w.mu.Unlock()
 	w.losing, w.until = false, 0
 	w.lost.Reset()
+	w.stray, w.strayed = nil, 0
 }
 
 // Lose has every byte member from sends member to vanish from now on, the routes
@@ -144,6 +181,29 @@ func (c *Cluster) lose(t *testing.T, from, to int, set func(*way)) (lost func(wh
 			defer w.mu.Unlock()
 			return bytes.Contains(w.lost.Bytes(), []byte(what))
 		})
+	}
+}
+
+// Misdirect has every message that member from sends member to, and whose route protocol
+// begins with text, arrive under a subject that nobody hears, until [Cluster.Reconnect]
+// ends it: that message alone is lost, and all else gets through, the raft groups' votes
+// among it. strayed is how many went astray.
+func (c *Cluster) Misdirect(t *testing.T, from, to int, text string) (strayed func() int) {
+	t.Helper()
+	t.Logf("leading %q of member %d to member %d astray", text, from, to)
+	ways := []*way{&c.forwarderOf(t, from, to).sending, &c.forwarderOf(t, to, from).receiving}
+	for _, w := range ways {
+		w.mu.Lock()
+		w.stray = []byte(text)
+		w.mu.Unlock()
+	}
+	return func() (n int) {
+		for _, w := range ways {
+			w.mu.Lock()
+			n += w.strayed
+			w.mu.Unlock()
+		}
+		return n
 	}
 }
 

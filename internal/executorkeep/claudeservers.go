@@ -1,9 +1,6 @@
 package executorkeep
 
-import (
-	"errors"
-	"strings"
-)
+import "strings"
 
 // ClaudeServers is the MCP servers a file of Claude Code's holds, an entry a server, so that two runs of
 // a seat each land their own and a person deletes one alone: those under `mcpServers`, and, of its state
@@ -19,7 +16,7 @@ type claudeServers struct{}
 func (claudeServers) Name() string { return "claude_servers" }
 
 // AnyOrder is [ClaudeSettings]': Claude Code writes the parts of a server it knows in an order of its own.
-func (claudeServers) AnyOrder(text string) string { return claudeSettings{}.AnyOrder(text) }
+func (claudeServers) AnyOrder(text string) string { return settingsSorted(text) }
 
 // Where servers stand.
 const (
@@ -34,12 +31,9 @@ const serversDirectoryMax = EntryKeyMaxBytes - len(serversProjects+".:~") - sett
 // Split keys a server `mcpServers.<name>`, or `projects.<directory>:<name>`, and what is kept whole by
 // where it stands.
 func (claudeServers) Split(content string) ([]Entry, error) {
-	file, err := readSettings(content)
+	file, err := settingsObject(content)
 	if err != nil {
 		return nil, err
-	}
-	if file.kind != '{' {
-		return nil, errors.New("not one JSON object")
 	}
 	var out []Entry
 	add := func(key string, file *settingsValue) {

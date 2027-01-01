@@ -125,11 +125,11 @@ exec)
 	unset ` + standInRuntimeDir + `
 	mkdir -p -- "$cwd" && cd -- "$cwd" || exit 126
 	[ -n "$in" ] || exec < /dev/null
-	if [ $# -gt 3 ]; then
+	case $3 in *'eval "$crewlet_s"') # a frame, its command an argument after it or the end of its script
 		frame=$(printf '%s\n' "$3" | sed 's/eval "$crewlet_s"/eval "$(move "$crewlet_s")"/')
 		exec /bin/sh -c 'move() { printf "%s\n" "$1" | LC_ALL=C sed "s|` + sandbox.DefaultHome +
-	`|$HOME|g;s|` + hostSide + `|` + boxSide + `|g"; }; '"$frame" sh "$(move "$5")"
-	fi
+	`|$HOME|g;s|` + hostSide + `|` + boxSide + `|g"; }; '"$frame" sh "$(move "$5")" ;;
+	esac
 	exec /bin/sh -c "$(move "$3")" ;;
 esac
 `

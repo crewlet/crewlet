@@ -2285,19 +2285,12 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 			return
 		}
 		for {
-			select {
-			case <-ctx.Done():
+			kve, ok := on.next(ctx)
+			if !ok {
 				return
-			case kve, ok := <-on.w.Updates():
-				if !ok {
-					return
-				}
-				if !on.news(kve) {
-					continue
-				}
-				if u, read := state(kve); read && !send(u) {
-					return
-				}
+			}
+			if u, read := state(kve); read && !send(u) {
+				return
 			}
 		}
 	}()

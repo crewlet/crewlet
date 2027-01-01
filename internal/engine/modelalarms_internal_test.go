@@ -134,7 +134,6 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 	seat.LLM = org.ProviderKeys{"works"}
 	seat.Placement = placement.SeatPlacement{Labels: map[string]string{"gpu": "yes"}}
 	c.Config.Assistant.Model, c.Config.Advisor.Model = "asked", "advises"
-	config.RunEmailInTests()
 	c.Config.Email = config.Email{Enabled: true, Checks: config.EmailChecks{Model: "checks", SecondModel: "agrees"}}
 	now := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
 	node := func(id string, labels map[string]string, roles ...string) placement.NodeProfile {

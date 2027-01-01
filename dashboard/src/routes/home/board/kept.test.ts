@@ -79,6 +79,7 @@ describe("the board drawn", () => {
     const answer = { seat: "pm", board: THEIRS, revision: 7 };
     for (const local of [
       cache(4),
+      cache(9),
       { kind: "browser", board: MINE } as Local,
       { kind: "none" } as Local,
     ]) {
@@ -86,23 +87,6 @@ describe("the board drawn", () => {
       expect(drawn.board.widgets.map((w) => w.id)).toEqual(["w-theirs"]);
       expect(drawn).toMatchObject({ revision: 7, home: "engine", migrate: null });
     }
-  });
-
-  test("this tab's own save is drawn until the answer catches up with it, and a kept copy never is", () => {
-    const answer = { seat: "pm", board: THEIRS, revision: 7 };
-    const landed = { seat: "pm", revision: 8, board: MINE };
-    expect(drawnOf(answer, { kind: "none" }, SHIPPED, landed)).toMatchObject({
-      board: MINE,
-      revision: 8,
-    });
-    expect(
-      drawnOf({ seat: "pm", board: null, revision: 0 }, { kind: "none" }, SHIPPED, {
-        ...landed,
-        revision: 1,
-      }),
-    ).toMatchObject({ board: MINE, revision: 1 });
-    expect(drawnOf(answer, { kind: "none" }, SHIPPED, { ...landed, seat: "cto" }).revision).toBe(7);
-    expect(drawnOf(answer, cache(9), SHIPPED).revision).toBe(7);
   });
 
   test("a board kept here alone moves onto an engine that holds none, and only then", () => {

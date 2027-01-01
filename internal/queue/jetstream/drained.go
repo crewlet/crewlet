@@ -31,6 +31,14 @@ const deliveryFraming = 1 << 10
 // size is what d's event encodes to on the wire.
 func (d delivery) size() int { return len(d.msg.Data()) }
 
+// failedWith names the wait that d's failed batch was sent back on, "" for none.
+func (d delivery) failedWith() string {
+	if d.wait == (sharedWait{}) {
+		return ""
+	}
+	return d.wait.key + " " + d.wait.due.Format(time.RFC3339Nano)
+}
+
 // drained is what one drain of a, or one read of its lane between partitions, has
 // taken and put off. Its loop's alone.
 type drained struct {

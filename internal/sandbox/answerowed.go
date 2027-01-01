@@ -1481,6 +1481,9 @@ func (c *Coordinator) retryOwed(turnID string) {
 		// ending somebody finished, a claim somebody ended.
 		c.endingDone(turnID)
 		c.revivalDone(turnID)
+		// RECOUNTED: the run may still be counted, its delete unanswered or another
+		// node's, and a gone run brings no recount of its own.
+		c.syncSeat(ctx, handle)
 		c.settleOwed(ctx, handle, turnID)
 		return
 	}

@@ -13,8 +13,7 @@ import (
 // It watches only the class's keys ([Store.laneOf]) FROM NOW: a watch is a
 // hint the caller re-lists on ([coord.LeaseView]), so it needs no certified
 // first answer and is not a [watchRecords] family. The consumer exists before
-// this returns, so every later write is delivered (a member behind the leader
-// may also deliver a few earlier ones, harmless to a hint).
+// this returns, so every later write is delivered.
 //
 // Writes decode as a listing's do: a release's tombstone and a delete or purge
 // marker are [coord.LeaseWrite]s with no owner; a CLAIMING record (no fencing
@@ -25,10 +24,8 @@ func (s *Store) WatchLive(ctx context.Context, class coord.Class) (<-chan coord.
 		return nil, err
 	}
 	l := s.laneOf(class)
-	// ON ctx ITSELF, the watch's life: the client unsubscribes when the
-	// context it was created under ends, so a start context of its own would
-	// end the watch as it began. The create waits a metadata write's term
-	// ([settledBucket.watch]).
+	// ON ctx ITSELF, the watch's life ([settledBucket.watch]): a start context of
+	// its own would end the watch as it began.
 	u, ok := l.list.(updateWatcher)
 	if !ok {
 		return nil, fmt.Errorf("coord/kv: watch the %s leases: %s is not a bucket settled "+
@@ -48,14 +45,9 @@ func (s *Store) WatchLive(ctx context.Context, class coord.Class) (<-chan coord.
 				return
 			case kve, ok := <-w.Updates():
 				if !ok {
-					// The client ended the watch (closed connection, lost
-					// consumer). Closing is the contract's "stopped
-					// hearing"; the consumer watches again.
+					// Its connection closed or its consumer was lost. Closing is
+					// the contract's "stopped hearing"; the caller watches again.
 					return
-				}
-				if kve == nil {
-					// The end-of-initial-values marker, sent at once.
-					continue
 				}
 				write, ok := leaseWriteOf(ctx, kve, l)
 				if !ok {

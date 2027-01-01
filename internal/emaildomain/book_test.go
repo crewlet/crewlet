@@ -84,7 +84,8 @@ func letter(t testing.TB, key func(string) string) book.Row {
 			For:     &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dana", Grants: &[]iam.Grant{iam.GrantWorklet}},
 			Return:  address(t, "maya+k7f3@agents.example.com"),
 			Subject: "Invoice 4711", MessageID: "msg-1@customer.example", Refers: []string{"msg-0@customer.example"},
-			ForAccount: "dana's account", SPF: true, Stray: true, Tries: 1, Rewrites: 2, Size: 4096, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
+			ForAccount: "dana's account", SPF: true, Stray: true, Tries: 1, Rewrites: 2, Encryption: email.EncryptionNone, Size: 4096,
+			At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
 		Keys: book.Keys{Agent: "maya", Same: key("same/" + id.String()), Word: key("word"), Message: key("msg-1"),
 			Return: key("return/" + id.String()), Address: key("address:" + theirAddress), Writer: key("writer/" + theirAddress),
 			Domain: key("domain/customer.example"), Ref: email.Ref(id)},
@@ -441,29 +442,36 @@ func TestWhatGoesWellIsNoFailedWrite(t *testing.T) {
 }
 
 // TWO SERVERS THAT DECIDE AT ONCE DECIDE ONE AFTER THE OTHER: each number both add to holds
-// what both added, and both servers' rows are the same bytes afterwards.
+// what both added, and both servers' rows are the same bytes afterwards. A decision that lost
+// every round to others wrote nothing and says so, and is asked for again: how often that is
+// depends on the machine alone.
 //
 // Mutation: publish with statelog.PatternAdditive.
 func TestTwoServersDecideOneAfterTheOther(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)
 	const each = 20
+	one := func(v book.View, _ book.Limits) (book.Change, error) {
+		counts, err := v.Counts("org", "sent")
+		if err != nil {
+			return book.Change{}, err
+		}
+		next := book.Count{Scope: "org", Counter: "sent", Period: period.Day, Label: "2031-04-07"}
+		if len(counts) == 1 {
+			next.Used = counts[0].Used
+		}
+		next.Used++
+		return book.Change{Counts: []book.Count{next}}, nil
+	}
 	var wg sync.WaitGroup
 	for _, n := range []*node{a, b} {
 		for range each {
 			wg.Go(func() {
-				if err := n.Decide(t.Context(), nil, func(v book.View, _ book.Limits) (book.Change, error) {
-					counts, err := v.Counts("org", "sent")
-					if err != nil {
-						return book.Change{}, err
-					}
-					next := book.Count{Scope: "org", Counter: "sent", Period: period.Day, Label: "2031-04-07"}
-					if len(counts) == 1 {
-						next.Used = counts[0].Used
-					}
-					next.Used++
-					return book.Change{Counts: []book.Count{next}}, nil
-				}); err != nil {
+				err := n.Decide(t.Context(), nil, one)
+				for errors.Is(err, emaildomain.ErrConflict) {
+					err = n.Decide(t.Context(), nil, one)
+				}
+				if err != nil {
 					t.Errorf("count one: %v", err)
 				}
 			})

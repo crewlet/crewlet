@@ -43,7 +43,8 @@ const (
 	// with which contrast becomes too low.
 	faint = 0.1
 	// noContrast is how little two colors may differ. #e6e6e6 on white has 1.25, and the
-	// palest gray that is in use for small print, #ddd, has 1.36.
+	// palest gray that is in use for small print, #ddd, has 1.36. Red on the purple of a theme
+	// of Office, #c0504d on #8064a2, has 1.33.
 	noContrast = 1.25
 	// offPage is how far to the left or to the top a text is off the page: half of the
 	// screen. Centered boxes are moved by half of their own size.
@@ -95,7 +96,6 @@ func (l *look) hidesText(along float64) SignKind {
 		return way
 	}
 	ink := l.ink()
-	seen := func(behind color) bool { return contrast(ink.over(behind), behind) >= noContrast }
 	switch {
 	case l.size*l.scale <= tiny:
 		return SignTiny
@@ -104,13 +104,13 @@ func (l *look) hidesText(along float64) SignKind {
 	case l.cut:
 		if !slices.ContainsFunc(l.paint, func(c color) bool {
 			c.a *= l.cover
-			return contrast(ink.over(c.over(l.ground)), l.ground) >= noContrast
+			return ink.over(c.over(l.ground)).isSeenOn(l.ground)
 		}) {
 			return SignSameColor
 		}
 	case ink.a <= faint:
 		return SignTransparent
-	case len(l.paint) == 0 && !seen(l.ground), len(l.paint) > 0 && !slices.ContainsFunc(l.paint, seen):
+	case len(l.paint) == 0 && !ink.isSeenOn(l.ground), len(l.paint) > 0 && !slices.ContainsFunc(l.paint, ink.isSeenOn):
 		return SignSameColor
 	}
 	return ""

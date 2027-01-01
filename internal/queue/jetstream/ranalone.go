@@ -76,7 +76,7 @@ func ranAlone(dir string, streams []string) error {
 		names = append(names, filepath.Base(stream))
 	}
 	slices.Sort(names)
-	const several = "back it up, and restore the backup onto an external NATS server"
+	const several = "back it up, and restore the backup onto all servers of the new cluster at once"
 	way := "To run on several nodes, start it like that, " + several
 	if _, err := os.Stat(shortcopy.GroupDir(dir, shortcopy.ListGroup)); err == nil {
 		way = "If the cluster it was in still runs, give it a new stream.store_dir and a new store.replicated_path, and leave " +

@@ -206,10 +206,7 @@ func (s *FakeSandbox) SharesNodeNetwork() bool { return s.OnNodeNetwork }
 // FakeExec is one command a [FakeSandbox] was asked to run, and the
 // environment and directory it was given.
 type FakeExec struct {
-	Command string
-	// Sourced is what the file held that Command has the shell source, where it does that
-	// alone (`. <file>`): the next script may be written to the same place.
-	Sourced    string
+	Command    string
 	Env        map[string]string
 	Cwd        string
 	Background bool
@@ -223,7 +220,7 @@ type FakeExec struct {
 // included, to read as the command it stands for would.
 func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error) {
 	s.mu.Lock()
-	s.execs = append(s.execs, FakeExec{Command: cmd, Sourced: s.sourcedLocked(cmd), Env: maps.Clone(opts.Env), Cwd: opts.Cwd})
+	s.execs = append(s.execs, FakeExec{Command: cmd, Env: maps.Clone(opts.Env), Cwd: opts.Cwd})
 	s.mu.Unlock()
 	if cmd == hostreach.Command() {
 		if s.ReachFunc != nil {
@@ -254,20 +251,6 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 	s.commands = append(s.commands, cmd)
 	s.mu.Unlock()
 	return loginStarted(cmd, ExecResult{}), nil
-}
-
-// sourcedLocked is what the file cmd has the shell source holds, where cmd does that
-// alone, and nothing for any other command.
-func (s *FakeSandbox) sourcedLocked(cmd string) string {
-	if !strings.HasPrefix(cmd, ". ") {
-		return ""
-	}
-	for p, content := range s.files {
-		if cmd == ". "+shellword.Quote(p) {
-			return string(content)
-		}
-	}
-	return ""
 }
 
 // loginStarted is res, a double's answer to cmd, with a login shell that said nothing as

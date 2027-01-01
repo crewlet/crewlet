@@ -201,9 +201,16 @@ type Config struct {
 	// EventRetention bounds the audit/event stream.
 	EventRetention time.Duration
 
+	// restores is a member that a restore onto its whole cluster writes ([OpenRestoreMember]).
+	restores bool
+
 	// Making, where it is set, is asked for the two above once the broker answers and before this client
 	// makes a stream: what the whole fleet has set goes before this node's own.
 	Making func(ctx context.Context, js jetstream.JetStream) (Making, error)
+
+	// MayMeet, where it is set, is asked over the bare connection of that guest, from its first route to a member until one's JetStream
+	// answers: where none runs it, nobody answers MayJoin. An error ends the start with it, and nobody there to ask is none.
+	MayMeet func(ctx context.Context, conn *nats.Conn) error
 
 	// MayJoin, where it is set, is asked before a cluster member's server starts, over js as a guest of the others:
 	// an error keeps it from starting, and is what the start fails with. NOT ONCE IT HAS JOINED, when it is a voter

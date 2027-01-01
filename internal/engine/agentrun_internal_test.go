@@ -1750,7 +1750,8 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"claude code alone": {members: []chainMember{claude},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote}},
 		"claude code, then antigravity": {members: []chainMember{claude, agy},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: ccNote + "\n" + agyNote}},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: executor.MemoryNotes(
+				[]executor.MemoryMember{{Runner: executor.ClaudeCodeName}, {Runner: executor.AntigravityCLIName}})}},
 		"claude code, then opencode": {members: []chainMember{claude, oc},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true}},
 		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},

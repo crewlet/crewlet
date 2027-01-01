@@ -333,10 +333,21 @@ type subscription struct {
 type arrival struct {
 	nth   uint64
 	bytes int
+	// failed is the failed turn that sent it back last, by lastBatch's count, and zero
+	// for one that something else did or nothing.
+	failed uint64
 }
 
 // bytesOf is what ev, which s holds, encodes to. Read under the broker's lock.
 func (s *subscription) bytesOf(ev *events.Event) int { return s.arrived[ev].bytes }
+
+// sentBackLocked records the failed turn that sent ev back, zero for none.
+func (s *subscription) sentBackLocked(ev *events.Event, failed uint64) {
+	if a, ok := s.arrived[ev]; ok {
+		a.failed = failed
+		s.arrived[ev] = a
+	}
+}
 
 func (s *subscription) membersOf(client *Queue) []*consumer {
 	var out []*consumer

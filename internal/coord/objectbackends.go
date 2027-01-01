@@ -244,6 +244,9 @@ type ObjectStores interface {
 	// ASKED BY A WRITE, of an entry of its own, that is taken only while the record is at version. A read may be
 	// answered by a member that lost the others and has not heard of a later record: the object would be named, and
 	// be in a backend that nobody looks into any more.
+	//
+	// ASKED OF A RECORD THAT WAS JUST READ, since versions alone are compared: once the store was put back from an
+	// older copy, another record may come to the version of one that somebody still goes by.
 	ObjectBackendsStand(ctx context.Context, version uint64) (bool, error)
 
 	// FilesMove reads how far the files have come to the store that they are to be in, false where no node ever looked.

@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
@@ -461,6 +462,9 @@ func (v Verified) placeStore(ctx context.Context, st StoreArtifact, live string)
 	err := v.stage(ctx, st, staged)
 	if err == nil {
 		err = store.AdoptFile(ctx, live, staged)
+	}
+	if err == nil {
+		err = hostbox.SyncDir(filepath.Dir(live)) // Its rename too outlasts a power cut, whatever says next that it is there.
 	}
 	if err != nil {
 		_ = store.RemoveCopy(staged)
