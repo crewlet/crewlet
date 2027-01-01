@@ -44,7 +44,7 @@ func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec st
 	if len(nodes) == 0 || !domain.ClaimsIdentity() {
 		return out, nil // as [stateLog.evictedOn] has it
 	}
-	standings, err := statelog.NewStandings(ctx, domain, spec, log, s.estate().Reader())
+	standings, err := s.standingsOf(ctx, domain, spec, log)
 	if err != nil {
 		return nil, err
 	}
@@ -98,15 +98,17 @@ func (s *stateLog) lastStandsOn(domain statelog.Domain) statelog.PeerReader {
 	}
 }
 
-// standingIn is where row has its node on domain's log, zero where it names no place there.
+// standingIn is where row has its node on domain's log, zero where it names no place there. OF ONE WHOSE DATABASE CAN'T SAY, where it
+// last stood: its damage is no news since an eviction that names that place.
 func standingIn(row coord.NodePositions, domain statelog.Domain) statelog.PeerStands {
 	at, runs := row.Domains[domain.Name()]
 	if !runs {
 		return statelog.PeerStands{}
 	}
+	at = at.LastPlace()
 	return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
 		Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
-		OpenerStoredAt: at.OpenerStoredAt}
+		OpenerStoredAt: at.OpenerStoredAt, LastRead: at.Unplaced}
 }
 
 // evictedOn reports which of nodes are evicted from one domain's log, by its order alone:
@@ -132,7 +134,7 @@ func (s *stateLog) evictedOn(ctx context.Context, domain statelog.Domain,
 				domain.Name(), err)
 		}
 	}
-	standings, err := statelog.NewStandings(ctx, domain, spec, log, s.estate().Reader())
+	standings, err := s.standingsOf(ctx, domain, spec, log)
 	if err != nil {
 		return nil, err
 	}
@@ -311,12 +313,15 @@ func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain
 	}
 	for _, row := range register.read {
 		if at, runs := row.Domains[name]; runs {
+			if row.NodeID != s.nodeID { // whose damaged rows are no peer that went past them
+				at = at.LastPlace()
+			}
 			stands(row.NodeID, at, byItsRow)
 		}
 	}
 	for _, row := range register.last {
 		if at, runs := row.Domains[name]; runs {
-			stands(row.NodeID, at, byItsLastWord)
+			stands(row.NodeID, at.LastPlace(), byItsLastWord)
 		}
 	}
 	if published {

@@ -561,7 +561,7 @@ func (r *Reader) ReadThrough(ctx context.Context, q Query,
 	fn func(*sql.Tx, Checkpoint) error) (Answer, error) {
 
 	return r.serveRead(ctx, q, func(tx *sql.Tx, released Position) error {
-		row, _, err := r.tables.readCursor(ctx, tx)
+		row, err := r.tables.readCursor(ctx, tx)
 		if err != nil {
 			return err
 		}

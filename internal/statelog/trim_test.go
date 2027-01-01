@@ -78,6 +78,32 @@ func TestANodeWhoseRowCantBeReadBlocksTheTrimAndIsNamed(t *testing.T) {
 	}
 }
 
+// NOR DOES A COUNTED NODE THAT CAN'T SAY ITSELF LET THE TRIM GO ON, in the log's first generation too, where the zeros on its row
+// would read as a node that has applied nothing yet.
+//
+// Mutations: count it at zero; leave it out; name no way out.
+func TestANodeThatCantSayWhereItIsBlocksTheTrimAndIsNamed(t *testing.T) {
+	t.Parallel()
+	for _, generation := range []uint32{0, 1} {
+		in := baseInputs()
+		in.Generation = generation
+		in.Counted = append(in.Counted, statelog.NodePosition{NodeID: "x", Unplaced: true})
+		for i := range in.Counted[:len(in.Counted)-1] {
+			in.Counted[i].Generation = generation
+		}
+		term := statelog.Trim(in.Terms()[:1])
+		if term.BlockedBy != statelog.TermApplied || term.To != 0 {
+			t.Fatalf("in generation %d the term permits up to %d, blocked by %q; want nothing, and itself", generation, term.To, term.BlockedBy)
+		}
+		for _, said := range []string{"x can't say how far", "takes another data node's snapshot by itself", "`log_stopped`",
+			"crewlet retention evict x -confirm x"} {
+			if !strings.Contains(term.Detail, said) {
+				t.Errorf("in generation %d the reason is %q, want it to say %q", generation, term.Detail, said)
+			}
+		}
+	}
+}
+
 // RAISING THE AGE FLOOR CAN ONLY MOVE THE TRIM POINT DOWN: the age is a LOWER
 // bound on how long the log keeps a record, never a ceiling on retention.
 func TestMinAgeOnlyLowersTheTrimPoint(t *testing.T) {
