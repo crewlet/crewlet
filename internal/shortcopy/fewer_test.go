@@ -842,7 +842,8 @@ func TestALossThatGrewTooOldIsForgotten(t *testing.T) {
 // WHAT IS READ AT THE OTHER MEMBER TAKES NOTHING OFF IT: a loss of a few letters in a mailbox in use would be forgotten between any two
 // askings. Nor does what that one held none of, where it was empty for a moment.
 //
-// Mutation: take off all that the other's first letter moved by; or take an empty copy's for one that is too old.
+// Mutation: take off all that the other's first letter moved by; take an empty copy's for one that is too old; or go by the time of the
+// first letter it held once, and not of the one it held last.
 func TestALossStandsWhileMailIsRead(t *testing.T) {
 	t.Parallel()
 	const at = 30 * time.Minute // Nothing is too old yet.
@@ -857,6 +858,24 @@ func TestALossStandsWhileMailIsRead(t *testing.T) {
 		if is := r.fewer[of]; is.least != 3 {
 			t.Errorf("%s: with four letters read a loss of three is one of %d", name, is.least)
 		}
+	}
+	upTo := func(last uint64) (read []uint64) {
+		for n := uint64(1); n <= last; n++ {
+			read = append(read, n)
+		}
+		return read
+	}
+	r, began := recordOf("a"), 59*time.Minute+30*time.Second
+	r.fewer[of] = fewer{span: span{3, 3, 2000, 1, true, false}, since: noon}
+	for _, asked := range []struct {
+		after time.Duration
+		read  uint64
+	}{{0, 0}, {time.Second, 1000}, {31 * time.Second, 1004}} { // The letter it held first at the first asking is too old by the last.
+		at := began + asked.after
+		r.ages(of, mailbox.at("a", at, 0, upTo(1010)...), mailbox.at("b", at, 0, upTo(asked.read)...))
+	}
+	if is := r.fewer[of]; is.least != 3 {
+		t.Errorf("with a thousand read before the first grew too old, and four after, a loss of three is one of %d", is.least)
 	}
 }
 
