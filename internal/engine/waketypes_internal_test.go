@@ -100,7 +100,7 @@ type wakeType struct {
 func wakeTypes(o *org.Organization, reg *notify.Registry, said string) map[string]wakeType {
 	return map[string]wakeType{
 		types.ExternalNotification{}.EventType(): {func(t *testing.T) *events.Event {
-			return wakeSurfaces()[promptlessSource].wake(t, o, reg, said)
+			return wakeSurfaces()[promptlessSource].wake(t, o, reg, said, anyName)
 		}, provenance.SourceNotification, "trust=external authors=unknown]"},
 		types.MeetMessageType: {func(*testing.T) *events.Event {
 			return events.New(types.MeetMessage{MeetID: uuid.New(), Seq: 2, From: "cto",
