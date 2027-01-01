@@ -495,77 +495,76 @@ func TestARunIsAskedForByItselfAcrossALink(t *testing.T) {
 	}
 }
 
-// betweenKV is a REAL bucket that is written between a watch's listing and its watcher.
-type betweenKV struct {
+// aroundKV is a REAL bucket with something done before a watch's watcher and between that and its listing.
+type aroundKV struct {
 	settledBucket
-	write func()
+	before, between func()
 }
 
-func (k betweenKV) watchPast(ctx context.Context, keys string, revision uint64) (jetstream.KeyWatcher, error) {
-	k.write()
-	return k.settledBucket.watchPast(ctx, keys, revision)
+func (k aroundKV) watchPast(ctx context.Context, keys string, revision uint64) (jetstream.KeyWatcher, error) {
+	k.before()
+	w, err := k.settledBucket.watchPast(ctx, keys, revision)
+	k.between()
+	return w, err
 }
 
-// A WATCH HEARS WHAT WAS WRITTEN BETWEEN ITS FIRST ANSWER AND ITS WATCHER: a value, a new key
-// and a removal each. Nothing says them again.
+// A WATCH KNOWS WHAT IS WRITTEN AS IT BEGINS, and says it once: a value, a new key and a removal each,
+// before its watcher and between that and its listing.
 //
-// Mutation: watch from now on ([settledBucket.watchUpdates]), and it hears none of them.
-func TestAWatchHearsWhatWasWrittenBetweenItsAnswerAndItsWatcher(t *testing.T) {
+// Mutations: take every delivery for news ([watching.news]); begin with the listing and then watch from
+// now on.
+func TestAWatchKnowsWhatIsWrittenAsItBegins(t *testing.T) {
 	t.Parallel()
 	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
-	for _, scope := range []string{"rewritten", "removed", "kept"} {
+	for _, scope := range []string{"rewritten", "removed-1", "removed-2", "kept"} {
 		putBudget(t.Context(), t, f.budgets, scope, 1)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	on, err := watchUnder(ctx, f.js, betweenKV{settledBucket: f.budgets.(settledBucket), write: func() {
-		putBudget(ctx, t, f.budgets, "rewritten", 2)
-		putBudget(ctx, t, f.budgets, "new", 3)
-		if err := f.budgets.Delete(ctx, encodeKey("removed")); err != nil {
-			t.Fatal(err)
+	written := func(n int) func() {
+		return func() {
+			putBudget(ctx, t, f.budgets, "rewritten", 1+n)
+			putBudget(ctx, t, f.budgets, fmt.Sprintf("new-%d", n), n)
+			if err := f.budgets.Delete(ctx, encodeKey(fmt.Sprintf("removed-%d", n))); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}}, jetstream.AllKeys, "the budgets")
+	}
+	on, err := watchUnder(ctx, f.js, aroundKV{settledBucket: f.budgets.(settledBucket), before: written(1), between: written(2)},
+		jetstream.AllKeys, "the budgets")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = on.w.Stop() }()
-	if got, want := scopesOf(t, on.latest), map[string]int{"rewritten": 1, "removed": 1, "kept": 1}; !maps.Equal(got, want) {
-		t.Fatalf("premise: the first answer = %v, want %v, as it was before the writes", got, want)
+	if got, want := scopesOf(t, on.latest), map[string]int{"rewritten": 3, "new-1": 1, "new-2": 2, "kept": 1}; !maps.Equal(got, want) {
+		t.Errorf("the watch began with %v, want %v", got, want)
 	}
-	for len(on.held) < 4 || on.latest[encodeKey("removed")].Operation() == jetstream.KeyValuePut {
-		select {
-		case kve := <-on.w.Updates():
-			if on.news(kve) {
-				on.latest[kve.Key()] = kve
-			}
-		case <-ctx.Done():
-			t.Fatalf("the watch heard %v of the writes before its watcher", scopesOf(t, on.latest))
-		}
-	}
-	if got, want := scopesOf(t, on.latest), map[string]int{"rewritten": 2, "new": 3, "kept": 1}; !maps.Equal(got, want) {
-		t.Errorf("the watch knows %v, want %v", got, want)
+	putBudget(ctx, t, f.budgets, "after", 4)
+	if kve, ok := on.next(ctx); !ok || kve.Key() != encodeKey("after") {
+		t.Errorf("the first news of the watch is %v, %t; want what was written after it began", kve, ok)
 	}
 }
 
-// WHAT A WATCH ALREADY KNOWS IS NO NEWS, however late a copy that is behind delivers it: a
-// revision its key had, and one from before the listing of a key the leader no longer held.
+// WHAT A WATCH ALREADY KNOWS IS NO NEWS when it is delivered: a revision its key had, and one from
+// before the listing of a key the leader no longer held.
 //
-// Mutation: in [watching.news] leave out either half of the comparison.
+// Mutation: in [watching.known] leave out either half.
 func TestWhatAWatchAlreadyKnowsIsNoNews(t *testing.T) {
 	t.Parallel()
-	on := &watching{answer: answer{upTo: 10}, held: map[string]uint64{"read-late": 14, "listed": 7}}
+	on := &watching{answer: answer{upTo: 10}, seen: 10,
+		held: map[string]heard{"read-late": {revision: 14}, "listed": {revision: 7}}}
 	for _, tc := range []struct {
 		key      string
 		revision uint64
 		want     bool
 	}{
-		{"gone-by-then", 9, false},
 		{"listed", 7, false},
+		{"gone-by-then", 9, false},
+		{"new", 11, true},
+		{"new", 11, false},
 		{"read-late", 12, false},
 		{"read-late", 14, false},
 		{"read-late", 15, true},
-		{"read-late", 15, false},
-		{"new", 11, true},
 		{"listed", 16, true},
 	} {
 		if got := on.news(leaderEntry{key: tc.key, revision: tc.revision}); got != tc.want {

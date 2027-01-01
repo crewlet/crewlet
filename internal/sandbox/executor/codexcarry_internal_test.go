@@ -26,6 +26,10 @@ const codexThread = "01a1ff62-fbda-7aa2-af57-6c0abeb8e50b"
 // names one, and so the member it is packed as.
 const codexOwnPath = "2026/11/21/rollout-2026-11-21T18-33-59-" + codexThread + ".jsonl"
 
+// codexRenewer is a stand-in note helper that records the argv it is run with beside itself. It knows no word for the home's
+// settings, which the script then writes by itself.
+const codexRenewer = "#!/bin/sh\ncase $2 in settings-*) exit 2;; esac\nprintf '%s\\n' \"$@\" > \"$0.argv\"\n"
+
 // codexBox is a box home with Codex's rollout of codexThread written where
 // Codex dates it, holding rollout.
 func codexBox(t *testing.T, rollout []byte) Paths {
@@ -45,7 +49,7 @@ func codexBox(t *testing.T, rollout []byte) Paths {
 	}
 	// A STAND-IN NOTE HELPER whose codex-renew renews the rollout as it is,
 	// recording its argv beside itself: the gate's renew is its own case.
-	writeHostProgram(t, p.CodexNoteHelper(), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.argv\"\n"), 0o600)
+	writeHostProgram(t, p.CodexNoteHelper(), []byte(codexRenewer), 0o600)
 	if rollout != nil {
 		name := filepath.Join(dir, "rollout-2026-11-21T18-33-59-"+codexThread+".jsonl")
 		if err := os.WriteFile(name, rollout, 0o600); err != nil {
@@ -732,7 +736,7 @@ func TestACodexSessionIsRenewedToTheRunsInstructionsBeforeItIsResumed(t *testing
 		helper string // "" for none
 		k, w   string
 	}{
-		"renewed":           {"#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.argv\"\n", "yes", ""},
+		"renewed":           {codexRenewer, "yes", ""},
 		"no helper":         {"", "no", codexRenewNoHelper},
 		"the renew refused": {"#!/bin/sh\nexit 1\n", "no", codexRenewFailed},
 	} {

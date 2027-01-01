@@ -75,8 +75,8 @@ func (h *told) Landed(ctx context.Context, called string) error {
 
 func (h *told) Moved(_ context.Context, kept objstore.Kept) (bool, error) {
 	h.missed++
-	if h.moved == nil || kept.Version != h.kept.Version {
-		return kept.Version != h.kept.Version, nil
+	if h.moved == nil || kept.Word != h.kept.Word {
+		return kept.Word != h.kept.Word, nil
 	}
 	return h.moved()
 }
@@ -89,7 +89,7 @@ func (h *told) say(in objstore.Backend, also ...objstore.Backend) {
 		}
 		return objstore.Place{Name: strconv.Itoa(n), Backend: b}
 	}
-	h.kept = objstore.Kept{In: at(in), Version: h.kept.Version + 1}
+	h.kept = objstore.Kept{In: at(in), Word: h.kept.Word + 1}
 	for _, b := range also {
 		h.kept.Also = append(h.kept.Also, at(b))
 	}

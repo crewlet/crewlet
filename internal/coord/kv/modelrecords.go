@@ -286,33 +286,26 @@ func watchEntries[T, U any](ctx context.Context, f *FleetStore, c entryClass[T],
 			}
 		}
 		for {
-			select {
-			case <-ctx.Done():
+			kve, ok := on.next(ctx)
+			if !ok {
 				return
-			case kve, ok := <-on.w.Updates():
-				if !ok {
+			}
+			entry, ok := c.entry(kve.Key())
+			if !ok {
+				continue
+			}
+			var record *T
+			if !removed(kve) {
+				v, err := c.decode(entry, kve)
+				if err != nil {
+					log.WarnContext(ctx, "model_record_undecodable", "class", c.name,
+						"entry", entry, "error", err.Error())
 					return
 				}
-				if !on.news(kve) {
-					continue
-				}
-				entry, ok := c.entry(kve.Key())
-				if !ok {
-					continue
-				}
-				var record *T
-				if op := kve.Operation(); op != jetstream.KeyValueDelete && op != jetstream.KeyValuePurge {
-					v, err := c.decode(entry, kve)
-					if err != nil {
-						log.WarnContext(ctx, "model_record_undecodable", "class", c.name,
-							"entry", entry, "error", err.Error())
-						return
-					}
-					record = &v
-				}
-				if !send(deliver(record, entry, false)) {
-					return
-				}
+				record = &v
+			}
+			if !send(deliver(record, entry, false)) {
+				return
 			}
 		}
 	}()

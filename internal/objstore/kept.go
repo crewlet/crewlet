@@ -20,11 +20,12 @@ type Place struct {
 }
 
 // Kept is where a store's objects are: In, which every new one goes into, and Also, each other backend that may still
-// hold some, which none does while nobody moves them. Version is that of the word that says so ([Keeping.Moved]).
+// hold some, which none does while nobody moves them. Word is which word of whoever says so this is: another number for
+// each that comes to say something else ([Keeping.Moved]).
 type Kept struct {
-	In      Place
-	Also    []Place
-	Version uint64
+	In   Place
+	Also []Place
+	Word uint64
 }
 
 // each is every one that may hold an object, in the order they are asked.

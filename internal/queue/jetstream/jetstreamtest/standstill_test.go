@@ -16,8 +16,8 @@ import (
 
 // WHAT IS READ GOES ON PAST A COPY THAT STANDS STILL. Its member goes on leading the consumers it led
 // and serving those that it holds alone, and hears of nothing new: without this the letters
-// below waited for as long as anybody looked (measured, 270 s), and the watches heard nothing.
-// Here every letter and every watch gets through with nobody restarted. And though the copy holds
+// below waited for as long as anybody looked (measured, 270 s), and the feeds heard nothing.
+// Here every letter gets through and every feed goes on with nobody restarted. And though the copy holds
 // what the others have dropped since, none is told that they lack it: whoever would stop another
 // member is told which one to restart first. That no lead goes to such a copy is [shortcopy]'s to
 // hold, since the looks that would give it away can't be seen from here.
@@ -50,18 +50,18 @@ func TestWhatIsReadGoesOnPastACopyThatStandsStill(t *testing.T) {
 	if err != nil {
 		t.Fatalf("make the reader: %v", err)
 	}
-	// Watches as a node opens them, each kept by one member that the server draws.
+	// Feeds, each kept by one member that the server draws.
 	var mu sync.Mutex
 	heard := map[int]string{}
-	watches := 0
-	watch := func() {
+	feeds := 0
+	feed := func() {
 		t.Helper()
-		id := watches
-		watches++
+		id := feeds
+		feeds++
 		w, err := kept.OrderedConsumer(t.Context(), jetstream.OrderedConsumerConfig{FilterSubjects: []string{stream + ".watched"},
 			DeliverPolicy: jetstream.DeliverNewPolicy})
 		if err != nil {
-			t.Fatalf("open watch %d: %v", id, err)
+			t.Fatalf("open feed %d: %v", id, err)
 		}
 		reads, err := w.Consume(func(m jetstream.Msg) {
 			mu.Lock()
@@ -69,11 +69,11 @@ func TestWhatIsReadGoesOnPastACopyThatStandsStill(t *testing.T) {
 			heard[id] = string(m.Data())
 		})
 		if err != nil {
-			t.Fatalf("read watch %d: %v", id, err)
+			t.Fatalf("read feed %d: %v", id, err)
 		}
 		t.Cleanup(reads.Stop)
 	}
-	watchesThere := func() (n int) {
+	feedsThere := func() (n int) {
 		t.Helper()
 		listed := kept.ListConsumers(t.Context())
 		for info := range listed.Info() {
@@ -82,15 +82,15 @@ func TestWhatIsReadGoesOnPastACopyThatStandsStill(t *testing.T) {
 			}
 		}
 		if err := listed.Err(); err != nil {
-			t.Fatalf("list the watches: %v", err)
+			t.Fatalf("list the feeds: %v", err)
 		}
 		return n
 	}
-	for watches < 6 || watchesThere() == 0 {
-		if watches == 60 {
-			t.Fatalf("%s got none of 60 watches", name)
+	for feeds < 6 || feedsThere() == 0 {
+		if feeds == 60 {
+			t.Fatalf("%s got none of 60 feeds", name)
 		}
-		watch()
+		feed()
 	}
 	var asked time.Time
 	eventually(t, time.Minute, name+" leading the reader and not the stream", func() bool {
@@ -139,14 +139,14 @@ func TestWhatIsReadGoesOnPastACopyThatStandsStill(t *testing.T) {
 	})
 	t.Logf("the letter was read after %v", time.Since(began)) //fixedwait:measure said for whoever reads the log
 	round := 0
-	eventually(t, time.Minute, "every watch hearing what is new", func() bool {
+	eventually(t, time.Minute, "every feed hearing what is new", func() bool {
 		round++
 		write("watched", fmt.Append(nil, round))
 		mu.Lock()
 		defer mu.Unlock()
-		return len(heard) == watches
+		return len(heard) == feeds
 	})
-	t.Logf("%d watches heard what is new after %v", watches, time.Since(began)) //fixedwait:measure said for whoever reads the log
+	t.Logf("%d feeds heard what is new after %v", feeds, time.Since(began)) //fixedwait:measure said for whoever reads the log
 
 	for i := range c.Servers {
 		want := map[string][]string{stream: {name}}

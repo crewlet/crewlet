@@ -266,7 +266,7 @@ type holdEnd struct {
 func hold(ctx context.Context, e *Engine, job string, meet uuid.UUID, bound time.Duration) <-chan holdEnd {
 	out := make(chan holdEnd, 1)
 	go func() {
-		heard, ended, err := e.holdInMeet(ctx, "swe", "swe", "run-1", job, meet, bound, nil)
+		heard, ended, err := e.holdInMeet(ctx, "swe", "swe", "run-1", job, meet, bound)
 		out <- holdEnd{heard, ended, err}
 	}()
 	return out
@@ -275,10 +275,7 @@ func hold(ctx context.Context, e *Engine, job string, meet uuid.UUID, bound time
 // holdRig is an engine of seat swe's run-1 working, inside a bubble.
 func holdRig(t *testing.T) (*Engine, *runSteers, string) {
 	t.Helper()
-	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
-	steers, _ := steersOver(t, steerRing, store)
-	job := workingRun(t, store, steers, "run-1")
-	return &Engine{runSteers: steers}, steers, job
+	return brokenHoldRig(t, &watchBreaks{}, &watchBreaks{})
 }
 
 // A HELD WAIT RETURNS ITS MEET'S MESSAGE, OR OTHER MAIL, OR NOTHING AT ITS
@@ -352,10 +349,11 @@ func TestAHeldWaitReturnsItsMessageOrOtherMailOrNothingAtItsBound(t *testing.T) 
 // its mail from.
 func mailRig(t *testing.T, harness string) (*Engine, *runSteers, *runInbox, string) {
 	t.Helper()
-	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
+	fleet := coordmem.NewFleet()
+	store := sandbox.NewCoordStore(fleet, unmeasuredFleet)
 	steers, _ := steersOver(t, steerRing, store)
 	job := workingRunOn(t, store, steers, "run-1", harness)
-	return &Engine{runSteers: steers}, steers, boundInbox(t, steers, store, "run-1", job), job
+	return holdsOver(steers, fleet), steers, boundInbox(t, steers, store, "run-1", job), job
 }
 
 // mailKinds files a run's other mail, by what it is.
