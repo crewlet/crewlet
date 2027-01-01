@@ -142,15 +142,25 @@ func TestANodeStartsBesideAReaderWithoutALeader(t *testing.T) { //nolint:paralle
 // Mutation: ask for the reader before the row is read, and the log has one that nobody told where to begin.
 func TestADamagedRowIsSaidBeforeAMissingLeader(t *testing.T) {
 	t.Parallel()
-	for name, rowFirst := range map[string]bool{"the row reads first": true, "a leader comes first": false} {
+	stream := doclet.Domain{}.Stream().Name
+	for name, c := range map[string]struct {
+		damages, repairs string
+		rowFirst         bool
+	}{
+		"the row reads first":  {unplacesRow(stream), placesRow(stream), true},
+		"a leader comes first": {unplacesRow(stream), placesRow(stream), false},
+		"what the rows left out reads first": {besideTheRow()["what they left out"],
+			`DELETE FROM statelog_left_out WHERE seq = 'g1'`, true},
+		"a leader comes before what the rows left out": {besideTheRow()["what they left out"],
+			`DELETE FROM statelog_left_out WHERE seq = 'g1'`, false},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e, srv, again := engineWithRecords(t)
-			tracker := e.core.Load().log.Domain(worklet.Domain{}.Name())
 			file := e.backends.Store.ReplicatedFile()
-			unled := jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(tracker.spec.Name), nats.Token(externaltest.Token))
-			next := again(func(*config.Bootstrap) { setGenerations(t, file, unreadablePlace, []*runningLog{tracker}) })
-			out := next.core.Load().log.Domain(tracker.domain.Name())
+			unled := jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(stream), nats.Token(externaltest.Token))
+			next := again(func(*config.Bootstrap) { execsOnFile(t, file, c.damages) })
+			out := next.core.Load().log.Domain(doclet.Domain{}.Name())
 			retention := quietRetention(t, next)
 			namesTheRow := func(when string) {
 				t.Helper()
@@ -165,8 +175,8 @@ func TestADamagedRowIsSaidBeforeAMissingLeader(t *testing.T) {
 			}
 			waitUntil(t, 30*time.Second, "the loop to ask for the row again", out.runner.StaysUnplaced)
 			namesTheRow("without a leader")
-			if rowFirst {
-				execsOnRows(t, next.backends, placesRow(out.spec.Name))
+			if c.rowFirst {
+				execsOnRows(t, next.backends, c.repairs)
 				waitUntil(t, 60*time.Second, "the row to be read", func() bool { return out.runner.Lost() == nil })
 				unled.Release()
 			} else {
@@ -176,7 +186,7 @@ func TestADamagedRowIsSaidBeforeAMissingLeader(t *testing.T) {
 					return err == nil && stats.Led
 				})
 				namesTheRow("with a leader")
-				execsOnRows(t, next.backends, placesRow(out.spec.Name))
+				execsOnRows(t, next.backends, c.repairs)
 			}
 			waitUntil(t, 60*time.Second, "the log to be served", func() bool {
 				return readOfLog(t, out) == nil && hydrated(t, next)()
