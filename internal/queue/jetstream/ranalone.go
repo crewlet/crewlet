@@ -90,7 +90,8 @@ func ranAlone(dir string, streams []string) error {
 		dir, ErrStoreRanAlone, words.AndMore(names, 3), way)
 }
 
-// streamsIn is the directory of each stream in the store directory dir.
+// streamsIn is the directory of each stream in the store directory dir, less one that its server was deleting when it stopped: the name has a
+// dot in front then, and the next server that starts there removes it (nats-server v2.15.4, filestore.go Delete).
 func streamsIn(dir string) ([]string, error) {
 	accounts, err := dirsIn(filepath.Join(dir, server.JetStreamStoreDir))
 	if err != nil {
@@ -102,7 +103,7 @@ func streamsIn(dir string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		streams = append(streams, in...)
+		streams = append(streams, slices.DeleteFunc(in, func(stream string) bool { return strings.HasPrefix(filepath.Base(stream), ".") })...)
 	}
 	return streams, nil
 }

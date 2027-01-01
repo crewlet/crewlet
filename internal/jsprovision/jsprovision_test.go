@@ -1742,6 +1742,19 @@ func TestACeilingThatDoesNotFitIsTerminal(t *testing.T) {
 	}
 }
 
+// A SERVER IN NO CLUSTER NEVER KEEPS A SECOND COPY, so its refusal is no cluster still forming, which would be waited out.
+func TestAServerInNoClusterIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
+	refusal := errors.Join(errors.New("create stream CREWLET_PAGES_LOG"), &jetstream.APIError{ErrorCode: 10074, Code: 500,
+		Description: "replicas > 1 not supported in non-clustered mode"})
+	if !Unclustered(refusal) || Unplaceable(refusal) {
+		t.Errorf("of the broker's refusal of a second copy: unclustered %t, still forming %t, want the first alone", Unclustered(refusal), Unplaceable(refusal))
+	}
+	if forming := (&jetstream.APIError{ErrorCode: errCodeNoPeers, Code: 400}); Unclustered(forming) || Unclustered(nil) {
+		t.Error("a cluster still forming, or no refusal at all, is taken for a server in none")
+	}
+}
+
 // AND A PLACEMENT REFUSAL IS NOT, WHATEVER REASON IT CARRIES.
 //
 // [errCodeNoPeers] is one code over every reason the metadata leader's peer

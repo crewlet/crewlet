@@ -308,10 +308,9 @@ type Manifest struct {
 	// FinishedAt is when the manifest was written.
 	FinishedAt time.Time `json:"finished_at"`
 
-	// NodeID is the node this was taken from. Load-bearing on a clustered
-	// embedded stream, where replicas are placed by server name: a node
-	// restored under a different name is a new peer, and its old replicas
-	// are orphaned.
+	// NodeID is the node this was taken from. A restore goes onto that one, or
+	// under another id where somebody says so, and the company's records then
+	// have the new one in its place.
 	NodeID string `json:"node_id"`
 
 	// EngineVersion is the binary that took it. A restore into an older
@@ -364,6 +363,10 @@ type Manifest struct {
 	// its node, whose next write alone replaces it. A backup is taken all the same, since the
 	// row of a node that is gone would keep the fleet from every one.
 	PositionsUnread []string `json:"positions_unread,omitempty"`
+
+	// Evicted is every node id that a state log had evicted as the backup began or as it ended, since its copy of the log is
+	// of some moment between. Such a log drops what a node writes under that id, so a restore refuses to run one there.
+	Evicted []string `json:"evicted,omitempty"`
 }
 
 // StoreArtifact describes one database copy inside a backup.
@@ -518,6 +521,11 @@ type Options struct {
 	// newer record raises it too, and what a restore replays has lost nothing by that.
 	GoneBelow func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error)
 
+	// Evicted is every node id that a state log has evicted now ([Manifest.Evicted]), and why not every log could say.
+	// That fails no backup: whoever restores it under such an id then finds out by a node that can't write. Nil
+	// names none.
+	Evicted func(ctx context.Context) ([]string, error)
+
 	// StreamDir is the directory this node's own broker keeps its streams
 	// in, and empty where it runs none: a disk a backup must not fill, as a
 	// database's is.
@@ -609,6 +617,7 @@ type Service struct {
 	logs []string
 	// goneBelow is what a snapshotted log lost ([Options.GoneBelow]).
 	goneBelow func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error)
+	evicted   func(ctx context.Context) ([]string, error)
 	metrics   *metrics.Recorder
 	now       func() time.Time
 	// clock is the fleet's time the announced point is stamped on
@@ -724,7 +733,8 @@ func New(opts Options) (*Service, error) {
 	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
 		backups: opts.Backups, rows: opts.Register, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: ring, file: opts.File, keysStream: opts.KeysStream, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
+		tables: references.All, ring: ring, file: opts.File, keysStream: opts.KeysStream, logs: slices.Clone(opts.Logs),
+		goneBelow: opts.GoneBelow, evicted: opts.Evicted, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
@@ -776,6 +786,22 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 		}
 	}
 	return out, nil
+}
+
+// evictedToo is already with everybody whom a state log has evicted now, in order. What a log can't say fails no backup ([Options.Evicted]).
+func (s *Service) evictedToo(ctx context.Context, dir string, already []string) []string {
+	if s.evicted == nil {
+		return already
+	}
+	now, err := s.evicted(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "backup_evictions_unread", "dir", dir, "error", err,
+			"detail", "the backup may not name every node id that a state log has evicted, and a restore under one that it "+
+				"doesn't name makes a node whose writes that log drops")
+	}
+	all := slices.Concat(already, now)
+	slices.Sort(all)
+	return slices.Compact(all)
 }
 
 // positions reads every node's row of the register into m, by its key. A REGISTER THAT DOESN'T ANSWER
@@ -907,6 +933,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 			return Manifest{}, err
 		}
 	}
+	manifest.Evicted = s.evictedToo(ctx, dir, nil)
 
 	// THE STORE FIRST, and the order is a decision rather than a
 	// convenience — see the package doc. A store copy older than the
@@ -1065,6 +1092,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 				"lists them in its manifest, and the objects_missing alarm counts them")
 	}
 
+	manifest.Evicted = s.evictedToo(ctx, dir, manifest.Evicted)
 	manifest.FinishedAt = s.now()
 	if err := writeManifest(dir, manifest); err != nil {
 		return Manifest{}, err

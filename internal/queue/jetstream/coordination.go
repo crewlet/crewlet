@@ -104,8 +104,11 @@ func startCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 // stream of a few megabytes stall past that (crewlet/crewlet#2780). Nothing
 // is acknowledged to anybody mid-restore; internal/engine's restore marker
 // stands for an unsealed one. An external broker's sync is its own.
-func OpenRestore(ctx context.Context, cfg Config) (*Coordination, error) {
-	cfg.SyncAlways = false
+//
+// CLAIM is the restore's own on the store directory, which goes to the server that starts
+// there: none starts in between. Nil is that the server takes the directory itself.
+func OpenRestore(ctx context.Context, cfg Config, claim *StoreClaim) (*Coordination, error) {
+	cfg.SyncAlways, cfg.claimed = false, claim
 	return OpenCoordination(ctx, cfg)
 }
 
@@ -131,6 +134,13 @@ func (c *Coordination) Conn() *nats.Conn { return c.conn }
 // External reports whether this dialled a broker somebody else runs rather
 // than starting this node's own.
 func (c *Coordination) External() bool { return c.owned == nil }
+
+// OneServer reports whether the broker says that it is a server in no cluster, which keeps one copy of a stream: one that is in a cluster names
+// that to whoever connects. A server alone that was given such a name does too, which [Coordination.KeepsCopies] finds out. False without a
+// connection, over which nobody says anything.
+func (c *Coordination) OneServer() bool {
+	return c.conn.IsConnected() && c.conn.ConnectedClusterName() == ""
+}
 
 // API is the JetStream API this addresses the broker's by.
 func (c *Coordination) API() jsapi.API { return c.api }

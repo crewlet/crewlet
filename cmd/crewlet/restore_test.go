@@ -316,20 +316,29 @@ func TestRestoreDryRunListsALeftoverStreamOnce(t *testing.T) {
 	}
 }
 
-// ON A CLUSTER THAT SOMEBODY ELSE RUNS the restore doesn't know whether every copy is whole, and says so with what tells: nothing where each
-// stream is kept once, or none came.
+// ON A CLUSTER THAT SOMEBODY ELSE RUNS the restore doesn't know whether every copy is whole, and says so with what tells: nothing where each stream
+// went in once, or none did.
 //
-// Mutations: say it of one copy; say it never.
+// Mutation: say it of one copy.
 func TestARestoreSaysWhichCopiesItDidNotSee(t *testing.T) {
 	t.Parallel()
-	for copies, want := range map[int]bool{0: false, 1: false, 3: true} {
-		var m backup.Manifest
-		if copies > 0 {
-			m.Streams = []backup.StreamArtifact{{Name: "EVENTS", Config: fmt.Appendf(nil, `{"num_replicas":%d}`, copies), State: []byte("{}")}}
-		}
-		if says := copiesElsewhere(m); strings.Contains(says, "nats server request jetstream --all") != want {
+	for copies, want := range map[int]bool{0: false, 1: false, 2: true, 3: true} {
+		if says := copiesElsewhere(copies); strings.Contains(says, "nats server request jetstream --all") != want {
 			t.Errorf("of streams in %d copies it says %q, want how to compare them: %t", copies, says, want)
 		}
+	}
+}
+
+// THE SERVERS THAT A RESTORE LEAVES OUT ARE NAMED, and that they mustn't start as they are; nothing is said where there are none.
+//
+// Mutations: say it never; say it always.
+func TestARestoreSaysWhichServersMustNotStartAgain(t *testing.T) {
+	t.Parallel()
+	if says := notToStart(nil); says != "" {
+		t.Errorf("of a restore that leaves nobody out it says %q", says)
+	}
+	if says := notToStart([]string{"node-1", "node-2"}); !strings.Contains(says, `"node-1" and "node-2". Don't start any of these`) {
+		t.Errorf("of two that are left out it says %q, want both by name and not to start them", says)
 	}
 }
 

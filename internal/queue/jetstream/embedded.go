@@ -1072,8 +1072,10 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	var dirLock *flock.Lock
 	if scratch == "" && opts.StoreDir != "" {
 		// Before anything joins the fleet: beforeJoining already does, as a guest.
-		if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
-			return nil, err
+		if dirLock = cfg.claimed.handOver(); dirLock == nil {
+			if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
+				return nil, err
+			}
 		}
 		if metaGroup { // Before anybody hears of this member.
 			err = startsInCluster(opts.StoreDir)

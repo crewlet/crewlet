@@ -163,7 +163,7 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 			in, err := backup.Unverified(dir, backup.Manifest{Streams: []backup.StreamArtifact{{Name: logStream, File: "log.snapshot",
 				Bytes: int64(len(snapshot)), SHA256: hex.EncodeToString(sum[:]), Config: json.RawMessage(`{"name":"` + logStream + `"}`),
 				State: json.RawMessage(`{"last_seq":9}`)}}}).
-				RestoreStreams(t.Context(), asks, jsapi.Embedded(), 0, backup.Onto{Servers: servers, Gone: func(context.Context, string) error {
+				RestoreStreams(t.Context(), asks, jsapi.Embedded(), 1, backup.Onto{Servers: servers, Gone: func(context.Context, string) error {
 					gone++
 					if c.stuck == "" && looked.Load() <= c.known {
 						t.Error("the servers are asked while the metadata leader still knows the stream")
@@ -256,7 +256,7 @@ func TestASnapshotWithReadersGoesInSmallBlocks(t *testing.T) {
 			_, err := backup.Unverified(dir, backup.Manifest{Streams: []backup.StreamArtifact{{Name: logStream, File: "log.snapshot",
 				Bytes: int64(len(snapshot)), SHA256: hex.EncodeToString(sum[:]), Config: json.RawMessage(`{"name":"` + logStream + `"}`),
 				State: json.RawMessage(fmt.Sprintf(`{"last_seq":1,"consumer_count":%d}`, len(tc.readers)))}}}).
-				RestoreStreams(t.Context(), asks, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil)
+				RestoreStreams(t.Context(), asks, jsapi.Embedded(), 1, backup.Onto{Servers: 1}, nil)
 			if err == nil || errors.Is(err, backup.ErrUnverified) {
 				t.Fatalf("the restore ends with %v, want the broker's refusal at its end", err)
 			}
@@ -311,7 +311,7 @@ func TestStreamsWithoutReadersGoInFirst(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var did []string
-			_, err := backup.Unverified(dir, m).RestoreStreams(t.Context(), broker(t, "restored"), jsapi.Embedded(), 0,
+			_, err := backup.Unverified(dir, m).RestoreStreams(t.Context(), broker(t, "restored"), jsapi.Embedded(), 1,
 				backup.Onto{Servers: 1, BeforeReaders: func(context.Context) error {
 					did = append(did, "waits")
 					return tc.fails
@@ -371,7 +371,7 @@ func TestARestoreThatEndsBeforeItsSecondTryIsNone(t *testing.T) {
 	}
 	in, err := backup.Unverified(dir, backup.Manifest{Streams: []backup.StreamArtifact{{Name: logStream, File: "log.snapshot",
 		Bytes: int64(len(snapshot)), SHA256: hex.EncodeToString(sum[:]), Config: json.RawMessage(`{"name":"` + logStream + `"}`),
-		State: json.RawMessage(`{"last_seq":9}`)}}}).RestoreStreams(ctx, asks, jsapi.Embedded(), 0, backup.Onto{Servers: 1}, nil)
+		State: json.RawMessage(`{"last_seq":9}`)}}}).RestoreStreams(ctx, asks, jsapi.Embedded(), 1, backup.Onto{Servers: 1}, nil)
 	if !errors.Is(err, context.Canceled) || in != nil {
 		t.Errorf("a restore that was ended while the stream was gone answers %v and %v, want that it was ended", in, err)
 	}
@@ -394,7 +394,7 @@ func TestAnOlderServersSnapshotNamesItsReaders(t *testing.T) {
 	in, err := backup.Unverified("testdata", backup.Manifest{Streams: []backup.StreamArtifact{{Name: stream, File: "stream-2.14.snapshot",
 		Bytes: int64(len(snapshot)), SHA256: hex.EncodeToString(sum[:]), State: json.RawMessage(`{"messages":11,"first_seq":1,"last_seq":11,"consumer_count":2}`),
 		Config: json.RawMessage(`{"name":"` + stream + `","subjects":["old"],"retention":"limits","storage":"file","num_replicas":1}`)}}}).
-		RestoreStreams(t.Context(), broker(t, "newer"), jsapi.Embedded(), 0, backup.Onto{Servers: 1}, func(line string) { said = append(said, line) })
+		RestoreStreams(t.Context(), broker(t, "newer"), jsapi.Embedded(), 1, backup.Onto{Servers: 1}, func(line string) { said = append(said, line) })
 	if err != nil || len(said) != 1 {
 		t.Fatalf("restore: %v, %q, want it restored once", err, said)
 	}

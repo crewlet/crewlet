@@ -863,6 +863,38 @@ func TestAMailboxLeftWithOneCopyDropsItsSet(t *testing.T) {
 	}
 }
 
+// OF WHICH STREAMS SOMETHING IS KEPT BESIDE THE SERVER'S OWN FILES is known by the directories, also where nobody can read any more what was noted
+// of them. And all of it goes from a store whose streams are gone.
+//
+// Mutations: take a file for a stream; name none that was set aside; leave what was kept of whole copies, what was set aside or what the last run said.
+func TestWhatIsKeptBesideIsNamedByItsDirectoriesAndGoesWithTheStreams(t *testing.T) {
+	t.Parallel()
+	storeDir := t.TempDir()
+	if streams, err := StreamsBeside(storeDir); err != nil || len(streams) > 0 {
+		t.Errorf("a store without any keeps something of %q beside it (%v)", streams, err)
+	}
+	for _, dir := range []string{filepath.Join(lastwhole.Dir, "B", blocksDir), filepath.Join(AsideDir, "A", "20261230T000000.000Z", blocksDir),
+		filepath.Join(AsideDir, "B", "20261230T000000.000Z", blocksDir)} {
+		if err := os.MkdirAll(filepath.Join(storeDir, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{filepath.Join(lastwhole.Dir, noteFile), filepath.Join(AsideDir, "A", "20261230T000000.000Z", noteFile), looksFile, listFile, thenFile, knownFile, aloneFile} {
+		if err := os.WriteFile(filepath.Join(storeDir, file), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if streams, err := StreamsBeside(storeDir); err != nil || !slices.Equal(streams, []string{"A", "B"}) {
+		t.Errorf("it keeps something of %q beside it (%v), want A and B", streams, err)
+	}
+	if err := Forget(storeDir); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(storeDir); err != nil || len(left) > 0 {
+		t.Errorf("once its streams are gone it still keeps %v (%v)", left, err)
+	}
+}
+
 // WHAT IS KEPT GOES BY THE FIGURES OF NOW, though both change while the engine runs: what the others need of the volume is asked for once a minute,
 // and a stream takes what it holds, however much or little it may hold.
 //

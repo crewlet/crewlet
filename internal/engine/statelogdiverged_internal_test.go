@@ -123,8 +123,10 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 		})
 	}
 	d.before = taskState(t, e2, "t-1")
-	d.checkpoint = readCursorRow(t, e2, worklet.Domain{}.Name())
 	e2.Stop(context.Background())
+	// ONCE IT HAS STOPPED: until then the checkpoint moves on over records that
+	// no test writes, such as a barrier of the object collector's.
+	d.checkpoint = readCursorRow(t, e2, worklet.Domain{}.Name())
 	back2.Close(context.Background())
 
 	// THE RESTORE.

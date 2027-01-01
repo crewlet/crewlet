@@ -156,28 +156,31 @@ func TestABackupHasRoomOnEveryServerOfACluster(t *testing.T) {
 	}
 }
 
-// BEFORE A NODE'S BROKER RUNS its limit is what it will start under: the one written, or its share of the disk, where the
-// streams that it holds count as free, since they all go, as does what it keeps of whole copies, and what is still to come
-// onto that disk doesn't.
+// BEFORE A NODE'S BROKER RUNS its limit is what it will start under: the one written, or its share of the disk, where all
+// that it keeps counts as free, since that goes, and each file once by whatever names. What is still to come onto that disk
+// doesn't, nor does what others have in the same directory, which stays.
 //
-// Mutations: leave out what the broker holds; leave out what is still to come; count what it keeps twice.
+// Mutations: leave out what the broker holds; leave out what is still to come; count what it keeps twice; count all that is
+// in the directory.
 func TestTheRoomThatABrokerWillStartWithIsKnownBefore(t *testing.T) {
 	t.Parallel()
 	ctx, b := t.Context(), testBootstrap(t)
 	b.Stream.StoreDir = filepath.Join(t.TempDir(), "stream")
-	if err := os.MkdirAll(b.Stream.StoreDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	const held = int64(4) << 40 // A file with a hole in it: more than the disk has free.
-	holds := func(at ...string) {
+	holds := func(at ...string) string {
 		t.Helper()
 		file := filepath.Join(append([]string{b.Stream.StoreDir}, at...)...)
 		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o700), os.WriteFile(file, nil, 0o600), os.Truncate(file, held)); err != nil {
 			t.Fatal(err)
 		}
+		return file
 	}
-	holds("events.blk")
-	if room := roomOnceStarted(ctx, &b, 0); room.limit < unstatedLimit(held) || room.left != room.limit ||
+	holds("crewlet.db")
+	if room := roomOnceStarted(ctx, &b, 0); room.limit >= unstatedLimit(held) || room.left != room.limit {
+		t.Errorf("with a database there that stays there is room for %+v", room)
+	}
+	block := holds("jetstream", "$G", "streams", "S", "msgs", "2.blk")
+	if room := roomOnceStarted(ctx, &b, 0); room.limit < unstatedLimit(held) || room.limit >= unstatedLimit(2*held) || room.left != room.limit ||
 		room.source != jetstream.BudgetServerStore || room.bucket != 0 {
 		t.Errorf("with %d bytes of streams that go there is room for %+v", held, room)
 	}
@@ -185,6 +188,9 @@ func TestTheRoomThatABrokerWillStartWithIsKnownBefore(t *testing.T) {
 		t.Errorf("with as much still to come there is room for %+v", room)
 	}
 	holds("last-whole", "S", "msgs", "1.blk")
+	if err := os.Link(block, filepath.Join(b.Stream.StoreDir, "last-whole", "S", "msgs", "2.blk")); err != nil {
+		t.Fatal(err)
+	}
 	if room := roomOnceStarted(ctx, &b, 0); room.limit < unstatedLimit(2*held) || room.limit >= unstatedLimit(3*held) {
 		t.Errorf("with as much kept of whole copies there is room for %+v", room)
 	}
@@ -232,7 +238,7 @@ func TestTheRoomOnABrokerIsWhatARestoreLeavesOfIt(t *testing.T) {
 		{"another's that states no limit", &unstated, goes, 4 * gibibyte,
 			restoreRoom{left: -1, source: jetstream.BudgetUnstated, bucket: 4 * gibibyte}},
 	} {
-		broker, err := openRestoreBroker(ctx, tc.on)
+		broker, err := openRestoreBroker(ctx, tc.on, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -309,7 +315,7 @@ func TestFilesOutOfABucketAreRestoredOntoTheBroker(t *testing.T) {
 		t.Fatalf("the premise: the backup has the files as %+v, and the broker's bucket: %t", o, backupNames(manifest, natsobj.Stream))
 	}
 
-	_, takes, err := manifest.StreamsRoom(1, false)
+	_, takes, err := manifest.StreamsRoom()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +425,7 @@ func TestABucketAtRestTakesRestoredFiles(t *testing.T) {
 	if err != nil || report.Objects != (backup.ObjectsRestored{Put: 1}) {
 		t.Fatalf("a restore onto it = %v, and its files %+v, want the one of them put there", err, report.Objects)
 	}
-	broker, err := openRestoreBroker(ctx, target)
+	broker, err := openRestoreBroker(ctx, target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

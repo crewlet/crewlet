@@ -1508,8 +1508,14 @@ for what it takes](../guides/backup.md#how-much-room-the-broker-needs); the
 node's file must have one of the keys that the backed-up node's had, compared by
 id and a non-secret fingerprint, since each of them opens [the fleet's own](../concepts/secret-store.md#the-files-keys-and-the-fleets-own);
 and the node id must be the backed-up node's,
-unless `-rename-node`. A refusal exits non-zero and says which file, field or
+unless `-rename-node`, and none that the backup's logs have evicted. A refusal exits non-zero and says which file, field or
 setting.
+
+**The backup may be of any number of servers.** Each stream is made in as many copies as
+the node's `stream.replicas` says, or where that says no more than one, as the backup had and
+there are servers for. The data nodes that the restore isn't onto are left out of
+the company's records, except beside an external broker, where they may start again. See
+[Restoring a fleet onto one server](../guides/backup.md#restoring-a-fleet-onto-one-server).
 
 **A node that already holds a company is refused**, naming its store files,
 the streams a forced restore would replace and an unfinished restore's marker,
@@ -1523,7 +1529,7 @@ reports what would be replaced, writing nothing (but the copy it fetched, from a
 address), opening no object store and restoring no stream; it fails wherever the
 restore would.
 
-Once it has reached the object store and the broker it writes a marker beside
+Once it has reached the object store and an external broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then
 restores the objects into the configured object store, the
 streams, the object store's record (pointed at that store when the backup came

@@ -204,6 +204,9 @@ type Config struct {
 	// restores is a member that a restore onto its whole cluster writes ([OpenRestoreMember]).
 	restores bool
 
+	// claimed is StoreDir's claim, which the server takes over ([StoreClaim]), nil where it takes the directory itself.
+	claimed *StoreClaim
+
 	// Making, where it is set, is asked for the two above once the broker answers and before this client
 	// makes a stream: what the whole fleet has set goes before this node's own.
 	Making func(ctx context.Context, js jetstream.JetStream) (Making, error)

@@ -130,9 +130,6 @@ func ontoCluster(b *config.Bootstrap) bool {
 	return b.BrokerKind() == placement.BrokerMember && b.Stream.Cluster.Name != ""
 }
 
-// copiesOnCluster is in how many copies a restore onto b's cluster keeps each stream.
-func copiesOnCluster(b *config.Bootstrap) int { return max(b.Stream.Replicas, 1) }
-
 // RestoredNote is the file that says, beside the node's store, which restore onto its cluster is done on this server, and whether an engine
 // has run since on what it left.
 //
@@ -447,7 +444,7 @@ func meetForRestore(ctx context.Context, b *config.Bootstrap, began string, prog
 	if meets, err = openRestoreWait(ctx, b); err != nil {
 		return nil, nil, nil, err
 	}
-	r := &restoreCluster{others: b.Stream.Cluster.OtherMembers(), self: node, copies: copiesOnCluster(b), id: uuid.NewString()}
+	r := &restoreCluster{others: b.Stream.Cluster.OtherMembers(), self: node, copies: max(b.Stream.Replicas, 1), id: uuid.NewString()}
 	// THE OTHERS MAY NEVER SERVE AGAIN, where what this server's mark is of ended there without it.
 	ctx, stop := untilOver(ctx, b, meets.JetStream(), began)
 	defer stop()
@@ -576,7 +573,7 @@ func (r *restoreCluster) start(ctx context.Context, b *config.Bootstrap, meets *
 	}
 	if err = r.all(ctx, broker.Conn(), wantStart, r.begun, progress); err == nil {
 		r.began = time.Now()
-		if err = broker.AwaitCluster(ctx, r.copies); err != nil {
+		if err = broker.AwaitCluster(ctx, b.Stream.Replicas); err != nil {
 			err = fmt.Errorf("%w. %s: %w", ErrRestoreServer, beginAgain, err)
 		} else {
 			err = r.counted(ctx, broker.Group, progress)
@@ -757,7 +754,7 @@ func ServeRestore(ctx context.Context, b *config.Bootstrap, progress backup.Prog
 	}
 	// WHAT AN EARLIER RESTORE LEFT GOES ONLY ONCE THIS ONE STARTS, under the mark that says what it is ([startEmpty]).
 	room := roomOnceStarted(ctx, b, 0)
-	is := restoreServer{Node: node, Copies: copiesOnCluster(b), Limit: room.limit, Left: room.left, Set: room.source, Began: was.Restore}
+	is := restoreServer{Node: node, Copies: max(b.Stream.Replicas, 1), Limit: room.limit, Left: room.left, Set: room.source, Began: was.Restore}
 	progress.Say("%s waits for the restore. Run `crewlet restore -from <backup>` on the server that has the backup, and "+
 		"`crewlet restore -serve` on every other one", node)
 	switch {
@@ -972,7 +969,7 @@ func tell(to chan<- restoreAsk, ask restoreAsk) {
 type restoreCluster struct {
 	others int // how many there are
 	self   string
-	copies int
+	copies int    // stream.replicas of this one's file, which every other's has to say too
 	id     string // of this restore
 
 	there []string  // the other servers by node, once all are there

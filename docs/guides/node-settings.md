@@ -212,7 +212,9 @@ streams and the files stay as they are.
 `-check` says what a change would do, and changes nothing.
 
 A node's own file says only what streams are made with, and where the files go, while nobody has set that
-for the fleet, as at a company's first start. A log or bucket is always made with the size in the file,
+for the fleet, as at a company's first start. [A restore](backup.md#restoring) goes by it for the
+store of the files and for a number of copies above one, and takes what says otherwise out of the fleet's
+settings. A log or bucket is always made with the size in the file,
 and gets the fleet's right after. A node whose file asks for more copies than the streams have, for
 another time or size, or for another store of the files raises
 [`fleet_setting_not_set`](../reference/alarms.md#every-alarm) with the command that sets it for the fleet.

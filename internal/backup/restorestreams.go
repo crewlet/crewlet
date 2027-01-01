@@ -23,26 +23,21 @@ import (
 	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
-// StreamsRoom is how much a broker has to have left to reserve, for streams of so many
-// copies, for [Verified.RestoreStreams] to bring it every one of the backup that is kept in
-// as many, and how much of that they go on taking: all that each may hold, whatever it holds
-// yet, and for one without a ceiling what it holds, for as long as it comes in alone.
-//
-// GIVEN says that the restore gives each stream so many copies, whatever it was kept in.
-func (m Manifest) StreamsRoom(copies int, given bool) (needs, takes int64, err error) {
+// StreamsRoom is how much a broker has to have left to reserve, for streams of the number of
+// copies that [Verified.RestoreStreams] gives them all, to be brought every one of the backup,
+// and how much of that they go on taking: all that each may hold, whatever it holds yet, and
+// for one without a ceiling what it holds, for as long as it comes in alone.
+func (m Manifest) StreamsRoom() (needs, takes int64, err error) {
 	err = m.eachStream(func(config server.StreamConfig, holds int64) {
-		if given || max(config.Replicas, 1) == copies {
-			most := max(config.MaxBytes, 0)
-			needs = max(needs, takes+max(most, holds))
-			takes += most
-		}
+		most := max(config.MaxBytes, 0)
+		needs = max(needs, takes+max(most, holds))
+		takes += most
 	})
 	return needs, takes, err
 }
 
 // StreamsCopies is how many copies the backup's streams were kept in, the most where they
-// differ, and 0 where it has none: a restore keeps the number, and a broker that is one
-// server refuses more than one.
+// differ, and 0 where it has none.
 func (m Manifest) StreamsCopies() (most int, err error) {
 	err = m.eachStream(func(config server.StreamConfig, _ int64) { most = max(most, config.Replicas, 1) })
 	return most, err
@@ -106,10 +101,14 @@ type Onto struct {
 // a restored stream that does not end at the sequence its snapshot ended at,
 // the one figure the manifest records that any restore must keep.
 //
-// Each is kept in as many copies as it was, or in copies where that isn't 0. ITS CONSUMERS ARE THERE with it, each where the backup has
-// it, or it is restored again ([Verified.restoreWhole]). The answer is what every copy is held to ([shortcopy.ShortOfRestored]).
+// EACH IS KEPT IN SO MANY COPIES from the start, whatever the backup has: that was of other servers, of which there may be fewer now, and a
+// broker refuses more copies than it has servers. ITS CONSUMERS ARE THERE with it, each where the backup has it, or it is restored again
+// ([Verified.restoreWhole]). The answer is what every copy is held to ([shortcopy.ShortOfRestored]).
 func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi.API, copies int, onto Onto,
 	progress Progress) ([]shortcopy.Restored, error) {
+	if copies < 1 {
+		return nil, fmt.Errorf("restore: a stream has one copy at least, and is to have %d", copies)
+	}
 	js, err := api.Client(conn)
 	if err != nil {
 		return nil, fmt.Errorf("restore: address the broker: %w", err)
@@ -120,10 +119,8 @@ func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi
 	}
 	var in []shortcopy.Restored
 	for _, artifact := range streams {
-		if copies > 0 {
-			if artifact.Config, err = inCopies(artifact.Config, copies); err != nil {
-				return nil, fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
-			}
+		if artifact.Config, err = inCopies(artifact.Config, copies); err != nil {
+			return nil, fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
 		}
 		var is server.StreamConfig
 		if err = json.Unmarshal(artifact.Config, &is); err != nil {
@@ -139,12 +136,11 @@ func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi
 			}
 			onto.BeforeReaders = nil
 		}
-		kept := max(is.Replicas, 1)
-		state, err := v.restoreWhole(ctx, conn, api, js, artifact, was.readers, onto, max(onto.Servers, kept), progress)
+		state, err := v.restoreWhole(ctx, conn, api, js, artifact, was.readers, onto, max(onto.Servers, copies), progress)
 		if err != nil {
 			return nil, err
 		}
-		in = append(in, shortcopy.Restored{Stream: artifact.Name, State: state, Readers: wanted(was.readers, kept), Owed: was.owed, Unlisted: was.unlisted})
+		in = append(in, shortcopy.Restored{Stream: artifact.Name, State: state, Readers: wanted(was.readers, copies), Owed: was.owed, Unlisted: was.unlisted})
 		progress.Say("restored stream %s: %d messages", artifact.Name, artifact.Messages)
 	}
 	return in, nil

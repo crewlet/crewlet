@@ -737,7 +737,9 @@ func TestTheNoteOfARestoreSaysWhichItIs(t *testing.T) {
 	for folder, stream := range map[string]string{lastwhole.Dir: "CREWLET_A", shortcopy.AsideDir: "CREWLET_B"} {
 		only := b
 		only.Stream.StoreDir = t.TempDir()
-		if err := os.MkdirAll(filepath.Join(only.Stream.StoreDir, folder, stream, "1"), 0o700); err != nil {
+		// WITH A NOTE THAT CAN'T BE READ, which hides nothing.
+		if err := errors.Join(os.MkdirAll(filepath.Join(only.Stream.StoreDir, folder, stream, "1"), 0o700),
+			os.WriteFile(filepath.Join(only.Stream.StoreDir, folder, "note.json"), []byte("{"), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 		err := ownStreams(&only)

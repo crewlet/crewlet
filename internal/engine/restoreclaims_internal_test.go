@@ -23,7 +23,8 @@ import (
 // NOTHING SAYS "EVERYTHING UP TO HERE" OF MORE THAN THE RESTORED LOG HOLDS. A wake feed's mark, another node's backup
 // point and a person's read cursor are copied after the logs, so written while the backup ran they reach past the
 // end of the log that is restored, and would count the records written after the restore: a group made again would
-// skip them, the trim would delete them as backed up, and the person would never see them as unread.
+// skip them, the trim would delete them as backed up, and the person would never see them as unread. ON AN EXTERNAL
+// BROKER, where another node's point stays ([restoredNodes]).
 //
 // Mutations: leave the marks, the points or the cursors; hold them to their number alone.
 func TestARestoredCompanyCountsNoRecordWrittenAfterTheRestore(t *testing.T) {
@@ -56,7 +57,7 @@ func TestARestoredCompanyCountsNoRecordWrittenAfterTheRestore(t *testing.T) {
 	boot := *e.boot
 	e.Stop(context.Background())
 
-	target := restoreTarget(t, boot)
+	target := externalTarget(t, boot)
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +152,7 @@ func TestARestoreBesideAClusterHoldsItsStoreToItsLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	broker, err := openRestoreBroker(ctx, target)
+	broker, err := openRestoreBroker(ctx, target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
