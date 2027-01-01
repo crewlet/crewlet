@@ -307,7 +307,7 @@ func (a *askedLedger) first() []string {
 // in-memory broker with no consumer: the held inbox a router reads.
 type routerRig struct {
 	e              *Engine
-	q              *memory.Queue
+	q              parkQueue
 	store          *sandbox.CoordStore
 	runs           *runSteers
 	ledger         *ledgerstore.MemoryCompletions
@@ -330,6 +330,17 @@ const routerClock = "node-a:boot-1"
 // conversation.
 func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	t.Helper()
+	q := memory.New()
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	return newRouterRigOn(t, q, requester, conversation)
+}
+
+// newRouterRigOn is [newRouterRigFor] over q, which has started.
+func newRouterRigOn(t *testing.T, q parkQueue, requester, conversation string) *routerRig {
+	t.Helper()
 	ctx := t.Context()
 	fleet := coordmem.NewFleet()
 	store := sandbox.NewCoordStore(fleet, unmeasuredFleet).OnIncarnation(routerClock)
@@ -337,11 +348,6 @@ func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	ledger := ledgerstore.NewMemoryCompletions()
 	handed := make(chan tookWakes, 8)
 	runs.claimingIn(ledger).telling(func(_ context.Context, _ string, took tookWakes) { handed <- took })
-	q := memory.New()
-	if err := q.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
 	seen := ledgerstore.NewMemorySeenThrough()
 	runs.seeingThrough(seen)
 	e := &Engine{backends: &Backends{Queue: q, Fleet: fleet}, runSteers: runs}

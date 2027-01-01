@@ -1,0 +1,263 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// A RUN PARKED IN A MEET HEARS IT HOWEVER MANY LETTERS LIE BEFORE ITS MESSAGE, with the list full
+// behind that very run: nobody works them off until it is over, so nothing but reading on past them
+// brings the meet's message nearer. So it is for the next message and for the closing word.
+//
+// Mutation: read the oldest letters alone.
+func TestARunParkedInAMeetHearsItPastALongInbox(t *testing.T) {
+	t.Parallel()
+	for backend, open := range unreadQueues {
+		for _, ahead := range []int{routeReadLimit, 200} {
+			for _, closes := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%d ahead/closes %t", backend, ahead, closes), func(t *testing.T) {
+					t.Parallel()
+					r, _ := inboxMeetRigOf(t, newRouterRigOn(t, open(t), "lead", "chat:C1"), 2)
+					m := r.meetOf(t, "run-1")
+					var aside atomic.Int64
+					ran := subscribeBeside(t, r, countsAside(&aside))
+					for i := range queue.MaxAside + 1 {
+						r.postFor(t, "lead", bob, "chat:C1", "and this", uint64(100+i))
+					}
+					waitFor(t, "the list to be full", func() bool { return aside.Load() > queue.MaxAside })
+					r.parksIn(t, "run-1", m)
+					for i := range ahead {
+						r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
+					}
+					from, kind := "lead", types.MeetMessageKind("")
+					if closes {
+						from, kind = "", types.MeetKindClosing
+					}
+					r.says(t, m, 2, from, "The API is ready.", kind)
+					waitFor(t, "the meet's message to carry the run on", func() bool {
+						wait := mustRow(t, r.store, "run-1").MeetWait
+						return wait != nil && wait.Heard != nil && wait.Heard.ID == meetWakeID(m, 2, "swe")
+					})
+					if got := ran(); len(got) != 0 {
+						t.Errorf("%d turns ran though the list is full", len(got))
+					}
+				})
+			}
+		}
+	}
+}
+
+// pagedReads is a queue that hides letters from its reads, and counts those read from a place on.
+type pagedReads struct {
+	queue.EventQueue
+	mu     sync.Mutex
+	hidden map[uuid.UUID]bool
+	read   int
+}
+
+func (q *pagedReads) seen(evs []*events.Event) []*events.Event {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.DeleteFunc(evs, func(ev *events.Event) bool { return q.hidden[ev.ID] })
+}
+
+func (q *pagedReads) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
+	evs, err := q.EventQueue.Backlog(ctx, topic, group, limit)
+	return q.seen(evs), err
+}
+
+func (q *pagedReads) BacklogFrom(ctx context.Context, topic, group string, from queue.MailPlace, limit int) (
+	[]*events.Event, queue.MailPlace, error) {
+	evs, next, err := q.EventQueue.BacklogFrom(ctx, topic, group, from, limit)
+	evs = q.seen(evs)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.read += len(evs)
+	return evs, next, err
+}
+
+// longInboxRig is swe's run-1, parked in a meet, and 70 letters of another conversation on the
+// seat's inbox, which nothing reads but a pass of the case's.
+type longInboxRig struct {
+	*routerRig
+	mail  *pagedReads
+	route *seatRoute
+	now   time.Time
+}
+
+const lettersAhead = routeReadLimit + 6
+
+func newLongInboxRig(t *testing.T, r *routerRig, limit int) *longInboxRig {
+	t.Helper()
+	l := &longInboxRig{routerRig: r, route: newSeatRoute(), now: time.Now(),
+		mail: &pagedReads{EventQueue: r.q, hidden: map[uuid.UUID]bool{}}}
+	inboxMeetRigOf(t, r, limit)
+	r.e.clock = func() time.Time { return l.now }
+	r.e.stopRouters()
+	r.e.backends.Queue = l.mail
+	for i := range lettersAhead {
+		r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
+	}
+	return l
+}
+
+// pass reads the inbox as its router does on one nudge, page after page, and answers how many
+// letters it read on from its place, and whether one was left undecided.
+func (l *longInboxRig) pass(t *testing.T) (read int, failed bool) {
+	t.Helper()
+	l.mail.read = 0
+	at := l.e.routeSeat(t.Context(), "swe", l.subject, l.group, l.route)
+	failed = at.failed
+	for at.further {
+		at = l.e.routePage(t.Context(), "swe", l.subject, l.group, l.route, true)
+		failed = failed || at.failed
+	}
+	return l.mail.read, failed
+}
+
+// A LETTER HANDED BACK BEHIND A ROUTER'S PLACE IS READ AT THE NEXT BACKSTOP: a handler ran on it as
+// its page was read, and with the list full nobody fetches it again. Until then a pass reads none of
+// the letters before its place.
+//
+// Mutations, each red: keep the place for good; begin every pass at the front.
+func TestALetterHandedBackBehindARoutersPlaceIsReadAtTheNextBackstop(t *testing.T) {
+	t.Parallel()
+	l := newLongInboxRig(t, newRouterRig(t), 2)
+	m := l.meetOf(t, "run-1")
+	l.parksIn(t, "run-1", m)
+	l.says(t, m, 2, "lead", "The API is ready.", "")
+	id := uuid.MustParse(meetWakeID(m, 2, "swe"))
+	l.mail.hidden[id] = true
+	if read, failed := l.pass(t); read != lettersAhead || failed || l.carried(t, "run-1") {
+		t.Fatalf("the first pass read %d letters, failed %t; want all %d and the run waiting", read, failed, lettersAhead)
+	}
+	l.mail.hidden[id] = false
+	if read, failed := l.pass(t); read != 0 || failed {
+		t.Errorf("the next pass read %d letters again, failed %t; want none", read, failed)
+	}
+	l.now = l.now.Add(routeBackstop)
+	if _, failed := l.pass(t); failed || !l.carried(t, "run-1") {
+		t.Errorf("a backstop later the run is not carried on, failed %t", failed)
+	}
+}
+
+// A ROUTER'S PLACE STAYS BEFORE A LETTER THAT COULDN'T BE DECIDED, and the next pass reads it again.
+//
+// Mutation: move the place past each page read.
+func TestARoutersPlaceStaysBeforeALetterNotDecided(t *testing.T) {
+	t.Parallel()
+	r := newRouterRig(t)
+	r.runs.store = &lostMark{PendingStore: r.runs.store}
+	l := newLongInboxRig(t, r, 2)
+	m := l.meetOf(t, "run-1")
+	l.parksIn(t, "run-1", m)
+	l.says(t, m, 2, "lead", "The API is ready.", "")
+	if _, failed := l.pass(t); !failed || l.carried(t, "run-1") {
+		t.Fatalf("the pass whose write has no answer failed %t, want it to, and the run waiting", failed)
+	}
+	if read, failed := l.pass(t); read != lettersAhead+1-routeReadLimit || failed || !l.carried(t, "run-1") {
+		t.Errorf("the next pass read %d letters, failed %t; want the page left undecided alone, and the run carried on",
+			read, failed)
+	}
+}
+
+// A SEAT THAT HAS ROOM AGAIN IS READ FROM THE FRONT: at its cap no mail carries a parked run on, as
+// it would get no slot, so what was passed over then is read once there is one.
+//
+// Mutation: begin again only where the runs in meets changed.
+func TestAnInboxPassedAtTheSeatsCapIsReadAgainOnceItHasRoom(t *testing.T) {
+	t.Parallel()
+	l := newLongInboxRig(t, newChartRig(t), 1)
+	l.parksIn(t, "run-1", l.meetOf(t, "run-1"))
+	l.startRun(t, "run-2", "chat:C2")
+	l.recount(t, "run-2")
+	l.post(t, "boss", "chat:C1", "stop the release", 7)
+	if _, failed := l.pass(t); failed || l.carried(t, "run-1") {
+		t.Fatalf("at the seat's cap the pass failed %t, want the run waiting", failed)
+	}
+	l.runEnds(t, "run-2")
+	if _, failed := l.pass(t); failed || !l.carried(t, "run-1") {
+		t.Errorf("with a slot free the mail did not carry the run on, failed %t", failed)
+	}
+}
+
+// A PASS OVER AN INBOX THAT TAKES LONGER THAN THE BACKSTOP COMES TO ITS END: it does not begin again
+// on the way.
+//
+// Mutation: begin at the front whenever the last beginning is a backstop ago.
+func TestALongPassOverAnInboxComesToItsEnd(t *testing.T) {
+	t.Parallel()
+	l := newLongInboxRig(t, newRouterRig(t), 2)
+	m := l.meetOf(t, "run-1")
+	l.parksIn(t, "run-1", m)
+	l.says(t, m, 2, "lead", "The API is ready.", "")
+	l.e.clock = func() time.Time { // Every look at the clock is a backstop after the last.
+		l.now = l.now.Add(routeBackstop)
+		return l.now
+	}
+	at := l.e.routeSeat(t.Context(), "swe", l.subject, l.group, l.route)
+	for range 3 {
+		if at.further {
+			at = l.e.routePage(t.Context(), "swe", l.subject, l.group, l.route, true)
+		}
+	}
+	if at.further || !l.carried(t, "run-1") {
+		t.Error("three pages on, a pass of two has not come to the meet's message")
+	}
+}
+
+// unmarkedRuns is a store that carries no run on while it is down.
+type unmarkedRuns struct {
+	sandbox.PendingStore
+	down atomic.Bool
+}
+
+func (s *unmarkedRuns) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
+	if s.down.Load() {
+		return "", errSilent
+	}
+	return s.PendingStore.HearInMeet(ctx, turn, h)
+}
+
+// A LETTER LEFT UNDECIDED IS TRIED AGAIN AS SOON AS EVER, though more letters were read after it.
+//
+// Mutation: go by the last page read alone, and it waits for the backstop.
+func TestALetterUndecidedBeforeALongInboxIsTriedAgainSoon(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRouterRig(t)
+		store := &unmarkedRuns{PendingStore: r.runs.store}
+		r.runs.store = store // Before the seat's router reads it.
+		inboxMeetRigOf(t, r, 2)
+		m := r.meetOf(t, "run-1")
+		r.parksIn(t, "run-1", m)
+		store.down.Store(true)
+		r.says(t, m, 2, "lead", "The API is ready.", "")
+		for i := range lettersAhead {
+			r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
+		}
+		synctest.Wait()
+		store.down.Store(false)
+		if r.carried(t, "run-1") {
+			t.Fatal("the run is carried on though its store took no write")
+		}
+		time.Sleep(routeRetryBase * 3 / 2)
+		synctest.Wait()
+		if !r.carried(t, "run-1") {
+			t.Error("the meet's message was not tried again by the first retry")
+		}
+	})
+}

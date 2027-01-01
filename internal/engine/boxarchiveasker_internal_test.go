@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
@@ -25,7 +26,7 @@ var askedFor = keptAsk{keptOn: "node-a", baseTurn: "t2",
 
 // archiveAsker is node-b as process node-b:1 runs it, on q, beside node-a's
 // presence as process keeper holds it ("" for none).
-func archiveAsker(t *testing.T, q *memory.Queue, keeper string) *Engine {
+func archiveAsker(t *testing.T, q queue.EventQueue, keeper string) *Engine {
 	t.Helper()
 	leases := coordmemory.New()
 	if keeper != "" {
@@ -45,7 +46,7 @@ func archiveAsker(t *testing.T, q *memory.Queue, keeper string) *Engine {
 }
 
 // keeps has node-a, as process runs it on q, answer every ask as keeper does.
-func keeps(t *testing.T, q *memory.Queue, process string, keeper askedSealer) {
+func keeps(t *testing.T, q queue.EventQueue, process string, keeper askedSealer) {
 	t.Helper()
 	asks, err := newArchiveAsks(archiveRing, "node-a", process, func() askedSealer { return keeper },
 		func(context.Context, string) (string, error) { return "node-b:1", nil }, signedasktest.Uncounted)
