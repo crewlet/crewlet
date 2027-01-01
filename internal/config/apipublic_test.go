@@ -93,12 +93,11 @@ func TestAPublicListenerThatCannotWorkIsRefused(t *testing.T) {
 			"api.public.port", ErrConflict},
 		{"the cluster route port",
 			"api:\n  port: 8080\n  public:\n    port: 6222\nstream:\n  store_dir: /var/js\n" +
-				"  cluster:\n    name: c\n    port: 6222\n    peers: [\"nats://b:6222\", \"nats://c:6222\"]\n" +
-				"coordination:\n  type: embedded-kv\n",
+				"  cluster:\n    name: c\n    port: 6222\n    peers: [\"nats://b:6222\", \"nats://c:6222\"]\n",
 			"stream.cluster.port", ErrConflict},
 		{"the leaf listener",
 			"api:\n  port: 8080\n  public:\n    port: 7422\nstream:\n  store_dir: /var/js\n" +
-				"  leaf:\n    port: 7422\ncoordination:\n  type: embedded-kv\n",
+				"  leaf:\n    port: 7422\n",
 			"stream.leaf.port", ErrConflict},
 		{"a host and no port",
 			"api:\n  port: 8080\n  public:\n    host: 203.0.113.7\n", "api.public.port", ErrMissing},
@@ -132,7 +131,7 @@ func TestAPublicListenerThatCannotWorkIsRefused(t *testing.T) {
 func TestTheAPIPortCannotBeTheBrokersPort(t *testing.T) {
 	t.Parallel()
 	err := rejectsBootstrap(t, Served("api:\n  port: 7422\nstream:\n  store_dir: /var/js\n"+
-		"  leaf:\n    port: 7422\ncoordination:\n  type: embedded-kv\n"), "stream.leaf.port")
+		"  leaf:\n    port: 7422\n"), "stream.leaf.port")
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("want a conflict, got %v", err)
 	}
@@ -144,7 +143,7 @@ func TestAnExternalBrokersPortsAreNotThisHosts(t *testing.T) {
 	t.Parallel()
 	doc := "node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
 		"stream:\n  type: nats\n  url: nats://nats.example.com:8443\n  credentials: /etc/crewlet/engine.creds\n" +
-		"coordination:\n  type: embedded-kv\napi:\n  port: 8080\n  public:\n    port: 8443\n"
+		"api:\n  port: 8080\n  public:\n    port: 8443\n"
 	if _, err := ParseRunnableBootstrap([]byte(doc), EnvOnly()); err != nil {
 		t.Fatalf("refused: %v", err)
 	}

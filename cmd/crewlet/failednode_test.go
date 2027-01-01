@@ -89,7 +89,7 @@ func failedNodesFile(t *testing.T, dir, broker, addr string) string {
 		t.Fatal(err)
 	}
 	return writeFile(t, dir, "crewlet.yaml", fmt.Sprintf("node:\n  id: failed-node\nstore:\n  path: %s\n"+
-		"stream:\n  type: nats\n  url: %s\n  token: %s\ncoordination:\n  type: embedded-kv\n"+
+		"stream:\n  type: nats\n  url: %s\n  token: %s\n"+
 		"api:\n  host: 127.0.0.1\n  port: %s\n  external_url: http://%s\n  auth:\n    admin: serve\n"+
 		"    tokens:\n      - id: ops\n        token: %s\n        grants: [admin]\nbackup:\n  enabled: false\n",
 		path, broker, externaltest.Token, port, addr, cliFixtureToken)+fixtureKeyring)

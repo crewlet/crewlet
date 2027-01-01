@@ -24,9 +24,9 @@ import (
 //
 //   - NOT A WORKER: refuse. A nil would mean "no fleet", which every caller
 //     reads as "always mine", the opposite of what the operator wrote.
-//   - A WORKER WITH NO COORDINATION STORE: nil, the single-node case; a
-//     wrapper that always said yes would report a lone node as a fleet member.
-//   - A WORKER IN A FLEET: the real lease claim.
+//   - A WORKER WITH NO COORDINATION STORE: nil. Only an engine that a case
+//     builds has none: a node on its own is a fleet of one.
+//   - ANY OTHER WORKER: the real lease claim.
 func (e *Engine) workerDuty(name string, ttl time.Duration) schedule.DutyFunc {
 	if !e.profile.RunsWorkers() {
 		return refuseDuty
@@ -46,8 +46,8 @@ func (e *Engine) workerDuty(name string, ttl time.Duration) schedule.DutyFunc {
 // API answers it. Read elsewhere, or too early, a stopped seat's work reads due
 // or stuck, an answered question waits still, and people are told so.
 //
-//   - NO COORDINATION STORE: a lone node, holding it whenever it is live.
-//   - IN A FLEET: the lease, asked for only while live, and given back the
+//   - NO COORDINATION STORE: held whenever it is live.
+//   - WITH ONE: the lease, asked for only while live, and given back the
 //     tick it stops being live, so a live peer takes it at its next tick
 //     rather than after the TTL.
 func (e *Engine) liveDuty(name string, ttl time.Duration) liveLease {
@@ -58,8 +58,8 @@ func (e *Engine) liveDuty(name string, ttl time.Duration) liveLease {
 	return newLiveLease(e.backends.Coord, name, e.node.Owner(), e.node.ID(), ttl)
 }
 
-// liveLease is [Engine.liveDuty]'s claim and give-back; the zero value is a
-// lone node's, which holds the duty whenever it is live.
+// liveLease is [Engine.liveDuty]'s claim and give-back; the zero value holds
+// the duty whenever it is live.
 type liveLease struct {
 	claim   schedule.DutyFunc
 	release func(context.Context) (bool, error)
@@ -114,8 +114,8 @@ func (l *liveLease) holds(ctx context.Context, live bool) (bool, error) {
 }
 
 // claimedDuty is a duty that its node looks after far more often than a claim
-// lasts: it claims it once in every, not at each look. With no claim it is a
-// lone node's, which always holds it.
+// lasts: it claims it once in every, not at each look. With no claim it is
+// always held.
 type claimedDuty struct {
 	of    declinable
 	every time.Duration

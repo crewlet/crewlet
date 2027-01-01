@@ -209,7 +209,6 @@ func TestAKeyringAloneTakesEveryOtherDefault(t *testing.T) {
 	}
 	want := DefaultBootstrap()
 	if cfg.Store.Path != want.Store.Path || cfg.Stream.Type != want.Stream.Type ||
-		cfg.Coordination.Type != want.Coordination.Type ||
 		cfg.API.Host != want.API.Host || cfg.ServesAPI() {
 		t.Fatalf("a keyring-only bootstrap did not take the defaults: %+v", cfg)
 	}
