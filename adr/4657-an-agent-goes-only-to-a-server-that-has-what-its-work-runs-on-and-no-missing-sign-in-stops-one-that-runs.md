@@ -17,6 +17,7 @@
   - `internal/engine.TestWhatIsMissedForAMomentMovesNoAgent`
   - `internal/engine.TestNoAgentIsTakenBeforeTheMachineIsRead`
   - `internal/engine.TestAnAgentWaitsForANodeWithItsHarness`
+  - `internal/engine.TestARestoreOntoOneServerWaitsForNoOther`
   - `internal/engine.TestAMachineOutsideTheClusterTakesTheCompany`
   - `internal/engine.TestAgentsThatNoNodeCanRunAreFoundByWhatTheirModelsRunIn`
   - `internal/providers/llm/harness.TestAnAnsweredCallOutdoesAReadingThatFindsNoSignIn`
@@ -45,8 +46,9 @@ against every row alike, so they agree without asking each other, as they do on 
   say which node is without what.
 - **A model's sign-in is a reason to move, never to stop.** The agent goes where its model is
   signed in, and one that runs stays where it is. Where no node is signed in, it waits for the
-  one it was on, until somebody removes that one. A harness can be signed in by a way that the
-  engine doesn't see, so a call that was answered outdoes a reading that finds no sign-in.
+  one it was on, until somebody removes that one or restores the company without it. A harness
+  can be signed in by a way that the engine doesn't see, so a call that was answered outdoes a
+  reading that finds no sign-in.
 - **A tool server's program decides between nodes that are alike in the rest.** An agent does
   most of its work without one tool.
 - **Of several models that can do the work, one is enough.** An LLM fleet's members may start

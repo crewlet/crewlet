@@ -71,7 +71,7 @@ In the last two cases a free seat that wasn't its own falls to it only where no 
 **What a machine is without** is on its node's row (`seats_lack`), and every node weighs a seat against every row alike:
 
 - **Without the cell or the harness** the seat's work runs in, a node is as one that the placement leaves out. It gives the seat up if it has it. Of an [LLM fleet](llm-fleets.md) a node needs those of one member.
-- **Without a sign-in for its models**, a node is given the seat only where no live node has one. Even then a seat whose last node is away, or has lost what the work runs in, waits for that node (`seats_wait_for_a_sign_in`), since on any other every turn would be refused. Not for one that somebody [removed](../guides/fleet.md#removing-a-node).
+- **Without a sign-in for its models**, a node is given the seat only where no live node has one. Even then a seat whose last node is away, or has lost what the work runs in, waits for that node (`seats_wait_for_a_sign_in`), since on any other every turn would be refused. Not for one that somebody [removed](../guides/fleet.md#removing-a-node), or that a [restore](../guides/backup.md#restoring-a-fleet-onto-one-server) left out.
 - **Without a program that one of its tool servers starts with**, a node is given the seat only where no node that may run it has them all.
 - A node that holds a seat and serves it worse than another would gives it to that one, whatever room either has, at the pace of any other move. `seat_given_away` says `for` what.
 - A node that has just started, or has just applied a revision, takes no seat until it has looked up what that company's seats need of it.
