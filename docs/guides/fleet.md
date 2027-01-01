@@ -802,6 +802,11 @@ members a restart is refused:
   says how far that is. One found short after a crash holds the others until it has
   stayed whole for half a minute, once it is filled or by itself, however long that takes.
   A mailbox's copy that stays short is looked at once a minute, so add that minute;
+- **while another member's copy of a stream is new and wasn't found whole yet**, after a
+  refill, a move or a further copy. It is empty at first, and the broker may count it as
+  caught up all the same. This ends by itself once the copy goes as far as the node's own
+  and lacks nothing. After a refill the restart can stay refused longer, until the copy
+  no longer counts as short;
 - **while another member has just started after a crash**, and it can't be told yet
   whether its copies are whole: its broker may still drop messages for some seconds. They
   count once they have stayed whole for half a minute, so ask again a minute later. Nobody
