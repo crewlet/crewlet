@@ -5,9 +5,11 @@ package placement
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -355,6 +357,7 @@ func TestProfileRoundTripsThroughLeaseMeta(t *testing.T) {
 		Room:      Load{CPU: 7500, Memory: 28_672},
 		Failed: map[uuid.UUID]int{uuid.MustParse("0f1d4c07-6d2a-4e2b-9a3c-5b8e17d04c21"): 3,
 			uuid.MustParse("6a9f1f0e-2f5b-4a55-8b8e-0a4f3f1f7b10"): 0},
+		Lacks: []Thing{docker, npx},
 	}
 
 	back := FromMeta("n1", me.Meta())
@@ -626,6 +629,87 @@ func TestComputeEligibilityFollowsPinsAndSelectors(t *testing.T) {
 	}
 }
 
+// WHERE A SEAT MAY GO IS NARROWER THAN WHERE IT MAY BE: to a node that is not signed in for it
+// only where none is, while one that has it there keeps it. One without what its work runs in
+// may neither take nor keep it, and a seat that no node can run is reported as one that none
+// matches is.
+//
+// Mutations: let it go wherever it may be; let it go nowhere while nobody is signed in; let a
+// node keep it only where it might take it; count a node that cannot run it.
+func TestComputeSaysWhereASeatMayGoAndWhereItMayStay(t *testing.T) {
+	t.Parallel()
+	const all = "n1 n2 n3"
+	for _, tc := range []struct {
+		name    string
+		lacks   [3][]Thing
+		to, may string // the nodes that may take it, and those that may have it
+	}{
+		{"nothing is missing", [3][]Thing{}, all, all},
+		{"a tool server's program is", [3][]Thing{{npx}, {npx}}, all, all},
+		{"n1 is not signed in", [3][]Thing{{signed, spare}}, "n2 n3", all},
+		{"nobody is", [3][]Thing{{signed, spare}, {npx, signed, spare}, {signed, spare}}, all, all},
+		{"n1 has no container, and n2 is not signed in", [3][]Thing{{docker}, {signed, spare}}, "n3", "n2 n3"},
+		{"n1 has no container, and nobody else is signed in", [3][]Thing{{docker}, {signed, spare}, {signed, spare}}, "n2 n3", "n2 n3"},
+		{"nobody has one", [3][]Thing{{docker}, {docker}, {docker}}, "", ""},
+	} {
+		seat := Seat{ID: uuid.New(), Handle: "x", Needs: coder}
+		var nodes []NodeProfile
+		for i, lacks := range tc.lacks {
+			nodes = append(nodes, NodeProfile{ID: fmt.Sprintf("n%d", i+1), Lacks: lacks})
+		}
+		var takes, may []string
+		for _, me := range nodes {
+			plan := Compute([]Seat{seat}, me, nodes)
+			if len(plan.Eligible) > 0 {
+				may = append(may, me.ID)
+			}
+			takes = plan.Homes("x")
+			if none := len(plan.Unplaceable) > 0; none != (tc.may == "") || none != (plan.Best("x") == Unfit) {
+				t.Errorf("%s: unplaceable %v, and best served %v", tc.name, plan.Unplaceable, plan.Best("x"))
+			}
+		}
+		if strings.Join(takes, " ") != tc.to || strings.Join(may, " ") != tc.may {
+			t.Errorf("%s: it may go to %q and be on %q, want %q and %q", tc.name, takes, may, tc.to, tc.may)
+		}
+	}
+}
+
+// WHOEVER LOOKS AT THE FLEET FROM OUTSIDE reads the plan that its nodes go by, and is none of them: no seat
+// may be on it, and it is another node's peer in nothing. What keeps a seat from a node is said of each that
+// its placement names, and only of one that couldn't take it.
+//
+// Mutations, each red: count the one that asks as a node, or have it hold a seat; leave out a node that is
+// there; name one that takes no seats as a home; say what keeps it from a node of another zone, from one that
+// could take it, or by a tool.
+func TestThePlanAsSeenFromOutsideTheFleet(t *testing.T) {
+	t.Parallel()
+	seats := append(seatsWith(anywhere, "free"), seatsWith(SeatPlacement{Node: "n3"}, "pinned")...)
+	plan := Over(seats, []NodeProfile{{ID: "n1"}, {ID: "n2", Lacks: []Thing{docker}}, {ID: "n3", Withdrawn: true}})
+	assertHandles(t, "held by whoever asks", plan.Eligible, nil)
+	assertHandles(t, "without a node", plan.Unplaceable, []string{"pinned"})
+	if got := plan.Homes("free"); !slices.Equal(got, []string{"n1", "n2"}) {
+		t.Errorf("free may go to %q, want n1 and n2", got)
+	}
+	if got := plan.Homes("pinned"); len(got) != 0 {
+		t.Errorf("pinned may go to %q, which takes no seats", got)
+	}
+	if may, starts := plan.Elsewhere(seats[0].ID); !may || !starts {
+		t.Errorf("another node may run free: %v, and would start it: %v, want both", may, starts)
+	}
+
+	eu := map[string]string{"zone": "eu"}
+	coding := Seat{Handle: "coding", Needs: coder, Placement: SeatPlacement{Labels: eu}}
+	kept := Over([]Seat{coding}, []NodeProfile{
+		{ID: "n1", Labels: eu, Lacks: []Thing{npx, spare, signed, docker}},
+		{ID: "n2", Labels: eu, Lacks: []Thing{npx, spare, signed}},
+		{ID: "n3", Labels: eu, Lacks: []Thing{npx}},
+		{ID: "n4", Lacks: []Thing{docker}},
+	}).KeptFrom(coding)
+	if want := map[string][]Thing{"n1": {docker}, "n2": {signed, spare}}; !maps.EqualFunc(kept, want, slices.Equal) {
+		t.Errorf("coding is kept from %v, want %v", kept, want)
+	}
+}
+
 // Eligible keeps the order the seats came in, the org's and not a map's.
 func TestComputePreservesSeatOrder(t *testing.T) {
 	t.Parallel()
@@ -675,6 +759,24 @@ func TestAnotherNodeMayRunASeatItWouldNotStartNow(t *testing.T) {
 
 // A presence row that names no node cannot be placed on, and one node's two rows
 // are one node.
+func TestASeatWhoseEveryNodeTakesNoneNowIsSaidWithThem(t *testing.T) {
+	t.Parallel()
+	seats := seatsWith(SeatPlacement{}, "ceo")
+	seats = append(seats, seatsWith(SeatPlacement{Node: "b"}, "pinned")...)
+	nodes := []NodeProfile{{ID: "b", Closed: true}, {ID: "a", Closed: true}}
+	said := func() string {
+		plan := Over(seats, nodes)
+		return fmt.Sprint(plan.Closed("ceo"), plan.Closed("pinned"), plan.Closed("nobody"))
+	}
+	if got := said(); got != "[a b] [b] []" {
+		t.Errorf("with both taking none now: %s, want [a b] [b] []", got)
+	}
+	nodes[1].Closed = false
+	if got := said(); got != "[] [b] []" {
+		t.Errorf("with node-a taking some: %s, want [] [b] []", got)
+	}
+}
+
 func TestComputeIgnoresAnonymousAndDuplicatePeers(t *testing.T) {
 	t.Parallel()
 

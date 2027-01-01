@@ -226,6 +226,15 @@ type Config struct {
 	// is a node that never can. It must not block.
 	Room func() placement.Load
 
+	// Lacks is what this node's machine is without of what the company's seats need, as it was
+	// last read, which its peers are told ([placement.NodeProfile.Lacks]). Nil is a node that
+	// lacks nothing. It must not block.
+	Lacks func() []placement.Thing
+
+	// Removed reports whether somebody removed that node from the fleet, so that no seat waits for
+	// it to come back. Nil is a fleet that none is removed from. It must not block.
+	Removed func(node string) bool
+
 	// Profile is what this node IS — its roles and labels. The zero value
 	// is the all-roles, no-labels default, which is the single-process
 	// deployment. Its ID is forced to NodeID: the presence row is keyed by
@@ -352,9 +361,12 @@ type Host struct {
 	owner   string
 	nodeID  string
 	seats   func() []placement.Seat
-	// loads and room are Config.Loads and Config.Room; either may be nil.
+	// removed is Config.Removed, or none.
+	removed func(node string) bool
+	// loads, room and lacks are Config.Loads, Config.Room and Config.Lacks; any may be nil.
 	loads func(context.Context) (map[uuid.UUID]placement.Load, error)
 	room  func() placement.Load
+	lacks func() []placement.Thing
 	ready func(ctx context.Context) bool
 	// serviceable is Config.Serviceable — whether held seats may stay.
 	serviceable func(ctx context.Context) (bool, string)
@@ -453,8 +465,9 @@ type Host struct {
 
 	// withdrawn is whether this node has stepped out of placement because it
 	// cannot serve its seats, and closed whether it takes none for now, as of the
-	// last sweep (see [Host.setStanding]).
+	// last sweep, as lacking is what its machine is without ([Host.stand]).
 	withdrawn, closed bool
+	lacking           []placement.Thing
 
 	// plan is what the live nodes' rows said of the company's seats, as of the last
 	// sweep. The count this node advertises counts only its leases on the placeable
@@ -489,12 +502,28 @@ type looks struct {
 	nodes     []placement.NodeProfile
 	unsettled bool
 
+	// waiting are the free seats that fell to no node then, for the one they wait for: that
+	// which their lease last named ([placement.Plan.Waits]).
+	waiting map[string]string
+
 	// loads is what [Config.Loads] last answered; nil before it ever did.
 	loads map[uuid.UUID]placement.Load
 
 	// refused is that the mixed-version gate refused this node's last claim, until
 	// the fleet's floor says it would not ([Host.heldBack]).
 	refused bool
+}
+
+// stillWaiting is how many of the waiting seats wait by the plan too: another may have signed in
+// since, somebody removed the node that one waits for, or the company changed what it needs or
+// where it may run.
+func (h *Host) stillWaiting(plan placement.Plan) (n int) {
+	for _, seat := range plan.Placeable() {
+		if last, waited := h.seen.waiting[seat.Handle]; waited && !h.removed(last) && plan.Waits(seat, last) {
+			n++
+		}
+	}
+	return n
 }
 
 // New builds a host, defaulting every unset knob to its measured constant.
@@ -513,6 +542,10 @@ func New(cfg Config) (*Host, error) {
 	profile := cfg.Profile
 	profile.ID = cfg.NodeID
 	ttl := orDuration(cfg.TTL, SeatLeaseTTL)
+	removed := cfg.Removed
+	if removed == nil {
+		removed = func(string) bool { return false }
+	}
 
 	h := &Host{
 		backend:         cfg.Backend,
@@ -521,6 +554,8 @@ func New(cfg Config) (*Host, error) {
 		seats:           cfg.Seats,
 		loads:           cfg.Loads,
 		room:            cfg.Room,
+		lacks:           cfg.Lacks,
+		removed:         removed,
 		ready:           cfg.Ready,
 		serviceable:     cfg.Serviceable,
 		atWork:          cfg.AtWork,
@@ -910,10 +945,7 @@ func (h *Host) Start(ctx context.Context) {
 	h.mu.Unlock()
 
 	h.wg.Go(func() { h.heartbeatLoop(loopCtx) })
-	admits := h.admits(ctx)
-	h.mu.Lock()
-	h.closed = !admits
-	h.mu.Unlock()
+	h.stand(false, !h.admits(ctx))
 	h.renewNodePresence(ctx)
 	h.Sweep(ctx)
 	h.wg.Go(func() { h.sweepLoop(loopCtx, asks) })
