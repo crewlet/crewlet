@@ -486,7 +486,18 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 	pattern := func(kind, ink, fill string) string {
 		return `<w:shd w:val="` + kind + `" w:color="` + ink + `" w:fill="` + fill + `"/>`
 	}
-	glass := `<w:r><w:drawing><wp:inline><wps:wsp><wps:spPr><a:noFill/></wps:spPr><wps:txbx><w:txbxContent>` + in("", word("")) + `</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing></w:r>`
+	const glass, clear, blue = `<a:noFill/>`, `<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>`, `<a:solidFill><a:srgbClr val="1F497D"/></a:solidFill>`
+	box := func(how, group, fill string) string { // on a line, which is inline, or over the page, which is an anchor
+		shape := `<wps:wsp><wps:spPr>` + fill + `</wps:spPr><wps:txbx><w:txbxContent>` + in("", word("")) + `</w:txbxContent></wps:txbx></wps:wsp>`
+		if group != "" {
+			shape = `<` + group + `><wpg:grpSpPr>` + blue + `</wpg:grpSpPr>` + shape + `</` + group + `>`
+		}
+		return `<w:r><w:drawing><wp:` + how + `>` + shape + `</wp:` + how + `></w:drawing></w:r>`
+	}
+	locked := func(fill string) string {
+		return `<w:r><w:drawing><wp:inline><lc:lockedCanvas><a:sp><a:spPr>` + fill + `</a:spPr><a:txSp><a:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="INK"/></a:solidFill></a:rPr>` +
+			`<a:t>SECRET</a:t></a:r></a:p></a:txBody></a:txSp></a:sp></lc:lockedCanvas></wp:inline></w:drawing></w:r>`
+	}
 
 	for name, c := range map[string]struct{ body, more, on string }{
 		"a word":                              {in("", word(dark)), "", fill},
@@ -507,7 +518,7 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"the paragraph takes that away":       {in(as("p", "P")+none, word("")), "", page},
 		"a style that takes it away":          {in(as("p", "P0"), word("")), "", page},
 		"one that takes that of letters away": {in(as("p", "PL0"), word("")), "", fill},
-		"a box of glass on a paragraph":       {in(dark, glass), "", fill},
+		"a box of glass on a paragraph":       {in(dark, box("inline", "", glass)), "", fill},
 		"all letters":                         {in("", word("")), all(dark, ""), fill},
 		"a word takes that away":              {in("", word(none)), all(dark, ""), page},
 		"all paragraphs":                      {in("", word("")), all("", dark), fill},
@@ -543,6 +554,15 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"and of one that is not there":           {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
 		"a run around a word with a guide":       {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word("")+`</w:rubyBase></w:ruby></w:r>`), "", unknown},
 		"that word itself":                       {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word(dark)+`</w:rubyBase></w:ruby></w:r>`), "", fill},
+		"a white box on a word":                  {in("", strings.Replace(box("inline", "", clear), `<w:r>`, `<w:r>`+of("r", dark), 1)), "", page},
+		"a box that floats":                      {in("", box("anchor", "", glass)), "", page},
+		"one over a paragraph":                   {in(dark, box("anchor", "", glass)), "", unknown},
+		"one with a fill":                        {in("", box("anchor", "", blue)), "", fill},
+		"one of a group":                         {in("", box("inline", "wpg:wgp", glass)), "", unknown},
+		"one with a fill, of a group":            {in("", box("inline", "wpg:wgp", blue)), "", fill},
+		"one of a canvas":                        {in("", box("inline", "wpc:wpc", glass)), "", unknown},
+		"one of a canvas that is locked":         {in("", locked(glass)), "", unknown},
+		"one with a fill, of such a canvas":      {in("", locked(blue)), "", fill},
 	} {
 		for _, ink := range []string{page, fill} {
 			m := mailread.Read(withFile("a.docx", []byte(wordOf(t, strings.ReplaceAll(c.body, "INK", ink), styles(c.more+looks)))))

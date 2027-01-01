@@ -19,7 +19,9 @@ const (
 		` xmlns:wp="` + officeOpen + `drawingml/2006/wordprocessingDrawing" xmlns:xdr="` + officeOpen + `drawingml/2006/spreadsheetDrawing"` +
 		` xmlns:pic="` + officeOpen + `drawingml/2006/picture" xmlns:mc="` + officeOpen + `markup-compatibility/2006"` +
 		` xmlns:m="` + officeOpen + `officeDocument/2006/math" xmlns:c="` + officeOpen + `drawingml/2006/chart"` +
-		` xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"`
+		` xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"` +
+		` xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas"` +
+		` xmlns:lc="` + officeOpen + `drawingml/2006/lockedCanvas"`
 	excelNames = ` xmlns="` + officeOpen + `spreadsheetml/2006/main" xmlns:r="` + officeOpen + `officeDocument/2006/relationships"`
 )
 

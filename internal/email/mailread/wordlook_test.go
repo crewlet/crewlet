@@ -51,6 +51,17 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	behind := func(base string) string { // one behind a box whose paragraph is white
 		return in("", run("", `<w:drawing><wp:inline><w:txbxContent>`+in(by("p", "S"), `<w:r/>`)+`</w:txbxContent></wp:inline></w:drawing>`+ruby("12", "", word(base))))
 	}
+	// boxed is a drawing with the word in it. how is whether it stands on its line, as one that is inline, or
+	// floats over the page, as an anchor does, with what that says of itself.
+	boxed := func(how, place, fill, text string) string {
+		name, _, _ := strings.Cut(how, " ")
+		return `<w:drawing><wp:` + how + `>` + place + `<wps:wsp><wps:spPr>` + fill + `</wps:spPr><wps:txbx><w:txbxContent>` + in("", word(text)) + `</w:txbxContent></wps:txbx></wps:wsp></wp:` + name + `></w:drawing>`
+	}
+	box := func(how, place string) string { return boxed(how, place, "", "") }
+	at := func(x, y string) string { return `<wp:simplePos x="` + x + `" y="` + y + `"/>` }
+	from := func(where, place string) string {
+		return `<wp:positionH relativeFrom="` + where + `"><wp:posOffset>` + place + `</wp:posOffset></wp:positionH>`
+	}
 	table := func(place, row, inside string) string {
 		return `<w:tbl><w:tblPr>` + place + `</w:tblPr><w:tr><w:trPr>` + row + `</w:trPr><w:tc>` + inside + `</w:tc></w:tr></w:tbl>`
 	}
@@ -105,6 +116,16 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"a guide without one, which has that of its letters": {of(in("", run("", ruby("0", word(`<w:sz w:val="2"/>`), ""))), ""), of(in("", run("", ruby("0", word(""), ""))), ""), tiny},
 		"the second word with one in a run":                  {of(backward(white), ""), of(backward(""), ""), same},
 		"one behind a box in that run":                       {of(behind(white), style(paragraph, "S", letters(white))), of(behind(""), style(paragraph, "S", letters(white))), same},
+
+		// A drawing that floats has nothing of where its line stands.
+		"a box on a line without height":        {of(in(flat, run("", box("inline", ""))), ""), of(in(flat, run("", box("anchor", ""))), ""), noRoom},
+		"a box on a line off the page":          {of(in(left, run("", box("inline", ""))), ""), of(in(left, run("", box("anchor", ""))), ""), off},
+		"one that floats beside a letter there": {of(in(left, run("", box("anchor", from("character", "0")))), ""), of(in(left, run("", box("anchor", from("column", "0")))), ""), off},
+		"one that floats by a hidden word":      {of(in("", run(vanish, box("anchor", ""))), ""), of(in("", run("", box("anchor", ""))), ""), none},
+		"one that floats in a table":            {of(table(`<w:tblInd w:w="-20000"/>`, "", in("", run("", box("anchor", "")))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in("", run("", box("anchor", "")))), ""), off},
+		"one that is placed in the simple way":  {of(in("", run("", box(`anchor simplePos="1"`, at("-20000000", "0")))), ""), of(in("", run("", box(`anchor simplePos="0"`, at("-20000000", "0")))), ""), off},
+		"one that is not, and in the other":     {of(in("", run("", box(`anchor simplePos="0"`, at("0", "0")+from("page", "-20000000")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "0")+from("page", "-20000000")))), ""), off},
+		"one that is placed by centimeters":     {of(in("", run("", box(`anchor simplePos="1"`, at("0", "-1000cm")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "10cm")))), ""), off},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

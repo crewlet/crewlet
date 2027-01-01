@@ -25,6 +25,7 @@ type officeText struct {
 	first  officeLook            // of all its paragraphs, whatever their styles say besides
 	wordParagraph
 	lists    map[string]*wordList
+	simple   bool   // whether the drawing that floats now says its place in the simple way
 	colored  bool   // whether its pages are seen in their color, which Word shows only where it is told to
 	paper    *color // and that color, or nil where they have none
 	fields   []wordField
@@ -215,7 +216,11 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		next.link = w.linkIn(e.attr("instr"))
 		w.linked(&next, false)
 	case "inline", "anchor", "w:pict", "w:object":
-		w.drawing(&next)
+		next = next.within()
+		w.drawing(e, &next)
+	case "wgp", "wpc", "lockedCanvas": // groups, in which one thing can lie behind another
+		next.behind = &pattern
+		w.inside(&next)
 	case "w:instrText":
 		if n := len(w.fields) - 1; n >= 0 {
 			w.fields[n].code = textcut.Bytes(w.fields[n].code+w.x.text(), maxLink)
@@ -240,10 +245,17 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		}
 	case "a:rPr":
 		w.drawnLook(e, l)
-	case "positionH", "positionV":
+	case "positionH", "positionV", "simplePos": // of a drawing that floats, which says whether the last one counts or the others
+		if (e.name == "simplePos") != w.simple {
+			return
+		}
+		const far = farAway * 635 // in parts of which a point has 12,700
+		isFar := max(math.Abs(e.length("x", 12_700, 0)), math.Abs(e.length("y", 12_700, 0))) >= far
+		if isFar || e.attr("relativeFrom") == "character" && w.bare.way == SignOffPage { // as the letter is that it goes by
+			l.way = SignOffPage
+		}
 		w.x.each(func(e *officeTag) {
-			// In 635 parts of what farAway is in.
-			if n, err := strconv.ParseFloat(strings.TrimSpace(w.x.text()), 64); err == nil && math.Abs(n) >= farAway*635 {
+			if n, err := strconv.ParseFloat(strings.TrimSpace(w.x.text()), 64); err == nil && math.Abs(n) >= far {
 				l.way = SignOffPage
 			}
 		})
@@ -262,13 +274,13 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "title": // of a chart
 		next.behind = cmp.Or(w.titles[w.x.at], next.behind)
 		w.inside(&next)
-	case "spPr", "grpSpPr":
+	case "spPr", "a:spPr":
 		if w.slide != nil || w.titles != nil { // where this was read before
 			w.x.leave(e)
 			return
 		}
 		w.shape(l)
-	case "w:sectPr", "w:tblGrid", "w:sdtPr", "style", "a:lstStyle", "a:pPr", "a:endParaRPr": // they have no text
+	case "w:sectPr", "w:tblGrid", "w:sdtPr", "style", "grpSpPr", "a:lstStyle", "a:pPr", "a:endParaRPr": // they have no text
 	default:
 		w.inside(&next)
 	}
@@ -308,8 +320,12 @@ func (w *officeText) paragraph(isWord bool, around officeLook, table *officeLook
 }
 
 // drawing writes what stands in a drawing on a line. A box in it has paragraphs of its own.
-func (w *officeText) drawing(l *officeLook) {
+func (w *officeText) drawing(e *officeTag, l *officeLook) {
 	was := w.wordParagraph
+	if e.name == "anchor" {
+		w.simple = e.has("simplePos")
+		w.afloat(l)
+	}
 	w.linked(l, true)
 	w.wordParagraph = was
 }
@@ -873,7 +889,7 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 // all of it.
 func (w *officeText) shape(l *officeLook) {
 	was, hollow := l.ground(), false
-	l.behind, l.shade = &pattern, nil
+	l.behind = &pattern
 	w.x.each(func(e *officeTag) {
 		hollow = hollow || isHollow(e)
 		if e.name == "a:custGeom" {
@@ -885,6 +901,18 @@ func (w *officeText) shape(l *officeLook) {
 		}
 	})
 	if hollow {
+		l.behind = &pattern
+	}
+}
+
+// afloat takes from the look l of a drawing what it has of its line where it floats over the page and
+// is only anchored to that (sections 20.4.2.3 and 20.4.2.8 of the format). How high the line is and
+// where it stands says nothing of it. Nor does what lies behind the line, but for the page itself.
+func (w *officeText) afloat(l *officeLook) {
+	if l.way == SignNoRoom || l.way == SignOffPage {
+		l.way = w.around.way
+	}
+	if cmp.Or(l.ground(), &pattern).isSeenOn(*cmp.Or(w.paper, &white)) {
 		l.behind = &pattern
 	}
 }

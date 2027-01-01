@@ -217,7 +217,7 @@
 // where the style of the paragraph and that of the word both turn it on. A style counts for what it is
 // made for alone: one of paragraphs says nothing of a word that names it.
 // The label of a list's item looks as the end of its paragraph does, but for a shading there, and has
-// over that what the list says.
+// over that what the list says. A box that floats has of its line only whether that is shown.
 //
 // The title of a chart in a letter or a book stands on what fills it or the chart, unless somebody
 // moved it. Any other word of a chart can be a label on a bar as well as beside it, so its color
@@ -229,8 +229,8 @@
 //     masks, ways to mix colors, and layers that a rule switches; what other letters, dashed
 //     lines, tiles, or colors that don't run along a line lie over; a text in the color of the
 //     picture behind it. A cut to any other shape counts as one to the box around it
-//   - in a letter: a picture or a box over a text, since where a text stands takes laying it out,
-//     and a text that is fitted to a width
+//   - in a letter: a picture or a box over a text, or behind one in a box that floats, since where
+//     a text stands takes laying it out, and a text that is fitted to a width
 //   - on a slide: what lies over a text and is no box, is smaller than the text's own, or can
 //     let something through, as many kinds of pictures can. A turned thing counts as if it were
 //     not, and where things come and go none lies over another. The words that its layout and its
