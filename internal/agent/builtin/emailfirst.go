@@ -22,13 +22,14 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// AN EMAIL THAT ANSWERS NOBODY (docs/concepts/email.md): an agent writes to somebody outside the
-// company who has not written to it, or to a colleague.
+// AN EMAIL THAT ANSWERS NOBODY (docs/concepts/email.md): an agent begins a conversation, with a
+// colleague or with somebody outside the company, who may have written before.
 //
 // ONLY WORK OF THE COMPANY'S OWN CAN DO IT ([EmailDeps.mayBegin]). An outsider's work writes to
-// nobody but them, however many agents it went through, so nothing that an email says makes the
-// company write to a stranger. The check of what leaves reads who asked and for what ([orderOf]):
-// the engine's words and never the agent's. The limits are the book's (internal/email/book).
+// nobody but them, however many agents it went through, and work that came with an outsider's words
+// to nobody first. WHAT A TURN OF THE COMPANY'S OWN READS ISN'T TRACKED (ADR-0109). The check of what
+// leaves reads who asked and for what ([orderOf]): the engine's words and never the agent's. The
+// limits are the book's (internal/email/book).
 
 // mailing is an email that a call is to write.
 type mailing struct {
@@ -202,7 +203,7 @@ func (t *sendEmail) whom(ctx context.Context, turn *turnctx.Turn, args map[strin
 		return no(refused(tools.RefusalConflict, tool+": nothing was sent. They have written to you since, and an email of theirs "+
 			"starts a turn of its own. Answer it there."))
 	case !theirs && OutsiderWrote(talk.emails):
-		// THEIR WORDS STAND IN THIS SESSION, and what somebody outside writes sends no email to anybody else.
+		// THEIR WORDS STAND IN THIS SESSION, and work with those in it writes to nobody else.
 		return no(refused(tools.RefusalForbidden, tool+": nothing was sent. Somebody outside the company has written in this "+
 			"conversation since, and work with their words in it writes to nobody else. If somebody has to be written to, tell "+
 			"whoever asked you, and they can ask you for that email."))
@@ -276,7 +277,7 @@ func (t *sendEmail) oncemore(ctx context.Context, turn *turnctx.Turn, talk mailT
 	return m, nil
 }
 
-// first is an email to somebody outside who has not written, or to a colleague.
+// first is an email that answers nobody, to somebody outside or to a colleague.
 func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk, to mailtext.Address, args map[string]any) (
 	mailing, *tools.Result) {
 
@@ -326,7 +327,7 @@ func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk
 // FORM OF IT, so its check, the book and the finished email say the same.
 func givenSubject(args map[string]any) string { return mailtext.OneLine(argString(args, "subject")) }
 
-// mayBegin is nil where the work of a turn may write to somebody who has not written, and why not
+// mayBegin is nil where the work of a turn may begin a conversation by email, and why not
 // otherwise. It may for one of the company's people, an agent, a schedule, and of its own accord,
 // which it is still where it hears of an email that it wrote so. NEVER FOR AN OUTSIDER, whom every
 // hand-on carries ([types.WorkingFor]), and never where an email of a listed system or a site started

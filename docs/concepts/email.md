@@ -235,13 +235,13 @@ The agent gives `send_email` the whole answer, and quotes the places it rests on
 
 ## Writing first
 
-With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. It can't be done by
+With an address and a subject, `send_email` also begins a conversation, with a colleague or with somebody outside. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule starts, and what the agent does by itself. It can't be done by
 
 - the work of somebody outside, which writes to nobody but them, however many agents it is handed on through;
 - any other work that came with [their words](#whose-words-came-with-the-work);
 - a turn that an email of a [system or a site](#systems-and-sign-ups) started, which is nobody's order. What that turn hands on to a colleague counts as the agent's own work.
 
-**The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
+**The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the agent can't claim an order that nobody gave. That nobody ordered an email is no reason by itself to hold it back: a plain question that a ticket asks for may leave. A purchase that only a ticket speaks of must not, and neither must an email that is to win somebody over as a customer, whoever ordered it.
 
 An order is often said in several messages, and all of these count:
 
@@ -270,9 +270,9 @@ An agent that answers an outsider also writes on the company's own work: it sets
 - **It stays with the turn's session** once that is over, until a turn for other work goes on there. A colleague's [meet](meets.md#calling-a-meet) goes on there only for work with the same outsider's words, unless that session is in the meet's own conversation.
 - **In an app of somebody else's**, such as Jira, Crewlet looks up what the agent that wrote there was working on. Another agent that hears of it may write first only where that was clean work. Crewlet knows of clean work only until it is over, and of work with an outsider's words for a week longer. Where it finds neither, or the app names nobody who acted, it can't tell, so the agent may not write first, and hears why. Where the app doesn't say when, all that the agent worked on in the days before counts, three at least and seven at most, since the app may tell of it that late.
 
-What an agent only reads isn't tracked: a page, a repository, a file, its own notes, an item or a conversation that its work isn't about, an older email that it looks up, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
+What an agent only reads isn't tracked: a page, a repository, a file, its own notes, an item or a conversation that its work isn't about, an older email that it looks up, or a check that failed on what it pushed, once that work is over. So the company's own work may write first even after the agent has read an outsider's words there. The check of an email to somebody outside is shown what Crewlet's tools gave the agent, apart from the order. It isn't told that words on an item came from somebody outside, nor that the agent looked up an older email.
 
-**A schedule is an order, like a message of one of your people.** Where either says to write to whomever the open items name, the agent does, also to an address that somebody outside gave. If you don't mean that, say which items count, such as those that one of your people opened.
+**A schedule is an order, like a message of one of your people.** In its turn the agent may write to somebody first, whether or not the schedule asks for that, and also to an address that only somebody outside gave and that it finds on an item. If you don't want it, say in the schedule whom the agent may write to, such as only addresses that one of your people wrote down. That is an instruction like any other: Crewlet doesn't enforce it.
 
 ### When a first email doesn't leave
 
