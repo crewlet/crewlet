@@ -1332,7 +1332,9 @@ the asker's turn.
 The asker is woken with the choice **by its label** (the card reads
 `Chose “Ship Friday”: <the note>`), and the ask's row in `asked_of_me` carries
 the decision with the recommendation already filled in as the `choice` of its
-`answer_with` call, so a reader who agrees sends it as written.
+`answer_with` call, so a reader who agrees sends it as written. Where an option
+approves one exact thing (the row's `act` names it) and the row left the question
+out, the call names no `choice`: what is approved is read whole first.
 
 **Asking.** `comment_on_work_item` takes `ask` and `decision` together (a
 `decision` without `ask` is refused, since options put to nobody wake nobody),
