@@ -380,12 +380,7 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 	if !known || len(value) > maxValue {
 		return sets, true
 	}
-	important := false
-	if n := len(value); n > 1 && value[n-1].is("important") {
-		if rest := trimmed(value[:n-1]); rest[len(rest)-1].kind == '!' {
-			value, important = trimmed(rest[:len(rest)-1]), true
-		}
-	}
+	value, important := cutImportant(value)
 	for _, d := range c.to.declare(low, value) {
 		d.important = important
 		sets = append(slices.DeleteFunc(sets, func(o declaration) bool {
@@ -393,6 +388,17 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 		}), d)
 	}
 	return sets, true
+}
+
+// cutImportant is a value without the word that has its line count for more than others, and whether
+// it has that.
+func cutImportant(value []token) ([]token, bool) {
+	if n := len(value); n > 1 && value[n-1].is("important") {
+		if rest := trimmed(value[:n-1]); rest[len(rest)-1].kind == '!' {
+			return trimmed(rest[:len(rest)-1]), true
+		}
+	}
+	return value, false
 }
 
 // take adds the next token to value, and where it begins a block all of that. The brackets

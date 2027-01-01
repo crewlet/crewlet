@@ -201,11 +201,16 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 		return set(value{word: word}, true)
 	}
 	if slices.ContainsFunc(ts, isVariable) {
-		filled, ok := s.fill(ts, 0)
-		if !ok { // a line that comes to nothing undoes the one before it all the same
+		if !isLine(ts, false) {
+			return nil
+		}
+		if filled, ok := s.fill(ts, 0); ok {
+			sets = s.declare(name, trimmed(filled))
+		}
+		if len(sets) == 0 { // a line that comes to nothing undoes the one before it all the same
 			return set(value{word: "unset"}, true)
 		}
-		return s.declare(name, trimmed(filled))
+		return sets
 	}
 	switch name {
 	case "all":
@@ -327,6 +332,65 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 // isVariable is whether a token is a function whose place something else takes.
 func isVariable(t token) bool { return t.kind == tokenFunction && (t.text == "var" || t.text == "env") }
 
+// isLine is whether a browser takes ts for the value of a line with a variable in it, or for that of a variable, own. It
+// judges before it knows what stands in the place of any (CSS Syntax, sections 5.4.6 and 8.2; CSS Variables, section 3).
+func isLine(ts []token, own bool) bool {
+	type bracket struct {
+		end tokenKind
+		of  bool // whether it is that of a variable
+	}
+	var open []bracket
+	for i, t := range ts {
+		last := len(open) - 1
+		switch t.kind {
+		case tokenBad:
+			return false
+		case '!', ';': // which only stand in brackets
+			if last < 0 || open[last].of {
+				return false
+			}
+		case '(':
+			open = append(open, bracket{end: ')'})
+		case '[':
+			open = append(open, bracket{end: ']'})
+		case '{':
+			if last < 0 && !own { // some lines of them are taken, which nobody writes
+				return false
+			}
+			open = append(open, bracket{end: '}'})
+		case tokenFunction:
+			if isVariable(t) && !hasName(ts[i:]) {
+				return false
+			}
+			open = append(open, bracket{')', isVariable(t)})
+		case ')', ']', '}':
+			if last < 0 || open[last].end != t.kind {
+				return false
+			}
+			open = open[:last]
+		}
+	}
+	return true
+}
+
+// hasName is whether a variable, with which ts begins, has the name of one and then nothing or a comma. One of the
+// browser's own can have whole numbers behind it.
+func hasName(ts []token) bool {
+	own, named := ts[0].text == "var", false
+	for _, t := range ts[1:] {
+		switch {
+		case t.kind == tokenBlank:
+		case t.kind == ',' || t.kind == ')':
+			return named
+		case !named && t.kind == tokenName && (!own || len(t.text) > 2 && strings.HasPrefix(t.text, "--")):
+			named = true
+		case !named || own || t.kind != tokenNumber || t.text != "" || t.n < 0 || t.n != math.Trunc(t.n):
+			return false
+		}
+	}
+	return named
+}
+
 // fill is a value with what the page sets its variables to in their place (CSS Variables,
 // section 3), or what stands behind the name of one that it sets to nothing. It returns false
 // where there is neither, and where the page sets one to several things, by where it stands.
@@ -338,10 +402,7 @@ func (s *styles) fill(ts []token, depth int) (out []token, ok bool) {
 		}
 		end := blockEnd(ts, i)
 		name, value, given := cutAt(ts[i+1:end-1], ',')
-		if name = trimmed(name); len(name) != 1 || name[0].kind != tokenName {
-			return nil, false
-		}
-		if set, known := s.variables[name[0].text]; known {
+		if set, known := s.variables[trimmed(name)[0].text]; known && ts[i].text == "var" {
 			value, given = set, set != nil
 		}
 		if s.filled++; !given || depth == maxBlocks || s.filled > maxRules {
@@ -356,8 +417,8 @@ func (s *styles) fill(ts []token, depth int) (out []token, ok bool) {
 }
 
 // learn reads what a style sets variables to, wherever it does. One that is set to several
-// things is nothing.
-func (s *styles) learn(css string) {
+// things is nothing. own is whether it is the style of an element, where no brace ends a line.
+func (s *styles) learn(css string, own bool) {
 	if !strings.Contains(css, "--") {
 		return
 	}
@@ -370,13 +431,15 @@ func (s *styles) learn(css string) {
 		}
 		value := []token{}
 		for from = c.at; ; from = c.at {
-			if end := c.next().kind; end == tokenEnd || end == ';' || end == '}' {
+			if end := c.next().kind; end == tokenEnd || end == ';' || end == '}' && !own {
 				break
 			}
 			c.at = from
 			value = c.take(value)
 		}
-		value = trimmed(value)
+		if value, _ = cutImportant(trimmed(value)); !isLine(value, true) {
+			continue
+		}
 		if was, known := s.variables[t.text]; len(value) > maxValue || known && !slices.Equal(was, value) {
 			value = nil
 		}

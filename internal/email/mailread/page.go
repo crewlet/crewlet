@@ -652,7 +652,7 @@ func newStart(name string, attributes []html.Attribute, styles *styles) *start {
 		case "href":
 			s.link = name == "a" || name == "area"
 		case "style":
-			styles.learn(a.Val)
+			styles.learn(a.Val, true)
 		}
 		s.old = append(s.old, oldStyle(name, a.Key, a.Val)...)
 	}
@@ -701,7 +701,7 @@ func (p *page) gather(tree *html.Node) {
 	}
 	in(tree)
 	for _, sheet := range sheets {
-		p.styles.learn(sheet) // before a rule asks for a variable
+		p.styles.learn(sheet, false) // before a rule asks for a variable
 	}
 	for _, sheet := range sheets {
 		p.styles.read(sheet)

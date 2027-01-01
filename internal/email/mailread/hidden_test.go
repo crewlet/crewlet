@@ -1000,6 +1000,36 @@ var hiding = []struct {
 		"letters whose size a font sets back", mailread.SignTiny,
 		`<div style="font-size:0"><font size=x>SECRET</font></div>`, `<div style="font-size:0"><font size="+1">SECRET</font></div>`,
 	},
+	{
+		"a variable with a color behind its name", mailread.SignSameColor,
+		`<p style="color:white;color:var(--a,white)">SECRET</p>`,
+		`<p style="color:white;color:var(--a,)">SECRET</p>`,
+	},
+	{
+		"a line with a variable that has no name of one", mailread.SignNotShown,
+		`<p style="display:none;display:var(a)">SECRET</p>`,
+		`<p style="display:none;display:var(--a)">SECRET</p>`,
+	},
+	{
+		"a line with braces beside a word", mailread.SignNotShown,
+		`<p style="display:none;display:{var(--a)} block">SECRET</p>`,
+		`<p style="display:none;display:var(--a)">SECRET</p>`,
+	},
+	{
+		"a line with a variable and a mark", mailread.SignNotShown,
+		`<p style="display:none;display:var(--a)!">SECRET</p>`,
+		`<p style="display:none;display:var(--a)!important">SECRET</p>`,
+	},
+	{
+		"a variable that matters", mailread.SignNotShown,
+		`<style>p{--a:none!important}</style><p style="display:var(--a)">SECRET</p>`,
+		`<style>p{--a:block!important}</style><p style="display:var(--a)">SECRET</p>`,
+	},
+	{
+		"a variable of the browser's own", mailread.SignNotShown,
+		`<style>:root{--x:block}</style><p style="display:env(--x,none)">SECRET</p>`,
+		`<style>:root{--x:none}</style><p style="display:env(--x,block)">SECRET</p>`,
+	},
 }
 
 func TestHiddenTextIsMarkedWithHowItIsHidden(t *testing.T) {
