@@ -224,6 +224,13 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 		}, []string{`"node-e" had read more of them`, "To take its snapshot then, stop this node, " + statelog.MoveAside, "gives up what only this node's rows hold of any of them", `stop "node-e" first`}},
 		"a peer whose eviction counts": {func(in *statelog.ReanchorInputs) { in.ReanchoredPeers = []string{"node-2"} },
 			[]string{"evict it here (`crewlet retention evict <peer> -confirm <peer>`)"}},
+		"the same beside one whose database is damaged, and both run": {func(in *statelog.ReanchorInputs) {
+			further(in)
+			in.ReanchoredPeers, in.Running = []string{"node-2"}, append(running("node-2"), running("node-b")...)
+			in.Peers = []statelog.PeerStanding{{Live: true, Serves: true, GivenUp: statelog.GivenUp{Node: "node-2", Generation: 2, Seq: 9_600}},
+				{Live: true, Unplaced: true, GivenUp: statelog.GivenUp{Node: "node-b", Generation: 1, Seq: 9_500}}}
+		}, []string{"evict it here (`crewlet retention evict <peer> -confirm <peer>`)", `the database of "node-b" can't say where its rows are`,
+			`To go on without them instead, stop "node-b" first and re-run`}},
 		"the last generation there is": {func(in *statelog.ReanchorInputs) {
 			further(in)
 			in.Generation = statelog.MaxGeneration
