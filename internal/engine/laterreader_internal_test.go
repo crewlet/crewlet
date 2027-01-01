@@ -89,6 +89,59 @@ func TestANodeStartsBesideAReaderWithoutALeader(t *testing.T) { //nolint:paralle
 	}
 }
 
+// A LOG WITHOUT A LEADER OVER A ROW THAT CAN'T BE READ IS SAID AS THE ROW'S, which somebody has to repair: a leader comes
+// by itself. The loop reads the row first and asks for a reader only from there, and whichever comes back first, the log is
+// served once both have.
+//
+// Mutation: ask for the reader before the row is read, and the alarm names the leader.
+func TestADamagedRowIsSaidBeforeAMissingLeader(t *testing.T) {
+	t.Parallel()
+	for name, rowFirst := range map[string]bool{"the row reads first": true, "a leader comes first": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, srv, again := engineWithRecords(t)
+			tracker := e.core.Load().log.Domain(worklet.Domain{}.Name())
+			file := e.backends.Store.ReplicatedFile()
+			unled := jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(tracker.spec.Name), nats.Token(externaltest.Token))
+			next := again(func(*config.Bootstrap) { setGenerations(t, file, unreadablePlace, []*runningLog{tracker}) })
+			out := next.core.Load().log.Domain(tracker.domain.Name())
+			retention := quietRetention(t, next)
+			namesTheRow := func(when string) {
+				t.Helper()
+				a, up := alarmOf(retention.Report(t.Context()), statelog.KindLogStopped)
+				if said := out.runner.LostSaid(time.Now()); !up || !standsOn(a, out.domain.Name()) || said == "" ||
+					!strings.Contains(a.Detail, said) || strings.Contains(a.Detail, "leader") {
+					t.Errorf("%s log_stopped stands on %+v, want it to name the row that can't be read: %s", when, a, said)
+				}
+				if out.consumer.Placed() {
+					t.Errorf("%s the log has a reader, want none before its row says from where", when)
+				}
+			}
+			waitUntil(t, 30*time.Second, "the loop to ask for the row again", out.runner.StaysUnplaced)
+			namesTheRow("without a leader")
+			if rowFirst {
+				execsOnRows(t, next.backends, placesRow(out.spec.Name))
+				waitUntil(t, 60*time.Second, "the row to be read", func() bool { return out.runner.Lost() == nil })
+				unled.Release()
+			} else {
+				unled.Release()
+				waitUntil(t, 60*time.Second, "the log to answer as led", func() bool {
+					stats, err := out.log.Stats(t.Context())
+					return err == nil && stats.Led
+				})
+				namesTheRow("with a leader")
+				execsOnRows(t, next.backends, placesRow(out.spec.Name))
+			}
+			waitUntil(t, 60*time.Second, "the log to be served", func() bool {
+				return readOfLog(t, out) == nil && hydrated(t, next)()
+			})
+			if !out.consumer.Placed() {
+				t.Error("the log is served with a reader that isn't placed")
+			}
+		})
+	}
+}
+
 // A READER THAT THE BROKER REFUSES FOR GOOD IS SAID WITH WHAT TO CHANGE where only the loop asks for it, since
 // nobody led its log as the node started: on the node's own status and in what `crewlet retention status` says
 // stands, in the words that a start ends with. The loop asks on, and needs no restart once it is changed.
