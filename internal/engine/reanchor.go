@@ -558,7 +558,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		Wrote:   func(gen uint32) bool { return stamps.Of(gen, self) },
 		Stamped: slices.Collect(maps.Keys(stamps)),
 		In: func(gen uint32) []string {
-			return append(slices.Clone(stamps[gen]), standIn(rows, domain, gen, in.StreamCreatedAt)...)
+			return append(slices.Clone(stamps[gen]), stoodIn(rows, domain, gen, in.StreamCreatedAt)...)
 		},
 		Stood: stood, Unread: ownErr != nil,
 		Evictions: running.evictionsOf(c.log),
@@ -855,8 +855,8 @@ func runsNow(row coord.NodePositions, now coord.StoreNow[coord.InPositions], liv
 		slices.ContainsFunc(live, func(p statelog.Presence) bool { return p.NodeID == row.NodeID })
 }
 
-// standIn is who stands in generation gen of domain's log, created at created, by its row.
-func standIn(rows []coord.NodePositions, domain string, gen uint32, created time.Time) (nodes []string) {
+// stoodIn is who stands in generation gen of domain's log, created at created, by its row.
+func stoodIn(rows []coord.NodePositions, domain string, gen uint32, created time.Time) (nodes []string) {
 	for _, row := range rows {
 		at, runs := row.Domains[domain]
 		if at = at.LastPlace(); runs && at.Generation == gen && sameStream(at.StreamCreatedAt, created) {
