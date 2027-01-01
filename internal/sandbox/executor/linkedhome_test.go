@@ -177,7 +177,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"done","s
 			standIns(map[string]string{
 				"qwen": "#!/bin/sh\ncase \"$1\" in --version) echo 0.28.4; exit 0;; esac\nexit 2\n",
 				"node": `#!/bin/sh
-case "$2" in guard) exit 0;; checkouts) exec ` + shellword.Quote(nodeForQwen(t)) + ` "$@";; esac
+case "$2" in guard|extensions) exit 0;; checkouts) exec ` + shellword.Quote(nodeForQwen(t)) + ` "$@";; esac
 ` + linkedStart + `p=$HOME/.qwen/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')/chats; mkdir -p "$p" && cp "$c/record" "$p/$4.jsonl"
 echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 `})(t, box)

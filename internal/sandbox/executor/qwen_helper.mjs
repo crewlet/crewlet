@@ -50,6 +50,11 @@
 //     names blanks alone, or no file below dir. Exits 1, naming the settings
 //     file, on a value Qwen Code stops on.
 //
+//   node qwen-helper.mjs extensions <config>
+//     Has Qwen Code install again, before it starts, each extension the seat
+//     keeps by where it is from and the box lacks (qwenextensions.go). What did
+//     not come is a line of the run's stream on stdout, and ends no run.
+//
 // NOTES (the runner note contract's poll channel). While the turn runs, the
 // helper polls the notes route and keeps what it fetched. Qwen Code asks for
 // mid-turn messages after every tool batch of the main agent
@@ -2762,17 +2767,11 @@ function defaultsEnv(config) {
 // 0.35.1): the run's own settings, which leave trust off (qwen.go, qwenSettings), switch
 // it on, and the list of what a person trusts names THE WHOLE BOX, since a `qwen` the
 // run starts itself in a directory on no list is refused its tools (measured, both).
-// NOT IN A REPOSITORY'S CHECKOUT, as it is now or as a launch in this box recorded it:
-// its hooks are the repository's, not the seat's. The list goes first: with trust on and
-// no list, the run itself has neither its tools nor its documents.
+// NOT IN A REPOSITORY'S CHECKOUT (inCheckout), whose hooks are not the seat's. The list
+// goes first: with trust on and no list, the run itself has neither its tools nor its
+// documents.
 function trustStart(config) {
-  const at = workingDir()
-  let checkouts // none where no launch in the box found one
-  try {
-    checkouts = JSON.parse(fs.readFileSync(config.checkouts, "utf8"))
-  } catch {}
-  if (fs.lstatSync(path.join(at, ".git"), { throwIfNoEntry: false })) return
-  if (texts(checkouts).some((dir) => realpath(dir) === at)) return
+  if (inCheckout(config)) return
   const own = process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH
   try {
     const settings = JSON.parse(fs.readFileSync(own, "utf8"))
@@ -2780,7 +2779,285 @@ function trustStart(config) {
     fs.writeFileSync(process.env.QWEN_CODE_TRUSTED_FOLDERS_PATH, JSON.stringify({ "/": "TRUST_FOLDER" }))
     fs.writeFileSync(own, JSON.stringify(settings, null, 2)) // in place, so its mode stays: it holds the run's key
   } catch (err) {
-    process.stderr.write(`crewlet: the hooks of ${path.join(at, ".qwen", "settings.json")} don't run: ${err.message}\n`)
+    process.stderr.write(`crewlet: the hooks of ${path.join(workingDir(), ".qwen", "settings.json")} don't run: ${err.message}\n`)
+  }
+}
+
+// inCheckout is whether Qwen Code starts in a repository's checkout, as it is now or as a
+// launch in this box recorded it: what the `.qwen` there says is the repository's.
+function inCheckout(config) {
+  const at = workingDir()
+  return Boolean(fs.lstatSync(path.join(at, ".git"), { throwIfNoEntry: false })) ||
+    texts(parsed(config.checkouts)).some((dir) => realpath(dir) === at)
+}
+
+// extensionRecord is the file in an extension's directory where Qwen Code says where it had it
+// from, and extensionManifests those it loads one by: from a directory with neither it loads
+// none (measured, 0.28.4 and 0.35.1). fetchedTypes is the types of those it fetched.
+const extensionRecord = ".qwen-extension-install.json"
+const extensionManifests = ["qwen-extension.json", "plugin.json"]
+const fetchedTypes = new Set(["git", "github-release", "npm", "archive-url"])
+
+// nameIn is the name the manifests in dir give the extension there, as Qwen Code reads them: an
+// Agent Plugin's before its own (read, 0.28.4 and 0.35.1).
+function nameIn(dir) {
+  const [own, plugin] = extensionManifests.map((name) => parsed(path.join(dir, name)))
+  return (String(plugin?.$schema).startsWith("https://agent-plugins.org/schemas/") ? plugin : own)?.name
+}
+
+// extensions installs again each extension the box lacks (lackedExtensions), atOnce at a time and
+// none past boundMs, and says which did not come and why. NO RUN ENDS OVER ONE: the seat keeps
+// it, and its next run tries again.
+async function extensions() {
+  const config = parsed(configPath)
+  const { dir, atOnce, boundMs } = config.extensions
+  const store = path.join(config.qwenHome, "extension-store")
+  if (inHome(store)) switchesDecide(store)
+  const lacked = lackedExtensions(config)
+  if (lacked.length === 0) return
+  const live = new Set()
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+    process.on(sig, () => {
+      live.forEach(killGroup)
+      process.exit(stoppedExit)
+    })
+  }
+  const until = Date.now() + boundMs
+  const missing = []
+  let next = 0
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    while (next < lacked.length) {
+      const i = next++
+      const { name, declared } = lacked[i]
+      let why
+      try {
+        why = await bringExtension(lacked[i], config.qwenHome, { dir: path.join(dir, String(i)), until, live })
+      } catch (err) {
+        why = err.message
+      }
+      if (why !== "") missing[i] = { name, ...(declared ? { declared: true } : {}), why }
+    }
+  }))
+  const said = missing.filter(Boolean)
+  if (said.length > 0) process.stdout.write(JSON.stringify({ type: "crewlet_qwen_extensions", missing: said }) + "\n")
+  try {
+    fs.rmSync(dir, { recursive: true, force: true })
+  } catch {} // the clear of the next launch has what stays
+}
+
+// switchesDecide leaves it to the seat's file of switches which of the home's extensions are on.
+// Qwen Code has them in a state of its own too, which stays in a kept box: a switch for one
+// directory stands there when the file no longer holds it (measured, 0.35.1), and where the
+// state is gone its last copy comes back, over the file (read). So the state stays, less what
+// it says of the home's, and dated before the file, whose word Qwen Code then takes. What it
+// says of an extension installed for one directory may stand nowhere else.
+function switchesDecide(store) {
+  const files = ["state.json", "state.previous.json"].map((name) => path.join(store, name))
+  const state = files.map(parsed).find((read) => read?.extensions)
+  files.forEach((file) => fs.rmSync(file, { force: true }))
+  if (state === undefined) return
+  const { legacyProjectionRemainder, ...rest } = state
+  replaceFile(files[0], JSON.stringify({ ...rest, extensions: {} }, null, 2))
+  fs.utimesSync(files[0], 1, 1)
+}
+
+// lackedExtensions is each extension the box lacks: one of the home's that Qwen Code fetched and
+// that does not stand in the directory of its name, where an install puts it. A launch lays one by
+// its record alone (memorypackages.go), and A COPY A RUN MADE in a directory of its own would end
+// every start of a box that is kept, where the first stands too (measured, 0.35.1). And one that
+// the directory Qwen Code starts in declares, switched on, and whose version is nowhere in the
+// home. None where they would go to a place outside the box's home, by a link of the box's: what
+// is there is not the seat's (memoryfolder.go).
+function lackedExtensions(config) {
+  const at = workingDir()
+  const [installed, versioned] = ["extensions", "extension-versions"].map((name) => path.join(config.qwenHome, name))
+  const lacked = (inHome(installed) ? entriesOf(installed) : []).flatMap((name) => {
+    const dir = path.join(installed, name)
+    const from = fs.lstatSync(dir).isDirectory() ? parsed(path.join(dir, extensionRecord)) : null
+    return fetchedTypes.has(from?.type) && nameIn(dir) !== name ? [{ name, args: installArgs(from) }] : []
+  })
+  const declarations = path.join(at, ".qwen", "extensions.json")
+  if (inCheckout(config) || !inHome(versioned) || !inHome(declarations)) return lacked
+  return lacked.concat(Object.entries(parsed(declarations)?.extensions ?? {}).flatMap(([name, declared]) => {
+    const from = declared?.source
+    if (typeof from?.source !== "string" || declared.enabled === false || [".", ".."].includes(name)) return []
+    const source = ["link", "local"].includes(from.type) ? path.resolve(at, from.source) : from.source
+    const version = from.type === "link" ? `link:${realpath(source)}` : declared.versionKey
+    const versions = path.join(versioned, name)
+    if (entriesOf(versions).some((slot) => standing(path.join(versions, slot))?.versionKey === version)) return []
+    return [{ name, declared, args: [...installArgs({ ...from, source }), "--scope", "project"] }]
+  }))
+}
+
+// installArgs is the arguments by which Qwen Code installs what it had from, the source in a
+// record or a declaration, again: at the newest that source has, a version or a ref asked for
+// being part of it (measured, 0.28.4 and 0.35.1).
+function installArgs(from) {
+  if (from.type === "link") return ["link", from.source]
+  return ["install", from.pluginName ? `${from.source}:${from.pluginName}` : from.source, "--consent",
+    ...(from.ref ? ["--ref", from.ref] : []), ...(from.registryUrl ? ["--registry", from.registryUrl] : []),
+    ...(from.autoUpdate ? ["--auto-update"] : []), ...(from.allowPreRelease ? ["--pre-release"] : [])]
+}
+
+// standing is the record of the extension that stands whole in dir, null for none: with its
+// manifest, which putExtension moves there last, or a link, which has its manifest elsewhere.
+function standing(dir) {
+  const record = parsed(path.join(dir, extensionRecord))
+  return record?.type === "link" || extensionManifests.some((name) => fs.existsSync(path.join(dir, name))) ? record : null
+}
+
+// bringExtension installs one in a home and a directory of its own under run.dir and moves what came
+// to its place under home; it is why it did not come, "" where it did. IN A HOME OF ITS OWN: in
+// the seat's, Qwen Code refuses one whose record stands there (measured, 0.28.4 and 0.35.1), and a
+// run that is stopped meanwhile would leave half of one. JUDGED BY WHAT IS THERE: an install that
+// asks a question nobody can answer ends as one that worked does (measured, both).
+async function bringExtension(one, home, run) {
+  const own = path.join(run.dir, "home")
+  const at = path.join(run.dir, "start")
+  const declarations = path.join(at, ".qwen", "extensions.json")
+  // What stands in its place is no extension from here on, whatever becomes of this.
+  if (!one.declared) extensionManifests.forEach((name) => fs.rmSync(path.join(home, "extensions", one.name, name), { force: true }))
+  fs.rmSync(run.dir, { recursive: true, force: true })
+  fs.mkdirSync(own, { recursive: true })
+  fs.mkdirSync(path.dirname(declarations), { recursive: true })
+  if (one.declared) fs.writeFileSync(declarations, JSON.stringify({ version: 1, extensions: { [one.name]: one.declared } }))
+  const why = await runExtensions(one.args, own, at, run)
+  const root = path.join(own, one.declared ? "extension-versions" : "extensions")
+  const found = (name) => {
+    const dir = path.join(root, name)
+    return (one.declared ? entriesOf(dir).map((slot) => path.join(dir, slot)) : [dir]).find(standing)
+  }
+  const came = found(one.name)
+  if (came === undefined) {
+    // A RELEASE THAT KNOWS NO DECLARATION installed it for the home (measured, 0.28.4): its runs
+    // lack nothing.
+    if (one.declared && standing(path.join(own, "extensions", one.name))) return ""
+    const other = entriesOf(root).find(found)
+    return other === undefined ? why : `its source has one named ${other} in its place`
+  }
+  retell(came, own, home)
+  putExtension(came, path.join(home, path.relative(own, came)))
+  if (one.declared) declareAgain(one, parsed(declarations).extensions[one.name])
+  return ""
+}
+
+// declareAgain puts what Qwen Code now declares of one over what the directory it starts in
+// declares. BY THE PATH IT HAD THERE, for one from a directory of the box: seen from a directory of
+// its own, Qwen Code says an absolute one, a link's version too.
+function declareAgain({ name, declared }, now) {
+  const { source, versionKey } = declared
+  const was = { link: { source, versionKey }, local: { source } }[source.type]
+  const file = realpath(path.join(workingDir(), ".qwen", "extensions.json"))
+  const all = parsed(file)
+  all.extensions[name] = { ...now, ...was }
+  replaceFile(file, JSON.stringify(all, null, 2) + "\n")
+}
+
+// runExtensions runs `qwen extensions` with args in at and the home own, and is why nothing came of
+// it, should nothing have. A link asks whether it may and has no flag that says so (measured,
+// 0.28.4 and 0.35.1): it is told yes, and nothing else it may ask is answered.
+function runExtensions(args, own, at, { until, live }) {
+  return new Promise((resolve) => {
+    const child = spawn("qwen", ["extensions", ...args], { cwd: at, env: { ...process.env, QWEN_HOME: own }, detached: true })
+    let said = ""
+    let late = false
+    const timer = setTimeout(() => {
+      late = true
+      if (child.pid) killGroup(child.pid)
+    }, Math.max(until - Date.now(), 0))
+    const over = (why) => {
+      clearTimeout(timer)
+      live.delete(child.pid)
+      resolve(late ? "the time a run has to fetch what its box lacks was over" : why)
+    }
+    if (child.pid) live.add(child.pid)
+    for (const words of [child.stdout, child.stderr]) {
+      words.setEncoding("utf8").on("data", (text) => {
+        said = (said + text).slice(-saidMost)
+      })
+    }
+    child.on("error", (err) => over("Qwen Code could not be started: " + err.message))
+    child.on("close", (code) => over(code === 0 ? "its install asked for something, and nobody is there to give it" : installSaid(said)))
+    child.stdin.on("error", () => {}) // over before it read it
+    child.stdin.end(args[0] === "link" ? "y\n" : "")
+  })
+}
+
+// saidMost is how much of an install's last words is kept, and installSaid why it failed in them,
+// at most whyMost of it: what git gave up on, or else the first line that is no warning of node's.
+const saidMost = 16_384
+const whyMost = 500
+function installSaid(said) {
+  const lines = said.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !/^\((?:node:\d+\) |Use `node )/.test(line))
+  const why = lines.find((line) => line.startsWith("fatal: ")) ?? lines[0] ?? "Qwen Code did not say why"
+  return why.replace(/^fatal: /, "").slice(0, whyMost)
+}
+
+// retell has each file under dir name to where it names from: an install writes the directory it
+// installs into into the documents of a plugin of another harness (measured, 0.28.4 and 0.35.1).
+function retell(dir, from, to) {
+  const [was, is] = [from, to].map((name) => Buffer.from(name).toString("latin1"))
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue
+    const file = path.join(entry.parentPath, entry.name)
+    const text = fs.readFileSync(file, "latin1")
+    if (text.includes(was)) fs.writeFileSync(file, text.replaceAll(was, () => is), "latin1")
+  }
+}
+
+// putExtension moves what stands in came to the directory to, in place of all but the record
+// there: that one is replaced near the end, since an extension without one is gone from the seat's
+// set, and the manifests come last (standing).
+function putExtension(came, to) {
+  const last = [extensionRecord, ...extensionManifests]
+  fs.mkdirSync(to, { recursive: true })
+  for (const name of entriesOf(to)) {
+    if (name !== extensionRecord) fs.rmSync(path.join(to, name), { recursive: true, force: true })
+  }
+  for (const name of entriesOf(came).sort((a, b) => last.indexOf(a) - last.indexOf(b))) {
+    move(path.join(came, name), path.join(to, name))
+  }
+}
+
+// move moves from to to, by way of a copy beside to where they are on two file systems.
+function move(from, to) {
+  try {
+    fs.renameSync(from, to)
+  } catch (err) {
+    if (err.code !== "EXDEV") throw err
+    fs.cpSync(from, to + ".crewlet", { recursive: true, verbatimSymlinks: true })
+    fs.renameSync(to + ".crewlet", to)
+  }
+}
+
+// inHome is whether dir, which may not be there yet, lies in the box's home, links followed.
+function inHome(dir) {
+  while (!fs.existsSync(dir)) dir = path.dirname(dir)
+  return (realpath(dir) + path.sep).startsWith(realpath(os.homedir()) + path.sep)
+}
+
+// entriesOf is the names in dir, none for one that is not there or cannot be read.
+function entriesOf(dir) {
+  try {
+    return fs.readdirSync(dir).sort()
+  } catch {
+    return []
+  }
+}
+
+// killGroup kills the process pid and all it started.
+function killGroup(pid) {
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch {} // over already
+}
+
+// parsed is the JSON file holds, null for none or what is no JSON.
+function parsed(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""))
+  } catch {
+    return null
   }
 }
 
@@ -2950,13 +3227,19 @@ function noteText(file) {
   }
 }
 
+// replaceFile writes text to file, whole or not at all: what a kill leaves beside it has the
+// ending of Qwen Code's own such files, which no take keeps (qwenfolder.go).
+function replaceFile(file, text) {
+  fs.writeFileSync(file + ".next.tmp", text)
+  fs.renameSync(file + ".next.tmp", file)
+}
+
 // writeMarker writes body to file, one JSON line, whole or not at all: the
 // engine reads it from outside the box. False where it could not be, said on
 // stderr: the run then ends as one with no passes does.
 function writeMarker(file, body) {
   try {
-    fs.writeFileSync(file + ".next", JSON.stringify(body) + "\n")
-    fs.renameSync(file + ".next", file)
+    replaceFile(file, JSON.stringify(body) + "\n")
     return true
   } catch (err) {
     process.stderr.write(`crewlet: could not write ${file}: ${err.message}\n`)
@@ -3175,6 +3458,8 @@ if (mode === "skill") {
   process.exitCode = guard(process.argv.slice(3))
 } else if (mode === "checkouts") {
   process.exitCode = checkoutNames(process.argv[3], process.argv[4], process.argv[5])
+} else if (mode === "extensions") {
+  await extensions()
 } else {
   process.stderr.write(`crewlet: qwen-helper.mjs has no mode ${JSON.stringify(mode)}\n`)
   process.exitCode = 2

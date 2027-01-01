@@ -219,6 +219,11 @@
   - `internal/sandbox/executor.TestNoKeptSettingIsOneALaunchRefusesItsRunFor`
   - `internal/sandbox/executor.TestASettingQwenCodeCannotReadIsWithheldFromARunAndStands`
   - `internal/sandbox/executor.TestAQwenRunTrustsWhereItStartsButNotACheckout`
+  - `internal/sandbox/executor.TestWhatAQwenRunInstallsIsInItsNextBox`
+  - `internal/sandbox/executor.TestWhatWasFetchedStandsInAKeptBoxWhileTheSeatHasIt`
+  - `internal/sandbox/executor.TestEachExtensionQwenCodeFetchedIsThereAsARunStarts`
+  - `internal/sandbox/executor.TestEachExtensionItsDirectoryDeclaresIsThereAsARunStarts`
+  - `internal/sandbox/executor.TestNoRunStartsWithTwoExtensionsOfOneName`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -842,6 +847,15 @@ One a run wrote itself no marketplace elsewhere has. Its files are the seat's wh
 a folder that is, and the run has the plugin as that folder holds it: Codex would go on by the
 copy it once made, in a kept box past a person's deleting the files.
 
+**Of a Qwen Code extension its install record is kept**, no setting saying where one is from:
+the record beside its files does. So a directory whose record names a source to fetch it from is
+a package: the set holds of it what names that source, a take reads none of the rest, and a box
+that holds the record alone has its Qwen Code install the extension before the run starts, in a
+home of its own, since Qwen Code refuses one whose record stands in the seat's. In a kept box a
+package stands for as long as the seat has its record. And as Qwen Code 0.35.1 starts with no
+two extensions of one name, two that two runs at once left are both the seat's, and each run has
+one.
+
 **A setting the harness can't read is not kept.** Claude Code drops the whole file
 for one, the image's settings with it, and tells the run nothing. Which those are
 only the release in the box knows, so the take asks it, about the seat's settings
@@ -897,7 +911,8 @@ that file over the one its launch writes into. A repository's checkout is not th
 vouch for ([ADR-0215](0215-a-repositorys-harness-config-loads-only-at-the-digest-its-seat-trusted.md)),
 and what the box's home says of a directory stands. Qwen Code runs the hooks of a
 directory's settings only once somebody trusts it, and loads the rest of it unasked. So its
-launch trusts that one directory for its run alone, and no checkout there.
+launch says it too, for its run alone and where it starts in no checkout, and of the whole box:
+told which one directory is trusted, a `qwen` the run starts itself in another is refused its tools.
 
 **Refused:**
 
@@ -907,7 +922,7 @@ launch trusts that one directory for its run alone, and no checkout there.
   than a set does, and the program fetches it again.
 - **Keeping the files of a plugin beside its settings.** A marketplace is a repository,
   33 MB for the vendor's own, which the set has no room for, and a copy would stay at the
-  release it was taken at.
+  release it was taken at; so would an extension's.
 - **Keeping what a plugin puts in its data folder.** Claude Code gives it that for
   packages and caches it can make again, and one that finds its own mark there and
   not its packages does not fetch them.

@@ -91,8 +91,9 @@ var stays = map[string]map[string]string{
 	"Expo's own tool server, which signs in as a person, so its module leaves it to the company": {
 		"internal/mcp/catalogue/curated.go": "expo",
 	},
-	"where Claude Code gets a plugin from": {
-		"internal/notehelper/claudeplugins.go": "github",
-		"internal/notehelper/claudestart.go":   "github",
+	"where a harness gets a plugin or an extension from": {
+		"internal/notehelper/claudeplugins.go":        "github",
+		"internal/notehelper/claudestart.go":          "github",
+		"internal/sandbox/executor/qwenextensions.go": "github",
 	},
 }
