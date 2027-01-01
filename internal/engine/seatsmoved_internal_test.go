@@ -8,9 +8,9 @@ import (
 )
 
 // AN APPLY ASKS FOR PLACEMENT EXACTLY WHEN WHAT PLACEMENT READS MOVED: which
-// seats exist and where each may run. A revision changing neither (a prompt, a
-// model, a credential rotation) asks for nothing, and the same seats in
-// another order are not a change.
+// seats exist, where each may run and what its work needs of a node. A revision
+// changing none of it (a prompt, a credential rotation) asks for nothing, and the
+// same seats in another order are not a change.
 func TestAnApplyAsksForPlacementExactlyWhenTheSeatsMoved(t *testing.T) {
 	t.Parallel()
 	company := func(t *testing.T, doc string) *Company {
@@ -67,6 +67,12 @@ roles:
   - {name: Lead, handle: lead, llm: zulu, placement: {labels: {zone: us}}}
   - {name: Dev, handle: dev, llm: zulu}
 `)
+	// Worked out as an epoch is installed ([Engine.seatNeeds]).
+	onCodex := company(t, head+`
+  - {name: Lead, handle: lead, llm: zulu}
+  - {name: Dev, handle: dev, llm: zulu}
+`)
+	onCodex.needs = map[string]placement.Needs{"lead": workIn(placement.ProgramThing.Named("codex"))}
 	for _, c := range []struct {
 		name           string
 		previous, next *Company
@@ -82,6 +88,8 @@ roles:
 		{"a seat pinned to a node", two, pinned, true},
 		{"a seat given labels", two, labelled, true},
 		{"a seat's labels changed", labelled, relabelled, true},
+		{"what a seat's work runs in changed", two, onCodex, true},
+		{"the same needs", onCodex, onCodex, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

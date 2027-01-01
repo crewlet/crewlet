@@ -64,6 +64,14 @@ type Company struct {
 	// on ([buildSearchers]), by key; an entry whose harness has none is absent.
 	Searchers map[string]searchRun
 
+	// work is the parts of each agent seat's work, by handle, with what it needs of its
+	// node on each model, and needs what comes of that ([Engine.seatNeeds]); here is the
+	// node, with what its machine is without ([Engine.itself]). Nil before the epoch is
+	// installed.
+	work  map[string][]workPart
+	needs map[string]placement.Needs
+	here  func() placement.NodeProfile
+
 	// contacts resolves the `${VAR}` contact ids in the prompts' roster
 	// through the chain this epoch was built with (the secret store, then the
 	// handed environment), so a prompt reads an id as notification routing
@@ -262,38 +270,24 @@ func buildCompany(c *config.Company, invalid error, env *config.Resolver, plans 
 	if err != nil {
 		return nil, fmt.Errorf("engine: organization: %w", err)
 	}
-	models, err := buildProviders(c, env, plans, ledger)
-	if err != nil {
+	company := &Company{Config: c, Org: organization, contacts: env.LookupOK, questionBoxes: &questionBoxes{}}
+	if company.Models, err = buildProviders(c, env, plans, ledger, company.elsewhere); err != nil {
 		return nil, err
 	}
-	helpers, err := buildHelpers(c, env, plans, config.JobAssistant, config.JobAdvisor)
-	if err != nil {
+	if company.Helpers, err = buildHelpers(c, env, plans, config.JobAssistant, config.JobAdvisor); err != nil {
 		return nil, err
 	}
-	checkers, err := buildHelpers(c, env, plans, config.JobEmailCheck, config.JobEmailSecondCheck)
-	if err != nil {
+	if company.Checkers, err = buildHelpers(c, env, plans, config.JobEmailCheck, config.JobEmailSecondCheck); err != nil {
 		return nil, err
 	}
-	searchers, err := buildSearchers(c, env, plans)
-	if err != nil {
+	if company.Searchers, err = buildSearchers(c, env, plans); err != nil {
 		return nil, err
 	}
 	// Described before anything is filed, so every MCP tool here and in each
 	// seat's clone carries its server's description into the prompt.
-	registry := tools.NewRegistry()
-	registry.DescribeServers(serverDescriptions(c))
-	return &Company{
-		Config:    c,
-		Org:       organization,
-		Models:    models,
-		Helpers:   helpers,
-		Checkers:  checkers,
-		Searchers: searchers,
-		Tools:     registry,
-		contacts:  env.LookupOK,
-
-		questionBoxes: &questionBoxes{},
-	}, nil
+	company.Tools = tools.NewRegistry()
+	company.Tools.DescribeServers(serverDescriptions(c))
+	return company, nil
 }
 
 // Seats returns the company's agent seats, for the placement sweep.
@@ -322,7 +316,7 @@ func (c *Company) Seats() []placement.Seat {
 		// it vanishing from the placement arithmetic.
 		id, _ := c.Org.AgentIDFor(role)
 		out = append(out, placement.Seat{
-			ID: id, Handle: role.Handle(), Placement: role.Placement})
+			ID: id, Handle: role.Handle(), Placement: role.Placement, Needs: c.needs[role.Handle()]})
 	}
 	// Sorted: the sweep compares its answer across ticks, and the org walk's
 	// order is not promised, so an unsorted list could churn seats.

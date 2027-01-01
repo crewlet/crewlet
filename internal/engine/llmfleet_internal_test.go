@@ -243,7 +243,7 @@ func TestASignInsWindowsOutliveTheNodesRestart(t *testing.T) {
 				Overrides: map[string]any{"binary": filepath.Join(dir, "no-cli-here")}},
 		}}}
 		models, err := buildProviders(cfg, config.NewResolver(config.MapSource{"PLAN_KEY": "sk-ant-api03-a"}),
-			plans, nil)
+			plans, nil, nil)
 		if err != nil {
 			t.Fatalf("buildProviders: %v", err)
 		}
@@ -421,7 +421,7 @@ func readingsCompany(t *testing.T) func() *Company {
 				Overrides: map[string]any{"binary": filepath.Join(dir, "no-cli-here")}},
 		}}}
 		models, err := buildProviders(cfg, config.NewResolver(config.MapSource{"PLAN_KEY": "sk-ant-api03-a"}),
-			harness.NewPlans([]byte("a fleet key")), nil)
+			harness.NewPlans([]byte("a fleet key")), nil, nil)
 		if err != nil {
 			t.Fatalf("buildProviders: %v", err)
 		}
@@ -452,7 +452,7 @@ func TestAMembersSignInAndWorkInFlightAreWhatTheNodeKnows(t *testing.T) {
 	}}}
 	ledger := fleet.NewLedger(nil)
 	models, err := buildProviders(cfg, config.NewResolver(config.MapSource{"KEY": "sk-ant-api03-x"}),
-		harness.NewPlans(nil), ledger)
+		harness.NewPlans(nil), ledger, nil)
 	if err != nil {
 		t.Fatalf("buildProviders: %v", err)
 	}

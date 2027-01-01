@@ -33,6 +33,7 @@ type seenFleet struct {
 	seats   []string                        // that do nothing but run seats
 	roles   map[string][]placement.NodeRole // of a data node that hasn't all of them
 	labels  map[string]map[string]string    // of a data node that has some
+	without map[string][]placement.Thing    // of what the agents need, a data node's machine
 	away    map[string]coord.NodeAway       // what a node says of its way down or back
 	stopped []string                        // that somebody had stopped, and what stands in for them says so
 	silent  []string                        // that are down, without a word of why
@@ -67,7 +68,9 @@ func (f seenFleet) sight() *fleetSight {
 	if f.data == nil {
 		f.data = fleetServers
 	}
-	out := &fleetSight{declines: f.leaves, self: member(f.data[0], everyRole...), streams: f.streams, needs: f.needs, evicted: map[string]int{}, more: f.more,
+	self := member(f.data[0], everyRole...)
+	self.Lacks = f.without[self.ID]
+	out := &fleetSight{declines: f.leaves, self: self, streams: f.streams, needs: f.needs, evicted: map[string]int{}, more: f.more,
 		known: map[string]bool{}, unread: map[string]bool{}, counted: map[string]int{},
 		needed: func(role placement.NodeRole) bool { return slices.Contains(f.needed, role) },
 		where:  fleetWhere{nodes: map[string]whereabouts{}, stopped: map[string]coord.NodeAway{}, now: clockHere()}}
@@ -121,7 +124,7 @@ func (f seenFleet) sight() *fleetSight {
 			roles = everyRole
 		}
 		profile := member(node, roles...)
-		profile.Labels = f.labels[node]
+		profile.Labels, profile.Lacks = f.labels[node], f.without[node]
 		stands(profile)
 		if out.evicted[node] = f.evicted[node]; !slices.Contains(f.rowless, node) {
 			asks := map[string]coord.DomainPosition{"chat": {Asks: new(false)}, "kb": {Asks: new(slices.Contains(f.asks, node))}, "tracker": {Stood: coord.StoodIn{Seq: f.stood}}}
@@ -580,6 +583,19 @@ func TestWhatComesNextForANodeThatComesBack(t *testing.T) {
 	}
 }
 
+// WHAT THE NODE THAT LOOKS IS WITHOUT IS KNOWN OF IT whether or not its presence has landed, since it judges itself by what it sees here.
+//
+// Mutation: take it for one with all that the agents need.
+func TestAFleetsSightKnowsWhatTheNodeThatLooksLacks(t *testing.T) {
+	t.Parallel()
+	e, _ := askedFleet(t)
+	lacks := []placement.Thing{placement.ProgramThing.Named("codex")}
+	e.lacks.latest.Store(&seatLacks{lacks: lacks})
+	if fleet, err := e.fleetSight(t.Context()); err != nil || !slices.Equal(fleet.self.Lacks, lacks) {
+		t.Errorf("it finds itself without %v (%v), want %v", fleet.self.Lacks, err, lacks)
+	}
+}
+
 // A REMOVAL IS REFUSED AS IT IS ASKED WHERE THE OTHERS COULD NOT GO ON: the broker needs two servers at least and more than half of them
 // running, and somebody has to be left who sees to it. WHAT ONLY THE NODE DOES OR HAS IS NAMED, and is given up by its own word alone, which
 // is kept only where there is something to give up, beside what was given up before. Those that are to go before it count as gone, and one that
@@ -589,7 +605,7 @@ func TestWhatComesNextForANodeThatComesBack(t *testing.T) {
 // nothing could finish or undo, or past the other one; go past one without naming it, or naming only some of it; keep one that there isn't, or
 // forget one that was given up before; refuse one that is down, or can't run its engine, for what it did, or say that it runs; know a role only of
 // one that takes work; let one go by whose copies another goes, or keep one for its own sake; leave a warning out; name an agent that another node may run, that none may or that goes with another one, or none that the
-// node's labels alone take; not know one that only a clock tells of; say nothing of what one had read whose row can't be read, or say that
+// node's labels alone take, or by its placement alone or whatever a machine is without; name one as refused that another node is signed in for, or that none is and that waits for no node, or none that this one is signed in for or that waits for it; not know one that only a clock tells of; say nothing of what one had read whose row can't be read, or say that
 // nobody knows where the row was read before; say that nobody sees to it where one may that was drained, is to go itself, or doesn't say what it
 // does, or keep that quiet for one whose engine doesn't run.
 func TestWhatRemovingANodeComesTo(t *testing.T) {
@@ -604,8 +620,9 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		steps = "Its own records are kept there alone, and can't be shown any more once it is gone: what its agents' turns did step by step, what " +
 			"people did through it, when its schedules ran, and earlier versions of the company's settings that were saved there. What the turns " +
 			"cost and what they changed stays. A backup made on it before keeps them."
-		alone  = "One node would be left to keep the company's data, and it takes two at least: add another one first."
-		gitlet = `No other node that takes work has the role "gitlet"`
+		alone   = "One node would be left to keep the company's data, and it takes two at least: add another one first."
+		refused = "No other node that takes work is signed in for writer: sign one in first, or the turns it takes without this one are refused."
+		gitlet  = `No other node that takes work has the role "gitlet"`
 	)
 	onlyIt := map[string]map[string]string{goes: {"gpu": "yes", "zone": "eu"}, "node-a": {"zone": "eu"}, "node-b": {"gpu": "no"}}
 	agents := []placement.Seat{
@@ -615,6 +632,12 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		{Handle: "labelled", Placement: placement.SeatPlacement{Labels: map[string]string{"gpu": "yes"}}},
 		{Handle: "nowhere", Placement: placement.SeatPlacement{Node: "node-x"}},
 		{Handle: "zoned", Placement: placement.SeatPlacement{Labels: map[string]string{"zone": "eu"}}}}
+	// One of whose agents writes code, and another uses a tool and a sign-in, which it can do without.
+	codex := []placement.Thing{placement.ProgramThing.Named("codex"), placement.ProgramThing.Named("npx"), placement.SignInThing.Named("plan")}
+	withoutCodex := map[string][]placement.Thing{"node-a": codex, "node-b": codex, "node-d": codex}
+	writes := workSignedBy(codex[2])
+	writes.Tools = codex[1:2]
+	coders := []placement.Seat{{Handle: "coder", Needs: workIn(codex[0])}, {Handle: "writer", Needs: writes}}
 	var many []placement.Seat
 	for i := range boundNamed + 2 {
 		many = append(many, placement.Seat{Handle: fmt.Sprintf("agent%d", i+1), Placement: placement.SeatPlacement{Node: goes}})
@@ -643,6 +666,7 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		gives  []coord.RemovalLoss
 		gave   string // the roles that were given up before
 		seats  []placement.Seat
+		lastOn []string // the agents that were on it last
 		copies int
 		bytes  uint64
 		down   bool
@@ -664,15 +688,31 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		"one whose copy goes already": {fleet: seenFleet{data: four, streams: []jetstream.FleetStream{goesFrom(goes, "node-b", keptOn("A", 10, goes))}}, copies: 1, bytes: 10,
 			warns: []string{steps}},
 		"one that agents are bound to": {fleet: seenFleet{data: four, labels: onlyIt}, seats: agents, warns: []string{
-			"No other node that takes work may run bound and labelled: give them another placement first, or they stop with this one.", steps}},
+			"No other node that takes work can run bound and labelled: give them another placement first, or another node what they need, " +
+				"or they stop with this one.", steps}},
 		"the same, after the other they may run on": {fleet: seenFleet{data: append(four, "node-e"), labels: onlyIt}, seats: agents,
-			all: []coord.NodeRemoval{record("node-a", coord.RemovalMoves)}, warns: []string{"No other node that takes work may run bound, labelled " +
-				"and zoned: give them another placement first, or they stop with this one.", steps}},
+			all: []coord.NodeRemoval{record("node-a", coord.RemovalMoves)}, warns: []string{"No other node that takes work can run bound, labelled " +
+				"and zoned: give them another placement first, or another node what they need, or they stop with this one.", steps}},
 		"the same, once it is down": {fleet: seenFleet{data: four, labels: onlyIt, stopped: []string{goes}}, seats: agents, down: true, warns: []string{
-			"No other node that takes work may run bound: give it another placement first, or it stops with this one.", steps}},
-		"one that more agents are bound to than are named": {fleet: seenFleet{data: four}, seats: many, warns: []string{"No other node that takes work may run " +
+			"No other node that takes work can run bound: give it another placement first, or another node what it needs, or it stops " +
+				"with this one.", steps}},
+		"one whose machine alone has what its agents need": {fleet: seenFleet{data: four, without: withoutCodex}, seats: coders, warns: []string{
+			"No other node that takes work can run coder: give it another placement first, or another node what it needs, or it stops " +
+				"with this one.", refused, steps}},
+		"the same, where none has it": {fleet: seenFleet{data: four, without: map[string][]placement.Thing{"node-a": codex, "node-b": codex, "node-d": codex, goes: codex}},
+			seats: coders, lastOn: []string{"writer"}, warns: []string{steps}},
+		"one that is down, which an agent waits for": {fleet: seenFleet{data: four, without: withoutCodex, stopped: []string{goes}}, seats: coders,
+			lastOn: []string{"writer"}, down: true, warns: []string{refused, steps}},
+		"the same, where it was on another": {fleet: seenFleet{data: four, without: withoutCodex, stopped: []string{goes}}, seats: coders,
+			down: true, warns: []string{steps}},
+		"the same, where another is signed in": {fleet: seenFleet{data: four, without: map[string][]placement.Thing{"node-a": codex, "node-b": codex},
+			stopped: []string{goes}}, seats: coders, lastOn: []string{"writer"}, down: true, warns: []string{steps}},
+		"the same, of the one that is asked": {node: "node-a", fleet: seenFleet{data: four, without: map[string][]placement.Thing{"node-a": codex, "node-b": codex, goes: codex,
+			"node-d": codex}}, seats: coders, warns: []string{steps}},
+		"one that more agents are bound to than are named": {fleet: seenFleet{data: four}, seats: many, warns: []string{"No other node that takes work can run " +
 			"agent1, agent2, agent3, agent4, agent5, agent6, agent7, agent8, agent9, agent10, agent11, agent12, agent13, agent14, agent15, agent16, " +
-			"agent17, agent18, agent19, agent20 and 2 more: give them another placement first, or they stop with this one.", steps}},
+			"agent17, agent18, agent19, agent20 and 2 more: give them another placement first, or another node what they need, or they " +
+			"stop with this one.", steps}},
 		"one of two":                 {fleet: seenFleet{data: []string{"node-a", goes}}, whys: []string{alone}},
 		"one of two, whatever goes":  {fleet: seenFleet{data: []string{"node-a", goes}}, gives: coord.RemovalLosses, whys: []string{alone}},
 		"one of three after another": {all: []coord.NodeRemoval{record("node-b", coord.RemovalMoves)}, whys: []string{alone}},
@@ -827,8 +867,12 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 				node = tc.node
 			}
 			ask := NodeRemovalAsk{Node: node, WithoutRoles: slices.Contains(tc.gives, coord.LosesRoles), WithoutCopies: slices.Contains(tc.gives, coord.LosesCopies)}
-			said, is, err := tc.fleet.sight().of(node, nil).judged(tc.all, coord.NodeRemoval{Node: node, Step: coord.RemovalMoves, WithoutRoles: tc.gave}, ask,
-				tc.seats, time.Now())
+			seen := tc.fleet.sight().of(node, nil)
+			seen.lastOn = map[string]bool{}
+			for _, agent := range tc.lastOn {
+				seen.lastOn[agent] = true
+			}
+			said, is, err := seen.judged(tc.all, coord.NodeRemoval{Node: node, Step: coord.RemovalMoves, WithoutRoles: tc.gave}, ask, tc.seats, time.Now())
 			if tc.whys != nil {
 				tc.err = &RemovalRefused{Node: node, Whys: tc.whys, Unless: tc.unless}
 			}

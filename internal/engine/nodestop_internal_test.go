@@ -376,17 +376,21 @@ func TestANodeGoesWithoutTheRolesThatItsRemovalGivesUp(t *testing.T) {
 	}
 }
 
-// WHERE AN AGENT MAY RUN IS READ OF THE NODES THAT TAKE WORK, by the company's placement of it, and
-// apart from whether one of them would start it now.
+// WHERE AN AGENT MAY RUN ONCE THIS NODE IS GONE IS READ OF THE NODES THAT TAKE WORK, by the company's
+// placement of it and by what its work needs, and apart from whether one of them would start it now. One
+// whose model is signed in on none of them goes nowhere, since it waits for this one, unless that is removed.
 //
-// Mutation: count this node, or one that drains; leave out one that takes no agents now, or say
-// that it would start one.
+// Mutations, each red: count this node, or one that drains; leave out one that takes no agents now, or say
+// that it would start one; go by the placement alone; let one go that waits for this node, or keep it for
+// one that somebody removed.
 func TestWhereElseAnAgentMayRun(t *testing.T) {
 	t.Parallel()
 	drained := isAway("node-d", coord.AwayDrained)
 	drained.Reason = coord.AwayDrain
-	e := besideNodeA(t, nil, []placement.NodeProfile{{ID: "node-b"}, {ID: "node-c", Closed: true}, {ID: "node-d"}}, drained)
-	e.epoch.current.Store(companyFor(t, `
+	codex, here, nowhere := placement.ProgramThing.Named("codex"), placement.SignInThing.Named("here"), placement.SignInThing.Named("nowhere")
+	e := besideNodeA(t, nil, []placement.NodeProfile{{ID: "node-b", Lacks: []placement.Thing{codex, here, nowhere}},
+		{ID: "node-c", Closed: true, Lacks: []placement.Thing{here, nowhere}}, {ID: "node-d"}}, drained)
+	company := companyFor(t, `
 name: Acme
 roles:
   - {name: CEO, handle: ceo}
@@ -394,11 +398,26 @@ roles:
   - {name: There, handle: there, placement: {node: node-b}}
   - {name: Shut, handle: shut, placement: {node: node-c}}
   - {name: Drained, handle: drained, placement: {node: node-d}}
-`))
-	want := map[string]bool{"ceo": true, "there": true, "shut": false}
-	if got, err := e.seatsElsewhere(t.Context()); err != nil || !maps.Equal(got, want) {
-		t.Errorf("another node may run, and would start: %v (%v), want %v", got, err, want)
+  - {name: Coder, handle: coder}
+  - {name: Signed in here, handle: signed}
+  - {name: Signed in nowhere, handle: unsigned}
+`)
+	company.needs = map[string]placement.Needs{"coder": workIn(codex), "signed": workSignedBy(here),
+		"unsigned": workSignedBy(nowhere)}
+	e.epoch.current.Store(company)
+	e.lacks.latest.Store(&seatLacks{of: company, lacks: []placement.Thing{nowhere}})
+	elsewhere := func(when string, want map[string]bool) {
+		t.Helper()
+		if got, err := e.seatsElsewhere(t.Context()); err != nil || !maps.Equal(got, want) {
+			t.Errorf("%s, another node may run, and would start: %v (%v), want %v", when, got, err, want)
+		}
 	}
+	elsewhere("as node-a stops", map[string]bool{"ceo": true, "there": true, "shut": false, "coder": false})
+	e.hearsRemoved([]coord.NodeRemoval{{Node: "node-a", Step: coord.RemovalStops}})
+	elsewhere("as it is removed", map[string]bool{"ceo": true, "there": true, "shut": false, "coder": false, "signed": true,
+		"unsigned": true})
+	e.hearsRemoved([]coord.NodeRemoval{{Node: "node-a", Step: coord.RemovalReturns}})
+	elsewhere("as somebody has it back", map[string]bool{"ceo": true, "there": true, "shut": false, "coder": false})
 }
 
 // A FLEET THAT CAN'T BE READ IS NO FLEET WITHOUT NODES: a stop is neither refused for want of
