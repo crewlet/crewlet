@@ -475,6 +475,7 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 	usual := func(look string) string {
 		return `<w:style w:type="paragraph" w:default="1" w:styleId="usual">` + look + `</w:style>`
 	}
+	usualTable := strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1)
 	as := func(kind, name string) string { return `<w:` + kind + `Style w:val="` + name + `"/>` }
 	word := func(look string) string {
 		return `<w:r>` + of("r", look+`<w:color w:val="INK"/>`) + `<w:t>SECRET</w:t></w:r>`
@@ -562,8 +563,10 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one between its cells":                    {cell(as("tbl", "between cells"), "", in("", word(""))), "", page},
 		"one that Word takes for empty":            {cell(as("tbl", "TableNormal"), "", in("", word(""))), "", page},
 		"one that is for paragraphs":               {cell(as("tbl", "P"), "", in("", word(""))), "", page},
-		"one of all tables":                        {cell("", "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
-		"and of one that is not there":             {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
+		"a usual one, and a table without":         {cell("", "", in("", word(""))), usualTable, page},
+		"and a table whose style is not there":     {cell(as("tbl", "nobody"), "", in("", word(""))), usualTable, page},
+		"and a table that names it":                {cell(as("tbl", "all"), "", in("", word(""))), usualTable, unknown},
+		"one of paragraphs, and such a table":      {cell("", "", in(as("p", "plain"), word(""))), usual(of("p", dark)), page},
 		"a run around a word with a guide":         {in("", guided(dark, "")), "", unknown},
 		"one that is as white as the page":         {in("", guided(strings.Replace(dark, fill, page, 1), "")), "", page},
 		"one whose color is left to the program":   {in("", guided(none, "")), "", page},

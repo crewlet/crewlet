@@ -20,8 +20,7 @@ type officeText struct {
 	uses *officeUses // of the part
 
 	// Of a letter:
-	styles map[string]*wordStyle // by their names
-	usual  map[string]*wordStyle // by their kinds, for what names none
+	styles map[string]*wordStyle // by their names, and the usual one of paragraphs by none
 	first  officeLook            // of all its paragraphs, whatever their styles say besides
 	wordParagraph
 	lists    map[string]*wordList
@@ -60,8 +59,7 @@ const farAway = 16_838
 
 // showWord writes what stands in a letter.
 func (o *officeFile) showWord(s *sheet) (whole string) {
-	w := &officeText{sheet: s, o: o, styles: map[string]*wordStyle{}, usual: map[string]*wordStyle{},
-		lists: map[string]*wordList{}, notes: map[string]int{}}
+	w := &officeText{sheet: s, o: o, styles: map[string]*wordStyle{}, lists: map[string]*wordList{}, notes: map[string]int{}}
 	page := officeLook{behind: &white}
 	w.readSettings(o.uses.first("settings"))
 	w.readStyles(o.uses.first("styles"))
@@ -475,17 +473,16 @@ type wordStyle struct {
 	look *officeLook // and all of it
 }
 
-// style is the look of a kind that a letter names, or the usual one of that kind where it names none,
-// or one that is not there (sections 17.3.1.27 and 17.4.62 of the format).
+// style is the look of a kind that a letter names. A paragraph that names none, or one that is not there,
+// has the usual one (section 17.7.4.17 of the format, and GetCurrentParaStyleName in LibreOffice's
+// DomainMapper_Impl.cxx). A table then has none at all (section 17.4.62).
 func (w *officeText) style(kind, name string) officeLook {
-	s := w.styles[name]
-	if s == nil || s.kind != kind {
-		s = w.usual[kind]
+	for _, name := range []string{name, ""} {
+		if s := w.styles[name]; s != nil && s.kind == kind {
+			return *s.look
+		}
 	}
-	if s == nil {
-		return officeLook{}
-	}
-	return *s.look
+	return officeLook{}
 }
 
 // Word passes over what the styles with these names say (its notes on section 17.7.4.17 of the format).
@@ -517,8 +514,8 @@ func (w *officeText) readStyles(part string) {
 					w.styles[name] = now
 				}
 				// What Word does with one that is usual for letters, and has another name than its own, no source says.
-				if e.has("default") && now.kind != "character" {
-					w.usual[now.kind] = now
+				if e.has("default") && now.kind == "paragraph" {
+					w.styles[""] = now
 				}
 				now = nil
 			case e.name == "w:basedOn" && now != nil:
@@ -545,20 +542,18 @@ func (w *officeText) readStyles(part string) {
 		}
 		x.each(look)
 	})
-	for _, styles := range []map[string]*wordStyle{w.styles, w.usual} {
-		for _, s := range styles { // so that no paragraph has to go through what its style is based on
-			look := s.own
-			for on, n := s, 0; on.base != "" && n < maxOfficeStyles && w.r.seek(on.base); n++ {
-				if on = w.styles[on.base]; on == nil || on.kind != s.kind {
-					break
-				}
-				if on.own != (officeLook{}) {
-					look = on.own.with(look)
-				}
+	for _, s := range w.styles { // so that no paragraph has to go through what its style is based on
+		look := s.own
+		for on, n := s, 0; on.base != "" && n < maxOfficeStyles && w.r.seek(on.base); n++ {
+			if on = w.styles[on.base]; on == nil || on.kind != s.kind {
+				break
 			}
-			if look != s.own {
-				s.look = new(look)
+			if on.own != (officeLook{}) {
+				look = on.own.with(look)
 			}
+		}
+		if look != s.own {
+			s.look = new(look)
 		}
 	}
 }
