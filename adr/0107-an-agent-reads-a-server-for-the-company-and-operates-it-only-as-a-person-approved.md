@@ -87,8 +87,9 @@ written: it keeps the server, an operate command's reason and how the call
 ended, and no digest, which would confirm a guess (`internal/kept`). A session
 read back is shown so too, while the harness's own file keeps the call for the
 run that goes on from it. Two texts are no record of a call and hold it: the
-decision `ask_to_operate` puts on a work item, which quotes the command to the
-person who decides it there, and what an agent writes of one in its own words.
+decision `ask_to_operate` puts on a work item, which quotes the command and its
+standard input whole to whoever reads the item, and what an agent writes of one
+in its own words.
 
 **Two others read it.** Whoever may answer a held call reads it whole while it
 waits, with what its delegates wrote of it; the question itself, which is
