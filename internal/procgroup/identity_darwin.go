@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -45,6 +46,16 @@ func processOf(kinfo *unix.KinfoProc) Process {
 		Program: unix.ByteSliceToString(kinfo.Proc.P_comm[:]),
 	}
 }
+
+// bootID is this boot's identifier, which the kernel draws as it starts, read
+// once. NOT kern.boottime, which moves when the clock is stepped.
+var bootID = sync.OnceValues(func() (string, error) {
+	id, err := unix.Sysctl("kern.bootsessionuuid")
+	if err != nil {
+		return "", fmt.Errorf("reading the kernel's boot session: %w", err)
+	}
+	return id, nil
+})
 
 // groupLiving reports whether any member of process group pgid can still run,
 // reading the group's members through sysctl kern.proc.pgrp.
