@@ -134,6 +134,11 @@ type rig struct {
 	// each takes ([fact.refusesEach]).
 	refusal string
 	barred  map[string]map[string]any
+	// configured is where the document a run's harness is configured by is in its box, for one that logs
+	// each setting it drops, and older each of that document's only an older supported release takes
+	// ([fact.takesItsSettings]).
+	configured func(executor.Paths) string
+	older      []string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -365,7 +370,9 @@ var rigs = map[string]rig{
 		handsUnseen: true,
 		leavesAgent: &handing{tool: "subagent", brief: "prompt", args: map[string]any{"description": leftName,
 			"agent": "general", "background": true}},
-		edge: &edge{},
+		edge:       &edge{},
+		configured: executor.Paths.OpenCodeConfig,
+		older:      []string{"$.experimental.automations"}, // 2.3.2's
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",
