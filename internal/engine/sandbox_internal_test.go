@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -1215,7 +1216,7 @@ func TestTheEnginesCoordinatorCountsOnlyTheRunsOwnFailures(t *testing.T) {
 		"whose words it has, asked past its deadline": {err: wordsUnread(sandbox.PendingRun{AgentHandle: "swe"},
 			context.DeadlineExceeded), nodes: true},
 		"whose words it has, under a key that is gone": {err: wordsUnread(sandbox.PendingRun{AgentHandle: "swe"},
-			errEmailKeyDeleted), nodes: true},
+			emaildomain.ErrKeyDeleted), nodes: true},
 		"the run's own": {err: errors.New("the turn could not be re-entered")},
 	} {
 		t.Run(name, func(t *testing.T) {

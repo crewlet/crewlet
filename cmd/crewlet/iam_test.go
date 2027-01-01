@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -1169,6 +1172,73 @@ func TestAnIamWriteTheNodeNeverAnsweredNamesTheOperationItWasSentUnder(t *testin
 		if err == nil || strings.Contains(err.Error(), "-op-id") || last() != "" {
 			t.Errorf("an unanswered iam %s reads %v under the key %q, want no "+
 				"key and no retry under one", args[0], err, last())
+		}
+	}
+}
+
+// A TOKEN OR A LINK THE NODE MAY HAVE MADE IS NOT JUST ASKED FOR AGAIN.
+//
+// No key names either, so running it again makes another one, and the command
+// says what becomes of the first: a token may be listed beside the new one and
+// is revoked, and a link is replaced. So it says for whomever the token is, and
+// whatever kept the answer away: a busy node, a connection that ended, or a
+// proxy that answered in the node's place. Mutation: hand the error of a mint on
+// as it is, in [iamClient.unanswered] or [selfMint.mint], or take a proxy's
+// answer to your own for the node's refusal.
+func TestATokenOrALinkTheNodeMayHaveMadeIsNotJustAskedForAgain(t *testing.T) {
+	t.Parallel()
+	ofToken := []string{"whether the token was created is unknown: run it again", "revoke the older one"}
+	ofLink := []string{"whether the link was issued is unknown: run it again", "the new link replaces the old one"}
+	for name, answer := range map[string]http.HandlerFunc{
+		"a busy node":            func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		"a connection that ends": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
+		"a proxy": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "upstream request timeout", http.StatusGatewayTimeout)
+		},
+	} {
+		signsIn := newSelfNode(t).server.Config.Handler
+		node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/auth/") {
+				signsIn.ServeHTTP(w, r)
+				return
+			}
+			_, _ = io.Copy(io.Discard, r.Body)
+			answer(w, r)
+		}))
+		t.Cleanup(node.Close)
+		bearer := func(sub, path string) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := (&iamClient{base: node.URL, http: httpxtest.Pool(t), write: keyedWrite{gesture: sub}}).post(ctx, path, nil)
+				return err
+			}
+		}
+		for write, tc := range map[string]struct {
+			calls int32 // how many it makes of the node, the write last
+			run   func(context.Context) error
+			says  []string
+		}{
+			"token -person":  {1, bearer("token", "/iam/credentials"), ofToken},
+			"reset-password": {1, bearer("reset-password", "/iam/people/p-1/password-reset"), ofLink},
+			"token -login": {2, func(ctx context.Context) error {
+				_, err := selfMint{base: node.URL, origin: "https://crewlet.example.com", login: "jane.doe",
+					password: "a long pass phrase", http: httpxtest.Pool(t)}.mint(ctx, io.Discard)
+				return err
+			}, ofToken},
+		} {
+			ctx := t.Context()
+			if name == "a busy node" {
+				ctx = overOnceSent(ctx, tc.calls)
+			}
+			err := tc.run(ctx)
+			if err == nil || strings.Contains(err.Error(), "-op-id") {
+				t.Errorf("%s, %s: %v, want no answer and no retry under a key", write, name, err)
+				continue
+			}
+			for _, want := range tc.says {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%s, %s: %v\nwant %q", write, name, err, want)
+				}
+			}
 		}
 	}
 }

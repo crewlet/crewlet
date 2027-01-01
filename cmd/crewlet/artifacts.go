@@ -1250,9 +1250,9 @@ func (c *nodeClient) sendRaw(ctx context.Context, method, target string, header 
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := callNode(c.http, c.base, req, "")
 	if err != nil {
-		return noAnswer{fmt.Errorf("reach the node at %s: %w", c.base, err)}
+		return noAnswer{err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxNodeResponseBytes))

@@ -1688,11 +1688,15 @@ func bootNodeWith(t *testing.T, b *config.Bootstrap, cfg *config.Company,
 	adjust func(*Backends)) (*Engine, *Backends) {
 
 	t.Helper()
+	keepsStandIns(b)
 	back, err := OpenBackends(t.Context(), b, nil)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
 	t.Cleanup(func() { back.Close(context.Background()) })
+	if !clusteredStream(b) {
+		standInsLeave(t, back.Coord)
+	}
 	adjust(back)
 	e, err := New(t.Context(), Options{Bootstrap: b, Company: cfg, Backends: back})
 	if err != nil {

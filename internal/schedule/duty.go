@@ -82,11 +82,11 @@ type HoldFunc func(ctx context.Context) (release func(), held bool, err error)
 // epoch counter a zombie from the released tenure still fences with.
 func HoldNamedDuty(backend coord.Backend, duty, owner, nodeID string, ttl time.Duration) HoldFunc {
 	if backend == nil {
-		// No coordination store is the single-node case, which always
+		// No coordination store: an engine that a case builds, which always
 		// holds every duty. Nil rather than a function that always says
 		// yes, for the reason [ClaimNamedDuty] gives: a caller logs
 		// whether it is a fleet singleton, and a wrapper that always
-		// agreed would make a lone node report itself as one.
+		// agreed would have this one report itself as one.
 		return nil
 	}
 	resource := coord.WorkerResource(duty)
@@ -131,11 +131,11 @@ func HoldNamedDuty(backend coord.Backend, duty, owner, nodeID string, ttl time.D
 // disagree about what a duty record means.
 func ClaimNamedDuty(backend coord.Backend, duty, owner, nodeID string, ttl time.Duration) DutyFunc {
 	if backend == nil {
-		// No coordination store is the single-node case, which always holds
-		// the duty. Returning nil rather than a function that always says
-		// yes keeps [Options.Duty] honest: the scheduler logs whether it is
-		// a fleet singleton, and a wrapper that always returns true would
-		// make a single node report itself as one.
+		// No coordination store: an engine that a case builds, which always
+		// holds the duty. Returning nil rather than a function that always
+		// says yes keeps [Options.Duty] honest: the scheduler logs whether it
+		// is a fleet singleton, and a wrapper that always returns true would
+		// have this one report itself as one.
 		return nil
 	}
 	resource := coord.WorkerResource(duty)

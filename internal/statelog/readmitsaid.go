@@ -20,8 +20,8 @@ type readmission struct {
 	past *ReadmissionRefusal // what the flag goes past, nil where it takes none
 }
 
-// EvictedPeers is every other evicted node that an answer may send to, whose readmission [ReanchorInputs.Readmits] is to judge: those of
-// the register, and those that only records of the log show to hold what this reanchor makes void.
+// EvictedPeers is every other evicted node that an answer may send to: those of the register, and those that only records of the log
+// show to hold what this reanchor makes void.
 func (in ReanchorInputs) EvictedPeers() (nodes []string) {
 	for _, row := range in.Others {
 		if row.Evicted {
@@ -62,6 +62,28 @@ func (in ReanchorInputs) readmits(node string) readmission {
 		r.verb += ", whose answer says whether that takes `-force`"
 	}
 	return r
+}
+
+// Readmitted is the nodes whose readmission an answer from these facts can name, which [ReanchorInputs.Readmits] judges: every evicted
+// peer it may send to, and this one where it's evicted or NOBODY CAN PLACE AN EVICTION of it (Unplaced), of which its rows may say nothing.
+func (in ReanchorInputs) Readmitted(evicted bool) (nodes []string) {
+	if evicted || slices.Contains(in.Unplaced, in.Node) {
+		nodes = append(nodes, in.Node)
+	}
+	return append(nodes, in.EvictedPeers()...)
+}
+
+// afterwards is how this node is readmitted where it took the snapshot of a node that counts. WHAT REFUSES IT BEFORE, with the flag or
+// without, is that the log left or lost the generation of the rows it has, or that they are behind a trim: that snapshot ends each of
+// them, on every log. So the command is the one that is taken before it too, and says what it has the flag for.
+func (back readmission) afterwards() string {
+	switch {
+	case back.refuse != "":
+		return fmt.Sprintf("This node is readmitted there then (%s), and not before: %s", back.verb, back.refuse)
+	case back.forced:
+		return fmt.Sprintf("This node is readmitted there then (%s, which needs the flag only until this node has that snapshot)", back.verb)
+	}
+	return fmt.Sprintf("This node is readmitted there then (%s)", back.verb)
 }
 
 // cannot is what is left for a node whose readmission is refused with the flag too, "" for one that can be readmitted.

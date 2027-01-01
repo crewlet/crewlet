@@ -22,7 +22,6 @@ func TestTierAWarnsAboutWhatItCannotRefuse(t *testing.T) {
 	}{
 		"a declined fsync names its window": {
 			func(b *config.Bootstrap) {
-				b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 				b.Stream.Replicas = 3
 				b.Stream.Sync = "30s"
 				b.Stream.StoreDir = "/var/lib/crewlet/stream"
@@ -38,7 +37,6 @@ func TestTierAWarnsAboutWhatItCannotRefuse(t *testing.T) {
 		// — the count they wrote is not the count the rules used.
 		"this node's own route in its peer list is not counted": {
 			func(b *config.Bootstrap) {
-				b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 				b.Stream.Replicas = 3
 				b.Stream.StoreDir = "/var/lib/crewlet/stream"
 				b.Stream.Cluster = config.StreamCluster{
@@ -51,7 +49,6 @@ func TestTierAWarnsAboutWhatItCannotRefuse(t *testing.T) {
 		},
 		"a member listed twice is counted once": {
 			func(b *config.Bootstrap) {
-				b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 				b.Stream.Replicas = 3
 				b.Stream.StoreDir = "/var/lib/crewlet/stream"
 				b.Stream.Cluster = config.StreamCluster{
@@ -165,7 +162,6 @@ func TestAPeerListOfOtherMembersWarnsAboutNothing(t *testing.T) {
 	b := config.RunnableBootstrap()
 	b.Stream.StoreDir = "/var/lib/crewlet/stream"
 	b.Retention.BackupOwner = "platform-oncall"
-	b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 	b.Stream.Replicas = 3
 	// DECLARED, as a fleet node's roles are: a member of a fleet that left
 	// them to the every-role default is warned about that, which is not
@@ -534,16 +530,11 @@ func TestEveryNodeNeedsAStreamThatSurvivesARestart(t *testing.T) {
 			// AND TIER A'S OWN, over the whole document.
 			b := config.RunnableBootstrap()
 			b.Stream = tc.stream
-			if tc.stream.Type == config.StreamNATS {
-				// A fleet's broker needs the fleet's coordination.
-				b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
-			}
 			if tc.stream.Leaf.Joins() {
 				// A LEAF IS A NODE WITHOUT `data`, so it keeps a scratch
 				// store and runs nothing a node without data may not.
 				b.Node.Roles = []string{"seats"}
 				b.Store.Scratch = true
-				b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 			}
 			validated := b.Validate()
 			if tc.accept {
@@ -667,7 +658,6 @@ func TestTierWarningsSayWhatTheTwoTiersDoTogether(t *testing.T) {
 		c.Providers.Sandbox = &config.SandboxProvider{DefaultRunIn: config.PlacementContainer}
 	}
 	fleet := func(b *config.Bootstrap) {
-		b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 		b.Stream.StoreDir = "/var/lib/crewlet/stream"
 		b.Stream.Replicas = 3
 		b.Stream.Cluster = config.StreamCluster{Name: "acme", Port: 6222,

@@ -107,11 +107,6 @@ func TestAnExternalStreamRefusesTheEmbeddedClusterBlock(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b := config.RunnableBootstrap()
-			// An external stream is a fleet, so its coordination has to be
-			// the fleet's. Left at the default it is refused for THAT,
-			// which is an ErrConflict this case would otherwise pass on
-			// without the block ever having been looked at.
-			b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 			b.Stream = config.Stream{
 				Type:        config.StreamNATS,
 				URL:         "nats://broker.example.com:4222",
@@ -156,7 +151,6 @@ func TestAnExternalStreamRefusesTheEmbeddedClusterBlock(t *testing.T) {
 func TestAnExternalStreamIsNotJudgedByTheClusterBlocksPeerCount(t *testing.T) {
 	t.Parallel()
 	b := config.RunnableBootstrap()
-	b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 	b.Stream = config.Stream{
 		Type:        config.StreamNATS,
 		URL:         "nats://broker.example.com:4222",
@@ -191,7 +185,6 @@ func TestAnEmbeddedStreamStillTakesTheClusterBlock(t *testing.T) {
 func fleetBootstrap(t *testing.T) config.Bootstrap {
 	t.Helper()
 	b := config.RunnableBootstrap()
-	b.Coordination = config.Coordination{Type: config.CoordinationEmbeddedKV}
 	b.Stream = config.Stream{
 		Replicas: 3, StoreDir: t.TempDir(),
 		Cluster: config.StreamCluster{

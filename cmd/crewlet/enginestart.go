@@ -275,9 +275,7 @@ func (s *engineStart) anothers() bool {
 	if s.kept {
 		return false
 	}
-	release, err := s.node.Keep()
-	if err == nil {
-		release()
-	}
+	kept, err := s.node.Keep()
+	kept.Release()
 	return errors.Is(err, nodestart.ErrKept)
 }

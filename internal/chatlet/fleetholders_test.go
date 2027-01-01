@@ -3,6 +3,7 @@ package chatlet_test
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand"
@@ -243,6 +244,7 @@ func (w *fleetWorld) tellsWhoHolds(r *rand.Rand) (asked, held bool) {
 		ask = append(ask, n)
 		unflagged := statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt)}
 		w.sees(&in)
+		w.toldBeforehand(n, in)
 		if _, refused := statelog.PermitReanchor(in, unflagged); refused != nil {
 			w.flagsAreNamed(n, in, refused)
 			w.choiceLeadsOn(n, refused)
@@ -416,6 +418,59 @@ func (w *fleetWorld) flagsAreNamed(n *fleetNode, in statelog.ReanchorInputs, ref
 					room.name, room.seq, said)
 			}
 		}
+	}
+}
+
+// forcing is what n's operator is told that the force flag goes past, nil where it's asked for nothing or doesn't help.
+func (n *fleetNode) forcing(in statelog.ReanchorInputs) error {
+	forcing, _ := in.Asked()
+	return forcing
+}
+
+// toldBeforehand fails where n's operator isn't told beforehand of a node that the reanchor these facts lead to goes past, WHATEVER IS
+// ASKED, or isn't told what the verb says to them: what they're asked for the force flag over, or that no flag helps.
+func (w *fleetWorld) toldBeforehand(n *fleetNode, in statelog.ReanchorInputs) {
+	w.t.Helper()
+	forcing, barred := in.Asked()
+	unforced, asked := statelog.PermitReanchor(in, fleetGuard(in, false))
+	plan, forced := statelog.PermitReanchor(in, fleetGuard(in, true))
+	said := fmt.Sprint(forcing, barred, in.Discarding())
+	past := slices.Concat(plan.Unread, unforced.Unread)
+	for _, given := range slices.Concat(plan.GivenUp, unforced.GivenUp) {
+		past = append(past, given.Node)
+	}
+	for _, node := range past {
+		if !regexp.MustCompile(`\b` + node + `\b`).MatchString(said) {
+			w.fails("the reanchor takes %s past %s, and its operator isn't told of that one: %s", n.id, node, said)
+		}
+	}
+	switch {
+	case asked == nil:
+		if forcing != nil || barred != nil {
+			w.fails("%s goes on without the force flag, and its operator is told %v and %v", n.id, forcing, barred)
+		}
+	case forced != nil:
+		stopped := in
+		stopped.Running = nil // what is left once every node is stopped that the flag won't go past
+		_, still := statelog.PermitReanchor(stopped, fleetGuard(in, true))
+		if still == nil || forced.Error() == asked.Error() { // the flag changes nothing of what the verb says now
+			still = asked
+		}
+		if said, _ := statelog.Tell(still); forcing != nil || barred == nil || !strings.Contains(barred.Error(), said) {
+			w.fails("no flag takes %s on (%v), and its operator is told %v and %v", n.id, still, forcing, barred)
+		}
+	case barred != nil || forcing == nil || forcing.Error() != asked.Error():
+		w.fails("%s is asked for the force flag over %v, and its operator is told %v and %v", n.id, asked, forcing, barred)
+	}
+}
+
+// doesAsShown fails where the verb refuses, over err, the very command that its status printed for n: it names the force flag, and the
+// status asked for none, nor sent n's operator to readmit it first.
+func (w *fleetWorld) doesAsShown(n *fleetNode, in statelog.ReanchorInputs, err error) {
+	w.t.Helper()
+	forcing, barred := in.Asked()
+	if forcing == nil && barred == nil && in.OutFirst() == "" && errors.Is(err, statelog.ErrReanchorRefused) && strings.Contains(err.Error(), "force flag") {
+		w.fails("%s is told to go on without the force flag, and that is refused: %v", n.id, err)
 	}
 }
 
@@ -1888,7 +1943,7 @@ func TestNoFlagGoesPastWhatTheQuestionDoesNotName(t *testing.T) {
 }
 
 // ALL THAT GOES IS NAMED, not the last record of it: a's rows alone hold six records in a row that the log lost, and b's database
-// is replaced. Both answers say six, that many rooms are gone once b goes on, and the status says to stop a before the flag.
+// is replaced. Both answers say six, and that many rooms are gone once b goes on. The flag goes past a, which runs: each way loses something.
 //
 // Mutations: name the last record alone; send to the flag while a runs and holds more than is named.
 func TestAChoiceNamesAllThatGoes(t *testing.T) {

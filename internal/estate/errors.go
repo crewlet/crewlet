@@ -364,6 +364,8 @@ var sentinels = []sentinel{
 	{"book.ErrNoFilter", book.ErrNoFilter},
 	{"emaildomain.ErrConflict", emaildomain.ErrConflict},
 	{"emaildomain.ErrInvalid", emaildomain.ErrInvalid},
+	{"emaildomain.ErrKeyDeleted", emaildomain.ErrKeyDeleted},
+	{"emaildomain.ErrNoKeys", emaildomain.ErrNoKeys},
 	{"emaildomain.ErrUnreadable", emaildomain.ErrUnreadable},
 	{"emaildomain.ErrUnsure", emaildomain.ErrUnsure},
 	{"emaildomain.ErrUploadStale", emaildomain.ErrUploadStale},

@@ -37,7 +37,16 @@ func TestADutyIsNotTakenBackAsTheNodeStops(t *testing.T) {
 	} {
 		t.Run(duty, func(t *testing.T) {
 			t.Parallel()
-			e := newSandboxNode(t, parseCompany(t, companyWithoutSandboxDoc))
+			// THE TEST'S OWN BACKENDS: the leases are read once the node has
+			// stopped, and its broker, which holds them, would have gone with it.
+			e := newSandboxNodeWith(t, parseCompany(t, companyWithoutSandboxDoc), func(o *Options) {
+				back, err := OpenBackends(t.Context(), o.Bootstrap, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { back.Close(context.WithoutCancel(t.Context())) })
+				o.Backends = back
+			})
 			leases := e.backends.Coord
 			resource := coord.WorkerResource(duty)
 			eventually(t, "the "+duty+" duty", func() bool {

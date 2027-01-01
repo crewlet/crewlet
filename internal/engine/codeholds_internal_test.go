@@ -39,6 +39,7 @@ func TestCodeHoldsReadsRowsAndEverySeatHolder(t *testing.T) {
 	boot.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&boot.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	brokertest.GitletCacheIn(&boot.Gitlet)
+	keepsStandIns(&boot)
 	SeedStore(t, &boot)
 	company, err := config.ParseCompany([]byte(nativeCleanupCompany))
 	if err != nil {
@@ -109,7 +110,7 @@ func TestCodeHoldsReadsRowsAndEverySeatHolder(t *testing.T) {
 
 	// A SEAT HOLDER THAT DOES NOT ANSWER is an unknown, named.
 	if _, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.SeatResource(uuid.New()),
-		coord.AcquireOptions{Owner: "silent-node:boot-1", TTL: time.Minute}); err != nil {
+		coord.AcquireOptions{Owner: "silent-node:boot-1", TTL: standInLease}); err != nil {
 		t.Fatalf("seat a silent holder: %v", err)
 	}
 	if _, err := e.codeHolds(t.Context(), []string{"repo-b"}); err == nil ||

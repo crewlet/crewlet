@@ -182,9 +182,7 @@ func (w *trioWalk) isStartedByItsMachine(n *trioNode, stream string) {
 //
 //fixedwait:bubble
 func (w *trioWalk) befalls() {
-	for !w.nobodyAsks() {
-		time.Sleep(time.Second)
-	}
+	w.untilNobodyAsks()
 	n, stream := w.nodes[trioIDs[w.draws.IntN(len(trioIDs))]], trioStreams[w.draws.IntN(len(trioStreams))]
 	stopped, down := 0, 0
 	for _, o := range w.nodes {

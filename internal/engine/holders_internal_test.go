@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -276,12 +278,21 @@ func TestTheRoutersMaintainerWeighsWhatEachGitletNodeAdvertises(t *testing.T) {
 	}
 }
 
+// standInLease is how long a case holds a lease for a node that it only stands in for: nobody renews it,
+// so it outlasts any case.
+const standInLease = time.Hour
+
+// keepsStandIns has b's node keep leases for as long: a claim for longer than the time in force is refused.
+func keepsStandIns(b *config.Bootstrap) {
+	b.Coordination.LeaseTTLSeconds = standInLease.Seconds()
+}
+
 // claimMeta claims a presence lease for every node, carrying its meta.
 func claimMeta(t testing.TB, backend coord.Backend, metas map[string]map[string]any) {
 	t.Helper()
 	for id, meta := range metas {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
-			Owner: id + ":1", TTL: time.Hour, Meta: meta,
+			Owner: id + standInProcess, TTL: standInLease, Meta: meta,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -295,10 +306,30 @@ func claimPresences(t testing.TB, backend coord.Backend, roles map[string][]stri
 		// Asked again under the same owner, whose live lease a claim renews.
 		askStore(t, "claim "+id+"'s presence", func(ctx context.Context) (*coord.Lease, error) {
 			lease, _, err := backend.TryAcquire(ctx, coord.NodeResource(id), coord.AcquireOptions{
-				Owner: id + ":1", TTL: time.Hour, Meta: map[string]any{"roles": r},
+				Owner: id + standInProcess, TTL: standInLease, Meta: map[string]any{"roles": r},
 			})
 			return lease, err
 		})
+	}
+}
+
+// standInProcess ends the owner of a presence that a case claimed for a node: no process of an engine has such a name.
+const standInProcess = ":1"
+
+// standInsLeave gives back every presence that a case claimed for a node ([claimPresences]) while backend's broker last ran.
+// A BROKER THAT ONE NODE HAS TO ITSELF had nobody else on it, and stopped with it: kept there, a node that the case
+// calls gone still counts as running, and one that it boots next is refused its own presence.
+func standInsLeave(t testing.TB, backend coord.Backend) {
+	t.Helper()
+	there := askStore(t, "list who is there", func(ctx context.Context) ([]coord.Lease, error) {
+		return backend.ListLive(ctx, coord.ClassNode)
+	})
+	for _, lease := range there {
+		if strings.HasSuffix(lease.Owner, standInProcess) {
+			askStore(t, "give back "+lease.Resource, func(ctx context.Context) (bool, error) {
+				return backend.Release(ctx, lease.Resource, lease.Owner, lease.Epoch)
+			})
+		}
 	}
 }
 

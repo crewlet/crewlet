@@ -1090,16 +1090,13 @@ func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) (
 }
 
 // readmits is internal/engine's stateLog.readmits.
-func (n *fleetNode) readmits(ctx context.Context, evicted []string) (map[string]error, error) {
+func (n *fleetNode) readmits(ctx context.Context, in statelog.ReanchorInputs) (map[string]error, error) {
 	out, err := n.evictedOn(ctx, n.id)
 	if err != nil {
 		return nil, err
 	}
-	if out[n.id] {
-		evicted = append(slices.Clip(evicted), n.id)
-	}
 	judged := map[string]error{}
-	for _, node := range evicted {
+	for _, node := range in.Readmitted(out[n.id]) {
 		_, err := n.readmissible(ctx, node, false)
 		if _, refused := errors.AsType[*statelog.ReadmissionRefusal](err); refused || err == nil {
 			judged[node] = err
@@ -1526,7 +1523,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		statelog.LogPlaces{Log: w.log, Trim: w.trimWord(), Wrote: stamps}, &in, said, facts.Gone); err != nil {
 		return in, err
 	}
-	if in.Readmits, err = n.readmits(ctx, in.EvictedPeers()); err != nil {
+	if in.Readmits, err = n.readmits(ctx, in); err != nil {
 		return in, err
 	}
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, n.standing(), in.Generation); err != nil {
@@ -1679,6 +1676,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	w.must(err)
 	w.sees(&in)
 	w.facts = in
+	w.toldBeforehand(n, in)
 	landed, by := len(w.log.recs), n.sparedBy(force)
 	w.asksForNothing(n, in)
 	guard := fleetGuard(in, force)
@@ -1689,6 +1687,12 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	}
 	plan, err := statelog.Reanchor(ctx, deps, in, guard)
 	w.log.answers = 0
+	if said, told := statelog.Tell(n.forcing(in)); told && discard && !force && errors.Is(err, statelog.ErrReanchorRefused) && !strings.Contains(err.Error(), said) {
+		w.fails("%s refuses over %v, and its operator was told %s", n.id, err, said)
+	}
+	if discard && !force {
+		w.doesAsShown(n, in, err)
+	}
 	for _, rec := range w.log.recs[min(landed, len(w.log.recs)):] {
 		if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {
 			number, _ := strconv.ParseUint(gen, 10, 32)
