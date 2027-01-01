@@ -66,8 +66,7 @@ providers:
 roles:
   - {name: Dev, handle: dev, llm: plan}
 `, m.state, program))
-	c.needs = m.seatNeeds(c)
-	return c
+	return atWorkOn(m.Engine, c)
 }
 
 func (m *lacksNode) starts(t *testing.T) {
@@ -284,6 +283,44 @@ roles:
 	stands("with the program there", nil, nil)
 }
 
+// NO AGENT WAITS FOR A NODE THAT SOMEBODY REMOVED, on any other node: one whose model is signed in nowhere, and
+// which the removed one had last, starts as soon as this node has read of it.
+//
+// Mutations, each red: tell the seats' host nothing of who was removed; keep that to the node that sees to the
+// removals.
+func TestAnAgentIsTakenOnceTheNodeItWaitsForIsRemoved(t *testing.T) {
+	t.Parallel()
+	e := newSandboxNode(t, parseCompany(t, `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    signed: {harness: claude-code, model: claude-sonnet-5, auth: {mode: api-key, api_key: a-key}}
+    unsigned: {harness: claude-code, model: claude-sonnet-5}
+roles:
+  - {name: Dev, handle: dev, llm: signed}
+  - {name: Ops, handle: ops, llm: unsigned}
+`))
+	ops := coord.SeatResource(seatOf("ops"))
+	was, _, err := e.backends.Coord.TryAcquire(t.Context(), ops, coord.AcquireOptions{Owner: "node-b:1", Preferred: "node-b",
+		TTL: seat.SeatLeaseTTL, Ungated: true})
+	if err != nil || was == nil {
+		t.Fatalf("give ops to node-b: %v", err)
+	}
+	if _, err = e.backends.Coord.Release(t.Context(), ops, was.Owner, was.Epoch); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Start(t.Context()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitHeld(t, e, "dev")
+	if lease := held(t, e.backends.Coord, ops); lease != nil {
+		t.Fatalf("ops, whose model nothing signs in, was taken by %s, want it to wait for node-b", lease.Owner)
+	}
+	asksFor(t, e.backends.Fleet, nil, "node-b")
+	waitHeld(t, e, "ops")
+}
+
 // WHAT A RUN IN A DIRECT BOX FINDS IS ASKED OF A LOGIN SHELL OF ITS KIND, which runs the host's profile: once
 // for each probe of the cells, never at every reading, and only where some agent's work runs in such a box.
 //
@@ -304,8 +341,7 @@ providers:
 roles:
   - {name: Dev, handle: dev, llm: plan}
 `)
-	direct.needs = m.seatNeeds(direct)
-	m.readLacks(t.Context(), direct)
+	m.readLacks(t.Context(), atWorkOn(m.Engine, direct))
 	asked := m.lacks.path
 	if asked == nil || !strings.HasSuffix(*asked, os.Getenv("PATH")) {
 		t.Fatalf("for an agent that works on the host a shell says %v, want the engine's PATH behind its own", asked)

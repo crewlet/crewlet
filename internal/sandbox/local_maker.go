@@ -128,7 +128,7 @@ func (l *Local) reaches(layout boxLayout, held heldContainers) error {
 // and one that lists a container under the box's own name holds it. One that lists
 // none proves nothing, and its container may be at work in the other.
 func (l *Local) holds(layout boxLayout, made boxMaker, held heldContainers) error {
-	if made.Runtime == l.cli.holder() {
+	if l.cli.mayHold(made.Runtime) {
 		return nil
 	}
 	container := l.containerName(layout.id)

@@ -14,20 +14,32 @@ import (
 // What the seats of these cases need and their nodes lack.
 var (
 	docker = CellThing.Named("container")
+	direct = CellThing.Named("direct")
 	claude = ProgramThing.Named("claude")
+	codex  = ProgramThing.Named("codex")
 	npx    = ProgramThing.Named("npx")
 	signed = SignInThing.Named("coder")
 	spare  = SignInThing.Named("spare")
 
-	coder = Needs{Runs: []Thing{docker, claude}, SignIns: [][]Thing{{signed, spare}}, Tools: []Thing{npx}}
+	// coder works on either of two models, which run alike.
+	coder = Needs{Work: [][]Way{{{In: []Thing{docker, claude}, SignIn: signed}, {In: []Thing{docker, claude}, SignIn: spare}}},
+		Tools: []Thing{npx}}
+
+	// either works on a plan beside the engine or on a key in a container, as an LLM fleet's members do.
+	either = Needs{Work: [][]Way{{{In: []Thing{direct}, SignIn: signed}, {In: []Thing{docker}, SignIn: spare}}}}
+
+	// calls goes on from codex to claude where it is not signed in, and not where codex is not there.
+	calls = Needs{Work: [][]Way{{{In: []Thing{codex}, SignIn: signed}, {In: []Thing{codex, claude}, SignIn: spare}}}}
 )
 
 // A NODE SERVES A SEAT AS WELL AS THE WORST OF WHAT IT LACKS LETS IT: what the work runs in
-// comes before a sign-in, and that before a tool server's program. One sign-in of a group is
-// enough, and what the seat does not need weighs nothing.
+// comes before a sign-in, and that before a tool server's program. ONE WAY OF DOING A PART OF THE
+// WORK IS ENOUGH, AND ONLY A WHOLE ONE: the program of one model and the sign-in of another are
+// none. What the seat does not need weighs nothing.
 //
-// Mutations: judge a tool's program like the work's; want every sign-in of a group; take a
-// group that names nothing for a missing one; leave the seat's placement out.
+// Mutations: judge a tool's program like the work's; want every way; count what two ways have
+// between them; take a part with no way for one that goes none; go by the best part, or the first;
+// leave the seat's placement out.
 func TestANodeServesASeatAsTheWorstOfWhatItLacksLets(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -42,8 +54,15 @@ func TestANodeServesASeatAsTheWorstOfWhatItLacksLets(t *testing.T) {
 		{"a tool server's program is missing", coder, []Thing{npx}, Short},
 		{"one sign-in of two", coder, []Thing{signed}, Whole},
 		{"both sign-ins, and a tool server's program", coder, []Thing{npx, signed, spare}, Unsigned},
-		{"the sign-in of one phase's model of two", Needs{SignIns: [][]Thing{{spare}, {signed}}}, []Thing{signed}, Unsigned},
-		{"a group that names nothing", Needs{SignIns: [][]Thing{{}}}, []Thing{signed}, Whole},
+		{"one way's cell", either, []Thing{docker}, Whole},
+		{"one way's cell, and another's sign-in", either, []Thing{docker, signed}, Unsigned},
+		{"both ways' cells", either, []Thing{docker, direct}, Unfit},
+		{"the sign-in of one phase's model of two", Needs{Work: [][]Way{{{SignIn: spare}}, {{SignIn: signed}}}}, []Thing{signed}, Unsigned},
+		{"the sign-in of the other", Needs{Work: [][]Way{{{SignIn: spare}}, {{SignIn: signed}}}}, []Thing{spare}, Unsigned},
+		{"the program of one phase, and the sign-in of another", Needs{Work: [][]Way{{{SignIn: spare}}, {{In: []Thing{codex}}}}},
+			[]Thing{spare, codex}, Unfit},
+		{"a part that goes no way", Needs{Work: [][]Way{{}}}, []Thing{signed}, Whole},
+		{"a model that the agent signs in itself", Needs{Work: [][]Way{{{In: []Thing{claude}}}}}, []Thing{signed, spare}, Whole},
 		{"the cell", coder, []Thing{docker}, Unfit},
 		{"one of the two that its work runs in, and a sign-in", coder, []Thing{signed, spare, claude}, Unfit},
 	} {
@@ -56,17 +75,18 @@ func TestANodeServesASeatAsTheWorstOfWhatItLacksLets(t *testing.T) {
 	}
 }
 
-// WHAT IS MISSING IS SAID BY NAME, for a person to put there, and no more than that: of a
-// group of sign-ins nothing where one is there, and all where none is.
+// WHAT IS MISSING IS SAID BY NAME, for a person to put there, and no more than that: of a part
+// of the work nothing where one way goes, and else what would do, which is never another way's too.
 //
 // And of that, WHAT KEEPS THE SEAT FROM THE MACHINE is what its work runs in, else the sign-ins: one who
 // installs a tool server's program because the seat runs nowhere would see it go on so.
 //
-// Mutations: name a group's missing ones beside the one that is there; name what the seat does
-// not need; say one twice; say that a tool keeps it away, or a sign-in beside a cell.
+// Mutations: name what another way misses beside the one that goes; name a way that misses more than
+// another does, or runs nowhere beside one that only isn't signed in; name what the seat does not
+// need; say one twice; say that a tool keeps it away, or a sign-in beside a cell.
 func TestWhatASeatMissesIsNamed(t *testing.T) {
 	t.Parallel()
-	twice := Needs{Runs: []Thing{npx}, Tools: []Thing{npx}}
+	twice := Needs{Work: [][]Way{{{In: []Thing{npx}}}}, Tools: []Thing{npx}}
 	for _, tc := range []struct {
 		needs  Needs
 		lacks  []Thing
@@ -79,6 +99,12 @@ func TestWhatASeatMissesIsNamed(t *testing.T) {
 		{coder, []Thing{npx, spare, signed}, []Thing{signed, spare, npx}, []Thing{signed, spare}},
 		{coder, []Thing{npx, spare, signed, docker, claude}, []Thing{docker, claude, signed, spare, npx}, []Thing{docker, claude}},
 		{twice, []Thing{npx}, []Thing{npx}, []Thing{npx}},
+		{either, []Thing{docker}, nil, nil},
+		{either, []Thing{docker, signed}, []Thing{signed}, []Thing{signed}},
+		{either, []Thing{docker, direct, signed}, []Thing{docker, direct, signed}, []Thing{docker, direct}},
+		{calls, []Thing{codex, claude}, []Thing{codex}, []Thing{codex}},
+		{calls, []Thing{codex, signed}, []Thing{codex}, []Thing{codex}},
+		{calls, []Thing{claude, signed}, []Thing{signed}, []Thing{signed}},
 	} {
 		if got := tc.needs.Missing(tc.lacks); !slices.Equal(got, tc.want) {
 			t.Errorf("of %v it misses %v, want %v", tc.lacks, got, tc.want)
@@ -93,7 +119,8 @@ func TestWhatASeatMissesIsNamed(t *testing.T) {
 // program of a large company missing, the container cell and the sign-ins are still said. Two
 // readings of one machine are the same row, however the company lists its seats.
 //
-// Mutations: list them as the seats come; cut nothing; count a name by its own bytes; ask of one thing again.
+// Mutations: list them as the seats come; cut nothing; count a name by its own bytes; ask of one thing again;
+// list only what some seat misses, or a sign-in that is no node's part.
 func TestARowSaysFirstWhatKeepsASeatAway(t *testing.T) {
 	t.Parallel()
 	nothing := func(Thing) bool { return false }
@@ -117,13 +144,18 @@ func TestARowSaysFirstWhatKeepsASeatAway(t *testing.T) {
 		t.Errorf("with the seats the other way round it says %v, and %v before", again, got)
 	}
 
-	long := Seat{Handle: "long"}
+	var long Way
 	for i := range 20 {
-		long.Needs.Runs = append(long.Needs.Runs, ProgramThing.Named(fmt.Sprintf("%02d-%s", i, strings.Repeat(`"`, 200))))
+		long.In = append(long.In, ProgramThing.Named(fmt.Sprintf("%02d-%s", i, strings.Repeat(`"`, 200))))
 	}
-	said := Lacking([]Seat{long}, nothing)
+	said := Lacking([]Seat{{Handle: "long", Needs: Needs{Work: [][]Way{{long}}}}}, nothing)
 	if size := rowBytes(t, said); len(said) == 0 || size > most {
 		t.Errorf("of names of 200 quotes it says %d, in %d bytes of the row; want some, in at most %d", len(said), size, most)
+	}
+
+	// What another way stands in for is said too, for whoever asks which way goes here.
+	if got := Lacking([]Seat{{Needs: either}}, func(t Thing) bool { return t != docker }); !slices.Equal(got, []Thing{docker}) {
+		t.Errorf("a machine without containers, for a seat that works without one, lacks %v", got)
 	}
 
 	asked := map[Thing]int{}

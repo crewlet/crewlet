@@ -190,6 +190,8 @@ type nodeSight struct {
 	id, peer string
 	// streams are those with a copy on the node and those that can't be read, the smallest first.
 	streams []seenStream
+	// lastOn is the agents that were on it last ([Engine.lastOn]), where whoever looks asked.
+	lastOn map[string]bool
 }
 
 // of is the node with the id. seen is how its streams came along so far, by name: one that can't be read now is as it was seen last.

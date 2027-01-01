@@ -316,8 +316,7 @@ func TestANodeForgetsItsFailuresOfSeatsItMayRunNoMore(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	seats, unfit := seatsNamed("ceo", "eng", "qa", "box", "talks")(), false
-	seats[3].Needs = placement.Needs{Runs: []placement.Thing{aContainer}}
-	seats[4].Needs = placement.Needs{SignIns: [][]placement.Thing{{aSignIn}}}
+	seats[3].Needs, seats[4].Needs = inCell(aContainer), signedBy(aSignIn)
 	var here machine
 	hooks := &hookLog{acquireErr: func(string, int) error { return errors.New("no such MCP command") }}
 	a := f.newHost("node-a", Config{Hooks: hooks, Seats: func() []placement.Seat { return seats }, Lacks: here.read,
@@ -579,9 +578,9 @@ func newCompany(t *testing.T, seed uint64) *company {
 		}
 		switch w.rng.IntN(4) {
 		case 0:
-			needs[handle] = placement.Needs{Runs: []placement.Thing{aContainer}}
+			needs[handle] = inCell(aContainer)
 		case 1:
-			needs[handle] = placement.Needs{SignIns: [][]placement.Thing{{aSignIn}}}
+			needs[handle] = signedBy(aSignIn)
 		}
 	}
 	where := placed(pins, handles...)

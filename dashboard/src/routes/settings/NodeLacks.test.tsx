@@ -87,16 +87,12 @@ test("a node says what it is without, who needs it and what to do", async () => 
       "Needed by: dev",
       "Install it for the user that the engine runs as.",
     ],
-    [
-      "Nothing signs opus in here",
-      "Needed by: dev",
-      "Run crewlet llm login opus there, or give the model a token that every node reads.",
-    ],
+    ["Nothing signs opus in here", "Needed by: dev", "Sign it in from its page, which says how."],
     ["There is no a100 here", "Needed by: dev", ""],
   ]);
-  expect(screen.getAllByRole("link", { name: "qa" })[0]!.getAttribute("href")).toBe(
-    "#/company/org/seats/qa",
-  );
+  const to = (name: string) => screen.getAllByRole("link", { name })[0]!.getAttribute("href");
+  expect(to("qa")).toBe("#/company/org/seats/qa");
+  expect(to("its page")).toBe("#/settings/models/opus");
 });
 
 test("a node with everything draws nothing, and asks nothing", () => {
@@ -114,12 +110,14 @@ test("a node with everything draws nothing, and asks nothing", () => {
 // with the nodes without it.
 //
 // Mutations, each red: one row an agent; one reason for two that wait for different nodes; say a thing once
-// per node; leave out the node it waits for; offer one agent's page for several.
+// per node; leave out the node it waits for, or those that take nobody now; offer one agent's page for several.
 test("agents that run nowhere are told by what keeps them from every node", () => {
   const on = (...nodes: string[]) =>
     nodes.map((n) => ({ node: n, lacks: [{ kind: "cell", name: "container" }] }));
   const unsigned = [{ node: "core-1", lacks: [{ kind: "sign-in", name: "opus" }] }];
   const seats: UnplaceableSeat[] = [
+    { handle: "any", placement: {}, closed: ["n1", "n2", "n3", "n4", "n5"] },
+    { handle: "busy", placement: {}, missing: on("core-1"), closed: ["core-3"] },
     { handle: "dev", placement: {}, missing: on("core-1", "core-2") },
     { handle: "gpu", placement: { node: "core-9" } },
     {
@@ -143,6 +141,16 @@ test("agents that run nowhere are told by what keeps them from every node", () =
   );
   const last = "That’s where the work was last done, and no node that’s up is signed in for it: ";
   expect(notices().map(({ title, line, detail }) => [title, line, detail])).toEqual([
+    [
+      "any: Waits for n1, n2, n3 or 2 more",
+      "",
+      "n1, n2, n3 and 2 more could do the work, but take no agents right now.",
+    ],
+    [
+      "busy: Waits for core-3",
+      "",
+      "core-3 could do the work, but takes no agents right now; no container starts on core-1.",
+    ],
     ["2 roles: Can’t be placed", "dev, qa", "Because no container starts on core-1 and core-2."],
     ["gpu: Can’t be placed", "", "Because no live node that runs seats is named core-9."],
     [
@@ -158,6 +166,11 @@ test("agents that run nowhere are told by what keeps them from every node", () =
     within(notices()[i]!.el)
       .getAllByRole("link")
       .map((a) => a.getAttribute("href"));
-  expect(links(0)).toEqual(["#/settings/nodes/core-1", "#/settings/nodes/core-2"]);
-  expect(links(1)).toEqual(["#/company/org/seats/gpu"]);
+  expect(links(1)).toEqual([
+    "#/settings/nodes/core-3",
+    "#/settings/nodes/core-1",
+    "#/company/org/seats/busy",
+  ]);
+  expect(links(2)).toEqual(["#/settings/nodes/core-1", "#/settings/nodes/core-2"]);
+  expect(links(3)).toEqual(["#/company/org/seats/gpu"]);
 });

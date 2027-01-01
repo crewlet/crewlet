@@ -146,6 +146,45 @@ func TestFleetWalkAsksTheBalancerAtEachPieceOfWork(t *testing.T) {
 	}
 }
 
+// A MEMBER THAT THIS NODE CAN'T RUN A JOB ON TAKES NONE OF THAT JOB HERE, however little it is used, and
+// all others: what a run needs of a node is not what a review does. It is asked anew for each piece of
+// work, since a node may be given what it lacked.
+//
+// Mutations, each red: ask for no job, or once; ask of the fleet instead of the member; leave it in the walk.
+func TestAFleetPassesOverAMemberItsNodeCannotRun(t *testing.T) {
+	t.Parallel()
+	signals := map[string]fleet.Signals{"a": planAt(0.40), "b": planAt(0.20)}
+	models, ledger := fleetModels(), fleet.NewLedger(func() time.Time { return fleetNow })
+	lacking := "No container starts on node-a"
+	r, err := phase.NewFleetRegistry([]phase.Entry{{Key: "a", Provider: stub{model: "a"}}, {Key: "b", Provider: stub{model: "b"}}},
+		models.Fleets, phase.Balance{Ledger: ledger, Signals: func(key string) fleet.Signals { return signals[key] },
+			Elsewhere: func(job fleet.Job, key string) string {
+				if job == (fleet.Job{Fleet: "opus", Subject: "engineer", Job: "execute"}) && key == "b" {
+					return lacking
+				}
+				return ""
+			}})
+	if err != nil {
+		t.Fatalf("NewFleetRegistry: %v", err)
+	}
+	seat := &org.Role{Name: "Engineer", LLM: org.ProviderKeys{"fleet:opus"}}
+	if got := chainKeys(t)(r.Chain(seat, phase.Execute)); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("a run walks %v, want a alone", got)
+	}
+	if got := chainKeys(t)(r.Chain(seat, phase.Review)); !slices.Equal(got, []string{"b", "a"}) {
+		t.Errorf("a review walks %v, want b (least used), then a", got)
+	}
+	w, err := r.Walk(seat, phase.Execute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Picks[0].Take()
+	lacking = ""
+	if got := chainKeys(t)(r.Chain(seat, phase.Execute)); !slices.Equal(got, []string{"b", "a"}) {
+		t.Errorf("once the node has what it lacked, a run walks %v, want b again", got)
+	}
+}
+
 // TestUnsetSeatsJoinTheDefaultFleetOnceItHasAMember holds Q1 through the
 // registry: a seat naming nothing keeps the default entry while default-fleet
 // is empty, and runs on its members once it has one.

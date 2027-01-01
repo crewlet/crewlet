@@ -395,9 +395,9 @@ import (
 // Every entry shares the node's one [harness.Plans], which outlives the
 // revision, so a rebuilt entry finds the windows its predecessor sat out; nil
 // (validation only) gives each its own. The LLM fleets balance on ledger, the
-// node's memory, likewise; nil gives the epoch its own.
-func buildProviders(c *config.Company, r *config.Resolver, plans *harness.Plans,
-	ledger *fleet.Ledger) (*phase.Registry, error) {
+// node's memory, likewise, and pass over what elsewhere names ([Company.elsewhere]).
+func buildProviders(c *config.Company, r *config.Resolver, plans *harness.Plans, ledger *fleet.Ledger,
+	elsewhere func(job fleet.Job, key string) string) (*phase.Registry, error) {
 	order := c.Providers.ProviderOrder()
 	if len(order) == 0 {
 		return nil, nil
@@ -422,8 +422,9 @@ func buildProviders(c *config.Company, r *config.Resolver, plans *harness.Plans,
 		ledger = fleet.NewLedger(nil)
 	}
 	return phase.NewFleetRegistry(entries, c.Providers.PhaseModels().Fleets, phase.Balance{
-		Ledger:  ledger,
-		Signals: func(key string) fleet.Signals { return members[key].signals() },
+		Ledger:    ledger,
+		Signals:   func(key string) fleet.Signals { return members[key].signals() },
+		Elsewhere: elsewhere,
 	})
 }
 

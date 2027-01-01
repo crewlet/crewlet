@@ -231,6 +231,10 @@ type Config struct {
 	// lacks nothing. It must not block.
 	Lacks func() []placement.Thing
 
+	// Removed reports whether somebody removed that node from the fleet, so that no seat waits for
+	// it to come back. Nil is a fleet that none is removed from. It must not block.
+	Removed func(node string) bool
+
 	// Profile is what this node IS — its roles and labels. The zero value
 	// is the all-roles, no-labels default, which is the single-process
 	// deployment. Its ID is forced to NodeID: the presence row is keyed by
@@ -357,6 +361,8 @@ type Host struct {
 	owner   string
 	nodeID  string
 	seats   func() []placement.Seat
+	// removed is Config.Removed, or none.
+	removed func(node string) bool
 	// loads, room and lacks are Config.Loads, Config.Room and Config.Lacks; any may be nil.
 	loads func(context.Context) (map[uuid.UUID]placement.Load, error)
 	room  func() placement.Load
@@ -509,10 +515,11 @@ type looks struct {
 }
 
 // stillWaiting is how many of the waiting seats wait by the plan too: another may have signed in
-// since, or the company changed what one needs or where it may run.
-func (l looks) stillWaiting(plan placement.Plan) (n int) {
+// since, somebody removed the node that one waits for, or the company changed what it needs or
+// where it may run.
+func (h *Host) stillWaiting(plan placement.Plan) (n int) {
 	for _, seat := range plan.Placeable() {
-		if last, waited := l.waiting[seat.Handle]; waited && plan.Waits(seat, last) {
+		if last, waited := h.seen.waiting[seat.Handle]; waited && !h.removed(last) && plan.Waits(seat, last) {
 			n++
 		}
 	}
@@ -535,6 +542,10 @@ func New(cfg Config) (*Host, error) {
 	profile := cfg.Profile
 	profile.ID = cfg.NodeID
 	ttl := orDuration(cfg.TTL, SeatLeaseTTL)
+	removed := cfg.Removed
+	if removed == nil {
+		removed = func(string) bool { return false }
+	}
 
 	h := &Host{
 		backend:         cfg.Backend,
@@ -544,6 +555,7 @@ func New(cfg Config) (*Host, error) {
 		loads:           cfg.Loads,
 		room:            cfg.Room,
 		lacks:           cfg.Lacks,
+		removed:         removed,
 		ready:           cfg.Ready,
 		serviceable:     cfg.Serviceable,
 		atWork:          cfg.AtWork,

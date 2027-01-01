@@ -1197,8 +1197,10 @@ type Engine struct {
 	fleetSettingsRaised fleetSettingsRaises
 
 	// nodeRemovals sees to the nodes that somebody removes, or has back, where this node holds that
-	// duty ([Engine.startNodeRemovals]).
+	// duty ([Engine.startNodeRemovals]), and removedNodes is who goes or went by that, as every node
+	// read it last ([Engine.hearsRemoved]).
 	nodeRemovals *nodeRemovalsDuty
+	removedNodes atomic.Pointer[map[string]bool]
 
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
@@ -2347,6 +2349,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		Room:  e.seatsRoom,
 		// And which of them it may have: what this node lacks of what they need.
 		Lacks: e.seatLacks,
+		// And whose agents wait for nobody: a node that somebody removed.
+		Removed: e.nodeRemoved,
 		// Which roles the company needs, off the current epoch: git only where it
 		// hosts code, so a fleet declaring roles without git is not told nobody
 		// serves it until it matters.

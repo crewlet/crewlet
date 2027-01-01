@@ -43,6 +43,8 @@ type hostCommand struct {
 	timeout time.Duration
 	// stdin is what the command reads, nil for nothing ([ExecOptions.Stdin]).
 	stdin io.Reader
+	// missing is why it can't be started, where this host has none of the programs it may be.
+	missing error
 }
 
 // captureLimit bounds one control command's output in memory, for the
@@ -137,19 +139,16 @@ func (r *lateRuntime) find() (string, error) {
 }
 
 // binary is the runtime's binary, "" for a cell that drives none. On a host that has
-// none yet it is the name that the call then fails by.
+// none yet it is the first name that is looked for.
 func (c containerCLI) binary() string {
 	if c.late == nil {
 		return c.path
 	}
 	found, err := c.late.find()
-	switch {
-	case err == nil:
-		return found
-	case c.late.wanted == "podman":
-		return c.late.wanted
+	if err != nil {
+		return runtimeNames(c.late.wanted)[0]
 	}
-	return "docker"
+	return found
 }
 
 // missing is the refusal of a cell whose runtime is not on its host, nil where it is.
@@ -180,6 +179,7 @@ func (c containerCLI) command(timeout time.Duration, args ...string) hostCommand
 		argv:    append([]string{c.binary()}, args...),
 		env:     env,
 		timeout: timeout,
+		missing: c.missing(),
 	}
 }
 
@@ -187,11 +187,25 @@ func (c containerCLI) command(timeout time.Duration, args ...string) hostCommand
 // by the binary's name ([ResolveContainerRuntime] picks one of the two).
 func (c containerCLI) podman() bool { return filepath.Base(c.binary()) == "podman" }
 
+// mayHold reports whether the runtime that holder names, by a box's record, is this
+// one. WHERE NONE IS FOUND IT MAY BE: it is each that this cell would take, and what is
+// asked of the box next fails by what is missing. So a run is not given up while its
+// container works on, for an engine that was started where its runtime isn't on the PATH.
+func (c containerCLI) mayHold(holder string) bool {
+	if c.missing() == nil {
+		return holder == c.holder()
+	}
+	return slices.ContainsFunc(runtimeNames(c.late.wanted), func(name string) bool {
+		return holder == c.holderAs(name)
+	})
+}
+
 // holder tells the container runtimes on this machine apart, "" for a cell that
 // drives none: the binary, and the variables that point it at a daemon other
 // than its own. A digest, since a declared one may come from a secret.
-func (c containerCLI) holder() string {
-	binary := c.binary()
+func (c containerCLI) holder() string { return c.holderAs(c.binary()) }
+
+func (c containerCLI) holderAs(binary string) string {
 	if binary == "" {
 		return ""
 	}
@@ -1546,6 +1560,15 @@ func (b *containerBox) discard(ctx context.Context) bool {
 // container runtime
 // ---------------------------------------------------------------------
 
+// runtimeNames is the commands that a valid providers.sandbox.local.runtime may mean, in
+// the order they are looked for.
+func runtimeNames(preference string) []string {
+	if preference == "" || preference == "auto" {
+		return []string{"docker", "podman"}
+	}
+	return []string{preference}
+}
+
 // ResolveContainerRuntime picks the container CLI to drive: [exec.ErrNotFound] where
 // this host has none.
 //
@@ -1562,7 +1585,7 @@ func ResolveContainerRuntime(preference string) (string, error) {
 		}
 		return found, nil
 	case "", "auto":
-		for _, candidate := range []string{"docker", "podman"} {
+		for _, candidate := range runtimeNames(preference) {
 			if found, err := exec.LookPath(candidate); err == nil {
 				return found, nil
 			}

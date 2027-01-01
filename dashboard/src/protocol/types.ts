@@ -3303,6 +3303,8 @@ export interface UnplaceableSeat {
   missing?: { node: string; lacks: MachineThing[] }[];
   /** The node it was on and waits for, where no live node is signed in for its work. */
   waits_for?: string;
+  /** The live nodes that could run it, where none of them takes an agent now. */
+  closed?: string[];
 }
 
 export interface FleetAnswer {

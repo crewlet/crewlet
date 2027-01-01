@@ -228,7 +228,7 @@ func (h *Host) Sweep(ctx context.Context) SweepResult {
 	// this node rests on who else is there, and the last one known may be a node
 	// short or a node over.
 	var claimed []string
-	full := read && h.fleetHoldsEverySeat(len(plan.Placeable())-h.seen.stillWaiting(plan), peers)
+	full := read && h.fleetHoldsEverySeat(len(plan.Placeable())-h.stillWaiting(plan), peers)
 	closed := withheld || blocked
 	if !read || draining || unfit {
 		h.seen.spread.Forget()
@@ -445,7 +445,7 @@ func (h *Host) noteWaiting(ctx context.Context, plan placement.Plan, waiting []s
 			"missing", missingFor(plan, plan.Placeable(), waiting),
 			"hint", "no live node is signed in to what these seats' models use, so each waits for the node it "+
 				"was on rather than have every turn refused on another. Sign in one of the nodes that "+
-				"`missing` names, or bring that node back.")
+				"`missing` names, or bring that node back, or remove it if it is gone for good.")
 	}
 	h.seen.waiting = waits
 }
@@ -493,7 +493,7 @@ func (h *Host) holders(ctx context.Context, plan placement.Plan) (map[string]str
 	return out, nil
 }
 
-// lastNodes is the node each seat's lease last named, by handle.
+// lastNodes is the node each seat's lease last named, by handle, less any that somebody removed.
 func (h *Host) lastNodes(ctx context.Context, plan placement.Plan) (map[string]string, error) {
 	named, err := h.backend.PreferredNodes(ctx, coord.ClassSeat)
 	if err != nil {
@@ -501,7 +501,7 @@ func (h *Host) lastNodes(ctx context.Context, plan placement.Plan) (map[string]s
 	}
 	out := make(map[string]string, len(named))
 	for _, seat := range plan.Placeable() {
-		if node, ok := named[coord.SeatResource(seat.ID)]; ok {
+		if node, ok := named[coord.SeatResource(seat.ID)]; ok && !h.removed(node) {
 			out[seat.Handle] = node
 		}
 	}

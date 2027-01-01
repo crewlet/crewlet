@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -298,29 +297,20 @@ func (e *Engine) tokenLifetimes(c *Company) map[string]time.Duration {
 
 // entriesRun is, by node, every entry that something would run there: one that
 // nothing would is no alarm when nothing signs it in there. An agent's phases run
-// on their chains' entries on each node that may take its seat, which is none that
-// it passes over for a sign-in ([placement.Plan.Homes]), and a helper on the entry
-// or the fleet it names ([config.Company.HelperModels]) where it runs ([helperRuns]).
+// on each node that may take its seat, which is none that it passes over for a
+// sign-in ([placement.Plan.Homes]), on the entries they reach there
+// ([workPart.reaches]), and a helper on the entry or the fleet it names
+// ([config.Company.HelperModels]) where it runs ([helperRuns]).
 func entriesRun(c *Company, nodes map[string]placement.NodeProfile, plan placement.Plan) map[string]map[string]bool {
 	out := make(map[string]map[string]bool, len(nodes))
 	for id := range nodes {
 		out[id] = map[string]bool{}
 	}
-	if c.Models != nil && c.Org != nil {
-		for role := range c.Org.AllRoles() {
-			homes := plan.Homes(role.Handle())
-			if !role.IsAgent() || len(homes) == 0 {
-				continue
-			}
-			for _, ph := range phase.All {
-				members, err := c.Models.Chain(role, ph)
-				if err != nil {
-					continue
-				}
-				for _, m := range members {
-					for _, id := range homes {
-						out[id][m.Key] = true
-					}
+	for handle, parts := range c.work {
+		for _, id := range plan.Homes(handle) {
+			for _, part := range parts {
+				for _, key := range part.reaches(nodes[id].Lacks) {
+					out[id][key] = true
 				}
 			}
 		}
@@ -355,11 +345,11 @@ func (e *Engine) modelsUnserved(c *Company, plan placement.Plan, now time.Time) 
 	}
 	waits, lacks := map[string][]string{}, map[string][]lack{} // by entry
 	for _, seat := range c.Seats() {
-		role, missing := c.Org.AgentSeatByHandle(seat.Handle), plan.KeptFrom(seat)
-		if role == nil || plan.Best(seat.Handle) != placement.Unfit {
+		if plan.Best(seat.Handle) != placement.Unfit {
 			continue
 		}
-		for key, thing := range c.runsOn(role, e.declaredNow(c, role)) {
+		missing := plan.KeptFrom(seat)
+		for key, thing := range c.runsOn(seat.Handle) {
 			for node, things := range missing {
 				if slices.Contains(things, thing) {
 					waits[key] = append(waits[key], seat.Handle)

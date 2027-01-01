@@ -133,7 +133,6 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 		chainMember{key: "idle", agent: "claude-code", model: "opus"})
 	seat.LLM = org.ProviderKeys{"works"}
 	seat.Placement = placement.SeatPlacement{Labels: map[string]string{"gpu": "yes"}}
-	c.needs = map[string]placement.Needs{seat.Handle(): {SignIns: [][]placement.Thing{{"sign-in:works"}}}}
 	c.Config.Assistant.Model, c.Config.Advisor.Model = "asked", "advises"
 	c.Config.Email = config.Email{Enabled: true, Checks: config.EmailChecks{Model: "checks", SecondModel: "agrees"}}
 	now := time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC)
@@ -165,6 +164,7 @@ func TestAMissingSignInIsJudgedOnEveryNodeThatWouldRunTheModel(t *testing.T) {
 		}
 	}
 	e := epochEngine(c)
+	atWorkOn(e, c)
 	e.backends, e.testNode, e.profile = &Backends{Coord: leases, Fleet: fleet}, "judge", judge
 	for _, step := range []struct {
 		what         string

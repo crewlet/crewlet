@@ -57,8 +57,9 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 		// Its chart as Gitlet judges a seat by, built at the first agent
 		// read that asks rather than at every apply.
 		c.roster = rosterOf(c)
-		// And what each seat's work needs of the node it is on.
-		c.needs = e.seatNeeds(c)
+		// And what each seat's work needs of the node it is on, which is this one.
+		c.work, c.needs = e.seatNeeds(c)
+		c.here = e.itself
 		// And which rules of email it breaks and what checks its email, asked at the first
 		// question.
 		if c.Config != nil {

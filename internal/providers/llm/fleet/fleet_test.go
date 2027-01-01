@@ -238,6 +238,24 @@ func TestWalkEndsOnTheEarliestRoom(t *testing.T) {
 				with(plan("b", 0, 1), fleet.SignedOut, time.Time{})},
 			want: []string{"a", "b"},
 		},
+		{
+			name: "a member this node can't run is passed over, also for one at its limit",
+			members: []fleet.Member{with(plan("a", 0, 1), fleet.Elsewhere, time.Time{}),
+				with(plan("b", 100, 1), fleet.Limit, soon)},
+			want: []string{"b"}, room: "b",
+		},
+		{
+			name: "and for one that is signed out, whose failure a pinned seat would meet",
+			members: []fleet.Member{with(plan("a", 0, 1), fleet.Elsewhere, time.Time{}),
+				with(plan("b", 0, 1), fleet.SignedOut, time.Time{})},
+			want: []string{"b"},
+		},
+		{
+			name: "no member that this node can run: the work fails by what it is without",
+			members: []fleet.Member{with(plan("a", 0, 1), fleet.Elsewhere, time.Time{}),
+				with(plan("b", 0, 1), fleet.Elsewhere, time.Time{})},
+			want: []string{"a", "b"},
+		},
 		{name: "an empty fleet has no walk"},
 	}
 	for _, tc := range cases {

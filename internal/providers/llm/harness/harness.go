@@ -444,6 +444,7 @@ func (p *Provider) toolsNote() string {
 // the caller's context: a cancellation and a crash end the process alike
 // ([llm.KindCancelled]).
 func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	began := p.signInRead()
 	comp, err := p.complete(ctx, req)
 	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
 		comp, err = nil, p.fail(llm.KindCancelled, fmt.Errorf("the call was cancelled before "+
@@ -451,7 +452,7 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Completi
 	}
 	p.remember(err)
 	if err == nil {
-		p.answered(p.now())
+		p.answered(p.now(), began)
 	}
 	return comp, err
 }

@@ -206,7 +206,7 @@ func TestAnUnnamedResetBacksOffAndStartsAgainOnceAnswered(t *testing.T) {
 		}
 	}
 	clock.advance(sitOutUntil(p).Sub(clock.read()))
-	p.answered(clock.read())
+	p.answered(clock.read(), p.signInRead())
 	if got := window(); got != time.Minute {
 		t.Errorf("a limit after the entry answered sits out %v, want the first step again", got)
 	}

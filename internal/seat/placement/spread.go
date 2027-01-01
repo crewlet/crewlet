@@ -80,7 +80,8 @@ type Look struct {
 	// placing seats is in it too: that seat is not free.
 	Holders map[string]string
 
-	// Last is the node each free seat's lease last named.
+	// Last is the node each free seat's lease last named, and nothing of one that somebody removed
+	// since: no seat waits for that.
 	Last map[string]string
 
 	// Staying are the seats this node holds and cannot give now.
@@ -174,8 +175,8 @@ func (s *Spread) Arrange(now time.Time, p Plan, look Look) Arrangement {
 		return Arrangement{}
 	}
 	for i, n := range f.nodes {
-		if _, lay := s.lay[n.ID]; lay {
-			f.nodes[i].rest = 1
+		if _, lay := s.lay[n.ID]; lay || n.Failing {
+			f.nodes[i].after = 1
 		}
 	}
 	var out Arrangement
@@ -253,7 +254,9 @@ type node struct {
 	NodeProfile
 	room Load
 	load Load
-	rest int // 1 for one that is given none for having let a seat lie ([Rest]), else 0
+	// after is 1 for one that every other goes before, and that is given none: it let a seat lie
+	// ([Rest]), or says that it lately started none it tried. Else 0.
+	after int
 }
 
 func (n node) level() float64         { return n.load.of(n.room) }
@@ -411,18 +414,27 @@ func (f fleet) choices(seat Seat) (n int) {
 }
 
 // rank is where a node stands for a seat before how full it is counts: first by how often it
-// lately failed the seat, then by how well it serves it.
+// lately failed the seat, then by whether every other goes before it ([node.after]), then by how
+// well it serves it.
 type rank struct {
-	failures int
-	fit      Fit
+	failures, after int
+	fit             Fit
 }
 
 func (f fleet) rank(seat Seat, i int) rank {
-	return rank{failures: f.nodes[i].failures(seat.ID), fit: f.fits[seat.Handle].at(i)}
+	return rank{failures: f.nodes[i].failures(seat.ID), after: f.nodes[i].after, fit: f.fits[seat.Handle].at(i)}
+}
+
+// own is where the node stands that the seat was on: one that starts nothing it tries still gets
+// its own back.
+func (f fleet) own(seat Seat, i int) rank {
+	r := f.rank(seat, i)
+	r.after = 0
+	return r
 }
 
 func (r rank) compare(o rank) int {
-	return cmp.Or(cmp.Compare(r.failures, o.failures), cmp.Compare(r.fit, o.fit))
+	return cmp.Or(cmp.Compare(r.failures, o.failures), cmp.Compare(r.after, o.after), cmp.Compare(r.fit, o.fit))
 }
 
 // last is the node a free seat's lease last named, where it may go back there: one that
@@ -445,7 +457,7 @@ func (f fleet) last(seat Seat, last string, wait *fall) int {
 			best = r
 		}
 	}
-	if at >= 0 && f.rank(seat, at).compare(best) > 0 {
+	if at >= 0 && f.own(seat, at).compare(best) > 0 {
 		return -1
 	}
 	return at
@@ -455,20 +467,17 @@ func (f fleet) last(seat Seat, last string, wait *fall) int {
 // takes no seats, or was passed over. had is the one it was on ([fleet.last]).
 //
 // TO ONE THAT FAILED IT ONLY WHERE EVERY OTHER DID, and then the one that did least
-// often, so that all get their turn; before one at rest to any that is not; and then to one
-// that serves it best. AWAY FROM ITS LAST NODE only to one that draws it ([fleet.draws]).
+// often, so that all get their turn; to one that starts nothing it tries, or is at rest, only
+// where every other is too; and then to one that serves it best. AWAY FROM ITS LAST NODE only
+// to one that draws it ([fleet.draws]).
 func (f fleet) home(seat Seat, had int, wait *fall) int {
-	load, serve := f.weighs[seat.Handle], f.fits[seat.Handle]
-	best := -1
+	load, best := f.weighs[seat.Handle], -1
 	for _, i := range f.homes[seat.Handle] {
 		n := f.nodes[i]
 		if _, passed := wait.passed[n.ID]; passed || n.Closed || i == had || had >= 0 && !f.draws(seat, i, had) {
 			continue
 		}
-		if best < 0 || cmp.Or(
-			cmp.Compare(n.failures(seat.ID), f.nodes[best].failures(seat.ID)),
-			cmp.Compare(n.rest, f.nodes[best].rest),
-			cmp.Compare(serve.at(i), serve.at(best)),
+		if best < 0 || cmp.Or(f.rank(seat, i).compare(f.rank(seat, best)),
 			cmp.Compare(n.with(load), f.nodes[best].with(load))) < 0 {
 			best = i
 		}
@@ -484,13 +493,13 @@ func (f fleet) home(seat Seat, had int, wait *fall) int {
 // that ranks as had does for it. A seat that a node gave away would otherwise go elsewhere
 // than the giver had worked out ([fleet.settles]), or straight back.
 func (f fleet) draws(seat Seat, i, had int) bool {
-	return f.nodes[i].takes() && f.rank(seat, i) == f.rank(seat, had)
+	return f.nodes[i].takes() && f.rank(seat, i) == f.own(seat, had)
 }
 
 // takes reports whether a seat may be given to the node: it takes seats, and neither says that
 // it lately started none it tried nor let one lie. A seat given to one that will not start it is
 // an agent stopped for nothing.
-func (n node) takes() bool { return !n.Closed && !n.Failing && n.rest == 0 }
+func (n node) takes() bool { return !n.Closed && n.after == 0 }
 
 // step is one move of a fleet's, and the level of the fuller of the two nodes
 // once it is made.
@@ -700,11 +709,9 @@ func (f fleet) better(seats []Seat, may []bool) (out step, found bool) {
 	return out, found
 }
 
-// gains is what the seat of a move needs that the node it leaves lacks and the other has.
+// gains is what the seat of a move works with on the node it goes to that the one it leaves lacks.
 func (f fleet) gains(m step) []Thing {
-	lacks := m.seat.Needs.Missing(f.nodes[m.to].Lacks)
-	return slices.DeleteFunc(m.seat.Needs.Missing(f.nodes[m.from].Lacks),
-		func(t Thing) bool { return slices.Contains(lacks, t) })
+	return m.seat.Needs.gains(f.nodes[m.from].Lacks, f.nodes[m.to].Lacks)
 }
 
 // best is the move that most evens the fleet out of those that take one of seats from a node,

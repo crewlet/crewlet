@@ -63,7 +63,7 @@ func TestThePresenceLeaseAtItsWorstFitsItsBound(t *testing.T) {
 	// Names of 64 bytes each on the row, with their quotes and comma, so that they fill their room whole.
 	var things placement.Needs
 	for i := range placement.MaxLacksBytes/64 + 1 {
-		things.Runs = append(things.Runs, placement.ProgramThing.Named(fmt.Sprintf("%053d", i)))
+		things.Tools = append(things.Tools, placement.ProgramThing.Named(fmt.Sprintf("%053d", i)))
 	}
 	profile.Lacks = placement.Lacking([]placement.Seat{{Needs: things}}, func(placement.Thing) bool { return false })
 	if len(profile.Lacks) != placement.MaxLacksBytes/64 {
