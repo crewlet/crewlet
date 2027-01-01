@@ -285,3 +285,17 @@ func TestACopyIsNotGivenUpForOneThatHadNotMet(t *testing.T) {
 		}
 	}
 }
+
+// A COPY THAT IS MADE ANEW MET NO OTHER, so this member's own has to meet every one again, however well the old one had.
+//
+// Mutation: let what the old one met stand as it is refilled.
+func TestARefillEndsWhatTheOldCopyMet(t *testing.T) {
+	r := ledFleet()
+	if !r.met["S"] {
+		t.Fatal("a's copy met nobody before it is filled")
+	}
+	(&Watch{record: r}).fills(&aside{Stream: "S"})
+	if r.met["S"] || !r.mustMeet["S"] {
+		t.Errorf("a's copy is made anew: what the old one met stands: %t, and it has to meet: %t", r.met["S"], r.mustMeet["S"])
+	}
+}
