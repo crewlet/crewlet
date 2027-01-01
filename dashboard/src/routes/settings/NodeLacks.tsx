@@ -27,8 +27,8 @@ interface Said {
 /** Of a cell, which its words name. */
 const CELLS: Record<RunnerCellName, Said> = {
   direct: { before: "no run starts beside the engine" },
-  container: { before: "no container starts" },
-  kubernetes: { before: "no pod starts", at: "from" },
+  container: { before: "no run starts in a container" },
+  kubernetes: { before: "no run starts in a pod", at: "from" },
 };
 
 /** Of everything else, by its kind. */
@@ -45,8 +45,8 @@ const UNKNOWN: Said = { before: "there is no" };
 const NAMED_NODES = 3;
 
 /**
- * That a machine is without `thing`: "no container starts on" and the nodes given, or "here". `first` opens
- * a sentence with it.
+ * That a machine is without `thing`: "no run starts in a container on" and the nodes given, or
+ * "here". `first` opens a sentence with it.
  */
 function Lacking({ thing, on, first }: { thing: MachineThing; on?: ReactNode; first?: boolean }) {
   const cell = thing.kind === "cell" ? CELLS[thing.name as RunnerCellName] : undefined;

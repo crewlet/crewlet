@@ -24,13 +24,12 @@ import (
 // credential): otherwise every run's endpoints fail silently, inside a box the
 // engine never hears from again.
 //
-// THE CONTROL: plain http to a non-loopback host boots as https does, and a
-// run's endpoints and Gitlet's base start with the value as written, trailing
-// '/' trimmed: code-sandbox.md ("Security model") makes the scheme the
-// operator's call, so a later refusal breaks here rather than silently.
+// THE CONTROL: plain http to a non-loopback host boots as https does, the scheme
+// being the operator's call (code-sandbox.md, "Security model"), and every
+// address starts with the value as written, trailing '/' trimmed.
 //
-// Mutations: read CREWLET_BOX_GIT_URL raw, or outside ReadBoxURLs → red;
-// refuse a non-loopback http:// at boot → the control, red.
+// Mutations, each red: read CREWLET_BOX_GIT_URL raw, or outside ReadBoxURLs; take
+// it without the route that Gitlet serves a box under; refuse plain http.
 func TestABadBoxURLRefusesTheBoot(t *testing.T) {
 	t.Parallel()
 	variables := []string{sandbox.OtelReceiverURLVar, mcpbridge.BaseURLVar, sandbox.BoxGitURLVar}
@@ -44,10 +43,14 @@ func TestABadBoxURLRefusesTheBoot(t *testing.T) {
 		t.Errorf("ReadBoxURLs reads %v, want the box URLs this test boots on, %v", listed, variables)
 	}
 	for _, variable := range variables {
-		for _, tc := range []struct{ name, value string }{
+		unusable := []struct{ name, value string }{
 			{"no scheme", "engine.example.com:80"},
 			{"user information", "https://ops:hunter2@engine.example.com"},
-		} {
+		}
+		if variable == sandbox.BoxGitURLVar {
+			unusable = append(unusable, struct{ name, value string }{"no route of Gitlet's", "https://git.example.com"})
+		}
+		for _, tc := range unusable {
 			t.Run(variable+" with "+tc.name, func(t *testing.T) {
 				t.Parallel()
 				// UNSEEDED: that nothing is at the store's path

@@ -395,9 +395,9 @@ func lackSaid(t placement.Thing) string {
 	case placement.CellThing.Named(string(config.PlacementDirect)):
 		return "no run starts beside the engine on"
 	case placement.CellThing.Named(string(config.PlacementContainer)):
-		return "no container starts on"
+		return "no run starts in a container on"
 	case placement.CellThing.Named(string(config.PlacementKubernetes)):
-		return "no pod starts from"
+		return "no run starts in a pod from"
 	}
 	if t.Kind() == placement.BoxProgramThing {
 		return "a run doesn't find `" + t.Name() + "` on"

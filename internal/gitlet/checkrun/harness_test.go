@@ -284,8 +284,13 @@ func newFleet(t *testing.T) *fleet {
 func (f *fleet) options(node string, slots int, o checkrun.Order) checkrun.Options {
 	return checkrun.Options{Clock: fleettime.New(nil, nil), NodeID: node, Estate: estate{f.d}, Order: o,
 		Boxes:   func() (checkrun.Boxes, bool) { return f.manager, true },
-		Company: f.companyOf, Tokens: tokens{}, GitBase: gitBase, CodeBase: codeBase, Slots: slots, Timing: fast,
+		Company: f.companyOf, Tokens: tokens{}, Bases: basesOf(gitBase, codeBase), Slots: slots, Timing: fast,
 		Faults: f.faults}
+}
+
+// basesOf are a node's whose boxes clone at git and read their commit at code.
+func basesOf(git, code string) func(sandbox.Placement) (checkrun.Bases, error) {
+	return func(sandbox.Placement) (checkrun.Bases, error) { return checkrun.Bases{Git: git, Code: code}, nil }
 }
 
 // companyOf is the case's company, its ${VAR} references resolved from env.

@@ -1060,8 +1060,7 @@ var reservedSandboxEnvReasons = map[string]string{
 		"minted for each of its launches on a node that serves it, and a value here would break its clones " +
 		"and pushes",
 	"CREWLET_GIT_URL": "it is the base a run clones Gitlet's repositories from and " +
-		"pushes them to (CREWLET_BOX_GIT_URL on the launching node), and a value here would send its git " +
-		"elsewhere",
+		"pushes them to, as the launching node knows it, and a value here would send its git elsewhere",
 	"CREWLET_WORKSPACE": "it is the directory a box's repositories are checked out in, and a value here would " +
 		"clone them where nothing looks for them",
 }

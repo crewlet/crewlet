@@ -2981,9 +2981,9 @@ var table = []rule{
 		unread: func(r Reading) bool { return r.CodeChecksUnread },
 		remedy: "A queued attempt waits for a Gitlet node that runs checks to " +
 			"claim it, so the backlog is no Gitlet node claiming: the fleet's Gitlet " +
-			"nodes gone, stopped or failing their checks' boxes, none setting " +
-			"CREWLET_BOX_GIT_URL (`code_checks_not_run`), or none able to make a " +
-			"box in the cell the company's checks run in (`code_checks_cell_unconfigured`); " +
+			"nodes gone, stopped or failing their checks' boxes, or none able to make a " +
+			"box in the cell the company's checks run in that reaches Gitlet " +
+			"(`code_checks_cell_unconfigured`, whose detail says why); " +
 			"or every Gitlet node's check boxes busy, `gitlet.max_checks` of them a " +
 			"node (`crewlet.code.checks.running` pinned there), or the cell they run in " +
 			"with no room for another box (`code_checks_cell_full`). Read the Gitlet nodes' " +

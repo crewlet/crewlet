@@ -4,15 +4,15 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // offHostRefusal is why a launch into cell cannot hand its box the engine's
-// addresses: a box off the engine host is handed each as written, so one on
-// this host's loopback reaches nothing. nil for a cell on the engine host, and
-// for addresses that are unset (each has its own refusal) or routable.
+// addresses for its telemetry and Gitlet: a box off the engine host is handed
+// each as written, so one on this host's loopback reaches nothing. nil for a
+// cell on the engine host, and for an address that is unset or routable. The
+// tool bridge's is [toolsOutOfReach]'s to judge.
 func (e *Engine) offHostRefusal(cell sandbox.Placement) error {
 	if cell.OnEngineHost() {
 		return nil
@@ -22,7 +22,6 @@ func (e *Engine) offHostRefusal(cell sandbox.Placement) error {
 		otel = e.sandboxOtel.Reaches(false)
 	}
 	for _, address := range []struct{ name, value string }{
-		{mcpbridge.BaseURLVar, e.bridge.Reaches(false)},
 		{sandbox.OtelReceiverURLVar, otel},
 		{sandbox.BoxGitURLVar, e.boxGitURL},
 	} {
