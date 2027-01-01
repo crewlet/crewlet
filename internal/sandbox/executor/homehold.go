@@ -936,7 +936,7 @@ func ownAsHeld(ctx context.Context, box sandbox.Sandbox, live, held string) ([]b
 // holdJudged runs [holdHomeShell] in box for a file judged already, answering
 // whether the home has one; what a hold that held said is logged ([logHoldSaid]).
 func holdJudged(ctx context.Context, box sandbox.Sandbox, s homeSettings) (bool, error) {
-	res, err := sourced(ctx, box, PathsFor(box), holdHomeShell(s.live, s.held, box.ID(), s.settle()))
+	res, err := box.Exec(ctx, holdHomeShell(s.live, s.held, box.ID(), s.settle()), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = heldFailure(res)
 	}
@@ -1034,7 +1034,7 @@ func putBackHome(live, held, box, settle string) string {
 // ([homeSettings.settle]), "" for one that goes back as it was.
 func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.HomeLeftKind) string {
 	// Each path once, in the box's own variables: a run's script holds several
-	// put-backs within the one argument Linux takes (MAX_ARG_STRLEN).
+	// put-backs, and one path may be nearly 4 KiB.
 	h, none, l, part := `"$crh"`, `"$crn"`, `"$crl"`, `"$crp"`
 	records := h + " " + none + ` "$crt" "$cro" "$hbk" "$crm" "$haw" "$crh` + heldPlace + `"`
 	// The longer tokens first: a replacer tries its pairs in order.

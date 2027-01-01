@@ -1527,12 +1527,6 @@ func (p Paths) Launch() string { return p.WorkDir() + "/launch.sh" }
 // [Paths.Launch] is.
 func (p Paths) HarnessScript() string { return p.WorkDir() + "/harness.sh" }
 
-// ClearScript is where the clear before a launch writes each step that names
-// the home's paths for the box's shell to source ([sourced]), for
-// [Paths.Launch]'s reason. Its last, the removal of a prior run's files,
-// removes it too, its shell having it open.
-func (p Paths) ClearScript() string { return p.WorkDir() + "/clear.sh" }
-
 // Brief is where the brief is written for a harness that reads it on stdin
 // ([Output.BriefOnStdin]) rather than on its argv.
 func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }

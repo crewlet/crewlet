@@ -46,7 +46,7 @@ func stagedHold(t *testing.T, box sandbox.Sandbox, p Paths, name, text string) s
 // holdSkill runs [stagedHold], and answers why it was refused, "" where it held.
 func holdSkill(t *testing.T, box sandbox.Sandbox, p Paths, name, text string) string {
 	t.Helper()
-	res, err := sourced(t.Context(), box, p, stagedHold(t, box, p, name, text))
+	res, err := box.Exec(t.Context(), stagedHold(t, box, p, name, text), sandbox.ExecOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,8 +439,7 @@ func TestAPersonsSkillThatCouldNotGoBackStaysHeld(t *testing.T) {
 			if by == "a launch" {
 				script = stagedHold(t, boxes[1], p, name, "release\n")
 			}
-			res, err := sourced(t.Context(), boxes[1], p,
-				noRoom+script)
+			res, err := boxes[1].Exec(t.Context(), noRoom+script, sandbox.ExecOptions{})
 			if err != nil || !strings.Contains(res.Stderr, "was not put back") || !beginningOf(readAt(file), own) {
 				t.Fatalf("the premise: the file reads %.40q past a failed put-back (%v), which said %q", readAt(file), err, res.Stderr)
 			}
@@ -497,7 +496,7 @@ func TestALaunchKilledTakingAHoldLeavesNothingForGood(t *testing.T) {
 				putAt(t, filepath.Join(shared, name)+tc.persons, "a person's own\n")
 			}
 			before := treeOf(t, shared)
-			res, err := sourced(t.Context(), boxes[0], paths[0], tc.cut+stagedHold(t, boxes[0], paths[0], name, "deploy\n"))
+			res, err := boxes[0].Exec(t.Context(), tc.cut+stagedHold(t, boxes[0], paths[0], name, "deploy\n"), sandbox.ExecOptions{})
 			cut := treeOf(t, shared)
 			if err != nil || res.ExitCode != 9 || maps.Equal(cut, before) {
 				t.Fatalf("the premise: the cut launch ended %d (%v, %q) and left %v", res.ExitCode, err, res.Stderr, cut)

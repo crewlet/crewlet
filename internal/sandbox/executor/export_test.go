@@ -29,18 +29,18 @@ const MaxCodexSocketPath = maxCodexSocketPath
 // ClaudeAutoPolls is how often a run's script polls the question of its harness's mode, at most.
 const ClaudeAutoPolls = claudeAutoPolls
 
-// ClearOf is the script box's clear had its shell source ([Paths.ClearScript]), the last one
-// that removes files by name ([ClearedPaths]): a launch's later steps source theirs from the
-// same place. It fails t where none was sourced.
+// ClearOf is the last command box was handed that removes a prior run's files, its wrapper
+// ([Paths.Launch]) among them: a launch's later steps clear a file of their own by name too
+// ([ClearedPaths]). It fails t where there was none.
 func ClearOf(t testing.TB, box *sandbox.FakeSandbox) string {
 	t.Helper()
-	source := ". " + shellword.Quote(PathsFor(box).ClearScript())
+	launch := shellword.Quote(PathsFor(box).Launch())
 	for _, e := range slices.Backward(box.Execs()) {
-		if _, clears := ClearedPaths(e.Sourced); clears && e.Command == source {
-			return e.Sourced
+		if gone, _ := ClearedPaths(e.Command); slices.Contains(gone, launch) {
+			return e.Command
 		}
 	}
-	t.Fatal("the box sourced no script of a clear")
+	t.Fatal("the box was handed no clear of a prior run's files")
 	return ""
 }
 

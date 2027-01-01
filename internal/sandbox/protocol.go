@@ -242,22 +242,14 @@ const MaxRunRepos = 8
 // MaxConePaths is the most directories one repository's cone names
 // ([RunRepo.Paths]). A cone is a few top-level directories of a monorepo:
 // sixty-four is past any build's declared reach, and it is one of the two
-// figures that keep the clone step one argument a shell can be given (see
-// [MaxConePathBytes]).
+// figures that bound what grants add to a run's row (see [MaxConePathBytes]).
 const MaxConePaths = 64
 
 // MaxConePathBytes is the longest directory a cone names: 255 bytes, the bound
 // a ref has (gitref.MaxRefNameBytes) and a single file name has on every
-// filesystem git runs on (NAME_MAX); real cones come nowhere near it.
-//
-// THE BOUND KEEPS THE CLONE STEP WHOLE. A box runs each setup command as ONE
-// shell argument, and Linux refuses one past 128 KiB (MAX_ARG_STRLEN) before
-// the shell starts, with a failure naming nothing the run asked for.
-// [MaxConePaths] paths quoted at their worst (all single quotes: four times
-// the length, plus two quotes and a space, per `shellword.Quote`) are at most
-// 64 × 1 023 = 65 472 bytes; TestTheWorstCloneStepIsOneShellArgument holds the
-// step under the limit. It also bounds what grants add to a run's row, which
-// every node's completion poll reads whole: about 128 KiB at most.
+// filesystem git runs on (NAME_MAX); real cones come nowhere near it. It bounds
+// what grants add to a run's row, which every node's completion poll reads
+// whole: about 128 KiB at most.
 const MaxConePathBytes = 255
 
 // RepoAccess is what a run may do with a repository it was given. A named
@@ -1065,11 +1057,14 @@ type Sandbox interface {
 	// rather than a constant — see [DefaultHome].
 	Home() string
 
+	// Exec runs cmd to its end in a shell of the box's, WHATEVER ITS LENGTH: a
+	// command names the home's paths as often as it has to, and a home may be long.
 	Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error)
 
 	// StartBackground launches a detached process and returns its handle
 	// immediately. The job keeps running after the caller's turn ends and
-	// writes its result to a file a later collect reads.
+	// writes its result to a file a later collect reads. Its cmd is one
+	// argument, which Linux takes under 128 KiB of: a longer one goes by a file.
 	StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error)
 
 	// Job reports what is known of the background job whose handle

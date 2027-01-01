@@ -101,8 +101,7 @@ var codexMemoryScopes = func() []memoryScope {
 		scopes = append(scopes, work)
 	}
 	for _, name := range codexInstructions {
-		scopes = append(scopes, memoryScope{Dir: path.Join(sandbox.WorkspaceSubdir, name), Kind: executorkeep.FileInstructions,
-			File: true, Shared: true, WorkspaceRepo: true})
+		scopes = append(scopes, workspaceFile(name, executorkeep.FileInstructions))
 	}
 	return append(scopes, codexFolderScope, codexWorkFolderScope)
 }()
