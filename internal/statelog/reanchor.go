@@ -799,7 +799,7 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 		}
 		here, where := " here", ""
 		if !in.evicts(group[0]) { // NOR DOES A READMISSION from here land, by the same rule
-			here, where = "", ". That takes a node that isn't evicted and follows the log, which this one doesn't. If there's none, "
+			here, where = "", ". The readmission takes a node that isn't evicted and follows the log, which this one doesn't. If there's none, "
 			if in.FirstSeq <= 1 {
 				where += "start a data node under another id with an empty database for it"
 			} else { // an empty one can't read on, and the log no longer says who counts ([ReanchorDeps.stood])

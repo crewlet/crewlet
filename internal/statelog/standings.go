@@ -100,7 +100,8 @@ func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bo
 
 // evictedAfter is whether the eviction of node that is in force was written once the log had lost what r was opened over. BY WHERE IT
 // STANDS ON THIS LOG, never by the clock: a restored log goes on at the first record that those rows lacked, or with gates they never
-// read, which the reanchor of r names ([CarriedEviction.Unread]), and one built again holds nothing older. FALSE WHERE THE LOG DOESN'T
+// read, which the reanchor of r names ([CarriedEviction.Unread]), and one built again holds nothing older. WRONG WHERE A LONGER COPY WAS RESTORED
+// AFTER A SHORTER ONE: an eviction from before the loss then stands past what was read on the shorter. FALSE WHERE THE LOG DOESN'T
 // SHOW THAT, as of one it lost too, which a generation record brought along.
 func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
 	if s.gated && s.gates.evicting(node) {
