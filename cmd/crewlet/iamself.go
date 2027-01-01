@@ -87,7 +87,7 @@ func (m selfMint) mint(ctx context.Context, warn io.Writer) (map[string]any, err
 	answer, status, raw, err := m.send(ctx, http.MethodPost, "/iam/credentials",
 		cookie, m.body)
 	if err != nil {
-		return nil, err
+		return nil, unansweredMint("token", err)
 	}
 	if status >= 400 {
 		return answer, selfRefusal(status, answer, raw)
@@ -117,9 +117,9 @@ func (m selfMint) signIn(ctx context.Context) (*http.Cookie, bool, error) {
 		return nil, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := m.http.Do(req)
+	resp, err := callNode(m.http, m.base, req, "")
 	if err != nil {
-		return nil, false, fmt.Errorf("reach %s: %w", m.base+auth.PathAuthLogin, err)
+		return nil, false, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, iamMaxAnswer))
@@ -169,7 +169,8 @@ func (m selfMint) signOut(ctx context.Context, cookie *http.Cookie) error {
 	return nil
 }
 
-// send is one cookie-authenticated round trip.
+// send is one cookie-authenticated round trip. What something in front of the
+// node answered is no answer of the node's ([notTheNode]).
 func (m selfMint) send(ctx context.Context, method, path string,
 	cookie *http.Cookie, body map[string]any) (map[string]any, int, []byte, error) {
 
@@ -190,15 +191,18 @@ func (m selfMint) send(ctx context.Context, method, path string,
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := m.http.Do(req)
+	resp, err := callNode(m.http, m.base, req, "")
 	if err != nil {
-		return nil, 0, nil, fmt.Errorf("reach %s: %w", m.base+path, err)
+		return nil, 0, nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, iamMaxAnswer))
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("read the answer from %s: %w",
 			m.base+path, err)
+	}
+	if resp.StatusCode >= 400 && engineCode(resp.Header, raw) == "" {
+		return nil, 0, nil, notTheNode(path, resp.StatusCode, resp.Header.Get("Content-Type"), raw)
 	}
 	var answer map[string]any
 	_ = decodeAnswer(raw, &answer)

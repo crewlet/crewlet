@@ -229,14 +229,53 @@ var (
 
 // read runs fn over this node's rows in one transaction. A node that holds a record it
 // can't read answers nothing: its rows may lack an email, a count or a deletion.
+//
+// A COMPANY WITHOUT KEYS HAS AN EMPTY BOOK, and fn is asked of that ([Log.withoutKeys]). Rows that
+// hold something all the same are of an email that came meanwhile, and its keys with it, so they
+// are looked for once more; or they are of a company that lost a key.
 func (l *Log) read(ctx context.Context, fresh statelog.Query, fn func(v *view) error) error {
+	fresh.Scope = DomainScope()
 	keys, err := l.keys(ctx)
+	if errors.Is(err, ErrNoKeys) {
+		var held bool
+		if held, err = l.withoutKeys(ctx, fresh, fn); err != nil || !held {
+			return err
+		}
+		if keys, err = l.keys(ctx); errors.Is(err, ErrNoKeys) {
+			err = ErrKeyDeleted
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}
-	fresh.Scope = DomainScope()
 	_, err = l.log.Read(ctx, fresh, func(tx *sql.Tx) error { return fn(newView(ctx, tx, keys)) })
 	return err
+}
+
+// withoutKeys is [Log.read] in a company that has no keys, where nothing was ever sealed. It says
+// whether the rows hold something all the same, and has not asked fn then.
+//
+// ROWS THAT ARE BEHIND DON'T SAY THAT THE BOOK IS EMPTY: they may lack what was sealed under a key
+// that is gone. So they are to hold the whole log first, which costs one record. Where this node
+// has them all, as it nearly always does, a question costs none.
+func (l *Log) withoutKeys(ctx context.Context, fresh statelog.Query, fn func(v *view) error) (held bool, err error) {
+	now := asItStands
+	now.Scope = fresh.Scope
+	rows, err := l.log.Read(ctx, now, func(*sql.Tx) error { return nil })
+	if err != nil {
+		return false, err
+	}
+	if rows.Lag == nil || *rows.Lag > 0 {
+		fresh = wholeLog
+		fresh.Scope = now.Scope
+	}
+	_, err = l.log.Read(ctx, fresh, func(tx *sql.Tx) error {
+		if unread := tx.QueryRowContext(ctx, anything).Scan(&held); unread != nil || held {
+			return unread
+		}
+		return fn(newView(ctx, tx, nil))
+	})
+	return held, err
 }
 
 // judge is [Log.read] for an answer that depends on the limits, over the rows as they

@@ -127,6 +127,9 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 						// Asked before the run's files are written, and a
 						// missing identity file is refused.
 						want = "false"
+					case pin.Name == "QWEN_CODE_SYSTEM_SETTINGS_PATH":
+						// Nor are its settings written: the question has a file of its own.
+						want = p.WorkDir() + "/qwen-point-settings.json"
 					case pin.Name == "COPILOT_HOME":
 						// Asked in a home of the question's own, which holds
 						// its extension beside the person's settings.

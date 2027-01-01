@@ -56,10 +56,10 @@ type Dispatcher struct {
 	// type. Only those contribute to the work key.
 	Ledgered func(eventType string) bool
 
-	// Completions is the durable completion ledger. It may be nil, which is
-	// the embedded single-node case: with no peer to race, the seat lease is
-	// the whole mutual exclusion and there is nothing for a completion
-	// ledger to add.
+	// Completions is the durable completion ledger. It may be nil, in an
+	// engine that a case builds: with no peer to race, the seat lease is the
+	// whole mutual exclusion and there is nothing for a completion ledger to
+	// add.
 	Completions ledgerstore.Completions
 
 	// SeenThrough is how far each seat's completed turns read each
@@ -155,6 +155,10 @@ type Dispatcher struct {
 	SealedWaits  func(handle, conversation string, evs []*events.Event, why error) besideAnswer
 	SealedBehind func(handle, conversation string, evs []*events.Event) besideAnswer
 	SealedOver   func(handle, conversation string)
+
+	// settled is the messages of turns whose park landed late, marked worked here
+	// (parkwait.go).
+	settled settledWakes
 
 	// Intake is asked last, of a delivery about to start a turn: whether a
 	// seat that decides what it takes on starts it now, an answer naming no
@@ -604,6 +608,14 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	// copy published twice under one id shares its partition, and the two counted as
 	// two messages ran as an ordinary turn, which no rule of the meet had decided.
 	evs = inbox.Distinct(evs)
+	// WHAT THIS NODE SETTLED is done with, whatever the gates below would make of it, and
+	// no ledger is asked.
+	if left := d.settled.without(handle, evs, d.now()); len(left) < len(evs) {
+		d.narrow(ctx, handle, held, left)
+		if evs = left; len(evs) == 0 {
+			return nil, queue.Ack(), true
+		}
+	}
 	conditions := d.conditions(handle)
 	screening := inbox.Screen(conditions, evs)
 	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would
@@ -1171,10 +1183,13 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		}
 		return d.abandon(ctx, handle, req, emails, err, reason)
 	}
-	d.recordWorked(ctx, handle, req, result)
 	if d.FailureCleared != nil {
 		d.FailureCleared(handle)
 	}
+	if result.ParkOwed {
+		return d.waitForPark(ctx, handle, req)
+	}
+	d.recordWorked(ctx, handle, req, result)
 	return queue.Ack()
 }
 
@@ -2061,35 +2076,52 @@ func (d *Dispatcher) markedOf(ctx context.Context, handle string, drops map[uuid
 // on the executor log ([Engine.runTurn], or [Engine.recordResume] for a
 // detached turn).
 func (d *Dispatcher) recordWorked(ctx context.Context, handle string, req Request, res turn.Result) {
-	now := d.now()
-	if d.Completions != nil {
-		keys := make([]string, 0, len(req.Events)+len(res.WorkedThrough))
-		for _, ev := range req.Events {
-			if d.ledgered(ev.Type) {
-				keys = append(keys, workkey.Derive([]string{ev.ID.String()}))
-			}
-		}
-		// AND THE MESSAGES IT ANSWERED WITHOUT BEING WOKEN FOR THEM — the
-		// waiting messages its thread block showed it. See
-		// workedthrough.go.
-		keys = append(append(keys, res.WorkedThrough...), res.ShownThrough...)
-		for _, key := range keys {
-			if err := d.Completions.Record(ctx, handle, key, "", now); err != nil {
-				log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err)
-				break
-			}
-		}
-		d.handedBackWorked(ctx, handle, req.Events, now)
+	if err := d.markWorked(ctx, handle, req.Events, append(slices.Clone(res.WorkedThrough),
+		res.ShownThrough...)); err != nil {
+		log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err)
 	}
 	d.advanceSeen(ctx, handle, req.Events)
 }
 
-// handedBackWorked records each of evs a running run handed back
+// markWorked records each of evs worked, and also's keys with them: the messages a turn
+// answered without being woken for them, which its thread block showed it
+// (workedthrough.go). It answers what could not be recorded.
+func (d *Dispatcher) markWorked(ctx context.Context, handle string, evs []*events.Event, also []string) error {
+	if d.Completions == nil {
+		return nil
+	}
+	now := d.now()
+	keys := make([]string, 0, len(evs)+len(also))
+	for _, ev := range evs {
+		if ev != nil && d.ledgered(ev.Type) {
+			keys = append(keys, workkey.Derive([]string{ev.ID.String()}))
+		}
+	}
+	var failed error
+	for _, key := range append(keys, also...) {
+		if failed = d.Completions.Record(ctx, handle, key, "", now); failed != nil {
+			break
+		}
+	}
+	return errors.Join(failed, d.markHandedBackWorked(ctx, handle, evs, now))
+}
+
+// handedBackWorked is [Dispatcher.markHandedBackWorked], failing open like every
+// completion write.
+func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []*events.Event, now time.Time) {
+	if err := d.markHandedBackWorked(ctx, handle, evs, now); err != nil {
+		log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err)
+	}
+}
+
+// markHandedBackWorked records each of evs a running run handed back
 // ([handedBackKey]) worked by the turn that settles it, its own
 // ([handedBackWorkedKey]): its own key was recorded by the run's read, so
 // without this a redelivery would run it again. One ledger read, and a write
-// only for those handed back. FAILS OPEN, like every completion write.
-func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []*events.Event, now time.Time) {
+// only for those handed back.
+func (d *Dispatcher) markHandedBackWorked(ctx context.Context, handle string, evs []*events.Event,
+	now time.Time) error {
+
 	var keys []string
 	for _, ev := range evs {
 		if ev != nil && d.ledgered(ev.Type) {
@@ -2097,32 +2129,56 @@ func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []
 		}
 	}
 	if len(keys) == 0 {
-		return
+		return nil
 	}
 	by, err := d.Completions.WorkedBy(ctx, handle, keys)
 	if err != nil {
-		log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
-			"detail", "which of the turn's messages a running run handed back could not be read, so one that "+
-				"was may run its own turn again if redelivered")
-		return
+		return fmt.Errorf("which of the turn's messages a running run handed back could not be read, so one "+
+			"that was may run its own turn again if redelivered: %w", err)
 	}
 	for _, ev := range evs {
 		if ev == nil || !wasHandedBack(by, ev.ID.String()) {
 			continue
 		}
 		if err := d.Completions.Record(ctx, handle, handedBackWorkedKey(ev.ID.String()), "", now); err != nil {
-			log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
-				"detail", "a message a running run handed back may run its own turn again if redelivered")
-			return
+			return fmt.Errorf("a message a running run handed back may run its own turn again if "+
+				"redelivered: %w", err)
 		}
 	}
+	return nil
+}
+
+// settleOwed settles the messages of req, whose turn's park the store answered only now
+// ([sandbox.Park.Late]), as its frame would have: worked where the turn comes back, was
+// stopped or is over, and left to the seat's next holder where that has the run. It is
+// tried again until it answers nil, so a message is never let go of unmarked.
+func (d *Dispatcher) settleOwed(ctx context.Context, handle string, req Request, res turn.Result,
+	ended error) error {
+
+	_, stopped := stopOf(ended)
+	if ended != nil && !stopped {
+		//nolint:nilerr // The run is its next holder's, and the messages with it: none is owed here.
+		return nil
+	}
+	var also []string
+	if !stopped {
+		also = append(slices.Clone(res.WorkedThrough), res.ShownThrough...)
+	}
+	if err := d.markWorked(ctx, handle, req.Events, also); err != nil {
+		return err
+	}
+	d.settled.add(handle, req.Events, d.now())
+	if !stopped {
+		d.advanceSeen(ctx, handle, req.Events)
+	}
+	return nil
 }
 
 func (d *Dispatcher) conditions(handle string) inbox.Conditions {
 	if d.Conditions == nil {
-		// Nothing wired means nothing to refuse. A dispatcher with no
-		// ownership question is the embedded single-node case, where this
-		// process is the only one that could own the seat.
+		// Nothing wired means nothing to refuse. Only a dispatcher that a
+		// case builds has no ownership question: its process is the only one
+		// that could own the seat.
 		return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true}
 	}
 	return d.Conditions(handle)

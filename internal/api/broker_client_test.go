@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -137,14 +138,17 @@ func TestTheDashboardWaitsPastABrokerRemoval(t *testing.T) {
 // broker's panel asks the fleet_broker question, and the node spends up to
 // [engine.BrokerReadWait] asking members for the metadata group; the Models
 // page asks llm_models, and the node spends up to [engine.HarnessNamesWait] on
-// a harness that has not named its models yet. A query that gave up first would
-// draw either as a failed panel on exactly the node it exists to explain.
+// a harness that has not named its models yet; and a question about the
+// company's email is ended by the node after [queries.EmailAnsweredWithin],
+// which says what it waited for. A query that gave up first would draw any of
+// them as a failed panel on exactly the node it exists to explain.
 func TestTheDashboardWaitsPastEveryReadAQueryWaitsOn(t *testing.T) {
 	t.Parallel()
 	wait := clientMillis(t, clientsource.Tree(t), "QUERY_TIMEOUT_MS")
 	for what, spends := range map[string]time.Duration{
-		"the broker's group": engine.BrokerReadWait(),
-		"a harness's names":  engine.HarnessNamesWait(),
+		"the broker's group":  engine.BrokerReadWait(),
+		"a harness's names":   engine.HarnessNamesWait(),
+		"the company's email": queries.EmailAnsweredWithin,
 	} {
 		if wait <= spends {
 			t.Errorf("the dashboard waits %s for a query the node may spend %s reading %s for",

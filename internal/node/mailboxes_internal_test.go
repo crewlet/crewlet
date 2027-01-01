@@ -14,7 +14,7 @@ import (
 //
 // A failed create is retried every tick, so alarming on the first failure
 // would flood the log for a condition that clears itself, and an operator who
-// learns to ignore it loses the signal that a seat is dropping its events. It
+// learns to ignore it loses the signal that nobody takes a seat's events. It
 // is worth saying once a seat has had no mailbox for as long as the fleet
 // tolerates an unserved seat.
 //
@@ -34,9 +34,8 @@ func TestAMissingMailboxIsAlarmedOnlyOnceItOutlivesALease(t *testing.T) {
 	}
 
 	if outstanding, alarm := m.missing(testSeat("ceo").ID, ttl, start.Add(ttl+time.Second)); !alarm {
-		t.Fatalf("a mailbox missing for %s said nothing: past a lease its mail is being "+
-			"dropped rather than retained, and nothing else in the engine reports that",
-			outstanding)
+		t.Fatalf("a mailbox missing for %s said nothing: nobody takes the seat's mail, "+
+			"and nothing else in the engine reports that", outstanding)
 	}
 
 	// AND IT DOES NOT REPEAT ON EVERY TICK. The failure is not news; still
@@ -72,8 +71,8 @@ func TestASeatThatLeavesTheCompanyLeavesTheSet(t *testing.T) {
 	m := newMailboxes()
 	now := time.Now()
 
-	m.adopt(testSeats("ceo", "swe"),
-		map[uuid.UUID]struct{}{testSeat("ceo").ID: {}, testSeat("swe").ID: {}}, now)
+	m.adopt(testSeats("ceo", "swe"), nil, now)
+	m.begin(testSeat("swe").ID)
 	m.missing(testSeat("swe").ID, ttl, now)
 
 	if missing, _ := m.diff(testSeats("ceo"), ttl, now); len(missing) != 0 {
@@ -83,9 +82,13 @@ func TestASeatThatLeavesTheCompanyLeavesTheSet(t *testing.T) {
 		t.Fatal("a seat the company no longer has is still in the ensured set, so if it " +
 			"returns after its mailbox was retired nothing will make it another one")
 	}
-	if _, held := m.missingSince[testSeat("swe").ID]; held {
+	if _, held := m.unmade[testSeat("swe").ID]; held {
 		t.Fatal("a removed seat still carries an outstanding-mailbox clock, which both grows " +
 			"for ever and alarms about a seat nobody has")
+	}
+
+	if _, held := m.begun[testSeat("swe").ID]; held {
+		t.Fatal("a removed seat's create is still held as begun, which grows for ever")
 	}
 
 	// And on its return it is missing again, whatever this node remembered.

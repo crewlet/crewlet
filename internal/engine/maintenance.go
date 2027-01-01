@@ -42,6 +42,7 @@ const maintenanceDutyTTL = 3 * maintenance.Interval
 // Started LAST, like the sandbox waiter, because the duty is claimed under
 // the node's own incarnation.
 func (e *Engine) startMaintenance(ctx context.Context) {
+	e.sweptNative = e.native.Load()
 	w, err := maintenance.New(maintenance.Options{
 		Jobs: e.maintenanceJobs(),
 		ClaimDuty: maintenance.DutyFunc(
@@ -248,6 +249,14 @@ func (e *Engine) trackerDuty(n *native, estate store.ReplicatedHandle, nodeID st
 		Leads: liveLeads{engine: e},
 	}
 }
+
+// sweepLacksNative reports whether this node runs its native halves and its sweep
+// was built before them.
+//
+// ASKED OF THE STATE, never of whether this apply started the halves: an apply
+// refused after they came up leaves them running, so the one that succeeds starts
+// none, and its sweep still has none of their jobs.
+func (e *Engine) sweepLacksNative() bool { return e.native.Load() != e.sweptNative }
 
 // rebuildMaintenance replaces the sweep with one built against what the node
 // runs now.

@@ -378,7 +378,7 @@ func openCodePackNow(paths Paths, session, staged, dest string, room bool) strin
 	// and the turn's end named an older capture as its last.
 	q := shellword.Quote
 	var b strings.Builder
-	b.WriteString("sid=" + q(session) + " packed=\n" + openCodeStandalonePins + openCodeRunData(paths))
+	b.WriteString("sid=" + q(session) + " packed=\n" + openCodeStandalonePins + openCodeQuiet() + openCodeRunData(paths))
 	if room {
 		// THE ROOM BEFORE ANY OPENCODE PROCESS, the probe's included: the
 		// probe is a standalone OpenCode too. No database yet is no session
@@ -571,6 +571,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// OPENCODE_PASSWORD, which a client reads first; the server is
 	// started without it, so nothing the agent runs inherits it.
 	line(`unset OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD`)
+	b.WriteString(openCodeQuiet())
 	// THE RUN'S CONFIGURATION, refused where there is none: the server would
 	// otherwise run on the image's and checkout's documents, without the run's
 	// posture or servers. A shell variable, never exported: it is handed to
@@ -579,6 +580,10 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		cfg, cfg)
 	line(`imported= spid= xpid= xout=%s url=`, loop)
 	b.WriteString(openCodeStops())
+	b.WriteString(openCodeServerGone)
+	// SAID WHEREVER A CALL TO IT FAILS, or what is said is the call's guess: an MCP
+	// server still connecting, a document that takes the bridge's place.
+	line(`serverended() { servergone || return 1; echo "crewlet: this box's OpenCode ended before its run did (exit $sx); a plugin of the box's can end it" >&2; }`)
 	b.WriteString(openCodeBounded(paths, times))
 	b.WriteString(openCodeCursor())
 	// holds: the file is a whole, non-empty JSON array. A database that
@@ -617,8 +622,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// is recorded as ended before its harness started, and the EXIT trap stops
 	// the server. A session the box holds is packed by the read that asked
 	// ([OpenCode.Pack]).
-	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
-	line(`[ -z "$endasked" ] || endbefore`)
+	b.WriteString(endBefore(paths))
 	// THE CHECKOUTS IN THE WORKSPACE ([OpenCode.checkoutHome]), before
 	// the server that reads their sections and skills starts.
 	b.WriteString(openCodeCheckoutsGate(paths))
@@ -674,7 +678,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		// calls.
 		line(`  crewlet_since wfrom; mr=$(( %d - ce )); [ "$mr" -le %d ] || mr=%d; [ "$mr" -ge 1 ] || mr=1`,
 			int(times.mcp.Seconds()), secs(times.call), secs(times.call))
-		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null; s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans, ans)
+		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null || [ -n "$endasked" ] || ! serverended || exit 1`, ans)
+		line(`  s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans)
 		b.WriteString(openCodeShadowCheck(req.MCPServers))
 		line(`  ready=1; crewlet_since wfrom`) // after the call, which may wait for a server itself
 		b.WriteString(checks)
@@ -713,6 +718,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; fi`, shellword.Quote(paths.OpenCodeCountLost()),
 			openCodeCountLostEvent)
 	}
+	// A SERVER THAT ENDED UNDER ITS CLIENT, but for the count plugin's end of it, said above.
+	line(`[ "$code" = 0 ] || [ -n "$endasked" ] || [ -e %s ] || serverended`, shellword.Quote(paths.OpenCodeCountLost()))
 	// NOTHING THE PLUGIN ADMITTED IS LEFT IN THE SESSION once the run has
 	// ended: see [openCodeLeftoverSteers].
 	if req.Steer.Set() || req.Hold != "" {
@@ -755,6 +762,13 @@ func openCodeListens(srv string) string {
 func openCodeAddress(srv string) string {
 	return fmt.Sprintf(`url=$(sed -n 's/^server listening on //p' %[1]s); OPENCODE_PASSWORD=$(sed -n 's/^server password //p' %[1]s); export OPENCODE_PASSWORD`, srv)
 }
+
+// openCodeServerGone defines `servergone`, asked where a call to the script's OpenCode
+// server, spid, failed: true where that ended by itself, its exit then in sx and spid
+// empty. It looks for a second, since a server closes its socket before it is gone, or
+// until an end request, and needs `gone` ([goneFunction]).
+const openCodeServerGone = `servergone() { [ -n "$spid" ] || return 1; si=0; until gone "$spid"; do [ "$si" -lt 10 ] && [ -z "$endasked" ] || return 1; si=$((si + 1)); sleep 0.1; done; wait "$spid"; sx=$?; spid=; }
+`
 
 // openCodeRunStart records, for a run that continues its session (`continued
 // yes`), WHERE THE RUN BEGAN IN IT: the newest message the session holds
@@ -799,7 +813,7 @@ func openCodeAnswerFile(paths Paths) string {
 // starts. Each call is bounded by wait seconds and ended by an end request,
 // after which nothing more is asked: no run starts.
 func openCodeForgetLogins(ans string, wait int) string {
-	list := fmt.Sprintf(`bounded forget %[2]d e opencode api --server "$url" credential.list > %[1]s 2>&1 || [ -n "$endasked" ] || { echo "crewlet: OpenCode could not list the logins its database holds: $(cat %[1]s)" >&2; exit 1; }`, ans, wait)
+	list := fmt.Sprintf(`bounded forget %[2]d e opencode api --server "$url" credential.list > %[1]s 2>&1 || [ -n "$endasked" ] || { serverended || echo "crewlet: OpenCode could not list the logins its database holds: $(cat %[1]s)" >&2; exit 1; }`, ans, wait)
 	return `if [ -z "$endasked" ]; then` + "\n" +
 		"  " + list + "\n" +
 		`  if [ -z "$endasked" ] && grep -q '"id":' ` + ans + `; then` + "\n" +
@@ -1293,8 +1307,11 @@ func openCodeBridgeDeclared(servers map[string]sandbox.MCPServer, ans string, wa
 			continue
 		}
 		key := shellword.Quote(jsonStringify(name) + ":{")
-		fmt.Fprintf(&b, "if [ -z \"$endasked\" ]; then bounded mcp %d e opencode api --server \"$url\" config.get > %s 2> /dev/null; "+
-			"c=$(cat %s 2> /dev/null); rm -f %s; r=$c dn=0\n", wait, ans, ans, ans)
+		fmt.Fprintf(&b, "if [ -z \"$endasked\" ]; then bounded mcp %d e opencode api --server \"$url\" config.get > %s 2> /dev/null; dc=$?\n", wait, ans)
+		fmt.Fprintf(&b, "  c=$(cat %s 2> /dev/null); rm -f %s; r=$c dn=0\n", ans, ans)
+		fmt.Fprintf(&b, "  if [ \"$dc\" != 0 ] && [ -z \"$endasked\" ]; then serverended || echo \"crewlet: this box's OpenCode gave no "+
+			"configuration documents (opencode api config.get, exit $dc), which say whether one takes the place of Crewlet's own "+
+			"server %s; fix that opencode or its configuration\" >&2; exit 1; fi\n", shellword.Quote(name))
 		fmt.Fprintf(&b, "  while :; do case \"$r\" in *%s*) r=${r#*%s}; dn=$((dn + 1));; *) break;; esac; done\n", key, key)
 		fmt.Fprintf(&b, "  if [ \"$dn\" != 1 ] && [ -z \"$endasked\" ]; then echo \"crewlet: OpenCode's configuration documents "+
 			"declare the MCP server %s $dn times, not once in the run's own: a repository's or home's MCP server may not "+
@@ -1377,23 +1394,11 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 			"run's configuration: %w; a local box's home is under providers.sandbox.local.state_dir, "+
 			"which needs a path without such characters", paths.Home, err)
 	}
-	docs, askErr := openCodeDocs(ctx, box, req, paths)
+	home, askErr := openCodeAsked(ctx, box, req, paths)
 	if askErr != nil {
-		return "", askErr
+		return "", openCodeRefusal(req, askErr)
 	}
-	// ALLOW, STATED RATHER THAN INHERITED, in 2.0's ordered rule list:
-	// `opencode run` is headless, so a gate left at `ask` refuses the call and
-	// the run carries on without it. The box is the boundary, as for
-	// claude-code's bypassPermissions ([ClaudeCode.Script]), and a vendor
-	// default moves between releases. The person's own top-level rules follow
-	// it, an ask as allow, so their deny still decides ([openCodePersonsRules]).
-	// `question` alone is denied: it asks a PERSON through a form a headless run
-	// cancels, where the bridge's `ask_and_wait` parks the run on an answer. An
-	// agent's own rules are read after these (2.3.2).
-	top := append(openCodeRunRules("permissions", map[string]string{"action": "*", "resource": "*",
-		"effect": "allow"}), openCodePersonsRules(docs)...)
-	top = append(top, openCodeRunRules("permissions", map[string]string{"action": "question", "resource": "*",
-		"effect": "deny"})...)
+	top := openCodeRulesOver(home.docs)
 	cfg := map[string]any{
 		"$schema": "https://opencode.ai/config.json",
 		// Sharing is disabled: a run's transcript is company work, and
@@ -1418,14 +1423,10 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		// the export holds, so its tokens are spent and never counted. Off,
 		// none goes out (measured); a compaction runs as it always does.
 		"compaction": map[string]any{"background": false},
-		// NO AUTOMATIONS: nothing a run starts may fire outside it, and a
-		// person's own automation firing at the box's next server is outside
-		// one too. A home's or a repository's opt-in beneath this document let
-		// both fire there with no turn behind them; off here, OpenCode offers
-		// no scheduling tool and fires no schedule (measured on 2.3.2,
-		// code-sandbox.md's OpenCode section).
-		"experimental": map[string]any{"automations": false},
 	}
+	// NO AUTOMATIONS, whatever a home's or a repository's document beneath this
+	// one says: OpenCode offers the run no scheduling tool and fires no schedule.
+	openCodeAutomationsOff(cfg, home.docs)
 	// THE RUN'S AGENT STATED ON, for the reason its servers are; a home's or a
 	// repository's switching it off refuses the run instead ([openCodePolicy]).
 	agent := map[string]any{"disabled": false}
@@ -1470,16 +1471,16 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if req.Steer.Set() {
 		own = append(own, paths.OpenCodeSteerPlugin())
 	}
-	if len(req.Skills) > 0 {
+	var skillNames []string
+	for _, s := range req.Skills {
+		skillNames = append(skillNames, s.Listed())
+	}
+	if len(skillNames) > 0 {
 		own = append(own, paths.OpenCodeSkillsPlugin())
 	}
-	resolved, rulesErr := openCodeAgentRules(ctx, box, req, paths, top)
-	if rulesErr != nil {
-		return "", rulesErr
-	}
-	if err := openCodePolicy(docs, req, own, top, openCodeRunRules("agents."+openCodeAgent+".permissions",
-		rules...), resolved); err != nil {
-		return "", err
+	if err := openCodePolicy(home, openCodeGiven{servers: req.MCPServers, skills: skillNames, plugins: own, top: top,
+		agent: openCodeRunRules("agents."+openCodeAgent+".permissions", rules...)}); err != nil {
+		return "", openCodeRefusal(req, err)
 	}
 	values := &openCodeValueFiles{dir: paths.OpenCodeValues()}
 	wired := openCodeWiring(sandbox.Wiring{MCPServers: req.MCPServers, Steer: req.Steer, Hold: req.Hold,
@@ -1543,7 +1544,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// THE CHECKOUTS PLUGIN, where the box holds the helper and no document
 	// keeps it from loading, which then refuses nothing ([writeOpenCodeCheckouts]).
 	checkouts, checkoutsErr := writeOpenCodeCheckouts(ctx, box, req, paths,
-		openCodePluginStopped(docs, paths.OpenCodeCheckoutsPlugin()), wired.hold != "")
+		openCodePluginStopped(home, paths.OpenCodeCheckoutsPlugin()), wired.hold != "")
 	if checkoutsErr != nil {
 		return "", checkoutsErr
 	}
@@ -1567,7 +1568,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	plugins = append(plugins, map[string]any{
 		"package": paths.OpenCodeCountPlugin(),
 		"options": map[string]any{"file": paths.OpenCodeCount(), "lost": paths.OpenCodeRequestLost(),
-			"capped": req.Limits.MaxTurns > 0},
+			"web": paths.OpenCodeWebUsed(), "capped": req.Limits.MaxTurns > 0},
 	})
 	// THE PLUGIN THAT SAYS THE RUN IS OVER though a background shell still
 	// runs, on every run ([openCodeOver]), asking the engine through the note
@@ -2817,7 +2818,7 @@ func (OpenCode) notesOffWhy() string {
 // artifactFiles is the files an OpenCode run leaves in its box of its own.
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeDatabase() + ".next", p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
-		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
+		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeWebUsed(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
 		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
 		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }

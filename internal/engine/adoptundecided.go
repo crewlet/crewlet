@@ -36,26 +36,27 @@ import (
 // The usage log keeps nothing waiting: the days only these rows hold are kept beside them
 // before the snapshot replaces them, and put back on the log (internal/usage, owed.go).
 //
-// From the stats just read, every log at once ([askEveryLog]). Kept is what those that
-// answered in time say, enough to keep the node out; unread names the others.
+// Judged on read ([stateLog.readsRowsFirst]), every log at once ([askEveryLog]). Kept is what
+// those that answered in time say, enough to keep the node out; unread names the others.
 func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[string]*jetstream.DomainLog,
-	stats map[string]jetstream.LogStats, fleet map[string]fleetGeneration) error {
+	read map[string]logRead, fleet map[string]fleetGeneration) error {
 
 	domains := slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
 	lost, inside := make([]*statelog.LostRows, len(domains)), make([]*statelog.LostRows, len(domains))
 	asks := make([]*statelog.AskedRecord, len(domains))
 	unanswered, err := askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) (bool, error) {
 		name := domain.Name()
-		rows, askErr := s.rowsOf(ctx, domain, logs[name], func(context.Context) (jetstream.LogStats, error) { return stats[name], nil })
-		if askErr == nil && rows.untold != nil {
+		rows, stats := read[name].rows, read[name].stats
+		if rows.untold != nil {
+			var askErr error
 			lost[i], askErr = s.untoldRows(ctx, domain, logs[name])
 			return lost[i] != nil, askErr
 		}
 		cp, found := rows.cp, rows.found
-		if askErr != nil || !found {
-			return false, askErr
+		if !found {
+			return false, nil
 		}
-		untold, askErr := s.emailRowsUntold(ctx, domain, logs[name], stats[name], cp)
+		untold, askErr := s.emailRowsUntold(ctx, domain, logs[name], stats, cp)
 		if askErr != nil || untold != nil {
 			lost[i], need.untold = untold, untold // of one log, so of one ask alone
 			return untold != nil, askErr
@@ -68,10 +69,10 @@ func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[strin
 			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name].newest)
 			return false, askErr
 		}
-		if lost[i], askErr = s.lostRows(ctx, domain, logs[name], stats[name], cp); askErr != nil || lost[i] != nil {
+		if lost[i], askErr = s.lostRows(ctx, domain, logs[name], stats, cp); askErr != nil || lost[i] != nil {
 			return lost[i] != nil, askErr
 		}
-		inside[i], askErr = s.lostInside(ctx, domain, logs[name], cp.At, cp.KeyedTo, stats[name], 0)
+		inside[i], askErr = s.lostInside(ctx, domain, logs[name], cp.At, cp.KeyedTo, stats, 0)
 		return false, askErr
 	})
 	if err != nil {
@@ -284,10 +285,14 @@ func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) 
 	if len(kept) == 0 {
 		return
 	}
+	ours := "To keep this node's, stop the peer, evict it, and re-anchor the logs here"
+	if need.noRows {
+		ours = statelog.KeepsNoRows
+	}
 	log.ErrorContext(ctx, "statelog_adoption_undecided",
 		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(kept),
 		"unread", need.unread,
 		"detail", "this node needs a peer's snapshot, which replaces its whole database, and its rows hold "+
-			"these records. "+why+statelog.UnreadSaid(need.unread)+". Decide whose rows go on. To keep the peer's, stop this node. Then "+
-			statelog.EvictOrMoveAside+". "+statelog.AsksOnce+". To keep this node's, stop the peer, evict it, and re-anchor the logs here")
+			"these records: "+why+statelog.UnreadSaid(need.unread)+". Decide whose rows go on. To keep the peer's, stop this node. Then "+
+			statelog.EvictOrMoveAside+". "+statelog.AsksOnce+". "+ours)
 }

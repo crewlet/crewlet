@@ -51,9 +51,6 @@ stream:
 
 store:
   path: "/var/lib/crewlet/company.db"    # ONE file, this process only
-
-coordination:
-  type: local                 # one node holding its own seat leases
 ```
 
 ```bash
@@ -660,10 +657,6 @@ stream:
   replicas: 3                          # a publish is committed by a quorum
                                        #   before Publish returns
 
-coordination:
-  type: embedded-kv                    # the leases live on the stream's own
-                                       #   broker; nothing else to set
-
 secrets:                               # the SAME keys on every member: each
   active_key_id: "2026-01"             #   one verifies what the others sign,
   keys:                                #   and the broker admits only a peer
@@ -700,7 +693,7 @@ stream:
 
 **It is the resolved id, so the environment is enough.** The precedence is `node.id` in the file, then `CREWLET_NODE_ID`, then the default, so an orchestrator injecting a pod name needs no `node:` block. `node.id: "${CREWLET_NODE_ID}"` (or `"${HOSTNAME}"`, where the host name is stable: a StatefulSet pod's, never a Deployment's, whose every restart is a new name, a new peer and one more of the per-node records the coordination store keeps without an age) means the same: Tier A expands `${VAR}` before it decodes. A reference expands anywhere in a text field, but must be the whole value of a number or boolean (a port, `stream.replicas`) (see [Environment Variable References](../getting-started/configuration.md#environment-variable-references)).
 
-**One node or three, never two.** Two embedded-KV members have no quorum without each other, so the fleet stops when either restarts, and a rolling upgrade restarts them one at a time. Tier A refuses a two-member config by name, counting this node and the **other** members `stream.cluster.peers` names: an entry recognisably this node's own route, or a repeat, is left out with a warning; an alias of this host it cannot recognise counts as a member. See [Running a Fleet](fleet.md#what-a-fleet-needs).
+**One node or three, never two.** Two embedded members have no quorum without each other, so the fleet stops when either restarts, and a rolling upgrade restarts them one at a time. Tier A refuses a two-member config by name, counting this node and the **other** members `stream.cluster.peers` names: an entry recognisably this node's own route, or a repeat, is left out with a warning; an alias of this host it cannot recognise counts as a member. See [Running a Fleet](fleet.md#what-a-fleet-needs).
 
 **A fresh cluster takes seconds to form, and the engine waits rather than hanging.** A member accepts connections once listening, but the metadata group takes seconds to elect a leader (about eight on a quiet three-member cluster), and until then creating a replicated stream *blocks* instead of failing. Four waits at boot, in order, fail for different reasons:
 
@@ -773,11 +766,11 @@ A member can come back from a restart with part of a stream missing: a file of i
 
 So every member of an embedded cluster compares its number of messages with the other members', at each election it wins, as soon as a member of a stream it holds is back, once a minute, and every few seconds while its copy is short or another member is away:
 
-- **A short leader hands the lead to the member that holds more**, usually within milliseconds, or within about two seconds of that member's start, and logs `stream_lead_handed_over`. One member gives a stream's lead to the same other member once a minute at most, or again once that one has restarted, so a short one elected again sooner leads until then. If the hand-over fails, it logs `stream_lead_kept_by_short_copy` and tries again within seconds. On an agent's mailbox, and on a stream whose messages are about to expire, copies differ for a moment without any loss, so there the difference has to stand for a minute first. On a stream with many deletes, such as a coordination bucket, whole copies can differ for a moment too: there the lead may move now and then without a loss, and a write at that moment can fail.
-- **A short member gives up the consumers it leads on that stream** within seconds of its start, and at once whenever it wins one after that, and logs `consumer_leads_handed_over`.
+- **A short leader hands the lead to the member that holds more**, usually within milliseconds, or within about two seconds of that member's start, and logs `stream_lead_handed_over`. One member gives a stream's lead to the same other member once a minute at most, or again once that one has restarted, so a short one elected again sooner leads until then. If the hand-over fails, it logs `stream_lead_kept_by_short_copy` and tries again within seconds. On an agent's mailbox, and on a stream whose messages are about to expire, copies differ for a moment without any loss, so there the difference has to stand for a minute first. A mailbox's lead goes sooner where two comparisons in a row show by the stream's log that messages are missing. On a stream with many deletes, such as a coordination bucket, whole copies can differ for a moment too: there the lead may move now and then without a loss, and a write at that moment can fail.
+- **A short member gives up the consumers it leads on that stream** within seconds of its start, and at once whenever it wins one after that, and logs `consumer_leads_handed_over`. On a mailbox, a lack of a few messages can stay unseen while much mail is read and the other nodes answer slowly. Once they are quick again the next comparison finds it, a minute later at most.
 - **A copy found short for a minute raises [`stream_copy_short`](../reference/alarms.md)** on its node, naming the stream, how many messages it lacks and the members that hold it whole. After a power cut no other copy of a mailbox is proven whole while this one is short, so there it names the members whose copies are alike, which means that they were found equal twice. The alarm stands until the copy holds as much again, also while it is refilled. After a crash of the node that has to last for half a minute, since its broker may still drop messages for some seconds. A copy whose alarm stood when the node stopped or crashed, or that lost files after a clean stop, raises it at once. One short for half a minute does when the other member stops writing its own copy.
 - **Of a mailbox the count alone proves nothing.** Its members drop what was read at different moments, so whole copies differ for a moment, and a short copy can show as many messages as a whole one while the mailbox is read empty. After a crash, or once a copy was found short, it counts as whole only when it was found equal to another copy twice, at least half a minute apart: both behind the same entry of the stream's log, with nothing left to apply, the same consumers and the same messages. The other copy must not be in doubt itself. After a power cut, where every node with a copy came back from a crash, a copy counts as whole once it was found equal like that to every other one. So while one of them is short, none counts as whole until that one is refilled.
-- **Until then the copy is not proven yet.** The others look at it for up to ten seconds at a time, four times a second, and once a minute after the first two minutes. They call it short where fewer than one in four of the looks that could tell found nothing missing. The proof takes half a minute at least, and longer under heavy mail, where two members seldom rest at the same entry. It comes by itself and needs nothing from you. There are two exceptions after a power cut, and the reason names the node in both. A short copy has to be refilled first: one by itself is refilled with nothing restarted, and of [two](#two-short-copies) you restart the one that both alarms name. Until then a clean stop of another node counts as a crash at its next start. And a node with a copy that is away keeps the others waiting, since it may hold what they lost. Start that node. If it never comes back, [remove it](fleet.md#removing-a-node) with `-without-copies`, and the others prove each other. The removal asks for that flag, since nobody can tell whether the node held more. So keep its store if there still is one. In a fleet of three where `stream.sync` is a duration, add another node first: such a fleet needs three copies. Where it is still missing ten minutes after a crash, [`crewlet retention status`](../reference/cli.md#crewlet-retention-status) on the crashed node lists the stream under `NOT COMPARED` with the reason. That is no alarm, for the copy may be whole. A copy that is called short may be whole too, so a node that is refused for a mailbox alone is offered `-force`. Such a find also ends once every node with a copy is there and nobody holds a message of that time any more. So the alarms stay where every copy of a mailbox was called short, or the node with the copy they were short beside was removed before they were proven, and one message in it is never read. They end once that message is read, or a day after the seat that it waits for [was removed](../concepts/seat-ownership.md#the-removed-seat). One loss stays unseen: a power cut that costs all three nodes messages, one of them the most and the two others a different block with equally many each. That happens more easily where all messages have one size, for then their blocks hold equally many. It also goes for a stream with two copies that each lost equally many. And a whole copy that was called short by mistake can be refilled from a short one where the others hold messages that nobody waits for, for more than two minutes after the crash. The two then refill the third, which may have held what they lost, and all three count as whole. Its [old blocks](#the-old-blocks) are kept as after any refill.
+- **Until then the copy is not proven yet.** The others look at it for up to ten seconds at a time, four times a second, and once a minute after the first two minutes. They call it short where two looks in a row that could tell showed messages missing by the stream's log, at different entries of it or five seconds apart. The proof takes half a minute at least, and longer under heavy mail, where two members seldom rest at the same entry. It comes by itself and needs nothing from you. There are two exceptions after a power cut, and the reason names the node in both. A short copy has to be refilled first: one by itself is refilled with nothing restarted, and of [two](#two-short-copies) you restart the one that both alarms name. Until then a clean stop of another node counts as a crash at its next start. And a node with a copy that is away keeps the others waiting, since it may hold what they lost. Start that node. If it never comes back, [remove it](fleet.md#removing-a-node) with `-without-copies`, and the others prove each other. The removal asks for that flag, since nobody can tell whether the node held more. So keep its store if there still is one. In a fleet of three where `stream.sync` is a duration, add another node first: such a fleet needs three copies. Where it is still missing ten minutes after a crash, [`crewlet retention status`](../reference/cli.md#crewlet-retention-status) on the crashed node lists the stream under `NOT COMPARED` with the reason. That is no alarm, for the copy may be whole. A copy that is called short may be whole too, so a node that is refused for a mailbox alone is offered `-force`. Such a find also ends once every node with a copy is there and nobody holds a message of that time any more. So the alarms stay where every copy of a mailbox was called short, or the node with the copy they were short beside was removed before they were proven, and one message in it is never read. They end once that message is read, or a day after the seat that it waits for [was removed](../concepts/seat-ownership.md#the-removed-seat). One loss stays unseen: a power cut that costs all three nodes messages, one of them the most and the two others a different block with equally many each. That happens more easily where all messages have one size, for then their blocks hold equally many. It also goes for a stream with two copies that each lost equally many. And a whole copy that was called short by mistake can be refilled from a short one where the others hold messages that nobody waits for, for more than two minutes after the crash. The two then refill the third, which may have held what they lost, and all three count as whole. Its [old blocks](#the-old-blocks) are kept as after any refill.
 - **Then the node refills the copy, with nothing restarted.** It sets the old blocks aside, has the stream's group let it go, and joins it again with an empty copy, which the leader fills. It logs `stream_copy_set_aside` at the start and `stream_copy_refilled` at the end, and refills one stream at a time. If the cluster has more members than the stream has copies, a member that holds none gets the new copy instead.
 - **A node that starts with a short copy starts it empty**, where the other members hold everything it lacks and it holds nothing the leader lacks, and the leader fills it. The node knows its short copies from its last run, and at a clean stop it leaves itself a list of its stream files, so it notices one that goes missing while it is stopped. With such a copy it asks the other members before its broker starts, for five seconds at most. If the member that leads the stream started after a crash less than two minutes ago, the copy stays as it is, and is refilled while the node runs. The node logs `stream_copy_set_aside`, or `stream_copy_left_short` with the reason and starts with what it has. The alarm stands from the first moment either way. A node with no short copy asks nobody.
 
@@ -982,9 +975,6 @@ stream:
     ca: /etc/crewlet/ca.pem                  # the private CA to trust
     cert: /etc/crewlet/client.pem            # this engine's own certificate
     key: /etc/crewlet/client.key
-
-coordination:
-  type: embedded-kv
 
 secrets:                                     # required on every node, and the
   active_key_id: "2026-01"                   #   same keys on each of them
@@ -1268,7 +1258,7 @@ What to point where:
 
 Run ingress as its own node to keep the webhook receiver up across engine restarts, or to put the two on separate hosts.
 
-**Two processes need a stream they can both reach.** A solo embedded stream binds no socket, so each process would have its own. Use either shape from [the section above](#the-stream-beyond-one-host): a *clustered* embedded stream (`stream.cluster`), or an external NATS server (`stream.type: nats` plus `stream.url`). They also need shared coordination: Tier A refuses `coordination.type: local` alongside either, by name, rather than let two nodes each claim every seat.
+**Two processes need a stream they can both reach.** A solo embedded stream binds no socket, so each process would have its own. Use either shape from [the section above](#the-stream-beyond-one-host): a *clustered* embedded stream (`stream.cluster`), or an external NATS server (`stream.type: nats` plus `stream.url`).
 
 Both nodes can read the same Tier A file. Against an external NATS server only two things are per-node:
 
@@ -1338,6 +1328,13 @@ config write answer with the entry's `run_in` path, and `crewlet llm doctor` rep
 it under `executor` as a problem. Run the engine as a non-root user (the container
 image already does). An OpenCode entry is not
 affected.
+
+### The engine's walled processes
+
+To [open emails](../concepts/email.md#what-opens-an-email), to run a module's program and to [hear dictation](dictation.md#how-it-works) the engine starts itself once more. On Linux such a process gives up files, connections, starting programs and any right of root's before it takes anything in. What is around the engine has to let it:
+
+- **A filter of system calls has to allow the calls that put the walls up**: `seccomp`, `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self`, and `capset` where the engine has a right of root's. In a systemd unit, `SystemCallFilter=@system-service` holds them all from systemd 257 on. From 254 add `@sandbox`, and before that the first four by name.
+- **Where root runs the engine, what such a process reads has to be root's own or open to everybody**, since it has none of root's rights: the engine's binary (`chmod a+x`), and a dictation recognizer that [you prepared](dictation.md#where-the-recognizer-comes-from).
 
 ### Where a box writes
 
@@ -1750,6 +1747,10 @@ traffic:
 | A node with `ingress` | `200` while the process is alive, from the moment the node has recovered what it holds (through the rest of its boot, serving life and a drain); `503` before | Should traffic come here: `503` until the node serves, then `503` while draining, unconfigured, on a `shed` or `stuck` posture, or while its own copy of the estate is out of service and it cannot name a data node to route to (`estate_behind`) |
 | A node without it | The same, with the node's half of the health envelope | Is it doing its work: also `503` while its broker link is down, it does not hold its presence lease, or (running seats) it has not been admitted to claim them |
 
+**A node with `ingress` doesn't answer for one log.** Where its database [can't say what it has of one
+of its logs](retention.md#the-join-runbook), only that log is out of service and `/ready` stays `200`, so
+watch `log_stopped`. One without it says `admission_withheld` while the log keeps it from taking on agents.
+
 A node without `ingress` serves the network **nothing else** on that port:
 no API, dashboard, webhook or tool bridge. A box off
 its host reaches its tools through an ingress node, which relays each call to
@@ -1999,20 +2000,9 @@ throughput lever: `max_concurrent` is per process, so N nodes is
 N × that ceiling.
 
 **[Running a Fleet](fleet.md)** is the guide: node roles, seat placement,
-draining, and rolling upgrades. The two things that bite hardest:
+draining, and rolling upgrades. The thing that bites hardest:
 
-> **A fleet needs shared coordination.**
->
-> Seat leases live in the coordination slot. `coordination.type: local` is a
-> per-process store, so every node would believe it owns the whole company;
-> a Tier A file that pairs it with a clustered or external stream
-> is refused at load on `coordination.type`. A fleet needs
-> `coordination.type: embedded-kv`; see [Running a Fleet](fleet.md). The slot
-> governs the *leases* only: the fleet's shared records, and the fencing counter
-> the leases mint epochs from (written into those records), are on the KV
-> regardless, on the stream's own broker, because they must survive a restart as much as a peer.
->
-> **And, when the nodes *are* the broker, a quorum to keep it on.**
+> **When the nodes *are* the broker, they need a quorum to keep it on.**
 >
 > One node or three, never two: two embedded members have no quorum without
 > each other, so the fleet stops serving the moment either restarts, and Tier
@@ -2027,7 +2017,8 @@ draining, and rolling upgrades. The two things that bite hardest:
 > **On a fleet that already ran, raise it for the whole fleet** once three members
 > run, without restarting any: `crewlet fleet set stream.replicas=3 -wait`
 > ([Settings of the whole fleet](node-settings.md#settings-of-the-whole-fleet)).
-> A node's file says only what a new company's streams are made with. One whose
+> A node's file says only what the streams of a new or a
+> [restored](backup.md#restoring) company are made with. One whose
 > file asks for more copies than the streams have starts all the same, and
 > raises `fleet_setting_not_set`.
 
@@ -2657,7 +2648,7 @@ Linux lets only root open a port below 1024, and other mail servers come to 25 a
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 ```
 
-The processes that [open emails](../concepts/email.md#what-opens-an-email) and run modules give that right up before they read a word. A unit that filters system calls (`SystemCallFilter`) has to allow `capset` for it. Where root runs the engine, they give up every right of root's, so the binary has to be root's own or executable for everybody (`chmod a+x`).
+[The engine's walled processes](#the-engines-walled-processes) give that right up before they take anything in.
 
 **In the firewall**, with the port it leads to in the node's file, `mail.port: 2525`:
 

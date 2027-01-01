@@ -1,8 +1,11 @@
 package seat
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +47,42 @@ func TestAnAcquiredSeatReportsItIsEstablishedOnceItAdmits(t *testing.T) {
 	h.Heartbeat(f.ctx)
 	h.Sweep(f.ctx)
 	wantStrings(t, hooks.establishedSeats(), []string{"ceo:admitting"}, "established after a renew")
+}
+
+// A SEAT PUT OFF FOR A CONDITION ITS NODE HAS SAID STANDS BACK AS ANY THAT DID NOT START,
+// given back and tried again after its backoff, and is no error of its own: a node with
+// thirty of them would say one cause thirty times. One line a pass names them all.
+//
+// Not parallel: it replaces the package's logger.
+//
+// Mutations, each red: say it as a hook that failed; try it again at the next pass.
+func TestASeatPutOffStandsBackWithoutAnErrorOfItsOwn(t *testing.T) {
+	var said bytes.Buffer
+	was := log
+	log = slog.New(slog.NewTextHandler(&said, nil))
+	t.Cleanup(func() { log = was })
+	f := newFleet(t)
+	hooks := &hookLog{acquireErr: func(handle string, calls int) error {
+		switch {
+		case calls > 3:
+			return nil
+		case handle != "ceo":
+			return fmt.Errorf("recovering eng: the ledger is asked again later: %w", ErrPutOff)
+		}
+		return errors.New("the ledger did not answer")
+	}}
+	h := f.newHost("node-a", Config{Seats: seatsNamed("ceo", "eng", "ops"), Hooks: hooks})
+	h.renewNodePresence(f.ctx)
+	h.Sweep(f.ctx)
+	h.Sweep(f.ctx)
+	wantStrings(t, hooks.acquired(), []string{"ceo", "eng", "ops"}, "acquire hooks run before the backoff")
+	if n := strings.Count(said.String(), "level=ERROR"); n != 1 {
+		t.Errorf("%d errors were said, want the first seat's alone", n)
+	}
+	if n := strings.Count(said.String(), "seat_acquire_put_off"); n != 1 || !strings.Contains(said.String(), `seats="[eng ops]" count=2`) {
+		t.Errorf("the seats put off were said %d times, want once and both named:\n%s", n, said.String())
+	}
+	wantAdmits(t, h, "eng", false)
 }
 
 // Invariant 1: renew reporting FALSE means the lease is definitively gone.

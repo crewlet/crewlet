@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -26,11 +27,11 @@ import (
 // seat host's hooks write). Never held across a broker call.
 type mailboxes struct {
 	// pass is the one slot whole convergence passes take in turn
-	// ([mailboxes.enter]). The loop's tick, a config apply and a wake's
-	// confirmation drive them concurrently, and without it an apply landing
-	// on a tick sends the broker two creates for every seat the revision
-	// added, which is the cost this pass exists to remove. A pass with
-	// nothing to do makes no broker call, so the wait is normally on nothing.
+	// ([mailboxes.enter]). The loop's tick and a config apply drive them
+	// concurrently, and without it an apply landing on a tick sends the
+	// broker two creates for every seat the revision added, which is the
+	// cost this pass exists to remove. A pass with nothing to do makes no
+	// broker call, so the wait is normally on nothing.
 	//
 	// Order is pass -> mu, never the reverse; mu is taken only by the small
 	// accessors below and never held across a broker call.
@@ -48,68 +49,61 @@ type mailboxes struct {
 	ensured map[uuid.UUID]struct{}
 
 	// seededAt is when ensured was last taken from the broker's own
-	// listing. Zero means never, which is a node that has not converged
+	// answer. Zero means never, which is a node that has not converged
 	// once yet.
 	seededAt time.Time
 
-	// missingSince is when this node first failed to make a seat's
-	// mailbox, and alarmedAt when it last said so out loud. Both are
-	// cleared the moment the mailbox exists.
-	missingSince map[uuid.UUID]time.Time
-	alarmedAt    map[uuid.UUID]time.Time
+	// begun is each seat this node began to ensure and has not seen come
+	// through, whatever ended that: a refusal, the pass's deadline, a stop. Its
+	// mailbox's NAME proves nothing meanwhile, since the broker goes on naming
+	// a consumer that none of its servers could open.
+	begun map[uuid.UUID]struct{}
+
+	// unmade is the alarm's clock of each seat known to have no mailbox. APART
+	// FROM begun: a create cut off says of no seat that it has none.
+	unmade map[uuid.UUID]*overdue
+
+	// unsaid is the broker not saying which mailboxes exist, cleared by its
+	// next answer. APART FROM unmade: silence says of no seat that it has none.
+	unsaid overdue
+}
+
+// overdue is a condition the next pass may find cleared: since when it stands, and
+// when it was last said out loud.
+type overdue struct{ since, said time.Time }
+
+// outlasts reports how long the condition has stood, and whether that is worth saying:
+// once it has outlasted ttl, and again each ttl after that.
+func (o *overdue) outlasts(ttl time.Duration, now time.Time) (time.Duration, bool) {
+	stood := now.Sub(o.since)
+	if stood <= ttl || !o.said.IsZero() && now.Sub(o.said) < ttl {
+		return stood, false
+	}
+	o.said = now
+	return stood, true
 }
 
 func newMailboxes() *mailboxes {
 	return &mailboxes{
-		pass:         make(chan struct{}, 1),
-		ensured:      map[uuid.UUID]struct{}{},
-		missingSince: map[uuid.UUID]time.Time{},
-		alarmedAt:    map[uuid.UUID]time.Time{},
+		pass:    make(chan struct{}, 1),
+		ensured: map[uuid.UUID]struct{}{},
+		begun:   map[uuid.UUID]struct{}{},
+		unmade:  map[uuid.UUID]*overdue{},
 	}
 }
 
-// EnsureMailboxes converges the durable subscription behind every agent seat
-// in the company — not just the ones this node claims.
+// EnsureMailboxes converges the durable subscription behind every agent seat in
+// the company, not this node's share. A letter waits without one, but a seat no
+// node serves gets its reader, the record it is retired by and an alarm only from
+// here: the node's start, its convergence loop and a config apply run it.
 //
-// A DURABLE SUBSCRIPTION IS A SEAT'S MAILBOX, there while nothing is attached:
-// during boot, a rollout, and for as long as no live node's placement matches
-// the seat. EVERY seat, not this node's share.
-//
-// Exported because the node's start, the config apply (a revision that ADDS a
-// role adds a seat with no mailbox yet), the convergence loop and a wake to an
-// unconfirmed seat ([Node.Wakes]) run it.
+// A CONVERGENCE, NOT A SWEEP: a create is a replicated write even for an existing
+// consumer (docs/concepts/scaling.md). So it asks the broker which are missing
+// ([Node.missingMailboxes]), ensures only those, and asks again once that answer is
+// older than the seat lease TTL: a recreated stream has lost its consumers, and
+// nothing announces it. NO ANSWER ENDS THE PASS: nobody is known to be without a
+// mailbox then, and looking each up waits out an election per seat.
 func (n *Node) EnsureMailboxes(ctx context.Context) {
-	n.ensureMailboxes(ctx, n.cfg.Seats())
-}
-
-// EnsureMailboxesFor converges the mailboxes of the seats given rather than of
-// the company the node is serving: the seats of a revision an apply is about
-// to publish.
-//
-// IT EXISTS FOR THE ORDER AN APPLY RUNS IN. A revision's parties are indexed
-// before it is published, so that a delivery naming a seat it adds resolves
-// from that moment, and a seat that resolves is a seat a wake is published
-// to. Its mailbox is made first: the company the node
-// serves does not have that seat yet, so neither [Node.EnsureMailboxes] nor
-// [Node.Wakes] would make it. The same pass, the same set and the same
-// registration as every other caller; only the seat list differs.
-func (n *Node) EnsureMailboxesFor(ctx context.Context, seats []placement.Seat) {
-	n.ensureMailboxes(ctx, seats)
-}
-
-// ensureMailboxes is the pass both of those run, over one seat list: a
-// convergence, not a sweep. A create is a proposal through the broker's Raft
-// group even for an existing consumer, so one per seat per apply cost N
-// replicated writes (docs/concepts/scaling.md). So it asks first:
-//
-//   - The existing mailboxes are SEEDED FROM THE BROKER by one listing over the
-//     seat-inbox subject space, diffed against the company's seats.
-//   - Only the difference is ensured; nothing missing and a fresh seed means no
-//     broker call.
-//   - The seed is re-taken once older than the seat lease TTL (how long the
-//     fleet tolerates an unserved seat): a recreated stream has lost its
-//     consumers, which a node reading its own memory would never notice.
-func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
 	if !n.mail.enter(ctx) {
 		n.reportInterrupted(ctx)
 		return
@@ -136,43 +130,40 @@ func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
 	// ONE READ of the seat list for the walk and the line that reports it.
 	// Two reads straddled an apply that changed the seats, and the log then
 	// claimed a count the walk never covered.
-	seats := addressable(company)
+	seats := addressable(n.cfg.Seats())
 
 	missing, stale := n.mail.diff(seats, n.host.TTL(), time.Now())
 	if len(missing) == 0 && !stale {
 		// THE STEADY STATE, and it is silent: every seat in the company
 		// has a mailbox and the set saying so is younger than a lease.
-		// No listing, no create, nothing sent to the broker at all.
+		// No question, no create, nothing sent to the broker at all.
 		n.log.Debug("seat_mailboxes_converged", "seats", len(seats))
 		return
 	}
 
-	if listed, ok := n.listMailboxes(ctx); ok {
-		// THE BROKER DECIDES, replacing whatever this node believed. A
-		// consumer it has just created and not yet reported back costs
-		// one redundant ensure on this pass, which is a create that
-		// returns the consumer that is already there; a consumer that is
-		// GONE and remembered as present costs a seat its mail for the
-		// life of the process.
-		missing = n.mail.adopt(seats, listed, time.Now())
-	} else if len(missing) == 0 {
-		// The listing is the only thing that could have told this pass
-		// anything, and it did not. Nothing is known to be missing, so
-		// there is nothing to do but come back on the next tick.
+	// THE BROKER DECIDES, replacing whatever this node believed: a consumer that is
+	// GONE and remembered as present leaves a seat's mail waiting for the life of
+	// the process.
+	asked := time.Now()
+	named, err := n.missingMailboxes(ctx, seats)
+	if err != nil {
+		n.reportUnsaid(ctx, asked, len(seats), len(missing), err)
 		return
 	}
+	unmade := n.mail.adopt(seats, named, time.Now())
 
 	// BEST EFFORT PER SEAT: a failed create stays OUT of the set so the next
 	// tick retries it, and a seat still missing one TTL later raises
 	// [Node.alarmMissingMailbox] (*still failing* is news, one failure is not).
 	created := 0
-	for _, s := range missing {
+	for i, s := range unmade {
 		handle := s.Handle
 		inbox, group := topics.AgentInbox(s.ID), topics.AgentInboxGroup(s.ID)
 		// REGISTERED FIRST: once the seat leaves the company its handle is gone
 		// from the org the name derives from, and the record is what retirement
 		// runs on. A failed registration is logged and the mailbox created
-		// anyway: lost mail is worse than one the sweep registers next tick.
+		// anyway: a seat whose mail nobody takes is worse than a mailbox the
+		// sweep registers next tick.
 		if n.cfg.Mailboxes != nil {
 			if err := n.cfg.Mailboxes.Register(ctx, s); err != nil {
 				if ctx.Err() != nil {
@@ -184,20 +175,12 @@ func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
 						"registers it, it cannot be retired if this seat is removed")
 			}
 		}
+		n.mail.begin(s.ID)
 		made, err := n.cfg.Queue.EnsureSubscription(ctx, inbox, group)
 		if errors.Is(err, queue.ErrNotLive) {
-			// The queue is not live, which is not a fault here: either it is
-			// not started yet — the boot apply runs before Start and Start
-			// does this again a moment later — or its broker client closed
-			// the connection for good (jetstream.ErrConnectionLost), which
-			// the node stops for on its own. Returning rather than
-			// continuing, because every remaining seat would report the
-			// same thing — one honest line beats seven identical warnings
-			// about a state the node is already acting on.
-			n.log.Debug("seat_mailboxes_deferred",
-				"detail", "the queue is not live: not started yet, in which "+
-					"case the node's own start creates these, or stopping "+
-					"for a connection its broker client closed for good")
+			// Returning rather than continuing: every remaining seat would
+			// report the same thing.
+			n.reportDeferred()
 			return
 		}
 		if err != nil {
@@ -210,6 +193,17 @@ func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
 				return
 			}
 			n.alarmMissingMailbox(s, err)
+			if jsprovision.Unplaceable(err) {
+				// TOO FEW SERVERS IS THE STREAM'S ANSWER, which the next
+				// create would wait out as long to hear again. The broker
+				// said that the rest are missing too, so they count as it.
+				// "No leader" and silence end nothing: each can be this
+				// mailbox's alone, a group of its own.
+				for _, rest := range unmade[i+1:] {
+					n.alarmMissingMailbox(rest, fmt.Errorf("the pass ended at %s's mailbox: %w", handle, err))
+				}
+				break
+			}
 			continue
 		}
 		n.mail.ensuredNow(s.ID)
@@ -251,44 +245,67 @@ func addressable(seats []placement.Seat) []placement.Seat {
 	return out
 }
 
-// listMailboxes asks the broker which seats it holds an inbox mailbox for,
-// reporting false when it could not say.
+// missingMailboxes is which of seats the broker holds no inbox mailbox for, or one
+// without its priority lane, where a person's message would wait for nobody.
 //
-// THE PAIR IS WHAT IDENTIFIES ONE, never the subject: a consumer on a seat's
-// inbox subject under some other group belongs to somebody else, and counting
-// it as the seat's mailbox would leave that seat with none. [topics.MailboxSeat]
-// is the inverse of the grammar that built the name, and the control
-// subscription it also recognises is deliberately not counted here — this pass
-// creates inboxes, and a seat whose control subscription exists is not a seat
-// whose inbox does.
-func (n *Node) listMailboxes(ctx context.Context) (map[uuid.UUID]struct{}, bool) {
-	subs, err := n.cfg.Queue.ListSubscriptions(ctx, topics.AgentInboxPrefix+">")
+// THE PAIR IS WHAT IDENTIFIES ONE, never the subject: a consumer on a seat's inbox
+// subject under another group belongs to somebody else, and the seat's control
+// subscription is not its inbox.
+func (n *Node) missingMailboxes(ctx context.Context, seats []placement.Seat) ([]placement.Seat, error) {
+	pairs := make([]queue.Subscription, 0, len(seats))
+	byPair := make(map[queue.Subscription]placement.Seat, len(seats))
+	for _, s := range seats {
+		pair := queue.Subscription{Topic: topics.AgentInbox(s.ID), Group: topics.AgentInboxGroup(s.ID)}
+		pairs = append(pairs, pair)
+		byPair[pair] = s
+	}
+	missing, err := n.cfg.Queue.MissingSubscriptions(ctx, pairs)
 	if err != nil {
-		if !errors.Is(err, queue.ErrNotLive) && ctx.Err() == nil {
-			n.log.Warn("seat_mailboxes_unlisted", "error", err,
-				"detail", "the broker did not say which mailboxes it holds, so this pass "+
-					"falls back to what this node already knew and ensures only what that "+
-					"leaves missing; a mailbox deleted since is not noticed until a listing "+
-					"answers again")
-		}
-		return nil, false
+		return nil, err
 	}
-	out := make(map[uuid.UUID]struct{}, len(subs))
-	for _, sub := range subs {
-		id, ok := topics.MailboxSeat(sub.Topic, sub.Group)
-		if !ok || sub.Group != topics.AgentInboxGroup(id) {
-			continue
-		}
-		// A MAILBOX WITHOUT ITS PRIORITY LANE IS NOT A MAILBOX YET: a
-		// person's message to the seat is published to the lane and would
-		// reach nobody. Left out, it is ensured on this pass like a missing
-		// one, which completes it (queue.Subscription.Partial).
-		if sub.Partial {
-			continue
-		}
-		out[id] = struct{}{}
+	out := make([]placement.Seat, 0, len(missing))
+	for _, pair := range missing {
+		out = append(out, byPair[pair])
 	}
-	return out, true
+	return out, nil
+}
+
+// reportUnsaid says that the broker did not answer which mailboxes exist, asked at
+// asked: one line for the whole pass, once that has lasted a seat lease, on the terms
+// [Node.alarmMissingMailbox] states for one seat's. unknown is how many of the seats
+// this node doesn't know to have a mailbox.
+func (n *Node) reportUnsaid(ctx context.Context, asked time.Time, seats, unknown int, err error) {
+	switch {
+	case errors.Is(err, queue.ErrNotLive):
+		n.reportDeferred()
+		return
+	case errors.Is(ctx.Err(), context.Canceled):
+		// A DEADLINE IS NO EXCUSE: the broker was silent until then.
+		n.reportInterrupted(ctx)
+		return
+	}
+	ttl := n.host.TTL()
+	outstanding, alarm := n.mail.unanswered(asked, ttl, time.Now())
+	if !alarm {
+		n.log.Debug("seat_mailboxes_unanswered", "error", err, "outstanding", outstanding)
+		return
+	}
+	n.log.Warn("seat_mailboxes_unlisted", "error", err, "outstanding", outstanding, "grace", ttl,
+		"seats", seats, "unknown", unknown,
+		"detail", "for longer than a seat lease the broker has not said which seats have a "+
+			"mailbox. One that has keeps it; one that has none gets none until the broker "+
+			"answers, and its mail waits in the stream. The next pass asks again")
+}
+
+// reportDeferred says a pass met a queue that is not live, which is no fault here:
+// not started yet (the boot apply runs before Start, and the node's own start does
+// this again), or its broker client closed the connection for good
+// (jetstream.ErrConnectionLost), which the node stops for on its own.
+func (n *Node) reportDeferred() {
+	n.log.Debug("seat_mailboxes_deferred",
+		"detail", "the queue is not live: not started yet, in which "+
+			"case the node's own start creates these, or stopping "+
+			"for a connection its broker client closed for good")
 }
 
 // reportInterrupted says a pass stopped early, and tells the two reasons
@@ -341,9 +358,9 @@ func (n *Node) alarmMissingMailbox(seat placement.Seat, cause error) {
 
 // enter takes the pass slot, reporting false where ctx ended first.
 //
-// A SLOT AND NOT A MUTEX, whose Lock ends only with the pass in flight: a caller
-// with a bound of its own (the scheduler's tick, through [Node.ConfirmMailbox])
-// would wait out another's hung broker call.
+// A SLOT AND NOT A MUTEX, whose Lock ends only with the pass in flight: an apply
+// with a bound of its own, or a node that is stopping, would wait out another's
+// hung broker call.
 func (m *mailboxes) enter(ctx context.Context) bool {
 	select {
 	case m.pass <- struct{}{}:
@@ -378,34 +395,49 @@ func (m *mailboxes) diff(seats []placement.Seat, ttl time.Duration, now time.Tim
 	return missing, now.Sub(m.seededAt) > ttl
 }
 
-// adopt replaces the set with what the broker answered, and reports what the
-// company's seats are still missing.
-func (m *mailboxes) adopt(seats []placement.Seat, listed map[uuid.UUID]struct{},
-	now time.Time) []placement.Seat {
-
+// adopt replaces the set with what the broker answered, and reports which of the
+// company's seats to ensure: the missing, and each whose create this node has begun and
+// not seen come through, which a name does not settle ([mailboxes.begun]).
+func (m *mailboxes) adopt(seats, missing []placement.Seat, now time.Time) []placement.Seat {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.ensured = map[uuid.UUID]struct{}{}
-	var missing []placement.Seat
+	absent := make(map[uuid.UUID]struct{}, len(missing))
+	for _, s := range missing {
+		absent[s.ID] = struct{}{}
+	}
+	m.ensured = make(map[uuid.UUID]struct{}, len(seats))
+	var ensure []placement.Seat
 	for _, s := range seats {
-		if _, ok := listed[s.ID]; ok {
-			m.ensured[s.ID] = struct{}{}
-			delete(m.missingSince, s.ID)
-			delete(m.alarmedAt, s.ID)
+		_, gone := absent[s.ID]
+		if _, open := m.begun[s.ID]; gone || open {
+			ensure = append(ensure, s)
 			continue
 		}
-		missing = append(missing, s)
+		m.ensured[s.ID] = struct{}{}
+		delete(m.unmade, s.ID)
 	}
 	m.seededAt = now
-	return missing
+	m.unsaid = overdue{}
+	return ensure
 }
 
-// has reports whether the set holds a mailbox for the seat.
-func (m *mailboxes) has(id uuid.UUID) bool {
+// unanswered records that the broker did not say which mailboxes exist when asked at
+// asked, and reports for how long it has not and whether that is now worth saying.
+func (m *mailboxes) unanswered(asked time.Time, ttl time.Duration, now time.Time) (time.Duration, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, ok := m.ensured[id]
-	return ok
+	if m.unsaid.since.IsZero() {
+		m.unsaid.since = asked
+	}
+	return m.unsaid.outlasts(ttl, now)
+}
+
+// begin records that this node is about to ensure a seat's mailbox. BEFORE the call, so
+// that no way out of it has to remember to; only [mailboxes.ensuredNow] takes it back.
+func (m *mailboxes) begin(id uuid.UUID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.begun[id] = struct{}{}
 }
 
 // ensuredNow records a mailbox this node has just been told exists.
@@ -413,8 +445,8 @@ func (m *mailboxes) ensuredNow(id uuid.UUID) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensured[id] = struct{}{}
-	delete(m.missingSince, id)
-	delete(m.alarmedAt, id)
+	delete(m.begun, id)
+	delete(m.unmade, id)
 }
 
 // missing records a failed ensure and reports how long this seat has been
@@ -422,20 +454,12 @@ func (m *mailboxes) ensuredNow(id uuid.UUID) {
 func (m *mailboxes) missing(id uuid.UUID, ttl time.Duration, now time.Time) (time.Duration, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	since, known := m.missingSince[id]
+	failing, known := m.unmade[id]
 	if !known {
-		since = now
-		m.missingSince[id] = since
+		failing = &overdue{since: now}
+		m.unmade[id] = failing
 	}
-	outstanding := now.Sub(since)
-	if outstanding <= ttl {
-		return outstanding, false
-	}
-	if last, alarmed := m.alarmedAt[id]; alarmed && now.Sub(last) < ttl {
-		return outstanding, false
-	}
-	m.alarmedAt[id] = now
-	return outstanding, true
+	return failing.outlasts(ttl, now)
 }
 
 func (m *mailboxes) pruneLocked(seats []placement.Seat) {
@@ -448,10 +472,14 @@ func (m *mailboxes) pruneLocked(seats []placement.Seat) {
 			delete(m.ensured, id)
 		}
 	}
-	for id := range m.missingSince {
+	for id := range m.begun {
 		if _, ok := keep[id]; !ok {
-			delete(m.missingSince, id)
-			delete(m.alarmedAt, id)
+			delete(m.begun, id)
+		}
+	}
+	for id := range m.unmade {
+		if _, ok := keep[id]; !ok {
+			delete(m.unmade, id)
 		}
 	}
 }

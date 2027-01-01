@@ -286,10 +286,15 @@ type fleetStands struct {
 	left    time.Time       // on a trim's row, the record after it
 	opened  statelog.Opener // and what opened the trimming node's generation
 	silent  bool            // it says that it asks nothing of what it had read
+
+	unplaced bool // it can't say where its rows are, so the place is the last it says it had read to
 }
 
 // row is s as the register says it.
 func (s fleetStands) row() coord.DomainPosition {
+	if s.unplaced {
+		return coord.DomainPosition{Unplaced: true, Stood: s.stood}
+	}
 	return coord.DomainPosition{Generation: s.gen, Seq: s.seq, StreamCreatedAt: s.created, CheckpointStoredAt: s.stored,
 		OpenerSeq: s.opener.Seq, OpenerStoredAt: s.opener.StoredAt, Stood: s.stood}
 }
@@ -364,6 +369,9 @@ type fleetRoom struct {
 	seq            uint64
 	created        time.Time
 	applied, given bool
+	// lost is that a restore took it off the log, and answered how many gates had been accepted by then.
+	lost     bool
+	answered int
 	// shown is the generation records written from rows that held it, and by whom.
 	shown []fleetShown
 }
@@ -419,6 +427,10 @@ type fleetWorld struct {
 	// runs is every node a re-anchor finds running beside it, and seenUnread that it can't tell.
 	runs       map[string]bool
 	seenUnread bool
+	// hasty is an operator who readmits whom they evicted as soon as the other one has re-anchored, and tooEarly how often that was
+	// refused.
+	hasty    bool
+	tooEarly int
 	// asks is that the nodes ask what they had read, nil for a fleet whose nodes don't.
 	asks *fleetAsks
 }
@@ -872,16 +884,16 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 }
 
 // registerRows is internal/engine's stateLog.registerRows, over what of the model's register can be read.
-func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, err error) {
+func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, evicted map[string]bool, err error) {
 	w := n.w
 	nodes := slices.Sorted(maps.Keys(register))
-	evicted, err := n.evictedOn(ctx, append(slices.Clone(w.damaged), nodes...)...)
+	evicted, err = n.evictedOn(ctx, slices.Concat(w.damaged, nodes, []string{n.id})...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, id := range nodes {
 		if at := register[id]; id != n.id {
-			out = append(out, statelog.RegisterRow{Node: id, Opener: at.opener, Stood: at.stood, Runs: w.runs[id], Evicted: evicted[id],
+			out = append(out, statelog.RegisterRow{Node: id, Opener: at.opener, Stood: at.stood, Unplaced: at.unplaced, Runs: w.runs[id], Evicted: evicted[id],
 				Held: statelog.HeldRecord{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
@@ -890,7 +902,7 @@ func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetS
 			out = append(out, statelog.RegisterRow{Node: id, Unread: true, Evicted: evicted[id]})
 		}
 	}
-	return out, nil
+	return out, evicted, nil
 }
 
 // goneOn is internal/engine's stateLog.goneOn.
@@ -917,7 +929,7 @@ func (w *fleetWorld) standsOn(_ context.Context, node string) (statelog.PeerStan
 		return statelog.PeerStands{}, nil
 	}
 	return statelog.PeerStands{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored,
-		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt}, nil
+		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt, LastRead: at.unplaced}, nil
 }
 
 // rows is who the node's rows alone hold evicted.
@@ -944,12 +956,57 @@ func (n *fleetNode) holdsOp(op string) bool {
 var fleetOperator = chatlet.Actor{Handle: "founder", Kind: chatlet.AuthorOperator, OperatorID: "founder"}
 
 func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result, error) {
+	return n.gatesForced(node, readmit, false, op)
+}
+
+// readmitsAnyhow is n's readmission of node, with the flag once it is refused without: by an operator who keeps what node holds.
+func (n *fleetNode) readmitsAnyhow(node string) (statelog.Result, error) {
+	op := n.w.op()
+	res, err := n.gates(node, true, op)
+	if refused, is := errors.AsType[*statelog.ReadmissionRefusal](err); is && refused.Forceable() {
+		return n.gatesForced(node, true, true, op)
+	}
+	return res, err
+}
+
+// readmitsAsTold is n's readmission of asker by an operator who does what the answers say: with the flag, once the refusal without it
+// names that. ASKER'S OWN ANSWER MAY NOT NAME ONE WITHOUT that is refused.
+func (n *fleetNode) readmitsAsTold(asker *fleetNode) error {
+	op := n.w.op()
+	_, err := n.gates(asker.id, true, op)
+	if refused, is := errors.AsType[*statelog.ReadmissionRefusal](err); is && refused.Forceable() {
+		if says := asker.asksUnflagged(); strings.Contains(says, fmt.Sprintf("readmit %s -confirm %s`)", asker.id, asker.id)) {
+			return fmt.Errorf("refused, though %s's own answer names it without the flag (%s): %w", asker.id, says, err)
+		}
+		_, err = n.gatesForced(asker.id, true, true, op)
+	}
+	return err
+}
+
+// gatesForced is [fleetNode.gates], a readmission with the flag where force says so.
+func (n *fleetNode) gatesForced(node string, readmit, force bool, op string) (statelog.Result, error) {
+	if readmit {
+		created, _ := n.w.log.CreatedAt(n.w.t.Context())
+		_ = n.runner.ObserveStream(created)
+		past, err := n.readmissible(n.w.t.Context(), node, force)
+		if err != nil {
+			n.w.say("  %s readmits %s: refused before any write: %v", n.id, node, err)
+			return statelog.Result{}, err
+		}
+		if len(past) > 0 {
+			n.w.say("  %s readmits %s WITH THE FLAG", n.id, node)
+		}
+	}
+	return n.writesGate(node, readmit, op)
+}
+
+// writesGate is n's gate on node as it's written once it was judged.
+func (n *fleetNode) writesGate(node string, readmit bool, op string) (statelog.Result, error) {
 	w := n.w
 	created, _ := w.log.CreatedAt(w.t.Context())
 	_ = n.runner.ObserveStream(created)
 	live, past := n.stands().live, n.past()
-	what := "evict"
-	call := n.gate.EvictNode
+	what, call := "evict", n.gate.EvictNode
 	if readmit {
 		what, call = "readmit", n.gate.ReadmitNode
 	}
@@ -977,6 +1034,80 @@ func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result
 		}
 	}
 	return res, err
+}
+
+// readmissible is internal/engine's stateLog.Readmissible, which every readmission passes before it's written: by node's row in the
+// register, at the generation that stands open on the log.
+func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) ([]*statelog.ReadmissionRefusal, error) {
+	w, d, spec := n.w, chatlet.Domain{}, chatlet.Domain{}.Stream()
+	created, first, _, err := w.log.Span(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cp, _ := n.checkpoint(ctx)
+	bound := statelog.ReadmissionBound{Domain: d.Name(), First: first, StreamCreatedAt: created}
+	at := uint32(0)
+	if sameLog(cp.KeyedTo, created) {
+		at = cp.At.Generation
+	}
+	openers, err := statelog.OpenedGenerations(ctx, d, spec, chatlet.GenerationRecord{}, n.standing())
+	if err != nil {
+		return nil, err
+	}
+	standings, err := statelog.NewStandings(ctx, d, spec, n.standing(), n.estate.Reader())
+	if err != nil {
+		return nil, err
+	}
+	rebuilt, err := standings.Rebuilt(ctx, n.id)
+	if err != nil {
+		return nil, err
+	}
+	trim := statelog.TrimSaid{First: first}
+	if w.floorBy != "" && w.floorUnread == nil && sameLog(w.floor.created, created) {
+		trim.Told, trim.Generation = true, w.floor.gen
+	}
+	bound.StandsAt(at, openers, rebuilt.Dropped, trim)
+	if bound.Openings, err = statelog.Openings(ctx, n.estate.Reader(), d, spec, chatlet.GenerationRecord{}, n.standing(),
+		cp.At.Generation, bound.Generation); err != nil {
+		return nil, err
+	}
+	if w.floorBy != "" && w.floorUnread == nil && sameLog(w.floor.created, created) {
+		if w.floor.gen > bound.Generation {
+			return nil, statelog.ErrFloorAhead
+		} else if w.floor.gen == bound.Generation {
+			bound.Floor = w.floor.seq + 1
+		}
+	}
+	var register []coord.NodePositions
+	for id, at := range w.register {
+		if slices.Contains(w.damaged, id) {
+			continue
+		}
+		register = append(register, coord.NodePositions{NodeID: id, Domains: map[string]coord.DomainPosition{
+			d.Name(): {Generation: at.gen, Seq: at.seq, StreamCreatedAt: at.created, Stood: at.stood}}})
+	}
+	if err := bound.Counts(n.id, register, w.damaged, func(nodes []string) (map[string]bool, error) {
+		return n.evictedOn(ctx, nodes...)
+	}); err != nil {
+		return nil, err
+	}
+	return statelog.PermitReadmission(node, register, []statelog.ReadmissionBound{bound}, force)
+}
+
+// readmits is internal/engine's stateLog.readmits.
+func (n *fleetNode) readmits(ctx context.Context, in statelog.ReanchorInputs) (map[string]error, error) {
+	out, err := n.evictedOn(ctx, n.id)
+	if err != nil {
+		return nil, err
+	}
+	judged := map[string]error{}
+	for _, node := range in.Readmitted(out[n.id]) {
+		_, err := n.readmissible(ctx, node, false)
+		if _, refused := errors.AsType[*statelog.ReadmissionRefusal](err); refused || err == nil {
+			judged[node] = err
+		}
+	}
+	return judged, nil
 }
 
 // forgets is n's sweep of the names of what a trim up to seq removed.
@@ -1013,6 +1144,18 @@ func (n *fleetNode) writesUnread(z int) (op string) {
 	created, _ := w.log.CreatedAt(w.t.Context())
 	w.rooms = append(w.rooms, &fleetRoom{by: n.id, op: rec.OpID, name: name, seq: seq, created: created})
 	return rec.OpID
+}
+
+// readsAtTheEnd is a linearizable read of n's: a barrier on the log, which leaves no trace in the rows of whoever reads past it.
+func (n *fleetNode) readsAtTheEnd() {
+	w := n.w
+	body, err := chatlet.EncodeBarrier(statelog.Envelope{Kind: statelog.BarrierKind, Gen: n.stands().gen,
+		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}}})
+	w.must(err)
+	seq, _, err := w.log.Append(w.t.Context(), chatlet.Domain{}.Stream().SubjectPrefix+"."+statelog.BarrierKind, w.op(), nil, w.signer.Seal(body))
+	w.must(err)
+	w.say("  %s appends a read's barrier at %d", n.id, seq)
+	n.sync()
 }
 
 func (w *fleetWorld) op() string {
@@ -1275,7 +1418,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(register)) {
-		if id == n.id || evicted[id] {
+		if id == n.id || evicted[id] ||
+			register[id].unplaced && slices.ContainsFunc(in.Ahead, func(p statelog.AheadPeer) bool { return p.Node == id }) {
 			continue
 		}
 		lost, err := statelog.PeerReadBefore(ctx, d, spec, db, w.log, in, id, register[id].row())
@@ -1365,23 +1509,27 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 		in.Passed = append(in.Passed, statelog.GivenUp{Node: id, Generation: unlisted[id], Seq: in.LastSeq, StoredAt: at})
 	}
+	said, stands, err := n.registerRows(ctx, register)
+	if err != nil {
+		return in, err
+	}
+	in.OwnEvicted = stands[n.id]
 	var peers []statelog.PeerStanding
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		if at := w.register[id]; id != n.id && !evicted[id] {
 			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created), Created: created, Stood: at.stood,
-				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent,
+				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent, Unplaced: at.unplaced, Evicted: stands[id],
 				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
 	if err = in.Weigh(ctx, w.log, peers, openers, evicted); err != nil {
 		return in, err
 	}
-	said, err := n.registerRows(ctx, register)
-	if err != nil {
+	if err = statelog.WhoHolds(ctx, d, spec, enc, db, n.standing(),
+		statelog.LogPlaces{Log: w.log, Trim: w.trimWord(), Wrote: stamps}, &in, said, facts.Gone); err != nil {
 		return in, err
 	}
-	if err = statelog.WhoHolds(ctx, d, spec, enc, db, n.standing(),
-		statelog.LogPlaces{Log: w.log, Trim: w.trimWord()}, &in, said, facts.Gone); err != nil {
+	if in.Readmits, err = n.readmits(ctx, in); err != nil {
 		return in, err
 	}
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, n.standing(), in.Generation); err != nil {
@@ -1534,6 +1682,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	w.must(err)
 	w.sees(&in)
 	w.facts = in
+	w.toldBeforehand(n, in)
 	landed, by := len(w.log.recs), n.sparedBy(force)
 	w.asksForNothing(n, in)
 	guard := fleetGuard(in, force)
@@ -1544,6 +1693,12 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	}
 	plan, err := statelog.Reanchor(ctx, deps, in, guard)
 	w.log.answers = 0
+	if said, told := statelog.Tell(n.forcing(in)); told && discard && !force && errors.Is(err, statelog.ErrReanchorRefused) && !strings.Contains(err.Error(), said) {
+		w.fails("%s refuses over %v, and its operator was told %s", n.id, err, said)
+	}
+	if discard && !force {
+		w.doesAsShown(n, in, err)
+	}
 	for _, rec := range w.log.recs[min(landed, len(w.log.recs)):] {
 		if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {
 			number, _ := strconv.ParseUint(gen, 10, 32)
@@ -1737,7 +1892,7 @@ func (n *fleetNode) alone() (found []string) {
 	if found, _ = e.goesOnAlone(n.id); len(found) > 0 || !e.up() {
 		return found
 	}
-	if _, err := e.gates(n.id, true, w.op()); err != nil {
+	if err := e.readmitsAsTold(n); err != nil {
 		return []string{fmt.Sprintf("DEAD END: %s is evicted and e can't readmit it: %v", n.id, err)}
 	}
 	for range 3 {
@@ -1760,7 +1915,7 @@ func (n *fleetNode) isReadmitted() []string {
 	if e.sync(); e.up() && e.stands().gen > n.stands().gen {
 		n.adopts(e)
 		n.sync()
-	} else if _, err := e.gates(n.id, true, w.op()); err != nil {
+	} else if err := e.readmitsAsTold(n); err != nil {
 		return []string{fmt.Sprintf("DEAD END: %s is told to start e, which can't readmit it: %v", n.id, err)}
 	}
 	found, _ := n.goesOnAlone(e.id)
@@ -1920,6 +2075,13 @@ func alikeUpTo(a, b []fleetRecord) int {
 func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first uint64) {
 	was := slices.Clone(w.log.recs)
 	w.log.recs, w.log.ids, w.log.first = recs, ids, first
+	for _, room := range w.rooms {
+		on := slices.ContainsFunc(recs, func(rec fleetRecord) bool { return rec.id == room.op })
+		if !on && !room.lost {
+			room.answered = len(w.accepted)
+		}
+		room.lost = !on
+	}
 	created, _ := w.log.CreatedAt(w.t.Context())
 	if !w.floorStays && sameLog(w.floor.created, created) {
 		w.floors = slices.DeleteFunc(w.floors, func(f fleetFloor) bool {

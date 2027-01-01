@@ -353,11 +353,12 @@ func qwenBoxAt(t *testing.T, release, run string) (*executor.Runner, sandbox.San
 	if err = runner.Install(t.Context(), b); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	// The guard ([executor.QwenCode]'s script) finds nothing switched off:
-	// the stand-in plays the helper whole (guards_test.go runs the real one),
-	// but for its `checkouts` mode, which the real node runs.
-	writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/node", "#!/bin/sh\n[ \"$2\" = guard ] && exit 0\n"+
-		"[ \"$2\" = checkouts ] && exec "+shellword.Quote(nodeForQwen(t))+` "$@"`+"\n"+run)
+	// The guard ([executor.QwenCode]'s script) finds nothing switched off, and
+	// no extension is lacking: the stand-in plays the helper whole
+	// (guards_test.go and qwenextensions_test.go run the real one), but for its
+	// `checkouts` mode, which the real node runs.
+	writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/node", "#!/bin/sh\ncase \"$2\" in guard|extensions) exit 0;; "+
+		"checkouts) exec "+shellword.Quote(nodeForQwen(t))+` "$@";; esac`+"\n"+run)
 	writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/qwen",
 		"#!/bin/sh\ncase \"$1\" in --version) echo "+shellword.Quote(release)+"; exit 0;; esac\nexit 2\n")
 	return runner, b

@@ -211,9 +211,8 @@ func TestASetIsRenewedOnlyWhileEveryCopyIsWhole(t *testing.T) {
 	}
 }
 
-// A MEMBER THAT TAKES UP A MAILBOX'S READER LATE KEEPS NO LETTER FROM BEFORE, for its broker stores none that nobody reads there
-// (SkipMsgNoInterest of nats-server 2.15.4). Its copy looks like one that let go of read letters first, for as long as nobody reads them, and
-// is no whole one all that while, whoever's it is.
+// A MAILBOX'S COPY WITHOUT ITS FIRST LETTERS IS NO WHOLE ONE, whoever's it is, for as long as nobody reads them. Of
+// letters that stay unread none is gone by the log, nor left out by a member that caught up.
 //
 // Mutation: take a mailbox's copy that begins later by what it lacks for a whole one.
 func TestAMailboxWithoutItsFirstLettersIsNotKept(t *testing.T) {
@@ -688,13 +687,14 @@ func TestTwoWholeLooksAMinuteApartRenewASet(t *testing.T) {
 	word := func(is fullness) func(m *mender) {
 		return func(m *mender) { m.w.record.weighed(pair{"S", idOf(c)}, is, lack{}) }
 	}
-	// The look at c's copy, which held fewer, ends so long after noon: behind one entry it lacks something, or nobody could tell in time.
+	// The look at c's copy, which held fewer, ends so long after noon: behind two entries it lacks something, or nobody could tell in time.
 	ends := func(after time.Duration, shown bool) func(m *mender) {
 		return func(m *mender) {
 			r, p, now := m.w.record, pair{"S", idOf(c)}, noon.Add(after)
 			if shown {
 				r.parts(p, p.member, now)
-				r.levels(p, false, false, now)
+				r.levels(p, false, place{1, 2000}, now)
+				r.levels(p, false, place{1, 2001}, now)
 			} else {
 				r.parts(p, p.member, now.Add(-closeFor-2*closeGap))
 				r.givesUp(now)
@@ -831,6 +831,38 @@ func TestAStreamOfOneCopyGetsNoSet(t *testing.T) {
 	}
 	if got := m.w.wholes.sets.Streams(); len(got) > 0 {
 		t.Errorf("there are sets of %q, want none", got)
+	}
+}
+
+// OF WHICH STREAMS SOMETHING IS KEPT BESIDE THE SERVER'S OWN FILES is known by the directories, also where nobody can read any more what was noted
+// of them. And all of it goes from a store whose streams are gone.
+//
+// Mutations: take a file for a stream; name none that was set aside; leave what was kept of whole copies, what was set aside or what the last run said.
+func TestWhatIsKeptBesideIsNamedByItsDirectoriesAndGoesWithTheStreams(t *testing.T) {
+	t.Parallel()
+	storeDir := t.TempDir()
+	if streams, err := StreamsBeside(storeDir); err != nil || len(streams) > 0 {
+		t.Errorf("a store without any keeps something of %q beside it (%v)", streams, err)
+	}
+	for _, dir := range []string{filepath.Join(lastwhole.Dir, "B", blocksDir), filepath.Join(AsideDir, "A", "20261230T000000.000Z", blocksDir),
+		filepath.Join(AsideDir, "B", "20261230T000000.000Z", blocksDir)} {
+		if err := os.MkdirAll(filepath.Join(storeDir, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{filepath.Join(lastwhole.Dir, noteFile), filepath.Join(AsideDir, "A", "20261230T000000.000Z", noteFile), listFile, knownFile, aloneFile} {
+		if err := os.WriteFile(filepath.Join(storeDir, file), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if streams, err := StreamsBeside(storeDir); err != nil || !slices.Equal(streams, []string{"A", "B"}) {
+		t.Errorf("it keeps something of %q beside it (%v), want A and B", streams, err)
+	}
+	if err := Forget(storeDir); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(storeDir); err != nil || len(left) > 0 {
+		t.Errorf("once its streams are gone it still keeps %v (%v)", left, err)
 	}
 }
 

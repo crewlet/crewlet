@@ -6,13 +6,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // runListing certifies ListSubscriptions: the broker's answer to "which
 // mailboxes exist", which is the only thing that can find a mailbox whose name
-// every other record has forgotten.
+// every other record has forgotten. And MissingSubscriptions, for known names.
 //
 // Its failures are all silent in the same way. A listing that omits an
 // unattached subscription, a peer's subscription or one with an awkward name
@@ -60,7 +63,7 @@ func (s *suite) runListing(t *testing.T) {
 		if _, err := q.EnsureSubscription(ctx, "gone.doomed.inbox", "grp"); err != nil {
 			t.Fatalf("EnsureSubscription: %v", err)
 		}
-		if deleted, err := q.DeleteSubscription(ctx, "gone.doomed.inbox", "grp"); err != nil || !deleted {
+		if deleted, err := q.DeleteSubscription(ctx, "gone.doomed.inbox", "grp", 0); err != nil || !deleted {
 			t.Fatalf("DeleteSubscription = (%v, %v), want (true, nil)", deleted, err)
 		}
 		requireListed(ctx, t, q, "gone.>", queue.Subscription{Topic: "gone.kept.inbox", Group: "grp"})
@@ -147,6 +150,37 @@ func (s *suite) runListing(t *testing.T) {
 			t.Fatalf("EnsureSubscription: %v", err)
 		}
 		requireListed(ctx, t, b, "fleet.>", queue.Subscription{Topic: "fleet.alice.inbox", Group: "agent-alice"})
+	})
+
+	inbox := func() string { return topics.AgentInbox(uuid.New()) }
+	t.Run("of_the_pairs_asked_about_only_the_missing_are_named", func(t *testing.T) {
+		t.Parallel()
+		// In the order asked, each as it was asked: a topic's other group is
+		// not the pair, an inbox counts with its lane, and a namespace nobody
+		// has used is missing and no error. A peer's subscription is there.
+		q := s.start(ctx, t)
+		laned := inbox()
+		for _, sub := range []queue.Subscription{
+			{Topic: laned, Group: "g"}, {Topic: "asked.held", Group: "h.i"},
+		} {
+			if _, err := q.EnsureSubscription(ctx, sub.Topic, sub.Group); err != nil {
+				t.Fatalf("EnsureSubscription(%s, %s): %v", sub.Topic, sub.Group, err)
+			}
+		}
+		got, err := q.MissingSubscriptions(ctx, []queue.Subscription{
+			{Topic: "unused.topic", Group: "g"}, {Topic: laned, Group: "g"}, {Topic: inbox(), Group: "g"},
+			{Topic: "asked.held", Group: "h.i"}, {Topic: "asked.held", Group: "h_i"},
+		})
+		if err != nil {
+			t.Fatalf("MissingSubscriptions: %v", err)
+		}
+		if len(got) != 3 || got[0].Topic != "unused.topic" || got[1].Topic == laned || got[1].Group != "g" ||
+			got[2] != (queue.Subscription{Topic: "asked.held", Group: "h_i"}) {
+			t.Fatalf("missing are %v, want the unused topic, the second inbox and the group h_i", got)
+		}
+		if got, err := q.MissingSubscriptions(ctx, nil); err != nil || len(got) != 0 {
+			t.Fatalf("of no pair, missing are %v (%v), want none", got, err)
+		}
 	})
 
 	t.Run("an_empty_pattern_is_refused_not_read_as_everything", func(t *testing.T) {

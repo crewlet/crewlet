@@ -330,6 +330,29 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 	}
 }
 
+// TestWhatIsNoNumberSaysNothing holds that an attribute which has to be a number and is none counts
+// as one that isn't there, also where a programming language has a number by that name.
+func TestWhatIsNoNumberSaysNothing(t *testing.T) {
+	t.Parallel()
+	of := func(level, size string) string {
+		item, _ := textOfFile(t, "a.docx", wordOf(t, `<w:p><w:pPr><w:numPr><w:ilvl`+level+`/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>first</w:t></w:r></w:p>`, map[string]string{
+			"word/numbering.xml": `<w:numbering` + officeNames + `><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="3"/><w:lvlText w:val="(%1)"/></w:lvl><w:lvl w:ilvl="8"><w:lvlText w:val="x"/></w:lvl></w:abstractNum>` +
+				`<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+		}))
+		letters, _ := textOfFile(t, "a.pptx", slidesOf(t, slide(shape("", size+">", "second")), nil))
+		return item + letters
+	}
+	want := of("", "")
+	if !strings.Contains(want, "(3) first") || !strings.Contains(want, "\nsecond") {
+		t.Fatalf("it reads as\n%s", want)
+	}
+	for _, value := range []string{"", "three", "NaN", "Inf", "-Infinity"} {
+		if got := of(` w:val="`+value+`"`, `sz="`+value+`"`); got != want {
+			t.Errorf("with %q for a number it reads as\n%s\nand not as\n%s", value, got, want)
+		}
+	}
+}
+
 // TestCellsAreWrittenByTheirFormat holds numbers and texts to what Excel shows of them, which
 // for most of these is what its own TEXT gives (test-data/spreadsheet of Apache POI).
 func TestCellsAreWrittenByTheirFormat(t *testing.T) {

@@ -248,8 +248,16 @@ type divergedLog struct {
 
 // about reports whether d was found against the rows at checkpoint cp, by the record it
 // is judged by. Any other is about rows a reanchor or an adoption replaced.
+//
+// OF ROWS KNOWN BY THE LAST RECORD THEY READ it is one found there or later: their checkpoint may have stood on a barrier
+// past it, and what replaced the rows was opened, or stored, after what d was found by.
 func (d divergedLog) about(cp Checkpoint) bool {
 	cp = cp.Judged()
+	if cp.LastRead {
+		return !cp.StoredAt.IsZero() && (d.at.Generation > cp.At.Generation ||
+			d.at.Generation == cp.At.Generation && d.at.Seq >= cp.At.Seq &&
+				!d.consumed.Truncate(identityResolution).Before(cp.StoredAt.Truncate(identityResolution)))
+	}
 	return d.at == cp.At && !cp.StoredAt.IsZero() && SameRecord(d.consumed, cp.StoredAt)
 }
 
@@ -302,6 +310,9 @@ type Truncation struct {
 	Last     uint64
 	Diverged bool
 
+	// Unplaced is that the peer can't say where its rows are ([coord.DomainPosition.Unplaced]): Seq is then how far it had read.
+	Unplaced bool
+
 	// Said is set where the peer's row can't be read now, and this rests on what it last said.
 	Said PeerSaid
 
@@ -312,6 +323,9 @@ type Truncation struct {
 
 // err is the one sentence every refusal over a truncated log carries.
 func (t Truncation) err(stream string) error {
+	if t.Unplaced {
+		return t.unplacedErr(stream)
+	}
 	what := fmt.Sprintf("stands at sequence %d of %s, which ends at %d", t.Seq, stream, t.Last)
 	if t.Diverged {
 		what = fmt.Sprintf("applied another record at %d than %s holds there, or held until it was trimmed", t.Seq, stream)
@@ -324,6 +338,19 @@ func (t Truncation) err(stream string) error {
 		"one node chosen for every such log, that peer's rows replaced with "+
 		"another's, or its eviction (`crewlet retention evict`) — and serves its reads, which are the log's own history",
 		ErrLogTruncated, t.Peer, what, t.Said.goesBy(), stream)
+}
+
+// unplacedErr is err for a peer that can't say where its rows are. IT SENDS NOBODY THERE, as no reanchor goes on from such rows.
+func (t Truncation) unplacedErr(stream string) error {
+	what := fmt.Sprintf("had read %s up to %d, and the log ends at %d", stream, t.Seq, t.Last)
+	if t.Diverged {
+		what = fmt.Sprintf("had read another record at %d than %s holds there, or held until it was trimmed", t.Seq, stream)
+	}
+	return fmt.Errorf("%w: the database of peer %s can't say where its rows are, and that node %s%s — the broker was restored from a "+
+		"copy older than what it had read, so its rows may hold records the log lost. This node refuses its writes of the log until "+
+		"the operator decides — with %[2]s stopped, `crewlet retention reanchor -stream %[5]s` on the one node chosen for every such "+
+		"log, never on that peer, or that peer's rows replaced with another's, or its eviction (`crewlet retention evict`) — and "+
+		"serves its reads, which are the log's own history", ErrLogTruncated, t.Peer, what, t.Said.goesBy(), stream)
 }
 
 // RowsPast asks log, which ends at last, which record it holds where a peer's rows at stand, whose row says itself whether
@@ -412,6 +439,9 @@ type passedGeneration struct {
 	// already, so two verdicts stay comparable.
 	kept, besides string
 
+	// noRows is whether, over those, this node's own rows can't be chosen ([KeepsNoRows]).
+	noRows bool
+
 	// vanished is a writer that opened the generation and is gone, with nobody in
 	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
 	vanished bool
@@ -492,8 +522,8 @@ const (
 // err is the one sentence every refusal over a passed generation carries — the
 // applier's stop, a read's `wrong_stream` and a write's. THE REMEDY FOLLOWS
 // [passedHolder]: promising adoption where no peer holds the generation leaves
-// a node waiting for ever on a repair that cannot come, and rebuilt, a log built
-// again under these rows as well, leaves the eviction refused.
+// a node waiting for ever on a repair that cannot come. rebuilt is a log built again
+// under these rows as well.
 func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 	lead := fmt.Sprintf("%s's rows are at generation %d of %s", domain, p.at.Generation, stream)
 	who := "a peer"
@@ -526,18 +556,15 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 		"history the log now continues is that peer's rows rather than these — "+
 		"neither a read nor a write can be answered from them, and nothing on the log "+
 		"can bring them level; this node adopts a snapshot from a peer at generation "+
-		"%d, which it asks the fleet for on its own",
-		ErrGenerationPassed, lead, who, p.fleet, p.said.goesBy(), p.fleet)
+		"%d, which it asks the fleet for on its own. %s",
+		ErrGenerationPassed, lead, who, p.fleet, p.said.goesBy(), p.fleet, asksReanchor(stream))
 	if rebuilt {
 		// BOTH ARE WRAPPED: this node's expectations are sequences on another
 		// stream, so the one write it still makes takes them off the live log
 		// ([Publisher.gateRebuilt]).
-		return fmt.Errorf("%w. %s (%w)", adopts, rebuiltRemedy, ErrStreamRecreated)
+		return fmt.Errorf("%w (%w)", adopts, ErrStreamRecreated)
 	}
-	return fmt.Errorf("%w — and if no live node holds that generation because the peer "+
-		"that opened it is gone for good, an operator evicts that peer (`crewlet "+
-		"retention evict`) and re-anchors this stream (`crewlet retention reanchor "+
-		"-stream %s`)", adopts, stream)
+	return adopts
 }
 
 // finding is which verdict on an applier's history speaks for its rows.

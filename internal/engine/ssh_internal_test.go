@@ -107,12 +107,12 @@ func TestAServersSSHTestsGoWithIt(t *testing.T) {
 	}
 	next := &Company{Config: &config.Company{Name: "Acme", Integrations: config.Integrations{
 		SSH: &config.SSH{Hosts: []config.SSHHost{{ID: "api-1", Address: "api-1.example.com"}}}}}}
-	e.clearRemovedSSHTests(t.Context(), next)
+	e.clearRemovedSSHTests(t.Context(), e.clearing(next))
 	if all, _ := fleet.ListSSHTests(t.Context()); len(all) != 3 {
 		t.Fatalf("a company no activation named cleared tests: %+v", all)
 	}
 	next.ActivatedAt = current.At
-	e.clearRemovedSSHTests(t.Context(), next)
+	e.clearRemovedSSHTests(t.Context(), e.clearing(next))
 	all, err := fleet.ListSSHTests(t.Context())
 	if err != nil || len(all) != 1 || all[0].Host != "api-1" {
 		t.Fatalf("tests kept %+v (%v), want only the server the company still declares", all, err)

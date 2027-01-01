@@ -27,7 +27,7 @@ func TestAFleetThatLostTheSameRecordIsAskedOnce(t *testing.T) {
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0),
 			KeyedTo: atHour(0), FirstSeq: 1, LastSeq: 4, Position: 4, RegisterReadable: true, ReadBefore: &own,
 			PeersRead: []PeerRead{{Node: "node-b", Read: read(c.peer), Snapshot: 8}}}
-		elsewhere := in.ReadElsewhere()
+		elsewhere := in.withReadElsewhere(nil)
 		said, _ := Tell(in.losing(nil))
 		if (elsewhere == nil) != c.asWell || strings.Contains(said, "node-b had read") != c.asWell {
 			t.Errorf("%s: asked apart: %v, and beside this node's own: %s", name, elsewhere, said)
@@ -196,7 +196,7 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 					asks.ReadBefore, asks.ReadUnread = nil, unread
 				}
 				said, _ := Tell(asks.losing(nil))
-				if strings.Contains(said, "readmit this node first") != evicted || strings.Contains(said, "put it back and re-anchor there") == evicted {
+				if strings.Contains(said, "readmit this node first") != evicted || strings.Contains(said, "put it back, keep the present one, and re-anchor there") == evicted {
 					t.Errorf("%s, evicted: %v, what it had read unread: %q, it is told %q", name, evicted, unread, said)
 				}
 			}
@@ -327,7 +327,8 @@ func TestRowsThatHoldNothingWaitForThoseOfALaterGeneration(t *testing.T) {
 // after the copy, and one node alone had read it. Rows that are left somewhere may be all there is of a log that was
 // built anew beside a node that lost its disk, so there it stays what it is without that node.
 //
-// Mutations: drop any of those conditions; count a node that holds nothing on a log that has records.
+// Mutations: drop any of those conditions; count a node that holds nothing on a log that has records; take one that can't say what it has
+// for one that has nothing.
 func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
@@ -349,6 +350,7 @@ func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 			in.KeyedTo, in.Position = atHour(0), 7
 		}, nil, ReanchorRestored},
 		"a third one has rows":              {none, []PeerStanding{rows}, ReanchorRecreated},
+		"a third one can't say what it has": {none, []PeerStanding{{GivenUp: GivenUp{Node: "node-c"}, Unplaced: true}}, ReanchorRecreated},
 		"the log's first record came since": {func(in *ReanchorInputs, p *PeerStanding) { in.LastSeq, p.Live = 1, true }, nil, ReanchorServed},
 		"it had read something": {func(_ *ReanchorInputs, p *PeerStanding) {
 			p.Stood = coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
@@ -592,7 +594,7 @@ func TestANodeThatCannotEvictIsOfferedNoEviction(t *testing.T) {
 			if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
 				t.Fatal(err)
 			}
-			status, _ := Tell(in.ReadElsewhere())
+			status, _ := Tell(in.withReadElsewhere(nil))
 			if !strings.Contains(status, `"node-b" isn't running`) || !strings.Contains(status, "re-run with the force flag") ||
 				strings.Contains(status, "retention evict") != c.evicted {
 				t.Errorf("%s, and the other %s: the status says %q, want the force flag, and the eviction offered: %v", name, which,

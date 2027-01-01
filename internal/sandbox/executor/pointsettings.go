@@ -2,11 +2,13 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"path"
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/claudesettings"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -59,7 +61,7 @@ func (r *Runner) pointSettings(ctx context.Context, box sandbox.Sandbox,
 		if rec.delivers(p) {
 			continue // the setup's whole ([Runner.parted])
 		}
-		file, format, in := row.Layered[p], formats[row.formatOf(p)], rec.layered(p, nil)
+		file, format, in := row.Layered[p], formats[row.formatOf(p)], rec.layered(p, paths, nil)
 		given, _ := format.Split(seats[p])
 		given = slices.DeleteFunc(given, func(e executorkeep.Entry) bool {
 			why, _ := file.Refuses(e, in)
@@ -95,6 +97,18 @@ func (r *Runner) pointSettings(ctx context.Context, box sandbox.Sandbox,
 		}
 	}
 	return slices.DeleteFunc(come, func(f sandbox.HarnessMemoryFile) bool { return stays(f.Path) }), "", nil
+}
+
+// settingsOver puts each of over in its place in under, an object's members in the object's, as a harness merges the
+// settings files of a higher tier over a lower's.
+func settingsOver(under, over map[string]json.RawMessage) {
+	for name, raw := range over {
+		if was, is := claudesettings.Members(under[name]), claudesettings.Members(raw); was != nil && is != nil {
+			settingsOver(was, is)
+			raw, _ = json.Marshal(was) // of values each of which was read as JSON
+		}
+		under[name] = raw
+	}
 }
 
 // asSetUp is what a start will record of row's layered files, stands, in a box that has only its setup's: the parts of

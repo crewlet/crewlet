@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -311,7 +312,18 @@ const (
 // one look at [statelog.Stance.Unread], and its case names the log's beginning for the rows; go by
 // the verdict held alone, and that copy serves.
 func TestADamagedRowTakesOneLogAlone(t *testing.T) {
-	e, back, _ := bootRejoinNode(t)
+	node := openRejoinNode(t)
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(t.Context(), Options{Bootstrap: &node.boot, Company: node.company, Backends: node.back, Metrics: rec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Stop(context.Background()) })
+	presentAsDataNode(t, e, e.id)
+	back := node.back
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	n := &swapRig{e: e, back: back, s: e.core.Load().log, older: filepath.Join(t.TempDir(), "crewlet-replicated.db")}
 	quietHeartbeat(n.s)
@@ -376,6 +388,10 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		t.Errorf("a backup can be of generations up to %v, want any of the damaged log alone", upTo)
 	}
 
+	if _, err := e.Backups().Take(t.Context(), filepath.Join(t.TempDir(), "backup")); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a backup over the damaged row = %v, want the refusal that names it", err)
+	}
+
 	// A peer past the beginning's generation, which says nothing of rows nobody can place.
 	stats, err := pages.log.Stats(t.Context())
 	if err != nil {
@@ -386,14 +402,31 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err := back.Fleet.PutPositions(t.Context(), later); err != nil {
 		t.Fatal(err)
 	}
+	gauges := []string{metrics.StatelogAppliedThrough, metrics.StatelogDeferredCount}
+	for _, on := range []*runningLog{pages, identity} {
+		for _, name := range gauges {
+			rec.Unset(name, metrics.Attrs{"domain": on.domain.Name()})
+		}
+	}
 	n.s.publishPositions(t.Context())
+	gauged := map[string]int{}
+	for _, g := range rec.Read() {
+		if slices.Contains(gauges, g.Name) {
+			gauged[g.Attrs["domain"]]++
+		}
+	}
+	if gauged[pages.domain.Name()] != 0 || gauged[identity.domain.Name()] != len(gauges) {
+		t.Errorf("of the damaged log %d gauges say how far it is, and of the other %d, want none and %d: a place nobody knows is no 0",
+			gauged[pages.domain.Name()], gauged[identity.domain.Name()], len(gauges))
+	}
 	row, _, err := n.s.fleet.PositionsOf(t.Context(), n.s.nodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if at := row.Domains[pages.domain.Name()]; at.Seq != 0 || at.Generation != 0 || row.Domains[identity.domain.Name()].Seq == 0 {
-		t.Errorf("the register's row has the damaged log at %+v and the identity log at %+v, want the first alone at its beginning",
-			at, row.Domains[identity.domain.Name()])
+	if at := row.Domains[pages.domain.Name()]; !at.Unplaced || at.Asks != nil || at.Seq != 0 || at.Generation != 0 || !at.StreamCreatedAt.IsZero() ||
+		row.Domains[identity.domain.Name()].Seq == 0 || row.Domains[identity.domain.Name()].Unplaced {
+		t.Errorf("the register's row has the damaged log at %+v and the identity log at %+v, want the first alone to say no place, "+
+			"no stream and not whether it asks", at, row.Domains[identity.domain.Name()])
 	}
 	if err := pages.runner.StreamIdentity(); err == nil || errors.Is(err, statelog.ErrGenerationPassed) ||
 		errors.Is(err, statelog.ErrAheadOfLog) || errors.Is(err, statelog.ErrStreamRecreated) {
@@ -449,8 +482,23 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		t.Errorf("what a reanchor of the identity log is judged by = %v, want the damaged log unread", err)
 	}
 	var unjudged *ReadmissionUnjudged
-	if err := n.s.Readmissible(t.Context(), "node-away"); !errors.As(err, &unjudged) || unjudged.Log != pages.domain.Name() {
-		t.Errorf("a readmission = %v, want it unjudged over the damaged log", err)
+	for _, force := range []bool{false, true} { // which goes past a generation, never past not knowing it
+		if _, err := n.s.Readmissible(t.Context(), "node-away", force); !errors.As(err, &unjudged) || unjudged.Log != pages.domain.Name() ||
+			!errors.Is(err, statelog.ErrNoPlace) || !strings.Contains(err.Error(), pages.spec.Name) {
+			t.Errorf("a readmission, force %v = %v, want it unjudged over the damaged log's row, and the log named", force, err)
+		}
+	}
+	// NOR IS THIS NODE'S SNAPSHOT SAID TO HOLD NO MORE than rows nobody can place.
+	if _, _, err := e.OwnSnapshotStatus(t.Context(), pages.spec.Name); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a look at the way back to this node's snapshot = %v, want it refused over the damaged log's row", err)
+	}
+	// WHAT A REMOVAL SAYS OF IT names the log and where the way on is said, in no driver's words.
+	for _, on := range n.s.Holders(t.Context(), nil) {
+		said := removalSays(on.unread)
+		if on.log == pages.domain.Name() && (!strings.Contains(said, pages.spec.Name) || !strings.Contains(said, "`log_stopped`") ||
+			strings.Contains(said, "statelog:")) {
+			t.Errorf("who has all of the damaged log is told as %q, want the log and the way on", said)
+		}
 	}
 
 	if slices.ContainsFunc(trim.floorSubjects(), func(of floorSubject) bool { return of.domain == pages.domain }) {
@@ -483,8 +531,8 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err := back.Store.CloseReplicated(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := statelog.CursorsInFile(t.Context(), back.Store.ReplicatedFile()); err == nil {
-		t.Error("a copy with the damaged row was read as whole, and a snapshot is one")
+	if _, err := statelog.CursorsInFile(t.Context(), back.Store.ReplicatedFile()); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a copy with the damaged row was read as whole (%v), and a snapshot is one", err)
 	}
 	setGenerations(t, back.Store.ReplicatedFile(), readablePlace, []*runningLog{pages})
 	if err := n.s.restoreEstate(n.s.run); err != nil {
@@ -498,7 +546,8 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 // goes by it alone ends too. A token bound to no seat goes on, since a node is mended through one.
 // All of it is over once the row reads.
 //
-// Mutations: refuse that token too; read them as they are; ask a peer from the log's beginning; keep the last lag read.
+// Mutations: refuse that token too; read them as they are; ask a peer from the log's beginning; keep the last lag read;
+// say of a log without a place that it asks nothing.
 func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
 	e, back, _ := bootRejoinNode(t)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
@@ -542,6 +591,10 @@ func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
 		t.Errorf("this node's usage is seen at %v, want the generation it had, 3", seen)
 	}
 	n.s.publishPositions(t.Context())
+	row, _, err := n.s.fleet.PositionsOf(t.Context(), n.s.nodeID)
+	if at := row.Domains[days.domain.Name()]; err != nil || !at.Unplaced || at.Asks != nil {
+		t.Errorf("the register's row has the usage log at %+v (%v), want no place, and not whether it asks", at, err)
+	}
 	if lag := identity.lagAt(time.Now().Add(2 * statelog.StallGrace)); lag <= statelog.StallGrace {
 		t.Errorf("its lag two graces after a beat is %s, want it past one", lag)
 	}

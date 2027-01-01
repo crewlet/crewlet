@@ -187,21 +187,21 @@ describe("each state has one sentence and one button", () => {
 
   // A PRESS THAT IS ALWAYS REFUSED is not offered, and the engine's reason stands in its place.
   const CANT = {
-    why: "version",
-    said: "This version of Crewlet can't run `email` yet.",
-    do: "Take a later one.",
+    why: "no_company",
+    said: "This node runs no company yet.",
+    do: "Give it a company's settings.",
   };
-  test("one that this version can't turn on says so, and offers no press for it", async () => {
+  test("one that can't be turned on says why, and offers no press for it", async () => {
     await open({ ...OFF, off: [CANT] });
     const { lines, act } = await top("Email is set up, and off");
-    expect(lines[0]).toBe("This version of Crewlet can't run email yet. Take a later one.");
+    expect(lines[0]).toBe("This node runs no company yet. Give it a company's settings.");
     expect(act).toBeUndefined();
     expect(screen.getByText("What is missing")).toBeTruthy();
     expect(screen.queryByText(/^Nothing of this keeps you/)).toBeNull();
     cleanup();
     await open({ ...UNSET, off: [CANT] }, {});
     const unset = await top("Give every agent an email address of its own");
-    expect(unset.lines[0]).toContain("can't run email yet");
+    expect(unset.lines[0]).toContain("runs no company yet");
     expect(unset.act).toBe("Set up email");
   });
 });
@@ -412,7 +412,10 @@ describe("the form that sets email up", () => {
       "One model reads every email that an agent is to read or has written. A second one has to agree before one that comes in is refused.",
     );
     expect(sheet.textContent).toContain(
-      "Every email that an agent is to read or has written, before it goes any further.",
+      "Every email that an agent is to read or has written, before it goes any further. It alone reads what leaves, so choose the more careful of your two models.",
+    );
+    expect(sheet.textContent).toContain(
+      "It has to agree before an email that comes in is refused. Best from another maker than the first.",
     );
     const never = await screen.findByLabelText(/^What must never leave/);
     const described = never.getAttribute("aria-describedby")!.split(" ");

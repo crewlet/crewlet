@@ -95,10 +95,69 @@ func bringEmail(t testing.TB, b *emaildomain.Book, a email.Arrival, again func(e
 	return s, err
 }
 
-// THE COMPANY'S KEYS FOR EMAIL ARE MADE WHEN ITS BOOK IS FIRST ASKED FOR ANYTHING, AND NEVER
-// OVER A LOST ONE. An email sealed under a key that was deleted opens under no other, and an
-// address hashed under another is found by nobody: whoever is told so puts the key back. That
-// is so also where every email is erased, and an address that wants none is all there is.
+// A LIST MAKES NO KEY AND WRITES NOTHING in a company that never had an email, be it the first
+// thing that anybody asks of its book: it answers that there is none. Whoever asks waits ten
+// seconds, and the company's keys are a dozen steps of the broker's that a busy node takes longer
+// over. So is a system's address left out, and not made, as somebody looks at how email stands. They
+// are there before the first email is all the same, made as soon as the settings have email on.
+//
+// Mutation: give the book Engine.makeEmailKeys for its questions, ask for it in emailSystems, or have
+// the worker make keys only for a company that lists a system.
+func TestAListMakesNoKeyAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(2)), func(*Options) {})
+	running, err := e.runningEmailLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := func() uint64 {
+		t.Helper()
+		last, err := running.log.End(t.Context())
+		if err != nil {
+			t.Fatalf("read the end of the log: %v", err)
+		}
+		return last
+	}
+	before, b := end(), emailBook(t, e)
+	waitUntil(t, emailsWithin, "the rows to hold the whole log", func() bool { return running.runner.Reached().Seq >= before })
+	for name, f := range map[string]email.Filter{"all": {}, "of an address": {Address: mailAddress(t, "jane@example.com")}} {
+		if listed, more, err := b.List(t.Context(), f); err != nil || len(listed) != 0 || more {
+			t.Errorf("the first list, %s: %d emails (more: %t), %v, want none", name, len(listed), more, err)
+		}
+	}
+	listing := seatedEmailCompany(t, listedDoc)
+	for _, s := range e.emailSystems(t.Context(), listing) {
+		if s.Address != "" {
+			t.Errorf("the system %s is shown an address whose key nobody has made", s.Name)
+		}
+	}
+	if after := end(); after != before {
+		t.Errorf("the questions wrote %d records on the log of emails", after-before)
+	}
+	store := fleetsecrets.New(e.backends.Fleet, e.cipher).Estate()
+	for _, name := range []string{emaildomain.ContentKeyName, emaildomain.LookupKeyName} {
+		if _, err := store.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
+			t.Errorf("after the questions the store holds %s: %v", name, err)
+		}
+	}
+	on := emailCompany(t, strings.Replace(emailSettingsDoc(2), "\nemail:\n", "\nemail:\n  enabled: true\n", 1))
+	if _, _, err := e.Apply(t.Context(), on.Config, time.Now()); err != nil {
+		t.Fatalf("turn email on: %v", err)
+	}
+	if err := e.emailKeeper().run(t.Context(), t.Context()); err != nil {
+		t.Fatalf("keep the keys: %v", err)
+	}
+	for _, name := range []string{emaildomain.ContentKeyName, emaildomain.LookupKeyName} {
+		if _, err := store.Get(t.Context(), name); err != nil {
+			t.Errorf("email is on, and %s waits for the first one to be made: %v", name, err)
+		}
+	}
+}
+
+// THE COMPANY'S KEYS FOR EMAIL ARE MADE WITH ITS FIRST ONE, AND NEVER OVER A LOST ONE. An email
+// sealed under a key that was deleted opens under no other, and an address hashed under another is
+// found by nobody: whoever is told so puts the key back. That is so also where every email is
+// erased, and an address that wants none is all there is.
 //
 // Mutation: let mayMintEmailKey allow every key, or ask for emails alone in emaildomain.Holds.
 func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
@@ -109,7 +168,7 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 	names := []string{emaildomain.ContentKeyName, emaildomain.LookupKeyName}
 	for _, name := range names {
 		if _, err := store.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
-			t.Fatalf("the premise: a company whose book nobody asked holds %s: %v", name, err)
+			t.Fatalf("the premise: a company without an email holds %s: %v", name, err)
 		}
 	}
 	b := emailBook(t, e)
@@ -127,8 +186,11 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 			t.Fatalf("delete %s: %v, %v", name, removed, err)
 		}
 		e.emailKeysHeld.Store(nil)
-		if _, _, err := b.List(t.Context(), email.Filter{}); !errors.Is(err, errEmailKeyDeleted) {
+		if _, _, err := b.List(t.Context(), email.Filter{}); !errors.Is(err, emaildomain.ErrKeyDeleted) {
 			t.Errorf("without %s the emails are read: %v", name, err)
+		}
+		if _, err := b.Delete(t.Context(), email.Filter{ID: first.ID}); !errors.Is(err, emaildomain.ErrKeyDeleted) {
+			t.Errorf("without %s an email is decided about: %v", name, err)
 		}
 		if _, err := store.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
 			t.Errorf("%s was made anew over the one that was deleted: %v", name, err)
@@ -150,8 +212,11 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 		t.Fatalf("delete the key: %v, %v", removed, err)
 	}
 	e.emailKeysHeld.Store(nil)
-	if _, _, err := b.List(t.Context(), email.Filter{}); !errors.Is(err, errEmailKeyDeleted) {
+	if _, _, err := b.List(t.Context(), email.Filter{}); !errors.Is(err, emaildomain.ErrKeyDeleted) {
 		t.Errorf("without the key that finds the address which wants no email: %v", err)
+	}
+	if _, err := e.makeEmailKeys(t.Context()); !errors.Is(err, emaildomain.ErrKeyDeleted) {
+		t.Errorf("a key is made over the one that finds that address: %v", err)
 	}
 }
 

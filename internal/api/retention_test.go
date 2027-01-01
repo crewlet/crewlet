@@ -70,6 +70,7 @@ type fakeStateLog struct {
 	// emailStopped is what the reanchor says of the agents' email, also where it fails.
 	emailStopped bool
 	emailStood   bool
+	stillEvicted *engine.StillEvicted
 
 	// gestureErr, where set, is what a reanchor answers instead of its plan.
 	gestureErr error
@@ -144,7 +145,8 @@ func (f *fakeStateLog) Reanchor(_ context.Context, req engine.ReanchorRequest) (
 	if f.plan.Case == "" { // one beside a node that serves the log opens no generation
 		return engine.Reanchored{}, errors.New("not exercised here")
 	}
-	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, nil
+	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood,
+		StillEvicted: f.stillEvicted}, nil
 }
 
 // ackApp mounts the retention routes over the two seams the ack needs.
@@ -439,6 +441,8 @@ func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 	t.Parallel()
 	raw := errors.New("nats: timeout")
 	reanchorTold := &statelog.Telling{Say: "the confirmation names \"x\"", Err: statelog.ErrReanchorRefused}
+	unplaced := &statelog.Telling{Say: "this node's database can't say what its rows have of CREWLET_PAGES_LOG",
+		Err: fmt.Errorf("%w: %w: %w", statelog.ErrReanchorRefused, statelog.ErrNoPlace, raw)}
 	cases := []struct {
 		name, method, path string
 		err                error
@@ -458,6 +462,11 @@ func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", raw,
 			http.StatusServiceUnavailable, httpjson.CodeStreamUnreadable,
 			"Couldn't read CREWLET_TRACKER_LOG just now, so nothing was decided. Ask again in a moment."},
+		// ASKING AGAIN READS THE SAME DAMAGED ROW, so nobody is told to, though the log that was asked about is fine.
+		{"a reanchor status over rows without a place", http.MethodGet,
+			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", unplaced,
+			http.StatusConflict, httpjson.CodeReanchorRefused,
+			"This node's database can't say what its rows have of CREWLET_PAGES_LOG."},
 		{"a reanchor refusal", http.MethodPost,
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG&confirm=x", reanchorTold,
 			http.StatusConflict, httpjson.CodeReanchorRefused,
@@ -690,7 +699,7 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 		t.Errorf("hint = %q, want the refusal's remedy", hint)
 	}
 	// WHAT TO DO, AS A VALUE A SURFACE SWITCHES ON: waiting for the node to
-	// catch up — never forcing, which a readmission has no meaning for.
+	// catch up — never forcing, which gets nothing back that a trim took.
 	if got := actionsOf(body); len(got) != 1 || got[0] != string(statelog.GateWait) {
 		t.Errorf("actions = %v, want only wait", got)
 	}
@@ -701,6 +710,33 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 		if body[field] != want {
 			t.Errorf("%s = %v, want %v", field, body[field], want)
 		}
+	}
+
+	if _, there := body["also"]; there {
+		t.Errorf("a refusal over one log names others: %v", body["also"])
+	}
+
+	// EVERY LOG THAT THE FLAG WOULD GO PAST IS IN THE BODY, not only the one whose numbers it has.
+	back := *refusal
+	back.Generation = 1
+	other := back
+	other.Domain = "pages"
+	back.Also = []*statelog.ReadmissionRefusal{&other}
+	gate.readmit = fmt.Errorf("engine: readmit node node-4: %w", &back)
+	_, body = postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4")
+	if also := fmt.Sprint(body["also"]); also != "[pages]" || body["domain"] != "tracker" ||
+		!slices.Contains(actionsOf(body), string(statelog.GateForce)) || !strings.Contains(fmt.Sprint(body["detail"]), "The same holds for pages (") ||
+		!strings.Contains(fmt.Sprint(body["hint"]), "pages") {
+		t.Errorf("a refusal over two logs that the flag goes past = %v, want both named", body)
+	}
+
+	// WHO FORCES AT ONCE IS TOLD WHAT THAT WENT PAST, by the answer of the readmission. Mutation: leave it out there.
+	forced := api.RenderGate(false, engine.GateResult{Node: "node-4", WentPast: &back})
+	if forced.GivesUp != back.Forced() {
+		t.Errorf("a readmission forced past two logs says %q, want %q", forced.GivesUp, back.Forced())
+	}
+	if plain := api.RenderGate(false, engine.GateResult{Node: "node-4"}); plain.GivesUp != "" {
+		t.Errorf("a readmission that went past nothing says %q", plain.GivesUp)
 	}
 
 	// AND A JUDGEMENT NOBODY COULD MAKE IS NOT A REFUSAL OF THE NODE: it is
@@ -717,6 +753,19 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 		t.Errorf("actions = %v, want the same gesture again, here or through another node", got)
 	}
 
+	// OVER A DAMAGED ROW NOBODY IS SENT BACK HERE: it reads the same, and another node judges by its own.
+	gate.readmit = fmt.Errorf("engine: readmit node node-4: %w", &engine.ReadmissionUnjudged{Node: "node-4", Log: "pages",
+		Err: fmt.Errorf("read its readmission bound: %w: %w", statelog.ErrNoPlace, errors.New("sql: no such page"))})
+	rendered, _ := api.RenderGateRefusal("node-4", "op", gate.readmit)
+	code, body = postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4")
+	if code != http.StatusServiceUnavailable || rendered.RetryAfter != 0 || !slices.Equal(actionsOf(body), []string{string(statelog.GateOtherNode)}) {
+		t.Errorf("a damaged row answered %d after %d s with %v, want another node named and no wait", code, rendered.RetryAfter, body)
+	}
+	if said := fmt.Sprint(body["detail"], body["hint"]); !strings.Contains(said, "what its rows have of that log") ||
+		!strings.Contains(said, "`log_stopped`") || strings.Contains(said, "sql:") {
+		t.Errorf("it is told %q, want the damaged row and where the way on is said", said)
+	}
+
 	// AND A FAILURE THE ENGINE DID NOT TYPE STAYS A FAILURE.
 	gate.readmit = errors.New("engine: something nobody anticipated")
 	if code, body := postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4"); code !=
@@ -727,7 +776,7 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 
 // AN EVICTION OF A NODE STILL HOLDING ITS PRESENCE LEASE IS A 409, and
 // `force=true` is what the engine is asked to override it with — never
-// assumed, and never sent on a readmission.
+// assumed, and sent on a readmission alike.
 //
 // The judgement existed and nothing called it: the route evicted whatever node
 // id it was given, so a mistyped id took a running machine out of the fleet.
@@ -762,10 +811,11 @@ func TestAnEvictionOfALiveNodeIsRefusedAsAnAnswer(t *testing.T) {
 	if !gate.asked[1].Force {
 		t.Fatal("force=true never reached the engine")
 	}
-	if code, _ := postAck(t, a,
-		"/worklet/retention/readmit/node-4?confirm=node-4&force=true"); code != http.StatusOK ||
-		gate.asked[2].Force {
-		t.Fatalf("a readmission carried force (%+v), which it has no meaning for", gate.asked[2])
+	for i, query := range []string{"&force=true", ""} {
+		if code, _ := postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4"+query); code != http.StatusOK ||
+			gate.asked[2+i].Force != (query != "") {
+			t.Fatalf("a readmission sent with %q answered %d and reached the engine as %+v", query, code, gate.asked[2+i])
+		}
 	}
 }
 
@@ -939,20 +989,15 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 			"case at 7000", code, body)
 	}
 	// AND WHY NONE IS TAKEN HERE while a peer re-anchored another log.
-	node.view.Splitting = "node-b already re-anchored CREWLET_TRACKER_LOG"
-	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["splitting"] != node.view.Splitting {
+	node.view.Barred = "node-b already re-anchored CREWLET_TRACKER_LOG"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["barred"] != node.view.Barred {
 		t.Fatalf("a reanchor that would split the fleet answered %v, want why", body)
 	}
-	// WHAT ONE WOULD GO ON WITHOUT, on a log each node keeps its own copy of.
-	node.view.Lacking, node.view.OwnCopy = "it no longer holds records these rows lack", true
-	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["lacking"] != node.view.Lacking ||
+	// WHAT THE FORCE FLAG GOES PAST, on a log each node keeps its own copy of.
+	node.view.Forcing, node.view.OwnCopy = "it no longer holds records these rows lack", true
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["forcing"] != node.view.Forcing ||
 		body["own_copy"] != true {
 		t.Fatalf("a reanchor that goes on without records answered %v, want why", body)
-	}
-	// AND WHAT ANOTHER NODE HAD READ, whose snapshot comes first.
-	node.view.ReadElsewhere = "node-b had read it up to 112"
-	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["read_elsewhere"] != node.view.ReadElsewhere {
-		t.Fatalf("a reanchor past what another node had read answered %v, want its word", body)
 	}
 	// AND THAT WHAT BUILDS ON THE LOSS GOES WITH IT, before anybody accepts one.
 	node.view.LeavesOut = "Records that build on it may be left out too"
@@ -963,6 +1008,11 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 	node.view.GivesBack = "Go through who lost access lately"
 	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["gives_back"] != node.view.GivesBack {
 		t.Fatalf("a reanchor that gives access back answered %v, want its word", body)
+	}
+	// AND THAT THE NODE IS EVICTED, before it evicts another.
+	node.view.Evicted = "This node is evicted"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["own_eviction"] != node.view.Evicted {
+		t.Fatalf("a reanchor on an evicted node answered %v, want its word", body)
 	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
@@ -1179,6 +1229,24 @@ func TestAReanchorSaysThatEmailIsStopped(t *testing.T) {
 	}
 }
 
+// A REANCHOR NAMES THE LOGS THAT GO ON REFUSING THE NODE and what ends that, or the node counts as back while every other node
+// drops what it writes there. One that is evicted from none says nothing of it.
+//
+// Mutation: leave it out of the answer.
+func TestAReanchorSaysWhereItsNodeIsStillEvicted(t *testing.T) {
+	t.Parallel()
+	for _, still := range []*engine.StillEvicted{nil, {Logs: []string{"pages"}, Unread: []string{"chat"}, Back: "Readmit it"}} {
+		node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}, stillEvicted: still,
+			plan: statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorRestored}}
+		code, body := postAck(t, ackApp(t, &fakeBackupRegister{}, node), "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+			"&confirm=2023-11-14T22:13:20Z")
+		want := map[string]any{"logs": []any{"pages"}, "unread": []any{"chat"}, "back": "Readmit it"}
+		if got, said := body["still_evicted"]; code != http.StatusOK || said != (still != nil) || said && !reflect.DeepEqual(got, any(want)) {
+			t.Errorf("still evicted as %+v, it answers %d: %v", still, code, body)
+		}
+	}
+}
+
 // A REANCHOR THAT OPENS THE NEXT GENERATION OVER THE OPEN ONE NAMES BOTH, and whose rows may
 // still hold what is lost by it. One that goes on in the open generation says neither.
 //
@@ -1204,12 +1272,14 @@ func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
 	}
 	plan := statelog.ReanchorPlan{Generation: 3, From: 2, Case: statelog.ReanchorReplaced, Opens: true,
 		Holders: []string{"node-b", "node-c"},
-		Lost:    statelog.HeldRecords{{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}},
-		Gone:    &statelog.GoneRecords{From: 3, To: 9}}
+		Lost: statelog.LostReadings{{HeldRecord: statelog.HeldRecord{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40},
+			Opened: 2, Asked: true}},
+		Gone: &statelog.GoneRecords{From: 3, To: 9}}
 	body := reanchor(plan)
 	lost, _ := body["lost"].([]any)
 	if gone, _ := body["gone"].(map[string]any); len(lost) != 1 ||
-		lost[0].(map[string]any)["seq"] != float64(40) || gone["to"] != float64(9) {
+		lost[0].(map[string]any)["seq"] != float64(40) || lost[0].(map[string]any)["opened"] != float64(2) ||
+		lost[0].(map[string]any)["asked"] != true || lost[0].(map[string]any)["untold"] != false || gone["to"] != float64(9) {
 		t.Errorf("it answers %v, want record 40 as lost and 3 to 9 as gone", body)
 	}
 	holders, _ := body["holders"].([]any)

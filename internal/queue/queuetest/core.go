@@ -248,7 +248,7 @@ func (s *suite) runCore(t *testing.T) {
 			return len(backlog(q, "topic.gone", "grp")) == 1
 		})
 
-		deleted, err := q.DeleteSubscription(ctx, "topic.gone", "grp")
+		deleted, err := q.DeleteSubscription(ctx, "topic.gone", "grp", 0)
 		if err != nil || !deleted {
 			t.Fatalf("DeleteSubscription = (%v, %v), want (true, nil)", deleted, err)
 		}
@@ -257,7 +257,7 @@ func (s *suite) runCore(t *testing.T) {
 		}
 
 		// Already gone is the desired end state, not an error.
-		deleted, err = q.DeleteSubscription(ctx, "topic.gone", "grp")
+		deleted, err = q.DeleteSubscription(ctx, "topic.gone", "grp", 0)
 		if err != nil || deleted {
 			t.Fatalf("second DeleteSubscription = (%v, %v), want (false, nil)", deleted, err)
 		}
@@ -1216,6 +1216,9 @@ func listErr(_ []queue.Subscription, err error) error { return err }
 // topicsErr is second for the listing of the mail.
 func topicsErr(_ []string, err error) error { return err }
 
+// endErr is second for the place where the mail ends.
+func endErr(_ queue.MailEnd, err error) error { return err }
+
 // mailErr is second for a read of a mailbox.
 func mailErr(_ []*events.Event, err error) error { return err }
 
@@ -1284,8 +1287,10 @@ func lifecycleVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbRe
 		{"Unquiesce", second(q.Unquiesce(ctx, topic, "g"))},
 		{"Detach", second(q.Detach(ctx, topic, "g"))},
 		{"EnsureSubscription", second(q.EnsureSubscription(ctx, topic, "g"))},
-		{"DeleteSubscription", second(q.DeleteSubscription(ctx, topic, "g"))},
+		{"DeleteSubscription", second(q.DeleteSubscription(ctx, topic, "g", 0))},
+		{"MailEnd", endErr(q.MailEnd(ctx, topic))},
 		{"ListSubscriptions", listErr(q.ListSubscriptions(ctx, ns+".>"))},
+		{"MissingSubscriptions", listErr(q.MissingSubscriptions(ctx, []queue.Subscription{{Topic: topic, Group: "g"}}))},
 		{"ListMail", topicsErr(q.ListMail(ctx, ns+".>"))},
 		{"Backlog", mailErr(q.Backlog(ctx, topic, "g", backlogRead))},
 		{"Waiting", waitingErr(q.Waiting(ctx, topic, "g"))},

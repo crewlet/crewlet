@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
@@ -9,8 +11,12 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -185,5 +191,68 @@ func TestAnAnsweredMessageIsRecordedOnce(t *testing.T) {
 		chatShownKey(chatlet.Source, "room-1", "msg-2", "v2")}
 	if got := shownThroughKeys(thread, shown, answered); !slices.Equal(got, want) {
 		t.Errorf("the turn records %d keys for what it was shown, want msg-0's and msg-2's edit's alone", len(got))
+	}
+}
+
+// THE THREAD BLOCK SAYS THAT THE TASK HAS THE MESSAGE ONLY WHERE IT DOES: one that its writer
+// edited before the turn read the thread is shown as it stands now, with its files' names,
+// beside the task's old words, whether it woke the turn alone or with a message before it.
+//
+// Mutation: hand the block no text of the trigger's, or an earlier message's, and an unedited
+// message is said twice.
+func TestAMessageEditedBeforeItsTurnReadTheThreadIsShownAsItStands(t *testing.T) {
+	t.Parallel()
+	was := "Please deploy the importer to production on Friday afternoon, after the export is done."
+	is := "Please do NOT deploy anything on Friday: the export is broken, wait for me on Monday."
+	const inTask = "which your task has"
+	for name, tc := range map[string]struct {
+		now     string
+		files   []string
+		earlier bool
+		shown   bool
+	}{
+		"as it was":                      {now: was},
+		"as it was, woken by two":        {now: was, earlier: true},
+		"edited":                         {now: is, shown: true},
+		"edited, woken by two":           {now: is, earlier: true, shown: true},
+		"with a file the task lacks yet": {now: was, files: []string{"runbook.pdf"}, shown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := spendingEngine(t)
+			thread := []ask.ChatMessage{{ID: "1.0", By: "u-ana", Text: "The importer."},
+				{ID: "1.1", By: "u-ana", Text: "Are you there?"}, {ID: "1.2", By: "u-ana", Text: tc.now, Files: tc.files}}
+			e.notify.chats = []*connection.Chat{loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(thread...), false)}
+			var evs []*events.Event
+			said := func(id, text string) {
+				delivery := loungeMessage(id, "u-ana", text)
+				delivery["thread"] = "1.0"
+				ev := loungeEvent(delivery)
+				notify.Stamp(ev, "one", "one")
+				evs = append(evs, ev)
+			}
+			if tc.earlier {
+				said("1.1", "Are you there?")
+			}
+			said("1.2", was)
+			req := Request{Handle: "swe", RunID: "run-1", Events: evs}
+			if tc.earlier {
+				merged, ok := mergePartition(e.notifyPrompts(), evs)
+				if !ok {
+					t.Fatal("the two messages are no one wake")
+				}
+				req.Trigger = []*events.Event{merged}
+			}
+			block := e.prefetchFor(t.Context(), e.Company(), req, was, e.askOf(req),
+				provenance.NewBoundary(), "", nil, false, nil).ThreadContext
+			if strings.Contains(block, tc.now) != tc.shown || strings.Contains(block, inTask) == tc.shown {
+				t.Errorf("the block is %q; want the message's words in it %v", block, tc.shown)
+			}
+			for _, file := range tc.files {
+				if !strings.Contains(block, file) {
+					t.Errorf("the block is %q; want %s named", block, file)
+				}
+			}
+		})
 	}
 }

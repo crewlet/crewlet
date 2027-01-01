@@ -25,9 +25,11 @@ import {
   LogRow,
   sharedTrimStatus,
   NodePositions,
+  PositionSummary,
   ServedLevelBanner,
   SnapshotsCard,
   Tombstone,
+  UNPLACED,
 } from "./Retention.tsx";
 import { Router } from "~/app/router.tsx";
 import { engineAlarm, ENGINE_ALARMS_NOW } from "~/test/retentionAlarms.ts";
@@ -68,6 +70,24 @@ test("a node whose row can't be read says so, not that it has published nothing"
     screen.getByText("This node’s row can’t be read, so where it stands is unknown"),
   ).toBeTruthy();
   expect(screen.queryByText("This node has published no position for any domain")).toBeNull();
+});
+
+// A NODE THAT CAN'T SAY HOW FAR ITS ROWS HAVE A LOG SAYS THAT, and no figure: a zero would be the log's beginning.
+test("a log that a node can't place its rows on shows no figure, and needs a look", () => {
+  const domains = {
+    tracker: {
+      generation: null,
+      seq: null,
+      applied_through: null,
+      generation_state: "unknown" as const,
+    },
+  };
+  render(<NodePositions node={node({ domains })} />);
+  expect(screen.getByText(UNPLACED)).toBeTruthy();
+  expect(screen.queryByText(/gen|null|0/)).toBeNull();
+  cleanup();
+  render(<PositionSummary node={node({ domains })} />);
+  expect(screen.getByText(/1 log needs a look/)).toBeTruthy();
 });
 
 // APPLIED_THROUGH BESIDE SEQ. A node applying nothing while its position
@@ -549,6 +569,10 @@ test("a node with an unfinished gesture offers to finish it rather than start af
       {},
     ),
   ).toEqual({ evict: false, label: "Readmit…", fresh: true });
+  // ONE THAT RUNS, evicted on some logs, is readmitted; one that is gone has its eviction finished. Mutation: go by the first alone.
+  const some = { evicted_on: ["pages"] };
+  expect(gateAction(node({ ...some, live: true }), {}).label).toBe("Readmit…");
+  expect(gateAction(node({ ...some, live: false }), {}).label).toBe("Evict…");
 });
 
 // NOT THE NODE ANSWERING YOU, AND NOT THE ONLY ONE. A fleet of one offered

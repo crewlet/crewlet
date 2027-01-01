@@ -8,10 +8,11 @@
 // "OpenCode"; opencodecountplugin.go). A count it cannot write ends a capped run's
 // server, marked beside the counter (.lost), failing the run; a run with no cap
 // (the `capped` option false) goes on, its count left where it stood. It also marks,
-// in the file its `lost` option names, that a request was lost and sent again, any
-// session's: the stream says the main session's alone. The engine
-// writes this file as index.js in a directory its configuration names, the
-// counter's path as the `file` option.
+// in the file its `lost` option names, that a request was lost and sent again, and
+// in the one its `web` option names, that a web tool was called, any session's:
+// the stream says the main session's alone. The engine writes this file as
+// index.js in a directory its configuration names, the counter's path as the
+// `file` option.
 
 import { renameSync, writeFileSync } from "node:fs"
 
@@ -56,14 +57,26 @@ const lost = (event) => {
   return !(event.data.error.status >= 400) && !UNSENT.test(event.data.error.message ?? "")
 }
 
-// mark writes the file that says so, for the run's script. One it cannot write is
-// said and costs the mark alone.
-const mark = (file) => {
+// WEB is OpenCode's tools that read the web, Code Mode's `fetch` among them.
+const WEB = new Set(["websearch", "webfetch", "fetch"])
+
+// web reports whether event says a session called one of them: as a tool of its
+// own, or from Code Mode's `execute`, which names what it calls as it calls it
+// (measured on 2.3.2 and 2.7.0).
+const web = (event) => {
+  if (event?.type === "session.tool.input.started") return WEB.has(event.data?.name)
+  const calls = event?.data?.metadata?.toolCalls
+  return Array.isArray(calls) && calls.some((call) => WEB.has(call?.tool))
+}
+
+// mark writes the file that says what, for the engine. One it cannot write is said
+// and costs the mark alone.
+const mark = (file, what) => {
   if (typeof file !== "string" || file === "") return
   try {
     writeFileSync(file, "")
   } catch (err) {
-    process.stderr.write(`crewlet: a model request OpenCode lost and sent again could not be marked in ${file}: ${err.message}\n`)
+    process.stderr.write(`crewlet: ${what} could not be marked in ${file}: ${err.message}\n`)
   }
 }
 
@@ -133,7 +146,8 @@ export default {
         try {
           for await (const event of ctx.event.subscribe({})) {
             wait = 100
-            if (lost(event)) mark(ctx.options.lost)
+            if (lost(event)) mark(ctx.options.lost, "a model request OpenCode lost and sent again")
+            if (web(event)) mark(ctx.options.web, "a session's use of the web")
             counter.hear(event)
           }
         } catch {

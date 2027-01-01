@@ -329,7 +329,7 @@ func TestANewerDeliveryIsKeptMailAsTheOlderWas(t *testing.T) {
 			var held []delivery
 			if person {
 				a.lane = &scriptedConsumer{t: t, answers: []pullAnswer{{}}}
-				left := queue.NewDispatch(a.drain(t.Context(), opts), key, eventOf, a.attemptOf, delivery.size, &a.tried)
+				left := queue.NewDispatch(a.drain(t.Context(), opts), key, a.mailbag(), nil, &a.tried)
 				a.lane = brings
 				a.gatherWaiting(t.Context(), left, opts.EffectiveMaxBatch(), true)
 				held = left.Rest()
@@ -350,8 +350,7 @@ func TestANewerDeliveryIsKeptMailAsTheOlderWas(t *testing.T) {
 func TestAShutGateIsNoGathering(t *testing.T) {
 	t.Parallel()
 	a := spacingAttachment(t, &scriptedConsumer{t: t, answers: []pullAnswer{{}}})
-	left := queue.NewDispatch([]delivery{}, func(*events.Event) string { return "" }, eventOf,
-		a.attemptOf, delivery.size, &a.tried)
+	left := queue.NewDispatch([]delivery{}, func(*events.Event) string { return "" }, a.mailbag(), nil, &a.tried)
 	for _, shut := range []bool{true, false} {
 		a.quiesced.Store(shut)
 		if gathered, answered := a.gatherWaiting(t.Context(), left, 1, true); gathered == shut || !answered {

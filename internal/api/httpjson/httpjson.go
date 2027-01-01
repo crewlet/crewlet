@@ -886,6 +886,9 @@ const (
 	// as a member, or does not say what its broker is. 409: a running member taken out
 	// stores and answers nothing until its next start, so stop it first or force this.
 	CodeMemberLive Code = "member_live"
+	// CodeVoterNeeded is a removal of a running member without which those left could
+	// decide nothing. 409, forced or not: start or remove those that are down first.
+	CodeVoterNeeded Code = "voter_needed"
 	// CodeRemovalOutcomeUnknown is a removal whose carrying member may have
 	// proposed it and gave no answer that settles it: silent, unbelievable, or
 	// its own view of the group lost. 504: it may have been committed, so read
@@ -1629,8 +1632,8 @@ var codes = map[Code]string{
 		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
-	CodeReadmissionRefused: "That node is too far behind to be counted again " +
-		"yet, so nothing was written. The detail gives the positions.",
+	CodeReadmissionRefused: "That node can't be counted again yet, so nothing was " +
+		"written. The detail says why.",
 	CodeGateFailed: "The eviction or readmission was not judged, so nothing was " +
 		"written. The reason is in this node's log; try again with the same `op_id`.",
 	CodeStreamRequired: "Name the stream this is about.",
@@ -1645,6 +1648,8 @@ var codes = map[Code]string{
 		"changed. Name it by the peer id the broker listing shows.",
 	CodeMemberLive: "That member is still running, so it was not removed. The " +
 		"hint says what to do first.",
+	CodeVoterNeeded: "The broker's other servers can't do without that one yet, so " +
+		"nothing changed. The hint says what to do first.",
 	CodeRemovalOutcomeUnknown: "The member carrying the removal may have " +
 		"proposed it and gave no answer that settles it, so it may or may not " +
 		"have been made. Read the broker listing before asking again.",

@@ -213,7 +213,10 @@ func emailList(environ config.Source, args []string, stdout, stderr io.Writer) e
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("the node's list of emails is not the shape this build reads: %w", err)
 	}
-	if len(page.Emails) == 0 {
+	switch none := len(page.Emails) == 0; {
+	case none && len(question) == 2: // nothing but the order and how many
+		fmt.Fprintln(stdout, "There is no email here.")
+	case none:
 		fmt.Fprintln(stdout, "There is no such email.")
 	}
 	for i, m := range page.Emails {
@@ -384,9 +387,9 @@ func (c *nodeClient) saveOriginal(ctx context.Context, path, file string) (err e
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	resp, err := c.patiently(nodeRequestTimeout + objstore.PaceFor(mailread.MaxMessage)).http.Do(req)
+	resp, err := callNode(c.patiently(nodeRequestTimeout+objstore.PaceFor(mailread.MaxMessage)).http, c.base, req, "")
 	if err != nil {
-		return noAnswer{fmt.Errorf("reach the node at %s: %w", c.base, err)}
+		return noAnswer{err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 || !httpjson.Marked(resp.Header) { // which may be a proxy's page to sign in at

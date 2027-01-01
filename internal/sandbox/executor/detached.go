@@ -762,7 +762,7 @@ func (r *Runner) clear(ctx context.Context, box sandbox.Sandbox, launch bool) ([
 	for _, glob := range clearGlobs {
 		cmd += "; rm -rf " + work + "/" + glob
 	}
-	if _, err := sourced(ctx, box, p, cmd); err != nil {
+	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {
 		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
 	}
 	return left, nil
@@ -786,21 +786,6 @@ func clearHomeDirs(p Paths) string {
 	return b.String()
 }
 
-// sourced runs script by the box's shell sourcing it from [Paths.ClearScript],
-// for [Paths.Launch]'s reason: a step of the clear names the home's paths so
-// many times that under a long home (3,800 bytes) it passes the one argument
-// Linux takes. What stands at that place goes first, the work directory open
-// by then ([Runner.ClearArtifacts]).
-func sourced(ctx context.Context, box sandbox.Sandbox, p Paths, script string) (sandbox.ExecResult, error) {
-	if _, err := box.Exec(ctx, clearLaunchFiles(p.WorkDir(), p.ClearScript()), sandbox.ExecOptions{}); err != nil {
-		return sandbox.ExecResult{}, fmt.Errorf("executor: clearing the place of the clear's script: %w", err)
-	}
-	if err := box.WriteFile(ctx, p.ClearScript(), []byte(script)); err != nil {
-		return sandbox.ExecResult{}, fmt.Errorf("executor: writing the clear's script: %w", err)
-	}
-	return box.Exec(ctx, ". "+shellword.Quote(p.ClearScript()), sandbox.ExecOptions{})
-}
-
 // clearGlobs is what the clear removes by a glob in the work directory, each
 // named per taker, pack or write ([Runner.ClearArtifacts]).
 var clearGlobs = append([]string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}, sandbox.StagedWrites...)
@@ -812,7 +797,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	out := r.harness.Output(p)
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.MeetTold(), p.System(),
 		p.BaseResult(),
-		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
+		p.Launch(), p.HarnessScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(), p.MCPServers(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(), p.JobRefused(), p.SessionAsked(),
@@ -1020,7 +1005,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// ([memorySetup]), for the clear to keep and the record to carry.
 	//
 	// RESTORED BEFORE IT where the config is made of a file the seat has a part
-	// of, which it could not hold otherwise ([memoryStore.Composes]): such a
+	// of, which it could not hold otherwise ([memoryStore.Composes]), or of what
+	// the harness says the seat's files bring ([memoryStore.LaidFirst]): such a
 	// harness's config writes into the scopes what its row names by itself alone
 	// ([memoryStore.Installs]).
 	setup, err := r.clearMemory(ctx, box, paths, req, stated)
@@ -1038,7 +1024,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}()
 	var memoryLaunch string
 	row, _ := memoryOf(r.harness.Name())
-	if row.Composes != nil {
+	laidFirst := row.Composes != nil || row.LaidFirst
+	if laidFirst {
 		if memoryLaunch, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
 			return sandbox.RunHandle{}, err
 		}
@@ -1050,7 +1037,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	if row.Composes == nil {
+	if !laidFirst {
 		if memoryLaunch, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
 			return sandbox.RunHandle{}, err
 		}

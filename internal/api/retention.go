@@ -288,7 +288,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 		}
 		req := engine.GateRequest{
 			Node: node, OpID: opID, By: caller,
-			Force: evict && r.URL.Query().Get("force") == "true",
+			Force: r.URL.Query().Get("force") == "true",
 		}
 		var result engine.GateResult
 		var err error
@@ -359,7 +359,7 @@ const reanchorCount = 5 * time.Second
 // serveReanchorStatus answers GET /worklet/retention/reanchor: the stream's own
 // creation instant, which the confirmation has to echo, the case a reanchor would
 // answer now ([statelog.ReanchorCase]) and the sequence the checkpoint would go to, or why
-// there is nothing to re-anchor. The rest of the answer is [engine.ReanchorView]'s.
+// there is nothing to re-anchor, or what comes before it (`barred`). The rest of the answer is [engine.ReanchorView]'s.
 //
 // A SEPARATE READ, so the confirmation says "I looked at the thing I am
 // re-anchoring", not one call confirming against its own output.
@@ -381,8 +381,8 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, engine.ErrUnknownStream):
 		unknownStream(w, stream, err)
 		return
-	case errors.As(err, new(*statelog.UnopenedRecord)):
-		// ASKING AGAIN READS THE SAME RECORD, so it says which one and what to do about it.
+	case errors.As(err, new(*statelog.UnopenedRecord)), errors.Is(err, statelog.ErrNoPlace):
+		// ASKING AGAIN READS THE SAME, a record or a damaged row, so it says which one and what to do about it.
 		log.WarnContext(r.Context(), "api_reanchor_status_unreadable", "stream", stream, "error", err)
 		detail := map[string]string{}
 		if said, told := statelog.Tell(err); told {
@@ -391,7 +391,7 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeReanchorRefused, detail)
 		return
 	case err != nil:
-		// THE LOG EXISTS AND THE BROKER DID NOT ANSWER. The instant is read
+		// THE LOG EXISTS, AND THE BROKER OR THIS NODE'S DATABASE DID NOT ANSWER. The instant is read
 		// live, so this is the one failure here worth retrying — and
 		// reporting it as an unknown stream sent an operator looking for a
 		// typo in a name that was right.
@@ -428,20 +428,20 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.Uncounted != "" {
 		answer["uncounted"] = view.Uncounted
 	}
-	if view.Splitting != "" {
-		answer["splitting"] = view.Splitting
+	if view.Forcing != "" {
+		answer["forcing"] = view.Forcing
 	}
-	if view.Lacking != "" {
-		answer["lacking"] = view.Lacking
-	}
-	if view.ReadElsewhere != "" {
-		answer["read_elsewhere"] = view.ReadElsewhere
+	if view.Barred != "" {
+		answer["barred"] = view.Barred
 	}
 	if view.LeavesOut != "" {
 		answer["leaves_out"] = view.LeavesOut
 	}
 	if view.GivesBack != "" {
 		answer["gives_back"] = view.GivesBack
+	}
+	if view.Evicted != "" {
+		answer["own_eviction"] = view.Evicted
 	}
 	if view.OwnCopy {
 		answer["own_copy"] = true
@@ -490,6 +490,11 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
 		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "opener_gone", plan.OpenerGone, "gone", plan.Gone.String(), "lost", plan.Lost.String(),
 		"given_up", words.And(givenUpNodes(plan.GivenUp)), "rows_unread", words.And(plan.Unread))
+	writeJSON(w, http.StatusOK, RenderReanchor(stream, plan))
+}
+
+// RenderReanchor is the one rendering of what a reanchor of stream did: the route answers it, and the command prints from it.
+func RenderReanchor(stream string, plan engine.Reanchored) map[string]any {
 	answer := map[string]any{
 		"stream": stream, "generation": plan.Generation, "case": plan.Case,
 		"cursor": plan.Cursor,
@@ -506,7 +511,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		answer["gone"] = plan.Gone
 	}
 	if len(plan.Lost) > 0 {
-		// WHAT THE REFUSAL ASKED ABOUT, as it stood when the reanchor ran.
+		// AS IT STOOD WHEN THE REANCHOR RAN. Each says whether anybody was asked: nobody is about what only evicted nodes may hold.
 		answer["lost"] = plan.Lost
 	}
 	if plan.VoidOfEvicted > 0 {
@@ -548,6 +553,10 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// THE APPLIER STOPS THERE, so the operator hears of the second step from the first.
 		answer["then"] = plan.Then
 	}
+	if plan.StillEvicted != nil {
+		// THE OTHER LOGS GO ON REFUSING IT, which this answer is the first to say.
+		answer["still_evicted"] = plan.StillEvicted
+	}
 	if plan.EmailStopped {
 		answer["email_stopped"] = true
 		if plan.EmailStoppedAlready {
@@ -563,7 +572,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// WHOM IT WENT PAST UNSEEN: how far these had read, nobody can say.
 		answer["rows_unread"] = plan.Unread
 	}
-	writeJSON(w, http.StatusOK, answer)
+	return answer
 }
 
 // serveOwnSnapshot answers GET /worklet/retention/adopt-snapshot: what this node would go back to, and the instant that

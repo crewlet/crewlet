@@ -98,6 +98,7 @@ func TestAFleetLivesWhatOnceStrandedANode(t *testing.T) {
 		"two restores took it, and a node stopped at a record of it":           910080,
 		"a node readmitted where it wrote nothing, then its database replaced": 2000073,
 		"a trimmed log, on which replaced rows can evict nobody":               2000249,
+		"an eviction nobody can place, by a node told of its readmission":      2000028,
 		"the same after a second reanchor":                                     3000117,
 		"the same where the reanchor was forced":                               3000065,
 		"an older copy that holds more than the open generation":               4000239,
@@ -284,7 +285,7 @@ func fleetLivesAs(t *testing.T, seed int64, asks bool) *fleetWorld {
 			}
 		}
 		if r.Intn(4) == 0 {
-			_, _ = opens.gates(out.id, true, w.op())
+			_, _ = opens.readmitsAnyhow(out.id)
 		}
 		last.sync()
 		if r.Intn(6) == 0 {

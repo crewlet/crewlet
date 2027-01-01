@@ -289,7 +289,7 @@ func TestARepositorysSkillAnotherRunCopiedIsNotTheSeats(t *testing.T) {
 		root func(Paths) string
 	}{
 		HermesName:   {NewHermes(), Paths.HermesSkills},
-		QwenCodeName: {NewQwenCode(), func(p Paths) string { return p.Home + "/" + qwenSkillsDir }},
+		QwenCodeName: {NewQwenCode(), func(p Paths) string { return p.QwenDir() + "/" + executorkeep.SkillsFolder }},
 	} {
 		for _, first := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/landed first %v", harness, first), func(t *testing.T) {
@@ -343,9 +343,11 @@ func TestARepositorysSkillAnotherRunCopiedIsNotTheSeats(t *testing.T) {
 					next, _ = launchHermes(t, c.r, box, sandbox.RunRequest{Memory: mem, MemorySetup: next})
 				}
 				paths := PathsFor(box)
-				scopes := slices.DeleteFunc(sharedListScopes(paths, row, nil), func(s memoryListScope) bool { return !s.skills })
+				scopes := slices.DeleteFunc(sharedListScopes(paths, row, nil), func(s memoryListScope) bool {
+					return !s.skills || !within(mine.Path, s.stored)
+				})
 				if len(scopes) != 1 {
-					t.Fatalf("%s has %d directories runs' skills may stand in, want one", harness, len(scopes))
+					t.Fatalf("%s has %d directories runs' skills may stand in at %s, want one", harness, len(scopes), skills)
 				}
 				read, err := listScopes(t.Context(), box, paths, row, nil, scopes, memoryNameEach(), memoryBounds{files: 1, alone: 1})
 				if err != nil {

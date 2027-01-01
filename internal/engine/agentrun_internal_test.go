@@ -1704,7 +1704,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	agy := chainMember{key: "agy", agent: executor.AntigravityCLIName, model: "gemini-3-pro"}
 	agyAgain := chainMember{key: "agy2", agent: executor.AntigravityCLIName, model: "gemini-3-flash"}
 	claude := chainMember{key: "cc", agent: "claude-code", model: "opus"}
-	oc := chainMember{key: "oc", agent: executor.OpenCodeName, model: "open-model"}
+	pi := chainMember{key: "pi", agent: executor.PiName, model: "open-model"}
 	copilotNote := executor.MemoryElsewhere([]string{executor.CopilotName})
 	if copilotNote == "" {
 		t.Fatal("GitHub Copilot CLI's memory row carries no note on who sees and deletes GitHub's copy")
@@ -1750,10 +1750,11 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"claude code alone": {members: []chainMember{claude},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote}},
 		"claude code, then antigravity": {members: []chainMember{claude, agy},
-			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: ccNote + "\n" + agyNote}},
-		"claude code, then opencode": {members: []chainMember{claude, oc},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code", "Antigravity CLI"}, Note: executor.MemoryNotes(
+				[]executor.MemoryMember{{Runner: executor.ClaudeCodeName}, {Runner: executor.AntigravityCLIName}})}},
+		"claude code, then pi": {members: []chainMember{claude, pi},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Note: ccNote, Unkept: true}},
-		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},
+		"pi alone": {members: []chainMember{pi}, want: prompts.SeatMemory{Unkept: true}},
 		"copilot alone": {members: []chainMember{cop},
 			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		"claude code, then copilot": {members: []chainMember{claude, cop},
@@ -1788,7 +1789,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				Runners: map[string]sandbox.Runner{
 					executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
 					"claude-code":               sandbox.NewFakeRunner("claude-code"),
-					executor.OpenCodeName:       sandbox.NewFakeRunner(executor.OpenCodeName),
+					executor.PiName:             sandbox.NewFakeRunner(executor.PiName),
 					executor.CopilotName:        sandbox.NewFakeRunner(executor.CopilotName),
 					executor.GrokName:           sandbox.NewFakeRunner(executor.GrokName),
 				},

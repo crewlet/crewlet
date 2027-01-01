@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -653,8 +654,11 @@ func TestAnUnrecordableSuspensionReclaimsTheRunsBox(t *testing.T) {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
 
-	e.failSuspension(t.Context(), e.sandbox.Load(), "t1", "swe", "", "sandbox_suspension_missing",
-		"the turn suspended but recorded no conversation", nil)
+	if ours, err := e.failSuspension(t.Context(), e.sandbox.Load(), "t1", turnTelemetry{handle: "swe"},
+		segmentCharge{}, parkedJob{}, "sandbox_suspension_missing",
+		"the turn suspended but recorded no conversation", nil); err != nil || !ours {
+		t.Fatalf("failSuspension = %v, %v; want the run this frame's to end", ours, err)
+	}
 
 	if got, found, err := store.Get(t.Context(), "t1"); err != nil || found {
 		t.Fatalf("Get = %+v, found %v, %v; want the run ended and its record gone", got, found, err)
@@ -1096,8 +1100,8 @@ func TestAResumedRunCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 // (execstate.EncodeWithin), down to one count of calls per tool for the lot,
 // and what is left past [sandbox.ExecuteStateBytes] is the turn's own context —
 // here an ask of three MiB — which no resume can do without and no row can carry.
-// So the run is ended as a suspension nothing recorded, and the park answers that
-// nothing can resume it, with no error: nothing was sent that may have landed.
+// So the run is ended as a suspension nothing recorded, and the turn is too long, for
+// good, unless it was launched again since: then that launch is what becomes of it.
 //
 // Mutation: encode the state whole (execstate.Encode), and the store's own
 // refusal reads as a write that may have landed; skip both refusals, and three
@@ -1142,11 +1146,12 @@ func refusesAParkPastItsShare(t *testing.T, relaunched bool) {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
 	}
 	pending := e.sandbox.Load().pending
-	resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
+	resumable, _, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: &turnctx.Written{}, ask: strings.Repeat("a", 3<<20),
-	}, segmentCharge{})
-	if err != nil || resumable {
-		t.Fatalf("persistSuspension = %v, %v; want the park refused by name, nothing sent", resumable, err)
+	}, segmentCharge{}, nil)
+	if tooLong := errors.Is(err, errTurnTooLong) && errors.Is(err, turn.ErrPermanent); resumable || tooLong == relaunched || err != nil && !tooLong {
+		t.Fatalf("persistSuspension = %v, %v; want the park refused, as too long for good only where the turn's own launch ends",
+			resumable, err)
 	}
 	row, found, err := pending.Get(t.Context(), "run-code")
 	if err != nil {
@@ -1211,7 +1216,7 @@ func TestTheEnginesCoordinatorCountsOnlyTheRunsOwnFailures(t *testing.T) {
 		"whose words it has, asked past its deadline": {err: wordsUnread(sandbox.PendingRun{AgentHandle: "swe"},
 			context.DeadlineExceeded), nodes: true},
 		"whose words it has, under a key that is gone": {err: wordsUnread(sandbox.PendingRun{AgentHandle: "swe"},
-			errEmailKeyDeleted), nodes: true},
+			emaildomain.ErrKeyDeleted), nodes: true},
 		"the run's own": {err: errors.New("the turn could not be re-entered")},
 	} {
 		t.Run(name, func(t *testing.T) {

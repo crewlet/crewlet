@@ -82,13 +82,13 @@ func exported(t *testing.T, dir string) bool {
 }
 
 // AN OPENCODE SAVE IS EXPORTED BESIDE ITS SERVER TO ITS TAKER'S OWN PATH: by a
-// private server (`--standalone`), every call with the models fetch and the
-// updater off, to a place named
+// private server (`--standalone`), every call with the models fetch, the
+// updater and automations off ([quietOpenCode]), to a place named
 // after its taker, its digest kept, its staging gone and the job's capture as
 // it was; the take that names it reads that export.
 //
 // Mutation: move it over the job's capture, export through the run's server,
-// drop the digest or the pins, and a check goes red.
+// drop the digest, the pins or the configuration, and a check goes red.
 func TestAnOpenCodeSaveIsExportedBesideItsServerToItsTakersOwnPath(t *testing.T) {
 	t.Parallel()
 	runner, b, dir := openCodeSaving(t, "2.3.2", "")
@@ -130,6 +130,11 @@ func TestAnOpenCodeSaveIsExportedBesideItsServerToItsTakersOwnPath(t *testing.T)
 		pins := strings.SplitN(strings.TrimSpace(line), "|", 3)
 		if len(pins) != 3 || pins[0] != "1" || pins[1] != "1" {
 			t.Errorf("a call of the save ran with the pins %q, want the models fetch and the updater off", line)
+		}
+	}
+	for line := range strings.Lines(readIn(t, dir, "configured")) {
+		if handed, call, _ := strings.Cut(strings.TrimSpace(line), "|"); handed != quietOpenCode {
+			t.Errorf("the save's %q was handed the configuration %q, want %q", call, handed, quietOpenCode)
 		}
 	}
 	taken, err := runner.TakeSession(t.Context(), b, sandbox.SessionTake{Spool: testSpool(t), Save: saved.Path, MaxBytes: takeBound})

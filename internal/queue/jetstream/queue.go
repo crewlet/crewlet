@@ -201,9 +201,19 @@ type Config struct {
 	// EventRetention bounds the audit/event stream.
 	EventRetention time.Duration
 
+	// restores is a member that a restore onto its whole cluster writes ([OpenRestoreMember]).
+	restores bool
+
+	// claimed is StoreDir's claim, which the server takes over ([StoreClaim]), nil where it takes the directory itself.
+	claimed *StoreClaim
+
 	// Making, where it is set, is asked for the two above once the broker answers and before this client
 	// makes a stream: what the whole fleet has set goes before this node's own.
 	Making func(ctx context.Context, js jetstream.JetStream) (Making, error)
+
+	// MayMeet, where it is set, is asked over the bare connection of that guest, from its first route to a member until one's JetStream
+	// answers: where none runs it, nobody answers MayJoin. An error ends the start with it, and nobody there to ask is none.
+	MayMeet func(ctx context.Context, conn *nats.Conn) error
 
 	// MayJoin, where it is set, is asked before a cluster member's server starts, over js as a guest of the others:
 	// an error keeps it from starting, and is what the start fails with. NOT ONCE IT HAS JOINED, when it is a voter
@@ -212,9 +222,9 @@ type Config struct {
 	MayJoin func(ctx context.Context, js jetstream.JetStream) error
 
 	// MayStay, where it is set, is asked over js once the broker answers, whatever this client's part in it, and before the client makes
-	// anything there: an error is what its start fails with. group is the metadata group as this member sees it, whose others may need it by
-	// now ([MetaGroup.DecidesWithout]), and empty where the broker isn't a member of one.
-	MayStay func(ctx context.Context, js jetstream.JetStream, group MetaGroup) error
+	// anything there: an error is what its start fails with. heard asks for the metadata group as its leader sees it, whose others may need this
+	// member by now ([MetaGroup.DecidesWithout]), and says [ErrNoMetaGroup] where the broker isn't a member of one.
+	MayStay func(ctx context.Context, js jetstream.JetStream, heard func(context.Context) (MetaGroup, error)) error
 
 	// MaxDeliver overrides the delivery budget: the delivery at which the
 	// consume loop dead-letters a message a return spent. Zero uses the
@@ -590,11 +600,7 @@ func (q *Queue) mayStay(ctx context.Context) error {
 	if q.cfg.MayStay == nil {
 		return nil
 	}
-	group, err := q.embedded.group()
-	if err != nil && !errors.Is(err, ErrNoMetaGroup) {
-		return err
-	}
-	return q.cfg.MayStay(ctx, q.js, group)
+	return q.cfg.MayStay(ctx, q.js, q.embedded.heard)
 }
 
 // abandonOpen closes the connection of a queue whose open failed after the
@@ -1911,7 +1917,7 @@ func (q *Queue) deleteConsumer(ctx context.Context, stream, name string) error {
 // THE MAIL AFTER BOTH CONSUMERS, and where it finds none too: a delete that
 // stopped half way is finished by its retry, and one of a topic that never had
 // a reader takes the mail that waits there for one ([Queue.discardMail]).
-func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bool, error) {
+func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string, end queue.MailEnd) (bool, error) {
 	if _, err := q.Detach(ctx, topic, group); err != nil {
 		return false, err
 	}
@@ -1950,7 +1956,7 @@ func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bo
 			return false, err
 		}
 	}
-	if err := q.discardMail(ctx, stream, topic); err != nil {
+	if err := q.discardMail(ctx, stream, topic, end); err != nil {
 		return was, fmt.Errorf("discard the mail on %s: %w", topic, q.brokerFailed(ctx, err))
 	}
 	return was, nil
@@ -1971,15 +1977,37 @@ func (q *Queue) readByNoOther(ctx context.Context, topic, group string) error {
 	return nil
 }
 
-// discardMail removes what stream holds on topic and its lane, up to the last
-// letter it held when asked: a purge that is asked again, its answer lost, takes
-// none that came since.
-func (q *Queue) discardMail(ctx context.Context, stream, topic string) error {
+// MailEnd is the sequence the next message of the topic's stream gets
+// ([queue.EventQueue.MailEnd]). A topic's lane is in the same stream, so one
+// sequence is the end of both.
+func (q *Queue) MailEnd(ctx context.Context, topic string) (queue.MailEnd, error) {
+	stream, err := q.streamFor(ctx, topic)
+	if err != nil {
+		return 0, err
+	}
 	leader, err := jsapi.NewLeader(q.js, stream)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	_, last, err := leader.SubjectCount(ctx, topic)
+	if err != nil {
+		return 0, fmt.Errorf("read where the mail on %s ends: %w", topic, q.brokerFailed(ctx, err))
+	}
+	return queue.MailEnd(last + 1), nil
+}
+
+// discardMail removes what stream holds on topic and its lane before end, or before
+// the end it finds where that is zero. NEVER WITHOUT ONE: a purge that is asked again,
+// its answer lost, would take a letter that came since.
+func (q *Queue) discardMail(ctx context.Context, stream, topic string, end queue.MailEnd) error {
+	if end == 0 {
+		now, err := q.MailEnd(ctx, topic)
+		if err != nil {
+			return err
+		}
+		end = now
+	}
+	leader, err := jsapi.NewLeader(q.js, stream)
 	if err != nil {
 		return err
 	}
@@ -1988,7 +2016,7 @@ func (q *Queue) discardMail(ctx context.Context, stream, topic string) error {
 		boxes = append(boxes, queue.LaneOf(topic))
 	}
 	for _, box := range boxes {
-		if _, err := leader.Purge(ctx, q.provisioning(), box, last+1); err != nil {
+		if _, err := leader.Purge(ctx, q.provisioning(), box, uint64(end)); err != nil {
 			return err
 		}
 	}
@@ -2183,6 +2211,53 @@ func (q *Queue) ListSubscriptions(ctx context.Context, topicPattern string) ([]q
 		return strings.Compare(a.Group, b.Group)
 	})
 	return out, nil
+}
+
+// MissingSubscriptions reports which of pairs have no durable consumer, or none
+// for their priority lane, by the NAMES alone that the metadata leader holds
+// ([jsapi.Meta.ConsumerNames]): a name carries its pair's digest ([consumerName]).
+//
+// NEVER BY THE INFOS, which [Queue.ListSubscriptions] reads: each is asked of the
+// consumer's own leader, so a stream that lost its majority left the whole question
+// open, and a lookup per pair then waited out an election each. A stream that is not
+// there holds no consumer, so every pair on it is missing; this makes none.
+func (q *Queue) MissingSubscriptions(ctx context.Context, pairs []queue.Subscription) ([]queue.Subscription, error) {
+	if q.isClosed() {
+		return nil, ErrClosed
+	}
+	meta, err := jsapi.NewMeta(q.js)
+	if err != nil {
+		return nil, err
+	}
+	held := map[string]map[string]struct{}{}
+	var missing []queue.Subscription
+	for _, pair := range pairs {
+		spec, err := specForSubject(pair.Topic, q.cfg.EventRetention)
+		if err != nil {
+			return nil, err
+		}
+		names, asked := held[spec.name]
+		if !asked {
+			names = map[string]struct{}{}
+			err := meta.ConsumerNames(ctx, spec.name, func(name string) error {
+				names[name] = struct{}{}
+				return nil
+			})
+			if err != nil && !errors.Is(err, jsapi.ErrNoStream) {
+				return nil, fmt.Errorf("list the consumers' names of stream %s: %w", spec.name,
+					q.brokerFailed(ctx, err))
+			}
+			held[spec.name] = names
+		}
+		_, whole := names[consumerName(pair.Topic, pair.Group)]
+		if whole && queue.HasLane(pair.Topic) {
+			_, whole = names[consumerName(queue.LaneOf(pair.Topic), pair.Group)]
+		}
+		if !whole {
+			missing = append(missing, pair)
+		}
+	}
+	return missing, nil
 }
 
 // laneOf reports the subscription a consumer is the priority lane of, and

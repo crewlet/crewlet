@@ -18,8 +18,8 @@
 //
 //   - A durable subscription IS a seat's mailbox. It exists without a
 //     consumer, retains what is published while nothing is attached, and
-//     replays in order when someone attaches. Publishing to a topic with no
-//     subscription drops the event silently — hence EnsureSubscription.
+//     replays in order when someone attaches. A letter published before it
+//     exists waits for it, so no publisher asks whether it does.
 //   - Handlers have five outcomes, not two. Ack, Nak (a failure), Defer
 //     (hand it back and stop consuming: a condition of the node), Pass
 //     (hand it back for a peer and go on consuming: this node will not
@@ -53,7 +53,9 @@
 //   - The durable subscriptions a broker holds can be LISTED
 //     (ListSubscriptions). A mailbox outlives everything that knew its name,
 //     a removed seat's handle included, so the broker has to be able to say
-//     which mailboxes exist or a leaked one can never be found again.
+//     which mailboxes exist or a leaked one can never be found again. Which of
+//     some KNOWN ones are missing is the cheaper question (MissingSubscriptions):
+//     nobody who serves a subscription has to answer it.
 //   - A subscription's mail can be READ WITHOUT CONSUMING IT (Backlog): lane
 //     first, at most a limit, no delivery made or spent and no hold touched,
 //     possibly with mail already acked. A busy seat's router reads its held
@@ -743,6 +745,10 @@ type BatchKeyFunc func(ev *events.Event) string
 // logged and never prevent the publish.
 type PublishListener func(ctx context.Context, topic string, ev *events.Event)
 
+// MailEnd is a place in the mail of the topic it was asked for
+// ([EventQueue.MailEnd]), and means nothing on another.
+type MailEnd uint64
+
 // Subscription names one durable subscription by the (topic, group) pair it
 // was created with, exactly as the caller spelled both.
 //
@@ -757,8 +763,8 @@ type Subscription struct {
 	// Partial reports a subscription on a laned topic ([HasLane]) whose
 	// priority lane has no group: a priority event published to it waits, and
 	// nobody takes it until EnsureSubscription completes the pair. A reader
-	// that converges mailboxes treats a partial one as missing; one that
-	// retires them treats it as present, because its mail is still somebody's.
+	// that retires mailboxes treats a partial one as present, because its mail
+	// is still somebody's; [EventQueue.MissingSubscriptions] counts it missing.
 	Partial bool
 }
 
@@ -1108,17 +1114,24 @@ type EventQueue interface {
 	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
 
 	// DeleteSubscription destroys the subscription and its retained mail, its
-	// priority lane's included: every letter on a mailbox's topic, where no
-	// subscription is found too, so a retry finishes one that stopped half way.
-	// A letter published after it waits for a new group. Where ANOTHER group
-	// reads the mailbox it is refused ([AnothersMailbox]). Must not require a
-	// local consumer: decommissioning a role cannot depend on which node ran it.
+	// priority lane's included: every letter on a mailbox's topic before end
+	// ([EventQueue.MailEnd]), or all there are where end is zero. Where it finds
+	// no subscription too, so a retry finishes one that stopped half way. A later
+	// letter waits for a new group. Where ANOTHER group reads the mailbox it is
+	// refused ([AnothersMailbox]). It needs no local consumer: decommissioning a
+	// role cannot depend on which node ran it.
 	//
-	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not
-	// hear — ErrUnavailable — has still done that: what it leaves is a
-	// mailbox no node holds, which the retry finishes, never this node
-	// still consuming one its caller asked to destroy.
-	DeleteSubscription(ctx context.Context, topic, group string) (bool, error)
+	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not hear
+	// (ErrUnavailable) has still done that: what it leaves is a mailbox no node
+	// holds, which the retry finishes, never this node still consuming it.
+	DeleteSubscription(ctx context.Context, topic, group string, end MailEnd) (bool, error)
+
+	// MailEnd reports where the mail on a mailbox's topic and its priority lane
+	// ends now, never zero: every letter stored so far is before it, every later
+	// one at or after it. For a caller that decides whether a mailbox goes: asked
+	// BEFORE what the decision rests on is read, it keeps
+	// [EventQueue.DeleteSubscription] from a letter the decision knew nothing of.
+	MailEnd(ctx context.Context, topic string) (MailEnd, error)
 
 	// ListSubscriptions reports every durable subscription whose topic matches
 	// topicPattern (SubscribeStream's grammar), as the pair it was created with,
@@ -1131,6 +1144,15 @@ type EventQueue interface {
 	// name: a registry beside the broker can miss a removed seat's mailbox,
 	// which would retain its mail for the life of the deployment unfound.
 	ListSubscriptions(ctx context.Context, topicPattern string) ([]Subscription, error)
+
+	// MissingSubscriptions reports which of the pairs asked about the broker does
+	// not hold whole, in the order asked: no durable subscription, or a laned one
+	// without its priority lane. Each is EnsureSubscription's to make or complete.
+	//
+	// THERE IS NOT SERVED: no subscription is asked anything, so one whose server
+	// is away, or that has no leader for now, is not missing. An error says
+	// nothing of any pair, and no caller may read it as one that is missing.
+	MissingSubscriptions(ctx context.Context, pairs []Subscription) ([]Subscription, error)
 
 	// ListMail reports every mailbox topic matching topicPattern that holds a
 	// letter, one its group is at work on too, and a laned topic once whichever
@@ -1360,14 +1382,17 @@ type EventQueue interface {
 	// so lifting one subsystem's releases no other's and gates no other group. IT
 	// SPENDS NOTHING of what a drain had in hand, which waits with the consumer
 	// for its next drain, the turn that took the hold deferring or not; mail that
-	// comes in after it may go back for a peer, never to a dead letter. The engine
-	// holds a seat's inbox under four, each lifted only by the subsystem that took
-	// it: a company with no turn engine, a person's pause, a spent budget window,
-	// and a detached executor holding the seat (or an answer's resume it owes).
+	// comes in after it may go back for a peer, never to a dead letter. Who
+	// holds a seat's inbox lifts it again, and nobody else. The engine has four
+	// reasons: no turn engine, a person's pause, a spent budget window, and a
+	// detached executor holding the seat (or an answer's resume it owes). The node
+	// has two: the seat's start, and a turn that did not come from the inbox.
 	PauseTopic(ctx context.Context, topic, group string, at Attachment, reason string) error
 
 	// ResumeTopic releases one reason's hold on the attachment at names,
-	// flushing when none remain. Under an attachment that has ended it
+	// flushing when none remain: what waited is read at once, not at the
+	// consumer's next poll, and a backend may run its handler on the caller.
+	// Under an attachment that has ended it
 	// lifts nothing and answers nil: the Detach that ended it dropped every
 	// hold it carried, so the hold named is not in force, and a hold the
 	// next attachment took under the same reason is not this caller's.
@@ -1422,16 +1447,39 @@ type EventQueue interface {
 // Mutable and read concurrently is a data race unless it is guarded, so it
 // is: this is safe to write from another goroutine while a loop is reading it.
 type BatchOptions struct {
+	knobs *batchKnobs
+	holds TurnHolds
+}
+
+type batchKnobs struct {
 	mu            sync.RWMutex
 	lingerSeconds float64
 	maxBatch      int
 }
 
+// TurnHolds reports whether one turn holds evs, a conversation's in the order the
+// turn would have them in, for a consumer that can do less with a turn than a drain
+// brings. What it does not hold waits for the next one, unspent ([Dispatch.Gather]).
+//
+// PURE: it reads evs and nothing that waits, for a consume loop asks it before a turn,
+// and it changes none of them. What holds several holds fewer of them, and one alone
+// is never asked about.
+type TurnHolds func(evs []*events.Event) bool
+
 // NewBatchOptions builds options with the given window and cap, clamped on
 // read through the Effective accessors.
 func NewBatchOptions(lingerSeconds float64, maxBatch int) *BatchOptions {
-	return &BatchOptions{lingerSeconds: lingerSeconds, maxBatch: maxBatch}
+	return &BatchOptions{knobs: &batchKnobs{lingerSeconds: lingerSeconds, maxBatch: maxBatch}}
 }
+
+// Holding is o for a subscription whose turns hold what holds says. The knobs stay
+// o's own: a [BatchOptions.Set] of either is one of both.
+func (o *BatchOptions) Holding(holds TurnHolds) *BatchOptions {
+	return &BatchOptions{knobs: o.knobs, holds: holds}
+}
+
+// TurnHolds is what the subscription's turns hold, nil where its consumer never said.
+func (o *BatchOptions) TurnHolds() TurnHolds { return o.holds }
 
 // DefaultBatchOptions is the engine's default: no linger (still drains what
 // the broker holds once the first event is in hand, so backlog accumulated
@@ -1440,9 +1488,9 @@ func DefaultBatchOptions() *BatchOptions { return NewBatchOptions(0, 20) }
 
 // Set replaces both knobs atomically.
 func (o *BatchOptions) Set(lingerSeconds float64, maxBatch int) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.lingerSeconds, o.maxBatch = lingerSeconds, maxBatch
+	o.knobs.mu.Lock()
+	defer o.knobs.mu.Unlock()
+	o.knobs.lingerSeconds, o.knobs.maxBatch = lingerSeconds, maxBatch
 }
 
 // EffectiveLinger is the linger window clamped to [0, MaxLingerSeconds].
@@ -1450,9 +1498,9 @@ func (o *BatchOptions) Set(lingerSeconds float64, maxBatch int) {
 // The window is fixed — measured from the first message of a drain, not
 // sliding — so a steady trickle cannot delay dispatch unboundedly.
 func (o *BatchOptions) EffectiveLinger() time.Duration {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	v := o.lingerSeconds
+	o.knobs.mu.RLock()
+	defer o.knobs.mu.RUnlock()
+	v := o.knobs.lingerSeconds
 	if v < 0 {
 		v = 0
 	}
@@ -1465,12 +1513,9 @@ func (o *BatchOptions) EffectiveLinger() time.Duration {
 // EffectiveMaxBatch is the per-cycle cap, at least 1. A pathological backlog
 // is delivered as successive capped batches rather than one unbounded one.
 func (o *BatchOptions) EffectiveMaxBatch() int {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	if o.maxBatch < 1 {
-		return 1
-	}
-	return o.maxBatch
+	o.knobs.mu.RLock()
+	defer o.knobs.mu.RUnlock()
+	return max(o.knobs.maxBatch, 1)
 }
 
 // --- partitioning and dispatch ordering -----------------------------------

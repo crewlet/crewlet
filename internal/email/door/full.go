@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/email"
 )
 
 // WHEN STRANGERS FIND NO ROOM. Who fills this server is the operator's to find out and to shut out,
@@ -97,10 +99,15 @@ func (c *crowd) who() *Full {
 	if !c.isShort() {
 		return nil
 	}
-	held := map[netip.Prefix]int{}
+	held, far := map[netip.Prefix]int{}, map[netip.Prefix]int{}
 	for p := range c.held {
 		if p.strange {
-			held[p.network.Wide]++
+			far[p.network[email.Far]]++
+		}
+	}
+	for p := range c.held {
+		if p.strange {
+			held[c.theirs(p.network, far)]++
 		}
 	}
 	full := &Full{AtCheck: c.atCheck, Most: c.most, Kept: c.kept, Held: c.strange}
@@ -109,6 +116,23 @@ func (c *crowd) who() *Full {
 	}
 	slices.SortFunc(full.From, func(a, b Holder) int { return cmp.Or(b.Held-a.Held, a.Network.Compare(b.Network)) })
 	return full
+}
+
+// theirs is what a stranger is named by: the widest block around him that one customer can have whole and that
+// nobody is in who is known, since an operator shuts out what he is told. That can be his address alone.
+// WHOEVER HAS ALL OF A HOSTER'S IPV6 comes from another /48 each time, and nobody shuts out thousands of them one
+// by one: he is named by it once those in it have more than one customer could. far is how many each has.
+func (c *crowd) theirs(n email.Network, far map[netip.Prefix]int) netip.Prefix {
+	blocks := []netip.Prefix{n[email.Wide], n[email.Near]}
+	if far[n[email.Far]] > c.each[email.Wide] {
+		blocks = append([]netip.Prefix{n[email.Far]}, blocks...)
+	}
+	for _, block := range blocks {
+		if block.IsValid() && !c.around[block] {
+			return block
+		}
+	}
+	return n[email.Host]
 }
 
 // giveWay has everybody told goodbye who has said nothing for quietTime, as long as strangers find no
@@ -175,12 +199,13 @@ type Full struct {
 	For   time.Duration
 	// AtCheck is whether it was at the check that they found none last, and not at the port.
 	AtCheck bool
-	// Most is how many can be in there, Kept how many of them are for networks that are known, and Held how
-	// many strangers had. WHERE HELD AND KEPT ARE LESS THAN MOST, networks that are known had the rest: that
+	// Most is how many can be in there, Kept how many of them are for addresses that are known, and Held how
+	// many strangers had. WHERE HELD AND KEPT ARE LESS THAN MOST, those that are known had the rest: that
 	// is more at once than this server takes, and nobody is to be shut out.
 	Most, Kept, Held int
 	// From are the strangers' networks, that which had the most first. A /48 of IPv6 is one, since one customer
-	// can have it whole.
+	// can have it whole, and so is a /32 whose /48 had more together than one may. NOBODY WHO IS KNOWN IS IN ONE:
+	// beside such a one it is a stranger's address alone.
 	From []Holder
 }
 

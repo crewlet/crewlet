@@ -3028,6 +3028,9 @@ export interface RetentionNode {
   row_unreadable?: boolean;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
+  /** Each log that it is evicted from where that isn't all of them, ABSENT
+   *  otherwise: those drop what it writes. */
+  evicted_on?: string[];
 }
 
 /** The part of its entry in `GET /fleet`'s `away` that says what the node does. */
@@ -3038,11 +3041,13 @@ export interface RetentionNodeAway {
 }
 
 export interface RetentionNodeDomain {
-  generation: number;
-  seq: number;
+  /** NULL, as `seq` and `applied_through` are, where the node can't say how
+   *  far its rows have the log: its database is damaged there. */
+  generation: number | null;
+  seq: number | null;
   /** BESIDE seq, never instead of it: a node applying nothing while its
    *  position advances looks identical to a caught-up one from either alone. */
-  applied_through: number;
+  applied_through: number | null;
   /** Whether `seq` compares with the log's at all. */
   generation_state: RetentionGenerationState;
   /** ABSENT rather than zero when the stream could not be read — and for a
@@ -3150,7 +3155,8 @@ export interface RetentionGateResult {
   /** Whether every log holds the record durably (`applied` or `pending`). */
   complete: boolean;
   /** As of when it is known what the evicted node had read, or that it isn't,
-   *  in a sentence. Absent on a readmission. */
+   *  in a sentence. Of a readmission, the refusal that the force flag went
+   *  past and what it costs, absent where it went past nothing. */
   gives_up?: string;
   domains: RetentionGateDomain[];
 }

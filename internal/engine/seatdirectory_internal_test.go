@@ -269,7 +269,7 @@ func TestWhetherTheCompanyHasAnotherDataNodeIsRead(t *testing.T) {
 		t.Helper()
 		runs := placement.NodeProfile{ID: id, Roles: placement.Roles(role), Broker: placement.BrokerLeaf}
 		if lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource(id),
-			coord.AcquireOptions{Owner: id + ":1", TTL: time.Hour, Meta: runs.Meta()}); err != nil || lease == nil {
+			coord.AcquireOptions{Owner: id + ":1", TTL: standInLease, Meta: runs.Meta()}); err != nil || lease == nil {
 			t.Fatalf("hold %s's presence: %v, %v", id, lease, err)
 		}
 	}

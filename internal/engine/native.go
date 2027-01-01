@@ -41,6 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -489,7 +490,7 @@ func (n *native) openWorklet(e *Engine, core *core) (err error) {
 		Publisher: running.publisher,
 		DB:        core.log.estate().Reader(),
 		Claims:    e.backends.Coord,
-		NodeID:    core.nodeID,
+		Process:   e.incarnation,
 		// THE CHART, read PER CALL: a wake's fallback recipient is the project's
 		// lead, which no row carries (the applier may not read an org).
 		Leads: liveLeads{engine: e},
@@ -621,11 +622,11 @@ func (e *Engine) startNativeFor(ctx context.Context, c *Company) (bool, error) {
 	if e.native.Load() != nil || e.remote.Load() != nil || c == nil {
 		return false, nil
 	}
-	// THE INBOUND EDGE'S MAILBOX BEFORE THE FEEDS publish onto it
-	// ([Engine.ensureInboundMailbox]) and before the halves start, so a refusal
-	// leaves nothing up for the retry to skip past.
-	if err := e.ensureInboundMailbox(ctx); err != nil {
-		return false, err
+	// A BROKER THAT REFUSES THE INBOUND EDGE'S MAILBOX REFUSES THE COMPANY HERE, not
+	// once the edge attaches to it at the end: the halves would stay up as this
+	// company has them, and the next one's Gitlet would wait for a restart.
+	if _, err := e.backends.Queue.EnsureSubscription(ctx, topics.NotificationsInbound, notify.InboundGroup); err != nil {
+		return false, fmt.Errorf("make the inbound edge's mailbox: %w", err)
 	}
 	if err := e.startNative(ctx, e.boot, c); err != nil {
 		return false, err

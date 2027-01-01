@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 )
 
 // A CLUSTER THAT SAYS YES BEFORE IT LISTENS TAKES THE WHOLE STREAM, each byte once. The server that takes a restore can be
@@ -27,7 +28,7 @@ import (
 // Mutations: send the first chunk once; send every chunk again.
 func TestTheFirstChunkWaitsForWhoeverTakesIt(t *testing.T) {
 	t.Parallel()
-	snapshot := bytes.Repeat([]byte("snapshot"), 40<<10) // three chunks
+	snapshot := snapshotOf(t, 320<<10, nil) // three chunks
 	sum := sha256.Sum256(snapshot)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "log.snapshot"), snapshot, 0o600); err != nil {
@@ -48,7 +49,7 @@ func TestTheFirstChunkWaitsForWhoeverTakesIt(t *testing.T) {
 			var sent uint64 // by the time it listens no more
 			var listens sync.WaitGroup
 			chunks := takes.NewInbox()
-			subscribe(t, takes, subjectOf(t, fmt.Sprintf(server.JSApiStreamRestoreT, logStream)), func(m *nats.Msg) {
+			jsapitest.Handle(t, takes, subjectOf(t, fmt.Sprintf(server.JSApiStreamRestoreT, logStream)), func(m *nats.Msg) {
 				before := asks.Stats().InMsgs
 				answer(t, m, server.JSApiStreamRestoreResponse{DeliverSubject: chunks})
 				listens.Go(func() {
@@ -63,7 +64,7 @@ func TestTheFirstChunkWaitsForWhoeverTakesIt(t *testing.T) {
 						}
 					}
 					taken := 0
-					subscribe(t, takes, chunks, func(m *nats.Msg) {
+					jsapitest.Handle(t, takes, chunks, func(m *nats.Msg) {
 						if len(m.Data) == 0 {
 							answer(t, m, server.JSApiStreamCreateResponse{StreamInfo: &server.StreamInfo{
 								Config: server.StreamConfig{Name: logStream, Storage: server.FileStorage}, State: server.StreamState{LastSeq: 7}}})
@@ -81,7 +82,7 @@ func TestTheFirstChunkWaitsForWhoeverTakesIt(t *testing.T) {
 			if err := takes.Flush(); err != nil {
 				t.Fatal(err)
 			}
-			err := backup.Unverified(dir, manifest).RestoreStreams(t.Context(), asks, jsapi.Embedded(), nil)
+			_, err := backup.Unverified(dir, manifest).RestoreStreams(t.Context(), asks, jsapi.Embedded(), 1, backup.Onto{Servers: 1}, nil)
 			listens.Wait()
 			switch {
 			case c.restored && (err != nil || !bytes.Equal(got, snapshot)):
@@ -126,12 +127,6 @@ func subjectOf(t *testing.T, subject string) string {
 		t.Fatal(err)
 	}
 	return out
-}
-
-func subscribe(t *testing.T, conn *nats.Conn, subject string, takes nats.MsgHandler) {
-	if _, err := conn.Subscribe(subject, takes); err != nil {
-		t.Errorf("subscribe to %s: %v", subject, err)
-	}
 }
 
 func answer(t *testing.T, m *nats.Msg, with any) {

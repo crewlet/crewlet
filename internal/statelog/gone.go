@@ -25,6 +25,10 @@ type PeerStands struct {
 	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
 	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
 
+	// LastRead is that the node can't say where its rows are ([coord.DomainPosition.LastPlace]), so that Seq is the last record they
+	// consumed: a read's barrier moves a checkpoint past that. No record says it.
+	LastRead bool `json:"-"`
+
 	// SaidAt is when the node wrote the row this is read off, where that row could no longer be read: ITS LAST WORD AND NOT WHERE
 	// IT STANDS, since it may have gone further. Zero for a row that read.
 	SaidAt time.Time `json:"said_at,omitzero"`
@@ -108,7 +112,7 @@ type NodeGate struct {
 // NOT WHETHER THE EVICTION HOLDS, which every applier decides by the log's order alone
 // ([Standings.Evicted]). A peer that stands past this node may never have applied it, and go on
 // answering writes `applied`. So there it counts only while BOTH hold: by the log, nothing above
-// the eviction was written by the peer or readmits it; by the register, [unchanged].
+// the eviction was written by the peer or readmits it; by the register, [standingRecord.unchanged].
 // ANYTHING ELSE SAYS NO: evicting it again is the way on, one eviction too many at worst, never a
 // write given up unasked. A ROW THAT CAN'T BE READ says nothing either way, and a reanchor names its
 // node for the operator to accept what it may hide ([ReanchorInputs.UnreadRows]).
@@ -123,10 +127,17 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	if err != nil {
 		return false, err
 	}
-	eviction := word.at
-	if !found {
-		if word.evicts, eviction, err = s.rowsEvict(ctx, node); err != nil {
-			return false, err
+	eviction, read := word.at, EvictionRow{}
+	if !found || word.names == nil {
+		held, evicts, rowsErr := s.rowsEvict(ctx, node)
+		if rowsErr != nil {
+			return false, rowsErr
+		}
+		if evicts {
+			read = held
+		}
+		if !found {
+			word.evicts, eviction = evicts, held.At
 		}
 	}
 	if !word.evicts {
@@ -140,15 +151,15 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	if unread && sameEviction(reg.Against.Eviction(s.gates.stream, node), eviction) {
 		return false, nil // It showed that the node went on, and can't take that back.
 	}
-	stood := word.names
+	stood := word
 	if !found {
 		last, _, lastErr := s.gates.last(ctx, node)
 		if lastErr != nil {
 			return false, lastErr
 		}
-		stood = last.names
+		stood = last
 	}
-	past, err := s.past(ctx, node, row, stood)
+	past, err := s.past(ctx, node, row, stood, read, reg.Passing)
 	if err != nil || !past {
 		return err == nil, err
 	}
@@ -161,7 +172,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		word = gates.standing[s.gates.subject(node)]
 	}
 	// THE CHEAP HALF FIRST: the row differs in nearly every case that is refused.
-	if !word.evicts || !unread && !unchanged(word.names, row) {
+	if !word.evicts || !unread && !word.unchanged(row) {
 		if !unread && !row.Same(PeerStands{}) { // A row that is gone says nothing.
 			reg.Against.Remember(s.gates.stream, node, eviction)
 		}
@@ -184,19 +195,44 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	return !wrote && err == nil, err
 }
 
-// unchanged is whether row is exactly the one an eviction names, which shows what a restore took
-// off the log. A ROW THAT IS GONE ISN'T, and one that is there and can't be read is taken for it:
-// the missing one shows that the register itself came from a copy, the other shows nothing, and
-// then a person's eviction stands while nothing speaks against it: the log, or that row as it
-// last read ([SpokeAgainst]).
-func unchanged(names *PeerStands, row PeerStands) bool { return names != nil && names.Same(row) }
+// unchanged is whether row is exactly the one that w, an eviction, names, which shows what a restore
+// took off the log. A ROW THAT IS GONE ISN'T, and one that is there and can't be read is taken for it:
+// the missing one shows that the register itself came from a copy, the other shows nothing, and then a
+// person's eviction stands while nothing speaks against it: the log, or that row as it last read
+// ([SpokeAgainst]).
+//
+// A DAMAGED NODE'S says only what it last read, so it is asked whether that is nothing past the place
+// named, which was its checkpoint, whatever generation record it had yet to consume. BY THE INSTANT TOO,
+// the eviction's own where it names none: a restored log gives the same sequences out again. A row that
+// names none shows nothing, and an eviction beside it names that very row. What the node wrote since,
+// a generation included, the log says ([foldedGates.cameBack]).
+func (w standingRecord) unchanged(row PeerStands) bool {
+	switch {
+	case w.names == nil:
+		return false
+	case w.names.Same(row):
+		return true
+	case !row.LastRead || row.Seq == 0 || row.StoredAt.IsZero() || !sameInstant(w.names.StreamCreatedAt, row.StreamCreatedAt):
+		return false
+	}
+	until := w.names.StoredAt
+	if until.IsZero() {
+		until = w.at
+	}
+	return (row.Generation < w.names.Generation || row.Generation == w.names.Generation && row.Seq <= w.names.Seq) &&
+		!row.StoredAt.Truncate(identityResolution).After(until.Truncate(identityResolution))
+}
 
 // past is whether node stands past these rows: by its row, by where its eviction had it, since
 // a register that lost the row can't take that back, or by a generation record of its that
-// they haven't settled.
-func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood *PeerStands) (bool, error) {
+// they haven't settled. For a reanchor also one that has READ WHAT THE LOG LOST since
+// ([Standings.readLost]): its eviction was no consent to lose what came after it, and was one to lose
+// what the node held by then ([standingRecord.unchanged], or [readNothingSince] of read, the eviction that these rows
+// hold where the log names no place). A DAMAGED NODE'S ROW HIDES THE GENERATION IT OPENED and read nothing in, so of one
+// any such record counts, also one that opened nothing: its rows may stand there all the same.
+func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood standingRecord, read EvictionRow, passing bool) (bool, error) {
 	own := s.cp.At.Generation
-	created, _, _, err := s.gates.log.Span(ctx)
+	created, first, _, err := s.gates.log.Span(ctx)
 	if err != nil {
 		return false, fmt.Errorf("statelog: read which stream %s is: %w", s.gates.stream, err)
 	}
@@ -216,10 +252,19 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 			return p.Generation > 0 && at.UnixNano() > s.cp.KeyedTo.UnixNano()
 		}
 	}
-	if further(row) || stood != nil && further(*stood) {
+	if further(row) || stood.names != nil && further(*stood.names) {
 		return true, nil
 	}
+	if passing && s.held && !stood.unchanged(row) && !readNothingSince(s.gates.stream, read, row) &&
+		IdentityOf(row.StreamCreatedAt, s.cp.KeyedTo, true) == StreamSame {
+		if lost, lostErr := s.readLost(ctx, node, row, first); lost || lostErr != nil {
+			return lost, lostErr
+		}
+	}
 	gates, err := s.folded(ctx)
+	if err == nil && gates == nil && row.LastRead {
+		gates, err = s.ordered(ctx)
+	}
 	if err != nil || gates == nil {
 		return false, err
 	}
@@ -231,21 +276,45 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 	return false, nil
 }
 
-// rowsEvict is whether this node's own rows hold node evicted, and the instant of that eviction.
-func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, time.Time, error) {
+// readNothingSince is whether row stands no further than read, an eviction that these rows hold, zero for none: they went through all
+// that comes before it. FOR ONE WHOSE PLACE THE LOG DOESN'T NAME ([standingRecord.unchanged]): the log was built again, or a reanchor
+// brought it along.
+func readNothingSince(stream string, read EvictionRow, row PeerStands) bool {
+	at := Position{Stream: stream, Generation: row.Generation, Seq: row.Seq}
+	return read.From > 0 && at.Packed() <= int64(read.From) && !row.StoredAt.After(read.At)
+}
+
+// readLost is whether row stands on a record that the log lost and that these rows aren't shown to hold ([RowsHold]), in their own
+// generation or in one before it, whose tail was lost to everybody else when the next one was opened. NOT ONE THAT THE LOG HOLDS, which
+// is a healthy evicted node's, nor one that a trim may have taken, which shows no loss. A log built again lost them all.
+func (s *Standings) readLost(ctx context.Context, node string, row PeerStands, first uint64) (bool, error) {
+	if row.Generation > s.cp.At.Generation || !s.rebuilt && row.Seq < first {
+		return false, nil
+	}
+	if !s.rebuilt {
+		if on, err := HoldsRecord(ctx, s.gates.log, row.Seq, row.StoredAt); on || err != nil {
+			return false, err
+		}
+	}
+	held, err := s.holds(ctx, GivenUp{Node: node, Generation: row.Generation, Seq: row.Seq, StoredAt: row.StoredAt})
+	return held != HeldThere && err == nil, err
+}
+
+// rowsEvict is the eviction of node that this node's own rows hold, and whether it's in force there.
+func (s *Standings) rowsEvict(ctx context.Context, node string) (EvictionRow, bool, error) {
 	if s.rows == nil || s.unplaced {
-		return false, time.Time{}, nil
+		return EvictionRow{}, false, nil
 	}
 	rows, err := s.rows(ctx)
 	if err != nil {
-		return false, time.Time{}, err
+		return EvictionRow{}, false, err
 	}
 	for _, row := range rows {
 		if row.NodeID == node {
-			return !row.Back, row.At, nil
+			return row, !row.Back, nil
 		}
 	}
-	return false, time.Time{}, nil
+	return EvictionRow{}, false, nil
 }
 
 // SpokeAgainst remembers which eviction of a peer that peer's row spoke against as it last read:

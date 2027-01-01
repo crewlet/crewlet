@@ -551,6 +551,14 @@ export function RetentionPanels({
                     )
                   )}
                   {n.evicted && !n.removal && <Tombstone evicted={n.evicted} now={now} />}
+                  {n.evicted_on && !n.removal && (
+                    <Tag
+                      variant="danger"
+                      title="These logs drop what it writes. Readmit it to end that."
+                    >
+                      evicted on {n.evicted_on.join(", ")}
+                    </Tag>
+                  )}
                 </span>
               ),
             },
@@ -964,7 +972,8 @@ export function heldGestures(
  * only once EVERY log holds its tombstone, so after a partial eviction the row
  * would offer "Evict…" again — a fresh gesture over the logs the first one
  * reached — and after a partial readmission it would offer the eviction. The
- * held gesture is what says which sign is in flight.
+ * held gesture is what says which sign is in flight. ONE THAT RUNS, evicted on
+ * some logs with no gesture held, is there to be readmitted.
  */
 export function gateAction(
   n: RetentionNode,
@@ -985,7 +994,7 @@ export function gateAction(
   if (readmit?.answer?.complete && n.evicted) {
     return { evict: false, label: "Readmission sent…", fresh: false };
   }
-  return n.evicted
+  return n.evicted || (n.evicted_on && n.live)
     ? { evict: false, label: "Readmit…", fresh: true }
     : { evict: true, label: "Evict…", fresh: true };
 }
@@ -1035,6 +1044,10 @@ export function donorsCounted(snapshots: RetentionSnapshot[]): number {
  * while nothing is applied is exactly what a retained record produces, and
  * from the position alone it is indistinguishable from being caught up.
  */
+/** Why a log of a node's shows no figures though its row names it. */
+export const UNPLACED =
+  "This node can’t say how far it has this log: its database is damaged there";
+
 /** Why a node's row shows no figures: ABSENT IS NOT UNREADABLE. */
 export function noPosition(node: RetentionNode): string {
   return node.row_unreadable
@@ -1050,6 +1063,7 @@ export function PositionSummary({ node }: { node: RetentionNode }) {
   }
   const flagged = domains.filter(
     (d) =>
+      d.seq === null ||
       d.log_diverged ||
       (d.deferred ?? 0) > 0 ||
       d.generation_state === "left" ||
@@ -1095,14 +1109,20 @@ export function NodePositions({ node }: { node: RetentionNode }) {
               number in ONE generation's space: the readmission refusal tells
               an operator to compare a node's position "at the log's current
               generation", and this screen showed no generation at all. */}
-          <span className="muted">gen {d.generation}</span>
-          <span className="t-num">
-            {d.seq}
-            {d.applied_through !== d.seq && (
-              <span className="muted"> · applied {d.applied_through}</span>
-            )}
-          </span>
-          <PositionStanding d={d} />
+          {d.seq === null ? (
+            <EmptyValue label={UNPLACED} />
+          ) : (
+            <>
+              <span className="muted">gen {d.generation}</span>
+              <span className="t-num">
+                {d.seq}
+                {d.applied_through !== d.seq && (
+                  <span className="muted"> · applied {d.applied_through}</span>
+                )}
+              </span>
+              <PositionStanding d={d} />
+            </>
+          )}
           {d.log_diverged && (
             <Tag
               variant="danger"

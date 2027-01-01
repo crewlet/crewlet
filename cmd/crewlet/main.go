@@ -319,7 +319,8 @@ Usage:
                               beside its scheduled backups
   crewlet restore -from PATH  Put a verified backup back onto this node with its
                               engine stopped (-dry-run reports, -force replaces),
-                              or one from its bucket by the address -list prints
+                              or one from its bucket by the address -list prints;
+                              onto a cluster with -serve on its other servers
   crewlet retention <cmd>     What the state log is holding, why it is not
                               shrinking, and the gestures that change it
   crewlet worklet <cmd>       The gestures on Worklet's work items that belong to
@@ -841,8 +842,7 @@ func validateOne(file string, tier Tier, offline, asJSON bool, stdout io.Writer)
 		// payload promises an array.
 		res.Warnings = append(res.Warnings, engine.BootstrapWarnings(boot)...)
 		res.Summary = map[string]any{
-			"stream": boot.Stream.Type, "coordination": boot.Coordination.Type,
-			"store": boot.Store.Path, "roles": boot.Node.Roles,
+			"stream": boot.Stream.Type, "store": boot.Store.Path, "roles": boot.Node.Roles,
 		}
 		return report(stdout, res, asJSON)
 	}
@@ -970,7 +970,7 @@ func validateBoth(cfg configFlags, offline, asJSON bool, stdout io.Writer) error
 	res.Summary = map[string]any{
 		"company": company.Name, "seats": len(company.epoch.Seats()),
 		"llm_providers": len(company.epoch.Models.Keys()),
-		"stream":        boot.Stream.Type, "coordination": boot.Coordination.Type,
+		"stream":        boot.Stream.Type,
 	}
 	return report(stdout, res, asJSON)
 }
@@ -1076,15 +1076,13 @@ func summaryLine(res validation) string {
 		line := fmt.Sprintf("%s: %d agent seats, %d LLM providers",
 			name, res.Summary["seats"], res.Summary["llm_providers"])
 		if stream, both := res.Summary["stream"]; both {
-			line += fmt.Sprintf(", stream %q, coordination %q",
-				stream, res.Summary["coordination"])
+			line += fmt.Sprintf(", stream %q", stream)
 		}
 		return line
 	}
 	// The prose carries every field the JSON does: most people run without -json.
-	return fmt.Sprintf("%s: stream %q, coordination %q, store %q, roles %v",
-		res.File, res.Summary["stream"], res.Summary["coordination"],
-		res.Summary["store"], res.Summary["roles"])
+	return fmt.Sprintf("%s: stream %q, store %q, roles %v",
+		res.File, res.Summary["stream"], res.Summary["store"], res.Summary["roles"])
 }
 
 // errSilent asks the caller to exit non-zero without printing anything more.
@@ -1189,13 +1187,13 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	}
 	// ONE PROCESS IS THIS NODE. Before anything of the node's is touched: a second copy
 	// started by mistake would move the first one's crash output aside below.
-	release, err := start.node.Keep()
+	kept, err := start.node.Keep()
 	if err != nil {
 		return err
 	}
 	start.kept = true
 	nodeLog, endNodeLog := keepLog(boot)
-	ends = append(ends, release, endNodeLog)
+	ends = append(ends, kept.Release, endNodeLog)
 	// Tier A's advisories ([logBootstrapAdvisories]), said on every start only
 	// here: after every refusal Tier A can draw ([validateFolded]), where a
 	// warning is noise; after the log file attaches; and after every flag
@@ -1274,6 +1272,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.NextStart = recorder, nextStart
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
+			opts.Kept = kept
 			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file, installed, true)
 			opts.SettingsFile.Keep, opts.Log = start.keep, nodeLog
 			// When /health turns 200: [engine.Options.Recovered].

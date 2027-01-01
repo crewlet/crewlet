@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -38,7 +41,7 @@ func execsOnRows(t *testing.T, back *Backends, do ...string) {
 	t.Helper()
 	if err := storetest.ReplicatedDB(t, back.Store.Replicated()).Tx(t.Context(), func(tx *sql.Tx) error {
 		for _, one := range do {
-			if _, err := tx.ExecContext(t.Context(), one); err != nil {
+			if err := changesRows(t.Context(), tx, one); err != nil {
 				return err
 			}
 		}
@@ -48,6 +51,19 @@ func execsOnRows(t *testing.T, back *Backends, do ...string) {
 	}
 }
 
+// changesRows runs do and refuses it where it changed no row: a log that nobody wrote to has none, and a test over it damages nothing.
+func changesRows(ctx context.Context, tx *sql.Tx, do string) error {
+	done, err := tx.ExecContext(ctx, do)
+	if err != nil || strings.HasPrefix(do, "DROP ") { // which changes the tables, and no row
+		return err
+	}
+	n, err := done.RowsAffected()
+	if err == nil && n == 0 {
+		err = fmt.Errorf("no row was changed by %s", do)
+	}
+	return err
+}
+
 // unplacesRow is what damages the row that says how far the rows have stream, and placesRow what repairs it.
 func unplacesRow(stream string) string {
 	return `UPDATE statelog_cursor SET generation = ` + unreadablePlace + ` WHERE stream = '` + stream + `'`
@@ -55,6 +71,32 @@ func unplacesRow(stream string) string {
 
 func placesRow(stream string) string {
 	return `UPDATE statelog_cursor SET generation = ` + readablePlace + ` WHERE stream = '` + stream + `'`
+}
+
+// execsOnFile is [execsOnRows] of the replicated file at path, which nobody has open.
+func execsOnFile(t *testing.T, path, do string) {
+	t.Helper()
+	db, err := store.OpenEstate(t.Context(), store.EstateReplicated, path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(db.Tx(t.Context(), func(tx *sql.Tx) error {
+		return changesRows(t.Context(), tx, do)
+	}), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// besideTheRow is what damages each of the rest that the loop of the pages' log goes on from, its checkpoint's row sound. Not
+// the records it holds back: no value there can be wrong, so a read of them that fails is the file's ([store.Broken]).
+func besideTheRow() map[string]string {
+	stream := doclet.Domain{}.Stream().Name
+	return map[string]string{
+		"its reanchors": `INSERT INTO statelog_reanchored (stream, generation, from_generation, stale_after, opener_seq, opener_stored_at, held)
+			VALUES ('` + stream + `', 0, 0, 0, 0, 0, '{')`,
+		"what they left out": `INSERT INTO statelog_left_out (stream, seq, generation, kind, subject, writer, op_id, stored_at)
+			VALUES ('` + stream + `', 'g1', 0, '', '', '', '', 0)`,
+	}
 }
 
 // A NODE STARTS BESIDE A DAMAGED ROW, without that one log: it says which and why, serves the others, and takes on agents
@@ -112,6 +154,139 @@ func TestANodeStartsBesideADamagedRow(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A DATABASE WHOSE PAGES CAN'T BE READ STAYS CLOSED, at a start and under a running node, with nothing written to it: every log
+// writes to the tables that a start reads its places from, and the database may end the process over such a page. The start names
+// the way on. ONE THAT ONLY COULDN'T BE READ stays closed too, and nobody is told to replace it at once: it may be whole. The pages
+// here are blank, over which a write fails and ends nothing, so that a node which opens one is told here.
+//
+// Mutations: take a broken page for a damaged row, or any failure for a broken page; name the file before its places are read;
+// leave the logs marked lost over the file that was opened again.
+func TestADatabaseWithABrokenPageStaysClosed(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	writesPage(t, e, "Kept")
+	file := n.back.Store.ReplicatedFile()
+	s := e.core.Load().log
+	stopsAsking(t, s)
+	s.haltAppliers()
+	if err := n.back.Store.CloseReplicated(); err != nil {
+		t.Fatal(err)
+	}
+	// A file that nothing has named yet, as a new one is: an opening writes its name there.
+	execsOnFile(t, file, `UPDATE statelog_estate SET instance = '' WHERE id = 1`)
+	whole, roots, size := pagesOf(t, file)
+	files := map[string][]byte{}
+	for _, table := range []string{"statelog_cursor", "statelog_reanchored", "statelog_left_out", doclet.Domain{}.DeferredTable(),
+		"statelog_estate"} { // the last is met as the file is named, after the places
+		files[table] = slices.Clone(whole)
+		clear(files[table][(roots[table]-1)*size : roots[table]*size])
+	}
+	const unread = "no kind of its own"
+	execsOnFile(t, file, `DROP TABLE `+doclet.Domain{}.DeferredTable())
+	files[unread], _, _ = pagesOf(t, file)
+	for table, broken := range files {
+		is, says := statelog.ErrFileBroken, ". "+statelog.ReplacesFile
+		if table == unread {
+			is, says = statelog.ErrFileUnread, "If it stays so at each start, the file may be damaged. "+statelog.ReplacesFile
+		}
+		puts := func() {
+			t.Helper()
+			if err := errors.Join(os.RemoveAll(file+"-wal"), os.WriteFile(file, broken, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		untouched := func(how string) {
+			t.Helper()
+			now, err := os.ReadFile(file)
+			if err != nil || !bytes.Equal(now, broken) {
+				t.Errorf("%s, %s: the file was written to (%v)", table, how, err)
+			}
+			const header = 32 // what an opening leaves there by itself, before any page
+			if wal, err := os.Stat(file + "-wal"); err == nil && wal.Size() > header {
+				t.Errorf("%s, %s: %d bytes of pages were written beside the file", table, how, wal.Size()-header)
+			}
+		}
+		puts()
+		if err := holdEstate(t.Context(), n.back.Store, &n.boot); !errors.Is(err, is) ||
+			!strings.Contains(err.Error(), says) || s.estateOpen() {
+			t.Errorf("%s: a start ends with %v, the file open: %v; want it closed and the way on named", table, err, s.estateOpen())
+		}
+		untouched("at a start")
+		puts()
+		if err := s.restoreEstate(s.run); !errors.Is(err, is) || s.estateOpen() {
+			t.Errorf("%s: a running node ends with %v, the file open: %v; want it closed", table, err, s.estateOpen())
+		}
+		untouched("under a running node")
+	}
+
+	// ONCE THE FILE IS A WHOLE ONE AGAIN every log is back with it, whoever opens it.
+	s.haltAppliers()
+	if err := errors.Join(os.RemoveAll(file+"-wal"), os.WriteFile(file, whole, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	s.tellLost(statelog.ErrEstateNotRestored)
+	if err := s.restoreEstate(s.run); err != nil {
+		t.Fatal(err)
+	}
+	for _, running := range s.running() {
+		if why := running.runner.Lost(); why != nil {
+			t.Errorf("%s is out of service over an open file: %v", running.domain.Name(), why)
+		}
+	}
+
+	// UNDER AN OPEN FILE the log goes without a place, as over a damaged row, so that a peer's snapshot replaces the file.
+	path := filepath.Join(t.TempDir(), "broken.db")
+	if err := os.WriteFile(path, files["statelog_cursor"], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenEstate(t.Context(), store.EstateReplicated, path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if place, err := statelog.PlaceOf(t.Context(), db, doclet.Domain{}); err != nil || !store.Broken(place.Unread) {
+		t.Errorf("a broken page reads as %+v, %v; want no place, for the page", place, err)
+	}
+}
+
+// pagesOf is the bytes of the database at path, which nobody has open, where each of its tables begins, and a page's size.
+func pagesOf(t *testing.T, path string) (whole []byte, roots map[string]int64, size int64) {
+	t.Helper()
+	db, err := store.OpenEstate(t.Context(), store.EstateReplicated, path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots = map[string]int64{}
+	err = db.Read(t.Context(), func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&size); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(t.Context(), `SELECT name, rootpage FROM sqlite_schema WHERE type = 'table'`)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var table string
+			var root int64
+			if err := rows.Scan(&table, &root); err != nil {
+				return err
+			}
+			roots[table] = root
+		}
+		return rows.Err()
+	})
+	if err := errors.Join(err, db.Close(), store.QuiesceCopy(t.Context(), path)); err != nil {
+		t.Fatal(err)
+	}
+	if whole, err = os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	return whole, roots, size
 }
 
 // startsHeld is a console that notes, as the loop of log starts, whether a beat has held its rows against the log.
@@ -220,12 +395,24 @@ func TestTheLoopWaitsForABeatOrAHalt(t *testing.T) {
 }
 
 // A PEER'S SNAPSHOT TAKES THE PLACE OF A DATABASE WITH A DAMAGED ROW, at the start and on a running node, with nobody
-// acting; the log brings what came after it.
+// acting; the log brings what came after it. So it does where the row is sound and what goes with it can't be read.
 //
-// Mutations: leave the row out of what the join asks a snapshot for; have no beat ask for one.
+// Mutations: leave the row, or any that goes with it, out of what the join asks a snapshot for; have no beat ask for one; have a loop
+// that fails to load only try again.
 func TestANodeWithADamagedRowTakesAPeersSnapshot(t *testing.T) {
 	t.Parallel()
-	for name, running := range map[string]bool{"at the start": false, "on a running node": true} {
+	type damage struct {
+		do            string
+		running, open bool
+	}
+	cases := map[string]damage{}
+	for what, do := range besideTheRow() {
+		cases[what+" at the start"], cases[what+" on a running node"] = damage{do: do}, damage{do: do, running: true}
+	}
+	row := unplacesRow(doclet.Domain{}.Stream().Name)
+	cases["at the start"], cases["on a running node"] = damage{do: row}, damage{do: row, running: true}
+	cases["under an open file, as the logs start again"] = damage{row, true, true}
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b := testBootstrap(t)
@@ -250,21 +437,28 @@ func TestANodeWithADamagedRowTakesAPeersSnapshot(t *testing.T) {
 			waitApplied(t, pages)
 			file := back.Store.ReplicatedFile()
 			stopNode(e, back)
-			if running {
+			if c.running {
 				e, back = bootNodeWith(t, &b, cfg, offered)
 				waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 				before := adoptions(t, back)
 				n := &swapRig{e: e, back: back, s: e.core.Load().log, older: filepath.Join(t.TempDir(), "crewlet-replicated.db")}
 				// NO BEAT MEANWHILE: one that meets the file closed opens the one that is about to go.
 				asks := stopsAsking(t, n.s)
-				damaged(t, n, pages)
-				if err := n.s.restoreEstate(n.s.run); err != nil {
-					t.Fatal(err)
+				if c.open {
+					n.s.haltAppliers()
+					execsOnRows(t, back, c.do)
+					n.s.launchAppliers(n.s.run)
+				} else {
+					damaged(t, n) // a copy, of which nothing is damaged yet
+					execsOnFile(t, file, c.do)
+					if err := n.s.restoreEstate(n.s.run); err != nil {
+						t.Fatal(err)
+					}
 				}
 				asks()
 				adoptsAfter(t, e, before)
 			} else {
-				setGenerations(t, file, unreadablePlace, []*runningLog{pages})
+				execsOnFile(t, file, c.do)
 				e, _ = adoptsAtBoot(t, &b, cfg, offered)
 			}
 			defer func() {
@@ -299,6 +493,266 @@ type damagedLog struct {
 func (d *damagedLog) read(seq uint64, at time.Time) {
 	d.s.setOwnRead(d.pages.spec.Name, statelog.KnownRead{By: statelog.WitnessNode,
 		Stood: coord.StoodIn{StreamCreatedAt: d.created, Seq: seq, StoredAt: at}})
+}
+
+// WHAT GOES WITH A CHECKPOINT IS PART OF THE PLACE, AND NOT OF HOW FAR THE ROWS GO: without it they need a snapshot, and are
+// weighed by the checkpoint as sound rows are. Nobody is told that nothing says how far they go.
+//
+// Mutations: leave it out of what a place is; or weigh such rows as ones without a checkpoint.
+func TestRowsWithoutWhatGoesWithTheirCheckpointAreWeighedByIt(t *testing.T) {
+	t.Parallel()
+	for what, do := range besideTheRow() {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			e, back, _ := bootRejoinNode(t)
+			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+			s := e.core.Load().log
+			quietHeartbeat(s)
+			pages := s.Domain(doclet.Domain{}.Name())
+			createEventually(t, e.PagesStore(), doclet.Actor{Handle: "jane", Kind: doclet.AuthorHuman}, doclet.NewPage{Container: "HOME", Title: "Kept", Body: "a"})
+			waitApplied(t, pages)
+			s.haltAppliers()
+			end := pages.runner.Committed().Seq
+			execsOnRows(t, back, do)
+			needs := func(kept ...statelog.LostRows) {
+				t.Helper()
+				need, err := s.replayable(t.Context(), s.openLogs())
+				if err != nil {
+					t.Fatalf("the join can't say what it needs: %v", err)
+				}
+				only := []string{pages.domain.Name()}
+				if !slices.Equal(need.behind, only) || !slices.Equal(need.unplaced, only) || !slices.Equal(need.kept, kept) {
+					t.Errorf("it is behind on %v, without a place on %v and keeps %v; want the pages alone, and %v kept", need.behind, need.unplaced, need.kept, kept)
+				}
+			}
+			needs()
+			// Rows past the log's end say exactly what it lost.
+			execsOnRows(t, back, `UPDATE statelog_cursor SET seq = seq + 7 WHERE stream = '`+pages.spec.Name+`'`)
+			needs(statelog.LostRows{Stream: pages.spec.Name, From: end + 1, To: end + 7})
+		})
+	}
+}
+
+// A REJOIN THAT HAS NOTHING TO TAKE LEAVES EVERY LOG RUNNING, whatever made a beat ask.
+//
+// Mutation: halt the loops before asking what the join needs.
+func TestARejoinWithNothingToTakeStartsNoLogAgain(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	stopsAsking(t, s)
+	before := applyLoops(s)
+	if err := e.rejoin(t.Context(), s); !errors.Is(err, errNothingTaken) {
+		t.Errorf("a rejoin of sound rows ends with %v, want %v", err, errNothingTaken)
+	}
+	if now := applyLoops(s); len(now) == 0 || !maps.Equal(now, before) {
+		t.Errorf("it started logs again: %d loops, %d before", len(now), len(before))
+	}
+}
+
+// A RECORD APPLIED WHILE A JOIN ASKS IS NOT ONE THE LOG LOST: the other logs run on beside the one that needs a snapshot. Counted
+// as lost, it kept the node from asking any peer, and had it tell somebody to give up what nothing had taken.
+//
+// Mutations: read the log's end before the rows; or the rows again beside the end that was read before them.
+func TestARecordAppliedBesideAnAskIsNotLost(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	stopsAsking(t, s)
+	tracker, logs := s.Domain(worklet.Domain{}.Name()), s.openLogs()
+	name, applied := tracker.domain.Name(), 0
+	applies := func() {
+		t.Helper()
+		applied++
+		if _, err := writesProject(t, e, fmt.Sprintf("beside-%d", applied), fmt.Sprintf("B%d", applied)); err != nil {
+			t.Fatal(err)
+		}
+		waitApplied(t, tracker)
+	}
+	applies()
+	on, err := s.readsRowsFirst(t.Context(), tracker.domain, logs[name], func(ctx context.Context) (jetstream.LogStats, error) {
+		stats, err := logs[name].Stats(ctx)
+		applies() // after the log's end was read
+		return stats, err
+	})
+	if err != nil || applied != 2 || on.rows.cp.At.Seq == 0 || on.rows.cp.At.Seq > on.stats.LastSeq {
+		t.Errorf("the rows are read at %d beside a log that ends at %d (%v), want them no further than it", on.rows.cp.At.Seq, on.stats.LastSeq, err)
+	}
+	need, read, fleet, err := s.lacking(t.Context(), logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applies() // before what was read is judged
+	if err := s.undecided(t.Context(), &need, logs, read, fleet); err != nil || len(need.kept)+len(need.lost) != 0 {
+		t.Errorf("beside a record that was applied meanwhile the rows are said to hold %v and %v alone (%v), want nothing", need.kept, need.lost, err)
+	}
+}
+
+// ONCE A BEAT ASKS FOR NOTHING, A PAUSE THAT ASKS FOR NOTHING HAD WIDENED IS OVER: a log that loses its place a minute later is
+// asked for at the next beat, not minutes on. One that failed asks widened stays, since no donor came of them.
+//
+// Mutations: take back only that it was said; or end every pause.
+func TestANeedAfterAnAskForNothingWaitsForNoPause(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	stopsAsking(t, s)
+	for _, nothing := range []bool{false, true} {
+		until := time.Now().Add(RejoinRetryCeiling)
+		s.rejoinMu.Lock()
+		s.tookNothing, s.rejoinPause, s.rejoinAfter = nothing, RejoinRetryCeiling, until
+		s.rejoinMu.Unlock()
+		s.publishPositions(t.Context())
+		s.rejoinMu.Lock()
+		said, pause, after := s.tookNothing, s.rejoinPause, s.rejoinAfter
+		s.rejoinMu.Unlock()
+		if over := pause == 0 && after.IsZero(); said || over != nothing || !nothing && (pause != RejoinRetryCeiling || !after.Equal(until)) {
+			t.Errorf("the last ask found nothing to take: %v; after a beat that asks for nothing the pause is %s until %s, said %v; want it over: %v",
+				nothing, pause, after, said, nothing)
+		}
+	}
+}
+
+// applyLoops is each log's apply loop that s runs now.
+func applyLoops(s *stateLog) map[string]*applierRun {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	return maps.Clone(s.applying)
+}
+
+// A DAMAGED ROW OF ONE LOG STOPS NO OTHER, on a node that has nobody to ask: it asks for as long as the row stays damaged, so
+// a stop with each ask would be one of every log, again and again, for nothing. Nor do the others' rows count as another node's.
+//
+// Mutation: halt the loops before the join asks.
+func TestAnAskThatNobodyAnswersStopsNoLog(t *testing.T) {
+	t.Parallel()
+	damages := besideTheRow()
+	damages["the row"] = unplacesRow(doclet.Domain{}.Stream().Name)
+	for what, do := range damages {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			e, back, _ := bootRejoinNode(t)
+			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+			s := e.core.Load().log
+			stopsAsking(t, s)
+			waitUntil(t, 20*time.Second, "a beat to have judged every log", func() bool {
+				s.publishPositions(t.Context())
+				return !slices.ContainsFunc(s.running(), func(r *runningLog) bool { return r.unjudged.Load() })
+			})
+			writesPage(t, e, "before the damage")
+			before := applyLoops(s)
+			execsOnRows(t, back, do)
+			for range 2 {
+				if err := e.rejoin(t.Context(), s); !errors.Is(err, errNoDonor) {
+					t.Fatalf("a node alone asks and is told %v, want %v", err, errNoDonor)
+				}
+			}
+			if now := applyLoops(s); len(now) == 0 || !maps.Equal(now, before) {
+				t.Errorf("it started logs again: %d loops, %d before", len(now), len(before))
+			}
+			for _, running := range s.running() {
+				if running.unjudged.Load() {
+					t.Errorf("%s counts as replaced", running.domain.Name())
+				}
+			}
+		})
+	}
+}
+
+// onHold is a register where happens comes before each trim hold a node writes.
+type onHold struct {
+	fleetRegister
+	happens *atomic.Pointer[func()]
+}
+
+func (r onHold) PutHold(ctx context.Context, hold coord.TrimHold) error {
+	if happens := r.happens.Load(); happens != nil {
+		(*happens)()
+	}
+	return r.fleetRegister.PutHold(ctx, hold)
+}
+
+// A SNAPSHOT THAT NOTHING NEEDS ANY MORE IS NOT INSTALLED: the loops run on while it comes, and the row that it was fetched for
+// can read again by then. It would replace every log's rows for nothing.
+//
+// Mutations: halt the loops before the copy is fetched; or install it without asking again what the rows need.
+func TestASnapshotIsNotInstalledOverRowsThatReadAgain(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	register := onHold{n.back.Fleet, new(atomic.Pointer[func()])}
+	n.back.Fleet = register
+	e, back := n.start(t), n.back
+	presentAsDataNode(t, e, e.id)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	stopsAsking(t, s)
+	running, at, last := pushBelowTheFloor(t, e, n.q)
+	serveAdvancedDonor(t, e, back, n.q, running, at, last, nil)
+	s.launchAppliers(s.run)
+	// The tracker's log is made sound again as the hold is written, before the copy is fetched: by the peer's rows' place.
+	before, ran := applyLoops(s), false
+	happens := sync.OnceFunc(func() {
+		ran = len(before) > 0 && maps.Equal(applyLoops(s), before)
+		execsOnRows(t, back, `UPDATE statelog_cursor SET seq = `+strconv.FormatUint(last, 10)+` WHERE stream = '`+running.spec.Name+`'`)
+	})
+	register.happens.Store(&happens)
+	if err := e.rejoin(t.Context(), s); !errors.Is(err, errNothingTaken) {
+		t.Errorf("the rejoin ends with %v, want %v", err, errNothingTaken)
+	}
+	if got := adoptions(t, back); got != 0 || !ran {
+		t.Errorf("it installed %d snapshots, and its loops ran while one came: %v; want none, and true", got, ran)
+	}
+	if len(applyLoops(s)) != len(before) {
+		t.Errorf("%d loops run afterwards, want %d", len(applyLoops(s)), len(before))
+	}
+}
+
+// A COPY THAT THE TRIM PASSED WHILE IT CAME IS NOT INSTALLED: its pin is asked for, and what it needs is read again once the
+// loops have stopped, or the node would stand below the log's beginning again, with every log's rows replaced. Its loops run on.
+// TWO READS REFUSE IT, each by itself: of what the copy has to cover, and of the copy's own places ([stateLog.stillUsable]).
+//
+// Mutation: install the copy by what the log held before the fetch, in both.
+func TestACopyThatTheTrimPassedIsNotInstalled(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	register := onHold{n.back.Fleet, new(atomic.Pointer[func()])}
+	n.back.Fleet = register
+	e, back := n.start(t), n.back
+	presentAsDataNode(t, e, e.id)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	stopsAsking(t, s)
+	running, at, log, last := appendSubjectsPastTheNode(t, e, n.q, statelog.BarrierKind, statelog.BarrierKind, statelog.BarrierKind)
+	cuts := func(first uint64) {
+		t.Helper()
+		if err := log.Purge(t.Context(), first); err != nil {
+			t.Errorf("purge: %v", err)
+		}
+	}
+	cuts(last - 1)
+	serveAdvancedDonor(t, e, back, n.q, running, at, last-1, nil)
+	s.launchAppliers(s.run)
+	before, passed := applyLoops(s), false
+	happens := sync.OnceFunc(func() {
+		passed = true
+		cuts(last + 1) // and with it the record after the copy's last
+	})
+	register.happens.Store(&happens)
+	if err := e.rejoin(t.Context(), s); !errors.Is(err, errNoDonor) {
+		t.Errorf("the rejoin ends with %v, want %v", err, errNoDonor)
+	}
+	if got := adoptions(t, back); got != 0 || !passed {
+		t.Errorf("it installed %d snapshots, want none (the trim ran: %v)", got, passed)
+	}
+	if now := applyLoops(s); len(before) == 0 || len(now) != len(before) {
+		t.Errorf("%d loops run afterwards, want %d", len(now), len(before))
+	}
+	if at := running.runner.Committed().Seq; at >= last-1 {
+		t.Errorf("the node stands at %d, want its own rows", at)
+	}
 }
 
 // stopsAsking is [quietHeartbeat] once what a beat had asked for is over, until what it answers is called.

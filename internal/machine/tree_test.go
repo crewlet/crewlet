@@ -10,8 +10,9 @@ import (
 )
 
 // A TREE HOLDS ITS OWN REGULAR FILES AND NO MORE: a path that is one file is its
-// size, what a symbolic link points at is somebody else's, a file with two names is one, and a path
-// nobody has made yet holds nothing, since a node sizes itself before it has written anything.
+// size, what a symbolic link points at is somebody else's, a file with two names is one, also in two
+// trees that are measured together, and a path nobody has made yet holds nothing, since a node sizes
+// itself before it has written anything.
 //
 // Mutations: stat what a link names, and the file outside counts; answer a missing
 // path with an error, and a node's first start is one it cannot measure; count each name, or
@@ -43,5 +44,8 @@ func TestATreeHoldsItsOwnFilesAndNoMore(t *testing.T) {
 		if got, err := machine.TreeBytes(filepath.Join(dir, path)); err != nil || got != want {
 			t.Errorf("%s holds %d bytes (%v), want %d", path, got, err, want)
 		}
+	}
+	if got, err := machine.TreeBytes(filepath.Join(tree, "sub"), filepath.Join(tree, "b"), filepath.Join(dir, "outside")); err != nil || got != 4040 {
+		t.Errorf("a tree, a second name of a file in it and another file hold %d bytes (%v), want 4040", got, err)
 	}
 }

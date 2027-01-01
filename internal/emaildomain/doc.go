@@ -58,9 +58,11 @@
 // of the company an agent wrote one first, by their seat and their account, and what they could
 // use; and the signs that a refusal ended in.
 //
-// The keys are made when the book is first asked for anything ([KeySource]) and never
-// changed. The applier needs none, so every node writes the same bytes. Nothing of an email
-// is ever in a log line, a subject or a metric.
+// The keys are never changed. They are made by the first decision about an email, or before it by
+// the engine, which has them there once email is on ([Options.MakeKeys]). A QUESTION MAKES NONE:
+// its asker waits a few seconds, and a busy node may need longer for two keys. Until there are keys
+// the book is empty, and a question is answered from that ([Log.List]). The applier needs none, so
+// every node writes the same bytes. Nothing of an email is ever in a log line, a subject or a metric.
 //
 // # A node that is behind
 //
@@ -71,6 +73,10 @@
 // What is asked all the time is answered without one: what strangers ask, an email that
 // comes ([Log.Look], [Log.Take]) and whose return address one is ([Log.Returned]); and a
 // claim, which every server but one loses ([Log.Claim]).
+//
+// A company without keys is told that its book is empty by rows that hold the whole log, since one
+// that lost a key has none either and is to hear that ([ErrKeyDeleted]). A node that is up to date,
+// by what it knows itself, has such rows already, and writes no record.
 //
 // A node that holds a record it can't read, from a newer build, answers nothing and
 // decides nothing: its rows may lack an email, a count or a deletion.
@@ -97,6 +103,6 @@
 // # For how long
 //
 // [KeptFor], and [UnreachedKeptFor] of what reached nobody; an agent's until a day after it has
-// left. The engine deletes them (internal/engine/emailkept.go). Its questions for that need no key
-// of the company's, since it asks them every hour, also in a company that never had an email.
+// left. The engine deletes them (internal/engine/emailkept.go). Its questions for that ask for no
+// key, since it asks them every hour, also in a company that has none.
 package emaildomain

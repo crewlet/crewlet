@@ -9,13 +9,13 @@ import (
 	"slices"
 )
 
-// TreeBytes is the size of every regular file at and under path: nothing for a
+// TreeBytes is the size of every regular file at and under paths: nothing for a
 // path that is not there, nor for a file that goes while it is read. A link is
 // never followed, and a file with several names there counts once.
-func TreeBytes(path string) (int64, error) {
+func TreeBytes(paths ...string) (int64, error) {
 	var total int64
 	counted := map[string][]fs.FileInfo{} // By length and time, since only a pair tells whether it is one file.
-	err := filepath.WalkDir(path, func(at string, entry fs.DirEntry, err error) error {
+	add := func(at string, entry fs.DirEntry, err error) error {
 		var info fs.FileInfo
 		if err == nil && entry.Type().IsRegular() {
 			info, err = entry.Info()
@@ -32,6 +32,11 @@ func TreeBytes(path string) (int64, error) {
 			}
 		}
 		return nil
-	})
-	return total, err
+	}
+	for _, path := range paths {
+		if err := filepath.WalkDir(path, add); err != nil {
+			return total, err
+		}
+	}
+	return total, nil
 }

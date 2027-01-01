@@ -740,7 +740,7 @@ func TestAHealthCheckCountsForNothing(t *testing.T) {
 		for _, client := range []string{"10.0.0.5", "93.184.215.99"} {
 			w := newWorld(t)
 			d := w.door()
-			for i := range newOfNetwork {
+			for i := range newOfAddress {
 				talk := d.Talk()
 				if said := talk.Connect(t.Context(), netip.MustParseAddr(client)); said.Code != yes {
 					t.Fatalf("%s: check %d hears %d %s", client, i+1, said.Code, said.Text)
@@ -752,7 +752,7 @@ func TestAHealthCheckCountsForNothing(t *testing.T) {
 				talk.End() // which counts nothing twice
 			}
 			if d.connections.holds() != 0 || slices.ContainsFunc(w.counted, func(o Outcome) bool { return o != Silent }) ||
-				len(w.counted) != newOfNetwork {
+				len(w.counted) != newOfAddress {
 				t.Errorf("%s: %d connections are left, and all are counted as %v", client, d.connections.holds(), w.counted)
 			}
 		}
@@ -789,8 +789,8 @@ func TestOneWhoIsNotNamedHearsLater(t *testing.T) {
 	}
 }
 
-// TestConnectionsHaveTheirLimits: ten of one network at once, a hundred and eighty of all networks that
-// aren't known, and thirty new ones of a network in a minute. What a talk held is free again when it is over.
+// TestConnectionsHaveTheirLimits: ten of one network at once, a hundred and eighty of all who aren't
+// known, and thirty new ones of a network in a minute. What a talk held is free again when it is over.
 func TestConnectionsHaveTheirLimits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
@@ -832,13 +832,13 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 		}
 
 		time.Sleep(time.Minute)
-		for range 30 {
-			connects(Open, 1, 1).End()
+		for i := range byte(30) {
+			connects(Open, 1, i%2).End()
 		}
 		connects(NetworkBusy, 1, 2)
 		connects(Open, 2, 1).End()
 		time.Sleep(2 * time.Second)
-		connects(Open, 1, 1).End()
+		connects(Open, 1, 2).End()
 
 		// Somebody has a /48 of IPv6, and comes from another /64 of it each time.
 		most := func(stays bool) (opened int) {
@@ -1360,12 +1360,12 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 	}
 }
 
-// TestANetworkIsKnownByWhoWritesFromIt: that is one of the company's people, or a system or a site that it
+// TestAnAddressIsKnownByWhoWritesFromIt: that is one of the company's people, or a system or a site that it
 // listed. NOBODY ELSE, HOWEVER OFTEN AN AGENT HAS ANSWERED HIM: anybody can bring that about, and he would
 // have what is kept from strangers. A server of theirs has to bring it, under whatever return address:
 // what a signature alone proves can be a copy that somebody sends on, and so can the email of a colleague's
 // who isn't seen to have sent it. Whoever is known is so at the port and at the check.
-func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
+func TestAnAddressIsKnownByWhoWritesFromIt(t *testing.T) {
 	t.Parallel()
 	const toms, another = "tom@customer.example", "bounces+17@customer.example"
 	for _, c := range []struct {
@@ -1376,7 +1376,7 @@ func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 		returns      string
 		word         email.Word
 		heard        Outcome
-		knowsNetwork bool
+		knowsAddress bool
 	}{
 		{"a colleague", "maya", email.WhoPerson, false, false, toms, email.WordFine, Accepted, true},
 		{"a colleague no agent has answered yet", "maya", email.WhoPerson, true, false, toms, email.WordFine, Accepted, true},
@@ -1406,8 +1406,8 @@ func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 		v.from = c.returns
 		w.hears(brings(d, v), c.heard)
 		for where, in := range map[string]*crowd{"port": d.connections, "check": d.places} {
-			if known := in.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
-				t.Errorf("%s has written, and the network is known at the %s: %v", c.what, where, known)
+			if known := in.known[email.NetworkOf(tom)[email.Host]]; known != c.knowsAddress {
+				t.Errorf("%s has written, and the address is known at the %s: %v", c.what, where, known)
 			}
 		}
 	}

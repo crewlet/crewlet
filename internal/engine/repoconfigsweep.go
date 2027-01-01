@@ -19,15 +19,19 @@ import (
 // seat next no longer has; only the fleet's company clears. A trust is
 // removed at the version read, so one rewritten since is left to the next
 // apply.
-func (e *Engine) clearRemovedRepoConfigTrusts(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedRepoConfigTrusts(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Org == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
+	if !pass.current(ctx) {
 		return
 	}
 	trusts := e.backends.Fleet
 	all, err := trusts.ListRepoConfigTrusts(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "repo_config_trusts_not_swept", "error", err.Error(),
 			"detail", "a removed seat's repository config trusts are dropped by the next apply")
@@ -37,7 +41,9 @@ func (e *Engine) clearRemovedRepoConfigTrusts(ctx context.Context, next *Company
 		if next.Org.AgentSeatByID(t.Seat) != nil {
 			continue
 		}
-		if _, err := trusts.DeleteRepoConfigTrust(ctx, t.Ref(), t.Version); err != nil {
+		if _, err := trusts.DeleteRepoConfigTrust(ctx, t.Ref(), t.Version); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "repo_config_trust_not_dropped", "seat", t.Seat.String(),
 				"repo_key", t.RepoKey, "digest", t.Digest, "error", err.Error())
 		}

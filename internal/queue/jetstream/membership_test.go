@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/raftpeer"
 )
@@ -185,7 +186,11 @@ func TestWhomAGroupDecidesWithout(t *testing.T) {
 		}
 		for i := range tc.run + tc.away {
 			name := fmt.Sprintf("node-%d", i)
-			g.Peers = append(g.Peers, MetaPeer{Name: name, Peer: raftpeer.IDOf(name), Offline: i >= tc.run})
+			active := 300 * time.Millisecond // as its leader hears one that runs
+			if i >= tc.run {
+				active = time.Minute
+			}
+			g.Peers = append(g.Peers, MetaPeer{Name: name, Peer: raftpeer.IDOf(name), Active: &active})
 		}
 		besides := make([]string, len(tc.goToo))
 		for i, name := range tc.goToo {
@@ -287,5 +292,152 @@ func TestTheRemovalCadenceFollowsTheRaftHeartbeat(t *testing.T) {
 	}
 	if appliedPoll <= 0 || appliedPoll > removeResend/10 {
 		t.Errorf("appliedPoll is %v, want at most a tenth of the resend (%v)", appliedPoll, removeResend)
+	}
+}
+
+// ONLY THE LEADER SAYS WHEN IT LAST HEARD A VOTER, since the voters answer nobody else: what another member still has of it is from before
+// that one led, or nothing. Nor can a leader that hasn't heard it since it leads, which the server reports as 0: that would read as heard just now.
+//
+// Mutations: take every member's word; take no member's; take the server's 0 for a time.
+func TestOnlyTheLeaderSaysWhenAVoterWasHeard(t *testing.T) {
+	t.Parallel()
+	const self, other, gone = "node-a", "node-b", "node-c"
+	for name, tc := range map[string]struct {
+		leader string
+		active time.Duration
+		knows  bool
+	}{
+		"the leader":                         {self, 9 * time.Minute, true},
+		"the leader, which hasn't heard it":  {self, 0, false},
+		"a follower":                         {other, 9 * time.Minute, false},
+		"a follower that never heard it":     {other, 0, false},
+		"a member of a group without leader": {"", 9 * time.Minute, false},
+	} {
+		meta := server.MetaClusterInfo{Leader: tc.leader, Size: 3, Replicas: []*server.PeerInfo{
+			{Name: other, Peer: raftpeer.IDOf(other), Current: true},
+			{Name: gone, Peer: raftpeer.IDOf(gone), Offline: true, Active: tc.active}}}
+		if tc.leader != "" {
+			meta.Peer = raftpeer.IDOf(tc.leader)
+		}
+		peers := metaGroupOf(&meta, self, raftpeer.IDOf(self)).Peers
+		i := slices.IndexFunc(peers, func(p MetaPeer) bool { return p.Name == gone })
+		if i < 0 || !peers[i].Offline || (peers[i].Active != nil) != tc.knows || tc.knows && *peers[i].Active != tc.active {
+			t.Errorf("%s tells of %s as %+v, want a time of it: %v", name, gone, peers, tc.knows)
+		}
+	}
+}
+
+// A REMOVAL THAT NOBODY TOOK IS ASKED FOR AGAIN ONLY WHILE IT MAY BE: not while nobody leads, nor once the others need the voter, nor by a
+// judgement that the end of the wait cut short. An answer that came meanwhile counts, whatever the judgement says by then.
+//
+// Mutations: ask again without a word; ask again while nobody leads; ask as the wait has ended; end without a look at what came.
+func TestARemovalIsAskedForAgainOnlyWhileItMayBe(t *testing.T) {
+	t.Parallel()
+	ns, err := server.NewServer(&server.Options{ServerName: "asked-again-test", DontListen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ns.Start()
+	t.Cleanup(func() { ns.Shutdown(); ns.WaitForShutdown() })
+	if !ns.ReadyForConnections(30 * time.Second) {
+		t.Fatal("the server doesn't get ready")
+	}
+	needed, goes := errors.New("the others need it by now"), raftpeer.IDOf("b")
+	for name, tc := range map[string]struct {
+		answered, ends bool    // whether the first ask's answer comes, or the wait ends, while it is judged
+		says           []error // one judgement after another
+		asks           int
+		want           []error // none where the voter is gone
+	}{
+		"the others need it by now":                  {says: []error{needed}, asks: 1, want: []error{needed, ErrRemovalUnconfirmed}},
+		"and the answer to the first ask has come":   {answered: true, says: []error{needed}, asks: 1},
+		"nobody leads for a while":                   {says: []error{ErrNoMetaLeader, ErrNoMetaLeader, nil}, asks: 2},
+		"the wait ends meanwhile":                    {ends: true, says: []error{nil}, asks: 1, want: []error{ErrNoMetaLeader, context.Canceled}},
+		"the wait ends, and the answer has come":     {ends: true, answered: true, says: []error{nil}, asks: 1},
+		"the wait ends, and the others need it then": {ends: true, says: []error{needed}, asks: 1, want: []error{ErrNoMetaLeader}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			nc, err := nats.Connect("", nats.InProcessServer(ns))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer nc.Close()
+			answers, err := nc.SubscribeSync(nc.NewInbox())
+			if err != nil {
+				t.Fatal(err)
+			}
+			gone := false
+			commits := func() error {
+				gone = true
+				return errors.Join(nc.Publish(answers.Subject, []byte(`{"success":true}`)), nc.Flush())
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			asks, judged := 0, 0
+			err = askUntilRemoved(ctx, goes, true, func(context.Context) error {
+				if tc.answered {
+					if err := commits(); err != nil {
+						t.Error(err)
+					}
+				}
+				if tc.ends {
+					cancel()
+				}
+				judged++
+				return tc.says[min(judged, len(tc.says))-1]
+			}, func() (MetaGroup, error) {
+				if gone {
+					return MetaGroup{}, nil
+				}
+				return MetaGroup{Peers: []MetaPeer{{Peer: goes}}}, nil
+			}, answers, func() error {
+				if judged > 0 && tc.says[min(judged, len(tc.says))-1] != nil {
+					t.Errorf("it is asked for again on the word %q", tc.says[min(judged, len(tc.says))-1])
+				}
+				if asks++; asks == 1 {
+					return nil // Whoever led went with it.
+				}
+				return commits()
+			})
+			if asks != tc.asks || (err == nil) != (tc.want == nil) {
+				t.Errorf("asked %d times it ends with %v, want it asked %d times, and %v", asks, err, tc.asks, tc.want)
+			}
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Errorf("it ends with %v, want %v", err, want)
+				}
+			}
+		})
+	}
+}
+
+// A VOTER RUNS WHILE THE GROUP'S LEADER HEARS IT, and that one itself does. One that it hasn't heard yet doesn't, nor does any by the word of
+// another member, whatever that says of it otherwise, nor one that has stopped since it was heard. A leader has settled who runs once the broker says offline of each that it doesn't hear.
+//
+// Mutations: go by offline alone, or not at all; take a voter never heard for one heard just now; let one go unheard for longer; settle before each is known.
+func TestWhoRunsIsWhomTheLeaderHears(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		as              MetaPeer
+		runs, unsettled bool
+	}{
+		"the leader itself":                 {as: MetaPeer{Self: true, Leader: true}, runs: true},
+		"another that answers":              {as: MetaPeer{Self: true}, unsettled: true},
+		"heard just now":                    {as: MetaPeer{Active: new(time.Millisecond)}, runs: true},
+		"heard as long ago as one may be":   {as: MetaPeer{Active: new(HeardWithin)}, runs: true},
+		"heard longer ago":                  {as: MetaPeer{Active: new(HeardWithin + 1)}, unsettled: true},
+		"heard longer ago, and called that": {as: MetaPeer{Active: new(time.Hour), Offline: true}},
+		"not heard yet":                     {as: MetaPeer{Current: true}, unsettled: true},
+		"heard just now, and stopped since": {as: MetaPeer{Active: new(time.Second), Offline: true}},
+		"never heard, and called offline":   {as: MetaPeer{Offline: true}},
+	} {
+		group := MetaGroup{Peers: []MetaPeer{{Self: true, Leader: true}, tc.as}}
+		if runs, settled := tc.as.Runs(), group.Settled(); runs != tc.runs || settled == tc.unsettled {
+			t.Errorf("%s: it runs: %v, and the group is settled: %v, want %v, %v", name, runs, settled, tc.runs, !tc.unsettled)
+		}
+	}
+	if HeardWithin != 10*time.Second {
+		t.Errorf("a voter counts as running for %v, and nats-server's own bound is ten seconds", HeardWithin)
 	}
 }

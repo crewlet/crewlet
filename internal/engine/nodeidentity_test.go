@@ -77,7 +77,6 @@ func TestAClusteredMemberStartsOnAnEnvironmentSuppliedID(t *testing.T) {
 	b := bootstrap(t, func(b *config.Bootstrap) {
 		brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 		b.Node.ID = ""
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 		// A cluster port with no peers: enough to make this a clustered member
 		// — which is what requires a server name — without needing peers to
 		// answer for a quorum this test never asks for.

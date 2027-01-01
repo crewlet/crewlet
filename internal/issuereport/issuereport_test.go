@@ -168,7 +168,7 @@ func newRigOn(t *testing.T, fleet *memory.Fleet, relay *fakeRelay, now *clock,
 		Client:    relay.server.Client(),
 		URL:       relay.server.URL,
 		Origin:    releaseOrigin,
-		Topology:  func(context.Context) Topology { return NewTopology(1, "embedded", "local", "direct") },
+		Topology:  func(context.Context) Topology { return NewTopology(1, "embedded", "direct") },
 		RetryBase: time.Millisecond,
 		Now:       now.Now,
 	}
@@ -547,7 +547,6 @@ func assertAllowlisted(t *testing.T, body []byte) {
 		"harness.version":       harnessShape(),
 		"topology.nodes":        inSet(enumStrings(knownNodeBuckets)),
 		"topology.stream":       inSet(enumStrings(knownStreams)),
-		"topology.coordination": inSet(enumStrings(knownCoordination)),
 		"topology.sandbox":      inSet(enumStrings(knownSandboxes)),
 		"occurrence.first_seen": regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$`),
 		"occurrence.last_seen":  regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$`),
@@ -733,8 +732,8 @@ func TestAConstructorRefusesWhatIsNotItsShape(t *testing.T) {
 	if got := SiteOf(closure); got != "internal/tools.(*Surface).call.func1" {
 		t.Errorf("SiteOf(%q) = %q", closure, got)
 	}
-	if got := NewTopology(5000, "acme", "acme", "acme"); got.Nodes != "9+" || got.Stream != unknownValue ||
-		got.Coordination != unknownValue || got.Sandbox != unknownValue {
+	if got := NewTopology(5000, "acme", "acme"); got.Nodes != "9+" || got.Stream != unknownValue ||
+		got.Sandbox != unknownValue {
 		t.Errorf("NewTopology kept what is not its closed set: %+v", got)
 	}
 }
@@ -797,7 +796,7 @@ func TestANodeCountIsABucket(t *testing.T) {
 	for nodes, want := range map[int]NodeBucket{
 		-1: "1", 0: "1", 1: "1", 2: "2-3", 3: "2-3", 4: "4-8", 8: "4-8", 9: "9+", 5000: "9+",
 	} {
-		if got := NewTopology(nodes, "", "", "").Nodes; got != want {
+		if got := NewTopology(nodes, "", "").Nodes; got != want {
 			t.Errorf("%d nodes = %q, want %q", nodes, got, want)
 		}
 		if !slices.Contains(knownNodeBuckets, want) {
@@ -1952,7 +1951,7 @@ func TestAModuleBuildSendsNoCommit(t *testing.T) {
 	}
 	relay := newFakeRelay(t)
 	reporter := New(Config{Store: memory.NewFleet(), Client: relay.server.Client(), URL: relay.server.URL, Origin: origin,
-		Topology: func(context.Context) Topology { return NewTopology(1, "embedded", "local", "direct") }, Now: newClock().Now})
+		Topology: func(context.Context) Topology { return NewTopology(1, "embedded", "direct") }, Now: newClock().Now})
 	reporter.SetEnabled(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -2243,7 +2242,7 @@ func TestTheRelaysRulesRefuseWhatTheExportForbids(t *testing.T) {
 		entry, _ := entryOf(class)
 		now := time.Date(2026, 11, 6, 7, 0, 0, 0, time.UTC)
 		report, err := build(pending{entry: entry, at: at, facts: facts, harness: harness, count: 1, first: now, last: now},
-			releaseOrigin.Build, NewTopology(3, "embedded", "local", "direct"))
+			releaseOrigin.Build, NewTopology(3, "embedded", "direct"))
 		if err != nil {
 			t.Fatal(err)
 		}

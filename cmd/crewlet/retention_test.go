@@ -239,13 +239,13 @@ func blockedReport() *statelog.Report {
 			NodeID: "node-1", Counted: true, Live: true,
 			At: stamp("2031-04-02T03:13:58Z"),
 			Domains: map[string]statelog.NodeDomainReport{"tracker": {
-				Seq: 918280001, AppliedThrough: 918280001, Lag: &caughtUp,
+				Generation: new(uint32(0)), Seq: new(uint64(918280001)), AppliedThrough: new(uint64(918280001)), Lag: &caughtUp,
 			}},
 		}, {
 			NodeID: "node-4", Counted: false, Live: false,
 			At: stamp("2031-03-28T09:00:00Z"),
 			Domains: map[string]statelog.NodeDomainReport{"tracker": {
-				Seq: 918000000, AppliedThrough: 918000000,
+				Generation: new(uint32(0)), Seq: new(uint64(918000000)), AppliedThrough: new(uint64(918000000)),
 			}},
 			Evicted: &statelog.EvictionReport{
 				By: "sre@example.com", At: stamp("2031-04-01T12:00:00Z"),
@@ -315,6 +315,10 @@ func TestANodesLastColumnSaysThatItsRowCantBeRead(t *testing.T) {
 	x := retentionNode{NodeID: "node-x", Counted: true, RowUnreadable: true}
 	if got := noteOrStamp(x); got != "row can't be read" {
 		t.Errorf("node-x's last column says %q", got)
+	}
+	x.EvictedOn = []string{"pages", "iam"}
+	if got := noteOrStamp(x); got != "evicted on pages, iam" {
+		t.Errorf("evicted on two logs, node-x's last column says %q", got)
 	}
 	x.Evicted = &retentionEviction{By: "ops", Effective: true}
 	if got := noteOrStamp(x); !strings.HasPrefix(got, "evicted by ops") {
@@ -388,9 +392,11 @@ func TestRetentionStatusNamesARefusedDomainAndAStalePeer(t *testing.T) {
 		Detail: "peer node-4 stands at sequence 918000000",
 	}
 	report.Nodes[1].Domains["tracker"] = statelog.NodeDomainReport{
-		Generation: 0, Seq: 918000000, AppliedThrough: 918000000,
+		Generation: new(uint32(0)), Seq: new(uint64(918000000)), AppliedThrough: new(uint64(918000000)),
 		GenerationState: statelog.GenerationLeft, LogDiverged: true,
 	}
+	// A NODE THAT CAN'T SAY WHERE ITS ROWS ARE has dashes, and why: a 0 is the log's beginning.
+	report.Nodes[1].Domains["pages"] = statelog.NodeDomainReport{GenerationState: statelog.GenerationUnknown}
 	// AND A LOG WHOSE EVICTIONS IT COULD NOT READ, whose EVICTED column is
 	// then not an answer — which the node block alone cannot say.
 	report.Domains[0].EvictionsUnreadable = true
@@ -410,6 +416,7 @@ func TestRetentionStatusNamesARefusedDomainAndAStalePeer(t *testing.T) {
 		"could not read tracker's evictions",
 		"left gen 0",
 		"LOG DIVERGED",
+		"CAN'T SAY how far its rows have this log",
 		"GEN",
 	} {
 		if !strings.Contains(stdout, want) {
@@ -1352,6 +1359,30 @@ func TestReadmittingANodeBelowTheFloorIsRefused(t *testing.T) {
 		t.Fatalf("retention status against a real node: %v\n%s", err, stdout)
 	} else if !strings.Contains(stdout, "node-away") {
 		t.Errorf("retention status against a real node never lists node-away:\n%s", stdout)
+	}
+
+	// ONE WHOSE ROWS ARE OF A DELETED LOG IS READMITTED WITH THE FLAG, and the refusal without it says both ways. Mutations: send
+	// the flag for an eviction alone, in the verb or in the route; say the eviction's words.
+	if _, _, err := cli(t, append([]string{"retention", "evict", "node-away", "-confirm", "node-away"}, node...)...); err != nil {
+		t.Fatalf("evict node-away once more: %v", err)
+	}
+	if err := fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-away", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{"tracker": {Generation: tracker.Generation, Seq: tracker.LastSeq,
+			StreamCreatedAt: time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)}}}); err != nil {
+		t.Fatalf("publish node-away's position on a deleted log: %v", err)
+	}
+	_, _, err = cli(t, readmit...)
+	if err == nil {
+		t.Fatal("a node with rows of a deleted log was readmitted without the flag")
+	}
+	for _, want := range []string{"readmission_refused", "of a stream that was deleted", "take the snapshot of a node",
+		"readmit it with -force and re-anchor there"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal never says %q:\n%v", want, err)
+		}
+	}
+	if stdout, _, err = cli(t, append(readmit, "-force")...); err != nil || !strings.Contains(stdout, "tracker: applied") {
+		t.Errorf("the forced readmission answered %v:\n%s", err, stdout)
 	}
 }
 

@@ -345,7 +345,7 @@ func TestAQwenSeatsOptionalMemoryIsItsOwnOnlyOutsideARepository(t *testing.T) {
 			}
 			put(t, paths.Home, qwenLocalNotes+"/.dream-operations.json", `{"version":1,"delete":[]}`)
 			put(t, paths.Home, sandbox.WorkspaceSubdir+"/.qwen/extract-cursor.json", `{"sessionId":"s","offset":9}`)
-			skill := qwenSkillsDir + "/auto-skill-steps/SKILL.md"
+			skill := qwenWorkSkills + "/auto-skill-steps/SKILL.md"
 			put(t, paths.Home, skill, "---\nname: auto-skill-steps\ndescription: Steps.\n---\nDo it.\n")
 			take, err := r.TakeMemory(ctx, box, nil, nil, true)
 			if err != nil {
@@ -1215,8 +1215,13 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if left := leftByPath(take); len(take.Changes) != 0 || !maps.Equal(left, want) {
-			t.Errorf("%s: the take changes %v and leaves out %v, want nothing and %v", name, takenPaths(take), left, want)
+		// A take names so many and counts the rest.
+		left, more := leftByPath(take), max(0, len(want)-executorkeep.LeftOutNamedMax)
+		named := maps.Clone(want)
+		maps.DeleteFunc(named, func(p string, why executorkeep.LeftOutReason) bool { return left[p] != why })
+		if len(take.Changes) != 0 || !maps.Equal(left, named) || len(left) != len(want)-more || take.LeftOut.More != more {
+			t.Errorf("%s: the take changes %v and leaves out %v and %d more, want nothing and %v", name, takenPaths(take),
+				left, take.LeftOut.More, want)
 		}
 	}
 	qwenLaunch(t, r, box, paths, req)
@@ -1257,9 +1262,12 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 	if err := os.WriteFile(paths.memoryLaunchRecord(), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	takes("a record that does not read", map[string]executorkeep.LeftOutReason{token: executorkeep.LeftUnkeyed,
-		qwenSkillsDir: executorkeep.LeftSetupUnknown, own: executorkeep.LeftOtherKey,
-		qwenProjects + "/-elsewhere": executorkeep.LeftOtherKey})
+	unread := map[string]executorkeep.LeftOutReason{token: executorkeep.LeftUnkeyed, own: executorkeep.LeftOtherKey,
+		qwenProjects + "/-elsewhere": executorkeep.LeftOtherKey}
+	for _, s := range qwenFolderScopes { // what a run shares with its box's setup
+		unread[s.stored()] = executorkeep.LeftSetupUnknown
+	}
+	takes("a record that does not read", unread)
 }
 
 // A PRE-RELEASE NAMES THE RELEASE IT BUILDS TOWARD, a bare release or a word
@@ -1283,8 +1291,9 @@ func TestAPreReleaseNamesTheReleaseItBuildsToward(t *testing.T) {
 // lists project skills, `workspace/.qwen/skills/`; one its skill review wrote
 // there in the turn is taken as a skill; one whose name, frontmatter or
 // directory, is the run's namespace's would hide the run's own skill of that
-// name, and is left out as delivered; and the run's own skills, installed in
-// its own directory, are never taken.
+// name from any of its folders (measured, 0.28.4 and 0.35.1), and is left out as
+// delivered; and the run's own skills, installed in its own directory, are never
+// taken.
 //
 // Mutations, each red: drop the skills scope; drop the row's Reserved; take
 // the namespace by directory name alone.
@@ -1293,7 +1302,7 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 	ctx := t.Context()
 	_, box, _ := memoryBox(t)
 	r, paths := NewQwenCode(), PathsFor(box)
-	kept := qwenSkillsDir + "/kept/SKILL.md"
+	kept := qwenWorkSkills + "/kept/SKILL.md"
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 		{Path: kept, Content: "---\nname: kept\ndescription: the seat's\n---\nKeep it.\n"}}}
 	req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
@@ -1307,10 +1316,14 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(paths.Home, kept)); err != nil || !strings.Contains(string(got), "Keep it.") {
 		t.Fatalf("the seat's skill came back as %q (%v)", got, err)
 	}
-	reviewed := qwenSkillsDir + "/auto-skill-probe-steps/SKILL.md"
+	reviewed := qwenWorkSkills + "/auto-skill-probe-steps/SKILL.md"
 	put(t, paths.Home, reviewed, "---\nname: probe-steps\ndescription: how\nsource: auto-skill\n---\nGlob.\n")
-	put(t, paths.Home, qwenSkillsDir+"/crewlet-probe/SKILL.md", "no frontmatter\n")
-	put(t, paths.Home, qwenSkillsDir+"/probe/SKILL.md", "---\nname: crewlet-probe\ndescription: d\n---\nx\n")
+	hides := []string{qwenWorkSkills + "/crewlet-probe/SKILL.md"}
+	put(t, paths.Home, hides[0], "no frontmatter\n")
+	for _, dir := range []string{qwenWorkSkills, sandbox.WorkspaceSubdir + "/.agents/skills", ".qwen/skills", ".agents/skills"} {
+		put(t, paths.Home, dir+"/probe/SKILL.md", "---\nname: crewlet-probe\ndescription: d\n---\nx\n")
+		hides = append(hides, dir+"/probe/SKILL.md")
+	}
 	put(t, paths.QwenSkills(), "crewlet-probe/SKILL.md", "---\nname: crewlet-probe\ndescription: the run's\n---\nx\n")
 	take, err := r.TakeMemory(ctx, box, nil, nil, true)
 	if err != nil {
@@ -1321,7 +1334,7 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 		t.Errorf("the take changes %v, want the review's skill alone, as a skill", keysOf(changes))
 	}
 	left := leftByPath(take)
-	for _, p := range []string{qwenSkillsDir + "/crewlet-probe/SKILL.md", qwenSkillsDir + "/probe/SKILL.md"} {
+	for _, p := range hides {
 		if left[p] != executorkeep.LeftDelivered {
 			t.Errorf("%s, of the run's namespace, is left out as %q, want delivered (left: %v)", p, left[p], left)
 		}
@@ -1336,7 +1349,7 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 // Mutation: record no file behind a link as skipped.
 func TestAQwenSkillFileBehindALinkIsNamedBesideItsSkill(t *testing.T) {
 	t.Parallel()
-	const page, ref = qwenSkillsDir + "/deploy/SKILL.md", qwenSkillsDir + "/deploy/scripts/ref.md"
+	const page, ref = qwenWorkSkills + "/deploy/SKILL.md", qwenWorkSkills + "/deploy/scripts/ref.md"
 	_, box, _ := memoryBox(t)
 	r, home := NewQwenCode(), PathsFor(box).Home
 	put(t, home, "plain/ref.md", "not the seat's\n")

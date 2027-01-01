@@ -60,7 +60,9 @@ func everyCondition() map[string]error {
 		"a broker blip": fmt.Errorf("ask: %w: %w", queue.ErrUnavailable,
 			errTransport),
 		"a wait that ran out": fmt.Errorf("read: %w", context.DeadlineExceeded),
-		"a wait abandoned":    fmt.Errorf("read: %w", context.Canceled),
+		"a question the node gave up": fmt.Errorf("query: %w", &builtin.GaveUp{For: "the company's emails",
+			After: 8 * time.Second, Err: fmt.Errorf("read pins: %w: %w", coord.ErrUnavailable, errTransport)}),
+		"a wait abandoned": fmt.Errorf("read: %w", context.Canceled),
 		"a full file store": fmt.Errorf("objstore: store the object: natsobj: put files/x: "+
 			"%w: bucket crewlet_files: %w", objstore.ErrFull, errTransport),
 		"a file store that did not answer": fmt.Errorf("objstore: store the object: %w: %w",
@@ -160,6 +162,27 @@ func TestAConditionIsToldToItsTwoReadersWithoutItsOwnText(t *testing.T) {
 		}
 		if person, ok := builtin.ConditionSentence(fault); ok {
 			t.Errorf("a fault %v is a condition to a person: %q", fault, person)
+		}
+	}
+}
+
+// A QUESTION THE NODE GAVE UP SAYS WHAT IT WAITED FOR AND HOW LONG, to a model as to a person,
+// whatever it was at: that the fleet can't be reached would be said of one that is only slow.
+//
+// Mutation: read the condition beneath it first.
+func TestAQuestionTheNodeGaveUpSaysWhatItWaitedFor(t *testing.T) {
+	t.Parallel()
+	for name, beneath := range everyCondition() {
+		err := fmt.Errorf("query: %w", &builtin.GaveUp{For: "the company's emails", After: 8 * time.Second, Err: beneath})
+		const waited = "waited 8s for the company's emails and gave up"
+		if clause, _ := builtin.Condition(err); clause != "the node "+waited {
+			t.Errorf("%s: a model is told %q", name, clause)
+		}
+		if person, _ := builtin.ConditionSentence(err); person != "This node "+waited+". "+statelog.TryAgainSoon {
+			t.Errorf("%s: a person is told %q", name, person)
+		}
+		if !errors.Is(err, beneath) {
+			t.Errorf("%s: what the node was at is lost to its log", name)
 		}
 	}
 }

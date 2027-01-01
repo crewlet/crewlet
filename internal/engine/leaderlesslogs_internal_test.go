@@ -42,7 +42,6 @@ func onExternalBroker(t *testing.T) (*externaltest.Server, config.Bootstrap, *co
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
-	b.Coordination.Type = config.CoordinationEmbeddedKV
 	b.Node.ID = coverageNodeID
 	SeedStore(t, &b)
 	return srv, b, cfg
@@ -454,7 +453,6 @@ func asksAnewOverRows(t *testing.T, peers bool) {
 	tracker := worklet.Domain{}
 	srv, b, cfg := onExternalBroker(t)
 	b.Store.SnapshotDir = t.TempDir()
-	b.Coordination.LeaseTTLSeconds = time.Hour.Seconds() // as long as a donor's presence is claimed for
 	e, back := bootNode(t, &b, cfg)
 	readsOne(t, e.core.Load().log.Domain(tracker.Name()))
 	had, offered := trackerStands(e), func(*Backends) {}

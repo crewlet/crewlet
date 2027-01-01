@@ -150,7 +150,7 @@ func (e *Engine) conversationHeld(ctx context.Context, handle, conversation stri
 	if !personWrote(e.liveParties(), evs) {
 		return true
 	}
-	e.liftConversationHold(ctx, hold, handle, "a person wrote on it")
+	_ = e.liftConversationHold(ctx, hold, handle, "a person wrote on it")
 	return false
 }
 
@@ -174,7 +174,7 @@ func (e *Engine) heldConversation(ctx context.Context, seat uuid.UUID, handle,
 		for _, h := range list {
 			basis, known := failureBasis(e.Company(), handle, failureKind(h.Kind))
 			if known && basis != h.Basis {
-				e.liftConversationHold(ctx, h, handle, "the settings it failed on changed")
+				_ = e.liftConversationHold(ctx, h, handle, "the settings it failed on changed")
 				continue
 			}
 			holds[h.Conversation] = h
@@ -190,8 +190,8 @@ func (e *Engine) heldConversation(ctx context.Context, seat uuid.UUID, handle,
 	return h, held
 }
 
-// liftConversationHold ends hold, as the engine, for why.
-func (e *Engine) liftConversationHold(ctx context.Context, hold coord.ConversationHold, handle, why string) {
+// liftConversationHold ends hold, as the engine, for why, and answers the failure it logged.
+func (e *Engine) liftConversationHold(ctx context.Context, hold coord.ConversationHold, handle, why string) error {
 	lifted, err := e.backends.Fleet.DeleteConversationHold(ctx, hold.Seat, hold.Conversation, hold.Revision)
 	e.conversations.forget(hold.Seat)
 	switch {
@@ -202,26 +202,34 @@ func (e *Engine) liftConversationHold(ctx context.Context, hold coord.Conversati
 		log.InfoContext(ctx, "conversation_hold_lifted", "seat", handle, "conversation", hold.Conversation,
 			"reason", why)
 	}
+	return err
 }
 
 // clearRemovedConversationHolds lifts the holds of every seat next no longer
 // has, as a removed seat's pause goes with it; only the fleet's company clears.
-func (e *Engine) clearRemovedConversationHolds(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedConversationHolds(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Org == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
+	if !pass.current(ctx) {
 		return
 	}
 	holds, err := e.backends.Fleet.ListConversationHolds(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "conversation_holds_not_swept", "error", err.Error(),
 			"detail", "a removed seat's held conversations are cleared by the next apply")
 		return
 	}
 	for _, h := range holds {
-		if next.Org.AgentSeatByID(h.Seat) == nil {
-			e.liftConversationHold(ctx, h, h.Seat.String(), "the seat left the company")
+		if next.Org.AgentSeatByID(h.Seat) != nil {
+			continue
+		}
+		if pass.unanswered(e.liftConversationHold(ctx, h, h.Seat.String(), "the seat left the company")) {
+			return
 		}
 	}
 }

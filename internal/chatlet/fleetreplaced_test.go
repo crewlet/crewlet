@@ -496,7 +496,7 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 			w.deleted()
 			b.takes("a", false)
 			b.goesOn(false)
-			b.takes("a", true)
+			b.takesAnyhow("a")
 			w.quiet["a"] = tc.quiet != "never"
 			a.adopts(b)
 			op := b.opensRoom(3)
@@ -571,7 +571,9 @@ func TestWhatASkippedGenerationWasOpenedWithIsAskedAbout(t *testing.T) {
 // the node is told so before it writes a record, never after. a wrote in d's generation before it
 // read of b's, so d's is the one it goes on over and b's the one it skips.
 //
-// Mutation: weigh the peers past the generation it goes on over as the log stands.
+// THE ANSWER LISTS WHAT THE SKIPPED ONE WAS OPENED OVER, which only the evicted had.
+//
+// Mutations: weigh the peers past the generation it goes on over as the log stands; leave that out of the answer.
 func TestAnEvictionInASkippedGenerationLetsAReplacedNodePastNobody(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")
@@ -586,6 +588,7 @@ func TestAnEvictionInASkippedGenerationLetsAReplacedNodePastNobody(t *testing.T)
 	stood := w.register["c"]
 	w.register["a"], w.register["c"] = before["a"], before["c"] // their rows don't say so yet
 	b.takes("d", false)
+	held, _ := b.checkpoint(t.Context())
 	b.goesOn(false)
 	a.writesUnread(2)
 	w.register["c"] = stood
@@ -602,7 +605,12 @@ func TestAnEvictionInASkippedGenerationLetsAReplacedNodePastNobody(t *testing.T)
 	}
 	a.takes("c", false)
 	w.nodes = []*fleetNode{a}
-	a.goesOn(true)
+	plan, err := a.reanchorsAs(true, false, true)
+	lost := statelog.HeldRecord{Generation: held.At.Generation, Seq: held.At.Seq, StoredAt: held.StoredAt, StreamCreatedAt: held.KeyedTo}
+	if err != nil || plan.Case != statelog.ReanchorReplaced || !holdsRecord(plan.Lost, lost) {
+		w.fails("a goes on as %s without %+v (%v), want what b opened the skipped generation over among it, %s", plan.Case, plan.Lost, err, lost)
+	}
+	a.sync()
 	a.runs()
 }
 
@@ -1293,6 +1301,58 @@ func TestRowsPastTheLogsEndGoOnOnlyWhole(t *testing.T) {
 	}
 }
 
+// WHO READ WHAT A LOG BUILT AGAIN HAS LOST SINCE ISN'T GONE PAST UNNAMED by a node whose rows are of the deleted one, WHATEVER THE PLAN
+// SAYS: what only e's rows hold is counted among the rooms. While e runs no flag goes past it, and a goes on with e's rows once its own
+// are moved aside. Once it's stopped e is named before the flag and in the answer, and takes a's rows when it's back.
+//
+// Mutation: take the peers that had read more from those on the log of a's rows alone.
+func TestNobodyGoesPastWhoReadWhatALogBuiltAgainLost(t *testing.T) {
+	t.Parallel()
+	for name, aside := range map[string]bool{"a's rows are moved aside": true, "e is stopped": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, _, _ := fleetOf(t)
+			w.deleted()
+			e := w.join("e")
+			ops := []string{e.opensRoom(1), e.opensRoom(2)}
+			e.takes("z1", false)
+			w.trimmedTo(3)
+			for _, op := range ops {
+				if !e.holdsOp(op) || a.holdsOp(op) || w.log.first <= 2 {
+					w.fails("e holds %s: %v, a: %v, and the log begins at %d, want it on e alone", op, e.holdsOp(op), a.holdsOp(op), w.log.first)
+				}
+			}
+			w.runs = map[string]bool{"a": true, "e": true}
+			if _, err := a.reanchorsAs(true, false, true); !errors.Is(err, statelog.ErrReanchorRefused) {
+				w.fails("a goes past e, which runs and holds rooms 1 and 2 alone: %v", err)
+			} else {
+				a.says(err.Error(), "e is running", "it takes no snapshot by itself", statelog.MoveAside, "stop it first and re-run")
+			}
+			if aside {
+				a.replaced(nil)
+				a.adoptsFrom("e")
+				a.goesOnByWord("room-1", "room-2")
+				return
+			}
+			w.runs["e"] = false
+			if _, err := a.reanchorsAs(false, false, true); err == nil {
+				w.fails("a goes past e unasked")
+			} else {
+				a.says(err.Error(), `"e" had read more of them than this node`, "force flag")
+			}
+			plan, err := a.reanchorsAs(true, false, true)
+			if err != nil || !slices.ContainsFunc(plan.GivenUp, func(g statelog.GivenUp) bool { return g.Node == "e" }) {
+				w.fails("a's answer names %+v (%v), want e among them", plan.GivenUp, err)
+			}
+			a.sync()
+			e.adoptsFrom("a")
+			w.runs["e"] = true
+			a.runs()
+			e.runs()
+		})
+	}
+}
+
 // A NODE THAT HAS TO PASS ITS OWN REANCHOR IS ASKED ABOUT WHAT THAT ONE HOLDS: it was evicted
 // since, on a log a trim shortened, so the record it left stands and opens nothing. The force
 // flag goes past the peers and not past those records. Its record is one of a build that said
@@ -1372,14 +1432,14 @@ func TestNobodyGoesPastAnEarlierGenerationThatHoldsWhatIsLost(t *testing.T) {
 			if _, err := b.reanchorsAs(false, false, false); err == nil {
 				w.fails("b goes on without what a holds, unasked")
 			} else {
-				b.says(err.Error(), `no flag goes past a node that runs. "a" holds more than this node, so go on with those rows: run `+
+				b.says(err.Error(), `no flag gives up the rows of "a" while it runs. "a" holds more than this node, so go on with those rows: run `+
 					`the verb on "a". Its answer says whether this node is evicted first and readmitted afterwards. This node then `+
 					"takes its snapshot. That's by the positions they last published")
 			}
 			if _, err := b.reanchorsAs(true, false, true); err == nil {
 				w.fails("b goes past a, which runs and holds room-2")
 			} else {
-				b.says(err.Error(), "no flag goes past a node that runs", `run the verb on "a"`)
+				b.says(err.Error(), `no flag gives up the rows of "a" while it runs`, `run the verb on "a"`)
 			}
 			a.takes("b", false)
 			a.goesOnByWord("room-1", "room-2")
@@ -1411,9 +1471,10 @@ func TestAPeerThatComesBackAfterALossTakesTheRowsThatWentOn(t *testing.T) {
 	if at := a.stands(); at.gen != 2 || !slices.Equal(a.rooms(), []string{"room-1", "room-3"}) {
 		w.fails("a stands in generation %d with %q, want the next one and all that the log holds", at.gen, a.rooms())
 	}
-	a.takes("b", true)
 	b.sync()
 	b.adoptsFrom("a")
+	a.takes("b", true)
+	b.sync()
 	w.agrees()
 	if !slices.Equal(a.rooms(), b.rooms()) {
 		w.fails("a holds %q and b holds %q", a.rooms(), b.rooms())

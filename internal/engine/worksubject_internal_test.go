@@ -652,19 +652,12 @@ func TestAParkCarriesWhatTheTurnAskedAndSpent(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("decode the suspension: ok=%v err=%v", ok, err)
 	}
-	// WHAT THE TURN WAS ASKED, for the segment that finishes it to record:
-	// that segment is woken by the run's completion, whose ask is not the
-	// turn's.
-	if want := turnAsk([]*events.Event{chatTrigger("D0ANA")}); want == "" || state.Ask != want {
-		t.Errorf("the suspension parks the ask %q, want %q", state.Ask, want)
+	// WHAT THE TURN WAS ASKED IS WHAT WAS SAID TO IT, so the park holds the words once,
+	// in the interactions below ([TestAParkCarriesAnAskNobodySaid]).
+	if state.Ask != "" || state.AskProvenance != nil {
+		t.Errorf("the suspension parks the ask %q under %+v beside the message that says it", state.Ask, state.AskProvenance)
 	}
-	// AND WHO WROTE IT, for that segment's record of the ask to say so
-	// (ADR-0040): nothing it reads could decide the label again.
-	asked := e.askOf(Request{Handle: "swe", Events: []*events.Event{chatTrigger("D0ANA")}})
-	if want := asked.Label(); want == nil || !reflect.DeepEqual(state.AskProvenance, want) {
-		t.Errorf("the suspension parks the ask's label %+v, want %+v", state.AskProvenance, want)
-	}
-	// AND WHO SAID IT, each body under the label the turn read it with: the
+	// WHO SAID IT, each body under the label the turn read it with: the
 	// finishing segment re-reads no trigger, yet its completed-turn event
 	// carries them and its tools' ceilings are judged over who asked.
 	if want := e.interactionsOf([]*events.Event{chatTrigger("D0ANA")}, "swe"); len(want) == 0 ||
@@ -686,6 +679,35 @@ func TestAParkCarriesWhatTheTurnAskedAndSpent(t *testing.T) {
 	if state.SoFar == nil {
 		t.Errorf("the suspension hands on no measurement of the turn so far, " +
 			"so the record ending it states only its last segment")
+	}
+}
+
+// AN ASK THAT NO MESSAGE SAYS IS PARKED ITSELF, an assigned task's for one, with who wrote
+// it: the segment that finishes the turn is woken by the run's completion, and nothing it
+// reads could say either again (ADR-0040).
+//
+// Mutation: park no ask, and the turn's record says nothing of what it was for.
+func TestAParkCarriesAnAskNobodySaid(t *testing.T) {
+	t.Parallel()
+	e, _ := indicating(t, notify.StatusAlways)
+	e.Company().Config.TurnEngine.DelegationDepthLimit = 3
+	rig := rigRuns(t, e, nil)
+	evs := []*events.Event{events.New(types.TaskAssigned{TaskID: "task-1", Description: "count the invoices"}, events.TraceContext{})}
+	if said := e.interactionsOf(evs, "swe"); len(said) != 0 {
+		t.Fatalf("the task is said by %+v, so this asserts nothing", said)
+	}
+	res, err := e.runTurn(t.Context(), Request{Handle: "swe", WorkKey: "wk-task", WorkSince: time.Now().UTC(),
+		RunID: "run-task", Events: evs})
+	if err != nil || !res.Suspended {
+		t.Fatalf("runTurn = %+v, %v; the turn did not park, so this asserts nothing", res, err)
+	}
+	state, ok, err := execstate.Decode(rig.row(t, "run-task").ExecuteState)
+	if err != nil || !ok {
+		t.Fatalf("decode the suspension: ok=%v err=%v", ok, err)
+	}
+	asked := e.askOf(Request{Handle: "swe", Events: evs})
+	if want := turnAsk(evs); want == "" || state.Ask != want || !reflect.DeepEqual(state.AskProvenance, asked.Label()) {
+		t.Errorf("the suspension parks the ask %q under %+v, want %q under %+v", state.Ask, state.AskProvenance, want, asked.Label())
 	}
 }
 
@@ -721,9 +743,9 @@ func TestAParkCarriesWhatTheTurnWrote(t *testing.T) {
 	written := &turnctx.Written{}
 	written.Add(workletTask)
 	deadline := time.Date(2026, 9, 1, 9, 30, 0, 0, time.UTC)
-	if resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
+	if resumable, _, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: written, ask: "the ask", deadline: fleettime.StoredDeadline(deadline),
-	}, segmentCharge{}); err != nil || !resumable {
+	}, segmentCharge{}, nil); err != nil || !resumable {
 		t.Fatalf("persistSuspension = %v, %v; want the run recorded", resumable, err)
 	}
 	state, ok, err := execstate.Decode(rig.row(t, "run-code").ExecuteState)

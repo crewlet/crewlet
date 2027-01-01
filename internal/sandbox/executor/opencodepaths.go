@@ -75,6 +75,10 @@ func (p Paths) OpenCodeOver() string { return p.WorkDir() + "/opencode-over" }
 // it again, as its count plugin saw ([lostRequestMark]).
 func (p Paths) OpenCodeRequestLost() string { return p.WorkDir() + "/opencode-request-lost" }
 
+// OpenCodeWebUsed marks that a session of the run's called one of OpenCode's web
+// tools, as its count plugin saw ([memoryStore.WebSeen]).
+func (p Paths) OpenCodeWebUsed() string { return p.WorkDir() + "/opencode-web-used" }
+
 // OpenCodeSkills is the DIRECTORY an OpenCode run's own skills are written into
 // ([sandbox.RunRequest.Skills], [OpenCode.WriteConfig]), a directory per skill,
 // and named in the run's configuration's `skills`. Its own, under WorkDir, for
@@ -106,8 +110,9 @@ func (p Paths) OpenCodeCheckouts() string { return p.WorkDir() + "/opencode-chec
 // checkouts plugin the opencode-nested adapter.
 func (p Paths) OpenCodeNoteHelper() string { return p.OpenCodeCheckouts() + "/notehelper" }
 
-// OpenCodePoint is where a read of the box's compaction point answers
-// ([OpenCode.readBoxPoint]), removed as the read ends and by every clear.
+// OpenCodePoint is where a private server's answers to the engine stand while they are
+// read: the compaction point's ([OpenCode.readBoxPoint]) and a launch's
+// ([openCodeAsked]), one after the other. Removed as the read ends and by every clear.
 func (p Paths) OpenCodePoint() string { return p.WorkDir() + "/opencode-point" }
 
 // OpenCodeCheckoutState is the run's checkout state ([OpenCode.checkoutHome]):

@@ -40,6 +40,37 @@ func (m *signedOut) Complete(ctx context.Context, req llm.Request) (*llm.Complet
 	return m.in.Complete(ctx, req)
 }
 
+// resumesOut counts the resumes of an engine that are not over, each from before its gate is
+// asked until it gives its admission back. One that handed its claim back does that only once
+// this node has the store's answer, and until then the node refuses the job's next claim. The
+// run's row says running a moment sooner, and no control handler tells of a completion that
+// the coordinator fires again itself ([drainRig.handlersReturn]).
+type resumesOut struct{ n atomic.Int32 }
+
+func (o *resumesOut) watch(next sandbox.TurnGate) sandbox.TurnGate {
+	return func(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
+		o.n.Add(1)
+		over := sync.OnceFunc(func() { o.n.Add(-1) })
+		turn, release, err := next(ctx, handle, conversation, route)
+		if err != nil {
+			over()
+			return turn, release, err
+		}
+		return turn, func() {
+			release()
+			over()
+		}, nil
+	}
+}
+
+// gaveBack waits until the run of t1 is back to running and the resume that claimed it over.
+func (o *resumesOut) gaveBack(t *testing.T, r *drainRig, e *Engine, what string) {
+	t.Helper()
+	eventually(t, what, func() bool {
+		return r.run(t, e, "t1").Status == sandbox.StatusRunning && o.n.Load() == 0
+	})
+}
+
 // THE SECOND REFUSED REVIEW PAUSES THE SEAT AS THE ENGINE; from then the
 // job's announcements are refused on the pause before their claim, so the
 // model is asked nothing more, and no attempt is published as the turn's end.
@@ -56,7 +87,9 @@ func TestAResumeWhoseModelsRefuseTheirSignInPausesTheSeatAndWaits(t *testing.T) 
 	// WHAT THE GATE DID WITH EACH ANNOUNCEMENT: admitted it, or refused it on
 	// the seat's pause, the witness that the waiter announced the job again.
 	var admitted, refusedOnPause atomic.Int32
+	var resumes resumesOut
 	r.gate = func(next sandbox.TurnGate) sandbox.TurnGate {
+		next = resumes.watch(next)
 		return func(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
 			ctx, release, err := next(ctx, handle, conversation, route)
 			var refused *sandbox.TurnRefused
@@ -99,9 +132,7 @@ func TestAResumeWhoseModelsRefuseTheirSignInPausesTheSeatAndWaits(t *testing.T) 
 	if err != nil || p.By != engineActor || !strings.HasPrefix(p.Reason, "Every model it can use refused its credential") {
 		t.Fatalf("the pause is %+v (%v), want the engine's, saying why in a sentence of its own", p, err)
 	}
-	eventually(t, "the refused resume to give its claim back", func() bool {
-		return r.run(t, e, "t1").Status == sandbox.StatusRunning
-	})
+	resumes.gaveBack(t, r, e, "the refused resume to give its claim back")
 	// THE ATTEMPT THAT PAUSED THE SEAT IS A WAIT, NOT A FAILED RESUME: only the
 	// first refusal counts toward the give-up; the second was handed back on
 	// the pause, not NAKed.
@@ -165,10 +196,15 @@ func TestACompletionLetInBeforeThePauseWaitsForItsLift(t *testing.T) {
 	// TWO TURNS AT ONCE: a seat of one lets no second copy in beside the first.
 	r.doc = strings.Replace(companyWithoutSandboxDoc, "max_concurrent_runs: 1", "max_concurrent_runs: 2", 1)
 	letIn, claim := make(chan struct{}), make(chan struct{})
+	var resumes resumesOut // every one but the late copy's
 	r.gate = func(next sandbox.TurnGate) sandbox.TurnGate {
+		watched := resumes.watch(next)
 		return func(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
+			if ctx.Value(lateCopy{}) == nil {
+				return watched(ctx, handle, conversation, route)
+			}
 			turn, release, err := next(ctx, handle, conversation, route)
-			if ctx.Value(lateCopy{}) != nil && err == nil {
+			if err == nil {
 				close(letIn)
 				select {
 				case <-claim:
@@ -204,9 +240,7 @@ func TestACompletionLetInBeforeThePauseWaitsForItsLift(t *testing.T) {
 		p, paused, _ := e.pauseOf(seat)
 		return paused && p.Failure != nil
 	})
-	eventually(t, "the attempt that paused the seat to give its claim back", func() bool {
-		return r.run(t, e, "t1").Status == sandbox.StatusRunning
-	})
+	resumes.gaveBack(t, r, e, "the attempt that paused the seat to give its claim back")
 	// ONLY THE LATE COPY IS LEFT to keep the job for the lift: the waiter is
 	// stopped, its announcements are answered, and the claim drops what they kept.
 	stopWaiter(e)

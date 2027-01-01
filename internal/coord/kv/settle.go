@@ -4,9 +4,9 @@
 // compare-and-set on a comparison (10071) or, while an earlier write to the
 // subject is in flight, without one (10164); the client maps both to one
 // mismatch (internal/jsinflight's package doc has the server source). So every
-// handle is [settled] once, where it is opened ([Open], [OpenFleet],
-// [OpenEpochs]), never per call site, which no single in-process server would
-// show forgotten: its conditional writes go through [jsinflight.Decide], one
+// handle is [settled] once, where it is opened ([Open], [OpenFleet]), never per
+// call site, which no single in-process server would show forgotten: its
+// conditional writes go through [jsinflight.Decide], one
 // still undecided ends as [jsinflight.Undecided] (UNKNOWN, never a lost race),
 // and so [isWrongLastSequence] matches 10071 alone. Every value is held to
 // the class its bucket declares for its key where it is opened ([holding]).
@@ -318,6 +318,7 @@ var (
 		{keys: coord.DocumentFilter(coord.CompanyExportClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.EmailStopClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.RestoreOverClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsStateClass), class: smallValue},

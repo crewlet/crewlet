@@ -49,10 +49,16 @@ func TestARemovedNodeEndsAsItStarts(t *testing.T) {
 	}
 	cfg := jetstream.Config{ServerName: node}
 	asksToJoin(&b, &cfg)
+	hears := func(group jetstream.MetaGroup) func(context.Context) (jetstream.MetaGroup, error) {
+		return func(context.Context) (jetstream.MetaGroup, error) { return ledBy(group), nil }
+	}
+	ofNobody := func(context.Context) (jetstream.MetaGroup, error) { // The broker of somebody else counts nobody.
+		return jetstream.MetaGroup{}, jetstream.ErrNoMetaGroup
+	}
 	starts := func(where string, out bool) {
 		t.Helper()
 		_, asked := errors.AsType[*NodeRemoved](cfg.MayJoin(t.Context(), js))
-		err := cfg.MayStay(t.Context(), js, jetstream.MetaGroup{}) // The broker of somebody else counts nobody.
+		err := cfg.MayStay(t.Context(), js, ofNobody)
 		_, reached := errors.AsType[*NodeRemoved](err)
 		if asked != out || reached != out || !out && err != nil {
 			t.Errorf("%s it is kept from joining: %v, and ended once it has: %v (%v), want %v", where, asked, reached, err, out)
@@ -75,30 +81,37 @@ func TestARemovedNodeEndsAsItStarts(t *testing.T) {
 		starts("while its removal is "+string(at.step), at.out)
 	}
 	group := groupOf("node-a", "node-b", node)
-	if err := cfg.MayStay(t.Context(), js, group); err != nil {
+	if err := cfg.MayStay(t.Context(), js, hears(group)); err != nil {
 		t.Errorf("it ends with %v beside another that is to stay out, which may be gone as soon", err)
 	}
 	if gone, err := records.DropNodeRemoval(t.Context(), "node-b", removalOf(t, records, "node-b").Version); err != nil || !gone {
 		t.Fatalf("have node-b back: %v, %v", gone, err)
 	}
-	if err := cfg.MayStay(t.Context(), js, group); err == nil {
+	if err := cfg.MayStay(t.Context(), js, hears(group)); err == nil {
 		t.Error("it stays although the two others run")
 	}
 	group = nameless(group, "node-b") // As one is that nobody has heard of since this one started.
-	if _, gone := errors.AsType[*NodeRemoved](cfg.MayStay(t.Context(), js, group)); gone || cfg.MayStay(t.Context(), js, group) == nil {
+	if _, gone := errors.AsType[*NodeRemoved](cfg.MayStay(t.Context(), js, hears(group))); gone || cfg.MayStay(t.Context(), js, hears(group)) == nil {
 		t.Error("it goes by another that runs, of which it can't tell whether that is to stay out too")
 	}
 	group.Peers[1].Offline = true
-	if err := cfg.MayStay(t.Context(), js, group); err != nil {
+	if err := cfg.MayStay(t.Context(), js, hears(group)); err != nil {
 		t.Errorf("it ends with %v although the only other that runs decides nothing by itself", err)
 	}
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := cfg.MayStay(ctx, js, func(context.Context) (jetstream.MetaGroup, error) {
+		cancel() // It waits for a leader no longer.
+		return jetstream.MetaGroup{}, jetstream.ErrNoMetaLeader
+	}); err != nil {
+		t.Errorf("it ends with %v although nobody leads the others, who may need it for that", err)
+	}
 	nc.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel = context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if err := cfg.MayJoin(ctx, js); err != nil {
 		t.Errorf("where nobody can say, it doesn't join: %v", err)
 	}
-	if err := cfg.MayStay(ctx, js, jetstream.MetaGroup{}); err == nil {
+	if err := cfg.MayStay(ctx, js, ofNobody); err == nil {
 		t.Error("once it has joined it goes on although nobody could say")
 	}
 }

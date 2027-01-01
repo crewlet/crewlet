@@ -125,6 +125,26 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 	}
 }
 
+// AN EVICTED NODE'S SNAPSHOT IS TAKEN AS ANY OTHER'S, where its rows follow the log: it may be the only one there. So nobody has to
+// readmit that node first for it.
+//
+// Mutation: leave out the offer of a node that these rows hold evicted.
+func TestTheSnapshotOfAnEvictedNodeIsTaken(t *testing.T) {
+	t.Parallel()
+	e, back, q := bootRejoinNode(t)
+	evictedAt(t, e, "donor", "out", worklet.Domain{})
+	waitUntil(t, 20*time.Second, "its rows to hold the eviction", func() bool { return len(unevictedOn(t, e, "donor")) == 0 })
+	running, at, last := pushBelowTheFloor(t, e, q)
+	serveAdvancedDonor(t, e, back, q, running, at, last, nil)
+	e.core.Load().log.publishPositions(t.Context())
+	waitUntil(t, 90*time.Second, "the node to adopt the evicted donor's snapshot", func() bool {
+		return running.runner.Committed().Seq == last
+	})
+	if left := unevictedOn(t, e, "donor"); len(left) != 0 {
+		t.Errorf("after the adoption the donor isn't evicted on %v, so this shows nothing of an evicted one", left)
+	}
+}
+
 // A STOP THAT LANDS MID-REJOIN ENDS THE JOIN, AND WAITS FOR WHAT IT RELAUNCHED.
 //
 // A running rejoin is a goroutine Stop waits for, and it relaunches the
@@ -233,6 +253,7 @@ func openRejoinNode(t testing.TB) *rejoinNode {
 func openRejoinNodeOver(t testing.TB, wrap func(driver.Driver) driver.Driver) *rejoinNode {
 	t.Helper()
 	b := testBootstrap(t)
+	keepsStandIns(&b)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)
@@ -283,13 +304,17 @@ func (n *rejoinNode) start(t testing.TB) *Engine {
 // refusingHolds is a register refusing every trim hold, as a coordination
 // store refusing this node's write does: a fault of the joiner's own, which
 // every offer would meet. asked counts the refusals, telling a join that met
-// the fault from one that never asked.
+// the fault from one that never asked. Once lifted, each hold is put.
 type refusingHolds struct {
 	fleetRegister
-	asked atomic.Int64
+	asked  atomic.Int64
+	lifted atomic.Bool
 }
 
-func (r *refusingHolds) PutHold(context.Context, coord.TrimHold) error {
+func (r *refusingHolds) PutHold(ctx context.Context, h coord.TrimHold) error {
+	if r.lifted.Load() {
+		return r.fleetRegister.PutHold(ctx, h)
+	}
 	r.asked.Add(1)
 	return errHoldRefused
 }
@@ -823,11 +848,14 @@ func quietHeartbeat(s *stateLog) {
 // holdHeartbeat has s's heartbeat find nothing more, from the end of a beat under way
 // to the test's own, so a finding the case writes by hand is not taken back by a beat
 // that does not bear it out, and a peer's row it makes up is judged by none. Such a
-// case publishes no positions itself.
-func holdHeartbeat(t *testing.T, s *stateLog) {
+// case publishes no positions itself. One that goes on with a beating node lets go
+// of it before.
+func holdHeartbeat(t *testing.T, s *stateLog) (letGo func()) {
 	t.Helper()
 	s.publishing.Lock()
-	t.Cleanup(s.publishing.Unlock)
+	letGo = sync.OnceFunc(s.publishing.Unlock)
+	t.Cleanup(letGo)
+	return letGo
 }
 
 // AN INSTALLED ARTEFACT MOVES THE CONSUMERS, WHICHEVER STEP OPENS IT.
@@ -854,7 +882,10 @@ func TestAnInstalledArtefactMovesTheConsumersWhicheverStepOpensIt(t *testing.T) 
 			if _, err := back.Store.OpenReplicated(t.Context(), estateLogs()); err != nil {
 				t.Fatalf("open the installed artefact: %v", err)
 			}
-			return e.rejoin(s.run, s)
+			if err := e.rejoin(s.run, s); !errors.Is(err, errNothingTaken) {
+				return fmt.Errorf("it ends with %w, want nothing taken", err)
+			}
+			return nil
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1283,6 +1314,54 @@ func TestARejoinNobodyWasAskedForIsSaidOnce(t *testing.T) {
 		}
 		if said != beat.want {
 			t.Errorf("after heartbeat %d, over %v, it was said %d times, want %d", i+1, beat.says, said, beat.want)
+		}
+	}
+}
+
+// AN ASK THAT FOUND NOTHING TO TAKE WAITS LONGER BEFORE THE NEXT, AND IS SAID ONCE while beats go on asking: a beat and the
+// join that answer differently would else go through it at every beat, for ever. Once a beat asks for nothing, or an ask came to
+// something else, the next is news.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: end it without an error, as an adoption; or say it each time.
+func TestAnAskThatFoundNothingToTakeIsSaidOnceAndWaits(t *testing.T) {
+	logs := captureLogs(t)
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, estateLogs())
+	t.Cleanup(func() { _ = db.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	var says error
+	s := &stateLog{nodeID: "node-0", db: db, run: ctx, stop: cancel, rejoin: func(context.Context) error { return says }}
+	t.Cleanup(s.Stop)
+	for i, ask := range []struct {
+		says  error
+		pause time.Duration
+		said  int
+	}{
+		{errNothingTaken, statelog.PositionHeartbeat, 1}, {errNothingTaken, 2 * statelog.PositionHeartbeat, 1},
+		{errNoDonor, 4 * statelog.PositionHeartbeat, 1}, {errNothingTaken, 8 * statelog.PositionHeartbeat, 2},
+		{nil, 0, 2}, {errNothingTaken, statelog.PositionHeartbeat, 3},
+	} {
+		s.rejoinMu.Lock()
+		says, s.rejoinAfter = ask.says, time.Time{}
+		s.rejoinMu.Unlock()
+		s.requestRejoin(time.Now())
+		waitUntil(t, 10*time.Second, "the heartbeat's request to finish", func() bool {
+			s.rejoinMu.Lock()
+			defer s.rejoinMu.Unlock()
+			return !s.rejoining
+		})
+		said := 0
+		for _, record := range logs.records(t) {
+			if record["msg"] == "statelog_rejoin_adopted_nothing" {
+				said++
+			}
+		}
+		s.rejoinMu.Lock()
+		pause := s.rejoinPause
+		s.rejoinMu.Unlock()
+		if said != ask.said || pause != ask.pause {
+			t.Errorf("after ask %d, which ended with %v, it was said %d times and the next waits %s; want %d and %s", i+1, ask.says, said, pause, ask.said, ask.pause)
 		}
 	}
 }

@@ -94,7 +94,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 			return h
-		}, "evict it"},
+		}, "If none comes, ask `" + reanchor + "` here before you evict any node"},
 		{statelog.StopNoDonor, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -111,7 +111,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			passByPeer(t, h)
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return h
-		}, "evict it here (`crewlet retention evict <peer> -confirm <peer>`)"},
+		}, "If none comes, ask `" + reanchor + "` here before you evict any node"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -136,10 +136,16 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
 			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9},
-				{Stream: "CREWLET_THIRD", To: 2}}, []string{"CREWLET_FOURTH", "CREWLET_FIFTH"})
+				{Stream: "CREWLET_THIRD", To: 2}}, []string{"CREWLET_FOURTH", "CREWLET_FIFTH"}, false)
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which no other node is known to hold and nobody has given up. " +
 			"Whether this node's rows also hold records that CREWLET_FOURTH and CREWLET_FIFTH lost couldn't be read yet. Decide whose"},
+		{statelog.StopUndecided, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil, true)
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, statelog.KeepsNoRows},
 		{statelog.StopUndecidedRebuilt, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
@@ -147,7 +153,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Fatal("a stream created an hour later established no rebuild")
 			}
 			passByPeer(t, h)
-			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil)
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil, false)
 			return h
 		}, "with the records 4 to 9 of CREWLET_OTHER, which no other node is known to hold and nobody has given up"},
 		// NO DATABASE AT ALL, whatever the log's rows were found to be before.
@@ -164,7 +170,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			losesItsPlace(t, h)
 			failsToLoad(t, h)
 			return h
-		}, "can't say how far this node's rows have the log"},
+		}, "can't say what this node's rows have of the log"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -192,10 +198,9 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				strings.Contains(fired[0].Detail, "`log_truncated` names over the same restore too"); says != whole {
 				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
 			}
-			rebuilt := tc.cause == statelog.StopNoDonorRebuilt || tc.cause == statelog.StopUndecidedRebuilt
-			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts !=
-				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided || rebuilt) {
-				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good, or given up, alone",
+			undecided := tc.cause == statelog.StopUndecided || tc.cause == statelog.StopUndecidedRebuilt
+			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts != undecided {
+				t.Errorf("the alarm over %s says %q: an eviction is named to who decided against a peer's rows, alone",
 					tc.cause, fired[0].Detail)
 			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
@@ -443,17 +448,17 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		passByPeer(t, h)
 		quiet(t, h, "a recreated log whose peer re-anchored")
 		namedByLogStopped(t, h)
-		// AND THE REFUSAL SAYS THE SAME, leading with the peer: asked for a
-		// reanchor, an operator would be refused one. It still IS a recreation,
+		// AND THE REFUSAL SAYS THE SAME, leading with the peer: a reanchor is
+		// refused while that one counts, and says so. It still IS a recreation,
 		// which a node's gate is written by.
 		refusal := h.runner.StreamIdentity()
 		if !errors.Is(refusal, statelog.ErrGenerationPassed) || !errors.Is(refusal, statelog.ErrStreamRecreated) {
 			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
 		}
 		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
-			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "evict it here (`crewlet retention evict") {
+			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "If none comes, ask `crewlet retention reanchor") {
 			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and then "+
-				"how the peer is evicted", said)
+				"whom to ask where none comes", said)
 		}
 		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
 		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {
@@ -727,6 +732,12 @@ func TestALogWithoutAPlaceSaysWhetherAgentsWaitForIt(t *testing.T) {
 		if len(fired) != 1 || strings.Contains(fired[0].Detail, "takes on no more agents") != gates ||
 			!strings.Contains(fired[0].Detail, probeStream) || !strings.Contains(fired[0].Detail, "`crewlet restore` would replace them too") {
 			t.Errorf("over a log that gates seats (%v) the alarm says %+v", gates, fired)
+		}
+		// Two things keep a snapshot out that it waits for otherwise, and only the log lines say which.
+		for _, line := range []string{"`statelog_adoption_undecided`", "`statelog_join_unable`"} {
+			if !strings.Contains(fired[0].Detail, line) {
+				t.Errorf("the alarm doesn't name %s, where the reason stands: %s", line, fired[0].Detail)
+			}
 		}
 	}
 }

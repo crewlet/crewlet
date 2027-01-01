@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -25,7 +26,7 @@ type fakeReanchorNode struct {
 	reanchorConfirm string
 
 	// reanchorCase is the case the node's status reports — "recreated" when
-	// unset, and none at all when it is "-" — with reanchorCursor the
+	// unset, none at all when it is "-", and "no case" where reanchorBarred comes first — with reanchorCursor the
 	// sequence it would put the checkpoint at.
 	reanchorCase   string
 	reanchorCursor uint64
@@ -48,22 +49,21 @@ type fakeReanchorNode struct {
 	reanchorGone    bool
 	reanchorDiscard bool
 
-	// reanchorSplitting is why the status says no reanchor is taken here, and
+	// reanchorBarred is why the status says no reanchor is taken here, and
 	// report the retention report it is printed beside, unanswered when nil.
-	reanchorSplitting string
+	reanchorBarred string
 
-	// reanchorLacking is why the status says a reanchor takes -force on a log each
-	// node keeps its own copy of, and reanchorOwnCopy whether this is one.
-	reanchorLacking string
-
-	// reanchorElsewhere is why it says that another node comes first.
-	reanchorElsewhere string
+	// reanchorForcing is why the status says a reanchor takes -force, and
+	// reanchorOwnCopy whether each node keeps its own copy of the log.
+	reanchorForcing string
 
 	// reanchorLeavesOut is what it says of later records that build on a loss.
 	reanchorLeavesOut string
 	// reanchorGivesBack is what it says a loss gives back.
 	reanchorGivesBack string
-	reanchorOwnCopy   bool
+	// reanchorOut is what it says of a node that is evicted itself.
+	reanchorOut     string
+	reanchorOwnCopy bool
 
 	// reanchorSnapshot is the node's own snapshot that holds more, where the status names one.
 	reanchorSnapshot *engine.OwnSnapshot
@@ -100,6 +100,7 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		switch n.reanchorCase {
 		case "-":
 			body["nothing_to_reanchor"] = "it still holds every record the rows are missing"
+		case "no case": // what bars it comes first
 		case "":
 			body["case"], body["cursor"] = "recreated", n.reanchorCursor
 		default:
@@ -114,20 +115,20 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 			body["gone"] = map[string]any{"from": 31, "to": 35}
 			body["discarding"] = "its records from 31 to 35 are gone; re-run with the discard flag"
 		}
-		if n.reanchorSplitting != "" {
-			body["splitting"] = n.reanchorSplitting
+		if n.reanchorBarred != "" {
+			body["barred"] = n.reanchorBarred
 		}
-		if n.reanchorLacking != "" {
-			body["lacking"] = n.reanchorLacking
-		}
-		if n.reanchorElsewhere != "" {
-			body["read_elsewhere"] = n.reanchorElsewhere
+		if n.reanchorForcing != "" {
+			body["forcing"] = n.reanchorForcing
 		}
 		if n.reanchorLeavesOut != "" {
 			body["leaves_out"] = n.reanchorLeavesOut
 		}
 		if n.reanchorGivesBack != "" {
 			body["gives_back"] = n.reanchorGivesBack
+		}
+		if n.reanchorOut != "" {
+			body["own_eviction"] = n.reanchorOut
 		}
 		if n.reanchorOwnCopy {
 			body["own_copy"] = true
@@ -227,8 +228,7 @@ func TestAReanchorPrintsTheValueItWillConfirmAgainst(t *testing.T) {
 // TestAReanchorNamesTheCaseTheOperatorConfirms: a restored log is followed from
 // its END and a recreated one from its first record, which is the one fact
 // about the transition the operator has to agree with — so the prompt says
-// which, before the confirmation, and the report says which again after. And a
-// log with nothing to re-anchor offers no command to run.
+// which, before the confirmation, and the report says which again after.
 func TestAReanchorNamesTheCaseTheOperatorConfirms(t *testing.T) {
 	t.Parallel()
 	node := newFakeReanchorNode(t)
@@ -256,13 +256,35 @@ func TestAReanchorNamesTheCaseTheOperatorConfirms(t *testing.T) {
 		}
 	}
 
-	node.reanchorCase, node.reanchorConfirm = "-", ""
-	stdout, _, err = cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
-	if err == nil || !strings.Contains(stdout, "nothing to re-anchor") {
-		t.Fatalf("a log with nothing to re-anchor = %v:\n%s", err, stdout)
-	}
-	if strings.Contains(stdout, "-confirm") {
-		t.Errorf("a log with nothing to re-anchor was offered a command to run:\n%s", stdout)
+}
+
+// NOTHING IS TO BE DONE only where the node follows its log. Where something comes before a reanchor the prompt doesn't begin with that,
+// though there is no case then either: whoever reads it stops there. No command is printed in any of them.
+//
+// Mutations: go by the case first; print that there is nothing to re-anchor before what bars it.
+func TestTheVerbSaysThereIsNothingToDoOnlyWhereThereIsNot(t *testing.T) {
+	t.Parallel()
+	const nothing, barred = "There is nothing to re-anchor: ", "No flag lets this reanchor through: "
+	for name, tc := range map[string]struct{ which, bars, begins string }{
+		"the node follows its log":                {"-", "", nothing},
+		"another node re-anchored it past this":   {"no case", `"node-b" has re-anchored it past this node. Adopt its snapshot instead`, barred},
+		"its database was replaced by an old one": {"no case", "its database was replaced by an older copy. Put the replaced one back", barred},
+		"each node stopped at the log":            {"no case", "none of them follows it", barred},
+		"a case, and a node that runs":            {"restored", "node-b is running", barred},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := newFakeReanchorNode(t)
+			node.reanchorCase, node.reanchorBarred = tc.which, tc.bars
+			stdout, _, err := cli(t, "retention", "reanchor", bootstrapForURL(t, node.server.URL), "-stream", "CREWLET_TRACKER_LOG")
+			other := map[string]string{nothing: barred, barred: nothing}[tc.begins]
+			if err == nil || !strings.Contains(stdout, "\n\n"+tc.begins+tc.bars) || strings.Contains(stdout, other) {
+				t.Errorf("it prints (%v)\n%s\nwant %q before %q, and no %q", err, stdout, tc.begins, tc.bars, other)
+			}
+			if strings.Contains(stdout, "-confirm") {
+				t.Errorf("it prints a command:\n%s", stdout)
+			}
+		})
 	}
 }
 
@@ -313,14 +335,15 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 
 	// ONE THAT HAD READ FURTHER COMES FIRST, in the table and before the command, which then says what it is for.
 	node.report.Domains[0].LostRecords[1].Read, node.report.Domains[0].LostRecords[0].Furthest = 112, false
-	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
+	node.reanchorForcing = "node-b had read CREWLET_TRACKER_LOG up to 112."
 	node.reanchorLeavesOut = "Records that build on what is given up may be left out too"
 	node.reanchorGivesBack = "Go through who lost access lately"
+	node.reanchorOut = "This node is evicted, and node-b readmits it"
 	said = prompt()
 	at := -1
-	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
+	for _, want := range []string{node.reanchorOut + ".\n", "within the log, had read 112\n", "says what it can put back", node.reanchorForcing,
 		node.reanchorLeavesOut + ".\n", node.reanchorGivesBack + ".\n",
-		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
+		"Only if you accept that, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
 		next := strings.Index(said, want)
 		if next <= at {
 			t.Fatalf("the prompt doesn't show %q, or not in its place:\n%s", want, said)
@@ -341,15 +364,16 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	node.report.Domains[0].LostRecords = lost
 
 	// NO COMMAND WHERE NONE GETS THROUGH.
-	node.reanchorSplitting = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
-	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
+	node.reanchorBarred = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
+	if said := prompt(); !strings.Contains(said, node.reanchorBarred) || strings.Contains(said, "-confirm") {
 		t.Errorf("a reanchor that would split the fleet prints:\n%s", said)
 	}
 	// BUT WHAT ELSE GOES with the eviction that it asks for, and so where the case itself is refused.
 	for _, refused := range []string{node.reanchorCase, "-"} {
 		node.reanchorCase = refused
-		if said := prompt(); !strings.Contains(said, "\n"+node.reanchorLeavesOut+".\n") || !strings.Contains(said, "\n"+node.reanchorGivesBack+".\n") {
-			t.Errorf("a refusal that sends to evict leaves out what else goes:\n%s", said)
+		if said := prompt(); !strings.Contains(said, "\n"+node.reanchorLeavesOut+".\n") || !strings.Contains(said, "\n"+node.reanchorGivesBack+".\n") ||
+			!strings.HasPrefix(said[strings.Index(said, "\n\n")+2:], node.reanchorOut) {
+			t.Errorf("a refusal that sends to evict leaves out what else goes, or first that this node is evicted:\n%s", said)
 		}
 	}
 }
@@ -376,8 +400,8 @@ func TestAReanchorOfALogEachNodeKeepsSaysWhereItGoesOn(t *testing.T) {
 		strings.Contains(said, "-force") {
 		t.Errorf("the prompt says:\n%s", said)
 	}
-	node.reanchorLacking = "CREWLET_USAGE_LOG no longer holds records this node's rows lack"
-	if said = prompt(); !strings.Contains(said, node.reanchorLacking) ||
+	node.reanchorForcing = "CREWLET_USAGE_LOG no longer holds records this node's rows lack"
+	if said = prompt(); !strings.Contains(said, node.reanchorForcing) ||
 		!strings.Contains(said, "-confirm 2031-04-02T03:00:00Z -force") {
 		t.Errorf("a reanchor that goes on without records prints:\n%s", said)
 	}
@@ -504,7 +528,8 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 // WHERE ANOTHER NODE SERVES THE LOG, the command says that nothing is opened and that nobody else has to take a snapshot, or
 // whoever runs it goes looking for the nodes that would have to take this one's snapshot.
 //
-// Mutations: answer with the words of the lost case; leave out who serves it, what was given up, or that email is stopped.
+// Mutations: answer with the words of the lost case; leave out who serves it, what was given up, that email is stopped,
+// or where this node is still evicted.
 func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 	t.Parallel()
 	node := newFakeReanchorNode(t)
@@ -547,6 +572,11 @@ func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") ||
 		!strings.Contains(stdout, "take and send no email until") {
 		t.Errorf("where nobody could say how far, it answers %v and says:\n%s", err, stdout)
+	}
+	node.reanchorMore["still_evicted"] = engine.StillEvicted{Logs: []string{"pages"}, Back: "Readmit it on another"}
+	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "still evicted from pages") ||
+		!strings.Contains(stdout, "Readmit it on another.\n") {
+		t.Errorf("still evicted from another log it answers %v and says:\n%s", err, stdout)
 	}
 }
 
@@ -594,9 +624,9 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 			says: []string{"through every record of generation 2",
 				"If node-b or node-c comes back now, it takes this node's rows"}, not: "open already"},
 		"in the next one, with nobody seen there": {over: 2,
-			more: map[string]any{"gone": map[string]any{"from": 3, "to": 9}, "lost": statelog.HeldRecords{
-				{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}}},
-			says: []string{"had read up to record 40 of generation 1. Neither the log nor this node's rows hold that",
+			more: map[string]any{"gone": map[string]any{"from": 3, "to": 9}, "lost": statelog.LostReadings{{Opened: 2,
+				Asked: true, HeldRecord: statelog.HeldRecord{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}}}},
+			says: []string{"generation 2 was opened over had read up to record 40 of generation 1. Neither the log nor this node's rows hold that",
 				"Its records from 3 to 9 were gone from it", "If another node comes back from generation 2 now"}, not: "open already"},
 		"in the next one, with nothing lost": {over: 2, more: map[string]any{"holds_more": true},
 			says: []string{"hold records that the ones of generation 2 never had"}, not: "A trim had removed"},
@@ -609,6 +639,10 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 			says: []string{"take and send no email until an administrator lifts the stop"}, not: "was stopped already"},
 		"in the open one, with email stopped before": {more: map[string]any{"email_stopped": true, "email_stopped_already": true},
 			says: []string{"was stopped already", "has to look anew before it is lifted"}, not: "comes back"},
+		"in the open one, evicted from others still": {more: map[string]any{"still_evicted": engine.StillEvicted{
+			Logs: []string{"iam", "pages"}, Unread: []string{"chat"}, Back: "Readmit it on another"}},
+			says: []string{"still evicted from iam and pages, so every node drops what it writes there",
+				"Whether it is still evicted from chat couldn't be read. Readmit it on another.\n"}, not: "comes back"},
 		"in the open one, which keeps a node out": {
 			more: map[string]any{"evicted": []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}},
 				"discarded": statelog.TailRecord{Seq: 9, Kind: "task", Writer: "node-b"}},
@@ -631,6 +665,62 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// WHAT A GENERATION WAS OPENED OVER IS SAID AS IT WAS, in each case and from the answer that the node itself renders: which generation
+// that was, whether this node's rows have it, and "you accepted" only of what somebody was asked about.
+//
+// Mutations: name the generation that is gone on over for each; say that it was accepted whoever had it.
+func TestWhatAGenerationWasOpenedOverIsSaidAsItWas(t *testing.T) {
+	t.Parallel()
+	reading := func(seq uint64, opened uint32, asked, untold bool) statelog.LostReading {
+		return statelog.LostReading{HeldRecord: statelog.HeldRecord{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Seq: seq},
+			Opened: opened, Asked: asked, Untold: untold}
+	}
+	const accepted, unasked = "You accepted going on without it", "so nobody was asked"
+	for name, tc := range map[string]struct {
+		lost []statelog.LostReading
+		says []string
+		not  []string
+	}{
+		"asked about": {lost: []statelog.LostReading{reading(7, 1, true, false)}, says: []string{
+			"The rows that generation 1 was opened over had read up to record 7 of generation 0. Neither the log nor this node's rows hold that. " +
+				accepted}, not: []string{unasked}},
+		"with evicted nodes alone": {lost: []statelog.LostReading{reading(7, 1, false, false)}, says: []string{
+			"The rows that generation 1 was opened over had read up to record 7", unasked}, not: []string{accepted}},
+		"where nobody can tell": {lost: []statelog.LostReading{reading(7, 1, true, true)}, says: []string{
+			"nobody can tell any more whether this node's rows do. " + accepted}, not: []string{"Neither the log"}},
+		"of two generations": {lost: []statelog.LostReading{reading(7, 1, true, false), reading(4, 3, false, false)}, says: []string{
+			"generation 1 was opened over had read up to record 7", "generation 3 was opened over had read up to record 4", accepted, unasked},
+			not: []string{"generation 2 was opened over"}},
+		"with nothing lost": {not: []string{"was opened over had read", accepted, unasked}},
+	} {
+		for _, which := range []statelog.ReanchorCase{statelog.ReanchorAbandoned, statelog.ReanchorRestored, statelog.ReanchorPassed,
+			statelog.ReanchorReplaced} {
+			t.Run(name+", "+string(which), func(t *testing.T) {
+				t.Parallel()
+				node := newFakeReanchorNode(t)
+				node.reanchorCase, node.reanchorCursor = string(which), 30
+				node.reanchorMore = api.RenderReanchor("CREWLET_TRACKER_LOG", engine.Reanchored{ReanchorPlan: statelog.ReanchorPlan{
+					Generation: 4, From: 2, Case: which, Cursor: 30, Opens: which == statelog.ReanchorReplaced, Lost: tc.lost}})
+				stdout, _, err := cli(t, "retention", "reanchor", bootstrapForURL(t, node.server.URL),
+					"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z")
+				if err != nil {
+					t.Fatalf("the reanchor answered %v:\n%s", err, stdout)
+				}
+				for _, says := range tc.says {
+					if !strings.Contains(stdout, says) {
+						t.Errorf("the answer doesn't say %q:\n%s", says, stdout)
+					}
+				}
+				for _, not := range tc.not {
+					if strings.Contains(stdout, not) {
+						t.Errorf("the answer says %q:\n%s", not, stdout)
+					}
+				}
+			})
+		}
 	}
 }
 

@@ -47,11 +47,13 @@ type layeredFile struct {
 	MovesPoint func(key string) bool
 }
 
-// layeredIn is what an entry is judged by: the file it is of, what the launch gives its run, whether the
-// setup's part of any such file holds an entry of a key, and the text of every file of the run's, each
-// file by its stored path: nil where the box's own were not read, so that nothing is refused by them.
+// layeredIn is what an entry is judged by: the file it is of, the box's paths, what the launch gives its
+// run, whether the setup's part of any such file holds an entry of a key, and the text of every file of
+// the run's, each file by its stored path: nil where the box's own were not read, so that nothing is
+// refused by them.
 type layeredIn struct {
 	at    string
+	paths Paths
 	own   launchOwn
 	under func(key string) bool
 	files map[string]string
@@ -59,17 +61,18 @@ type layeredIn struct {
 
 // launchOwn is what a launch gives its run, BY NAME ALONE, the box holding the record of it: each
 // variable it sets or takes away, and whether its value turns a switch on; each MCP server of
-// Crewlet's own; and each it was given, the company's among them.
+// Crewlet's own; each it was given, the company's among them; and its model.
 type launchOwn struct {
 	Env     map[string]bool `json:"env,omitempty"`
 	Servers []string        `json:"servers,omitempty"`
 	Given   []string        `json:"given,omitempty"`
+	Model   string          `json:"model,omitempty"`
 }
 
 // launchOwn is what a launch by req gives its run.
 func (r *Runner) launchOwn(ctx context.Context, req sandbox.RunRequest, paths Paths, placing memoryPlacing) launchOwn {
 	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers),
-		Given: slices.Sorted(maps.Keys(req.MCPServers))}
+		Given: slices.Sorted(maps.Keys(req.MCPServers)), Model: req.Model}
 	if !slices.Contains(own.Servers, config.ToolServerName) {
 		own.Servers = append(own.Servers, config.ToolServerName) // another launch of the seat's has it
 	}
@@ -87,10 +90,10 @@ func (r *Runner) launchOwn(ctx context.Context, req sandbox.RunRequest, paths Pa
 	return own
 }
 
-// layered is what the launch rec records judges an entry of the layered file at p by, files being
-// the run's.
-func (rec memoryLaunch) layered(p string, files map[string]string) layeredIn {
-	return layeredIn{at: p, own: rec.Own, files: files, under: func(key string) bool {
+// layered is what the launch rec records judges an entry of the layered file at p by, in the box of
+// paths, files being the run's.
+func (rec memoryLaunch) layered(p string, paths Paths, files map[string]string) layeredIn {
+	return layeredIn{at: p, paths: paths, own: rec.Own, files: files, under: func(key string) bool {
 		for _, under := range rec.Under {
 			if baseHolds(under, key) {
 				return true
@@ -126,11 +129,10 @@ func (r *Runner) parted(ctx context.Context, paths Paths, row memoryStore, deliv
 
 // lay is f, a layered file of the seat's, holding only what this launch gives its run of it, and
 // the file that is laid, over the setup's part: "" for none of it. An entry the run is not given
-// stays stored, and rec has it for the take to name. The run's files are those the launch found
-// there, delivered, and those it restores, restored.
+// stays stored, and rec has it for the take to name. That part is under, and files the run's, each as
+// it starts with it ([memoryStore.laidWhole]).
 func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore, rec *memoryLaunch,
-	f sandbox.HarnessMemoryFile, delivered map[string]string,
-	restored []sandbox.HarnessMemoryFile) (seats sandbox.HarnessMemoryFile, whole string) {
+	f sandbox.HarnessMemoryFile, under string, files map[string]string) (seats sandbox.HarnessMemoryFile, whole string) {
 
 	file, format := row.Layered[f.Path], executorkeep.BuiltinFormats()[row.formatOf(f.Path)]
 	own, err := format.Split(f.Content)
@@ -138,12 +140,7 @@ func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 		log.WarnContext(ctx, "harness_settings_unread", "harness", r.harness.Name(), "file", f.Path, "detail", err.Error())
 		return f, ""
 	}
-	setups, _ := format.Split(paths.kept(delivered[f.Path])) // none where none stands; one that does was read ([Runner.parted])
-	files := map[string]string{}
-	maps.Copy(files, delivered)
-	for _, other := range restored {
-		files[other.Path] = other.Content
-	}
+	setups, _ := format.Split(under) // none where none stands; one that does was read ([Runner.parted])
 	withheld := func(e executorkeep.Entry, why executorkeep.LeftOutReason, does string) bool {
 		if why == "" {
 			return false
@@ -156,7 +153,7 @@ func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 			"why", does, "detail", "the seat keeps the setting, and this run is started without it")
 		return true
 	}
-	in := rec.layered(f.Path, files)
+	in := rec.layered(f.Path, paths, files)
 	own = slices.DeleteFunc(own, func(e executorkeep.Entry) bool {
 		why, does := file.Refuses(e, in)
 		return withheld(e, why, does)
@@ -179,8 +176,21 @@ func (r *Runner) lay(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 	return f, format.Join(laidOver(setups, own))
 }
 
+// laidWhole is the file at p with text, the seat's part of it, laid over under, the setup's: both parts of a
+// layered one, before any entry of it is judged, and of any other the seat's alone.
+func (row memoryStore) laidWhole(p, under, text string) string {
+	if _, layered := row.Layered[p]; !layered {
+		return text
+	}
+	format := executorkeep.BuiltinFormats()[row.formatOf(p)]
+	setups, _ := format.Split(under)
+	seats, _ := format.Split(text)
+	return format.Join(laidOver(setups, seats))
+}
+
 // askedLast is files, each a launch asks the box's harness about ([layeredFile.AtLaunch]) after the rest,
-// so that whatever one of its entries names of the seat's is there by then.
+// so that whatever one of its entries names of the seat's is there by then: in the order of their paths, the
+// home's (`.qwen/…`) before that of the directory a run starts in (`workspace/…`), which is asked about beside it.
 func (row memoryStore) askedLast(files []sandbox.HarnessMemoryFile) []sandbox.HarnessMemoryFile {
 	var first, last []sandbox.HarnessMemoryFile
 	for _, f := range files {
@@ -190,6 +200,7 @@ func (row memoryStore) askedLast(files []sandbox.HarnessMemoryFile) []sandbox.Ha
 			first = append(first, f)
 		}
 	}
+	slices.SortFunc(last, func(a, b sandbox.HarnessMemoryFile) int { return strings.Compare(a.Path, b.Path) })
 	return append(first, last...)
 }
 
@@ -232,7 +243,7 @@ func (r *Runner) part(ctx context.Context, box sandbox.Sandbox, paths Paths, row
 		return nil
 	}
 	base, laid := rec.Base[p]
-	under, in := rec.Under[p], rec.layered(p, files)
+	under, in := rec.Under[p], rec.layered(p, paths, files)
 	stands := map[string]bool{} // the names of the entries the change does not speak of
 	refuse := func(e executorkeep.Entry, why executorkeep.LeftOutReason, does string) {
 		out := row.leftEntry(paths, p, e.Key, why)
@@ -324,11 +335,11 @@ func (row memoryStore) composed(paths Paths) (string, homeSettings) {
 // homesOwn reports whether s is the home's own again, as its run's script leaves it at its end. A RUN KILLED
 // OUTRIGHT LEFT ITS OWN THERE, with the address of its bridge: once the job is over, that is given back here as
 // the next launch's clear would, what the run changed of the home's in it. An error is a no.
-func (r *Runner) homesOwn(ctx context.Context, box sandbox.Sandbox, paths Paths, s homeSettings, over bool) bool {
+func (r *Runner) homesOwn(ctx context.Context, box sandbox.Sandbox, s homeSettings, over bool) bool {
 	held, err := s.stillHeld(ctx, box)
 	if held && over {
 		var res sandbox.ExecResult
-		if res, err = sourced(ctx, box, paths, everyStep(s.putBack())); err == nil && res.ExitCode != 0 {
+		if res, err = box.Exec(ctx, everyStep(s.putBack()), sandbox.ExecOptions{}); err == nil && res.ExitCode != 0 {
 			err = heldFailure(res)
 		}
 		if err == nil {
@@ -355,6 +366,10 @@ func (r *Runner) faults(ctx context.Context, box sandbox.Sandbox, paths Paths, f
 	}
 	return file.Faults(ctx, box, paths, switches, setups, seats)
 }
+
+// noWayOut is what stands before the command of such a question, for its harness to find no way out of the box.
+const noWayOut = "HTTPS_PROXY=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 " +
+	"http_proxy=http://127.0.0.1:9 NO_PROXY= no_proxy= "
 
 // unreadable is the key of each of entries a harness can't read, one that says of a file only whether it
 // reads it: reads is that answer for some of them, in their order, over what stands there without them.

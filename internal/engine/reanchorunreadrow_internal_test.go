@@ -156,11 +156,13 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 	if err != nil || view.Case != statelog.ReanchorServed {
 		t.Fatalf("the status says %+v (%v), want case %s", view, err, statelog.ReanchorServed)
 	}
-	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt), Discard: true}
-	_, err = b.Reanchor(t.Context(), ask)
-	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-0's row in the positions register can't be read") ||
-		!strings.Contains(said, "serves the log as it is") {
-		t.Fatalf("without the force flag it says %v, want node-0's row and who serves the log", err)
+	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
+	for _, ask.Discard = range []bool{false, true} { // That flag accepts what goes by who serves the log, which isn't said again then.
+		_, err = b.Reanchor(t.Context(), ask)
+		if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-0's row in the positions register can't be read") ||
+			strings.Contains(said, "serves the log as it is") == ask.Discard {
+			t.Fatalf("without the force flag it says %v, discarding %t, want node-0's row, and who serves the log until that is accepted", err, ask.Discard)
+		}
 	}
 	ask.Force = true
 	plan, err := b.Reanchor(t.Context(), ask)
@@ -169,12 +171,17 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 	}
 }
 
-// nothingToDo holds e to answering that its tracker's log needs no reanchor, whatever the flags.
-func nothingToDo(t *testing.T, when string, e *Engine) {
+// nothingToDo holds e to answering that its tracker's log needs no reanchor, whatever the flags: because this node follows it, or
+// because what the status says in first comes before one, "" for none.
+func nothingToDo(t *testing.T, when, first string, e *Engine) {
 	t.Helper()
 	view, err := e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
-	if err != nil || view.Case != "" || !strings.Contains(view.Refusal, "nothing to re-anchor") {
-		t.Errorf("%s the status says %+v (%v), want that there is nothing to re-anchor", when, view, err)
+	said, other := view.Refusal, view.Barred
+	if first != "" {
+		said, other = other, said
+	}
+	if err != nil || view.Case != "" || other != "" || !strings.Contains(said, "nothing to re-anchor") || !strings.Contains(said, first) {
+		t.Errorf("%s the status says %+v (%v), want that there is nothing to re-anchor, and %q first", when, view, err, first)
 	}
 	for _, force := range []bool{false, true} {
 		_, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: worklet.Domain{}.Stream().Name, By: reanchorOperator,
@@ -197,6 +204,8 @@ func goesPastX(t *testing.T, when string, e *Engine) {
 	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-x's row in the positions register can't be read") ||
 		!strings.Contains(said, "Start node-x") || !strings.Contains(said, "force flag") {
 		t.Fatalf("%s the reanchor says %v without the force flag, want node-x's row and what helps", when, err)
+	} else if view.Forcing != said || view.Barred != "" {
+		t.Errorf("%s the status says %q and %q, want what the reanchor says: %q", when, view.Forcing, view.Barred, said)
 	}
 	ask.Force = true
 	plan, err := e.Reanchor(t.Context(), ask)
@@ -225,7 +234,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 		"its record is on the log": {false, true, func(t *testing.T, p *besidePeer) { goesPastX(t, "beside its record", p.e) }, []string{"node-x"}},
 		"its row reads again": {false, false, func(t *testing.T, p *besidePeer) {
 			p.says("node-x", false)
-			nothingToDo(t, "once node-x's row reads again and is level", p.e)
+			nothingToDo(t, "once node-x's row reads again and is level", "", p.e)
 		}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -243,7 +252,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 			}
 			p.beats()
 			if view, err := p.e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name); err != nil || view.Case != "" ||
-				!strings.Contains(view.Refusal, "re-anchored it past this node") || !strings.Contains(view.Refusal, "That goes by an earlier reading of the register: node-x's row") {
+				!strings.Contains(view.Barred, "re-anchored it past this node") || !strings.Contains(view.Barred, "That goes by an earlier reading of the register: node-x's row") {
 				t.Errorf("before node-x is evicted the status says %+v (%v), want no case, since its generation is the fleet's, and by what", view, err)
 			}
 			evictsX(t, p.e)
@@ -258,7 +267,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 			p.starts()
 			p.refuses("decided, and started again", false)
 			asksNothing(t, p.e)
-			nothingToDo(t, "decided, and started again", p.e)
+			nothingToDo(t, "decided, and started again", "", p.e)
 		})
 	}
 	t.Run("it was never ahead", func(t *testing.T) {
@@ -270,7 +279,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 		evictsX(t, p.e)
 		p.beats()
 		p.refuses("beside a level peer that is evicted", false)
-		nothingToDo(t, "beside a level peer that is evicted", p.e)
+		nothingToDo(t, "beside a level peer that is evicted", "", p.e)
 	})
 }
 
@@ -290,7 +299,7 @@ func TestAReanchorGoesPastNobodyThatWentOnAfterItsEviction(t *testing.T) {
 	p.readsTo(at, nil)
 	unreadRow(t, p.back, "node-x", false)
 	p.beats()
-	nothingToDo(t, "once it went on", p.e)
+	nothingToDo(t, "once it went on", `"node-x" has re-anchored it past this node`, p.e)
 	evictsX(t, p.e)
 	p.beats()
 	goesPastX(t, "evicted once more", p.e)
@@ -326,7 +335,7 @@ func TestAReanchorSplitsFromNobodyWhoseUnreadRowWentOnWithAnotherLog(t *testing.
 
 	other := doclet.Domain{}.Stream().Name
 	view, err := p.e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
-	if err != nil || !strings.Contains(view.Splitting, "node-x") || !strings.Contains(view.Splitting, other) {
+	if err != nil || !strings.Contains(view.Barred, "node-x") || !strings.Contains(view.Barred, other) {
 		t.Errorf("the status says %+v (%v), want that node-x re-anchored %s", view, err, other)
 	}
 	for _, force := range []bool{false, true} {
@@ -374,7 +383,7 @@ func TestTheOtherNodesFollowAReanchorPastAnEvictedNodeWhoseRowCantBeRead(t *test
 	c, _ := bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, c)
 	servesEveryLog(t, "the node that never read the row", c)
-	nothingToDo(t, "on the node that never read the row", c)
+	nothingToDo(t, "on the node that never read the row", "", c)
 
 	goesPastX(t, "on the node that refuses", b)
 	servesEveryLog(t, "the node that re-anchored", b)

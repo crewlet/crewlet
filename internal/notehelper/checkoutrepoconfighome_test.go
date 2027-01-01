@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -265,8 +266,10 @@ func escaped(name string) string {
 // for a run's name in a file of empty strings, of escapes, or of escaped
 // quotes, each a string to try, costs the allocations an empty file does and
 // a few KiB however long the file. 1 MiB shows that as well as the 64 MiB a
-// launch reads would, at a sixty-fourth of the cost. Not parallel: the counts
-// are the whole process's.
+// launch reads would, at a sixty-fourth of the cost.
+//
+// Not parallel, and the least of up to ten: the counts are the whole process's,
+// and what else it does meanwhile only adds to them.
 //
 // Mutations, each red: keep every string read; decode each with
 // encoding/json; take a buffer as long as the file.
@@ -277,15 +280,20 @@ func TestAnUnparsableFileIsSearchedInBoundedMemory(t *testing.T) {
 	for name, unit := range map[string]string{"empty strings": `"",`, "escapes": `"\u0041\n",`,
 		"escaped quotes": `\"`} {
 		raw := append(bytes.Repeat([]byte(unit), size/len(unit)), " x"...)
-		if got := testing.AllocsPerRun(1, func() { quotesName(raw, names) }); got > empty+1 {
-			t.Errorf("%s: the search made %v allocations over %d bytes, want at most %v", name, got, len(raw), empty+1)
+		allocs, took := math.Inf(1), uint64(math.MaxUint64)
+		for try := 0; try < 10 && (allocs > empty+1 || took > 16<<10); try++ {
+			allocs = min(allocs, testing.AllocsPerRun(1, func() { quotesName(raw, names) }))
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			quotesName(raw, names)
+			runtime.ReadMemStats(&after)
+			took = min(took, after.TotalAlloc-before.TotalAlloc)
 		}
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		quotesName(raw, names)
-		runtime.ReadMemStats(&after)
-		if got := after.TotalAlloc - before.TotalAlloc; got > 16<<10 {
-			t.Errorf("%s: the search allocated %d bytes over %d, want at most 16 KiB", name, got, len(raw))
+		if allocs > empty+1 {
+			t.Errorf("%s: the search made %v allocations over %d bytes, want at most %v", name, allocs, len(raw), empty+1)
+		}
+		if took > 16<<10 {
+			t.Errorf("%s: the search allocated %d bytes over %d, want at most 16 KiB", name, took, len(raw))
 		}
 	}
 }

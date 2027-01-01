@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -166,5 +167,30 @@ func TestAKeyThatCantBeReadIsNotReplaced(t *testing.T) {
 	}
 	if got, err := estate.Get(t.Context(), emailKeyName); err != nil || got != broken {
 		t.Errorf("what was there is replaced by %d bytes, %v", len(got), err)
+	}
+}
+
+// A STORE THAT DOESN'T ANSWER IS NOT ONE WITHOUT THE KEYS OF THE COMPANY'S EMAILS: its book takes a
+// company without them for one that never had an email, and an agent that asks for its address at a site
+// is told to come back.
+//
+// Mutation: have Engine.emailKeys say ErrNoKeys of every key that it didn't get.
+func TestAStoreThatIsAwayIsNoCompanyWithoutKeys(t *testing.T) {
+	t.Parallel()
+	fleet := coordmem.NewFleet()
+	for name, c := range map[string]struct {
+		fleet coord.Fleet
+		none  bool
+	}{"a store that is away": {awayFleet{fleet}, false}, "a store without them": {fleet, true}} {
+		e := keyNode(t, "node-a", c.fleet, coordmem.New())
+		keys, err := e.emailKeys(t.Context())
+		if keys != nil || err == nil || errors.Is(err, emaildomain.ErrNoKeys) != c.none {
+			t.Errorf("%s: the node has keys: %t, and says %v; want that there are none: %t", name, keys != nil, err, c.none)
+		}
+		e.epoch.current.Store(seatedEmailCompany(t, listedDoc))
+		address, _, err := e.signUpAddress(t.Context(), "maya", "tool.example.com")
+		if address != "" || err == nil || errors.Is(err, emaildomain.ErrNoKeys) != c.none {
+			t.Errorf("%s: an agent's address is %q, and the node says %v; want that there are no keys: %t", name, address, err, c.none)
+		}
 	}
 }

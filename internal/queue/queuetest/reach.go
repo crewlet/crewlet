@@ -119,7 +119,7 @@ func (s *suite) runReachability(t *testing.T) {
 		// certified that second state against a backend that never
 		// reaches it.
 		deleting, cancelDelete := context.WithTimeout(ctx, reachWithin)
-		_, err = q.DeleteSubscription(deleting, "reach.d", "g")
+		_, err = q.DeleteSubscription(deleting, "reach.d", "g", 0)
 		cancelDelete()
 		if !errors.Is(err, queue.ErrUnavailable) {
 			t.Errorf("a DeleteSubscription of a mailbox this node consumes, with its "+
@@ -224,8 +224,12 @@ func brokerVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbResul
 			}, nil, nil)
 		}},
 		{"EnsureSubscription", func() error { return second(q.EnsureSubscription(ctx, topic, "ensure")) }},
-		{"DeleteSubscription", func() error { return second(q.DeleteSubscription(ctx, topic, "delete")) }},
+		{"DeleteSubscription", func() error { return second(q.DeleteSubscription(ctx, topic, "delete", 0)) }},
+		{"MailEnd", func() error { return endErr(q.MailEnd(ctx, topic)) }},
 		{"ListSubscriptions", func() error { return listErr(q.ListSubscriptions(ctx, ns+".>")) }},
+		{"MissingSubscriptions", func() error {
+			return listErr(q.MissingSubscriptions(ctx, []queue.Subscription{{Topic: topic, Group: "g"}}))
+		}},
 		{"ListMail", func() error { return topicsErr(q.ListMail(ctx, ns+".>")) }},
 		{"Backlog", func() error { return mailErr(q.Backlog(ctx, topic, "g", backlogRead)) }},
 		{"Waiting", func() error { return waitingErr(q.Waiting(ctx, topic, "g")) }},

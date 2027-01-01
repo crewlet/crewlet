@@ -355,7 +355,7 @@ const (
 	// of its own reanchor). Same word as the read refusal.
 	ReasonWrongStream Reason = "wrong_stream"
 
-	// ReasonStoreUnreadable — this node's database can't say how far its rows have the
+	// ReasonStoreUnreadable — this node's database can't say what its rows have of the
 	// log ([TakePlaces]), so nothing can be decided from them. It clears once the applier
 	// reads it, and another node can make the write meanwhile. Same word as the read refusal.
 	ReasonStoreUnreadable Reason = "store_unreadable"

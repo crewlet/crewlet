@@ -231,7 +231,7 @@ func TestARemovedSeatLeavesNoConversationHeld(t *testing.T) {
 	}
 	next := companyFor(t, "name: Acme\nroles:\n  - name: CEO\n    handle: ceo\n")
 	next.ActivatedAt = activated.At
-	e.clearRemovedConversationHolds(ctx, next)
+	e.clearRemovedConversationHolds(ctx, e.clearing(next))
 	all, err := fleet.ListConversationHolds(ctx)
 	if err != nil || len(all) != 1 || all[0].Seat != ceoSeat {
 		t.Errorf("after the ghost seat left the holds are %+v (%v), want ceo's alone", all, err)

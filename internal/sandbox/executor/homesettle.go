@@ -533,7 +533,7 @@ func installLaunched(ctx context.Context, box sandbox.Sandbox, s homeSettings, p
 	if err := recordLaunched(ctx, box, paths, append([]byte{}, body...)); err != nil {
 		return err
 	}
-	res, err := sourced(ctx, box, paths, launchedStands(s, paths)+"ownhome")
+	res, err := box.Exec(ctx, launchedStands(s, paths)+"ownhome", sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = heldFailure(res)
 	}

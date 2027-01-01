@@ -10,10 +10,15 @@ import (
 // how many it leaves out: a run's settings may name any number.
 const pluginNotesMax = 5
 
-// pluginCause is the file that switches a plugin on and why the run went without it.
-type pluginCause struct{ by, why string }
+// pluginCause is what of a plugin's has the run need it, a clause after its name ([switchedOnBy]), and why
+// the run went without it.
+type pluginCause struct{ which, why string }
 
-// missingPlugins is the plugins a run went without, those of one cause together.
+// switchedOnBy is the clause of a plugin that the file by switches on.
+func switchedOnBy(by string) string { return "which " + pluginWords(by) + " switches on" }
+
+// missingPlugins is the plugins a run went without, or what its harness calls so ([missingPlugins.notes]),
+// those of one cause together.
 type missingPlugins struct {
 	causes []pluginCause
 	ids    map[pluginCause][]words.Said
@@ -30,19 +35,27 @@ func (m *missingPlugins) add(id string, c pluginCause) {
 	m.ids[c] = append(m.ids[c], words.Said(pluginWords(id)))
 }
 
-// notes are a transcript's words of them, a note for each cause, became saying what happened to its n
-// plugins, and why.
-func (m *missingPlugins) notes(became func(n int, why string) string) []string {
+// notes are a transcript's words of them, a note for each cause: noun what one is called, which takes an
+// s, and became saying what happened to its n, and why.
+func (m *missingPlugins) notes(noun string, became func(n int, why string) string) []string {
 	var notes []string
 	for _, c := range m.causes {
-		noun := "plugin"
+		called := noun
 		if len(m.ids[c]) > 1 {
-			noun = "plugins"
+			called += "s"
 		}
-		notes = append(notes, fmt.Sprintf("the %s %s, which %s switches on, %s", noun, words.AndMore(m.ids[c], 3), pluginWords(c.by),
+		notes = append(notes, fmt.Sprintf("the %s %s, %s, %s", called, words.AndMore(m.ids[c], 3), c.which,
 			became(len(m.ids[c]), c.why)))
 	}
 	return notes
+}
+
+// notThere is what happened to the n plugins that were to be brought before the run began.
+func notThere(n int, why string) string {
+	if n > 1 {
+		return "were not there as the run began: " + why
+	}
+	return "was not there as the run began: " + why
 }
 
 // marketUnfetched is the cause of what a marketplace that could not be fetched was to bring.

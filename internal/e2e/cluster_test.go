@@ -382,15 +382,6 @@ func memberBootstrap(t *testing.T, relays *jetstreamtest.Relays, i, n int,
 	// one replica a publish is durable on the member that took it, and a
 	// case asserting a peer sees it would be asserting timing.
 	boot.Stream.Replicas = n
-	// ONE LEASE STORE FOR THE FLEET, which makes it a fleet rather than n
-	// nodes sharing a log. The default, `local`, keeps every lease in this
-	// process (Tier A refuses it on a clustered stream), so each member
-	// claimed every seat and duty itself, every fleet singleton ran once
-	// per member, and every membership read counted one node. It went
-	// unnoticed because the loader validates a FILE and this bootstrap is
-	// built in code; engine.New validates it now, which is also why
-	// [fleetSize] is three.
-	boot.Coordination.Type = config.CoordinationEmbeddedKV
 	// AND A PERSON'S TOKEN: a git push is a person's own, under a token the
 	// identity directory binds to their human seat ([bindDev] binds this
 	// one to the developer), and one bound to nobody fetches only.
@@ -1071,9 +1062,15 @@ func (c *cluster) dir(t *testing.T, i int) string {
 // conn is member i's own broker connection.
 func (c *cluster) conn(t *testing.T, i int) *nats.Conn {
 	t.Helper()
-	q, ok := c.nodes[i].engine.Backends().Queue.(interface{ Conn() *nats.Conn })
+	return connOf(t, c.nodes[i])
+}
+
+// connOf is n's own broker connection.
+func connOf(t *testing.T, n *node) *nats.Conn {
+	t.Helper()
+	q, ok := n.engine.Backends().Queue.(interface{ Conn() *nats.Conn })
 	if !ok || q.Conn() == nil {
-		t.Fatalf("member %d has no broker connection", i)
+		t.Fatalf("%s has no broker connection", n.id)
 	}
 	return q.Conn()
 }

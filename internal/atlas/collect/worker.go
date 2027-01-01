@@ -90,8 +90,7 @@ type Options struct {
 	// for the reconcile loop's reason: it is a field of the live document.
 	Interval func() time.Duration
 
-	// ClaimDuty gates each tick on holding the fleet's duty; nil is the
-	// single-node case, which always holds it.
+	// ClaimDuty gates each tick on holding the fleet's duty; nil always holds it.
 	ClaimDuty func(ctx context.Context) (bool, error)
 
 	// Admits gates the tick on this node's config posture, before the duty

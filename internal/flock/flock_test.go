@@ -117,6 +117,42 @@ func TestReleasingLetsTheNextTakerInAndKeepsTheFile(t *testing.T) {
 	second.Release()
 }
 
+// A LOCK IS ITS FILE'S, whatever stands at that path by now: whoever compares two
+// locks would otherwise take the one on a file that was deleted for the one on the
+// file made after it, while both are held.
+//
+// Mutation: describe what stands at the path.
+func TestALockIsItsFilesWhateverStandsAtThePath(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "x.lock")
+	first, err := Try(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	its, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	second, err := tryWithin(t, path)
+	if err != nil {
+		t.Fatalf("the file made after it: %v", err)
+	}
+	defer second.Release()
+	if info, err := first.Stat(); err != nil || !os.SameFile(info, its) {
+		t.Errorf("the first lock is on %v (%v), want the file it was taken on", info, err)
+	}
+	if info, err := second.Stat(); err != nil || os.SameFile(info, its) {
+		t.Errorf("the second lock is on %v (%v), want the file that stands there", info, err)
+	}
+	first.Release()
+	if info, err := first.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("a lock that was released is on %v (%v), want os.ErrClosed", info, err)
+	}
+}
+
 // A PATH THAT CANNOT HOLD A LOCK IS NOT A HELD ONE. A lock file whose
 // directory cannot be made has no holder to name, and a caller answers the two
 // in different words — "stop the process that has it" against "this path is

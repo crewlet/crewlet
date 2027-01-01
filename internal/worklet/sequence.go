@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -1186,17 +1184,12 @@ func (w *Writer) hold(ctx context.Context, resource string) (*held, error) {
 	return h, nil
 }
 
-// claimOwner is the owner one claim is taken under: this node, and THIS call.
-// [coord] reads an owner already holding a lease as RENEWING it, so under the
-// node id alone two walks on one node would both be told yes, and the first to
-// finish would release the other's lease mid-walk. Nor an in-process claim
-// beside a node-wide owner ([setup.Hold]'s shape): a restarted process sharing
-// the node id would renew its dead predecessor's lease. A dead holder's claim
-// lapses over [ClaimTTL] for the duty or a re-run. The node id stays in front
-// so a person reading a claim sees where its walk runs.
-func (w *Writer) claimOwner() string {
-	return w.nodeID + "/" + uuid.NewString()
-}
+// claimOwner is the owner one claim is taken under: a hold of THIS call's.
+// Under its process's own name two walks in it would both be told yes, and the
+// first to finish would release the other's lease mid-walk. A dead holder's
+// claim lapses over [ClaimTTL] for the duty or a re-run, or is given back once
+// its node starts again.
+func (w *Writer) claimOwner() string { return coord.HoldOf(w.process) }
 
 func (h *held) beat(ctx context.Context) {
 	defer close(h.done)

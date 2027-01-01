@@ -471,7 +471,6 @@ func TestRowsATrimPutOffTheLogAreToldTheWayBack(t *testing.T) {
 				b.sync()
 				a.refusedGate("b", statelog.ReasonWrongStream) // a minute later it has seen b
 				a.sync()
-				a.takes("b", true)
 				a.adoptsFrom("b")
 				a.hasRooms("room-1", "room-3", "room-4")
 				return

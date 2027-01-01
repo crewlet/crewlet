@@ -6,12 +6,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 	qmem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -118,7 +121,7 @@ func TestAFailedRegistrationStillCreatesTheMailbox(t *testing.T) {
 			t.Fatalf("probe %s: %v", handle, err)
 		}
 		if made {
-			t.Errorf("seat %s has no mailbox because its registration failed, so its mail is dropped", handle)
+			t.Errorf("seat %s has no mailbox because its registration failed, so nobody takes its mail", handle)
 		}
 	}
 }
@@ -224,7 +227,7 @@ func TestTheEnsuredSetIsSeededFromTheBroker(t *testing.T) {
 	// simply not there any more.
 	for _, handle := range []string{"ceo", "swe"} {
 		if _, err := q.Queue.DeleteSubscription(t.Context(),
-			inbox(handle), inboxGroup(handle)); err != nil {
+			inbox(handle), inboxGroup(handle), 0); err != nil {
 			t.Fatalf("recreate the stream (delete %s): %v", handle, err)
 		}
 	}
@@ -245,7 +248,7 @@ func TestTheEnsuredSetIsSeededFromTheBroker(t *testing.T) {
 	want := []string{inbox("ceo"), inbox("swe")}
 	if got := ensured(log); !slices.Equal(got, want) {
 		t.Fatalf("after the stream was recreated the node ensured %v, want %v: it trusted "+
-			"its own memory, so every seat in the company is silently dropping its mail", got, want)
+			"its own memory, so nobody takes any seat's mail", got, want)
 	}
 }
 
@@ -253,7 +256,7 @@ func TestTheEnsuredSetIsSeededFromTheBroker(t *testing.T) {
 //
 // The alternative is worse than it looks: a set that recorded the attempt
 // rather than the answer would report a mailbox this node never made, and the
-// seat would drop its mail for the life of the process — with the failure
+// seat's mail would wait for the life of the process, with the failure
 // already logged and long since scrolled away.
 func TestAFailedEnsureIsRetriedOnTheNextTick(t *testing.T) {
 	log := &callLog{}
@@ -375,4 +378,162 @@ func (q *failingQueue) EnsureSubscription(ctx context.Context, topic, group stri
 		return false, errors.New("the broker did not answer")
 	}
 	return q.recordingQueue.EnsureSubscription(ctx, topic, group)
+}
+
+// holdsMailbox is whether the broker has a reader for the mailbox.
+func holdsMailbox(ctx context.Context, q queue.EventQueue, topic, group string) (bool, error) {
+	subs, err := q.ListSubscriptions(ctx, topic)
+	return slices.Contains(subs, queue.Subscription{Topic: topic, Group: group}), err
+}
+
+// EACH PASS MAKES A MAILBOX ALONE, for a seat that its node cannot run: the one at the
+// node's start, and the one on the sweep's cadence where the broker refused the first.
+// The seat's own node comes up only once the mailbox is there, and works the letter
+// sent before it. No apply and no second wake helps, and the record it is retired by
+// comes with it.
+//
+// Mutation: leave out the pass of [node.Node.Start], or the loop's.
+func TestEachPassMakesTheMailboxOfASeatItsNodeCannotRun(t *testing.T) {
+	for _, pass := range []struct {
+		name    string
+		refused int
+		every   time.Duration
+	}{
+		{"at the node's start", 0, time.Hour},
+		{"on the sweep's cadence", 1, fleetTTL / 8},
+	} {
+		t.Run(pass.name, func(t *testing.T) {
+			t.Parallel()
+			broker, backend := qmem.NewBroker(), &coordmem.Backend{}
+			company := func() []placement.Seat {
+				far := seat("far")
+				far.Placement = placement.SeatPlacement{Node: "node-b"}
+				return []placement.Seat{seat("ceo"), far}
+			}
+			worked := make(chan string, 8)
+			start := func(id string, q queue.EventQueue, every time.Duration, registry node.MailboxRegistry) {
+				t.Helper()
+				n, err := node.New(node.Config{
+					Queue: q, Coord: backend, Mailboxes: registry, NodeID: id, Owner: id + ":1", Seats: company,
+					LeaseTTL: fleetTTL, HeartbeatInterval: fleetTTL / 4, SweepInterval: every,
+					Turn: func(_ context.Context, handle string, evs []*events.Event) queue.Result {
+						for _, ev := range evs {
+							work, _ := events.DataAs[*trigger](ev)
+							worked <- id + " " + handle + " " + work.Work
+						}
+						return queue.Ack()
+					},
+				})
+				if err != nil {
+					t.Fatalf("node.New(%s): %v", id, err)
+				}
+				if err := n.Start(t.Context()); err != nil {
+					t.Fatalf("node.Start(%s): %v", id, err)
+				}
+				t.Cleanup(func() { n.Stop(context.WithoutCancel(t.Context())) })
+			}
+
+			log := &callLog{}
+			a := &failingQueue{
+				recordingQueue: &recordingQueue{Queue: broker.Client(), log: log},
+				refuse:         map[string]int{inbox("far"): pass.refused},
+			}
+			b := broker.Client()
+			for _, q := range []queue.EventQueue{a, b} {
+				if err := q.Start(t.Context()); err != nil {
+					t.Fatalf("queue.Start: %v", err)
+				}
+				t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+			}
+			letter := events.New(trigger{Work: "early"}, events.TraceContext{})
+			letter.Payload = map[string]any{notify.PartitionField: "c/far"}
+			if err := b.Publish(t.Context(), inbox("far"), letter); err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+
+			start("node-a", a, pass.every, &recordingRegistry{log: log})
+			eventually(t, "the mailbox of the seat that node-a cannot run", func() bool {
+				there, err := holdsMailbox(t.Context(), b, inbox("far"), inboxGroup("far"))
+				return err == nil && there
+			})
+			if calls := log.snapshot(); !slices.Contains(calls, "register far") {
+				t.Errorf("the mailbox was made without its record: %v", calls)
+			}
+			start("node-b", b, fleetTTL/8, nil)
+			select {
+			case got := <-worked:
+				if got != "node-b far early" {
+					t.Errorf("worked %q, want node-b to work the letter sent before the mailbox", got)
+				}
+			case <-time.After(30 * time.Second): //fixedwait:liveness
+				t.Fatal("the letter was never worked")
+			}
+		})
+	}
+}
+
+// hungQueue is a broker that answers no mailbox call while it hangs.
+type hungQueue struct {
+	*recordingQueue
+	hangs bool
+	asked atomic.Int32
+}
+
+func (q *hungQueue) MissingSubscriptions(ctx context.Context, pairs []queue.Subscription) ([]queue.Subscription, error) {
+	q.asked.Add(1)
+	if q.hangs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return q.recordingQueue.MissingSubscriptions(ctx, pairs)
+}
+
+func (q *hungQueue) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {
+	if q.hangs {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return q.recordingQueue.EnsureSubscription(ctx, topic, group)
+}
+
+// A PASS ENDS AT ITS OWN BOUND, whatever the one before it is doing: a config apply's
+// may wait behind the loop's on a broker that hangs. And it asks the broker nothing
+// beside that one. Mutation: wait for the slot without the context, and it takes as
+// long as the other; take no slot, and the broker is asked twice at once; keep it,
+// and no pass runs again.
+func TestAPassEndsAtItsOwnBoundBesideAHungOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := &callLog{}
+		q := &hungQueue{recordingQueue: &recordingQueue{Queue: qmem.New(), log: log}, hangs: true}
+		if err := q.Start(t.Context()); err != nil {
+			t.Fatalf("queue.Start: %v", err)
+		}
+		t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+		n := convergingNode(t, q, "node-a", time.Minute, seatsOf("ceo"))
+		first, end := context.WithTimeout(t.Context(), 8*time.Second)
+		defer end()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			n.EnsureMailboxes(first)
+		}()
+		synctest.Wait()
+
+		second, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+		n.EnsureMailboxes(second)
+		if took := time.Since(start); took != time.Second {
+			t.Fatalf("a pass given 1s beside a hung one took %v", took)
+		}
+		if asked := q.asked.Load(); asked != 1 {
+			t.Fatalf("the broker was asked for its mailboxes %d times at once, want by one pass alone", asked)
+		}
+		<-done
+		q.hangs = false
+		n.EnsureMailboxes(t.Context())
+		if got, want := ensured(log), []string{inbox("ceo")}; !slices.Equal(got, want) {
+			t.Fatalf("the pass after the hung one ensured %v, want %v", got, want)
+		}
+	})
 }

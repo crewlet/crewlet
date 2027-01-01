@@ -1,8 +1,6 @@
 package notify
 
 import (
-	"sort"
-
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -20,12 +18,11 @@ import (
 const MaxWakeText = 3 << 19
 
 // wakeWeight is what a turn's state holds of the wake that started it, as JSON
-// writes it: its prompt once, the text by itself twice, as what the turn is about and
-// as what was said to it, and what it keeps of the text as who asked for what
-// ([types.MaxTurnAsked]). ENCODED, since `<`, `>`, `&` and a control character take six
-// bytes there.
+// writes it: its prompt, the text by itself as what was said to it, and what it keeps of
+// the text as who asked for what ([types.MaxTurnAsked]). ENCODED, since `<`, `>`, `&` and
+// a control character take six bytes there.
 func wakeWeight(prompt, text string) int {
-	return kept.Len(prompt) + 2*kept.Len(text) + kept.Len(textcut.Middle(text, types.MaxTurnAsked, ""))
+	return kept.Len(prompt) + kept.Len(text) + kept.Len(textcut.MiddleBy(text, types.MaxTurnAsked, "", kept.Len))
 }
 
 // boundText is n's text as its wake carries it, and the prompt that render makes of
@@ -38,8 +35,8 @@ func boundText(n Inbound, render func(Inbound) string) (text, prompt string) {
 		return text, prompt
 	}
 	whole, where := n.Body, "the text is "+textcut.Size(len(n.Body))+" long, and whole "+wholeAt(n)
-	for most := min(MaxWakeText/3, kept.Len(whole)-1); ; {
-		n.Body = cutTo(whole, most, where)
+	for most := min(MaxWakeText/2, kept.Len(whole)-1); ; {
+		n.Body = textcut.MiddleBy(whole, most, where, kept.Len)
 		text, prompt = n.Body, render(n)
 		over := wakeWeight(prompt, text) - MaxWakeText
 		if over <= 0 || most <= 0 {
@@ -48,18 +45,8 @@ func boundText(n Inbound, render func(Inbound) string) (text, prompt string) {
 		// SHORTER THAN THIS CUT CAME TO, by what stands around it in the prompt and what
 		// its fence made longer ([provenance.Neutralise]). Not than it was allowed: the
 		// next would end on the same line, and a wake be rendered once for each of its bytes.
-		most = min(most, kept.Len(text)) - over/3 - 1
+		most = min(most, kept.Len(text)) - over/2 - 1
 	}
-}
-
-// cutTo is [textcut.Middle] held to most bytes as JSON writes them, its note among
-// them. SEARCHED FOR, since what a byte takes there differs from one part of a text to
-// the next: a budget that fits, one byte below one that does not.
-func cutTo(text string, most int, where string) string {
-	past := sort.Search(min(len(text), max(most, 0))+1, func(budget int) bool {
-		return kept.Len(textcut.Middle(text, budget, where)) > most
-	})
-	return textcut.Middle(text, max(past-1, 0), where)
 }
 
 // wholeAt says where n's text is whole: at its link, else in the app it came from,

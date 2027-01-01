@@ -112,7 +112,7 @@ func TestAServerThatRanAloneBringsNoStreamsIntoACluster(t *testing.T) {
 
 	never := brokertest.TempDir(t)
 	alone(never, takes)
-	refused(never, "restore the backup onto an external NATS server")
+	refused(never, "restore the backup onto all servers of the new cluster at once")
 	holds(never, 1)
 
 	was := c.Configs[joins].StoreDir

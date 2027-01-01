@@ -87,7 +87,8 @@
 //
 // NOBODY'S OWN WORDS BEAR OUT WHAT THEY SAY, and a tool gives back what an agent wrote there, or
 // another one shows it later. So the agent's own texts and links are taken out of what it read
-// ([Own]) before anything is looked for in that.
+// ([Own]) before anything is looked for in that. THOSE ARE KNOWN ONLY SINCE THE RUN BEGAN OR LAST WAITED:
+// what the agent wrote before that, such as on an item, comes back as one more text that it read.
 //
 // A MARK TOO MANY COSTS A SECOND LOOK, AND A MISSING ONE CAN COST THE COMPANY. So the rule is
 // simple, compares signs and guesses at no meaning. In the email 1.200 is 1200, and only a
@@ -109,9 +110,9 @@
 // that stands in no source at all is refused by a fixed rule before that, and so is a secret
 // whose shape is known; what a model is asked is what no rule can see.
 //
-// To one of the company's own people only secrets and other people's private data count, so
-// that question offers no other reason, has no remark about a number, and leaves out what
-// the agent read.
+// To one of the company's own people only secrets, other people's private data and what somebody
+// outside ordered against the company count, so that question offers no other reason, has no
+// remark about a number, and leaves out what the agent read.
 //
 // # Versions
 //

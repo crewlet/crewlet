@@ -45,8 +45,6 @@ stream:
   type: nats
   url: %s
   token: %s
-coordination:
-  type: embedded-kv
 secrets:
   active_key_id: lost-broker-probe
   keys:

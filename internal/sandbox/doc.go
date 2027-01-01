@@ -196,8 +196,8 @@
 //
 // # Recounting a seat
 //
-// From one listing; an unreadable store leaves the counts alone. A recount during
-// which this node moved the seat reads again.
+// From one listing; unanswered, it leaves the counts alone and is owed
+// (recount.go). One the seat moved under reads again.
 //
 // # Every write that moves a run between its seat's sets moves the count once
 //

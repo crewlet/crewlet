@@ -108,7 +108,7 @@ func (w *emailWho) Target(ctx context.Context, to mailtext.Address) (email.Targe
 	case err != nil:
 		return email.Target{}, fmt.Errorf("engine: which Crewlet the other servers run can't be read, "+
 			"so this one can't say that an address is nobody's: %w", err)
-	case most > emailCarries():
+	case most > emailCarries:
 		return email.Target{}, errors.New("engine: another server runs a newer Crewlet, which may know " +
 			"an address that this one doesn't")
 	}

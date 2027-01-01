@@ -87,7 +87,7 @@ func TestAServersCopiesMoveWhileTheyAreWritten(t *testing.T) {
 	peer := raftpeer.IDOf(c.Configs[goes].ServerName)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	if err := c.Servers[stays].RemovePeer(ctx, peer); err != nil {
+	if err := c.Servers[stays].RemovePeer(ctx, peer, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitGroup(t, c.Servers[stays], func(g js.MetaGroup) bool { return len(g.Peers) == 3 && !g.Counts(peer) })
@@ -220,7 +220,7 @@ func TestAReaderIsMadeOnceItsLogFitsItsServers(t *testing.T) {
 	c.StopMember(goes)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	if err := c.Servers[0].RemovePeer(ctx, raftpeer.IDOf(c.Configs[goes].ServerName)); err != nil {
+	if err := c.Servers[0].RemovePeer(ctx, raftpeer.IDOf(c.Configs[goes].ServerName), nil); err != nil {
 		t.Fatal(err)
 	}
 	was := awaitLog(t, q, log.Name, "it having a server fewer than its copies", func(s js.FleetStream) bool {

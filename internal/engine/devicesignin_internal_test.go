@@ -389,13 +389,13 @@ func TestARemovedModelsSignInGoesWithIt(t *testing.T) {
 	}
 
 	next, _ := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus"})
-	one.clearRemovedDeviceSignIns(t.Context(), next)
+	one.clearRemovedDeviceSignIns(t.Context(), one.clearing(next))
 	if all, _ := fleet.ListDeviceSignIns(t.Context()); len(all) != 3 {
 		t.Fatalf("a company no activation named cleared sign-ins: %+v", all)
 	}
 	next.ActivatedAt = current.At
 	session := runningSession(one, "codex-review")
-	one.clearRemovedDeviceSignIns(t.Context(), next)
+	one.clearRemovedDeviceSignIns(t.Context(), one.clearing(next))
 	sessionEnded(t, session)
 	if all, err := fleet.ListDeviceSignIns(t.Context()); err != nil || len(all) != 1 || all[0].Entry != "elsewhere" {
 		t.Fatalf("sign-ins kept %+v (%v), want node-2's alone", all, err)

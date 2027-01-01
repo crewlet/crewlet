@@ -19,7 +19,7 @@ const (
 	frameClose  byte = 4 // abandon stream id
 
 	// From the worker.
-	frameReady   byte = 10 // the model is loaded (id 0)
+	frameReady   byte = 10 // the model is loaded (id 0); payload names the worker's walls
 	framePartial byte = 11 // provisional text for stream id
 	frameFinal   byte = 12 // a punctuated segment for stream id
 	frameDone    byte = 13 // stream id delivered its last final

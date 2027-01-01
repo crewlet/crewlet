@@ -129,7 +129,7 @@ var (
 // in every source file of a runner. The end of a text by bytes is an error's wherever
 // it stands, but in shapesRead.
 //
-// Mutations, each red: cut any of the eleven by bytes again.
+// Mutations, each red: cut any of the ten by bytes again.
 func TestNoScriptCutsAnErrorStreamByBytesAlone(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
@@ -161,8 +161,8 @@ func TestNoScriptCutsAnErrorStreamByBytesAlone(t *testing.T) {
 			}
 		}
 	}
-	if bounded < 11 {
-		t.Errorf("%d cuts go through crsaid, want the eleven there are", bounded)
+	if bounded < 10 {
+		t.Errorf("%d cuts go through crsaid, want the ten there are", bounded)
 	}
 }
 
@@ -184,6 +184,7 @@ func TestAScriptThatBoundsWhatAProgramSaidHoldsTheFunction(t *testing.T) {
 	if scripts["the question what a box is configured with"], err = copilotAskPrologue(t.Context(), sandbox.RunRequest{Model: "m"}, p); err != nil {
 		t.Fatal(err)
 	}
+	scripts["the question what a box's OpenCode brings"] = openCodeAskedScript(p, p.OpenCodePoint(), openCodeAskedTimes(), "")
 	calls := 0
 	for which, script := range scripts {
 		first := min(cutAt(script, "crsaid end "), cutAt(script, "crsaid start "))
@@ -195,8 +196,8 @@ func TestAScriptThatBoundsWhatAProgramSaidHoldsTheFunction(t *testing.T) {
 			t.Errorf("%s calls crsaid at %d and defines it at %d, %d times", which, first, at, strings.Count(script, "crsaid() {"))
 		}
 	}
-	if calls < 5 {
-		t.Errorf("%d scripts call crsaid, want three runs' and two questions'", calls)
+	if calls < 6 {
+		t.Errorf("%d scripts call crsaid, want three runs' and three questions'", calls)
 	}
 }
 
