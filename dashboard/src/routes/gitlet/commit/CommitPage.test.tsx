@@ -928,9 +928,10 @@ test("a comparison's pickers read only when opened, and each panel names what it
 // branch, its title head's subject and its work item the one head's push was
 // charged to, and the reader is taken to the change it opened. Its fields are
 // labelled kit fields, reviewers a picker of the chart's seats and the draft
-// the kit's checkbox. Mutation: send the commit id as the branch, drop the
-// work item, open nothing on an applied answer, or draw placeholders for
-// labels again, and this fails.
+// the kit's checkbox, and a tab pasted into the title is a space. Mutation: send
+// the commit id as the branch or the title as typed, drop the work item, open
+// nothing on an applied answer, or draw placeholders for labels again, and this
+// fails.
 test("Open change proposes the branch into the base, prefilled with its work item", async () => {
   const { acted } = stubEngine({
     commitAnswer: commit({ revisions: [] }),
@@ -956,6 +957,9 @@ test("Open change proposes the branch into the base, prefilled with its work ite
     expect(within(dialog).getByText(label, { selector: "label, label *" }), label).toBeTruthy();
   }
   expect(within(dialog).queryByRole("link", { name: /^Read / })).toBeNull();
+  fireEvent.change(within(dialog).getByLabelText("Title"), {
+    target: { value: "Retry the\tflaky upload" },
+  });
   fireEvent.click(within(dialog).getByRole("checkbox", { name: /Open it as a draft/ }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Open change" }));
 

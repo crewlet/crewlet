@@ -44,7 +44,7 @@ import { Assignee, StatusMark, type RowChrome } from "~/components/work.tsx";
 import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.tsx";
 import { renderMarkdown } from "~/lib/markdown.ts";
 import { useAct } from "~/lib/useAct.ts";
-import { plural } from "~/lib/format.ts";
+import { oneLine, plural } from "~/lib/format.ts";
 import type { AvatarStatus } from "@crewlethq/ui";
 import type { LogRefusal, QueryRefusal, WorkItem, WorkSummary } from "~/protocol/index.ts";
 import { useInlineEdit, useItemEdits } from "./edit.tsx";
@@ -70,7 +70,7 @@ export function ItemTitle({ item }: { item: WorkItem }) {
       : null,
   );
   if (draft !== null && edits) {
-    const title = draft.trim();
+    const title = oneLine(draft);
     const save = async () => {
       if (!title || title === item.title) return editor.close();
       await editor.save(edits.edit({ title }, `Renamed ${item.key}`));
@@ -418,7 +418,7 @@ function AddSubtask({ parent, onDone }: { parent: WorkItem; onDone: () => void }
     // THE BUTTON'S OWN GATE, because the line is a form Enter submits: a
     // second Enter while the first answer was out filed the sub-task twice.
     if (!pressable(write, blocked)) return;
-    const name = title.trim();
+    const name = oneLine(title);
     const result = await write.run(
       { title: name, project: parent.project, parent: parent.id },
       { done: `Filed “${name}” under ${parent.key}` },

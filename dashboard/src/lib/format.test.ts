@@ -26,6 +26,7 @@ import {
   eventHistorySpan,
   nodeCountLabel,
   formatPhaseLLM,
+  oneLine,
   fmtAt,
   fmtBytes,
   fmtClock,
@@ -603,6 +604,17 @@ test('a list keeps the comma before its last item, so an item carrying its own "
   expect(listed(["coding", "reviewing and evaluations", "task delegations and routines"])).toBe(
     "coding, reviewing and evaluations, and task delegations and routines",
   );
+});
+
+// WHAT NO TITLE HOLDS BECOMES ONE SPACE: a line's end in every spelling, a tab
+// and the other control characters, as the engine's rule counts them
+// (`unseen.BreaksLine`).
+test("text is one line, with a space for each run of what no line holds", () => {
+  expect(oneLine(" Plan\tfor \r\n Q3\u0085and\u2028Q4\u2029\u0000now\u001b ")).toBe(
+    "Plan for Q3 and Q4 now",
+  );
+  expect(oneLine("Fix the login")).toBe("Fix the login");
+  expect(oneLine(" \t\u0000 ")).toBe("");
 });
 
 describe("a text past its cap is said in characters, however it is measured", () => {

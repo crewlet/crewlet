@@ -57,6 +57,7 @@ import {
   fmtBytes,
   fmtDateCompact,
   nearCap,
+  oneLine,
   overWords,
   plural,
   textBudget,
@@ -140,7 +141,7 @@ export function Composer() {
 
   const current = spaces.find((s) => s.key === space);
   const spaceName = current?.name || space;
-  const name = title.trim();
+  const name = oneLine(title);
 
   // THE PLACES TO FILE UNDER: the space's pages in one window, with the path
   // above each. A page named in the address that the window does not hold is
