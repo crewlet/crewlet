@@ -980,7 +980,7 @@ func (in ReanchorInputs) splittingElsewhere() error {
 		}
 	}
 	instead := fmt.Sprintf("Re-anchor %s on %s too, with `-force` if it refuses because this node reaches "+
-		"further, which gives up what only this node holds. This node then adopts its snapshot by itself",
+		"further, which gives up what only this node holds. This node then adopts its snapshot by itself. "+unlessKept,
 		stream, first.Peer)
 	if !first.Needs {
 		instead = fmt.Sprintf("%s's rows end within %s, so there's nothing to re-anchor there: that log "+
@@ -1601,14 +1601,14 @@ func (in ReanchorInputs) unsure() bool { return in.Followed != nil && in.Followe
 func (in ReanchorInputs) skipping() error {
 	lost := in.Skipped
 	keeps := "None of them is evicted. If one can still come back with its rows, start it, and this node " +
-		"takes its snapshot, which keeps them. "
+		"takes its snapshot, which keeps them. " + unlessKept + ". "
 	if slices.Contains(lost.Writers, in.Node) {
 		keeps = "This node wrote there, so its database was replaced since, by an older copy or an empty one. " + in.putBack() + ". "
 	} else if lost.Unstood > 0 {
 		keeps = fmt.Sprintf("No record of this node stands in generation %d, and a trim removed the one that opened it. So "+
 			"it may have been opened by a node that was evicted, or this node stood there and lost that with its database. "+
 			"%s. If one that wrote there can still come back with its rows, start it%s. This node "+
-			"then takes its snapshot, which keeps them. ", lost.Unstood, in.putBack(), in.thenReadmit(". Where it's evicted, ", in.evictedOthers()...))
+			"then takes its snapshot, which keeps them. "+unlessKept+". ", lost.Unstood, in.putBack(), in.thenReadmit(". Where it's evicted, ", in.evictedOthers()...))
 	}
 	return refuseReanchor("%s holds %s by %s that this node's rows don't, in generations this reanchor "+
 		"skips. They'd be applied on no node, and what they wrote is lost to whoever it was acknowledged to. "+

@@ -85,6 +85,11 @@ const evictedAlready = ". This node is evicted already, but nothing shows that t
 // since: it takes none over that by itself, and only its own alarm says so.
 const afterReadingOn = "If it takes none, since it had read on after its eviction, its alarm `log_stopped` says so: evict it once more then"
 
+// unlessKept follows an answer that has this node take a peer's snapshot without going into what its own rows hold: the join keeps out
+// one that would give up what nobody decided about, an evicted node's too where it had read on.
+const unlessKept = "Where this node's rows hold what that snapshot lacks, and nobody gave that up, it takes none until you decide, and its " +
+	"alarm `log_stopped` says so"
+
 // BesidesSaid is what follows [LostRowsSaid] of kept: [UnreadSaid] of unread, and [evictedAlready] of a node that is.
 func BesidesSaid(kept []LostRows, unread []string) string {
 	said := UnreadSaid(unread)

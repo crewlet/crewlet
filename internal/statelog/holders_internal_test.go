@@ -428,6 +428,32 @@ func TestATailThatATrimTookKeepsNobodyOut(t *testing.T) {
 	}
 }
 
+// AN ANSWER THAT HAS THIS NODE TAKE A SNAPSHOT, and doesn't go into what its own rows hold, says that they can keep it out, and where that
+// shows.
+//
+// Mutation, one for each answer: leave it out.
+func TestAnAnswerThatSendsToASnapshotSaysThatItCanBeKeptOut(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	skips := SkippedRecords{Newest: &TailRecord{StoredAt: live}, Records: 1, Writers: []string{"node-b"}}
+	opened := skips
+	opened.Unstood = 2
+	for name, asks := range map[string]func(ReanchorInputs) error{
+		"the peer re-anchors this log too": func(in ReanchorInputs) error {
+			in.Elsewhere = []ReanchoredElsewhere{{Stream: "PAGES", Peer: "node-b", Needs: true}}
+			return in.splittingElsewhere()
+		},
+		"another one wrote in between": func(in ReanchorInputs) error { in.Skipped = skips; return in.skipping() },
+		"and who opened it is unknown": func(in ReanchorInputs) error { in.Skipped = opened; return in.skipping() },
+	} {
+		err := asks(ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Position: 9,
+			FirstSeq: 1, LastSeq: 30, RegisterReadable: true})
+		if err == nil || !strings.Contains(err.Error(), "its snapshot") || strings.Count(err.Error(), unlessKept) != 1 {
+			t.Errorf("where %s: %v, want it to say once that this node's rows can keep the snapshot out", name, err)
+		}
+	}
+}
+
 // NO GATE OF AN EVICTED NODE LANDS, though it runs, follows the log and has a snapshot to give. So nobody is told to evict another there.
 // Nor on one that can't say where its rows are, which writes none.
 //
