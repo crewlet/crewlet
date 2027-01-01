@@ -18,12 +18,11 @@ import (
 // turns it off; 2.3.2 reads the older one alone, off unless one turns it on, and takes
 // every other experimental setting from the highest document that has any. So what the
 // highest of docs, lowest first, has is stated again beside it: a person's other
-// experimental settings count in their run. Of docs, the one without a path is ours,
-// which the box was asked for them under (measured).
+// experimental settings count in their run.
 func openCodeAutomationsOff(cfg map[string]any, docs []openCodePolicyDoc) map[string]any {
 	experimental := map[string]any{}
 	for _, doc := range slices.Backward(docs) {
-		if doc.Path != "" && doc.Info.Experimental != nil {
+		if doc.Info.Experimental != nil {
 			maps.Copy(experimental, doc.Info.Experimental)
 			break
 		}
@@ -38,7 +37,10 @@ func openCodeAutomationsOff(cfg map[string]any, docs []openCodePolicyDoc) map[st
 // [openCodeAutomationsOff] alone, above every document of the box and in place of what
 // the box's environment carries. Such a server lives a second or two, and fired what
 // was due in it (measured). The run's own server is handed the run's over it.
-func openCodeQuiet() string {
-	cfg, _ := json.Marshal(openCodeAutomationsOff(map[string]any{}, nil)) // booleans cannot fail to encode
-	return "export OPENCODE_CONFIG_CONTENT=" + shellword.Quote(string(cfg)) + "\n"
+func openCodeQuiet() string { return openCodeUnder(map[string]any{}) }
+
+// openCodeUnder is [openCodeQuiet] with cfg's settings, which encode, beside them.
+func openCodeUnder(cfg map[string]any) string {
+	raw, _ := json.Marshal(openCodeAutomationsOff(cfg, nil))
+	return "export OPENCODE_CONFIG_CONTENT=" + shellword.Quote(string(raw)) + "\n"
 }

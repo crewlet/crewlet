@@ -1087,6 +1087,12 @@ Its `instructions` names the file holding the run's [standing instructions](#wha
 
 Where `${XDG_DATA_HOME:-~/.local/share}/opencode`, or the `opencode.db` in it, lies [outside the box's home](#a-harnesss-directory-outside-the-home) or behind a link the box cannot follow, its logins and sessions may be a person's or another box's. So every OpenCode the runner starts there gets `XDG_DATA_HOME` set to `~/.crewlet/opencode-data`, which moves its database, log and repository cache (measured on 2.3.2) and which the clear keeps for the box's next run. Such a run does not see a person's own OpenCode sessions. A run records the database it settled on, and every save of its session reads that one; where a link moved since and OpenCode's path leads elsewhere, the save fails, saying so, before OpenCode starts. Where the last run's was another, as after a link appeared or went, a session carried in replaces the copy this one holds; `~/.crewlet/opencode-data` goes at the first run that uses the home's own directory again. The commands its model runs get the box's own `XDG_DATA_HOME` and `OPENCODE_DB` back; an MCP server or a plugin OpenCode starts itself keeps the run's. `OPENCODE_DB`, which names the database itself, is honoured only where it leads inside the box's home: anywhere else the run does not get it, and the launch logs `opencode_database_left_alone`. An empty one is not handed on either, as OpenCode does not start with it.
 
+#### A box's own OpenCode plugins
+
+A plugin of the home's, the repository's or a document's loads beside the run's, and OpenCode sends no model a brief before every plugin has finished its setup (measured on 2.3.2 and 2.7.0). So the launch's question waits for them, up to a minute, as long as the run's own server gets to listen: **a slow plugin delays the run by what it takes, here and again in the run's own server, and one that never finishes, or that ends OpenCode, refuses it**, naming every plugin the box brings, since OpenCode does not say which one it waits for. Started, such a run would have said nothing until its time limit. One that fails its setup costs itself alone.
+
+**A plugin under the id of one of the run's refuses the run too**, naming its file or package: OpenCode loads the first of an id alone, and the box's come before a configuration's, so the run would go on without its own, its tool environment's among them, which keeps the run's configuration from the model's shell (measured on both). Under its checkouts' plugin's, the run goes without that one, as where a [policy](#opencodes-notes-plugin) denies it. One in place of OpenCode's own `opencode.config.agent`, without which no rule of the run's reaches its agent, refuses the run as well.
+
 #### An OpenCode run is handed its repositories' instructions and skills
 
 OpenCode reads a repository's instruction file and skills only for the directory a session starts in, and a run starts in the box's working directory, above its checkouts: a session there that reads or clones under a checkout loads nothing of it (measured on 2.3.2). So before its server starts, the script takes each repository checked out directly under the working directory as a [Codex run](#codex) does (a finished clone, the repositories the run may push to first) and has the note helper (`checkout-launch`):
@@ -5001,8 +5007,10 @@ machine's `/etc/opencode` (read in its code: root's to write). Within a
 document the last matching rule decides, and an earlier document's beats a
 later one's: the home's over a repository's (measured both ways); `*` matches
 any run of characters, `?` one, and case counts. So before anything is written
-the launch asks the box's OpenCode for those documents (`opencode api
---standalone config.get`, in the run's environment), applies that rule to each
+the launch asks the box's OpenCode what it brings: a server of its own, in the
+run's environment, asked for those documents (`opencode api config.get`) and,
+[once its plugins have started](#a-boxs-own-opencode-plugins), for the run's agent as
+it resolves it (`opencode api agent.get`). It applies that rule to each
 of the run's plugins (its notes', its skill loads', its tool environment's, its
 count's, which every run loads, so a rule that stops it refuses a run with no cap
 too;
@@ -5010,9 +5018,10 @@ its [checkouts'](#an-opencode-run-is-handed-its-repositories-instructions-and-sk
 is left out instead),
 its skills as listed (`crewlet:<name>`) and its bridge, and refuses the run
 naming the document, the rule and what it stops. An opencode that answers no
-documents (an error, a timeout, a release without the call) refuses the run too,
-naming its exit and its error stream, since without them the run would override
-every deny of a person's; a login profile's output before the answer is read past.
+documents or no agent (an error, a timeout, a release without the call) refuses the
+run too, naming its exit and its error stream, since without them the run would
+override every deny of a person's; a login profile's output before the answer is
+read past.
 A rule naming another plugin,
 skill or server starts the run. It refuses a run too whose agent, `build`, the
 documents deny the `skill` permission for a seat skill, which OpenCode then
@@ -5020,10 +5029,9 @@ lists nowhere: it ranks every document's `permission` rules, then the run's,
 then every document's `agent.build.permission` rules, then the run's agent's,
 the last match deciding (as `opencode debug agents` lists them; each measured
 on 2.3.2). An agent file's rules (`.opencode/agent/build.md` or
-`agents/build.md`) apply too but config.get lists none of them (measured), so
-the launch also asks `opencode debug agents --standalone` for the agent's rules
-as OpenCode resolves them, and refuses a run whose seat skill or bridge they
-deny. A plugin
+`agents/build.md`) apply too but config.get lists none of them (measured); the
+agent's own answer does, and refuses a run whose seat skill or bridge they deny,
+or whose agent such a file switches off. A plugin
 OpenCode still fails to load (its own log names it) leaves a run that succeeds
 without asking for its notes once, which the collection says as
 [`steer_reader_never_ran`](#failure-modes); its notes still reach its

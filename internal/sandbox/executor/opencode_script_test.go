@@ -37,7 +37,8 @@ import (
 // Exports are slowed by a sleep, not a packer stand-in busybox would bypass.
 const fakeOpenCode = `#!/bin/sh
 d="$FAKE_DIR"
-echo "$*" >> "$d/calls"
+docs=${FAKE_DOCUMENTS-} # a launch's own question is answered before anything is recorded
+` + executor.AskedOpenCode + `echo "$*" >> "$d/calls"
 printf '%s|%s|%s %s\n' "${OPENCODE_DISABLE_MODELS_FETCH-}" "${OPENCODE_DISABLE_AUTOUPDATE-}" "$1" "$2" >> "$d/pinned"
 [ "$1" = serve ] || printf '%s|%s %s\n' "${OPENCODE_CONFIG_CONTENT-}" "$1" "$2" >> "$d/configured"
 printf '%s|%s %s\n' "${CREWLET_RUN_SESSION-}" "$1" "$2" >> "$d/session-handed"
@@ -61,7 +62,6 @@ up() {
   case "${1-}" in '' | [Xx]*) return 1 ;; Z*) [ "${18:-1}" -gt 1 ] ;; esac
 }
 case "$1" in
-debug) cat "$d/agents.json" 2> /dev/null || echo '[]' ;;
 --version)
   [ -z "${FAKE_VERSION_FAIL:-}" ] || { echo "$FAKE_VERSION_FAIL" >&2; exit 3; }
   echo "${FAKE_VERSION:-opencode v2.3.2}" ;;

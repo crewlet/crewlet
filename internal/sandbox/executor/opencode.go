@@ -1377,7 +1377,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 			"run's configuration: %w; a local box's home is under providers.sandbox.local.state_dir, "+
 			"which needs a path without such characters", paths.Home, err)
 	}
-	docs, askErr := openCodeDocs(ctx, box, req, paths)
+	home, askErr := openCodeAsked(ctx, box, req, paths)
 	if askErr != nil {
 		return "", askErr
 	}
@@ -1391,7 +1391,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// cancels, where the bridge's `ask_and_wait` parks the run on an answer. An
 	// agent's own rules are read after these (2.3.2).
 	top := append(openCodeRunRules("permissions", map[string]string{"action": "*", "resource": "*",
-		"effect": "allow"}), openCodePersonsRules(docs)...)
+		"effect": "allow"}), openCodePersonsRules(home.docs)...)
 	top = append(top, openCodeRunRules("permissions", map[string]string{"action": "question", "resource": "*",
 		"effect": "deny"})...)
 	cfg := map[string]any{
@@ -1421,7 +1421,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	}
 	// NO AUTOMATIONS, whatever a home's or a repository's document beneath this
 	// one says: OpenCode offers the run no scheduling tool and fires no schedule.
-	openCodeAutomationsOff(cfg, docs)
+	openCodeAutomationsOff(cfg, home.docs)
 	// THE RUN'S AGENT STATED ON, for the reason its servers are; a home's or a
 	// repository's switching it off refuses the run instead ([openCodePolicy]).
 	agent := map[string]any{"disabled": false}
@@ -1469,12 +1469,8 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if len(req.Skills) > 0 {
 		own = append(own, paths.OpenCodeSkillsPlugin())
 	}
-	resolved, rulesErr := openCodeAgentRules(ctx, box, req, paths, top)
-	if rulesErr != nil {
-		return "", rulesErr
-	}
-	if err := openCodePolicy(docs, req, own, top, openCodeRunRules("agents."+openCodeAgent+".permissions",
-		rules...), resolved); err != nil {
+	if err := openCodePolicy(home, req, own, top, openCodeRunRules("agents."+openCodeAgent+".permissions",
+		rules...)); err != nil {
 		return "", err
 	}
 	values := &openCodeValueFiles{dir: paths.OpenCodeValues()}
@@ -1539,7 +1535,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// THE CHECKOUTS PLUGIN, where the box holds the helper and no document
 	// keeps it from loading, which then refuses nothing ([writeOpenCodeCheckouts]).
 	checkouts, checkoutsErr := writeOpenCodeCheckouts(ctx, box, req, paths,
-		openCodePluginStopped(docs, paths.OpenCodeCheckoutsPlugin()), wired.hold != "")
+		openCodePluginStopped(home, paths.OpenCodeCheckoutsPlugin()), wired.hold != "")
 	if checkoutsErr != nil {
 		return "", checkoutsErr
 	}
