@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleetlink"
+	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/nodetls"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -150,6 +155,11 @@ roles:
 			t.Errorf("%s %s carries no security headers: %v", route[0], route[1], header)
 		}
 	}
+	// THE COMPANY'S OTHER NODES WAIT FOR NONE OF THIS: one that dials with the
+	// keys of the node's file reaches its broker ([engine.Options.TakesLinks]).
+	if err := linkAsAnotherNode(t, boot, base); err != nil {
+		t.Errorf("another node of the company is given no link while this one starts: %v", err)
+	}
 	if order := logOrder(node.output.String(), "api_bound", "engine_recovered",
 		"api_listening"); order[0] == -1 || order[1] < order[0] || order[2] != -1 {
 		t.Errorf("api_bound, engine_recovered and api_listening logged at lines %v "+
@@ -190,6 +200,30 @@ roles:
 		t.Fatal("the node did not exit on its signal")
 	}
 	node.exitedWith(t, drainProbeExit)
+}
+
+// linkAsAnotherNode opens a link to the broker of the node at base, whose file is
+// the one at path, as another node of its company does, and closes it again.
+func linkAsAnotherNode(t *testing.T, path, base string) error {
+	t.Helper()
+	b, err := config.LoadBootstrap(path, config.EnvOnly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := b.Secrets.BrokerMaterial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := nodetls.New(keys, "agents-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := fleetlink.Dialer{Client: httpxtest.Pool(t), Identity: identity}.
+		Dial(t.Context(), base, func(c net.Conn) net.Conn { return c })
+	if err != nil {
+		return err
+	}
+	return link.Close()
 }
 
 // askNode sends one request, presenting token when it is not empty, and

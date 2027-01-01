@@ -15,7 +15,7 @@ import (
 func TestTheReconcileRunsEveryIntervalUntilStopped(t *testing.T) {
 	t.Parallel()
 	sink := &countingSink{}
-	r := NewSandboxReconciler(emptyRuns{}, sink)
+	r := NewSandboxReconciler(emptyRuns{}, func(context.Context) (map[string]bool, error) { return nil, nil }, sink)
 	r.loop.interval = 5 * time.Millisecond
 	r.Start(t.Context())
 	deadline := time.Now().Add(5 * time.Second)

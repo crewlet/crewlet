@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -70,7 +72,8 @@ func routeRetryIn(failing int, backstop time.Duration) time.Duration {
 // than 64 messages behind a run is on a seat so far behind that it waits its turn;
 // 64 keeps its decode to a few MB, and a read, one question to the stream's
 // leader after the other, to some 30 ms between members close together
-// (measured); between distant ones it takes a round trip a message.
+// (measured); between distant ones it takes a round trip a message. For a run in
+// a meet what lies deeper is read too, as much at a time ([Engine.readFurther]).
 const routeReadLimit = 64
 
 // routeReadsAtOnce is how many held inboxes this node's routers read at a time. A
@@ -1119,17 +1122,27 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 	wait, failing := routeBackstop, 0
 	backstop := time.NewTimer(wait)
 	defer backstop.Stop()
+	var read routeRead
 	for {
-		read := e.routeSeat(ctx, handle, subject, group, route)
+		// A PASS OVER A LONG INBOX IS ONE READ TO THE BACKSTOP: what a page of it left
+		// undecided is tried again as soon as if it had been the last.
+		last := read
+		read = e.routePage(ctx, handle, subject, group, route, last.further)
+		read.failed = read.failed || last.further && last.failed
 		if read.next > 0 {
 			wait = read.next // an unread listing keeps what the last read decided
 		}
 		if read.failed {
-			failing++
+			if !last.failed || !last.further {
+				failing++
+			}
 			backstop.Reset(routeRetryIn(failing, wait))
 		} else {
 			failing = 0
 			backstop.Reset(wait)
+		}
+		if read.further && ctx.Err() == nil {
+			continue // Its place among the node's reads is taken anew: a long inbox holds up no other.
 		}
 		select {
 		case <-ctx.Done():
@@ -1150,6 +1163,9 @@ type routeRead struct {
 	// seat's runs, its inbox, what a run worked on, a meet's record, or the record of
 	// the run a wake, an answer or a meet's message is for.
 	failed bool
+	// further is that the inbox goes on past what was read, and a run in a meet may have
+	// something there ([Engine.readFurther]): the next read is of that, at once.
+	further bool
 }
 
 // routeSeat reads handle's held inbox (subject, group) under route's lock, one of
@@ -1157,12 +1173,20 @@ type routeRead struct {
 // what the read left open, waiting for no answer ([Engine.askMakers]). Nothing is read
 // before its place is there, so what the inbox holds is weighed against the runs of now.
 func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, route *seatRoute) routeRead {
+	return e.routePage(ctx, handle, subject, group, route, false)
+}
+
+// routePage is [Engine.routeSeat], or where further the read of what lies past it
+// ([Engine.readFurther]).
+func (e *Engine) routePage(ctx context.Context, handle, subject, group string, route *seatRoute,
+	further bool) routeRead {
+
 	places := e.wakeRouters.readsAtOnce()
 	if !route.lockToRead(ctx, places) {
 		return routeRead{}
 	}
 	leave := sync.OnceFunc(func() { <-places })
-	read, asks := e.readSeat(ctx, handle, subject, group, route.memo, leave)
+	read, asks := e.readSeat(ctx, handle, subject, group, route.memo, further, leave)
 	leave()
 	route.mu.Unlock()
 	if len(asks) > 0 {
@@ -1180,9 +1204,10 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, r
 // nudges after). NOR WITHOUT EACH RUN'S WRITTEN SET ([Engine.workOf]): a
 // wake is decided once per job, so one decided without it is never weighed
 // with it. It calls inboxRead once it has read the inbox: what is left to decide is
-// no read another seat's should wait for.
+// no read another seat's should wait for. further is a read of what lies past the
+// oldest letters alone ([Engine.readFurther]).
 func (e *Engine) readSeat(ctx context.Context, handle, subject, group string, memo *routeMemo,
-	inboxRead func()) (routeRead, boxAsks) {
+	further bool, inboxRead func()) (routeRead, boxAsks) {
 
 	if e.dispatch != nil && e.dispatch.Running(handle) {
 		return routeRead{}, nil
@@ -1192,8 +1217,86 @@ func (e *Engine) readSeat(ctx context.Context, handle, subject, group string, me
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
 		return routeRead{failed: true}, nil
 	}
-	asks, ok := e.routeRuns(ctx, handle, subject, group, memo, listed, inboxRead)
-	return routeRead{next: routeBackstopFor(listed), failed: !ok}, asks
+	read := routeRead{next: routeBackstopFor(listed)}
+	if further {
+		read.further, read.failed = e.readFurther(ctx, handle, subject, group, memo, listed, inboxRead)
+		return read, nil
+	}
+	asks, full, ok := e.routeRuns(ctx, handle, subject, group, memo, listed, inboxRead)
+	read.failed, read.further = !ok, full && slices.ContainsFunc(listed, inAMeet)
+	return read, asks
+}
+
+// inAMeet reports whether run is in a meet, at work or parked.
+func inAMeet(run sandbox.PendingRun) bool { return len(run.Meets) > 0 || waitsInMeet(run) }
+
+// furtherRead is how far past a full inbox's oldest letters a router has decided what its
+// seat's runs in meets have there ([Engine.readFurther]).
+type furtherRead struct {
+	// runs is the runs in meets, and whether their jobs have room, that it was decided for.
+	runs  string
+	place queue.MailPlace
+	// since is when it last began at the front, and more that a pass is not at the end yet.
+	since time.Time
+	more  bool
+}
+
+// readFurther reads the next [routeReadLimit] letters from the place kept for it, for the runs of
+// listed in a meet alone: its messages, and mail for one parked there. That run may be what all
+// mail aside waits for, so nothing else would bring them nearer. The place never moves past a page
+// with a letter that couldn't be decided. FROM THE FRONT AGAIN where the runs in meets or the room
+// for their jobs changed, and every [routeBackstop] whatever did not, but never in the middle of a
+// pass, which might then not end: a letter handed back after its page was read lies behind the
+// place, and nobody fetches it. further is that there is more, failed that something didn't answer.
+func (e *Engine) readFurther(ctx context.Context, handle, subject, group string, memo *routeMemo,
+	listed []sandbox.PendingRun, inboxRead func()) (further, failed bool) {
+
+	beside := e.startsBeside(handle)
+	runs := strconv.FormatBool(beside)
+	for _, run := range listed {
+		if inAMeet(run) {
+			runs += " " + run.LaunchID + "/" + run.Status
+		}
+	}
+	held := func() bool {
+		v, ok := meetHeld(e.conditionsFor(nil)(handle))
+		return e.mailHeld(handle) || ok && v.act == meetUndecided
+	}
+	at := &memo.further
+	passing := at.more
+	at.more = false
+	if !slices.ContainsFunc(listed, inAMeet) || held() {
+		inboxRead()
+		return false, false
+	}
+	if now := e.now(); at.runs != runs || !passing && now.Sub(at.since) >= routeBackstop {
+		*at = furtherRead{runs: runs, since: now}
+	}
+	mail, next, err := e.backends.Queue.BacklogFrom(ctx, subject, group, at.place, routeReadLimit)
+	inboxRead()
+	if err != nil {
+		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
+		return false, true
+	}
+	if _, ok := e.routeForMeets(ctx, handle, listed, mail, memo); !ok || held() {
+		return false, !ok
+	}
+	at.place, at.more = next, len(mail) == routeReadLimit
+	return at.more, false
+}
+
+// routeForMeets decides what of mail is for the runs of listed in a meet: its messages, and below
+// the seat's cap what carries on one parked there. rest is the mail but the meets' messages.
+func (e *Engine) routeForMeets(ctx context.Context, handle string, listed []sandbox.PendingRun,
+	mail []*events.Event, memo *routeMemo) (rest []*events.Event, ok bool) {
+
+	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
+	// listing: it never waits on the held inbox (meetroute.go).
+	rest, ok = e.routeMeets(ctx, handle, listed, mail)
+	if slices.ContainsFunc(listed, waitsInMeet) && e.startsBeside(handle) {
+		ok = e.carryParked(ctx, handle, listed, rest, memo) && ok
+	}
+	return rest, ok
 }
 
 // holdsSeat reports whether any of runs holds its seat ([sandbox.Holding]).
@@ -1214,35 +1317,32 @@ func routeBackstopFor(runs []sandbox.PendingRun) time.Duration {
 }
 
 // routeRuns is [Engine.readSeat]'s read of the inbox for listed, the seat's
-// active listing; false where it failed ([routeRead]).
+// active listing; full where it holds as much as one read takes, and ok false where it
+// failed ([routeRead]).
 //
 // WHERE NO RUN HOLDS THE SEAT, ITS INBOX IS THE DISPATCHER'S, and what carries on a run
 // parked in a meet is all that is decided here ([Engine.carryParked], and in routeMeets):
 // the inbox takes no new mail while more waits aside than it keeps ([queue.MaxAside]), and
 // what waits may be waiting for that very run.
 func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, memo *routeMemo,
-	listed []sandbox.PendingRun, inboxRead func()) (asks boxAsks, ok bool) {
+	listed []sandbox.PendingRun, inboxRead func()) (asks boxAsks, full, ok bool) {
 
 	memo.prune(listed)
-	held, parked := holdsSeat(listed), slices.ContainsFunc(listed, waitsInMeet)
-	if !held && !parked {
+	held := holdsSeat(listed)
+	if !held && !slices.ContainsFunc(listed, waitsInMeet) {
 		inboxRead()
-		return nil, true
+		return nil, false, true
 	}
 	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 	inboxRead()
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
-		return nil, false
+		return nil, false, false
 	}
-	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
-	// listing: it never waits on the held inbox (meetroute.go).
-	mail, ok = e.routeMeets(ctx, handle, listed, mail)
-	if parked && e.startsBeside(handle) {
-		ok = e.carryParked(ctx, handle, listed, mail, memo) && ok
-	}
+	full = len(mail) == routeReadLimit
+	mail, ok = e.routeForMeets(ctx, handle, listed, mail, memo)
 	if !held {
-		return nil, ok
+		return nil, full, ok
 	}
 	mail = slices.DeleteFunc(mail, func(ev *events.Event) bool {
 		return ev == nil || !slices.ContainsFunc(listed, func(run sandbox.PendingRun) bool {
@@ -1250,15 +1350,15 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		})
 	})
 	if len(mail) == 0 {
-		return nil, ok
+		return nil, full, ok
 	}
 	work, read := e.workOf(ctx, handle, listed)
 	if !read {
-		return nil, false
+		return nil, full, false
 	}
 	if err := e.addHandedOver(ctx, handle, listed, mail, work); err != nil {
 		log.DebugContext(ctx, "seat_router_given_back_unread", "seat", handle, "error", err.Error())
-		return nil, false
+		return nil, full, false
 	}
 	memo.addGiven(work)
 	worked := e.workedOf(ctx, handle, mail)
@@ -1279,7 +1379,7 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 			e.tellWaiting(ctx, handle, ev, ev.ID.String(), e.writesAsPerson(e.originOf(handle, ev), handle))
 		}
 	}
-	return asks, ok
+	return asks, full, ok
 }
 
 // carryParked carries the seat's runs parked in a meet on with what of mail, the seat's
@@ -1312,11 +1412,13 @@ func (e *Engine) carryParked(ctx context.Context, handle string, listed []sandbo
 		return false
 	}
 	memo.addGiven(work)
+	answered := true
 	for _, ev := range mail {
 		evs := []*events.Event{ev}
-		e.mailCarriesOn(ctx, handle, listed, conversationIdentityOf(evs), evs, work)
+		_, _, err := e.mailCarriesOn(ctx, handle, listed, conversationIdentityOf(evs), evs, work)
+		answered = answered && err == nil
 	}
-	return true
+	return answered
 }
 
 // workedOn reports whether worked, the completion ledger's answer, has a key of
@@ -1715,6 +1817,8 @@ type routeMemo struct {
 	// again is the turns of the runs another run gave its work to, whose jobs decide
 	// every message once more ([Engine.gaveOver]).
 	again map[string]bool
+	// further is how far past the inbox's oldest letters was read ([Engine.readFurther]).
+	further furtherRead
 }
 
 func newRouteMemo() *routeMemo {

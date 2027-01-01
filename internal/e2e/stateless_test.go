@@ -169,15 +169,20 @@ func startStatelessPairSpec(t *testing.T, spec pairSpec) statelessPair {
 
 // statelessBootstrap is the pair's stateless node, `agent-1`: the seats role
 // alone, a scratch store in dir, and a leaf link to the data member data
-// boots — on the pair's keyring, since a node keyed apart from its data member
-// has every request it makes of the estate refused.
+// boots, over its API where it opens no leaf port — on the pair's keyring, since
+// a node keyed apart from its data member has every request it makes of the
+// estate refused.
 func statelessBootstrap(dir string, data *config.Bootstrap, ring keyring) config.Bootstrap {
 	boot := config.DefaultBootstrap()
 	boot.Node.ID = "agent-1"
 	boot.Node.Roles = []string{"seats"}
 	boot.Store.Path = filepath.Join(dir, "crewlet.db")
 	boot.Store.Scratch = true
-	boot.Stream.Leaf.URLs = []string{fmt.Sprintf("nats-leaf://127.0.0.1:%d", data.Stream.Leaf.Port)}
+	member := data.API.ExternalURL
+	if port := data.Stream.Leaf.Port; port != 0 {
+		member = fmt.Sprintf("nats-leaf://127.0.0.1:%d", port)
+	}
+	boot.Stream.Leaf.URLs = []string{member}
 	ring.hold(&boot)
 	return boot
 }
@@ -340,38 +345,7 @@ func leafPort(t *testing.T) int {
 func TestASeatOnAStatelessNodeWritesThroughADataNode(t *testing.T) {
 	t.Parallel()
 	p := startStatelessPair(t)
-	waitFor(t, "the stateless node to be admitted by a data node", hydrated(t, p.agent.engine))
-	waitForSeat(t, p.agent, "ceo")
-
-	p.agent.model.callOnExecute(worklet.CreateWorkItemTool, map[string]any{
-		"project": "ENG", "title": "filed from a node that holds nothing",
-	})
-	// FOR THE FOUNDER, employed on the data node: a stranger's turn files
-	// nothing, since an agent uses no app for somebody the company does not
-	// know (ADR-0109).
-	employFounder(t, p.data, p.agent)
-	wakeAsFounder(t, p.agent, "ceo")
-
-	var detail worklet.TaskDetail
-	waitFor(t, "the task on the data node", func() bool {
-		got, err := p.data.engine.Tracker().Task(t.Context(), "ENG-1", worklet.DetailWants{},
-			statelog.Freshness{Level: statelog.ReadStale})
-		if err != nil {
-			return false
-		}
-		detail = got
-		return true
-	})
-	if detail.Task.Title != "filed from a node that holds nothing" || detail.Task.Reporter != "ceo" {
-		t.Errorf("the data node holds %q reported by %q", detail.Task.Title, detail.Task.Reporter)
-	}
-	// THE TOOL SAW ITS OWN WRITE: the create's answer is what the model is
-	// shown, and a stateless node that lost it would file the task again.
-	waitFor(t, "the create's answer to reach the model", func() bool {
-		return slices.ContainsFunc(p.agent.model.toolResults(), func(r string) bool {
-			return strings.Contains(r, "ENG-1")
-		})
-	})
+	p.agentFiles(t, "filed from a node that holds nothing")
 
 	// AND THE STATELESS NODE KEPT NO COPY. Its store directory holds the
 	// node estate it is allowed and nothing else — no replicated estate
@@ -383,6 +357,52 @@ func TestASeatOnAStatelessNodeWritesThroughADataNode(t *testing.T) {
 	if p.agent.engine.Tracker() != nil || p.agent.engine.TrackerWriter() != nil {
 		t.Error("the stateless node runs a local tracker")
 	}
+}
+
+// agentFiles has the stateless node's seat file the company's first task, and
+// waits until the data node holds it and the model was told.
+func (p statelessPair) agentFiles(t *testing.T, title string) {
+	t.Helper()
+	waitFor(t, "the stateless node to be admitted by a data node", hydrated(t, p.agent.engine))
+	waitForSeat(t, p.agent, "ceo")
+	p.agent.model.callOnExecute(worklet.CreateWorkItemTool, map[string]any{"project": "ENG", "title": title})
+	// FOR THE FOUNDER, employed on the data node: a stranger's turn files
+	// nothing, since an agent uses no app for somebody the company does not
+	// know (ADR-0109).
+	employFounder(t, p.data, p.agent)
+	wakeAsFounder(t, p.agent, "ceo")
+	var detail worklet.TaskDetail
+	waitFor(t, "the task on the data node", func() bool {
+		got, err := p.data.engine.Tracker().Task(t.Context(), "ENG-1", worklet.DetailWants{},
+			statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil {
+			return false
+		}
+		detail = got
+		return true
+	})
+	if detail.Task.Title != title || detail.Task.Reporter != "ceo" {
+		t.Errorf("the data node holds %q reported by %q", detail.Task.Title, detail.Task.Reporter)
+	}
+	// THE TOOL SAW ITS OWN WRITE: the create's answer is what the model is
+	// shown, and a stateless node that lost it would file the task again.
+	waitFor(t, "the create's answer to reach the model", func() bool {
+		return slices.ContainsFunc(p.agent.model.toolResults(), func(r string) bool {
+			return strings.Contains(r, "ENG-1")
+		})
+	})
+}
+
+// A NODE THAT IS GIVEN THE DASHBOARD'S ADDRESS AND NO OTHER JOINS THE FLEET, and
+// its seat files work the fleet holds. The member that serves the dashboard
+// opens no port for leaves.
+//
+// Mutations: a member that serves its API opens no way in; the API is handed
+// none; the route asks for a sign-in.
+func TestANodeThatKnowsTheDashboardsAddressAloneJoinsTheFleet(t *testing.T) {
+	t.Parallel()
+	p := startStatelessPairSpec(t, pairSpec{dataBoot: func(b *config.Bootstrap) { b.Stream.Leaf = config.StreamLeaf{} }})
+	p.agentFiles(t, "filed over the dashboard's address")
 }
 
 // A SEAT ON A NODE THAT HOLDS NOTHING ANSWERS IN A ROOM THE FLEET HOLDS, AND
@@ -566,24 +586,7 @@ func TestAStatelessNodesBoxReachesItsToolsOnItsOwnListener(t *testing.T) {
 		t.Fatalf("a direct box on the stateless node dials %q, want its own listener %q",
 			got, p.agentProbes.URL)
 	}
-	waitFor(t, "the stateless node to be admitted by a data node", hydrated(t, p.agent.engine))
-	waitForSeat(t, p.agent, "ceo")
-
-	p.agent.model.callOnExecute(worklet.CreateWorkItemTool, map[string]any{
-		"project": "ENG", "title": "filed through its own node's listener",
-	})
-	employFounder(t, p.data, p.agent)
-	wakeAsFounder(t, p.agent, "ceo")
-	waitFor(t, "the task on the data node", func() bool {
-		got, err := p.data.engine.Tracker().Task(t.Context(), "ENG-1", worklet.DetailWants{},
-			statelog.Freshness{Level: statelog.ReadStale})
-		return err == nil && got.Task.Title == "filed through its own node's listener"
-	})
-	waitFor(t, "the create's answer to reach the model", func() bool {
-		return slices.ContainsFunc(p.agent.model.toolResults(), func(r string) bool {
-			return strings.Contains(r, "ENG-1")
-		})
-	})
+	p.agentFiles(t, "filed through its own node's listener")
 }
 
 // A SEARCH FROM A NODE THAT HOLDS NO INDEX IS ANSWERED BY ONE THAT DOES.

@@ -184,7 +184,7 @@ func TestAScriptThatBoundsWhatAProgramSaidHoldsTheFunction(t *testing.T) {
 	if scripts["the question what a box is configured with"], err = copilotAskPrologue(t.Context(), sandbox.RunRequest{Model: "m"}, p); err != nil {
 		t.Fatal(err)
 	}
-	scripts["the question what a box's OpenCode brings"] = openCodeAskedScript(p, p.OpenCodePoint(), openCodeAskedTimes(), "")
+	scripts["the question what a box's OpenCode brings"] = openCodeAskedScript(p, p.OpenCodePoint(), openCodeQuestion{times: openCodeAskedTimes()})
 	calls := 0
 	for which, script := range scripts {
 		first := min(cutAt(script, "crsaid end "), cutAt(script, "crsaid start "))

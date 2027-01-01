@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/google/uuid"
@@ -35,12 +37,17 @@ func (s *runSteers) openHeard(turnID string, asked *sandbox.AskedRun, told *runn
 // which delivers the carry-on and delivers it again at each backstop until the holder
 // claims it ([Engine.answerWaits]). So once the write lands the message is the run's,
 // whatever the delivery does next, and the run's wait comes off the meet's record.
-// HeardBefore wakes the watch too: the delivery may be the step that was lost.
+// HeardBefore wakes the watch too: the delivery may be the step that was lost. So does a
+// write with no answer: it may have landed, and the watch goes by the record.
 func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.PendingRun,
 	h sandbox.Hearing) (sandbox.HeardOutcome, error) {
 
 	outcome, err := e.runSteers.store.HearInMeet(ctx, run.TurnID, h)
-	if err == nil && outcome != sandbox.HeardNotParked {
+	if err != nil {
+		e.watchWaits(ctx, handle)
+		return outcome, err
+	}
+	if outcome != sandbox.HeardNotParked {
 		e.watchWaits(ctx, handle)
 		if e.meets != nil {
 			// CARRIED ON, the run waits in the meet no longer: its place on
@@ -48,7 +55,7 @@ func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.Pend
 			e.unwaitRunInMeet(ctx, h.Meet, run, h.Launch)
 		}
 	}
-	return outcome, err
+	return outcome, nil
 }
 
 // goOnUnread carries run, just parked on a person's question, on in the meets a message
@@ -105,13 +112,15 @@ func (s *runSteers) unreadMeets(run sandbox.PendingRun) []uuid.UUID {
 // the run would start again for nothing, its answer in the meet unheard; nor twice for mail
 // no job of it takes ([carriedMail]). It answers the parked run that the mail waits behind,
 // if there is one: one carried on already too, by the router or a node that had the seat,
-// or the mail would start a turn beside it. ONE READER OF A SEAT AT A TIME, under its [seatRoute]'s lock.
+// or the mail would start a turn beside it. An error is a record that did not answer: the mail is
+// undecided, and is to be read again, since nobody reads what waits aside. ONE READER OF A SEAT AT A
+// TIME, under its [seatRoute]'s lock.
 func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sandbox.PendingRun,
-	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool) {
+	conversation string, evs []*events.Event, work map[string]runWork) (sandbox.PendingRun, bool, error) {
 
 	e.carriedMail.prune(handle, listed)
 	if !slices.ContainsFunc(listed, waitsInMeet) {
-		return sandbox.PendingRun{}, false
+		return sandbox.PendingRun{}, false, nil
 	}
 	// OVER THE WHOLE LISTING, so mail about another run's work is not read as a lead's
 	// word to the one parked here.
@@ -125,6 +134,17 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 	}
 	var carried []carry
 	var behind sandbox.PendingRun
+	var unread error
+	// behindOne has the mail wait behind run where the record says that it went on since it was listed.
+	behindOne := func(run sandbox.PendingRun) {
+		if behind.TurnID != "" {
+			return
+		}
+		went, err := e.wentOn(ctx, run)
+		if unread = errors.Join(unread, err); went {
+			behind = run
+		}
+	}
 	for _, run := range listed {
 		if !waitsInMeet(run) {
 			continue
@@ -158,8 +178,8 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 			}
 		case carries || mine && len(evs) == 0:
 			carried = append(carried, carry{run, ids})
-		case before && behind.TurnID == "" && e.carriedSince(ctx, run):
-			behind = run
+		case before:
+			behindOne(run)
 		}
 	}
 	for _, on := range carried {
@@ -167,8 +187,7 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 		outcome, err := e.hearInMeet(ctx, handle, run,
 			sandbox.Hearing{Launch: run.LaunchID, Meet: run.MeetWait.Meet})
 		if err != nil {
-			// UNDECIDED: the mail waits aside behind the parked run all the
-			// same, and the next delivery to it tries again.
+			unread = errors.Join(unread, err)
 			log.WarnContext(ctx, "seat_meet_mail_unheard", "seat", handle, "turn_id", run.TurnID,
 				"meet_id", run.MeetWait.Meet.String(), "error", err.Error(),
 				"detail", "the run parked in a meet was not carried on by the mail that came for it")
@@ -176,18 +195,27 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 		if err != nil || outcome == sandbox.HeardNotParked {
 			e.carriedMail.forget(run, on.ids) // It carried nothing on.
 		}
-		if outcome != sandbox.HeardNotParked && behind.TurnID == "" {
+		switch {
+		case err != nil:
+		case outcome == sandbox.HeardNotParked:
+			behindOne(run)
+		case behind.TurnID == "":
 			behind = run
 		}
 	}
-	return behind, behind.TurnID != ""
+	return behind, behind.TurnID != "", unread
 }
 
-// carriedSince reports whether run, which mail carried on before, was carried on since it was
-// listed, as its record says now.
-func (e *Engine) carriedSince(ctx context.Context, run sandbox.PendingRun) bool {
+// wentOn reports whether run, listed as it waited in a meet, has gone on since, as its record
+// says now: carried on, its next job open, or parked again after that one. What mail it is for
+// waits for it then as for any run, and is handed back as its job opens or ends.
+func (e *Engine) wentOn(ctx context.Context, run sandbox.PendingRun) (bool, error) {
 	now, found, err := e.runSteers.store.Get(ctx, run.TurnID)
-	return err == nil && found && now.LaunchID == run.LaunchID && waitsInMeet(now) && now.MeetWait.Over()
+	if err != nil {
+		return false, fmt.Errorf("engine: reading whether run %s went on: %w", run.TurnID, err)
+	}
+	return found && (slices.Contains(sandbox.Holding, now.Status) ||
+		waitsInMeet(now) && (now.MeetWait.Over() || now.LaunchID != run.LaunchID)), nil
 }
 
 // waitsInMeet reports whether run waits in a meet, parked there or its job ended and being

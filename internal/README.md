@@ -365,6 +365,8 @@
 | `vendortext` | The one form of the words a person follows at a vendor: plain words, the vendor's own UI names and menu paths, and each page linked on the words that name it. |
 | `outside` | Each integration's vendor roots (a host and the company's values) a path extends, and shortcuts: what setup steps link and Ask Crewlet offers as a vendor page card. |
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
+| `fleetlink` | A node's link to another one's broker through the address of its API: a WebSocket with TLS between the two nodes inside it, each of whose ends says what it has passed on. |
+| `nodetls` | What a node proves itself with to another of its company over TLS: a certificate made from each key in its file, trust in those the same keys made, and a pass that tells it from a stranger. |
 | `raftpeer` | How nats-server's raft groups count a member: the peer id, derived from the server's name. |
 | `stoppedwrites` | Tells which streams the embedded broker no longer writes, after a disk error it doesn't recover from without a restart. |
 | `brokerleave` | Decides, among the embedded broker's members, whether one of them can leave the cluster now. |
@@ -380,6 +382,7 @@
 | `fixedwait` | The gate that refuses a new fixed wait or elapsed-time reading in test code that no marker, bubble or inventory entry covers. |
 | `metaterm` | The gate that refuses a JetStream metadata request in non-test code that no term's helper or marker covers, so none waits the client's five-second request term. |
 | `clocktest` | Forges instants whose wall and monotonic clock readings have parted (a host that slept, a wall clock stepped), for tests of code that measures time across them. Imported only by tests |
+| `alloctest` | TEST-ONLY: what a call allocates by itself, read from a memory profile under the call's own frame, so nothing else that the process does meanwhile is in it. |
 | `solo` | Declares a test package must have the runner to itself; `solo/partition` computes `make test`'s and `make test-solo`'s halves and CI shards from the imports, and a roster guard fails both ways |
 | `solo/treegate` | Declares a test package a gate over the source tree, which `make test-gates` runs without the race detector |
 | `wordsgate` | Test-only: refuses a set printed in brackets or joined by hand in the module's text, and an em dash in person-facing text |

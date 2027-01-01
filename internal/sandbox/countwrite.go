@@ -35,9 +35,9 @@ type runWrites struct {
 
 	// lets says the latest write has the run hand its mail back though it keeps
 	// its keys ([letsMailGo]), inMeet that it parks in a meet
-	// ([PendingRun.MeetWait]), and relaunched that a landed one opened its
-	// turn's next job.
-	lets, inMeet, relaunched bool
+	// ([PendingRun.MeetWait]), finishes that its turn is over, and relaunched
+	// that a landed one opened its turn's next job.
+	lets, inMeet, finishes, relaunched bool
 }
 
 // countWrite is one write that moves a run between its seat's sets, from the
@@ -116,7 +116,8 @@ func (c *Coordinator) writingCountLocked(run PendingRun, from, to string) *count
 	if run.ConversationKey != "" {
 		writes.conversation = run.ConversationKey
 	}
-	writes.waits, writes.lets, writes.inMeet = keepsKeys(run, to), letsMailGo(run, to), run.MeetWait != nil
+	writes.waits, writes.lets = keepsKeys(run, to), letsMailGo(run, to)
+	writes.inMeet, writes.finishes = run.MeetWait != nil, to == StatusFinishing
 	// A MEET'S CLAIM BOUND TO THE RUN is the slot this write takes over,
 	// counted once (meetclaim.go).
 	if w.slot && w.handle != "" && !c.takeMeetClaimLocked(w.handle, w.turn) {
@@ -178,9 +179,10 @@ func (c *Coordinator) waitsAsReadLocked(run PendingRun) {
 	if writes == nil {
 		return // The seat was let go of meanwhile.
 	}
-	writes.waits, writes.inMeet = keepsKeys(run, run.Status), run.MeetWait != nil
+	writes.waits = keepsKeys(run, run.Status)
+	writes.inMeet, writes.finishes = run.MeetWait != nil, run.Status == StatusFinishing
 	if _, held := c.heldRuns[run.TurnID]; !held && writes.waits {
-		c.waitingRuns[run.TurnID] = heldRun{handle: writes.handle, inMeet: writes.inMeet,
+		c.waitingRuns[run.TurnID] = heldRun{handle: writes.handle, inMeet: writes.inMeet, finishing: writes.finishes,
 			conversations: conversationsOf(run.ConversationKey, writes.served)}
 	}
 }

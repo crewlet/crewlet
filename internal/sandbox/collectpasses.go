@@ -219,6 +219,8 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence F
 			if collection.Over == "" {
 				collection.Over, collection.Why = PassLost, "its box could not be read past their bound"
 			}
+		case errors.Is(err, ErrBoxHostSilent), errors.Is(err, ErrStoreSilent) && !c.hosts(run):
+			return run, fmt.Errorf("sandbox: collecting run %s's harness's passes: %w", run.TurnID, hostGraceWait{err})
 		case err != nil:
 			return run, fmt.Errorf("sandbox: collecting run %s's harness's passes: %w", run.TurnID, err)
 		}

@@ -283,6 +283,31 @@ func TestMailThatDoesNotDecodeIsReportedNotPassedOver(t *testing.T) {
 	}
 }
 
+// A PLACE PAST ALL A STREAM HOLDS IS OF THE STREAM IT WAS BEFORE A RESTORE, which counts from
+// lower again: the mail is read from its front, or the letters up to there would be read by nobody.
+//
+// Mutation: hold a read to the place whatever the stream's last sequence is.
+func TestAPlacePastTheStreamsEndReadsFromTheFront(t *testing.T) {
+	t.Parallel()
+	q := newQueue(t)
+	ctx, topic, group := t.Context(), seatInbox("restored"), seatGroup("restored")
+	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
+		t.Fatalf("EnsureSubscription: %v", err)
+	}
+	for n := range 2 {
+		if err := q.Publish(ctx, topic, ev(n+1)); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+	}
+	evs, at, err := q.BacklogFrom(ctx, topic, group, queue.MailPlace{Lane: 900, Own: 900}, 16)
+	if err != nil || !slices.Equal(probesOf(evs), []int{1, 2}) {
+		t.Fatalf("BacklogFrom a place past the end = %v, %v; want both letters", probesOf(evs), err)
+	}
+	if evs, _, err := q.BacklogFrom(ctx, topic, group, at, 16); err != nil || len(evs) != 0 {
+		t.Errorf("BacklogFrom the place it answered = %v, %v; want nothing more", probesOf(evs), err)
+	}
+}
+
 // probesOf is each event's probe number.
 func probesOf(evs []*events.Event) []int {
 	var out []int

@@ -396,6 +396,9 @@ test("a reply that replaces one shows the words it takes down", () => {
   expect(screen.queryByRole("img", { name: /^Rated / })).toBeNull();
 });
 
+/** What the card draws exactly (`ExactText.tsx`): each request, and words with a sign that nobody sees. */
+const exactly = () => [...document.querySelectorAll(".exact-text")].map((text) => text.textContent);
+
 /** A call of an installed module's tool: what the agent said, and the request it comes to. */
 function refund(extra: Partial<GrowthCard> = {}): GrowthCard {
   return {
@@ -460,13 +463,78 @@ test("a module's call is read whole: whose app it is, what the agent said, and t
   ]);
   expect(screen.getByText(/\*\*twice\*\*/).textContent).toBe("Sorry,\n**twice**");
   fireEvent.click(screen.getByText("The whole request"));
-  const request = screen.getByText(/^POST https:/).textContent;
-  expect(request).toBe(
+  expect(exactly()).toEqual([
     'POST https://desk.example.com/api/tickets/T-12/refunds\nX-Region: eu\n\n{"note":"Sorry"}',
-  );
+  ]);
   expect(
     screen.getByText("Sent in the agent's own name, with a credential that isn't shown."),
   ).toBeTruthy();
+});
+
+// ALLOW ONCE SENDS EVERY SIGN OF IT, so words that hold one nobody sees have all of them
+// beneath, and a request is drawn so as it is (`ExactText.tsx`). Mutation: draw a value, a
+// text, the words that it replaces or the request as they come, and a place has no mark.
+test("what is allowed is drawn exactly wherever it holds a sign that nobody sees", () => {
+  const held = (words: string) => `${words}\u{200b}!`;
+  const change = { field: "note", label: "Note", money: false };
+  const act = {
+    target: "",
+    summary: "",
+    danger: false,
+    text_limit: 0,
+    target_rating: 0,
+    changes: [],
+  };
+  const exact = (acts: GrowthCard["acts"], extra: Partial<GrowthCard> = {}) => {
+    draw(refund({ reason: "", sends: [], acts, ...extra }));
+    const drawn = exactly();
+    expect(document.querySelectorAll("[data-says='\\\\u200b']")).toHaveLength(drawn.length);
+    cleanup();
+    return drawn;
+  };
+  const module = {
+    ...act,
+    target: held("Ticket"),
+    summary: "answer it",
+    text: held("Done"),
+    changes: [{ ...change, before: held("old"), after: held("new") }],
+  };
+  const file = {
+    label: "Icon",
+    type: "image/png",
+    size: 9,
+    sha256: "ab".repeat(32),
+    artifact: "a-1",
+    path: held("icon"),
+    version: 1,
+  };
+  expect(exact([module], { reason: held("Asked"), files: [file] })).toEqual([
+    held("Ticket").concat(": answer it"),
+    held("old"),
+    held("new"),
+    held("Done"),
+    held("icon"),
+    held("Asked"),
+  ]);
+  // A POST, A LIVE EDIT AND THE REQUEST, as the engine's own cards have them.
+  const reply = {
+    ...act,
+    text: held("Thanks"),
+    changes: [{ ...change, before: held("Hi"), after: "" }],
+  };
+  expect(exact([reply], { does: "", act: "public_post" })).toEqual([held("Hi"), held("Thanks")]);
+  const edit = {
+    ...act,
+    target: held("Page"),
+    changes: [{ ...change, before: "", after: held("x") }],
+  };
+  expect(exact([edit], { does: "", act: "spend" })).toEqual([held("Page"), held("x")]);
+  const [sent] = refund().sends;
+  expect(exact([act], { sends: [{ ...sent!, header: {}, body: held("{}") }] })).toEqual([
+    `POST ${sent!.address}\n\n${held("{}")}`,
+  ]);
+  // WHAT HOLDS NONE IS DRAWN ONCE, a picture among its words included.
+  expect(exact([{ ...act, text: "Thanks ❤\u{fe0f}\u{a0}!" }])).toEqual([]);
 });
 
 /** What a module's program plans: two changes, one of which answers somebody. */
@@ -596,10 +664,8 @@ test("a module's call says in whose name each of its requests goes", () => {
     }),
   );
   fireEvent.click(screen.getByText("All 3 requests"));
-  expect(screen.getByText(/^POST https:/).textContent).toBe(
-    "POST https://desk.example.com/api/tickets/T-12/refunds",
-  );
-  expect(screen.getByText(/^DELETE https:/)).toBeTruthy();
+  expect(exactly()).toContain("POST https://desk.example.com/api/tickets/T-12/refunds");
+  expect(exactly()).toContainEqual(expect.stringMatching(/^DELETE https:/));
   expect(
     screen.getByText("Sent in the company's name, with a credential that isn't shown."),
   ).toBeTruthy();
@@ -627,7 +693,7 @@ test("a request that would undo the others says so, and each keeps the name of t
     }),
   );
   fireEvent.click(screen.getByText("All 2 requests"));
-  expect(screen.getByText(/^PUT https:/).textContent).toContain("/drafts/{draft.id}");
+  expect(exactly()[0]).toMatch(/^PUT https:.*\/drafts\/{draft\.id}/);
   const undoes = screen.getAllByText(/Not part of the change: it throws away what was begun/);
   expect(undoes).toHaveLength(1);
   expect(undoes[0]!.textContent).toContain("Sent in the agent's own name");

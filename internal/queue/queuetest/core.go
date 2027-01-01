@@ -1222,6 +1222,9 @@ func endErr(_ queue.MailEnd, err error) error { return err }
 // mailErr is second for a read of a mailbox.
 func mailErr(_ []*events.Event, err error) error { return err }
 
+// pageErr is second for a read of a mailbox from a place on.
+func pageErr(_ []*events.Event, _ queue.MailPlace, err error) error { return err }
+
 // waitingErr is second for the count of a mailbox's mail.
 func waitingErr(_ queue.Waiting, err error) error { return err }
 
@@ -1293,6 +1296,7 @@ func lifecycleVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbRe
 		{"MissingSubscriptions", listErr(q.MissingSubscriptions(ctx, []queue.Subscription{{Topic: topic, Group: "g"}}))},
 		{"ListMail", topicsErr(q.ListMail(ctx, ns+".>"))},
 		{"Backlog", mailErr(q.Backlog(ctx, topic, "g", backlogRead))},
+		{"BacklogFrom", pageErr(q.BacklogFrom(ctx, topic, "g", queue.MailPlace{}, backlogRead))},
 		{"Waiting", waitingErr(q.Waiting(ctx, topic, "g"))},
 		{"SubscribeStream", streamErr},
 		{"Hear", hearErr},

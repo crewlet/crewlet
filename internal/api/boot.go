@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/artifactserve"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleetlink"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -62,7 +63,8 @@ type BootHealth struct {
 // [ReasonStarting] throughout, and every route the node will serve answers 503
 // [httpjson.CodeStarting] with a Retry-After, so a caller can tell a node about
 // to serve from one that is not there. Nothing asks for a credential, since
-// nothing is served. The artifact origin ([ArtifactsListener]) answers as the
+// nothing is served but the company's other nodes, which prove themselves
+// ([Boot.TakesLinks]). The artifact origin ([ArtifactsListener]) answers as the
 // origin does, an empty refusal under its own headers ([artifactserve.Starting]).
 // On an ingress node a route waits inside the CORS layer the full surface uses
 // (why [App.drainGate] sits inside it too), so an allowed dashboard origin reads
@@ -73,6 +75,9 @@ type Boot struct {
 	node      string
 	recovered atomic.Bool
 	stopping  atomic.Bool
+	// links takes other nodes' links, nil until this one's broker runs ([Boot.TakesLinks]).
+	links   atomic.Pointer[fleetlink.Server]
+	clients *auth.Clients
 	// standIn is what it knows of the engine it stands in for, nil on a node that starts one
 	// ([Boot.down]).
 	standIn   *standIn
@@ -95,7 +100,7 @@ func newBoot(bootstrap *config.Bootstrap, nodeID string, in *standIn) (*Boot, er
 	case strings.TrimSpace(nodeID) == "":
 		return nil, errors.New("api: the boot surface needs the node id its answers name")
 	}
-	b := &Boot{node: nodeID, standIn: in}
+	b := &Boot{node: nodeID, clients: auth.NewClients(bootstrap), standIn: in}
 	profile := bootstrap.Profile(nodeID)
 	ingress, public := profile.RunsIngress(), bootstrap.API.Public.Enabled()
 	// THE BROWSER POSTURE the node will answer in: the full surface's CORS
@@ -119,6 +124,7 @@ func newBoot(bootstrap *config.Bootstrap, nodeID string, in *standIn) (*Boot, er
 	switch {
 	case ingress:
 		mux.HandleFunc("/", refusing(in != nil))
+		mux.HandleFunc("GET "+fleetlink.Path, b.serveFleetLink)
 		if in != nil {
 			b.mountOrders(mux)
 		}
@@ -190,6 +196,22 @@ func (b *Boot) retryAfter() time.Duration {
 // Recovered records that the engine has recovered what this node holds itself,
 // which turns /health from 503 to 200. See [PhasePreparing].
 func (b *Boot) Recovered() { b.recovered.Store(true) }
+
+// TakesLinks hands b what takes the links that other nodes ask this one's broker for, as soon
+// as that runs. A node's restart then parts the others from the fleet for as long as its broker
+// is away, as on a leaf port, and not until it has its copy of the estate again.
+func (b *Boot) TakesLinks(links *fleetlink.Server) { b.links.Store(links) }
+
+// serveFleetLink takes another node's link, or refuses it as every route while there is no broker to
+// hand it to, or none for long.
+func (b *Boot) serveFleetLink(w http.ResponseWriter, r *http.Request) {
+	links := b.links.Load()
+	if links == nil || b.stopping.Load() {
+		b.refuse(w, r, false)
+		return
+	}
+	links.Take(w, r, b.clients.Of(r))
+}
 
 // Stopping records that the node has begun to stop before it served, which
 // turns every answer into a drain's.

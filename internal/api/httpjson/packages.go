@@ -15,7 +15,7 @@ import "sync"
 // cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit holds init to a budget.
 var goPackages = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{
-		"accessdomain": true, "activityline": true, "accessreview": true, "adr": true, "alarmwake": true,
+		"accessdomain": true, "activityline": true, "accessreview": true, "adr": true, "alarmwake": true, "alloctest": true,
 		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "knowledgeapi": true, "publish": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "keyring": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
 		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true, "asks": true, "storeindex": true,
 		"artifactrender": true, "artifactsapi": true, "artifactsdomain": true, "artifactserve": true,
@@ -36,7 +36,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"docindex": true, "doclet": true, "door": true, "devtoolsgate": true, "docsgate": true, "e2e": true, "email": true, "emaildomain": true, "emailapi": true, "emailwake": true,
 		"engine": true, "enginedocs": true, "engineparent": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
 		"eventfan": true, "eventfantest": true, "events": true, "execstate": true,
-		"externaltest": true, "fixedwait": true, "fleet": true, "fleetkeys": true, "fleetsecrets": true, "fleettime": true, "flock": true,
+		"externaltest": true, "fixedwait": true, "fleet": true, "fleetkeys": true, "fleetlink": true, "fleetsecrets": true, "fleettime": true, "flock": true,
 		"foldername": true, "gitproc": true, "gitref": true, "gittest": true, "growth": true, "holderask": true, "home": true, "homecache": true, "homesettings": true, "host": true, "hostbox": true, "hostreach": true,
 		"heldtest": true, "helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,
 		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issuercheck": true, "issuereport": true, "jobsupervisor": true,
@@ -50,7 +50,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"llmapi": true, "mcp": true, "mcpapi": true, "mcpbridge": true, "mcphttp": true, "mcpreview": true, "meet": true, "memobj": true, "nodememory": true, "nodebudget": true, "nodeshape": true, "modelcatalog": true, "modelnote": true, "module": true, "move": true,
 		"ask": true, "asktest": true, "atlasread": true, "call": true, "connection": true, "moduletest": true,
 		"memory": true, "mergepatch": true, "metaterm": true, "metrics": true, "mirror": true,
-		"named": true, "native": true, "nativelib": true, "natsobj": true, "node": true, "nodelog": true, "nodestart": true, "notify": true, "notifytest": true,
+		"named": true, "native": true, "nativelib": true, "natsobj": true, "node": true, "nodelog": true, "nodestart": true, "nodetls": true, "notify": true, "notifytest": true,
 		"oauth": true, "objstore": true,
 		"objstoretest": true, "observe": true, "oidc": true, "oidctest": true, "operator": true,
 		"objectives": true, "query": true,

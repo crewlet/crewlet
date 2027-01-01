@@ -17,6 +17,7 @@ import (
 	"testing/iotest"
 	"unsafe"
 
+	"github.com/crewlet/crewlet/internal/alloctest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -1316,7 +1317,7 @@ func TestAResetReaderReadsAsAFreshOne(t *testing.T) {
 	}
 
 	// A THOUSAND MEMBERS, ONE READER: the fewest bytes of five walks, each its
-	// own allocations ([ownAllocations]), held below an eighth of what a fresh
+	// own allocations ([alloctest.Of]), held below an eighth of what a fresh
 	// reader's buffers take, the fewest of three makings.
 	member := ctThread(brief)
 	r := newThreadReader(strings.NewReader(""), 0)
@@ -1334,13 +1335,13 @@ func TestAResetReaderReadsAsAFreshOne(t *testing.T) {
 	walk()
 	each := uint64(math.MaxUint64)
 	for range 5 {
-		_, bytes := ownAllocations(walk)
+		_, bytes := alloctest.Of(walk)
 		each = min(each, bytes/members)
 	}
 	buffers := uint64(math.MaxUint64)
 	for range 3 {
 		var fresh *threadReader
-		_, bytes := ownAllocations(func() { fresh = newThreadReader(strings.NewReader(member), threadPlainMax) })
+		_, bytes := alloctest.Of(func() { fresh = newThreadReader(strings.NewReader(member), threadPlainMax) })
 		runtime.KeepAlive(fresh)
 		buffers = min(buffers, bytes)
 	}
@@ -1544,7 +1545,7 @@ func scanRead(ctx context.Context, parts []scanPart) (threadLine, error) {
 
 // scanAllocated is the fewest bytes a reading in one pass allocates from its
 // Next to its return reading the line parts make, of runs readings, and what
-// the last answered: its own allocations ([ownAllocations]), never another
+// the last answered: its own allocations ([alloctest.Of]), never another
 // goroutine's. Each is a fresh reader's, warmed first on the line warm makes,
 // so neither its buffers nor its scratch growing to a first line count, and
 // what one reading keeps across lines counts in every reading.
@@ -1560,7 +1561,7 @@ func scanAllocated(ctx context.Context, warm, parts []scanPart, runs int) (uint6
 			return 0, threadLine{}, fmt.Errorf("the line it was warmed on: %w", err)
 		}
 		r.Reset(&scanGenerated{parts: parts}, threadPlainMax, threadLinesMax)
-		_, bytes := ownAllocations(func() { line, err = r.Next(ctx) })
+		_, bytes := alloctest.Of(func() { line, err = r.Next(ctx) })
 		fewest = min(fewest, bytes)
 	}
 	return fewest, line, err

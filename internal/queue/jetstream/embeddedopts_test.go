@@ -253,9 +253,10 @@ func TestAFleetListenerWithNoKeysIsRefused(t *testing.T) {
 			StoreDir: t.TempDir()},
 		"a member naming peers": {ServerName: "a", ClusterName: "c",
 			ClusterURLs: []string{"nats://127.0.0.1:6223"}, StoreDir: t.TempDir()},
-		"a member with a leaf port": {ServerName: "a", LeafPort: 7422, StoreDir: t.TempDir()},
-		"a member on any leaf port": {ServerName: "a", LeafPort: AnyPort, StoreDir: t.TempDir()},
-		"a leaf":                    {ServerName: "leaf", LeafURLs: []string{"nats-leaf://127.0.0.1:7422"}},
+		"a member with a leaf port":               {ServerName: "a", LeafPort: 7422, StoreDir: t.TempDir()},
+		"a member on any leaf port":               {ServerName: "a", LeafPort: AnyPort, StoreDir: t.TempDir()},
+		"a member that takes leaves over its API": {ServerName: "a", LeavesOverAPI: true, StoreDir: t.TempDir()},
+		"a leaf": {ServerName: "leaf", LeafURLs: []string{"nats-leaf://127.0.0.1:7422"}},
 	} {
 		_, scratch, err := embeddedOptions(cfg, authFor(t, cfg))
 		removeScratch(scratch)
