@@ -72,6 +72,11 @@ export function ExactArguments({ args }: { args: unknown }) {
   );
 }
 
+/** The `fence` of `renderMarkdown` for words whose fences are what somebody approves. */
+export function exactFence(text: string, _lang: string, key: string): ReactNode {
+  return <ExactText key={key} text={text} />;
+}
+
 function marked(part: string): ReactNode[] {
   return piecesOf(part).map(({ kind, text }, i) => {
     switch (kind) {

@@ -1500,10 +1500,17 @@ A tab that was read by somebody (`lib/reader.ts`) and lands here with no session
   **Change** opens every option as a choice with its detail line and the
   recommended one tagged (the kit's `ChoiceList`), plus **Something else**, whose field (the kit's
   `Composer`, up to 2,000 characters, Enter to send and Shift+Enter for a new line) sends a reply
-  instead of a choice; **Submit** sends what is chosen. While the options are
+  instead of a choice; **Send** sends what is chosen. While the options are
   open the recommendation line is hidden, and only one ask's options are open
   at a time. An ask with no recommendation offers **Answer** in place of
-  Accept and Change. A choice is `comment_on_work_item{answers, choice}` and a
+  Accept and Change. THE OPTION THAT APPROVES ONE EXACT THING, such as a command
+  for a server (the row's `act`, ADR-0125), is sent from under the whole
+  question: its buttons read **Review and accept** and **Review and send**, and
+  open a dialog (`AskReview`) with everything the question says, what it quotes
+  [drawn exactly](#what-a-person-approves-is-drawn-exactly), and the option's
+  own button at its foot. A row whose words the list left out
+  (`body_not_included`) is opened in the Inbox instead. Every other answer goes
+  at once. A choice is `comment_on_work_item{answers, choice}` and a
   reply `{answers, body}`; the engine wakes the asker with either. An answered
   ask stays as one line, "Answered Hold release (Recommended)", "Answered Ship
   anyway" or "Answered “the reply”", until the card is drawn afresh; there is
@@ -1671,7 +1678,7 @@ An excerpt the engine COMPOSED names its author by name as the head does ("maya-
 **A comment on an artifact is a row and a card of the same parts.** Its row reads "Maya Ops commented on Q3 plan" (or resolved, or reopened), the artifact drawn as a task's key is (its kind's glyph and title), the remark beneath as plain words, never markup. Its card names the artifact, linked the same way, and why it reached the reader ("On your artifact", "Mentioned you", "In a thread you're in", "For your work item"), quotes the remark, and from the list's card the text the commenter selected, whether the thread is open or resolved and by whom, and how many remarks it holds. **Open the thread** goes to `#/artifacts/<id>?panel=comments&thread=<thread>`. Marks go through `artifact_mark_inbox`, every reader's, since commenting is a relation and no app; **Mark all read** sends one mark per domain the page read, each through the newest of that domain's notices on it.
 
 **An ask is answered in one press, through the one write every surface uses.**
-- The pane draws `AnswerAsk` in its `buttons` layout: each option SENDS that choice (`comment_on_work_item{item, answers, choice}`), the recommended one first and filled, all through ONE write so a second choice cannot be sent while the first is in flight.
+- The pane draws `AnswerAsk` in its `buttons` layout: each option SENDS that choice (`comment_on_work_item{item, answers, choice}`), the recommended one first and filled, all through ONE write so a second choice cannot be sent while the first is in flight. The option that approves one exact thing goes with one press too, since the pane draws the whole question above it, what it quotes [exactly](#what-a-person-approves-is-drawn-exactly); where it draws anything else there (`shown` in `AnswerAsk`), the press opens the question first, as a row's does.
 - **Something else** opens the field in their place and sends the answer in words (`{item, answers, body}`); an ask with no options is answered in that field from the start. The field is worded as an answer ("Answer CTO"), never an instruction to the asker.
 - Where the ask promised a channel (`decision.inform`) the line under the answer says "Your answer is also posted to #channel" (the engine holds the asker to it, `ExternalNotification.owes`); otherwise no such line.
 - A parked executor's pane is drawn as a question is (ADR-0068): its one-sentence question heads it with inline references placed, its context as Markdown, its recommendation with reasoning and cited evidence, its options as buttons (recommended first and filled) with "Something else" to answer in words; an open question is answered in its field. **Several questions at once are one form** in the buttons' place (`components/AnswerQuestions.tsx`): each headed by its number and its question, its options a list to choose from, or boxes to tick where it takes several, ending in "Something else" and its field. Nothing is chosen for the reader, what the agent recommends is marked, a question with no answer is named under them and holds nothing back, and one **Send answers** sends them all; once sent, each question reads back with what it was given. It says how long the box is still held and answers by its turn (`answer_executor`). A question from an older build (one free-text block) draws its first sentence as the heading and the rest as Markdown; nothing is quoted verbatim.
@@ -2380,7 +2387,7 @@ Nothing on screen moves until the engine has answered. Each answer is one of fou
 | Add to my priorities · Remove from my priorities | A task's More, its peek and every row's menu | `set_priorities{items, if_match}`: your stored list with the task appended or removed, conditional on the record's version |
 | Link an atlas entry · remove one | A work item's rail, Atlas entries | `update_work_item{item, linked_entries}`, a delta of entry ids; adding takes Atlas as well as Worklet |
 | An option · Something else and Send answer · Send answers | A parked executor in the Inbox's pane, and its Answer dialog | `answer_executor{turn_id, launch_id, choice}` / `answer_executor{turn_id, launch_id, answer}` / `answer_executor{turn_id, launch_id, answers}` |
-| Accept · Change and Submit · Something else · Answer | A question in My work's Asked of me, and Home's "Needs your decision" | `comment_on_work_item{item, answers, choice}` / `{item, answers, body}` |
+| Accept · Change and Send · Something else · Answer, and Review and accept or send where the option approves one exact thing | A question in My work's Asked of me, Home's "Needs your decision", and a task's activity | `comment_on_work_item{item, answers, choice}` / `{item, answers, body}` |
 | Drag a row · `Alt` + ↑/↓ | My work's Priorities reading (your own queue, or one in your line) | `set_priorities{handle, items, if_match}`: the whole stored list with the one row moved, conditional on the record's version |
 | Publish · Save as draft | The composer (`#/doclet/new`) | `write_page{title, body, container, parent?, labels?, status}`: draft and published are one write with the status set |
 | Create › Folder | A space's outline, at the end of an open level | `write_page{title, body: "", container, parent?}`: a page with an empty body is a folder |

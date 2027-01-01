@@ -252,10 +252,12 @@ in one row that says how many.
 
 **Run it once** is an SSH approval: only an administrator or a person
 `integrations.ssh.approvers` or an `ssh_operate` rule's `escalate_to` names may
-choose it, signed in again within the step-up window. In the turn that answer
-starts, the agent's `ssh_operate` call matching the act byte for byte runs once
-without a second prompt; any difference is asked again, and the audit records
-the command as approved by that person through that decision.
+choose it, signed in again within the step-up window. The dashboard sends it
+from under the whole question, which **Review and accept** opens where a list
+or a thread shows less. In the turn that answer starts, the agent's
+`ssh_operate` call matching the act byte for byte runs once without a second
+prompt; any difference is asked again, and the audit records the command as
+approved by that person through that decision.
 
 ## Checks a rule requires
 

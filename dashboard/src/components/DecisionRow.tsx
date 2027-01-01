@@ -545,6 +545,8 @@ function AskGroup({
                   asker={asker.name}
                   askedBy={ask.asked_by}
                   question={decision?.question}
+                  act={ask.act}
+                  body={ask.body}
                   options={decision?.options ?? []}
                   recommended={decision?.recommended}
                   open={open}
