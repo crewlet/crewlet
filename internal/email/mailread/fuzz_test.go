@@ -133,11 +133,15 @@ func FuzzExcel(f *testing.F) {
 }
 
 func FuzzSlides(f *testing.F) {
-	f.Add(shape(`<a:xfrm><a:off x="-900" y="9"/><a:ext cx="9" cy="9"/></a:xfrm>`, `sz="100"><a:hlinkClick r:id="rId2"/>`, "a"))
-	f.Add(`<p:sp hidden="1"><a:p><a:fld type="x"><a:t>a</a:t></a:fld><a:br/></a:p></p:sp><a:tbl><a:tr><a:tc><a:p/></a:tc></a:tr></a:tbl><p:pic><p:cNvPr descr="b"/></p:pic>`)
-	f.Fuzz(func(t *testing.T, shapes string) {
+	f.Add(shape(`<a:xfrm><a:off x="-900" y="9"/><a:ext cx="9" cy="9"/></a:xfrm>`, `sz="100"><a:hlinkClick r:id="rId2"/>`, "a"), "", "", "")
+	f.Add(`<p:sp hidden="1"><a:p><a:fld type="x"><a:t>a</a:t></a:fld><a:br/></a:p></p:sp><a:tbl><a:tr><a:tc><a:p/></a:tc></a:tr></a:tbl><p:pic><p:cNvPr descr="b"/></p:pic>`, "", "", "")
+	held := box(`<p:ph type="title" idx="3"/>`, at(1, 1, 4, 2)+inks("bg2"), lists("a:lstStyle", 2, inks("tx1"))+`<a:p><a:pPr lvl="1"><a:defRPr/></a:pPr><a:r><a:rPr><a:ln>`+inks("accent1")+`</a:ln></a:rPr><a:t>a</a:t></a:r></a:p>`)
+	turned := `<p:grpSp><p:grpSpPr>` + strings.Replace(at(0, 0, 9, 9), `<a:xfrm>`, `<a:xfrm rot="60000">`, 1) + `</p:grpSpPr>` + strings.Replace(held, `<p:sp>`, `<p:sp useBgFill="1">`, 1) + `</p:grpSp>`
+	f.Add(held+turned, turned+held, held+usualNames+`<p:txStyles>`+lists("p:titleStyle", 1, inks("tx1"))+`</p:txStyles>`, usualTheme)
+	f.Add(held, `<p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:clrMapOvr>`+strings.Replace(darkNames, "p:clrMap", "a:overrideClrMapping", 1)+`</p:clrMapOvr>`, ground(inks("accent2")), usualTheme)
+	f.Fuzz(func(t *testing.T, shapes, layout, master, theme string) {
 		const first = "the first words"
-		fileHolds(t, "a.pptx", slidesOf(t, slide(shape("", "", first)+shapes), nil), first)
+		fileHolds(t, "a.pptx", deck{shapes: shape("", "", first) + shapes, layout: layout, master: master, theme: theme}.file(t), first)
 	})
 }
 
