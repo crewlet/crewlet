@@ -949,6 +949,10 @@ var hiding = []struct {
 		`<select>SECRET</select>`, `<select><option>SECRET</select>`,
 	},
 	{
+		"a text beside them in a group", mailread.SignNotShown,
+		`<select><optgroup label=words>SECRET<option>words</select>`, `<select><optgroup label=SECRET>words<option>words</select>`,
+	},
+	{
 		"a choice with another label", mailread.SignNotShown,
 		`<select><option label=words>SECRET</select>`, `<select><option label=SECRET>words</select>`,
 	},
