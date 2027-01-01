@@ -64,7 +64,7 @@ func StoodSince(was, now coord.StoodIn, live time.Time) coord.StoodIn {
 
 // furthestStood is which of a and b, two words of one node in no known order, is the furthest that it ever read, on the log created
 // at live: the one that the other gives way to ([StoodSince]). NUMBERS OF TWO LOGS AREN'T COMPARED. Where neither gives way, one
-// is of an earlier log, and that one it is, also over a place on the log as it is now: the node never decided to go on without it.
+// is of an earlier log, and that one it is, also over a place on the log as it is now: nothing here shows that it was given up.
 // On one log each gives way to the other only where both were stored in one instant, and the higher sequence is the later there.
 func furthestStood(a, b coord.StoodIn, live time.Time) coord.StoodIn {
 	one, other := StoodSince(a, b, live), StoodSince(b, a, live)
