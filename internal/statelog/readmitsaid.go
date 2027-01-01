@@ -97,7 +97,7 @@ func (in ReanchorInputs) readmitVerb(nodes ...string) (verb string, can bool) {
 		verb += ", with `-force` for " + words.And(forced)
 	}
 	if len(left) < len(nodes) {
-		verb += "; only " + words.And(left) + " can be"
+		verb += "; only " + words.And(left) + " can be, and for any other the command says why not"
 	}
 	return verb, true
 }

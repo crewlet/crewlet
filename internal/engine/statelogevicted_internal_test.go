@@ -137,7 +137,7 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 		return errors.Is(running.runner.Stopped(), statelog.ErrGenerationPassed)
 	})
 	refusal := running.runner.StreamIdentity()
-	for _, says := range []string{"adopts a snapshot", "evicts that peer"} {
+	for _, says := range []string{"adopts a snapshot", "If none comes, ask `crewlet retention reanchor -stream " + spec.Name + "` here"} {
 		if refusal == nil || !strings.Contains(refusal.Error(), says) {
 			t.Fatalf("before the eviction the refusal is %v, want it to say %q", refusal, says)
 		}

@@ -108,7 +108,7 @@ func (in ReanchorInputs) forcedPast(which ReanchorCase, opens, whole bool) bool 
 const noneFollows = "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else"
 
 // flagAlone is what is said where the force flag takes an evicted node's rows on, which asks nobody.
-const flagAlone = "If no node that counts is left for that, re-run with the force flag"
+const flagAlone = "If no node that counts is left to help it, re-run with the force flag"
 
 // aloneThere is what is left to do about this node's eviction where no node that counts is left to readmit it, on a log that begins
 // at first: the force flag where that takes it past, and else a new node, where the log still has its beginning.
