@@ -316,7 +316,9 @@ func places(copies map[string]streamCopy, from, to map[string]raftLog) {
 	for stream, c := range copies {
 		c.place = between(from[c.group], to[c.group])
 		if from, to := from[c.group], to[c.group]; from.runs() && to.runs() {
-			c.least, c.most = from.Applied, to.Committed
+			if c.least, c.most = from.Applied, to.Committed; from.PTerm == to.PTerm {
+				c.ends = to.PTerm
+			}
 		}
 		copies[stream] = c
 	}

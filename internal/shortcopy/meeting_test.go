@@ -21,7 +21,9 @@ func TestAMailboxReadEmptyMakesNoShortCopyWhole(t *testing.T) {
 	r.runs[c.member] = run{crashed: true, began: began}
 	letters := uint64(990)
 	for d := time.Duration(0); d <= settledFor; d += closeEvery {
-		stands := func(entry uint64) func(*streamCopy) { return func(c *streamCopy) { c.place = place{1, entry} } }
+		stands := func(entry uint64) func(*streamCopy) {
+			return func(c *streamCopy) { c.place, c.least, c.most = place{1, entry}, entry, entry }
+		}
 		r.before = copies(with(mail("a", letters), stands(5000-letters)), false)
 		theirs := with(mail("c", letters-8+10), stands(5000-letters-10))
 		letters--
@@ -41,9 +43,9 @@ func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(c *streamCopy){
 		"they meet":                 func(*streamCopy) {},
-		"at work":                   func(c *streamCopy) { c.place = place{} },
-		"an entry behind":           func(c *streamCopy) { c.place.index-- },
-		"the entry of another term": func(c *streamCopy) { c.place.term++ },
+		"at work":                   func(c *streamCopy) { *c = atWork(*c) },
+		"an entry behind":           func(c *streamCopy) { c.place.index, c.least, c.most = c.place.index-1, c.least-1, c.most-1 },
+		"the entry of another term": func(c *streamCopy) { c.place.term, c.ends = c.place.term+1, c.ends+1 },
 		"another reader":            func(c *streamCopy) { c.readers = "r and one more" },
 		"nobody told who reads it":  func(c *streamCopy) { c.readers = "" },
 		"a letter more":             func(c *streamCopy) { c.msgs++ },
@@ -75,7 +77,8 @@ func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
 // A COPY HOLDS AT LEAST WHAT WAS APPLIED BEFORE THE COUNT, and nothing that was confirmed only after it: the other way round what came
 // in between would show as lacking.
 //
-// Mutation: take the least from the log after the count, or the most from the one before it; or either from the wrong number.
+// Mutation: take the least from the log after the count, or the most from the one before it; or either from the wrong number; or say
+// nothing of the term that its log ends in, or the last one where that changed meanwhile.
 func TestACountLiesBetweenTheTwoWordsOfItsLog(t *testing.T) {
 	t.Parallel()
 	from := raftLog{State: server.Follower.String(), PTerm: 3, PIndex: 72, Committed: 71, Applied: 70}
@@ -85,6 +88,13 @@ func TestACountLiesBetweenTheTwoWordsOfItsLog(t *testing.T) {
 	places(all, map[string]raftLog{group: from}, map[string]raftLog{group: to})
 	if got := all["S"]; got.least != 70 || got.most != 81 {
 		t.Errorf("it holds all up to %d and nothing past %d, want 70 and 81", got.least, got.most)
+	}
+	for now, want := range map[uint64]uint64{3: 3, 4: 0} {
+		to.PTerm, all = now, copies(with(mail("a", 990), func(c *streamCopy) { c.ends = 0 }), false)
+		places(all, map[string]raftLog{group: from}, map[string]raftLog{group: to})
+		if got := all["S"].ends; got != want {
+			t.Errorf("where its log ends in term 3 before the count and in %d after it, it is said to end in %d, want %d", now, got, want)
+		}
 	}
 }
 

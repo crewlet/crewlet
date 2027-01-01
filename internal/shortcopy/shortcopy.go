@@ -61,16 +61,16 @@
 // # What proves a mailbox's copy whole
 //
 // NEVER ITS COUNT ALONE: while a mailbox is read empty, a short one behind on the drops holds
-// as many as a whole one. But a drop is an entry of the raft log, as a write is. So a copy in
+// as many as a whole one. But a drop is an entry of the raft log, as a write is. A copy in
 // doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one entry
-// under the same consumers, and alike. TWICE, half a minute apart. The other may not be in
-// doubt. After a power cut all are, and one is whole that met EVERY other
+// under the same consumers, and alike, or lacking none by the log ([streamCopy.lacks]).
+// TWICE, half a minute apart. The other may not be in doubt. After a power cut all are, and one is whole that met EVERY other
 // ([record.metEvery]): two that lost different letters can be alike. What was found short
 // stays so until such a proof, or until nobody holds a letter of that time
 // ([record.outlived]): where one of those is never read, a wrong find on every copy stands.
 // FEWER LETTERS AT ONE ENTRY PROVE NO LOSS: just after a crash a member may hold some that
-// nobody waits for. A crash that costs exactly as many as it leaves of those goes unnoticed
-// until all before are read and the server drops them. Where a power cut costs one copy most,
+// nobody waits for. A crash that costs as many as it leaves of those shows once all
+// before are read. Where a power cut costs one copy most,
 // two that lost other blocks of one size refill it and count as whole: its old blocks may
 // hold what they lack.
 //
@@ -434,6 +434,9 @@ type streamCopy struct {
 	// least is an entry of the log up to which all is in the copy, as its server said before it counted, and most one past which
 	// nothing is, as it said after; 0 is not known.
 	least, most uint64
+	// ends is the term of the last entry of its log, before it was counted and after; 0 is not known. Two logs that end in one term are the
+	// same up to the end of the shorter ([place]), while after a power cut one number may stand for two entries.
+	ends uint64
 }
 
 // counts is what c's server says of it, for a note.
@@ -533,6 +536,8 @@ type verdict struct {
 	readers      string
 	// more is whether the copy held more than the other did, at most looks of a closer one ([record.looksCloser]).
 	more bool
+	// by is what the log says that another member's copy of a mailbox lacks ([streamCopy.lacks]).
+	by span
 }
 
 // met is v of c beside other, counted earlier, with what that tells of a mailbox.
@@ -792,6 +797,8 @@ type record struct {
 	closer      map[versus]closeLook
 	rest        map[versus]time.Time
 	closerAsked map[peerID]question
+	// fewer is the loss that the askings of such looks showed last of another member's copy ([record.loses]).
+	fewer map[versus]fewer
 	// readers is who reads each stream by the last word of each member on that, this one's too, and counted what each
 	// one said last of the copies whose place it was asked for ([record.asksPlaces]).
 	readers map[peerID]readers
@@ -1025,7 +1032,7 @@ type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
 	return &record{waits: map[peerID]waiting{}, servers: map[peerID]heardOf{}, undecided: map[pair]undecidedLook{},
-		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, readers: map[peerID]readers{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
@@ -1237,6 +1244,14 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 	doubt := v.compared && r.inDoubt(of, c)
 	if doubt {
 		v.more = judge(fullest, c).missing > 0
+		if first, then := before, fullest; p.member != fullest.member {
+			if closer, asked := r.counted[fullest.member][p.stream]; asked { // The regular looks ask for no places.
+				first, then = closer, closer
+			}
+			if v.by = c.lacks(first, then); v.by.tells && v.by.most == 0 {
+				v.readers = c.readers
+			}
+		}
 		var over bool
 		if v, over = r.looksCloser(of, v, now); !over {
 			return
@@ -1401,6 +1416,7 @@ func (r *record) forget(own map[string]streamCopy) {
 	maps.DeleteFunc(r.proofs, func(p pair, _ map[peerID]proof) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return gone(of.stream) })
+	maps.DeleteFunc(r.fewer, func(of versus, _ fewer) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.untold, func(of versus, _ time.Time) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
 		members := own[p.stream].members

@@ -26,6 +26,7 @@ func (r *record) startedAnew(member peerID) {
 	delete(r.counted, member)
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return of.member == member || of.against == member })
 	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return of.member == member || of.against == member })
+	maps.DeleteFunc(r.fewer, func(of versus, _ fewer) bool { return of.member == member || of.against == member })
 	maps.DeleteFunc(r.shorter, func(p pair, _ difference) bool { return p.member == member }) // It takes on what it missed.
 	r.doubts(member, r.runs[member].crashed)
 }
