@@ -228,8 +228,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesGuard(req) + hermesQuiet)
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nunremoved %%s\nunchecked %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$srchun" "$(printf '%%s' "$unc" | tr '\n' ' ' | head -c %d)" "$v" > %s`,
 		hermesUncheckedMax, q(paths.SessionRecord()))
-	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
-	line(`[ -z "$endasked" ] || endbefore`)
+	b.WriteString(endBefore(paths))
 	// THE BRIEF KEPT, so the relaunch after a discard hands the same words.
 	line(`cat > %s || { echo 'crewlet: the brief could not be kept for Hermes, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesBrief()))
