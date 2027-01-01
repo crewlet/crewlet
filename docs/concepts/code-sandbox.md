@@ -917,7 +917,7 @@ A trusted checkout still doesn't get the start where:
 - it names no `agent` and defines the home's (the one `~/.claude/settings.json` names) with such a list: a definition in its `.claude/agents` counts before the home's own, and a plugin's where the home has none;
 - its settings add a marketplace (`extraKnownMarketplaces`, or `additionalMarketplaces`, Claude Code's other name for it) that is no GitHub repository, git address, web address or folder of the checkout, or enable a plugin of a folder that only the box knows, by its home's or its managed settings or its plugin folder: those plugins, their hooks and servers too, could change while the digest stays the same;
 - a folder it adds holds plugins the digest can't stand for (below);
-- it is a link to below another repository or a folder with an `.mcp.json`, which Claude Code would read too, or its `.git` is a file, as in a git worktree, where Claude Code would read the main checkout's `settings.local.json`;
+- it is a link to below another repository or a folder with an `.mcp.json`, which Claude Code would read too, unless that is the home, which a start in the working directory reads as well, or its `.git` is a file, as in a git worktree, where Claude Code would read the main checkout's `settings.local.json`;
 - its settings switch the seat's memory off (`autoMemoryEnabled`) or name an `autoMemoryDirectory`, or the box sets `CLAUDE_CODE_REMOTE_MEMORY_DIR`: the seat's memory would lie elsewhere;
 - the box's settings switch hooks off, or its Claude Code is older than 2.1.358, the release this was measured on.
 
