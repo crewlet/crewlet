@@ -321,10 +321,11 @@ type LiveState struct {
 	executors map[string]*heldExecutor
 
 	// endings are the runs that are over and not closed yet, by turn id, as the last
-	// reconcile read them, and endingsLeft when the end of one was announced since
-	// (ending.go).
-	endings     map[string]ExecutorRecord
-	endingsLeft map[string]time.Time
+	// reconcile read them, endingsFound the instant of the first read that found each,
+	// and endingsLeft when the end of one was announced since (ending.go).
+	endings      map[string]ExecutorRecord
+	endingsFound map[string]time.Time
+	endingsLeft  map[string]time.Time
 
 	// endedRuns holds each run the events ended, by its turn and launch
 	// ([runKey]) and by its ending ([endingKey]), for [endedRunHorizon]: a

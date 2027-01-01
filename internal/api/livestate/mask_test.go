@@ -113,7 +113,7 @@ var nested = map[reflect.Type]map[string]class{
 		"operator_id": status, "at": status, "reason": status, "stop_running": status},
 	reflect.TypeFor[ProviderLimit](): {"parked": status, "resets_at": status,
 		"since": status, "harness": status, "subscription": status},
-	reflect.TypeFor[SeatEnding](): {"turn_id": status, "at": status},
+	reflect.TypeFor[SeatEnding](): {"turn_id": status, "at": status, "stuck": status, "holds_inbox": status},
 	reflect.TypeFor[Waiting]():    {"priority": status, "background": status},
 }
 

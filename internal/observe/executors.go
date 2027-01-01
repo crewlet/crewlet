@@ -20,7 +20,7 @@ type RunLister interface {
 }
 
 // StuckEndings says which runs, by turn id, are over and can't be closed, as the nodes
-// holding their seats say it. Satisfied by *engine.Engine's EndingsStuck.
+// holding their seats say it, each with whether its seat's inbox waits for it. Satisfied by *engine.Engine's EndingsStuck.
 type StuckEndings func(ctx context.Context) (map[string]bool, error)
 
 // SandboxSink is where a reconcile lands. Satisfied by api/stream.Service,
@@ -156,8 +156,9 @@ func SandboxRecords(runs []sandbox.PendingRun, stuck map[string]bool) []livestat
 			status = livestate.ExecutorAwaiting
 		}
 		var ending *livestate.RunEnding
-		if stuck[run.TurnID] || (run.Ending != nil && run.Status != sandbox.StatusFinishing) {
-			ending = &livestate.RunEnding{Stuck: stuck[run.TurnID]}
+		holds, waits := stuck[run.TurnID]
+		if waits || (run.Ending != nil && run.Status != sandbox.StatusFinishing) {
+			ending = &livestate.RunEnding{Stuck: waits, HoldsInbox: holds}
 			if run.Ending != nil {
 				ending.At = isoOrEmpty(run.Ending.At)
 			}

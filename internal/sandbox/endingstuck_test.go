@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // refusedEnding is a rig with one run, t1, which its seat's stop ended while the store takes no
@@ -101,13 +103,13 @@ func TestAnEndingThatOnlyWaitsIsNotStuck(t *testing.T) {
 		"its harness's passes":       {cause: errPassesRunning},
 		"its box's keep, a read on":  {cause: fmt.Errorf("ending: %w", errKeepWaits)},
 		"its box's keep, unlooked":   {cause: fmt.Errorf("ending: %w", errKeepUnlooked)},
-		"its box's keep, undecided":  {cause: fmt.Errorf("ending: %w", errHeadUnread)},
 		"its box's keep on its host": {cause: fmt.Errorf("%w: node a is at it", errHostKeeps)},
 		"finished":                   {},
 		"another attempt":            {cause: errEndingBusy, stuck: true},
 		"another's collection":       {cause: fmt.Errorf("ending: %w", errPassesBusy), stuck: true},
 		"its own retry's to make":    {cause: errAskAway, stuck: true},
 		"a failure of a step":        {cause: refused, stuck: true},
+		"its box's keep, undecided":  {cause: fmt.Errorf("ending: %w", errHeadUnread), stuck: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -205,6 +207,165 @@ func TestAnEndingThatIsDeclinedLeavesNoCount(t *testing.T) {
 	rig.saysStuck("once the run goes on")
 }
 
+// A RUN THAT CAN'T BE CLOSED IS SAID WHATEVER IT HOLDS UP, and with it whether the inbox would be free
+// without it: where the seat owes it, or it takes the last slot. A store that leaves the keep undecided,
+// or the row unread, has the seat owe nothing, so with a slot to spare its messages are read all the
+// while. A list of mail set aside that is full, and a cap the seat's other runs fill, hold it anyway.
+//
+// Mutations: say the run only where it holds the inbox; say that the messages wait for it whatever holds
+// the inbox, or whether or not anything does; or where the seat owes it alone, or at its cap whatever
+// fills that.
+func TestAStuckRunSaysWhetherTheInboxWaitsForIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		limit  int  // the seat's cap
+		beside int  // its other runs, at work
+		full   bool // its mail set aside fills what the inbox keeps
+		taken  bool // the seat was just taken over, the row unread from the start
+		lost   bool // the run is a lost one, whose box nobody keeps
+		held   bool // the inbox is held
+		waits  bool // and would be free without the run
+	}{
+		"a slot to spare":                     {limit: 2},
+		"its last slot":                       {limit: 1, held: true, waits: true},
+		"its last slot, another run at work":  {limit: 2, beside: 1, held: true, waits: true},
+		"a cap its other runs fill":           {limit: 1, beside: 1, held: true},
+		"its mail set aside full":             {limit: 2, full: true, held: true},
+		"its last slot too":                   {limit: 1, full: true, held: true, waits: true},
+		"just taken over, a slot to spare":    {limit: 2, taken: true},
+		"just taken over, its last slot":      {limit: 1, taken: true, held: true, waits: true},
+		"just taken over, and the run a loss": {limit: 2, taken: true, lost: true, held: true, waits: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, run := settledEnding(t)
+				calls := []string{"Get", "RunsNow"}
+				if tc.lost {
+					rig, _, _ = keepingRig(t)
+					rig.launchedBy("t1", "")
+					var err error
+					if run, _, err = rig.pending.DecideEnding(t.Context(), "t1", Decision{Reason: "engine_restarted",
+						License: License{WhileIn: Active, Launch: EveryLaunch}, Reclaim: true}); err != nil {
+						t.Fatalf("DecideEnding: %v", err)
+					}
+					calls = calls[:1]
+				}
+				for n := range tc.beside {
+					rig.launchedBy(fmt.Sprintf("beside-%d", n), "")
+				}
+				rig.withCap(tc.limit)
+				holds := rig.withHold()
+				store := &refusingStore{inner: rig.coordinator.pending}
+				rig.coordinator.pending = store
+				if tc.taken {
+					store.refuse = []string{"Get"}
+					if err := rig.recoverSeat(t.Context(), "node-b:1", rigLease.Epoch+1); err != nil {
+						t.Fatalf("premise: the seat's takeover: %v", err)
+					}
+				} else {
+					rig.coordinator.syncSeat(t.Context(), "swe") // which counts its runs
+					store.refuse = []string{"RunsNow"}
+					rig.finishes(run, false)
+				}
+				if tc.full {
+					rig.coordinator.HoldForAside(t.Context(), "swe", AnyRunKey, func() bool { return true })
+				}
+				fails := func(call string, held, waits bool) {
+					t.Helper()
+					store.refuse = []string{call}
+					rig.fireRetries()
+					rig.now = rig.now.Add(EndingStuckAfter)
+					if rig.fireRetries() == 0 || rig.gone("t1") || holds.holding("swe") != held {
+						t.Fatalf("premise: with %s refused the inbox is held %v, want %v, and the run tried again",
+							call, holds.holding("swe"), held)
+					}
+					if got := rig.saysStuck("ten minutes with "+call+" refused", "t1")[0]; got.HoldsInbox != waits {
+						t.Errorf("with %s refused the inbox is said to wait for the run: %v, want %v", call,
+							got.HoldsInbox, waits)
+					}
+				}
+				for _, call := range calls {
+					fails(call, tc.held, tc.waits)
+				}
+				// A STEP THAT HAS THE SEAT OWE THE RUN holds the inbox for it, whatever else does.
+				fails("Finish", true, true)
+			})
+		})
+	}
+}
+
+// byTurns lists a seat's run turn only while there says it is.
+type byTurns struct {
+	*refusingStore
+	turn  string
+	there bool
+}
+
+func (s *byTurns) ListActiveForSeat(ctx context.Context, handle string) ([]PendingRun, error) {
+	runs, err := s.refusingStore.ListActiveForSeat(ctx, handle)
+	return slices.DeleteFunc(runs, func(run PendingRun) bool { return run.TurnID == s.turn && !s.there }), err
+}
+
+// THE RUN STAYS SAID WHILE THE SEAT'S OTHER SLOT IS TAKEN AND FREED, for an hour here, since an alarm is
+// raised off it: one that came and went with the seat's work would say nothing. Whether its messages wait
+// follows the inbox each time.
+//
+// Mutation: say the run only where it holds the inbox.
+func TestAStuckRunStaysSaidAsItsSeatWorks(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, run := settledEnding(t)
+		rig.launchedBy("beside", "")
+		rig.withCap(2)
+		holds := rig.withHold()
+		store := &byTurns{refusingStore: &refusingStore{inner: rig.coordinator.pending, refuse: []string{"RunsNow"}},
+			turn: "beside"}
+		rig.coordinator.pending = store
+		rig.coordinator.syncSeat(t.Context(), "swe")
+		rig.finishes(run, false)
+		rig.now = rig.now.Add(EndingStuckAfter)
+		waited := 0
+		for minute := range 60 {
+			store.there = minute/5%2 == 1
+			rig.coordinator.syncSeat(t.Context(), "swe")
+			if rig.fireRetries() == 0 {
+				t.Fatal("premise: nothing tries the ending again")
+			}
+			got := rig.saysStuck(fmt.Sprintf("in minute %d", minute), "t1")[0]
+			if got.HoldsInbox != store.there || holds.holding("swe") != store.there {
+				t.Fatalf("in minute %d, the other slot taken %v, the inbox is held %v and said to wait for the run: %v",
+					minute, store.there, holds.holding("swe"), got.HoldsInbox)
+			}
+			if got.HoldsInbox {
+				waited++
+			}
+			rig.now = rig.now.Add(time.Minute)
+		}
+		if waited != 30 {
+			t.Errorf("the messages waited in %d of 60 minutes, want 30", waited)
+		}
+	})
+}
+
+// A RUN THAT TAKES NEITHER A SLOT NOR THE INBOX ISN'T SAID: it holds nothing up. A parked run is one,
+// whose keep the store leaves undecided.
+//
+// Mutation: say every run whose tries fail.
+func TestAStuckRunThatHoldsNothingUpIsNotSaid(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	rig.coordinator.mu.Lock()
+	rig.coordinator.retries["t1"] = &answerRetry{handle: "swe",
+		stuck: endingSeries{since: rig.now.Add(-EndingStuckAfter), last: "undecided"}}
+	rig.coordinator.mu.Unlock()
+	rig.saysStuck("neither its slot nor the inbox its own")
+	rig.coordinator.mu.Lock()
+	rig.coordinator.heldRuns["t1"] = heldRun{handle: "swe"}
+	rig.coordinator.mu.Unlock()
+	rig.saysStuck("its slot its own", "t1")
+}
+
 // WHAT A TRY WAITS FOR ISN'T TIME IT FAILED, and while it waits nothing is said: here twenty minutes
 // for the run's capture, or for a call, after five minutes of failures. The try then fails all the
 // same, and the count goes on from the five.
@@ -281,13 +442,15 @@ func failsPastItsWait(t *testing.T, waits func(*testing.T, *coordRig, *sessionKe
 // A RUN ALREADY SAID STAYS SAID WHILE ITS NEXT TRY IS AT WORK, for as long as a silent store holds
 // one, and not past that: the try has got on, to work or to a wait.
 //
-// One not said yet isn't said by its try's own time either.
+// One not said yet isn't said by its try's own time either. AND THE INBOX IS SAID TO WAIT FOR IT all the
+// while, though a try that comes to the keep lifts what the seat owes the run until it fails.
 //
-// Mutations: say nothing during any try, and the state flickers at each; say it through all of one; or
-// count a try's time before it is over.
+// Mutations: say nothing during any try, and the state flickers at each; say it through all of one;
+// count a try's time before it is over; or ask what the seat owes while a try is at work.
 func TestAStuckEndingStaysSaidThroughItsNextTry(t *testing.T) {
 	t.Parallel()
 	rig, _ := refusedEnding(t)
+	rig.withCap(2) // so that the run's slot isn't the seat's last
 	first, c := rig.now, rig.coordinator
 	at := func(begin func(string)) { c.mu.Lock(); defer c.mu.Unlock(); begin("t1") }
 	const took = time.Second // the try before
@@ -297,8 +460,11 @@ func TestAStuckEndingStaysSaidThroughItsNextTry(t *testing.T) {
 	rig.saysStuck("while the try begun before then is at work")
 	at(c.endingTryEndsLocked)
 	at(c.endingTryBeginsLocked)
+	at(func(turn string) { c.unoweLocked("swe", turn) })
 	rig.now = rig.now.Add(took + endingTryCounts)
-	rig.saysStuck("as long as a silent store holds the try", "t1")
+	if got := rig.saysStuck("as long as a silent store holds the try", "t1")[0]; !got.HoldsInbox {
+		t.Error("the inbox is said to be free while the try is at work")
+	}
 	rig.now = rig.now.Add(time.Second)
 	rig.saysStuck("once the try has got on")
 	at(c.endingTryEndsLocked)
@@ -316,33 +482,59 @@ func (s hangingStore) Finish(ctx context.Context, turnID, ending string) (Pendin
 	return s.refusingStore.Finish(ctx, turnID, ending)
 }
 
-// A STEP THAT HANGS FOR LONGER THAN A MINUTE AND THEN FAILS, AT EVERY TRY, IS SAID ONCE, and stays said
-// for the hour it goes on: no state that changes with each try, and no alarm raised at each.
+// FAILED TRIES OF WHATEVER LENGTHS ARE SAID ONCE, and stay said for the four hours they go on: no state
+// that changes with each try, and no alarm raised at each. Only a try that outlasts all before it by more
+// than a minute has got on, and is said again once it failed too.
 //
-// Mutation: hold every try to the one minute, whatever the one before it took.
-func TestAnEndingThatHangsAtEveryTryIsSaidOnce(t *testing.T) {
+// Mutations: hold every try to the one minute, whatever those before it took; or to the last one's time.
+func TestFailedTriesOfAnyLengthAreSaidOnce(t *testing.T) {
 	t.Parallel()
-	rig, store := refusedEnding(t)
-	said, changes, gone := false, 0, time.Duration(0)
-	passes := func(d time.Duration) {
-		for range int(d / time.Second) {
-			rig.now, gone = rig.now.Add(time.Second), gone+time.Second
-			if now := len(rig.coordinator.EndingsStuck()) > 0; now != said {
-				said = now
-				changes++
-				t.Logf("said %v after %s", said, gone)
+	turns := func(lengths ...time.Duration) func(int) time.Duration {
+		return func(n int) time.Duration { return lengths[n%len(lengths)] }
+	}
+	for name, tc := range map[string]struct {
+		lengths func(try int) time.Duration
+		changes int
+	}{
+		"none takes any":             {turns(0), 1},
+		"each ninety seconds":        {turns(90 * time.Second), 1},
+		"each other ninety seconds":  {turns(0, 90*time.Second), 1},
+		"each other five minutes":    {turns(0, 5*time.Minute), 1},
+		"half a minute, then two":    {turns(30*time.Second, 2*time.Minute), 1},
+		"five minutes, then twenty":  {turns(5*time.Minute, 20*time.Minute), 1},
+		"one in ten of five minutes": {turns(0, 0, 5*time.Minute, 0, 0, 0, 0, 0, 0, 0), 1},
+		"the hundredth gets on": {func(n int) time.Duration {
+			if n == 100 {
+				return 5 * time.Minute
 			}
-		}
-	}
-	rig.coordinator.pending = hangingStore{store, func() { passes(90 * time.Second) }}
-	for gone < time.Hour {
-		passes(answerRetryCeiling)
-		if rig.fireRetries() == 0 {
-			t.Fatal("premise: nothing tries the ending again")
-		}
-	}
-	if !said || changes != 1 {
-		t.Errorf("after an hour it is said: %v, after %d changes; want it said, and once", said, changes)
+			return 0
+		}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, store := refusedEnding(t)
+			said, changes, tries, gone := false, 0, 0, time.Duration(0)
+			passes := func(d time.Duration) {
+				for range int(d / time.Second) {
+					rig.now, gone = rig.now.Add(time.Second), gone+time.Second
+					if now := len(rig.coordinator.EndingsStuck()) > 0; now != said {
+						said = now
+						changes++
+						t.Logf("said %v after %s", said, gone)
+					}
+				}
+			}
+			rig.coordinator.pending = hangingStore{store, func() { passes(tc.lengths(tries)); tries++ }}
+			for gone < 4*time.Hour {
+				passes(answerRetryCeiling)
+				if rig.fireRetries() == 0 {
+					t.Fatal("premise: nothing tries the ending again")
+				}
+			}
+			if !said || changes != tc.changes {
+				t.Errorf("after four hours it is said: %v, after %d changes; want it said, after %d", said, changes, tc.changes)
+			}
+		})
 	}
 }
 
@@ -381,6 +573,7 @@ func (b endingBegins) bubbledEnding(t *testing.T) *coordRig {
 	switch {
 	case b.settled != nil:
 		rig, run := settledEnding(t)
+		rig.coordinator.syncSeat(t.Context(), "swe") // which counts the run
 		b.settled(rig, run)
 		return rig
 	case b.keeping != nil:
@@ -423,11 +616,23 @@ func answeredRun(t *testing.T) (*coordRig, PendingRun) {
 	return rig, rig.get("t1")
 }
 
+// stopsInItsPasses is a run stopped while its harness runs its passes after the turn, whose store refuses
+// call.
+func stopsInItsPasses(t *testing.T, call string) *coordRig {
+	t.Helper()
+	rig := newCoordRig(t)
+	inItsPasses(t, rig)
+	rig.runner.Finish(Result{Text: "done"})
+	rig.refuses(call)
+	rig.stops()
+	return rig
+}
+
 // EVERY STEP OF AN ENDING, REFUSED FOR GOOD, IS SAID AFTER EXACTLY TEN MINUTES, whatever its tries go
 // through before they come to it: a keep begun, a box read, a session closed.
 //
 // Mutations: set the count back anywhere inside a try, as the keep begins above all; or take a step's
-// refusal for a wait.
+// refusal for a wait, as a store's silence over the keep was.
 func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 	t.Parallel()
 	for name, begins := range map[string]endingBegins{
@@ -508,6 +713,43 @@ func TestEveryStepOfAnEndingRefusedForGoodIsSaid(t *testing.T) {
 			rig.coordinator.wakesWorked = func(context.Context, PendingRun) error { return errRefusedCall }
 			rig.stops()
 		}},
+		"the keep, its conversation's head unread": {settled: func(rig *coordRig, run PendingRun) {
+			rig.coordinator.kept.heads = headsSpy{err: errStoreUnanswered}
+			rig.finishes(run, false)
+		}},
+		"the keep, the runs' clock unread": {settled: func(rig *coordRig, run PendingRun) {
+			rig.refuses("RunsNow")
+			rig.finishes(run, false)
+		}},
+		"the keep, its box's values not recorded": {settled: func(rig *coordRig, run PendingRun) {
+			rig.refuses("JoinHanded")
+			rig.finishes(run, false)
+		}},
+		"its harness's passes ended": {from: func(t *testing.T) *coordRig { return stopsInItsPasses(t, "EndPasses") }},
+		"their collection claimed":   {from: func(t *testing.T) *coordRig { return stopsInItsPasses(t, "ClaimPasses") }},
+		"what they spent recorded":   {from: func(t *testing.T) *coordRig { return stopsInItsPasses(t, "CollectPasses") }},
+		"its notes' ends": {keeping: func(rig *coordRig) {
+			rig.launchedBy("t1", "")
+			rig.coordinator.steersEnded = func(context.Context, PendingRun) error { return errRefusedCall }
+			rig.stops()
+		}},
+		"its stopped turn closed": {keeping: func(rig *coordRig) {
+			rig.launchedBy("t1", "")
+			rig.coordinator.closeStopped = func(context.Context, PendingRun, RunCalls) (executorkeep.Ending, error) {
+				return executorkeep.Ending{}, errRefusedCall
+			}
+			rig.stops()
+		}},
+		"a launch that never parked": {from: func(t *testing.T) *coordRig {
+			rig := newCoordRig(t)
+			run := rig.launching("t1")
+			rig.refuses("DecideEnding")
+			if ours, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID, Fence{},
+				types.ExecutorFailureSuspensionUnrecorded, "not written"); err != nil || !ours {
+				t.Fatalf("FailRun = %v, %v; want the ending owed", ours, err)
+			}
+			return rig
+		}},
 		"the run's words kept": {settled: func(rig *coordRig, run PendingRun) {
 			rig.refuses("KeepOver")
 			rig.finishes(run, false)
@@ -560,20 +802,19 @@ func TestNoWaitOfAnEndingIsEverSaid(t *testing.T) {
 			rig.launchedBy("t1", "node-a")
 			rig.stops()
 		}},
+		"a lost run's last read of it": {ends: true, keeping: func(rig *coordRig) {
+			rig.onNode(rig.t, "node-b", &boxAsks{err: silent}, nil)
+			run := rig.launchedBy("t1", "node-a")
+			rig.handOver(rig.t, "t1", HandedSecrets{Values: []string{handedToken}})
+			rig.coordinator.finish(rig.t.Context(), rig.get("t1"), ending{fence: fenceOf(run),
+				note: &failureNote{reason: "engine_restarted", detail: "the engine that ran the job restarted"}})
+		}},
 		"and of its harness's passes": {ends: true, from: func(t *testing.T) *coordRig {
 			rig := newCoordRig(t)
 			inItsPasses(t, rig, func(run *PendingRun) { run.LaunchNode = "node-a" })
 			rig.onNode(t, "node-b", &boxAsks{err: silent}, nil)
 			rig.stops()
 			return rig
-		}},
-		"the keep, its conversation's head unread": {settled: func(rig *coordRig, run PendingRun) {
-			rig.coordinator.kept.heads = headsSpy{err: errStoreUnanswered}
-			rig.finishes(run, false)
-		}},
-		"the keep, the runs' clock unread": {settled: func(rig *coordRig, run PendingRun) {
-			rig.refuses("RunsNow")
-			rig.finishes(run, false)
 		}},
 		"the keep, a read of the job at work": {settled: func(rig *coordRig, run PendingRun) {
 			rig.coordinator.readUnlessRead(run)

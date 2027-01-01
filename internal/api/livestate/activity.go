@@ -73,9 +73,9 @@ const (
 	// a stop: nothing says the failure lasts, and the seat's failed turn is
 	// its `last_error`.
 	StoppedProvider StoppedReason = "provider"
-	// StoppedEnding is a seat with a run that is over and that the node
-	// holding it has failed to close at every try (ending.go): the seat's
-	// whole inbox waits for it. It lifts once the run is closed.
+	// StoppedEnding is a seat whose whole inbox waits for a run that is over
+	// and that the node holding it has failed to close at every try
+	// (ending.go).
 	StoppedEnding StoppedReason = "ending"
 )
 
@@ -132,11 +132,11 @@ func (st seatState) stoppedReason() *StoppedReason {
 // Called under s.mu.
 func (s *LiveState) stateOf(agentID string, agent *agentLive) seatState {
 	var st seatState
-	ending, stuck := s.endingsOf(agentID)
+	ending := s.endingsOf(agentID)
 	if ending != nil {
 		st.ending = *ending
 	}
-	st.activity, st.reason = s.activityOf(agentID, agent, ending != nil && !stuck)
+	st.activity, st.reason = s.activityOf(agentID, agent, ending != nil && !ending.Stuck)
 	return st
 }
 
@@ -218,7 +218,7 @@ func (s *LiveState) stopOf(agentID string, agent *agentLive) (StoppedReason, boo
 	case limitParked(agent):
 		return StoppedProvider, true
 	}
-	if _, stuck := s.endingsOf(agentID); stuck {
+	if ending := s.endingsOf(agentID); ending != nil && ending.HoldsInbox {
 		return StoppedEnding, true
 	}
 	return "", false

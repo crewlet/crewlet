@@ -122,7 +122,8 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	}
 	endings := &coord.EndingsStuck{Runs: math.MaxInt, Seat: long, Since: widestInstant, Error: long}
 	for range 4 * coord.MaxEndingsStuck {
-		endings.Turns = append(endings.Turns, uuid.NewString())
+		endings.HoldInbox = append(endings.HoldInbox, uuid.NewString())
+		endings.Others = append(endings.Others, uuid.NewString())
 	}
 	const key = "0123456789ab"
 	keys := &coord.KeysStatus{Newest: key, Store: key, Use: math.MaxInt, Shut: []string{long, key, key, key}}
@@ -214,7 +215,7 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"an unopened store":   {len(read.Files.Unopened[0].Why), coord.MaxUnopenedWhyBytes},
 		"the unopened stores": {len(read.Files.Unopened), coord.MaxObjectBackends},
 		"the shut keys":       {len(read.Keys.Shut), 2},
-		"the stuck endings":   {len(read.Endings.Turns), coord.MaxEndingsStuck},
+		"the stuck endings":   {len(read.Endings.HoldInbox) + len(read.Endings.Others), coord.MaxEndingsStuck},
 		"a stuck run's seat":  {len(read.Endings.Seat), iam.MaxLogin},
 		"an ending's error":   {len(read.Endings.Error), coord.MaxEndingErrorBytes},
 	} {

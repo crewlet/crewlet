@@ -86,8 +86,8 @@ const (
 	FlowCauseBudget FlowCause = "budget"
 	// FlowCauseLimit is a seat out of its model limit.
 	FlowCauseLimit FlowCause = "limit"
-	// FlowCauseEnding is a seat with a run that is over and can't be closed,
-	// which its whole inbox waits for.
+	// FlowCauseEnding is a seat whose whole inbox waits for a run that is over
+	// and can't be closed.
 	FlowCauseEnding FlowCause = "ending"
 	// FlowCauseParkedElsewhere is the assignee's run parked on another item,
 	// waiting on a person's answer, while its runs fill its

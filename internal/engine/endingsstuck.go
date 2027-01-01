@@ -53,7 +53,8 @@ func endingsReading(said map[string]*coord.EndingsStuck, now time.Time, out *sta
 }
 
 // EndingsStuck is the turns of the runs whose ending can't be finished, across the
-// fleet, for the live state of the seats. A LIVE NODE WHOSE RECORD IS NOT COUNTED
+// fleet, for the live state of the seats, each with whether its seat's inbox waits for
+// it ([sandbox.EndingStuck]). A LIVE NODE WHOSE RECORD IS NOT COUNTED
 // SAYS NOTHING HERE, unlike in the alarm: a seat is called stopped only on its
 // holder's word of now.
 func (e *Engine) EndingsStuck(ctx context.Context) (map[string]bool, error) {
@@ -66,16 +67,19 @@ func (e *Engine) EndingsStuck(ctx context.Context) (map[string]bool, error) {
 		if s == nil {
 			continue
 		}
-		for _, turn := range s.Turns {
+		for _, turn := range s.Others {
+			out[turn] = false
+		}
+		for _, turn := range s.HoldInbox {
 			out[turn] = true
 		}
 	}
 	return out, nil
 }
 
-// endingStuckOf reports whether a run of the seat can't be closed, so that its inbox is
-// held. Its runs are listed only where some node says any.
-func (e *Engine) endingStuckOf(ctx context.Context, seat uuid.UUID) (bool, error) {
+// endingHoldsInboxOf reports whether the seat's inbox waits for a run that can't be
+// closed. Its runs are listed only where some node says any.
+func (e *Engine) endingHoldsInboxOf(ctx context.Context, seat uuid.UUID) (bool, error) {
 	stuck, err := e.EndingsStuck(ctx)
 	if err != nil || len(stuck) == 0 {
 		return false, err
@@ -99,8 +103,9 @@ func (e *Engine) endingsStuck() *coord.EndingsStuck {
 	return endingsSaid(rt.coordinator.EndingsStuck())
 }
 
-// endingsSaid is stuck, the longest first, as the record carries it: ONE TURN OF EVERY
-// SEAT FIRST, so that its bound covers seats before it covers one seat's other runs.
+// endingsSaid is stuck, the longest first, as the record carries it: ONE RUN OF EVERY
+// SEAT FIRST, one that holds its inbox before another, so that the record's bound covers
+// seats before it covers one seat's other runs.
 func endingsSaid(stuck []sandbox.EndingStuck) *coord.EndingsStuck {
 	if len(stuck) == 0 {
 		return nil
@@ -108,16 +113,27 @@ func endingsSaid(stuck []sandbox.EndingStuck) *coord.EndingsStuck {
 	oldest := stuck[0]
 	out := &coord.EndingsStuck{Runs: len(stuck), Seat: oldest.Seat, Since: oldest.Since,
 		Error: redact.Secrets(oldest.Error)}
-	var others []string
-	seats := map[string]bool{}
-	for _, s := range stuck {
-		if seats[s.Seat] {
-			others = append(others, s.TurnID)
-			continue
+	first := map[string]string{} // each seat's run that is named first
+	for _, holds := range []bool{true, false} {
+		for _, s := range stuck {
+			if first[s.Seat] == "" && s.HoldsInbox == holds {
+				first[s.Seat] = s.TurnID
+			}
 		}
-		seats[s.Seat] = true
-		out.Turns = append(out.Turns, s.TurnID)
 	}
-	out.Turns = append(out.Turns, others...)
+	named := 0
+	for _, firsts := range []bool{true, false} {
+		for _, s := range stuck {
+			if named == coord.MaxEndingsStuck || (first[s.Seat] == s.TurnID) != firsts {
+				continue
+			}
+			named++
+			if s.HoldsInbox {
+				out.HoldInbox = append(out.HoldInbox, s.TurnID)
+			} else {
+				out.Others = append(out.Others, s.TurnID)
+			}
+		}
+	}
 	return out
 }

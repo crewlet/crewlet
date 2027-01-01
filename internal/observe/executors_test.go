@@ -302,7 +302,7 @@ func TestAQuestionStaysPutWhileItsRunGoesOnInAMeet(t *testing.T) {
 // those leave its seat free.
 //
 // Mutations: say nothing of an ending on a resumed run; take a finishing run for one; drop what the
-// nodes say of the stuck ones.
+// nodes say of the stuck ones, or say of each that its seat's inbox waits for it.
 func TestARunToBeClosedIsSaidWhateverItsStatus(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
@@ -318,16 +318,17 @@ func TestARunToBeClosedIsSaidWhateverItsStatus(t *testing.T) {
 		run("running", sandbox.StatusRunning, false), run("over", sandbox.StatusRunning, true),
 		run("resumed", sandbox.StatusResumed, true), run("back", sandbox.StatusResumed, false),
 		run("passes", sandbox.StatusFinishing, true), run("stuck", sandbox.StatusResumed, true),
-		run("unread", sandbox.StatusLaunching, false),
+		run("unread", sandbox.StatusLaunching, false), run("holds", sandbox.StatusResumed, true),
 	}}, func(context.Context) (map[string]bool, error) {
-		return map[string]bool{"stuck": true, "unread": true, "closed since": true}, nil
+		return map[string]bool{"stuck": false, "unread": true, "closed since": true, "holds": true}, nil
 	}, sink)
 	if err := r.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	over := at.Format(time.RFC3339Nano)
 	want := map[string]*livestate.RunEnding{"running": nil, "over": {At: over}, "resumed": {At: over},
-		"passes": nil, "stuck": {At: over, Stuck: true}, "unread": {Stuck: true}}
+		"passes": nil, "stuck": {At: over, Stuck: true}, "unread": {Stuck: true, HoldsInbox: true},
+		"holds": {At: over, Stuck: true, HoldsInbox: true}}
 	got := map[string]*livestate.RunEnding{}
 	for _, rec := range sink.last() {
 		got[rec.Entry.TurnID] = rec.Ending

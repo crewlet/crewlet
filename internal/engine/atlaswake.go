@@ -158,9 +158,9 @@ func (e *Engine) seatTakesWork(ctx context.Context, handle string) (bool, error)
 	if held {
 		return false, nil
 	}
-	stuck, err := e.endingStuckOf(ctx, id)
+	stuck, err := e.endingHoldsInboxOf(ctx, id)
 	if err != nil {
-		return false, fmt.Errorf("engine: whether a run of %s can't be closed: %w", handle, err)
+		return false, fmt.Errorf("engine: whether the inbox of %s waits for a run that can't be closed: %w", handle, err)
 	}
 	return !stuck, nil
 }

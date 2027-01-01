@@ -148,6 +148,7 @@ import {
   shownStateOf,
   statusOf,
   stoppedLine,
+  stuckEndingOf,
   toneOf,
   useSeatSetup,
   type Seat,
@@ -867,7 +868,12 @@ function Notices({
   const standing = sandbox ? runStanding(sandbox, nameOf) : null;
   // A PAUSE THE SEAT HAS NOT REACHED YET: its turn still finishing, or its executor asking.
   const note = pauseNoteOf(agent);
-  if (!failure && state !== "stopped" && state !== "paused" && !asking && !note) return null;
+  // A RUN THAT CAN'T BE CLOSED, beside any other state: where its messages wait for it, resuming
+  // the seat or answering by message gets nothing read. The stop's own banner says it.
+  const stuck = agent.stopped_reason === "ending" ? null : stuckEndingOf(agent);
+  if (!failure && state !== "stopped" && state !== "paused" && !asking && !note && !stuck) {
+    return null;
+  }
   // The failed turn's own facts: when, in which phase, and the event that
   // recorded it. Said inside whichever banner owns the cause.
   const facts = failure
@@ -952,6 +958,7 @@ function Notices({
           )}
         </Callout>
       )}
+      {stuck && <Callout variant={stuck.tone}>{stuck.sentence}</Callout>}
       {failure && state !== "stopped" && (
         <Callout variant="danger" action={eventLink}>
           <strong>The last turn failed.</strong> {failureWords(failure.kind).sentence}

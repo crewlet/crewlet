@@ -29,6 +29,7 @@ import {
   stateGroupOf,
   stateLine,
   stateWord,
+  stuckEndingOf,
   toneOf,
   turnItemKey,
   type NameOf,
@@ -187,14 +188,9 @@ export function problemsOf(row: AgentRow | undefined, now: number): SeatProblem[
       tone: "danger",
     });
   }
-  if (row.stopped_reason === "ending") {
-    out.push({
-      key: "ending",
-      tag: "Run not closed",
-      sentence: "Its last run can't be closed yet, so its messages wait.",
-      tone: "danger",
-    });
-  }
+  // WHATEVER THE SEAT READS: one that asks somebody takes no answer by message meanwhile.
+  const ending = stuckEndingOf(row);
+  if (ending) out.push({ key: "ending", tag: "Run not closed", ...ending });
   return out;
 }
 

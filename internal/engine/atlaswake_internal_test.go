@@ -88,16 +88,19 @@ func TestASeatHeldOnTheStoresWordTakesItsAtlasWake(t *testing.T) {
 	}
 }
 
-// A SEAT WHOSE LAST RUN CAN'T BE CLOSED IS NOT WOKEN, since its whole inbox waits for that run; its
-// holder says so, and another seat's stuck run is nothing to it.
+// A SEAT WHOSE INBOX WAITS FOR A RUN THAT CAN'T BE CLOSED IS NOT WOKEN; its holder says so. One whose
+// run takes up a slot alone reads its messages, and another seat's run is nothing to it.
 //
-// Mutations: leave the stuck runs out of seatTakesWork; or read any seat's as this one's.
+// Mutations: leave the stuck runs out of seatTakesWork; read any seat's as this one's; or any stuck run
+// as one that holds the inbox.
 func TestASeatWhoseRunCannotBeClosedTakesNoAtlasWake(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		of   uuid.UUID
+		slot bool // it takes up a slot, and the inbox is free
 		want bool
-	}{"its own run": {of: seatOf("lead")}, "another seat's": {of: seatOf("dev"), want: true}} {
+	}{"its own run": {of: seatOf("lead")}, "its own, beside a free slot": {of: seatOf("lead"), slot: true, want: true},
+		"another seat's": {of: seatOf("dev"), want: true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r, ctx := newParkRig(t, "100"), t.Context()
@@ -111,9 +114,12 @@ func TestASeatWhoseRunCannotBeClosedTakesNoAtlasWake(t *testing.T) {
 				if resource != coord.NodeResource("node-a") {
 					continue
 				}
+				said := &coord.EndingsStuck{Runs: 1, HoldInbox: []string{"t-1"}, Seat: "lead", Since: time.Now()}
+				if tc.slot {
+					said.HoldInbox, said.Others = nil, said.HoldInbox
+				}
 				if err := coordtest.PutNodeStatus(ctx, r.fleet, coord.NodeStatusRecord{Node: "node-a",
-					Epoch: lease.Epoch, At: time.Now(), Endings: &coord.EndingsStuck{Runs: 1, Turns: []string{"t-1"},
-						Seat: "lead", Since: time.Now()}}); err != nil {
+					Epoch: lease.Epoch, At: time.Now(), Endings: said}); err != nil {
 					t.Fatal(err)
 				}
 			}

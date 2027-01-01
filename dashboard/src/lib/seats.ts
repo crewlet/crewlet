@@ -1562,6 +1562,23 @@ export function stoppedLine(row: AgentRow | null | undefined, nameOf: NameOf = A
   }
 }
 
+/** What a run that can't be closed costs the seat, whatever else the seat reads: its
+ *  messages, which wait for it, or a slot alone. Null where there is none. */
+export function stuckEndingOf(
+  row: AgentRow | null | undefined,
+): { sentence: string; tone: "danger" | "warning" } | null {
+  if (!row?.ending?.stuck) return null;
+  return row.ending.holds_inbox
+    ? {
+        sentence: "Its last run can't be closed yet, so its messages wait.",
+        tone: "danger",
+      }
+    : {
+        sentence: "A finished run can't be closed yet and takes up one of its slots.",
+        tone: "warning",
+      };
+}
+
 /** What a failed model call is called: a word for a tag, and a sentence for a reader. */
 export interface FailureWords {
   /** One or two words, for a phase's tag: "Rate limited", "Timed out". */
@@ -1706,7 +1723,7 @@ export function stateLine(
   switch (state) {
     case "working": {
       // NO TURN BUT THE ONE THAT IS OVER: the engine closes its run.
-      const over = row?.ending?.turn_id;
+      const over = row?.ending?.stuck ? undefined : row?.ending?.turn_id;
       if (over && turnsOf(row).every((t) => t.stage === "parked" && t.turn_id === over)) {
         return "Finishing its last run";
       }

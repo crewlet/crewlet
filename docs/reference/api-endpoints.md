@@ -3583,7 +3583,8 @@ Single-shot bundle equal to the WebSocket handshake's first envelope: every sect
                       seat, or null) + turns (the turns the seat is on,
                       or []) + last_turn (the newest turn it ended,
                       or null) + ending (a run that is over and not
-                      closed yet, {turn_id, at}, or null) +
+                      closed yet, {turn_id, at, stuck,
+                      holds_inbox}, or null) +
                       paused ({by, at, reason, stop_running}
                       while a person has the seat paused, or null) */ }, ... ],
   "events":    [ { /* recent event row, newest first — payload-free, plus

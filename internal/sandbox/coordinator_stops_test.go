@@ -527,7 +527,7 @@ var coordinatorEntries = map[string][]entryDrive{
 			rig.coordinator.mu.Lock()
 			defer rig.coordinator.mu.Unlock()
 			rig.coordinator.retries["t1"] = &answerRetry{handle: "swe",
-				stuck: endingSeries{since: rig.now.Add(-EndingStuckAfter), last: "refused"}}
+				stuck: endingSeries{since: rig.now.Add(-EndingStuckAfter), last: "refused", owed: true}}
 			rig.coordinator.oweLocked("swe", "t1")
 		},
 		call: func(t *testing.T, rig *coordRig) { t.Logf("EndingsStuck: %+v", rig.coordinator.EndingsStuck()) },

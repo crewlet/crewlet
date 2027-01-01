@@ -825,14 +825,14 @@ describe("what a seat is doing", () => {
   // A RUN THAT IS OVER IS NO EXECUTOR AT WORK: with no other turn on the seat the
   // line says what the engine does. Mutation: say it whatever else the seat is on.
   test("a seat whose last run is being closed says so, and its other turns first", () => {
-    const line = (turns: object[]) =>
+    const line = (turns: object[], stuck = false) =>
       stateLine(
         {
           id: "a",
           agent_id: "a",
           role: "Dev A",
           activity: "working",
-          ending: { turn_id: "t-1", at: "2026-01-01T11:59:00Z" },
+          ending: { turn_id: "t-1", at: "2026-01-01T11:59:00Z", stuck, holds_inbox: stuck },
           turns: turns as never[],
         },
         { now },
@@ -841,6 +841,8 @@ describe("what a seat is doing", () => {
     expect(line([{ turn_id: "t-1", stage: "parked" }])).toBe("Finishing its last run");
     expect(line([{ turn_id: "t-2", stage: "parked" }])).toBe("Executing");
     expect(line([{ turn_id: "t-2", stage: "running" }])).toBe("Working");
+    // ONE THAT CAN'T BE CLOSED is no work: the seat works on another run.
+    expect(line([{ turn_id: "t-1", stage: "parked" }], true)).toBe("Executing");
   });
 
   test("a seat with no handle prints none, rather than a bare @", () => {
