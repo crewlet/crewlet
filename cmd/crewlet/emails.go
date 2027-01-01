@@ -213,7 +213,10 @@ func emailList(environ config.Source, args []string, stdout, stderr io.Writer) e
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return fmt.Errorf("the node's list of emails is not the shape this build reads: %w", err)
 	}
-	if len(page.Emails) == 0 {
+	switch none := len(page.Emails) == 0; {
+	case none && len(question) == 2: // nothing but the order and how many
+		fmt.Fprintln(stdout, "There is no email here.")
+	case none:
 		fmt.Fprintln(stdout, "There is no such email.")
 	}
 	for i, m := range page.Emails {

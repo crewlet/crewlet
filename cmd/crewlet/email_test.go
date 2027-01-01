@@ -546,7 +546,7 @@ func TestEmailIsStoppedAndResumedOnARealNode(t *testing.T) {
 	})
 	// ITS BOOK OF EMAILS ANSWERS, although the company never had one: an empty one, which an
 	// administrator lists and erases from like any other.
-	if out := email("list"); !strings.Contains(out, "There is no such email.") {
+	if out := email("list", "-largest"); !strings.Contains(out, "There is no email here.") {
 		t.Errorf("a list on a node without an email printed %q", out)
 	}
 	if out := email("erase", "-all", "-yes"); !strings.Contains(out, "nothing was erased") {
