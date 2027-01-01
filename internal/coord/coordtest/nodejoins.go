@@ -18,7 +18,7 @@ import (
 // joinOf is the join of the code with id, as Ada made it, come as far as step.
 func joinOf(h *fleetHarness, id string, step nodejoin.Step) coord.NodeJoin {
 	clock := fleettime.New(h.now, nil)
-	j := coord.NodeJoin{ID: id, Sealed: "enc:v1:k1:c2VhbGVk", By: "ada", ByKind: iam.ActorHuman, OperatorID: "ada", At: h.now(),
+	j := coord.NodeJoin{ID: id, By: "ada", ByKind: iam.ActorHuman, OperatorID: "ada", At: h.now(),
 		Step: step, Until: clock.DeadlineIn(time.Hour)}
 	if step != nodejoin.Open {
 		j.Key, j.From, j.AskedAt = make([]byte, nodejoin.PublicKeyBytes), "192.0.2.7", clock.Started()
@@ -115,8 +115,6 @@ var nodeJoinCases = []fleetCase{{
 		}{
 			"no id":                      {nodejoin.Open, func(j *coord.NodeJoin) { j.ID = "" }},
 			"an id no code has":          {nodejoin.Open, func(j *coord.NodeJoin) { j.ID = "node-b" }},
-			"no code":                    {nodejoin.Open, func(j *coord.NodeJoin) { j.Sealed = "" }},
-			"a code too long":            {nodejoin.Open, func(j *coord.NodeJoin) { j.Sealed = strings.Repeat("s", coord.MaxJoinSealedBytes+1) }},
 			"nobody":                     {nodejoin.Open, func(j *coord.NodeJoin) { j.By = "" }},
 			"no sort of author":          {nodejoin.Open, func(j *coord.NodeJoin) { j.ByKind = "" }},
 			"no instant":                 {nodejoin.Open, func(j *coord.NodeJoin) { j.At = time.Time{} }},

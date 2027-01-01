@@ -11,6 +11,10 @@
 // over somebody's shoulder can ask with it too, and then a person sees which machine asks: by its name, the
 // address it asks from, and the characters of its key, which it shows as well ([Characters]).
 //
+// THE COMPANY KEEPS NO CODE. Each of its nodes makes the secret of the id, under a key that they all have
+// ([CodeOf]). So nothing that it keeps lets anybody ask, and what was signed with no code of its own is turned
+// away before anything is read for it.
+//
 // A MACHINE SAYS ONE THING, AGAIN AND AGAIN ([Ask]), until it is given its settings or refused. The same key
 // asking is the same machine, so a command that was interrupted goes on where it was. Another one is told that
 // the code is used.
@@ -46,10 +50,12 @@ const (
 	secretBytes = 16
 )
 
-// The two keys that a secret makes, one a side, so that nothing one of them said passes for the other's.
+// What each derived key is for. A secret makes two, one a side, so that nothing one of them said passes for the
+// other's.
 const (
-	machineDomain = "crewlet.node.join.machine.v1"
-	companyDomain = "crewlet.node.join.company.v1"
+	codeUse    = "crewlet.node.join.code.v1"
+	machineUse = "crewlet.node.join.machine.v1"
+	companyUse = "crewlet.node.join.company.v1"
 )
 
 // Header carries the signature on a request and on its answer.
@@ -65,28 +71,28 @@ type Code struct {
 	machine, company []byte
 }
 
-// NewCode makes one.
-func NewCode() (Code, error) {
-	raw := make([]byte, idBytes+secretBytes)
-	if _, err := rand.Read(raw); err != nil {
-		return Code{}, fmt.Errorf("nodejoin: make a code: %w", err)
-	}
-	return codeOf(letters.EncodeToString(raw[:idBytes]), raw[idBytes:])
+// NewID draws the id of a code.
+func NewID() string {
+	raw := make([]byte, idBytes)
+	_, _ = rand.Read(raw) // which ends the program rather than fail
+	return letters.EncodeToString(raw)
 }
 
-func codeOf(id string, secret []byte) (Code, error) {
-	c := Code{id: id, secret: letters.EncodeToString(secret)}
-	for _, side := range []struct {
-		domain string
-		key    *[]byte
-	}{{machineDomain, &c.machine}, {companyDomain, &c.company}} {
-		key, err := hkdf.Key(sha256.New, secret, []byte(id), side.domain, sha256.Size)
-		if err != nil {
-			return Code{}, fmt.Errorf("nodejoin: derive a code's keys: %w", err)
-		}
-		*side.key = key
+// CodeOf is the code with id under key, one of the company's own. Every node that has the key makes the same.
+func CodeOf(id string, key []byte) Code { return codeOf(id, derive(key, id, codeUse, secretBytes)) }
+
+func codeOf(id string, secret []byte) Code {
+	return Code{id: id, secret: letters.EncodeToString(secret),
+		machine: derive(secret, id, machineUse, sha256.Size), company: derive(secret, id, companyUse, sha256.Size)}
+}
+
+// derive is a key of size bytes for one use, made of secret for the code with id.
+func derive(secret []byte, id, use string, size int) []byte {
+	key, err := hkdf.Key(sha256.New, secret, []byte(id), use, size)
+	if err != nil {
+		panic(err) // Only a key of more than 255 digests is refused.
 	}
-	return c, nil
+	return key
 }
 
 // ParseCode reads a code as [Code.Text] writes it, in either case.
@@ -97,17 +103,14 @@ func ParseCode(text string) (Code, error) {
 	if err != nil || len(raw) != secretBytes || !ValidID(id) {
 		return Code{}, ErrNotACode
 	}
-	c, err := codeOf(id, raw)
-	if err != nil {
-		return Code{}, err
-	}
+	c := codeOf(id, raw)
 	if c.Text() != text {
 		return Code{}, ErrNotACode // its last character holds bits that no secret has
 	}
 	return c, nil
 }
 
-// ValidID reports whether id is one that [NewCode] makes.
+// ValidID reports whether id is one that [NewID] draws.
 func ValidID(id string) bool {
 	return len(id) == letters.EncodedLen(idBytes) && strings.Trim(id, alphabet) == ""
 }
