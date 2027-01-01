@@ -164,7 +164,7 @@ import { DelegatedMark } from "~/components/Delegation.tsx";
 import { delegatedRuleOf } from "~/lib/delegation.ts";
 import { TURN_STOP } from "~/contract/turnbands.ts";
 import { useAgents, useClient, useConnection, usePhaseEvents } from "~/lib/store-hooks.ts";
-import { callOfTurn, turnById } from "~/lib/seatturn.ts";
+import { callOfTurn, turnById, workTurnsOf } from "~/lib/seatturn.ts";
 import { seatOnTurn, UNSETTLED, WATCH_TAB } from "~/lib/turns.ts";
 import { turnAddress } from "~/lib/work.ts";
 import type {
@@ -425,6 +425,8 @@ export interface TurnView {
    */
   stage: TurnStage | "";
   parked: boolean;
+  /** Parked on a run that is over and can't be closed, so no executor is at work. */
+  unclosed: boolean;
   /**
    * Whether the live overlay is connected, so "no seat is on this turn" is an
    * ANSWER rather than a view that cannot see the seats. Only then may a turn
@@ -690,6 +692,7 @@ export function useTurnView(turnId: string): TurnView {
       workItem && typeof workItem === "object" && workItem.key !== undefined ? workItem : null,
     stage,
     parked: stage === "parked",
+    unclosed: liveTurn !== null && !workTurnsOf(seatRow).includes(liveTurn),
     overlay: connected,
     startedAt,
     handle: seat?.handle ?? str(opened, "agent_handle"),
@@ -978,7 +981,10 @@ function phaseFact(view: TurnView): { value: string; note?: string } {
   if (view.stage === "context") return { value: "Gathering its context" };
   if (view.parked) {
     const at = view.own[view.own.length - 1];
-    return { value: at ? phaseLabel(at) : "Execute", note: "executor running in its box" };
+    return {
+      value: at ? phaseLabel(at) : "Execute",
+      note: view.unclosed ? "its run can't be closed yet" : "executor running in its box",
+    };
   }
   if (call) {
     const round = roundOf(call);
@@ -1015,7 +1021,8 @@ function turnStatus(view: TurnView, now: number): ReactNode {
       {view.running &&
         (view.parked ? (
           <Tag variant="warning" dot>
-            Parked while its executor runs{elapsed}
+            {view.unclosed ? "Its run can't be closed yet" : "Parked while its executor runs"}
+            {elapsed}
           </Tag>
         ) : (
           <Tag variant="info" dot>

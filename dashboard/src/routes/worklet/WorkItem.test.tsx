@@ -31,6 +31,7 @@ import { pathOf, refToken } from "~/app/frame/objects.ts";
 import { PeekHost, PeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { loadChunk } from "~/app/lazyScreen.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
+import { turnOf } from "~/lib/seatturn.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { reloadForTest } from "~/lib/prefs.ts";
@@ -1372,6 +1373,17 @@ test("the live row appears only where the engine reads the item working", async 
   expect(liveOn([on("ENG-42")] as never, detail({ task: task({ assignee: "swe" }) }))).toBeNull();
   expect(liveOn([on("ENG-42", "stopped")] as never, WORKED)).toBeNull();
   expect(liveOn([on("ENG-42")] as never, WORKED)?.handle).toBe("swe");
+  // READ THROUGH THE TURN AT WORK, never one whose run is over and can't be closed.
+  const [done, now] = [on("ENG-42").turns[0]!, on("ENG-9").turns[0]!];
+  const stuck = {
+    ...on("ENG-42"),
+    turns: [
+      { ...done, turn_id: "run-8", stage: "parked" },
+      { ...now, turn_id: "run-9" },
+    ],
+    ending: { turn_id: "run-8", at: "", stuck: true, holds_inbox: false },
+  };
+  expect(turnOf(liveOn([stuck] as never, WORKED))?.turn_id).toBe("run-9");
 
   mount(<WorkItemPage id="ENG-42" />, {
     agents: [on("ENG-42")],

@@ -1347,7 +1347,14 @@ test("a run that can't be closed is said on the seat's page beside any state", a
     mount("#/company/org/seats/swe", { agents: [{ ...WORKING, live_calls: [], ending, ...over }] });
     await settle();
     const notices = [...document.querySelectorAll(".prof-notices .crewlet-callout")];
-    const said = notices.map((n) => n.textContent ?? "").filter((t) => /be closed yet/.test(t));
+    const saying = notices.filter((n) => /be closed yet/.test(n.textContent ?? ""));
+    // EACH LEADS TO THE RUN. Mutation: leave the link out of either banner.
+    for (const n of saying) {
+      const link = within(n as HTMLElement).getByRole("link", { name: "Open the run" });
+      expect(link.getAttribute("href")).toBe("#/live/executors/t-1");
+      link.remove();
+    }
+    const said = saying.map((n) => n.textContent ?? "");
     cleanup();
     return said;
   };
@@ -2311,6 +2318,19 @@ function turnCardIn(heading: string) {
     : [];
   return { card, phases };
 }
+
+// A RUN THAT IS OVER AND CAN'T BE CLOSED has no running turn. Mutation: go by the turn record alone.
+test("the turn of a run that can't be closed isn't under Running now", async () => {
+  const turns = WORKING.turns!.map((t) => ({ ...t, stage: "parked" as const }));
+  const ending = { turn_id: "t-7", at: "2026-09-21T09:52:00Z", stuck: true, holds_inbox: false };
+  const parked = { ...WORKING, turns, live_calls: [] };
+  const { store } = mount("#/company/org/seats/swe?tab=turns", { agents: [parked] });
+  await settle();
+  act(() => store.applyEvent(completed("execute", "2026-09-21T09:52:00Z") as never));
+  expect(screen.getByRole("heading", { name: "Running now" })).toBeTruthy();
+  act(() => store.applyAgents([{ ...parked, ending }] as never));
+  expect(screen.queryByRole("heading", { name: "Running now" })).toBeNull();
+});
 
 // A TURN BETWEEN PHASES IS STILL RUNNING. Its phase completes, the push clears
 // the call, and only then does the next phase start — and split on "has a live

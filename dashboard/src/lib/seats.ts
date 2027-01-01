@@ -77,7 +77,7 @@ import type {
   ScheduleSpec,
   WorkSummary,
 } from "~/protocol/index.ts";
-import { callOf, eachTurn, turnOf, turnsOf } from "./seatturn.ts";
+import { callOf, eachTurn, stuckTurnOf, turnOf, turnsOf, workTurnsOf } from "./seatturn.ts";
 
 /**
  * The handle of the seat an event concerns, or "" when no seat this tab knows
@@ -1563,17 +1563,21 @@ export function stoppedLine(row: AgentRow | null | undefined, nameOf: NameOf = A
 }
 
 /** What a run that can't be closed costs the seat, whatever else the seat reads: its
- *  messages, which all wait for it, or a slot or those about its work. Null where there is none. */
+ *  messages, which all wait for it, or a slot or those about its work, and the turn it is the run of, "" where the
+ *  row names none. Null where there is none. */
 export function stuckEndingOf(
   row: AgentRow | null | undefined,
-): { sentence: string; tone: "danger" | "warning" } | null {
+): { sentence: string; tone: "danger" | "warning"; turnId: string } | null {
   if (!row?.ending?.stuck) return null;
+  const turnId = stuckTurnOf(row);
   return row.ending.holds_inbox
     ? {
+        turnId,
         sentence: "Its last run can't be closed yet, so its messages wait.",
         tone: "danger",
       }
     : {
+        turnId,
         sentence:
           "A finished run can't be closed yet and holds up a slot or messages about its work.",
         tone: "warning",
@@ -1671,7 +1675,9 @@ export function labelOf(
   const word = stateWord(state);
   switch (state) {
     case "needs":
-      return turnsOf(row).some((t) => t.stage === "parked") ? `${word} · executor parked` : word;
+      return workTurnsOf(row).some((t) => t.stage === "parked")
+        ? `${word} · executor parked`
+        : word;
     case "offline":
       return "No state from the engine yet";
     case "paused": {
@@ -1732,16 +1738,17 @@ export function stateLine(
       // name says nothing, and the line is Execute's own.
       // A SEAT ON SEVERAL TURNS (`sandbox.max_concurrent_runs`) says so: the
       // line reads its first, and a list of running turns draws each.
-      const at = withoutStuckTurn(row);
-      // NO TURN LEFT: the work is another run's that the row names no turn of.
-      if (at !== row && turnsOf(at).length === 0) return "Working";
-      const item = turnItemKey(at);
-      const more = turnsOf(at).length > 1 ? ` · ${turnsOf(at).length} turns` : "";
-      if (turnOf(at)?.stage === "parked") {
+      const turns = workTurnsOf(row).length;
+      // NO TURN AT WORK beside a run that can't be closed: the work is another run's that the
+      // row names no turn of.
+      if (row?.ending?.stuck && turns === 0) return "Working";
+      const item = turnItemKey(row);
+      const more = turns > 1 ? ` · ${turns} turns` : "";
+      if (turnOf(row)?.stage === "parked") {
         const execute = PHASE_DOING.execute!;
         return (item ? `${execute.on} ${item}` : execute.alone) + more;
       }
-      const doing = PHASE_DOING[callOf(at)?.phase ?? at?.current_phase ?? ""] ?? {
+      const doing = PHASE_DOING[callOf(row)?.phase ?? row?.current_phase ?? ""] ?? {
         alone: "Working",
         on: "Working on",
       };
@@ -1808,16 +1815,8 @@ export function liveOnRows(
 export function seatTurn(agents: readonly AgentRow[], handle: string | undefined): string {
   const seat = handle ? agents.find((row) => row.handle === handle) : undefined;
   if (seat?.activity !== "working") return "";
-  const ids = turnsOf(seat).flatMap((t) => (t.turn_id ? [t.turn_id] : []));
+  const ids = workTurnsOf(seat).flatMap((t) => (t.turn_id ? [t.turn_id] : []));
   return ids.length ? ids.join("+") : (callOf(seat)?.turn_id ?? "");
-}
-
-/** row without the parked turn of its run that can't be closed: no executor works on it. */
-function withoutStuckTurn(row: AgentRow | null | undefined): AgentRow | null | undefined {
-  const over = row?.ending?.stuck ? row.ending.turn_id : "";
-  if (!row || !over) return row;
-  const turns = turnsOf(row).filter((t) => t.stage !== "parked" || t.turn_id !== over);
-  return { ...row, turns };
 }
 
 /**

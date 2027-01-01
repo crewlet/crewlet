@@ -1125,6 +1125,19 @@ describe("what was answered", () => {
         followThrough(answered(), seat({ activity: "working", turns: [{ work_item: on }] })),
       ).toEqual({ state: "waiting" });
     }
+    // NOR IS A RUN ON IT THAT IS OVER and can't be closed.
+    const over = {
+      activity: "working",
+      turns: [
+        {
+          turn_id: "t-1",
+          stage: "parked",
+          work_item: { backend: "native", id: "t-20", key: "LEAD-20" },
+        },
+      ],
+      ending: { turn_id: "t-1", at: "", stuck: true, holds_inbox: false },
+    };
+    expect(followThrough(answered(), seat(over))).toEqual({ state: "waiting" });
     expect(followThrough(answered(), seat({ paused: { at: "x" } }))).toEqual({
       state: "held",
       reason: "paused",

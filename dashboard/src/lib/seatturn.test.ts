@@ -6,8 +6,10 @@
 import { expect, test } from "vitest";
 
 import { callOf, callOfTurn, eachTurn, narrowTo, turnOf } from "./seatturn.ts";
-import { stateLine, workingLongestFirst } from "./seats.ts";
+import type { SeatLive } from "./seatLive.ts";
+import { labelOf, seatTurn, stateLine, turnItemKey, workingLongestFirst } from "./seats.ts";
 import { runningShortList, seatOnTurn, turnIdOf } from "./turns.ts";
+import { steerTargets } from "~/components/seatControls.tsx";
 import type { AgentRow, LiveCall, LiveTurn } from "~/protocol/index.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 
@@ -96,4 +98,51 @@ test("a seat on one turn, or none, reads as it always did", () => {
   const frozen = seat([], [call("t-old", "execute", { in_progress: false, failed: true })]);
   expect(callOf(frozen)?.turn_id).toBe("t-old");
   expect(turnOf(frozen)).toBeNull();
+});
+
+// NO READER TAKES THE TURN OF A RUN THAT CAN'T BE CLOSED FOR WORK: its executor is done, so it is
+// no running turn, and nobody steers it. Alone on the row, the seat names no turn. ONE THAT RUNS
+// AGAIN is work.
+//
+// Mutations: read the parked turn as work, or the call kept of it; list it beside the others.
+test("the turn of a run that can't be closed is no work of its seat", () => {
+  const item = (key: string) => ({ backend: "native", id: key, key, project: "ENG" });
+  const parked = turn("t-a", 1, { stage: "parked", work_item: item("ENG-1") });
+  const other = turn("t-b", 2, { work_item: item("ENG-2") });
+  const third = turn("t-c", 3);
+  const kept = call("t-a", "execute", { in_progress: false, work_item: item("ENG-1") });
+  const stuck = (turns: LiveTurn[], over: Partial<AgentRow> = {}): AgentRow => ({
+    ...seat(turns, [kept]),
+    ending: { turn_id: "t-a", at: "2026-11-21T10:20:00Z", stuck: true, holds_inbox: false },
+    ...over,
+  });
+  const read = (row: AgentRow) => ({
+    turn: turnIdOf(row),
+    item: turnItemKey(row),
+    listed: workingLongestFirst([row]).map(turnIdOf),
+    linked: runningShortList([row]).shown.map(turnIdOf),
+    turns: seatTurn([row], "swe"),
+    steered: steerTargets({ row } as SeatLive).map((t) => t.turnId),
+    needs: labelOf({ ...row, activity: "needs" }, 0),
+  });
+  const two = {
+    turn: "t-b",
+    item: "ENG-2",
+    listed: ["t-b"],
+    linked: ["t-b"],
+    turns: "t-b",
+    steered: ["t-b"],
+    needs: "Needs you",
+  };
+  expect(read(stuck([parked, other]))).toEqual(two);
+  expect(read(stuck([other, parked]))).toEqual(two);
+  const three = stuck([parked, other, third]);
+  expect(eachTurn(three).map((row) => [turnIdOf(row), row.live_calls!.length])).toEqual([
+    ["t-b", 0],
+    ["t-c", 0],
+  ]);
+  const none = { turn: "", item: "", listed: [""], linked: [], turns: "", steered: [] };
+  expect(read(stuck([parked]))).toEqual({ ...none, needs: "Needs you" });
+  expect(read(stuck([]))).toEqual({ ...none, needs: "Needs you" });
+  expect(turnIdOf(stuck([{ ...parked, stage: "phase" }, other]))).toBe("t-a");
 });

@@ -825,7 +825,7 @@ describe("what a seat is doing", () => {
   // A RUN THAT IS OVER IS NO EXECUTOR AT WORK: with no other turn on the seat the
   // line says what the engine does. Mutation: say it whatever else the seat is on.
   test("a seat whose last run is being closed says so, and its other turns first", () => {
-    const line = (turns: object[], stuck = false, phase = "") =>
+    const line = (turns: object[], stuck = false, phase = "", calls: object[] = []) =>
       stateLine(
         {
           id: "a",
@@ -834,6 +834,7 @@ describe("what a seat is doing", () => {
           activity: "working",
           ending: { turn_id: "t-1", at: "2026-01-01T11:59:00Z", stuck, holds_inbox: stuck },
           current_phase: phase,
+          live_calls: calls as never[],
           turns: turns as never[],
         },
         { now },
@@ -852,9 +853,17 @@ describe("what a seat is doing", () => {
     expect(line([], true)).toBe("Working");
     expect(line([stuck, other], true)).toBe("Executing ENG-2");
     expect(line([other, stuck], true)).toBe("Executing ENG-2");
+    // Mutation: leave the call that the stuck turn kept, which may outlive that.
+    const kept = { turn_id: "t-1", phase: "execute", work_item: { key: "ENG-1" } };
+    expect(line([stuck, other], true, "", [kept])).toBe("Executing ENG-2");
+    expect(line([other], true, "", [kept])).toBe("Executing ENG-2");
+    expect(line([stuck], true, "", [kept])).toBe("Working");
     expect(line([stuck, { turn_id: "t-3", stage: "running" }, other], true)).toBe(
       "Working · 2 turns",
     );
+    // Mutations: leave that turn out where it runs again, or where its run can still be closed.
+    expect(line([{ ...stuck, stage: "running" }, other], true)).toBe("Working on ENG-1 · 2 turns");
+    expect(line([stuck, other])).toBe("Executing ENG-1 · 2 turns");
   });
 
   test("a seat with no handle prints none, rather than a bare @", () => {
