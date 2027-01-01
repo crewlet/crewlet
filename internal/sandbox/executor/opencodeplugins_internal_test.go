@@ -107,6 +107,43 @@ timestamp=2027-01-01T00:00:00.870Z level=WARN run=c7e73d2e message="failed to lo
 	}
 }
 
+// WHICH ENTRIES OF `plugins` HAVE A PACKAGE FETCHED, as OpenCode tells them apart (2.3.2 and 2.7.0): a text, or an object's
+// `package`, that is no path and names none of the plugins already there. AN OBJECT TAKES NONE OUT, whatever its `package`
+// begins with; and a blank name is a package's that never comes, not that of a plugin the list gives no package for.
+//
+// Mutations, each red: take an object's `-x` for a removal; take a path, a removal, a pattern or an id of OpenCode's own for a
+// package; drop a blank one, or find it in the list.
+func TestWhichPluginEntriesHaveAPackageFetched(t *testing.T) {
+	t.Parallel()
+	for entry, fetched := range map[string][]string{`"good@1"`: {"good@1"}, `{"package":"@scope/good"}`: {"@scope/good"},
+		`{"package":"-x"}`: {"-x"}, `""`: {""}, `" "`: {" "}, `"-x"`: nil, `"-"`: nil, `"*"`: nil, `"mine.*"`: nil, `"there"`: nil,
+		`"opencode.plan"`: nil, `"/a"`: nil, `"./a"`: nil, `"../a"`: nil, `"~/a"`: nil, `"file:///a"`: nil, `{"package":"./a"}`: nil} {
+		var docs []openCodePolicyDoc
+		if err := json.Unmarshal([]byte(`[{"path":"/c/opencode.json","info":{"plugins":[`+entry+`]}}]`), &docs); err != nil {
+			t.Fatal(err)
+		}
+		var waits []string
+		for _, lacks := range openCodeLacks(docs, []openCodePlugin{{ID: "there"}}) {
+			waits = append(waits, lacks.plugin)
+		}
+		if !slices.Equal(waits, fetched) {
+			t.Errorf("of the plugins entry %s a launch waits for %q, want %q", entry, waits, fetched)
+		}
+	}
+}
+
+// AN ENTRY THAT NAMES NO PLUGIN IS TOLD AS IT STANDS THERE. Mutation: tell its name as any other's, and the note names
+// nothing.
+func TestAPluginOfNoNameIsToldAsItsEntryStands(t *testing.T) {
+	t.Parallel()
+	for name, said := range map[string]string{"": `""`, " ": `" "`, "-x": `-x`} {
+		notes := openCodeMissingNotes([]openCodeMissing{{plugin: name, by: "/c/opencode.json", why: "404"}})
+		if want := []string{"the plugin " + said + ", which /c/opencode.json switches on, did not load: 404"}; !slices.Equal(notes, want) {
+			t.Errorf("of the plugin %q a transcript says %q, want %q", name, notes, want)
+		}
+	}
+}
+
 // A PACKAGE THAT NEVER COMES COSTS A RUN ITSELF AND THOSE AFTER IT, NOT THOSE BEFORE: npm's own bounds end no fetch from git,
 // nor from an address that drops what it is sent, and OpenCode fetches one after another. A launch waits a minute for them
 // all, goes by what the question's own server has logged of each, and asks once more without those that failed, the one still

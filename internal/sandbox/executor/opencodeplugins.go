@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -46,15 +47,15 @@ type openCodeMissing struct{ plugin, by, why string }
 
 // openCodePackages is every package the plugins of docs name. An entry that is a path names none, nor
 // does one that names plugins already there, as OpenCode tells them apart (read in 2.3.2 and 2.7.0):
-// a removal, `*`, and one that ends in `.*` or begins with `opencode.`.
-// One that several name is the first one's.
+// a removal, `*`, and one that ends in `.*` or begins with `opencode.`. A blank name is a package's, which
+// held every start as one that never comes (measured, both). One that several name is the first one's.
 func openCodePackages(docs []openCodePolicyDoc) []openCodeMissing {
 	var packages []openCodeMissing
 	for _, d := range docs {
 		for _, raw := range d.Info.Plugins {
-			name, err := openCodePluginNamed(raw)
-			if err != nil || name == "*" || strings.HasSuffix(name, ".*") || slices.ContainsFunc([]string{"-", "opencode.", "/", "./",
-				"../", "~", "file://"}, func(start string) bool { return strings.HasPrefix(name, start) }) ||
+			name, out, err := openCodePluginNamed(raw)
+			if err != nil || out || name == "*" || strings.HasSuffix(name, ".*") ||
+				strings.HasPrefix(name, "opencode.") || openCodeByPath(name) ||
 				slices.ContainsFunc(packages, func(p openCodeMissing) bool { return p.plugin == name }) {
 				continue
 			}
@@ -62,6 +63,13 @@ func openCodePackages(docs []openCodePolicyDoc) []openCodeMissing {
 		}
 	}
 	return packages
+}
+
+// openCodeByPath reports whether name, of a `plugins` entry, is a path to a plugin's directory.
+func openCodeByPath(name string) bool {
+	return slices.ContainsFunc([]string{"/", "./", "../", "~", "file://"}, func(start string) bool {
+		return strings.HasPrefix(name, start)
+	})
 }
 
 // openCodeLacks is the packages docs name that the box may not have: those that listed, plugin.list's
@@ -75,7 +83,7 @@ func openCodeLacks(docs []openCodePolicyDoc, listed []openCodePlugin) []openCode
 		_, written := openCodePolicyDenies(docs, "plugin.use", p.plugin)
 		_, bare := openCodePolicyDenies(docs, "plugin.use", openCodeUnversioned(p.plugin))
 		return written && bare || slices.ContainsFunc(listed, func(there openCodePlugin) bool {
-			return there.ID == p.plugin || there.Source.Target == p.plugin && !there.unloaded()
+			return there.ID == p.plugin || there.Source.Type == "package" && there.Source.Target == p.plugin && !there.unloaded()
 		})
 	})
 }
@@ -234,7 +242,11 @@ func openCodeMissingNotes(missing []openCodeMissing) []string {
 		if m.by != "" {
 			c.which = switchedOnBy(m.by)
 		}
-		those.add(m.plugin, c)
+		name := m.plugin
+		if strings.TrimSpace(name) == "" {
+			name = strconv.Quote(name) // an entry that names none
+		}
+		those.add(name, c)
 	}
 	return fewPluginNotes(those.notes("plugin", func(_ int, why string) string { return "did not load: " + why }))
 }

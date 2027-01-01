@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -506,9 +505,9 @@ func (q openCodeQuestion) home(ctx context.Context, box sandbox.Sandbox, dir str
 // unstarted is why no session in the box works, after "the box's OpenCode": its server ended
 // by itself, never listened, or had not started its plugins when q's wait was over. WHICH
 // PLUGIN IT IS, OPENCODE DOES NOT SAY: it names one it loads and none it waits for (read in
-// 2.3.2 and 2.7.0), so every one the box brings is named, but for those q went without, and each
-// address it asks for skills as it starts ([openCodeSkillAddresses]). Of the packages q waited for its
-// log says more ([openCodeQuestion.uncome]).
+// 2.3.2 and 2.7.0), so every one the box brings is named, but for those q went without, and wherever
+// it looks for skills as it starts ([openCodeSkillsFrom]). A bare `-`, which takes out nothing by name, ended
+// every session (measured, both). Of the packages q waited for its log says more ([openCodeQuestion.uncome]).
 func (q openCodeQuestion) unstarted(listing openCodeListing, docs []openCodePolicyDoc, loads map[string]openCodeLoad) error {
 	ended, over := listing.statuses["ended"]
 	_, listened := listing.statuses["listens"]
@@ -524,8 +523,10 @@ func (q openCodeQuestion) unstarted(listing openCodeListing, docs []openCodePoli
 	plugins := slices.Clone(listing.plugins)
 	for _, d := range docs {
 		for _, raw := range d.Info.Plugins {
-			if name, err := openCodePluginNamed(raw); err == nil && !strings.HasPrefix(name, "-") &&
-				!slices.ContainsFunc(q.without, func(p openCodeMissing) bool { return p.plugin == name }) {
+			name, out, err := openCodePluginNamed(raw)
+			if out && name == "" {
+				plugins = append(plugins, "-")
+			} else if err == nil && !out && !slices.ContainsFunc(q.without, func(p openCodeMissing) bool { return p.plugin == name }) {
 				plugins = append(plugins, name)
 			}
 		}
@@ -535,9 +536,9 @@ func (q openCodeQuestion) unstarted(listing openCodeListing, docs []openCodePoli
 		holds = append(holds, "the box brings the plugins "+words.And(plugins)+": remove or mend the one that never "+
 			"finishes its setup, or that ends OpenCode")
 	}
-	if addresses := openCodeSkillAddresses(docs); len(addresses) > 0 && !over {
-		holds = append(holds, strings.Join(addresses, ", ")+": remove an address that does not answer, since OpenCode "+
-			"waits for it as it starts")
+	if from := openCodeSkillsFrom(docs); len(from) > 0 && !over {
+		holds = append(holds, strings.Join(from, ", ")+": remove an address that does not answer, or a directory of more than "+
+			"OpenCode can look through, since it waits for each as it starts")
 	}
 	if !listened || len(holds) == 0 { // it loads a plugin only once it listens
 		return errors.New(why + "; fix that opencode or its configuration")
@@ -555,20 +556,14 @@ func (q openCodeQuestion) unstarted(listing openCodeListing, docs []openCodePoli
 		error: errors.New(why + "; " + strings.Join(holds, "; "))}
 }
 
-// openCodeSkillAddresses is each of docs that names an address in `skills`, with those. OPENCODE ASKS EACH
-// BEFORE ANY SESSION STARTS: one that refuses costs itself alone, and one that never answers holds every
-// session of the box (measured on 2.3.2 and 2.7.0). No other document can take one out again.
-func openCodeSkillAddresses(docs []openCodePolicyDoc) []string {
+// openCodeSkillsFrom is each of docs that says where there are skills, with where. OPENCODE LOOKS IN EACH BEFORE ANY
+// SESSION STARTS: an address that refuses costs itself alone, while one that never answers held every session of the
+// box, and so did the directory `/` (measured on 2.3.2 and 2.7.0). No other document can take one out again.
+func openCodeSkillsFrom(docs []openCodePolicyDoc) []string {
 	var said []string
 	for _, d := range docs {
-		var named []string
-		for _, from := range d.Info.Skills { // a directory's path has no such scheme
-			if at, err := url.Parse(from); err == nil && (at.Scheme == "http" || at.Scheme == "https") {
-				named = append(named, from)
-			}
-		}
-		if len(named) > 0 {
-			said = append(said, d.Path+"'s skills name "+words.And(named))
+		if len(d.Info.Skills) > 0 {
+			said = append(said, d.Path+"'s skills name "+words.And(d.Info.Skills))
 		}
 	}
 	return said

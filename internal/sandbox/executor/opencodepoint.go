@@ -512,12 +512,11 @@ func (d *openCodeDocuments) read(info map[string]json.RawMessage) error {
 			return fmt.Errorf("%s: %w", key, err)
 		}
 		for _, entry := range entries {
-			name, err := openCodePluginNamed(entry)
+			name, out, err := openCodePluginNamed(entry)
 			if err != nil {
 				return fmt.Errorf("%s: %w", key, err)
 			}
-			// A REMOVAL, `-<id>`, adds nothing the box would run.
-			if !strings.HasPrefix(name, "-") {
+			if !out { // what takes one out adds nothing the box would run
 				d.plugins = append(d.plugins, name)
 			}
 		}
@@ -567,18 +566,21 @@ func cmpOr(values ...string) string {
 }
 
 // openCodePluginNamed is what raw, an entry of a document's `plugins`, names: a
-// package, a path, or a removal, `-<id>`.
-func openCodePluginNamed(raw json.RawMessage) (string, error) {
-	var name string
+// package, a path or a plugin's id, and whether it takes that one out, as a text that
+// begins with `-` does and an object's `package` never does (measured on 2.3.2 and 2.7.0).
+func openCodePluginNamed(raw json.RawMessage) (name string, out bool, err error) {
 	if json.Unmarshal(raw, &name) == nil {
-		return name, nil
+		name, out = strings.CutPrefix(name, "-")
+		return name, out, nil
 	}
-	var named struct {
-		Package string `json:"package"`
-		Name    string `json:"name"`
+	var with struct {
+		Package *string `json:"package"`
+		Name    string  `json:"name"`
 	}
-	err := json.Unmarshal(raw, &named)
-	return cmpOr(named.Package, named.Name, "a plugin it names by no package"), err
+	if err = json.Unmarshal(raw, &with); with.Package != nil {
+		return *with.Package, false, err
+	}
+	return cmpOr(with.Name, "a plugin it names by no package"), false, err
 }
 
 // statesLimit reports whether model's limit is stated rather than OpenCode's
