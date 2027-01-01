@@ -130,7 +130,7 @@ func codexRulesRead(file string) string {
 // stream says (measured, 0.180.0): kept, it would start each later run without a guard its
 // company put in the image. Codex says it of a file by itself (`execpolicy check`), running
 // nothing.
-func codexFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) ([]string, error) {
+func codexFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) (map[string]executorkeep.LeftOutReason, error) {
 	rules := slices.DeleteFunc(slices.Clone(files), func(p string) bool {
 		in, name := path.Split(p)
 		return in != codexFolder+"/rules/" && in != codexWorkFolder+"/rules/" || path.Ext(name) != ".rules"
@@ -146,12 +146,13 @@ func codexFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, files []
 	}
 	said, _ := shellword.LoginSaid(res.Stdout)
 	codes := strings.Fields(said)
-	var faults, unsaid []string
+	faults := map[string]executorkeep.LeftOutReason{}
+	var unsaid []string
 	for i, p := range rules {
 		switch {
 		case i < len(codes) && codes[i] == "0":
 		case i < len(codes) && codes[i] == "1":
-			faults = append(faults, p)
+			faults[p] = executorkeep.LeftInvalid
 		default:
 			unsaid = append(unsaid, p)
 		}

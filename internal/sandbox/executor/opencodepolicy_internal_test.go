@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/json"
 	"maps"
+	"path"
 	"testing"
 )
 
@@ -17,8 +18,8 @@ import (
 func TestOpenCodesPoliciesAreReadAsOpenCodeReadsThem(t *testing.T) {
 	t.Parallel()
 	const p = "/box/.crewlet/opencode-steer"
-	doc := func(path, policies string) string {
-		return `{"type":"document","path":"` + path + `","info":{"policies":` + policies + `}}`
+	doc := func(at, policies string) string {
+		return `{"type":"document","path":"` + at + `","info":{"policies":` + policies + `}}`
 	}
 	rule := func(action, resource, effect string) string {
 		return `{"action":"` + action + `","resource":"` + resource + `","effect":"` + effect + `"}`
@@ -58,9 +59,10 @@ func TestOpenCodesPoliciesAreReadAsOpenCodeReadsThem(t *testing.T) {
 
 // EACH OF THE RUN'S OPENCODE PLUGINS IS KNOWN BY THE ID ITS OWN SOURCE
 // DECLARES, so the guard against a document removing one by id
-// ([openCodePolicy]) looks for the id OpenCode loads it under. A source
-// declaring none, or two, gives no id. Mutations, each red: hard-code another
-// id; read the first of two declarations.
+// ([openCodePolicy]) looks for the id OpenCode loads it under, and a take judges
+// by every one of them ([openCodeAnyRun]). A source declaring none, or two,
+// gives no id. Mutations, each red: hard-code another id; read the first of two
+// declarations; leave one out of what any run may have.
 func TestEachOpenCodePluginIsKnownByTheIDItsSourceDeclares(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{"opencode-steer": "crewlet.steer", "opencode-skill-loads": "crewlet.skills",
@@ -68,6 +70,13 @@ func TestEachOpenCodePluginIsKnownByTheIDItsSourceDeclares(t *testing.T) {
 		"opencode-count": "crewlet.count", "opencode-over-plugin": "crewlet.over"}
 	if !maps.Equal(openCodePluginIDs(), want) {
 		t.Errorf("the run's plugins are known as %v, want %v", openCodePluginIDs(), want)
+	}
+	judged := map[string]string{}
+	for _, p := range openCodeAnyRun(Paths{}, openCodeHome{}).plugins {
+		judged[path.Base(p)] = openCodePluginIDs()[path.Base(p)]
+	}
+	if !maps.Equal(judged, want) {
+		t.Errorf("a take judges by the plugins %v, want %v", judged, want)
 	}
 	for name, src := range map[string]string{
 		"none": "export default { async setup() {} }\n",

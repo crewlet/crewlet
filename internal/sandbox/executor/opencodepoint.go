@@ -60,10 +60,15 @@ const (
 // session's first request ([Runner.ReadBoxPoint]): the package doc's section on
 // the first request judged in its box says what it reads and why. Three
 // answers, as [Runner.CheckCarry]'s: a point, a mark, and an error where the
-// box could not be asked.
+// box could not be asked. A PLUGIN THE SEAT KEEPS IS A MARK THE BOX CANNOT GIVE:
+// the run's start alone lays it there.
 func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 	ask sandbox.PointAsk, _ []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
+	if kept, _ := openCodeKept(ask.Memory); len(kept) > 0 {
+		return pointMarked(sandbox.PointPlugin, "the seat keeps a plugin of its own, which can compact the session or add "+
+			"to it before the first request: "+words.And(kept)), nil
+	}
 	return openCodePointWithin(ctx, box, ask, openCodePointWait)
 }
 

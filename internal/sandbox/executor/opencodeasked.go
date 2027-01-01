@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -35,6 +36,8 @@ type openCodeHome struct {
 	// agentless says that it has no agent of the run's name: an agent file switches it off,
 	// say, or a document takes out the plugins that bring OpenCode's own.
 	agentless bool
+	// steps is how many requests the box lets that agent make, 0 where it says none.
+	steps int
 }
 
 // rules is the run's agent's rules as OpenCode resolves them where the run states top for
@@ -44,18 +47,36 @@ func (h openCodeHome) rules(top []openCodePolicyRule) []openCodePolicyRule {
 	return slices.Concat(h.before, top, h.after)
 }
 
-// standsIn names the box's plugin that took the place of one of OpenCode's own, for the
-// end of what the box's OpenCode then does not do: without its `opencode.config.agent` no
-// rule of a configuration reaches an agent (measured on 2.3.2 and 2.7.0).
-func (h openCodeHome) standsIn() string {
+// openCodeReaders begins the id of each plugin OpenCode reads its configuration by, one a
+// setting: `opencode.config.instruction`, say.
+const openCodeReaders = "opencode.config."
+
+// standsIn is the box's plugin that took the place of one of those, which then does not load.
+// THE RUN WOULD GO ON WITHOUT WHAT THAT ONE READS, AND SAY NOTHING: its whole system text
+// (`.instruction`), its agent's rules (`.agent`), its skills (`.skill`, on 2.3.2 alone), while
+// without `.provider` each run ends (measured on 2.3.2 and 2.7.0). Any other plugin of
+// OpenCode's a person may replace so.
+func (h openCodeHome) standsIn() (openCodePlugin, bool) {
 	for _, p := range h.plugins {
-		if p.Source.Type != "builtin" && slices.ContainsFunc(h.plugins, func(own openCodePlugin) bool {
+		if p.Source.Type == "builtin" || !strings.HasPrefix(p.ID, openCodeReaders) {
+			continue
+		}
+		if slices.ContainsFunc(h.plugins, func(own openCodePlugin) bool {
 			return own.Source.Type == "builtin" && own.ID == p.ID && own.State.Status == "failed"
 		}) {
-			return ": " + p.inPlaceOf("OpenCode's own") + "; remove that plugin"
+			return p, true
 		}
 	}
-	return "; fix that opencode or its configuration"
+	return openCodePlugin{}, false
+}
+
+// openCodeStopped is why no run works in a box for what it brings its OpenCode, said after "the
+// box's OpenCode": left is why a file that does it is not kept ([openCodeFaults]), and plugins
+// what the box's folders hold.
+type openCodeStopped struct {
+	error
+	left    executorkeep.LeftOutReason
+	plugins []string
 }
 
 // openCodePlugin is one entry of plugin.list's answer. Of two with one id the first loads
@@ -114,17 +135,24 @@ const openCodeSaidMax = 400
 // stopped it: without the documents and the rules, the run would override every deny of a
 // person's.
 func openCodeAsked(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths) (openCodeHome, error) {
-	return openCodeAskedWithin(ctx, box, req, paths, openCodeAskedTimes(), openCodeAskedWait)
+	return openCodeQuestion{env: req.Env, times: openCodeAskedTimes()}.ask(ctx, box, paths)
 }
 
-// openCodeAskedWithin is [openCodeAsked] at times, the question ending in the box at wait.
-func openCodeAskedWithin(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	times openCodeTimes, wait time.Duration) (openCodeHome, error) {
+// openCodeQuestion is one such question: the environment it is asked in, what its shell does
+// before OpenCode starts ([openCodeStarted]), and the waits it runs at.
+type openCodeQuestion struct {
+	env    map[string]string
+	before string
+	times  openCodeTimes
+}
 
+// ask asks q of box, ending there at [openCodeAskedWait].
+func (q openCodeQuestion) ask(ctx context.Context, box sandbox.Sandbox, paths Paths) (openCodeHome, error) {
 	const asking = "executor: asking the box's OpenCode what configuration, rules and plugins it brings"
 	dir := paths.OpenCodePoint()
-	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: wait.Seconds()}
-	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(openCodeAskedScript(paths, dir, times)), wait), opts)
+	opts := sandbox.ExecOptions{Env: q.env, TimeoutSec: openCodeAskedWait.Seconds()}
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(openCodeAskedScript(paths, dir, q.times, q.before)),
+		openCodeAskedWait), opts)
 	if err != nil {
 		clearPointAnswers(ctx, box, dir)
 		return openCodeHome{}, fmt.Errorf(asking+": %w", err)
@@ -150,18 +178,18 @@ func openCodeAskedWithin(ctx context.Context, box sandbox.Sandbox, req sandbox.R
 			"opencode_db", firstLine(listing.left, transcriptDetailLimit), "why", "OPENCODE_DB leads out of the box's home, "+
 				"or through a link the box cannot follow, so the run does not use it")
 	}
-	home, err := openCodeHomeOf(ctx, box, dir, listing, times.listen)
+	home, err := openCodeHomeOf(ctx, box, dir, listing, q.times.listen)
 	if err != nil {
 		return openCodeHome{}, fmt.Errorf("executor: the box's OpenCode %w", err)
 	}
 	return home, nil
 }
 
-// openCodeAskedScript is the one exec [openCodeAsked] runs, its answers left in dir: a
+// openCodeAskedScript is the one exec a question runs, its answers left in dir: after before, a
 // server ([openCodeStarted]) asked config.get as it listens, since it answers before its
 // plugins have started and names those a document configures, were none to start, and the
 // run's agent once they have. Each line it prints is the question's ([readOpenCodeListing]).
-func openCodeAskedScript(paths Paths, dir string, times openCodeTimes) string {
+func openCodeAskedScript(paths Paths, dir string, times openCodeTimes, before string) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`PATH=%s:"$PATH"; export PATH; command -v opencode > /dev/null 2>&1 || { echo end; exit 0; }`, shellword.Quote(paths.BinDir()))
@@ -173,7 +201,7 @@ func openCodeAskedScript(paths Paths, dir string, times openCodeTimes) string {
 		return fmt.Sprintf(`bounded asked %d - opencode api --server "$url" %s > "$d/%s" 2> "$d/%[3]s.said"; c=$?; `+
 			`echo "status %[3]s $c"; [ "$c" = 0 ] || sd="$d/%[3]s.said"`, secs(times.call), operation, name)
 	}
-	b.WriteString(openCodeStarted(paths, dir, times, "", ask("config", "config.get")+`; [ "$c" = 0 ] || break; `))
+	b.WriteString(openCodeStarted(paths, dir, times, before, ask("config", "config.get")+`; [ "$c" = 0 ] || break; `))
 	line(`if [ "$settled" = 0 ]; then %s; [ "$c" = 0 ] || %s; fi`, ask("agent", "agent.get --param agentID="+openCodeAgent), openCodeEnded)
 	line(`[ -n "$sd" ] || [ "$settled" = 0 ] || sd="$d/server"; [ -n "$spid" ] || sd="$d/server"`)
 	line(`if [ -n "$sd" ]; then %s`, openCodePluginFiles())
@@ -226,12 +254,16 @@ func openCodeStarted(paths Paths, dir string, times openCodeTimes, before, heard
 const openCodeEnded = `! servergone || echo "status ended $sx"`
 
 // openCodePluginFiles is the shell that prints each folder OpenCode looks for plugins in,
-// `dir`, and each file and directory there, `plugin`: the global one, the one the box's
-// environment names, and `.opencode` from the start directory up.
+// `dir`, and each plugin there, `plugin`: a directory of any name, or a file whose name ends
+// in `.js` or `.ts`. The folders are the global one, or the one the box's environment names in
+// its place, and `.opencode` from the start directory up, unless that environment switches the
+// project's off (read in 2.3.2 and 2.7.0).
 func openCodePluginFiles() string {
-	return `c=${XDG_CONFIG_HOME:-$HOME/.config}/opencode
-for g in "$c" ${OPENCODE_CONFIG_DIR:+"$OPENCODE_CONFIG_DIR"}; do echo "dir $g"; for p in "$g"/plugins/* "$g"/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; done
-` + dirUp + `w=$PWD; while :; do echo "dir $w/.opencode"; for p in "$w"/.opencode/plugins/* "$w"/.opencode/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; [ "$w" = / ] && break; dirup "$w"; w=$dru; done`
+	return `crplugins() { echo "dir $1"; for p in "$1"/plugin/* "$1"/plugin/.[!.]* "$1"/plugin/..?* "$1"/plugins/* "$1"/plugins/.[!.]* "$1"/plugins/..?*; do
+case $p in *.js | *.ts) [ -e "$p" ] ;; *) [ -d "$p" ] ;; esac && echo "plugin $p"; done; }
+crplugins "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
+` + dirUp + `w=$PWD; case ${OPENCODE_CONFIG_PROJECT_DISABLE-${OPENCODE_DISABLE_PROJECT_CONFIG-}} in 1 | [Tt][Rr][Uu][Ee]) ;;
+*) while :; do crplugins "$w/.opencode"; [ "$w" = / ] && break; dirup "$w"; w=$dru; done ;; esac`
 }
 
 // openCodeHomeOf reads the answers [openCodeAskedScript] left in dir, or says, after "the
@@ -272,10 +304,15 @@ func openCodeHomeOf(ctx context.Context, box sandbox.Sandbox, dir string, listin
 		return home, err
 	}
 	home.plugins = started.Data
+	if p, stands := home.standsIn(); stands {
+		return home, openCodeStopped{left: executorkeep.LeftOverrules, error: fmt.Errorf("would not read all of a run's own "+
+			"configuration: %s; remove that plugin", p.inPlaceOf("OpenCode's own"))}
+	}
 	var agent struct {
 		Tag  string `json:"_tag"`
 		Data struct {
 			ID          string               `json:"id"`
+			Steps       int                  `json:"steps"`
 			Permissions []openCodePolicyRule `json:"permissions"`
 		} `json:"data"`
 	}
@@ -283,13 +320,15 @@ func openCodeHomeOf(ctx context.Context, box sandbox.Sandbox, dir string, listin
 	err := answer("agent", "agent.get", &agent)
 	rules := agent.Data.Permissions
 	place := slices.Index(rules, openCodeRunsPlace)
+	home.steps = agent.Data.Steps
 	switch {
 	case code != 0 && err == nil && agent.Tag == "AgentNotFoundError":
 		home.agentless = true
 	case code == 0 && err != nil:
 		return home, err
 	case code == 0 && agent.Data.ID == openCodeAgent && place < 0:
-		return home, fmt.Errorf("puts none of a run's own permission rules on its agent %s%s", openCodeAgent, home.standsIn())
+		return home, errors.New("puts none of a run's own permission rules on its agent " + openCodeAgent +
+			"; fix that opencode or its configuration")
 	case code != 0 || agent.Data.ID != openCodeAgent:
 		return home, fmt.Errorf("gave no rules of its agent %s for `opencode api agent.get` (exit %d%s), so the run cannot "+
 			"keep a person's own permission rules; fix that opencode or its configuration", openCodeAgent, code,
@@ -331,8 +370,9 @@ func openCodeUnstarted(listing openCodeListing, docs []openCodePolicyDoc, wait t
 	if !listened || len(plugins) == 0 { // it loads a plugin only once it listens
 		return errors.New(why + "; fix that opencode or its configuration")
 	}
-	return fmt.Errorf("%s; the box brings the plugins %s: remove or mend the one that never finishes its setup, or that "+
-		"ends OpenCode", why, words.And(plugins))
+	return openCodeStopped{left: executorkeep.LeftInvalid, plugins: listing.plugins,
+		error: fmt.Errorf("%s; the box brings the plugins %s: remove or mend the one that never finishes its setup, or that "+
+			"ends OpenCode", why, words.And(plugins))}
 }
 
 // saidBy is what a server or a call that failed said, for the end of its exit.
