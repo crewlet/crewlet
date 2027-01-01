@@ -2,6 +2,9 @@ package harness
 
 import (
 	"errors"
+	"maps"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -103,6 +106,140 @@ func TestANewLoginLiftsASignedOutVerdict(t *testing.T) {
 	writeLogin(t, p.ws, `{"token":"fresh and longer than before"}`, "")
 	if err := p.Unready(t.Context()); err != nil {
 		t.Errorf("after a new login Unready = %v, want nil", err)
+	}
+}
+
+// AN ANSWERED CALL OUTDOES A READING THAT FINDS NO SIGN-IN, which sees no credential
+// kept where no profile names it, until a call is refused.
+//
+// Mutations, each red: go by the reading alone; keep the answer past a refusal.
+func TestAnAnsweredCallOutdoesAReadingThatFindsNoSignIn(t *testing.T) {
+	t.Parallel()
+	p, _ := signedOutProvider(t)
+	if err := p.SignedOut(t.Context()); llm.KindOf(err) != llm.KindAuth {
+		t.Fatalf("before any call SignedOut = %v, want auth", err)
+	}
+	refused := maps.Clone(p.env)
+	answerNext(p)
+	if _, err := ask(t, p, llm.Request{}); err != nil {
+		t.Fatalf("the harness did not answer: %v", err)
+	}
+	if err := p.SignedOut(t.Context()); err != nil {
+		t.Errorf("after an answered call SignedOut = %v, want nil", err)
+	}
+	p.env = refused
+	if _, err := ask(t, p, llm.Request{}); llm.KindOf(err) != llm.KindAuth {
+		t.Fatalf("the expired login answered %v, want auth", err)
+	}
+	if err := p.SignedOut(t.Context()); llm.KindOf(err) != llm.KindAuth {
+		t.Errorf("after a refused call SignedOut = %v, want auth", err)
+	}
+}
+
+// AN ANSWER SPEAKS FOR THE SIGN-IN IT WAS GIVEN ON, over every apply, which builds the
+// entry anew, and for no other entry: a login taken away since is out. And one that began on an
+// earlier sign-in takes nothing from what was answered on this one.
+//
+// Mutations, each red: keep the answer on the provider; on its plan, which an entry that
+// nothing signs in loses at an apply; leave out which files hold a login, or which sign-in it
+// is; take whatever answers last.
+func TestAnAnswerSpeaksForTheSignInItWasGivenOn(t *testing.T) {
+	t.Parallel()
+	plans, dir, now := NewPlans([]byte("a fleet key")), t.TempDir(), time.Now()
+	entry := func(key string, mode AuthMode) *Provider {
+		return onPlans(t, plans, key, "opus", Auth{Mode: mode}, dir)
+	}
+	out := func(when string, p *Provider, want bool) {
+		t.Helper()
+		if err := p.SignedOut(t.Context()); (llm.KindOf(err) == llm.KindAuth) != want {
+			t.Errorf("%s: SignedOut = %v, want signed out %v", when, err, want)
+		}
+	}
+	answers := func(p *Provider) { p.answered(now, p.signInRead()) }
+	for _, mode := range []AuthMode{AuthEnv, AuthSubscription} {
+		answers(entry("plan", mode))
+		out("the entry as an apply built it anew", entry("plan", mode), false)
+		out("another entry on the same directory", entry("other", mode), true)
+	}
+	elsewhere := onPlans(t, plans, "plan", "opus", Auth{Mode: AuthSubscription}, t.TempDir())
+	out("the entry on another directory", elsewhere, true)
+
+	login := filepath.Join(entry("plan", AuthSubscription).ws.CredentialsDir(), ".credentials.json")
+	if err := os.MkdirAll(filepath.Dir(login), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(login, []byte(`{"claudeAiOauth":{"accessToken":"a","refreshToken":"b"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answers(entry("plan", AuthSubscription))
+	out("signed in by the files", entry("plan", AuthSubscription), false)
+	began := entry("plan", AuthSubscription).signInRead()
+	if err := os.Remove(login); err != nil {
+		t.Fatal(err)
+	}
+	out("with that login taken away", entry("plan", AuthSubscription), true)
+	answers(entry("plan", AuthSubscription))
+	entry("plan", AuthSubscription).answered(now, began)
+	out("answered without it, and then a call that began on it", entry("plan", AuthSubscription), false)
+}
+
+// AN ANSWER SPEAKS FOR NO SIGN-IN THAT CHANGED WHILE IT WAS GIVEN: a harness answers on with the token
+// it holds though its login was taken away meanwhile, which signs no later call in. What it wrote beside
+// one, signed in or not, is no such change.
+//
+// Mutations, each red: read the sign-in once the answer is there; go by what the files say.
+func TestAnAnswerSpeaksForNoSignInThatChangedMeanwhile(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before, after string // the login's file, "" for none
+		out           bool
+	}{
+		"its login taken away": {before: `{"token":"held"}`, out: true},
+		"a setting written":    {before: `{"started":1}`, after: `{"started":2}`},
+		"signed out meanwhile": {before: `{"token":"held"}`, after: `{"started":2}`, out: true},
+		"nothing there but it": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := fakeProvider(t, map[string]string{"FAKE_STDOUT": "ok"}, map[string]any{
+				"credential_paths": []any{".fake/creds.json"},
+				"login_keys":       map[string]any{"creds.json": []any{"token"}},
+			})
+			login := p.ws.sharedPath("creds.json")
+			write := func(document string) {
+				t.Helper()
+				err := os.MkdirAll(filepath.Dir(login), 0o700)
+				if err == nil && document != "" {
+					err = os.WriteFile(login, []byte(document), 0o600)
+				} else if err == nil {
+					err = os.RemoveAll(login)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(tc.before)
+			started, release := fifo(t, "started"), fifo(t, "release")
+			p.env["FAKE_STARTED"], p.env["FAKE_WAIT_FOR"] = started, release
+			done := make(chan error, 1)
+			go func() {
+				_, err := ask(t, p, llm.Request{})
+				done <- err
+			}()
+			if _, err := os.ReadFile(started); err != nil {
+				t.Fatal(err)
+			}
+			write(tc.after)
+			if err := os.WriteFile(release, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("the harness did not answer: %v", err)
+			}
+			if err := p.SignedOut(t.Context()); (llm.KindOf(err) == llm.KindAuth) != tc.out {
+				t.Errorf("once it answered SignedOut = %v, want signed out %v", err, tc.out)
+			}
+		})
 	}
 }
 
