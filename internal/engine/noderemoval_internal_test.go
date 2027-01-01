@@ -549,34 +549,24 @@ func TestARemovalGoesByWhomTheLeaderHears(t *testing.T) {
 		t.Errorf("while only its leader knows that node-b is down it ends with %v", err)
 	}
 	for _, streams := range []error{nil, context.DeadlineExceeded} { // Nobody can list them either then.
-		// unled is a wait for a leader which ends once anybody has been asked for one.
-		unled := func() context.Context {
-			ctx, cancel := context.WithCancel(t.Context())
-			seen.ledAs(func() (jetstream.MetaGroup, error) {
-				cancel()
-				return jetstream.MetaGroup{}, jetstream.ErrNoMetaLeader
-			})
-			return ctx
-		}
+		seen.ledAs(func() (jetstream.MetaGroup, error) { return jetstream.MetaGroup{}, jetstream.ErrNoMetaLeader })
 		fleet, err := e.fleetSight(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		e.backends.Queue.(*copiesQueue).unread = streams
-		if err := e.copiesOn(unled(), fleet, goes); !errors.Is(err, jetstream.ErrNoMetaLeader) {
+		if err := e.copiesOn(endsOnceAsked(t.Context()), fleet, goes); !errors.Is(err, jetstream.ErrNoMetaLeader) {
 			t.Errorf("while nobody leads, and the streams are listed with %v, a look ends with %v", streams, err)
 		}
-		if _, err := e.NodeRemovals().Remove(unled(), NodeRemovalAsk{Node: goes, By: ada}); !errors.Is(err, ErrRemovalUnjudged) {
+		_, err = e.NodeRemovals().Remove(endsOnceAsked(t.Context()), NodeRemovalAsk{Node: goes, By: ada})
+		if !errors.Is(err, ErrRemovalUnjudged) {
 			t.Errorf("while nobody leads, and the streams are listed with %v, it ends with %v", streams, err)
 		}
 	}
 	e.backends.Queue.(*copiesQueue).unread = nil
-	ctx, cancel := context.WithCancel(t.Context())
-	seen.ledAs(func() (jetstream.MetaGroup, error) {
-		cancel()
-		return jetstream.MetaGroup{}, errors.New("no such question")
-	})
-	if _, err := e.FleetBroker().heard(ctx, jetstream.MetaGroup.Settled); err == nil || errors.Is(err, jetstream.ErrNoMetaLeader) {
+	seen.ledAs(func() (jetstream.MetaGroup, error) { return jetstream.MetaGroup{}, errors.New("no such question") })
+	_, err = e.FleetBroker().heard(endsOnceAsked(t.Context()), jetstream.MetaGroup.Settled)
+	if err == nil || errors.Is(err, jetstream.ErrNoMetaLeader) {
 		t.Errorf("where no server can say who runs, it is taken for one that nobody leads: %v", err)
 	}
 	if _, found, err := records.NodeRemoval(t.Context(), goes); found || err != nil {

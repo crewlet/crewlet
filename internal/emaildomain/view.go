@@ -19,8 +19,9 @@ import (
 // view is the book as one transaction's rows hold it: what every decision reads
 // ([book.View]).
 type view struct {
-	ctx  context.Context
-	tx   *sql.Tx
+	ctx context.Context
+	tx  *sql.Tx
+	// keys are the company's, nil where it has none and its book is empty ([Log.withoutKeys]).
 	keys *Keys
 
 	// read is every row this decision read, as the table holds it and with its words
@@ -42,8 +43,13 @@ func newView(ctx context.Context, tx *sql.Tx, keys *Keys) *view {
 
 var _ book.View = (*view)(nil)
 
-// Key is the keyed hash of a text.
-func (v *view) Key(text string) string { return v.keys.Hash(text) }
+// Key is the keyed hash of a text. In a book without keys it is empty: nothing is found there.
+func (v *view) Key(text string) string {
+	if v.keys == nil {
+		return ""
+	}
+	return v.keys.Hash(text)
+}
 
 // selectRows reads whole rows, and every statement below is it with a place to look.
 var selectRows = `SELECT ` + names(new(Row).columns(), itself) + ` FROM email_messages `

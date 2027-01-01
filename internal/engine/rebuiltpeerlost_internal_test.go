@@ -54,7 +54,7 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 // The retention report shows it on the new log until then, to the node it left behind.
 //
 // Mutations: name the peers with a row alone; let the force flag give its records up; ask nobody whether
-// it runs.
+// it runs, or not for the status.
 func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 	t.Parallel()
 	for name, published := range map[string]bool{"its row is there": true, "it has no row": false} {
@@ -70,8 +70,8 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 				t.Fatalf("trim the tracker's log: %v", err)
 			}
 			view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
-			if err != nil || !strings.Contains(view.Splitting, `stop "node-x" and re-run here with the force flag`) {
-				t.Fatalf("the status says %q (%v), want the force flag offered", view.Splitting, err)
+			if err != nil || !strings.Contains(view.Forcing, `stop "node-x" and re-run here with the force flag`) || view.Barred != "" {
+				t.Fatalf("the status says %q and %q (%v), want the force flag offered", view.Forcing, view.Barred, err)
 			}
 			report, up := e.RetentionReport(t.Context())
 			at := slices.IndexFunc(report.Nodes, func(n statelog.NodeReport) bool { return n.NodeID == "node-x" })
@@ -95,6 +95,12 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 			if plan, err := e.Reanchor(t.Context(), ask); !errors.Is(err, statelog.ErrReanchorRefused) ||
 				!strings.Contains(err.Error(), "node-x is running") {
 				t.Fatalf("with both flags beside node-x, which runs, the reanchor answers %+v, %v, want it refused", plan, err)
+			}
+			for _, within := range []time.Duration{0, time.Minute} {
+				view, err := e.ReanchorStatusWithin(t.Context(), running.spec.Name, within)
+				if err != nil || view.Forcing != "" || !strings.Contains(view.Barred, `THE FORCE FLAG DOESN'T HELP WHILE "node-x" runs`) {
+					t.Errorf("beside node-x, which runs, the status within %s says %q and %q (%v), want that no flag helps", within, view.Forcing, view.Barred, err)
+				}
 			}
 			if _, err := e.backends.Coord.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil {
 				t.Fatalf("stop node-x: %v", err)

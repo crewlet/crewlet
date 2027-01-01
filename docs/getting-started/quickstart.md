@@ -587,21 +587,12 @@ duties and the company's data stay on the node you already have; the agents
 move to a node that **holds no data**: it keeps nothing that has to outlive
 it, and restarts in seconds whatever the company's size.
 
-Two changes to the `crewlet.yaml` above make it the data node: it becomes a
-member other nodes can join, and its leases become the fleet's rather than its
-own.
+The node you have gives up the agents. That is all that changes in its file:
 
 ```yaml
 # crewlet.yaml — the data node, as above plus:
 node:
-  id: data-1
   roles: [data, ingress, workers]   # everything but the agents
-stream:
-  store_dir: "./acme-data/stream"
-  leaf:
-    host: 127.0.0.1
-    port: 7422                      # where the agents node joins, admitted
-                                    #   on a key derived from secrets.keys
 ```
 
 The agents node gets a Tier A of its own. It needs no `company.yaml`, no API
@@ -618,11 +609,10 @@ store:
   scratch: true
 stream:
   leaf:
-    urls: ["nats-leaf://127.0.0.1:7422"]
+    urls: ["http://127.0.0.1:8000"]   # where you open the dashboard
 secrets:                  # the same keyring as crewlet.yaml — REQUIRED on
                           #   every node: it opens the company's own keys,
-                          #   and this one's leaf link is admitted by a key
-                          #   derived from it
+                          #   and by it the data node lets this one in
   active_key_id: "2026-01"
   keys:
     - id: "2026-01"

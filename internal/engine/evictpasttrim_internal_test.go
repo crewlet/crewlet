@@ -84,13 +84,13 @@ func evictsThePeerThatTrimmed(t *testing.T, takesBack bool) {
 		if err != nil || !res.Complete() {
 			t.Fatalf("B's readmission of A = %+v, %v, want every log to hold it", res, err)
 		}
-		// WHAT THE OPERATOR IS TOLD, on the log it is about: what other logs say ([ReanchorView.Splitting]) isn't
+		// WHAT THE OPERATOR IS TOLD, on the log it is about: what other logs say ([ReanchorView.Barred]) isn't
 		// sure to be there, since B's rows may hold nothing of one that A re-anchored too.
 		adopt := fmt.Sprintf("%q has re-anchored it past this node. Adopt its snapshot instead", d.a.Node.ID)
 		view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
-		if err != nil || view.Case != "" || !strings.Contains(view.Refusal, adopt) {
+		if err != nil || view.Case != "" || !strings.Contains(view.Barred, adopt) {
 			t.Fatalf("with A back the status on B says case %q, refused with %q (%v), want none, and %q",
-				view.Case, view.Refusal, err, adopt)
+				view.Case, view.Barred, err, adopt)
 		}
 		plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
 			Confirm: statelog.ConfirmationOf(view.CreatedAt), Force: true, Discard: true})
@@ -168,10 +168,10 @@ func TestEveryVerbAnswersANodeLeftBehindBelowTheFloor(t *testing.T) {
 
 	evict := fmt.Sprintf("retention evict %s -confirm %s", d.a.Node.ID, d.a.Node.ID)
 	view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
-	if err != nil || view.Case != "" || !strings.Contains(view.Refusal, evict) ||
-		!strings.Contains(view.Refusal, "the log still holds an earlier eviction or readmission of it") {
+	if err != nil || view.Case != "" || !strings.Contains(view.Barred, evict) ||
+		!strings.Contains(view.Barred, "the log still holds an earlier eviction or readmission of it") {
 		t.Fatalf("the status says case %q, refused with %q (%v), want the eviction of A named, and why it counts",
-			view.Case, view.Refusal, err)
+			view.Case, view.Barred, err)
 	}
 	asked := ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
 		Confirm: statelog.ConfirmationOf(view.CreatedAt)}

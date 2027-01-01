@@ -15,8 +15,8 @@
 //
 // The STREAM ESTATE — the agent mailboxes and every coordination bucket, which
 // is where the fleet's leases, ledgers, counters and sealed credentials live —
-// runs on a broker EMBEDDED in this process that binds no socket. There is no
-// address to point the `nats` CLI at.
+// runs on a broker EMBEDDED in this process, which is its only client. There is
+// no address to point the `nats` CLI at.
 //
 // Both are reachable from exactly one place: inside the running engine. That
 // is what this package is, and it is why `crewlet backup` is a client of a

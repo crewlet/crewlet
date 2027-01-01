@@ -3,6 +3,7 @@ package builtin_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -96,6 +98,28 @@ func TestTheAddressIsThereBeforeTheWait(t *testing.T) {
 		if again, took := m.signsUp(m.working(), "tool.example.com"); again.Status != "came" || took != 0 ||
 			!strings.Contains(again.Email.Text, "2342") {
 			t.Errorf("a run that began again is answered %+v after %s, want the email that waits", again, took)
+		}
+	})
+}
+
+// AN ADDRESS THAT CAN'T BE MADE YET IS NO FAULT OF THE SERVER'S: the key it is made with is there within a minute of
+// email being turned on, so the agent is told to come back, and gets the address then.
+//
+// Mutation: answer it as any other failure.
+func TestASignUpBeforeTheCompanyHasItsKeysIsToldToComeBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		turn := m.working()
+		m.failing("SignUp", fmt.Errorf("engine: %w", emaildomain.ErrNoKeys))
+		res := m.call(turn, builtin.SignUpEmailTool, map[string]any{"site": "tool.example.com"})
+		if tools.RefusalOf(res) != tools.RefusalUnavailable || !strings.Contains(res.Output, "Try again in a minute") ||
+			builtin.RetryAfter(res.Cause, time.Second) == 0 {
+			t.Errorf("before the company has its keys sign_up_email answers %+v, want that the agent asks again", res)
+		}
+		m.failing("", nil)
+		if got, took := m.signsUp(turn, "tool.example.com"); got.Status != "address" || took != 0 {
+			t.Errorf("once they are there it answers %+v after %s, want the address at once", got, took)
 		}
 	})
 }

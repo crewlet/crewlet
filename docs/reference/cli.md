@@ -14,7 +14,7 @@ subcommand below is served by it.
 | `crewlet validate [file.yaml]` | Validate a Tier A or Tier B YAML, or a repository's `.crewlet/checks.yaml`, and print a summary (`-json` for located, classified problems and warnings); with no positional it checks both tiers via `-config` and `-company` |
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
-| `crewlet backup [-dir PATH] [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule: the one named, else with those. Only the engine can copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
+| `crewlet backup [-dir PATH] [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule: the one named, else with those. Only the engine can copy either (the store is locked to that process; the embedded broker takes no other client). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
 | `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]`, `-serve` | Put a backup, a directory or a copy in a bucket, back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. `-serve` runs this server's broker for a restore onto its cluster. `-list` prints the copies in the bucket. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
@@ -138,6 +138,13 @@ subcommand below is served by it.
 > `401`, and a `403 unauthorized` naming the rule that refused, concern the
 > token, not the request, and say why the node didn't
 > take it, or what it lacks and what to use instead.
+
+> **A command that gets no answer says how far it came.** Where nothing took
+> its request, it couldn't reach the node: start that one, or name another with
+> `-api`. A node that took the request and didn't answer in time, ten seconds for
+> most commands, runs and is busy: give it a moment before you ask again. A
+> change that it was asked for may be made all the same: where asking again would
+> make it twice, the command says what to do.
 
 ### Where a command reads the company's values
 
@@ -619,6 +626,7 @@ show`, `GET /config` and the dashboard's Copy as YAML mask every inline credenti
 
 Through a node the write is a [compare-and-set](api-endpoints.md#concurrent-writes) on the revision the fleet's pointer names (every node answers it alike, one that refused the fleet's revision included), so it loses only to a write landing between the node's pointer read and its own.
 - Coordination store unreadable before anything is stored: `503 unavailable`, nothing stored; run again.
+- The node takes the import and doesn't answer to the end, as a busy one: it may have stored and activated the document all the same. See `GET /config` for whether it did before running the import again.
 - Store stops answering after the revision is stored, during activation: the import names the stored revision and says the outcome is unknown. See `GET /config` for whether it is live, and the node's `revert` route to make it live if not; running the import again makes another revision, over this one if it landed.
 - Another write activated first: the import says so and names the winner. If the node kept the document as an inactive revision it names that too, with the routes to compare and activate it (`GET /config/revisions/<UUID>/diff`, `POST /config/revisions/<UUID>/revert`), because `crewlet config diff` and `crewlet config activate` open the store the running engine holds. It names the node that stored the revision, whose history alone holds it: where `-api` is shared by several nodes (a load balancer, a Service), send diff and revert to that node's own address, or get `404`.
 
@@ -732,7 +740,7 @@ crewlet iam <command> [SUBJECT] [-config PATH] [-api URL] [-json] [-reason TEXT]
 
 The company's [people, credentials and sessions](../concepts/identity-and-access.md), from the command line.
 
-**Every one of these goes through a running node**: the directory is a state-log domain, a change is a RECORD arbitrated at the broker, and the broker is embedded in the engine with no listener. A second process cannot publish one, and an offline read would be a second applier of the exclusive store file.
+**Every one of these goes through a running node**: the directory is a state-log domain, a change is a RECORD arbitrated at the broker, and the broker is embedded in the engine, its only client. A second process cannot publish one, and an offline read would be a second applier of the exclusive store file.
 
 **Authentication is `CREWLET_API_TOKEN` and nothing else.** Tier A `api.auth.tokens` is what a node *accepts*, not a wallet this command uses. Export one of its values, or a machine token minted with `crewlet iam token`: it acts as the person or service account it was minted for, refused only `iam token` itself and the gestures about how its owner signs in. The exception is `iam token -login`, which mints **your own** token, signing in as you without reading the variable.
 
@@ -830,8 +838,9 @@ conflict, since it holds the address and the seat. `token` and
 `reset-password` are the exceptions because their routes read no key: a mint
 or an issue answered `unknown`, with an unreadable outcome, or with none,
 names the op id the node answered for the trail and is run again as a new
-one. A token that may have landed is one nobody holds and expires; a reset
-link issued again revokes the one before.
+one, and so is one the node never answered. A token that may have landed is
+one nobody holds and expires: where `iam credentials` lists two new ones then,
+revoke the older one. A reset link issued again revokes the one before.
 
 **An edit refused partway says what landed.** `bind`, `suspend` and the rest
 are one `PATCH`, which moves the login and the seat in one record before the
@@ -885,7 +894,7 @@ Prints a fresh base64 32-byte encryption key plus a copy-pasteable `crewlet.yaml
 
 The other subcommands operate on the [secret store](../concepts/secret-store.md): the company's encrypted credentials, one sealed value per `${VAR}` name, consulted **ahead of** the process environment. Without `-api` they read the Tier A bootstrap (`-config`, default `./crewlet.yaml`) for the way to the store and the key that opens the fleet's own; the file must carry one, since the store has no plaintext mode: a config declaring no `secrets.keys` is refused with a pointer at `keygen`. With no file and no `-api` they are refused naming both. Through `-api` a machine needs no file.
 
-**There is one store; whether this node's engine runs decides only the way in**, and the command says which it used. The rows live on the coordination KV so every node reads them. While the engine **runs**, that KV is behind it (on the default topology inside its own process, no socket), so the command goes through the node's authenticated `/secrets` API. While it is **stopped**, the command reaches the store itself: on a solo node (embedded broker, no `stream.cluster`) it starts the node's own broker on `stream.store_dir`, with no listener, and stops it when done; on `stream.type: nats` it dials the external broker with Tier A's credentials. On a node that has never booted it creates the fleet's buckets as the engine's first boot would, and the engine adopts them, so a value set before the first `crewlet run` is the one the engine reads. The engine's exclusive database lock (with a pid attached) tells the two apart, held from the moment a start reads the store to decide what to boot on ([step 6](../concepts/configuration.md#bootstrap-sequence)), before its broker starts, for as long as the node runs. So a command started while an engine is starting takes the API route, and the listener answers `503 starting` until the node serves: re-run then. The command only asks the lock; what it holds while working is the lock of the broker it started on `stream.store_dir`, so an engine started meanwhile is refused there, naming the command's pid. Only a start with `-import-company`, which reads no store first, leaves the database unlocked until its engine opens it; a command started in that stretch meets the engine's broker on `stream.store_dir` instead and is refused, told to re-run once the engine is up. While the engine holds the database, a command that cannot use its API (no `CREWLET_API_TOKEN`, or an `api.port` of 0) is refused with both facts, the lock and why the API could not be used, and offered the ways past: name a node that serves admin with `-api`, or stop `crewlet run` and re-run, reaching the store itself (any node but a cluster member). See [Which store the CLI writes](../concepts/secret-store.md#which-store-the-cli-writes).
+**There is one store; whether this node's engine runs decides only the way in**, and the command says which it used. The rows live on the coordination KV so every node reads them. While the engine **runs**, that KV is behind it (on the default topology inside its own process), so the command goes through the node's authenticated `/secrets` API. While it is **stopped**, the command reaches the store itself: on a solo node (embedded broker, no `stream.cluster`) it starts the node's own broker on `stream.store_dir`, with no listener, and stops it when done; on `stream.type: nats` it dials the external broker with Tier A's credentials. On a node that has never booted it creates the fleet's buckets as the engine's first boot would, and the engine adopts them, so a value set before the first `crewlet run` is the one the engine reads. The engine's exclusive database lock (with a pid attached) tells the two apart, held from the moment a start reads the store to decide what to boot on ([step 6](../concepts/configuration.md#bootstrap-sequence)), before its broker starts, for as long as the node runs. So a command started while an engine is starting takes the API route, and the listener answers `503 starting` until the node serves: re-run then. The command only asks the lock; what it holds while working is the lock of the broker it started on `stream.store_dir`, so an engine started meanwhile is refused there, naming the command's pid. Only a start with `-import-company`, which reads no store first, leaves the database unlocked until its engine opens it; a command started in that stretch meets the engine's broker on `stream.store_dir` instead and is refused, told to re-run once the engine is up. While the engine holds the database, a command that cannot use its API (no `CREWLET_API_TOKEN`, or an `api.port` of 0) is refused with both facts, the lock and why the API could not be used, and offered the ways past: name a node that serves admin with `-api`, or stop `crewlet run` and re-run, reaching the store itself (any node but a cluster member). See [Which store the CLI writes](../concepts/secret-store.md#which-store-the-cli-writes).
 
 Two kinds of node cannot reach the store on their own and are refused; `-api` is the way round for both. A **member of a cluster** (`stream.cluster`) with its engine stopped: alone, its broker never reaches the quorum the store needs, and beside running peers it would rejoin the cluster as this node. Name a running member, or start this node's engine and re-run. And a **node that holds no data** (`store.scratch`), engine running or not: it holds none of the store (on the embedded topology its broker is a leaf of the members'), so go through one of them.
 
@@ -1415,8 +1424,8 @@ Like [`budgets`](#crewlet-budgets), it goes through the node, for a doubled
 reason. The store is locked to the engine's process and the driver supports no
 second process on a database file; copying it anyway is torn, since committed
 data lives in the file and its `-wal` together. And on the default topology the
-broker is embedded and **binds no socket**, so the `nats` CLI has no address.
-Only the engine reaches both.
+broker is embedded and **takes no client but the engine**, so the `nats` CLI has
+no address. Only the engine reaches both.
 
 The report names what it captured per estate: the node's own store and the
 replicated estate beside it. Every backup is a data node's: only a node with
@@ -1610,7 +1619,7 @@ crewlet objects give-up <store> [-confirm <store>] [<config.yaml>] [-api URL]
 Where the company's files are kept, and what the
 [object store's](../concepts/object-store.md) collector last found. It talks to
 a running node, for `backup`'s reason: the collector's report is a coordination
-store record, held by the embedded broker that binds no socket. `status` reads
+store record, held by the broker that is embedded in the node. `status` reads
 the fleet view's `objects` block ([`GET /fleet`](api-endpoints.md#get-fleet)),
 which every node answers from that one record.
 
@@ -2260,7 +2269,7 @@ With email on in the settings, the last two parts say [whether anybody gets in](
 
 An `on`, `off`, `stop` or `resume` the node gave no answer to may have been done: `status` says.
 
-**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, why an email from a colleague's address counts as [an outsider's](../concepts/email.md#who-wrote), how far the email got, and why, of one that left whether it was [encrypted](../concepts/email.md#how-an-email-leaves), and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
+**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, why an email from a colleague's address counts as [an outsider's](../concepts/email.md#who-wrote), how far the email got, and why, of one that left whether it was [encrypted](../concepts/email.md#how-an-email-leaves), and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on. A busy node gives `list`, `show` and `status` up after eight seconds and says what it waited for: ask again.
 
 **`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of one that an agent wrote it says too how many signs that nobody sees were taken out of it, and what they say where they are letters. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
 
@@ -2364,7 +2373,7 @@ The company's own chat from a shell: the
 a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node without the `ingress` role serves no chat route.
 
 **Every verb talks to a running node**, as `crewlet budgets` and
-[`crewlet worklet purge`](#crewlet-worklet-purge) do: rooms and messages are the state log's, so a write is a record the broker arbitrates and every data node applies, and on the default topology that broker is in the engine's process with no listener. Opening the store instead hits a locked database or writes rows the log never carried.
+[`crewlet worklet purge`](#crewlet-worklet-purge) do: rooms and messages are the state log's, so a write is a record the broker arbitrates and every data node applies, and on the default topology that broker is in the engine's process, its only client. Opening the store instead hits a locked database or writes rows the log never carried.
 
 **No verb names an author.** The node decides every call on the
 principal `CREWLET_API_TOKEN` resolves to, and a chat verb is made **as a
@@ -2953,11 +2962,18 @@ these rows could read them.
 A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in
 no abandoned generation, is none of these:
-the verb prints that there is nothing to re-anchor.
+the verb prints that there is nothing to re-anchor. Where another node has
+re-anchored the log past this one, it prints that no flag lets a reanchor
+through, and what to do instead.
 The answer names the case and the sequence the checkpoint went to, and,
 with `-discard`, the newest record it discarded, and with `-force`, every node
 whose rows it went past and every record it went on without. It also counts what evicted nodes wrote in the
 generations it skips.
+
+Without `-confirm` it says all that it would ask for. Where `-force` lets it through, that is
+everything that goes with it: each node whose rows it gives up, or whose row in the positions register
+can't be read, and the records that are gone for good. Where no flag does, as
+usually while one of those nodes still runs, it says why, and prints no command.
 
 `-discard` is separate from `-force`: `-force` says the
 fleet cannot be asked who is most caught up, which says nothing about what a
@@ -2988,9 +3004,10 @@ node can evict nobody, and the refusal says so: on a log
 that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
 on one that ends before this node's rows do, on one that begins past them, or on
 one whose trim may take the next record these rows would read. On that last one it
-still evicts a peer of which the log holds an earlier eviction or readmission. [No
-flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-goes-past-a-running-node)
-and holds what this one lacks. The verb never
+still evicts a peer of which the log holds an earlier eviction or readmission. [It
+gives up the rows of a node that still runs](../guides/retention.md#a-running-nodes-rows-are-kept-with-one-exception)
+only where the answer without it says that each way loses something.
+The verb never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
 

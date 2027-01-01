@@ -34,8 +34,8 @@ import (
 // `crewlet iam`: the company's identity directory from a terminal.
 //
 // It goes through a running node, never at the database: the directory is a
-// state-log domain whose records the embedded broker, with no listener,
-// arbitrates, so a second process cannot publish one. This speaks to `/iam` as
+// state-log domain whose records the embedded broker, which only the engine is a
+// client of, arbitrates, so a second process cannot publish one. This speaks to `/iam` as
 // `crewlet secrets` speaks to `/secrets`.
 //
 // Every write answers three ways: `applied` (this node has it; the next read
@@ -119,8 +119,9 @@ same command again with -op-id <op id> from the error: every write that takes
 -op-id is sent under one made before it asks. Don't start fresh, or it runs
 twice. If the node can't confirm it, retry through another node with -api.
 A token or a reset link takes no -op-id, since its route reads no key: if its
-outcome is unknown or unreadable, its value isn't printed, and running it
-again makes a new one.
+outcome is unknown or unreadable, or the node never answered, its value isn't
+printed, and running it again makes a new one. If two new tokens are listed
+then, revoke the older one.
 
 A person always holds one human seat. They're invited or created onto a
 vacant one, "iam bind" moves them, and "iam remove" frees it. "iam unbind" is
@@ -860,9 +861,9 @@ func (c *iamClient) call(ctx context.Context, method, path string,
 	// This client used to send its own base URL, which is the loopback
 	// address it dials and almost never `api.external_url`, so every write
 	// it made to a deployment behind a proxy was refused as cross-site.
-	resp, err := c.http.Do(req)
+	resp, err := callNode(c.http, c.base, req, "")
 	if err != nil {
-		return nil, c.unanswered(method, fmt.Errorf("reach %s: %w", target, err))
+		return nil, c.unanswered(method, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, iamMaxAnswer))
@@ -889,14 +890,31 @@ func (c *iamClient) call(ctx context.Context, method, path string,
 // unanswered is err for a request whose outcome the node never told this
 // command: for a keyed write, with the one safe retry — the same command under
 // the operation it was sent with — because the write may have landed after the
-// answer was lost, and unchanged for a read or a write whose route reads no
-// key.
+// answer was lost; for a write whose route reads no key, as [unansweredMint]
+// has it; and unchanged for a read.
 func (c *iamClient) unanswered(method string, err error) error {
-	if !c.keyed || c.write.operation == "" || method == http.MethodGet {
+	switch {
+	case method == http.MethodGet:
 		return err
+	case !c.keyed:
+		return unansweredMint(c.write.gesture, err)
 	}
 	return fmt.Errorf("%w\n\nThe node did not answer, so whether the %s landed is "+
 		"unknown: %s", err, c.write.gesture, c.write.retry())
+}
+
+// unansweredMint is err for the token or the reset link, which sub names, that
+// the node may have made without this command hearing of it. NO KEY NAMES
+// EITHER ([iamUnkeyed]), so it is run again and makes another, and the error
+// says what becomes of the first: a link is replaced by the next one, and a
+// token stands, held by nobody, until it expires or somebody revokes it.
+func unansweredMint(sub string, err error) error {
+	if sub == "reset-password" {
+		return fmt.Errorf("%w\n\nThe node did not answer, so whether the link was issued is unknown: "+
+			"run it again, and the new link replaces the old one", err)
+	}
+	return fmt.Errorf("%w\n\nThe node did not answer, so whether the token was created is unknown: "+
+		"run it again. If `crewlet iam credentials` lists two new ones then, revoke the older one", err)
 }
 
 // personID is the person a subject names: an id as it is, and a login resolved

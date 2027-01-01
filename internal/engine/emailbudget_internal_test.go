@@ -279,8 +279,8 @@ func TestABookThatSaysNothingHoldsNobodyUp(t *testing.T) {
 // anybody, from this very server too, so with that alone nobody can tell, and is told how to try
 // it. A book that doesn't answer is not one without such an email, and what it can't say of this
 // takes nothing from the budgets, nor the other way round. NONE OF IT OPENS OR SHUTS A
-// DOOR, and with email off the book is asked nothing, since its first question makes the
-// company's keys.
+// DOOR, and with email off the book is asked nothing, since nobody gets in then and no budget
+// is used.
 //
 // Mutation: take any email for one from outside, answer a book that is away as an empty one, throw away
 // the budgets with the way in, or ask it with email off, for the status or for the budgets alone.

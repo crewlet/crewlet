@@ -936,13 +936,13 @@ func Register(r *Registry, s Sources) {
 		// WHETHER THE COMPANY HAS EMAIL and what stands in the way, an administrator's
 		// as the switch and the stop are: it names servers, their addresses and what
 		// each lacks.
-		r.Register("email_status", Requires(iam.GrantAdmin), s.emailStatus)
+		r.Register("email_status", Requires(iam.GrantAdmin), withinEmailTime("the state of the company's email", s.emailStatus))
 	}
 	if s.EmailBook != nil {
 		// WHAT AN AGENT GOT AND SENT BY EMAIL, its leads' and an administrator's to read as
 		// its trail is, and no agent's and never Ask Crewlet's.
-		r.Register("email_messages", DecidedBy(authz.ActionEmailRead), s.emailMessages)
-		r.Register("email_message", DecidedBy(authz.ActionEmailRead), s.emailMessage)
+		r.Register("email_messages", DecidedBy(authz.ActionEmailRead), withinEmailTime("the company's emails", s.emailMessages))
+		r.Register("email_message", DecidedBy(authz.ActionEmailRead), withinEmailTime("this email", s.emailMessage))
 	}
 	if s.OperatorLimits != nil {
 		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS, everybody's,

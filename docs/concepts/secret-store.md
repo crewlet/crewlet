@@ -174,7 +174,9 @@ The listing does not name them; it **counts** them per key of the fleet's as `en
 - the seats' executor sessions (`executor_values`, each session a turn's row names, counted by the key its object is sealed under);
 - the [harness memory that waits](code-sandbox.md#harness-memory-that-waits-for-a-node) for a node to apply it (`waiting_memory_values`, each job's counted once under every key that seals part of it).
 
-The identity directory's key and the two that agents' emails are sealed and found by are never minted over one that was deleted: they come back with the coordination store they lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)). The push key is minted again, which ends every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) made for the lost one. So is the key that agents' emails are signed with, whose name in the DNS is made of it: the mail domain then needs the new one's entry.
+The two that agents' emails are sealed and found by are made by a node with the company's data, as soon as email is on or its settings list a [system or a site](email.md#a-private-address), and with the first email that is decided about at the latest. Looking at the emails makes none. A company without the keys is told that it has no emails or, where there are some, that a key was deleted.
+
+The identity directory's key and those two are never minted over one that was deleted: they come back with the coordination store they lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)). The push key is minted again, which ends every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) made for the lost one. So is the key that agents' emails are signed with, whose name in the DNS is made of it: the mail domain then needs the new one's entry.
 
 ---
 
@@ -279,7 +281,7 @@ The keys that [the engine keeps for itself](#the-engines-own-keys-share-the-buck
 
 ### Which store the CLI writes
 
-There is one store, the fleet's, whether or not this node's engine runs; the engine decides only the way in. While it runs, `crewlet secrets` goes through its **authenticated API**, because on the default topology the coordination KV lives inside the engine's process and listens on no socket. While it is stopped, the command reaches the **store itself**. The engine holds an exclusive lock on its database while it runs (from the moment its start reads the store, before its broker starts, [step 6](configuration.md#bootstrap-sequence)), so a locked database means "the engine is up or coming up: go through it" with a pid attached. A node still starting answers `503 starting` until it serves; run again then. The command only asks: it never opens the database or keeps a claim on it. What keeps the engine out while the command works is the lock on the broker's store directory.
+There is one store, the fleet's, whether or not this node's engine runs; the engine decides only the way in. While it runs, `crewlet secrets` goes through its **authenticated API**, because on the default topology the coordination KV lives inside the engine's process, and nothing else reaches it. While it is stopped, the command reaches the **store itself**. The engine holds an exclusive lock on its database while it runs (from the moment its start reads the store, before its broker starts, [step 6](configuration.md#bootstrap-sequence)), so a locked database means "the engine is up or coming up: go through it" with a pid attached. A node still starting answers `503 starting` until it serves; run again then. The command only asks: it never opens the database or keeps a claim on it. What keeps the engine out while the command works is the lock on the broker's store directory.
 
 | The engine on this node is | `crewlet secrets` writes | Reaches |
 |---|---|---|

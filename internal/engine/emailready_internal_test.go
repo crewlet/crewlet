@@ -1450,8 +1450,8 @@ func (s *slowNames) LookupNetIP(ctx context.Context, _, _ string) ([]netip.Addr,
 
 // NOBODY WHO ASKS HOW EMAIL STANDS WAITS FOR A DNS SERVER THAT SAYS NOTHING, not for one that a test
 // is waiting for either: they are given the entries, and that nobody can tell. Nor do they wait first
-// for a book that says nothing and then for the DNS: `crewlet email status` gives a node ten seconds in
-// all. Who asks again within a minute costs the DNS nothing.
+// for a book that says nothing and then for the DNS: a node has eight seconds for the whole status. Who
+// asks again within a minute costs the DNS nothing.
 //
 // Mutation: ask without a time, wait for the test that asks, ask the two one after the other, or keep
 // what somebody got who never had the turn.

@@ -574,7 +574,7 @@ func (r *restoreCluster) start(ctx context.Context, b *config.Bootstrap, meets *
 	if err = r.all(ctx, broker.Conn(), wantStart, r.begun, progress); err == nil {
 		r.began = time.Now()
 		if err = broker.AwaitCluster(ctx, b.Stream.Replicas); err != nil {
-			err = fmt.Errorf("%w. %s: %w", ErrRestoreServer, beginAgain, err)
+			err = orEnded(ctx, fmt.Errorf("%w. %s: %w", ErrRestoreServer, beginAgain, err))
 		} else {
 			err = r.counted(ctx, broker.Group, progress)
 		}
@@ -589,6 +589,7 @@ func (r *restoreCluster) start(ctx context.Context, b *config.Bootstrap, meets *
 // all tells want to each other server until holds is true of every one, for restoreLast at most, and says which it waits for once a word
 // went unheard. ONE THAT CAME BACK in between is none of them: it is ready for nothing. No stream is made yet.
 func (r *restoreCluster) all(ctx context.Context, conn *nats.Conn, want string, holds func(restoreServer) bool, progress backup.Progress) error {
+	ended := ctx
 	ctx, cancel := context.WithTimeout(ctx, restoreLast)
 	defer cancel()
 	from, said := time.Now(), ""
@@ -601,7 +602,17 @@ func (r *restoreCluster) all(ctx context.Context, conn *nats.Conn, want string, 
 		return len(lacks) == 0
 	})
 	if lacks := r.lacks(have, holds); err != nil && len(lacks) > 0 {
-		return fmt.Errorf("%w: %s went away, or was started again, before anything was restored. %s", ErrRestoreServer, words.And(lacks), beginAgain)
+		return orEnded(ended, fmt.Errorf("%w: %s went away, or was started again, before anything was restored. %s",
+			ErrRestoreServer, words.And(lacks), beginAgain))
+	}
+	return err
+}
+
+// orEnded is err, or the end of ctx where that was ended from outside, by hand as a rule: THAT SAYS NOTHING OF THE OTHER SERVERS, which
+// are there and wait.
+func orEnded(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return context.Cause(ctx)
 	}
 	return err
 }
@@ -615,6 +626,7 @@ func (r *restoreCluster) begun(is restoreServer) bool { return is.Restore == r.i
 // counted waits until the group that decides where streams go counts every other server, and says which it doesn't. A stream that is
 // made before that is refused, or has fewer copies to go to.
 func (r *restoreCluster) counted(ctx context.Context, group func() (jetstream.MetaGroup, error), progress backup.Progress) error {
+	ended := ctx
 	ctx, cancel := context.WithTimeout(ctx, restoreCounted)
 	defer cancel()
 	said := ""
@@ -635,8 +647,8 @@ func (r *restoreCluster) counted(ctx context.Context, group func() (jetstream.Me
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%w: the cluster doesn't count %s among its servers after %s. End `crewlet restore -serve` there. %s: %w", ErrRestoreServer,
-				said, restoreCounted, beginAgain, cmp.Or(err, context.Cause(ctx)))
+			return orEnded(ended, fmt.Errorf("%w: the cluster doesn't count %s among its servers after %s. End `crewlet restore -serve` there. %s: %w", ErrRestoreServer,
+				said, restoreCounted, beginAgain, cmp.Or(err, context.Cause(ctx))))
 		case <-time.After(restoreCountEvery):
 		}
 	}
