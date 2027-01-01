@@ -57,13 +57,13 @@ type bridgeGap struct {
 	why   error
 }
 
-// bridgeGaps is every cell the company's executors launch in that
-// [toolsOutOfReach] finds so.
+// bridgeGaps is every cell the company's executors launch in whose boxes
+// reach none of their tools, by outOfReach ([Engine.toolsOutOfReach]).
 //
 // The cells are [config.Company.SeatBoxes]', not the catalogue's default
 // alone: a fallback member's `run_in` is launched in too, and is the one an
 // operator forgets.
-func bridgeGaps(cfg *config.Company, noRoute bool, bridge *mcpbridge.Bridge) []bridgeGap {
+func bridgeGaps(cfg *config.Company, outOfReach func(config.Placement) (fix string, why error)) []bridgeGap {
 	var gaps []bridgeGap
 	at := map[config.Placement]int{}
 	for box := range cfg.SeatBoxes() {
@@ -75,7 +75,7 @@ func bridgeGaps(cfg *config.Company, noRoute bool, bridge *mcpbridge.Bridge) []b
 			gaps[i].seats++
 			continue
 		}
-		if fix, why := toolsOutOfReach(box.Cell, noRoute, bridge); why != nil {
+		if fix, why := outOfReach(box.Cell); why != nil {
 			at[box.Cell] = len(gaps)
 			gaps = append(gaps, bridgeGap{cell: box.Cell, seat: box.Seat.Handle, seats: 1, fix: fix, why: why})
 		}
@@ -99,7 +99,7 @@ func (e *Engine) reportBridgeGaps(ctx context.Context, c *Company) {
 	if e.reach.saidOf != c {
 		e.reach.saidOf, e.reach.said = c, map[config.Placement]bool{}
 	}
-	for _, gap := range bridgeGaps(c.Config, e.noRoute(), e.bridge) {
+	for _, gap := range bridgeGaps(c.Config, e.toolsOutOfReach) {
 		if e.reach.said[gap.cell] || errors.Is(gap.why, mcpbridge.ErrNotAsked) {
 			continue
 		}

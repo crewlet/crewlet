@@ -289,8 +289,8 @@ func (f *fleet) options(node string, slots int, o checkrun.Order) checkrun.Optio
 }
 
 // basesOf are a node's whose boxes clone at git and read their commit at code.
-func basesOf(git, code string) func() (checkrun.Bases, error) {
-	return func() (checkrun.Bases, error) { return checkrun.Bases{Git: git, Code: code}, nil }
+func basesOf(git, code string) func(sandbox.Placement) (checkrun.Bases, error) {
+	return func(sandbox.Placement) (checkrun.Bases, error) { return checkrun.Bases{Git: git, Code: code}, nil }
 }
 
 // companyOf is the case's company, its ${VAR} references resolved from env.

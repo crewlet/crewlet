@@ -37,7 +37,7 @@ func hostOnlyBridge(t *testing.T) *mcpbridge.Bridge {
 func TestALaunchDialsTheBridgeWhereItsCellReachesIt(t *testing.T) {
 	t.Parallel()
 	const own = "http://127.0.0.1:8080"
-	there, _ := fleetAnswers(t)
+	there, _ := reachAnswers(t)
 	for name, tc := range map[string]struct {
 		runIn config.Placement
 		// asks is who answers at the fleet's own address, nil for a node whose file names none.
@@ -52,7 +52,7 @@ func TestALaunchDialsTheBridgeWhereItsCellReachesIt(t *testing.T) {
 			refused: []string{"api.external_url", mcpbridge.BaseURLVar}},
 		"a container box where the fleet's own address has answered": {runIn: config.PlacementContainer, asks: there,
 			dials: fleetsAddress},
-		"a container box where something else answers there": {runIn: config.PlacementContainer, asks: nobodyThere(t),
+		"a container box where something else answers there": {runIn: config.PlacementContainer, asks: reachUnanswered(t),
 			refused: []string{fleetsAddress, mcpbridge.BaseURLVar}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -194,7 +194,9 @@ func TestEveryCellAnExecutorCannotReachIsFoundOnce(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			gaps := bridgeGaps(cfg, tc.offline, tc.bridge)
+			gaps := bridgeGaps(cfg, func(cell config.Placement) (string, error) {
+				return toolsOutOfReach(cell, tc.offline, tc.bridge)
+			})
 			got := map[config.Placement]string{}
 			for _, gap := range gaps {
 				if _, twice := got[gap.cell]; twice {

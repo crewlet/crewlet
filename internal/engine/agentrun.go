@@ -406,7 +406,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	// grants a repository on the row, which Gitlet's box admission
 	// reads on every request. Its environment is the launch's own, over the
 	// run environment just assembled, never the spec's or the row's.
-	boxGit := e.launchBoxGit(ctx, l.seat, l.turn.RunID)
+	boxGit := e.launchBoxGit(ctx, l.seat, l.turn.RunID, cell)
 
 	// AND WHOSE WORDS COUNT where its harness is to review its steps ([sandbox.AutoMode]).
 	autoMode := e.launchAutoMode(run.autoMode, company.Org, l.seat, l.turn)

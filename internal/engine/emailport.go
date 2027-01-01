@@ -391,11 +391,7 @@ func (e *Engine) startsContainers() bool {
 
 // tryFromBox is [emailWorld.box] on this machine.
 func tryFromBox(ctx context.Context, c *Company, to netip.AddrPort) (sandbox.Reach, error) {
-	cell, ok := c.catalogue.ClosedBoxes()
-	if !ok {
-		return "", errors.New("engine: this node has nothing to make a container with")
-	}
-	return cell.TryAddress(ctx, to, emailBoxTime)
+	return fromContainer(ctx, c, to.String(), emailBoxTime)
 }
 
 // testEmailBoxes is the test `boxes_25`: whether every container of an agent on this node is kept

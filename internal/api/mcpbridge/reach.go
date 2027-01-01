@@ -21,9 +21,9 @@ import (
 // WHERE NO [BaseURLVar] SAYS WHERE A BOX REACHES THE BRIDGE, the fleet's own address is tried
 // ([Options.FleetURL]). It may be right for every machine, as a proxy's name is, or for one alone, as the
 // gateway of a container runtime is on the host that binds it, and something else may answer there. So a
-// node asks first, from where its boxes' calls start, and sends a box only where this fleet's bridge has
-// answered ([Bridge.TryFleet]). An address that the variable names is never asked: a box may know a name
-// that its host doesn't, such as its runtime's for the host.
+// node asks first, and sends a box only where this fleet's bridge has answered ([Bridge.TryFleet]). It asks
+// from its host: whether a container gets there too is the engine's to try. An address that the variable
+// names is never asked: a box may know a name that its host doesn't, such as its runtime's for the host.
 
 // ReachPattern is the mux pattern of the route that is asked, under the bridge's own prefix as [HoldPattern] is.
 const ReachPattern = PathPrefix + "{token}/reach"

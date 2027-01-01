@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -202,36 +203,247 @@ func TestANodeAsksForTheFleetsAddressOnceItsOwnAPIServes(t *testing.T) {
 	}
 }
 
-// A CELL IS READY ONCE ITS BOXES REACH THE FLEET, so agents go where their runs reach their tools: a pod or a
-// container on a node that only knows the fleet's own address is not ready until it has answered, with why and
-// what to do, and a direct box beside the node's listener is ready without it.
+// aContainersCompany is a company whose boxes are containers, or run beside the engine, on a machine whose Docker
+// answers; its settings are of its own, so that another is a company with others.
+func aContainersCompany(t *testing.T) *Company {
+	t.Helper()
+	return &Company{Config: &config.Company{Providers: config.Providers{Sandbox: &config.SandboxProvider{
+		Local: &config.LocalSandbox{StateDir: t.TempDir(), Runtime: "docker", Image: "example.com/box:1"}}}}}
+}
+
+// reachesAs are the tries of a container that came to got, or whose making failed with err, and where they went.
+func reachesAs(got sandbox.Reach, err error) (try func(context.Context, *Company, string, time.Duration) (sandbox.Reach, error), went *[]string) {
+	went = new([]string)
+	return func(_ context.Context, _ *Company, to string, _ time.Duration) (sandbox.Reach, error) {
+		*went = append(*went, to)
+		return got, err
+	}, went
+}
+
+// A CELL IS READY ONCE ITS BOXES REACH THE FLEET, so agents go where their runs reach their tools: a container on
+// a node that only knows the fleet's own address is not ready until it has answered this host, and then until a
+// container has come there itself, each with why and what to do. A direct box beside the node's listener is
+// ready without either.
 //
-// Mutations, each red: leave the ask out of the probe; take a cell for ready whatever its boxes reach.
+// Mutations, each red: leave the ask out of the probe, or the container's own try; take a cell for ready whatever
+// its boxes reach.
 func TestACellIsReadyOnceItsBoxesReachTheFleet(t *testing.T) {
-	t.Parallel()
+	bin := t.TempDir()
+	writeTool(t, bin, "docker", "echo 24.0.7")
+	t.Setenv("PATH", bin)
 	e := &Engine{bridge: fleetBridge(t, "http://127.0.0.1:8080"),
 		profile: placement.NodeProfile{ID: "node-a", Roles: placement.Roles(placement.RoleSeats)}}
 	_ = e.bridge.Handler() // Mounted, as on a node that serves its boxes beside it.
-	e.reach.client = reachUnanswered(t)
-	e.epoch.current.Store(companyWith(t, anyCellCompany))
-
-	got := e.probeRunners(t.Context())
-	if got.Direct.State != coord.RunnerReady {
-		t.Errorf("direct = %+v, want ready: a box beside the node dials its own listener", got.Direct)
-	}
-	for name, cell := range map[string]coord.RunnerCell{"container": got.Container, "kubernetes": got.Kubernetes} {
-		if cell.State != coord.RunnerNotReady || !strings.Contains(cell.Detail, fleetsAddress) || cell.Fix == "" {
-			t.Errorf("%s = %+v, want not ready, naming the address that doesn't lead to the fleet, and a fix", name, cell)
+	there, _ := reachAnswers(t)
+	for _, step := range []struct {
+		name   string
+		client *http.Client
+		comes  sandbox.Reach
+		says   string // "" for a container cell that is ready
+		tries  int
+	}{
+		{name: "something else answers this host", client: reachUnanswered(t), says: "isn't this fleet's tool bridge"},
+		{name: "a container isn't let through", client: there, comes: sandbox.TurnedAway, says: "a container on this node", tries: 1},
+		{name: "a container gets there", client: there, comes: sandbox.Reached, tries: 1},
+	} {
+		// Of settings of its own, so that each step's container is made anew.
+		e.epoch.current.Store(aContainersCompany(t))
+		try, went := reachesAs(step.comes, nil)
+		e.reach.client, e.reach.try = step.client, try
+		got := e.probeRunners(t.Context())
+		if got.Direct.State != coord.RunnerReady {
+			t.Errorf("%s: direct = %+v, want ready: a box beside the node dials its own listener", step.name, got.Direct)
+		}
+		if len(*went) != step.tries {
+			t.Errorf("%s: a container was sent to %q, want %d", step.name, *went, step.tries)
+		}
+		if step.says == "" {
+			if got.Container.State != coord.RunnerReady || got.Container.Fix != "" {
+				t.Errorf("%s: container = %+v, want ready", step.name, got.Container)
+			}
+			continue
+		}
+		if got.Container.State != coord.RunnerNotReady || !strings.Contains(got.Container.Detail, fleetsAddress) ||
+			!strings.Contains(got.Container.Detail, step.says) || got.Container.Fix == "" {
+			t.Errorf("%s: container = %+v, want not ready, saying %q of %s, and a fix", step.name, got.Container, step.says, fleetsAddress)
 		}
 	}
+}
 
-	e.reach.client, _ = reachAnswers(t)
-	got = e.probeRunners(t.Context())
-	for name, cell := range map[string]coord.RunnerCell{"direct": got.Direct, "container": got.Container, "kubernetes": got.Kubernetes} {
-		if cell.State != coord.RunnerReady || cell.Fix != "" {
-			t.Errorf("%s once the address has answered = %+v, want ready", name, cell)
-		}
+// A CONTAINER'S OWN WORD COUNTS WHERE THIS HOST'S ISN'T ENOUGH. One that doesn't get to the fleet keeps every run
+// and every check of a change from being given an address where none gets through, with how it failed and what
+// to set, each short enough for the page that shows it, and another is made each minute, so that what was mended
+// shows; one that got there is made no more. What was never tried says nothing: no image yet, one without git, a
+// container that couldn't be made.
+//
+// Mutations, each red: go by this host alone; try with each probe; try once and no more; take one that couldn't be
+// made for one that didn't get through, or for one that did after another didn't.
+func TestAContainersOwnWordCountsAtTheFleetsAddress(t *testing.T) {
+	t.Parallel()
+	unmade := errors.New("sandbox: a box that was to try an address ended with exit status 125: no such network")
+	for name, tc := range map[string]struct {
+		got   sandbox.Reach
+		err   error
+		says  string // "" where containers are sent there
+		again bool   // whether another is made a minute later
+	}{
+		"gets there":              {got: sandbox.Reached},
+		"is turned away":          {got: sandbox.TurnedAway, says: "its connection is refused", again: true},
+		"hears nothing":           {got: sandbox.Unanswered, says: "nothing answers it", again: true},
+		"doesn't know the name":   {got: sandbox.Unresolved, says: "it finds no address for that name", again: true},
+		"has no image here yet":   {err: sandbox.Because(sandbox.WhyProviderUnavailable, sandbox.ErrImageAbsent), again: true},
+		"has nothing to try with": {err: sandbox.ErrNoGit},
+		"couldn't be made at all": {err: unmade, again: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, c := tryingNode(t), aContainersCompany(t)
+				var went *[]string
+				e.reach.try, went = reachesAs(tc.got, tc.err)
+				e.tryFromContainer(t.Context(), c)
+				if want := []string{"crewlet.example.com:443"}; !slices.Equal(*went, want) {
+					t.Fatalf("a container was sent to %q, want %q", *went, want)
+				}
+				fix, why := e.toolsOutOfReach(config.PlacementContainer)
+				_, noGit := e.boxGitBase(sandbox.Container)
+				_, noCheck := e.checkBases(sandbox.Container)
+				if tc.says == "" {
+					if why != nil || fix != "" || noGit != nil || noCheck != nil {
+						t.Errorf("a run's tools: %v (%s), its git: %v, a check's: %v; want all at the fleet's own address", why, fix, noGit, noCheck)
+					}
+				} else {
+					for what, said := range map[string]error{"a run's tools": why, "a run's git": noGit, "a check": noCheck} {
+						if said == nil || !strings.Contains(said.Error(), fleetsAddress) || !strings.Contains(said.Error(), tc.says) {
+							t.Errorf("%s: %v, want it kept from %s, saying %q", what, said, fleetsAddress, tc.says)
+						}
+					}
+					if !strings.Contains(fix, mcpbridge.BaseURLVar) || !strings.Contains(fix, sandbox.BoxGitURLVar) ||
+						len(fix) > coord.MaxModelSaidBytes || why != nil && len(why.Error()) > coord.MaxModelSaidBytes {
+						t.Errorf("the fix is %q, of %d bytes, for %v; want both variables named in what a page is given", fix, len(fix), why)
+					}
+				}
+				for _, other := range []sandbox.Placement{sandbox.Direct, sandbox.Kubernetes} {
+					_, tools := e.toolsOutOfReach(config.Placement(other))
+					if _, git := e.boxGitBase(other); tools != nil || git != nil {
+						t.Errorf("a %s box: %v, %v; want it to go by this host, as no container's word is its own", other, tools, git)
+					}
+				}
+
+				time.Sleep(runnerProbeInterval - time.Second)
+				e.tryFromContainer(t.Context(), c)
+				soon := len(*went)
+				if want := 1; soon != want && !errors.Is(tc.err, sandbox.ErrImageAbsent) {
+					t.Errorf("within the minute %d containers were made, want %d", soon, want)
+				}
+				time.Sleep(time.Second)
+				e.tryFromContainer(t.Context(), c)
+				if again := len(*went) > soon; again != tc.again {
+					t.Errorf("a minute later another was made: %v, want %v", again, tc.again)
+				}
+			})
+		})
 	}
+}
+
+// WHAT A CONTAINER CAME TO STANDS UNTIL ANOTHER SAYS OTHERWISE, and only for the settings that it was made by:
+// one that got there after another didn't opens the way again, one that couldn't be made meanwhile changes
+// nothing, and other settings are tried at once, whatever those before came to.
+//
+// Mutations, each red: forget what the last one came to where none could be made; keep it for other settings.
+func TestWhatAContainerCameToStandsUntilAnotherSaysOtherwise(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, c := tryingNode(t), aContainersCompany(t)
+		tries := func(c *Company, got sandbox.Reach, err error) (made int, why error) {
+			var went *[]string
+			e.reach.try, went = reachesAs(got, err)
+			e.tryFromContainer(t.Context(), c)
+			_, why = e.toolsOutOfReach(config.PlacementContainer)
+			return len(*went), why
+		}
+		if made, why := tries(c, sandbox.TurnedAway, nil); made != 1 || why == nil {
+			t.Fatalf("the premise: %d container, %v", made, why)
+		}
+		time.Sleep(runnerProbeInterval)
+		if made, why := tries(c, "", errors.New("the daemon is busy")); made != 1 || why == nil {
+			t.Errorf("after one that couldn't be made (%d) a run's tools are within reach, want what the last one said", made)
+		}
+		other := aContainersCompany(t)
+		if made, why := tries(other, sandbox.Reached, nil); made != 1 || why != nil {
+			t.Errorf("with other settings %d container was made at once, and %v; want one, which gets there", made, why)
+		}
+		if made, why := tries(c, sandbox.TurnedAway, nil); made != 1 || why == nil {
+			t.Errorf("with the first settings again %d container was made, and %v; want one, which doesn't", made, why)
+		}
+		time.Sleep(runnerProbeInterval)
+		if made, why := tries(c, sandbox.Reached, nil); made != 1 || why != nil {
+			t.Errorf("once the way is open %d container was made, and %v; want one, which gets there", made, why)
+		}
+	})
+}
+
+// NONE IS MADE FOR AN ADDRESS THAT NOTHING IN A CONTAINER DIALS: before this host got there, where the variables
+// name others, and on a node that starts no container. One variable alone leaves the other's, which is judged
+// by itself: a run reaches its tools where the bridge's names an address, and gets no git at the fleet's own.
+//
+// Mutations, each red: try whatever the variables name; judge the tools by an address they aren't dialled at.
+func TestNoContainerIsMadeForAnAddressThatNoneDials(t *testing.T) {
+	t.Parallel()
+	const bridgeAt, gitAt = "http://172.17.0.1:8443", "http://172.17.0.1:8443/box/git"
+	for name, tc := range map[string]struct {
+		bridge, git  string
+		unasked      bool
+		roles        []placement.NodeRole
+		made         int
+		tools, noGit bool // whether a container is kept from either
+	}{
+		"before this host got there":      {unasked: true, tools: true, noGit: true},
+		"both variables are set":          {bridge: bridgeAt, git: gitAt},
+		"the bridge's alone is set":       {bridge: bridgeAt, made: 1, noGit: true},
+		"Gitlet's alone is set":           {git: gitAt, made: 1, tools: true},
+		"a node that starts no container": {roles: []placement.NodeRole{placement.RoleData, placement.RoleIngress}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := tryingNode(t)
+			if tc.roles != nil {
+				e.profile.Roles = placement.Roles(tc.roles...)
+			}
+			if tc.bridge != "" || tc.unasked {
+				e.bridge = bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"),
+					BaseURL: tc.bridge, FleetURL: fleetsAddress})
+			}
+			if client, _ := reachAnswers(t); !tc.unasked {
+				if err := e.bridge.TryFleet(t.Context(), client); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.boxGitURL = tc.git
+			try, went := reachesAs(sandbox.TurnedAway, nil)
+			e.reach.try = try
+			e.tryFromContainer(t.Context(), aContainersCompany(t))
+			if len(*went) != tc.made {
+				t.Errorf("%d containers were made, want %d", len(*went), tc.made)
+			}
+			_, why := e.toolsOutOfReach(config.PlacementContainer)
+			if _, noGit := e.boxGitBase(sandbox.Container); (why != nil) != tc.tools || (noGit != nil) != tc.noGit {
+				t.Errorf("a container's tools: %v, its git: %v; want it kept from them: %v, %v", why, noGit, tc.tools, tc.noGit)
+			}
+		})
+	}
+}
+
+// tryingNode is a node that runs agents and has found the fleet, and Gitlet behind it, at the fleet's own address.
+func tryingNode(t *testing.T) *Engine {
+	t.Helper()
+	e := &Engine{bridge: fleetBridge(t, ""), profile: placement.NodeProfile{ID: "node-a", Roles: placement.Roles(placement.RoleSeats)}}
+	client, _ := reachAnswers(t)
+	if err := e.bridge.TryFleet(t.Context(), client); err != nil {
+		t.Fatal(err)
+	}
+	e.reach.code.Store(true)
+	return e
 }
 
 // A BOX REACHES GITLET AT THE FLEET'S OWN ADDRESS ONLY WHERE EVERY NODE THAT SERVES THE API SERVES GITLET: the
@@ -272,16 +484,16 @@ func TestABoxReachesGitletAtTheFleetsAddressWhereEveryNodeBehindItServesIt(t *te
 			e.reach.client = client
 			e.reach.serves.Store(true)
 			if tc.variable == "" {
-				if bases, err := e.checkBases(); bases != (checkrun.Bases{}) || err != nil {
+				if bases, err := e.checkBases(sandbox.Container); bases != (checkrun.Bases{}) || err != nil {
 					t.Errorf("before it was asked for, a check's box reaches Gitlet at %+v, %v; want that not known yet", bases, err)
 				}
-				if _, err := e.boxGitBase(); !errors.Is(err, mcpbridge.ErrNotAsked) {
+				if _, err := e.boxGitBase(sandbox.Container); !errors.Is(err, mcpbridge.ErrNotAsked) {
 					t.Errorf("before it was asked for: %v, want %v", err, mcpbridge.ErrNotAsked)
 				}
 			}
 			e.askFleet(t.Context())
-			got, err := e.boxGitBase()
-			bases, unfit := e.checkBases()
+			got, err := e.boxGitBase(sandbox.Container)
+			bases, unfit := e.checkBases(sandbox.Container)
 			if tc.why != "" {
 				for _, said := range []error{err, unfit} {
 					if said == nil || !strings.Contains(said.Error(), tc.why) || !strings.Contains(said.Error(), fleetsAddress) {
@@ -320,14 +532,14 @@ func TestAnUnreadListOfNodesTakesNoRepositoryFromARun(t *testing.T) {
 	leases := e.backends.Coord
 	e.backends.Coord = unreadLeases{leases}
 	e.askFleet(t.Context())
-	if base, err := e.boxGitBase(); err == nil {
+	if base, err := e.boxGitBase(sandbox.Container); err == nil {
 		t.Errorf("before the live nodes were ever read a box reaches Gitlet at %s, want none", base)
 	}
 	e.backends.Coord = leases
 	e.askFleet(t.Context())
 	e.backends.Coord = unreadLeases{leases}
 	e.askFleet(t.Context())
-	if base, err := e.boxGitBase(); base != fleetsAddress+"/box/git" || err != nil {
+	if base, err := e.boxGitBase(sandbox.Container); base != fleetsAddress+"/box/git" || err != nil {
 		t.Errorf("once they can't be read any more a box reaches Gitlet at %q, %v; want it where it did", base, err)
 	}
 }
@@ -418,11 +630,11 @@ func TestALaunchBeforeTheFirstAskGetsItsGit(t *testing.T) {
 	// Before the API is said to serve: no ask of the node's own reads it until then.
 	e.reach.client = client
 	e.reach.serves.Store(true)
-	if mint := e.launchBoxGit(t.Context(), seat, uuid.NewString()); mint != nil {
+	if mint := e.launchBoxGit(t.Context(), seat, uuid.NewString(), sandbox.Direct); mint != nil {
 		t.Error("a launch got git where nothing of this fleet answers at its address")
 	}
 	away.Store(false)
-	mint := e.launchBoxGit(t.Context(), seat, uuid.NewString())
+	mint := e.launchBoxGit(t.Context(), seat, uuid.NewString(), sandbox.Direct)
 	if mint == nil || asked.Load() != 1 {
 		t.Fatalf("a launch got no git after %d asks, want it asked for and given", asked.Load())
 	}

@@ -611,7 +611,7 @@ func TestANodeWhoseBoxesReachNoGitletClaimsNoCheck(t *testing.T) {
 	}
 	var now atomic.Pointer[answer]
 	now.Store(&answer{}) // Not known yet.
-	o.Bases = func() (checkrun.Bases, error) { a := now.Load(); return a.bases, a.err }
+	o.Bases = func(sandbox.Placement) (checkrun.Bases, error) { a := now.Load(); return a.bases, a.err }
 	logged := logging(&o)
 	var w walks
 	w.counting(&o)

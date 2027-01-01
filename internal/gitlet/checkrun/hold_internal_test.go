@@ -91,7 +91,7 @@ func heldAttempt(t *testing.T, cell *fullCell, estate Estate, company *config.Co
 	r, err := New(Options{Clock: fleettime.New(nil, nil), NodeID: "node-1", Estate: estate, Order: unused{}, Tokens: unused{},
 		Boxes:   func() (Boxes, bool) { return cell, true },
 		Company: func() (Company, bool) { return Company{Config: company}, true },
-		Bases:   func() (Bases, error) { return Bases{}, nil }, Slots: 2})
+		Bases:   func(sandbox.Placement) (Bases, error) { return Bases{}, nil }, Slots: 2})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

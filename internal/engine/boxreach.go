@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
@@ -25,15 +27,21 @@ import (
 //
 // THE FLEET'S OWN IS ASKED FIRST ([mcpbridge.Bridge.TryFleet]), since it may be one machine's alone, and at
 // each probe of the cells (runnerprobe.go) until it answers: no run starts in a cell whose boxes reach no
-// tools, and agents go by what starts where (seatlacks.go).
+// tools, and agents go by what starts where (seatlacks.go). A CONTAINER THEN TRIES IT ITSELF
+// ([Engine.tryFromContainer]), which may not get where its host does.
 //
 // JUDGED IN ONE PLACE ([toolsOutOfReach]), for the launch that refuses such a run and the probe that says so
 // of its cell.
 
 // boxReach is what this node knows of the fleet's own address beside what its bridge keeps.
 type boxReach struct {
-	// client asks there, from this host, as a run's harness calls from a box on it.
+	// client asks there, from this host.
 	client *http.Client
+
+	// tried is what a container came to there, nil before one was made, and try makes one: [fromContainer]
+	// outside a test.
+	tried atomic.Pointer[containerTry]
+	try   func(ctx context.Context, c *Company, to string, within time.Duration) (sandbox.Reach, error)
 
 	// serves is whether this node's own API serves yet ([Engine.APIServes]), and code whether Gitlet is
 	// served wherever the address may lead ([Engine.gitletWithTheAPI]); unread, under mu, is what last kept
@@ -77,6 +85,83 @@ func (e *Engine) askFleet(ctx context.Context) {
 			"Gitlet as they did")
 }
 
+// containerTry is what a container of this node came to at the fleet's own address.
+type containerTry struct {
+	of   *config.LocalSandbox // the settings it was made by
+	at   time.Time
+	over bool  // whether another would say no more while those stay
+	why  error // why it doesn't get there, nil where it does and where that isn't known
+
+	unmade string // what last kept one from being made ([sayFailing])
+}
+
+// tryFromContainer has a container of this node's, made as an agent's is, come to the fleet's own address once
+// this host has. IT MAY NOT WHERE ITS HOST DOES: rootless Podman gives a container the addresses of its
+// machine, so on the one that serves the fleet it comes to itself there; a firewall may take its connection for
+// a stranger's; and a name may be known to the host alone.
+//
+// One that got there is made no more, as what answered is asked no more ([mcpbridge.Bridge.TryFleet]), and after
+// one that didn't another each minute, so that what was mended shows. NONE WAITS FOR ITS IMAGE, which the first
+// run fetches: until then the host's word counts, as where an image has nothing to try with.
+func (e *Engine) tryFromContainer(ctx context.Context, c *Company) {
+	fleet, local := e.bridge.Fleet(), c.Config.Providers.Sandbox.Local
+	if fleet == "" || e.bridge.Reaches(false) != fleet && e.boxGitURL != "" || !e.startsContainers() {
+		return // Nothing in a container dials it.
+	}
+	var last containerTry
+	if was := e.reach.tried.Load(); was != nil && reflect.DeepEqual(was.of, local) {
+		last = *was
+	}
+	if last.over || time.Since(last.at) < runnerProbeInterval {
+		return
+	}
+	try := e.reach.try
+	if try == nil {
+		try = fromContainer
+	}
+	got, err := try(ctx, c, hostPorts(fleet)[0], sandbox.CellProbeBudget)
+	now := containerTry{of: local, at: time.Now(), why: last.why}
+	switch {
+	case ctx.Err() != nil, errors.Is(err, sandbox.ErrImageAbsent):
+		return
+	case errors.Is(err, sandbox.ErrNoGit):
+		now.over, err = true, nil
+	case err == nil && got == sandbox.Reached:
+		now.over, now.why = true, nil
+	case err == nil:
+		now.why = fmt.Errorf("a container on this node doesn't get through to the fleet at %s: %s", fleet, notThrough[got])
+	}
+	now.unmade = sayFailing(ctx, last.unmade, err, "fleet_address_not_tried", "fleet_address_tried",
+		"whether a container on this node gets through to the fleet at its own address isn't known, so agents are "+
+			"sent here as if it did; it is tried again every minute")
+	e.reach.tried.Store(&now)
+}
+
+// notThrough is how a container didn't get to the fleet.
+var notThrough = map[sandbox.Reach]string{
+	sandbox.TurnedAway: "its connection is refused",
+	sandbox.Unanswered: "nothing answers it",
+	sandbox.Unresolved: "it finds no address for that name",
+}
+
+// fromContainer has a container of this node's try an address, "host:port" ([sandbox.Local.TryAddress]).
+func fromContainer(ctx context.Context, c *Company, to string, within time.Duration) (sandbox.Reach, error) {
+	cell, ok := c.catalogue.ClosedBoxes()
+	if !ok {
+		return "", errors.New("engine: this node has nothing to make a container with")
+	}
+	return cell.TryAddress(ctx, to, within)
+}
+
+// notFromHere is why a box in cell doesn't get to the fleet's own address though this host does, nil where it
+// does, as far as is known.
+func (r *boxReach) notFromHere(cell config.Placement) error {
+	if tried := r.tried.Load(); tried != nil && cell == config.PlacementContainer {
+		return tried.why
+	}
+	return nil
+}
+
 // gitletWithTheAPI reports whether every live node that serves the API is a Gitlet node: whichever of them the
 // fleet's own address leads to then has the routes a box clones from, which no other node serves.
 func (e *Engine) gitletWithTheAPI(ctx context.Context) (bool, error) {
@@ -101,10 +186,10 @@ func (e *Engine) gitletWithTheAPI(ctx context.Context) (bool, error) {
 	return served, nil
 }
 
-// boxGitBase is where a box that this node makes clones from and pushes to: what [sandbox.BoxGitURLVar] names,
-// else Gitlet's routes at the fleet's own address, or why there is neither.
-func (e *Engine) boxGitBase() (string, error) {
-	fleet := e.bridge.Fleet()
+// boxGitBase is where a box that this node makes in cell clones from and pushes to: what
+// [sandbox.BoxGitURLVar] names, else Gitlet's routes at the fleet's own address, or why there is neither.
+func (e *Engine) boxGitBase(cell sandbox.Placement) (string, error) {
+	fleet, stopped := e.bridge.Fleet(), e.reach.notFromHere(config.Placement(cell))
 	switch unanswered := e.bridge.Unanswered(); {
 	case e.boxGitURL != "":
 		return e.boxGitURL, nil
@@ -112,16 +197,18 @@ func (e *Engine) boxGitBase() (string, error) {
 		return "", unanswered
 	case fleet == "":
 		return "", errors.New("this node knows no address of the fleet's that a box reaches")
+	case stopped != nil:
+		return "", stopped
 	case !e.reach.code.Load():
 		return "", fmt.Errorf("not every node that serves the API at %s has the role gitlet", fleet)
 	}
 	return gitBelow(fleet, auth.BoxGitPrefix), nil
 }
 
-// checkBases is where a check's box reaches Gitlet: [Engine.boxGitBase], and beside it the route that it reads
-// its commit at. None yet, and no error, until the fleet's own address has been asked for.
-func (e *Engine) checkBases() (checkrun.Bases, error) {
-	git, err := e.boxGitBase()
+// checkBases is where a check's box in cell reaches Gitlet: [Engine.boxGitBase], and beside it the route that it
+// reads its commit at. None yet, and no error, until the fleet's own address has been asked for.
+func (e *Engine) checkBases(cell sandbox.Placement) (checkrun.Bases, error) {
+	git, err := e.boxGitBase(cell)
 	switch {
 	case errors.Is(err, mcpbridge.ErrNotAsked):
 		return checkrun.Bases{}, nil
@@ -140,9 +227,17 @@ func (e *Engine) noRoute() bool {
 	return e.boot != nil && e.boot.API.Port == 0 && e.profile.RunsIngress()
 }
 
-// toolsOutOfReach is [toolsOutOfReach] of this node, as it stands.
+// toolsOutOfReach is [toolsOutOfReach] of this node, as it stands, and by what a box itself came to where it
+// dials the fleet's own address.
 func (e *Engine) toolsOutOfReach(cell config.Placement) (fix string, why error) {
-	return toolsOutOfReach(cell, e.noRoute(), e.bridge)
+	if fix, why = toolsOutOfReach(cell, e.noRoute(), e.bridge); why != nil || e.bridge.Reaches(false) != e.bridge.Fleet() {
+		return fix, why
+	}
+	if why = e.reach.notFromHere(cell); why != nil {
+		fix = "Set " + mcpbridge.BaseURLVar + " and " + sandbox.BoxGitURLVar + " in this node's environment to an address " +
+			"where one does (docs/concepts/code-sandbox.md, Local sandboxes)"
+	}
+	return fix, why
 }
 
 // toolsOutOfReach is why a run in cell would reach none of its agent's tools from a node, and the one thing to

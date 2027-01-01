@@ -38,11 +38,11 @@ type launchRepos struct {
 	workingFor *types.WorkingFor
 }
 
-// resolveRunRepos resolves the repositories an executor of turn t checks out,
-// or refuses as a [*builtin.RefusedCheckout] naming the repository and why: no
-// code hosted or none served here now, no address of Gitlet's that a box of this
-// node reaches ([Engine.boxGitBase], also WARN sandbox_git_url_unset), or a
-// [builtin.CodeDeps.ResolveRunRepos] refusal.
+// resolveRunRepos resolves the repositories an executor of turn t checks out
+// into its box in cell, or refuses as a [*builtin.RefusedCheckout] naming the
+// repository and why: no code hosted or none served here now, no address of
+// Gitlet's that the box reaches ([Engine.boxGitBase], also WARN
+// sandbox_git_url_unset), or a [builtin.CodeDeps.ResolveRunRepos] refusal.
 // A colleague who woke the turn bounds the box by its grant too
 // ([sandbox.RepoGrant.Ceiling]); whom the turn works for goes on the row as the
 // resolution composed it, never re-derived ([sandbox.RepoGrant.WorkingFor]), and
@@ -50,7 +50,7 @@ type launchRepos struct {
 // deps are the seat's own code-tool seams on this epoch ([CodeToolDeps] in a
 // running engine), an argument rather than state so a test replaces them; their
 // zero value serves no code.
-func (e *Engine) resolveRunRepos(ctx context.Context, deps builtin.CodeDeps, t *turnctx.Turn,
+func (e *Engine) resolveRunRepos(ctx context.Context, deps builtin.CodeDeps, cell sandbox.Placement, t *turnctx.Turn,
 	reqs []builtin.RepoRequest) (launchRepos, error) {
 
 	if len(reqs) == 0 {
@@ -65,7 +65,7 @@ func (e *Engine) resolveRunRepos(ctx context.Context, deps builtin.CodeDeps, t *
 		return launchRepos{}, builtin.CheckoutUnavailable("this company hosts no repositories (code.backend is not " +
 			"gitlet); clone a repository on another host with that host's own credentials")
 	}
-	if _, err := e.boxGitBase(); err != nil {
+	if _, err := e.boxGitBase(cell); err != nil {
 		node := "this node"
 		if e.node != nil {
 			node = e.node.ID()
@@ -135,7 +135,7 @@ func (d runCheckouts) Checkout(ctx context.Context, turn *turnctx.Turn, launch s
 	if d.deps != nil {
 		deps = func(*Engine) builtin.CodeDeps { return d.deps() }
 	}
-	resolved, err := e.resolveRunRepos(ctx, deps(e), turn, []builtin.RepoRequest{req})
+	resolved, err := e.resolveRunRepos(ctx, deps(e), sandbox.Placement(run.Placement), turn, []builtin.RepoRequest{req})
 	if err != nil {
 		return builtin.Checkout{}, err
 	}

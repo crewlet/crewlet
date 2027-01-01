@@ -184,7 +184,7 @@ type Options struct {
 	// Bases is where a check's box reaches Gitlet, or why it reaches none, asked
 	// at every walk: such a node claims no check (Runner.configured). None and no
 	// error is that it isn't known yet.
-	Bases func() (Bases, error)
+	Bases func(cell sandbox.Placement) (Bases, error)
 	// Slots is how many checks this node runs at once, a box each:
 	// gitlet.max_checks as config.Gitlet.MaxChecksFor resolved it, 0 none.
 	Slots int
@@ -571,7 +571,7 @@ func (r *Runner) configured(cell sandbox.Placement) (Bases, bool) {
 	if boxes, ok := r.o.Boxes(); ok && boxes != nil {
 		cells = boxes.Placements()
 	}
-	bases, err := r.o.Bases()
+	bases, err := r.o.Bases(cell)
 	why := ""
 	switch {
 	case !slices.Contains(cells, cell):

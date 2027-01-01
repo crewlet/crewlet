@@ -120,7 +120,8 @@ func (e *Engine) runnerStatus() *coord.RunnerStatus { return e.runners.latest.Lo
 // it has asked where their boxes reach the fleet ([Engine.askFleet]).
 func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 	var spec *config.SandboxProvider
-	if c := e.Company(); c != nil && c.Config != nil {
+	c := e.Company()
+	if c != nil && c.Config != nil {
 		spec = c.Config.Providers.Sandbox
 	}
 	if len(spec.Cells()) > 0 {
@@ -131,7 +132,13 @@ func (e *Engine) probeRunners(ctx context.Context) *coord.RunnerStatus {
 		container, _ = m.Provider(sandbox.Container)
 		kube, _ = m.Provider(sandbox.Kubernetes)
 	}
-	return probeCells(ctx, spec, e.resolver(), container, kube, e.boxOwner.host.id, e.toolsOutOfReach, time.Now().UTC())
+	unreached := func(cell config.Placement) (fix string, why error) {
+		if cell == config.PlacementContainer { // One can be made here, as its probe just said.
+			e.tryFromContainer(ctx, c)
+		}
+		return e.toolsOutOfReach(cell)
+	}
+	return probeCells(ctx, spec, e.resolver(), container, kube, e.boxOwner.host.id, unreached, time.Now().UTC())
 }
 
 // probeCells probes each cell when spec configures boxes, and says every cell

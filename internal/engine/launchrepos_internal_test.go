@@ -291,7 +291,7 @@ func (r *reposRig) turn(t *testing.T, handle string, item *types.WorkItem) *turn
 // launch does before it opens its row.
 func (r *reposRig) launch(t *testing.T, turn *turnctx.Turn, repos ...builtin.RepoRequest) (launchRepos, error) {
 	t.Helper()
-	return r.e.resolveRunRepos(t.Context(), r.deps(), turn, repos)
+	return r.e.resolveRunRepos(t.Context(), r.deps(), sandbox.Placement(r.placement), turn, repos)
 }
 
 // project is an active repository of unit at visibility, its default branch
@@ -651,7 +651,7 @@ func TestACheckoutNeedsGitlet(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rig := newReposRig(t, tc.doc, base)
-			_, err := rig.e.resolveRunRepos(t.Context(), builtin.CodeDeps{Clock: fleettime.New(nil, nil)}, rig.turn(t, "swe", nil),
+			_, err := rig.e.resolveRunRepos(t.Context(), builtin.CodeDeps{Clock: fleettime.New(nil, nil)}, sandbox.Direct, rig.turn(t, "swe", nil),
 				[]builtin.RepoRequest{{Repo: "web"}})
 			if err == nil || !strings.Contains(err.Error(), tc.says) {
 				t.Errorf("Launch answered %v, want a refusal saying %q", err, tc.says)
@@ -931,7 +931,7 @@ func TestALaunchIsGivenGitWhereGitletIsServed(t *testing.T) {
 			if seat == nil {
 				t.Fatal("the premise: the company has the seat ceo")
 			}
-			mint := e.launchBoxGit(t.Context(), seat, uuid.NewString())
+			mint := e.launchBoxGit(t.Context(), seat, uuid.NewString(), sandbox.Direct)
 			if !tc.given {
 				if mint != nil {
 					t.Fatal("a launch on a node that can check nothing out was given the box's git")
@@ -969,7 +969,7 @@ func TestALaunchsGitNamesGitletAsItsBoxDialsIt(t *testing.T) {
 	t.Parallel()
 	const base = "http://localhost:8000/box/git"
 	e := newSandboxNodeIn(t, parseCompany(t, gitletHostCompany), config.MapSource{sandbox.BoxGitURLVar: base})
-	mint := e.launchBoxGit(t.Context(), e.Company().Org.Role("ceo"), uuid.NewString())
+	mint := e.launchBoxGit(t.Context(), e.Company().Org.Role("ceo"), uuid.NewString(), sandbox.Container)
 	if mint == nil {
 		t.Fatal("the premise: a launch on a node serving Gitlet is given git")
 	}
