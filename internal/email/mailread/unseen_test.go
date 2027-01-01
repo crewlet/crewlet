@@ -278,6 +278,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one that turns its shadow off":          {"a.docx", turning(shadow, "", noShadow+ink, ""), turning(shadow, "", `<w:emboss w:val="0"/>`+ink, ""), same},
 		"one whose two styles have a shadow":     {"a.docx", turning(shadow, shadow, ink, ""), turning(shadow, noShadow, ink, ""), same},
 		"one that makes its letters flat":        {"a.docx", turning(`<w14:props3d w14:contourW="12700"/>`, "", `<w14:props3d/>`+ink, ""), turning(`<w14:props3d w14:contourW="12700"/>`, "", ink, ""), same},
+		"one that turns off its relief alone":    {"a.docx", turning(`<w:emboss/>`, "", `<w:emboss w:val="0"/>`+ink, ""), turning(`<w:emboss/>`, "", `<w:imprint w:val="0"/>`+ink, ""), same},
 		"one in a box on a line with a shadow":   {"a.docx", onLine(shadow, ""), onLine("", shadow), same},
 		"a word that only one style hides":       {"a.docx", turning(notShown, shown, "", ""), turning(notShown, notShown, "", ""), none},
 		"one that two styles show":               {"a.docx", turning(shown, shown, "", notShown), turning(shown, "", "", notShown), none},

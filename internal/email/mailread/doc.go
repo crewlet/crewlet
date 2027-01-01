@@ -229,7 +229,8 @@
 //     masks, ways to mix colors, and layers that a rule switches; what other letters, dashed
 //     lines, tiles, or colors that don't run along a line lie over; a text in the color of the
 //     picture behind it. A cut to any other shape counts as one to the box around it
-//   - in a letter: a picture or a box over a text, since where a text stands takes laying it out
+//   - in a letter: a picture or a box over a text, since where a text stands takes laying it out,
+//     and a text that is fitted to a width
 //   - on a slide: what lies over a text and is no box, is smaller than the text's own, or can
 //     let something through, as many kinds of pictures can. A turned thing counts as if it were
 //     not, and where things come and go none lies over another. The words that its layout and its

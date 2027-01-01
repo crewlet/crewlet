@@ -13,6 +13,7 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	const (
 		off    = mailread.SignOffPage
 		none   = mailread.SignNotShown
+		tiny   = mailread.SignTiny
 		same   = mailread.SignSameColor
 		noRoom = mailread.SignNoRoom
 
@@ -65,6 +66,11 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 
 		// A shading that leaves its colors to Word.
 		"a black word on all of an ink": {of(in("", word(`<w:color w:val="000000"/><w:shd w:val="solid" w:color="auto" w:fill="FFFFFF"/>`)), ""), of(in("", word(white+`<w:shd w:val="solid" w:color="auto" w:fill="FFFFFF"/>`)), ""), same},
+
+		// Sizes.
+		"one that is not complex, nor to the left": {of(in("", word(`<w:rtl/><w:cs w:val="0"/><w:szCs w:val="2"/>`)), ""), of(in("", word(`<w:rtl w:val="0"/><w:cs w:val="0"/><w:szCs w:val="2"/>`)), ""), tiny},
+		"one of no width, which is the usual":      {of(in("", word(by("r", "S"))), style(letter, "S", letters(`<w:w w:val="1"/>`))), of(in("", word(by("r", "S")+`<w:w w:val="0"/>`)), style(letter, "S", letters(`<w:w w:val="1"/>`))), tiny},
+		"lines of a height below 0":                {of(in(`<w:spacing w:line="-14" w:lineRule="auto"/>`, word("")), ""), of(in(`<w:spacing w:line="-14" w:lineRule="exact"/>`, word("")), ""), noRoom},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

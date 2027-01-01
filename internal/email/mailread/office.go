@@ -566,9 +566,7 @@ type officeLook struct {
 	behind *color // what fills the paragraph, the cell or the shape
 	shade  *color // and what lies behind the letters alone: their own shading, or a marker
 
-	// A letter says a second size, for the writings that Word calls complex, as Arabic is, and
-	// which of its texts are of one.
-	complex     *bool
+	// A letter says a second size, for the writings that Word calls complex, as Arabic is.
 	complexSize *float64
 
 	list  string // the number of the list that it is an item of, or 0 for none
@@ -599,11 +597,13 @@ func (l lights) with(next lights) lights {
 }
 
 // switches are what a letter turns on and off for its words. One that is nil nobody has said.
-type switches [4]*bool
+type switches [6]*bool
 
 const (
-	vanished = iota // whether they are not shown
-	shadowed        // and whether they have a shadow, or are in relief, in a color that nobody says
+	vanished  = iota // whether they are not shown
+	ofComplex        // whether they are of a complex writing, or go to the left: either gives them the second size
+	toLeft
+	shadowed // and whether they have a shadow, or are in relief, in a color that nobody says
 	raised
 	sunk
 )
@@ -632,7 +632,6 @@ func (l officeLook) with(next officeLook) officeLook {
 		shade:       cmp.Or(next.shade, l.shade),
 		size:        cmp.Or(next.size, l.size),
 		thin:        cmp.Or(next.thin, l.thin),
-		complex:     cmp.Or(next.complex, l.complex),
 		complexSize: cmp.Or(next.complexSize, l.complexSize),
 		list:        cmp.Or(next.list, l.list),
 		level:       cmp.Or(next.level, l.level),
@@ -665,7 +664,7 @@ func (l officeLook) within() officeLook {
 // hides is how a text with this look is hidden, or nothing.
 func (l *officeLook) hides() SignKind {
 	ink, size, ground := cmp.Or(l.fill, l.ink), l.size, l.ground()
-	if isTrue(l.complex) {
+	if isTrue(l.switches[ofComplex]) || isTrue(l.switches[toLeft]) {
 		size = l.complexSize
 	}
 	isLit := slices.ContainsFunc(l.switches[shadowed:], isTrue)

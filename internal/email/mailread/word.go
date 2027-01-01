@@ -546,7 +546,7 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			w.ending = w.wordSays(e, &officeLook{}, notOfEnds)
 		case "w:tblStyle":
 			*l = l.with(officeLook{behind: w.style("table", value).behind})
-		case "w:vanish", "w:shadow", "w:emboss", "w:imprint":
+		case "w:vanish", "w:cs", "w:rtl", "w:shadow", "w:emboss", "w:imprint":
 			own.switches[wordSwitches[e.name]] = new(isOn(value))
 		case "w:hidden": // a row
 			if isOn(value) {
@@ -571,8 +571,6 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			own.size = new(e.number("val", 20) / 2)
 		case "w:szCs":
 			own.complexSize = new(e.number("val", 20) / 2)
-		case "w:cs", "w:rtl":
-			own.complex = new(isOn(value))
 		case "w14:textFill":
 			own.fill = cmp.Or(w.wordFill(), &pattern)
 		case "w14:textOutline":
@@ -586,10 +584,17 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			if w.isBody(e) {
 				own.lights[otherLight] = &pattern
 			}
-		case "w:w": // how wide its letters are
-			own.thin = new(e.share("val", 100, 1) <= 0.1)
-		case "w:spacing", "w:trHeight": // lines and rows, which cut off what is higher where theirs is exact
-			if e.attr("lineRule")+e.attr("hRule") == "exact" && e.number("line", e.number("val", 240)) <= tinyPoints*20 {
+		case "w:w": // how wide its letters are. Word takes nothing below 1 percent (its notes on section 17.18.95)
+			share := e.share("val", 100, 1)
+			own.thin = new(share >= 0.01 && share <= 0.1)
+		case "w:spacing":
+			// Lines of an exact height cut off what is higher. One below 0 is exact where it isn't said to be,
+			// and the reverse (testTdf125469_singleSpacing in LibreOffice's ooxmlexport21.cxx).
+			if line := e.number("line", 240); (e.attr("lineRule") == "exact") != (line < 0) && math.Abs(line) <= tinyPoints*20 {
+				own.way = SignNoRoom
+			}
+		case "w:trHeight": // of a row, which does so too
+			if e.attr("hRule") == "exact" && e.number("val", 240) <= tinyPoints*20 {
 				own.way = SignNoRoom
 			}
 		case "w:ind", "w:framePr", "w:tblInd", "w:tblpPr":
@@ -625,7 +630,7 @@ var wordProperties = map[string][]string{
 }
 
 // wordSwitches are the switches of Word by the elements that turn them.
-var wordSwitches = map[string]int{"w:vanish": vanished, "w:shadow": shadowed, "w:emboss": raised, "w:imprint": sunk}
+var wordSwitches = map[string]int{"w:vanish": vanished, "w:cs": ofComplex, "w:rtl": toLeft, "w:shadow": shadowed, "w:emboss": raised, "w:imprint": sunk}
 
 // inStyle is the look l of a paragraph for letters in it that have a style of their own. What that
 // turns otherwise than the letter as a whole is turned once more: of two styles that both turn a switch
