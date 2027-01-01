@@ -367,8 +367,11 @@ func TestWhatGoesIsJudgedByHowFarTheseRowsHadRead(t *testing.T) {
 // A ROW FROM BEFORE THE NEWEST GENERATION THAT ITS NODE OPENED OR WROTE IN SAYS THAT ONE TOO, also where its record is gone, and a younger
 // one stands alone. So does one that says it had read that far, whatever it has now. One that nobody can read stays unread.
 //
-// Mutations: take every row as that generation has it; go by what its rows end at alone, or by the
-// number of what it had read; take one of a node that counts and runs, or none of an evicted one that does; leave a row of a deleted log; go by the openers alone, or by the lowest.
+// ONE THAT RUNS AND OPENED A GENERATION BELOW THE ASKED NODE'S IS HELD HERE ALONE: in the fleet it was evicted before that node went past
+// it and isn't taken back, or that node stands after its generation and was asked then.
+//
+// Mutations: take every row as that generation has it; go by what its rows end at alone, or by the number of what it had read; take one
+// that runs and that no flag goes past, or none that runs; leave a row of a deleted log; go by the openers alone, or by the lowest.
 func TestARowFromBeforeItsNodesGenerationIsCaughtUp(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
@@ -392,6 +395,7 @@ func TestARowFromBeforeItsNodesGenerationIsCaughtUp(t *testing.T) {
 	leased.Runs = true
 	elsewhere := putBack
 	elsewhere.Stood.StreamCreatedAt = live.Add(-time.Hour)
+	const beside = "of one that runs, and opened one that the node asked stands in"
 	for name, tc := range map[string]struct {
 		row  RegisterRow
 		want Position // that it's seen at besides, zero for nowhere
@@ -404,20 +408,25 @@ func TestARowFromBeforeItsNodesGenerationIsCaughtUp(t *testing.T) {
 		"where it had read another generation of that number": {again, Position{Generation: 2, Seq: 9}},
 		"where it had read the record that opened it":         {opens, Position{}},
 		"of one that runs":                                    {runs, Position{}},
+		beside:                                                {runs, Position{Generation: 2, Seq: 9}},
 		"of an evicted one that runs":                         {leased, Position{Generation: 2, Seq: 9}},
 		"where it had read that far on a deleted log":         {elsewhere, Position{Generation: 2, Seq: 9}},
 		"where it opened it":                                  {row(live, 2, 8), Position{}},
 		"unread":                                              {RegisterRow{Node: "node-b", Evicted: true, Unread: true}, Position{}},
 	} {
 		other := RegisterRow{Node: "node-c", Held: HeldRecord{StreamCreatedAt: live, Seq: 3}}
-		got := lines.caughtUp([]RegisterRow{other, tc.row})
+		ahead := []string{"node-b"}
+		if tc.row.Evicted || name == beside {
+			ahead = nil
+		}
+		got := lines.caughtUp([]RegisterRow{other, tc.row}, ahead)
 		at := Position{Generation: got[1].Seen.Generation, Seq: got[1].Seen.Seq}
 		if got[1].Seen, got[1].SeenBy = (HeldRecord{}), (Opener{}); at != tc.want || got[1] != tc.row || got[0] != other {
 			t.Errorf("%s: it's seen at %+v, want %+v, and the rows are %+v, want them as they were", name, at, tc.want, got)
 		}
 	}
-	for node, want := range map[string]Position{"node-d": {Generation: 2, Seq: 9}, "node-e": {Generation: 3}} {
-		got := lines.caughtUp([]RegisterRow{{Node: node, Held: HeldRecord{StreamCreatedAt: live, Seq: 3}}})[0].Seen
+	for node, want := range map[string]Position{"node-d": {Generation: 2, Seq: 9}, "node-e": {Generation: 3}} { // no flag stops at them
+		got := lines.caughtUp([]RegisterRow{{Node: node, Runs: true, Held: HeldRecord{StreamCreatedAt: live, Seq: 3}}}, []string{"node-b"})[0].Seen
 		if at := (Position{Generation: got.Generation, Seq: got.Seq}); at != want {
 			t.Errorf("%s wrote in generation %d, and the register has it at %+v, want %+v", node, want.Generation, at, want)
 		}

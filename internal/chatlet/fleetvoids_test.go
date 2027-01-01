@@ -462,12 +462,15 @@ func TestNothingGoesVoidBesideAnOpenerWhoseLeaseStillStands(t *testing.T) {
 }
 
 // WHO ONLY WROTE THERE STOOD THERE TOO: d took the rows of b, which opened generation 1, and wrote in it, and the register has d from before
-// or not at all. With b evicted d alone may still hold what that was opened over.
+// or not at all. With b evicted d alone may still hold what that was opened over. It opened nothing, so nobody is refused for it where it
+// runs: it's asked about there too.
 //
-// Mutation: go by who opened a generation alone.
+// Mutations: go by who opened a generation alone; leave out one that runs.
 func TestWhoWroteInAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 	t.Parallel()
-	for name, older := range map[string]bool{"no row": false, "an older row": true} {
+	for name, tc := range map[string]struct{ older, runs bool }{
+		"no row": {}, "an older row": {older: true}, "an older row, and it runs": {older: true, runs: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w, a, b, c := fleetOf(t, "d")
@@ -494,10 +497,13 @@ func TestWhoWroteInAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 			d.sync()
 			w.onlyRuns("a")
 			a.build()
-			if delete(w.register, "d"); older {
+			if delete(w.register, "d"); tc.older {
 				w.register["d"] = before
 			}
 			a.takes("b", false)
+			if tc.runs {
+				w.onlyRuns("a", "d")
+			}
 			said, plan, done := a.goesOnAnyhow()
 			_, holders, _ := strings.Cut(said, lost.String()+", which ")
 			holders, _, _ = strings.Cut(holders, " may still hold")
