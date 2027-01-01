@@ -35,9 +35,10 @@ ride a lease connection of their own on both. Every one of them is watched: the
 NATS client closing any for good stops the engine, to be
 [started again](../reference/cli.md#when-the-engine-fails).
 
-**One stream every node can reach.** The default embedded server binds no
-socket, so two nodes started side by side are two private brokers, sharing
-neither stream nor coordination bucket, and nothing says so. Either:
+**One stream every node can reach.** An embedded server that is told of no other
+serves its own node alone, so two nodes started side by side are two private
+brokers, sharing neither stream nor coordination bucket, and nothing says so.
+Either:
 
 - cluster the embedded servers: the same `stream.cluster.name` on every node,
   a `stream.cluster.port` to route on, and the other members' route URLs in
@@ -246,8 +247,10 @@ A node on another keyring is refused, counted in
 `crewlet.broker.peer.refusals` and named by key in the members'
 `broker_peer_refused` lines; a leaf a member turns away fails its boot naming
 the key it presented. Changing the key moves the broker with no step of its
-own. Nothing is encrypted: keep the ports on a private network
+own. Nothing on those two ports is encrypted: keep them on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
+A leaf that joins [at the dashboard's address](satellite-nodes.md#1-give-the-satellite-a-tier-a-config)
+needs neither port, and its link is encrypted.
 
 ### From one node to several
 
@@ -515,10 +518,10 @@ seat until they are. While no data node answers, its seats' tracker, knowledge
 and chat tools fail saying so, and `fleet_role_unmanned` names `data` if no
 live node holds it.
 
-The members that stateless nodes join open a leaf listener
-(`stream.leaf.port`) and must persist (`stream.store_dir`), as every member of a
-fleet must. The leases a stateless node holds are the fleet's, reached over the
-same link.
+A stateless node joins at the address you open the dashboard at, or at a leaf
+listener that members open (`stream.leaf.port`)
+([how](satellite-nodes.md#1-give-the-satellite-a-tier-a-config)). The leases it
+holds are the fleet's, reached over the same link.
 
 ### How `workers` is enforced
 

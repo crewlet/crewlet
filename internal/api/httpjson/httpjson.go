@@ -894,6 +894,9 @@ const (
 	// CodeExternalBroker is a removal asked of a node dialling an external cluster,
 	// whose membership is its own operator's. 409.
 	CodeExternalBroker Code = "external_broker"
+	// CodeLinkNotTaken is a node that came to this one's broker over its API
+	// (internal/fleetlink), which dials an external cluster itself. 409.
+	CodeLinkNotTaken Code = "link_not_taken"
 	// CodeNotAMember is a removal of a voter the group does not count. 404.
 	CodeNotAMember Code = "not_a_member"
 	// CodeMembershipChanging is a removal asked while another group change is in
@@ -1650,6 +1653,9 @@ var codes = map[Code]string{
 		"have been made. Read the broker listing before asking again.",
 	CodeExternalBroker: "This fleet dials an external broker cluster, whose " +
 		"membership is changed with that cluster's own tools.",
+	CodeLinkNotTaken: "This company's nodes share a NATS server of its own, so none " +
+		"of them takes another's link. Name that server in the new node's file, as " +
+		"stream.url with stream.type nats.",
 	CodeNotAMember: "The broker's metadata group counts no such voter, so there " +
 		"was nothing to remove.",
 	CodeMembershipChanging: "Another change to the broker's membership is in " +

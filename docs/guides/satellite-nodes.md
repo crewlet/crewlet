@@ -106,9 +106,8 @@ store:
 
 stream:
   leaf:
-    urls:                         # any member's leaf listener will do
-      - "nats-leaf://node-a.internal:7422"
-      - "nats-leaf://node-b.internal:7422"
+    urls:
+      - "https://crewlet.example.com"   # where you open the dashboard
 
 secrets:                          # REQUIRED on every node, this one too
   active_key_id: k1
@@ -122,9 +121,21 @@ JetStream, and Tier A refuses one beside `stream.leaf.urls`. Its streams live
 on the members, so the durability rule is theirs: `crewlet validate` refuses a
 member with no `stream.store_dir` and asks nothing of a leaf's stream.
 
-The members open the listener with `stream.leaf.port`. A member that opens one
-must persist (`stream.store_dir`), as every fleet member must: the nodes that
-join keep nothing, so it keeps everything they do.
+**The satellite joins at the address you open the dashboard at.** It dials out
+to it, and whichever node answers there hands the link to its own broker. The
+fleet's nodes need no setting and no open port for that, and a satellite behind
+NAT joins as well. Before anything crosses, both ends prove that they hold the
+fleet's `secrets.keys`, and from there on the link is encrypted between the two,
+whether the address is `https` or `http`: a proxy in front of the dashboard reads
+none of it. What that proxy has to let through is under
+[what a satellite still needs](#what-a-satellite-still-needs).
+
+**Where the satellite reaches the members themselves**, over a private network,
+it can join at a listener of their broker's instead. That way leads through no
+proxy, but it is
+[not encrypted](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
+`stream.leaf.port` opens the listener on a member, and the satellite's list names
+it:
 
 ```yaml
 # on node-a and node-b — alongside their existing cluster block
@@ -133,6 +144,17 @@ stream:
   leaf:
     port: 7422                    # where stateless nodes join
 ```
+
+```yaml
+# on the satellite, in place of the address above
+stream:
+  leaf:
+    urls:                         # any member's leaf listener will do
+      - "nats-leaf://node-a.internal:7422"
+      - "nats-leaf://node-b.internal:7422"
+```
+
+One list may name both. The satellite goes through it until a member answers.
 
 A leaf port something else already holds is refused at member start, by name,
 as a taken route port is (see [Every node embeds a member of one
@@ -470,7 +492,7 @@ It is a full engine process with roles subtracted. Before choosing a host:
   after it on that link for the whole crossing: about four minutes at the
   floor for 8 MiB. Its leases ride the other link, which a fair queue carries
   beside it.
-- **Two leaf links on the one leaf port, both reaching the fleet.** A
+- **Two leaf links, both reaching the fleet.** A
   satellite joins the members twice, with the same key: its **data link**,
   which its mailboxes, publishes, transfers and reads ride, and its **lease
   link**, which only its holds ride (claims, renewals, releases, presence),
@@ -498,13 +520,27 @@ It is a full engine process with roles subtracted. Before choosing a host:
   connection of its own takes off them, and a member reached at the floor
   cannot hold its raft quorum. The slow-link shape is the stateless `[seats]`
   satellite.
-- **A leaf link that reaches the members' own sockets.** A message on the link
+- **A proxy that lets a WebSocket through, and leaves it open.** At the
+  dashboard's address the link is a WebSocket, as the dashboard's own live view
+  is, at `/fleet/link`. The satellite sends something at least every 25 seconds,
+  so nginx's default limit of a minute of silence is enough. A limit on how long
+  a connection may last at all breaks the link each time it is reached: the
+  satellite joins again by itself, and a message that was crossing starts over.
+  So set such a limit to hours. On Google Cloud's classic Application Load
+  Balancer it is the backend service's timeout, 30 seconds unless you set it. A
+  proxy that asks for a sign-in of its own has to let `/fleet/link` through
+  without one: both ends of the link prove themselves to each other. The
+  certificate at that address has to be one that the satellite's machine trusts,
+  as a browser there would.
+- **On a leaf port, a link that reaches the members' own sockets.** A message on the link
   can be megabytes and take minutes to cross at the slowest pace the engine
   allows. The node tells a link carrying one from an idle link by reading its
   own socket (bytes read, and bytes the member's kernel acknowledged), never
   by a timeout. A TCP-terminating proxy acknowledges what it buffered, not
   what the member took, so behind one the node cannot tell a member that
-  stopped reading from a buffer still draining. So send the leaf link to the
+  stopped reading from a buffer still draining. At the dashboard's address the
+  node that answers says how much it has taken, so a proxy does no harm there.
+  Send a link to the
   members' leaf port (7422 by default) directly: exclude that port from a
   service mesh's capture (Istio's `traffic.sidecar.istio.io/excludeOutboundPorts`,
   Linkerd's `config.linkerd.io/skip-outbound-ports`) and put no buffering load
