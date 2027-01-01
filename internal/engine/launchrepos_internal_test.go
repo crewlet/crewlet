@@ -291,7 +291,7 @@ func (r *reposRig) turn(t *testing.T, handle string, item *types.WorkItem) *turn
 // launch does before it opens its row.
 func (r *reposRig) launch(t *testing.T, turn *turnctx.Turn, repos ...builtin.RepoRequest) (launchRepos, error) {
 	t.Helper()
-	return r.e.resolveRunRepos(t.Context(), r.deps(), sandbox.Placement(r.placement), turn, repos)
+	return r.e.resolveRunRepos(t.Context(), r.deps(), r.placement, turn, repos)
 }
 
 // project is an active repository of unit at visibility, its default branch

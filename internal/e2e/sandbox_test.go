@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -720,6 +721,23 @@ func TestAnExecutorChecksOutPushesAndIsHeldToItsGrant(t *testing.T) {
 	// read once at boot, and the box dials it from the same host, so the
 	// API's listener is also the box's way to Gitlet. Held from here on.
 	port := holdHostPort(t)
+	checksOutAndPushes(t, port, map[string]string{sandbox.BoxGitURLVar: "http://" + port.addr() + "/box/git"})
+}
+
+// A SERVER NEEDS NOTHING BESIDE ITS SETTINGS FILE FOR ALL OF THAT: where no
+// variable names Gitlet, a run's box clones and pushes at the fleet's own
+// address, which the file names and the node asked for before the launch.
+//
+// Mutations, each red: go by the variable alone (Engine.boxGitBase); never ask.
+func TestAnExecutorChecksOutAndPushesAtTheFleetsOwnAddress(t *testing.T) {
+	t.Parallel()
+	checksOutAndPushes(t, holdPortAt(t, machinesAddress(t)), nil)
+}
+
+// checksOutAndPushes is that turn on a node served at port, with what names
+// says in its environment.
+func checksOutAndPushes(t *testing.T, port *hostPort, names map[string]string) {
+	t.Helper()
 	addr := port.addr()
 	stateDir := t.TempDir()
 	tokenPath := filepath.Join(stateDir, "git-token")
@@ -727,7 +745,8 @@ func TestAnExecutorChecksOutPushesAndIsHeldToItsGrant(t *testing.T) {
 	pushLog := filepath.Join(stateDir, "push.log")
 	base := "http://" + addr + "/box/git"
 	env := map[string]string{standintest.ModeEnv: standintest.ModePush, standintest.TokenEnv: tokenPath,
-		standintest.ReleaseEnv: release, standintest.PushLogEnv: pushLog, sandbox.BoxGitURLVar: base}
+		standintest.ReleaseEnv: release, standintest.PushLogEnv: pushLog}
+	maps.Copy(env, names)
 
 	model := newScriptedModel(t)
 	model.callOnExecute(builtin.CodeCheckoutTool, map[string]any{"repo": "web"})

@@ -389,6 +389,9 @@ func wireAPI(
 	srv.Listener = ln
 	srv.Start()
 	stops = append(stops, srv.Close)
+	// AND THE ENGINE TOLD, as `crewlet run` tells it: only then does the node
+	// ask whether the fleet's own address, which may be this one, leads to it.
+	e.APIServes()
 	// AND THE TOOL BRIDGE SHUT DOWN BEFORE THE LISTENER CLOSES, as
 	// `crewlet run`'s surface does ([mcpbridge.Bridge.Shutdown]): a box's
 	// call waiting for a seat holder, or a poll for its notes, is a request
