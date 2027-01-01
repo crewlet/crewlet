@@ -68,7 +68,11 @@ func TestACommittedRecordWakesThePeopleWatchingThePage(t *testing.T) {
 	}
 	saved := got.Inbound
 	saved.Fence = provenance.NewBoundary()
-	notifytest.States(t, saved, notify.Render(doclet.Prompt{}, saved, nil), true, "Runbook")
+	prompt := notify.Render(doclet.Prompt{}, saved, nil)
+	notifytest.States(t, saved, prompt, true, "Runbook")
+	if !strings.Contains(prompt, "\n**Page:** \"Runbook\"\n") {
+		t.Errorf("the page's title, which its writer chose, does not stand in quotes:\n%s", prompt)
+	}
 	if got.Inbound.Metadata[doclet.MetaVersion] != "2" {
 		t.Errorf("the wake reports version %q, want 2 — its reader passes that "+
 			"number back as `base_version`",
