@@ -723,7 +723,7 @@ class Host {
   // named on the stream as not delivered, and the run goes on (Inbox.kept).
   block(life, says) {
     const mine = this.sending
-    const hook = `${JSON.stringify(String(life.name ?? ""))} of ${hookSettings(String(life.source ?? ""))}`
+    const hook = `${JSON.stringify(String(life.name ?? ""))} of ${hookSettings(String(life.source ?? ""), this.config.qwenHome)}`
     const engine = mine?.written && !mine.delivered && !mine.person
     if (engine || (this.prompting && !this.shown)) {
       if (this.blocked !== null) return
@@ -2330,11 +2330,33 @@ class Inbox {
 // usage_update), which ACP lets come between a turn's updates at any time.
 const turnUpdates = new Set(["agent_message_chunk", "agent_thought_chunk", "user_message_chunk", "tool_call", "tool_call_update", "plan"])
 
-// hookSettings names the settings a hook of source came from: `user` is the
-// home's settings.json (measured on 0.28.4); another source is named as Qwen
+// hookSettings names what a hook of source came from: `user` is the home's
+// settings.json, `project` that of the directory the run starts in, and
+// `extensions` an extension, which Qwen Code names nowhere, so each with such a
+// hook is named (measured, 0.28.4 and 0.35.1); another source is named as Qwen
 // Code names it.
-function hookSettings(source) {
-  return source === "user" ? `its user settings, ${path.join(os.homedir(), ".qwen", "settings.json")}` : `its ${source} settings`
+function hookSettings(source, home) {
+  if (source === "user") return `its user settings, ${path.join(os.homedir(), ".qwen", "settings.json")}`
+  if (source === "project") return `its project settings, in ${path.join(workingDir(), ".qwen")}`
+  if (source === "extensions") {
+    const dirs = promptHooked(home)
+    if (dirs.length === 1) return `its extension ${dirs[0]}`
+    return "one of its extensions" + (dirs.length === 0 ? "" : `, ${dirs.join(" or ")}`)
+  }
+  return `its ${source} settings`
+}
+
+// promptHooked is the directory of each extension in home with a UserPromptSubmit hook: one that
+// its manifest holds, or a file of hooks at its root or in hooks/ (measured, 0.28.4 and 0.35.1).
+function promptHooked(home) {
+  const within = (dir) => entriesOf(dir).map((name) => path.join(dir, name))
+  const versions = within(path.join(home, "extension-versions")).flatMap(within)
+  return [...within(path.join(home, "extensions")), ...versions].filter((dir) => {
+    const from = parsed(path.join(dir, extensionRecord))
+    const at = from?.type === "link" ? String(from.source) : dir
+    const files = [...within(at), ...within(path.join(at, "hooks"))].filter((file) => file.endsWith(".json"))
+    return files.map(parsed).some((said) => (said?.hooks ?? said)?.UserPromptSubmit)
+  })
 }
 
 // clientRequest is whether update starts a request of the main agent's for a
