@@ -230,7 +230,7 @@
 //     lines, tiles, or colors that don't run along a line lie over; a text in the color of the
 //     picture behind it. A cut to any other shape counts as one to the box around it
 //   - in a letter: a picture or a box over a text, or behind one in a box that floats, since where
-//     a text stands takes laying it out, and a text that is fitted to a width
+//     a text stands takes laying it out, and a text that is fitted to a width or raised out of its line
 //   - on a slide: what lies over a text and is no box, is smaller than the text's own, or can
 //     let something through, as many kinds of pictures can. A turned thing counts as if it were
 //     not, and where things come and go none lies over another. The words that its layout and its
@@ -239,10 +239,10 @@
 //     whatever is not their own shape. Letters on any of these count as seen, and so do those on
 //     the ground of a slide where things come and go
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
-//   - in every office file: the looks and the place of letters by the style of their table, the
-//     looks of a cell by a condition, a theme that a slide or a chart brings with it, the shadows
-//     that the theme has for a shape, and of a drawing in the form of before 2010 its place, its
-//     size and each fill but a plain color
+//   - in every office file: the looks and the place of letters by the style of their table, where a
+//     wide cell puts those behind it, the looks of a cell by a condition, a theme that a slide or a
+//     chart brings with it, the shadows that the theme has for a shape, and of a drawing in the form
+//     of before 2010 its place, its size and each fill but a plain color
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //

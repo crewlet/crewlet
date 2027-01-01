@@ -112,6 +112,7 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		// Sizes.
 		"one that is not complex, nor to the left": {of(in("", word(`<w:rtl/><w:cs w:val="0"/><w:szCs w:val="2"/>`)), ""), of(in("", word(`<w:rtl w:val="0"/><w:cs w:val="0"/><w:szCs w:val="2"/>`)), ""), tiny},
 		"one of no width, which is the usual":      {of(in("", word(by("r", "S"))), style(letter, "S", letters(`<w:w w:val="1"/>`))), of(in("", word(by("r", "S")+`<w:w w:val="0"/>`)), style(letter, "S", letters(`<w:w w:val="1"/>`))), tiny},
+		"a word that is switched twice":            {of(in("", word(`<w:vanish w:val="0"/><w:vanish/>`)), ""), of(in("", word(`<w:vanish/><w:vanish w:val="0"/>`)), ""), none},
 		"lines of a height below 0":                {of(in(`<w:spacing w:line="-14" w:lineRule="auto"/>`, word("")), ""), of(in(`<w:spacing w:line="-14" w:lineRule="exact"/>`, word("")), ""), noRoom},
 		"a size in points":                         {of(in("", word(`<w:sz w:val="1pt"/>`)), ""), of(in("", word(`<w:sz w:val="12pt"/>`)), ""), tiny},
 		"one in millimeters":                       {of(in("", word(`<w:rtl/><w:szCs w:val="0.3mm"/>`)), ""), of(in("", word(`<w:rtl/><w:szCs w:val="3.5mm"/>`)), ""), tiny},
@@ -119,7 +120,23 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"a row in centimeters":                     {of(table("", `<w:trHeight w:val="0.01cm" w:hRule="exact"/>`, secret), ""), of(table("", `<w:trHeight w:val="1cm" w:hRule="exact"/>`, secret), ""), noRoom},
 		"a paragraph that is moved by inches":      {of(in(`<w:ind w:start="-20in"/>`, word("")), ""), of(in(`<w:ind w:start="0.5in"/>`, word("")), ""), off},
 		"one that is moved by picas":               {of(in(`<w:ind w:start="-120pc"/>`, word("")), ""), of(in(`<w:ind w:start="3pi"/>`, word("")), ""), off},
+		"one that is moved by two words for one":   {of(in(`<w:ind w:left="-20000" w:start="9"/>`, word("")), ""), of(in(`<w:ind w:left="9" w:start="9"/>`, word("")), ""), off},
 		"one that is moved by letters":             {of(in(`<w:ind w:left="0" w:leftChars="-20000"/>`, word("")), ""), of(in(`<w:ind w:left="480" w:leftChars="200"/>`, word("")), ""), off},
+
+		// A frame can cut off what is higher, and of what is said of a place or a height the nearest counts.
+		"a frame without height":                   {of(in(`<w:framePr w:h="20" w:hRule="exact"/>`, word("")), ""), of(in(`<w:framePr w:h="0" w:hRule="exact"/>`, word("")), ""), noRoom},
+		"one that can't grow with its words":       {of(in(`<w:framePr w:h="1pt" w:hRule="exact"/>`, word("")), ""), of(in(`<w:framePr w:h="1pt" w:hRule="atLeast"/>`, word("")), ""), noRoom},
+		"one whose height a style says":            {of(in(by("p", "S")+`<w:framePr w:y="9"/><w:spacing w:line="240"/>`, word("")), style(paragraph, "S", `<w:pPr><w:framePr w:h="20" w:hRule="exact"/></w:pPr>`)), of(in(by("p", "S")+`<w:framePr w:h="400"/>`, word("")), style(paragraph, "S", `<w:pPr><w:framePr w:h="20" w:hRule="exact"/></w:pPr>`)), noRoom},
+		"one that a style puts at a side":          {of(in(by("p", "S")+`<w:framePr w:y="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:framePr w:x="-20000"/></w:pPr>`)), of(in(by("p", "S")+`<w:framePr w:x="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:framePr w:x="-20000"/></w:pPr>`)), off},
+		"one that a style puts at the top":         {of(in(by("p", "S")+`<w:framePr w:x="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:framePr w:y="-20000"/></w:pPr>`)), of(in(by("p", "S")+`<w:framePr w:y="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:framePr w:y="-20000"/></w:pPr>`)), off},
+		"lines whose height a style says":          {of(in(by("p", "S")+`<w:spacing w:after="0"/>`, word("")), style(paragraph, "S", `<w:pPr>`+flat+`</w:pPr>`)), of(in(by("p", "S")+`<w:spacing w:line="240"/>`, word("")), style(paragraph, "S", `<w:pPr>`+flat+`</w:pPr>`)), noRoom},
+		"lines whose height nobody can read":       {of(in(by("p", "S")+`<w:spacing w:line="high"/>`, word("")), style(paragraph, "S", `<w:pPr>`+flat+`</w:pPr>`)), of(in(by("p", "S")+`<w:spacing w:line="12pt"/>`, word("")), style(paragraph, "S", `<w:pPr>`+flat+`</w:pPr>`)), noRoom},
+		"a side that a style says":                 {of(in(by("p", "S")+`<w:ind w:firstLine="9"/>`, word("")), style(paragraph, "S", `<w:pPr>`+left+`</w:pPr>`)), of(in(by("p", "S")+`<w:ind w:start="9"/>`, word("")), style(paragraph, "S", `<w:pPr>`+left+`</w:pPr>`)), off},
+		"a first line whose place a style says":    {of(in(by("p", "S")+`<w:ind w:left="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:hanging="20000"/></w:pPr>`)), of(in(by("p", "S")+`<w:ind w:firstLine="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:hanging="20000"/></w:pPr>`)), off},
+		"a side that a style says in letters":      {of(in(by("p", "S")+`<w:ind w:left="9"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:leftChars="-20000"/></w:pPr>`)), of(in(by("p", "S")+`<w:ind w:startChars="0"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:leftChars="-20000"/></w:pPr>`)), off},
+		"a first line that it puts there so":       {of(in(by("p", "S")+`<w:ind w:leftChars="0"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:hangingChars="20000"/></w:pPr>`)), of(in(by("p", "S")+`<w:ind w:firstLineChars="0"/>`, word("")), style(paragraph, "S", `<w:pPr><w:ind w:hangingChars="20000"/></w:pPr>`)), off},
+		"a table that floats beside the page":      {of(table(`<w:tblpPr w:tblpX="-20000"/>`, "", secret), ""), of(table(`<w:tblpPr w:tblpX="720"/>`, "", secret), ""), off},
+		"a paragraph in a table that is not there": {of(table(`<w:tblInd w:w="-20000"/>`, "", in(`<w:ind w:left="9"/>`, word(""))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in(`<w:ind w:left="9"/>`, word(""))), ""), off},
 
 		// A guide above a word, and that word, begin with the look of their paragraph.
 		"a word with a guide":                                {of(guided("", white), ""), of(guided(white, ""), ""), same},

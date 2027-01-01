@@ -570,14 +570,13 @@ func numberOr(text string, usual float64) float64 {
 // officeLook is how a text looks, as far as that can hide it, and what it is. What is nil, or
 // empty, nobody has said.
 type officeLook struct {
-	way      SignKind // how it is hidden by what stands around it, or nothing
-	ink      *color
-	fill     *color   // what Word fills its letters with, whatever their ink is
-	line     *color   // of the line around them, by which they are seen as well
-	lights   lights   // and so they are by these
-	switches switches // and by all of these but the first
-	size     *float64 // in points
-	thin     *bool    // whether its letters have nearly no width
+	way    SignKind // how it is hidden by what stands around it, or nothing
+	ink    *color
+	fill   *color   // what Word fills its letters with, whatever their ink is
+	line   *color   // of the line around them, by which they are seen as well
+	lights lights   // and so they are by these
+	says   answers  // and whatever else has a yes or a no
+	size   *float64 // in points
 
 	// What it stands on, from the back to the front ([officeLook.ground]). Word can take a shading
 	// away again, and then what is behind it shows: such a one is clear.
@@ -618,27 +617,61 @@ func (l lights) with(next lights) lights {
 	return l
 }
 
-// switches are what a letter turns on and off for its words. One that is nil nobody has said.
-type switches [6]*bool
+// answers are what a letter says of questions that have a yes or a no, a bit for each: which of them somebody
+// has answered, and which with yes.
+type answers struct{ given, yes uint16 }
 
 const (
-	vanished  = iota // whether they are not shown
-	ofComplex        // whether they are of a complex writing, or go to the left: either gives them the second size
+	vanished  uint16 = 1 << iota // whether a word is not shown
+	ofComplex                    // whether it is of a complex writing, or goes to the left: either gives it the second size
 	toLeft
-	shadowed // and whether they have a shadow, or are in relief, in a color that nobody says
+	shadowed // whether it has a shadow, or is in relief, in a color that nobody says
 	raised
 	sunk
+	thin // whether its letters have nearly no width
+
+	// Whether these leave nothing of it to see: how high its lines are, or the frame that it stands in, and where
+	// its paragraph or its table stands, or that frame. The side, and the first line, which goes from there, can
+	// be said in the widths of letters as well.
+	lineHeight
+	frameHeight
+	leftSide // or the right one of a text that goes to the left
+	firstLine
+	leftLetters
+	firstLetters
+	frameSide
+	frameTop
 )
 
-// with are the switches s where next says nothing else.
-func (s switches) with(next switches) switches {
-	for i, own := range next {
-		s[i] = cmp.Or(own, s[i])
+// say gives an answer to one of them, in the place of any before.
+func (a *answers) say(one uint16, isYes bool) {
+	a.given |= one
+	if a.yes &^= one; isYes {
+		a.yes |= one
 	}
-	return s
 }
 
-func isTrue(said *bool) bool { return said != nil && *said }
+// is is whether one of these was answered with yes.
+func (a answers) is(any uint16) bool { return a.yes&any != 0 }
+
+// with are the answers a where next gives no other.
+func (a answers) with(next answers) answers {
+	return answers{a.given | next.given, a.yes&^next.given | next.yes}
+}
+
+// without are the answers a to all but one of them.
+func (a answers) without(one uint16) answers { return answers{a.given &^ one, a.yes &^ one} }
+
+// way is how a text is hidden by where it stands and by how much room it has, or nothing.
+func (a answers) way() SignKind {
+	switch {
+	case a.is(leftSide | firstLine | leftLetters | firstLetters | frameSide | frameTop):
+		return SignOffPage
+	case a.is(lineHeight | frameHeight):
+		return SignNoRoom
+	}
+	return ""
+}
 
 // with is the look l where next says nothing else.
 func (l officeLook) with(next officeLook) officeLook {
@@ -648,13 +681,12 @@ func (l officeLook) with(next officeLook) officeLook {
 		fill:        cmp.Or(next.fill, l.fill),
 		line:        cmp.Or(next.line, l.line),
 		lights:      l.lights.with(next.lights),
-		switches:    l.switches.with(next.switches),
+		says:        l.says.with(next.says),
 		under:       cmp.Or(next.under, l.under),
 		behind:      cmp.Or(next.behind, l.behind),
 		shade:       cmp.Or(next.shade, l.shade),
 		table:       l.table,
 		size:        cmp.Or(next.size, l.size),
-		thin:        cmp.Or(next.thin, l.thin),
 		complexSize: cmp.Or(next.complexSize, l.complexSize),
 		guideSize:   cmp.Or(next.guideSize, l.guideSize),
 		list:        cmp.Or(next.list, l.list),
@@ -678,8 +710,8 @@ func (l *officeLook) ground() *color {
 // within is what a paragraph or a table gets of the look l of what it stands in: how that is hidden, and
 // all that it stands on. The letters of a line say nothing of those in a box on it.
 func (l officeLook) within() officeLook {
-	in := officeLook{way: l.way, under: l.ground()}
-	if isTrue(l.switches[vanished]) {
+	in := officeLook{way: cmp.Or(l.way, l.says.way()), under: l.ground()}
+	if l.says.is(vanished) {
 		in.way = cmp.Or(in.way, SignNotShown)
 	}
 	return in
@@ -688,21 +720,21 @@ func (l officeLook) within() officeLook {
 // hides is how a text with this look is hidden, or nothing.
 func (l *officeLook) hides() SignKind {
 	ink, size, ground := cmp.Or(l.fill, l.ink), l.size, l.ground()
-	if isTrue(l.switches[ofComplex]) || isTrue(l.switches[toLeft]) {
+	if l.says.is(ofComplex | toLeft) {
 		size = l.complexSize
 	}
 	size = cmp.Or(l.guideSize, size)
-	isLit := slices.ContainsFunc(l.switches[shadowed:], isTrue)
+	isLit := l.says.is(shadowed | raised | sunk)
 	isThere := func(c *color) bool { return c != nil && c.a > faint }
 	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*ground) }
-	switch {
-	case l.way != "":
-		return l.way
-	case isTrue(l.switches[vanished]):
+	switch way := cmp.Or(l.way, l.says.way()); {
+	case way != "":
+		return way
+	case l.says.is(vanished):
 		return SignNotShown
 	case ink != nil && !isLit && !isThere(ink) && !isThere(l.line) && !slices.ContainsFunc(l.lights[:], isThere):
 		return SignTransparent
-	case size != nil && *size <= tinyPoints || isTrue(l.thin):
+	case size != nil && *size <= tinyPoints || l.says.is(thin):
 		return SignTiny
 	case ink != nil && ground != nil && !isLit && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
 		return SignSameColor

@@ -262,7 +262,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		}
 		const far = farAway * 635 // in parts of which a point has 12,700
 		isFar := max(math.Abs(e.length("x", 12_700, 0)), math.Abs(e.length("y", 12_700, 0))) >= far
-		if isFar || e.attr("relativeFrom") == "character" && w.bare.way == SignOffPage { // as the letter is that it goes by
+		if isFar || e.attr("relativeFrom") == "character" && w.bare.says.way() == SignOffPage { // as the letter is that it goes by
 			l.way = SignOffPage
 		}
 		w.x.each(func(e *officeTag) {
@@ -622,7 +622,7 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 		case "w:tblStyle":
 			w.styleTable(l, value)
 		case "w:vanish", "w:cs", "w:rtl", "w:shadow", "w:emboss", "w:imprint":
-			own.switches[wordSwitches[e.name]] = new(isOn(value))
+			own.says.say(wordSwitches[e.name], isOn(value))
 		case "w:hidden": // a row
 			if isOn(value) {
 				own.way = SignNotShown
@@ -661,21 +661,26 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			}
 		case "w:w": // how wide its letters are. Word takes nothing below 1 percent (its notes on section 17.18.95)
 			share := e.share("val", 100, 1)
-			own.thin = new(share >= 0.01 && share <= 0.1)
+			own.says.say(thin, share >= 0.01 && share <= 0.1)
 		case "w:spacing":
 			// Lines of an exact height cut off what is higher. One below 0 is exact where it isn't said to be,
 			// and the reverse (testTdf125469_singleSpacing in LibreOffice's ooxmlexport21.cxx).
-			if line := e.length("line", 20, 240); (e.attr("lineRule") == "exact") != (line < 0) && math.Abs(line) <= tinyPoints*20 {
-				own.way = SignNoRoom
+			if line := e.length("line", 20, math.NaN()); !math.IsNaN(line) {
+				own.says.say(lineHeight, (e.attr("lineRule") == "exact") != (line < 0) && math.Abs(line) <= tinyPoints*20)
 			}
 		case "w:trHeight": // of a row, which does so too
 			if e.attr("hRule") == "exact" && e.length("val", 20, 240) <= tinyPoints*20 {
 				own.way = SignNoRoom
 			}
-		case "w:ind", "w:framePr", "w:tblInd", "w:tblpPr":
+		case "w:framePr": // a frame does so too, but Word takes a height of 0 for none (its notes on section 17.3.1.11)
+			if height := e.length("h", 20, math.NaN()); !math.IsNaN(height) {
+				own.says.say(frameHeight, e.attr("hRule") == "exact" && height > 0 && height <= tinyPoints*20)
+			}
+			fallthrough
+		case "w:ind", "w:tblInd", "w:tblpPr":
 			for _, side := range wordPlaces[e.name] {
-				if math.Abs(e.length(side, 20, 0)) >= farAway {
-					own.way = SignOffPage
+				if at := e.length(side.name, 20, math.NaN()); !math.IsNaN(at) { // of two words for one the farther counts
+					own.says.say(side.place, math.Abs(at) >= farAway || own.says.is(side.place))
 				}
 			}
 		case "w:numPr":
@@ -705,19 +710,15 @@ var wordProperties = map[string][]string{
 }
 
 // wordSwitches are the switches of Word by the elements that turn them.
-var wordSwitches = map[string]int{"w:vanish": vanished, "w:cs": ofComplex, "w:rtl": toLeft, "w:shadow": shadowed, "w:emboss": raised, "w:imprint": sunk}
+var wordSwitches = map[string]uint16{"w:vanish": vanished, "w:cs": ofComplex, "w:rtl": toLeft, "w:shadow": shadowed, "w:emboss": raised, "w:imprint": sunk}
 
 // inStyle is the look l of a paragraph for letters in it that have a style of their own. What that
 // turns otherwise than the letter as a whole is turned once more: of two styles that both turn a switch
 // on, the second turns it off (section 17.7.3 of the format, and Microsoft's notes on it).
 func (w *officeText) inStyle(l, style officeLook) officeLook {
-	next := l.with(style)
-	for i, turned := range style.switches {
-		if turned != nil {
-			isOther := *turned != isTrue(w.first.switches[i])
-			next.switches[i] = new(isTrue(l.switches[i]) != isOther)
-		}
-	}
+	next, turned := l.with(style), style.says.given&(vanished|shadowed|raised|sunk)
+	isOther := (style.says.yes ^ w.first.says.yes) & turned
+	next.says.yes = next.says.yes&^turned | (l.says.yes&turned ^ isOther)
 	return next
 }
 
@@ -761,10 +762,15 @@ var wordHighlights = colorTable("black 000000 blue 0000ff cyan 00ffff darkBlue 0
 	"darkMagenta 800080 darkRed 800000 darkYellow 808000 green 00ff00 lightGray c0c0c0 magenta ff00ff red ff0000 white ffffff yellow ffff00")
 
 // wordPlaces are the attributes that move a paragraph, a frame or a table. Those in characters say
-// hundredths of one, which are wider than a twentieth of a point.
-var wordPlaces = map[string][]string{
-	"w:ind":     strings.Fields("left start firstLine hanging leftChars startChars firstLineChars hangingChars"),
-	"w:framePr": {"x", "y"}, "w:tblInd": {"w"}, "w:tblpPr": {"tblpX", "tblpY"},
+// hundredths of one, which are wider than a twentieth of a point, and none of the others takes them back
+// (Microsoft's notes on section 17.3.1.12).
+var wordPlaces = map[string][]struct {
+	name  string
+	place uint16
+}{
+	"w:ind": {{"left", leftSide}, {"start", leftSide}, {"firstLine", firstLine}, {"hanging", firstLine},
+		{"leftChars", leftLetters}, {"startChars", leftLetters}, {"firstLineChars", firstLetters}, {"hangingChars", firstLetters}},
+	"w:framePr": {{"x", frameSide}, {"y", frameTop}}, "w:tblInd": {{"w", leftSide}}, "w:tblpPr": {{"tblpX", frameSide}, {"tblpY", frameTop}},
 }
 
 // drawnParagraph reads what is said of a paragraph in a drawing into l.
