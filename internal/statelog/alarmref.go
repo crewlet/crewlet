@@ -478,6 +478,16 @@ var alarmMeaning = map[Kind]string{
 		"the run ends, and once the seat moves, whose next holder says it " +
 		"again from its own attempts. A node that restarts says it again at " +
 		"the run's next failed attempt.",
+	KindExecutorEndingWaits: "A seat's run is over, and every try to close it has failed " +
+		"for ten minutes. Until it is closed the seat's whole inbox is held, since a message could " +
+		"start work that the run's ending would still end. The seat reads as stopped with the reason " +
+		"`ending` unless other work of its goes on. A try that only waits, for the run's session to " +
+		"be saved, for a call it made or for a silent host, isn't a failed one. " +
+		"The node holding the seat counts the tries and says it in its status record, and every data " +
+		"node raises the alarm from there, but for one whose own broker stopped writing or whose " +
+		"executors' log stopped: that is the cause, and has its own alarm. Another node can raise this " +
+		"beside `stream_writes_stopped` or `log_stopped`: follow that one first. " +
+		"It clears once the run is closed. A seat that moves, or a node that restarts, starts a new count.",
 	KindMCPServerFailing: "No instance of an MCP server is serving, and one has been down " +
 		"for longer than the restart schedule's ceiling plus a heartbeat. No agent is " +
 		"offered the server's tools.",

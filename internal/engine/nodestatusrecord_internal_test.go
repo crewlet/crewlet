@@ -43,7 +43,7 @@ func recordedRows(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord
 
 // everyPart reads every class of a node's status.
 var everyPart = coord.NodeStatusRead{MCP: true, Models: true, Machine: true, BoxPods: true,
-	Errors: true, Alarms: true, Mail: true, Files: true, Clock: true}
+	Errors: true, Alarms: true, Mail: true, Files: true, Clock: true, Endings: true}
 
 // A DATA NODE'S RECORD SAYS WHAT IT FINDS OF THE COMPANY'S MODELS AND TOOL SERVERS, by name,
 // and its presence only what stands on the node. Before its table has run the record says

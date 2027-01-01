@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -271,6 +273,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	in.Tombstones = fleetTombstones(perLog)
 
 	in.Reading = r.reading(ctx, now, applyLag, lagUnread, nodes)
+	in.Reading.ExecutorLogStopped = slices.ContainsFunc(in.Domains, func(d statelog.DomainInputs) bool {
+		return d.Domain == (executordomain.Domain{}).Name() && d.Stopped != nil
+	})
 	return statelog.NewReport(in)
 }
 

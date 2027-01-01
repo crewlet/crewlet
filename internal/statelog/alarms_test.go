@@ -374,6 +374,15 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"1 run(s) of seats finished their executor's job but cannot be resumed until an operator " +
 				"clears a condition (the longest: swe's, held by sat-1, on disk_full, for 40m)",
 		},
+		// ONE run fires it: the sandbox counted the ten minutes.
+		"a run that is over and can't be closed": {
+			statelog.KindExecutorEndingWaits,
+			statelog.Reading{ExecutorEndingsStuck: 1, ExecutorEndingStuckSeat: "swe",
+				ExecutorEndingStuckNode: "sat-1", ExecutorEndingStuckFor: 40 * time.Minute,
+				ExecutorEndingStuckError: "the executors' log did not answer"},
+			"1 run(s) of seats are over but can't be closed, so their seats take no message (the longest: " +
+				"swe's, held by sat-1, for 40m; its last try: the executors' log did not answer)",
+		},
 		"a service objective burning its budget": {
 			statelog.KindObjectiveBurn,
 			statelog.Reading{ObjectiveBurns: burning(objectives.ArtifactReady, 90, 10)},
@@ -620,6 +629,29 @@ func TestALaunchShortOfOneCoreSaysSo(t *testing.T) {
 		BoxRoomHeldFor: time.Hour, BoxRoomLacksCPU: 1000}), statelog.KindBoxRoomHeld)
 	if !strings.HasSuffix(alarm.Detail, "past 10m: the first in line is short of 1 core") {
 		t.Errorf("detail = %q, want it to end with the one core the launch is short of", alarm.Detail)
+	}
+}
+
+// A NODE WHOSE OWN BROKER OR EXECUTORS' LOG STOPPED RAISES THAT ALONE: every ending
+// that fails there fails over it. What another node's endings wait for it still says.
+//
+// Mutation: drop either condition from the rule.
+func TestARunThatCannotBeClosedIsNotRaisedBesideItsCause(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		cause func(*statelog.Reading)
+		want  bool
+	}{
+		"nothing else":              {func(*statelog.Reading) {}, true},
+		"a stream takes no write":   {func(r *statelog.Reading) { r.StoppedWrites = 1 }, false},
+		"the executors' log stands": {func(r *statelog.Reading) { r.ExecutorLogStopped = true }, false},
+	} {
+		r := statelog.Reading{ExecutorEndingsStuck: 2, ExecutorEndingStuckSeat: "swe",
+			ExecutorEndingStuckNode: "n1", ExecutorEndingStuckFor: time.Hour}
+		tc.cause(&r)
+		if got := slices.Contains(kindsOf(statelog.Evaluate(r)), statelog.KindExecutorEndingWaits); got != tc.want {
+			t.Errorf("%s: raised %v, want %v", name, got, tc.want)
+		}
 	}
 }
 

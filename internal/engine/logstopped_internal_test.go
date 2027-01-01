@@ -119,7 +119,9 @@ func TestAStoppedLogRaisesOneAlarmNamingIt(t *testing.T) {
 // no other copy. Every log reads as unreadable from this node's own database, never as
 // the broker's fault, and none as ready. The heartbeat that opens the file ends it.
 //
-// Mutations: tell no runner; say it of a file an adoption closed for a moment; describe
+// A run that can't be closed waits for that log, so its own alarm stands only without it.
+//
+// Mutations: raise both; tell no runner; say it of a file an adoption closed for a moment; describe
 // a log's rows with none open; count its logs in the lag too; keep it past the reopen.
 func TestADatabaseThatWouldNotOpenAgainIsSaidOnEveryLog(t *testing.T) {
 	t.Parallel()
@@ -127,6 +129,7 @@ func TestADatabaseThatWouldNotOpenAgainIsSaidOnEveryLog(t *testing.T) {
 	e := bootDirectoryNode(t, nil)
 	r := quietRetention(t, e)
 	s := r.state
+	r.executors = func(_ context.Context, _ time.Time, out *statelog.Reading) { out.ExecutorEndingsStuck = 1 }
 	holdHeartbeat(t, s)
 	request := func(rejoin func(context.Context) error) {
 		t.Helper()
@@ -177,12 +180,12 @@ func TestADatabaseThatWouldNotOpenAgainIsSaidOnEveryLog(t *testing.T) {
 			t.Errorf("the fleet view counts the %s log as caught up with no database open", row.Name)
 		}
 	}
-	if alarmed(rep, statelog.KindApplyLag) {
-		t.Errorf("one closed file raised apply_lag beside log_stopped: %+v", rep.Alarms)
+	if alarmed(rep, statelog.KindApplyLag) || alarmed(rep, statelog.KindExecutorEndingWaits) {
+		t.Errorf("one closed file raised another alarm beside log_stopped: %+v", rep.Alarms)
 	}
 
 	request(func(context.Context) error { return errNoDonor })
-	if rep := r.Report(ctx); alarmed(rep, statelog.KindLogStopped) {
+	if rep := r.Report(ctx); alarmed(rep, statelog.KindLogStopped) || !alarmed(rep, statelog.KindExecutorEndingWaits) {
 		t.Errorf("with the file open again the node raises %+v", rep.Alarms)
 	}
 }
