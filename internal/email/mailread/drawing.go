@@ -45,9 +45,10 @@ const (
 )
 
 // hollowForms are the forms of shapes that have their letters in a hole or beside a bend, such
-// as the ring around a number.
-const hollowForms = " arc bentArrow bentUpArrow blockArc chord circularArrow corner curvedDownArrow curvedLeftArrow curvedRightArrow " +
-	"curvedUpArrow diagStripe donut frame halfFrame leftCircularArrow leftRightCircularArrow line lineInv noSmoking pie swooshArrow uturnArrow "
+// as the ring around a number, or between two parts, as an equals sign has them.
+const hollowForms = " arc bentArrow bentUpArrow blockArc chord circularArrow corner cornerTabs curvedDownArrow curvedLeftArrow curvedRightArrow " +
+	"curvedUpArrow diagStripe donut flowChartCollate frame halfFrame leftCircularArrow leftRightCircularArrow line lineInv mathEqual mathNotEqual " +
+	"noSmoking pie plaqueTabs squareTabs swooshArrow uturnArrow "
 
 // isHollow is whether the element of a form says one of these, or one that is drawn point by
 // point, of which nobody knows it.

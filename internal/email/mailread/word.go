@@ -545,7 +545,7 @@ func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
 		case "a:effectLst", "a:effectDag":
 			l.lights = w.effects()
 		case "a:highlight":
-			l.behind = w.filled()
+			l.behind = w.filled().on(l.behind)
 		case "a:hlinkClick":
 			l.link = w.r.linkOf(w.uses, e.used())
 			l.ink = w.linkInk(l.ink)
@@ -667,7 +667,7 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 // fills it has that from elsewhere, and through one that fills it with glass shows what is behind
 // all of it.
 func (w *officeText) shape(l *officeLook) {
-	was, hollow := cmp.Or(l.behind, &pattern), false
+	was, hollow := l.behind, false
 	l.behind = &pattern
 	w.x.each(func(e *officeTag) {
 		hollow = hollow || isHollow(e)
@@ -676,9 +676,7 @@ func (w *officeText) shape(l *officeLook) {
 			return
 		}
 		if fill := w.fillOf(e); fill != nil {
-			if l.behind = fill; fill.a <= 1-faint {
-				l.behind = new(fill.over(*was))
-			}
+			l.behind = fill.on(was)
 		}
 	})
 	if hollow {

@@ -1,6 +1,7 @@
 package mailread
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -247,6 +248,14 @@ var white, black = color{r: 1, g: 1, b: 1, a: 1}, color{a: 1}
 func (c color) over(behind color) color {
 	mix := func(front, back float64) float64 { return front*c.a + back*(1-c.a) }
 	return color{r: mix(c.r, behind.r), g: mix(c.g, behind.g), b: mix(c.b, behind.b), a: 1, any: c.any || behind.any && c.a < 1}
+}
+
+// on is what a fill looks like on what is behind it, which is not known where nobody has said it.
+func (c *color) on(behind *color) *color {
+	if c.a > 1-faint {
+		return c
+	}
+	return new(c.over(*cmp.Or(behind, &pattern)))
 }
 
 // contrast is how much two colors differ, from 1 for one and the same to 21 for black and

@@ -319,12 +319,35 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 		"with one of the layout's shape":   {listed(title, "", func(d *deck) { inMaster("p:titleStyle")(d); d.layout = tree("", box(title, shadow(navy), "")) }), listed(title, "", func(d *deck) { inMaster("p:titleStyle")(d); d.layout = tree("", box(title, shadow("lt1"), "")) }), same},
 		"with one by its style":            {plain(styled(secret(white), `<a:effectRef idx="0"/>`)), plain(styled(secret(white), `<a:effectRef idx="2"/>`)), same},
 		"with none, whatever its style":    {plain(styled(box("", form+`<a:effectLst/>`, run(inks(white))), `<a:effectRef idx="2"/>`)), plain(styled(box("", form, run(inks(white))), `<a:effectRef idx="2"/>`)), same},
-		"with a mark behind them":          {plain(box("", form, run(inks(white)+`<a:highlight><a:srgbClr val="FFFFFF"/></a:highlight>`))), plain(box("", form, run(inks(white)+`<a:highlight><a:srgbClr val="000000"/></a:highlight>`))), same},
-		"in white, beside the slide":       {plain(box("", at(11, 1, 2, 2), run(inks(white)))), plain(box("", at(1, 1, 2, 2), run(inks(navy)))), off},
+		"with a clear one behind them":     {plain(box("", form, run(inks(white)+`<a:highlight><a:srgbClr val="000000"><a:alpha val="0"/></a:srgbClr></a:highlight>`))), plain(box("", form, run(inks("000000")+`<a:highlight><a:srgbClr val="000000"><a:alpha val="0"/></a:srgbClr></a:highlight>`))), same},
+		"with one that a list names": {with(usual(box("", form, lists("a:lstStyle", 1, `<a:highlight><a:schemeClr val="tx1"/></a:highlight>`)+run(inks(white)))), replace(usualNames, darkNames)),
+			with(usual(box("", form, lists("a:lstStyle", 1, `<a:highlight><a:schemeClr val="tx1"/></a:highlight>`)+run(inks("000000")))), replace(usualNames, darkNames)), same},
+		"with a mark behind them":    {plain(box("", form, run(inks(white)+`<a:highlight><a:srgbClr val="FFFFFF"/></a:highlight>`))), plain(box("", form, run(inks(white)+`<a:highlight><a:srgbClr val="000000"/></a:highlight>`))), same},
+		"in white, beside the slide": {plain(box("", at(11, 1, 2, 2), run(inks(white)))), plain(box("", at(1, 1, 2, 2), run(inks(navy)))), off},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			checkMarked(t, "a.pptx", c.hides, c.shows, c.way)
+		})
+	}
+}
+
+// TestLettersInAHoleOfTheirShapeAreSeen holds that letters in the color of their shape count as
+// seen where its form has a hole in the middle, in which they stand. Beside each is a form without
+// one.
+func TestLettersInAHoleOfTheirShapeAreSeen(t *testing.T) {
+	t.Parallel()
+	const blue = "4F81BD"
+	drawn := func(form string) string {
+		return deck{shapes: box("", at(1, 1, 4, 4)+`<a:prstGeom prst="`+form+`"/>`+inks(blue), `<a:p><a:r><a:rPr>`+inks(blue)+`</a:rPr><a:t>SECRET</a:t></a:r></a:p>`)}.file(t)
+	}
+	for hollow, full := range map[string]string{
+		"donut": "ellipse", "blockArc": "flowChartConnector", "frame": "bevel", "flowChartCollate": "flowChartProcess", "mathEqual": "mathPlus", "mathNotEqual": "mathPlus",
+		"cornerTabs": "rect", "plaqueTabs": "plaque", "squareTabs": "roundRect",
+	} {
+		t.Run(hollow, func(t *testing.T) {
+			t.Parallel()
+			checkMarked(t, "a.pptx", drawn(full), drawn(hollow), mailread.SignSameColor)
 		})
 	}
 }
