@@ -402,19 +402,21 @@ func (r harnessReads) HarnessSet(_ context.Context, handle, harness string,
 }
 
 // A LAUNCH HANDS ITS BOX EACH STORED FILE WITH ITS EXECUTABLE BIT, so a skill's
-// script runs on whichever node the seat's next turn does. Mutation: leave the
-// bit off the file handed over.
-func TestALaunchHandsItsBoxEachFilesExecutableBit(t *testing.T) {
+// script runs on whichever node the seat's next turn does, AND WITH WHEN THE SEAT
+// LAST WROTE IT, so a note is as old there as it is. Mutations, each red: leave
+// the bit, or the time, off the file handed over.
+func TestALaunchHandsItsBoxEachFilesExecutableBitAndAge(t *testing.T) {
 	t.Parallel()
+	old, newer := time.Date(2026, 9, 1, 8, 0, 5, 0, time.UTC), time.Date(2026, 12, 1, 8, 0, 5, 0, time.UTC)
 	mem, err := harnessLaying{}.memory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
-		{Path: "skills/deploy/SKILL.md", Inline: true, Content: "a"},
-		{Path: "skills/deploy/run.sh", Inline: true, Content: "b", Executable: true},
+		{Path: "skills/deploy/SKILL.md", Inline: true, Content: "a", WrittenAt: old},
+		{Path: "skills/deploy/run.sh", Inline: true, Content: "b", Executable: true, WrittenAt: newer},
 	}}, &harnessSeals{}, "swe", "hermes", memoryWork{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []sandbox.HarnessMemoryFile{{Path: "skills/deploy/SKILL.md", Content: "a"},
-		{Path: "skills/deploy/run.sh", Content: "b", Executable: true}}
+	want := []sandbox.HarnessMemoryFile{{Path: "skills/deploy/SKILL.md", Content: "a", WrittenAt: old},
+		{Path: "skills/deploy/run.sh", Content: "b", Executable: true, WrittenAt: newer}}
 	if !slices.Equal(mem.Files, want) {
 		t.Errorf("the box is handed %+v, want %+v", mem.Files, want)
 	}

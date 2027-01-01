@@ -5,17 +5,23 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/claudesettings"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // WHERE A QWEN CODE BOX COMPRESSES A CONTINUED SESSION, asked of Qwen Code
 // itself in the box the launch gets, on the launch's model, sign-in and
-// environment, as the run starts a moment later (qwen_point.mjs; chatcount.go
-// has what is compared with it). So the engine keeps no window of any model,
+// environment, as the run starts a moment later, under the seat's settings that
+// start brings ([qwenPointKept]; qwen_point.mjs; chatcount.go has what is
+// compared with it). So the engine keeps no window of any model,
 // and one released after this build is answered like any other. Measured on
 // 0.28.4, 0.30.9 and 0.31.0: the threshold a run states, in 2.2 to 4.8 s on two
 // CPUs, no model asked, no session written, no hook or MCP server started; on
@@ -43,15 +49,15 @@ var qwenPointQuestion string
 // BoxBytes; a mark where it states none this build can use, and an error where
 // the box could not be asked.
 func (QwenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
-	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
+	ask sandbox.PointAsk, come []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
-	return qwenPointWithin(ctx, box, ask, qwenPointWait)
+	return qwenPointWithin(ctx, box, ask, come, qwenPointWait)
 }
 
 // qwenPointWithin is [QwenCode.readBoxPoint], the question ending in the box at
 // wait.
 func qwenPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
-	wait time.Duration) (sandbox.BoxPoint, error) {
+	come []sandbox.HarnessMemoryFile, wait time.Duration) (sandbox.BoxPoint, error) {
 
 	if ask.Model == "" {
 		return pointMarked(sandbox.PointNoModel, "the launch names no model, and Qwen Code then loads a session on "+
@@ -62,7 +68,19 @@ func qwenPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Point
 			return point, nil
 		}
 	}
-	script, err := qwenPointScript(ctx, PathsFor(box), ask)
+	paths := PathsFor(box)
+	settings, unsaid, err := qwenPointKept(ctx, box, paths, come)
+	if err != nil {
+		return sandbox.BoxPoint{}, err
+	}
+	if unsaid != "" {
+		return pointMarked(sandbox.PointSettings, "the seat's settings, which the run's start brings, no longer say what "+
+			"the box's now do of "+unsaid), nil
+	}
+	if err = writeJSON(ctx, box, paths.qwenPointSettings(), settings); err != nil {
+		return sandbox.BoxPoint{}, fmt.Errorf("executor: writing the settings Qwen Code is asked under where it compacts: %w", err)
+	}
+	script, err := qwenPointScript(ctx, paths, ask)
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
@@ -79,9 +97,64 @@ func qwenPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Point
 	return qwenPointOf(said, ask.Writer), nil
 }
 
+// qwenPointKept is the system settings of the question, those of [Paths.qwenPointSettings]: what a run's say of trust
+// ([qwenSettings]), without which a home's own could leave the start directory's settings out, and, where come is any,
+// all that both of the box's files will say of the point once its settings are in them, each over what is there and
+// the start directory's over the home's. THE HIGHEST TIER IS WHERE THEY COUNT without a file of the box's being
+// touched, but it takes nothing away: unsaid names what a file says today and will not, which no answer can go by, or
+// a setting of an older release's name, which counts by the version its own file states.
+func qwenPointKept(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	come []sandbox.HarnessMemoryFile) (settings map[string]json.RawMessage, unsaid string, err error) {
+
+	settings = map[string]json.RawMessage{"security": json.RawMessage(`{"folderTrust":{"enabled":false}}`)}
+	if len(come) == 0 {
+		return settings, "", nil
+	}
+	seats, format := map[string]string{}, executorkeep.QwenSettings
+	for _, f := range come {
+		seats[f.Path] = f.Content
+	}
+	var today []map[string]json.RawMessage
+	for _, at := range []string{qwenSettingsStored, qwenWorkSettingsStored} { // the lower first
+		stands, readErr := box.ReadFile(ctx, path.Join(paths.Home, at))
+		if readErr != nil {
+			return nil, "", fmt.Errorf("executor: reading the settings a Qwen Code run starts beside: %w", readErr)
+		}
+		here, _ := format.Split(string(stands)) // none of one Qwen Code can't read, which the start doesn't leave so
+		here = slices.DeleteFunc(here, func(e executorkeep.Entry) bool { return !qwenMovesPoint(e.Key) })
+		given, _ := format.Split(seats[at])
+		today = append(today, claudesettings.Members(json.RawMessage(format.Join(here))))
+		settingsOver(settings, claudesettings.Members(json.RawMessage(format.Join(laidOver(here, given)))))
+	}
+	for _, was := range today {
+		if unsaid = settingUnsaid(settings, was); unsaid != "" {
+			return nil, unsaid, nil
+		}
+	}
+	if _, older := settings["contentGenerator"]; older {
+		return nil, "contentGenerator", nil
+	}
+	return settings, "", nil
+}
+
+// settingUnsaid is the first setting of was, an object's by its members, that settings has nothing in the place of,
+// "" for none.
+func settingUnsaid(settings, was map[string]json.RawMessage) string {
+	for _, name := range slices.Sorted(maps.Keys(was)) {
+		is, said := settings[name]
+		if !said {
+			return name
+		}
+		if inner := settingUnsaid(claudesettings.Members(is), claudesettings.Members(was[name])); inner != "" {
+			return name + "." + inner
+		}
+	}
+	return ""
+}
+
 // qwenPointScript is the question, asked under the switches the launch's run
 // starts with ([harnessSwitches]), the pins of its own model and endpoint among
-// them ([QwenCode.Pins]).
+// them ([QwenCode.Pins]), but for its system settings ([qwenPointKept]).
 func qwenPointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (string, error) {
 	h := QwenCode{}
 	switches, err := harnessSwitches(h.Output(paths),
@@ -90,8 +163,9 @@ func qwenPointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (st
 		return "", fmt.Errorf("executor: asking the box's Qwen Code where it compacts: %w", err)
 	}
 	q := shellword.Quote
-	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\nexec node --input-type=module -e %s -- %s %s %s\n",
-		q(paths.BinDir()), switches, q(qwenPointQuestion), q(qwenRelease()), q(qwenSignIn(ask.Env)), q(ask.Model)), nil
+	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\nexport QWEN_CODE_SYSTEM_SETTINGS_PATH=%s\n"+
+		"exec node --input-type=module -e %s -- %s %s %s\n", q(paths.BinDir()), switches, q(paths.qwenPointSettings()),
+		q(qwenPointQuestion), q(qwenRelease()), q(qwenSignIn(ask.Env)), q(ask.Model)), nil
 }
 
 // qwenPointOf is the point the question's answer states, its last line, for a

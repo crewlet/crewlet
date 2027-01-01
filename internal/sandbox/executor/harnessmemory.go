@@ -149,6 +149,17 @@ type memoryStore struct {
 	// stored path ([layeredFile]): each lies in a shared scope and has a format of entries.
 	Layered map[string]layeredFile
 
+	// Composes, where set, is the settings file of the home, one a scope holds, that a launch makes its
+	// run's configuration of and that the run's own stands in the place of while the harness works: the
+	// seat's part is laid before the launch reads it ([Runner.Start]), and a take reads it once the
+	// home's own is back ([Runner.homesOwn]).
+	Composes func(Paths) homeSettings
+
+	// LaidFirst is a harness whose launch asks it, in the box, what it brings before it writes the
+	// run's configuration over that: the seat's files are laid ahead of it, as they are for one that
+	// Composes ([Runner.Start]).
+	LaidFirst bool
+
 	// Never are globs over a path under the box's home that are never carried,
 	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
 	// harness's own state, a place the harness loads code or configuration
@@ -212,15 +223,23 @@ type memoryStore struct {
 	// ([memoryStore.shadowing]).
 	Reserved func(name string) bool
 
-	// SkillsByPlace is a harness that knows a skill by where it truly lies, so a link in
-	// one of its folders to a skill in another adds none: a take passes over it, and what a
-	// run moved from the one to the other is taken as moved ([memoryStore.linkedSkills]).
+	// SkillsByPlace is a harness that knows a skill by where it truly lies, or by the name its
+	// file gives it, so a link in one of its folders to a skill in another adds none: a take
+	// passes over it, and what a run moved from the one to the other is taken as moved
+	// ([memoryStore.linkedSkills]).
 	SkillsByPlace bool
 
 	// Faults, where set, is each of files, those a run changed that a take would keep whole, by
-	// stored path, that the harness in box can't read and that costs a run more than itself. None
-	// is kept ([executorkeep.LeftInvalid]). An error leaves those it does not name unchecked.
-	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) ([]string, error)
+	// stored path, that costs a run in box more than itself, and why it is not kept: the harness
+	// can't read it or would not start with it ([executorkeep.LeftInvalid]), or it takes from a run
+	// what its launch gives it ([executorkeep.LeftOverrules]). An error leaves those it does not name
+	// unchecked.
+	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) (map[string]executorkeep.LeftOutReason, error)
+
+	// Rivals, where set, is which of files, a text by its stored path, no run may have beside the rest, since each
+	// gives a thing the name of another and the harness starts with no two ([executorkeep.LeftSameName]). None is
+	// one that fixed reports, which the box's setup left.
+	Rivals func(files map[string]string, fixed func(p string) bool) []string
 
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
 	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
@@ -325,6 +344,10 @@ type memoryStore struct {
 	// fence names ([executorkeep.TurnProvenance.Web]). Every on row has some.
 	WebMarks []string
 
+	// WebSeen, where set, is a file of the run's that stands once any of its sessions called such a
+	// tool, for a harness whose stream leaves out a subagent's calls.
+	WebSeen func(Paths) string
+
 	// OffWhen names, for a memoryVendor row, the variables any one of which,
 	// set in the run's env (its entry's, with the seat's own layers over it),
 	// leaves the run offered no memory tool, so the seat is told nothing of it
@@ -359,6 +382,11 @@ type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, re
 // stored path, those the launch restores or restored.
 type memorySeat struct {
 	files map[string]bool
+
+	// texts is what each file holds that a launch is to give its run, by its
+	// stored path: the clear leaves it the packages from their sources
+	// (memorypackages.go). Nil for a clear that no run follows.
+	texts map[string]string
 
 	// fetched is [memoryLaunch.Fetched], which a take judges by; launching is
 	// a clear, which asks nothing of who wrote over a file it restores.
@@ -685,11 +713,10 @@ var harnessMemory = map[string]memoryStore{
 			"`MEMORY.md`, so keep it one line per note with nothing between; what has no room there is in " +
 			"`MEMORY-more.md` beside it, so search that too. To drop a note, delete its file. What else a Claude " +
 			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one linked " +
-			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/`, `settings.json`, a setting at a " +
-			"time, and other text files up to 1 MiB each. So are the MCP servers it adds, the plugins it installs for the " +
-			"user (a new box fetches them again) and, where `~/workspace` is no checkout, the same in `~/workspace/.claude` " +
-			"and its `CLAUDE.md`, `AGENTS.md` and `.mcp.json`. Not a secret, whose file may go with it, what a program " +
-			"fetched there (`node_modules`), or a setting that would decide how a run is started: its model, sign-in, " +
+			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/` and `settings.json`, a setting " +
+			"at a time. So are the MCP servers it adds, the plugins it installs for the user (a new box fetches them " +
+			"again) and, where `~/workspace` is no checkout, the same in `~/workspace/.claude` and its `CLAUDE.md`, " +
+			"`AGENTS.md` and `.mcp.json`. Not a setting that would decide how a run is started: its model, sign-in, " +
 			"permission mode or own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
@@ -743,6 +770,9 @@ var harnessMemory = map[string]memoryStore{
 			"past 2.1.330 as 2.1.330"},
 	CodexName: {State: memoryOn, Name: "Codex", Root: func(p Paths) string { return p.Home },
 		Scopes:    codexMemoryScopes,
+		Formats:   map[string]string{codexConfigStored: executorkeep.CodexConfig.Name(), codexWorkConfigStored: executorkeep.CodexConfig.Name()},
+		Layered:   map[string]layeredFile{codexConfigStored: codexKeptConfig, codexWorkConfigStored: codexWorkConfig},
+		Composes:  Paths.codexSettings,
 		SkillName: codexSkillName, Reserved: codexReserved, SkillsByPlace: true,
 		Installs: skillInstalls(codexSkillsStored),
 		Faults:   codexFaults,
@@ -764,21 +794,29 @@ var harnessMemory = map[string]memoryStore{
 			"a .git baseline the box does not carry, so carried files alone would be overwritten or orphaned",
 		Loader: "AGENTS.md of the folder, or AGENTS.override.md in its place, whole at the start; each skill by its " +
 			"name, its body on demand; agents/*.toml as the subagents it may start; rules/*.rules over every command; " +
-			"and of the directory a run starts in, untrusted, its AGENTS.md or override and its skills, but none of the " +
-			"rest of its .codex (measured, 0.180.0)",
+			"config.toml with its MCP servers and, once a launch had Codex install them (codexPluginsBring), the " +
+			"plugins it switches on; the hooks of hooks.json and config.toml, which every launch trusts " +
+			"(codexHooksAsk); and of the directory a run starts in, its AGENTS.md or override, its skills and, once " +
+			"the launch trusts it (codexStartAsked), its .codex, the whole of it as the home's (measured, 0.180.0)",
 		WebMarks: []string{`"type":"web_search"`, `"type":"` + codexSpawnedWebEvent + `"`},
 		Told: "What a Codex run writes in `~/.codex` is in the seat's later runs too: `AGENTS.md`, loaded whole into " +
-			"every run, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), `agents/*.toml`, `rules/*.rules` and other " +
-			"text files up to 1 MiB each. So are, where `~/workspace` is no checkout, its `AGENTS.md` and the skills of " +
-			"its `.codex/skills` and `.agents/skills`. Not `config.toml`, Codex's own `memories/`, a secret, whose file " +
-			"may go with it, or what a program fetched there (`node_modules`).",
+			"every run, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), `agents/*.toml`, `rules/*.rules`, " +
+			"`hooks.json`, whose hooks run from the next run on, `config.toml`, a setting at a time, with the MCP " +
+			"servers it adds and the plugins it installs, and a plugin of its own in `plugins/<name>`, listed in " +
+			"`~/.agents/plugins/marketplace.json`. So are, where `~/workspace` is no checkout, its `AGENTS.md`, the skills " +
+			"of its `.agents/skills` and the same in its `.codex`. Not Codex's copy of a plugin, its `memories/`, or a " +
+			"setting that would decide how a run is started: its provider, sign-in or own tools.",
 		Why: "the folder: every name Codex's program keeps there for itself is left out (read, each path joined to " +
 			"codex_home at rust-v0.180.0, and what a home held after runs: testdata/codex/0.180.0/folder/home.json), and " +
 			"a new home holding the rest gives the next run each (measured, 0.180.0: subagents, skills, instructions, " +
 			"rules). Its skills: a directory at any depth with a SKILL.md, by its header's name, every one listed though " +
 			"two share one, a linked directory once at its real place (measured); a `$name` in the text takes the first " +
 			"of a name (read, ext/skills/src/selection.rs). A rules file it can't read costs every other (measured). " +
-			"Not carried: config.toml, one of whose settings it can't read ends every start (measured); " +
+			"Its settings: one of config.toml that it can't read ends every start, which `codex features list` tells " +
+			"beforehand, and what each takes from a run started as ours is was measured, one at a time, in the home and " +
+			"in a start directory it trusts (codexSettingRefused, codexWorkOverrules). A plugin a run writes: the files " +
+			"and its setting alone give the next run nothing until Codex is told to install it again, as each launch does " +
+			"(measured, 0.180.0; codexPluginsBring). Not carried: the copy Codex runs a plugin from, which that makes anew; " +
 			"memories/, regenerated by a background pipeline from a SQLite database of rollouts and a .git " +
 			"baseline, so the files alone would be overwritten or orphaned (read, codex-rs memories/README.md at " +
 			"rust-v0.171.0); features.memories and the pipeline's phases read from the 0.171.0 binary"},
@@ -950,14 +988,36 @@ var harnessMemory = map[string]memoryStore{
 			"MEMORY.md (a hand delete keeps its line) beside .md notes and a .muse-memory.lock; the " +
 			"snapshot's bounds; no background call; and its web tools' names (testdata/muse/1.4.25/" +
 			"tools.stream.jsonl's shape, req tools web_fetch and web_search)"},
-	OpenCodeName: {State: memoryNone,
+	OpenCodeName: {State: memoryOn, Name: "OpenCode", Root: func(p Paths) string { return p.Home },
+		Scopes:    openCodeScopes,
+		LaidFirst: true, // its launch asks it what rules and plugins it brings ([openCodeAsked])
+		SkillName: openCodeSkillName, Reserved: openCodeReserved, SkillsByPlace: true,
+		Faults: openCodeFaults,
+		Unswitched: "2.3.2 and 2.7.0 offer no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt), but behind " +
+			"2.7.0's flag `home_memory`, which nothing but a person's own document sets",
 		Background: backgroundNone,
-		Why:        "2.3.2 offers no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt)"},
+		Loader: "AGENTS.md of the global folder, or ~/.claude/CLAUDE.md where there is none, and of the directory a run " +
+			"starts in and of the home above it, or CLAUDE.md where one has none, whole at the start; each skill by its " +
+			"name, its body on demand; agents/*.md as the subagents it may start, build.md over the agent a run is; " +
+			"commands and themes by name; every plugin of plugins/, whose code runs in OpenCode's server from its start; " +
+			"and all of it but the instructions of each of the three folders alike (measured, 2.3.2 and 2.7.0)",
+		WebMarks: []string{`"tool":"websearch"`, `"tool":"webfetch"`, `"tool":"fetch"`},
+		WebSeen:  Paths.OpenCodeWebUsed, // a subagent's calls are in no line of the stream (measured, both)
+		Told: "What an OpenCode run writes in `~/.config/opencode` or `~/.opencode` is in the seat's later runs too: " +
+			"`AGENTS.md` (the first's), loaded whole into every run, `skills/<name>/SKILL.md` (`~/.agents/skills` and " +
+			"`~/.claude/skills` alike), `agents/*.md`, `commands/*.md` and `plugins/*.ts`. So are, where `~/workspace` is " +
+			"no checkout, its `AGENTS.md` and the same in its `.opencode`. Not an `opencode.json`, or a plugin or an " +
+			"agent file that would stop a run or take its own tools.",
+		Why: "the folders: every name OpenCode's program keeps there for itself is left out (read, each path joined to its " +
+			"configuration directories at v2.3.2 and v2.7.0, and what a home held after runs: " +
+			"testdata/opencode/2.7.0/folder), and a new home holding the rest gives the next run each (measured, both). " +
+			"Its skills: a directory with a SKILL.md, at most six deep, by the directory's name, one of a folder read " +
+			"later over an earlier one's. A plugin is loaded by where it lies, its packages not fetched"},
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
 	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: func(p Paths) string { return p.Home },
-		Scopes: []memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
+		Scopes: slices.Concat([]memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
 			{Dir: qwenProjects, Kind: executorkeep.FileMemory, Key: qwenProjectKey},
 			// A file: its lock, user-memory-consolidation.lock, lies beside it.
 			{Dir: qwenUserMeta, Kind: executorkeep.FileMemory, File: true},
@@ -969,9 +1029,8 @@ var harnessMemory = map[string]memoryStore{
 			{Dir: qwenTeamNotes, Kind: executorkeep.FileMemory, WorkspaceRepo: true},
 			{Dir: qwenLocalNotes, Kind: executorkeep.FileMemory, WorkspaceRepo: true},
 			{Dir: qwenLocalMeta, Kind: executorkeep.FileMemory, File: true, WorkspaceRepo: true},
-			{Dir: qwenLocalBaseline, Kind: executorkeep.FileMemory, File: true, WorkspaceRepo: true},
-			// Shared: a box's setup may leave project skills here too.
-			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
+			{Dir: qwenLocalBaseline, Kind: executorkeep.FileMemory, File: true, WorkspaceRepo: true}},
+			qwenFolderScopes),
 		// The release keys the project scope ([qwenProjectKey]), and where the run
 		// kept it elsewhere the take finds it there ([qwenStatedProjects]).
 		Reads:       &memoryReads{Version: QwenCode{}.VersionCommand()},
@@ -987,8 +1046,19 @@ var harnessMemory = map[string]memoryStore{
 			qwenUserMeta:                  executorkeep.QwenMemoryMeta.Name(),
 			qwenTeamNotes + "/MEMORY.md":  executorkeep.QwenMemoryIndex.Name(),
 			qwenLocalNotes + "/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
-			qwenLocalMeta:                 executorkeep.QwenMemoryMeta.Name()},
-		SkillName: qwenListedName, Reserved: qwenReserved,
+			qwenLocalMeta:                 executorkeep.QwenMemoryMeta.Name(),
+			qwenWorkCurator:               executorkeep.QwenSkillCurator.Name(),
+			qwenSettingsStored:            executorkeep.QwenSettings.Name(),
+			qwenWorkSettingsStored:        executorkeep.QwenSettings.Name(),
+			qwenSwitchesStored:            executorkeep.QwenExtensionState.Name(),
+			qwenPreferencesStored:         executorkeep.QwenExtensionState.Name(),
+			qwenDeclaredStored:            executorkeep.QwenWorkExtensions.Name(),
+			claudeWorkServersStored:       executorkeep.ClaudeServers.Name()},
+		Layered: map[string]layeredFile{qwenSettingsStored: qwenSettingsFile, qwenWorkSettingsStored: qwenWorkSettingsFile,
+			claudeWorkServersStored: claudeServersFile, qwenSwitchesStored: qwenSwitchesFile,
+			qwenPreferencesStored: qwenPreferencesFile, qwenDeclaredStored: qwenDeclaredFile},
+		Rivals:    qwenRivals,
+		SkillName: qwenListedName, Reserved: qwenReserved, SkillsByPlace: true,
 		// The extractor's cursor, the dreams' locks and their deletion manifest
 		// stay. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
 		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
@@ -999,22 +1069,22 @@ var harnessMemory = map[string]memoryStore{
 		// each starts (read, 0.30.9's runDreamByAgent).
 		Never: []string{qwenProjects + "/*/extract-cursor.json", qwenMemoryDir + "/**/consolidation.lock",
 			qwenMemoryDir + "/**/.dream-operations.json", qwenLocalNotes + "/.dream-operations.json"},
-		// The dreams' state travels, never loaded: meta.json, when the dream and
-		// 0.30.9's capacity dream last ran and the capacity batch pending
-		// (lastCapacityDream), and user-memory-meta.json ([qwenUserMeta]), so a fresh
-		// box does not dream again within 24 hours. Two boxes' takes of one are the
-		// rule, so each merges by field against its base ([executorkeep.QwenMemoryMeta]):
-		// a field one box changed is its; where both did, the dream's, extraction's
-		// and capacity dream's fields go to the later of each, the rest to the later
-		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
-		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last dream, so
-		// the next reads what changed since (read, scheduleDream, prepareDreamBaseline). Of
-		// two at once the first applied's stands beside the later's meta.json, and the next
-		// reads some notes again, as in a new direct box those that name the home ([Paths.laid]).
+		// The dreams' state travels, never loaded, as do the curator's record of its skills
+		// and those it archived: meta.json, when the dream and 0.30.9's capacity dream last
+		// ran and the capacity batch pending (lastCapacityDream), and user-memory-meta.json
+		// ([qwenUserMeta]), so a fresh box does not dream again within 24 hours. Two boxes'
+		// takes of one are the rule, so each merges by field against its base
+		// ([executorkeep.QwenMemoryMeta]): a field one box changed is its; where both did,
+		// the later of each, or of the updatedAt, and dirtyMutations keeps every note neither
+		// box's dream reviewed. dream-baseline.json travels whole, the notes' digests at
+		// 0.30.9's last dream, so the next reads what changed since (read, scheduleDream,
+		// prepareDreamBaseline). Of two at once the first applied's stands beside the later's
+		// meta.json, and the next reads some notes again, as in a new direct box those that
+		// name the home ([Paths.laid]).
 		Unloaded: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
-			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline},
+			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline, qwenWorkCurator, qwenWorkArchived},
 		StateFiles: []string{qwenProjects + "/*/meta.json", qwenProjects + "/*/dream-baseline.json",
-			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline},
+			qwenUserMeta, qwenDreamFile, qwenLocalMeta, qwenLocalBaseline, qwenWorkCurator},
 		// Memory off where the box's path is too long to key ([qwenMemoryFits]);
 		// the dream and the skill review are Crewlet's defaults, below the home's
 		// and the workspace's settings ([qwenDefaults]). Structured recall, team
@@ -1036,12 +1106,29 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
 			"session's start; a note's body as recall picks it, its candidates including the notes in the " +
 			"working directory's own .qwen/memory, local memory's, whether it is on or off (measured); team memory's " +
-			"MEMORY.md where that is on; its skills listed by name and description",
+			"MEMORY.md where that is on; its skills listed by name and description; and of ~/.qwen and the directory a " +
+			"run starts in, QWEN.md, AGENTS.md and rules/ whole at the start, but a rule with `paths:` once a file it " +
+			"names is read, agents/ and commands/ by name, and what settings.json has it load (measured, 0.28.4 and 0.35.1)",
 		// Offered under structured recall alone, once no note is left to rewrite.
 		Tools:    []string{"manage_memory", "search_memory"},
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
-		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
-			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
+		Told: "What a Qwen Code run writes in `~/.qwen` is in the seat's later runs too: `QWEN.md` and `AGENTS.md`, " +
+			"loaded whole into every run, `rules/*.md`, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), " +
+			"`agents/*.md`, `commands/*.md` and `settings.json`, a setting at a time. So are, where `~/workspace` is no " +
+			"checkout, its `QWEN.md`, `AGENTS.md` and `.mcp.json`, the skills of its `.agents/skills` and the same in its " +
+			"`.qwen`. So is an extension, one from elsewhere installed anew in each new box. Not a setting that would " +
+			"decide how a run is started, its model, sign-in or own tools.",
+		Why: "the folder: every name Qwen Code's program keeps there for itself is left out (read, each path joined to " +
+			"its home in 0.35.1's source and 0.28.4's bundle, and what a home held after runs: " +
+			"testdata/qwen/0.35.1/folder/home.json), and a new home holding the rest gives the next run each (measured on " +
+			"both: instructions, rules, skills, subagents, commands). Of one name ~/.qwen/skills goes before " +
+			"~/.agents/skills, the start directory's before the home's, and a link to one in another folder adds none; " +
+			"none of these files can end a start, whatever it holds, but settings.json, one value of which that Qwen Code " +
+			"can't take ends every one, so that it is asked about them at a take and at a launch (qwenkeptsettings.go; " +
+			"measured on both), and of the extensions a switch of another shape, a link to nothing and two of one name (on " +
+			"0.28.4 only of two cases), which no run is given (qwenextensions.go; the same). Its memory, measured on " +
+			"0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's ~/.qwen-memory), a user root " +
+			"memories/ and each project's projects/<key>/memory/, keyed by " +
 			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
 			"(s0-qwen16: honored) by its release's rule, sanitized to 0.29.3 and cut and hashed from 0.29.4 " +
 			"(read in every stable release's bundle to 0.30.9; measured on 0.28.4, 0.29.3, 0.29.4 and 0.30.9, " +
@@ -1109,17 +1196,25 @@ func MemoryNotes(members []MemoryMember) string {
 	return memoryNotes(harnessMemory, members)
 }
 
+// memoryFoldersTold ends the notes of a chain that keeps a harness's folder ([memoryStore.keepsFolder]): what
+// holds of each such folder alike.
+const memoryFoldersTold = "Any other text file up to 1 MiB in such a folder is kept too: not a secret, whose file may go " +
+	"with it, or what a program fetched there (`node_modules`)."
+
 // memoryNotes is [MemoryNotes] over rows.
 func memoryNotes(rows map[string]memoryStore, members []MemoryMember) string {
 	var notes []string
-	seen := map[string]bool{}
+	seen, folder := map[string]bool{}, false
 	for _, m := range members {
 		row, ok := rows[m.Runner]
 		if !ok || seen[m.Runner] || !row.keptAt(m) || row.Told == "" {
 			continue
 		}
-		seen[m.Runner] = true
+		seen[m.Runner], folder = true, folder || row.keepsFolder()
 		notes = append(notes, row.Told)
+	}
+	if folder {
+		notes = append(notes, memoryFoldersTold)
 	}
 	return strings.Join(notes, "\n")
 }
@@ -1218,6 +1313,14 @@ func memoryKeepers(rows map[string]memoryStore, members []MemoryMember) (keepers
 // off there by its harness ([memoryStore.HomeOff]).
 func (row memoryStore) keptAt(m MemoryMember) bool {
 	return row.State == memoryOn && (row.HomeOff == nil || !row.HomeOff(m))
+}
+
+// keepsFolder reports whether the seat keeps a folder of the harness's own, with files of any name a run
+// writes there ([memoryScope.Folder]).
+func (row memoryStore) keepsFolder() bool {
+	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool {
+		return s.Folder != nil && s.Kind == executorkeep.FileConfig
+	})
 }
 
 // globMatch reports whether glob, name by name, matches names whole: `**`

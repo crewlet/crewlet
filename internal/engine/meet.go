@@ -249,7 +249,7 @@ func meetHeardOf(waited meetWaited) builtin.MeetHeard {
 		Awaits: waited.Stands.Awaits, Others: waited.Stands.Others, Asked: waited.Stands.Asked}
 	for _, h := range waited.Heard {
 		msg := meetMessageOf(h.msg)
-		msg.Relation = h.wake.Relation
+		msg.Relation = h.wake.WriterIs()
 		out.Messages = append(out.Messages, msg)
 	}
 	return out
@@ -629,8 +629,8 @@ func (p meetPlace) message(to []string, text string, asksAnswer bool, kind types
 // unread is cur, p's meet as a write finds it, with p's call held over what was said to
 // it past message read ([meet.Meet.HoldUnread]).
 func (p meetPlace) unread(cur meet.Meet, read int, at time.Time) (meet.Meet, error) {
-	if in, _ := cur.Participant(p.key); cur.Open() && in.State != meet.StateJoined {
-		return meet.Meet{}, errMeetLeft
+	if out := outOfMeet(cur, p.key); out != nil && cur.Open() {
+		return meet.Meet{}, out
 	}
 	return cur.HoldUnread(p.key, read, at)
 }
@@ -650,15 +650,7 @@ func (d *meetDesk) placeOf(ctx context.Context, tool string, t *turnctx.Turn, jo
 		return meetPlace{}, d.refused(ctx, tool, t, run, id, err)
 	}
 	key := meetSpeaker(m, run)
-	p, in := m.Participant(key)
-	switch {
-	case !in:
-		err = meet.ErrNotParticipant
-	case p.State == meet.StateDeclined || p.State == meet.StateLeft:
-		err = errMeetLeft
-	case !m.Open():
-		err = meet.ErrClosed
-	case p.State != meet.StateJoined || !runInMeet(run, m, key):
+	if err = outOfMeet(m, key); err == nil && !runInMeet(run, m, key) {
 		err = meet.ErrNotParticipant
 	}
 	if err != nil {

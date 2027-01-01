@@ -264,7 +264,7 @@ func (f *FleetStore) MutateSandboxRun(ctx context.Context, turnID string,
 		}
 		switch {
 		case change.Delete:
-			err = f.runs.Purge(ctx, key, jetstream.LastRevision(read.Version))
+			err = f.runs.Purge(ctx, key, lastRevision(read.Version))
 			if err == nil {
 				result, changed = read, true
 				// THEN ITS PARTS, never before: a delete decided again
@@ -383,18 +383,8 @@ func (f *FleetStore) watchRunKey(ctx context.Context, turnID, key, what string,
 			return
 		}
 		for {
-			select {
-			case <-ctx.Done():
+			if kve, ok := on.next(ctx); !ok || !send(sandboxRunState(turnID, kve)) {
 				return
-			case kve, ok := <-on.w.Updates():
-				if !ok {
-					// Closing means "stopped hearing": the consumer watches
-					// again, never reading it as a delete.
-					return
-				}
-				if on.news(kve) && !send(sandboxRunState(turnID, kve)) {
-					return
-				}
 			}
 		}
 	}()
@@ -499,7 +489,7 @@ func (f *FleetStore) MutateSandboxRunPart(ctx context.Context, turnID string, pa
 		case errors.Is(err, jetstream.ErrKeyNotFound):
 			// THE RUN ENDED UNDER THE CREATE: undone at the revision
 			// written; a loss here is a successor's write, not ours.
-			if perr := f.runs.Purge(ctx, key, jetstream.LastRevision(revision)); perr != nil &&
+			if perr := f.runs.Purge(ctx, key, lastRevision(revision)); perr != nil &&
 				!lostUpdateRace(perr) {
 				return false, unavailable("remove the "+string(part)+" written beside a run that ended", perr)
 			}
@@ -549,7 +539,7 @@ func (f *FleetStore) removeRunPart(ctx context.Context, turnID string, part coor
 		case !errors.Is(err, jetstream.ErrKeyNotFound):
 			return false, err
 		}
-		err = f.runs.Purge(ctx, key, jetstream.LastRevision(entry.Revision()))
+		err = f.runs.Purge(ctx, key, lastRevision(entry.Revision()))
 		switch {
 		case err == nil:
 			return true, nil

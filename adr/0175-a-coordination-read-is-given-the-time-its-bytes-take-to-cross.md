@@ -103,7 +103,7 @@
   - `internal/secrets.TestANameIsHeldToTheLengthItsRecordKeeps`
   - `internal/api/secretsapi.TestANamePastItsBoundIsRefusedAsAnInvalidName`
   - `internal/api/secretsapi.TestAListingReadsTheBucketOnce`
-  - `cmd/crewlet.TestAListingAndADryRunReadTheStoreOnce`
+  - `cmd/crewlet.TestAListingReadsTheStoreOnce`
   - `internal/engine.TestTheAlarmBeatReadsNoSealedValueFromTheStore`
   - `internal/engine.TestLocalModelsDateTheValueTheAlarmJudges`
   - `internal/api/queries.TestAModelsExpiryIsTheValueThisNodeResolves`
@@ -147,7 +147,7 @@
   - `internal/engine.TestEveryLeaseThisBuildTakesNamesItselfWithinItsRecord`
   - `internal/worklet.TestAWalksClaimNamesItselfWithinALeasesRecord`
   - `internal/engine.TestAGrowthActsLeaseIsNamedAtOneWidthWhateverItsAccount`
-- **Measured:** at the slowest link pace allowed (30 s a MiB), a leader read's reply is a third larger than the value, so no record above 47.1 KiB is read inside a probe's 1.875 s and above 127.1 KiB every read without a deadline fails at the five-second read term; a company at its bound made the activation pointer an 8 MiB reply, 240 s. The pointer at its 8 KiB bound is a 12,404-byte reply, 0.35 s; a typical one about 0.06 s. A class read at the term is at most 16 KiB (`coord.SmallValueBytes`): a 23,328-byte reply, 0.67 s. A run's standing is 196 bytes of header at its widest, so the most header a write carries is 342 bytes; listed beside its message's other headers it is about 1.3 KB a run across the link (counted, not measured), 37 ms at the slowest pace, so a boot's 300 s ceiling fits the floor of about 8,000 runs, where three records at their bound read whole take nine minutes (counted). A pass's quiet and a watch's heartbeat are 5 s plus the raw crossing of the largest value under the filter: 185.0 s for a run's value across a link, 5 s in process, and the same for the runs' standing, whose headers wait behind any record on the link; the marker sweep's headers-only consumer beats at 5 s. Measured 2026-11-22 under `-race` (Go 1.27.2, the build that added the bucket's watcher and the index-first pass): the client's KV watch, at its fixed 5 s heartbeat, never delivered a record taking 20 s or 25 s to cross (3.92 and 3.95 copies carried in four times its crossing); the bucket's own watcher delivered each once, at 20.5 s and 25.6 s.
+- **Measured:** at the slowest link pace allowed (30 s a MiB), a leader read's reply is a third larger than the value, so no record above 47.1 KiB is read inside a probe's 1.875 s and above 127.1 KiB every read without a deadline fails at the five-second read term; a company at its bound made the activation pointer an 8 MiB reply, 240 s. The pointer at its 8 KiB bound is a 12,404-byte reply, 0.35 s; a typical one about 0.06 s. A class read at the term is at most 16 KiB (`coord.SmallValueBytes`): a 23,328-byte reply, 0.67 s. A run's standing is 196 bytes of header at its widest, so the most header a write carries is 342 bytes; listed beside its message's other headers it is about 1.3 KB a run across the link (counted, not measured), 37 ms at the slowest pace, so a boot's 300 s ceiling fits the floor of about 8,000 runs, where three records at their bound read whole take nine minutes (counted). A pass's quiet is 5 s plus the raw crossing of the largest value under the filter: 185.0 s for a run's value across a link, 5 s in process, and the same for the runs' standing, whose headers wait behind any record on the link; a watch beats every 5 s on any link. Measured 2026-11-22 under `-race` (Go 1.27.2, the build that added the bucket's watcher and the index-first pass): the client's KV watch, at its fixed 5 s heartbeat, never delivered a record taking 20 s or 25 s to cross (3.92 and 3.95 copies carried in four times its crossing); the bucket's own watcher delivered each once, at 20.5 s and 25.6 s.
 - **Cost-when-tried:** the company document inside the activation pointer (#1149): every probe, heartbeat and tick on every node read it whole, so on a leaf a large company failed `/ready`, every reconcile tick and the boot, and above about 50 KB the pointer reads alone filled a floor link.
 - **Tag-status:** unreleased
 
@@ -160,7 +160,7 @@ the node's link at the slowest pace allowed.** Three clauses:
    refused.
 2. Every way the class is read is given the crossing of that bound at the
    node's reach: a key's leader read, a listing's pass and its certifying
-   reads, a watch's consumer.
+   reads. A watch waits for a delivery as long as it takes.
 3. A reader with a reason of its own that cannot wait that long (a probe, a
    boot, a hot listing) reads a small record, and the large bytes are a class
    of their own, named on it by size and digest. Only the reader that needs
@@ -170,11 +170,12 @@ Clauses 1 and 2 are declared where each bucket opens (`internal/coord/kv`'s
 holdings): a class names its keys, its bound and how its reads wait. A run's
 value is read with its reply's crossing and no handling, since a writer waits
 on it; a body with its arrival; the pointer and every record of a few KiB at
-the term. A pass and a watch over a filter wait the raw crossing of the
-largest class under it, and a watch is the bucket's own consumer, whose
-heartbeat is that wait: the client's resets a delivery longer than two of its
-five-second beats and never lands it. The marker sweep's consumer carries
-headers alone and beats at five seconds. A pass reads its key index before its
+the term. A pass over a filter waits the raw crossing of the largest class
+under it. A watch is the bucket's own consumer, which takes no silence for a
+loss: once a beat is late it asks the leader for a word, which arrives behind
+all that is on its way (`internal/jsapi`'s `Following`). The client's resets a
+delivery longer than two of its five-second beats and never lands it. The
+marker sweep's consumer carries headers alone. A pass reads its key index before its
 consumer opens, since the index's answer would cross behind its deliveries.
 Every crossing is counted for one value on the link at a time, as a write's is.
 
@@ -323,9 +324,9 @@ minted for it, 36 bytes JSON writes as itself. So a flush naming any other id
 is refused, by the `mark_chat_read` tool naming its argument and by the merge
 both backends share, and both store the record through one encoding that
 refuses it past the bound. Its widest, every set at its cap, every position at
-19 digits and every instant to the nanosecond, is 137,953 bytes. A pass or the
-watch every node serving sockets keeps waits its raw crossing, 9.3 s at the
-floor. No boot, probe or tick reads the bucket, so no boot window moves.
+19 digits and every instant to the nanosecond, is 137,953 bytes. A pass waits
+its raw crossing, 9.3 s at the floor. No boot, probe or tick reads the bucket,
+so no boot window moves.
 
 **The harness pending bucket declares its class**, a capture of a seat's
 harness memory that waits for a node able to apply it. A drain a launch waits
@@ -369,8 +370,8 @@ moves. The readers that read more than they need read less: the alarm beat,
 every 10 s on every node, judges a token's expiry from the instant the
 node's snapshot holds beside its value, never listing the store, as
 Settings › Models & Fleets dates it, and
-`GET /secrets`, `crewlet secrets list` and its rekey's dry run answer their
-names and the engine's count from one pass.
+`GET /secrets` and `crewlet secrets list` answer their names and the
+engine's count from one pass.
 
 **The atlas buckets declare their classes**, each at the bound its writer
 holds a record to:
@@ -467,7 +468,7 @@ is rows now, each a key of its own and each held to
 
 | Class | Key | Widest |
 |---|---|---|
-| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, its backups | `node_status.<node>` | 14,736 bytes, its key ids at most 4 KiB of them |
+| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, which of the fleet's keys it has, its backups | `node_status.<node>` | 14,808 bytes, its key ids at most 4 KiB of them |
 | one configured MCP server | `mcp_status.<node>.<server>` | 6,105 bytes, and its unlisted keys |
 | one model entry | `model_status.<node>.<entry>` | 16,382 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |

@@ -84,7 +84,9 @@ type MCP struct {
 	// FailureEvents are the harness's own failure reports in what it prints, and
 	// the fields of each a failed run's error shows. A run with tools prints
 	// every call's arguments and result, so its output is never quoted in an
-	// error or a log line: what a failure says is stderr and these fields.
+	// error or a log line: what a failure says is stderr and these fields. They
+	// are also where a sentinel is matched in the stream, a text function's
+	// included ([MarkerScopeStdoutAndStderr]).
 	FailureEvents []FailureEvent `yaml:"failure_events,omitempty"`
 
 	// CompleteArgs, where set, is the argv of a run with tools in place of

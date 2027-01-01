@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -52,6 +53,7 @@ type rig struct {
 	directory *fakeDirectory
 	writer    *fakeWriter
 	audit     *recordingAudit
+	keys      *fakeKeys
 	mux       *http.ServeMux
 }
 
@@ -70,9 +72,9 @@ func newRig(t *testing.T, options ...func(*iamapi.Options)) *rig {
 			Grants: []iam.Grant{iam.GrantWorklet},
 		},
 	}}
-	writer := &fakeWriter{}
+	writer, keys := &fakeWriter{}, &fakeKeys{}
 	audit := &recordingAudit{}
-	opts := iamapi.Options{Fleet: fleettime.New(func() time.Time { return at }, nil),
+	opts := iamapi.Options{Fleet: fleettime.New(func() time.Time { return at }, nil), Keys: keys,
 		Audit:     audit,
 		Directory: directory,
 		Authority: func(principal iam.Principal) iamapi.Writer {
@@ -100,7 +102,6 @@ func newRig(t *testing.T, options ...func(*iamapi.Options)) *rig {
 	for _, apply := range options {
 		apply(&opts)
 	}
-	writer.fleet = opts.Fleet
 	service, err := iamapi.New(opts)
 	if err != nil {
 		t.Fatalf("build the surface: %v", err)
@@ -110,7 +111,7 @@ func newRig(t *testing.T, options ...func(*iamapi.Options)) *rig {
 		t.Fatalf("mount: %v", err)
 	}
 	return &rig{t: t, service: service, directory: directory,
-		writer: writer, audit: audit, mux: mux}
+		writer: writer, audit: audit, keys: keys, mux: mux}
 }
 
 // answered is one request's outcome.
@@ -395,9 +396,6 @@ type fakeWriter struct {
 	// principal is the id of the principal the surface handed the
 	// authority — who the domain decides a person's own mint on.
 	principal string
-
-	// fleet is the clock the surface was built on, which the writer numbers by.
-	fleet fleettime.Clock
 
 	calls   []string
 	created iamdomain.Creation
@@ -750,7 +748,7 @@ func (w *fakeWriter) InvalidateAll(ctx context.Context, opID, _ string) (
 	}
 	w.op("invalidate", opID)
 	result, err := w.did("invalidate")
-	return iamdomain.Ended{Result: result, Unmeasured: !w.fleet.MeasuresNumbers()}, err
+	return iamdomain.Ended{Result: result}, err
 }
 
 func (w *fakeWriter) Remove(_ context.Context, _, opID, reason string) (
@@ -759,6 +757,20 @@ func (w *fakeWriter) Remove(_ context.Context, _, opID, reason string) (
 	w.reason("remove", reason)
 	w.op("remove", opID)
 	return w.did("remove")
+}
+
+// fakeKeys is the company's own keys, which say of a sign-out what a case has them say.
+type fakeKeys struct {
+	asked []string // for which operations
+	does  func(ctx context.Context) ([]fleetkeys.Waiting, error)
+}
+
+func (k *fakeKeys) SignOut(ctx context.Context, op string) ([]fleetkeys.Waiting, error) {
+	k.asked = append(k.asked, op)
+	if k.does == nil {
+		return nil, nil
+	}
+	return k.does(ctx)
 }
 
 type fakeOpener struct{}
@@ -2194,6 +2206,7 @@ func TestEveryRouteMountsWithAVerbTheTableKnows(t *testing.T) {
 		},
 		Audit:        &recordingAudit{},
 		Opener:       fakeOpener{},
+		Keys:         &fakeKeys{},
 		ExternalBase: "https://crewlet.example.com",
 		TokenIDs:     func() []string { return nil },
 		Seats:        fakeSeats{},

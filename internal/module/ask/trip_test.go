@@ -13,6 +13,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -30,7 +32,13 @@ const (
 // visits is a bench of the robots whom a person makes and approves.
 func visits(t *testing.T) *bench {
 	t.Helper()
-	b := benchOf(t, []byte(moduletest.Visits()))
+	return visitsOf(t, moduletest.Visits())
+}
+
+// visitsOf is [visits] with another definition.
+func visitsOf(t *testing.T, file string) *bench {
+	t.Helper()
+	b := benchOf(t, []byte(file))
 	b.Addresses = func(agent string) Addresses {
 		return Addresses{Back: "https://crewlet.example.com/trips/meter_eu", Webhook: "https://crewlet.example.com/webhooks/meter_eu/" + agent}
 	}
@@ -49,7 +57,7 @@ func (b *bench) back(t *testing.T, keep Keeper, do func(context.Context, asktest
 	t.Helper()
 	b.program[string(DoTripBack)] = do
 	query := url.Values{"state": {tripState}, "code": {tripCode}, "setup_action": {"install"}, "scope": {"a", "b"}}
-	return b.TripBack(t.Context(), "create", ada(), query, keep)
+	return b.TripBack(t.Context(), "create", ada(), query, nil, keep)
 }
 
 // TestATripIsAskedForWithItsWayBack holds the questions of a trip as a program gets them,
@@ -240,6 +248,79 @@ func TestWhatATripBringsIsSealedBeforeTheProgramReadsOn(t *testing.T) {
 	}
 }
 
+// TestWhoeverSetOutIsAskedAboutOnTimeOfTheirOwn holds that each answer is asked about once,
+// before anything in it is sealed, and that a question that has to wait for its own answer
+// takes none of the sealing's time and needs none of the program's, or what the vendor shows
+// once would be lost to it. The program is told what isn't kept, and doesn't read it.
+//
+// Mutations: ask within the sealing's time, or within what is left of the program's; ask for
+// each value; seal it all the same; hand the program what isn't kept.
+func TestWhoeverSetOutIsAskedAboutOnTimeOfTheirOwn(t *testing.T) {
+	const kept = "secret: true, by: program}\n"
+	if strings.Count(moduletest.Visits(), kept) != 1 {
+		t.Fatal("the premise: an agent's token is kept in one place")
+	}
+	file := strings.Replace(moduletest.Visits(), kept, kept+"    app: {label: App, by: program}\n", 1)
+	for name, tc := range map[string]struct {
+		over          error
+		takes         time.Duration // the vendor, for each answer
+		asked, sealed int
+		slow          bool
+	}{
+		"they are still signed in": {asked: 2, sealed: 4},
+		"their session has ended":  {over: errors.New("their session has ended"), asked: 2},
+		// The second is asked about as the run ends, [tripBackWithin] after it began.
+		"the program's time ends meanwhile": {takes: 20 * time.Second, asked: 2, sealed: 4, slow: true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			b, sealed := visitsOf(t, file), &vault{}
+			b.answer = func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(tc.takes)
+				fmt.Fprint(w, `{"token":"the-token-of-the-approval","app":"r-1"}`)
+			}
+			b.program[string(DoTripBack)] = func(ctx context.Context, q asktest.Question) (any, error) {
+				for range 2 {
+					reply, err := q.Post(ctx, robots+"/approvals/1", "nobody", nil, map[string]string{"agent.token": "token", "agent.app": "app"})
+					if err != nil {
+						return nil, err
+					}
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					if strings.Contains(reply.Body, "the-token") || (reply.Unkept == "") != (tc.over == nil) {
+						t.Errorf("%s: the program hears %+v", name, reply)
+					}
+				}
+				return TripBackAnswer{}, nil
+			}
+			asked := 0
+			_, err := b.TripBack(t.Context(), "create", ada(), nil, func(ctx context.Context) error {
+				asked++
+				if tc.over == nil && len(sealed.what) != 2*(asked-1) {
+					t.Errorf("%s: as answer %d is asked about, %v is sealed", name, asked, sealed.what)
+				}
+				select {
+				case <-time.After(sealing + time.Second):
+				case <-ctx.Done():
+					t.Errorf("%s: answer %d is asked about for less than it takes", name, asked)
+				}
+				return tc.over
+			}, func(ctx context.Context, agent, value, is string) error {
+				if end, bounded := ctx.Deadline(); !bounded || time.Until(end) != sealing {
+					t.Errorf("%s: %s has %s to be sealed in, want %s", name, value, time.Until(end), sealing)
+				}
+				return sealed.keep(ctx, agent, fmt.Sprint(value, asked), is)
+			})
+			if (err != nil) != tc.slow {
+				t.Errorf("%s: the trip ends in %v", name, err)
+			}
+			if asked != tc.asked || len(sealed.what) != tc.sealed {
+				t.Errorf("%s: they are asked about %d times, want %d, and %v is sealed, want %d values", name, asked, tc.asked, sealed.what, tc.sealed)
+			}
+		})
+	}
+}
+
 // TestATripIsLoggedWithoutItsStateOrItsCode holds that nobody who reads the node's log,
 // at any level, can take a trip's place: neither the state nor what the vendor sent back
 // is in it, whoever wrote the line.
@@ -288,7 +369,7 @@ func TestATripLeadsOnDownTheFileAlone(t *testing.T) {
 	}
 	b := visits(t)
 	b.program[string(DoTripBack)] = says(`{"then":"create"}`, nil)
-	if _, err := b.TripBack(t.Context(), "approve", ada(), nil, new(vault).keep); failed(t, err).Reason != host.Broke {
+	if _, err := b.TripBack(t.Context(), "approve", ada(), nil, nil, new(vault).keep); failed(t, err).Reason != host.Broke {
 		t.Errorf("the first after the second is %v", err)
 	}
 	for name, said := range map[string]string{

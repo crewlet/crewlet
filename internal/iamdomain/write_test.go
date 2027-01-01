@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/keyring"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -174,6 +175,11 @@ func newWriteRigWith(t *testing.T,
 	if err != nil {
 		t.Fatalf("build the gate reserve: %v", err)
 	}
+	index, err := statelog.NewReadIndex(iamdomain.Domain{}, spec, appender, log.Members, testSigner(t), reserve,
+		iamdomain.EncodeBarrier, func() uint32 { return 0 }, nil)
+	if err != nil {
+		t.Fatalf("build the read index: %v", err)
+	}
 	verifier := testVerifier(t)
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: iamdomain.Domain{}, Spec: spec, Log: appender, Rows: rows,
@@ -182,6 +188,7 @@ func newWriteRigWith(t *testing.T,
 		// engine hands it: a resolution asks a record it did not put there who
 		// wrote it.
 		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: records, Verifier: verifier},
+		Index:  index,
 		Gates:  iamdomain.NewGates(db.Reader()),
 		Waiter: waiter, Voids: waiter, Identity: waiter, Admission: reserve,
 		NodeID:     "node-a",
@@ -765,7 +772,7 @@ var testKeyring = secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{
 }}
 
 // testCipher is a keyring as a node holds it.
-func testCipher(t *testing.T, ring secrets.Keyring) secrets.Cipher {
+func testCipher(t *testing.T, ring keyring.Source[secrets.Keyring]) secrets.Cipher {
 	t.Helper()
 	cipher, err := secrets.NewCipher(ring)
 	if err != nil {

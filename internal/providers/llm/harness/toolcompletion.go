@@ -107,13 +107,22 @@ func (p *Provider) toolCompletion(
 	if out.unasked {
 		return nil, p.unaskedRun(res, out.says)
 	}
-	// The harness's own words where they stand: the answer it located and
-	// stderr — never the whole of stdout, which is the tools' words too.
+	// The harness's own words where they stand: stderr, and in a run it reported
+	// failed its failure events, or all it printed where that is no stream. Of a
+	// stream NOTHING ELSE, though a text function's reads more ([ownWords]): it is
+	// the tools' words too.
+	failures, printed := "", ""
+	if failed {
+		failures = t.reader.failureLines()
+		if p.profile.RouteOutput() != harnessprofile.OutputJSONL {
+			printed = out.text
+		}
+	}
 	if hit, ok := classifyMarkers(p.profile, harnessOutput{
-		said: out.text, stdout: res.Stdout, stderr: res.Stderr, record: res.record, failed: failed,
-		events: t.reader.failureLines(), at: p.now(),
+		printed: printed, stdout: res.Stdout, stderr: res.Stderr, record: res.record, failed: failed,
+		answered: res.answered(answer, failed), events: failures, at: p.now(), zone: p.zone,
 	}); ok {
-		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(out.text, res.Stderr)))
+		return nil, p.classified(ctx, hit, hit.Said)
 	}
 	// A failure the profile names says why the run never reached its server
 	// (a harness that refuses a run before it starts one); unnamed, not

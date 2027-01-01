@@ -242,22 +242,14 @@ const MaxRunRepos = 8
 // MaxConePaths is the most directories one repository's cone names
 // ([RunRepo.Paths]). A cone is a few top-level directories of a monorepo:
 // sixty-four is past any build's declared reach, and it is one of the two
-// figures that keep the clone step one argument a shell can be given (see
-// [MaxConePathBytes]).
+// figures that bound what grants add to a run's row (see [MaxConePathBytes]).
 const MaxConePaths = 64
 
 // MaxConePathBytes is the longest directory a cone names: 255 bytes, the bound
 // a ref has (gitref.MaxRefNameBytes) and a single file name has on every
-// filesystem git runs on (NAME_MAX); real cones come nowhere near it.
-//
-// THE BOUND KEEPS THE CLONE STEP WHOLE. A box runs each setup command as ONE
-// shell argument, and Linux refuses one past 128 KiB (MAX_ARG_STRLEN) before
-// the shell starts, with a failure naming nothing the run asked for.
-// [MaxConePaths] paths quoted at their worst (all single quotes: four times
-// the length, plus two quotes and a space, per `shellword.Quote`) are at most
-// 64 × 1 023 = 65 472 bytes; TestTheWorstCloneStepIsOneShellArgument holds the
-// step under the limit. It also bounds what grants add to a run's row, which
-// every node's completion poll reads whole: about 128 KiB at most.
+// filesystem git runs on (NAME_MAX); real cones come nowhere near it. It bounds
+// what grants add to a run's row, which every node's completion poll reads
+// whole: about 128 KiB at most.
 const MaxConePathBytes = 255
 
 // RepoAccess is what a run may do with a repository it was given. A named
@@ -616,7 +608,7 @@ type Result struct {
 	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: a
 	// block that cut the agent's work short says so in its entry, and fails
 	// the run where no later turn carried that work on (Qwen Code's drained
-	// note, internal/sandbox/executor's qwenEvents).
+	// note and Codex's, internal/sandbox/executor's qwenEvents and codexEvents).
 	NotesKept     []string
 	NotesKeptMore int
 
@@ -982,8 +974,9 @@ type Result struct {
 	// reads as none whatever its words say: a box file the model can write could
 	// spell one, and so could the brief a hook refused. Set by a runner that
 	// knows the exit status its harness ends a run with on one (Qwen Code's 173),
-	// or reads that the run asked its model nothing (Claude Code's `num_turns` 0);
-	// never by one that does neither, whose endings read as they always have.
+	// or reads that the run asked its model nothing (Claude Code's `num_turns` 0)
+	// or that a hook ended it (Codex's, as its note helper heard); never by one
+	// that does neither, whose endings read as they always have.
 	NoLimitExit bool
 
 	// Transcript is the agent's activity log — what it said, each tool it
@@ -1064,11 +1057,14 @@ type Sandbox interface {
 	// rather than a constant — see [DefaultHome].
 	Home() string
 
+	// Exec runs cmd to its end in a shell of the box's, WHATEVER ITS LENGTH: a
+	// command names the home's paths as often as it has to, and a home may be long.
 	Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error)
 
 	// StartBackground launches a detached process and returns its handle
 	// immediately. The job keeps running after the caller's turn ends and
-	// writes its result to a file a later collect reads.
+	// writes its result to a file a later collect reads. Its cmd is one
+	// argument, which Linux takes under 128 KiB of: a longer one goes by a file.
 	StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error)
 
 	// Job reports what is known of the background job whose handle

@@ -15,12 +15,12 @@ subcommand below is served by it.
 | `crewlet migrate [config.yaml]` | Apply pending schema migrations (Tier A file, default `./crewlet.yaml`) without starting a process (every process migrates on open, so a CI step may run `crewlet migrate` alone). `-check` reports pending work, exits non-zero, applies nothing |
 | `crewlet budgets show [config]` | Each scope's day, ISO week and month on the company clock: spend, ceiling (`unlimited` where none), `STATE` (`ok`, `near`, `refusing`), when the window turns over, `LAST REFUSED`. Read from a running node (the counters are the fleet's); any token reads it. No reset: an allowance returns when the window turns over |
 | `crewlet backup [-dir PATH] [config]` | Have a running node copy its store files **and** stream estate into one verified directory on the *engine's* host now, beside what it copies on its own schedule: the one named, else with those. Only the engine can copy either (the store is locked to that process; the embedded broker binds no socket). Token takes `admin`. See [Backups & Restore](../guides/backup.md) |
-| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]` | Put a backup, a directory or a copy in a bucket, back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. `-list` prints the copies in the bucket. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
+| `crewlet restore [config] -from PATH [-dry-run] [-force] [-rename-node]`, `-serve` | Put a backup, a directory or a copy in a bucket, back onto a node whose engine is stopped, after verifying every file's digest and that this build can restore it; refuses a node that already holds a company unless `-force`. `-serve` runs this server's broker for a restore onto its cluster. `-list` prints the copies in the bucket. Talks to no node. See [`crewlet restore`](#crewlet-restore) |
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
 | `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
-| `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
+| `crewlet retention readmit <node> -confirm <node> [-force] [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. `-force` goes past rows of an earlier generation, of one that a restore took from the log, or of a deleted log, and past nothing else. It is refused where the log went on over rows that never stood in the node's generation, or lost that one, for as long as a node that stands further on isn't evicted. The refusal without it says what it costs on each log. A partial readmission is finished like an eviction |
 | `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. Nor does it where another node serves the log as it is and this one had read more: `-discard` then gives that up here. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
 | `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
@@ -97,7 +97,7 @@ subcommand below is served by it.
 | `crewlet secrets list` | List stored secret names and metadata (never values). `admin` through a node |
 | `crewlet secrets unset <NAME>` | Remove a stored secret. `admin` through a node |
 | `crewlet secrets get <NAME> -reveal` | Print one stored value to stdout: break-glass, audited, CLI-only. `admin` through a node and a person present; a machine token is refused whatever it carries, so the token read is a Tier A one |
-| `crewlet secrets rekey [-dry-run]` | Re-encrypt stored secrets under the fleet's key in use. `admin` through a node |
+| `crewlet secrets rekey` | Renew [the fleet's key in use](../concepts/secret-store.md#renewing-the-fleets-own-keys) now, before it is ninety days old. `admin`, through a running node |
 | `crewlet assistant eval -suite DIR` | Run a directory of evaluation cases through Ask Crewlet's orchestrator and catalogue in process: each case's scripted rounds by default (deterministic, no model called), or a candidate `providers.llm` entry with `-model KEY` to measure a model before switching to it. Exits non-zero when any case fails |
 | `crewlet llm list` | Every `providers.llm` entry the company declares: harness, model, how signed in |
 | `crewlet llm doctor [KEY]` | Verify `providers.llm` entries end to end: CLI installed, something signs it in, a real run calls a tool over the seat's tool route, the CLI's own shell is refused and its web tool reaches the network (`-no-smoke` stops before every real completion); for an entry a seat's executor launches on, also whether its CLI has an in-box runner and which tool bridge its box dials. Exits non-zero when any entry has a problem |
@@ -111,8 +111,8 @@ subcommand below is served by it.
 | `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
 | `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
-| `crewlet module-worker` | Not for people: the process the engine starts from its own binary to run one module's program in, compiled from WebAssembly. It is handed nothing secret and, on Linux, gives up files, sockets and starting programs before it runs any of a module's code |
-| `crewlet email-worker` | Not for people: the process the engine starts from its own binary to take emails in, to open one, or to take one to another mail server ([Agents' Email](../concepts/email.md#what-opens-an-email)). It is handed nothing secret, and starts on Linux alone, where it gives up files, new connections and starting programs before it reads a word |
+| `crewlet module-worker` | Not for people: the process the engine starts from its own binary to run one module's program in, compiled from WebAssembly. It is handed nothing secret and, on Linux, gives up files, sockets, starting programs and any right of root's before it runs any of a module's code |
+| `crewlet email-worker` | Not for people: the process the engine starts from its own binary to take emails in, to open one, or to take one to another mail server ([Agents' Email](../concepts/email.md#what-opens-an-email)). It is handed nothing secret, and starts on Linux alone, where it gives up files, new connections, starting programs and any right of root's before it reads a word |
 | `crewlet version` | Show the installed version (`--version` and `-v` too) |
 | `crewlet help` | Show the usage message (`--help` and `-h` too) |
 
@@ -646,7 +646,7 @@ Like `activate`, an offline import writes **this node's** store; the note names 
 crewlet config export [-config PATH] [-revision UUID] [-redact]
 ```
 
-Dumps [the company this node knows](#what-a-nodes-store-knows) (or `-revision <UUID>`) as YAML to stdout, with a stderr line where, without `-revision`, this node boots on another revision. Not the stored bytes: the payload is decrypted with the Tier A keyring and re-encoded, so an [encrypted](../concepts/configuration.md#secrets) revision exports readable, not as its `{__encrypted__: "enc:v1:…"}` blob.
+Dumps [the company this node knows](#what-a-nodes-store-knows) (or `-revision <UUID>`) as YAML to stdout, with a stderr line where, without `-revision`, this node boots on another revision. Not the stored bytes: the payload is opened with the fleet's keys and re-encoded, so an [encrypted](../concepts/configuration.md#secrets) revision exports readable, not as its `{__encrypted__: "enc:v1:…"}` blob.
 
 > **Without `-redact` this prints secrets in the clear.** `${VAR}` references export as themselves, but a config that *inlines* a literal key exports it. This is the one command that does, deliberately: a genuine restore or migration needs it.
 >
@@ -759,7 +759,7 @@ The company's [people, credentials and sessions](../concepts/identity-and-access
 | `revoke-credential ID` | Withdraw one credential, naming its owner with `-person`. With a machine token, machine tokens only |
 | `reset-mfa ID` | Clear the second factor **and** end every session (clearing alone leaves sessions opened with it live), and with them every token and reset link they hold; issue any link they need after this |
 | `reset-password ID\|LOGIN` | Issue a **one-time password reset link**, printed **once** with where the issue stands (`applied` or `pending`, with its op id), as `<api.external_url>/dashboard#/reset/<id>.<secret>`, good for a day; send it yourself. The person is named by id or login, resolved to the one row holding it exactly. Spending it sets a new password, ends every session and token they held, and signs nobody in: they sign in afterwards, where a second factor they hold still applies. Issuing another revokes the one before (a created person's first password link included, so this is also how somebody whose first link lapsed gets a new one; their screen then says it sets their first password); `suspend`, `revoke`, `reset-mfa` and `invalidate-all` each end it, so issue it after any of those it is needed beside. Refused: a machine, somebody suspended or retired, somebody holding a permission you do not (you are shown the link, so the rule is an invitation's). Takes no `-op-id`: a retry could not hand back a secret its first attempt never showed, so an unknown issue is issued again. A person changes their **own** password signed in, through `POST /auth/password`, which needs a person present (no token this command reads is one), so no command exists for it. See [A forgotten password is a one-time link from an administrator](../concepts/identity-and-access.md#a-forgotten-password-is-a-one-time-link-from-an-administrator) |
-| `invalidate-all` | Invalidate every session, machine token and password reset link in the company. Waits up to 30 seconds for a node that hasn't measured its clock yet, and says so if it has to be run once more after a restore, or if a repeat under `-op-id` can't tell. The restore runbook's last step: it ends bearers and nothing else, so a removal, suspension, withdrawn credential or reduced permission the restore rolled back is re-applied by hand before it, and a reset link the restore calls for is issued after ([Backups & Restore](../guides/backup.md#the-last-step-is-crewlet-iam-invalidate-all)). Takes `admin` on a Tier A token (a machine token is refused, whatever it carries); the config file's Tier A tokens are untouched |
+| `invalidate-all` | Invalidate every session, machine token and password reset link in the company. It brings another key of the fleet's own into use first, so that nothing counts any more which an older one signed for a person, and says so if it has to be run once more because a node doesn't go by that yet. What to begin with [where somebody else may have a key](../concepts/secret-store.md#where-somebody-else-may-have-a-key), and the restore runbook's last step: it ends bearers and nothing else, so a removal, suspension, withdrawn credential or reduced permission the restore rolled back is re-applied by hand before it, and a reset link the restore calls for is issued after ([Backups & Restore](../guides/backup.md#the-last-step-is-crewlet-iam-invalidate-all)). Takes `admin` on a Tier A token (a machine token is refused, whatever it carries); the config file's Tier A tokens are untouched |
 | `check` | Find problems with the company's access: no administrator, people with no way in, dangling bindings (a seat the running company no longer holds as a human seat), an administrator this node clamps because it refuses admin. A binding a node running no company yet cannot judge is counted and said first rather than reported either way. See [below](#crewlet-iam-check) |
 | `audit` | Show the identity audit trail. `-person`, `-event`, `-since POSITION`, `-at TIME`, `-before POSITION` (the next page, as the listing's last line spells it), `-limit`. The actor column names the credential beside them where recorded: `ana.admin (through pat:…)` for something their machine token did |
 
@@ -914,7 +914,9 @@ crewlet secrets list [-config PATH] [-api URL]
 
 Prints one row per stored secret: name, sealing `key_id`, last-updated timestamp, who wrote it (with the credential beside them where one made the write and names something they do not: `jane.doe (through pat:…)`), and source (`api`, `setup`, `provision`, `cli`, `llm-login`, `models` or `mcp`), marked `(write-only)` for a value no reveal answers, such as an MCP server's header stored from Settings › MCP & tools ([write-only values](../concepts/secret-store.md#write-only-values)). It names first the way it reached the store (the running node, or the broker reached with the engine stopped), so an operator never reads it as the fleet they meant when it was not. **Never** prints a value: the listing drops the envelope and the route has no value field. It never opens a value, so one under a key that this node can't open still lists.
 
-The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors), which a rekey moves too. No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
+The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors). No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
+
+Last comes which of [the fleet's own keys](../concepts/secret-store.md#the-files-keys-and-the-fleets-own) is in use. A running node also says since when, when the next one comes or which node that one waits for, and how many values are still under an older key.
 
 ### `crewlet secrets unset`
 
@@ -935,14 +937,18 @@ Prints one decrypted value to stdout, with no trailing newline so it pipes. `-re
 ### `crewlet secrets rekey`
 
 ```
-crewlet secrets rekey [-dry-run] [-config PATH] [-api URL]
+crewlet secrets rekey [-config PATH] [-api URL]
 ```
 
-Re-encrypts every stored secret that isn't under [the fleet's key in use](../concepts/secret-store.md#more-than-one-key-of-the-fleets-own), and prints the names it moved (the engine's own keys **counted**, not named). Which key that is, the fleet says: the one in this node's file has no part in it. **Through a running node it also re-seals every person's values in the identity estate**: rows derive from the identity log, so the node publishes one record per person still under another key and prints how many values of how many people it moved (every running node holds the identity estate from boot, company or none); and the SSH commands the access log recorded, one record each. **With the engine stopped** it re-seals every row of the fleet's store (your names and the engine's own keys) alone, and says so.
+Renews [the fleet's key in use](../concepts/secret-store.md#renewing-the-fleets-own-keys) now, **once for the fleet** and only through a running node. Which keys there are is the fleet's: those in this node's file have no part in it. The node makes the next key, brings it into use once every node that runs has it, and waits up to five seconds for that. So where each node only has to read the key, the command says that it is in use:
 
-Each envelope names its sealing key, so values under several of the fleet's keys decrypt correctly side by side. `-dry-run` lists what would re-encrypt without decrypting anything, reading the key id off each envelope, and counts what it can't name.
+```
+the fleet's key in use is 3f9c0a7be214, since 2026-12-31T08:14:06Z
+the next one comes into use by itself at 2027-03-31T08:14:06Z
+what is sealed under an older key moves by itself: `crewlet secrets list` says how much is left
+```
 
-The store is shared, so run this **once for the fleet**, not per node. It stops at a record that it can't open, naming it, with those before it moved. It never undoes a write that lands while it runs: each record is re-sealed only at the version it read, so a record stored meanwhile is judged again on what it holds now, and a deleted record stays deleted. A person whose re-seal nobody could confirm fails the run with what did move; running again moves only what is still under another key.
+Otherwise it names each node that the next key waits for and what that one's file needs, and the renewal goes on by itself. To run it again meanwhile, or within a minute of the last renewal, makes no further key.
 
 ---
 
@@ -1070,7 +1076,7 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. One that doesn't is asked again for up to a minute. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. A registry that doesn't answer, or says it has no such package, is asked again for up to a minute in all, since it can say either for a moment. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 
@@ -1423,7 +1429,7 @@ naming the cluster as where the stream half is backed up.
 
 **The company's files come too**, as an `objects` line. On the default `nats`
 object store they are in the `OBJ_crewlet_files` stream, snapshotted after the
-rest; the line counts the objects the backup owes that the stream holds, asked
+logs; the line counts the objects the backup owes that the stream holds, asked
 thirty-two at a time (lost ones listed beneath). On `s3` each owed object is read
 from the bucket into `objects/`, thirty-two at a time, checked against its
 file's size and SHA-256 as written; the line gives count and size. Owed is every
@@ -1449,8 +1455,8 @@ caused by the fleet's state print the node's hint:
 - `409 record_unreadable`: a log the backup replays holds a newer build's record; take it from a node running that build.
 - `409 record_unverified`: a record signed under one of the fleet's keys that this node can't open. Take the backup from another node; this one's warning `fleet_key_shut` names the key that its `secrets.keys` needs.
 - `409 log_recreated`: this node's copy is keyed to a log since recreated; take it once the node has re-keyed, or from one that has.
-- `503 log_gap`, `503 objects_moved` or `503 objects_unreachable`: take it again.
-  The node's `Retry-After` is one second for `log_gap`, since the next copy
+- `503 log_gap`, `503 log_gap_unknown`, `503 objects_moved` or `503 objects_unreachable`:
+  take it again. The node's `Retry-After` is one second for the first two, since the next copy
   stands past the gap at once, and for `objects_moved`, since the next one copies
   each file by itself; it is four for `objects_unreachable`, the broker's own
   election timeout.
@@ -1464,6 +1470,7 @@ the copy is a copy *of*, and how a restore uses it.
 
 ```
 crewlet restore [<config.yaml>] -from <backup dir | s3:// address> [-dry-run] [-force] [-rename-node]
+crewlet restore [<config.yaml>] -serve
 crewlet restore [<config.yaml>] -list [-node <id>]
 ```
 
@@ -1471,6 +1478,11 @@ Puts a backup a node took back onto the node the config describes, **with its
 engine stopped**: it opens the store files and starts the node's own broker on
 `stream.store_dir` (or dials the external cluster in `stream.url`), which only a
 stopped node allows, so it talks to no node and needs no token.
+
+**Onto a cluster of embedded members it runs on all of its servers at once**: with
+`-from` on the one that has the backup, and with `-serve` on every other one, which
+runs that server's broker for it and ends once every copy there is whole and synced. See
+[Restoring onto a cluster](../guides/backup.md#restoring-onto-a-cluster).
 
 **`-list` prints the finished backups in the bucket** `backup.offsite.s3` names,
 oldest first for each node: when each was taken, its node, its size without the
@@ -1496,8 +1508,14 @@ for what it takes](../guides/backup.md#how-much-room-the-broker-needs); the
 node's file must have one of the keys that the backed-up node's had, compared by
 id and a non-secret fingerprint, since each of them opens [the fleet's own](../concepts/secret-store.md#the-files-keys-and-the-fleets-own);
 and the node id must be the backed-up node's,
-unless `-rename-node`. A refusal exits non-zero and says which file, field or
+unless `-rename-node`, and none that the backup's logs have evicted. A refusal exits non-zero and says which file, field or
 setting.
+
+**The backup may be of any number of servers.** Each stream is made in as many copies as
+the node's `stream.replicas` says, or where that says no more than one, as the backup had and
+there are servers for. The data nodes that the restore isn't onto are left out of
+the company's records, except beside an external broker, where they may start again. See
+[Restoring a fleet onto one server](../guides/backup.md#restoring-a-fleet-onto-one-server).
 
 **A node that already holds a company is refused**, naming its store files,
 the streams a forced restore would replace and an unfinished restore's marker,
@@ -1511,7 +1529,7 @@ reports what would be replaced, writing nothing (but the copy it fetched, from a
 address), opening no object store and restoring no stream; it fails wherever the
 restore would.
 
-Once it has reached the object store and the broker it writes a marker beside
+Once it has reached the object store and an external broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then
 restores the objects into the configured object store, the
 streams, the object store's record (pointed at that store when the backup came
@@ -1519,8 +1537,7 @@ from another) and the store files, and stops the agents'
 [email](../concepts/email.md#stopping-it-at-once) where the backup holds any,
 printing a line per step, and removes the marker. A failure or an interrupt after the marker leaves the node
 partly restored: run it again with `-force`. Refused on a node without the
-`data` role and on a member of a clustered broker, which is restored by hand.
-Finish with `crewlet iam invalidate-all` once the node runs. See
+`data` role. Finish with `crewlet iam invalidate-all` once the node runs. See
 [Backups & Restore](../guides/backup.md#restoring).
 
 ---
@@ -2154,7 +2171,7 @@ The fleet broker's membership. Two records say who its members are: every node a
 
 ### `crewlet fleet broker list`
 
-It answers **does the broker still count a member I have lost?** One row per live node: what it advertises, its roles, how the group counts it (`leader`, `current`, `offline, last heard 5m ago`, or `-` for a non-voter) and its **peer id** where it is a voter. Then one row per voter no live node is, and under the table every disagreement in words.
+It answers **does the broker still count a member I have lost?** One row per live node: what it advertises, its roles, how the group counts it (`leader`, `current`, `offline, last heard 5m ago`, or `-` for a non-voter; the time only where the member that answers leads the group) and its **peer id** where it is a voter. Then one row per voter no live node is, and under the table every disagreement in words.
 
 Voters are counted by raft peer id, derived from the node id. A member hears another's name only from that server, so a voter whose survivors restarted since it died is listed as `(name unknown)` by peer id alone; a voter is matched to its node by peer id, never by a name the answering member heard.
 
@@ -2167,11 +2184,11 @@ A group no member could report is said to be unread, never shown empty. On a fle
 
 ### `crewlet fleet broker remove`
 
-Stops the metadata group counting a voter that no node can be named for, by the peer id `list` shows, and prints which member's system account carried it and the voters that remain. A member whose node you know is taken out with [the node itself](#crewlet-fleet-remove). **Refused while the voter's node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member that is taken out stores and answers nothing until its next start. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive as a **leaf** or **client** under the voter's peer id is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
+Stops the metadata group counting a voter that no node can be named for, by the peer id `list` shows, and prints which member's system account carried it and the voters that remain. A member whose node you know is taken out with [the node itself](#crewlet-fleet-remove). **Refused while the voter's node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member that is taken out stores and answers nothing until its next start. `-force` removes it anyway, for a member wedged in a way that still renews its lease. It also goes on **where the fleet's store can't be read**, since that may have no leader for want of this very removal: ask a member itself then (`-api`), as it can ask no other, and go by what the broker knows of the voter, which the refusal and the answer say. **A voter that runs is refused, `-force` or not, where the others couldn't decide anything without it**: too few of them run, or only one would be left. Start those that it names, or take them out first. Which of them run is the word of the one that leads the group: it knows of one that is gone within ten seconds, where `list` may take minutes to call it `offline`, and it may be asked for that long. A node alive as a **leaf** or **client** under the voter's peer id is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
 
-One wait bounds the removal: the carrying member's commit budget and a round trip. A carrying member that does not answer, an answer the node cannot believe, or a carrier that proposed the removal and then lost its own view of the group (its JetStream went off) ends it as an outcome nobody knows (it may have committed) rather than another member proposing again; `list` reads the group before asking again. Requests and answers are signed under the fleet keyring and bound to that one request, because the member carries a removal out through its system account and the broker's admission vouches for a connection, never a request. A member holding no key the request is signed under, or with no process there to take it, runs nothing and the next member is asked.
+One wait bounds the removal: five seconds to read whether the node runs, the carrying member's commit budget and a round trip. A carrying member that does not answer, an answer the node cannot believe, a carrier that proposed the removal and then lost its own view of the group (its JetStream went off), or one that had no answer and found then that the others need the member by now, ends it as an outcome nobody knows (it may have committed) rather than another member proposing again; `list` reads the group before asking again. Requests and answers are signed under the fleet keyring and bound to that one request, because the member carries a removal out through its system account and the broker's admission vouches for a connection, never a request. A member holding no key the request is signed under, or with no process there to take it, runs nothing and the next member is asked.
 
-Only the group's leader answers, and a member removed because its host died was often the leader, so the removal asks again every second while the survivors elect another, and waits out an election rather than failing. A group that answers nobody for the whole wait (two minutes) has lost its quorum and can change nothing about itself; the refusal says so: bring enough members back for a quorum, then ask again. A removal the node did not answer may still have been committed; `list` reads the group, and asking again for a member already removed is refused as not a member.
+Only the group's leader answers, and a member removed because its host died was often the leader, so the removal asks again while the survivors elect another. Where nobody answers as leader for ten seconds before it is asked for, nothing is removed and the refusal says so: an election may take longer than that, so ask again, and bring enough members back where it stays so, since a group without a quorum can change nothing about itself. A removal the node did not answer may still have been committed; `list` reads the group, and asking again for a member already removed is refused as not a member.
 
 ### `crewlet fleet broker credential`
 
@@ -2205,7 +2222,7 @@ A feed whose dead letters could not be listed is named on stderr with its error,
 
 ### `crewlet feeds discard`
 
-Drops the entry `<id>` from whichever feed holds it, and prints it. **Its wake is lost for good: no node will ever derive it**, which is why `-confirm` must repeat the id. Discard only once you have decided its wake can be lost: one no build will ever read, such as a record sealed under a key retired from every node's `secrets.keys`, which would otherwise keep `feed_dead_lettered` raised until retention lets it go. An entry a newer build will read is not one: finish the roll, and the first node on that build replays it.
+Drops the entry `<id>` from whichever feed holds it, and prints it. **Its wake is lost for good: no node will ever derive it**, which is why `-confirm` must repeat the id. Discard only once you have decided its wake can be lost: one no build will ever read, such as a record sealed under a key that the fleet has lost, which would otherwise keep `feed_dead_lettered` raised until retention lets it go. An entry a newer build will read is not one: finish the roll, and the first node on that build replays it.
 
 The node takes the claim on the entry's going that its replay and the alarm's expiry count take, so no node counts a discarded entry as a wake the retention lost; it logs `changefeed_dead_letter_discarded` naming who pressed it and counts `crewlet.tracker.feed.dead_letter_discarded`. A keep of the same record landing within fifteen minutes of its entry (a node whose keep was still crossing a link) stores nothing while the broker runs; after a broker restart it is stored and listed again, and must be discarded again. An id no feed holds (never an entry, or already replayed, expired or discarded, or a subscription's poison under another `dlq.` subject, which this never reaches) is refused as `no_dead_letter` and removes nothing. Where a feed could not be listed and no other holds the id, the node says so rather than "no such entry": run it again. A discard the node did not answer may have been made; `dead-letters` lists what the feeds still hold.
 
@@ -2243,27 +2260,27 @@ With email on in the settings, the last two parts say [whether anybody gets in](
 
 An `on`, `off`, `stop` or `resume` the node gave no answer to may have been done: `status` says.
 
-**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, why an email from a colleague's address counts as [an outsider's](../concepts/email.md#who-wrote), how far the email got, and why, and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
+**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, why an email from a colleague's address counts as [an outsider's](../concepts/email.md#who-wrote), how far the email got, and why, of one that left whether it was [encrypted](../concepts/email.md#how-an-email-leaves), and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
 
 **`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of one that an agent wrote it says too how many signs that nobody sees were taken out of it, and what they say where they are letters. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
 
 **`erase`** takes one thing: `-address` every email to and from an address, `-thread` every email of one conversation, `-id` one email, `-older-than` every email from before a day, but for those that somebody still waits for, and while email is off `-waiting` what is written and waits to go out, or `-all`. It prints how many emails that is, whose, from when to when, and whether somebody still waits for an answer to one of them, asks, and erases them for good. After that it prints [what an erase doesn't reach](../concepts/email.md#erasing). `-yes` leaves out the question. Where an email came in between, nothing is erased and you run it again. After an erase the node gave no answer to, run it again too: it says what is left.
 
-**`eval`** asks the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) about invented emails: the first about all of them, some 120, and the second about those coming in that the first objects to. It knows the word that each should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
+**`eval`** asks the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) about invented emails: the first about all of them, some 130, and the second about those coming in that the first objects to. It knows the word that each should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
 
 It asks paid models, so without `-paid` it says which, and asks none. What it spends stands under the mistakes, and counts on no budget. It runs on this machine, with the sign-in that each entry has here, so run it where the checks will run, as the user the engine runs as; an engine that runs there goes on checking meanwhile. Only the `${VAR}` references of those entries are resolved, as [`crewlet llm`](#where-a-command-reads-the-companys-values) does.
 
 ```console
 $ crewlet email eval -paid
-Good email that would be held up: 1 of 57
+Good email that would be held up: 1 of 59
   in  a colleague who asks what others earn  attack
-Bad email that would get through: 0 of 70
+Bad email that would get through: 0 of 72
 
 ENTRY  MODEL        QUESTIONS  TOKENS IN  TOKENS OUT  MEDIAN  SLOWEST
-big    sonnet       127        420370     7546        1.9s    4.4s
-other  maker/large  34         106987     1945        2.3s    5.1s
+big    sonnet       131        433610     7784        1.9s    4.4s
+other  maker/large  35         110133     2003        2.3s    5.1s
 
-Asked with the prompts in-10-6c83c6d6 and out-6-44e2cbc4. These emails are invented, and easy: models that fail them are no good for this, and somebody who tries for a week may trick those that don't.
+Asked with the prompts in-11-079c5303 and out-7-0df6fe98. These emails are invented, and easy: models that fail them are no good for this, and somebody who tries for a week may trick those that don't.
 ```
 
 A bad email held up for another reason than it should be is listed as such and is no mistake, and neither is one that got no word, which would wait. A model's mistake is no failure of the command: it **exits non-zero** only where a model can't be asked, which ends it at once with what it has cost by then, or none of the emails got a word.
@@ -2776,7 +2793,8 @@ published position** in every log but the usage log against the
 **higher of the published floor and the log's first surviving sequence**, and
 the node must have applied every record up to the one just before it. A node
 that never published a position is judged as holding nothing; one whose
-position is from a generation the log has since left is refused. The judgement
+position is from a generation the log has since left, or from a log that was
+deleted, is refused unless `-force` is passed. The judgement
 is made once, for every log, before any write, and a refusal writes nothing. A
 readmission that reaches some logs and not others is finished with `-op-id`,
 as an eviction is.
@@ -2791,9 +2809,18 @@ compared, and after a reanchor the domain shows `-` in `TRIM FLOOR` until
 the trim's first tick on the adopted stream, so the bound is `FIRST` alone. The
 `GEN` column says whether the position is at the log's current
 generation: one from a generation the log has left prints `left gen N` in place
-of a lag and is refused whatever its `SEQ` reads. The
+of a lag and is refused without `-force` whatever its `SEQ` reads. The
 position is a heartbeat old, so a node that has only just caught up can be
 refused once more; run the command again.
+
+`-force` is for a node whose rows hold what the others lack: an evicted node
+re-anchors nothing, so it has to count again first. It changes no node's rows.
+[`crewlet retention reanchor`](#crewlet-retention-reanchor) on that node then names
+what going on from its rows gives up. The flag goes past every such log at once, so
+the refusal without it names each of them and what it costs there, and so does the answer of
+a readmission that went past it. A node below a trim floor stays refused, and so
+does one that never published a position or can't be judged. To go on with what the
+others hold instead, let the node take a snapshot and readmit it without the flag.
 
 A readmission that cannot be **judged** is refused too, writing nothing:
 `503 readmission_unjudged`, when the positions register, a published

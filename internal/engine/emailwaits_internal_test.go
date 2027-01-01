@@ -672,12 +672,13 @@ func (b *threeAtATime) Body(ctx context.Context, id uuid.UUID) (email.Body, erro
 // emails that was, the newest first, and none of the agent's own, or a number that the agent made up would be
 // borne out by its earlier email. The subject of an answer is theirs, and not said to be the
 // agent's. None is passed over at the first try that can't be read or is gone, since it could be the source that
-// the check looks for, and neither is one that another server took a moment ago. Of a long thread no more is
-// read than the check compares.
+// the check looks for, and neither is one that another server took a moment ago. OF A LONG THREAD NO MORE IS READ
+// THAN THE CHECK COMPARES, and it is told that there was more, unless the last one ends where the room does.
 //
 // Mutation: read one page of a long thread, or fifty emails of it, or all of it however long, take our own
 // emails for theirs, hand on the subject of an answer, pass over at once what can't be read or is gone, or go by
-// what this server has.
+// what this server has. Say nothing of what stands behind the room, on that page or on the next one, or say it of
+// each thread that fills it.
 func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	t.Parallel()
 	b := &threeAtATime{sharedBook: newSharedBook()}
@@ -705,7 +706,7 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	}
 	var ids []string
 	var answer email.Message
-	want, most := "", email.MaxBefore+8 // more than an email that comes in is read with
+	want, most := "", email.MaxBefore+9 // more than an email that comes in is read with, and two on the last page
 	for i := range most {
 		id, text := fmt.Sprintf("%d@client.example", i), fmt.Sprintf("Question %d.", i)
 		a := email.Arrival{Case: email.Case{Writer: dana, Copy: text},
@@ -758,16 +759,35 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 			t.Errorf("without one of theirs the check is told of the others, and not that %v: %v", lost, err)
 		}
 	}
-	reads := 0
-	b.reads = func(text string) (string, error) {
-		if strings.HasPrefix(text, "Question") {
+	for _, c := range []struct {
+		full int  // of the emails, the newest first, the one that fills the room
+		over int  // how many bytes of it stand behind the room
+		more bool // whether another one does
+	}{
+		{full: 2, over: 9, more: true},
+		{full: most - 2, more: true}, // at the end of a page, with one more page behind it
+		{full: most - 1, more: true}, // on the last page, with one more email behind it
+		{full: most},
+	} {
+		reads, size := 0, 0
+		b.reads = func(text string) (string, error) {
+			if !strings.HasPrefix(text, "Question") { // which are theirs
+				return text, nil
+			}
 			reads++
-			text += strings.Repeat("a", mailcheck.MaxTheirs/2)
+			if behind := len(mailcheck.Before("", text)); reads == c.full {
+				text += strings.Repeat("a", mailcheck.MaxTheirs+c.over-size-behind)
+			} else {
+				size += behind
+			}
+			return text, nil
 		}
-		return text, nil
-	}
-	if l, err = new(Engine).letterOf(t.Context(), b, answer); err != nil || reads != 2 || len(l.Theirs) < mailcheck.MaxTheirs {
-		t.Errorf("of a long thread %d emails and %d bytes are read, want the two that fill what is compared: %v", reads, len(l.Theirs), err)
+		l, err := new(Engine).letterOf(t.Context(), b, answer)
+		shown, more := strings.CutSuffix(l.Theirs, mailcheck.More)
+		if err != nil || reads != c.full || len(shown) != mailcheck.MaxTheirs+c.over || more != c.more {
+			t.Errorf("of a thread whose email %d fills what is compared, and %d bytes more, %d are read, %d bytes are handed on, and that there was more is said: %v (%v)",
+				c.full, c.over, reads, len(shown), more, err)
+		}
 	}
 	b.reads = nil
 	l, err = new(Engine).letterOf(t.Context(), b, write(email.Draft{Subject: "Plan B", To: dana, Body: finishedEmail(answerNo(9))}))
@@ -903,7 +923,7 @@ func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
 		"the store goes away as well":  {{0, one, later}, {24 * time.Hour, away, later}, {time.Minute, one, goesOn}},
 	} {
 		for direction, check := range map[string]func(e *Engine) (string, error){
-			"in": func(e *Engine) (string, error) { return emailChecker{e}.earlier(t.Context(), next.Joins.Emails) },
+			"in": func(e *Engine) (string, error) { return emailChecker{e}.earlier(t.Context(), next.Joins) },
 			"out": func(e *Engine) (string, error) {
 				l, err := e.letterOf(t.Context(), b, answer)
 				return l.Theirs, err
@@ -946,15 +966,15 @@ func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
 	// THE NEXT EMAIL OF THEIRS WAITS FOR IT AS FOR ANY OTHER, though it is the newest, or the only one before it.
 	// A server that has failed to read it for that answer since yesterday waits no more.
 	name, _ := says(emails - 1)
-	for _, those := range [][]email.Earlier{next.Joins.Emails, next.Joins.Emails[:1]} {
+	for _, those := range []email.Joined{next.Joins, {Emails: next.Joins.Emails[:1]}} {
 		other := starts()
 		if _, err := (emailChecker{other}).earlier(t.Context(), those); !errors.Is(err, errEarlierAwaited) {
-			t.Errorf("behind %d emails, of which the newest is lost, another server doesn't wait: %v", len(those), err)
+			t.Errorf("behind %d emails, of which the newest is lost, another server doesn't wait: %v", len(those.Emails), err)
 		}
 		now = now.Add(emailTextAwaited)
 		for _, server := range []*Engine{e, other} {
 			if shown, err := (emailChecker{server}).earlier(t.Context(), those); err != nil || !strings.HasPrefix(shown, mailcheck.Lost(name)) {
-				t.Errorf("behind %d emails, of which the newest has been lost for an hour, a check is shown %q: %v", len(those), shown, err)
+				t.Errorf("behind %d emails, of which the newest has been lost for an hour, a check is shown %q: %v", len(those.Emails), shown, err)
 			}
 		}
 	}
@@ -1049,7 +1069,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 	dial, talks := receiver(t)
 	b := newSharedBook()
 	r.e.email.world = &emailWorld{names: oneServer{}}
-	way, _ := r.e.emailRoad().(emailWayOut)
+	way := r.e.emailRoad()
 	road, real := way.straight.(*mailout.Road)
 	if !real || road.Carrier != mailout.Carrier(r.e.emailProcesses()) || road.Dial != nil {
 		t.Fatalf("a node's emails leave by %+v, want its own mail server's processes and port 25", road)
@@ -1079,6 +1099,9 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 		}
 		if want == email.StateWaiting {
 			continue
+		}
+		if m[0].Encryption != email.EncryptionNone {
+			t.Errorf("the other server offers no encryption, and the email says that it left with %q", m[0].Encryption)
 		}
 		head, text, _ := strings.Cut(<-talks, "DATA\r\n")
 		text, _, _ = strings.Cut(text, "\r\n.\r\n")

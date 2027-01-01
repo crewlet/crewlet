@@ -23,17 +23,7 @@ func TestALeafJoinsAClusterStartedWithLeafListeners(t *testing.T) {
 			"want one per member", len(urls), urls)
 	}
 
-	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: "leaf", LeafURLs: urls,
-		Replicas: 3, FleetAuth: fleetAuth()})
-	if err != nil {
-		t.Fatalf("start a leaf of the cluster: %v", err)
-	}
-	t.Cleanup(leaf.Shutdown)
-	q, err := leaf.Client(t.Context())
-	if err != nil {
-		t.Fatalf("a client of the leaf: %v", err)
-	}
-	t.Cleanup(func() { _ = q.Stop(t.Context()) })
+	q := leafOf(t, c)
 
 	const stream = "CREWLET_LEAF_PROBE"
 	if err := q.EnsureDomainStream(t.Context(), js.DomainStream{Name: stream,

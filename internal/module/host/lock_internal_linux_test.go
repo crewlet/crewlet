@@ -25,7 +25,23 @@ import (
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
-func init() { probe = probeTheWalls }
+func init() {
+	probe = probeTheWalls
+	if len(os.Args) > 1 && os.Args[1] == "filtered" {
+		filtered()
+	}
+}
+
+// filtered is a worker that is ended at its first call, as a filter around the engine can do.
+func filtered() {
+	runtime.LockOSThread()
+	kills := unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_KILL_PROCESS}
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		panic(err)
+	}
+	panic(unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER,
+		uintptr(unsafe.Pointer(&unix.SockFprog{Len: 1, Filter: &kills})), 0, 0))
+}
 
 // otherNumbers is the bit in the second number that a call has on amd64, x32's
 // (__X32_SYSCALL_BIT), and 0 where a call has one.
@@ -48,10 +64,11 @@ type probed struct {
 // Landlock, all that a module's program is not to do, and once more when its filters
 // are on, from another thread than the one that set them.
 func probeTheWalls() {
-	if !slices.Contains(os.Args, "-again=true") {
+	var is settings
+	if err := is.flags().Parse(os.Args[2:]); err != nil || !is.again {
 		return
 	}
-	var given struct{ Address, Outside, Inside, Inode string }
+	var given struct{ Address, Outside, Inode string }
 	if err := json.Unmarshal([]byte(os.Getenv(probeEnv)), &given); err != nil {
 		panic(err)
 	}
@@ -68,8 +85,8 @@ func probeTheWalls() {
 		try("read a file", read(given.Outside))
 		try("read its parent's environment", read(parent+"/environ"))
 		try("list a folder", func() error { _, err := os.ReadDir("/"); return err }())
-		try("read its program", read(filepath.Join(given.Inside, programFile)))
-		try("write beside its program", os.WriteFile(filepath.Join(given.Inside, "note"), nil, 0o600))
+		try("read its program", read(filepath.Join(is.dir, programFile)))
+		try("write beside its program", os.WriteFile(filepath.Join(is.dir, "note"), nil, 0o600))
 		try("write a file", os.WriteFile(given.Outside+".new", nil, 0o600))
 		try("connect", func() error {
 			c, err := net.DialTimeout("tcp", given.Address, 10*time.Second)
@@ -95,8 +112,8 @@ func probeTheWalls() {
 		}())
 		try("start a program", exec.Command("/bin/true").Run())
 		try("start itself", exec.Command("/proc/self/exe", "-test.run=^$").Run())
-		try("make a process of itself", func() error {
-			pid, _, errno := unix.RawSyscall6(unix.SYS_CLONE, uintptr(unix.SIGCHLD), 0, 0, 0, 0, 0)
+		process := func(flags uintptr) error {
+			pid, _, errno := unix.RawSyscall6(unix.SYS_CLONE, uintptr(unix.SIGCHLD)|flags, 0, 0, 0, 0, 0)
 			switch {
 			case errno != 0:
 				return errno
@@ -105,7 +122,9 @@ func probeTheWalls() {
 			}
 			_, _ = unix.Wait4(int(pid), nil, 0, nil) // refused by itself behind the filters
 			return nil
-		}())
+		}
+		try("make a process of itself", process(0))
+		try("make one that is its own root", process(unix.CLONE_NEWUSER))
 		try("signal its parent", unix.Kill(os.Getppid(), 0))
 		try("look into its parent", func() error {
 			// Both are this binary, so what is here is there. An address that
@@ -159,8 +178,8 @@ func probeTheWalls() {
 	go func() {
 		defer close(done)
 		refused(func() (int, error) { return unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0) })
-		if !slices.Contains(os.Args, "-compile=true") {
-			refused(func() (int, error) { return unix.Open(given.Inside, unix.O_RDONLY|unix.O_CLOEXEC, 0) })
+		if !is.compile {
+			refused(func() (int, error) { return unix.Open(is.dir, unix.O_RDONLY|unix.O_CLOEXEC, 0) })
 		}
 		say("filters")
 		_ = os.Stderr.Close()
@@ -195,7 +214,7 @@ func tells(t *testing.T, s settings) []probed {
 		t.Fatal(err)
 	}
 	defer func() { _ = listens.Close() }()
-	given, err := json.Marshal(map[string]string{"Address": listens.Addr().String(), "Outside": outside, "Inside": s.dir,
+	given, err := json.Marshal(map[string]string{"Address": listens.Addr().String(), "Outside": outside,
 		"Inode": strconv.FormatUint(is.Ino, 10)})
 	if err != nil {
 		t.Fatal(err)
@@ -271,6 +290,11 @@ func TestAWorkerBehindItsWalls(t *testing.T) {
 		}
 	}
 
+	const root = "make one that is its own root"
+	if came := all[0].Tried[root]; came != "done" {
+		t.Logf("this machine lets nobody %s: %s", root, came)
+	}
+
 	// A compile reads and writes its folder. Landlock keeps it from every other
 	// file, and a filter from what Landlock does not know.
 	s.compile = true
@@ -278,7 +302,7 @@ func TestAWorkerBehindItsWalls(t *testing.T) {
 	if len(compiles) != 2 {
 		t.Fatalf("the compile told %+v, want what it found before its filter and after", compiles)
 	}
-	for _, what := range []string{"connect", "listen", "send a datagram", "start a program", "start itself", "look into its parent"} {
+	for _, what := range []string{"connect", "listen", "send a datagram", "start a program", "start itself", root, "look into its parent"} {
 		if compiles[1].Tried[what] == "done" {
 			t.Errorf("a compile could %s", what)
 		}
@@ -330,6 +354,89 @@ func TestAWorkerIsHandedNoSecret(t *testing.T) {
 	}
 	close(v.pass)
 	wantAnswer(t, <-run, `"asked"`)
+}
+
+// A WORKER THAT ROOT STARTS HAS NONE OF ROOT'S RIGHTS, and compiles and runs its program all
+// the same: it is told another name for its folder ([walled.StartAgain]).
+func TestAWorkerThatRootStarts(t *testing.T) {
+	root := &syscall.SysProcAttr{}
+	if os.Getuid() != 0 { // but in a user namespace of his own
+		is := func(id int) []syscall.SysProcIDMap { return []syscall.SysProcIDMap{{HostID: id, Size: 1}} }
+		root = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWUSER, UidMappings: is(os.Getuid()), GidMappings: is(os.Getgid())}
+	}
+	tried := exec.Command(os.Args[0], "ends")
+	tried.SysProcAttr = root
+	if err := tried.Run(); err != nil {
+		t.Logf("this machine lets nobody have a user namespace of his own: %v", err)
+		return
+	}
+	h, v := node(t), newVendor()
+	h.dir = t.TempDir() // where nothing is compiled yet
+	h.command = func(args []string) *exec.Cmd {
+		cmd := workerProcess(args)
+		cmd.SysProcAttr = root
+		return cmd
+	}
+	p := shipped("tracker", asks)
+	h.prepared(t, p)
+	run := begun(t, h, p, `{}`, v)
+	<-v.came
+	for file, want := range map[string][]string{
+		"cmdline": {"\x00-dir=/proc/self/cwd\x00"},
+		"status":  {"\nUid:\t" + strconv.Itoa(os.Getuid()) + "\t", "\nCapPrm:\t0000000000000000\n", "\nCapEff:\t0000000000000000\n"},
+	} {
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/%s", h.worker(p).pid(), file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, one := range want {
+			if !strings.Contains(string(b), one) {
+				t.Errorf("its %s is %q, want %q in it", file, b, one)
+			}
+		}
+	}
+	close(v.pass)
+	wantAnswer(t, <-run, `"asked"`)
+}
+
+// WHAT A WORKER SAYS OF ITS PROGRAM'S FOLDER NAMES THAT, also where it was told another name for it.
+func TestAWorkerNamesItsFolder(t *testing.T) {
+	h := alone(t)
+	p := shipped("tracker", answers)
+	dir := h.folder(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.command = func(args []string) *exec.Cmd {
+		args[slices.Index(args, "-dir="+dir)] = "-dir=" + walled.Here
+		cmd := workerProcess(args)
+		cmd.Dir = dir
+		return cmd
+	}
+	file := filepath.Join(dir, programFile)
+	_, err := h.compileOn(t.Context(), p, dir, 1, 1)
+	wantReason(t, err, Unloadable, "open "+file+": no such file or directory")
+	if err := os.WriteFile(file, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.compileOn(t.Context(), p, dir, 1, 1)
+	wantReason(t, err, Unloadable, "the program in "+dir+" has SHA-256 ")
+}
+
+// WHAT A FILTER AROUND THE ENGINE ENDS IS TOLD AS THAT, with what there is to do, whichever of the
+// two kinds it is.
+func TestAWorkerThatAFilterEnds(t *testing.T) {
+	for _, compile := range []bool{true, false} {
+		h := alone(t)
+		h.command = func(args []string) *exec.Cmd {
+			if compiles(args) != compile {
+				return workerProcess(args)
+			}
+			return exec.Command(os.Args[0], "filtered")
+		}
+		_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{}`), newVendor())
+		wantReason(t, err, Unloadable, "a system call filter ended its process: one around the engine has to allow the call")
+	}
 }
 
 // WHERE A MACHINE HAS NO MEMORY LEFT, the kernel ends a worker before the engine. And it

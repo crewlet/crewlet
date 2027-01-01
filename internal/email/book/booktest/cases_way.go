@@ -55,6 +55,7 @@ var wayCases = []suiteCase{
 	{"ANoticeTakesBackOneCopy", aNoticeTakesBackOneCopy},
 	{"ANoticeCanBeFasterThanTheWordThatItWasTaken", aNoticeCanBeFaster},
 	{"WhoeverWroteInItsThreadHasTheEmailThatBeganIt", whoeverWroteInItsThreadHasIt},
+	{"AnEmailSaysHowTheTryWentThatDeliveredIt", anEmailSaysHowItWent},
 	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
 	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
 	{"TheDomainHasOneSpelling", theDomainHasOneSpelling},
@@ -1498,6 +1499,58 @@ func whoeverWroteInItsThreadHasIt(w *world) {
 	if w.is(id, email.StateUndelivered); !w.isDue(id) {
 		w.Error("nobody has written, and its agent hears nothing of one that came back")
 	}
+}
+
+// AN EMAIL SAYS HOW THE TRY WENT THAT DELIVERED IT, encrypted or not, and still does once it came back. The
+// tries before it may have gone another way. Of a copy that they have although nobody heard their yes, nobody
+// can tell how it went.
+//
+// Mutation: keep it of every try; keep it of a yes only while the claim runs that it belongs to; or take a no's
+// for that of the copy which they have already.
+func anEmailSaysHowItWent(w *world) {
+	says := func(id uuid.UUID, when string, state email.State, want email.Encryption) {
+		w.Helper()
+		if m := w.message(id); m.State != state || m.Encryption != want {
+			w.Errorf("%s the email is %s, and its way says %q; want %s and %q", when, m.State, m.Encryption, state, want)
+		}
+	}
+	for i, before := range email.Encryptions {
+		then := email.Encryptions[(i+1)%len(email.Encryptions)]
+		id := w.written(w.draft(w.taken(outsider(fmt.Sprintf("e%d@far.example", i)), "maya")))
+		w.check(id, email.WordSend)
+		w.leaves(id, email.Outcome{Reason: "busy", Encryption: before})
+		says(id, "put off", email.StateWaiting, "")
+		w.pass(5 * time.Minute)
+		w.leaves(id, email.Outcome{Unsure: true, Encryption: before})
+		says(id, "without an answer", email.StateWaiting, "")
+		w.pass(15 * time.Minute)
+		w.leaves(id, email.Outcome{State: email.StateDelivered, Encryption: then})
+		says(id, "delivered", email.StateDelivered, then)
+		for _, state := range []email.State{email.StateUnsure, email.StateUndelivered} { // two copies left
+			w.take(w.notice(id, email.Notice{Why: mailtext.InboxFull}))
+			says(id, "sent back", state, then)
+		}
+	}
+
+	// THE YES IS OF ITS OWN TRY, also where it comes when another server is at the next one.
+	id := w.written(w.draft(w.taken(tom, "maya")))
+	w.check(id, email.WordSend)
+	_, slow := w.claim(id)
+	w.must(w.book.Ahead(w.Context(), id, slow), "ahead")
+	w.pass(20 * time.Minute)
+	_, next := w.claim(id)
+	w.end(id, slow, email.Outcome{State: email.StateDelivered, Encryption: email.EncryptionNone})
+	w.lost(w.book.End(w.Context(), id, next, email.Outcome{State: email.StateDelivered, Encryption: email.EncryptionToServer}), "a second yes")
+	says(id, "delivered by the slower server", email.StateDelivered, email.EncryptionNone)
+
+	// They have the first copy, which nobody answered, and say no to the second.
+	id = w.written(w.unasked("maya", eve))
+	w.check(id, email.WordSend)
+	w.leaves(id, email.Outcome{Unsure: true, Encryption: email.EncryptionToServer})
+	w.pass(5 * time.Minute)
+	w.accepted(w.take(fine(answers(w.mail(eve, "maya"), w.message(id)))))
+	w.leaves(id, email.Outcome{State: email.StateUndelivered, Reason: "550 no", Encryption: email.EncryptionNone})
+	says(id, "with one copy there", email.StateDelivered, "")
 }
 
 // An email is tried after 5, 15 and 30 minutes, 1 and 2 hours, and then every three, 44

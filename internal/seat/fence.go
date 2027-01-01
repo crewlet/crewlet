@@ -15,6 +15,11 @@ import (
 // not what a broken phase means. See [Host.Fence].
 var ErrSeatMoved = errors.New("seat: the seat moved to another node")
 
+// ErrPutOff is an acquire hook's refusal to take a seat now for a condition of this node's
+// that it has said already, as it met it for another seat: the seat stands back as any it
+// could not start ([Config.AcquireBackoff]), and one line a pass names all there are.
+var ErrPutOff = errors.New("seat: put off for a condition of this node's")
+
 // Fence is the per-round ownership check for work starting now on handle.
 //
 // Admission ([Host.MayStart]) proves the seat was held when work STARTED, but

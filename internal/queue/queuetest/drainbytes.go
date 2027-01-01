@@ -15,10 +15,14 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
-// largeEvent is an event of conv whose text alone is mib MiB.
-func largeEvent(label, conv string, mib int) *events.Event {
+// largeText is the text of a letter a seat's mailbox takes ([queue.MaxWakeBytes]), of
+// which four fit one drain ([queue.MaxDrainBytes]) and a fifth does not.
+const largeText = 7 << 18
+
+// largeEvent is an event of conv with a text of [largeText] bytes.
+func largeEvent(label, conv string) *events.Event {
 	ev := newConvEvent(label, conv)
-	ev.Payload["text"] = strings.Repeat("x", mib<<20)
+	ev.Payload["text"] = strings.Repeat("x", largeText)
 	return ev
 }
 
@@ -68,11 +72,12 @@ func (s *suite) runDrainBytes(t *testing.T) {
 	for name, marked := range map[string]bool{"the_topic": false, "the_lane": true} {
 		t.Run("nothing_overtakes_what_did_not_fit/"+name, func(t *testing.T) {
 			t.Parallel()
-			// The last, a small one, would fit beside the first.
+			// The last, a small one, would fit beside the first four.
 			// Mutations, each red: take past the bytes; go on past the first that
 			// does not fit.
 			q, topic := s.start(ctx, t), topics.AgentInbox(uuid.New())
-			backlog := []*events.Event{largeEvent("a", "c1", 5), largeEvent("b", "c1", 4), newConvEvent("c", "c1")}
+			backlog := []*events.Event{largeEvent("a", "c1"), largeEvent("b", "c1"), largeEvent("c", "c1"),
+				largeEvent("d", "c1"), largeEvent("e", "c1"), newConvEvent("f", "c1")}
 			for _, ev := range backlog {
 				if marked {
 					queue.Prioritize(ev)
@@ -81,7 +86,7 @@ func (s *suite) runDrainBytes(t *testing.T) {
 			queueBacklog(ctx, t, q, topic, "g", backlog...)
 			turns := newBatchJournal()
 			subscribeBatch(ctx, t, q, topic, "g", turnsWithin(t, turns), queue.DefaultBatchOptions())
-			inOrderOf(t, turns, "a", "b", "c")
+			inOrderOf(t, turns, "a", "b", "c", "d", "e", "f")
 		})
 	}
 
@@ -89,15 +94,17 @@ func (s *suite) runDrainBytes(t *testing.T) {
 		t.Parallel()
 		// Mutation: hold a drain's first event to the bytes left as well, and one at
 		// the ceiling never runs where a backend counts more than its encoding.
+		// ON THE MAILBOX WHOSE LETTERS FILL A DRAIN: any other's largest has room in one.
+		const topic = topics.CustodyRecords
 		// MADE IN THE ORDER THEY RUN IN, which is their instants' ([queue.Dispatch.Gather]).
 		before, largest := newConvEvent("before", "c1"), newConvEvent("largest", "c1")
 		largest.Payload["text"] = ""
-		room := queue.MaxPayloadBytes - queue.EventFraming - encodedSize(t, s.stamped(ctx, t, largest))
+		room := queue.LargestEvent(topic) - encodedSize(t, s.stamped(ctx, t, largest))
 		largest.Payload["text"] = strings.Repeat("x", room)
 		q := s.start(ctx, t)
-		queueBacklog(ctx, t, q, "topic.t", "g", before, largest, newConvEvent("after", "c1"))
+		queueBacklog(ctx, t, q, topic, "g", before, largest, newConvEvent("after", "c1"))
 		turns := newBatchJournal()
-		subscribeBatch(ctx, t, q, "topic.t", "g", turnsWithin(t, turns), queue.DefaultBatchOptions())
+		subscribeBatch(ctx, t, q, topic, "g", turnsWithin(t, turns), queue.DefaultBatchOptions())
 		inOrderOf(t, turns, "before", "largest", "after")
 	})
 
@@ -107,22 +114,23 @@ func (s *suite) runDrainBytes(t *testing.T) {
 	}{
 		// Mutations, each red: join it though it does not fit; run it ahead of the
 		// turn it could not join.
-		"behind_the_turn_of_its_conversation": {conv: "c1", want: []string{"first", "a", "b", "person"}},
+		"behind_the_turn_of_its_conversation": {conv: "c1", want: []string{"first", "a", "b", "c", "d", "person"}},
 		// Mutation: keep it waiting for room.
-		"ahead_of_another_conversations": {conv: "c2", want: []string{"first", "person", "a", "b"}},
+		"ahead_of_another_conversations": {conv: "c2", want: []string{"first", "person", "a", "b", "c", "d"}},
 	} {
 		t.Run("lane_mail_that_does_not_fit_what_waits_runs/"+name, func(t *testing.T) {
 			t.Parallel()
 			topic := topics.AgentInbox(uuid.New())
-			q, opts, collected, noWindow := s.wholeAtFirst(ctx, t, topic, 3)
-			queueBacklog(ctx, t, q, topic, "g", newConvEvent("first", "c0"), largeEvent("a", "c1", 3), largeEvent("b", "c1", 3))
+			q, opts, collected, noWindow := s.wholeAtFirst(ctx, t, topic, 5)
+			queueBacklog(ctx, t, q, topic, "g", newConvEvent("first", "c0"), largeEvent("a", "c1"), largeEvent("b", "c1"),
+				largeEvent("c", "c1"), largeEvent("d", "c1"))
 			turns := newBatchJournal()
 			check, published := turnsWithin(t, turns), false
 			subscribeBatch(ctx, t, q, topic, "g", func(hctx context.Context, evs []*events.Event) queue.Result {
 				noWindow()
 				if !published {
 					published = true
-					person := largeEvent("person", tc.conv, 4)
+					person := largeEvent("person", tc.conv)
 					queue.Prioritize(person)
 					if err := q.Publish(hctx, topic, person); err != nil {
 						t.Errorf("publish the person's message: %v", err)

@@ -82,15 +82,15 @@ type TrimFloor struct {
 	// created at RemovedFrom, zero before it removes any; RemovedFrom is stated either
 	// way. APART FROM Floor, which also rises where the log keeps a newer record of the
 	// same subject in place of its first: a node short of the log's start lacks what was
-	// removed, and nothing of what was replaced. Written before the purge, as Floor is,
-	// so no row means that nothing was removed.
+	// removed, and nothing of what was replaced. Written before the purge, as Floor is.
+	// NO ROW SAYS NOTHING OF IT: one that somebody removed looks like one never written.
 	Removed     uint64    `json:"removed,omitempty"`
 	RemovedFrom time.Time `json:"removed_from,omitzero"`
 
 	// RemovedAt is the broker's instant of the record right below Removed, zero where the
-	// trim could not say it. Rows that end there on another record are of the history a
-	// restore took away, which the log no longer shows once what was written since is
-	// trimmed. On a log each data node re-anchors for itself, the newest instant below
+	// trim could not say it, as where it took Removed from the log's first record. Rows that
+	// end there on another record are of the history a restore took away, which the log no
+	// longer shows once what was written since is trimmed. On a log each data node re-anchors for itself, the newest instant below
 	// Removed: there a record can replace another, and rows past them all are held to it.
 	RemovedAt time.Time `json:"removed_at,omitzero"`
 
@@ -131,6 +131,10 @@ type TrimFloor struct {
 	// duty that is not running, which no field inside the decision says.
 	At time.Time `json:"at"`
 	By string    `json:"by,omitempty"`
+
+	// Version is the store's version of the row as it was read, zero where there is
+	// none. Not on the wire.
+	Version uint64 `json:"-"`
 }
 
 // FloorRegister is the fleet's record of what its trim concluded.
@@ -143,16 +147,19 @@ type TrimFloor struct {
 // run-time retirement, and each tick replaces its domain's row wholesale, so
 // the register holds one row per domain a build has run.
 type FloorRegister interface {
-	// PutFloor writes one domain's floor, replacing it wholesale.
+	// PutFloor replaces one domain's floor wholesale, over the row read at f.Version
+	// alone, zero for none: false where it changed since.
 	//
-	// LAST WRITER WINS: the trim is a fleet singleton, so a compare-and-set
-	// would only make a lease handover fail on a value the new holder is
-	// about to recompute.
-	PutFloor(ctx context.Context, f TrimFloor) error
+	// NOT LAST WRITER WINS, though the trim is a fleet singleton: its lease can pass on
+	// while a tick runs, and while the next holder judges the terms anew, nobody can find
+	// out again what was removed ([TrimFloor.Removed]). That comes from the row before and
+	// from the log as the tick read it, so a row written late over one it never read would
+	// say of records that are gone that none was removed, and every later row would carry
+	// that on. A refused tick purges nothing, and the next reads the row that stands.
+	PutFloor(ctx context.Context, f TrimFloor) (written bool, err error)
 
-	// Floor reads ONE domain's row as the store's leader holds it: false where
-	// the trim never wrote one (an answer), an error where the store did not
-	// answer (unknown, never absent).
+	// Floor reads ONE domain's row as the store's leader holds it: false where the trim
+	// never wrote one, an error where the store did not answer (unknown, never absent).
 	//
 	// A KEY READ, AND THE REGISTER HAS NO OTHER: every reader names its
 	// domains, the write fence only AFTER its write's own read of its subject
@@ -161,7 +168,8 @@ type FloorRegister interface {
 	// past the API timeout and refused writes `floor_unknown`.
 	//
 	// A row that does not decode, or names another domain (comparing two logs'
-	// sequences), matches [ErrFloorUnreadable]; a silent store, [ErrUnavailable].
+	// sequences), matches [ErrFloorUnreadable], beside a row that holds its Version alone,
+	// for whoever writes it anew; a silent store, [ErrUnavailable].
 	Floor(ctx context.Context, domain string) (TrimFloor, bool, error)
 }
 
@@ -171,8 +179,8 @@ type FloorRegister interface {
 //
 // A FAULT OF THE ROW, NEVER OF THE STORE, with the opposite remedy: a store
 // that does not answer ([ErrUnavailable]) clears by itself, while such a row
-// clears only once somebody removes it, since the trim carries a floor
-// forward from the row it reads. A refusal names the two apart.
+// stays until the trim's next tick writes it anew. NEVER READ AS NO ROW, which
+// is a floor of zero to a write fence. A refusal names the two apart.
 var ErrFloorUnreadable = errors.New("coord: the trim floor row does not read as its domain's floor")
 
 // MaxTrimTerms bounds the terms a floor carries: internal/statelog evaluates

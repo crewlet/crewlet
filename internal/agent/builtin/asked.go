@@ -11,14 +11,11 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
-
-// maxAsked bounds each part of what a turn was asked, which every part of the turn carries: as much as
-// the longest chat message has (chatlet.MaxBody), and the first and the last of what is longer.
-const maxAsked = 32 << 10
 
 // Woke is what woke a turn, by who wrote it: Ours is the company's own words, and Others what somebody
 // else wrote or may have written.
@@ -33,12 +30,12 @@ type Woke struct{ Ours, Others string }
 // started it names nobody: what a colleague wrote stands in the book of emails alone, where
 // [sendEmail.orderIn] reads it.
 func AskedOf(turn *turnctx.Turn, woke Woke, heard prefetch.Heard, fire *types.FollowUpFire) types.TurnAsked {
-	kept := func(words string) string {
-		return textcut.Middle(redact.Secrets(strings.TrimSpace(words)), maxAsked, "")
+	held := func(words string) string {
+		return textcut.MiddleBy(redact.Secrets(strings.TrimSpace(words)), types.MaxTurnAsked, "", kept.Len)
 	}
 	switch {
 	case fire != nil:
-		asked := types.TurnAsked{Asked: fire.Asked, Planned: fire.SetAt, Note: kept(fire.Task)}
+		asked := types.TurnAsked{Asked: fire.Asked, Planned: fire.SetAt, Note: held(fire.Task)}
 		if asked.Order == "" && !turn.AsksNobody() {
 			asked.Order = orderOf(turn, turn.Requester, "it planned this itself, and what had been asked of it then is not known", "")
 		}
@@ -54,8 +51,8 @@ func AskedOf(turn *turnctx.Turn, woke Woke, heard prefetch.Heard, fire *types.Fo
 	if woke.Others != "" {
 		apart = maybeOthers
 	}
-	order := orderOf(turn, turn.Requester, kept(heard.Asker+"\n\n"+woke.Ours), apart)
-	return types.TurnAsked{Asked: types.Asked{Order: order, Proposed: kept(heard.Own)}, Others: kept(heard.Others + "\n\n" + woke.Others)}
+	order := orderOf(turn, turn.Requester, held(heard.Asker+"\n\n"+woke.Ours), apart)
+	return types.TurnAsked{Asked: types.Asked{Order: order, Proposed: held(heard.Own)}, Others: held(heard.Others + "\n\n" + woke.Others)}
 }
 
 // Said is what somebody wrote to a turn's run while that worked.

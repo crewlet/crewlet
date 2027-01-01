@@ -45,9 +45,22 @@ var claudeHomeEnv = slices.Concat(claudeLaunchEnv, []string{
 // yet, and the run starts without its tools (measured: 1 and 50).
 const claudeServersWaitLeast = 30_000
 
+// claudeServersWaitVar is Claude Code's one bound on every server's start.
+const claudeServersWaitVar = "MCP_TIMEOUT"
+
+// claudeServersWait is that bound for req's run: the longest start limit of its servers, never
+// under [claudeServersWaitLeast]; "" where none has one, or the entry's environment sets its own.
+func claudeServersWait(req sandbox.RunRequest) string {
+	limit := waitMillis(longestStart(req.MCPServers))
+	if _, set := req.Env[claudeServersWaitVar]; set || limit == 0 {
+		return ""
+	}
+	return strconv.FormatInt(max(limit, claudeServersWaitLeast), 10)
+}
+
 // claudeSettingsFile is a file of such settings: the home's, or one of the directory a run starts in. Of the
 // second Claude Code leaves some of the variables here unread, so refusing them there too costs nothing.
-var claudeSettingsFile = layeredFile{Refuses: claudeSettingRefused, Faults: claudeFaults}
+var claudeSettingsFile = layeredFile{Refuses: claudeSettingRefused, Faults: claudeFaults, MovesPoint: claudeMovesPoint}
 
 // claudeSettingRefused is why no run has e, a setting of the seat's ([layeredFile.Refuses]).
 func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.LeftOutReason, does string) {
@@ -69,7 +82,7 @@ func claudeSettingRefused(e executorkeep.Entry, in layeredIn) (why executorkeep.
 	if does = own.Takes(settings); does == "" {
 		does = claudesettings.Overrules(settings)
 	}
-	if agent, _ := claudesettings.MainAgent(settings); does == "" && agent != "" {
+	if agent, _ := claudesettings.MainAgent(settings); does == "" && agent != "" && in.files != nil {
 		does = claudeRunsAs(agent, in.at, in.files, own)
 	}
 	if does != "" {
@@ -93,7 +106,7 @@ func claudeDecides(name, value string, in layeredIn) string {
 		return "a place in the box it was written in"
 	case claudesettings.Named(held.Env, name):
 		return "which decides how the run signs in or reaches its model, or where its own files are"
-	case name == "MCP_TIMEOUT" && (err != nil || wait != 0 && wait < claudeServersWaitLeast): // 0 is none set
+	case name == claudeServersWaitVar && (err != nil || wait != 0 && wait < claudeServersWaitLeast): // 0 is none set
 		return "which may start the run before its own server is there"
 	}
 	for _, route := range held.Routes {
@@ -174,12 +187,15 @@ func (p Paths) claudeFaultsHome() string { return p.WorkDir() + "/claude-setting
 // in half a second to two and a half (measured, 2.1.358).
 const claudeFaultsWait = 20 * time.Second
 
-// claudeFaults is every setting of content that box's Claude Code can't read ([layeredFile.Faults]).
+// claudeFaults is every setting of seats that box's Claude Code can't read ([layeredFile.Faults]), whatever
+// the setup's part says.
 // ONE VALUE OF A WRONG TYPE COSTS THE WHOLE FILE, the setup's part too, and nothing says so to a run:
 // which values those are only its own release knows, and `claude doctor` tells, all at once. That runs
 // none of the file's hooks or helper commands, and with no way out ends as soon in every box
 // (measured, 2.1.358). In a home of its own, since it writes there.
-func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switches, content string) ([]string, error) {
+func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
+	_, seats []executorkeep.Entry) ([]string, error) {
+	content := executorkeep.ClaudeSettings.Join(seats)
 	q, home := shellword.Quote, paths.claudeFaultsHome()
 	room := clearLaunchFiles(paths.WorkDir(), home)
 	if err := execOK(ctx, box, room, "making room to ask Claude Code about the seat's settings"); err != nil {
@@ -188,11 +204,9 @@ func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switche
 	if err := box.WriteFile(ctx, home+"/settings.json", []byte(paths.laid(content))); err != nil {
 		return nil, fmt.Errorf("executor: writing the seat's settings to ask Claude Code about: %w", err)
 	}
-	const nowhere = "http://127.0.0.1:9"
 	ask := "PATH=" + q(paths.BinDir()) + `:"$PATH"; export PATH; ` + switches + "cd -- " + q(home) + " || exit 1\n" +
-		"HOME=" + q(home) + " CLAUDE_CONFIG_DIR=" + q(home) + " CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1" +
-		" HTTPS_PROXY=" + nowhere + " https_proxy=" + nowhere + " HTTP_PROXY=" + nowhere + " http_proxy=" + nowhere +
-		" NO_PROXY= no_proxy= TERM=dumb NO_COLOR=1 claude doctor < /dev/null; ce=$?; cd /; (" + room + "); exit $ce"
+		"HOME=" + q(home) + " CLAUDE_CONFIG_DIR=" + q(home) + " CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 " +
+		noWayOut + "TERM=dumb NO_COLOR=1 claude doctor < /dev/null; ce=$?; cd /; (" + room + "); exit $ce"
 	res, err := box.Exec(ctx, shellword.Login(ask), sandbox.ExecOptions{TimeoutSec: claudeFaultsWait.Seconds()})
 	said, ready := shellword.LoginSaid(res.Stdout)
 	switch {

@@ -14,8 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -228,9 +230,11 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 
 // A RUN'S OWN WEB TOOL MARKS ITS TAKE, ON EVERY HARNESS THAT KEEPS MEMORY: a stream holding a call
 // to one flags the take as having read words from outside, one holding none does not, and the
-// stream is the file that harness's own stdout goes to.
+// stream is the file that harness's own stdout goes to. WHERE THE STREAM LEAVES OUT A SUBAGENT'S
+// CALLS, the file that says any session made one flags it too.
 //
-// Mutations, each red: drop a row's WebMarks; read one harness's stream where another's lands.
+// Mutations, each red: drop a row's WebMarks; read one harness's stream where another's lands; ask
+// the stream alone.
 func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	t.Parallel()
 	for _, h := range Registered() {
@@ -249,6 +253,17 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 				if take, err := r.TakeMemory(t.Context(), box, nil, nil, true); err != nil || take.Launch == "" || take.Web != web {
 					t.Errorf("a run whose stream holds %s is flagged web %v (%v), want %v", line, take.Web, err, web)
 				}
+			}
+			if row.WebSeen == nil {
+				return
+			}
+			for file, text := range map[string]string{h.Output(PathsFor(box)).Stdout: "{}\n", row.WebSeen(PathsFor(box)): ""} {
+				if err := box.WriteFile(t.Context(), file, []byte(text)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if take, err := r.TakeMemory(t.Context(), box, nil, nil, true); err != nil || !take.Web {
+				t.Errorf("a run one of whose subagents read the web is flagged web %v (%v)", take.Web, err)
 			}
 		})
 	}
@@ -273,7 +288,7 @@ func webLines(row memoryStore) map[string]bool {
 func TestAWebMarkIsSpelledAsItsHarnessSpellsATool(t *testing.T) {
 	t.Parallel()
 	recorded := map[string]string{AntigravityCLIName: "agy", ClaudeCodeName: "claude", CodexName: "codex", GrokName: "grok",
-		HermesName: "hermes", MuseName: "muse", QwenCodeName: "qwen"}
+		HermesName: "hermes", MuseName: "muse", OpenCodeName: "opencode", QwenCodeName: "qwen"}
 	for _, h := range Registered() {
 		row, on := memoryOf(h.Name())
 		if !on {
@@ -375,6 +390,69 @@ func TestAMemoryListingReadsOnlyItsRowsScopes(t *testing.T) {
 	}
 	if strings.Contains(string(listing), "OUTSIDE-THE-SCOPE") {
 		t.Error("the listing copied a file outside every scope of its row")
+	}
+}
+
+// A RESTORED FILE IS AS OLD AS THE SEAT'S LAST WRITE OF IT, under every shell and touch a box
+// may have and in a box of any time zone: Claude Code and Qwen Code tell their model a note's
+// age by its file's time and warn of an old one, so files as new as each launch would have no
+// run ever warned. One whose time is not known stays as new as the launch, and so do all
+// where touch can't set one, which fails no launch.
+//
+// Mutations, each red: leave the times as written; read one in the box's own zone; leave out
+// the index's rest; give the harness's settings a time; fail the launch with the touch.
+func TestARestoredFileIsAsOldAsTheSeatsLastWriteOfIt(t *testing.T) {
+	t.Parallel()
+	broken := t.TempDir()
+	if err := programtest.WriteFile(broken+"/touch", []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const none = "touch that fails"
+	shells := append(boxShellsAndTools(t),
+		shellHere{name: "a box of another zone", argv: []string{"env", "TZ=XYZ-5:45", "sh"}},
+		shellHere{name: none, argv: []string{"env", "PATH=" + broken + ":" + os.Getenv("PATH"), "sh"}})
+	index := "# Notes\n"
+	for n := range executorkeep.ClaudeIndexLines {
+		index += fmt.Sprintf("- [Note %d](n%d.md) — what it says\n", n, n)
+	}
+	const script, settings, unknown = claudeFolder + "/skills/deploy/run.sh", claudeFolder + "/settings.json", cm + "new.md"
+	old, older := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC), time.Date(1999, 12, 31, 23, 59, 58, 0, time.UTC)
+	want := map[string]time.Time{cm + claudeMemoryIndex: old, cm + executorkeep.ClaudeIndexMore: old,
+		cm + "it's a note.md": older, script: older}
+	for _, sh := range shells {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			r, plain, _ := memoryBox(t)
+			box := underShellBox{homeBox: asHomeBox(plain), argv: sh.argv}
+			launchMemory(t, r, box, memoryOfFiles(
+				sandbox.HarnessMemoryFile{Path: cm + claudeMemoryIndex, Content: index, WrittenAt: old},
+				sandbox.HarnessMemoryFile{Path: cm + "it's a note.md", Content: "a\n", WrittenAt: older.In(time.FixedZone("", 3600))},
+				sandbox.HarnessMemoryFile{Path: script, Content: "#!/bin/sh\n", Executable: true, WrittenAt: older},
+				sandbox.HarnessMemoryFile{Path: settings, Content: `{"model":"opus"}`, WrittenAt: old},
+				sandbox.HarnessMemoryFile{Path: unknown, Content: "b\n"}), newBox.MemorySetup)
+
+			home := PathsFor(box).Home
+			for _, rel := range append(slices.Sorted(maps.Keys(want)), settings, unknown) {
+				info, err := os.Stat(filepath.Join(home, rel))
+				if err != nil {
+					t.Errorf("%s was not restored: %v", rel, err)
+					continue
+				}
+				if when, dated := want[rel]; dated && sh.name != none {
+					if !info.ModTime().Equal(when) {
+						t.Errorf("%s is of %v in the box, want the seat's last write of it, %v", rel, info.ModTime().UTC(), when)
+					}
+				} else if info.ModTime().Year() <= old.Year() {
+					t.Errorf("%s is of %v in the box, want it as new as the launch", rel, info.ModTime().UTC())
+				}
+				if rel == script && info.Mode().Perm() != 0o700 {
+					t.Errorf("the script is restored at %v, want it to run", info.Mode())
+				}
+			}
+			if got, _ := taken(t, r, box); len(got) != 0 {
+				t.Errorf("a take of a box no run changed hands back %v", keysOf(got))
+			}
+		})
 	}
 }
 

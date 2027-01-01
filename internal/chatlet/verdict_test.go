@@ -377,6 +377,51 @@ func TestARefusedPostWakesNobodyAndAnUndecidedOneWakesAsBefore(t *testing.T) {
 	}
 }
 
+// A VERDICT IS READ FROM THE ROWS THE FEED WAITED FOR: where a snapshot replaced them in between they are waited for
+// again, and over a second one there is no answer, so the wake is the record's.
+//
+// Mutation: read the verdict without asking whether the file is the same, and the second case waits once.
+func TestAVerdictIsReadFromTheRowsTheFeedWaitedFor(t *testing.T) {
+	t.Parallel()
+	r := newWriteRound(t, agents().withPeople("jane"))
+	room := r.room(person("jane"), "launch", "grace")
+	if _, err := r.store.Post(t.Context(), keyed(person("jane"), requested("k-1")), room.Channel.ID,
+		chatlet.NewMessage{Body: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	r.drain()
+	rec := r.feedRecord(r.consumed)
+	at := statelog.Position{Stream: rec.Stream, Generation: uint32(rec.Gen), Seq: rec.Position}
+	for swaps, answers := range []bool{true, true, false} {
+		applied := &replacing{chatWaiter: r.waiter, r: r, swaps: swaps}
+		v, ok, err := chatlet.NodeDecisions{Estate: r.db.Reader(), Applied: applied}.Decided(t.Context(), rec.ID, at)
+		if err != nil || ok != answers || applied.waits != min(swaps+1, 2) {
+			t.Errorf("over %d replaced files it answered %q, %v (%v) after %d waits, want an answer %v after %d",
+				swaps, v, ok, err, applied.waits, answers, min(swaps+1, 2))
+		}
+	}
+}
+
+// replacing is an applier under which the file is replaced as each of the first swaps waits ends.
+type replacing struct {
+	*chatWaiter
+	r            *writeRound
+	swaps, waits int
+}
+
+func (w *replacing) WaitReached(ctx context.Context, at statelog.Position) error {
+	err := w.chatWaiter.WaitReached(ctx, at)
+	if w.waits++; w.waits <= w.swaps {
+		if closed := w.r.node.CloseReplicated(); closed != nil {
+			w.r.t.Fatal(closed)
+		}
+		if _, opened := w.r.node.OpenReplicated(ctx, 1); opened != nil {
+			w.r.t.Fatal(opened)
+		}
+	}
+	return err
+}
+
 // behind is an applier at the start of the log.
 type behind struct{}
 

@@ -1,6 +1,8 @@
 package chatlet_test
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -307,9 +309,10 @@ func beforeATrim(w *fleetWorld, a, b *fleetNode) {
 }
 
 // WHERE THE FLOOR CAN'T BE READ nobody is sent to evict a node: that is refused until it can, and the log's first
-// record alone says nothing of it. Once it can, the way that is named is taken.
+// record alone says nothing of it. Once it can, the way that is named is taken. A DAMAGED ROW IS NO SUCH FLOOR: an eviction
+// goes past it, and the trim may be waiting for that one to write the row anew.
 //
-// Mutations: go by the log's first record alone; ask for another try where the trim's row is damaged, which stays so.
+// Mutations: go by the log's first record alone; ask for another try where the trim's row is damaged.
 func TestNobodyIsSentToEvictWhereTheFloorCantBeRead(t *testing.T) {
 	t.Parallel()
 	w := newFleetWorld(t, "a", "b")
@@ -323,13 +326,14 @@ func TestNobodyIsSentToEvictWhereTheFloorCantBeRead(t *testing.T) {
 	a.sync()
 	w.runs = map[string]bool{"a": true, "b": true}
 	for unread, next := range map[error]string{coord.ErrUnavailable: "write an eviction there. Ask again in a minute.",
-		coord.ErrFloorUnreadable: "is damaged and stays so until its key is removed"} {
+		coord.ErrFloorUnreadable: "retention evict"} {
 		w.floorUnread = unread
+		blind := errors.Is(unread, coord.ErrUnavailable)
 		for _, force := range []bool{false, true} {
 			err := a.reanchors(force)
-			if err == nil || !strings.Contains(err.Error(), "nothing says which node can still write an eviction") ||
-				!strings.Contains(err.Error(), next) || strings.Contains(err.Error(), "retention evict") {
-				w.fails("a says %v (force %v), want that nobody can tell who can evict, and %q", err, force, next)
+			if err == nil || !strings.Contains(err.Error(), next) || strings.Contains(err.Error(), "retention evict") == blind ||
+				strings.Contains(err.Error(), "nothing says which node can still write an eviction") != blind {
+				w.fails("a says %v (force %v), want %q, and that nobody can tell who can evict: %v", err, force, next, blind)
 			}
 		}
 	}
@@ -409,10 +413,11 @@ func TestAStoppedPeerIsPassedOnlyWhereNoEvictionCounts(t *testing.T) {
 
 // TWO NODES THAT RUN AND BOTH STOPPED ON THE LOG are told one way on, whichever is asked, with a flag or
 // without: neither has a snapshot to give, so none is promised. The one that holds more goes on, and nothing
-// it holds is lost.
+// it holds is lost. So too where no row says any more what its node had read, as out of a register that was lost: then
+// b, which opened a generation and has nothing of it, isn't taken to stand there, and where it stays away a goes on alone.
 //
 // Mutations: promise the snapshot of any peer that re-anchored; go on with the rows that reach less far; name an
-// eviction where the log takes none.
+// eviction where the log takes none; take the row of a node that runs for one from before the generation it opened.
 func TestTwoRunningNodesThatBothStoppedAreToldOneWay(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -452,10 +457,16 @@ func TestTwoRunningNodesThatBothStoppedAreToldOneWay(t *testing.T) {
 		"a backup of before a trim, whose opener lost its database": {says: `so stop "b", re-run here with the force flag`,
 			loses: beforeATrim},
 	} {
-		for _, first := range []string{"a", "b"} {
-			t.Run(name+", asked on "+first, func(t *testing.T) {
+		for _, first := range []string{"a", "b", "a, and b readmitted at once", "a; silent", "b; silent", "a; silent, and b is away"} {
+			first, silent, _ := strings.Cut(first, "; ")
+			first, _, hasty := strings.Cut(first, ", ")
+			if hasty && !strings.Contains(tc.says, "evict") {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, asked on %s, readmitted at once %v %s", name, first, hasty, silent), func(t *testing.T) {
 				t.Parallel()
 				w := newFleetWorld(t, "a", "b")
+				w.hasty = hasty
 				a, b := w.nodes[0], w.nodes[1]
 				for room := range 5 {
 					a.opensRoom(room + 1)
@@ -463,9 +474,29 @@ func TestTwoRunningNodesThatBothStoppedAreToldOneWay(t *testing.T) {
 				a.sync()
 				b.sync()
 				tc.loses(w, a, b)
+				if silent != "" {
+					for id, at := range w.register {
+						at.stood = coord.StoodIn{}
+						w.register[id] = at
+					}
+				}
 				a.sync()
-				w.runs = map[string]bool{"a": true, "b": true}
 				held := a.rooms()
+				if strings.Contains(silent, "away") {
+					w.onlyRuns("a")
+					said, _, done := a.goesOnAnyhow()
+					if !done && (strings.Contains(said, "`crewlet retention evict b -confirm b`") ||
+						strings.Contains(said, "evict it here (`crewlet retention evict <peer> -confirm <peer>`)")) {
+						a.takes("b", false)
+						said, _, done = a.goesOnAnyhow()
+					}
+					now := a.rooms() // with what the log adds
+					if lost := slices.DeleteFunc(held, func(room string) bool { return slices.Contains(now, room) }); !done || len(lost) > 0 {
+						w.fails("a goes on %v with %v, without %v of its own: %s", done, now, lost, said)
+					}
+					return
+				}
+				w.runs = map[string]bool{"a": true, "b": true}
 				for _, n := range w.nodes {
 					for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
 						_, err := n.reanchorsAs(flags[0], false, flags[1])
@@ -480,6 +511,9 @@ func TestTwoRunningNodesThatBothStoppedAreToldOneWay(t *testing.T) {
 				asked := map[string]*fleetNode{"a": a, "b": b}[first]
 				if err := w.goOnTogether(asked); err != nil {
 					w.fails("no way on is named: %v", err)
+				}
+				if hasty != (w.tooEarly > 0) {
+					w.fails("%d readmissions came too early, with an operator who is hasty: %v", w.tooEarly, hasty)
 				}
 				for _, n := range w.nodes {
 					for _, room := range held {

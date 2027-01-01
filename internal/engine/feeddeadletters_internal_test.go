@@ -474,8 +474,8 @@ type letterBox struct {
 	// or one kept beside them on another subject ([letterBox.keepElsewhere]).
 	last uint64
 	// fail is what every read answers, nil for none; lag is how many of the
-	// next listings answer one entry short, as a replica behind the leader
-	// does.
+	// next listings answer one entry short, as a leader that was replaced
+	// can for a moment.
 	fail error
 	lag  int
 	// marked, listed and frames are how many marks reads, listings and

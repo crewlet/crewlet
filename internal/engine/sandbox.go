@@ -1744,7 +1744,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// running and leaves the box for the next completion — and keeps its
 	// indicator on the same terms, off the ROW rather than off the intent.
 	if res.Suspended {
-		parked, parkErr := e.persistSuspension(ctx, r, in.Run.TurnID, tel, charge)
+		// ITS MESSAGES WERE SETTLED by the segment they started.
+		parked, _, parkErr := e.persistSuspension(ctx, r, in.Run.TurnID, tel, charge, nil)
 		if turn.Stopped(parkErr) {
 			// A PERSON STOPPED THE RUN IT RELAUNCHED, between the launch and
 			// the park: closed by the park it refused, as on the dispatch
@@ -1761,6 +1762,12 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 			res.Suspended = false
 			return fmt.Errorf("%w (a person stopped the run the resumed turn relaunched): %w",
 				sandbox.ErrResumeAbandoned, parkErr)
+		}
+		if errors.Is(parkErr, errTurnTooLong) {
+			// ITS RUN IS ENDED, and with it the turn, as a loss of that run.
+			working = false
+			res.Suspended = false
+			return fmt.Errorf("%w: %w", sandbox.ErrResumeAbandoned, parkErr)
 		}
 		working = stillWorking(parked, parkErr)
 	}
@@ -2281,9 +2288,8 @@ func (e *Engine) noteRunEnded(ctx context.Context, c *Company, run sandbox.Pendi
 				"recorded on none the entry signs in with now")
 		return false
 	}
-	if !agent.RunEnded(ctx, harness.RunEnd{Answer: ended.Text, Error: ended.Error,
-		Failed: !ended.Success, Event: ended.Event, Limits: ended.Limits, NoLimit: ended.NoLimitExit,
-		At: ended.At}) {
+	if !agent.RunEnded(ctx, harness.RunEnd{Error: ended.Error, Failed: !ended.Success, Event: ended.Event,
+		Limits: ended.Limits, NoLimit: ended.NoLimitExit, At: ended.At}) {
 		return false
 	}
 	log.InfoContext(ctx, "executor_run_spent_its_entry",
@@ -2417,41 +2423,43 @@ func resumeReply(run sandbox.PendingRun) (turn.Reply, error) {
 	return reply, nil
 }
 
-// persistSuspension writes a turn's parked state to its row, which OPENS the run
-// to the completion poll ([sandbox.StatusLaunching] is polled by nobody), and
-// reports whether the turn is coming back.
+// persistSuspension writes a turn's parked state to its row, which OPENS the run to the
+// completion poll ([sandbox.StatusLaunching] is polled by nobody), and reports whether the
+// turn is coming back. EVERY FAILURE FAILS THE RUN: a stateless row cannot be resumed.
 //
-// EVERY FAILURE FAILS THE RUN rather than dropping the suspension: a stateless
-// row cannot be resumed, and failing with the box in hand beats a launching row
-// holding it. THREE-VALUED, since [turn.Result] stays Suspended on every path:
-// (true, nil) the turn comes back, its park landed or kept for the store's next
-// answer ([sandbox.ParkOwed]); (false, nil) the run is settled; an error is a
-// person's stop, which ended the run and closed the turn.
-// The turn's written, uncharged and measured state and its ask ride along
-// (execstate.State.Written, Uncharged, SoFar, Ask, AskProvenance, Interactions).
+// resumable is false where the run is settled, and owed is a park the store has yet to
+// answer ([sandbox.ParkOwed]), of a turn that comes back. An error is a person's stop, which
+// closed the turn; [errTurnTooLong], which gives its messages up; or [seatpkg.ErrSeatMoved],
+// for the seat's next holder ([seatLeft]). What the turn did and was asked rides along
+// ([execstate.State]).
+//
+// settle settles the turn's messages once an owed park is answered, for what ended the turn,
+// nil where it comes back, until it answers nil itself. Nil where no message waits on it.
 func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID string,
-	tel turnTelemetry, charge segmentCharge,
-) (bool, error) {
+	tel turnTelemetry, charge segmentCharge, settle func(ctx context.Context, ended error) error,
+) (resumable, owed bool, _ error) {
 	rt := e.sandbox.Load()
 	if rt == nil {
 		// No store and no coordinator: nothing recorded the run, nothing
 		// polls it, and nothing will ever resume this turn.
-		return false, nil
+		return false, false, nil
 	}
 	suspension, ok := r.Suspended()
 	if !ok {
-		e.failSuspension(ctx, rt, turnID, tel.handle, "", "sandbox_suspension_missing",
+		_, err := e.failSuspension(ctx, rt, turnID, tel, charge, parkedJob{}, "sandbox_suspension_missing",
 			"the turn suspended but recorded no conversation", nil)
-		return false, nil
+		return false, false, err
 	}
+	job := parkedJob{launch: suspension.LaunchID, fence: suspension.Fence}
 	suspension.State.Written, suspension.State.WrittenMany = tel.written.Items()
 	for _, c := range tel.written.Changes() {
 		suspension.State.Committed = append(suspension.State.Committed, string(c))
 	}
 	suspension.State.Uncharged = charge.carry
 	suspension.State.SoFar = charge.soFar
-	suspension.State.Ask = tel.ask
-	suspension.State.AskProvenance = tel.askLabel
+	// Where an interaction has the words already they are not kept again.
+	suspension.State.Ask = tel.unspokenAsk()
+	suspension.State.AskProvenance = tel.unspokenAskLabel()
 	suspension.State.Interactions = tel.interactions
 	suspension.State.Asked = tel.asked
 	suspension.State.Deadline = tel.deadline
@@ -2463,16 +2471,22 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	blob, condensed, err := execstate.EncodeWithin(suspension.State, sandbox.ExecuteStateBytes)
 	switch {
 	case errors.Is(err, execstate.ErrTooLarge):
-		e.failSuspension(ctx, rt, turnID, tel.handle, suspension.LaunchID, "sandbox_suspension_too_large",
+		ours, left := e.failSuspension(ctx, rt, turnID, tel, charge, job, "sandbox_suspension_too_large",
 			"the parked turn state is past its share of the run's row: the turn's own context (its ask, its "+
 				"trigger's words, its turn-start context and how its conversation's earlier turns ended) is "+
 				"past it with every closed round folded into one count of calls per tool, which is the least "+
 				"a park keeps of them", err)
-		return false, nil
+		if !ours {
+			return false, false, left
+		}
+		// NOT WORKED: its run ends unheard, and every redelivery would end here again. So
+		// whoever wrote is told, once, and the turn ends as refused for good.
+		e.tellTurnsConversation(ctx, turnID, tel.workKey, tel.workSince, tel.convKey, tooLongNotice)
+		return false, false, fmt.Errorf("engine: %w: %w", errTurnTooLong, turn.ErrPermanent)
 	case err != nil:
-		e.failSuspension(ctx, rt, turnID, tel.handle, suspension.LaunchID, "sandbox_suspension_unserializable",
+		_, err = e.failSuspension(ctx, rt, turnID, tel, charge, job, "sandbox_suspension_unserializable",
 			"the parked turn state could not be serialized", err)
-		return false, nil
+		return false, false, err
 	case condensed.Any():
 		log.InfoContext(ctx, "sandbox_suspension_condensed", "turn_id", turnID, "seat", tel.handle,
 			"payloads_left_out", condensed.LeftOut, "texts_cut", condensed.Texts,
@@ -2483,6 +2497,29 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 				"row; every call keeps its tool, its identity or its tool's count, and its outcome, and a "+
 				"dropped round its calls by tool")
 	}
+	// THE RUN ONCE, the turn's messages until they are settled.
+	told, ended := false, error(nil)
+	late := func(trying context.Context, end sandbox.ParkEnd, cause error) error {
+		if !told {
+			told = true
+			// WHAT THE FRAME OWES IN ITS TURN'S PLACE is not the try's to cut short.
+			whole := context.WithoutCancel(trying)
+			_, ended = e.parked(whole, rt, turnID, job, tel, charge, end, cause)
+			if stop, stopped := stopOf(ended); stopped {
+				// THE FRAME IS GONE, whose dispatcher would have said who stopped it.
+				e.observe(whole, tel.stamp(turnStoppedEvent(tel.handle, tel.role, tel.agentID,
+					turnID, tel.workKey, tel.emailsHeld(), stop, tel.trace)))
+			}
+		}
+		if settle == nil {
+			return nil
+		}
+		if unsettled := settle(trying, ended); unsettled != nil {
+			return unsettled
+		}
+		e.handBackParked(rt, tel.handle, turnID)
+		return nil
+	}
 	// The iteration rides BESIDE the blob: the coordinator files each
 	// launch's own record under it and never decodes the state.
 	end, cause := rt.coordinator.Park(ctx, sandbox.Park{
@@ -2491,24 +2528,18 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 			Launch: suspension.LaunchID, Fence: suspension.Fence,
 			State: blob, Iteration: suspension.State.Round, At: charge.ended,
 		},
-		Late: func(ctx context.Context, end sandbox.ParkEnd, cause error) {
-			_, err := e.parked(ctx, rt, turnID, suspension.LaunchID, tel, charge, end, cause)
-			if stop, stopped := stopOf(err); stopped {
-				// THE FRAME IS GONE, whose dispatcher would have said who stopped it.
-				e.observe(ctx, tel.stamp(turnStoppedEvent(tel.handle, tel.role, tel.agentID,
-					turnID, tel.workKey, tel.emailsHeld(), stop, tel.trace)))
-			}
-		},
+		Late: late,
 	})
-	return e.parked(ctx, rt, turnID, suspension.LaunchID, tel, charge, end, cause)
+	resumable, parkErr := e.parked(ctx, rt, turnID, job, tel, charge, end, cause)
+	return resumable, end == sandbox.ParkOwed, parkErr
 }
 
 // parked settles what a turn's park came to ([sandbox.Coordinator.Park]), in the
 // parking frame or, for one the store answered later, after it. Its answer is
 // [Engine.persistSuspension]'s. A PARK STILL OWED is a turn coming back: its
-// executor works, and this node writes the park until the store takes it. launch is
-// the job the park names.
-func (e *Engine) parked(ctx context.Context, rt *sandboxRuntime, turnID, launch string, tel turnTelemetry,
+// executor works, and this node writes the park until the store takes it. job is
+// the one the park names.
+func (e *Engine) parked(ctx context.Context, rt *sandboxRuntime, turnID string, job parkedJob, tel turnTelemetry,
 	charge segmentCharge, end sandbox.ParkEnd, cause error,
 ) (bool, error) {
 	switch end {
@@ -2520,31 +2551,25 @@ func (e *Engine) parked(ctx context.Context, rt *sandboxRuntime, turnID, launch 
 		log.InfoContext(ctx, "sandbox_park_left_to_holder", "turn_id", turnID, "seat", tel.handle,
 			"detail", "the seat, or the turn's run, is another launch's by now, so the parked turn's "+
 				"run is its holder's to end")
-		return false, nil
-	case sandbox.ParkRefused:
-		e.failSuspension(ctx, rt, turnID, tel.handle, launch, "sandbox_suspension_unwritable",
-			"the parked turn state could not be written", cause)
-		return false, nil
-	case sandbox.ParkDeclined:
-		// THE RUN WAS ENDED UNDER ITS LAUNCH. Where a person's stop ended
-		// it, the turn is stopped, not a suspension that failed: the stop
-		// has already reclaimed the box and announced the run, and the turn
-		// is closed here, for whichever frame was parking it, from what
-		// this segment's charge left unpaid ([Engine.closeStoppedAtPark]) —
-		// see [Engine.stoppedAtPark].
-		if stop := e.stoppedAtPark(ctx, rt, turnID, tel.handle); stop != nil {
-			log.InfoContext(ctx, "sandbox_park_stopped", "turn_id", turnID, "seat", tel.handle,
-				"detail", "a person stopped the seat's running work between the run's launch "+
-					"and its park; the run is ended and its turn closed as stopped")
-			e.closeStoppedAtPark(ctx, tel, charge, stop)
+		if cause == nil {
+			return false, nil
+		}
+		// A COORDINATOR THAT STOPPED ON AN UNANSWERED WRITE leaves it to the next
+		// holder as well, which finds the run parked or launching.
+		if stop := e.closedByStop(ctx, rt, turnID, tel, charge); stop != nil {
 			return false, stop
 		}
-		// ANY OTHER ENDING decided under the launch is its own to finish, and
-		// a row gone or never recorded has nothing to settle: this suspension
-		// has nowhere to go.
-		e.failSuspension(ctx, rt, turnID, tel.handle, launch, "sandbox_suspension_not_launching",
+		return false, seatLeft(cause)
+	case sandbox.ParkRefused:
+		_, err := e.failSuspension(ctx, rt, turnID, tel, charge, job, "sandbox_suspension_unwritable",
+			"the parked turn state could not be written", cause)
+		return false, err
+	case sandbox.ParkDeclined:
+		// THE RUN WAS ENDED UNDER ITS LAUNCH, by a person's stop, by the seat's next
+		// holder, whose recovery ends every run still launching, or by this node.
+		_, err := e.failSuspension(ctx, rt, turnID, tel, charge, job, "sandbox_suspension_not_launching",
 			"the run was no longer launching when its conversation was written", nil)
-		return false, nil
+		return false, err
 	}
 	// RUNNING NOW, and counted from now where its turn caps it, not from the
 	// waiter's next pass ([sandbox.Waiter.Watch]).
@@ -2552,6 +2577,24 @@ func (e *Engine) parked(ctx context.Context, rt *sandboxRuntime, turnID, launch 
 		w.Watch(ctx, turnID)
 	}
 	return true, nil
+}
+
+// closedByStop closes a turn whose run a person stopped before it could park, and answers
+// that stop, nil where none explains it ([Engine.stoppedAtPark]). THE TURN IS STOPPED, not
+// a suspension that failed: the stop has already reclaimed the box and announced the run,
+// so the turn is closed here, for whichever frame was parking it, from what this segment's
+// charge left unpaid ([Engine.closeStoppedAtPark]).
+func (e *Engine) closedByStop(ctx context.Context, rt *sandboxRuntime, turnID string, tel turnTelemetry,
+	charge segmentCharge) error {
+	stop := e.stoppedAtPark(ctx, rt, turnID, tel.handle)
+	if stop == nil {
+		return nil
+	}
+	log.InfoContext(ctx, "sandbox_park_stopped", "turn_id", turnID, "seat", tel.handle,
+		"detail", "a person stopped the seat's running work between the run's launch "+
+			"and its park; the run is ended and its turn closed as stopped")
+	e.closeStoppedAtPark(ctx, tel, charge, stop)
+	return stop
 }
 
 // stoppedAtPark is the stop a person's pause made of a launch whose park was
@@ -2577,27 +2620,55 @@ func (e *Engine) stoppedAtPark(ctx context.Context, rt *sandboxRuntime, turnID, 
 	return nil
 }
 
+// errTurnTooLong is a turn whose own context is past what a run's record keeps of a
+// parked turn ([sandbox.ExecuteStateBytes]), its run ended before it could be resumed.
+var errTurnTooLong = errors.New("what the turn was asked is too long to keep while its run works")
+
+// seatLeft is a refused park whose run is the seat's next holder's to end, or was ended by
+// it, since this node no longer has the seat: nothing is said of the turn's messages here
+// and none is given up, and they go back for that holder ([Dispatcher.Dispatch]). A stop
+// decided on another node whose row is gone can't be told from that holder's own ending:
+// its messages may be worked once more after the pause, which somebody sees and can stop
+// again, where nobody sees a message that was lost.
+func seatLeft(cause error) error {
+	return fmt.Errorf("engine: the turn's run could not be parked: %w: %w", seatpkg.ErrSeatMoved, cause)
+}
+
+// parkedJob is the job a turn parks on, and the seat's lease it was launched under. The
+// zero value is a turn that recorded no conversation, and so names neither.
+type parkedJob struct {
+	launch string
+	fence  sandbox.Fence
+}
+
 // failSuspension settles a run whose suspension has nowhere to go, and says why, in
 // the one voice all the failure paths share. SETTLED, NOT MARKED: the job executes in
 // its box, and no recovery pass or poll reads a record that is not active, so one
 // merely marked failed left the box running with nothing to reclaim it. The
-// coordinator settles launch, the job the turn parks on, and only while it is still
-// launching and this node owns the seat ([sandbox.Coordinator.FailRun]). Empty is a
-// turn that recorded no conversation and so names no job.
-func (e *Engine) failSuspension(ctx context.Context, rt *sandboxRuntime, turnID, handle, launch, event, detail string,
-	cause error) {
+// coordinator settles job, and only while it is still launching and this node has the
+// seat it was launched under ([sandbox.Coordinator.FailRun]). ours is whether the turn
+// was still this frame's to end, false where somebody else ended the run or launched the
+// turn again; an error is a person's stop, or [seatLeft]'s, which is no failure.
+func (e *Engine) failSuspension(ctx context.Context, rt *sandboxRuntime, turnID string, tel turnTelemetry,
+	charge segmentCharge, job parkedJob, event, detail string, cause error) (ours bool, err error) {
+	if stop := e.closedByStop(ctx, rt, turnID, tel, charge); stop != nil {
+		return false, stop
+	}
+	ours, err = rt.coordinator.FailRun(ctx, tel.handle, turnID, job.launch, job.fence,
+		types.ExecutorFailureSuspensionUnrecorded, detail)
+	if err != nil {
+		log.InfoContext(ctx, "sandbox_park_left_to_holder", "turn_id", turnID, "seat", tel.handle,
+			"refused", event, "detail", detail+"; the seat is no longer this node's, so the run and the "+
+				"turn's messages are its next holder's")
+		return false, seatLeft(err)
+	}
 	args := []any{"turn_id", turnID,
 		"detail", detail + "; a run still launching cannot be resumed, so its box is reclaimed and the run ended"}
 	if cause != nil {
 		args = append(args, "error", cause)
 	}
 	log.ErrorContext(ctx, event, args...)
-	if err := rt.coordinator.FailRun(ctx, handle, turnID, launch,
-		types.ExecutorFailureSuspensionUnrecorded, detail); err != nil {
-		log.WarnContext(ctx, "sandbox_suspension_settle_failed", "turn_id", turnID, "error", err,
-			"detail", "the run's record could not be read and the seat is no longer this node's, so its "+
-				"box was not reclaimed here; the seat's next holder ends a run left launching")
-	}
+	return ours, nil
 }
 
 // launchHold is one executor launch's hand-off of its turn's code holds to the
@@ -2825,6 +2896,8 @@ func sandboxMCP(
 			// The company's cap on one call, held by the harness here as the
 			// engine's own child of the server holds it.
 			CallTimeout: cmp.Or(mcpTimeout(server.RequestTimeoutSeconds), mcp.DefaultRequestTimeout),
+			// And its cap on the server's start.
+			StartTimeout: cmp.Or(mcpTimeout(server.StartupTimeoutSeconds), mcp.DefaultStartupTimeout),
 		}
 		if server.Kind() == config.TransportHTTP {
 			box.Headers = values.values
@@ -3231,6 +3304,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// executor log how it ended, by whichever node finishes the run's
 		// ending: no frame of that turn is left to.
 		TurnLost: e.lostTurnEnding,
+		// AND WHAT STARTED EACH PARKED TURN is marked worked before the seat's
+		// inbox opens (parkwait.go).
+		WakesWorked: e.wakesWorked,
 		// EVERY LAUNCH'S HARNESS SESSION IS KEPT, and every turn's end
 		// recorded, through the ESTATE ROUTER's executor writes — a seat's
 		// box is wherever its seat runs, a seats-only node included, which
@@ -3277,6 +3353,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// seat under, so the seat's next holder can fence this node off
 		// the run. See [sandbox.CoordinatorOptions.Lease].
 		Lease: e.launchFence,
+		// AND WHETHER THAT LEASE CAN STILL BE PROVED, before a run that is over is
+		// taken for one this node ended.
+		Provable: e.seatProvable,
 		// AND WHERE A BOX'S HOST IS, which a seat's new holder waits for to keep the box.
 		BoxHost: e.boxHost,
 		// AND WITH THIS NODE, whose host a direct or container box is on:
@@ -4215,14 +4294,14 @@ func (e *Engine) prepareSeatSandbox(ctx context.Context, rt *sandboxRuntime,
 		return nil
 	}
 	// The subscription is attached BEFORE the recovery reads the seat's
-	// runs, so a completion published in the window between the two is held
-	// rather than dropped. A detached run outlives its node, so that window
-	// is not hypothetical. And INSIDE the recovery's gate, which the pass
-	// closes before it attaches: a delivery from here is refused its claim,
-	// and handed back, until the pass is done, so none is claimed and
-	// resumed while the pass reads the runs, which on a seat already held
-	// (an apply bringing the runtime up) this node's admission alone did not
-	// keep from happening (internal/sandbox's recoverygate.go).
+	// runs, so the pass hears a completion published while it works: it serves
+	// a run's box its calls again, and must not leave one open whose job is
+	// over (internal/sandbox's recoverygate.go). And INSIDE the recovery's
+	// gate, which the pass closes before it attaches: a delivery from here is
+	// refused its claim, and handed back, until the pass is done, so none is
+	// claimed and resumed while the pass reads the runs, which on a seat
+	// already held (an apply bringing the runtime up) this node's admission
+	// alone did not keep from happening.
 	handler := queue.Handler(func(ctx context.Context, ev *events.Event) queue.Result {
 		// A MEET'S START rides the control topic too, never held, and is the
 		// engine's to take: it starts a turn (meetstart.go).
@@ -4484,6 +4563,9 @@ func (e *Engine) releaseSeat(ctx context.Context, seat placement.Seat) {
 	rt.coordinator.LastParks(last, handle)
 	done()
 	rt.coordinator.ReleaseSeat(handle)
+	if e.dispatch != nil {
+		e.dispatch.settled.forgetSeat(handle)
+	}
 	// ONLY WHAT THIS NODE ATTACHED: a seat taken before the runtime came up,
 	// and handed on before its preparation reached it, has no consumer here
 	// to detach.
@@ -4895,7 +4977,7 @@ func (e *Engine) endingKnown(_ context.Context, run sandbox.PendingRun, ended sa
 	if !isHarness {
 		return false
 	}
-	_, classified := agent.EndedKind(harness.RunEnd{Answer: ended.Text, Error: ended.Error, Failed: !ended.Success,
+	_, classified := agent.EndedKind(harness.RunEnd{Error: ended.Error, Failed: !ended.Success,
 		Event: ended.Event, Limits: ended.Limits, NoLimit: ended.NoLimitExit, At: ended.At})
 	return classified
 }
@@ -4924,7 +5006,7 @@ func (e *Engine) signInReplaced(ctx context.Context, c *Company, in resumeInput)
 	if !isHarness {
 		return nil
 	}
-	kind, classified := agent.EndedKind(harness.RunEnd{Answer: in.Ended.Text, Error: in.Ended.Error,
+	kind, classified := agent.EndedKind(harness.RunEnd{Error: in.Ended.Error,
 		Failed: !in.Ended.Success, Event: in.Ended.Event, At: in.Ended.At})
 	if !classified || kind != llm.KindAuth {
 		return nil

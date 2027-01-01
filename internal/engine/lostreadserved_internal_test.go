@@ -34,7 +34,7 @@ import (
 )
 
 // together serves the broker's store as it lies to both nodes at once, so that one goes on while the other starts.
-func (n *lostRead) together(t *testing.T) {
+func (n *lostRead) together(t *testing.T) *externaltest.Server {
 	t.Helper()
 	dir := n.node.Stream.StoreDir
 	srv := externaltest.Start(t, queue.MaxPayloadBytes, func(o *server.Options) {
@@ -45,6 +45,7 @@ func (n *lostRead) together(t *testing.T) {
 		b.Stream.StoreDir, b.Stream.StoreMaxBytes = "", 0
 		b.Coordination.Type, b.Coordination.LeaseTTLSeconds = config.CoordinationEmbeddedKV, time.Hour.Seconds()
 	}
+	return srv
 }
 
 // bootPresent is [bootNodeWith] of a node that holds its presence and watches the others', as only a whole start does.
@@ -90,7 +91,8 @@ func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
 
 // keptEarlier has the stopped node have read domain's log up to the same record, but by than it did, in what it keeps
 // itself: its own database, whose word it returns, and its snapshots' manifests. The log lacks that record, so nothing
-// there says when it was written.
+// there says when it was written. A MANIFEST MOVES ALSO WHERE IT NAMES AN EARLIER RECORD: left as it was, it would be the
+// later of the two, and the node would ask by that.
 func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Duration) statelog.KnownRead {
 	t.Helper()
 	ctx, stream := t.Context(), domain.Stream().Name
@@ -103,14 +105,13 @@ func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 	if err != nil || own.Stood.Seq == 0 {
 		t.Fatalf("the node's own database says %+v of %s (%v)", own, stream, err)
 	}
-	read := own.Stood.StoredAt
-	own.Stood.StoredAt = read.Add(-by)
+	own.Stood.StoredAt = own.Stood.StoredAt.Add(-by)
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
 	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
-		if statelog.SameRecord(at.Holds.StoredAt, read) {
-			at.Holds.StoredAt = own.Stood.StoredAt
+		if !at.Holds.StoredAt.IsZero() {
+			at.Holds.StoredAt = at.Holds.StoredAt.Add(-by)
 		}
 	})
 	return own
@@ -327,7 +328,7 @@ func staysUnjudged(t *testing.T, b, a *Engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peers := standingPeers(shared.positions, name, a.id, stats.CreatedAt.UTC(), runs, nil)
+	peers := standingPeers(shared.positions, name, a.id, stats.CreatedAt.UTC(), runs, nil, nil)
 	if i := slices.IndexFunc(peers, func(p statelog.PeerStanding) bool { return p.Node == s.nodeID }); i < 0 || !peers[i].Runs ||
 		peers[i].Asks || peers[i].AsksNothing {
 		t.Errorf("the other node weighs %+v, want this one running, and nothing said of a question", peers)
@@ -1150,6 +1151,9 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 			}
 		}
 	}
+	// WITH NO BEAT MEANWHILE: one that read the row "in a later one" would believe it and stop the tracker there, as it
+	// should, and what was read in the generation before would be named to nobody.
+	letGo := holdHeartbeat(t, s)
 	for name, c := range map[string]struct {
 		created    time.Time
 		generation uint32
@@ -1181,6 +1185,11 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 			t.Errorf("what it had read %s, by a row gone bad since: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
 		}
 	}
+	// Its row says nothing of any log to the beats from here on.
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-gone"}); err != nil {
+		t.Fatal(err)
+	}
+	letGo()
 	// THE OTHER NODE RUNS ON ITS ROWS FROM BEFORE, which hold what no log does.
 	b, _ := bootPresent(t, &n.node, n.cfg)
 	bs := b.core.Load().log
@@ -2023,11 +2032,11 @@ func TestANodeFromBeforeTheRestoreStopsTheWritesUntilItsRowsAreMovedAside(t *tes
 }
 
 // offersItsRows waits until e has a snapshot of the rows it stands on now, so that a node that starts takes them then,
-// before it says anything of its own.
+// before it says anything of its own. Longer than the longest pause between two tries, which one may have just begun.
 func offersItsRows(t *testing.T, e *Engine) {
 	t.Helper()
 	s, want := e.core.Load().log, generations(e)
-	waitUntil(t, 30*time.Second, "a snapshot of the rows the node stands on", func() bool {
+	waitUntil(t, snapshotSkipRetry+30*time.Second, "a snapshot of the rows the node stands on", func() bool {
 		m, ok := newestSnapshot(s.snapshotDir)
 		for _, running := range s.running() {
 			ok = ok && (!running.domain.ClaimsIdentity() ||
@@ -2116,7 +2125,7 @@ func TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo(t *testing.T) {
 		rows := []coord.NodePositions{{NodeID: "node-b", StoredAt: c.took, Domains: map[string]coord.DomainPosition{
 			"tracker": {Seq: 5, StreamCreatedAt: now, CheckpointStoredAt: now, Asks: c.asks}}}}
 		peers := standingPeers(rows, "tracker", "node-a", now,
-			func(row coord.NodePositions) bool { return runsNow(row, at, c.live) }, nil)
+			func(row coord.NodePositions) bool { return runsNow(row, at, c.live) }, nil, nil)
 		asks := c.asks != nil && *c.asks
 		if len(peers) != 1 || peers[0].Runs != c.runs || peers[0].AsksNothing != c.asksNo || peers[0].Asks != asks {
 			t.Errorf("%s: %+v, want runs %v, asks %v and asks nothing %v", name, peers, c.runs, asks, c.asksNo)
@@ -2125,7 +2134,7 @@ func TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo(t *testing.T) {
 	for _, diverged := range []bool{false, true} {
 		rows := []coord.NodePositions{{NodeID: "node-b", Domains: map[string]coord.DomainPosition{
 			"tracker": {StreamCreatedAt: now, LogDiverged: diverged}}}}
-		peers := standingPeers(rows, "tracker", "node-a", now, func(coord.NodePositions) bool { return false }, nil)
+		peers := standingPeers(rows, "tracker", "node-a", now, func(coord.NodePositions) bool { return false }, nil, nil)
 		if len(peers) != 1 || peers[0].Diverged != diverged {
 			t.Errorf("a row that says the log diverged (%v) is weighed as %+v", diverged, peers)
 		}
@@ -2226,16 +2235,21 @@ func TestAManifestSaysHowFarItsRowsHoldTheLog(t *testing.T) {
 // TWO NODES THAT BOTH ASK, each of which could evict the other: A NODE THAT RUNS is refused as a healthy node refuses it, and
 // forced, the first eviction on the log decides. The other's applies nowhere, its answer says so, and it opens no
 // generation: it takes the rows of the one that went on, once it is told of its eviction, as one does that was only cut off.
-// Those are of a newer generation, which ends its question though its eviction doesn't answer it.
+// Those are of a newer generation, which ends its question though its eviction doesn't answer it. IT GETS THEM HOWEVER LATE IT
+// COMES BACK: once its eviction has taken effect the fleet counts it no more, and the one that went on, alone since, takes a
+// snapshot for it all the same. Its own loop has to take that one: a snapshot that the test took itself, or a number of
+// recipients given to it, would hide that nobody is there to take one for.
 //
-// Mutations: evict one that runs without being told to; answer the second eviction by its append alone; let the evicted
-// node re-anchor; ask it again about what the eviction gave up; ask on over rows of a newer generation.
+// Mutations: take a snapshot only for whom the fleet counts; evict one that runs without being told to; answer the second
+// eviction by its append alone; let the evicted node re-anchor; ask it again about what the eviction gave up; ask on over rows
+// of a newer generation.
 func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ cutOff, later bool }{
+	for name, tc := range map[string]struct{ cutOff, later, aged bool }{
 		"both run":       {},
 		"one is cut off": {cutOff: true},
-		"both run, and one reads on after its eviction": {later: true},
+		"one is cut off, and comes back once its eviction has taken effect": {cutOff: true, aged: true},
+		"both run, and one reads on after its eviction":                     {later: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2304,6 +2318,16 @@ func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 			if res, err := evicts(a, "node-a", false); err != nil || !res.Complete() {
 				t.Fatalf("the eviction of who is gone = %+v (%v), want every log to hold it", res, err)
 			}
+			if tc.aged {
+				waitUntil(t, 20*time.Second, "every log's rows to hold both evictions", func() bool {
+					return len(unevictedOn(t, a, other.Node.ID)) == 0 && len(unevictedOn(t, a, "node-a")) == 0
+				})
+				agesEvictions(t, a, statelog.EvictionFenceWindow+time.Minute)
+				waitUntil(t, 20*time.Second, "the first one to have nobody to take a snapshot for", func() bool {
+					others, err := a.recipients(t.Context(), a.core.Load().log)
+					return err == nil && others == 0
+				})
+			}
 			for _, running := range a.core.Load().log.running() {
 				if running.runner.LostRead() == nil {
 					continue
@@ -2314,12 +2338,12 @@ func TestOfTwoNodesThatAskTheFirstEvictionDecides(t *testing.T) {
 			}
 			servesEveryLog(t, "the first one", a)
 			writesIdentity(t, a, "written-on")
-			offersItsRows(t, a)
 			stood := generations(a)
 			if tc.cutOff {
 				b, _ = bootPresent(t, &other, n.cfg)
 				quietRetention(t, b)
 			}
+			offersItsRows(t, a) // with the other one running, since for a node alone none is taken
 			takesTheRowsOf(t, b, a)
 			asksNothing(t, b)
 			publishAll(t, []*Engine{b}) // a readmission goes by where its row stands

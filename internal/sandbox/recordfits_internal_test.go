@@ -9,12 +9,38 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/queuetest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
 )
+
+// A RUN'S FAILURE FITS ITS SEAT'S MAILBOX, whatever is in it: the seat's node reads
+// there that the run is over, and hears of one refused only as it next asks the store.
+//
+// Mutation: raise MaxRunTextBytes to 512 KiB.
+func TestARunsFailureFitsItsSeatsMailbox(t *testing.T) {
+	t.Parallel()
+	failed := fitResult(Result{Error: strings.Repeat(strings.Repeat("<", 127)+"\n", 8<<10)}) // whole lines are kept
+	wire, err := json.Marshal(events.New(types.ExecutorFailed{
+		Agent: uuid.NewString(), TurnID: uuid.NewString(), Detail: failed.Error + replyReturnedDetail + refusedReturnedDetail,
+	}, events.TraceContext{}))
+	if err != nil {
+		t.Fatalf("encode the failure: %v", err)
+	}
+	if len(failed.Error) < MaxRunTextBytes-1<<10 {
+		t.Fatalf("premise: the failure has %d bytes, want nearly the %d one may have", len(failed.Error), MaxRunTextBytes)
+	}
+	if err := queue.EventFits(topics.AgentControl(uuid.New()), wire); err != nil {
+		t.Error(err)
+	}
+}
 
 // A REF IS REDACTED BEFORE ANYTHING READS IT. It is whatever word a report
 // put on its `Delivered:` line, and a box holds the seat's credentials — so
@@ -295,10 +321,7 @@ func TestTheWholeRecordFitsTheQueuesCeiling(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Room left for the envelope the payload rides in.
-		if len(raw) > queue.MaxPayloadBytes-(64<<10) {
-			t.Errorf("%s: the record is %d bytes, against the queue's %d", name, len(raw), queue.MaxPayloadBytes)
-		}
+		queuetest.RequireCarried(t, name+"'s record", events.New(rec, events.TraceContext{}))
 		if len(raw) < 3<<20 {
 			t.Errorf("%s: the record is only %d bytes, so the case is not at the bounds it claims", name, len(raw))
 		}

@@ -29,7 +29,7 @@ func rowsAt(t *testing.T, db store.ReplicatedHandle, stream string, created time
 
 // WHAT A NODE HAD READ IS LOST WHERE NEITHER ITS ROWS NOR THE LOG HOLD THAT RECORD, by the record and never by its
 // number, and by whichever witness reaches furthest. A witness that can't be read asks over empty rows alone, and not
-// beside the node's own word; asked, it stays asked though the rows fill up.
+// beside the node's own word; asked, it stays asked though the rows fill up, unless no leader held it against a log.
 func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 	t.Parallel()
 	live, gone, bad := atHour(0), atHour(0).Add(-time.Hour), errors.New("cut short")
@@ -39,7 +39,9 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 	}
 	says := func(by ReadWitness, s coord.StoodIn) KnownRead { return KnownRead{By: by, Stood: s} }
 	asks := func(s coord.StoodIn) []KnownRead { return []KnownRead{{By: WitnessNode, Stood: s, Asked: true}} }
-	ofRow := KnownRead{By: WitnessNode, Unread: bad, UnreadOf: WitnessRegister}
+	ofRow := KnownRead{By: WitnessNode, Unread: bad, UnreadOf: WitnessRegister, UnreadOn: live}
+	ofFile := KnownRead{By: WitnessNode, Unread: bad, UnreadOn: live}
+	unheard := KnownRead{By: WitnessNode, Unread: bad, UnreadOf: WitnessRegister} // by a start that heard no leader
 	other := stood(0, 9, 9)
 	other.StreamCreatedAt = gone
 	type rows struct {
@@ -56,49 +58,52 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 		unread bool
 		names  int // the record its rows name beside the one they end with, 0 for none
 	}{
-		"nobody knows anything":                  {},
-		"the log holds it":                       {known: []KnownRead{says(WitnessNode, stood(0, 6, 6))}},
-		"a trim took it":                         {known: []KnownRead{says(WitnessNode, stood(0, 2, 2))}},
-		"past the log's end":                     {known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}, by: WitnessNode},
-		"another record is there":                {known: []KnownRead{says(WitnessNode, stood(0, 6, 7))}, by: WitnessNode},
-		"of a log that was deleted":              {known: []KnownRead{says(WitnessRegister, other)}, by: WitnessRegister},
-		"the rows hold it":                       {rows: &rows{live, 0, 9, 9}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}},
-		"the rows are before it":                 {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}, by: WitnessNode},
-		"they are, by a record stored since":     {rows: &rows{live, 0, 2, 10}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}, by: WitnessNode},
-		"the rows went on past where it was":     {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 5, 4))}, by: WitnessNode},
-		"the rows were re-anchored past it":      {rows: &rows{live, 1, 3, 3}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}},
-		"the snapshot reaches furthest":          {known: []KnownRead{says(WitnessNode, stood(0, 6, 6)), says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
-		"a snapshot can't be read":               {known: []KnownRead{{By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
-		"it can't, over rows":                    {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessSnapshot, Unread: bad}}},
-		"it can't, beside the node's own word":   {known: []KnownRead{says(WitnessNode, stood(0, 6, 6)), {By: WitnessSnapshot, Unread: bad}}},
-		"it can't, and the register reads less":  {known: []KnownRead{says(WitnessRegister, stood(0, 6, 6)), {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
-		"rows at a barrier past it":              {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 4, 4)), says(WitnessSnapshot, stood(0, 3, 3))}},
-		"they are, and a trim took it":           {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 2, 2))}},
-		"at the log's end after such a trim":     {rows: &rows{live, 0, 2, 2}, known: []KnownRead{says(WitnessNode, stood(0, 1, 1))}},
-		"no rows after such a trim":              {known: []KnownRead{says(WitnessNode, stood(0, 1, 1)), says(WitnessSnapshot, stood(0, 2, 2))}},
-		"a record past the trim is gone":         {rows: &rows{live, 0, 2, 2}, known: []KnownRead{says(WitnessNode, stood(0, 7, 7))}, by: WitnessNode},
-		"asked, and the rows filled up":          {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
-		"asked, and the snapshot went away":      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}}, by: WitnessSnapshot, unread: true},
-		"asked, and it is read, on the log":      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, says(WitnessSnapshot, stood(0, 5, 5))}},
-		"asked, and it is read, past the log":    {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
-		"its row can't be read":                  {known: []KnownRead{{By: WitnessRegister, Unread: bad}}, by: WitnessRegister, unread: true},
-		"nor can a snapshot":                     {known: []KnownRead{{By: WitnessRegister, Unread: bad}, {By: WitnessSnapshot, Unread: bad}}, by: WitnessRegister, unread: true},
-		"asked over its row, and rows filled up": {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow}, by: WitnessRegister, unread: true},
-		"it did, and a snapshot is read":         {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, says(WitnessRegister, stood(0, 6, 6)), says(WitnessSnapshot, stood(0, 5, 5))}, by: WitnessRegister, unread: true},
-		"it did, and a snapshot can't be read":   {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, {By: WitnessSnapshot, Unread: bad}}, by: WitnessRegister, unread: true},
-		"it did, and a snapshot reaches further": {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
-		"one snapshot is read and another can't": {known: []KnownRead{says(WitnessSnapshot, stood(0, 5, 5)), {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
-		"asked, and a trim passed it":            {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 2)), by: WitnessNode},
-		"it did, and no rows are left":           {known: asks(stood(0, 2, 2)), by: WitnessNode},
-		"it did, and the rows end before it":     {rows: &rows{live, 0, 1, 1}, known: asks(stood(0, 2, 2)), by: WitnessNode},
-		"it did, and the rows name it":           {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 2)), names: 2},
-		"it did, and they name another there":    {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 1)), names: 2, by: WitnessNode},
-		"it did, and they were re-anchored":      {rows: &rows{live, 1, 6, 6}, known: asks(stood(0, 2, 2))},
-		"asked, and the log holds it again":      {rows: &rows{live, 0, 4, 4}, known: asks(stood(0, 5, 5))},
-		"asked, over rows past the log's end":    {rows: &rows{live, 0, 9, 9}, known: asks(stood(0, 7, 7)), by: WitnessNode},
-		"asked about a log that was deleted":     {rows: &rows{gone, 0, 9, 10}, known: asks(other), by: WitnessNode},
-		"the rows went on, on a deleted log":     {rows: &rows{gone, 0, 10, 10}, known: []KnownRead{says(WitnessNode, other)}},
-		"they did, and past the log's end":       {rows: &rows{live, 0, 9, 9}, known: []KnownRead{says(WitnessNode, stood(0, 7, 7))}},
+		"nobody knows anything":                    {},
+		"the log holds it":                         {known: []KnownRead{says(WitnessNode, stood(0, 6, 6))}},
+		"a trim took it":                           {known: []KnownRead{says(WitnessNode, stood(0, 2, 2))}},
+		"past the log's end":                       {known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}, by: WitnessNode},
+		"another record is there":                  {known: []KnownRead{says(WitnessNode, stood(0, 6, 7))}, by: WitnessNode},
+		"of a log that was deleted":                {known: []KnownRead{says(WitnessRegister, other)}, by: WitnessRegister},
+		"the rows hold it":                         {rows: &rows{live, 0, 9, 9}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}},
+		"the rows are before it":                   {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}, by: WitnessNode},
+		"they are, by a record stored since":       {rows: &rows{live, 0, 2, 10}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}, by: WitnessNode},
+		"the rows went on past where it was":       {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 5, 4))}, by: WitnessNode},
+		"the rows were re-anchored past it":        {rows: &rows{live, 1, 3, 3}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}},
+		"the snapshot reaches furthest":            {known: []KnownRead{says(WitnessNode, stood(0, 6, 6)), says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
+		"a snapshot can't be read":                 {known: []KnownRead{{By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
+		"it can't, over rows":                      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessSnapshot, Unread: bad}}},
+		"it can't, beside the node's own word":     {known: []KnownRead{says(WitnessNode, stood(0, 6, 6)), {By: WitnessSnapshot, Unread: bad}}},
+		"it can't, and the register reads less":    {known: []KnownRead{says(WitnessRegister, stood(0, 6, 6)), {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
+		"rows at a barrier past it":                {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 4, 4)), says(WitnessSnapshot, stood(0, 3, 3))}},
+		"they are, and a trim took it":             {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 2, 2))}},
+		"at the log's end after such a trim":       {rows: &rows{live, 0, 2, 2}, known: []KnownRead{says(WitnessNode, stood(0, 1, 1))}},
+		"no rows after such a trim":                {known: []KnownRead{says(WitnessNode, stood(0, 1, 1)), says(WitnessSnapshot, stood(0, 2, 2))}},
+		"a record past the trim is gone":           {rows: &rows{live, 0, 2, 2}, known: []KnownRead{says(WitnessNode, stood(0, 7, 7))}, by: WitnessNode},
+		"asked, and the rows filled up":            {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofFile, {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
+		"asked, and the snapshot went away":        {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofFile}, by: WitnessSnapshot, unread: true},
+		"asked, and it is read, on the log":        {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofFile, says(WitnessSnapshot, stood(0, 5, 5))}},
+		"asked, and it is read, past the log":      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofFile, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
+		"its row can't be read":                    {known: []KnownRead{{By: WitnessRegister, Unread: bad}}, by: WitnessRegister, unread: true},
+		"nor can a snapshot":                       {known: []KnownRead{{By: WitnessRegister, Unread: bad}, {By: WitnessSnapshot, Unread: bad}}, by: WitnessRegister, unread: true},
+		"asked over its row, and rows filled up":   {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow}, by: WitnessRegister, unread: true},
+		"asked unheard, over no rows":              {known: []KnownRead{unheard}, by: WitnessRegister, unread: true},
+		"asked unheard, and over a peer's rows":    {rows: &rows{live, 0, 6, 6}, known: []KnownRead{unheard, {By: WitnessSnapshot, Unread: bad}}},
+		"asked unheard, and its row reads further": {rows: &rows{live, 0, 6, 6}, known: []KnownRead{unheard, says(WitnessRegister, stood(0, 9, 9))}, by: WitnessRegister},
+		"it did, and a snapshot is read":           {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, says(WitnessRegister, stood(0, 6, 6)), says(WitnessSnapshot, stood(0, 5, 5))}, by: WitnessRegister, unread: true},
+		"it did, and a snapshot can't be read":     {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, {By: WitnessSnapshot, Unread: bad}}, by: WitnessRegister, unread: true},
+		"it did, and a snapshot reaches further":   {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
+		"one snapshot is read and another can't":   {known: []KnownRead{says(WitnessSnapshot, stood(0, 5, 5)), {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
+		"asked, and a trim passed it":              {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 2)), by: WitnessNode},
+		"it did, and no rows are left":             {known: asks(stood(0, 2, 2)), by: WitnessNode},
+		"it did, and the rows end before it":       {rows: &rows{live, 0, 1, 1}, known: asks(stood(0, 2, 2)), by: WitnessNode},
+		"it did, and the rows name it":             {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 2)), names: 2},
+		"it did, and they name another there":      {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 1)), names: 2, by: WitnessNode},
+		"it did, and they were re-anchored":        {rows: &rows{live, 1, 6, 6}, known: asks(stood(0, 2, 2))},
+		"asked, and the log holds it again":        {rows: &rows{live, 0, 4, 4}, known: asks(stood(0, 5, 5))},
+		"asked, over rows past the log's end":      {rows: &rows{live, 0, 9, 9}, known: asks(stood(0, 7, 7)), by: WitnessNode},
+		"asked about a log that was deleted":       {rows: &rows{gone, 0, 9, 10}, known: asks(other), by: WitnessNode},
+		"the rows went on, on a deleted log":       {rows: &rows{gone, 0, 10, 10}, known: []KnownRead{says(WitnessNode, other)}},
+		"they did, and past the log's end":         {rows: &rows{live, 0, 9, 9}, known: []KnownRead{says(WitnessNode, stood(0, 7, 7))}},
 	} {
 		if c.rows != nil {
 			rowsAt(t, estate, name, c.rows.created, c.rows.gen, c.rows.seq, atHour(c.rows.stored))
@@ -134,6 +139,16 @@ func TestAnEmptyLogIsNeverAskedAbout(t *testing.T) {
 	bad := KnownRead{By: WitnessSnapshot, Unread: errors.New("cut short")}
 	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, bad); err != nil || lost != nil {
 		t.Fatalf("of a log with no record it asks %+v (%v)", lost, err)
+	}
+	// NOR IF THE NODE ASKED ALREADY: a start that heard no leader can't tell that nobody wrote to it.
+	asked := KnownRead{By: WitnessNode, Unread: bad.Unread, UnreadOf: WitnessRegister}
+	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, asked); err != nil || lost != nil {
+		t.Fatalf("of a log with no record it goes on asking %+v (%v)", lost, err)
+	}
+	// IT DOES WHERE A LEADER HELD THE QUESTION AGAINST A LOG with records, which was deleted since: nobody decided.
+	asked.UnreadOn = atHour(-1)
+	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, asked); err != nil || lost == nil || lost.By != WitnessRegister {
+		t.Fatalf("of a log that was built anew while it asked, it asks %+v (%v)", lost, err)
 	}
 	// ONE THAT THIS NODE READ and that is empty now lost all of it.
 	stood := KnownRead{By: WitnessNode, Stood: coord.StoodIn{StreamCreatedAt: atHour(-1), Seq: 3, StoredAt: atHour(3)}}
@@ -176,18 +191,22 @@ func TestANodesOwnWordIsReadBack(t *testing.T) {
 	node, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	ctx, stood := t.Context(), coord.StoodIn{StreamCreatedAt: atHour(0), Generation: 2, Seq: 7, StoredAt: atHour(7)}
 	unread := KnownRead{Unread: errors.New("cut short"), UnreadOf: WitnessRegister}
-	if err := errors.Join(WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": unread, "THIRD": unread}),
+	onALog := unread
+	onALog.UnreadOn = atHour(3)
+	if err := errors.Join(WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": unread, "THIRD": onALog, "FOURTH": unread}),
 		WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": {Stood: stood}, "SECOND": {Stood: stood, Asked: true}})); err != nil {
 		t.Fatal(err)
 	}
 	known, err := ReadTo(ctx, node)
-	if err != nil || len(known) != 3 || known["FIRST"].Unread != nil || !SameStood(known["FIRST"].Stood, stood) ||
+	if err != nil || len(known) != 4 || known["FIRST"].Unread != nil || !SameStood(known["FIRST"].Stood, stood) ||
 		known["FIRST"].Asked || !known["SECOND"].Asked || !SameStood(known["SECOND"].Stood, stood) ||
 		known["THIRD"].Unread == nil || known["THIRD"].Unread.Error() != "cut short" ||
-		known["THIRD"].UnreadOf != WitnessRegister || known["FIRST"].UnreadOf != "" {
+		known["THIRD"].UnreadOf != WitnessRegister || known["FIRST"].UnreadOf != "" ||
+		!known["THIRD"].UnreadOn.Equal(atHour(3)) || known["FOURTH"].Unread == nil || !known["FOURTH"].UnreadOn.IsZero() {
 		t.Fatalf("it reads back %+v (%v)", known, err)
 	}
-	if err = errors.Join(ForgetUnread(ctx, node, "SECOND"), ForgetUnread(ctx, node, "THIRD")); err != nil {
+	if err = errors.Join(ForgetUnread(ctx, node, "SECOND"), ForgetUnread(ctx, node, "THIRD"),
+		ForgetUnread(ctx, node, "FOURTH")); err != nil {
 		t.Fatal(err)
 	}
 	if known, err = ReadTo(ctx, node); err != nil || len(known) != 2 || !SameStood(known["SECOND"].Stood, stood) {

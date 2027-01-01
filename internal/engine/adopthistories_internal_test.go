@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -172,7 +173,7 @@ func TestANodeStartsBesideTheFloorOfAnEvictedPeer(t *testing.T) {
 	// Its own trim publishes this log's floor at its start, over the one below.
 	quietRetention(t, e)
 	running, before := e.core.Load().log.Domain(worklet.Domain{}.Name()), trackerStands(e)
-	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{
 		Domain: running.domain.Name(), Generation: before.Generation + 1, TrimTo: 1, Floor: 1,
 		RemovedFrom: running.runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-gone",
 	}); err != nil {

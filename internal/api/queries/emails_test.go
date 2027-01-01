@@ -66,15 +66,20 @@ func emailReaders(t *testing.T) map[string]struct {
 // ONLY THE PEOPLE WHO LEAD AN AGENT AND ADMINISTRATORS READ ITS EMAIL, whether as a list, as one
 // email or through the refusal somebody names. No agent does, its own included: what the checks
 // refused or held is in there. Nor does Ask Crewlet, whoever it works for. A list of everybody's
-// is an administrator's.
+// is an administrator's. Whoever leads one agent hears of another's email what they hear of one that
+// was erased and of one that never was: it is not there.
 //
 // Mutation: decide a list without an agent on the caller's own record, or one email before its
-// agent is known.
+// agent is known; tell a lead that they may not read an email, or whose it is.
 func TestOnlyLeadsAndAdminsReadAnAgentsEmail(t *testing.T) {
 	t.Parallel()
 	shelf := booktest.NewShelf(t)
 	mayas := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
 	bens := shelf.Bring(booktest.Letter{From: tom, To: []string{"ben"}, Subject: "A bill", Text: "It is wrong."})
+	erased := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "A mistake", Text: "Forget it."})
+	if n, err := shelf.Delete(t.Context(), email.Filter{ID: erased.ID}); err != nil || n != 1 {
+		t.Fatalf("premise: %d emails were erased: %v", n, err)
+	}
 	r := registryOver(t, emailSources(shelf))
 	for name, who := range emailReaders(t) {
 		for what, tc := range map[string]struct {
@@ -92,22 +97,27 @@ func TestOnlyLeadsAndAdminsReadAnAgentsEmail(t *testing.T) {
 				t.Errorf("%s, %s: nothing is shown", name, what)
 			}
 		}
-		for _, one := range []struct {
-			m   email.Message
+		_, none := r.Answer(who.ctx, "email_message", map[string]any{"id": uuid.NewString()})
+		for what, one := range map[string]struct {
+			id  uuid.UUID
 			may bool
-		}{{mayas, who.mayas}, {bens, who.others}} {
-			got, err := r.Answer(who.ctx, "email_message", map[string]any{"id": one.m.ID.String()})
-			mayAsk(t, name+", one of "+one.m.Agent+"'s", err, one.may, who.reason)
-			if one.may && got.(queries.EmailAnswer).Text == "" {
-				t.Errorf("%s reads nothing of one of %s's", name, one.m.Agent)
-			}
-		}
-		// One that isn't there is told only to whoever could read it. An id of nothing but zeros
-		// names none either, and isn't the newest one.
-		for _, id := range []uuid.UUID{uuid.New(), uuid.Nil} {
-			_, err := r.Answer(who.ctx, "email_message", map[string]any{"id": id.String()})
-			if who.mayas != errors.Is(err, queries.ErrNotFound) {
-				t.Errorf("%s asks for the email %s, which isn't there, and hears %v", name, id, err)
+		}{
+			"one of maya's":            {mayas.ID, who.mayas},
+			"one of ben's":             {bens.ID, who.others},
+			"one of maya's, erased":    {erased.ID, false},
+			"one that never was":       {uuid.New(), false},
+			"one of nothing but zeros": {uuid.Nil, false}, // which names none, and isn't the newest one
+		} {
+			got, err := r.Answer(who.ctx, "email_message", map[string]any{"id": one.id.String()})
+			switch {
+			case one.may:
+				if err != nil || got.(queries.EmailAnswer).Text == "" {
+					t.Errorf("%s reads nothing of %s: %v", name, what, err)
+				}
+			case !who.mayas:
+				mayAsk(t, name+", "+what, err, false, who.reason)
+			case !errors.Is(err, queries.ErrNotFound) || err.Error() != none.Error():
+				t.Errorf("%s hears of %s %v, and of one that is not there %v", name, what, err, none)
 			}
 		}
 	}
@@ -130,9 +140,10 @@ func TestAPersonInTheSeatOfAnAgentReadsNoneOfItsEmail(t *testing.T) {
 		"has its name to login": {ID: uuid.New(), Login: "maya", Kind: iam.KindPerson, Stage: iam.StageActive},
 	} {
 		ctx := iam.WithPrincipal(t.Context(), who)
-		for question, params := range map[string]map[string]any{"email_messages": {"agent": "maya"}, "email_message": {"id": mayas.ID.String()}} {
-			_, err := r.Answer(ctx, question, params)
-			mayAsk(t, "a person who "+name+", "+question, err, false, authz.ReasonNotSelf)
+		_, err := r.Answer(ctx, "email_messages", map[string]any{"agent": "maya"})
+		mayAsk(t, "a person who "+name, err, false, authz.ReasonNotSelf)
+		if _, err := r.Answer(ctx, "email_message", map[string]any{"id": mayas.ID.String()}); !errors.Is(err, queries.ErrNotFound) {
+			t.Errorf("a person who %s asks for one of its emails and hears %v, want that it is not there", name, err)
 		}
 	}
 }
@@ -164,8 +175,9 @@ func TestTheEmailOfAnAgentThatHasGoneIsNobodysToLead(t *testing.T) {
 		t.Fatalf("the email of an agent that has gone is %+v", m)
 	}
 	r, all := registryOver(t, emailSources(shelf)), emailReaders(t)
-	_, err := r.Answer(all["the agent's lead"].ctx, "email_message", map[string]any{"id": waits.ID.String()})
-	mayAsk(t, "the lead of whoever has the handle now", err, false, authz.ReasonNotSelf)
+	if _, err := r.Answer(all["the agent's lead"].ctx, "email_message", map[string]any{"id": waits.ID.String()}); !errors.Is(err, queries.ErrNotFound) {
+		t.Errorf("the lead of whoever has the handle now hears %v, want that it is not there", err)
+	}
 	if _, err := r.Answer(all["an administrator"].ctx, "email_message", map[string]any{"id": waits.ID.String()}); err != nil {
 		t.Errorf("an administrator is refused it: %v", err)
 	}
@@ -393,6 +405,42 @@ func TestAnEmailIsShownWithWhoWroteItAndWhy(t *testing.T) {
 	}
 }
 
+// WHOEVER READS AN EMAIL OF THE AGENT'S SEES HOW IT LEFT, by itself and in a list, and that it went in the clear
+// is said too. Of one that no mail server has taken yet nothing is, and of one that came in nothing ever.
+//
+// Mutation: leave out that there was none; or answer for one that still waits.
+func TestAnEmailThatLeftSaysWhetherItWasEncrypted(t *testing.T) {
+	t.Parallel()
+	shelf := booktest.NewShelf(t)
+	r := registryOver(t, emailSources(shelf))
+	type row struct{ Encryption any }
+	read := func(question string, params map[string]any, answer any) {
+		t.Helper()
+		if err := json.Unmarshal(mustJSON(t, askRaw(t, r, question, params)), answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says := func(m email.Message, want any) { // nil for nothing
+		t.Helper()
+		var one struct{ Email row }
+		var list struct{ Emails []row }
+		read("email_message", map[string]any{"id": m.ID.String()}, &one)
+		read("email_messages", map[string]any{"thread": m.Thread.String(), "state": string(m.State)}, &list)
+		if got := append([]row{one.Email}, list.Emails...); !slices.Equal(got, []row{{want}, {want}}) {
+			t.Errorf("an email that is %s is said to have left with %v, by itself and in a list, want %v", m.State, got, want)
+		}
+	}
+	for _, how := range email.Encryptions {
+		came := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
+		sent := shelf.Checked(shelf.Reply(came, "It left on Monday."), email.WordSend)
+		sent = shelf.Tried(sent, email.Outcome{Reason: "451 4.7.1 come again later", Encryption: how})
+		says(sent, nil)
+		shelf.Pass(time.Hour)
+		says(shelf.Tried(sent, email.Outcome{State: email.StateDelivered, Encryption: how}), string(how))
+		says(shelf.Find(came.ID), nil)
+	}
+}
+
 // EVERY REASON AN EMAIL CAN HAVE IS SAID IN A SENTENCE, since a person reads it: each rule of the
 // door that says no for good, each word of the checks, and what the book and the mail servers did.
 // What another mail server said is marked as its own words, and nothing else is. A reason of a newer
@@ -471,13 +519,29 @@ func TestARowOfAListIsTheEmailItself(t *testing.T) {
 	at := func(hours int) time.Time { return time.Date(2026, 12, 7, hours, 0, 0, 0, time.UTC) }
 	m := email.Message{ID: uuid.UUID{1}, Thread: uuid.UUID{2}, Answers: uuid.UUID{3}, Agent: "maya", Out: true, Kind: email.KindColleague,
 		State: email.StateRewrite, Reason: "rewrite_secret", Subject: "The bill", At: at(1), Due: at(2), AnswerBy: at(3), Late: true, Tries: 4,
-		Rewrites: 5, Size: 6, Party: email.Party{Who: email.WhoPerson, Address: tom.Address, Name: "Tom", Seat: "sales", Proof: "SPF"}}
+		Rewrites: 5, Encryption: email.EncryptionToRelay, Size: 6, Party: email.Party{Who: email.WhoPerson, Address: tom.Address, Name: "Tom", Seat: "sales", Proof: "SPF"}}
 	want := queries.EmailRow{ID: uuid.UUID{1}, Thread: uuid.UUID{2}, Answers: uuid.UUID{3}, Agent: "maya", Out: true, Kind: email.KindColleague,
 		State: email.StateRewrite, Reason: "rewrite_secret", Said: "The check wants something taken out that opens a door, such as a password or a key.",
-		Subject: "The bill", At: at(1), Due: at(2), AnswerBy: at(3), Late: true, Tries: 4, Rewrites: 5, Size: 6,
+		Subject: "The bill", At: at(1), Due: at(2), AnswerBy: at(3), Late: true, Tries: 4, Rewrites: 5, Encryption: "to_relay", Size: 6,
 		Party: queries.EmailParty{Who: email.WhoPerson, Address: "tom@customer.example", Name: "Tom", Seat: "sales", Proof: "SPF"}}
 	if got := queries.NewEmailRow(m); got != want {
 		t.Errorf("an email is shown as\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// A SUBJECT OF THE OTHER SIDE'S HAS PLAIN BRACKETS FOR PEOPLE TOO, in the row of their email and of what the agent
+// answered. What the agent wrote itself is shown as it leaves.
+//
+// Mutation: show a row's subject as it is kept.
+func TestTheirSubjectIsShownWithPlainBrackets(t *testing.T) {
+	t.Parallel()
+	const subject = "\u3010\u91cd\u8981\u3011 \u301ayes\u301b (a) \u300cb\u300d"
+	const plain = "[\u91cd\u8981] [yes] (a) \u300cb\u300d"
+	for kind, want := range map[email.Kind]string{email.KindMail: plain, email.KindAnswer: plain, email.KindSentence: plain,
+		email.KindFirst: subject, email.KindColleague: subject} {
+		if got := queries.NewEmailRow(email.Message{Kind: kind, Out: kind != email.KindMail, Subject: subject}).Subject; got != want {
+			t.Errorf("the subject of one that is %s is shown as %q, want %q", kind, got, want)
+		}
 	}
 }
 

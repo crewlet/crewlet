@@ -72,7 +72,7 @@ func goesOnWithoutTheFirst(t *testing.T, e *Engine) {
 // readsOn is the node reading on from there, up to its last writes.
 func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 	t.Helper()
-	// ITS OWN SNAPSHOT LOOP keeps to another directory: two that take at once write over each other's copy.
+	// ITS OWN SNAPSHOT LOOP keeps to another directory ([donatesTo]).
 	first := n.node
 	first.Store.SnapshotDir = filepath.Join(t.TempDir(), "elsewhere")
 	e, back := bootNode(t, &first, n.cfg)
@@ -105,9 +105,13 @@ func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 	stopNode(e, back)
 }
 
-// donatesTo is a snapshotter of s's rows into dir that counts one other node.
+// donatesTo is a snapshotter of s's rows into dir that counts one other node. NEVER INTO THE
+// DIRECTORY OF s'S OWN SNAPSHOT LOOP: two that take at once write over each other's copy.
 func donatesTo(t *testing.T, s *stateLog, dir string) *statelog.Snapshotter {
 	t.Helper()
+	if dir == s.snapshotDir {
+		t.Fatalf("%s's own snapshot loop writes to %s: boot it with another Store.SnapshotDir", s.nodeID, dir)
+	}
 	domains := make([]statelog.Registered, 0)
 	for _, r := range s.registered() {
 		domains = append(domains, r)

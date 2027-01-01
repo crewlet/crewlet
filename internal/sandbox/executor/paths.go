@@ -834,7 +834,7 @@
 // stages (redact.StreamHeldBytes); a string's class held, and a unit kept as
 // text's copies of its runs; two JSON rewrites; the archive's and the spool's
 // readers and writers; a unit's two ways; and the plan, a sixteenth of the
-// plaintext. About 219 MiB at the bound and
+// plaintext. About 227 MiB at the bound and
 // [scrubLongestMax], 16 MiB of it the plan and 11 MiB that value, near nothing
 // in a real session. A test holds it at a smaller bound, and
 // BenchmarkTheScrubAtThePlaintextBound measures it at the real one, both
@@ -1526,12 +1526,6 @@ func (p Paths) Launch() string { return p.WorkDir() + "/launch.sh" }
 // reason: it is nearly the whole launch. Written, replaced and cleared as
 // [Paths.Launch] is.
 func (p Paths) HarnessScript() string { return p.WorkDir() + "/harness.sh" }
-
-// ClearScript is where the clear before a launch writes each step that names
-// the home's paths for the box's shell to source ([sourced]), for
-// [Paths.Launch]'s reason. Its last, the removal of a prior run's files,
-// removes it too, its shell having it open.
-func (p Paths) ClearScript() string { return p.WorkDir() + "/clear.sh" }
 
 // Brief is where the brief is written for a harness that reads it on stdin
 // ([Output.BriefOnStdin]) rather than on its argv.

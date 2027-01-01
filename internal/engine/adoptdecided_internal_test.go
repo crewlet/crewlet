@@ -28,7 +28,7 @@ func adoptsTheOffer(t *testing.T, b *config.Bootstrap, cfg *config.Company, offe
 	waitUntil(t, 20*time.Second, fmt.Sprintf("%s to adopt generation %d", b.Node.ID, generation), func() bool {
 		s.publishPositions(t.Context())
 		need, _ = s.replayable(t.Context(), s.openLogs())
-		return trackerStands(e).Generation == generation
+		return trackerStands(e).Generation == generation && joinIsOver(s)
 	})
 	return e
 }

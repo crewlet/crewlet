@@ -194,7 +194,7 @@ func TestANodeLeftOnARebuiltLogAdoptsTheReanchoredGeneration(t *testing.T) {
 	waitUntil(t, 90*time.Second, "the node to adopt the re-anchored generation", func() bool {
 		at := running.runner.Committed()
 		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil &&
-			at.Generation == next && at.Seq >= peerRecord
+			at.Generation == next && at.Seq >= peerRecord && joinIsOver(s)
 	})
 	if n := countRows(t, e, `SELECT COUNT(*) FROM tracker_evictions
 		WHERE node_id = 'node-z'`); n != 1 {
@@ -414,7 +414,7 @@ func TestANodeARestoredReanchorLeftBehindStopsOnItsRecordAndAdopts(t *testing.T)
 	waitUntil(t, 90*time.Second, "the node to adopt the re-anchored generation", func() bool {
 		at := running.runner.Committed()
 		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil &&
-			at.Generation == next && at.Seq >= genSeq
+			at.Generation == next && at.Seq >= genSeq && joinIsOver(s)
 	})
 	if !fetched.Load() {
 		t.Error("the adoption pinned no tail, so nothing was read as it fetched")

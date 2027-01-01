@@ -31,9 +31,10 @@
 // row, read again, still holds it, while the committer's decide stays the
 // authority; a coding box's pack held to the engine's committer (below) before
 // any byte is uploaded; the bundle uploaded and sealed while the commits it
-// introduces are listed; the proposal; the outcome, `ok` only from the applied
-// row; and the adoption of its pack into this node's cache, so the node that took
-// a push does not download it back.
+// introduces are listed; whoever sent it asked for once more, whose token can have
+// ended while it came in ([auth.StillLetIn]); the proposal; the outcome, `ok` only
+// from the applied row; and the adoption of its pack into this node's cache, so the
+// node that took a push does not download it back.
 //
 // The landing does NOT check that the scratch's objects are WHOLE: that is its
 // BUILDER'S: for a push git received, receive-pack's connectivity check and fsck,

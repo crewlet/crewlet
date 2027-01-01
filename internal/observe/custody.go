@@ -46,7 +46,6 @@ const CustodyGroup = "event-custody"
 // Publisher is what [Custody] publishes its batches through: the node's queue.
 type Publisher interface {
 	Publish(ctx context.Context, topic string, ev *events.Event) error
-	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
 }
 
 // Custody publishes what this node publishes onto the custody topic, for a data
@@ -77,7 +76,6 @@ type Custody struct {
 	// cut is the batch published and not yet acknowledged, nil when none
 	// is: it goes first, under the id it was cut with.
 	cut      *cutBatch
-	ensured  bool
 	dropped  int
 	wake     chan struct{}
 	stop     context.CancelFunc
@@ -310,22 +308,9 @@ func (c *Custody) next() *cutBatch {
 // send publishes one batch and, once the broker has it, lets it go and reports
 // what was dropped since the last report.
 //
-// THE SUBSCRIPTION FIRST: the custody stream keeps a message only while a
-// group that has not taken it exists, so a batch published before the group
-// does is kept by nobody. The group is the data nodes', and created here too
-// because this node cannot know whether any of them has attached yet.
+// WHETHER A DATA NODE HAS ATTACHED YET IS NOT ASKED: the broker keeps the batch
+// until their group has taken it.
 func (c *Custody) send(ctx context.Context, batch *cutBatch) error {
-	c.mu.Lock()
-	ensured := c.ensured
-	c.mu.Unlock()
-	if !ensured {
-		if _, err := c.pub.EnsureSubscription(ctx, topics.CustodyRecords, CustodyGroup); err != nil {
-			return fmt.Errorf("observe: create the custody group: %w", err)
-		}
-		c.mu.Lock()
-		c.ensured = true
-		c.mu.Unlock()
-	}
 	carried := make([]*events.Event, len(batch.events))
 	for i, h := range batch.events {
 		carried[i] = h.ev

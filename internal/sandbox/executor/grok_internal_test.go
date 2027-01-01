@@ -1432,14 +1432,23 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 }
 
 // GROK'S SETTINGS THAT DO NOT READ ARE SAID WITHOUT THEIR VALUES, which may be
-// a server's credential.
+// a server's credential, and so are ones a run nested without end, whichever
+// part of a launch reads them first.
 //
-// Mutation: say the parser's message.
+// Mutations: say the parser's message; read the nested ones, which ends the test's process.
 func TestGrokSettingsThatAreNoTOMLAreSaidWithoutTheirValue(t *testing.T) {
 	t.Parallel()
-	_, _, err := grokMergeConfig([]byte("key = placeholdervalue\n"), "")
-	if err == nil || !strings.Contains(err.Error(), `(line 1, at the key "key")`) || strings.Contains(err.Error(), "placeholdervalue") {
-		t.Errorf("said as %v, want the line and the key alone", err)
+	for settings, says := range map[string]string{
+		"key = placeholdervalue\n": `(line 1, at the key "key")`,
+		"key = \"placeholdervalue\"\nskills = " + strings.Repeat("[", 2_000_000): "(line 2: nested more than",
+	} {
+		_, _, err := grokMergeConfig([]byte(settings), "")
+		if err == nil || !strings.Contains(err.Error(), says) || strings.Contains(err.Error(), "placeholdervalue") {
+			t.Errorf("said as %v, want %s alone", err, says)
+		}
+		if err = grokSkillsSwitchedOff([]byte(settings), []sandbox.Skill{{Name: "review"}}, Paths{}); err != nil {
+			t.Errorf("settings that don't read are the merge's to refuse, yet a skill is switched off: %v", err)
+		}
 	}
 }
 

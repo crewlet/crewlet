@@ -526,9 +526,9 @@ The queue conformance suite is not a second gap. Both backends behind the
 `EventQueue` contract, the in-memory twin and JetStream, run the single suite in
 `internal/queue/queuetest` under a plain `go test`, because
 `internal/queue/jetstream` starts an embedded NATS server per queue under test and
-shuts it down with the test. Per queue rather than per binary, deliberately: the suite asserts things like "a
-subscription nobody created retains nothing", which a shared broker could satisfy
-by accident. So there is no service to start and `make check` certifies the backend the engine ships, on every run.
+shuts it down with the test. Per queue rather than per binary, deliberately: the suite asserts things like "these
+are all the subscriptions there are", which on a shared broker another test's
+would break. So there is no service to start and `make check` certifies the backend the engine ships, on every run.
 ### A skip is not a pass
 
 Some suites need something the machine may not have and **skip silently

@@ -177,18 +177,18 @@
 // log allows no direct get) answers in JSON with the message base64-encoded, a
 // third larger (jsapi.ReplyBytes). A leaf's server closes its WHOLE link on any
 // message past its max_payload, the transport's eight mebibytes, cutting off
-// every lease and mailbox the node holds across it, and a retry closes it again.
+// every lease and mailbox the node holds across it, and so does each retry.
 // So a connection across a leaf's link (link.leaf) reads such a message RAW, from
 // a consumer's delivery, which carries it as stored ([copyRead]), and only such a
 // message: one whose reply the leaf's server carries is the leader's read, given
 // its reply's arrival at the link's pace ([Queue.leaderCarries],
-// jsapi.Leader.Carrying). Every other connection keeps the leader's read, one
-// request where a copy read is a stream's info plus consumers the metadata
-// leader makes and deletes.
+// jsapi.Leader.Carrying). Every other connection keeps the leader's read: one
+// request, where a copy read makes and deletes consumers. A mailbox takes no
+// letter that large (queue.LargestMessage).
 //
 // A DOMAIN LOG decides at open ([DomainLog.copies]) whether a leaf's link stands
 // between it and records that may be that large; no node opens one so today
-// (every log is opened by a data node, internal/engine's startCore). Its LastSeq
+// (only a data node opens a log, internal/engine's startCore). Its LastSeq
 // and At's lookup read headers alone ([copyRead.last], [copyRead.at]); At then
 // takes the leader's read where the leaf's server carries that reply
 // ([jsapi.Leader.Timed]), and otherwise reads raw ([copyRead.message]).
@@ -222,10 +222,10 @@
 // only what is kept skips the payload.
 //
 // Three reads, each the cheapest that is honest for its reader. A LISTING
-// ([Queue.DeadLettersOn]) is one ephemeral headers-only consumer filtered to the
-// subject, on the replica the broker placed it on, which can be behind the
-// leader: it can miss an entry kept a moment ago or show one dropped a moment
-// ago, but never hides one that replica holds. THE MARKS
+// ([Queue.DeadLettersOn]) is one pass over the subject's headers in the stream
+// leader's own copy ([Queue.fromLeader]): it misses no entry kept before it but for
+// what jsapi's package doc leaves ("WHAT IS LEFT"), and can show one dropped a moment
+// ago while a member is away. THE MARKS
 // ([Queue.DeadLetterMarks]) are the leader's, one STREAM.INFO with a subjects
 // filter (jsapi.Leader.SubjectsSince): internal/engine's deadLetterWatch lists
 // again only when they move, accepting a listing only when its counts match. A
@@ -409,11 +409,11 @@ const defaultEventRetention = 30 * 24 * time.Hour
 
 // streamSpec describes the stream carrying a subject namespace.
 //
-// Retention differs by purpose: agent inboxes and notification work queues
-// use INTEREST, the engine's mailbox semantic (kept while an unacked durable
-// consumer exists; a subject no subscription covers drops it, which is why
-// EnsureSubscription runs before anything publishes). The event stream uses
-// LIMITS with an age bound, for consumers that fall behind and catch up.
+// Retention differs by purpose: the mailboxes (agent inboxes, notifications,
+// custody) are WORK QUEUES, each message kept until its topic's one group acks it.
+// By INTEREST a member that has not heard of a consumer yet drops its copy of what
+// that one is owed. The event stream uses LIMITS with an age bound, for consumers
+// that fall behind.
 //
 // A stream another node created, perhaps from a different Tier A file, may
 // differ; what a boot does depends on WHICH field differs ([specFieldClass],
@@ -466,6 +466,19 @@ type streamSpec struct {
 	// here" for a message the quorum has.
 	allowDirect  bool
 	mirrorDirect bool
+
+	// heard has the stream say again, under [topics.HeardPrefix], what it has
+	// stored: headers alone, from the leader. SAFETY: a stream that doesn't
+	// leaves whoever listens there ([Queue.Hear]) deaf.
+	heard bool
+}
+
+// mailboxStream is the stream of a namespace whose topics are mailboxes: a work
+// queue that stores no letter past largest ([queue.LargestMessage]) and says what
+// it stored.
+func mailboxStream(name string, largest int32, subjects ...string) streamSpec {
+	return streamSpec{name: name, subjects: subjects, retention: jetstream.WorkQueuePolicy,
+		maxMsgSize: largest, heard: true}
 }
 
 // specFieldClass is what a boot does when the running stream's value for a
@@ -508,6 +521,7 @@ func classifyStreamSpec() map[string]specFieldClass {
 		"allowRollup":   classSafety,
 		"allowDirect":   classSafety,
 		"mirrorDirect":  classSafety,
+		"heard":         classSafety,
 
 		"maxBytes":   classCapacity,
 		"maxMsgSize": classCapacity,
@@ -522,16 +536,8 @@ func engineStreams(eventRetention time.Duration) []streamSpec {
 		eventRetention = defaultEventRetention
 	}
 	return []streamSpec{
-		{
-			name:      streamAgent,
-			subjects:  []string{topics.AgentInboxPrefix + ">"},
-			retention: jetstream.InterestPolicy,
-		},
-		{
-			name:      streamNotifications,
-			subjects:  []string{topics.NotificationsPrefix + ">"},
-			retention: jetstream.InterestPolicy,
-		},
+		mailboxStream(streamAgent, queue.MaxWakeBytes, topics.AgentInboxPrefix+">"),
+		mailboxStream(streamNotifications, queue.MaxInboundBytes, topics.NotificationsPrefix+">"),
 		{
 			// A publish carries its event's id as its message id
 			// (publishMsg), and this window outlasts the publish's whole
@@ -556,17 +562,19 @@ func engineStreams(eventRetention time.Duration) []streamSpec {
 		},
 		{
 			// A stateless node's events on their way into one data
-			// node's log. INTEREST: a mailbox, kept until the custody
-			// group takes it, whether or not a data node is attached.
-			// The event log's age, because a batch older than that holds
-			// events past the horizon every log reads to.
+			// node's log: a mailbox, kept until the custody group takes
+			// it, whether or not a data node is attached. The event log's
+			// age, because a batch older than that holds events past the
+			// horizon every log reads to, and the event log's largest
+			// message ([queue.LargestMessage]).
 			name:      streamCustody,
 			subjects:  []string{topics.CustodyPrefix + ">"},
-			retention: jetstream.InterestPolicy,
+			retention: jetstream.WorkQueuePolicy,
 			maxAge:    eventRetention,
+			heard:     true,
 		},
 		{
-			// Kept by age, not interest: nothing consumes dead letters
+			// Kept by age, not for a group: nothing consumes dead letters
 			// automatically, and an operator investigating poison needs
 			// them.
 			//
@@ -602,8 +610,8 @@ func engineStreams(eventRetention time.Duration) []streamSpec {
 
 // specForSubject reports which stream carries a subject: the engine's own
 // subjects get their purposeful stream, anything else a stream named for its
-// leading segment, provisioned on demand with interest retention (the mailbox
-// semantic the contract promises everywhere).
+// leading segment, provisioned on demand as a [mailboxStream] (the semantic the
+// contract promises everywhere).
 //
 // Provisioning, not refusing: the SUBJECT SPACE is the engine's, and an
 // extension or test publishing under its own namespace uses the contract
@@ -634,11 +642,7 @@ func specForSubject(subject string, eventRetention time.Duration) (streamSpec, e
 	if err != nil {
 		return streamSpec{}, err
 	}
-	return streamSpec{
-		name:      name,
-		subjects:  []string{ns, ns + ".>"},
-		retention: jetstream.InterestPolicy,
-	}, nil
+	return mailboxStream(name, queue.MaxWakeBytes, ns, ns+".>"), nil
 }
 
 // specForPattern reports which stream a wildcard subscription reads from.

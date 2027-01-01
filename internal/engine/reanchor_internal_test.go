@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -180,7 +181,7 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 		{"a later one of a peer that isn't evicted", "node-gone", own + 3, live, own + 4},
 		{"a later one of a deleted log", "node-gone", own + 3, live.Add(-time.Hour), own + 1},
 	} {
-		if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: tc.gen,
+		if err := coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: running.domain.Name(), Generation: tc.gen,
 			TrimTo: 1, Floor: 1, RemovedFrom: tc.of, At: time.Now().UTC(), By: tc.by}); err != nil {
 			t.Fatalf("%s: publish the floor: %v", tc.name, err)
 		}
@@ -195,29 +196,54 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 		}
 	}
 	fleet.failing.Store(true)
-	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.FloorUnread == nil || len(in.Damaged) > 0 {
-		t.Errorf("a floor that can't be read is said to be one that isn't there, or a damaged one: %v (%v)", in.Damaged, err)
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.FloorUnread == nil {
+		t.Errorf("a floor that can't be read is said to be one that isn't there (%v)", err)
 	}
 }
 
-// A DAMAGED TRIM ROW OF ANOTHER LOG KEEPS NODES FROM STARTING TOO, so the verb about this one knows of it.
+// A NODE KNOWS THAT IT IS EVICTED, by the log and, once that was built again and holds no word of it, by its own rows. Its status says so
+// where a reanchor is due, and not of a log that it follows. So it knows of another that counts all the same.
 //
-// Mutation: read this log's row alone.
-func TestAReanchorKnowsOfEveryDamagedTrimRow(t *testing.T) {
+// Mutations: read the others' evictions alone; go by the log alone; say it whatever is due; take one that counts for one that isn't evicted.
+func TestAReanchorKnowsThatItsOwnNodeIsEvicted(t *testing.T) {
 	t.Parallel()
-	front := &floorsUnreadAtTimes{}
-	e, _ := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(back *Backends) {
-		front.fleetRegister = back.Fleet
-		back.Fleet = front
-	})
+	e, js := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(*Backends) {})
 	quietRetention(t, e)
-	s := e.core.Load().log
-	tracker, pages := s.Domain(worklet.Domain{}.Name()), s.Domain(doclet.Domain{}.Name())
-	damaged := pages.domain.Name()
-	front.unread.Store(&damaged)
-	in, err := e.reanchorInputs(t.Context(), tracker)
-	if err != nil || in.FloorUnread != nil || !slices.Equal(in.Damaged, []string{pages.spec.Name}) {
-		t.Errorf("beside a damaged row of %s the tracker's own is unread %v and %v are damaged (%v)", pages.spec.Name, in.FloorUnread, in.Damaged, err)
+	tracker, self := e.core.Load().log.Domain(worklet.Domain{}.Name()), e.core.Load().nodeID
+	reads := func() (statelog.ReanchorInputs, ReanchorView) {
+		t.Helper()
+		in, err := e.reanchorInputs(t.Context(), tracker)
+		if err != nil {
+			t.Fatalf("read what a reanchor is decided from: %v", err)
+		}
+		view, err := e.ReanchorStatus(t.Context(), tracker.spec.Name)
+		if err != nil {
+			t.Fatalf("ReanchorStatus: %v", err)
+		}
+		return in, view
+	}
+	if in, view := reads(); in.OwnEvicted || view.Evicted != "" {
+		t.Errorf("a node that counts is said to be evicted: %v, %q", in.OwnEvicted, view.Evicted)
+	}
+	evictedAt(t, e, "node-b", "out-b", tracker.domain)
+	evictedAt(t, e, self, "out", tracker.domain)
+	before, _ := reads()
+	if in, view := reads(); !in.OwnEvicted || view.Evicted != "" {
+		t.Errorf("a node that follows the log and was evicted on it: evicted %v, and it says %q, want nothing", in.OwnEvicted, view.Evicted)
+	}
+	waitUntil(t, 20*time.Second, "its rows to hold the eviction", func() bool { return len(unevictedOn(t, e, self)) == 0 })
+	if err := e.Backends().Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-b", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {StreamCreatedAt: before.StreamCreatedAt,
+			Generation: before.Generation, Seq: before.LastSeq + 5, CheckpointStoredAt: time.Now().UTC()}}}); err != nil {
+		t.Fatalf("publish the row of a node that read on after its eviction: %v", err)
+	}
+	rebuildLog(t, js, tracker.spec)
+	if in, _ := reads(); len(in.Peers) != 1 || in.Peers[0].Node != "node-b" || !in.Peers[0].Evicted || in.Peers[0].Evicts {
+		t.Errorf("beside one that read on after its eviction the peers that count are %+v, want it, and that it is evicted", in.Peers)
+	}
+	if in, view := reads(); !in.OwnEvicted || view.Case != statelog.ReanchorRecreated ||
+		!strings.HasPrefix(view.Evicted, "This node is evicted, so no node applies what it writes") {
+		t.Errorf("over a log built again: evicted %v, case %q, and it says %q", in.OwnEvicted, view.Case, view.Evicted)
 	}
 }
 
@@ -233,7 +259,7 @@ func TestAnEvictedNodeLeavesTheGenerationAPeerOpened(t *testing.T) {
 				Domains: map[string]coord.DomainPosition{domain: at}})
 		},
 		"by its floor": func(t *testing.T, e *Engine, at coord.DomainPosition, domain string) error {
-			return e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: domain, Generation: at.Generation,
+			return coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: domain, Generation: at.Generation,
 				TrimTo: 1, Floor: 1, RemovedFrom: at.StreamCreatedAt, At: time.Now().UTC(), By: "node-gone"})
 		},
 	} {
@@ -413,7 +439,7 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 	})
 	// A FLOOR OF THE LOST STREAM NUMBERS NOTHING ON THIS ONE, which starts at 1 again.
 	quietRetention(t, e2)
-	if err := e2.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: 5,
+	if err := coordtest.SetFloor(t.Context(), e2.backends.Fleet, coord.TrimFloor{Domain: running.domain.Name(), Generation: 5,
 		TrimTo: 1, Floor: 1, RemovedFrom: lost, At: time.Now().UTC(), By: "node-gone"}); err != nil {
 		t.Fatalf("publish the lost stream's floor: %v", err)
 	}

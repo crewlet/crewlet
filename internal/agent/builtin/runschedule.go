@@ -277,8 +277,8 @@ func scheduleRunAnswer(e sched.Entry, runs []sched.ManualRun) (tools.Result, err
 				caveat.ScheduleSeatsPaused(by[sched.ManualPaused])), nil
 		default:
 			return toPerson(refusedBy(tools.RefusalUnavailable, nil, fmt.Sprintf("%s ran nothing: "+
-				"the inbox of %s is not ready on this node yet. Nothing was sent, so run it again "+
-				"in a moment.", RunScheduleTool, words.And(by[sched.ManualNotReady]))),
+				"the company's chart holds no agent seat %s. Nothing was sent, so run it again "+
+				"once it does.", RunScheduleTool, words.Or(by[sched.ManualNotReady]))),
 				caveat.ScheduleSeatsNotReady(by[sched.ManualNotReady])), nil
 		}
 	}

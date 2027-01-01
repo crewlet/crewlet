@@ -317,8 +317,10 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	tracker, trackerLog := worklet.Domain{}.Name(), worklet.Domain{}.Stream().Name
 	loseAlarmsOfA(t, d, readUnasked()...)
 
-	// B'S TAIL, on a broker of its own that starts from the same copy.
+	// B'S TAIL, on a broker of its own that starts from the same copy. Its own snapshot loop
+	// keeps to another directory ([donatesTo]).
 	alone := d.b
+	alone.Store.SnapshotDir = filepath.Join(t.TempDir(), "elsewhere")
 	restoreBroker(t, d.a.Stream.StoreDir, &alone)
 	eb, backB := bootNode(t, &alone, d.cfg)
 	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, eb))
@@ -333,12 +335,12 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	// And an alarm, as a node alone for long enough raises by itself, and a read's barrier.
 	raiseAlarmsOn(t, eb, d.b.Node.ID, 1)
 	readsEndOf(t, eb, emaildomain.Domain{}.Name())
-	ownSnapshot := donatesTo(t, eb.core.Load().log, alone.Store.SnapshotDirFor())
-	waitUntil(t, 30*time.Second, "B to have a snapshot of its own", func() bool {
+	wrote := eb.core.Load().log.Domain(tracker).runner.Committed().Seq
+	ownSnapshot := donatesTo(t, eb.core.Load().log, d.b.Store.SnapshotDirFor())
+	waitUntil(t, 30*time.Second, "B to have a snapshot of its own that holds its last edit", func() bool {
 		eb.core.Load().log.publishPositions(t.Context())
-		_, err := ownSnapshot.Take(t.Context())
-		why, _ := statelog.Skipped(err)
-		return err == nil || why == statelog.SkipRecent // its own loop took it
+		taken, err := ownSnapshot.Take(t.Context())
+		return err == nil && taken.Domains[tracker].Seq >= wrote
 	})
 	eb.Stop(context.Background())
 	backB.Close(context.Background())

@@ -18,8 +18,8 @@
 //
 //   - A durable subscription IS a seat's mailbox. It exists without a
 //     consumer, retains what is published while nothing is attached, and
-//     replays in order when someone attaches. Publishing to a topic with no
-//     subscription drops the event silently — hence EnsureSubscription.
+//     replays in order when someone attaches. A letter published before it
+//     exists waits for it, so no publisher asks whether it does.
 //   - Handlers have five outcomes, not two. Ack, Nak (a failure), Defer
 //     (hand it back and stop consuming: a condition of the node), Pass
 //     (hand it back for a peer and go on consuming: this node will not
@@ -225,8 +225,8 @@
 // ceiling across a link at the floor waits; on JetStream it is CREWLET_DLQ's
 // duplicate window, which stream.event_retention_hours must cover. DropDeadLetter
 // leaves the identity in the window on a running broker, so a keep inside it
-// keeps nothing, which is what a discard means. A listing reads headers only
-// from a replica; marks and bodies come from the leader. Across a leaf's link
+// keeps nothing, which is what a discard means. A listing reads headers only;
+// it, the marks and the bodies all come from the leader. Across a leaf's link
 // an entry may be too large for a read's JSON reply to cross (a leaf's server
 // closes its whole link on one past the transport, crewlet/crewlet#1031), so
 // it is found from its headers and read raw.
@@ -743,22 +743,26 @@ type BatchKeyFunc func(ev *events.Event) string
 // logged and never prevent the publish.
 type PublishListener func(ctx context.Context, topic string, ev *events.Event)
 
+// MailEnd is a place in the mail of the topic it was asked for
+// ([EventQueue.MailEnd]), and means nothing on another.
+type MailEnd uint64
+
 // Subscription names one durable subscription by the (topic, group) pair it
 // was created with, exactly as the caller spelled both.
 //
-// The PAIR, because every backend keys a subscription on the pair and two
-// groups on one topic are two mailboxes; see topics.AgentControlGroupSuffix for
-// a pair of seats whose groups alone would collide.
+// The PAIR, because every backend keys a subscription on it: an event topic has
+// any number of groups, and one group's name may stand on two topics; see
+// topics.AgentControlGroupSuffix for a pair of seats whose groups alone would
+// collide.
 type Subscription struct {
 	Topic string
 	Group string
 
 	// Partial reports a subscription on a laned topic ([HasLane]) whose
-	// priority lane the broker does not hold: its topic's mail is retained
-	// and its lane's is not, so a priority event published to it reaches
-	// nobody. EnsureSubscription completes it. A reader that converges
-	// mailboxes treats a partial one as missing; a reader that retires them
-	// treats it as present, because its retained mail is still somebody's.
+	// priority lane has no group: a priority event published to it waits, and
+	// nobody takes it until EnsureSubscription completes the pair. A reader
+	// that converges mailboxes treats a partial one as missing; one that
+	// retires them treats it as present, because its mail is still somebody's.
 	Partial bool
 }
 
@@ -889,11 +893,85 @@ const EventFraming = len("NATS/1.0\r\n") +
 	len("Nats-Msg-Id: ") + len("00000000-0000-0000-0000-000000000000") + len("\r\n") +
 	len("\r\n")
 
-// EventFits reports whether an event encoded as wire can be published: within
-// [EventFraming] of [MaxPayloadBytes]. Every backend's Publish refuses one past
-// it with [ErrTooLarge].
-func EventFits(wire []byte) bool {
-	return len(wire)+EventFraming <= MaxPayloadBytes
+// MaxWakeBytes is the largest message a seat's mailbox stores, its [EventFraming]
+// included: 2 MiB, a quarter of what the transport carries. A CONTRACT NUMBER. The
+// members of a fleet send their heartbeats over the connection their messages cross,
+// and a member that hears none for four seconds has its streams' leaders replaced: at
+// 8 Mbit/s messages of 3 MiB did that, and of 2 MiB didn't.
+//
+// EVERY WRITER HAS A BOUND OF ITS OWN BELOW IT, at the six bytes JSON writes some
+// characters in: a notification's text, two of the copies notify.MaxWakeText
+// counts; a run's failure (sandbox.MaxRunTextBytes); a schedule's task
+// (org.ScheduleTaskMaxBytes). Each has a test that holds its largest to this.
+const MaxWakeBytes = 2 << 20
+
+// MaxInboundBytes is the largest message the inbound mailbox stores, its
+// [EventFraming] included: 6,290,688 bytes. A CONTRACT NUMBER, the most a vendor's
+// delivery can have: a waiting letter is read back in an answer that is one message
+// itself, base64 (four bytes for three) beside an envelope of at most a kibibyte, and
+// an answer past [MaxPayloadBytes] closes the whole link of a node that keeps no
+// store. The JetStream backend's test pins it to that answer.
+const MaxInboundBytes = (MaxPayloadBytes - 1<<10) / 4 * 3
+
+// LargestMessage is the largest message, its framing included, that the stream of
+// topic stores: a log's [MaxPayloadBytes], the inbound mailbox's [MaxInboundBytes] and
+// any other's [MaxWakeBytes].
+//
+// THE CUSTODY TOPIC TAKES A LOG'S, since it carries a log's events on their way to
+// a data node, and one record of a run at every bound takes 7.6 MB. That holds only
+// as long as no node without `data` reads its letters: only data nodes join its
+// group (the engine's takeCustody), and none of them has a leaf's link to cross.
+func LargestMessage(topic string) int {
+	switch {
+	case !topics.IsMailbox(topic), strings.HasPrefix(topic, topics.CustodyPrefix):
+		return MaxPayloadBytes
+	case strings.HasPrefix(topic, topics.NotificationsPrefix):
+		return MaxInboundBytes
+	default:
+		return MaxWakeBytes
+	}
+}
+
+// LargestEvent is how many bytes an event on topic may take encoded: the
+// [LargestMessage] less the [EventFraming].
+func LargestEvent(topic string) int { return LargestMessage(topic) - EventFraming }
+
+// EventFits reports why an event encoded as wire can't be published to topic, or
+// nil when it can: at most [LargestEvent] bytes. Every backend's Publish refuses
+// one past it, naming the topic, the event's size and what the topic allows.
+func EventFits(topic string, wire []byte) error {
+	if largest := LargestEvent(topic); len(wire) > largest {
+		return fmt.Errorf("the event takes %d bytes and %s holds one of at most %d: %w",
+			len(wire), topic, largest, ErrTooLarge)
+	}
+	return nil
+}
+
+// SecondGroup is why group can't be made on topic, a mailbox that another group
+// reads already: a letter goes to one group and is gone once that one took it.
+// What several groups are to read is published to an event topic.
+func SecondGroup(topic, group string) error {
+	return fmt.Errorf("queue: %s is a mailbox another group reads already, so group %q would "+
+		"take its letters; a mailbox has one group, and an event topic (%s…) any number",
+		topic, group, topics.EventsPrefix)
+}
+
+// AnothersMailbox is why a delete of group's subscription on topic is refused: reader
+// is the mailbox's group, and the letters such a delete takes would be reader's.
+func AnothersMailbox(topic, group, reader string) error {
+	return fmt.Errorf("queue: %s is a mailbox that group %q reads and %q doesn't, so its letters "+
+		"stay; a delete names the group that reads it", topic, reader, group)
+}
+
+// StreamPattern reports why a broadcast subscription can't read topicPattern, or
+// nil when it can: a mailbox's letters are its group's alone, and a second reader
+// is refused or takes them away. [EventQueue.Hear] says when one has come.
+func StreamPattern(topicPattern string) error {
+	if topics.IsMailbox(topicPattern) {
+		return fmt.Errorf("queue: %q covers mailboxes, whose letters are their one group's alone: "+
+			"subscribe to a log's topics, or have Hear say when a letter has come", topicPattern)
+	}
+	return nil
 }
 
 // RepeatsCollapse reports whether a publish of ev on topic is one a backend
@@ -961,18 +1039,17 @@ type Publisher interface {
 
 // EventQueue is the transport contract.
 type EventQueue interface {
-	// Publish sends an event to a topic. It must not return until the
-	// event is persisted: callers rely on "published means durable".
-	// An event marked [Prioritize] on a laned topic goes to its priority lane
-	// ([SubjectFor]), taken ahead of the topic's other mail; elsewhere the mark
-	// changes nothing. An event whose Node is empty is stamped with this
-	// client's ([WithNode]), and one whose Timestamp is zero with its mint's
-	// instant ([WithMint]), before any listener or consumer sees it; one naming
-	// either keeps it. The caller's event is never written to ([Options.Stamp]).
-	// A nil event is REFUSED, reaching no listener or consumer (its encoding has
-	// no id or type), and one past [EventFits] is refused with [ErrTooLarge].
-	// An event-topic repeat of an id published within [EventRepeatWindow] is
-	// stored and delivered once ([RepeatsCollapse]); listeners hear each publish.
+	// Publish sends an event to a topic, and returns once it is persisted. One
+	// marked [Prioritize] on a laned topic goes to its priority lane
+	// ([SubjectFor]), taken ahead of the topic's other mail. An event whose Node
+	// is empty is stamped with this client's ([WithNode]), and one whose
+	// Timestamp is zero with its mint's instant ([WithMint]), before anyone sees
+	// it; the caller's own is never written to ([Options.Stamp]). A nil event is
+	// REFUSED, reaching nobody, and one past [EventFits] with [ErrTooLarge].
+	// A letter to a MAILBOX ([topics.IsMailbox]) waits for its group, made
+	// before it or later; on a log it is kept by age. An event-topic repeat of
+	// an id published within [EventRepeatWindow] is stored and delivered once
+	// ([RepeatsCollapse]); listeners hear each publish.
 	Publish(ctx context.Context, topic string, ev *events.Event) error
 
 	// Subscribe attaches a competing-consumer handler to topic/group.
@@ -1024,7 +1101,8 @@ type EventQueue interface {
 	// EnsureSubscription creates the durable subscription if absent, with NO
 	// consumer attached, positioned at the earliest message. An existing one is
 	// success. On a laned topic it creates the priority lane and completes a
-	// [Subscription] listed as Partial.
+	// [Subscription] listed as Partial. A mailbox has ONE group, and a second is
+	// refused ([SecondGroup]), here and where one attaches.
 	//
 	// The bool reports that this call found it absent AND provisioned it. On a
 	// fleet two nodes creating at once can both report true, as a broker
@@ -1033,19 +1111,25 @@ type EventQueue interface {
 	// count), and a tri-state would describe a race the broker does not expose.
 	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
 
-	// DeleteSubscription destroys the subscription and its retained
-	// mail, its priority lane's included. Must not require a local
-	// consumer: decommissioning a role cannot depend on which node
-	// happened to run the seat.
+	// DeleteSubscription destroys the subscription and its retained mail, its
+	// priority lane's included: every letter on a mailbox's topic before end
+	// ([EventQueue.MailEnd]), or all there are where end is zero. Where it finds
+	// no subscription too, so a retry finishes one that stopped half way. A later
+	// letter waits for a new group. Where ANOTHER group reads the mailbox it is
+	// refused ([AnothersMailbox]). It needs no local consumer: decommissioning a
+	// role cannot depend on which node ran it.
 	//
-	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not
-	// hear — ErrUnavailable — has still done that: the detach is this
-	// node's own state and reaches no broker. What it leaves is the
-	// mailbox standing with nothing of this node's attached, the state
-	// every mailbox is in while no node holds its seat, which the retry
-	// finishes; never this node still consuming a mailbox its caller
-	// asked to destroy.
-	DeleteSubscription(ctx context.Context, topic, group string) (bool, error)
+	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not hear
+	// (ErrUnavailable) has still done that: what it leaves is a mailbox no node
+	// holds, which the retry finishes, never this node still consuming it.
+	DeleteSubscription(ctx context.Context, topic, group string, end MailEnd) (bool, error)
+
+	// MailEnd reports where the mail on a mailbox's topic and its priority lane
+	// ends now, never zero: every letter stored so far is before it, every later
+	// one at or after it. For a caller that decides whether a mailbox goes: asked
+	// BEFORE what the decision rests on is read, it keeps
+	// [EventQueue.DeleteSubscription] from a letter the decision knew nothing of.
+	MailEnd(ctx context.Context, topic string) (MailEnd, error)
 
 	// ListSubscriptions reports every durable subscription whose topic matches
 	// topicPattern (SubscribeStream's grammar), as the pair it was created with,
@@ -1058,6 +1142,13 @@ type EventQueue interface {
 	// name: a registry beside the broker can miss a removed seat's mailbox,
 	// which would retain its mail for the life of the deployment unfound.
 	ListSubscriptions(ctx context.Context, topicPattern string) ([]Subscription, error)
+
+	// ListMail reports every mailbox topic matching topicPattern that holds a
+	// letter, one its group is at work on too, and a laned topic once whichever
+	// of its two boxes does, in no promised order: ListSubscriptions' other half,
+	// since a letter waits for a group that nobody may ever make. An empty
+	// pattern is refused; ">" asks for everything.
+	ListMail(ctx context.Context, topicPattern string) ([]string, error)
 
 	// Waiting reports the mail a subscription holds that no handler of THIS
 	// client is running on, per mailbox of a laned topic ([Waiting]): never
@@ -1093,8 +1184,17 @@ type EventQueue interface {
 	// again where it stopped, the broker replaying what it missed, and the
 	// subscriber is told of a gap ([OnStreamGap]) only when the broker no
 	// longer holds that, purged or in a stream since replaced; it never goes
-	// silent while the client runs.
+	// silent while the client runs. Mailboxes are refused ([StreamPattern]).
 	SubscribeStream(ctx context.Context, topicPattern string, h StreamHandler, opts ...StreamOption) (Unsubscribe, error)
+
+	// Hear calls h after a letter was stored on topic, a mailbox, or on its lane,
+	// whoever published it, until the returned Unsubscribe runs: one call at a
+	// time, which may stand for several letters. A read begun at the call
+	// ([EventQueue.Backlog]) has them in it. A HINT AND NO MORE: it names no
+	// letter, and may come for none. For what was stored while this client's link
+	// was down, or the broker changed leaders, one call comes within ten seconds
+	// after the link is back or the new leader leads. A log's topic is refused.
+	Hear(ctx context.Context, topic string, h func()) (Unsubscribe, error)
 
 	// AddPublishListener registers a listener called inline on every
 	// publish.
@@ -1186,11 +1286,12 @@ type EventQueue interface {
 	// it, each with its DropDeadLetter sequence, keep time, expiry and header:
 	// NEVER ITS BODY, which moves for no listing. Empty is a subject holding none.
 	//
-	// A COPY'S ANSWER, which may be BEHIND the broker's: it can miss an entry
-	// kept a moment ago or show one just dropped, never hide one the copy holds.
-	// A reader that must know its listing is current holds it to
-	// DeadLetterMarks (the broker's own): equal counts mean the subject as the
-	// broker holds it.
+	// NONE KEPT BEFORE THE CALL IS MISSING, but for about two seconds in which a
+	// broker's leader that was replaced can still be believed. One just dropped can
+	// still be shown, while a member of the broker is away, and the retention lets
+	// go of others as they are listed: a reader that must know its listing is
+	// current holds it to DeadLetterMarks, where equal counts mean the subject as
+	// the broker holds it.
 	DeadLettersOn(ctx context.Context, subject string) ([]Kept, error)
 
 	// DeadLetterFrame is the body the entry seq of subject was kept with,
@@ -1229,9 +1330,9 @@ type EventQueue interface {
 	// Start connects the backend and begins consuming. WHETHER A BACKEND
 	// REQUIRES IT IS ITS OWN ANSWER (JetStream's Open connects, so Start is a
 	// no-op; the twin's Start makes it live), but it may NOT answer DIFFERENTLY
-	// PER VERB: before Start, all twenty-three publish, subscription, attachment,
+	// PER VERB: before Start, all twenty-five publish, subscription, attachment,
 	// ephemeral and dead-letter verbs either all refuse or none require it
-	// (Capabilities.RequiresStart; queuetest sends all twenty-three). A twin that
+	// (Capabilities.RequiresStart; queuetest sends all twenty-five). A twin that
 	// refused Publish but let PauseTopic take a hold left it to survive into
 	// the next life, silently deaf. AFTER Stop it is no capability (see Stop).
 	// The DRAIN protocol (PauseDelivery, WaitForHandlers, InFlightCount) is
@@ -1270,14 +1371,17 @@ type EventQueue interface {
 	// so lifting one subsystem's releases no other's and gates no other group. IT
 	// SPENDS NOTHING of what a drain had in hand, which waits with the consumer
 	// for its next drain, the turn that took the hold deferring or not; mail that
-	// comes in after it may go back for a peer, never to a dead letter. The engine
-	// holds a seat's inbox under four, each lifted only by the subsystem that took
-	// it: a company with no turn engine, a person's pause, a spent budget window,
-	// and a detached executor holding the seat (or an answer's resume it owes).
+	// comes in after it may go back for a peer, never to a dead letter. Who
+	// holds a seat's inbox lifts it again, and nobody else. The engine has four
+	// reasons: no turn engine, a person's pause, a spent budget window, and a
+	// detached executor holding the seat (or an answer's resume it owes). The node
+	// has two: the seat's start, and a turn that did not come from the inbox.
 	PauseTopic(ctx context.Context, topic, group string, at Attachment, reason string) error
 
 	// ResumeTopic releases one reason's hold on the attachment at names,
-	// flushing when none remain. Under an attachment that has ended it
+	// flushing when none remain: what waited is read at once, not at the
+	// consumer's next poll, and a backend may run its handler on the caller.
+	// Under an attachment that has ended it
 	// lifts nothing and answers nil: the Detach that ended it dropped every
 	// hold it carried, so the hold named is not in force, and a hold the
 	// next attachment took under the same reason is not this caller's.
@@ -1306,7 +1410,7 @@ type EventQueue interface {
 	// detach or stop met between fetch and handler), though no handler runs.
 	WaitForHandlers(ctx context.Context, timeout time.Duration) (int, error)
 
-	// Stop closes the connection. AFTERWARDS EVERY ONE OF THE TWENTY-THREE VERBS
+	// Stop closes the connection. AFTERWARDS EVERY ONE OF THE TWENTY-FIVE VERBS
 	// REFUSES: a requirement, not a capability, unlike the pre-Start rule
 	// ("not connected yet" is a state JetStream's Open never has; "closed" is
 	// one every backend reaches). A verb mutating through a closed client is
@@ -1332,16 +1436,39 @@ type EventQueue interface {
 // Mutable and read concurrently is a data race unless it is guarded, so it
 // is: this is safe to write from another goroutine while a loop is reading it.
 type BatchOptions struct {
+	knobs *batchKnobs
+	holds TurnHolds
+}
+
+type batchKnobs struct {
 	mu            sync.RWMutex
 	lingerSeconds float64
 	maxBatch      int
 }
 
+// TurnHolds reports whether one turn holds evs, a conversation's in the order the
+// turn would have them in, for a consumer that can do less with a turn than a drain
+// brings. What it does not hold waits for the next one, unspent ([Dispatch.Gather]).
+//
+// PURE: it reads evs and nothing that waits, for a consume loop asks it before a turn,
+// and it changes none of them. What holds several holds fewer of them, and one alone
+// is never asked about.
+type TurnHolds func(evs []*events.Event) bool
+
 // NewBatchOptions builds options with the given window and cap, clamped on
 // read through the Effective accessors.
 func NewBatchOptions(lingerSeconds float64, maxBatch int) *BatchOptions {
-	return &BatchOptions{lingerSeconds: lingerSeconds, maxBatch: maxBatch}
+	return &BatchOptions{knobs: &batchKnobs{lingerSeconds: lingerSeconds, maxBatch: maxBatch}}
 }
+
+// Holding is o for a subscription whose turns hold what holds says. The knobs stay
+// o's own: a [BatchOptions.Set] of either is one of both.
+func (o *BatchOptions) Holding(holds TurnHolds) *BatchOptions {
+	return &BatchOptions{knobs: o.knobs, holds: holds}
+}
+
+// TurnHolds is what the subscription's turns hold, nil where its consumer never said.
+func (o *BatchOptions) TurnHolds() TurnHolds { return o.holds }
 
 // DefaultBatchOptions is the engine's default: no linger (still drains what
 // the broker holds once the first event is in hand, so backlog accumulated
@@ -1350,9 +1477,9 @@ func DefaultBatchOptions() *BatchOptions { return NewBatchOptions(0, 20) }
 
 // Set replaces both knobs atomically.
 func (o *BatchOptions) Set(lingerSeconds float64, maxBatch int) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.lingerSeconds, o.maxBatch = lingerSeconds, maxBatch
+	o.knobs.mu.Lock()
+	defer o.knobs.mu.Unlock()
+	o.knobs.lingerSeconds, o.knobs.maxBatch = lingerSeconds, maxBatch
 }
 
 // EffectiveLinger is the linger window clamped to [0, MaxLingerSeconds].
@@ -1360,9 +1487,9 @@ func (o *BatchOptions) Set(lingerSeconds float64, maxBatch int) {
 // The window is fixed — measured from the first message of a drain, not
 // sliding — so a steady trickle cannot delay dispatch unboundedly.
 func (o *BatchOptions) EffectiveLinger() time.Duration {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	v := o.lingerSeconds
+	o.knobs.mu.RLock()
+	defer o.knobs.mu.RUnlock()
+	v := o.knobs.lingerSeconds
 	if v < 0 {
 		v = 0
 	}
@@ -1375,12 +1502,9 @@ func (o *BatchOptions) EffectiveLinger() time.Duration {
 // EffectiveMaxBatch is the per-cycle cap, at least 1. A pathological backlog
 // is delivered as successive capped batches rather than one unbounded one.
 func (o *BatchOptions) EffectiveMaxBatch() int {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	if o.maxBatch < 1 {
-		return 1
-	}
-	return o.maxBatch
+	o.knobs.mu.RLock()
+	defer o.knobs.mu.RUnlock()
+	return max(o.knobs.maxBatch, 1)
 }
 
 // --- partitioning and dispatch ordering -----------------------------------

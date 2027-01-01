@@ -3,6 +3,7 @@ package queuetest
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,13 +21,11 @@ func (s *suite) runAttachment(t *testing.T) {
 	t.Run("detach_stops_delivery_for_group", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
-		mine, other := newJournal(), newJournal()
+		mine := newJournal()
 		subscribe(ctx, t, q, "topic.a", "grp", recordingHandler(mine))
-		subscribe(ctx, t, q, "topic.a", "other-grp", recordingHandler(other))
 
 		publish(ctx, t, q, "topic.a", newEvent("e1"))
 		mine.awaitLabels(t, "the first delivery", "e1")
-		other.awaitLabels(t, "the other group's copy", "e1")
 
 		detached, err := q.Detach(ctx, "topic.a", "grp")
 		if err != nil || !detached {
@@ -34,7 +33,6 @@ func (s *suite) runAttachment(t *testing.T) {
 		}
 
 		publish(ctx, t, q, "topic.a", newEvent("e2"))
-		other.awaitLabels(t, "an untouched group to keep receiving", "e1", "e2")
 		mine.staysAt(ctx, t, 1, "a detached pair kept receiving")
 
 		backlog := s.backlog(ctx, t)
@@ -58,6 +56,28 @@ func (s *suite) runAttachment(t *testing.T) {
 		if detached, err = q.Detach(ctx, "nope", "grp"); err != nil || detached {
 			t.Fatalf("Detach of an unknown pair = (%v, %v), want (false, nil)", detached, err)
 		}
+	})
+
+	t.Run("detach_leaves_a_topics_other_group_receiving", func(t *testing.T) {
+		t.Parallel()
+		// A LOG'S TOPIC: a mailbox has one group.
+		const topic = "crewlet.events.detached"
+		q := s.start(ctx, t)
+		mine, other := newJournal(), newJournal()
+		subscribe(ctx, t, q, topic, "grp", recordingHandler(mine))
+		subscribe(ctx, t, q, topic, "other-grp", recordingHandler(other))
+
+		publish(ctx, t, q, topic, newEvent("e1"))
+		mine.awaitLabels(t, "the first delivery", "e1")
+		other.awaitLabels(t, "the other group's copy", "e1")
+
+		if detached, err := q.Detach(ctx, topic, "grp"); err != nil || !detached {
+			t.Fatalf("Detach = (%v, %v), want (true, nil)", detached, err)
+		}
+
+		publish(ctx, t, q, topic, newEvent("e2"))
+		other.awaitLabels(t, "an untouched group to keep receiving", "e1", "e2")
+		mine.staysAt(ctx, t, 1, "a detached pair kept receiving")
 	})
 
 	t.Run("a_detach_inside_a_handler_stops_the_next_delivery", func(t *testing.T) {
@@ -221,6 +241,89 @@ func (s *suite) runAttachment(t *testing.T) {
 		}
 		j.awaitLabels(t, "the held mail once the current attachment's hold lifted", "held")
 	})
+
+	// A SEAT HOLDS ITS INBOX BEFORE IT ATTACHES AND LIFTS THE HOLD ONCE IT MAY RUN
+	// TURNS. The mail that waited through it is handed over by the lift alone, with
+	// nothing published and nobody's Unquiesce, and ON ITS FIRST DELIVERY: as many
+	// are left as of a message published to the open consumer.
+	//
+	// A lease's renew goes on beside the hold, and neither verb does the other's
+	// work: an Unquiesce lifts no hold, and a Quiesce made under one outlasts it.
+	for _, attach := range []struct {
+		name string
+		to   func(t *testing.T, q queue.EventQueue, see func(context.Context, *events.Event))
+	}{
+		{"read_one_by_one", func(t *testing.T, q queue.EventQueue, see func(context.Context, *events.Event)) {
+			subscribe(ctx, t, q, "seat.inbox", "grp", func(hctx context.Context, ev *events.Event) queue.Result {
+				see(hctx, ev)
+				return queue.Ack()
+			})
+		}},
+		{"read_in_batches", func(t *testing.T, q queue.EventQueue, see func(context.Context, *events.Event)) {
+			subscribeBatch(ctx, t, q, "seat.inbox", "grp", func(hctx context.Context, evs []*events.Event) queue.Result {
+				for _, ev := range evs {
+					see(hctx, ev)
+				}
+				return queue.Ack()
+			}, queue.NewBatchOptions(0, 1))
+		}},
+	} {
+		t.Run("mail_that_waited_for_a_held_attach_comes_with_the_lift_"+attach.name, func(t *testing.T) {
+			t.Parallel()
+			q := s.start(ctx, t)
+			if _, err := q.EnsureSubscription(ctx, "seat.inbox", "grp"); err != nil {
+				t.Fatalf("EnsureSubscription: %v", err)
+			}
+			publish(ctx, t, q, "seat.inbox", newEvent("waited"))
+			at := attachmentOf(ctx, t, q, "seat.inbox", "grp")
+			if err := q.PauseTopic(ctx, "seat.inbox", "grp", at, holdReason); err != nil {
+				t.Fatalf("PauseTopic before the attach: %v", err)
+			}
+			j := newJournal()
+			var mu sync.Mutex
+			left := map[string]int{}
+			attach.to(t, q, func(hctx context.Context, ev *events.Event) {
+				n, ok := queue.DeliveriesLeftFor(hctx, ev.ID)
+				if !ok {
+					n = -1
+				}
+				mu.Lock()
+				left[labelOf(ev)] = n
+				mu.Unlock()
+				j.record(labelOf(ev))
+			})
+			j.staysAt(ctx, t, 0, "an inbox held before its attach")
+
+			if resumed, err := q.Unquiesce(ctx, "seat.inbox", "grp"); err != nil || resumed {
+				t.Fatalf("Unquiesce of a held inbox = (%v, %v), want (false, nil): nothing quiesced it", resumed, err)
+			}
+			// WITH MAIL SENT SINCE, which a backend that hands over inside its
+			// verbs is looked at through: there an Unquiesce that finds nothing
+			// quiesced hands over nothing, whatever became of the hold.
+			publish(ctx, t, q, "seat.inbox", newEvent("beside"))
+			j.staysAt(ctx, t, 0, "a renew lifted the hold")
+
+			if _, err := q.Quiesce(ctx, "seat.inbox", "grp"); err != nil {
+				t.Fatalf("Quiesce: %v", err)
+			}
+			if err := q.ResumeTopic(ctx, "seat.inbox", "grp", at, holdReason); err != nil {
+				t.Fatalf("ResumeTopic: %v", err)
+			}
+			j.staysAt(ctx, t, 0, "the lift ended a quiesce made under the hold")
+
+			if resumed, err := q.Unquiesce(ctx, "seat.inbox", "grp"); err != nil || !resumed {
+				t.Fatalf("Unquiesce = (%v, %v), want (true, nil)", resumed, err)
+			}
+			j.awaitLabels(t, "the mail that waited", "waited", "beside")
+			publish(ctx, t, q, "seat.inbox", newEvent("after"))
+			j.awaitLabels(t, "the mail after it", "waited", "beside", "after")
+			mu.Lock()
+			defer mu.Unlock()
+			if left["waited"] != left["after"] || left["waited"] < 0 {
+				t.Errorf("deliveries left = %v, want as many of the mail that waited: the hold spent one", left)
+			}
+		})
+	}
 
 	t.Run("quiesce_reports_whether_an_attachment_existed", func(t *testing.T) {
 		t.Parallel()
@@ -506,7 +609,7 @@ func (s *suite) runFleet(t *testing.T) {
 			return len(backlog(a, "seat.gone", "grp")) == 1
 		})
 
-		deleted, err := b.DeleteSubscription(ctx, "seat.gone", "grp")
+		deleted, err := b.DeleteSubscription(ctx, "seat.gone", "grp", 0)
 		if err != nil || !deleted {
 			t.Fatalf("DeleteSubscription from a peer = (%v, %v), want (true, nil)", deleted, err)
 		}

@@ -416,7 +416,12 @@ func (c *calls) keeps(of map[string]string, agent string) ([]bringing, error) {
 func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer) (unkept string) {
 	c.keeping.Lock()
 	defer c.keeping.Unlock()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
+	ctx = context.WithoutCancel(ctx)
+	var over error
+	if c.may.stands != nil {
+		over = c.may.stands(ctx) // BEFORE THE SEALING'S TIME BEGINS: it may have to wait for its answer
+	}
+	ctx, cancel := context.WithTimeout(ctx, sealing)
 	defer cancel()
 	doc := module.Doc{Header: answer.Doc.Header, Body: module.DecodeAnswer(answer.Body)}
 	fail := func(format string, args ...any) {
@@ -436,7 +441,11 @@ func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer)
 		if unkept != "" {
 			continue // all of them, or it is undone
 		}
-		if err := c.may.keep(ctx, b.agent, b.name, value); err != nil {
+		err := over
+		if err == nil {
+			err = c.may.keep(ctx, b.agent, b.name, value)
+		}
+		if err != nil {
 			log.WarnContext(ctx, "module_program_value_not_kept", "connection", c.asker.Connection, "do", c.do,
 				"value", b.place, "agent", b.agent, "error", err)
 			fail("the engine could not seal %s", b.place)

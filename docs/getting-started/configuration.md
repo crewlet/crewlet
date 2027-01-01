@@ -350,10 +350,9 @@ succeeded as a problem.
 
 ### Agents' email
 
-One address for every agent, at the company's own mail domain. This version of
-Crewlet can't run email yet, so `enabled: true` is refused; the rest may be
-written. [Agents' Email](../concepts/email.md) has an example, what each setting
-is for, and what turning email on asks for;
+One address for every agent, at the company's own mail domain. All of it may be
+written before `enabled` is. [Agents' Email](../concepts/email.md) has an
+example, what each setting is for, and what turning email on asks for;
 [Setting Up Agents' Email](../guides/email.md) is the way there, step by step.
 
 | Field | Default | Meaning |
@@ -692,7 +691,7 @@ stream:
                                     #   the boot naming it too — and set
                                     #   `default_max_consumers: -1` there, or a
                                     #   stream holds 1,000 consumers, too few
-                                    #   past some 250 agents at work — see
+                                    #   past some 330 agents — see
                                     #   Deployment. A file's bytes cross in
                                     #   messages of 128 KiB, which a server's
                                     #   default already carries
@@ -707,10 +706,10 @@ stream:
                                     #   BROKER's copies of its streams and
                                     #   buckets — the company's files among
                                     #   them under the default `nats` object
-                                    #   store (`store.objects`). What a new
-                                    #   company's are made with: later, change
-                                    #   it for the whole fleet, without a
-                                    #   restart (`crewlet fleet set
+                                    #   store (`store.objects`). What a new or
+                                    #   restored company's are made with:
+                                    #   later, change it for the whole fleet,
+                                    #   without a restart (`crewlet fleet set
                                     #   stream.replicas=3`)
   # cluster:                        # an EMBEDDED server joining its peers, which
   #   name: crewlet                 #   is the fleet topology: every node embeds
@@ -1905,7 +1904,7 @@ units:
 |-------|------|----------|-------------|
 | `name` | string | yes | Unique within the role/unit; part of the idempotency key and of the [conversation](../concepts/scheduling.md#each-fire-continues-the-last-fires-session) every fire is on its runner seat, so a rename starts the schedule's sessions afresh. At most 400 bytes escaped as a URL path segment (a space or slash takes three bytes, a non-ASCII letter six or more) |
 | `cron` | string | yes | Standard 5-field cron (`min hour dom month dow`), evaluated in `timezone` |
-| `task` | string | yes | Task prompt handed to the runner agent |
+| `task` | string | yes | Task prompt handed to the runner agent, at most 32 KiB |
 | `timezone` | string | no | IANA timezone this schedule fires in (default: the company's [`timezone`](#the-companys-clock)). Not `Local` or `localtime` |
 | `target` | string | no | **Unit schedules only**: `each` (default; every direct member) or `lead` (the effective unit lead). Ignored for role schedules; for a per-person task, use a role schedule |
 | `enabled` | bool | no | `false` keeps the schedule in config without firing (default `true`) |
@@ -2207,7 +2206,7 @@ delegated_decisions:
 Which requests waiting on a person an **agent seat decides in that person's place**, within rules the engine enforces ([Delegated Decisions](../guides/delegated-decisions.md), [ADR-0125](https://github.com/crewlet/crewlet/blob/main/adr/0125-a-delegate-decides-a-request-only-within-rules-the-engine-enforces.md)). A setting of the whole company, at the top of its document.
 - **Rule**: names the kinds it delegates (each kind in one rule at most), one delegate seat or a panel of two that must both allow, and the people an escalation is put to.
 - **Delegate**: an agent seat. For `ssh_operate`, a seat holding any `roles[].integrations.ssh` block is refused. Since any agent may ask for a merge or deploy, a `pr_merge` or `deploy` request a delegate made itself goes to people the moment it is held. A panel's two seats must run on different first `llm` entries.
-- **`escalate_to`**: at least one person, because who administers the company changes outside the document. Those people may also approve the rule's requests (for `ssh_operate` as `integrations.ssh.approvers` do; for `pr_merge` and `deploy` beside the requesting agent's leads).
+- **`escalate_to`**: at least one person, because who administers the company changes outside the document. Those people may also approve the rule's requests (for `ssh_operate` as `integrations.ssh.approvers` do; for `pr_merge` and `deploy` beside the requesting agent's leads). A rule that delegates `ssh_operate` should name an administrator: only administrators are shown the words of a command a delegate decided, so only they can spot-check one.
 - **`always_escalate_paths`**: repository path globs, in Gitlet's path glob syntax, added to the [paths no delegate allows](../guides/delegated-decisions.md#paths-no-delegate-allows). Refused on a rule delegating neither `pr_merge` nor `deploy`.
 - **`required_checks`**: per repository at the company's code host and branch, the checks a merge into it or a deploy from it needs beside its branch protection or rulesets, for a private repository on a plan with neither ([Checks a rule requires](../guides/delegated-decisions.md#checks-a-rule-requires)). Each passes only where it succeeded on the commit decided, reported by something that is not one of the company's agents. Refused on a rule delegating neither kind, for a `repo` that is not `owner/name` or that with groups between the two, a branch that is not a branch name, an entry without checks, a check name that is empty, padded, holding a control character or past 128 bytes, a check or a repository's branch listed twice, and past 64 entries or 32 checks in one. An entry for a repository that is not the company's at any code host it has connected is an advisory.
 - **`deadline_seconds`, `allows_per_hour`, `server_allows_per_hour`**: limits held on every delegate whatever it answers; a request past the deadline, or an allow past either hourly cap, goes to people. Each is optional (900 seconds, 30 and 10 when unset), with ranges that cannot switch it off: 300 to 1800 seconds, 1 to 60 an hour; a written 0 is refused.
@@ -2535,7 +2534,7 @@ Fields:
 
 A silent MCP server (one that never completes the handshake, or answers discovery and never returns from a call) raises no error. The engine starts servers on the seat-acquisition path, so a silent one holds up every seat behind it for the life of the process. Both deadlines therefore always apply.
 
-- **`startup_timeout_seconds`** (default `120`) bounds launching the process (or opening the HTTP session) plus the handshake, and separately the first `tools/list`, so a start can take up to twice it. The default suits a `uvx`/`npx` server whose package is not yet cached, the slow case for a *healthy* server. Lower it for a server launched from a local checkout. A server in an executor's box (`sandbox.mcp.servers`) is started by the harness there, which times the start itself: this limit doesn't reach it.
+- **`startup_timeout_seconds`** (default `120`) bounds launching the process (or opening the HTTP session) plus the handshake, and separately the first `tools/list`, so a start can take up to twice it. The default suits a `uvx`/`npx` server whose package is not yet cached, the slow case for a *healthy* server. Lower it for a server launched from a local checkout. A server in an executor's box (`sandbox.mcp.servers`) is started by the harness there, which is given the same limit where it has a setting for one ([each harness's](../concepts/code-sandbox.md#how-long-a-server-in-the-box-may-take-to-start)); Claude Code has one for all its servers, so the longest limit among them counts, and never less than 30 seconds.
 - **`request_timeout_seconds`** (default `300`) bounds one tool call, one ceiling whatever the transport. Raise it for tools that genuinely run long; lower it for one that should answer quickly, so a wedged call reaches the agent as a failed result instead of a turn that never ends. A server in an executor's box has the same limit, held by the harness there. With Muse Code, a server run as a command is gone for the rest of the run once a call to it passes the limit: Muse ends its process with the call. For a server the engine runs, the limit also sets how long an executor's box waits: the harness in the box waits as long as the bridge can take to answer, which counts the longest `request_timeout_seconds` among the seat's servers ([The tool
   bridge](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).
 

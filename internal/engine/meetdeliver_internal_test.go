@@ -108,7 +108,7 @@ func TestAMessageACutWaitHasNoRoomForIsToldToItsWriter(t *testing.T) {
 	ctx, cut := context.WithCancel(t.Context())
 	ended := make(chan error, 1)
 	go func() {
-		_, _, err := r.e.holdInMeet(ctx, "swe", "swe", "swe-work", row.LaunchID, m.ID, time.Minute, nil)
+		_, _, err := r.e.holdInMeet(ctx, "swe", "swe", "swe-work", row.LaunchID, m.ID, time.Minute)
 		ended <- err
 	}()
 	r.listening(t, m.ID)
@@ -247,7 +247,7 @@ func TestAMeetMessageNeverWaitsOnAHeldInbox(t *testing.T) {
 	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "ping", false, "")),
 		tracing.TraceOf(t.Context()))
 	mail := events.New(types.TaskAssigned{TaskID: "t-1", Agent: "swe"}, tracing.TraceOf(t.Context()))
-	rest := r.e.routeMeets(t.Context(), "swe", nil, []*events.Event{ev, mail})
+	rest, _ := r.e.routeMeets(t.Context(), "swe", nil, []*events.Event{ev, mail})
 	if len(rest) != 1 || rest[0] != mail {
 		t.Errorf("routing was left %v, want the other mail alone", rest)
 	}

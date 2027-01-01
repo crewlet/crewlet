@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -30,17 +29,17 @@ func (q *Queue) Peer(ctx context.Context, opts ...queue.Option) (*Queue, error) 
 }
 
 // Backlog reads the mail a subscription holds without consuming it
-// ([queue.EventQueue.Backlog]): each mailbox from its group's ack floor through
-// a throwaway ack-none consumer ([Queue.peek]), the lane's first, at most limit.
-// From the ack floor, so it can return mail above the floor already acked, or
-// past what the consumer delivered where all it has unacknowledged is aside
-// here: aside mail pins the floor for hours, read past ([asideHeld]).
+// ([queue.EventQueue.Backlog]): each mailbox from its group's ack floor on
+// ([Queue.mailFrom]), the lane's first, at most limit. From the ack floor, so it
+// can return mail above the floor already acked, or past what the consumer
+// delivered where all it has unacknowledged is aside here: aside mail pins the
+// floor for hours, read past ([asideHeld]).
 //
 // SIZED FROM THE STREAM, NEVER FROM THE GROUP'S CONSUMER: the stream stores and
 // acks a publish before that consumer's pending count catches up, so a read
-// sized from it answers "no mail" for mail that is there; the peek's own
-// consumer counts the store as it is made. The conformance suite asserts
-// absences with no wait, so a lagging view would blame the operation under test.
+// sized from it answers "no mail" for mail that is there. The conformance suite
+// asserts absences with no wait, so a lagging view would blame the operation
+// under test.
 func (q *Queue) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
 	if err := queue.CheckBacklogLimit(limit); err != nil {
 		return nil, err
@@ -63,7 +62,7 @@ func (q *Queue) backlogFor(ctx context.Context, topic, group string, limit int, 
 		lane := queue.LaneOf(topic)
 		held, laneErr := q.backlogOf(ctx, stream, lane, consumerName(lane, group), limit, aside, aside.lane)
 		if laneErr != nil {
-			return nil, laneErr
+			return nil, q.brokerFailed(ctx, laneErr)
 		}
 		out = append(out, held...)
 	}
@@ -73,7 +72,7 @@ func (q *Queue) backlogFor(ctx context.Context, topic, group string, limit int, 
 	held, err := q.backlogOf(ctx, stream, topic, consumerName(topic, group), limit-len(out), aside,
 		aside.background)
 	if err != nil {
-		return nil, err
+		return nil, q.brokerFailed(ctx, err)
 	}
 	return append(out, held...), nil
 }
@@ -179,9 +178,8 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 	// The window is (what this GROUP has finished with, what the STREAM
 	// still holds]. Each bound can only err wide: the stream's counts are
 	// synchronous with the publish ack, and the ack floor lags backwards. A
-	// wider window costs a message this group acked that another still
-	// holds; a narrower one loses mail. From the ack floor, not the head: under interest retention
-	// the first N on a shared subject are another group's.
+	// wider window costs a letter acked above the floor; a narrower one
+	// loses mail.
 	from := info.AckFloor.Stream + 1
 	if inHand >= 0 && inHand >= info.NumAckPending && info.Delivered.Stream >= from {
 		// NOTHING UNACKNOWLEDGED WAITS FOR A REDELIVERY: what the consumer
@@ -194,7 +192,7 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 	if limit <= 0 {
 		return nil, nil
 	}
-	evs, err := q.peek(ctx, stream, []string{topic}, from, limit)
+	evs, err := q.mailFrom(ctx, stream, topic, from, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -205,30 +203,80 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, most 
 	return evs[:min(len(evs), most)], nil
 }
 
-// DeadLetters reports the events a subscription gave up on: what both of its
-// pair's dead-letter subjects hold, its poison and its unhandled deliveries
-// ([queue.RetiredTo]), in the order the stream kept them.
-//
-// The stream's count only skips a read where nothing is stored; the peek reads
-// to its consumer's end ([Queue.peek]).
-func (q *Queue) DeadLetters(ctx context.Context, topic, group string) ([]*events.Event, error) {
-	subjects := []string{topics.DeadLetter(topic, group), topics.Unhandled(topic, group)}
-	stream, err := q.streamFor(ctx, subjects[0])
+// mailFrom reads the first most events stream holds on subject at or after the
+// sequence from, in its order, WITHOUT CONSUMING THEM: one after the other from
+// the stream's LEADER, until it holds no more. A consumer would be put on any
+// member's copy, and one that is behind, or that a failed disk stopped, shows
+// less mail than was accepted, and says nothing of it. Nor does this leave
+// anything behind: no write to the metadata group, and nobody who wants the mail
+// that its seat is done with, and a work queue refuses such a consumer. Across a
+// leaf's link too: no letter is too large for it ([queue.LargestMessage]).
+func (q *Queue) mailFrom(ctx context.Context, stream, subject string, from uint64, most int) ([]*events.Event, error) {
+	leader, err := q.mailLeader(stream, queue.LargestMessage(subject))
+	if err != nil {
+		return nil, fmt.Errorf("read the mail on %s: %w", subject, err)
+	}
+	var out []*events.Event
+	for len(out) < most {
+		msg, readErr := leader.Next(ctx, subject, from)
+		if errors.Is(readErr, jsapi.ErrNoMessage) {
+			break
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("read the mail on %s: %w", subject, readErr)
+		}
+		ev, decodeErr := decoded(msg.Data)
+		if decodeErr != nil {
+			return nil, fmt.Errorf("read the mail on %s at %d: %w", subject, msg.Sequence, decodeErr)
+		}
+		out, from = append(out, ev), msg.Sequence+1
+	}
+	return out, nil
+}
+
+// mailLeader reads the letters of a mailboxes' stream from its leader, each given
+// what one of largest bytes takes to arrive.
+func (q *Queue) mailLeader(stream string, largest int) (*jsapi.Leader, error) {
+	leader, err := jsapi.NewLeader(q.js, stream)
 	if err != nil {
 		return nil, err
 	}
-	stored := 0
-	for _, subject := range subjects {
-		held, _, err := q.storedOn(ctx, stream, subject)
+	return leader.Carrying(largest, q.link.pace), nil
+}
+
+// decoded is the event a message carries. One that can't be read is REPORTED,
+// never skipped: "this build cannot read the mail" and "there is no mail" are
+// different facts, and the conformance suite's absence assertions read through
+// here.
+func decoded(body []byte) (*events.Event, error) {
+	var ev events.Event
+	if err := json.Unmarshal(body, &ev); err != nil {
+		return nil, fmt.Errorf("decode: %w", err)
+	}
+	return &ev, nil
+}
+
+// DeadLetters reports the events a subscription gave up on: what both of its
+// pair's dead-letter subjects hold, its poison and its unhandled deliveries
+// ([queue.RetiredTo]), in the order the stream kept them.
+func (q *Queue) DeadLetters(ctx context.Context, topic, group string) ([]*events.Event, error) {
+	subjects := []string{topics.DeadLetter(topic, group), topics.Unhandled(topic, group)}
+	if _, err := q.streamFor(ctx, subjects[0]); err != nil {
+		return nil, err
+	}
+	held, err := q.fromLeader(ctx, subjects, false)
+	if err != nil {
+		return nil, fmt.Errorf("read the dead letters of %s: %w", topic, err)
+	}
+	var out []*events.Event
+	for _, d := range held {
+		ev, err := decoded(d.Data)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read the dead letters of %s: %w", topic, err)
 		}
-		stored += held
+		out = append(out, ev)
 	}
-	if stored == 0 {
-		return nil, nil
-	}
-	return q.peek(ctx, stream, subjects, 1, stored)
+	return out, nil
 }
 
 // storedOn reports how many messages the stream still holds on one subject,
@@ -251,73 +299,6 @@ func (q *Queue) storedOn(ctx context.Context, stream, subject string) (int, uint
 		return 0, 0, fmt.Errorf("stream info %s: %w", stream, err)
 	}
 	return held, last, nil
-}
-
-// peekPage bounds ONE pull, so a long list is paged rather than silently cut.
-const peekPage = 256
-
-// peekBackstop reaps a throwaway consumer whose peek never returned.
-//
-// A BACKSTOP, NOT A LIFETIME: every peek deletes its own consumer, so this
-// covers only a reader that died mid-walk; a live one pulls again every
-// [letterQuiet]. Kept short because a leaked ack-none consumer holds INTEREST,
-// and on an interest-retention stream keeps messages the real subscription
-// acked: an inspection that changes what the stream retains.
-const peekBackstop = 30 * time.Second
-
-// peek reads up to limit messages from subjects, in the stream's order,
-// starting at a stream sequence, WITHOUT consuming them — through a throwaway
-// ack-none consumer. Inspecting a backlog must never change it.
-//
-// To the consumer's end ([walk]), never to a quiet pull: one the broker held
-// past a client's wait read as fewer messages than it holds. limit only caps
-// the read: the stream-sized count includes mail below a group's ack floor.
-func (q *Queue) peek(
-	ctx context.Context,
-	stream string,
-	subjects []string,
-	from uint64,
-	limit int,
-) ([]*events.Event, error) {
-	subject := strings.Join(subjects, ", ")
-	cons, drop, err := q.throwaway(ctx, stream, jetstream.ConsumerConfig{
-		FilterSubjects: subjects,
-		// By sequence, so a caller can skip what it has finished with. A
-		// filtered consumer starts at the first MATCHING message at or after
-		// it, so a floor on another subject's message is harmless.
-		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:   from,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("peek consumer: %w", err)
-	}
-	defer drop()
-	pending := cons.CachedInfo().NumPending
-	if pending == 0 {
-		return nil, nil
-	}
-	p, err := q.pulls(stream, cons)
-	if err != nil {
-		return nil, fmt.Errorf("peek %s: %w", subject, err)
-	}
-	defer p.Stop()
-
-	var out []*events.Event
-	err = walk(ctx, p, pending, peekPage, limit, func(d jsapi.Event) error {
-		var ev events.Event
-		if decodeErr := json.Unmarshal(d.Msg.Data, &ev); decodeErr != nil {
-			// REPORTED, never skipped: "this build cannot read the mail"
-			// and "there is no mail" are different facts, and the
-			// conformance suite's absence assertions read through here.
-			return fmt.Errorf("decode: %w", decodeErr)
-		}
-		out = append(out, &ev)
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("peek %s: %w", subject, err)
-	}
-	return out, nil
 }
 
 // Attachments reports every (topic, group) pair THIS client is attached to.

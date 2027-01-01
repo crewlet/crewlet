@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -577,6 +578,105 @@ func TestASaveAsAStartSetsTheFoldersIsKept(t *testing.T) {
 			t.Errorf("%s: answers %t (%v) and leaves %q, want %t and %q", name, done, err, got, row.done, row.want)
 		}
 		alone(t, file)
+	}
+}
+
+// A LINK PUT IN THE FILE'S PLACE AS A START SETS ITS FOLDERS, OR AN END TAKES THEM OUT, STAYS THAT LINK, whether before the file is read
+// or as the next one goes in: the folders are set in the file it leads to, which keeps its mode. One that leads nowhere, or in a
+// circle, ends as it does where it stood there from the first.
+//
+// Mutations, each red: fail at the first link met; take it for a file that changed. Not parallel: it stands in for swapTrusts.
+func TestALinkPutThereAsTheFoldersAreSetStays(t *testing.T) {
+	t.Cleanup(func() { swapTrusts = exchangeNames })
+	for _, end := range []bool{false, true} {
+		for _, when := range []string{"before the read", "before the exchange"} {
+			for _, leads := range []string{"to a file", "nowhere", "in a circle"} {
+				t.Run(fmt.Sprintf("an end %t, %s, a link %s", end, when, leads), func(t *testing.T) {
+					r := newCopilotRig(t, "app")
+					app := filepath.Join(r.workdir(t), "app")
+					trusts, elsewhere := r.trusts(false), t.TempDir()
+					rc := launchRepoConfig{Harness: repoconfig.Copilot, Trusts: trusts}
+					listed, told := `{"trustedFolders":["/srv/mine"]}`, `{"trustedFolders":["/srv/mine","`+app+`"]}`
+					if end {
+						listed, told = told, listed
+					}
+					saved(t, r.config, listed)
+					to := map[string]string{"to a file": elsewhere + "/kept.json", "nowhere": elsewhere + "/none", "in a circle": elsewhere + "/round"}[leads]
+					switch leads {
+					case "in a circle":
+						if err := os.Symlink(to, to); err != nil {
+							t.Fatal(err)
+						}
+					case "to a file":
+						saved(t, to, listed)
+						if err := os.Chmod(to, 0o640); err != nil { //nolint:gosec // a mode of the person's
+							t.Fatal(err)
+						}
+					}
+					records := func() {
+						if !end {
+							return
+						}
+						if err := recordAdded(trusts.Added, addedTrust{File: r.config, Folder: app}); err != nil {
+							t.Fatal(err)
+						}
+					}
+					records()
+					var stood os.FileInfo
+					puts := func() {
+						if stood != nil {
+							return
+						}
+						err := errors.Join(os.Symlink(to, r.config+".tmp"), os.Rename(r.config+".tmp", r.config))
+						if stood, _ = os.Lstat(r.config); err != nil {
+							t.Fatal(err)
+						}
+					}
+					lock := trusts.Lock
+					if when == "before the read" {
+						lock = `[ -L "` + r.config + `" ] || { ln -s "` + to + `" "` + r.config + `.tmp"; mv -f "` + r.config + `.tmp" "` + r.config + `"; }; ` + lock
+					}
+					swapTrusts = func(staged, file string) error {
+						if when == "before the exchange" {
+							puts()
+						}
+						return exchangeNames(staged, file)
+					}
+					sets := func() error {
+						if end {
+							return untrust(t.Context(), trusts.Added, lock, io.Discard)
+						}
+						rc.Trusts.Lock = lock
+						_, err := rc.setTrusts(t.Context(), copilottrust.Run{Workspace: r.workdir(t), Start: app, Trusted: true}, replaceUnchanged, io.Discard)
+						return err
+					}
+					err := sets()
+					if link, lerr := os.Readlink(r.config); lerr != nil || link != to {
+						t.Fatalf("the path leads to %q (%v), want the link to %q; the edit answers %v", link, lerr, to, err)
+					}
+					if now, lerr := os.Lstat(r.config); lerr != nil || stood != nil && !os.SameFile(stood, now) {
+						t.Errorf("the link is another one by now (%v)", lerr)
+					}
+					if leads != "to a file" {
+						records()
+						if from := sets(); fmt.Sprint(err) != fmt.Sprint(from) || !end && from == nil {
+							t.Errorf("the edit answers %v, want %v, as where the link stood from the first", err, from)
+						}
+						return
+					}
+					info, serr := os.Stat(to)
+					if serr != nil {
+						t.Fatal(serr)
+					}
+					if got := read(t, to); err != nil || got != told || info.Mode().Perm() != 0o640 {
+						t.Errorf("the edit answers %v, the file the link leads to holding %s in the mode %o, want %s in its own", err, got, info.Mode().Perm(), told)
+					}
+					if left, gerr := filepath.Glob(filepath.Join(filepath.Dir(r.config), trustsStaged+"*")); gerr != nil || len(left) != 0 {
+						t.Errorf("beside the link are %v (%v), want nothing", left, gerr)
+					}
+				})
+			}
+		}
 	}
 }
 

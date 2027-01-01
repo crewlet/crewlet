@@ -21,7 +21,8 @@ import (
 // cleared with them: a script that starts a command with its
 // variables, or for an address the file the note helper reaches it by
 // (internal/mcphttp). The engine's own servers stay addresses, which the
-// harness's guard compares.
+// harness's guard compares. Pi is handed its servers in a file of the run's own,
+// and has the helper reach only one its own client would drop ([silentAnswer]).
 
 // MCPServers is the directory of the run's own files for the company's MCP servers.
 func (p Paths) MCPServers() string { return p.WorkDir() + "/mcp-servers" }
@@ -30,13 +31,32 @@ func (p Paths) MCPServers() string { return p.WorkDir() + "/mcp-servers" }
 // NAME=value a line (internal/notehelper's readNetwork).
 func (p Paths) mcpNetwork() string { return p.MCPServers() + "/network" }
 
-// mcpMissing is the servers the harness said it started without, a name a line.
+// mcpMissing is the servers the harness said it started without, a name a line,
+// and behind a tab the seconds it gave the server, where they are known. OF THE
+// RUN'S START ALONE: a server the run had and lost is none it went without.
 func (p Paths) mcpMissing() string { return p.MCPServers() + "/missing" }
 
 // mcpServerFile is the run's own file for the server name.
 func (p Paths) mcpServerFile(name string) string {
 	return p.MCPServers() + "/mcp-" + url.PathEscape(name)
 }
+
+// mcpServerPid is where [pidScript] leaves the process id of the server name.
+func (p Paths) mcpServerPid(name string) string { return p.mcpServerFile(name) + ".pid" }
+
+// mcpStart is where a run keeps [pidScript].
+func (p Paths) mcpStart() string { return p.MCPServers() + "/start" }
+
+// pidScript starts a server's command, its second argument on, leaving its
+// process id in the file its first names, for a harness that does not say when a
+// command is over. IN ITS PLACE (exec), so the id is the command's own and a stop
+// reaches it.
+//
+// NO VARIABLE OF ITS OWN, which would replace the server's of that name.
+const pidScript = `{ printf '%s\n' $$ > "$1.next" && mv -f "$1.next" "$1"; } 2> /dev/null
+shift
+exec "$@"
+`
 
 // mcpNotStarted is what a server's script leaves for a command the box cannot run.
 const mcpNotStarted = "could not be started"
@@ -47,33 +67,63 @@ const mcpNotStarted = "could not be started"
 // on 1.5.5); it never comes to that while the helper answers first.
 const callLimitMargin = 10 * time.Second
 
+// silentAnswer is how long an answer over HTTP may stay away before some
+// harnesses' own client drops it, whatever limit they were told for the call:
+// Grok Build, Kimi Code and Pi, each of which waits for the same answer through
+// the note helper (measured on 2.0.31, 2.12.0 and 1.12.0: a tool silent for 330 s
+// under a limit of 600).
+const silentAnswer = 5 * time.Minute
+
+// outlasts reports whether a call to s may go unanswered for longer than that.
+// Never one of the bridge's, whose progress keeps a call going, or whose run is
+// parked on it.
+func outlasts(s sandbox.MCPServer) bool {
+	return s.InBox() && s.Transport == sandbox.TransportHTTP && s.CallTimeout > silentAnswer
+}
+
+// serversTaken is how a harness takes the servers of a run.
+type serversTaken struct {
+	// helper is the note helper in the box, and noHelper why there is none.
+	helper   string
+	noHelper error
+	// ahead has the helper hold a call to the server's limit before the harness
+	// does ([callLimitMargin]); without it every call is the harness's to time.
+	ahead bool
+	// drops is a harness whose own client drops a silent answer ([silentAnswer]).
+	drops bool
+	// private is a harness that is handed its servers in a file of the run's own,
+	// where a value of the company's may stand, and not in a person's.
+	private bool
+}
+
 // runServers writes the run's own files for servers and is servers as the
-// home's settings file names them. An address without a header or a resolved
-// reference stays one. helper is the note helper in the box, and noHelper why
-// there is none: a server that needs it is then refused by name. ahead has the
-// helper hold a call to the server's limit before the harness does
-// ([callLimitMargin]); without it every call is the harness's to time.
-func runServers(ctx context.Context, box sandbox.Sandbox, paths Paths, helper string, noHelper error, ahead bool,
+// file the harness reads names them. An address without a header or a resolved
+// reference stays one, but where the harness would drop its answer
+// ([outlasts]) and the box has the helper; one with either is refused by name
+// where the box has none.
+func runServers(ctx context.Context, box sandbox.Sandbox, paths Paths, by serversTaken,
 	servers map[string]sandbox.MCPServer) (map[string]sandbox.MCPServer, error) {
 
 	out := maps.Clone(servers)
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		s, at := servers[name], paths.mcpServerFile(name)
-		if s.AlwaysLoaded || s.Transport == sandbox.TransportHTTP && len(s.Headers) == 0 && len(s.Secrets) == 0 {
+		hidden := !by.private && (s.Transport != sandbox.TransportHTTP || len(s.Headers) > 0 || len(s.Secrets) > 0)
+		dropped := by.drops && by.noHelper == nil && outlasts(s)
+		if s.AlwaysLoaded || !hidden && !dropped {
 			continue
 		}
 		run := s
 		run.Transport, run.Env, run.URL, run.Headers, run.Secrets = sandbox.TransportStdio, nil, "", nil, nil
 		var err error
 		if s.Transport == sandbox.TransportHTTP {
-			if noHelper != nil {
+			if by.noHelper != nil {
 				return nil, fmt.Errorf("executor: the MCP server %q is reached at an address with a value of the company's, "+
-					"which this run's harness is handed through the note helper: %w", name, noHelper)
+					"which this run's harness is handed through the note helper: %w", name, by.noHelper)
 			}
-			run.Command, run.Args = helper, []string{"-adapter", "mcp-http", "-config", at}
+			run.Command, run.Args = by.helper, []string{"-adapter", "mcp-http", "-config", at}
 			file := map[string]any{"url": s.URL, "headers": s.Headers,
 				"network": paths.mcpNetwork(), "outcome": at + ".outcome"}
-			if ahead && s.CallTimeout > 0 {
+			if by.ahead && s.CallTimeout > 0 {
 				file["call_limit_seconds"], run.CallTimeout = waitSeconds(s.CallTimeout), s.CallTimeout+callLimitMargin
 			}
 			err = writeJSON(ctx, box, at, file)
@@ -178,8 +228,8 @@ func companyServers(servers map[string]sandbox.MCPServer) []string {
 // serversSaid is the part of a run's script that names on its error stream,
 // once its harness has stopped, each of the company's servers the run went
 // without: as its own file says ([mcpNotStarted], [mcphttp.Outcome]), else as
-// the harness said it ([Paths.mcpMissing]), and never one that was reached once:
-// a harness says the same of a server it lost later. BY THESE WORDS ALONE, never the
+// the harness said it of the run's start ([Paths.mcpMissing]), which a server that
+// answered may miss too, never listing its tools. BY THESE WORDS ALONE, never the
 // harness's own reason: it may quote what the server printed, and a value in it.
 func serversSaid(paths Paths, servers map[string]sandbox.MCPServer) string {
 	names := companyServers(servers)
@@ -193,9 +243,10 @@ func serversSaid(paths Paths, servers map[string]sandbox.MCPServer) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `crwithout() { cw=; [ ! -f "$2" ] || cw=$(head -c 64 "$2" 2> /dev/null)
-case "$cw" in %s) ;; %[3]s) cw= ;; *) cw=; [ ! -f %[2]s ] || ! grep -qxF -e "$1" %[2]s 2> /dev/null || cw='did not start' ;; esac
+cg=; ct=; [ ! -f %[2]s ] || while IFS='	' read -r cn cs; do [ "$cn" != "$1" ] || { cg=1; ct=${cs:+ in ${cs}s}; break; }; done < %[2]s
+case "$cw" in %[3]s) cw=$cw$ct ;; %[1]s) ;; *) cw=; [ -z "$cg" ] || cw="did not start$ct" ;; esac
 [ -z "$cw" ] || printf 'crewlet: the MCP server %%s %%s, so the run went without its tools\n' "$1" "$cw" >&2; }
-`, strings.Join(known, "|"), q(paths.mcpMissing()), q(string(mcphttp.Reached)))
+`, strings.Join(known, "|"), q(paths.mcpMissing()), q(string(mcphttp.Unanswered)))
 	for _, name := range names {
 		fmt.Fprintf(&b, "crwithout %s %s\n", q(name), q(paths.mcpServerFile(name)+".outcome"))
 	}

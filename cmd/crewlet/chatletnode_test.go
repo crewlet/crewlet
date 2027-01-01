@@ -166,16 +166,29 @@ func founderToken(t *testing.T, client *http.Client, base string) string {
 		"secret": secret, "login": "jane.founder", "name": "Jane Founder",
 		"password": password,
 	})
-	if status, body := post(t, client, base+"/auth/invite/"+id, founder); status != http.StatusOK {
-		t.Fatalf("the founder's redemption answered %d: %s", status, body)
+	// THE LINK IS THE OPERATION'S KEY, so one spent by an attempt whose answer was lost
+	// has joined, as the token below proves; and so has one this node hasn't applied yet.
+	said, again := asksAgain(t, "the founder's redemption", func(ctx context.Context) nodeSaid {
+		return postAs(ctx, t, client, base+"/auth/invite/"+id, founder, nil)
+	})
+	spent := again && said.status == http.StatusGone
+	if said.status != http.StatusOK && said.status != http.StatusAccepted && !spent {
+		t.Fatalf("the founder's redemption answered %d: %s", said.status, said.body)
 	}
 	tierA := bootstrapWithKeyring(t, "k1")
 	appendFile(t, tierA, fmt.Sprintf("api:\n  external_url: %s\n", base))
-	var out, errs bytes.Buffer
-	if err := runIAM(noEnviron, []string{"token", "-login", "jane.founder",
-		"-label", "chat", "-grants", string(iam.GrantAdmin), "-config", tierA,
-		"-api", base}, strings.NewReader(password+"\n"), &out, &errs); err != nil {
-		t.Fatalf("iam token -login: %v\n%s", err, errs.String())
+	var out bytes.Buffer
+	said, _ = asksAgain(t, "iam token -login", func(context.Context) nodeSaid {
+		out.Reset()
+		var errs bytes.Buffer
+		//nolint:contextcheck // A command is a process of its own, and so is its context.
+		err := runIAM(noEnviron, []string{"token", "-login", "jane.founder",
+			"-label", "chat", "-grants", string(iam.GrantAdmin), "-config", tierA,
+			"-api", base}, strings.NewReader(password+"\n"), &out, &errs)
+		return commandSaid(err, errs.String())
+	})
+	if said.status != http.StatusOK {
+		t.Fatalf("iam token -login: %s", said.body)
 	}
 	token, _, _ := strings.Cut(out.String(), "\n")
 	if token = strings.TrimSpace(token); !strings.HasPrefix(token, "cwl_pat_") {

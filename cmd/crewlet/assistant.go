@@ -62,7 +62,7 @@ func engineSource() modelpass.Source {
 // request a listener's grace would otherwise wait out whole.
 func mountAssistant(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	docs *catalog.EngineDocs, opts *api.Options) (*assistantNode, error) {
-	delegations, err := auth.NewDelegations(e.TokenKeys(), e, e.FleetTime())
+	delegations, err := auth.NewDelegations(e.SignInKeys(), e, e.FleetTime())
 	if err != nil {
 		return nil, fmt.Errorf("assistant: grants: %w", err)
 	}

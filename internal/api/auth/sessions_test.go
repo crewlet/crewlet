@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -193,8 +195,12 @@ func lineageAt(t *testing.T, at time.Time) uuid.UUID {
 }
 
 type fakeDirectory struct {
+	mu       sync.Mutex // of what follows, since two requests may be resolved at once
 	identity session.Identity
 	err      error
+
+	// shares is whether each decision so far was one that open connections share.
+	shares []bool
 
 	// caughtUp is what this node's rows become once its applier reaches
 	// the position a wait asked for, and nil for a node that never gets
@@ -207,6 +213,8 @@ type fakeDirectory struct {
 // position, and never otherwise: a node that does not catch up answers as a
 // wait that ran out.
 func (d *fakeDirectory) AwaitApplied(_ context.Context, position uint64) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.waitedFor = append(d.waitedFor, position)
 	if d.caughtUp == nil || d.caughtUp.Applied < position {
 		return context.DeadlineExceeded
@@ -215,11 +223,15 @@ func (d *fakeDirectory) AwaitApplied(_ context.Context, position uint64) error {
 	return nil
 }
 
-func (d *fakeDirectory) Resolve(context.Context, string, string) (
+func (d *fakeDirectory) Resolve(ctx context.Context, _, _ string) (
 	session.Identity, error) {
 
-	if d.err != nil {
-		return session.Identity{}, d.err
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, open := iam.OpenConnection(ctx)
+	d.shares = append(d.shares, open)
+	if err := cmp.Or(d.err, ctx.Err()); err != nil {
+		return session.Identity{}, err
 	}
 	return d.identity, nil
 }

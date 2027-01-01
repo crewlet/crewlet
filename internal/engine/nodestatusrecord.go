@@ -81,7 +81,8 @@ type statusRecordWriter struct {
 // statusRowsMoved asks the writer for a pass now, where it runs: what a
 // model row carries moved (the work in flight on an entry), this node read its
 // machine or the boxes on Kubernetes for the first time, or those no longer, its
-// door for email moved, or it is further with where the company's files are.
+// door for email moved, it is further with where the company's files are, or it has
+// another of the fleet's keys.
 func (e *Engine) statusRowsMoved() {
 	e.statusRecords.mu.Lock()
 	w := e.statusRecords.writer
@@ -167,8 +168,8 @@ func (e *Engine) removeStatusRecord(ctx context.Context) {
 // where its backup schedule stands; what its machine is doing, as its meter last read it; on
 // the node that counts them, what the boxes on Kubernetes use together; what it logged at
 // error within the last hour; on a data node, the alarms about the company's models and
-// tool servers; its part in the company's email; and how far it is with where the
-// company's files are.
+// tool servers; its part in the company's email; how far it is with where the
+// company's files are; and which of the fleet's keys it has.
 func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 	is := coord.NodeStatusRecord{
 		Runners: e.runnerStatus(),
@@ -178,7 +179,7 @@ func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 		Backups:      e.backupStatus(),
 		Machine:      e.machine.latest.Load(), BoxPods: e.boxPods.Load(),
 		Errors: e.errorRows(), Alarms: e.AlarmRuns(),
-		Mail: e.mailStatus(), Files: e.filesStatus(),
+		Mail: e.mailStatus(), Files: e.filesStatus(), Keys: e.keysStatus(),
 	}
 	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
 	// a clean stop deletes the record.

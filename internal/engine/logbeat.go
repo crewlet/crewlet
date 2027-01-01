@@ -70,6 +70,13 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	name, at, rows := running.domain.Name(), look.stance.At, by.register.judged()
 	var refusedOver []string // the peers whose rows show a generation this node's was passed by
 	of.unanswered, of.generations = look.err != nil, by.rowsErr
+	if look.stance.Unread != nil {
+		// NOTHING IS JUDGED BY A PLACE NOBODY KNOWS: the row names the log's beginning, which
+		// keeps the trim from what these rows may lack ([statelog.Stance.Unread]). WORK IS OWED,
+		// so the lag grows as over a frozen checkpoint: the last one read would say caught up.
+		of.pos, of.behind = positionOf(running, look.stance), true
+		return of
+	}
 	if by.rowsErr == nil {
 		// The fleet's generation, for the one way a node falls out of step that
 		// its own log cannot show: a peer re-anchored past it. An evicted peer's
@@ -119,9 +126,12 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	// covers a node with nothing to apply (a restored log written
 	// exactly to its checkpoint), a stopped one, and a broker
 	// restored between the loop's moments. One direct read a beat.
-	s.verifyCheckpoint(ctx, name, running.runner)
+	verified := s.verifyCheckpoint(ctx, name, running.runner)
 	// AFTER THAT, so that no beat takes this question back before the other stands.
 	s.judgesReadAgain(ctx, running)
+	if verified && !running.unjudged.Load() {
+		running.verified()
+	}
 	of.below = s.observeLacking(ctx, running, at, stats) || of.below
 	// ON THE READING THE PASSED VERDICT WAS JUDGED FROM, both of these: whether the
 	// log lost the record this node applies next, which a peer that applied it brings

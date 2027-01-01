@@ -193,6 +193,42 @@
   - `internal/sandbox/executor.TestARulesFileCodexCannotReadIsNotKept`
   - `internal/sandbox/executor.TestASubAgentsSearchMarksItsCodexRun`
   - `internal/sandbox/executor.TestTheTakeOfACodexRunIsWhatItWroteForItself`
+  - `internal/executorkeep.TestTwoRunsCodexSettingsEachLand`
+  - `internal/sandbox/executor.TestWhatACodexRunSetsInItsHomeIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatALaunchGivesItsCodexRunNoSettingDecides`
+  - `internal/sandbox/executor.TestASettingCodexCannotReadIsWithheldFromARunAndStands`
+  - `internal/sandbox/executor.TestASeatsCodexSettingsAreTakenOnceTheFileIsTheHomesAgain`
+  - `internal/sandbox/executor.TestWhatAHookKeepsFromACodexRunsModelIsNamed`
+  - `internal/sandbox/executor.TestCodexTrustsWhereARunStartsUnlessItCostsTheRun`
+  - `internal/sandbox/executor.TestWhatACodexRunSetsWhereItStartsIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestAPluginIsOnWhereTheHighestSettingOfItSaysSo`
+  - `internal/sandbox/executor.TestACodexRunHasItsPluginsBeforeItsCodexStarts`
+  - `internal/notehelper.TestAToolServerAPluginRequiresIsTriedBeforeTheRun`
+  - `internal/notehelper.TestACodexPluginOfAFolderIsThereAsItStandsNow`
+  - `internal/engine.TestALaunchHandsItsBoxEachFilesExecutableBitAndAge`
+  - `internal/sandbox/executor.TestARestoredFileIsAsOldAsTheSeatsLastWriteOfIt`
+  - `internal/sandbox/executor.TestWhatAQwenRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesQwenCodeKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatQwenCodeReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestQwensCuratorGoesOnInTheSeatsNextBox`
+  - `internal/executorkeep.TestTwoRunsOfOneSeatKeepEachOthersSkillUses`
+  - `internal/executorkeep.TestTwoRunsQwenSettingsEachLand`
+  - `internal/sandbox/executor.TestWhatAQwenCodeRunSetsInItsHomeIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatAQwenCodeRunSetsWhereItStartsIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatALaunchGivesItsQwenCodeRunNoSettingDecides`
+  - `internal/sandbox/executor.TestNoKeptSettingIsOneALaunchRefusesItsRunFor`
+  - `internal/sandbox/executor.TestASettingQwenCodeCannotReadIsWithheldFromARunAndStands`
+  - `internal/sandbox/executor.TestAQwenRunTrustsWhereItStartsButNotACheckout`
+  - `internal/sandbox/executor.TestWhatAQwenRunInstallsIsInItsNextBox`
+  - `internal/sandbox/executor.TestWhatWasFetchedStandsInAKeptBoxWhileTheSeatHasIt`
+  - `internal/sandbox/executor.TestEachExtensionQwenCodeFetchedIsThereAsARunStarts`
+  - `internal/sandbox/executor.TestEachExtensionItsDirectoryDeclaresIsThereAsARunStarts`
+  - `internal/sandbox/executor.TestNoRunStartsWithTwoExtensionsOfOneName`
+  - `internal/sandbox/executor.TestWhatAnOpenCodeRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesOpenCodeKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatOpenCodeReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept`
+  - `internal/sandbox/executor.TestAnOpenCodeLaunchIsJudgedWithTheSeatsFilesInItsBox`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -204,9 +240,11 @@ what was measured or read. A store that is on is restored into every box the
 seat's turns run in, from the executor log's set for the seat and harness, and
 taken at the end of each job: what the run changed against what its launch
 restored is applied onto the set entry by entry (`executorkeep.MergeOn`), so
-two turns' memories merge and a person's delete during a turn sticks. A store
-that rests on state the box does not carry stays off, and a background memory
-pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
+two turns' memories merge and a person's delete during a turn sticks. A
+restored note is as old as the seat's last write of it, since Claude Code and
+Qwen Code tell their model a note's age by its file's time, and warn it of an
+old one. A store that rests on state the box does not carry stays off, and a
+background memory pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
 A switch Crewlet turns on sits below the person's own settings: it is set only
 where no file below it the box holds (its home's, its image's, a managed file
 an organization puts there) turns it either way, and at a layer every setting
@@ -797,23 +835,60 @@ Code's own cloud, where the launch's environment takes precedence over a setting
 file's. Kept, one would start every later run by another model or sign-in than its
 entry's, or without its tools. Each launch judges the stored ones again, since what
 a launch gives is its own to change: one it decides itself is withheld and stays.
+Which those are is measured, each setting alone in a run of the oldest release and the
+newest, and one is judged under every name its harness still takes it by. One that changes
+only the harness's own tools is the seat's to make, as a person's is theirs.
 
 **Of a plugin the settings are kept, and its files are fetched again.** On a person's
 machine both last, and a new box has neither. The settings say which plugins there are
 and where each comes from, so each launch has the harness fetch what is missing before
 its first request, as its vendor's cloud has a person's plugins in every session. Of one
 that then did not load the run's transcript says so, since the harness goes on without it.
+Codex brings a plugin it has up to date beside the session, taking the old one's folder
+from under it, so there each launch has that done first as well. And no plugin ends a
+seat's every later run: Codex starts no session where a tool server that a plugin requires
+does not start, so the launch tries such a server and has the run go without one that fails.
+One a run wrote itself no marketplace elsewhere has. Its files are the seat's where they lie in
+a folder that is, and the run has the plugin as that folder holds it: Codex would go on by the
+copy it once made, in a kept box past a person's deleting the files.
+
+**Of a Qwen Code extension its install record is kept**, no setting saying where one is from:
+the record beside its files does. So a directory whose record names a source to fetch it from is
+a package: the set holds of it what names that source, a take reads none of the rest, and a box
+that holds the record alone has its Qwen Code install the extension before the run starts, in a
+home of its own, since Qwen Code refuses one whose record stands in the seat's. In a kept box a
+package stands for as long as the seat has its record. And as Qwen Code 0.35.1 starts with no
+two extensions of one name, two that two runs at once left are both the seat's, and each run has
+one.
 
 **A setting the harness can't read is not kept.** Claude Code drops the whole file
 for one, the image's settings with it, and tells the run nothing. Which those are
 only the release in the box knows, so the take asks it, about the seat's settings
 alone and in a home of their own. So it is with a file the harness drops others for:
 one rules file Codex can't read costs a run every command rule, its company's too.
+Codex and Qwen Code start nothing at all for one setting they can't read. So there a
+launch asks as well: once a release stops reading what an earlier one read, no later run
+of the seat would start, and none could take the setting out.
 
 **Codex's `~/.codex` is the second such folder**, with the skills it reads in
 `~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
 what is the program's own there was read in its source, held to a real run and committed
 as a fixture. A name that means nothing to anybody is kept, as Claude Code's is.
+
+**Qwen Code's `~/.qwen` is the third**, its program's own names found as Codex's were. The
+skills its review makes where a run starts are the seat's in a repository's checkout too, as
+the review writes them nowhere else, and they keep their curator: without its record of when
+each was last used, or with files that look new in every box, a skill no run uses would be
+offered for good, where a person's machine has it archived after 90 days.
+
+**OpenCode's `~/.config/opencode` is the fourth**, with `~/.opencode` and the `.opencode` a
+run starts beside, its program's own names read in its source. A plugin there is code that
+OpenCode runs as it starts, and OpenCode answers nothing before every plugin is ready. So
+one that never is, or that takes the place of something the launch gives, would cost the seat
+every later run, where any other bad file costs itself. Only the OpenCode in the box can say
+that of a plugin. So a take has it load what the run left and judges the answer as a launch
+would, and a launch lays the seat's files before it asks the same: a stored one that stands in
+a run's way is refused by name, never met as a run that says nothing.
 
 **A skill's name is one across the folders its harness reads.** A harness that reads
 several starts the first skill it lists by a name, so a seat's in one could stand in for
@@ -825,6 +900,34 @@ what it has asked and shown. So those servers are taken out of it, one at a time
 the settings are, and put into it as the box has it, and nothing else of it is stored.
 Its vendor's runner seeds a session with that member of the file and no other.
 
+**A settings file its launch writes into is read once it is the home's again.** A run's
+Codex works on one file, so its launch lays the seat's part in the home's own, makes the
+run's of that and holds the home's until the run is over. Read before that, the file would
+give the seat the run's own server, its address and its instructions as settings of the
+seat's. So a take reads the home's own, what the run changed merged into it, puts it back
+first where a run was killed, and takes nothing of it while a run still has it.
+
+**A kept hook runs, though nobody confirmed it.** Codex runs a hook only once a person has
+trusted it on its own screens, and says nothing of one it leaves out. A run has nobody
+there, and Claude Code runs a seat's kept hooks unasked. So each launch has Codex trust every
+hook it finds, the image's too, for its run alone, and a person finds the seat's under
+**Memory**. One of them may refuse a brief or a note, or stop the run. Codex tells that to a
+client of the thread alone, so the run has one there, and its failure or its report names the
+hook.
+
+**So is the directory a run starts in trusted by its launch.** Codex loads the settings,
+subagents, hooks and command rules of a directory once a person said they trust it. Claude
+Code loads the same with nobody asked in a run, and what lies in a box's workspace is the
+seat's or its image's. So the launch says it, for its run alone, and only where that costs the
+run nothing: not where Codex can't read what lies there, nor where a setting there stands in
+the place of the run's own instructions or changes a server it is given, since Codex ranks
+that file over the one its launch writes into. A repository's checkout is not the launch's to
+vouch for ([ADR-0215](0215-a-repositorys-harness-config-loads-only-at-the-digest-its-seat-trusted.md)),
+and what the box's home says of a directory stands. Qwen Code runs the hooks of a
+directory's settings only once somebody trusts it, and loads the rest of it unasked. So its
+launch says it too, for its run alone and where it starts in no checkout, and of the whole box:
+told which one directory is trusted, a `qwen` the run starts itself in another is refused its tools.
+
 **Refused:**
 
 - **The folder as one archive**, as the vendor's runner copies a host's: two runs
@@ -833,7 +936,7 @@ Its vendor's runner seeds a session with that member of the file and no other.
   than a set does, and the program fetches it again.
 - **Keeping the files of a plugin beside its settings.** A marketplace is a repository,
   33 MB for the vendor's own, which the set has no room for, and a copy would stay at the
-  release it was taken at.
+  release it was taken at; so would an extension's.
 - **Keeping what a plugin puts in its data folder.** Claude Code gives it that for
   packages and caches it can make again, and one that finds its own mark there and
   not its packages does not fetch them.
@@ -851,6 +954,9 @@ Its vendor's runner seeds a session with that member of the file and no other.
   something else in the next run.
 - **Asking a person before a file is kept.** On their own machine nobody asks,
   and what it could do is held by the box it runs in.
+- **Writing the trust into the home's settings.** It would be the seat's from then on,
+  for a hook that a later run may have changed, whose hash is another, and for a directory
+  that may be a repository's checkout by then.
 
 ## Amendment: a kept text names no box's home by its path
 

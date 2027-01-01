@@ -858,6 +858,11 @@ func (m trioMember) MetaGroup() (jetstream.MetaGroup, error) {
 	return group, nil
 }
 
+func (m trioMember) Heard(context.Context) (jetstream.MetaGroup, error) {
+	group, err := m.MetaGroup()
+	return ledBy(group), err
+}
+
 // trioQueue is what a node's broker says of the copies, and member that broker as it leaves the others.
 //
 // THE OTHERS WAIT FOR ONE THAT RECOVERS for two minutes, or until each copy is proven whole, whichever is first.

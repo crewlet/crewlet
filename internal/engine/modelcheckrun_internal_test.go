@@ -239,12 +239,12 @@ func TestAModelsCheckGoesWithIt(t *testing.T) {
 		}
 	}
 	next, _ := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus"})
-	e.clearRemovedModelChecks(t.Context(), next)
+	e.clearRemovedModelChecks(t.Context(), e.clearing(next))
 	if all, _ := fleet.ListModelChecks(t.Context()); len(all) != 2 {
 		t.Fatalf("a company no activation named cleared checks: %+v", all)
 	}
 	next.ActivatedAt = current.At
-	e.clearRemovedModelChecks(t.Context(), next)
+	e.clearRemovedModelChecks(t.Context(), e.clearing(next))
 	all, err := fleet.ListModelChecks(t.Context())
 	if err != nil || len(all) != 1 || all[0].Entry != "plan" {
 		t.Fatalf("checks kept %+v (%v), want the model the company still declares", all, err)

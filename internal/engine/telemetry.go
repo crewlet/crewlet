@@ -305,7 +305,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	// OFF THE ASK: a coalesced conversation's interactions come from the
 	// merged digest's own constituent list, which is the same set the
 	// partition held and the one place a merge combined them.
-	t.interactions = e.interactionsOf(req.Ask(), req.Handle)
+	t.interactions = saidOnce(e.interactionsOf(req.Ask(), req.Handle))
 	// ONE READING OF WHO WROTE THE ASK, for the judgements that read it now
 	// and for the record that keeps it.
 	t.askParts = e.askOf(req)
@@ -317,8 +317,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 		t.interactions, req.Handle)
 	t.workingFor = workingForIn(req.Events, req.Handle)
 	// WITH THE WORDS THAT STAND IN ITS CONVERSATION, where that is an email's (emailwords.go).
-	began, _, err := e.wordsThere(ctx, asRun(&turnctx.Turn{ConversationKey: t.convKey, Requester: t.requester,
-		RequesterLogin: t.requesterLogin, RequesterApps: t.requesterApps, WorkingFor: t.workingFor, Senders: t.senders}, t.handle))
+	began, _, err := e.wordsThere(ctx, t.asRun())
 	if err != nil {
 		return turnTelemetry{}, err
 	}

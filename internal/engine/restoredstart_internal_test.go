@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -184,7 +185,7 @@ func stageRestoredUsage(t *testing.T, restored, past, replaced bool) restoredUsa
 		}
 		row.Domain, row.Floor, row.At = usageName, max(row.Floor, d.since+1), time.Now().UTC()
 		row.RemovedFrom = stats.CreatedAt.UTC()
-		if err := b.fleet.PutFloor(t.Context(), row); err != nil {
+		if err := coordtest.SetFloor(t.Context(), b.fleet, row); err != nil {
 			t.Fatalf("leave the tail's floor on the usage log: %v", err)
 		}
 	}
@@ -537,6 +538,205 @@ func TestANodeAwayWhileARestoredLogWasTrimmedAsksForASnapshot(t *testing.T) {
 	reanchorForced(t, a, running)
 }
 
+// WITHOUT THE TRIM'S OWN WORD A RESTORED LOG COUNTS AS TRIMMED, where it starts at the first record since: what stood below
+// may have been replaced or removed, and nobody can tell. A row that a trim wrote anew says no more: its number is the log's
+// start and has no instant. So the node asks a peer for a snapshot, and a reanchor goes on only on the operator's word.
+//
+// Mutations: take no row, or one without an instant, for "nothing newer was removed"; keep the beat's last answer there.
+func TestARestoredLogWithoutTheTrimsWordCountsAsTrimmed(t *testing.T) {
+	t.Parallel()
+	for name, loses := range map[string]func(t *testing.T, e *Engine, back *Backends, running *runningLog){
+		"the key is removed": func(t *testing.T, _ *Engine, back *Backends, _ *runningLog) { removesRow(t, back, usageName) },
+		"the row is damaged": func(t *testing.T, _ *Engine, back *Backends, _ *runningLog) {
+			damagesRow(t, back, usageName, `{"domain":`)
+		},
+		"a trim wrote it anew": func(t *testing.T, e *Engine, back *Backends, running *runningLog) {
+			removesRow(t, back, usageName)
+			stats, err := running.log.Stats(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := trimsAs(e, "node-t").publish(t.Context(), running.domain, 0, statelog.TrimDecision{},
+				statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, trimEdge{},
+				fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredUsage(t, true, true, false)
+			a, back := bootNode(t, &d.a, d.cfg)
+			quietRetention(t, a)
+			s := a.core.Load().log
+			quietHeartbeat(s)
+			running := s.Domain(usageName)
+			trimBelow(t, back, running, d.since+2)
+			loses(t, a, back, running)
+			waitUntil(t, 10*time.Second, "node A to find its usage days on another history", func() bool {
+				s.publishPositions(t.Context())
+				return running.runner.StreamIdentity() != nil
+			})
+			s.publishPositions(t.Context())
+			if !running.lacksSince.Load() {
+				t.Error("the beat says that node A's rows lack nothing, so it asks for no snapshot")
+			}
+			if need, err := s.replayable(t.Context(), s.openLogs()); err != nil || !slices.Contains(need.behind, usageName) {
+				t.Errorf("a join finds %v behind (%v), want %s among them", need.behind, err, usageName)
+			}
+			view, err := a.ReanchorStatus(t.Context(), running.spec.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(view.Lacking, "isn't known") || strings.Contains(view.Lacking, "Ask again") {
+				t.Errorf("the reanchor's status says %q, want that nobody knows, and no promise that asking again helps", view.Lacking)
+			}
+			ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
+			if _, err = a.Reanchor(t.Context(), ask); err == nil {
+				t.Errorf("a reanchor goes on without a word: of 3 turns on both-sides it holds %d rows, of since-only %d",
+					countRows(t, a, `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = 'both-sides' AND turns = ?`, restoredDay, turnsSince),
+					countRows(t, a, `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = 'since-only'`, restoredDay))
+				return
+			} else if !errors.Is(err, statelog.ErrReanchorRefused) {
+				t.Fatal(err)
+			}
+			ask.Force = true
+			if _, err = a.Reanchor(t.Context(), ask); err != nil {
+				t.Fatalf("the reanchor the operator accepted: %v", err)
+			}
+			waitUntil(t, 10*time.Second, "node A to follow the log to its end", func() bool {
+				s.publishPositions(t.Context())
+				_, last, err := running.log.Bounds(t.Context())
+				return err == nil && running.runner.StreamIdentity() == nil && running.runner.Committed().Seq >= last
+			})
+			if running.lacksSince.Load() {
+				t.Error("re-anchored, it asks for a snapshot over the same records again")
+			}
+		})
+	}
+}
+
+// A NODE ALONE GOES ON WITH ALL BUT ITS USAGE DAYS there: nobody has a snapshot for it and its own is no help, so it asks in
+// vain, and neither that nor a start may cost it its seats or any other log's writes. The force flag ends it.
+//
+// Mutation: let the usage log gate the seats.
+func TestANodeAloneServesBesideARestoredLogWithoutTheTrimsWord(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredUsage(t, true, true, false)
+	a, back := bootNode(t, &d.a, d.cfg)
+	quietRetention(t, a)
+	s := a.core.Load().log
+	running := s.Domain(usageName)
+	asked := make(chan error, 64)
+	s.rejoinMu.Lock()
+	asks := s.rejoin
+	s.rejoin = func(ctx context.Context) error {
+		err := asks(ctx)
+		asked <- err
+		return err
+	}
+	s.rejoinMu.Unlock()
+	trimBelow(t, back, running, d.since+2)
+	removesRow(t, back, usageName)
+	at := time.Now().UTC()
+	serves := func(e *Engine, op string) {
+		t.Helper()
+		waitUntil(t, 20*time.Second, "the node to admit seats "+op, hydrated(t, e))
+		mustApply(t, e, "a task "+op, func() (worklet.WriteResult, error) {
+			return e.native.Load().writer.CreateTask(t.Context(), "op-"+op, worklet.Task{V: worklet.DocumentVersion,
+				ID: "t-" + op, Project: "ENG", Type: "task", Title: op, Status: worklet.StatusTodo,
+				StatusGroup: worklet.GroupNotStarted, Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
+		})
+		writesIdentity(t, e, op)
+		for _, held := range e.core.Load().log.running() {
+			name := held.domain.Name()
+			if _, out := e.copyOutOfService(t.Context(), name); out != (name == usageName) {
+				t.Errorf("%s: %s's copy is out of service: %v, want the usage days' alone", op, name, out)
+			}
+		}
+	}
+	waitUntil(t, 10*time.Second, "node A to say that its rows may lack some", func() bool {
+		s.publishPositions(t.Context())
+		return running.lacksSince.Load()
+	})
+	select {
+	case err := <-asked:
+		if !errors.Is(err, errNoDonor) || adoptions(t, back) != 0 {
+			t.Fatalf("asking alone answers %v and it adopted %d, want no donor and nothing", err, adoptions(t, back))
+		}
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Fatal("it asked for no snapshot")
+	}
+	waitUntil(t, 20*time.Second, "node A to admit seats", hydrated(t, a))
+	mustApply(t, a, "the project", func() (worklet.WriteResult, error) {
+		return a.native.Load().writer.WriteDocument(t.Context(), "op-project", worklet.ProjectSubject("ENG"), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: "ENG", Name: "Engineering", CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+	serves(a, "after-asking")
+	stopNode(a, back)
+
+	a, _ = bootNode(t, &d.a, d.cfg)
+	serves(a, "after-a-start")
+	s = a.core.Load().log
+	quietHeartbeat(s)
+	running = s.Domain(usageName)
+	waitUntil(t, 10*time.Second, "node A to find again that its rows may lack some", func() bool {
+		s.publishPositions(t.Context())
+		return running.lacksSince.Load()
+	})
+	reanchorForced(t, a, running)
+	waitUntil(t, 10*time.Second, "its usage days to be served again", func() bool {
+		s.publishPositions(t.Context())
+		_, out := a.copyOutOfService(t.Context(), usageName)
+		return !out && !running.lacksSince.Load()
+	})
+}
+
+// A LOG THAT NOBODY RESTORED IS READ ON WITHOUT A ROW, where age alone took its beginning and no trim ever wrote one: the
+// rows hold all below its start, so they lack nothing, before a trim's first row and after it.
+//
+// Mutation: count every log without a row as one that lost records.
+func TestALogThatLostItsStartWithoutARowIsReadOn(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredUsage(t, false, true, false)
+	a, back := bootNode(t, &d.a, d.cfg)
+	quietRetention(t, a)
+	s := a.core.Load().log
+	quietHeartbeat(s)
+	running := s.Domain(usageName)
+	waitUntil(t, 10*time.Second, "node A to read the log to its end", func() bool {
+		_, last, err := running.log.Bounds(t.Context())
+		return err == nil && running.runner.Committed().Seq >= last
+	})
+	removesRow(t, back, usageName)
+	// ALL OF IT, as in a company that wrote nothing for as long as the log keeps a record: the rows end right below its
+	// start. Where they end further on, no row is asked.
+	_, last, err := running.log.Bounds(t.Context())
+	if err == nil {
+		err = running.log.Purge(t.Context(), last+1)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	readsOn := func(when string) {
+		t.Helper()
+		s.publishPositions(t.Context())
+		need, err := s.replayable(t.Context(), s.openLogs())
+		if err != nil || slices.Contains(need.behind, usageName) || running.lacksSince.Load() || running.runner.StreamIdentity() != nil {
+			t.Errorf("%s: a join finds %v behind (%v), the beat says that the rows lack some: %v, their log is %v; want neither, and theirs",
+				when, need.behind, err, running.lacksSince.Load(), running.runner.StreamIdentity())
+		}
+		seq := putDay(t, a, "after-"+when, turnsAgain)
+		waitUntil(t, 10*time.Second, "node A to read a record written "+when, func() bool { return running.runner.Committed().Seq >= seq })
+	}
+	readsOn("without-a-row")
+	if err := ticksOne(t, trimsAs(a, "node-t"), running); err != nil {
+		t.Fatal(err)
+	}
+	readsOn("after-a-trim")
+}
+
 // A LOG RESTORED, WRITTEN PAST A NODE'S ROWS AND TRIMMED PAST THEM AGAIN IS STILL
 // ANOTHER HISTORY, though it holds no record of it down there any more: it starts one past
 // the checkpoint, as a log does whose trim removed only what the node had consumed. By the
@@ -654,7 +854,7 @@ func TestAHealthIsWeighedByTheStreamItsPositionIsOn(t *testing.T) {
 	// Past the log's age limit, so what was consumed as it was made has aged out.
 	made := time.Now().UTC().Truncate(time.Second).Add(-days.Stream().MaxAge - 48*time.Hour)
 	fleet := coordmem.NewFleet()
-	if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days.Name(), At: made,
+	if err := coordtest.SetFloor(t.Context(), fleet, coord.TrimFloor{Domain: days.Name(), At: made,
 		Floor: 40, Removed: 40, RemovedFrom: made}); err != nil {
 		t.Fatalf("publish the row: %v", err)
 	}
@@ -696,7 +896,7 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 		// unsaid is a row that does not say, which is not one that removed nothing.
 		unsaid bool
 	}{
-		"no tick has run":             {last: 100},
+		"there is no row":             {last: 100, unsaid: true},
 		"it names no stream":          {row: &coord.TrimFloor{Floor: 90}, last: 100, unsaid: true},
 		"it removed some":             {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, last: 100, below: 40},
 		"it removed all":              {row: &coord.TrimFloor{Floor: 90, Removed: 90, RemovedFrom: made}, last: 89, below: 90},
@@ -709,7 +909,7 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 			fleet := coordmem.NewFleet()
 			if tc.row != nil {
 				tc.row.Domain, tc.row.At = days.Name(), made
-				if err := fleet.PutFloor(t.Context(), *tc.row); err != nil {
+				if err := coordtest.SetFloor(t.Context(), fleet, *tc.row); err != nil {
 					t.Fatalf("publish the row: %v", err)
 				}
 			}
@@ -730,7 +930,7 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 		t.Errorf("under a row nobody could read the rows are compared with %+v (%v), want nothing", gone, err)
 	}
 	// ON A LOG THAT CLAIMS AN IDENTITY the row's instant is the last removed record's alone.
-	if err := s.fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: worklet.Domain{}.Name(), TrimTo: 40, Floor: 40, Removed: 40,
+	if err := coordtest.SetFloor(t.Context(), s.fleet, coord.TrimFloor{Domain: worklet.Domain{}.Name(), TrimTo: 40, Floor: 40, Removed: 40,
 		RemovedFrom: made, RemovedAt: made.Add(time.Minute), At: made.Add(time.Hour), By: "node-a"}); err != nil {
 		t.Fatalf("publish the tracker's floor: %v", err)
 	}

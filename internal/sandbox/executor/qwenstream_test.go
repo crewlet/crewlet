@@ -353,11 +353,12 @@ func qwenBoxAt(t *testing.T, release, run string) (*executor.Runner, sandbox.San
 	if err = runner.Install(t.Context(), b); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	// The guard ([executor.QwenCode]'s script) finds nothing switched off:
-	// the stand-in plays the helper whole (guards_test.go runs the real one),
-	// but for its `checkouts` mode, which the real node runs.
-	writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/node", "#!/bin/sh\n[ \"$2\" = guard ] && exit 0\n"+
-		"[ \"$2\" = checkouts ] && exec "+shellword.Quote(nodeForQwen(t))+` "$@"`+"\n"+run)
+	// The guard ([executor.QwenCode]'s script) finds nothing switched off, and
+	// no extension is lacking: the stand-in plays the helper whole
+	// (guards_test.go and qwenextensions_test.go run the real one), but for its
+	// `checkouts` mode, which the real node runs.
+	writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/node", "#!/bin/sh\ncase \"$2\" in guard|extensions) exit 0;; "+
+		"checkouts) exec "+shellword.Quote(nodeForQwen(t))+` "$@";; esac`+"\n"+run)
 	writeBoxStandIn(t, b, executor.PathsFor(b).BinDir()+"/qwen",
 		"#!/bin/sh\ncase \"$1\" in --version) echo "+shellword.Quote(release)+"; exit 0;; esac\nexit 2\n")
 	return runner, b
@@ -401,7 +402,7 @@ func TestOnlyTheMatchingQuotaAfterAReal429SitsAQwenEntryOut(t *testing.T) {
 			}
 			runner, b := qwenBox(t, "cat "+shellword.Quote(fixture)+"\nexit "+strconv.Itoa(tc.exit)+"\n")
 			_, res := runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x"})
-			kind, ok := p.EndedKind(harness.RunEnd{Answer: res.Text, Error: res.Error, Failed: !res.Success,
+			kind, ok := p.EndedKind(harness.RunEnd{Error: res.Error, Failed: !res.Success,
 				Event: res.Event, Limits: res.Limits, NoLimit: res.NoLimitExit,
 				At: time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)})
 			if got := ok && kind == llm.KindRateLimit; got != tc.limit {

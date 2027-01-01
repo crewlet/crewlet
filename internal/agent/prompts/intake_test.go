@@ -147,11 +147,13 @@ func TestAMeetsCallIsWeighedAsACall(t *testing.T) {
 }
 
 // AN INTAKE IS GIVEN THE FACTS IT WEIGHS: who wants the new work and how they
-// stand to the seat, how long it has waited and whether it asks for an answer;
-// what each run works on, for whom and since when; and what is left of every
-// budget and plan limit, a reached one and one nobody measured said as such.
+// stand to the seat, one writing for its lead said to, how long it has waited and
+// whether it asks for an answer; what each run works on, for whom and since when;
+// and what is left of every budget and plan limit, a reached one and one nobody
+// measured said as such.
 //
-// Mutation: drop any of them from the message, and this goes red.
+// Mutation: drop any of them from the message, or say that ops leads the seat, and
+// this goes red.
 func TestAnIntakeIsGivenTheFactsItWeighs(t *testing.T) {
 	t.Parallel()
 	used := 0.624
@@ -161,6 +163,9 @@ func TestAnIntakeIsGivenTheFactsItWeighs(t *testing.T) {
 				Text: "the deploy is stuck", Label: colleagues, OwesAnswer: true}},
 			{Age: "1m", Message: &steer.Wake{By: "qa", ByKind: iam.ActorAgent, Relation: steer.RelationColleague,
 				Text: "tests are green", Label: colleagues, Cut: 40}},
+			{Age: "1m", Message: &steer.Wake{By: "ops", ByKind: iam.ActorAgent, Relation: steer.RelationLead,
+				WritesFor: steer.Principal{Kind: types.ActsAsSeat, ID: "boss", Name: "Boss (boss)"}, Text: "for the audit",
+				Label: colleagues}},
 			{Message: &steer.Wake{Platform: "slack", Account: "U0STRANGER", Relation: steer.RelationOutside,
 				Text: "hello", Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}}},
 			{Message: &steer.Wake{Relation: steer.RelationEngine, Text: "a mirror failed", Label: colleagues}},
@@ -178,6 +183,7 @@ func TestAnIntakeIsGivenTheFactsItWeighs(t *testing.T) {
 		"It is from boss, a person who leads the seat. It was sent 3m ago. It asks for an answer.\n",
 		"It is from qa, an agent in the company. It was sent 1m ago. It asks for no answer. It runs 40 characters " +
 			"past what is shown here.\n",
+		"It is from ops, an agent in the company, for Boss (boss), who leads the seat. It was sent 1m ago.",
 		`It is from slack account "U0STRANGER", who is outside the company.`,
 		"It is the engine's own record: nobody wrote it.",
 		"It may hold 3 runs at once, and 2 of them work now.",

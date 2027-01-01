@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/BurntSushi/toml"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // THE DEPENDENCY FILES. Only a package's NAME is read, and only to look it up
@@ -103,7 +103,7 @@ type pyprojectFile struct {
 
 func (f *finder) pyproject(raw []byte) error {
 	var doc pyprojectFile
-	if _, err := toml.Decode(string(raw), &doc); err != nil {
+	if err := tomltext.Decode(string(raw), &doc); err != nil {
 		return errUnparsed
 	}
 	for _, req := range doc.Project.Dependencies {
@@ -143,7 +143,7 @@ type cargoFile struct {
 
 func (f *finder) cargo(raw []byte) error {
 	var doc cargoFile
-	if _, err := toml.Decode(string(raw), &doc); err != nil {
+	if err := tomltext.Decode(string(raw), &doc); err != nil {
 		return errUnparsed
 	}
 	for _, name := range sortedKeys(doc.Dependencies) {

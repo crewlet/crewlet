@@ -188,6 +188,28 @@ func (w Word) Valid() bool { return slices.Contains(WordsIn, w) || slices.Contai
 // Rewrite reports a word that hands an email back to its agent.
 func (w Word) Rewrite() bool { return slices.Contains(Rewrites, w) }
 
+// Encryption is how an email of ours went to the mail server that took it. NONE SAYS WHAT CAME BEHIND
+// THAT SERVER, which nobody here sees.
+type Encryption string
+
+// The three.
+const (
+	// EncryptionToServer: encrypted to the receiver's own mail server. Whose certificate that has is not
+	// checked, as internal/email/smtptalk says why.
+	EncryptionToServer Encryption = "to_server"
+	// EncryptionToRelay: encrypted to the company's relay, whose certificate is checked.
+	EncryptionToRelay Encryption = "to_relay"
+	// EncryptionNone: in the clear to the receiver's own mail server, which offered no encryption, or
+	// none that worked.
+	EncryptionNone Encryption = "none"
+)
+
+// Encryptions is every [Encryption].
+var Encryptions = []Encryption{EncryptionToServer, EncryptionToRelay, EncryptionNone}
+
+// Valid reports one of [Encryptions].
+func (e Encryption) Valid() bool { return slices.Contains(Encryptions, e) }
+
 // Party is the other side of an email.
 type Party struct {
 	Who     Who
@@ -309,19 +331,23 @@ type Case struct {
 	// Joins is what the writer wrote before, as the book had it when it was asked about the email
 	// ([Standing.Joins]).
 	Joins Joined
-	// Earlier is what those emails say, the newest first, each below the name that he gave in it, and a
-	// remark for one that nobody can read any more (internal/email/mailcheck). They were let in, and are
-	// there to read Copy by.
+	// Earlier is what those emails say, the newest first, each below the name that he gave in it, with a
+	// remark for one that nobody can read any more, and one at the end where he wrote more than those
+	// (internal/email/mailcheck). They were let in, and are there to read Copy by.
 	Earlier string `untrusted:"fence"`
 }
 
 // Joined is what the writer of an email had written before in the conversations that it goes on with, and
 // zero where that is nothing.
 type Joined struct {
-	// Before is a digest of which emails those are. It is another one as soon as one more was let in.
+	// Before is a digest of which emails those are, and of whether there were More. It is another one as
+	// soon as one more was let in.
 	Before [sha256.Size]byte
 	// Emails are they, the newest first, at most [MaxBefore] of them.
 	Emails []Earlier
+	// More is whether he had written more there than those, which the check is told as well. It is not set
+	// where they are all, nor in the answer of a server whose build doesn't know of it.
+	More bool
 }
 
 // Earlier is an email of a conversation that came in before another one, and was let in.
@@ -409,7 +435,8 @@ func (a Arrival) Printed() Print {
 // its Copy and its Facts, and without those, what was written before it and the Original. So the
 // server that has an email can ask another one about it, and no text of it goes there.
 func (a Arrival) Unread() Arrival {
-	a.Print, a.Copy, a.Earlier, a.Joins.Emails, a.Facts, a.Original = a.Printed(), "", "", nil, nil, nil
+	a.Print, a.Copy, a.Earlier, a.Facts, a.Original = a.Printed(), "", "", nil, nil
+	a.Joins = Joined{Before: a.Joins.Before} // which is all that a word is held against
 	return a
 }
 
@@ -478,7 +505,8 @@ type Message struct {
 	// Return is the return address of an email of ours.
 	Return mailtext.Address
 	// Subject is what it is about. Of a fixed sentence it is that of the email it ends, for whoever looks
-	// the conversation up: the sentence leaves with one of the engine's (internal/email/mailout).
+	// the conversation up: the sentence leaves with one of the engine's (internal/email/mailout). People and
+	// models are shown [Message.About].
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
 	// SPF is whether the writer's own domain lists the address that brought it. Whoever
@@ -490,6 +518,9 @@ type Message struct {
 	// Tries is how often it was tried to deliver it, and Rewrites how often its agent
 	// was asked for other words.
 	Tries, Rewrites int
+	// Encryption is of the try that delivered it, also where it came back later. It is empty while
+	// none has, and where one did whose yes nobody heard: nobody can tell then.
+	Encryption Encryption
 	// Size is how many bytes of its file are its own: all of them, or its part where the
 	// rows of one email to several agents have one file between them.
 	Size int64
@@ -502,6 +533,16 @@ type Message struct {
 	// it any more: whoever wrote it gets an answer that only waits to leave, or the fixed sentence,
 	// which no stray gets.
 	Late bool
+}
+
+// About is the subject as people and models are shown it. The other side's has a plain bracket for each that
+// could pass for a mark of the engine's ([mailtext.WithoutMarks]), which Subject keeps: an answer repeats it,
+// and some mail programs tell by it which thread an email belongs to. The agent's own is shown as it leaves.
+func (m Message) About() string {
+	if m.Kind == KindFirst || m.Kind == KindColleague {
+		return m.Subject
+	}
+	return mailtext.WithoutMarks(m.Subject)
 }
 
 // Answering are the Message-IDs that an answer to m names: those of the thread before it, and
@@ -596,7 +637,7 @@ type Letter struct {
 	Subject string
 	Body    Body
 	// Theirs is what the other side wrote, the newest first, since of a long thread only the
-	// first 4 MiB are read, with such a remark as in [Case.Earlier]. It is compared with the text and
+	// first 4 MiB are read, with such remarks as in [Case.Earlier]. It is compared with the text and
 	// NEVER SHOWN TO THE MODEL, so that nobody can talk to the check from outside.
 	Theirs string `untrusted:"fence"`
 }
@@ -637,6 +678,8 @@ type Outcome struct {
 	Reason string `untrusted:"name"`
 	// Silent is a model that works and gave no word.
 	Silent bool
+	// Encryption is how a delivery went whose State is delivered. Of any other nothing is kept.
+	Encryption Encryption
 	// Unsure is a delivery that ended after its last bytes and before its answer.
 	Unsure bool
 	// Dead is an address the other side says does not exist.

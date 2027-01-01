@@ -1,13 +1,18 @@
 package configapi_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth/authtest"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
@@ -94,6 +99,60 @@ func TestARaiseThroughTheDocumentNeedsAPerson(t *testing.T) {
 	if res := putEntityAs(t, s, adminPerson(), "roles", "sre", toLevel("operate"),
 		""); res.Code/100 != 2 {
 		t.Errorf("a person's raise = %d %s, want it written", res.Code, res.Body)
+	}
+}
+
+// A WRITE THAT WAITED FOR A VENDOR IS MADE ONLY FOR WHOEVER IS STILL SIGNED IN once that has said
+// what it offers. Anybody else is answered as their next request would be, and no revision is
+// written. The CONTROL is one who stays.
+//
+// Mutations: ask nothing; ask before the vendor has answered; read it as this node's fault.
+func TestAWriteThatWaitedIsMadeOnlyForWhoeverIsStillSignedIn(t *testing.T) {
+	t.Parallel()
+	var meanwhile func()
+	s := newSurfaceWith(t, func(o *configapi.Options) {
+		o.Raises = func(context.Context, *config.Company, string, *config.Company) []seataccess.Raise {
+			meanwhile()
+			return nil
+		}
+	})
+	for state, now := range map[string]struct {
+		is      func(*authtest.Person)
+		answers int
+		code    httpjson.Code
+	}{
+		"signed out":      {(*authtest.Person).SignOut, http.StatusUnauthorized, httpjson.CodeInvalidToken},
+		"nobody can tell": {(*authtest.Person).LoseSight, http.StatusServiceUnavailable, httpjson.CodeIdentityUnavailable},
+		"still signed in": {func(*authtest.Person) {}, http.StatusCreated, ""},
+	} {
+		for name, asks := range map[string]struct{ method, path string }{
+			"a seat's own write": {http.MethodPut, "/config/roles/sre"},
+			"a patch":            {http.MethodPatch, "/config"},
+		} {
+			person := authtest.SignIn(t)
+			meanwhile = func() { now.is(person) }
+			base, body := s.seed(t, raiseDoc), []byte(`{"name": "Acme Two"}`)
+			if asks.method == http.MethodPut {
+				seat := entityOf(t, s, "roles", "sre")
+				toLevel("operate")(seat)
+				var err error
+				if body, err = json.Marshal(seat); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, req := httptest.NewRecorder(), httptest.NewRequest(asks.method, asks.path, bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Summary", "what the agent may do")
+			person.Through(s.mux).ServeHTTP(res, req)
+			rev, _, err := s.active(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Code != now.answers || !strings.Contains(res.Body.String(), string(now.code)) || (rev.ID != base) != (now.answers == http.StatusCreated) {
+				t.Errorf("%s, %s by then: answered %d %s, want %d %s, and written = %t", name, state, res.Code, res.Body,
+					now.answers, now.code, rev.ID != base)
+			}
+		}
 	}
 }
 

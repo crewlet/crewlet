@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -144,19 +145,17 @@ func (d *deadlined) Put(ctx context.Context, _ string, _ []byte) (uint64, error)
 	return 1, nil
 }
 
-func (d *deadlined) publish(ctx context.Context, _ *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
-	d.note(ctx, "update")
+// publish is every other write: a removal is the publish of its marker.
+func (d *deadlined) publish(ctx context.Context, m *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	op := "update"
+	switch m.Header.Get(server.KVOperation) {
+	case kvOperationDelete:
+		op = "delete"
+	case string(server.KVOperationValuePurge):
+		op = "purge"
+	}
+	d.note(ctx, op)
 	return &jetstream.PubAck{Sequence: 2}, nil
-}
-
-func (d *deadlined) Delete(ctx context.Context, _ string, _ ...jetstream.KVDeleteOpt) error {
-	d.note(ctx, "delete")
-	return nil
-}
-
-func (d *deadlined) Purge(ctx context.Context, _ string, _ ...jetstream.KVDeleteOpt) error {
-	d.note(ctx, "purge")
-	return nil
 }
 
 // A COORDINATION WRITE IS GIVEN ITS BYTES' CROSSING ONLY ACROSS A LINK.
@@ -205,7 +204,7 @@ func TestACoordinationWriteIsGivenItsBytesCrossingOnlyAcrossALink(t *testing.T) 
 					if _, err := b.Update(ctx, key, value, 1); err != nil {
 						t.Fatalf("update: %v", err)
 					}
-					if err := b.Delete(ctx, key, jetstream.LastRevision(2)); err != nil {
+					if err := b.Delete(ctx, key, lastRevision(2)); err != nil {
 						t.Fatalf("delete: %v", err)
 					}
 					if err := b.Purge(ctx, key); err != nil {
@@ -374,7 +373,7 @@ func TestARunsValueIsGivenItsCrossingOnlyAcrossALink(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		d := &deadlined{}
-		b := settled(termed{term: jsapi.RequestTerm}, d, AcrossLink, false, runsHolding)
+		b := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: d, bucket: "runs"}, AcrossLink, false, runsHolding)
 		key := strings.Repeat("k", longestRunKey)
 		if _, err := b.Put(context.Background(), key, make([]byte, coord.MaxValueBytes)); err != nil {
 			t.Fatalf("put a value at what one key holds: %v", err)
@@ -412,18 +411,18 @@ func TestARunsValueIsGivenItsCrossingOnlyAcrossALink(t *testing.T) {
 	}
 }
 
-// EVERY READ IS GIVEN THE CROSSING OF ITS CLASS'S BOUND, AND EVERY PASS OR
-// WATCH THE RAW CROSSING OF THE LARGEST VALUE UNDER ITS FILTER.
+// EVERY READ IS GIVEN THE CROSSING OF ITS CLASS'S BOUND, AND EVERY PASS THE
+// RAW CROSSING OF THE LARGEST VALUE UNDER ITS FILTER.
 //
 // A run's change reads a reply of 8 MiB at the bound: four minutes at the
 // slowest link pace, none of its handling. A body's read gets its arrival, the
 // pointer and claims the term, each positions class its own. A pass over the
-// runs, values or headers, is quiet and beats 185 s across a link, 5 s in
+// runs, values or headers, is quiet for 185 s across a link and for 29 s in
 // process. A class is one key at most, at the term only if it crosses in it.
 //
 // Mutation: let leaderFor or most ignore a class, undeclare any class above,
 // read bodies or an integration's findings at the term, declare a class past
-// one key, or give a headers pass passIdle.
+// one key, or give a headers pass jsapi.PassIdle.
 func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 	t.Parallel()
 	// THE FIGURES STATED, not derived again: a full value with the most header,
@@ -433,7 +432,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 	if reply := jsapi.ReplyBytes(coord.MaxValueBytes + kvHeaderBytes); reply != 8<<20 {
 		t.Fatalf("the reply to a read of a run's value at its bound is %d bytes, want eight mebibytes", reply)
 	}
-	runQuiet := passIdle + jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, objstore.MiBPace)
+	runQuiet := jsapi.PassIdle + jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, objstore.MiBPace)
 	if runQuiet < 185*time.Second || runQuiet > 185*time.Second+10*time.Millisecond {
 		t.Fatalf("a run's value at its bound crosses raw in %v beside the pass's idle, want 185.0 s", runQuiet)
 	}
@@ -442,7 +441,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 	nc := embeddedNATS(t)
 	for _, reach := range []Reach{InProcess, AcrossLink} {
 		store := openFleetVia(t, jsOf(nc), reach, fmt.Sprintf("x%d", bucketSeq.Add(1)))
-		runTerm, quiet := jsprovision.ReadTerm, passIdle
+		runTerm, quiet := jsprovision.ReadTerm, jsapi.PassQuiet(coord.MaxValueBytes+kvHeaderBytes, 0)
 		if reach == AcrossLink {
 			runTerm, quiet = jsprovision.ReadTerm+240*time.Second, runQuiet
 		}
@@ -456,17 +455,17 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			{store.runs, partKeys(turnID)[0], partKeys(turnID)[0], runTerm, quiet},
 			{store.runs, "", runRecordKeys, 0, quiet},
 			{store.runs, "", jetstream.AllKeys, 0, quiet},
-			{store.config, activationKey, activationKey, jsprovision.ReadTerm, passIdle},
+			{store.config, activationKey, activationKey, jsprovision.ReadTerm, jsapi.PassIdle},
 			{store.config, body, body, jsprovision.ReadTerm +
-				jsapi.Arrival(coord.MaxValueBytes+kvHeaderBytes, reach.pace()), passIdle +
-				jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, reach.pace())},
+				jsapi.Arrival(coord.MaxValueBytes+kvHeaderBytes, reach.pace()),
+				jsapi.PassQuiet(coord.MaxValueBytes+kvHeaderBytes, reach.pace())},
 			// A SESSION'S CLAIM beside the runs is a small value, never timed
 			// as a run's.
 			{store.runs, coord.SessionClaimKey("session-1"), coord.SessionClaimKey("session-1"),
-				jsprovision.ReadTerm, passIdle},
-			{store.claims, "delivery", jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
-			{store.objects, collectionKey, jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
-			{store.status, encodeKey("node-a"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
+			{store.claims, "delivery", jetstream.AllKeys, jsprovision.ReadTerm, jsapi.PassIdle},
+			{store.objects, collectionKey, jetstream.AllKeys, jsprovision.ReadTerm, jsapi.PassIdle},
+			{store.status, encodeKey("node-a"), jetstream.AllKeys, jsprovision.ReadTerm, jsapi.PassIdle},
 		} {
 			if c.key != "" {
 				read, err := newLeaderReader(store.js, c.bucket)
@@ -478,7 +477,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 						reach, got, c.term)
 				}
 			}
-			if got := c.bucket.(settledBucket).quiet(c.keys); got != c.idle {
+			if got := c.bucket.(settledBucket).passQuiet([]string{c.keys}); got != c.idle {
 				t.Errorf("a pass over %s's %q %s is quiet after %v, want %v", c.bucket.Bucket(), c.keys,
 					reach, got, c.idle)
 			}
@@ -494,7 +493,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 		carrying := func(bound int) time.Duration {
 			return jsprovision.ReadTerm + jsapi.Arrival(bound+kvHeaderBytes, pace)
 		}
-		raw := func(bound int) time.Duration { return passIdle + jsapi.Sending(bound+kvHeaderBytes, pace) }
+		raw := func(bound int) time.Duration { return jsapi.PassQuiet(bound+kvHeaderBytes, pace) }
 		digest := strings.Repeat("a", 64)
 		for _, c := range []struct {
 			key, keys  string // key "" for a filter no read names
@@ -514,19 +513,19 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				deciding(coord.MaxHomeBoardRecordBytes), raw(coord.MaxHomeBoardRecordBytes)},
 			{coord.AssistantInstructionsKey("founder"), coord.AssistantInstructionsFilter(),
 				deciding(coord.MaxAssistantInstructionsRecordBytes), raw(coord.MaxAssistantInstructionsRecordBytes)},
-			{coord.AtlasWakeKey("sre", "entry"), coord.AtlasWakeFilter(), jsprovision.ReadTerm, passIdle},
+			{coord.AtlasWakeKey("sre", "entry"), coord.AtlasWakeFilter(), jsprovision.ReadTerm, jsapi.PassIdle},
 			{coord.DeviceSignInKey("codex"), coord.DocumentFilter(coord.DeviceSignInClass),
-				jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
 			{coord.ModelCheckKey("anthropic"), coord.DocumentFilter(coord.ModelCheckClass),
 				deciding(coord.MaxModelCheckBytes), raw(coord.MaxModelCheckBytes)},
 			{coord.MCPGrantFamily.GrantKey("search"), coord.DocumentFilter(coord.MCPGrantClass),
 				deciding(coord.MaxOAuthGrantBytes), raw(coord.MaxOAuthGrantBytes)},
 			{coord.IntegrationGrantFamily.SignInKey("gitlab"), coord.DocumentFilter(coord.IntegrationSignInClass),
 				deciding(coord.MaxOAuthSignInBytes), raw(coord.MaxOAuthSignInBytes)},
-			{coord.GrantRequestKey("abcdefghij"), coord.GrantRequestFilter(), jsprovision.ReadTerm, passIdle},
+			{coord.GrantRequestKey("abcdefghij"), coord.GrantRequestFilter(), jsprovision.ReadTerm, jsapi.PassIdle},
 			// A BOOT'S READS AND LISTINGS keep the term and the pass's idle.
-			{coord.PositionKey("node-a"), coord.DocumentFilter(coord.PositionClass), jsprovision.ReadTerm, passIdle},
-			{coord.FloorKey("tracker"), coord.DocumentFilter(coord.FloorClass), jsprovision.ReadTerm, passIdle},
+			{coord.PositionKey("node-a"), coord.DocumentFilter(coord.PositionClass), jsprovision.ReadTerm, jsapi.PassIdle},
+			{coord.FloorKey("tracker"), coord.DocumentFilter(coord.FloorClass), jsprovision.ReadTerm, jsapi.PassIdle},
 			{"", jetstream.AllKeys, 0, raw(coord.MaxMCPListingBytes)},
 		} {
 			if c.key != "" {
@@ -539,7 +538,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 						reach, got, c.term)
 				}
 			}
-			if got := store.positions.(settledBucket).quiet(c.keys); got != c.idle {
+			if got := store.positions.(settledBucket).passQuiet([]string{c.keys}); got != c.idle {
 				t.Errorf("a pass over the positions register's %q %s is quiet after %v, want %v", c.keys,
 					reach, got, c.idle)
 			}
@@ -568,13 +567,13 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 						c.term)
 				}
 			}
-			if got := store.uploads.(settledBucket).quiet(c.keys); got != c.idle {
+			if got := store.uploads.(settledBucket).passQuiet([]string{c.keys}); got != c.idle {
 				t.Errorf("a pass over the uploads bucket's %q %s is quiet after %v, want %v", c.keys, reach,
 					got, c.idle)
 			}
 		}
 		// THE CHAT READS BUCKET'S CLASS, whose every read decides a flush a
-		// person waits on; a pass or a watch over the bucket waits its raw
+		// person waits on; a pass over the bucket waits its raw
 		// crossing.
 		for _, c := range []struct {
 			key, keys  string // key "" for a filter no read names
@@ -594,7 +593,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 						got, c.term)
 				}
 			}
-			if got := store.chatReads.(settledBucket).quiet(c.keys); got != c.idle {
+			if got := store.chatReads.(settledBucket).passQuiet([]string{c.keys}); got != c.idle {
 				t.Errorf("a pass over the chat reads bucket's %q %s is quiet after %v, want %v", c.keys,
 					reach, got, c.idle)
 			}
@@ -610,7 +609,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 		if got, want := read.leaderFor(secret).Term(), deciding(coord.MaxSecretRecordBytes); got != want {
 			t.Errorf("the secrets bucket's %q %s is read at a term of %v, want %v", secret, reach, got, want)
 		}
-		if got, want := store.secrets.(settledBucket).quiet(jetstream.AllKeys), raw(coord.MaxSecretRecordBytes); got != want {
+		if got, want := store.secrets.(settledBucket).passQuiet([]string{jetstream.AllKeys}), raw(coord.MaxSecretRecordBytes); got != want {
 			t.Errorf("a pass over the secrets bucket %s is quiet after %v, want %v", reach, got, want)
 		}
 		// THE ATLAS BUCKETS' CLASSES: a source's standing deciding a
@@ -628,11 +627,11 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			{store.atlasSources, coord.AtlasSourceMissesKey("acme"), coord.AtlasSourceMissesKey("acme"),
 				carrying(coord.MaxAtlasSourceMissesBytes), raw(coord.MaxAtlasSourceMissesBytes)},
 			{store.atlasSources, "", jetstream.AllKeys, 0, raw(coord.MaxAtlasSourceMissesBytes)},
-			{store.atlasRefresh, encodeKey("acme"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
+			{store.atlasRefresh, encodeKey("acme"), jetstream.AllKeys, jsprovision.ReadTerm, jsapi.PassIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey("github", ""), coord.AtlasCodeScanFilter("github"),
-				jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey(coord.AtlasCodeGitlet, turnID), jetstream.AllKeys,
-				jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
 		} {
 			if c.key != "" {
 				read, err := newLeaderReader(store.js, c.bucket)
@@ -644,7 +643,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 						got, c.term)
 				}
 			}
-			if got := c.bucket.(settledBucket).quiet(c.keys); got != c.idle {
+			if got := c.bucket.(settledBucket).passQuiet([]string{c.keys}); got != c.idle {
 				t.Errorf("a pass over %s's %q %s is quiet after %v, want %v", c.bucket.Bucket(), c.keys, reach,
 					got, c.idle)
 			}
@@ -658,7 +657,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			term, idle time.Duration
 		}{
 			{coord.IntegrationStatusKey("gitlab"), coord.DocumentFilter(coord.IntegrationStatusClass),
-				jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
 			{coord.IntegrationFindingsKey("gitlab"), coord.DocumentFilter(coord.IntegrationFindingsClass),
 				carrying(coord.MaxIntegrationFindingsBytes), raw(coord.MaxIntegrationFindingsBytes)},
 			{"", jetstream.AllKeys, 0, raw(coord.MaxIntegrationFindingsBytes)},
@@ -673,7 +672,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 						got, c.term)
 				}
 			}
-			if got := store.integrations.(settledBucket).quiet(c.keys); got != c.idle {
+			if got := store.integrations.(settledBucket).passQuiet([]string{c.keys}); got != c.idle {
 				t.Errorf("a pass over the integrations bucket's %q %s is quiet after %v, want %v", c.keys,
 					reach, got, c.idle)
 			}
@@ -696,15 +695,29 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			}
 			for _, keys := range []string{coord.DocumentFilter(string(class)),
 				coord.DocumentFilter(string(class), "n1"), jetstream.AllKeys} {
-				if got := store.nodeStatus.(settledBucket).quiet(keys); got != passIdle {
+				if got := store.nodeStatus.(settledBucket).passQuiet([]string{keys}); got != jsapi.PassIdle {
 					t.Errorf("a pass over the node status bucket's %q %s is quiet after %v, want %v", keys,
-						reach, got, passIdle)
+						reach, got, jsapi.PassIdle)
 				}
 			}
 		}
-		if got := store.runs.(settledBucket).passOf([]string{runRecordKeys}, true, jsapi.Index{}).Quiet; got != quiet {
-			t.Errorf("a pass of the runs' standing %s is taken for lost after %v without a word, want %v",
-				reach, got, quiet)
+		// A PASS WAITS LONGER THAN A WATCH IN PROCESS, where a run's value may be crossing between two
+		// members: 24 s at the slowest, beside the five in which a pass of small values is lost.
+		if reach == InProcess {
+			quiet = 29 * time.Second
+		}
+		for what, c := range map[string]struct {
+			bucket jetstream.KeyValue
+			keys   []string
+			want   time.Duration
+		}{
+			"the runs' standing":        {store.runs, []string{runRecordKeys}, quiet},
+			"a claim beside a run":      {store.runs, []string{coord.SessionClaimKey("session-1"), partKeys(turnID)[0]}, quiet},
+			"the claims, small as each": {store.claims, []string{jetstream.AllKeys}, jsapi.PassIdle},
+		} {
+			if got := c.bucket.(settledBucket).passOf(c.keys, true, jsapi.Index{}).Quiet.Round(100 * time.Millisecond); got != c.want.Round(100*time.Millisecond) {
+				t.Errorf("a pass of %s %s is taken for lost after %v without a word, want %v", what, reach, got, c.want)
+			}
 		}
 	}
 	for _, h := range openedHoldings(t, nc) {
@@ -880,12 +893,8 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 		published = append(published, m)
 		return &jetstream.PubAck{Sequence: 7}, nil
 	}
-	waiting, ok := settled(termed{term: jsapi.RequestTerm, publish: publish},
-		named{KeyValue: &deadlined{}, bucket: "harness_pending"}, AcrossLink, false,
-		harnessPendingHolding).(headedWriter)
-	if !ok {
-		t.Fatal("a settled bucket states no header")
-	}
+	waiting := settled(termed{term: jsapi.RequestTerm, publish: publish},
+		named{KeyValue: &deadlined{}, bucket: "harness_pending"}, AcrossLink, false, harnessPendingHolding)
 	capture, head := coord.HarnessPendingKey(coord.HarnessPendingID{Handle: "ada", Harness: "codex",
 		TakenAt: time.UnixMilli(1), OpID: "op"}), headStated(`{"v":1}`)
 	body := make([]byte, coord.MaxHarnessPendingBytes)
@@ -1008,8 +1017,8 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 // sessionStartRecordBudget and the steer's pull mark). A member behind a lost
 // leader drops a read silently and the new leader answers the re-ask two
 // seconds later, so a nine-second term (read term plus a reply's handling)
-// would ask once and refuse the change. Unanswered here, it asks at none, two
-// and four ([jsapitest.Held.Fence] counts them). Exact, in a bubble.
+// would ask once and refuse the change. Unanswered here, the leader's word and
+// its message are asked at none, two and four each. Exact, in a bubble.
 //
 // Mutation: give the runs reads a reply's handling in process; it asks once.
 func TestAMembersChangeOfARunsValueAsksItsReadAgainInsideItsReason(t *testing.T) {
@@ -1017,7 +1026,8 @@ func TestAMembersChangeOfARunsValueAsksItsReadAgainInsideItsReason(t *testing.T)
 	const reason = 5 * time.Second
 	ns, nc := embeddedServer(t)
 	store := openFleetVia(t, jsOf(nc), InProcess, fmt.Sprintf("x%d", bucketSeq.Add(1)))
-	held := jsapitest.Hold(t, ns, jsapitest.MsgGet(bucketStream(store.runs)))
+	words := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(store.runs)))
+	messages := jsapitest.Hold(t, ns, jsapitest.MsgGet(bucketStream(store.runs)))
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), reason)
 		defer cancel()
@@ -1030,13 +1040,15 @@ func TestAMembersChangeOfARunsValueAsksItsReadAgainInsideItsReason(t *testing.T)
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	asked, err := held.Fence(ctx, nc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if asked != 3 {
-		t.Errorf("a change of a run's value bounded by %v asked its read %d times, want 3: at none, "+
-			"two and four seconds", reason, asked)
+	for what, held := range map[string]*jsapitest.Held{"the leader's word": words, "the message": messages} {
+		asked, err := held.Fence(ctx, nc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asked != 3 {
+			t.Errorf("a change of a run's value bounded by %v asked for %s %d times, want 3: at none, "+
+				"two and four seconds", reason, what, asked)
+		}
 	}
 }
 

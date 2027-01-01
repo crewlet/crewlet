@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // knowing is a directory whose every sign-in finds person, with rows current
@@ -38,7 +39,9 @@ func knowing(person string, seq uint64) tokenDirectory {
 // up, and the refusal is about this server.
 //
 // Mutations: ask whether or not the copy is out; fall back to the own rows; take
-// an answer however far behind; ask with a position unknown.
+// an answer however far behind; ask with a position unknown; pass on what a file that
+// can't be read answers as it is, which reads as a wrong password; or refuse an error about
+// one row so too, which tells that the login is real.
 func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	t.Parallel()
 	late := knowing("there", 50)
@@ -50,14 +53,27 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	}
 	unplaced := knowing("here", 40)
 	unplaced.through = iamdomain.Through{}
+	failing := func(why error) tokenDirectory {
+		dir := knowing("here", 40)
+		dir.signIn = func(context.Context, string) (iamdomain.SignIn, error) {
+			return iamdomain.SignIn{}, fmt.Errorf("look up: %w", why)
+		}
+		return dir
+	}
 	for name, tc := range map[string]struct {
 		in    bool
 		own   tokenDirectory
 		peer  estate.IdentityReader
 		want  string
 		fails bool
+		// passes is an error about one row, handed on as it is.
+		passes error
 	}{
 		"in service":                {in: true, own: knowing("here", 40), peer: knowing("there", 50), want: "here"},
+		"in service, no place read": {in: true, own: failing(statelog.ErrStoreUnreadable), fails: true},
+		"in service, file closed":   {in: true, own: failing(store.ErrNoEstate), fails: true},
+		"in service, file replaced": {in: true, own: failing(statelog.ErrFileReplaced), fails: true},
+		"in service, one row":       {in: true, own: failing(iamdomain.ErrRowUnreadable), passes: iamdomain.ErrRowUnreadable},
 		"out of service":            {own: knowing("here", 40), peer: knowing("there", 50), want: "there"},
 		"no node answers":           {own: knowing("here", 40), fails: true},
 		"a node behind this one":    {own: knowing("here", 40), peer: knowing("there", 39), fails: true},
@@ -75,7 +91,7 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 					rows.peers = e.router
 				}
 				got, err := e.signInThrough(t.Context(), rows, "jane.doe", "")
-				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && err != nil {
+				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && !errors.Is(err, tc.passes) {
 					t.Fatalf("the look-up failed with %v, want this server's own refusal = %v", err, tc.fails)
 				}
 				if got.Person.ID != tc.want || got.Elsewhere != (!tc.in && !tc.fails) {
@@ -217,12 +233,32 @@ func TestNobodyIsProvedWithoutTheLogsEnd(t *testing.T) {
 	}
 }
 
+// reaching is an own copy whose rows hold what was waited for, unless a snapshot has taken their
+// place since.
+type reaching struct {
+	*ownRows
+	replaced bool
+}
+
+func (r reaching) AwaitApplied(ctx context.Context, position uint64) error {
+	if !r.replaced {
+		r.through.At = statelog.Unpack(r.through.At.Stream, int64(position))
+	}
+	return r.ownRows.AwaitApplied(ctx, position)
+}
+
+func (r reaching) SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+	found, err := r.ownRows.SignInByIssuer(ctx, blind, end)
+	found.Through = r.through
+	return found, err
+}
+
 // AN ISSUER'S ACCOUNT IS LOOKED UP WHERE A LOGIN IS: on this node's own rows while its
 // copy is in service, on a data node's while it is out, NEVER ON ITS OWN WHILE IT IS
 // OUT, and on none at all where neither is good enough, which says nothing about whose
 // account it is. A SECOND HALF IS HELD TO THE ROWS THE FIRST WAS ANSWERED ON, on
 // either: rows behind them are waited for here and passed over there, and those of
-// another history of the log answer nothing.
+// another history of the log, or of a snapshot put in place since the wait, answer nothing.
 //
 // Mutations: fall back to the own rows; drop from on the way to either; answer from
 // rows however far behind; answer nobody without the log's end; wait for a sequence
@@ -253,6 +289,8 @@ func TestACopyOutOfServiceLooksAnIssuersAccountUpThroughAPeer(t *testing.T) {
 		want    string
 		fails   bool
 		awaited []uint64
+
+		replaced bool
 	}{
 		"in service":     {in: true, own: knownToTheIssuer("here", 40), peer: knownToTheIssuer("there", 50), want: "here"},
 		"out of service": {own: knownToTheIssuer("here", 40), peer: knownToTheIssuer("there", 50), want: "there"},
@@ -278,6 +316,8 @@ func TestACopyOutOfServiceLooksAnIssuersAccountUpThroughAPeer(t *testing.T) {
 			awaited: []uint64{45}},
 		"a second half here, behind it, the log's second generation": {in: true, own: second, from: later, want: "here",
 			awaited: []uint64{uint64(later.At.Packed())}},
+		"a second half here, on a snapshot put in place since": {in: true, own: knownToTheIssuer("here", 40),
+			from: at(45), fails: true, awaited: []uint64{45}, replaced: true},
 		"a second half here, begun on another log": {in: true, own: knownToTheIssuer("here", 40), from: recreated, fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -287,7 +327,7 @@ func TestACopyOutOfServiceLooksAnIssuersAccountUpThroughAPeer(t *testing.T) {
 				served.set(tc.peer)
 				e := statelessWithDirectory(t, served)
 				own := &ownRows{tokenDirectory: tc.own}
-				rows := callerRows{own: own, over: &e.endedThrough}
+				rows := callerRows{own: reaching{ownRows: own, replaced: tc.replaced}, over: &e.endedThrough}
 				if !tc.in {
 					rows.peers = e.router
 				}

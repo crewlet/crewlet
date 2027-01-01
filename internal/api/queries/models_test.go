@@ -331,7 +331,6 @@ func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 // email while email is off.
 func TestEveryHelperIsNamedAmongAModelsUsers(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
 	known := map[config.ProviderJob]queries.ModelUse{

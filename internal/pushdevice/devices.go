@@ -107,6 +107,9 @@ type Options struct {
 	Records Records
 	// Identity is this node's identity rows (iamdomain.Reader).
 	Identity session.Directory
+	// KeyCounts is whether the key with that tag, which a session's bearer was signed
+	// under, still lets people in, and whether this node has it ([session.Signer.KeyCounts]).
+	KeyCounts func(tag string) (counts, known bool)
 	// Cipher is the fleet keyring.
 	Cipher secrets.Cipher
 	// Secret answers the company's push secret ([SecretName]), minting it where
@@ -125,9 +128,6 @@ type Options struct {
 // Devices is the browsers the company's people are told on.
 type Devices struct {
 	o Options
-
-	// active is the keyring key the cipher seals under.
-	active string
 
 	// sending is the sender once the company's key is known. HELD ONCE
 	// RESOLVED, and only then: the key never changes while a company runs, and a
@@ -148,24 +148,21 @@ type sending struct {
 
 // New builds the devices over the fleet's records.
 func New(o Options) (*Devices, error) {
-	if o.Records == nil || o.Identity == nil || o.Cipher == nil || o.Secret == nil {
-		return nil, errors.New("pushdevice: devices need their records, the identity rows, a keyring and the " +
-			"company's secret")
+	if o.Records == nil || o.Identity == nil || o.KeyCounts == nil || o.Cipher == nil || o.Secret == nil {
+		return nil, errors.New("pushdevice: devices need their records, the identity rows, the keys that let people in, " +
+			"a keyring and the company's secret")
 	}
-	// READ OFF A PROBE, not handed beside the cipher: a second answer could
-	// differ, and every device would be sealed again at every sweep.
 	probe, err := o.Cipher.Encrypt("", "push_device/probe")
 	if err != nil {
 		return nil, fmt.Errorf("pushdevice: the keyring cannot seal: %w", err)
 	}
-	active, ok := secrets.EnvelopeKeyID(probe)
-	if !ok {
+	if !secrets.IsEnvelope(probe) {
 		return nil, errors.New("pushdevice: the keyring sealed a value that names no key")
 	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Devices{o: o, active: active, resting: map[string]time.Time{}}, nil
+	return &Devices{o: o, resting: map[string]time.Time{}}, nil
 }
 
 // Available reports whether this node sends push messages at all

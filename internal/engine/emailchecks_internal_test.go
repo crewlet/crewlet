@@ -17,7 +17,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
@@ -308,10 +307,11 @@ func TestACheckComesToItsWordThroughTheCompanysModels(t *testing.T) {
 // be read or is gone there is no word and no model is asked, since the email could be the second half of what
 // stood there. ONE THAT IS LOST FOR GOOD KEEPS NOBODY WAITING FOR LONGER THAN AN HOUR: then both are asked, and
 // shown that it stood there. Of long ones no more is read than the check shows, or the time of a check would go
-// by with their files.
+// by with their files. BOTH ARE TOLD WHERE THAT IS NOT ALL, and where the book knows of more than it names.
 //
 // Mutation: ask without them or without a name, pass over what can't be read or is gone, at once or without a
-// word of it, name no reason of its own for that, also where whoever asked has gone, or read them all.
+// word of it, name no reason of its own for that, also where whoever asked has gone, or read them all. Say
+// nothing of those behind the room or of those that the book doesn't name, or say it of each that fills the room.
 func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 	t.Parallel()
 	b := &threeAtATime{sharedBook: newSharedBook()}
@@ -347,6 +347,7 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		}
 	}
 	var goes context.CancelFunc // whoever asked last
+	var told int                // how many models heard then that more was written than they were shown
 	// asks has a server that has just started check an email, and once more each so long after the first time. It
 	// is what both models were shown of what came before it.
 	asks := func(a email.Arrival, again ...time.Duration) (before string, asked int, err error) {
@@ -362,7 +363,9 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 			r.e.clock = fixedClock(budgetNow.Add(after))
 			_, _, err = r.In(ctx, a.Case)
 		}
+		told = 0
 		for i, seen := range slices.Concat(big.Seen(), other.Seen()) {
+			told += strings.Count(seen.Messages[1].Content, "\n- They wrote more in the same conversation than is shown here.")
 			fences := provenance.Passages(seen.Messages[1].Content, provenance.SourceEmail)
 			shown := ""
 			if len(fences) > 1 {
@@ -385,9 +388,14 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 	takes("Step two is that.", email.WordFine, email.StateAccepted)
 	last := comes("Now do both.")
 	const both = "⟦name⟧ Dana, email 2\nStep two is that.\n\n⟦name⟧ Dana, email 0\nStep one is this."
-	if before, asked, err := asks(last); strings.TrimSpace(before) != both || asked != 2 || err != nil {
-		t.Errorf("the last email is read behind %q by %d models: %v", before, asked, err)
+	if before, asked, err := asks(last); strings.TrimSpace(before) != both || asked != 2 || told != 0 || err != nil {
+		t.Errorf("the last email is read behind %q by %d models, of which %d hear that there was more: %v", before, asked, told, err)
 	}
+	last.Joins.More = true
+	if before, asked, err := asks(last); before != both+"\n\n"+mailcheck.More || asked != 2 || told != 2 || err != nil {
+		t.Errorf("behind more than the book names the last email is read behind %q by %d models, of which %d hear of it: %v", before, asked, told, err)
+	}
+	last.Joins.More = false
 
 	for what, c := range map[string]struct {
 		err  error
@@ -424,13 +432,30 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		t.Errorf("an hour after one of them was lost the last email is read behind %q by %d models: %v", before, asked, err)
 	}
 
-	reads := 0
-	b.reads = func(text string) (string, error) {
-		reads++
-		return text + strings.Repeat("a", mailcheck.MaxEarlier), nil
-	}
-	if before, _, err := asks(last); reads != 1 || len(before) != mailcheck.MaxEarlier || err != nil {
-		t.Errorf("behind a long email %d are read, and %d bytes are shown: %v", reads, len(before), err)
+	joins := last.Joins.Emails
+	for name, c := range map[string]struct {
+		joins []email.Earlier
+		over  int // how many bytes of the newest one stand behind the room
+		reads int // of its emails
+		told  int // of the two models
+	}{
+		"one that is longer than the room":       {joins, 9, 1, 2},
+		"such a one, and nothing else":           {joins[:1], 9, 1, 2},
+		"one that fills the room":                {joins, 0, 1, 2},
+		"one that fills it, and nothing else":    {joins[:1], 0, 1, 0},
+		"one that leaves a byte of it":           {joins, -1, 2, 2},
+		"one that leaves that, and nothing else": {joins[:1], -1, 1, 0},
+	} {
+		reads := 0
+		b.reads = func(text string) (string, error) {
+			reads++
+			return text + strings.Repeat("a", max(0, mailcheck.MaxEarlier+c.over-len(mailcheck.Before("Dana, email 2", text)))), nil
+		}
+		last.Joins.Emails = c.joins
+		if before, _, err := asks(last); reads != c.reads || told != c.told || len(before) > mailcheck.MaxEarlier || err != nil {
+			t.Errorf("behind %s %d are read, want %d, %d bytes are shown, and %d models hear that there was more, want %d: %v",
+				name, reads, c.reads, len(before), told, c.told, err)
+		}
 	}
 }
 
@@ -1212,9 +1237,9 @@ func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 				}
 			}
 			tested("after a start", signed("jane"), coord.MailNo, 1)
-			now = now.Add(emailTrialEvery - time.Second)
+			now = now.Add(emailTrialEvery - emailEvery)
 			tested("within the hour", signed("jane"), coord.MailNo, 1)
-			now = now.Add(time.Second)
+			now = now.Add(emailEvery - time.Second) // the next tick, which comes a second early
 			tested("after an hour", signed("jane"), coord.MailYes, 2)
 			now = now.Add(48 * time.Hour)
 			tested("once it has answered", signed("jane"), coord.MailYes, 2)
@@ -1447,21 +1472,39 @@ func TestAModelThatIsWellAgainRaisesNoAlarm(t *testing.T) {
 	})
 }
 
-// BEHIND A SHUT DOOR A MODEL IS ASKED EVERY FEW MINUTES ONLY WHERE AN EMAIL WAITS FOR IT: what agents write is
-// checked by the first one there too, and nothing for the second one comes in. A question isn't free.
+// BEHIND A SHUT DOOR A MODEL IS ASKED EVERY FEW MINUTES ONLY WHERE AN EMAIL WAITS FOR IT: what agents write is checked
+// by the first one there too, and for the second one something comes in as soon as it answers, unless another test
+// keeps the door shut. A question isn't free.
 //
-// Mutation: ask both at the pace of a server at work, or both at that of a shut door.
-func TestBehindAShutDoorOnlyTheFirstModelIsAskedOften(t *testing.T) {
+// Mutations: ask both at the pace of a server at work, or both at that of a shut door; leave the other tests out of
+// [Engine.emailWaitsOnModels], or count those that keep no door shut.
+func TestBehindAShutDoorAModelIsAskedOftenOnlyWhereEmailWaitsForIt(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct{ least, most int32 }{"big": {15, 25}, "other": {1, 2}} {
+	const often, hourly = 20, 1
+	for name, c := range map[string]struct {
+		down  string
+		port  coord.MailAnswer
+		asked int32
+	}{
+		"the first":                              {"big", coord.MailYes, often},
+		"the second":                             {"other", coord.MailYes, often},
+		"the first, and no port to listen at":    {"big", coord.MailNo, often},
+		"the second, and no port to listen at":   {"other", coord.MailNo, hourly},
+		"the second, and the port yet to answer": {"other", coord.MailCantTell, hourly},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				models := map[string]*moodyModel{"big": {promptModel: promptModel{word: "fine"}}, "other": {promptModel: promptModel{word: "attack"}}}
-				models[name].down.Store(true)
+				models[c.down].down.Store(true)
 				r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": models["big"], "other": models["other"]})
 				r.e.clock = nil
+				says := func(answer coord.MailAnswer) func(context.Context) coord.MailTest {
+					return func(context.Context) coord.MailTest { return coord.MailTest{Answer: answer} }
+				}
 				r.e.email.tests = append(theTests(t, r.e, "builds"), testsCalled(t, r.e, emailModelTest, emailSecondModelTest)...)
+				r.e.email.tests = append(r.e.email.tests, emailTest{name: "port", always: true, shuts: true, run: says(c.port)},
+					emailTest{name: "out", always: true, sends: true, out: true, run: says(coord.MailNo)})
 				r.e.startEmail(t.Context())
 				defer r.e.stopEmail()
 				time.Sleep(59 * time.Minute)
@@ -1469,8 +1512,64 @@ func TestBehindAShutDoorOnlyTheFirstModelIsAskedOften(t *testing.T) {
 				if !r.e.emailWorks() || r.e.emailDoorOpen() {
 					t.Fatalf("premise: the server says %+v", r.e.mailStatus())
 				}
-				if asked := models[name].asked.Load(); asked < c.least || asked > c.most {
-					t.Errorf("in an hour the model that is down was asked %d times, want %d to %d", asked, c.least, c.most)
+				if asked := models[c.down].asked.Load(); asked < c.asked*3/4 || asked > c.asked*5/4+1 {
+					t.Errorf("in an hour the model that is down was asked %d times, want about %d", asked, c.asked)
+				}
+			})
+		})
+	}
+}
+
+// THE LOG SAYS WHEN A MODEL THAT GAVE NO ANSWER IS ASKED AGAIN, by what the other tests say once it has given none: a
+// server that starts asks them all at once, and they answer while the model thinks. So the first line of a start says
+// three minutes where only the models keep the door shut. The question may come before that, since the wait begins
+// when the model is asked, and never behind it: the tick on which the wait is over counts though it comes a little
+// early, as each does here.
+//
+// Not parallel: it reads the process's log.
+//
+// Mutations, each red: work the wait out before the model is asked; say "in" for "within"; wait for the tick behind
+// that one; count the wait from when the model gave no answer.
+func TestTheLogSaysWhenAModelIsAskedAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		port, later coord.MailAnswer // as the model breaks off, and behind that
+		thinks      time.Duration    // before it breaks off
+		says        string
+		again       time.Duration // since it was asked
+	}{
+		"only the models keep the door shut": {coord.MailYes, coord.MailYes, 0, "3m", emailTrialAtWork},
+		"it thinks for a minute":             {coord.MailYes, coord.MailYes, time.Minute, "3m", emailTrialAtWork},
+		"there is no port to listen at":      {coord.MailNo, coord.MailNo, 0, "1h", emailTrialEvery},
+		"the port answers later":             {coord.MailCantTell, coord.MailYes, 0, "1h", emailTrialAtWork},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lines := processLog(t)
+			synctest.Test(t, func(t *testing.T) {
+				other, port := keepsWaiting(), &scriptedTest{answer: c.port}
+				r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": &promptModel{word: "fine"}, "other": other})
+				start := time.Now()
+				r.e.clock = func() time.Time { return start.Add(time.Since(start) * 999 / 1000) }
+				r.e.email.tests = append(theTests(t, r.e, "builds"), testsCalled(t, r.e, emailModelTest, emailSecondModelTest)...)
+				r.e.email.tests = append(r.e.email.tests, port.test("port", true, true))
+				r.e.startEmail(t.Context())
+				defer r.e.stopEmail()
+				time.Sleep(c.thinks)
+				other.goesOn(&llm.Error{Kind: llm.KindServer, Err: errUnsaid})
+				port.says(c.later)
+				said := lines("email_model_gave_no_word")
+				if len(said) != 1 {
+					t.Fatalf("a model that broke off once has the lines %v", said)
+				}
+				if detail, _ := said[0]["detail"].(string); !strings.Contains(detail, "is asked again within "+c.says+", ") {
+					t.Errorf("the log says %q, want that the model is asked again within %s", detail, c.says)
+				}
+				time.Sleep(c.again - c.thinks - time.Second)
+				if had := other.had(); had != "test" {
+					t.Errorf("a second before that the model was asked %q", had)
+				}
+				time.Sleep(time.Second)
+				if had := other.had(); had != "test test" {
+					t.Errorf("after %v the model was asked %q", c.again, had)
 				}
 			})
 		})
@@ -1710,7 +1809,6 @@ func TestEveryProcessAsksInAHomeOfItsOwn(t *testing.T) {
 // Mutation: build the checks' among the helpers', or leave a job out of both.
 func TestTheChecksHaveRunsOfTheirOwn(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	dir := t.TempDir()
 	doc := strings.NewReplacer("big: {model: sonnet}", "big: {model: sonnet, state_dir: "+dir+"/big, overrides: {web_tools: allowed}}",
 		"model: maker/large}", "model: maker/large, state_dir: "+dir+"/other}").Replace(emailDoc) +

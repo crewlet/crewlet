@@ -1461,6 +1461,9 @@ func (r *Router) runLocal(ctx context.Context, spec *opSpec, b Backend, x exchan
 		}
 	}
 	value, err = x.local(readSpent(ctx, spec, w.spent), b)
+	if !b.onOneFile(spec) {
+		return nil, unservedBehind, fileReplaced(r.self), nil
+	}
 	if err == nil {
 		r.session.Saw(rows.through)
 	}

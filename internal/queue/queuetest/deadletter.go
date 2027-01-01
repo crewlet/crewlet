@@ -38,9 +38,8 @@ var lettersUnder = topics.DeadLettersUnder(lettersTopic)
 // between listings as expired and trusts a listing only once its count is the
 // marks': lagging marks would hide an entry or count an expiry that never
 // happened. A listing carrying bodies would ship every given-up record to
-// every data node on every beat. Every listing a case asserts on agrees with
-// the marks ([listedAsMarked]), as the alarm reads it: a listing may come
-// from a copy behind the broker, the marks are held to the broker.
+// every data node on every beat. NO CASE WAITS FOR A LISTING: with every member
+// of the broker there it holds what was kept, and nothing that was dropped.
 func (s *suite) runDeadLetters(t *testing.T) {
 	ctx := t.Context()
 
@@ -56,7 +55,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		keep(ctx, t, q, subject, first)
 		keep(ctx, t, q, subject, second)
 
-		got := listedAsMarked(ctx, t, q, lettersUnder, subject)
+		got := listed(ctx, t, q, subject)
 		if len(got) != 2 {
 			t.Fatalf("the subject lists %d entries, want the two kept", len(got))
 		}
@@ -98,7 +97,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		keep(ctx, t, q, subject, large)
 		keep(ctx, t, q, subject, bare)
 
-		got := listedAsMarked(ctx, t, q, lettersUnder, subject)
+		got := listed(ctx, t, q, subject)
 		if len(got) != 2 {
 			t.Fatalf("the subject lists %d entries, want the two kept", len(got))
 		}
@@ -123,7 +122,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		theirs := topics.DeadLetter(lettersTopic+".theirs", "grp")
 		keep(ctx, t, q, mine, letterOf([]byte(`{"v":1}`), []byte("mine")))
 		keep(ctx, t, q, theirs, letterOf([]byte(`{"v":1}`), []byte("theirs")))
-		seq := listedAsMarked(ctx, t, q, lettersUnder, mine)[0].Seq
+		seq := listed(ctx, t, q, mine)[0].Seq
 
 		// NAMED UNDER ANOTHER SUBJECT, an entry is refused and nothing of
 		// it answered, as a drop refuses it: a caller that names the wrong
@@ -166,7 +165,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		// READ ONCE, WITH NO WAIT, after every write: the marks are the
 		// broker's own, so a keep or a drop that returned is in them.
 		marks := marksOf(ctx, t, q, lettersUnder)
-		lastB := listedAsMarked(ctx, t, q, lettersUnder, b)[0].Seq
+		lastB := listed(ctx, t, q, b)[0].Seq
 		wantCounts(t, "after three keeps", marks, map[string]uint64{a: 2, b: 1})
 		if marks.Last != lastB {
 			t.Errorf("after three keeps the marks' last sequence is %d, want %d, the last kept",
@@ -174,7 +173,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		}
 
 		keep(ctx, t, q, outside, letterOf(nil, []byte("poison")))
-		poison := listedAsMarked(ctx, t, q, topics.DeadLettersUnder("crewlet"), outside)
+		poison := listed(ctx, t, q, outside)
 		after := marksOf(ctx, t, q, lettersUnder)
 		wantCounts(t, "after a keep outside the subtree", after, map[string]uint64{a: 2, b: 1})
 		if len(poison) != 1 || after.Last != poison[0].Seq {
@@ -183,7 +182,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 				"a feed's keep beside it", after.Last, poison)
 		}
 
-		first := listedAsMarked(ctx, t, q, lettersUnder, a)[0]
+		first := listed(ctx, t, q, a)[0]
 		if err := q.DropDeadLetter(ctx, a, first.Seq); err != nil {
 			t.Fatalf("DropDeadLetter: %v", err)
 		}
@@ -206,12 +205,12 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		subject := topics.DeadLetter(lettersTopic+".dropped", "grp")
 		keep(ctx, t, q, subject, letterOf([]byte(`"doomed"`), []byte("doomed")))
 		keep(ctx, t, q, subject, letterOf([]byte(`"kept"`), []byte("kept")))
-		doomed := listedAsMarked(ctx, t, q, lettersUnder, subject)[0]
+		doomed := listed(ctx, t, q, subject)[0]
 
 		if err := q.DropDeadLetter(ctx, subject, doomed.Seq); err != nil {
 			t.Fatalf("DropDeadLetter: %v", err)
 		}
-		if got := listedAsMarked(ctx, t, q, lettersUnder, subject); len(got) != 1 || string(got[0].Header) != `"kept"` {
+		if got := listed(ctx, t, q, subject); len(got) != 1 || string(got[0].Header) != `"kept"` {
 			t.Fatalf("after the drop the subject lists %v, want the other entry alone", headersOf(got))
 		}
 		// TWO NODES THAT BOTH FINISHED WITH ONE ENTRY BOTH SUCCEED: the
@@ -231,7 +230,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		owner := topics.DeadLetter(lettersTopic+".owner", "grp")
 		other := topics.DeadLetter(lettersTopic+".other", "grp")
 		keep(ctx, t, q, owner, letterOf([]byte(`"owned"`), []byte("owned")))
-		entry := listedAsMarked(ctx, t, q, lettersUnder, owner)[0]
+		entry := listed(ctx, t, q, owner)[0]
 		if err := q.DropDeadLetter(ctx, other, entry.Seq); err == nil {
 			t.Error("a drop under another subject's name was accepted")
 		}
@@ -257,7 +256,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		// THE NODE THAT REPLAYS AN ENTRY IS RARELY THE ONE THAT KEPT IT:
 		// a peer that cannot list it, read it or count it, or loses it with
 		// its keeper, would leave a wake no newer node could ever derive.
-		got := listedAsMarked(ctx, t, peer, lettersUnder, subject)
+		got := listed(ctx, t, peer, subject)
 		if len(got) != 1 || !bytes.Equal(got[0].Header, kept.header) {
 			t.Fatalf("a peer lists %v after the keeper stopped, want its entry", headersOf(got))
 		}
@@ -267,7 +266,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		if err := peer.DropDeadLetter(ctx, subject, got[0].Seq); err != nil {
 			t.Fatalf("a peer's drop: %v", err)
 		}
-		if got := listedAsMarked(ctx, t, peer, lettersUnder, subject); len(got) != 0 {
+		if got := listed(ctx, t, peer, subject); len(got) != 0 {
 			t.Errorf("after a peer's drop the subject lists %v", headersOf(got))
 		}
 	})
@@ -290,7 +289,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		})
 
 		subject := topics.DeadLetter("retired.t", "grp")
-		got := listedAsMarked(ctx, t, q, topics.DeadLettersUnder("retired"), subject)
+		got := listed(ctx, t, q, subject)
 		if len(got) != 1 || len(got[0].Header) != 0 {
 			t.Fatalf("the retired event's subject lists %v, want one entry with no header", headersOf(got))
 		}
@@ -341,15 +340,15 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		}
 		wantCounts(t, "after four keeps of three things", marksOf(ctx, t, q, lettersUnder),
 			map[string]uint64{subject: 2, elsewhere: 1})
-		listed := listedAsMarked(ctx, t, q, lettersUnder, subject)
-		if len(listed) != 2 || string(listed[0].Header) != `"first"` || string(listed[1].Header) != `"another"` {
+		both := listed(ctx, t, q, subject)
+		if len(both) != 2 || string(both[0].Header) != `"first"` || string(both[1].Header) != `"another"` {
 			t.Fatalf("the subject lists %q, want the first keep's entry and the other identity's",
-				headersOf(listed))
+				headersOf(both))
 		}
 		// KEEP, DROP, KEEP: the identity outlives its entry's drop inside the
 		// window, so the keep after the drop keeps nothing, says so, and the
 		// subject lists no entry of it.
-		if err := q.DropDeadLetter(ctx, subject, listed[0].Seq); err != nil {
+		if err := q.DropDeadLetter(ctx, subject, both[0].Seq); err != nil {
 			t.Fatalf("DropDeadLetter: %v", err)
 		}
 		if !keepAs(ctx, t, q, subject, "the record", letterOf([]byte(`"after the drop"`), []byte("frame"))) {
@@ -357,7 +356,7 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		}
 		wantCounts(t, "after a keep of a dropped entry's identity", marksOf(ctx, t, q, lettersUnder),
 			map[string]uint64{subject: 1, elsewhere: 1})
-		if got := listedAsMarked(ctx, t, q, lettersUnder, subject); len(got) != 1 ||
+		if got := listed(ctx, t, q, subject); len(got) != 1 ||
 			string(got[0].Header) != `"another"` {
 			t.Errorf("after the drop and the keep of its identity the subject lists %q, want the "+
 				"other identity's entry alone", headersOf(got))
@@ -493,24 +492,6 @@ func listed(ctx context.Context, t *testing.T, q queue.EventQueue, subject strin
 	return kept
 }
 
-// listedAsMarked is subject's listing once it agrees with the marks of the
-// subtree under, which subject lies in — its count of the subject's entries
-// the marks' count — which is how a reader that must know its listing is
-// current takes one: the contract lets a listing come from a copy behind the
-// broker, and holds the marks to the broker.
-func listedAsMarked(ctx context.Context, t *testing.T, q queue.EventQueue, under,
-	subject string) []queue.Kept {
-
-	t.Helper()
-	var got []queue.Kept
-	awaitState(t, "the listing of "+subject+" to agree with the marks", func() bool {
-		want := marksOf(ctx, t, q, under).Counts[subject]
-		got = listed(ctx, t, q, subject)
-		return uint64(len(got)) == want
-	})
-	return got
-}
-
 // marksOf is what the subtree under holds, failing the case on an error.
 func marksOf(ctx context.Context, t *testing.T, q queue.EventQueue, under string) queue.Marks {
 	t.Helper()
@@ -569,7 +550,7 @@ func keptAs(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group 
 	awaitState(t, fmt.Sprintf("%d %s copies to be kept", len(labels), what), func() bool {
 		return marksOf(ctx, t, q, under).Counts[kept] >= uint64(len(labels))
 	})
-	got := listedAsMarked(ctx, t, q, under, kept)
+	got := listed(ctx, t, q, kept)
 	if len(got) != len(labels) {
 		t.Fatalf("%s lists %d entries, want the %s copies of %q: %q", kept, len(got), what,
 			labels, headersOf(got))
@@ -590,7 +571,7 @@ func keptAs(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group 
 	if want := slices.Sorted(slices.Values(labels)); !slices.Equal(read, want) {
 		t.Errorf("the %s copies read back as %q, want %q", what, read, want)
 	}
-	if held := listedAsMarked(ctx, t, q, under, other); len(held) != 0 {
+	if held := listed(ctx, t, q, other); len(held) != 0 {
 		if failed {
 			t.Errorf("the pair's unhandled subject holds %d entries, want none: a message that "+
 				"failed as itself, kept there, is poison a reader handles again and again", len(held))
@@ -657,7 +638,8 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 	// detector outlasted on a member's own connection. keepFor only ends a hang.
 	bounded, endBounded := context.WithTimeout(ctx, keepFor)
 	defer endBounded()
-	const topic, group = "passed.large", "grp"
+	// A LOG'S TOPIC, since a mailbox's letter is smaller (queue.LargestMessage).
+	const topic, group = "crewlet.events.passed", "grp"
 	handed, handedOnce := make(chan struct{}), sync.Once{}
 	subscribe(ctx, t, q, topic, group, func(_ context.Context, ev *events.Event) queue.Result {
 		if labelOf(ev) == "large" {
@@ -666,7 +648,6 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 		return queue.Pass("newer_record", errors.New("a peer on a newer build reads it"))
 	})
 	unhandled, poison := topics.Unhandled(topic, group), topics.DeadLetter(topic, group)
-	under := topics.DeadLettersUnder("passed")
 	at := time.Now().UTC()
 	padded := func(label string, pad int) *events.Event {
 		ev := newEvent(label)
@@ -678,7 +659,7 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 	publish(ctx, t, q, topic, padded("probe", 0))
 	var probe []queue.Kept
 	awaitState(t, "the passed probe to be dead-lettered", func() bool {
-		probe = listedAsMarked(ctx, t, q, under, unhandled)
+		probe = listed(ctx, t, q, unhandled)
 		return len(probe) == 1
 	})
 	carried := len(frameOf(bounded, t, q, unhandled, probe[0].Seq))
@@ -698,7 +679,7 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 	if remaining, err := q.WaitForHandlers(ctx, keepFor); err != nil || remaining != 0 {
 		t.Fatalf("the large copy's keep never settled: %d in flight (%v)", remaining, err)
 	}
-	got := listedAsMarked(ctx, t, q, under, unhandled)
+	got := listed(ctx, t, q, unhandled)
 	if len(got) != 2 {
 		t.Fatalf("once its keep returned the unhandled subject lists %d entries, want the "+
 			"probe and the large copy", len(got))
@@ -716,7 +697,7 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 		t.Errorf("the large copy kept %d bytes of its %d-byte pad: a copy is kept whole",
 			len(kept), pad)
 	}
-	if held := listedAsMarked(ctx, t, q, under, poison); len(held) != 0 {
+	if held := listed(ctx, t, q, poison); len(held) != 0 {
 		t.Errorf("the pair's poison subject holds %d entries, want none: a passed copy "+
 			"kept there is read as a failure's", len(held))
 	}
@@ -724,7 +705,7 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 	if err := q.DropDeadLetter(bounded, unhandled, got[1].Seq); err != nil {
 		t.Fatalf("DropDeadLetter: %v", err)
 	}
-	if left := listedAsMarked(ctx, t, q, under, unhandled); len(left) != 1 || left[0].Seq != probe[0].Seq {
+	if left := listed(ctx, t, q, unhandled); len(left) != 1 || left[0].Seq != probe[0].Seq {
 		t.Errorf("after the large copy's drop the unhandled subject lists %d entries, want "+
 			"the probe alone", len(left))
 	}

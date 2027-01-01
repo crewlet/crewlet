@@ -64,6 +64,10 @@ type way struct {
 	// for none waited for ([Cluster.LoseFrom]).
 	mark  []byte
 	until int
+	// stray is the text that arrives with its last letter but one changed, and strayed
+	// how many did ([Cluster.Misdirect]).
+	stray   []byte
+	strayed int
 }
 
 // wayTo writes to a connection what its way does not lose.
@@ -73,10 +77,21 @@ type wayTo struct {
 	// tail is the end of what conn was given while a mark is waited for, short of a
 	// whole one: a mark may come in two writes.
 	tail []byte
+	// begun is the beginning of what may be a text that is to stray, which conn has not
+	// been given yet.
+	begun []byte
 }
 
 func (w *wayTo) Write(p []byte) (int, error) {
 	w.mu.Lock()
+	if len(w.stray) > 0 {
+		astray := w.leadAstray(p)
+		w.mu.Unlock()
+		if _, err := w.conn.Write(astray); err != nil {
+			return 0, err
+		}
+		return len(p), nil
+	}
 	if !w.losing && w.until > 0 {
 		w.watch(p)
 	}
@@ -87,6 +102,27 @@ func (w *wayTo) Write(p []byte) (int, error) {
 	// Unlocked: a peer slow to read one connection holds up no other.
 	w.mu.Unlock()
 	return w.conn.Write(p)
+}
+
+// leadAstray is what conn is given for p: with each text that is to stray changed, and
+// without the beginning of one, which waits for its end. w.mu is held.
+func (w *wayTo) leadAstray(p []byte) []byte {
+	all := slices.Concat(w.begun, p)
+	for at := 0; ; {
+		next := bytes.Index(all[at:], w.stray)
+		if next < 0 {
+			break
+		}
+		at += next + len(w.stray)
+		all[at-2]++
+		w.strayed++
+	}
+	begun := min(len(w.stray)-1, len(all))
+	for !bytes.HasSuffix(all, w.stray[:begun]) {
+		begun--
+	}
+	w.begun = slices.Clone(all[len(all)-begun:])
+	return all[:len(all)-begun]
 }
 
 // watch counts the marks p ends, and has the way lose p and all after it at the last one
@@ -108,6 +144,7 @@ func (w *way) heal() {
 	defer w.mu.Unlock()
 	w.losing, w.until = false, 0
 	w.lost.Reset()
+	w.stray, w.strayed = nil, 0
 }
 
 // Lose has every byte member from sends member to vanish from now on, the routes
@@ -147,6 +184,29 @@ func (c *Cluster) lose(t *testing.T, from, to int, set func(*way)) (lost func(wh
 	}
 }
 
+// Misdirect has every message that member from sends member to, and whose route protocol
+// begins with text, arrive under a subject that nobody hears, until [Cluster.Reconnect]
+// ends it: that message alone is lost, and all else gets through, the raft groups' votes
+// among it. strayed is how many went astray.
+func (c *Cluster) Misdirect(t *testing.T, from, to int, text string) (strayed func() int) {
+	t.Helper()
+	t.Logf("leading %q of member %d to member %d astray", text, from, to)
+	ways := []*way{&c.forwarderOf(t, from, to).sending, &c.forwarderOf(t, to, from).receiving}
+	for _, w := range ways {
+		w.mu.Lock()
+		w.stray = []byte(text)
+		w.mu.Unlock()
+	}
+	return func() (n int) {
+		for _, w := range ways {
+			w.mu.Lock()
+			n += w.strayed
+			w.mu.Unlock()
+		}
+		return n
+	}
+}
+
 // pipe carries one direction of a connection: what member from sends.
 type pipe struct {
 	from int
@@ -159,6 +219,18 @@ type pipe struct {
 	mu sync.Mutex
 	// held is closed when what waits in the pipe may go on, and nil while nothing
 	// is held.
+	held chan struct{}
+	// mark is what the pipe is held from ([Cluster.HoldFrom]), nil for nothing waited
+	// for, and tail the end of what went through since, short of a whole one.
+	mark *mark
+	tail []byte
+}
+
+// mark is a text that holds back the connection it comes over: met says that it came, and
+// held is closed when it may go on.
+type mark struct {
+	text []byte
+	met  func()
 	held chan struct{}
 }
 
@@ -182,6 +254,29 @@ func (c *Cluster) Hold(t *testing.T, from, to int) (release func()) {
 	release = sync.OnceFunc(func() { close(held) })
 	t.Cleanup(release)
 	return release
+}
+
+// HoldFrom is [Cluster.Hold] of the one connection that text comes over, from the write it ends
+// in: a message that takes its time, while what member from sends over its others arrives. held is
+// closed once text has come.
+func (c *Cluster) HoldFrom(t *testing.T, from, to int, text string) (held <-chan struct{}, release func()) {
+	t.Helper()
+	came := make(chan struct{})
+	m := &mark{text: []byte(text), met: sync.OnceFunc(func() { close(came) }), held: make(chan struct{})}
+	for _, f := range []*forwarder{c.forwarderOf(t, from, to), c.forwarderOf(t, to, from)} {
+		f.mu.Lock()
+		for p := range f.pipes {
+			if p.from == from {
+				p.mu.Lock()
+				p.mark, p.tail = m, nil
+				p.mu.Unlock()
+			}
+		}
+		f.mu.Unlock()
+	}
+	release = sync.OnceFunc(func() { close(m.held) })
+	t.Cleanup(release)
+	return came, release
 }
 
 // Partition cuts member i off from every peer, in both directions.
@@ -513,6 +608,22 @@ func (p *pipe) gate() <-chan struct{} {
 	return p.held
 }
 
+// watch has the pipe held from b on where b ends the mark waited for.
+func (p *pipe) watch(b []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.mark == nil {
+		return
+	}
+	seen := slices.Concat(p.tail, b)
+	if !bytes.Contains(seen, p.mark.text) {
+		p.tail = seen[max(0, len(seen)-len(p.mark.text)+1):]
+		return
+	}
+	p.mark.met()
+	p.held, p.mark, p.tail = p.mark.held, nil, nil
+}
+
 // gated writes what its pipe lets through.
 type gated struct {
 	to *wayTo
@@ -520,6 +631,7 @@ type gated struct {
 }
 
 func (g gated) Write(b []byte) (int, error) {
+	g.p.watch(b)
 	if held := g.p.gate(); held != nil {
 		<-held
 	}

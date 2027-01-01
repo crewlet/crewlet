@@ -133,7 +133,8 @@ func (f *removalFleet) gate(_ context.Context, is coord.NodeRemoval, evict bool)
 // duty is one node's part in the removals of that fleet, with where they are kept.
 func (f *removalFleet) duty() (*nodeRemovalsDuty, *coordmem.Fleet) {
 	records := coordmem.NewFleet()
-	return &nodeRemovalsDuty{node: "node-a", records: records, hands: f, clock: clockHere}, records
+	return &nodeRemovalsDuty{claimedDuty: claimedDuty{of: nodeRemovalsDecline, every: nodeRemovalsLook}, node: "node-a", records: records, hands: f,
+		clock: clockHere}, records
 }
 
 // asksFor has records say that ada had each of nodes removed, one after the other, as change has it.

@@ -26,7 +26,8 @@
 // where its harness offers it all the same ([rig.refusal]);
 // its session, kept with every field its harness wrote and carried into
 // another box, remembered there, sent whole just short of the point its box says
-// it compacts at and compacted first at that point; where its session is what shows a
+// it compacts at and compacted first at that point, as one is that a run itself brings
+// there where its harness may go by a smaller window ([edge.grows]); where its session is what shows a
 // note was read, one it compacts right after the note came is read by what the next
 // request held; a run that leaves work running, a command, or a sub-agent where its harness
 // has one ([rig.leavesAgent]), asks the engine of it at once, ends where it is told to with
@@ -45,16 +46,20 @@
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
 // a session of its own, and one of each way its auto mode goes on, holds no name the model
 // does not know.
-// What one harness alone does is its runner's suite's, but for twelve things: what a run
+// What one harness alone does is its runner's suite's, but for this: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
-// run's directory; that Claude Code's own folder, which is the seat's, holds nothing after a run
-// but what the run wrote there, that the next run loads that in another box, with an MCP server
-// `claude mcp add` gave the first, of whose file nothing else is taken, and that Claude Code
-// says itself which setting of it it can't read; that a plugin a run installed is there from
-// the first request of the seat's next run, in another box, by its settings alone, that one
-// takes none of the run's tools, and that one that can't be had is named; what Claude Code
-// loads of a checkout it starts in, a plugin of the
-// checkout's own among it, before and after that changed; how it works in its auto mode, as
+// run's directory; that the folder of Claude Code, of Codex, of Qwen Code and of OpenCode,
+// which is the seat's, holds nothing after a run but what the run wrote there, that the next
+// run loads that in another box, an MCP server the harness's own command added among it, and
+// that the harness says itself which setting of it it can't read, or which plugin or agent file
+// would stop a run; that a hook which refuses a Codex
+// run its brief is named; that a plugin a run of Claude Code or of Codex installed is there from
+// the first request of the seat's next run, in another box, by its settings alone, an extension one of
+// Qwen Code installed by its install record or its declaration, and one the
+// run wrote itself by its files, until a person deletes those; that none takes a tool of the run's or ends it, and one that
+// can't be had is named; that a plugin of Codex's own marketplace is there as a run starts; what
+// Claude Code loads of a checkout it starts in, a plugin of the checkout's own among it, before
+// and after that changed; how it works in its auto mode, as
 // every run of its here does, where no server reviews a step, itself asking a model or nothing
 // reviewing it, and with that mode off; and, of Hermes, which values it
 // takes for a key, of which this build has a list of its own, that it calls a provider at the
@@ -62,7 +67,10 @@
 // by itself, that a session on an endpoint of a person's own goes on there, that a
 // settings file it saves beside a run's own settings stays one it reads, and how it refuses
 // a session begun with a key since replaced, told from a provider that refuses the request,
-// and that a run whose model takes no connection says it waits for it and goes on once it does.
+// and that a run whose model takes no connection says it waits for it and goes on once it does;
+// and, of OpenCode, that it takes each setting a run configures it by, and makes and fires no
+// automation under them though a person turned them on, and that a launch reads what a box
+// brings past a person's slow plugin.
 // What a runner reads of its harness's own code is held by a run that says it went without
 // nothing: each says what it did without on its error stream, a name gone from that code
 // among it.

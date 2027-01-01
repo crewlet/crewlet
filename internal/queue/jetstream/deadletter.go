@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"strings"
 	"time"
 
@@ -21,13 +20,12 @@ import (
 
 // The dead-letter verbs, over `CREWLET_DLQ`: the one stream every
 // subscription's budget writes to, kept by age (`stream.event_retention_hours`)
-// and never by interest (package doc, "Dead letters"). An entry's keeper header
+// and never for a group (package doc, "Dead letters"). An entry's keeper header
 // rides in [letterHeader] and its body is the payload, so a reader that needs
-// only what is kept reads no payload. A listing ([Queue.DeadLettersOn]) reads
-// headers from whichever replica holds its consumer; the marks
-// ([Queue.DeadLetterMarks]) are the leader's counts, which a reader holds a
-// listing to; a frame ([Queue.DeadLetterFrame]) and a drop's check are the
-// leader's, through its own copy across a leaf's link ([copyRead]). A keep's
+// only what is kept reads no payload. Every read is the leader's: a listing
+// ([Queue.DeadLettersOn]) of its own copy's headers ([Queue.fromLeader]), the
+// marks ([Queue.DeadLetterMarks]) its counts, a frame ([Queue.DeadLetterFrame])
+// and a drop's check, through its own copy across a leaf's link ([copyRead]). A keep's
 // identity is its message id ([letterID]), so a second keep within the
 // stream's duplicate window is answered "already kept".
 
@@ -35,21 +33,14 @@ import (
 // the stream the keep expects (`Nats-Expected-Stream`).
 const letterHeader = "Crewlet-Dead-Letter"
 
-// letterPage is how many entries one pull of a listing asks for: 500, the
-// client's default, stated rather than inherited. A listing holds headers,
-// under 3 KiB an entry at worst, so a full pull is a few hundred KiB however
-// large the frames, and the thousand entries a stalled roll can leave on one
-// subject take two.
-const letterPage = 500
-
-// letterQuiet is how long a reader of a throwaway consumer (a listing, a peek
-// or a [copyRead]) hears nothing from its pull before it asks the consumer about
-// itself ([jsapi.Pulls.Quiet]); a pull the consumer says it is answering, a
-// whole message crossing a link among them, is waited on past it.
+// letterQuiet is how long a [copyRead] hears nothing from its consumer's pull
+// before it asks the consumer about itself ([jsapi.Pulls.Quiet]); a pull the
+// consumer says it is answering, a whole message crossing a link among them, is
+// waited on past it.
 //
 // One second, for internal/objstore/natsobj's quietWait reason: a cluster
 // routinely drops a new consumer's first pull (sent before the reader's member
-// hears who serves it), and a listing that waited out a long pull would wait
+// hears who serves it), and a read that waited out a long pull would wait
 // for every such drop. Asked after a quiet second, the consumer says it
 // delivered nothing, and the next pull reaches it.
 const letterQuiet = time.Second
@@ -132,56 +123,39 @@ func letterID(subject, id string) string {
 }
 
 // DeadLettersOn implements queue.EventQueue: every entry subject holds, oldest
-// first, by its header alone — read through a consumer of its own that
-// delivers no payload, from the replica the broker places it on.
+// first, by its header alone, from the stream leader's own copy ([Queue.fromLeader]).
 func (q *Queue) DeadLettersOn(ctx context.Context, subject string) ([]queue.Kept, error) {
 	letters, err := q.deadLetters(ctx, subject)
 	if err != nil {
 		return nil, err
 	}
-	cons, drop, err := q.throwaway(ctx, letters.stream, jetstream.ConsumerConfig{
-		Description:   "a listing of the dead letters on " + subject + ", headers only",
-		FilterSubject: subject,
-		DeliverPolicy: jetstream.DeliverAllPolicy,
-		// No payload crosses: the broker sends each entry's headers and
-		// the payload's size instead.
-		HeadersOnly: true,
-		// A reader's throwaway, as a peek's is.
-		Replicas:      1,
-		MemoryStorage: true,
-	})
+	held, err := q.fromLeader(ctx, []string{subject}, true)
 	if err != nil {
-		return nil, fmt.Errorf("list the dead letters on %s: %w", subject, q.brokerFailed(ctx, err))
+		return nil, fmt.Errorf("list the dead letters on %s: %w", subject, err)
 	}
-	defer drop()
-	kept, err := letters.headers(ctx, q, cons)
-	if err != nil {
-		return nil, fmt.Errorf("list the dead letters on %s: %w", subject, q.brokerFailed(ctx, err))
+	var kept []queue.Kept
+	for _, d := range held {
+		kept = append(kept, letters.kept(d.Sequence, d.Time, d.Header))
 	}
 	return kept, nil
 }
 
-// headers is every entry cons delivers, in order, read to the consumer's end
-// ([walk]). One missing from a listing reads to its reader as gone.
-func (s letterStream) headers(ctx context.Context, q *Queue, cons jetstream.Consumer) ([]queue.Kept, error) {
-	pending := cons.CachedInfo().NumPending
-	if pending == 0 {
-		return nil, nil
-	}
-	p, err := q.pulls(s.stream, cons)
+// fromLeader is every dead letter on subjects, oldest first, by their headers alone where headers
+// says so: one pass over the stream leader's own copy ([jsapi.Leader.Messages]). NEVER THROUGH AN
+// ORDINARY CONSUMER, which the broker puts on any member's copy: one that is behind, or that a failed
+// disk stopped, reads as fewer entries than there are, without an error.
+//
+// OF THE DEAD LETTERS' STREAM AND NO OTHER: it is kept by age, and such a pass over a mailbox can
+// leave the leader's copy short of what is acknowledged meanwhile.
+func (q *Queue) fromLeader(ctx context.Context, subjects []string, headers bool) ([]jsapi.Delivery, error) {
+	leader, err := jsapi.NewLeader(q.js, streamDeadLetter)
 	if err != nil {
 		return nil, err
 	}
-	defer p.Stop()
-	var out []queue.Kept
-	err = walk(ctx, p, pending, letterPage, math.MaxInt, func(d jsapi.Event) error {
-		out = append(out, s.kept(d.Meta.Sequence.Stream, d.Meta.Timestamp, d.Msg.Header))
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	timing := q.provisioning()
+	held, err := leader.Within(timing.Lookup).Messages(ctx, jsapi.Pass{Filters: subjects, HeadersOnly: headers,
+		Term: timing.OwnTerm, Quiet: jsapi.PassQuiet(int(q.nc.MaxPayload()), q.link.pace)})
+	return held, q.brokerFailed(ctx, err)
 }
 
 // DeadLetterFrame implements queue.EventQueue: the payload of the entry seq,

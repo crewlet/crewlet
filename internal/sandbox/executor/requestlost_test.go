@@ -116,7 +116,7 @@ var lostRows = map[string]lostRow{
 	}},
 	// Codex's server logs its retries where its launch asked it to.
 	executor.CodexName: {into: func(p executor.Paths) string {
-		return `case ",$RUST_LOG,$LOG_FORMAT," in *,"codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace,codex_otel.trace_safe=info",json,*) { printf '\0\n'; cat; } | { ` + appendTo(p.CodexServerLog()) + `; };; esac`
+		return `case ",$RUST_LOG,$LOG_FORMAT," in *,"codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace,codex_mcp::rmcp_client=warn,codex_mcp_startup=warn,codex_otel.trace_safe=info",json,*) { printf '\0\n'; cat; } | { ` + appendTo(p.CodexServerLog()) + `; };; esac`
 	}, lost: []string{
 		codexRetry("stream disconnected before completion: Transport error: network error: error decoding response body"),
 		codexRetry("stream disconnected before completion: idle timeout waiting for SSE"),
@@ -785,6 +785,14 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 				"thread 'main' panicked at src/main.rs:1:1:",
 				"a panic's own line",
 				codexRequest("Request completed", "status", "200 OK", "headers", `{"set-cookie": "placeholder-token"}`),
+				codexRecord("codex_mcp::rmcp_client", "MCP server startup failed", "server_name", "docs", "error", "it printed placeholder-token"),
+				codexRecord("codex_mcp::rmcp_client", "failed to initialize MCP client during shutdown: placeholder-token"),
+				codexRecord("codex_mcp_startup", "MCP server unavailable", "server_name", `"docs"`, "reason", "placeholder-token"),
+				codexRecord("codex_rmcp_client::rmcp_client", "placeholder-token"),
+				codexRecord("codex_core::session", "Failed to create session: required MCP servers failed to initialize: crewlet: placeholder-token"),
+				codexRecord("codex_core::anew", "handshaking with MCP server failed: placeholder-token"),
+				codexRecord("rmcp::transport::worker", "worker quit with fatal: http://placeholder-token.example"),
+				codexRecord("rmcp::transport::worker", "one line\nand placeholder-token\nand a third placeholder-token"),
 			}, "\n") + "\nLINE\n" + c.end
 			if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte(scenario)); err != nil {
 				t.Fatal(err)
@@ -1030,7 +1038,7 @@ func TestACodexRunsLogFilterIsItsServersAlone(t *testing.T) {
 		if first == "" {
 			first = "error"
 		}
-		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",tungstenite=error,codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace,codex_otel.trace_safe=info\njson\n" {
+		if got := boxFile(t, b, b.Home()+"/observed"); got != first+",tungstenite=error,codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug,codex_core::post_sampling_token_estimate=trace,codex_mcp::rmcp_client=warn,codex_mcp_startup=warn,codex_otel.trace_safe=info\njson\n" {
 			t.Errorf("RUST_LOG=%q: the server logs by %q", own, got)
 		}
 		if excluded := codexShellExcluded(t, codexConfigSeen(t, record)); !slices.Contains(excluded, "RUST_LOG") || !slices.Contains(excluded, "LOG_FORMAT") {

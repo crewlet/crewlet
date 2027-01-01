@@ -136,6 +136,47 @@ func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord
 	return changed, nil
 }
 
+// ForgetNodes takes out of a restored register what it holds of every node that out names, which is told whether the node holds data, as its
+// row says: that row and its newest backup, which the trim goes by together, and its capture stamp, which writers wait for. What doesn't decode
+// goes too. NOT IN [coord.PositionRegister], where a row stands for life: only a restore, which makes the register anew, leaves a node out.
+// Its removal stays, which is somebody's word that it is out.
+//
+// NOBODY IS AWAY THEN: each entry of [coord.NodesAway] is the word of a process that ran as the register was copied, and one that is there says
+// it again.
+func (f *FleetStore) ForgetNodes(ctx context.Context, out func(node string, data bool) bool) error {
+	held := map[string]bool{} // each node that it holds anything of, and whether that has a row
+	err := eachEntryUnderAny(ctx, f.js, f.positions, []string{coord.DocumentFilter(coord.PositionClass),
+		coord.DocumentFilter(coord.BackupPointClass), coord.DocumentFilter(coord.CaptureStampClass)},
+		"what the restored register holds of each node", func(kve jetstream.KeyValueEntry) error {
+			segments, ok := coord.DocumentSegments(kve.Key())
+			switch {
+			case !ok || len(segments) < 2:
+			case segments[0] == coord.BackupPointClass && segments[1] == coord.OperatorBackupOwner:
+				// Somebody's own word on a log's backups.
+			default:
+				held[segments[1]] = held[segments[1]] || segments[0] == coord.PositionClass
+			}
+			return nil
+		})
+	if err != nil {
+		return err
+	}
+	for node, data := range held {
+		if !out(node, data) {
+			continue
+		}
+		for _, key := range []string{coord.PositionKey(node), coord.BackupPointKey(coord.BackupPoint{Owner: node}), coord.CaptureStampKey(node)} {
+			if err = f.positions.Purge(ctx, key); err != nil {
+				return unavailable("forget a node that a restore leaves out", err)
+			}
+		}
+	}
+	if err = f.positions.Purge(ctx, coord.NodesAwayKey()); err != nil {
+		return unavailable("forget who was away as the backup was taken", err)
+	}
+	return nil
+}
+
 // positionRow decodes a node's row, stored at stored.
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions
@@ -204,25 +245,33 @@ func (f *FleetStore) ReleaseHold(ctx context.Context, owner string) error {
 	return nil
 }
 
-// PutFloor writes one domain's published trim floor.
+// PutFloor writes one domain's published trim floor over the row read at its version.
 //
 // IN THE POSITIONS BUCKET, beside the trim's inputs and likewise with no age:
 // a floor that expired would read as a fleet that has never trimmed.
-func (f *FleetStore) PutFloor(ctx context.Context, floor coord.TrimFloor) error {
+func (f *FleetStore) PutFloor(ctx context.Context, floor coord.TrimFloor) (bool, error) {
 	if err := floor.Validate(); err != nil {
-		return err
+		return false, err
 	}
 	if floor.At.IsZero() {
 		floor.At = time.Now().UTC()
 	}
 	body, err := json.Marshal(floor)
 	if err != nil {
-		return fmt.Errorf("coord: encode the trim floor for %s: %w", floor.Domain, err)
+		return false, fmt.Errorf("coord: encode the trim floor for %s: %w", floor.Domain, err)
 	}
-	if _, err := f.positions.Put(ctx, coord.FloorKey(floor.Domain), body); err != nil {
-		return unavailable("write a domain's trim floor", err)
+	if key := coord.FloorKey(floor.Domain); floor.Version == 0 {
+		_, err = f.create(ctx, f.positions, key, body)
+	} else {
+		_, err = f.positions.Update(ctx, key, body, floor.Version)
 	}
-	return nil
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, jetstream.ErrKeyExists), lostUpdateRace(err):
+		return false, nil
+	}
+	return false, unavailable("write a domain's trim floor", err)
 }
 
 // Floor reads one domain's published floor: one leader read of its key
@@ -245,40 +294,33 @@ func (f *FleetStore) Floor(ctx context.Context, domain string) (coord.TrimFloor,
 	}
 	var floor coord.TrimFloor
 	if err := json.Unmarshal(entry.Value(), &floor); err != nil {
-		return coord.TrimFloor{}, false, f.unreadableFloor(key, domain,
+		return coord.TrimFloor{Version: entry.Revision()}, false, f.unreadableFloor(key, domain,
 			fmt.Sprintf("does not decode (%v)", err))
 	}
 	if floor.Domain != domain {
-		return coord.TrimFloor{}, false, f.unreadableFloor(key, domain,
+		return coord.TrimFloor{Version: entry.Revision()}, false, f.unreadableFloor(key, domain,
 			fmt.Sprintf("names domain %q, not %q: it is filed under one log and "+
 				"speaks for another, so a cursor compared against it would be "+
 				"compared against the other log's sequences", floor.Domain, domain))
 	}
+	floor.Version = entry.Revision()
 	return floor, true, nil
 }
 
 // unreadableFloor is the refusal of a row at key that is no floor of domain's
-// this read can vouch for, and what it takes to clear it.
-//
-// Only the operator can clear it. Such a row was written by hand or a fault,
-// and the trim never rewrites it: each tick carries the published floor
-// forward, and publishing over one it cannot read could set the floor below a
-// purge already licensed. Once the key is removed, the next tick publishes the
-// floor afresh from the log's first sequence.
+// this read can vouch for, and what clears it: such a row was written by hand
+// or a fault, and the trim's next tick writes it anew from the log's first
+// sequence, below which everything it ever purged lies.
 //
 // [coord.ErrFloorUnreadable], never [coord.ErrUnavailable]: the store
-// answered, so the refusal sends its reader to the row rather than promising
-// it clears when coordination answers.
+// answered, so the refusal names the row rather than promising it clears when
+// coordination answers.
 func (f *FleetStore) unreadableFloor(key, domain, why string) error {
 	bucket := f.positions.Bucket()
 	return fmt.Errorf("%w: the trim floor at %s in %s %s — refused rather than "+
-		"read as no floor, and nothing in the engine rewrites it, since the trim "+
-		"carries a floor forward from the row it reads; %s's trim, its reads and "+
-		"its writes at an expectation of zero refuse until the key is removed "+
-		"(`nats kv purge %s %s` on an external NATS cluster; docs/guides/"+
-		"retention.md, \"An unreadable trim floor\"), and the next trim then "+
-		"publishes the floor afresh", coord.ErrFloorUnreadable, key, bucket, why, domain,
-		bucket, key)
+		"read as no floor; %s's reads and its writes at an expectation of zero "+
+		"refuse until the next trim writes the row anew (docs/guides/retention.md, "+
+		"\"An unreadable trim floor\")", coord.ErrFloorUnreadable, key, bucket, why, domain)
 }
 
 // PutBackupPoint writes one node's newest backup, or the operator's newest

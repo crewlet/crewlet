@@ -186,6 +186,9 @@ func init() {
 		"count memory": func(ctx context.Context, ch *Channel, _ *net.TCPConn) {
 			_ = ch.Send(ctx, note{Count: int(debug.SetMemoryLimit(-1))})
 		},
+		"start a thread that is its own root": func(ctx context.Context, ch *Channel, _ *net.TCPConn) {
+			_ = ch.Send(ctx, note{Said: itsOwnRoot().Error()})
+		},
 	}
 }
 
@@ -385,6 +388,29 @@ func TestAProcessBehindItsWalls(t *testing.T) {
 		if err != nil || soft != hard || !want(hard) {
 			t.Errorf("%s is %d now and %d at the most (%v)", name, soft, hard, err)
 		}
+	}
+}
+
+// itsOwnRoot asks for a thread in a user namespace of its own, where it would be root. There can
+// be none, since a thread is in its process's: the kernel answers EINVAL, where it is asked.
+func itsOwnRoot() error {
+	_, _, errno := unix.RawSyscall6(unix.SYS_CLONE, unix.CLONE_VM|unix.CLONE_FS|unix.CLONE_FILES|unix.CLONE_SIGHAND|
+		unix.CLONE_THREAD|unix.CLONE_NEWUSER, 0, 0, 0, 0, 0)
+	return errno
+}
+
+// NOBODY IN A PROCESS BECOMES ROOT OF A NAMESPACE: the filter answers before the kernel does.
+func TestAProcessMakesNoNamespace(t *testing.T) {
+	switch err := itsOwnRoot(); {
+	case errors.Is(err, unix.EPERM):
+		t.Log("a filter around this machine answers for every process")
+	case !errors.Is(err, unix.EINVAL):
+		t.Errorf("without walls it came to %v, want %v", err, unix.EINVAL)
+	}
+	ch := doing(t, begun(t, "many", Command{}), "start a thread that is its own root", nil)
+	var n note
+	if err := ch.Receive(t.Context(), &n); err != nil || n.Said != unix.EPERM.Error() {
+		t.Errorf("behind its walls it came to %q (%v), want %v", n.Said, err, unix.EPERM)
 	}
 }
 

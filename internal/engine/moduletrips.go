@@ -77,9 +77,10 @@ func (a *SeatAccessAPI) SetOut(ctx context.Context, q setupapi.AccessQuery, t tr
 	return trips.Way{URL: way.Open}, nil
 }
 
-// CameBack sees to what a person came back from t with, sealed as by ([setupapi.Access]).
+// CameBack sees to what a person came back from t with, sealed as by while session stands
+// ([setupapi.Access]).
 func (a *SeatAccessAPI) CameBack(ctx context.Context, q setupapi.AccessQuery, t trips.Trip,
-	query url.Values, by iam.Actor) (connection.Landed, error) {
+	query url.Values, by iam.Actor, session string) (connection.Landed, error) {
 
 	c, reads, trip, err := a.tripOf(ctx, q, t)
 	if err != nil {
@@ -89,5 +90,7 @@ func (a *SeatAccessAPI) CameBack(ctx context.Context, q setupapi.AccessQuery, t 
 	if err != nil {
 		return connection.Landed{}, err
 	}
-	return c.CameBack(ctx, reads, seal, trip, query)
+	return c.CameBack(ctx, reads, seal, trip, query, func(ctx context.Context) error {
+		return a.engine.awaitLanded(ctx, session)
+	})
 }

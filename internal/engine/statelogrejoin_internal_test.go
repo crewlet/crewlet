@@ -31,6 +31,14 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
+// joinIsOver reports that no join is under way. Asked AFTER a runner's new place where a test
+// waits for one: that place moves as the file opens, before the join is recorded or a loop runs.
+func joinIsOver(s *stateLog) bool {
+	s.rejoinMu.Lock()
+	defer s.rejoinMu.Unlock()
+	return !s.rejoining
+}
+
 // A NODE THAT FALLS BELOW THE FLOOR WHILE RUNNING ADOPTS WITHOUT A RESTART.
 //
 // A node paused, partitioned or slow past the log's replay window is RUNNING
@@ -52,7 +60,7 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 	// over the artefact — with no restart and no operator.
 	e.core.Load().log.publishPositions(t.Context())
 	waitUntil(t, 90*time.Second, "the node to adopt the donor's snapshot", func() bool {
-		return running.runner.Committed().Seq == last
+		return running.runner.Committed().Seq == last && joinIsOver(e.core.Load().log)
 	})
 	// THE ADOPTION IS RECORDED AS COMPLETE, in this node's own estate and
 	// naming this donor's artefact.
@@ -114,6 +122,26 @@ func TestANodeBelowTheFloorAdoptsWhileRunning(t *testing.T) {
 	}
 	if pending != 0 {
 		t.Fatalf("%d record(s) pending after the adoption, want 0", pending)
+	}
+}
+
+// AN EVICTED NODE'S SNAPSHOT IS TAKEN AS ANY OTHER'S, where its rows follow the log: it may be the only one there. So nobody has to
+// readmit that node first for it.
+//
+// Mutation: leave out the offer of a node that these rows hold evicted.
+func TestTheSnapshotOfAnEvictedNodeIsTaken(t *testing.T) {
+	t.Parallel()
+	e, back, q := bootRejoinNode(t)
+	evictedAt(t, e, "donor", "out", worklet.Domain{})
+	waitUntil(t, 20*time.Second, "its rows to hold the eviction", func() bool { return len(unevictedOn(t, e, "donor")) == 0 })
+	running, at, last := pushBelowTheFloor(t, e, q)
+	serveAdvancedDonor(t, e, back, q, running, at, last, nil)
+	e.core.Load().log.publishPositions(t.Context())
+	waitUntil(t, 90*time.Second, "the node to adopt the evicted donor's snapshot", func() bool {
+		return running.runner.Committed().Seq == last
+	})
+	if left := unevictedOn(t, e, "donor"); len(left) != 0 {
+		t.Errorf("after the adoption the donor isn't evicted on %v, so this shows nothing of an evicted one", left)
 	}
 }
 
@@ -815,11 +843,14 @@ func quietHeartbeat(s *stateLog) {
 // holdHeartbeat has s's heartbeat find nothing more, from the end of a beat under way
 // to the test's own, so a finding the case writes by hand is not taken back by a beat
 // that does not bear it out, and a peer's row it makes up is judged by none. Such a
-// case publishes no positions itself.
-func holdHeartbeat(t *testing.T, s *stateLog) {
+// case publishes no positions itself. One that goes on with a beating node lets go
+// of it before.
+func holdHeartbeat(t *testing.T, s *stateLog) (letGo func()) {
 	t.Helper()
 	s.publishing.Lock()
-	t.Cleanup(s.publishing.Unlock)
+	letGo = sync.OnceFunc(s.publishing.Unlock)
+	t.Cleanup(letGo)
+	return letGo
 }
 
 // AN INSTALLED ARTEFACT MOVES THE CONSUMERS, WHICHEVER STEP OPENS IT.
@@ -1485,7 +1516,7 @@ func TestARecreationVerdictItsRowsNoLongerBearOutIsReKeyedByAJoin(t *testing.T) 
 
 	s.publishPositions(t.Context())
 	waitUntil(t, 30*time.Second, "the heartbeat's join to re-key the tracker", func() bool {
-		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil
+		return running.runner.StreamIdentity() == nil && running.runner.Stopped() == nil && joinIsOver(s)
 	})
 	if got := running.runner.StreamCreatedAt(); statelog.IdentityOf(live, got, true) != statelog.StreamSame {
 		t.Fatalf("the tracker is keyed to %s after the join, want the live %s", got, live)

@@ -136,6 +136,7 @@ func losesItsEndTwice(t *testing.T, seed int64, goneAhead bool) (asked, held boo
 // goesOnAnyhow is n's operator, who gives each flag only once the verb asks for it. It answers all that was said.
 func (n *fleetNode) goesOnAnyhow() (said string, plan statelog.ReanchorPlan, done bool) {
 	for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+		first := said
 		plan, err := n.reanchorsAs(flags[0], false, flags[1])
 		if err == nil {
 			n.sync()
@@ -144,6 +145,9 @@ func (n *fleetNode) goesOnAnyhow() (said string, plan statelog.ReanchorPlan, don
 		if flags == [2]bool{} {
 			n.w.flagsAreNamed(n, n.w.facts, err)
 			n.w.choiceLeadsOn(n, err)
+		}
+		if flags == [2]bool{true, false} && strings.Contains(err.Error(), voidOver) && !strings.Contains(first, voidOver) {
+			n.w.fails("%s is asked for one flag, and told what goes by the other only once it's given: %s\n%v", n.id, first, err)
 		}
 		said += err.Error() + "\n"
 	}
@@ -166,7 +170,7 @@ var (
 	}
 	evictsThem = []*regexp.Regexp{
 		regexp.MustCompile("evict (\"[^`]*?\") (?:each )?on "),
-		regexp.MustCompile(`re-anchor on (\w+), and readmit this node there: .*If a peer named here is gone for good, evict it`),
+		regexp.MustCompile(`re-anchor on (\w+), let this node take the snapshot of that, and readmit it there then: .*If a peer named here is gone for good, evict it`),
 		regexp.MustCompile("evict a peer that's gone for good \\(`crewlet retention evict (\\w+) -confirm"),
 		regexp.MustCompile("gone for good is evicted \\(`crewlet retention evict (\\w+) -confirm"),
 	}
@@ -371,6 +375,17 @@ func questionOf(in statelog.ReanchorInputs, m *fleetNode, seq uint64) *statelog.
 	return nil
 }
 
+// voidOf is what goes void in of m's rows at seq, nil where the answer names none of that.
+func voidOf(in statelog.ReanchorInputs, m *fleetNode, seq uint64) *statelog.LostRecord {
+	for _, r := range in.Voids {
+		if seq <= r.Held.Seq && (r.Records == 0 || seq+r.Records > r.Held.Seq) &&
+			slices.ContainsFunc(r.Holders, func(h statelog.LostHolder) bool { return h.Node == m.id }) {
+			return &r
+		}
+	}
+	return nil
+}
+
 // flagsAreNamed fails where the flags would take n, from the very facts that refused answers without one, past a node that runs,
 // and that answer doesn't name the node and every record that its rows hold and neither n's nor the log do. ONE THAT IS EVICTED IS
 // PASSED OVER ONLY where that came after the restore that took the record: then it was the consent. WHO RUNS, WHO IS EVICTED
@@ -392,7 +407,11 @@ func (w *fleetWorld) flagsAreNamed(n *fleetNode, in statelog.ReanchorInputs, ref
 			if !slices.Contains(lacks, room.name) || evicted && (!room.lost || since >= room.answered) {
 				continue
 			}
-			if l := questionOf(in, m, room.seq); l == nil || !strings.Contains(said, l.Held.String()) || !strings.Contains(said, strconv.Quote(m.id)+" runs") {
+			l := questionOf(in, m, room.seq)
+			if l == nil {
+				l = voidOf(in, m, room.seq)
+			}
+			if l == nil || !strings.Contains(said, l.Held.String()) || !strings.Contains(said, strconv.Quote(m.id)+" runs") {
 				w.fails("the flags take %s past %s, which runs and holds %s at %d, and the answer without one doesn't say so: %s", n.id, m.id,
 					room.name, room.seq, said)
 			}
@@ -603,17 +622,19 @@ func TestAHolderInAnEarlierGenerationIsNotPassed(t *testing.T) {
 			b.replaced(zero)
 			b.takes("a", false)
 			b.goesOn(true) // generation 2, without room-2
-			b.takes("a", true)
 			a.sync()
 			a.adoptsFrom("b")
+			b.takes("a", true)
+			a.sync()
 			b.sync()
 			two := b.copied()
 			b.replaced(one)
 			b.takes("a", false)
 			b.goesOn(true) // generation 3, with room-2 again
-			b.takes("a", true)
 			a.sync()
 			a.adoptsFrom("b")
+			b.takes("a", true)
+			a.sync()
 			w.agrees()
 			b.replaced(two)
 			a.replaced(one)
@@ -751,7 +772,7 @@ func TestOneEvictedBeforeTheLossIsNamed(t *testing.T) {
 			if tc.runs {
 				w.onlyRuns("a", "b")
 			}
-			b.says(b.asksUnflagged(), `"a" is evicted, but that eviction doesn't cover all it has read`, "retention readmit a -confirm a", "stop it and evict it again")
+			b.says(b.asksUnflagged(), `"a" is evicted, but nothing shows that this covers all it has read`, "retention readmit a -confirm a", "stop it and evict it again")
 			return w, a, b
 		}
 		t.Run(name+", and is given up", func(t *testing.T) {
@@ -768,7 +789,7 @@ func TestOneEvictedBeforeTheLossIsNamed(t *testing.T) {
 			t.Parallel()
 			w, a, b := history(t)
 			w.onlyRuns("a", "b") // it was started, as b's answer says
-			b.takes("a", true)
+			b.takesAnyhow("a")
 			b.sync()
 			// Where a's last record stood at the place of its readmission now, each way loses something, and a's is one.
 			if said := b.asksUnflagged(); !strings.Contains(said, `run the verb on "a"`) && !strings.Contains(said, `re-anchor on "a"`) {
@@ -837,7 +858,7 @@ func TestAnEvictedNodeIsNamedOnceTheLogIsDeleted(t *testing.T) {
 			}
 		})
 	}
-	const readOn = `"b" is evicted, but that eviction doesn't cover all it has read`
+	const readOn = `"b" is evicted, but nothing shows that this covers all it has read`
 	t.Run("it read on, and is given up", func(t *testing.T) {
 		t.Parallel()
 		w, a, _ := history(t, "on")
@@ -853,7 +874,7 @@ func TestAnEvictedNodeIsNamedOnceTheLogIsDeleted(t *testing.T) {
 		w, a, b := history(t, "on")
 		a.says(a.asksUnflagged(), readOn)
 		w.onlyRuns("a", "b") // it was started, as that says
-		a.takes("b", true)
+		a.takesAnyhow("b")
 		a.sync()
 		b.sync()
 		if said, _, done := b.goesOnAnyhow(); !done {
@@ -916,13 +937,13 @@ func TestNobodyIsSentToAnEvictedNode(t *testing.T) {
 				w.onlyRuns("a", "b")
 			}
 			said := a.asksUnflagged()
-			a.says(said, `"b" is evicted, but that eviction doesn't cover all it has read`, "readmit it here FIRST (`crewlet retention readmit b -confirm b`)")
+			a.says(said, `"b" is evicted, but nothing shows that this covers all it has read`, "readmit it here FIRST (`crewlet retention readmit b -confirm b")
 			if strings.Contains(said, evictsItself) {
 				w.fails("a is told %q, which leaves both evicted", said)
 			}
 
 			w.onlyRuns("a", "b") // it was started, as that says
-			a.takes("b", true)
+			a.takesAnyhow("b")
 			a.sync()
 			b.sync()
 			if said = a.asksUnflagged(); strings.Contains(said, `"b" is evicted`) {
@@ -933,7 +954,7 @@ func TestNobodyIsSentToAnEvictedNode(t *testing.T) {
 			if said, _, done := b.goesOnAnyhow(); !done {
 				w.fails("b can't go on, where a sent the operator: %s", said)
 			}
-			b.takes("a", true)
+			b.takesAnyhow("a")
 			a.adoptsFrom("b")
 			for _, room := range []string{"room-8", "room-9"} {
 				if !slices.Contains(a.rooms(), room) {
@@ -987,20 +1008,23 @@ func TestAnEvictedNodeInALaterGenerationIsReadmittedFirst(t *testing.T) {
 	if at := b.stands(); at.gen != 1 || b.up() || a.up() {
 		w.fails("the premise: b stands at %+v, want it in generation 1, and neither to follow the log", at)
 	}
-	a.says(a.asksUnflagged(), `run the verb on "b"`, `"b" is evicted, but that eviction doesn't cover all it has read`, "retention readmit b -confirm b")
+	a.says(a.asksUnflagged(), `run the verb on "b"`, `"b" is evicted, but nothing shows that this covers all it has read`, "retention readmit b -confirm b")
 }
 
 // EACH WAY PAST AN EVICTED NODE LEADS ON FROM WHERE IT IS SAID, done as the answer says it and no further: its rows go on and a has
 // them, or they're given up and a goes on. b, or b and e, read since their eviction what the log lost, and what a's rows lack. Where
-// those are past the log's end, no gate of a's lands. A trim's damaged row keeps every node from starting, a new one too.
+// those are past the log's end, no gate of a's lands.
 //
-// Mutations: name one of two to stop where none may run; say nothing of the damaged row; send a to readmit where its gate doesn't
-// land; send it to a new node that can't read on.
+// SO DOES THE EVICTED NODE'S OWN ANSWER, which has it readmitted before it evicts anybody: two that are evicted lead nowhere. Where the
+// log lost its beginning and nobody else is left, a new node leads nowhere either, and none is offered ([rowsAreLeft]).
+//
+// Mutations: name one of two to stop where none may run; send a to readmit where its gate doesn't land;
+// send it to a new node that can't read on; leave out that the asked node is evicted.
 func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 	t.Parallel()
-	const starts, damage = "start a data node under another id", "no data node starts while it's there"
+	const starts = "start a data node under another id"
 	for name, tc := range map[string]struct {
-		two, past, trimmed, damaged, away bool
+		two, past, trimmed, away bool
 	}{
 		"one that runs":                                {},
 		"one that is away":                             {away: true},
@@ -1008,9 +1032,6 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 		"one, and no gate lands":                       {past: true},
 		"one that is away, and no gate lands":          {past: true, away: true},
 		"two, and no gate lands":                       {two: true, past: true},
-		"one, beside a damaged row":                    {damaged: true},
-		"one, no gate lands, beside a damaged row":     {past: true, damaged: true},
-		"away, no gate lands, beside a damaged row":    {past: true, damaged: true, away: true},
 		"one, no gate lands, and a trim took a record": {past: true, trimmed: true},
 		"two, no gate lands, and a trim took a record": {two: true, past: true, trimmed: true},
 	} {
@@ -1067,21 +1088,14 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			if w.onlyRuns("a"); !tc.away {
 				w.onlyRuns(append([]string{"a"}, gone...)...)
 			}
-			if tc.damaged {
-				w.floorUnread = coord.ErrFloorUnreadable
-			}
 			said = a.asksUnflagged()
 			a.says(said, ": an eviction gives up nothing of what came after it")
 			if tc.two {
-				a.says(said, "\"b\" and \"e\" are evicted, but that doesn't cover all they have read", " FIRST (`crewlet retention readmit <node> -confirm <node>`)")
+				a.says(said, "\"b\" and \"e\" are evicted, but nothing shows that this covers all they have read", " FIRST (`crewlet retention readmit <node> -confirm <node>")
 			}
 			if strings.Contains(said, " here FIRST (`crewlet retention readmit") == tc.past {
 				w.fails("a is told %q, want it to say whether a itself readmits: %v", said, !tc.past)
 			}
-			if strings.Contains(said, damage) != tc.damaged {
-				w.fails("a is told %q, want a word on the damaged row where there is one alone", said)
-			}
-			w.floorUnread = nil // it was removed first, as that says
 			return w, a, gone, said
 		}
 		t.Run(name+", and given up", func(t *testing.T) {
@@ -1105,15 +1119,24 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			w, a, gone, said := history(t)
 			by, run := a, append([]string{"a"}, gone...)
 			switch {
-			case strings.Contains(said, "those rows can't go on"):
-				return // it offers no such way
+			case strings.Contains(said, "run the verb on it all the same"), strings.Contains(said, "run the verb on one of them all the same"): // to where the force flag is named, and nobody readmitted
+				for _, n := range w.nodes {
+					if n.id == gone[len(gone)-1] {
+						n.says(n.asksUnflagged(), "If no node that counts is left to help it, re-run with the force flag")
+						if said, _, done := n.goesOnAnyhow(); !done {
+							w.fails("a sent the operator to %s, which can't go on: %s", n.id, said)
+						}
+						w.holdsRooms(n, 1, 3, 9)
+					}
+				}
+				return
 			case strings.Contains(said, starts):
 				by, run = w.join("d"), append(run, "d")
 				by.sync()
 			}
 			w.onlyRuns(run...) // each was started
 			for _, node := range gone {
-				by.takes(node, true)
+				by.takesAnyhow(node)
 				by.sync()
 			}
 			for _, n := range w.nodes {
@@ -1126,7 +1149,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 					continue
 				}
 				if !tc.past {
-					n.says(n.asksUnflagged(), `evict "a" on "a" itself`, `readmit "a" here (`+"`crewlet retention readmit a -confirm a`)")
+					n.says(n.asksUnflagged(), `evict "a" on "a" itself`, `readmit "a" here (`+"`crewlet retention readmit a -confirm a")
 					a.takes("a", false)
 					n.sync()
 				}
@@ -1134,11 +1157,284 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 					w.fails("a sent the operator to %s, which can't go on: %s\na said %s", on, said, next)
 				}
 				if !tc.past {
-					n.takes("a", true)
+					n.takesAnyhow("a")
 				}
 			}
 			a.adoptsFrom(on)
 			w.holdsRooms(a, 1, 3, 9)
+		})
+		t.Run(name+", asked of the evicted one", func(t *testing.T) {
+			t.Parallel()
+			w, a, gone, _ := history(t)
+			var b *fleetNode
+			for _, n := range w.nodes {
+				if n.id == gone[len(gone)-1] {
+					b = n
+				}
+			}
+			on, readmit := b.id, "`crewlet retention readmit "+b.id+" -confirm "+b.id
+			if tc.away {
+				w.onlyRuns(gone...) // b runs, and a doesn't
+			}
+			said := b.asksUnflagged()
+			b.says(said, readmit)
+			if at := strings.Index(said, "retention evict"); at >= 0 && at < strings.Index(said, readmit) {
+				w.fails("%s, evicted, is told %q, which has it evict another before it's readmitted", on, said)
+			}
+			if tc.trimmed { // no node reads on that could, and the answer names the flag
+				b.says(said, "re-run with the force flag")
+				if said, _, done := b.goesOnAnyhow(); !done {
+					w.fails("%s is told to force it, and can't go on: %s", on, said)
+				}
+				w.holdsRooms(b, 1, 3, 9)
+				return
+			}
+			by, run := a, append([]string{"a"}, gone...)
+			if tc.past { // a's own gate doesn't land there
+				b.says(said, starts)
+				by, run = w.join("d"), append(run, "d")
+				by.sync()
+			} else if tc.away {
+				b.says(said, `start "a"`, "readmit it there FIRST")
+			} else {
+				b.says(said, `readmit it FIRST on "a"`)
+			}
+			w.onlyRuns(run...)
+			by.takesAnyhow(on)
+			by.sync()
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			if said = b.asksUnflagged(); strings.Contains(said, "This node is evicted") || strings.Contains(said, readmit) {
+				w.fails("%s was readmitted, and is told %q", on, said)
+			}
+			if !tc.past {
+				b.says(said, `evict "a" on "a" itself`)
+				a.takes("a", false)
+				b.sync()
+			}
+			if said != "" { // it went on otherwise
+				if said, _, done := b.goesOnAnyhow(); !done {
+					w.fails("%s did all that it was told, and can't go on: %s", on, said)
+				}
+			}
+			if !tc.past {
+				b.takesAnyhow("a")
+			}
+			a.adoptsFrom(on)
+			w.holdsRooms(a, 1, 3, 9)
+		})
+	}
+	t.Run("the evicted one's own, and nobody else is left", rowsAreLeft)
+}
+
+// rowsAreLeft is b, evicted by a, over a generation that only c opened, which a evicted too, on a log that lost its beginning. a and c
+// are gone. d, new and with an empty database, neither follows the log nor takes b's rows, and its readmission of b doesn't land.
+func rowsAreLeft(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b", "c")
+	a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+	every := func(nodes ...*fleetNode) {
+		for _, n := range nodes {
+			n.build()
+			n.sync()
+		}
+	}
+	a.opensRoom(1)
+	every(a, b, c)
+	w.quiet["a"] = true // its row stays below what the trim takes
+	a.opensRoom(2)
+	a.opensRoom(3)
+	every(a, b, c)
+	keep := len(w.log.recs)
+	c.opensRoom(9)
+	c.sync()
+	w.restored(keep)
+	every(c)
+	c.goesOn(false)
+	every(a)
+	a.takes("c", false)
+	a.takes("b", false)
+	every(a, b)
+	w.trimmedTo(3)
+	w.goesAway(a)
+	w.goesAway(c)
+	d := w.join("d")
+	w.onlyRuns("b", "d")
+	every(b, d)
+	if at := b.stands(); at.seq != 3 || at.gen != 0 || !at.stopped {
+		w.fails("b stands at %+v, want it stopped at 3 in generation 0", at)
+	}
+	said := b.asksUnflagged()
+	b.says(said, "`crewlet retention readmit b -confirm b -force`", "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else")
+	if strings.Contains(said, "start a data node under another id") || strings.Contains(said, "force flag") {
+		w.fails("b is told %q, want no way named that leads nowhere", said)
+	}
+	d.beat(true, map[string]bool{"b": true})
+	if at := d.stands(); at.seq != 0 || d.up() {
+		w.fails("d, on an empty database beside a log without its beginning, stands at %+v and follows it", at)
+	}
+	for _, force := range []bool{false, true} {
+		if res, err := d.gatesForced("b", true, force, w.op()); err == nil && res.Outcome == statelog.OutcomeApplied {
+			w.fails("d readmitted b with the flag %v, so the answer leaves out a way that leads on", force)
+		}
+	}
+	b.sync()
+	if after, _, done := b.goesOnAnyhow(); done {
+		w.fails("b went on, past what it was told: %s", after)
+	}
+}
+
+// AN EVICTED NODE IS SENT TO NO OTHER EVICTED ONE, whose readmission every node drops. a evicted b and e. Where both read on and the log
+// was deleted, e counts and reaches further than b. Where the log lost what b read and went on, e doesn't count, though it follows it.
+// It does again once a, which lost records as well, opened a generation and e took its rows.
+//
+// Mutation: name an evicted node that follows the log, or whose gate would count otherwise.
+func TestAnEvictedNodeIsReadmittedByOneThatCounts(t *testing.T) {
+	t.Parallel()
+	const deleted, wentOn, later = "the log was deleted", "it was restored and went on", "it went on in a generation"
+	for _, name := range []string{deleted, wentOn, later} {
+		for _, away := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, and who counts is away: %v", name, away), func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a", "b", "c", "e")
+				a, b, c, e := w.nodes[0], w.nodes[1], w.nodes[2], w.nodes[3]
+				every := func(nodes ...*fleetNode) {
+					for _, n := range nodes {
+						n.build()
+						n.sync()
+					}
+				}
+				a.opensRoom(1)
+				every(a, b, c, e)
+				a.takes("b", false)
+				a.sync()
+				a.takes("e", false)
+				every(a, b, c, e)
+				keep := len(w.log.recs)
+				w.quiet["c"] = true // so that no row of c's shows what it wrote
+				c.opensRoom(9)
+				b.sync()
+				if name == deleted {
+					c.opensRoom(10)
+					e.sync()
+				}
+				w.goesAway(c)
+				if name == deleted {
+					w.deleted()
+					every(a, b, e)
+				} else {
+					w.restored(keep)
+					w.onlyRuns("a")
+					every(a)
+					a.opensRoom(8)
+					every(a, e, b)
+				}
+				if name == later {
+					a.opensRoom(20)
+					a.sync()
+					w.restored(len(w.log.recs) - 1)
+					every(a, b, e)
+					if _, _, done := a.goesOnAnyhow(); !done {
+						w.fails("a lost what it read, and opened no generation over that")
+					}
+					a.sync()
+					every(e)
+					if e.stands().gen == 0 {
+						e.adoptsFrom("a")
+					}
+					a.opensRoom(21)
+					every(a, e, b)
+				}
+				who := []string{"b", "e"}
+				if !away {
+					who = append(who, "a")
+				}
+				w.onlyRuns(who...)
+				said, _, _ := strings.Cut(b.asksUnflagged(), ", and ask here again")
+				if want := map[bool]string{false: `readmit it FIRST on "a" (`, true: `start "a"`}[away]; !strings.Contains(said, want) || strings.Contains(said, `"e"`) {
+					w.fails("b, evicted, is told %q, want %q and nothing of e, which is evicted too", said, want)
+				}
+				in, err := b.inputs(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				at := slices.IndexFunc(in.Peers, func(p statelog.PeerStanding) bool { return p.Node == "e" })
+				if counts := at >= 0; counts != (name != wentOn) || counts && (!in.Peers[at].Evicted || in.Peers[at].Serves != (name == later)) {
+					w.fails("b weighs %+v, want e among them as evicted: %v, and following the log: %v", in.Peers, name != wentOn, name == later)
+				}
+				if res, err := e.gates("b", true, w.op()); err == nil && res.Outcome == statelog.OutcomeApplied {
+					w.fails("e, evicted, readmitted b, so nobody has to be spared from asking it")
+				}
+				w.onlyRuns("a", "b", "e")
+				a.takesAnyhow("b")
+				every(a, b, e)
+				if said := b.asksUnflagged(); strings.Contains(said, "This node is evicted") {
+					w.fails("b was readmitted, and is told %q", said)
+				}
+			})
+		}
+	}
+}
+
+// THE FORCE FLAG IS NAMED FOR AN EVICTED NODE'S ROWS WHERE IT TAKES THEM ON, and nowhere else. The log was restored and then lost its
+// first records, so no empty node can follow it. b's rows reach past its end, and the flag goes on with them, whether the log still
+// holds the eviction or b's rows alone do. Where b's database was replaced by an older copy they don't, the log holds what they read
+// next, and its eviction stands.
+//
+// Mutations: name the flag wherever it goes past the other nodes; in no such case; not where b's own rows say it; offer an empty node
+// that can't follow the log.
+func TestTheFlagIsNamedForAnEvictedNodeWhereItGoesOn(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		first    uint64
+		replaced bool
+	}{
+		"its rows reach past the log": {2, false}, "the trim took its eviction": {4, false}, "its database was replaced": {2, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			w.asksItself()
+			a, b := w.nodes[0], w.nodes[1]
+			every := func() {
+				for _, n := range w.nodes {
+					n.build()
+					n.sync()
+				}
+			}
+			a.opensRoom(1)
+			a.opensRoom(2)
+			every()
+			a.takes("b", false)
+			every()
+			a.opensRoom(3)
+			every()
+			keep, kept := len(w.log.recs), b.copied()
+			a.opensRoom(8)
+			every()
+			w.restored(keep)
+			w.trimmedTo(c.first)
+			every()
+			if c.replaced {
+				b.replaced(kept)
+				b.sync()
+			}
+			w.onlyRuns("b")
+			said := b.asksUnflagged()
+			b.says(said, "`crewlet retention readmit b -confirm b")
+			named := strings.Contains(said, "If there's none, the force flag takes them on all the same") ||
+				strings.Contains(said, "If no node that counts is left to help it, re-run with the force flag")
+			after, _, done := b.goesOnAnyhow()
+			if named != done || done == c.replaced {
+				w.fails("the answer names the force flag for b's rows: %v, and it takes them on: %v, want both %v\nfirst %s\nthen %s", named, done,
+					!c.replaced, said, after)
+			}
+			const keeps = "Keep a copy of this node's database before anything else"
+			if c.replaced && (!strings.Contains(said, keeps) || !strings.Contains(after, keeps) ||
+				strings.Contains(after, "start a data node under another id")) {
+				w.fails("nobody can go on with b's rows, and it's told %q, and with the flags %q", said, after)
+			}
 		})
 	}
 }
@@ -1192,7 +1488,7 @@ func TestWhatAnEvictedNodeReadAGenerationBackIsNamed(t *testing.T) {
 		w.onlyRuns("a")
 		return w, a, b
 	}
-	const readOn = `"b" is evicted, but that eviction doesn't cover all it has read`
+	const readOn = `"b" is evicted, but nothing shows that this covers all it has read`
 	t.Run("a holds it", func(t *testing.T) {
 		t.Parallel()
 		w, a, _ := history(t, false)
@@ -1224,7 +1520,7 @@ func TestWhatAnEvictedNodeReadAGenerationBackIsNamed(t *testing.T) {
 			by.sync()
 		}
 		w.onlyRuns("a", "b", by.id)
-		by.takes("b", true)
+		by.takesAnyhow("b")
 		for _, n := range w.nodes {
 			n.sync()
 		}
@@ -1335,7 +1631,7 @@ func TestAnEvictionGivesUpNothingThatCameAfterIt(t *testing.T) {
 			if tc.runs {
 				w.onlyRuns("a", "b")
 			}
-			a.says(a.asksUnflagged(), `"b" is evicted, but that eviction doesn't cover all it has read`, "retention readmit b -confirm b",
+			a.says(a.asksUnflagged(), `"b" is evicted, but nothing shows that this covers all it has read`, "retention readmit b -confirm b",
 				"start a data node under another id with an empty database for it", "stop it and re-run with the force flag")
 			return w, a, b
 		}
@@ -1346,7 +1642,7 @@ func TestAnEvictionGivesUpNothingThatCameAfterIt(t *testing.T) {
 			d.build()
 			d.sync()
 			w.onlyRuns("a", "b", "d")
-			d.takes("b", true)
+			d.takesAnyhow("b")
 			b.sync()
 			d.sync()
 			if said, _, done := b.goesOnAnyhow(); !done {
@@ -1403,7 +1699,7 @@ func TestAnEvictedNodeThatPartedIsNamed(t *testing.T) {
 	a.build()
 	a.sync()
 	w.onlyRuns("a")
-	a.says(a.asksUnflagged(), `"b" is evicted, but that eviction doesn't cover all it has read`)
+	a.says(a.asksUnflagged(), `"b" is evicted, but nothing shows that this covers all it has read`)
 	if said, plan, done := a.goesOnAnyhow(); !done || !slices.ContainsFunc(plan.GivenUp, func(g statelog.GivenUp) bool { return g.Node == "b" }) {
 		w.fails("a goes on: %v, and gives up %v, want b's among them: %s", done, plan.GivenUp, said)
 	}
@@ -2050,13 +2346,13 @@ func TestNoLossIsOfferedWhileANodeServesThatHasItAll(t *testing.T) {
 				w.fails("b is stopped, as c was told, and c can't go on: %s", said)
 			}
 			w.holdsRooms(c, 1, 4)
-			if !older {
-				c.takes("b", true)
-			}
 			w.onlyRuns("a", "b", "c")
 			for _, n := range []*fleetNode{a, b} {
 				n.adoptsFrom("c")
 				w.holdsRooms(n, 1, 4)
+			}
+			if !older {
+				c.takes("b", true)
 			}
 		})
 		t.Run(name+", and a's rows go on", func(t *testing.T) {
@@ -2151,9 +2447,9 @@ func TestAnEvictedNodeIsReadmittedBeforeTheOtherStops(t *testing.T) {
 	a.sync()
 	b.sync()
 	_, err := a.reanchorsAs(false, false, false)
-	a.says(err.Error(), `readmit "b" here, then stop this node and re-anchor there instead`)
+	a.says(err.Error(), "readmit \"b\" here (`crewlet retention readmit b -confirm b -force`), then stop this node and re-anchor there instead")
 	w.choiceLeadsOn(a, err) // or give that up with the flag
-	a.takes("b", true)
+	a.takesAnyhow("b")
 	w.onlyRuns("b")
 	b.sync()
 	if said, _, done := b.goesOnAnyhow(); !done || !slices.Contains(b.rooms(), "room-4") || !slices.Contains(b.rooms(), "room-5") {
@@ -2327,7 +2623,7 @@ func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 			if when == "before" {
 				b.replaced(kept)
 			}
-			a.takes("b", true)
+			a.takesAnyhow("b")
 			a.sync()
 			b.sync()
 			if when == "after" {
@@ -2582,7 +2878,7 @@ func TestASnapshotThatLacksThisNodesOwnTailIsSaidTo(t *testing.T) {
 			w, a, b := beside(t)
 			a.takes("b", false)
 			b.adoptsFrom("a") // as an evicted node does by itself
-			a.takes("b", true)
+			a.takesAnyhow("b")
 			b.sync()
 			if !b.up() || !slices.Equal(b.rooms(), a.rooms()) {
 				w.fails("b took a's snapshot as told: up %v with %q, and a has %q", b.up(), b.rooms(), a.rooms())
@@ -2626,7 +2922,7 @@ func (n *fleetNode) putsBack(tail string, rooms ...int) {
 // NO NUMBER SHOWS THAT THE REPLACED DATABASE HOLDS WHAT THESE ROWS DO. b alone read rooms 9 and 10, which a restore took, then took a's
 // rows without them, and its older database is back since. The register has b further along: in the same generation, where a wrote
 // others in their place, or in the next one, where a is evicted since and no answer is about a's snapshot. Or the log was deleted and
-// built again after that: no number says then what b's rows alone hold of the one before.
+// built again after that: how many records b's rows alone hold of the one before isn't known then, and up to which one is.
 //
 // Mutations: say that the replaced database loses nothing where it had read further, or beside rows of a deleted log; name nothing
 // that it may lack.
@@ -2639,7 +2935,7 @@ func TestADatabaseThatReadFurtherMayLackWhatTheseRowsHold(t *testing.T) {
 	}{
 		"in the same generation":                    {lacks: tail},
 		"in the next one, and the other is evicted": {evicted: true, lacks: tail},
-		"in the next one, on a log built again":     {evicted: true, rebuilt: true, lacks: "records that only the moved one holds"},
+		"in the next one, on a log built again":     {evicted: true, rebuilt: true, lacks: "what the log lost up to record 5 of generation 0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2823,24 +3119,22 @@ func TestAnEvictedNodeOffTheLogIsNotWaitedFor(t *testing.T) {
 // says what that leaves open, with both ways. One that ends further down never reads on.
 //
 // Mutations: say that only the replaced database keeps it; send b to wait for one that ends below the trim; say nothing of what a
-// silent row leaves open, or of one that can't be read; send them to start a node beside a damaged row.
+// silent row leaves open, or of one that can't be read; leave out what a damaged one does.
 func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 	t.Parallel()
 	const waits, only, lack, unknown = "once it has read on it counts again, and the answer then offers its snapshot",
 		"only this node's replaced database keeps it: put it back, and keep the present one", "so they may lack some of what it took", "nothing says now whether"
 	const rest = "What no node that reads on holds, only this node's replaced database keeps: put it back, and keep the present one."
-	const damaged = "The trim's row for CREWLET_CHAT_LOG is damaged, and no data node starts while it's there, this one neither, so stop none before it's gone"
 	for name, tc := range map[string]struct {
 		further               uint64 // how many records past a's end the trim took
 		silent, down, damaged bool   // what of the trim's row can be read
 		says, not             []string
 	}{
-		"the trim's row names it":          {0, false, false, false, []string{waits, rest}, []string{only, lack, unknown, damaged}},
-		"the trim's row doesn't say which": {0, true, false, false, []string{waits, lack, rest}, []string{only, unknown, damaged}},
-		"the trim's row is damaged": {0, true, false, true, []string{damaged, `"An unreadable trim floor" in docs/guides/retention.md says how to remove it, and where nobody can`, `re-run a minute after "a" started`,
-			waits, lack, rest}, []string{only, unknown}},
-		"the trim's row can't be read":        {0, false, true, false, []string{unknown, "Ask again in a minute", rest}, []string{only, waits, lack, damaged}},
-		"the trim went one record further on": {1, false, false, false, []string{"If there's no such node, " + only}, []string{rest, waits, lack, unknown, damaged}},
+		"the trim's row names it":             {0, false, false, false, []string{waits, rest}, []string{only, lack, unknown}},
+		"the trim's row doesn't say which":    {0, true, false, false, []string{waits, lack, rest}, []string{only, unknown}},
+		"the trim's row is damaged":           {0, true, false, true, []string{`re-run a minute after "a" started`, waits, lack, rest}, []string{only, unknown}},
+		"the trim's row can't be read":        {0, false, true, false, []string{unknown, "Ask again in a minute", rest}, []string{only, waits, lack}},
+		"the trim went one record further on": {1, false, false, false, []string{"If there's no such node, " + only}, []string{rest, waits, lack, unknown}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2875,9 +3169,6 @@ func TestAnEvictedNodeThatEndsWhereTheTrimDidReadsOn(t *testing.T) {
 			said := b.asksUnflagged()
 			w.floorUnread = nil
 			b.says(said, append([]string{`"a" is evicted`}, tc.says...)...)
-			if strings.Count(said, "damaged") > 1 {
-				w.fails("b is told of the damaged row more than once: %s", said)
-			}
 			for _, not := range tc.not {
 				if strings.Contains(said, not) {
 					w.fails("b is told %q, which doesn't hold here: %s", not, said)
@@ -3150,7 +3441,7 @@ func TestAnEvictedNodeThatMayHoldItIsNamed(t *testing.T) {
 				if b.says(said, "readmit it", "(`crewlet retention readmit a -confirm a`), and re-run."); strings.Contains(said, "another node") {
 					w.fails("b, whose readmission lands, is sent to another node: %s", said)
 				}
-				b.takes("a", true)
+				b.takesAnyhow("a")
 				goesBack()
 				return
 			}
@@ -3162,7 +3453,7 @@ func TestAnEvictedNodeThatMayHoldItIsNamed(t *testing.T) {
 			if strings.Contains(said, "readmit it here") {
 				w.fails("b is sent to write a readmission that is refused: %s", said)
 			}
-			if res, err := b.gates("a", true, w.op()); err == nil {
+			if res, err := b.readmitsAnyhow("a"); err == nil {
 				w.fails("the premise: b's readmission of a is %s, want it refused", res.Outcome)
 			}
 			if tc.seen { // it reads on, as an evicted node does
@@ -3170,7 +3461,7 @@ func TestAnEvictedNodeThatMayHoldItIsNamed(t *testing.T) {
 				return
 			}
 			b.replaced(kept)
-			b.takes("a", true)
+			b.takesAnyhow("a")
 			b.sync()
 			w.holdsRooms(b, 1, 2, 3, 5)
 			if !b.up() || b.rows()["a"] {
@@ -3186,7 +3477,7 @@ func TestAnEvictedNodeThatMayHoldItIsNamed(t *testing.T) {
 			c := w.nodes[2]
 			b.says(b.asksUnflagged(), elsewhere, `"c" isn't seen running`)
 			w.onlyRuns("b", "c")
-			c.takes("a", true)
+			c.takesAnyhow("a")
 			c.sync()
 			if !c.up() || c.rows()["a"] {
 				w.fails("c, which follows the log, is up %v and holds a evicted: %v", c.up(), c.rows()["a"])

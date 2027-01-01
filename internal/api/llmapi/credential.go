@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/opkey"
@@ -226,6 +227,11 @@ func (s *Service) credential(w http.ResponseWriter, r *http.Request, rec *types.
 			"ok": true, "verified": verified, "hints": hints, "check": answerOf(checked),
 			"limited": limitedOf(checked.Limited),
 		})
+		return
+	}
+
+	// SIGNED OUT DURING THE TEST, they leave nothing behind.
+	if !auth.StillIn(w, r) {
 		return
 	}
 

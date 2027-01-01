@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
+	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools/toolargs"
 )
 
@@ -52,9 +54,9 @@ func TestAnOpenCodeCallIsKeyedByItsPlaceInItsLog(t *testing.T) {
 }
 
 // AN OPENCODE ASK KEYS EACH CALL BY ITS LOGGED TEXT: "" with a digest keys
-// the empty object; "" with none, text the log cut, withheld arguments, ones
-// the bridge could not read, or text that does not decode state no key. A
-// Claude Code ask computes none.
+// the empty object; "" with none, text the log cut or left a word out of,
+// withheld arguments, ones the bridge could not read, or text that does not
+// decode state no key. A Claude Code ask computes none.
 //
 // Mutation: key from Args, which is nil for "" and unreadable text alike, or
 // key every harness's calls, and a case goes red.
@@ -73,8 +75,13 @@ func TestAnOpenCodeAskKeysEachCallByItsLoggedText(t *testing.T) {
 		"withheld":             {BridgedCall{Call: ledger.Call{Withheld: true, Digest: "d"}}, sandbox.ArgsKey{}},
 		"unread":               {BridgedCall{Call: ledger.Call{ArgsUnread: true, Digest: "d"}}, sandbox.ArgsKey{}},
 		"no object":            {BridgedCall{ArgsText: `[1]`, Call: ledger.Call{Digest: "d"}}, sandbox.ArgsKey{}},
+		"left out": {BridgedCall{ArgsText: `{"command":"` + kept.Unrecorded + `"}`,
+			Call: ledger.Call{Name: toolname.SSHRead}}, sandbox.ArgsKey{}},
 	} {
-		tc.call.Name, tc.call.Appended, tc.call.Seq = "echo", 1, 1
+		if tc.call.Name == "" {
+			tc.call.Name = "echo"
+		}
+		tc.call.Appended, tc.call.Seq = 1, 1
 		ask, _ := (&Runner{}).holdingsAsk(sandbox.CallKeyingByLogPlace, roundCalls{bridged: []BridgedCall{tc.call}}, nil,
 			nil, "2.3.2")
 		if got := ask.Calls[0].Args; got != tc.want {

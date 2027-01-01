@@ -55,7 +55,7 @@ func homeLeftNotes(p Paths, left []sandbox.HomeLeft) string {
 // other reason fails the clear, as the home file would keep the killed run's
 // settings.
 func homeRestored(ctx context.Context, box sandbox.Sandbox, harness, restore string) ([]sandbox.HomeLeft, error) {
-	res, err := sourced(ctx, box, PathsFor(box), "chl=1; "+restore)
+	res, err := box.Exec(ctx, "chl=1; "+restore, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = heldFailure(res)
 	}

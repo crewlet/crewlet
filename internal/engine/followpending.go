@@ -11,10 +11,11 @@ import (
 )
 
 // pendingStep is one follow step whose last run met a refusal for now
-// ([refusedForNow]): a broker stall refuses every write with nothing appended,
+// ([refusedForNow]), or a coordination store that didn't answer
+// ([followRun.unheard]): a broker stall refuses every write with nothing appended,
 // and a step logged and left would wait for the next apply or restart, which
 // can be days. So the step is kept, and the reconciler's tick runs it again
-// ([Engine.retryFollowSteps]) until no write in it is refused for now. The set
+// ([Engine.retryFollowSteps]) until it meets neither. The set
 // is [Engine.applying]'s, which [Engine.Apply] and the tick both hold (a
 // boot's pass runs before any reconciler starts): that lock, not a
 // generation, is what lets a newer pass supersede ([Engine.supersedeFollowSteps]).
@@ -28,10 +29,13 @@ type pendingStep struct {
 }
 
 // followRun is what a follow step's runs share: the first write in the run
-// the state log refused for now, and each unit room's create key, kept
+// the state log refused for now, what the coordination store didn't answer and
+// how long the next try waits for it, and each unit room's create key, kept
 // across its runs until the step is superseded.
 type followRun struct {
 	refused *statelog.Unavailable
+	silent  error
+	retryIn time.Duration
 	keys    map[string]roomCreate
 }
 
@@ -47,6 +51,21 @@ func (r *followRun) note(err error) error {
 		r.refused = refused
 	}
 	return err
+}
+
+// unheard records that the coordination store didn't answer the run, which is
+// tried again retryIn from now at the earliest.
+func (r *followRun) unheard(err error, retryIn time.Duration) { r.silent, r.retryIn = err, retryIn }
+
+// pending is why the run is to be made again and what it met, nil where it isn't.
+func (r *followRun) pending() (reason string, err error) {
+	switch {
+	case r.refused != nil:
+		return string(r.refused.Reason), r.refused
+	case r.silent != nil:
+		return "coordination_unavailable", r.silent
+	}
+	return "", nil
 }
 
 // createKey is room's create operation for this run: the one its earlier runs
@@ -81,21 +100,22 @@ func (e *Engine) supersedeFollowSteps() map[string]bool {
 }
 
 // followStep runs one follow step for a pass, and keeps it pending where a
-// write in it was refused for now. THE WHOLE STEP RUNS AGAIN, not the refused
-// write: each reconciles the pass's company to its store from what the store
-// holds, as every apply already re-runs it. A write that landed decides
-// nothing at the same activation (the tracker's roster and projects, the
-// containers, the unit rooms' membership), a room's newcomers are accounted
-// for once (auto-join), the founder's invitation is keyed by its id, a retry
-// finding its own ([iamdomain.Writer.Invite]), and a withdrawal re-lists what
-// is still open.
+// write in it was refused for now, or the coordination store didn't answer it.
+// THE WHOLE STEP RUNS AGAIN, not the refused write: each reconciles the pass's
+// company to its store from what the store holds, as every apply already
+// re-runs it. A write that landed decides nothing at the same activation (the
+// tracker's roster and projects, the containers, the unit rooms' membership), a
+// room's newcomers are accounted for once (auto-join), the founder's invitation
+// is keyed by its id, a retry finding its own ([iamdomain.Writer.Invite]), a
+// withdrawal re-lists what is still open, and so do the cleanups
+// ([Engine.clearRemoved]).
 func (e *Engine) followStep(ctx context.Context, name string, was map[string]bool,
 	step func(context.Context, *followRun)) {
 
 	p := &pendingStep{name: name, step: step, run: &followRun{}}
 	step(ctx, p.run)
-	refused := p.run.refused
-	if refused == nil {
+	reason, err := p.run.pending()
+	if err == nil {
 		if was[name] {
 			logFollowCleared(ctx, name)
 		}
@@ -106,7 +126,7 @@ func (e *Engine) followStep(ctx context.Context, name string, was map[string]boo
 	e.recordFollowPending()
 	if !was[name] {
 		log.InfoContext(ctx, "follow_step_pending", "step", name,
-			"reason", string(refused.Reason), "error", refused.Error(),
+			"reason", reason, "error", err.Error(),
 			"detail", "the reconciler's tick runs the step again until it "+
 				"lands or a newer config apply replaces it")
 	}
@@ -114,12 +134,15 @@ func (e *Engine) followStep(ctx context.Context, name string, was map[string]boo
 
 // retryFollowSteps runs the pending steps that are due, the longest due
 // first, so no step always shadows the others, on the reconciler's tick
-// ([Reconciler.Tick]). It STOPS AT THE FIRST REFUSED FOR NOW AGAIN: the
-// condition has not cleared, and each step after it would wait as long (a
-// broker election, under a stall) to be refused the same way; they stay due
-// for the next tick. A step that lands, or is refused for good, lets the run
-// go on. Nothing runs once a drain has begun.
-func (e *Engine) retryFollowSteps(ctx context.Context) {
+// ([Reconciler.Tick]). ONCE THE STATE LOG REFUSES ONE AGAIN it runs no other of
+// that kind: each would wait as long (a broker election, under a stall) to be
+// refused the same way. Nothing runs once a drain has begun.
+//
+// A step the coordination store didn't answer waits on other streams, so
+// neither kind holds the other up. It runs only where pointerRead, this tick's
+// own read of the activation pointer, came through: it starts with that read,
+// and would wait for the same silent leader again with applying held.
+func (e *Engine) retryFollowSteps(ctx context.Context, pointerRead bool) {
 	e.applying.Lock()
 	defer e.applying.Unlock()
 	if e.stopped {
@@ -134,17 +157,23 @@ func (e *Engine) retryFollowSteps(ctx context.Context) {
 	}
 	slices.SortStableFunc(due, func(a, b *pendingStep) int { return a.due.Compare(b.due) })
 	defer e.recordFollowPending()
+	stalled := false
 	for _, p := range due {
-		p.run.refused = nil
+		if unheard := p.run.silent != nil; unheard && !pointerRead || !unheard && stalled {
+			continue
+		}
+		p.run.refused, p.run.silent = nil, nil
 		p.step(ctx, p.run)
+		_, err := p.run.pending()
 		switch {
 		case ctx.Err() != nil:
 			// Cut short by the process ending, which says nothing of the
 			// store: kept, still due.
 			return
-		case p.run.refused != nil:
+		case err != nil:
 			p.schedule()
-			return
+			stalled = stalled || p.run.refused != nil
+			continue
 		}
 		e.followPending = slices.DeleteFunc(e.followPending,
 			func(held *pendingStep) bool { return held == p })
@@ -153,20 +182,24 @@ func (e *Engine) retryFollowSteps(ctx context.Context) {
 }
 
 // schedule sets when p is due again: AS FAR APART AS ITS REFUSAL
-// ASKS ([statelog.RetryAfter]), the undecided scale where it asks nothing. The
+// ASKS ([statelog.RetryAfter]), the undecided scale where it asks nothing, or as
+// the step said of a store that didn't answer. The
 // tick is what runs it, so the spacing is the longer of that and the reconcile
 // interval (15 s, [configplane.ReconcileInterval]): a 2 s hint is honoured at
 // the next tick, and no timer of its own runs it sooner.
 func (p *pendingStep) schedule() {
-	p.due = time.Now().Add(statelog.RetryAfter(p.run.refused,
-		time.Duration(authz.RetryUndecidedSeconds)*time.Second))
+	in := p.run.retryIn
+	if p.run.refused != nil {
+		in = statelog.RetryAfter(p.run.refused, time.Duration(authz.RetryUndecidedSeconds)*time.Second)
+	}
+	p.due = time.Now().Add(in)
 }
 
 // logFollowCleared says a pending step is no longer pending.
 func logFollowCleared(ctx context.Context, name string) {
 	log.InfoContext(ctx, "follow_step_cleared", "step", name,
-		"detail", "no write in it is refused for now any more; a failure for "+
-			"good is logged by the step itself")
+		"detail", "nothing in it is refused for now or left unanswered any more; a "+
+			"failure for good is logged by the step itself")
 }
 
 // recordFollowPending publishes how many follow steps are pending.

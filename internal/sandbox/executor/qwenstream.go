@@ -47,6 +47,9 @@ const (
 	// ended the run, or a scheduled prompt opened a turn the run does not take,
 	// which the helper cancels (qwen_helper.mjs, holdSettle and fires).
 	qwenStandsEvent = "crewlet_qwen_stands"
+	// qwenExtensionsEvent names the extensions the box lacked that could not be fetched before
+	// Qwen Code started ([qwenExtensionNotes]).
+	qwenExtensionsEvent = "crewlet_qwen_extensions"
 )
 
 // qwenBlockedNotice starts the chunk, with no _meta, in which Qwen Code says a
@@ -60,19 +63,21 @@ const qwenBlockedNotice = "\u2717 **UserPromptSubmit blocked**"
 // task's end and which jobs a cancel ended. EACH IS A CHUNK OF ITS OWN and worded alike in
 // 0.28.4, 0.33.1 and 0.34.0 (read in their code; three of them recorded), and none is
 // known by where it comes: 0.33.1 sends a reply's last words after its request's end.
-var qwenOwnWords = regexp.MustCompile("^(?:" + strings.Join([]string{
-	`IMPORTANT: This conversation .+\. A compressed context will be sent for future messages \(`,
-	`Session token limit exceeded: \d`,
-	`Cron jobs and loop wakeups disabled for the rest of this session`,
-	`\x{2717} \*\*(?:UserPromptSubmit|PreToolUse) blocked\*\*`,
-	`Routing this image turn to `,
-	`Vision bridge (?:\(|cancelled|failed)`,
-	`Converted \d+ (?:image|audio file)\(s\)`,
-	`Sent \d+ audio file\(s\) to `,
-	`\[(?:cron|loop) error\] `,
-	`Background result retained after repeated start failures`,
-	`Session ending\. \d+ active loops? cancelled:`,
-}, "|") + ")")
+var qwenOwnWords = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("^(?:" + strings.Join([]string{
+		`IMPORTANT: This conversation .+\. A compressed context will be sent for future messages \(`,
+		`Session token limit exceeded: \d`,
+		`Cron jobs and loop wakeups disabled for the rest of this session`,
+		`\x{2717} \*\*(?:UserPromptSubmit|PreToolUse) blocked\*\*`,
+		`Routing this image turn to `,
+		`Vision bridge (?:\(|cancelled|failed)`,
+		`Converted \d+ (?:image|audio file)\(s\)`,
+		`Sent \d+ audio file\(s\) to `,
+		`\[(?:cron|loop) error\] `,
+		`Background result retained after repeated start failures`,
+		`Session ending\. \d+ active loops? cancelled:`,
+	}, "|") + ")")
+})
 
 // qwenEndTurn is the stopReason of a turn Qwen Code finished: the one success.
 const qwenEndTurn = "end_turn"
@@ -126,6 +131,8 @@ type qwenLineWire struct {
 	Folded  json.RawMessage `json:"folded"`
 	Dropped json.RawMessage `json:"dropped"`
 	Unsure  json.RawMessage `json:"unsure"`
+	// Missing is the extensions that did not come ([qwenExtensionsEvent]).
+	Missing json.RawMessage `json:"missing"`
 }
 
 // qwenUpdateWire is one session/update's update.
@@ -322,6 +329,7 @@ func (d *qwenEvents) Line(line []byte) {
 	if len(line) == 0 {
 		return
 	}
+	saw := d.sawLine
 	d.sawLine = true
 	var ev qwenLineWire
 	if line[0] != '{' || wireAlias(line, &ev) != nil {
@@ -378,6 +386,11 @@ func (d *qwenEvents) Line(line []byte) {
 		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
 	case qwenStandsEvent:
 		d.stands = true
+	case qwenExtensionsEvent:
+		d.sawLine = saw // the script's, before Qwen Code started
+		for _, note := range qwenExtensionNotes(ev.Missing) {
+			d.transcript.add(activityline.Words(activityline.TagNote, note))
+		}
 	case qwenKeptEvent:
 		if d.noted != nil {
 			d.resetAnswer()
@@ -463,7 +476,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 				d.transcript.add(activityline.Words(activityline.TagError, strings.TrimPrefix(chunk, qwenTurnFailed)))
 				return
 			}
-			if !wireObject(u.Meta) && qwenOwnWords.MatchString(chunk) {
+			if !wireObject(u.Meta) && qwenOwnWords().MatchString(chunk) {
 				d.flushSaid()
 				d.transcript.add(chunk)
 				return

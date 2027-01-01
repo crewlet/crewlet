@@ -44,6 +44,7 @@ var chatAt = time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
 
 type writeRound struct {
 	t       *testing.T
+	node    *store.DB
 	db      store.ReplicatedHandle
 	log     *js.DomainLog
 	broker  *statelogtest.BrokerAnswers // the log as this node's writes append to it
@@ -180,7 +181,7 @@ func newWriteRound(t *testing.T, roster chatlet.Roster,
 		t.Fatalf("build the gate writer: %v", err)
 	}
 	return &writeRound{
-		t: t, db: db, log: log, broker: broker, store: rooms, gate: gate,
+		t: t, node: node, db: db, log: log, broker: broker, store: rooms, gate: gate,
 		applier: chatlet.NewApplier("node-a", nil), waiter: waiter,
 		signer: signer, verifier: verifier,
 	}

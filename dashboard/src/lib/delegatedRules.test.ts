@@ -145,9 +145,12 @@ describe("the engine's refusal of a rule", () => {
   });
 
   test("a spot-check rate's words say how often the people review", () => {
-    expect(sampleWords(1)).toBe("These people review every decision afterwards.");
-    expect(sampleWords(10)).toBe(
+    expect(sampleWords(1, false)).toBe("These people review every decision afterwards.");
+    expect(sampleWords(10, false)).toBe(
       "These people review about 1 in 10 of the agent's decisions afterwards.",
+    );
+    expect(sampleWords(1, true)).toBe(
+      "These people review every decision afterwards. Only admins see the command itself, so include an admin.",
     );
   });
 });

@@ -31,6 +31,8 @@ const (
 	pluginWord   = "knot-from-the-plugin"
 	staleWord    = "ruff-from-the-old-plugin"
 	farWord      = "lapwing-from-the-installed-plugin"
+	nearWord     = "pipit-from-the-written-plugin"
+	vendorSkill  = "dotterel-the-vendors-skill" // its name
 	importedWord = "godwit-in-the-import"
 	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"
@@ -45,6 +47,7 @@ const (
 	ownSkill     = "fieldfare-its-own-skill"
 	linkedSkill  = "redwing-a-linked-skill"
 	ownHookWord  = "brambling-from-its-own-hook"
+	refusedWord  = "shrike-refuses-it"
 	ownServer    = "siskin-its-own-server"
 	workWord     = "linnet-where-it-starts"
 	workRule     = "The word a run wrote where it starts is " + workWord + "."
@@ -52,6 +55,9 @@ const (
 	workSkill    = "crossbill-the-workspaces-skill"
 	workHookWord = "hawfinch-from-the-workspaces-hook"
 	workServer   = "bullfinch-the-workspaces-server"
+
+	extensionWord = "wryneck-in-its-own-extension"
+
 	besideEntry  = ".claude-plugin"
 	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's

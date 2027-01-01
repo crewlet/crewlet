@@ -20,7 +20,7 @@ func Reference() string {
 		"not listed is refused, and so is a value of another type. `{}` is each value of an " +
 		"object keyed by a page's path, and `[]` each element of a list.\n\n")
 	b.WriteString("## Every key of " + Path + "\n\n")
-	b.WriteString(Form.Outline(map[string]string{
+	b.WriteString(Form().Outline(map[string]string{
 		"v":             fmt.Sprintf("required, always %d", Version),
 		"boards":        fmt.Sprintf("the artboards by page path, 1 to %d", MaxBoards),
 		"boards{}.x":    at,

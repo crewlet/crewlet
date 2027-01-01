@@ -154,6 +154,11 @@ type attachment struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
+	// opened says that what shut the gate was lifted, to a loop that waits at it
+	// ([attachment.waitOpen]). A loop that is anywhere else finds it at the next
+	// shut top, and looks at the gate once more for nothing.
+	opened wake
+
 	// fetching bounds every fetch this attachment makes, and abandon ends
 	// whichever one is outstanding. STOP ALONE CALLS IT, never Detach — see
 	// [attachment.stop] for why the two differ.
@@ -338,6 +343,42 @@ func (a *attachment) setPaused(v bool)   { a.paused.Store(v) }
 // starts a turn (#2874).
 func (a *attachment) blocked() bool {
 	return a.q.held(a.key) || a.detached.Load() || a.quiesced.Load() || a.paused.Load()
+}
+
+// wake is a signal of one place: raised while nobody waits, it is there for the
+// next wait. Its zero value is ready, as an attachment's own is.
+type wake struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (w *wake) raised() chan struct{} {
+	w.once.Do(func() { w.ch = make(chan struct{}, 1) })
+	return w.ch
+}
+
+func (w *wake) raise() {
+	select {
+	case w.raised() <- struct{}{}:
+	default:
+	}
+}
+
+// waitOpen waits at a shut gate until something that shut it is lifted, a poll at
+// most ([Queue.fetchWait]): the gate is looked at again either way, and the top
+// hands back what answers brought meanwhile ([attachment.atTop]). Waiting the
+// poll out would let the mail of a seat that has just started, or was just
+// resumed, lie for as long.
+func (a *attachment) waitOpen(ctx context.Context) error {
+	poll := time.NewTimer(a.q.fetchWait())
+	defer poll.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-a.opened.raised():
+	case <-poll.C:
+	}
+	return nil
 }
 
 // readGate is [attachment.blocked] read at a loop top, after the case's
@@ -608,6 +649,9 @@ func (q *Queue) ResumeTopic(_ context.Context, topic, group string, at queue.Att
 	delete(q.holds[key], reason)
 	if len(q.holds[key]) == 0 {
 		delete(q.holds, key)
+		for _, a := range q.attachments[key] {
+			a.opened.raise()
+		}
 	}
 	return nil
 }
@@ -959,7 +1003,7 @@ func (q *Queue) Subscribe(ctx context.Context, topic, group string, h queue.Hand
 				// Nothing is fetched while blocked, so nothing is held
 				// hostage — the pull model's quiet advantage over a
 				// pushed prefetch.
-				if sleep(ctx, a.q.fetchWait()) != nil {
+				if a.waitOpen(ctx) != nil {
 					return
 				}
 				continue
@@ -1734,6 +1778,7 @@ func (q *Queue) Unquiesce(_ context.Context, topic, group string) (bool, error) 
 	var was bool
 	for _, a := range q.lookup(topic, group) {
 		if a.quiesced.Swap(false) {
+			a.opened.raise()
 			was = true
 		}
 	}

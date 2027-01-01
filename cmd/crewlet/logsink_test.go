@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -54,6 +55,9 @@ func TestMain(m *testing.M) {
 	// A DIRECT BOX'S JOB runs under this binary as its supervisor, and a node's
 	// readiness starts one to see that it can.
 	jobsupervisor.DispatchIfSupervisor()
+	// AN EMAIL IS OPENED by this binary behind its walls, and a node whose company
+	// has email on starts one to see that it can.
+	mailserver.DispatchIfWorker()
 	// A MODULE'S PROGRAM is compiled by this binary as a node's worker, where a case packs one.
 	modulehost.DispatchIfWorker()
 	// THE CASES THAT RE-EXECUTE THIS BINARY: as the node they stop by a

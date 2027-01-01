@@ -17,11 +17,13 @@ type Judge func(ctx context.Context, rows *Reader) error
 // Judged is this writer with every record asked of may FIRST, inside the
 // snapshot the record is formed in and again on each fresh one, so no record is
 // decided on rows that no longer let its author make it. rows is the node's own
-// reader, which may is handed over that snapshot.
+// reader, which may is handed over that snapshot, AND IT HOLDS ALL THAT THE LOG DID as
+// the write was asked for ([statelog.Request.WholeLog]): an end of its author's that
+// these rows lack would be missed otherwise.
 //
-// For a write asked by another node, whose door admitted the caller on other
-// rows than these. A record the ledger already holds is answered without one:
-// it was judged when it was made.
+// For a write whose caller was admitted on other rows than these: at another
+// node's door, or at this one's before their request had come in whole. A record
+// the ledger already holds is answered without one: it was judged when it was made.
 func (w *Writer) Judged(rows *Reader, may Judge) *Writer {
 	next := *w
 	next.judge = func(ctx context.Context, tx *sql.Tx) error {
@@ -43,7 +45,7 @@ func (r *Reader) in(ctx context.Context, tx *sql.Tx) (*Reader, error) {
 	}
 	_, keyedTo := r.reachedOn()
 	at := func() statelog.Position { return prefix.Settled }
-	return &Reader{db: r.db, tx: tx, lag: r.lag, reached: at,
+	return &Reader{db: r.db, tx: tx, lag: r.lag, unread: r.unread, reached: at,
 		reachedOn: func() (statelog.Position, time.Time) { return at(), keyedTo }}, nil
 }
 

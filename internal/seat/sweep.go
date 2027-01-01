@@ -543,7 +543,14 @@ func (h *Host) claim(ctx context.Context, byHandle map[string]placement.Seat, ha
 		h.mu.Lock()
 		said := h.starting
 		h.starting = false
+		putOff, why := h.putOff, h.putOffFor
+		h.putOff, h.putOffFor = nil, nil
 		h.mu.Unlock()
+		if len(putOff) > 0 {
+			// ONE LINE A PASS, naming them all: one cause said once a seat reads as many.
+			log.WarnContext(ctx, "seat_acquire_put_off", "seats", putOff, "count", len(putOff),
+				"error", why, "retry_in_s", h.acquireBackoff.Seconds())
+		}
 		if said || len(claimed) > 0 {
 			h.renewNodePresence(ctx)
 		}
@@ -734,8 +741,17 @@ func (h *Host) tryClaim(ctx context.Context, seat placement.Seat) (took bool, re
 				"hint", "the seat's lease was lost while it was being taken, so a peer may "+
 					"hold it; this node gives it back")
 		default:
-			log.ErrorContext(ctx, "seat_acquire_hook_failed", "seat", handle, "epoch", lease.Epoch, "error", err)
+			putOff := errors.Is(err, ErrPutOff)
+			if !putOff {
+				log.ErrorContext(ctx, "seat_acquire_hook_failed", "seat", handle, "epoch", lease.Epoch, "error", err)
+			}
 			h.mu.Lock()
+			if putOff {
+				if len(h.putOff) == 0 {
+					h.putOffFor = err
+				}
+				h.putOff = append(h.putOff, handle)
+			}
 			h.standBackLocked(seat)
 			h.mu.Unlock()
 		}

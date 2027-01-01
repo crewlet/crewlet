@@ -4,20 +4,20 @@ import (
 	"net/http"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/queue"
 )
 
-// MaxBodyBytes bounds what an unverified caller can make this process buffer.
+// MaxBodyBytes bounds what an unverified caller can make this process buffer:
+// 4,718,016 bytes, about 4.5 MiB.
 //
 // The body is read BEFORE the signature can be checked, so without a bound
-// anyone who can reach the port picks the allocation size. 25 MiB is GitHub's
-// documented ceiling, the largest known of an app a module connects.
+// anyone who can reach the port picks the allocation size.
 //
-// It is NOT the transport's limit: the wire cost depends on the BYTES (the
-// event carries the re-marshaled body AND the signed bytes as base64, and
-// encoding/json escapes '<', '>' and '&' to six bytes: 7.3x for ampersands,
-// 2.3x for plain text), so no single divisor is right. An event that does not
-// fit is refused with queue.ErrTooLarge, which Receiver.accept turns into 413.
-const MaxBodyBytes = 25 << 20
+// IT IS WHAT THE INBOUND MAILBOX CAN TAKE: the event carries the body once, as
+// base64, which is four bytes for every three whatever they are, so a longer one
+// could never be queued. One whose headers leave it no room is refused with queue.ErrTooLarge,
+// which Receiver.accept turns into 413.
+const MaxBodyBytes = queue.MaxInboundBytes / 4 * 3
 
 // errBodyTooLarge is what a body over the cap surfaces as.
 var errBodyTooLarge = httpjson.ErrTooLarge

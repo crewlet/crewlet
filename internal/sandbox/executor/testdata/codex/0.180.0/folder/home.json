@@ -1,6 +1,6 @@
 {
  "release": "0.180.0",
- "how": "codexs: a path for each name Codex's program joins to its home, ~/.codex, for itself (read, codex-rs at rust-v0.180.0), among them all that a home held after runs with a sub-agent and with a plugin (measured). persons: what it only reads there, or leaves alone (read); of those a new home gave its next run the agents, the skills, AGENTS.md and the rules (measured).",
+ "how": "codexs: a path for each name Codex's program joins to its home, ~/.codex, for itself (read, codex-rs at rust-v0.180.0), among them all that a home held after runs with a sub-agent and with a plugin (measured); but not config.toml, which its commands and a person both write in. persons: what it only reads there, or leaves alone (read); of those a new home gave its next run the agents, the skills, AGENTS.md and the rules (measured).",
  "codexs": [
   ".codex-viewers/f",
   ".credentials.json",
@@ -20,7 +20,6 @@
   "cache/codex_apps_tools/f",
   "cloud-config-bundle-cache.json",
   "cloud-pins-0a.json",
-  "config.toml",
   "db-backups/f",
   "environments.toml",
   "external_agent_session_imports.json",
@@ -46,6 +45,7 @@
   "models_cache.json",
   "organization-message-dismissals.json",
   "packages/standalone/releases/0.180.0/bin/codex",
+  "plugins/.marketplace-plugin-source-staging/f",
   "plugins/cache/m/p/1/plugin.json",
   "plugins/data/p/f",
   "proxy/ca.pem",
@@ -80,6 +80,8 @@
   "hooks/format.sh",
   "notes/state_machine.md",
   "pets/cat.toml",
+  "plugins/mine/.codex-plugin/plugin.json",
+  "plugins/mine/skills/own/SKILL.md",
   "prompts/ship.md",
   "review.config.toml",
   "rules/default.rules",

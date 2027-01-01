@@ -11,16 +11,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/BurntSushi/toml"
-
 	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/tomltext"
 )
 
 // codexMCPStartupWait is how long Codex waits for a required MCP server to
 // finish its handshake before the run fails ([codexConfigTOML]): SIXTY
-// SECONDS, the wait OpenCode's script gives the same bridge
+// SECONDS, the least OpenCode's script gives the same bridge
 // ([openCodeMCPWait]), since the box and the bridge are the same. Codex's own
 // default is thirty (measured on 0.171.0: a 20-second handshake passed, a
 // 35-second one failed at 30 s, and a 50-second one passed under sixty),
@@ -28,9 +27,12 @@ import (
 // server that misses it fails the run before its first step.
 const codexMCPStartupWait = 60 * time.Second
 
+// codexInstructionsKey is the setting a run's standing instructions are: the
+// developer message after Codex's own prompt.
+const codexInstructionsKey = "developer_instructions"
+
 // codexConfigTOML is what a run adds to the home's configuration
-// ([codexConfigOver]): its standing instructions as `developer_instructions`
-// (the developer message after Codex's own prompt), and its MCP servers, every
+// ([codexConfigOver]): its standing instructions, and its MCP servers, every
 // value and key quoted ([tomlString]). NOTHING OF WHERE CODEX COMPACTS, which
 // it settles by its model ([Codex.readBoxPoint]).
 // THE ENGINE'S OWN TOOLS (sandbox.MCPServer.AlwaysLoaded) ARE REQUIRED: Codex
@@ -43,7 +45,7 @@ const codexMCPStartupWait = 60 * time.Second
 func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string {
 	var b strings.Builder
 	if system != "" {
-		fmt.Fprintf(&b, "developer_instructions = %s\n", tomlString(system))
+		fmt.Fprintf(&b, "%s = %s\n", codexInstructionsKey, tomlString(system))
 	}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		s := servers[name]
@@ -64,6 +66,9 @@ func codexConfigTOML(servers map[string]sandbox.MCPServer, system string) string
 		}
 		if secs := waitSeconds(s.CallTimeout); secs > 0 {
 			fmt.Fprintf(&b, "tool_timeout_sec = %d\n", secs)
+		}
+		if secs := waitSeconds(s.StartTimeout); secs > 0 && !s.AlwaysLoaded {
+			fmt.Fprintf(&b, "startup_timeout_sec = %d\n", secs)
 		}
 		if s.AlwaysLoaded {
 			fmt.Fprintf(&b, "required = true\nstartup_timeout_sec = %d\n", waitSeconds(codexMCPStartupWait))
@@ -109,6 +114,9 @@ func codexPosture(req sandbox.RunRequest) []string {
 		// (harnessMemory's Codex row); its old name is the script's to pin
 		// ([codexMemoryToolOff]).
 		`features.memories=false`,
+	}
+	if longestStart(req.MCPServers) > 0 {
+		set = append(set, `mcp_optional_startup_grace_ms=0`)
 	}
 	for _, name := range crewletServers(req.MCPServers) {
 		set = append(set, "mcp_servers."+name+".enabled=true", "mcp_servers."+name+".disabled_tools=[]")
@@ -233,7 +241,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	// THE HELPER IN EVERY BOX, and a run refused without one: every run waits
 	// on its sub-agents through it ([codexRun]), and the nested hook runs it
-	// ([codexNestedHookFlags]). The hook carries checkout handing alone, so a
+	// ([codexNestedHook]). The hook carries checkout handing alone, so a
 	// box that switches it off refuses nothing: the script starts Codex
 	// without it, saying so ([Paths.CodexHooksOffBy]). BEFORE THE HOLD, which may
 	// give a dead run's back by it ([homeSettings.settle]).
@@ -271,7 +279,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	handed, lost := codexGitHanded(policy, req, paths)
 	system := withCodexGitLost(ctx, req, lost, req.System)
 	logCodexGitReplaced(ctx, req, handed)
-	said, err := writeCodexStart(ctx, box, paths, guarded, req.Memory != nil && codexStartInstructions(req.Memory.Files))
+	said, err := writeCodexStart(ctx, box, paths, guarded)
 	if err != nil {
 		return "", err
 	}
@@ -280,7 +288,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
 	system = homesettings.Instructions(system)
-	served, err := runServers(ctx, box, paths, paths.CodexNoteHelper(), nil, false, req.MCPServers)
+	served, err := runServers(ctx, box, paths, serversTaken{helper: paths.CodexNoteHelper()}, req.MCPServers)
 	if err != nil {
 		return "", err
 	}
@@ -297,6 +305,16 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	}
 	if err = box.WriteFile(ctx, paths.CodexMemoryPin(), []byte(pinned)); err != nil {
 		return "", fmt.Errorf("executor: writing whether the run pins Codex's memory by its old name: %w", err)
+	}
+	if err = box.WriteFile(ctx, paths.CodexStartTrusted(), []byte(guarded.trusts)); err != nil {
+		return "", fmt.Errorf("executor: writing whether the run's Codex trusts the directory it starts in: %w", err)
+	}
+	plugins, err := codexPluginsConfig(paths, guarded.plugins)
+	if err == nil {
+		err = box.WriteFile(ctx, paths.CodexPlugins(), plugins)
+	}
+	if err != nil {
+		return "", fmt.Errorf("executor: writing which plugins the run's settings switch on: %w", err)
 	}
 	var fresh string
 	if f := req.FreshWiring; f != nil {
@@ -419,7 +437,7 @@ func codexSkillEntries(home string) []codexSkillEntry {
 	var config struct {
 		Skills *codexSkillsTable `toml:"skills"`
 	}
-	if decoded := toml.Unmarshal([]byte(home), &config) == nil; !decoded || config.Skills == nil {
+	if decoded := tomltext.Decode(home, &config) == nil; !decoded || config.Skills == nil {
 		return nil
 	}
 	if t := config.Skills; t.MaxContextTokens != nil && *t.MaxContextTokens == 0 ||
@@ -458,8 +476,7 @@ func codexSkillPathsSame(ctx context.Context, box sandbox.Sandbox, entries []cod
 	same := map[[2]int]bool{}
 	if b.Len() > 0 {
 		b.WriteString("exit 0\n")
-		// A FILE, since it has a line for each entry and each of the run's skills.
-		res, err := sourced(ctx, box, paths, b.String())
+		res, err := box.Exec(ctx, b.String(), sandbox.ExecOptions{})
 		if err == nil && res.ExitCode != 0 {
 			err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 		}
@@ -532,7 +549,7 @@ func codexServersOff(home string, servers map[string]sandbox.MCPServer) error {
 			Only     *[]string `toml:"enabled_tools"`
 		} `toml:"mcp_servers"`
 	}
-	if decoded := toml.Unmarshal([]byte(home), &config) == nil; !decoded {
+	if decoded := tomltext.Decode(home, &config) == nil; !decoded {
 		return nil
 	}
 	var said []string

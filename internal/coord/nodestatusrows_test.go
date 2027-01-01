@@ -119,6 +119,8 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	for range 4 * coord.MaxObjectBackends {
 		files.Unopened = append(files.Unopened, coord.UnopenedStore{At: math.MinInt, Why: long})
 	}
+	const key = "0123456789ab"
+	keys := &coord.KeysStatus{Newest: key, Store: key, Use: math.MaxInt, Shut: []string{long, key, key, key}}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
@@ -131,6 +133,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		Alarms:         alarms,
 		Mail:           mail,
 		Files:          files,
+		Keys:           keys,
 		HarnessReads:   reads,
 		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
@@ -204,6 +207,7 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"a mail address":      {len(read.Mail.Address), coord.MaxMailAddressBytes},
 		"an unopened store":   {len(read.Files.Unopened[0].Why), coord.MaxUnopenedWhyBytes},
 		"the unopened stores": {len(read.Files.Unopened), coord.MaxObjectBackends},
+		"the shut keys":       {len(read.Keys.Shut), 2},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])

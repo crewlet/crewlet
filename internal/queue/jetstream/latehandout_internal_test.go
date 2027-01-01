@@ -256,7 +256,7 @@ func TestEveryStandingPullHasOneOwnerAndOneEnd(t *testing.T) {
 	case <-time.After(loopEndsWithin): //fixedwait:liveness
 		t.Fatal("the handler was never called")
 	}
-	if _, err := q.DeleteSubscription(ctx, topic, group); err != nil {
+	if _, err := q.DeleteSubscription(ctx, topic, group, 0); err != nil {
 		t.Fatalf("DeleteSubscription: %v", err)
 	}
 	close(release)

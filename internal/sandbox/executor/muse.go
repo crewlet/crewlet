@@ -198,6 +198,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// WIRED INTO WHAT THIS RUN'S LAUNCH WROTE, and the file looked at again as
 	// Muse starts.
 	b.WriteString(launchedStands(paths.museSettings(), paths))
+	b.WriteString(saidShell)
 	b.WriteString(musePlugged(paths))
 	b.WriteString(museWiring(paths))
 	line(`ownhome`)
@@ -304,13 +305,17 @@ while IFS= read -r gx; do case "$gx" in ` + strings.Join(names, "|") + `) gk=1; 
 ` + dirUp + `gf=; gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
 while :; do [ ! -f "$gd/.mcp.json" ] || gf="$gf${gf:+, }$gd/.mcp.json"; case "$gr" in ''|"$gd") break ;; esac; [ "$gd" != / ] || break; dirup "$gd"; gd=$dru; done
 [ ! -f ` + settings + ` ] || gf="$gf${gf:+, }"` + settings + `
-gh=$(muse mcp list --user --json < /dev/null 2>&1 | grep -e mcp_configuration_fault -e ' failed (' | head -c 400)
+gh=$(muse mcp list --user --json < /dev/null 2>&1 | grep -e mcp_configuration_fault -e ' failed (' | ` + saidStart(museSaidMax) + `)
 printf 'crewlet: %s%s. The run was ended as it started.\n' "Muse Code started without Crewlet's MCP server, which the run's notes and tools go through: it leaves out every MCP server, saying nothing, where one entry under mcpServers in a file it reads them from is one it does not take (measured on 1.4.25: a type it does not know, a server with no command or url or with both, a field of the wrong kind, a variable it cannot expand in a url or env), or the file is no JSON object, or the home's settings hold mcp_servers beside it, and no setting of the run's undoes that. Fix or remove the entry in ${gf:-the files it reads (each .mcp.json from the root of the repository down to the start directory, and the settings of the home)}" "${gh:+; Muse says of the settings of the home: $gh}" >&2
 end "$harness"
 }
 `)
 	return b.String()
 }
+
+// museSaidMax is how much of a failure's own words a line of the run's quotes, from
+// their start ([saidShell]).
+const museSaidMax = 400
 
 // museRelease opens every Muse Code run's script, as [claudeRelease] opens
 // Claude Code's: `muse --version` read once as v (`Muse Code 1.4.25
@@ -780,7 +785,7 @@ func museSwitchedOff(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 	// ONE FOR A PLUGIN THAT IS GONE counts no more: it was another run's, over by now. One
 	// for the id every box's run may have, or this box's own, always does.
 	counts := func(plugin string) bool {
-		return museOwnID.MatchString(plugin) && (plugin == museNotesPlugin || plugin == paths.MuseOwnPlugin() || installed[plugin])
+		return museOwnID().MatchString(plugin) && (plugin == museNotesPlugin || plugin == paths.MuseOwnPlugin() || installed[plugin])
 	}
 	rejected := func(id string) (whys []string) {
 		for _, s := range settings {
@@ -869,7 +874,7 @@ func museInstalledOff(ctx context.Context, box sandbox.Sandbox, paths Paths) (ma
 	installed, off := map[string]bool{}, []string(nil)
 	for id, p := range store.Plugins {
 		installed[id] = true
-		if museOwnID.MatchString(id) && p.Enabled != nil && !*p.Enabled {
+		if museOwnID().MatchString(id) && p.Enabled != nil && !*p.Enabled {
 			off = append(off, fmt.Sprintf("%s sets plugins.%s.enabled to false (`muse plugins disable`)", file, id))
 		}
 	}
@@ -906,19 +911,20 @@ func musePutBack(paths Paths) string {
 // where Muse's own is 300 seconds. Both are settings-file fields alone: `-c`
 // refuses tool_timeout_sec.
 type museMCPServer struct {
-	Type           string            `json:"type,omitempty"`
-	URL            string            `json:"url,omitempty"`
-	Headers        map[string]string `json:"headers,omitempty"`
-	Command        string            `json:"command,omitempty"`
-	Args           []string          `json:"args,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
-	Required       bool              `json:"required"`
-	ToolTimeoutSec int64             `json:"tool_timeout_sec,omitempty"`
+	Type              string            `json:"type,omitempty"`
+	URL               string            `json:"url,omitempty"`
+	Headers           map[string]string `json:"headers,omitempty"`
+	Command           string            `json:"command,omitempty"`
+	Args              []string          `json:"args,omitempty"`
+	Env               map[string]string `json:"env,omitempty"`
+	Required          bool              `json:"required"`
+	ToolTimeoutSec    int64             `json:"tool_timeout_sec,omitempty"`
+	StartupTimeoutSec int               `json:"startup_timeout_sec,omitempty"`
 }
 
 // museMCP is s in Muse's own vocabulary ([museMCPServer]).
 func museMCP(s sandbox.MCPServer) museMCPServer {
-	out := museMCPServer{Required: s.AlwaysLoaded}
+	out := museMCPServer{Required: s.AlwaysLoaded, StartupTimeoutSec: waitSeconds(s.StartTimeout)}
 	if s.Transport == sandbox.TransportHTTP {
 		out.URL, out.Headers = s.URL, s.Headers
 	} else {
@@ -1018,7 +1024,8 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if noHelper != nil {
 		return "", noHelper
 	}
-	served, err := runServers(ctx, box, paths, paths.MuseNoteHelper(), noHelper, true, req.MCPServers)
+	served, err := runServers(ctx, box, paths,
+		serversTaken{helper: paths.MuseNoteHelper(), noHelper: noHelper, ahead: true}, req.MCPServers)
 	if err != nil {
 		return "", err
 	}
@@ -1223,8 +1230,8 @@ func museWiring(paths Paths) string {
 	line(`  [ -f "$f" ] || continue`)
 	line(`  n=${f##*/}; n=${n%%.json}`)
 	line(`  printf '%%s\n' "$n" >> %s; mj=$(cat "$f")`, added)
-	line(`  musealone mcp add-json "$n" "$mj" --user > /dev/null 2> %s && grep -qF "\"$n\"" %s || { echo "crewlet: the MCP server $n could not be added to the run's settings, so the run does not start: $(head -c 400 %s 2> /dev/null)" >&2; exit 1; }`,
-		errs, wired, errs)
+	line(`  musealone mcp add-json "$n" "$mj" --user > /dev/null 2> %s && grep -qF "\"$n\"" %s || { echo "crewlet: the MCP server $n could not be added to the run's settings, so the run does not start: $([ ! -f %s ] || %s < %s)" >&2; exit 1; }`,
+		errs, wired, errs, saidStart(museSaidMax), errs)
 	line(`done`)
 	line(`[ ! -f %s ] || { ( umask 077; cat < %s > %s ) && rm -f %s; } || exit 1`, wired, wired, q(paths.LaunchedSettings()), q(paths.LaunchedSettings()+heldNone))
 	line(`musealoneover; rm -f %s`, errs)

@@ -227,6 +227,27 @@ func gapsOwn(storeDir string, logOf func(group string) string) (blocks int, byte
 	return blocks, bytes, err
 }
 
+// StreamsBeside is the streams of which a member keeps files beside its server's own, whatever for: of whole copies, and of those that it
+// took anew. BY THE DIRECTORIES ALONE, so none is missing where what was noted of them can't be read.
+func StreamsBeside(storeDir string) ([]string, error) {
+	kept, err := os.ReadDir(filepath.Join(storeDir, lastwhole.Dir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("shortcopy: read which streams are kept beside the server's own: %w", err)
+	}
+	dirs, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
+	var streams []string
+	for _, set := range kept {
+		if set.IsDir() {
+			streams = append(streams, set.Name())
+		}
+	}
+	for _, dir := range dirs {
+		streams = append(streams, filepath.Base(filepath.Dir(dir)))
+	}
+	slices.Sort(streams)
+	return slices.Compact(streams), err
+}
+
 // KeptBeside is how much of the volume the files take, before the member's server starts, that it keeps of whole copies and
 // the server doesn't have too, what was set aside of them included. They give way as the volume fills ([Watch.LeaveFree]).
 func KeptBeside(storeDir string) (bytes int64, err error) {
@@ -372,18 +393,13 @@ func (w *Watch) marksLast() {
 }
 
 // parting is two copies of a stream that differed at a look, this member's and another's, until both are counted behind one entry: since
-// when, the other member's run, which of the two held fewer, and how often they differed there too.
+// when, the other member's run, which of the two held fewer, and the entry behind which a mailbox's differed too.
 type parting struct {
 	at     time.Time
 	server string
 	fewer  []peerID
-	apart  int
+	behind place
 }
-
-// readsApart is how often in a row, a quarter of a second apart, two copies of a mailbox differ as by what was just read before one of
-// them lacks letters ([streamCopy.readApart]). Measured on whole copies at 33 letters a second: at 19 of 289 such counts, by one letter
-// or two. A LOST FIRST BLOCK LOOKS THE SAME, and it stays, so the third count finds it.
-const readsApart = 3
 
 // parts notes that p's copy and this member's differ, and that member holds fewer. THAT SAYS NOTHING YET while the stream is written or
 // read, since one member drops a message a moment before the other does: measured on whole copies at 33 letters a second, one look
@@ -418,21 +434,23 @@ func (r *record) strays(p pair, short bool, now time.Time) {
 	delete(r.parted, p)
 }
 
-// levels ends it where the two were counted behind one entry: they are alike, or one lacks something, which is known at once unless it
-// may have been read ([readsApart]). WHAT ONE LOOK SAID OF ANY STREAM BUT A MAILBOX goes with it, which says short at once where a
-// mailbox's has to stand ([record.fullest]). NOT WHERE THIS MEMBER'S OWN LACKS SOMETHING TOO: one that is alike is as short as that.
-func (r *record) levels(p pair, alike, read bool, now time.Time) {
+// levels ends it where the two were counted behind one entry, at: they are alike, or one lacks something. A MAILBOX'S ONLY ONCE THEY DIFFER
+// BEHIND ANOTHER ENTRY TOO: a member that catches up leaves out a letter that it knows to be read before the log says so (processCatchupMsg
+// of nats-server 2.15.4), and what this ends in is done for good. While nothing moves none is lost by waiting.
+//
+// WHAT ONE LOOK SAID OF ANY STREAM BUT A MAILBOX goes with it, which says short at once where a mailbox's has to stand ([record.fullest]).
+// NOT WHERE THIS MEMBER'S OWN LACKS SOMETHING TOO: one that is alike is as short as that.
+func (r *record) levels(p pair, alike bool, at place, now time.Time) {
 	d, open := r.parted[p]
-	d.apart++
-	short := !alike && (!read || d.apart == readsApart)
 	switch {
 	case !open:
 		return
-	case d.server != r.said[p.member].server, short:
-		r.strays(p, short, now)
-		return
-	case !alike:
+	case !alike && r.own[p.stream].dropsOnAcks && d.server == r.said[p.member].server && (d.behind == place{} || d.behind == at):
+		d.behind = at
 		r.parted[p] = d
+		return
+	case d.server != r.said[p.member].server, !alike:
+		r.strays(p, !alike, now)
 		return
 	}
 	delete(r.parted, p)

@@ -72,7 +72,7 @@ schedules:
 |-------|---------|---------|
 | `name` | — (required) | Identifier, unique within the role/unit. Renaming lets a same-minute fire re-run once and **starts the schedule's conversation afresh** ([Each fire continues the last fire's session](#each-fire-continues-the-last-fires-session)). At most 400 bytes as the conversation key spells it, escaped as a URL path segment (a space, slash and most punctuation take three bytes, a non-ASCII letter six or more). It also **labels** each fire (`swe was assigned scheduled work morning-smoke`), so every fire of one schedule reads alike; the run id stays in the event's detail. |
 | `cron` | — (required) | 5-field cron expression, evaluated in `timezone`. |
-| `task` | — (required) | The task prompt handed to the runner agent. |
+| `task` | — (required) | The task prompt handed to the runner agent, at most 32 KiB. |
 | `timezone` | the company's [`timezone`](#which-clock-a-schedule-fires-on) | IANA timezone the cron is evaluated in. |
 | `target` | `each` | **Unit schedules only**; ignored for role schedules. Who runs it ([Delivery](#delivery-who-runs-it)). [Human seats](humans-in-the-org.md) never run schedules: `each` fans out to direct agent roles only, an enabled `lead` schedule under a (possibly inherited) human lead is a config error, and human seats cannot define role schedules. |
 | `enabled` | `true` | `false` keeps the schedule in config but never fires it. An enabled schedule nothing can run (`each` on a unit with no direct agent member, `lead` under a person, a schedule on a human seat, a member made a person's seat included) is refused in the company document. A `lead` schedule on a unit nothing leads is admitted and skipped, and the scheduler logs `schedule_no_runners` whenever it is due. |
@@ -80,13 +80,13 @@ schedules:
 | `catchup` | `true` | Whether to fire a recent missed tick once a node runs the schedules again. |
 
 Config load (and so `crewlet validate`) checks each schedule's shape: a
-non-empty `name` and `task`, a `name` of at most 400 bytes once escaped, a `cron`
-with exactly five fields, a `timezone` that loads and is not `Local` or
-`localtime`, a non-negative `timeout_seconds`, a `target` of `each` or `lead`,
-and names unique within the owning role or unit. A written document is also held
-to the cron **grammar**, the parser the scheduler uses, so five fields with an
-invalid value (`61 * * * *`, `0 9 * * MON-FRY`) is refused at that schedule's
-`cron`, naming the field and value. The grammar is an
+non-empty `name` and `task`, a `name` of at most 400 bytes once escaped, a
+`task` of at most 32 KiB, a `cron` with exactly five fields, a `timezone` that
+loads and is not `Local` or `localtime`, a non-negative `timeout_seconds`, a
+`target` of `each` or `lead`, and names unique within the owning role or unit. A
+written document is also held to the cron **grammar**, the parser the scheduler
+uses, so five fields with an invalid value (`61 * * * *`, `0 9 * * MON-FRY`) is
+refused at that schedule's `cron`, naming the field and value. The grammar is an
 [admission rule](configuration.md#what-a-stored-revision-is-held-to): a revision
 being applied that carries one (a newer peer's) still applies, its node logs
 `org_admission_warning`, and that schedule is skipped on every tick with
@@ -299,7 +299,7 @@ takes the duty over begins there. Of the fires since:
 An hourly schedule nobody ran from 08:30 to 12:10 fires for 12:00, and its history
 shows 09:00, 10:00 and 11:00 as skipped.
 
-`catchup_max_seconds` is also how late **any** fire goes out: one that
+`catchup_max_seconds` is also how late **any** fire is sent: one that
 [had to wait](#fires-that-wait-to-be-sent) longer is recorded as missed.
 
 **A fire is missed only by a runner that holds no claim on its minute** in the `fires`
@@ -422,13 +422,14 @@ sessions that much longer, within each seat's byte budget
 **What it costs.** A continued fire sends the schedule's whole session context
 before its brief, and every request of its run carries it again (mostly from the
 prompt cache, all counted against the seat's windows). Harness compaction bounds
-it: Claude Code compacts at its model's window less its own headroom, OpenCode
-near its model's window. So *n* Claude Code requests on a 1 000 000-token model
-are charged up to about *n* × 967 000 input tokens before output, where a fresh
-fire begins at its harness's prompt and brief: an hourly check at that point
-making ten requests is charged about 9.7 million input tokens a fire, some 232
-million a day. The first launch is held to that context, as any continued launch
-is, and waits for a window with room for it
+it: Claude Code compacts a little short of
+[the window it goes by](code-sandbox.md#what-a-continued-launch-costs), OpenCode
+near its model's. So *n* Claude Code requests on a 1 000 000-token model are
+charged up to about *n* × 967 000 input tokens before output, or *n* × 367 000 on
+its smaller window, where a fresh fire begins at its harness's prompt and brief:
+an hourly check making ten requests at 367 000 is charged about 3.7 million input
+tokens a fire, some 88 million a day. The first launch is held to that context, as
+any continued launch is, and waits for a window with room for it
 ([Budgets and Spend](../guides/budgets-and-spend.md#budget-windows)). There is
 **no per-schedule switch**: the seat's and company's ceilings and that floor
 bound the spend, and `turn_engine.conversation_session.enabled: false` starts
@@ -465,11 +466,8 @@ doing, as a failing or timed-out run never blocks its next tick
 
 A due fire that cannot be sent yet waits on the node that found it, and every
 later tick tries it again, as its schedule then stands in the organization. It
-waits for one of three things:
+waits for one of two things:
 
-- **Its runner seat's mailbox** (inbox and priority lane). A fire is claimed only
-  once that is confirmed, because the claim is spent when written and a seat's
-  inbox drops what is published while no mailbox covers it.
 - **The coordination store**, when a claim gets no answer. That claim may have
   landed all the same, so its record names it: asked again, the node that made it
   finds its own claim and sends the fire.
@@ -478,18 +476,20 @@ waits for one of three things:
   once, and one trace. The history says `fired` once a publish is answered.
 
 One tick waits at most ten seconds in all for its schedules' fires, and ten more
-for the seats' follow-ups, then leaves the rest waiting. It asks each seat's
-mailbox once, and takes the seats whose fires had to wait after the others, so a
-seat whose check hangs holds the others up for that one tick only.
+for the seats' follow-ups, then leaves the rest waiting. It takes the seats whose
+fires had to wait after the others, so a seat whose claim or publish hangs holds
+the others up for that one tick only.
 
 Fires of one schedule that waited reach the seat together and run once, as above.
 A fire waits at most `catchup_max_seconds` (two hours by default; never less than
 a [handover](#missed-tick-catchup)). Older, it is recorded `skipped_catchup` under
 its runner once the store can record it, so a fire missed in an outage is sent or
-shown as missed. The same bound holds for a schedule with `catchup: false`, which
-switches off the run after a gap, not the wait: its fire can go out up to two hours
-late. A skipped fire whose publish got no answer may have run all the same, so its
-row keeps the trace of that turn (`trace_id`).
+shown as missed. The bound ends once the fire is sent: it then waits in the seat's
+inbox for as long as nobody reads it, as while no node runs the seat, and its turn
+runs however late that is. The same bound holds for a schedule with `catchup: false`,
+which switches off the run after a gap, not the wait: its fire can go out up to two
+hours late. A skipped fire whose publish got no answer may have run all the same, so
+its row keeps the trace of that turn (`trace_id`).
 
 The wait is in one node's memory, and the mark stays before the oldest fire that
 waits. So the node that takes the duty over or starts next finds every one of them,
@@ -686,16 +686,15 @@ outlives the node and the turn that set it
   follow-ups due across every seat and sends each through the dispatcher a
   schedule's fire takes: claimed in the `fires` slot (scope `followup`, the
   follow-up's id as its scope id and name, the fire's minute as its label,
-  `once` for a one-shot), held while the seat's
-  [mailbox](#fires-that-wait-to-be-sent) is unconfirmed, and run under
-  the default [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
+  `once` for a one-shot), and run under the default
+  [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
   ends a fire, recorded on the log: a one-shot is done, a recurrence moves to its
   next fire. Until then it stays due: while its seat is
   [paused](#a-paused-seats-fires-are-skipped) or the company is on hold (no claim
-  is spent), after a failed publish, or when the node that claimed it was lost
-  before sending, and the next tick sends it again. Every send of one fire carries
-  one event id, derived from its fire's key, so the seat runs its turn once
-  however often it was sent. A recurrence missed for days, by a pause or a loop
+  is spent), after [a claim or a publish without an answer](#fires-that-wait-to-be-sent),
+  or when the node that claimed it was lost before sending, and the next tick sends it
+  again. Every send of one fire carries one event id, derived from its fire's key, so
+  the seat runs its turn once however often it was sent. A recurrence missed for days, by a pause or a loop
   that was down, fires its latest tick once. A seat's fires show in the history
   like a schedule's, scope `followup`.
 - **Bounded.** At most ten pending per seat; nothing more than 90 days out (later

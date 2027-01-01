@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -25,18 +26,18 @@ import (
 	"github.com/crewlet/crewlet/internal/tracing"
 )
 
-// A device sign-in signs a harness in from the Models page with no terminal
-// on the node: the node taking the request runs the harness's device-code
-// login ([harness.DeviceLogin]), relays its address and code through a
-// coordination record ([coord.DeviceSignIn]), and the person approves in their
-// browser; nothing is pasted back. One session runs per entry fleet-wide
-// ([ErrSignInInProgress]). On approval the login is sealed as the entry's
-// bundle ([secrets.SourceModels]) and the revision re-activated so every node
-// restores it, the newest login winning; a failed re-activation is said on the
-// record and the next apply carries it. A cancel reaches the running node
-// through the record; a stopping node fails its sessions, and every node's
-// sweep fails a session whose node is gone and removes a lapsed record. An
-// apply that removes the model ends its sessions and deletes their records.
+// A device sign-in signs a harness in from the Models page with no terminal on the
+// node: the node taking the request runs the harness's device-code login
+// ([harness.DeviceLogin]), relays its address and code through a coordination record
+// ([coord.DeviceSignIn]), and the person approves in their browser; nothing is pasted
+// back. One session runs per entry fleet-wide ([ErrSignInInProgress]). On approval the
+// login is sealed as the entry's bundle ([secrets.SourceModels]) and the revision
+// re-activated so every node restores it, the newest login winning; a failed
+// re-activation is said on the record and the next apply carries it. One whose asker's
+// session had ended by then is not kept ([Engine.CredentialStands]). A cancel reaches the
+// running node through the record; a stopping node fails its sessions, and every node's
+// sweep fails a session whose node is gone and removes a lapsed record. An apply that
+// removes the model ends its sessions and deletes their records.
 
 // deviceCodeWait is how long a start waits for the harness's address and code
 // before answering the sign-in unavailable: past a harness's cold start and its
@@ -111,12 +112,16 @@ type deviceSignIns struct {
 	stopping bool
 
 	// login is harness.DeviceLogin outside a test.
-	login func(ctx context.Context, p *harness.Provider, stamp harness.Stamper, out func(harness.DeviceCode)) error
+	login deviceLogin
 
 	// approveBudget and finalBudget are [deviceApproveBudget] and
 	// [deviceFinalWriteBudget] outside a test.
 	approveBudget, finalBudget time.Duration
 }
+
+// deviceLogin is [harness.DeviceLogin].
+type deviceLogin func(ctx context.Context, p *harness.Provider, stamp harness.Stamper, out func(harness.DeviceCode),
+	keep func(context.Context) error) error
 
 // deviceSession is one session this node runs: reserved under the entry's key
 // before its record is claimed, so neither a second start on this node nor
@@ -234,6 +239,7 @@ func (e *Engine) StartDeviceSignIn(ctx context.Context, key string, by iam.Actor
 	codes := make(chan coded, 1)
 	ended := make(chan coord.DeviceSignIn, 1)
 	sessionCtx, cancel := session.ctx, session.cancel
+	through := auth.BegunThrough(ctx, by)
 	go func() {
 		defer cancel(nil)
 		// STAMPED ON THE FLEET'S TIME, under the session's own context: a
@@ -265,6 +271,12 @@ func (e *Engine) StartDeviceSignIn(ctx context.Context, key string, by iam.Actor
 			case codes <- coded{record: pending, err: werr}:
 			default:
 			}
+		}, func(ctx context.Context) error {
+			//nolint:govet // shadow: scoped to this block; see .golangci.yml
+			if err := e.awaitStarter(ctx, through); err != nil {
+				return fmt.Errorf("%w; start it again", err)
+			}
+			return nil
 		})
 		final := e.endDeviceSignIn(sessionCtx, key, stored.ID, agent, by, loginErr)
 		e.unreserveDeviceSession(session.deviceSession, true)
@@ -323,8 +335,7 @@ type reservedSession struct {
 // [SignInInProgressError] where this node already runs one for the entry. The
 // session counts in the node's wait from here, so a stop that begins after
 // this waits for it.
-func (e *Engine) reserveDeviceSession(record coord.DeviceSignIn) (reservedSession,
-	func(context.Context, *harness.Provider, harness.Stamper, func(harness.DeviceCode)) error, error) {
+func (e *Engine) reserveDeviceSession(record coord.DeviceSignIn) (reservedSession, deviceLogin, error) {
 
 	d := &e.signIns
 	d.mu.Lock()
@@ -783,14 +794,12 @@ func (e *Engine) sweepDeviceSignIns(ctx context.Context) {
 // clearRemovedDeviceSignIns ends this node's device sign-ins for every model the
 // next revision removed, each deleting its own record, and deletes every such
 // record whose session is over, as [Engine.clearRemovedModelChecks] does.
-func (e *Engine) clearRemovedDeviceSignIns(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedDeviceSignIns(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Config == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "device_sign_ins_not_swept", "reason", err.Error(),
-			"detail", "a removed model's sign-in is ended by the company the fleet is pointed "+
-				"at; this one is not it yet")
+	if !pass.current(ctx) {
 		return
 	}
 	d := &e.signIns
@@ -803,12 +812,18 @@ func (e *Engine) clearRemovedDeviceSignIns(ctx context.Context, next *Company) {
 	d.mu.Unlock()
 	fleet := e.backends.Fleet
 	all, err := fleet.ListDeviceSignIns(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "device_sign_ins_not_swept", "error", err,
 			"detail", "a removed model's sign-in record stays until it lapses")
 		return
 	}
 	live, err := e.liveNodeSet(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "device_sign_ins_not_swept", "error", err,
 			"detail", "the live nodes could not be listed; each node ends its own sessions")
@@ -818,7 +833,9 @@ func (e *Engine) clearRemovedDeviceSignIns(ctx context.Context, next *Company) {
 		if declaresModel(next.Config, s.Entry) || !e.sessionOver(s, live) {
 			continue
 		}
-		if _, err := fleet.DeleteDeviceSignIn(ctx, s.Entry, s.Version); err != nil {
+		if _, err := fleet.DeleteDeviceSignIn(ctx, s.Entry, s.Version); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "device_sign_in_not_cleared", "provider", s.Entry, "error", err)
 		}
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -107,6 +108,8 @@ type grantKind interface {
 	// made and the engine refused is left unrevoked ("" to revoke it).
 	revokesReplaced() bool
 	keepFresh(ctx context.Context, e *Engine, name string, g sealedGrant) string
+	// vendor is whom a person signed in at, for a sentence about ending it.
+	vendor(e *Engine, name string) signInVendor
 }
 
 // kindOfKey is the kind and name a key ([grantKind.key]) names.
@@ -214,7 +217,7 @@ func signInAAD(f coord.GrantFamily, id uuid.UUID) string {
 func (e *Engine) oauthSigner() (*runtoken.Signer, error) {
 	e.oauth.signerOnce.Do(func() {
 		e.oauth.signer, e.oauth.signerErr = runtoken.New(runtoken.Options{
-			Domain: oauthDomain, Material: e.keys.Tokens(), Clock: e.FleetTime()})
+			Domain: oauthDomain, Material: e.keys.SignIns(), Clock: e.FleetTime()})
 	})
 	return e.oauth.signer, e.oauth.signerErr
 }
@@ -285,7 +288,7 @@ func (e *Engine) startSignIn(ctx context.Context, st signInStart, by iam.Actor) 
 	record := coord.OAuthSignIn{
 		ID: uuid.New(), Name: st.name, Status: coord.OAuthSignInPending,
 		StartedAt: started, ExpiresAt: started.Deadline(SignInTTL),
-		By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID,
+		By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID, Credential: auth.BegunThrough(ctx, by),
 	}
 	sealed, err := json.Marshal(signInSealed{Verifier: key.Verifier, Client: st.client,
 		Endpoints: *st.ep, Scopes: st.scopes, Redirect: st.redirect})
@@ -557,10 +560,23 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	if fixed {
 		grant.Access, grant.AccessEnds, ends = tokens.Access, tokens.Expiry, tokens.Expiry
 	}
+	// ASKED AGAIN NOW THAT THERE IS SOMETHING TO KEEP: the vendor answered in its own time.
+	if err = e.awaitLanded(ctx, session.Credential); err != nil {
+		return fail(err.Error()+e.dropFresh(ctx, kind, name, client, grant), again)
+	}
 	by := iam.Actor{Name: session.By, Kind: session.ByKind, OperatorID: session.OperatorID}
-	if err := e.sealGrant(ctx, estate, kind, name, grant, by); err != nil {
+	replaced, err := e.sealGrant(ctx, estate, kind, name, grant, by, nil)
+	if err != nil {
 		// NOT KEPT: nobody could end it otherwise.
 		return fail("the grant could not be kept: "+err.Error()+e.dropFresh(ctx, kind, name, client, grant), again)
+	}
+	if replaced != "" && kind.revokesReplaced() {
+		// LAST, HOWEVER THE REST ENDS, since the vendor takes its time: a renewal finds nobody
+		// signed in while the record names another grant than the one that is sealed, and where
+		// it can't be written nobody but this could end the one that was.
+		defer e.revokeHeld(ctx, kind, name, replaced, func(c grantClient) (oauth.Client, error) {
+			return kind.client(e, name, c)
+		})
 	}
 	record := coord.OAuthGrant{
 		Name: name, Grant: grant.Grant, Client: string(sealed.Client.Kind), ClientID: sealed.Client.ID,
@@ -584,14 +600,19 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 // dropFresh disposes of the grant an exchange made and the engine did not
 // keep: revoked at the vendor where the kind allows it
 // ([grantKind.keepFresh]), else held nowhere, answering what a person reads
-// about it ("" once revoked).
+// about it: "" ONCE REVOKED ALONE, since nobody here can end it afterwards.
 func (e *Engine) dropFresh(ctx context.Context, kind grantKind, name string, client oauth.Client, g sealedGrant) string {
 	if kept := kind.keepFresh(ctx, e, name, g); kept != "" {
 		return "; " + kept
 	}
-	token, hint := g.token()
-	_, _ = oauth.Revoke(ctx, &g.Endpoints, client, token, hint)
-	return ""
+	out, by := e.revoke(ctx, kind, name, client, g), kind.vendor(e, name)
+	switch out.Revocation {
+	case RevokedAtVendor:
+		return ""
+	case RevokeFailed:
+		return "; nothing was kept, and " + by.Name + " did not revoke the access (" + out.Said + "). " + by.byHand()
+	}
+	return "; nothing was kept, and the access may still stand at " + by.Name + ". " + by.byHand()
 }
 
 // openState verifies a state's signature and expiry and reads its fields.
@@ -613,6 +634,10 @@ func openState(signer *runtoken.Signer, state string) (grantKind, string, uuid.U
 
 // spendSignIn moves the pending sign-in id on to completing at the version it
 // read: the one way a state is spent, on any node.
+//
+// ONLY WHILE THE SESSION IT WAS STARTED IN STANDS, which nobody shows here: the page is
+// public, and the state is all that a browser brings. Asked before the state is spent, so
+// that one which this node can't tell now is approved again.
 func (e *Engine) spendSignIn(ctx context.Context, fam coord.GrantFamily, name string, id uuid.UUID) (coord.OAuthSignIn, error) {
 	held, found, err := e.backends.Fleet.OAuthSignIn(ctx, fam, name)
 	switch {
@@ -623,6 +648,16 @@ func (e *Engine) spendSignIn(ctx context.Context, fam coord.GrantFamily, name st
 	case !found || held.ID != id || held.Status != coord.OAuthSignInPending ||
 		held.ExpiresAt.Passed(e.FleetTime()):
 		return coord.OAuthSignIn{}, refusedState
+	}
+	switch err = e.starterStands(ctx, held.Credential); {
+	case errors.Is(err, errStarterUnknown):
+		log.WarnContext(ctx, fam.Owner+"_sign_in_starter_unknown", "grant", name, "sign_in", id.String(), "error", err)
+		return coord.OAuthSignIn{}, &SignInRefusal{Status: http.StatusServiceUnavailable,
+			Reason: errStarterUnknown.Error(), Remedy: "Go back and approve it again in a moment"}
+	case err != nil:
+		over := &SignInRefusal{Status: http.StatusForbidden, Reason: err.Error(), Remedy: "Start it again in Crewlet"}
+		e.endSignIn(ctx, fam, held, coord.OAuthSignInFailed, over.Reason)
+		return coord.OAuthSignIn{}, over
 	}
 	held.Status = coord.OAuthSignInCompleting
 	spent, ok, err := e.backends.Fleet.UpdateOAuthSignIn(ctx, fam, held)
@@ -645,42 +680,56 @@ func (e *Engine) endSignIn(ctx context.Context, fam coord.GrantFamily, s coord.O
 	}
 }
 
-// sealGrant seals grant as name's, writing over any grant it replaces at the
-// version read, and revoking the replaced one's refresh token at its vendor
-// only where the kind says so ([grantKind.revokesReplaced]).
+// errGrantEnded is a renewal of a grant that is its name's no more.
+var errGrantEnded = errors.New("somebody signed in again, or out, while it was renewed")
+
+// sealGrant seals grant as name's, over what stands where over admits that, nil for whatever
+// it is, and answers what it replaced, "" for none.
+//
+// A WRITE THAT NOBODY ANSWERED MAY HAVE BEEN MADE, so what stands is looked at again, and it is
+// tried anew where that isn't it. Taken for one that failed, the sealed grant would be revoked at
+// its vendor, and the one before it left there with nobody to end it.
 func (e *Engine) sealGrant(ctx context.Context, estate *fleetsecrets.Estate, kind grantKind, name string,
-	grant sealedGrant, by iam.Actor) error {
+	grant sealedGrant, by iam.Actor, over func(stands sealedGrant) error) (replaced string, err error) {
 
 	value, err := json.Marshal(grant)
 	if err != nil {
-		return fmt.Errorf("encode the grant: %w", err)
+		return "", fmt.Errorf("encode the grant: %w", err)
 	}
 	author := secrets.Author{Name: by.Name, Kind: string(by.Kind), OperatorID: by.OperatorID}
 	row := grantRow(kind.family(), name)
+	last := errors.New("the grant kept changing")
 	for range maxRetryRounds {
 		held, found, err := estate.Held(ctx, row)
 		if err != nil {
-			return err
+			last = err
+			continue
 		}
+		if held.Value == string(value) {
+			return replaced, nil
+		}
+		if over != nil {
+			var stands sealedGrant
+			_ = json.Unmarshal([]byte(held.Value), &stands)
+			if err = over(stands); err != nil {
+				return "", err
+			}
+		}
+		replaced = held.Value
 		var wrote bool
 		if found {
-			if kind.revokesReplaced() {
-				e.revokeHeld(ctx, kind, name, held.Value, func(c grantClient) (oauth.Client, error) {
-					return kind.client(e, name, c)
-				})
-			}
 			wrote, err = estate.Swap(ctx, row, string(value), held.Version, author, kind.source(), e.now())
 		} else {
 			wrote, err = estate.Create(ctx, row, string(value), author, kind.source(), e.now())
 		}
-		if err != nil {
-			return err
-		}
 		if wrote {
-			return nil
+			return replaced, nil
+		}
+		if err != nil {
+			last = err
 		}
 	}
-	return errors.New("the grant kept changing")
+	return "", last
 }
 
 // putGrant records g as its name's grant, over whatever it had.
@@ -843,17 +892,28 @@ func (e *Engine) giveUp(ctx context.Context, kind grantKind, name string,
 	if sealedFound {
 		var grant sealedGrant
 		_ = json.Unmarshal([]byte(held.Value), &grant)
-		if kept := keep(grant); kept != nil {
+		kept, revoked := keep(grant), ""
+		if kept != nil {
 			out = *kept
-		} else {
-			out = e.revokeHeld(ctx, kind, name, held.Value, client)
 		}
+		// revoke has the vendor end what stands, and what a renewal moves that on to while it
+		// is asked: renewing retires the token before, which may end nothing any more.
+		revoke := func(stands string) {
+			if kept == nil && stands != revoked {
+				out, revoked = e.revokeHeld(ctx, kind, name, stands, client), stands
+			}
+		}
+		revoke(held.Value)
 		if err = deleteEnded(grant.Grant, func() (uuid.UUID, uint64, bool, error) {
 			again, found, unread := estate.Held(ctx, row)
 			var now sealedGrant
 			_ = json.Unmarshal([]byte(again.Value), &now)
+			held = again
 			return now.Grant, again.Version, found, unread
-		}, func(version uint64) (bool, error) { return estate.DeleteAt(ctx, row, version) }); err != nil {
+		}, func(version uint64) (bool, error) {
+			revoke(held.Value)
+			return estate.DeleteAt(ctx, row, version)
+		}); err != nil {
 			return GrantSignOut{}, false, fmt.Errorf("engine: delete the grant: %w", err)
 		}
 	}
@@ -890,15 +950,22 @@ func (e *Engine) revokeHeld(ctx context.Context, kind grantKind, name, value str
 
 	var grant sealedGrant
 	err := json.Unmarshal([]byte(value), &grant)
-	token, hint := grant.token()
-	if err != nil || token == "" {
+	if token, _ := grant.token(); err != nil || token == "" {
 		return GrantSignOut{Revocation: RevokeFailed, Said: "the kept grant could not be read"}
 	}
 	client := oauth.Client{Kind: grant.Client.Kind, ID: grant.Client.ID, Secret: grant.Client.Secret}
 	if c, unresolved := resolve(grant.Client); unresolved == nil {
 		client = c
 	}
-	revoked, err := oauth.Revoke(ctx, &grant.Endpoints, client, token, hint)
+	return e.revoke(ctx, kind, name, client, grant)
+}
+
+// revoke has its vendor revoke g by the token in it, and says what came of it. IN TIME OF ITS
+// OWN, which [oauth] bounds: what comes to it last may have none left, and nobody else could
+// end the grant afterwards.
+func (e *Engine) revoke(ctx context.Context, kind grantKind, name string, client oauth.Client, g sealedGrant) GrantSignOut {
+	token, hint := g.token()
+	revoked, err := oauth.Revoke(context.WithoutCancel(ctx), &g.Endpoints, client, token, hint)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, kind.family().Owner+"_grant_not_revoked", "grant", name, "error", oauthWords(err),
@@ -1210,6 +1277,10 @@ func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 	if err != nil {
 		return oauth.Tokens{}, fmt.Errorf("engine: renew %s's sign-in: %w", s.server, err)
 	}
+	// IN TIME OF ITS OWN, as long as the lease holds others off: a vendor that rotates has retired
+	// the token before by the time that it answers, whether whoever asked still waits or not.
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), oauthRenewalLeaseTTL)
+	defer stop()
 	tokens, err := oauth.Refresh(ctx, &grant.Endpoints, client, grant.Refresh, now)
 	var refused *oauth.Error
 	if errors.As(err, &refused) && refused.Definitive() {
@@ -1226,15 +1297,26 @@ func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 		return oauth.Tokens{}, fmt.Errorf("engine: renew %s's sign-in: %s", s.server, oauthWords(err))
 	}
 	if tokens.Refresh != "" && tokens.Refresh != grant.Refresh {
-		grant.Refresh = tokens.Refresh
-		value, err := json.Marshal(grant)
-		if err == nil {
-			var wrote bool
-			wrote, err = estate.Swap(ctx, row, string(value), held.Version,
-				secrets.Author{Name: e.selfNode(), Kind: string(iam.ActorSystem)}, kind.source(), now)
-			if err == nil && !wrote {
-				err = errors.New("the kept grant moved while it was renewed")
+		renewed := grant
+		renewed.Refresh = tokens.Refresh
+		// A REKEY MOVES THE ROW AND LEAVES IT THIS GRANT'S, so it is written over all the same.
+		_, err := e.sealGrant(ctx, estate, kind, s.server, renewed, iam.Actor{Name: e.selfNode(), Kind: iam.ActorSystem},
+			func(stands sealedGrant) error {
+				switch {
+				case stands.Grant != grant.Grant:
+					return errGrantEnded
+				case stands.Refresh != grant.Refresh:
+					return errors.New("the kept grant was renewed by another node meanwhile")
+				}
+				return nil
+			})
+		if errors.Is(err, errGrantEnded) {
+			// WHOEVER ENDED IT had the token before revoked, which this renewal had retired: the
+			// new one is known here alone.
+			if left := e.dropFresh(ctx, kind, s.server, client, renewed); left != "" {
+				log.WarnContext(ctx, fam.Owner+"_oauth_renewal_left", "grant", s.server, "detail", strings.TrimPrefix(left, "; "))
 			}
+			return oauth.Tokens{}, needed()
 		}
 		if err != nil {
 			// THE TOKEN IS STILL GOOD here; only the next renewal is lost.

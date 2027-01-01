@@ -207,21 +207,30 @@ func (r *recordReader) noteLocked(doc map[string]any) {
 	if r.p.Cap != nil && len(r.p.Cap.Match) > 0 && matches(doc, r.p.Cap.Match) {
 		r.capped = true
 	}
-	if r.p.MCP == nil {
+	event := failureEvent(r.p, doc)
+	if event == nil {
 		return
 	}
-	for _, f := range r.p.MCP.FailureEvents {
-		if !matches(doc, f.Match) {
-			continue
+	if rendered := renderFields(doc, event.Fields); rendered != "" {
+		r.failures = append(r.failures, rendered)
+		if len(r.failures) > maxFailureEvents {
+			r.failures = r.failures[1:]
 		}
-		if rendered := renderFields(doc, f.Fields); rendered != "" {
-			r.failures = append(r.failures, rendered)
-			if len(r.failures) > maxFailureEvents {
-				r.failures = r.failures[1:]
-			}
-		}
-		break
 	}
+}
+
+// failureEvent is which of the harness's own failure events doc is, by the
+// profile's conditions, and nil where it is none.
+func failureEvent(p harnessprofile.Profile, doc map[string]any) *harnessprofile.FailureEvent {
+	if p.MCP == nil {
+		return nil
+	}
+	for i := range p.MCP.FailureEvents {
+		if event := &p.MCP.FailureEvents[i]; matches(doc, event.Match) {
+			return event
+		}
+	}
+	return nil
 }
 
 // maxKinds bounds the discriminators a drift message lists, and
@@ -234,30 +243,33 @@ const (
 )
 
 // renderFields renders the fields of a failure event that resolve, one
-// `path=value` each, values JSON-encoded so a field is one line.
+// `path=value` each.
 func renderFields(doc map[string]any, fields []harnessprofile.Path) string {
 	var parts []string
 	for _, f := range fields {
-		v, ok := lookup(doc, f)
-		if !ok || v == nil {
-			continue
+		if text := fieldText(doc, f); text != "" {
+			parts = append(parts, f.String()+"="+text)
 		}
-		var s string
-		if str, isString := v.(string); isString {
-			s = str
-		} else {
-			raw, err := json.Marshal(v)
-			if err != nil {
-				continue
-			}
-			s = string(raw)
-		}
-		if strings.TrimSpace(s) == "" {
-			continue
-		}
-		parts = append(parts, f.String()+"="+strings.Join(strings.Fields(s), " "))
 	}
 	return strings.Join(parts, " ")
+}
+
+// fieldText is doc's field at path on one line, JSON-encoded where it is no
+// string, and "" where it does not resolve or is blank.
+func fieldText(doc map[string]any, path harnessprofile.Path) string {
+	v, ok := lookup(doc, path)
+	if !ok || v == nil {
+		return ""
+	}
+	text, isString := v.(string)
+	if !isString {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return ""
+		}
+		text = string(raw)
+	}
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // event applies every rule of the record to one event, then tells the host

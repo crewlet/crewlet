@@ -354,7 +354,7 @@ case $aw in
 esac; fi; }
 automode
 `, claudeModeBypass, claudeUnreviewedRelease, floorArgs(claudeAutoFloor), claudeUnreviewedUnanswered, said,
-		claudeToAsk(req.Model), claudeAutoRequest, claudeModeAuto, claudeAutoPolls,
+		claudeToAsk(req.Model, ""), claudeAutoRequest, claudeModeAuto, claudeAutoPolls,
 		claudeUnreviewedRefused, claudeAutoVar)
 }
 

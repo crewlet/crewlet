@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -381,20 +380,20 @@ const maxSSHBody = 256 << 10
 
 // readSSHBody reads a strict JSON body into into, answering a refusal itself.
 func readSSHBody(w http.ResponseWriter, r *http.Request, into any) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSSHBody))
+	body, err := httpjson.ReadBody(w, r, maxSSHBody)
 	if err == nil {
 		err = decode(body, into)
 	}
-	var tooBig *http.MaxBytesError
 	switch {
-	case errors.As(err, &tooBig):
+	case err == nil:
+		return true
+	case httpjson.Answered(w, err):
+	case errors.Is(err, httpjson.ErrTooLarge):
 		httpjson.FailWith(w, http.StatusRequestEntityTooLarge, httpjson.CodeInvalid, map[string]string{
 			"detail": "the request is larger than a server's fields ever are"})
-		return false
-	case err != nil:
+	default:
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalid, map[string]string{
 			"detail": plainjson.Unreadable("the request", err)})
-		return false
 	}
-	return true
+	return false
 }

@@ -1,5 +1,8 @@
 book.Shut domain
 book.Shut writer
+email.Encryption none
+email.Encryption to_relay
+email.Encryption to_server
 email.Kind answer
 email.Kind automatic
 email.Kind colleague
@@ -142,6 +145,7 @@ statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
 statelog.CarriedEviction.node
 statelog.CarriedEviction.older
+statelog.CarriedEviction.unread
 statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since

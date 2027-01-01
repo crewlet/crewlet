@@ -136,9 +136,10 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				t.Errorf("%s's scope %q is a part of no shared file, or without a format: a part is what of one file is the "+
 					"seat's, by its entries", name, s.Dir)
 			}
-			if s.File && s.Shared && s.Part == nil && !s.WorkspaceRepo {
+			if s.File && s.Shared && s.Part == nil && s.Kind != executorkeep.FileInstructions &&
+				!within(s.Dir, sandbox.WorkspaceSubdir) {
 				t.Errorf("%s's scope %q is a file shared whole outside the workspace: what its harness keeps in one beside "+
-					"the seat's is told apart by a part alone", name, s.Dir)
+					"the seat's is told apart by a part alone, and only in instructions it keeps nothing", name, s.Dir)
 			}
 		}
 	}
@@ -155,7 +156,7 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 // travels with one session (its record, its plans) or what the engine writes for a run or
 // keeps apart (its hooks and configs, the instructions it holds, a profile's login). A
 // launch's own is kept out by its manifest; a harness's instructions and hook scripts are in a
-// folder around the others or beside the workspace's, its settings are the seat's one at a
+// folder around the others or a file by themselves, its settings are the seat's one at a
 // time ([layeredFile]), and of its state, which holds an account, a part ([memoryScope.Part]).
 //
 // Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/ or, as a memory, its
@@ -209,7 +210,7 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 			t.Errorf("%s would be kept as one of %s's files, and travels with a session or is the engine's", k, folder)
 		}
 	}
-	apart = append(apart, claude+"/hooks", claude+"/CLAUDE.md")
+	apart = append(apart, claude+"/hooks")
 	scopes := memoryScopePaths(paths)
 	if len(scopes) == 0 {
 		t.Fatal("no runner carries a memory scope; the sweep reads nothing")
@@ -219,6 +220,13 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 			if pathsOverlap(scope, k) {
 				t.Errorf("memory scope %s lies in or around %s, which travels with a session or is the "+
 					"engine's", scope, k)
+			}
+		}
+	}
+	for name, row := range harnessMemory {
+		for _, s := range row.Scopes {
+			if s.Kind == executorkeep.FileMemory && pathsOverlap(path.Join(row.Root(paths), s.Dir), claude+"/CLAUDE.md") {
+				t.Errorf("%s's memory %s holds Claude Code's instructions, which are no memory", name, s.Dir)
 			}
 		}
 	}
@@ -341,7 +349,7 @@ func flatSettings(t *testing.T, v any) map[string]string {
 func codexServerFlags(t *testing.T, req sandbox.RunRequest, paths Paths) []string {
 	t.Helper()
 	for line := range strings.Lines(codexScript(req, Session{ID: "s"}, paths, codexRunTimes())) {
-		if _, flags, ok := strings.Cut(line, "codex app-server --listen "); ok {
+		if flags, ok := strings.CutPrefix(line, "set -- "); ok && strings.Contains(flags, `${mt:+-c "$mt"}`) {
 			flags = strings.Replace(flags, `${mt:+-c "$mt"}`, "-c "+codexMemoryToolOff, 1)
 			return strings.Fields(flags)
 		}
@@ -630,16 +638,26 @@ func TestNothingAgyLoadsAgentsOrPluginsFromIsCarried(t *testing.T) {
 // whichever member a launch picks finds its own note, a chain naming one
 // harness twice is told once, and a harness whose memory is not carried, or
 // that needs no note, adds nothing a run of it could act on wrongly; a
-// vendor's note is told apart ([memoryElsewhere]), never as a keeper's.
+// vendor's note is told apart ([memoryElsewhere]), never as a keeper's. WHAT
+// HOLDS OF EVERY FOLDER KEPT IS SAID ONCE, after the notes that name one.
+//
+// Mutations, each red: end every folder's note with it; say it to a chain that
+// keeps none, or of a folder of skills.
 func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 	t.Parallel()
+	folder := func(kind executorkeep.FileKind) []memoryScope {
+		return []memoryScope{{Dir: ".x", Kind: kind, Folder: &memoryFolder{}}}
+	}
 	rows := map[string]memoryStore{
-		"told":   {State: memoryOn, Told: "TOLD keeps it here."},
-		"second": {State: memoryOn, Told: "SECOND keeps it there."},
-		"silent": {State: memoryOn},
-		"off":    {State: memoryOff, Told: "OFF would say this."},
-		"vendor": {State: memoryVendor, Told: "VENDOR keeps it elsewhere."},
-		"homed":  {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
+		"folder":  {State: memoryOn, Told: "FOLDER keeps ~/.x.", Scopes: folder(executorkeep.FileConfig)},
+		"another": {State: memoryOn, Told: "ANOTHER keeps ~/.x.", Scopes: folder(executorkeep.FileConfig)},
+		"skills":  {State: memoryOn, Told: "SKILLS keeps some.", Scopes: folder(executorkeep.FileSkill)},
+		"told":    {State: memoryOn, Told: "TOLD keeps it here."},
+		"second":  {State: memoryOn, Told: "SECOND keeps it there."},
+		"silent":  {State: memoryOn},
+		"off":     {State: memoryOff, Told: "OFF would say this."},
+		"vendor":  {State: memoryVendor, Told: "VENDOR keeps it elsewhere."},
+		"homed":   {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
 	}
 	for _, tc := range []struct {
 		chain []string
@@ -653,6 +671,8 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 		{[]string{"homed"}, "HOMED keeps it."},
 		{[]string{"homed@/scratch"}, ""},
 		{[]string{"vendor", "told"}, "TOLD keeps it here."},
+		{[]string{"folder", "told", "another"}, "FOLDER keeps ~/.x.\nTOLD keeps it here.\nANOTHER keeps ~/.x.\n" + memoryFoldersTold},
+		{[]string{"skills", "told"}, "SKILLS keeps some.\nTOLD keeps it here."},
 	} {
 		if got := memoryNotes(rows, membersOf(tc.chain)); got != tc.want {
 			t.Errorf("chain %v: note %q, want %q", tc.chain, got, tc.want)
@@ -1074,12 +1094,12 @@ func TestEveryRunnerThatKeepsMemoryFitsThePromptsRoom(t *testing.T) {
 	}
 }
 
-// EVERY RUNNER KEEPS ITS SKILLS IN A FOLDER OF ONE NAME, which is how the log, the page and
-// a delete tell that folder from a skill ([executorkeep.IsSkillFile]): under another, a
+// EVERY RUNNER KEEPS ITS SKILLS IN A FOLDER OF A NAME THAT SAYS SO, which is how the log, the page
+// and a delete tell that folder from a skill ([executorkeep.IsSkillFile]): under another, a
 // SKILL.md straight in it would be a skill whose delete takes that folder's loose files.
 //
 // Mutation, red: keep a runner's skills in a folder of another name.
-func TestEveryRunnerKeepsItsSkillsInTheOneFolder(t *testing.T) {
+func TestEveryRunnerKeepsItsSkillsInAFolderOfSkills(t *testing.T) {
 	t.Parallel()
 	seen := 0
 	for name, row := range harnessMemory {

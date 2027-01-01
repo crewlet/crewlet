@@ -206,29 +206,15 @@ func TestLettersAreReadFromWhatWasKept(t *testing.T) {
 			}
 			goes.away(t, c)
 			_, left := memberAPI(t, c, 1)
-			theirs, gone := 0, c.Configs[whole].ServerName
-			eventually(t, time.Minute, "the short ones to lead the mailbox", func() bool {
-				s, err := left.Stream(t.Context(), mail)
-				if err != nil {
-					return false
-				}
-				theirs = int(s.CachedInfo().State.Msgs)
-				return s.CachedInfo().Cluster.Leader != "" && s.CachedInfo().Cluster.Leader != gone
-			})
-			for _, reader := range []string{"r1", "r2"} {
-				eventually(t, time.Minute, "the short ones to lead reader "+reader, func() bool {
-					r, err := left.Consumer(t.Context(), mail, reader)
-					return err == nil && r.CachedInfo().Cluster.Leader != "" && r.CachedInfo().Cluster.Leader != gone
-				})
-			}
+			theirs, waits := waitingUnderOthers(t, left, mail, c.Configs[whole].ServerName, "r1", "r2")
 			if theirs == 0 || theirs == letters {
 				t.Fatalf("premise: the short copies hold %d letters of %d", theirs, letters)
 			}
 			for _, reader := range []string{"r1", "r2"} {
-				lettersFor(t, left, mail, reader, map[uint64]bool{}, theirs)
+				lettersFor(t, left, mail, reader, map[uint64]bool{}, waits[reader])
 			}
 			for range 200 { // More than 8 MiB, past which their logs no longer hold what the one away missed.
-				if _, err := left.Publish(t.Context(), mail+".letter", incompressible(64<<10)); err != nil {
+				if _, err := left.Publish(t.Context(), mail+".r1", incompressible(64<<10)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -253,6 +239,41 @@ func TestLettersAreReadFromWhatWasKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// waitingUnderOthers waits until members other than gone lead mailbox and each of its readers, and what waits for those adds up to
+// what it holds. It answers how many letters that is, and how many wait for each reader.
+//
+// NOT THE NUMBERS OF THE FIRST ANSWER THAT NAMES A NEW LEADER: a reader's names itself before it has counted, and says that nothing
+// waits until then (nats-server v2.15.4, consumer.go's setLeader).
+func waitingUnderOthers(t *testing.T, api jetstream.JetStream, mailbox, gone string, readers ...string) (held int, waits map[string]int) {
+	t.Helper()
+	moved := func(on *jetstream.ClusterInfo) bool { return on != nil && on.Leader != "" && on.Leader != gone }
+	waits = map[string]int{}
+	counted := func() bool {
+		s, err := api.Stream(t.Context(), mailbox)
+		if err != nil {
+			return false
+		}
+		held = int(s.CachedInfo().State.Msgs)
+		there, sum := moved(s.CachedInfo().Cluster), 0
+		for _, reader := range readers {
+			r, err := s.Consumer(t.Context(), reader)
+			if err != nil {
+				return false
+			}
+			waits[reader] = int(r.CachedInfo().NumPending)
+			there, sum = there && moved(r.CachedInfo().Cluster), sum+waits[reader]
+		}
+		return there && sum == held
+	}
+	for deadline := time.Now().Add(time.Minute); !counted(); {
+		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
+			t.Fatalf("a minute after %s went away the others say that %s holds %d letters, and that %v wait for its readers", gone, mailbox, held, waits)
+		}
+		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
+	}
+	return held, waits
 }
 
 // A NODE STARTED ALONE KEEPS WHAT ITS FLEET HAD ITS BROKER DROP, and says so and until when: its settings may have lost the cluster by a

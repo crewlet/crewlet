@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A FOLDER ITS HARNESS WORKS IN ([memoryScope.Folder]) holds the harness's own files beside
@@ -44,10 +45,20 @@ type memoryFolder struct {
 	// to, so a take reads one a run made alike ([memoryStore.linkedSkills]).
 	Links bool
 
+	// Packages is a folder whose harness fetches directories into it, each kept by where it is from
+	// alone (memorypackages.go).
+	Packages *packages
+
 	// apart are, of a folder around others, the directories under the row's root this box's
 	// launches kept those in, beside those the listing at hand is told of
 	// ([memoryStore.apartFrom]).
 	apart []string
+}
+
+// workspaceFile is the scope of the one file name of the directory a run starts in, a repository's own where
+// that is its checkout ([memoryScope.WorkspaceRepo]).
+func workspaceFile(name string, kind executorkeep.FileKind) memoryScope {
+	return memoryScope{Dir: path.Join(sandbox.WorkspaceSubdir, name), Kind: kind, File: true, Shared: true, WorkspaceRepo: true}
 }
 
 // own reports whether rel, a path below the directory, is the harness's own.

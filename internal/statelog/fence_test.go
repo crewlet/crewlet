@@ -301,11 +301,11 @@ func TestAZeroFenceAnswersACancelledCallerWithItsOwnError(t *testing.T) {
 
 // A FLOOR THE FENCE COULD NOT READ IS REFUSED WITH THE REMEDY ITS CAUSE HAS:
 // a store that does not answer clears by itself, a row that does not read as
-// its domain's floor stays until somebody removes it, and a cause that is
+// its domain's floor stays until the next trim writes it anew, and a cause that is
 // neither (a floor published at another generation) gets neither remedy.
 //
 // Mutation: end every floor refusal with the coordination clause, or name the
-// key's removal for a store that did not answer, and a case below fails.
+// trim for a store that did not answer, and a case below fails.
 func TestAZeroFenceFloorRefusalNamesItsCausesRemedy(t *testing.T) {
 	t.Parallel()
 	cursor := statelog.Position{Stream: probeStream, Generation: 1, Seq: 100}
@@ -317,8 +317,8 @@ func TestAZeroFenceFloorRefusalNamesItsCausesRemedy(t *testing.T) {
 		"a row that is no floor": {
 			cause: fmt.Errorf("engine: read tracker's published trim floor: %w",
 				fmt.Errorf("%w: the trim floor at floor.tracker does not decode — "+
-					"removed, the next trim publishes it afresh", coord.ErrFloorUnreadable)),
-			says:    "it clears once that row is removed",
+					"the next trim writes it anew", coord.ErrFloorUnreadable)),
+			says:    "it clears once the next trim has written that row anew",
 			saysNot: []string{"it clears when coordination answers"},
 		},
 		"a store that does not answer": {
@@ -326,12 +326,12 @@ func TestAZeroFenceFloorRefusalNamesItsCausesRemedy(t *testing.T) {
 				fmt.Errorf("%w: read the trim floor for tracker: %w",
 					coord.ErrUnavailable, errors.New("nats: timeout"))),
 			says:    "it clears when coordination answers",
-			saysNot: []string{"removed"},
+			saysNot: []string{"next trim"},
 		},
 		"a floor at another generation": {
 			cause: errors.New("engine: the published floor for tracker is at " +
 				"generation 2 and this node is on 1"),
-			saysNot: []string{"it clears when coordination answers", "removed"},
+			saysNot: []string{"it clears when coordination answers", "next trim"},
 		},
 	} {
 		err := zeroReads{floorErr: c.cause, ends: statelog.LogEnds{First: 1, Last: 120}}.
@@ -499,6 +499,8 @@ func refusals(rec *metrics.Recorder) map[string]uint64 {
 // this node's own generation, one that can't be read and what the log itself lost refuse the
 // gate as they do every write.
 //
+// A DAMAGED ROW is passed alike: the trim writes it anew only once a peer in a later generation is evicted.
+//
 // Mutations: let every write past it; refuse the gate over it; let the gate past any floor;
 // ask it before the log; name no way out.
 func TestOnlyANodeGateGoesPastAFloorAhead(t *testing.T) {
@@ -513,6 +515,10 @@ func TestOnlyANodeGateGoesPastAFloorAhead(t *testing.T) {
 		"and the trim's too": {zeroReads{floorErr: ahead, ends: statelog.LogEnds{First: 5, Last: 9}}, statelog.ReasonBelowFloor, statelog.ReasonBelowFloor},
 		"its own generation's": {zeroReads{floor: 5, ends: whole}, statelog.ReasonBehind,
 			statelog.ReasonBehind},
+		"a damaged one": {reads: zeroReads{floorErr: fmt.Errorf("read it: %w", coord.ErrFloorUnreadable), ends: whole},
+			write: statelog.ReasonFloorUnknown},
+		"a damaged one, and the trim's too": {zeroReads{floorErr: fmt.Errorf("read it: %w", coord.ErrFloorUnreadable),
+			ends: statelog.LogEnds{First: 5, Last: 9}}, statelog.ReasonBelowFloor, statelog.ReasonBelowFloor},
 		"one that can't be read": {zeroReads{floorErr: errors.New("unreadable"), ends: whole}, statelog.ReasonFloorUnknown,
 			statelog.ReasonFloorUnknown},
 	} {
@@ -527,8 +533,8 @@ func TestOnlyANodeGateGoesPastAFloorAhead(t *testing.T) {
 			_, err = h.write(probeSubject("a"), "op-write", "x")
 			requireReason(t, "the write", err, tc.write)
 			if tc.write == statelog.ReasonFloorUnknown && errors.Is(tc.reads.floorErr, statelog.ErrFloorAhead) &&
-				!strings.Contains(fmt.Sprint(err), "evict <node> -confirm <node>`), then run `crewlet retention reanchor -stream "+probeStream) {
-				t.Errorf("the write is refused %v, want the eviction and the reanchor that end it", err)
+				!strings.Contains(fmt.Sprint(err), "If none comes, ask `crewlet retention reanchor -stream "+probeStream+"` here before you evict any node") {
+				t.Errorf("the write is refused %v, want it to send to the reanchor, which says what ends it", err)
 			}
 		})
 	}

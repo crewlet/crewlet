@@ -48,5 +48,6 @@ func OwnWords(text string, answers bool) (own, others string) {
 		}
 		subject, mine = nil, mine[min(1, len(mine)):]
 	}
-	return strings.TrimSpace(strings.Join(slices.Concat(subject, mine), "\n")), strings.TrimSpace(strings.Join(theirs, "\n"))
+	// Lines alone go from the ends: a blank before a quote sign says that nothing is quoted there.
+	return strings.Trim(strings.Join(slices.Concat(subject, mine), "\n"), "\n"), strings.Trim(strings.Join(theirs, "\n"), "\n")
 }

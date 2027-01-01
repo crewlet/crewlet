@@ -312,6 +312,10 @@ func (s server) answer(ctx context.Context, l lane, raw []byte) []byte {
 	}
 	result, err := spec.run(readSpent(ctx, spec, spent), b, actor, args)
 	out.Written, out.Committed = written.list(), written.committed()
+	if !b.onOneFile(spec) {
+		out.Unserved, out.Detail = unservedBehind, fileReplaced(s.self)
+		return s.encodeReply(out)
+	}
 	switch {
 	case errors.Is(err, errNoHalf):
 		out.Unserved, out.Detail = unservedNoBackend, ranNothingDetail(s.self, req.Op, err)
@@ -487,6 +491,19 @@ func ready(ctx context.Context, self string, spec *opSpec, b Backend, floors []s
 		}
 	}
 	return "", "", nil
+}
+
+// onOneFile is whether a read of spec was of one file ([Backend.Replaced]): a snapshot's rows can
+// end before a floor that the last file's had reached, and may not say where they stand, so an
+// answer read over the two is none, a "no such record" least of all. Never of a write, which may
+// have run and is decided on one snapshot by its own authority.
+func (b Backend) onOneFile(spec *opSpec) bool {
+	return b.Replaced == nil || spec.class != opRead || !b.Replaced()
+}
+
+// fileReplaced is why a node whose file was replaced under a read answers nothing.
+func fileReplaced(self string) string {
+	return self + "'s rows were replaced by a snapshot's while it read them, and may end before what the asker has seen"
 }
 
 // worse is why this node is a WORSE NODE TO ASK for spec than another data

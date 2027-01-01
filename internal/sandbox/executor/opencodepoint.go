@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"path"
 	"slices"
@@ -61,10 +60,15 @@ const (
 // session's first request ([Runner.ReadBoxPoint]): the package doc's section on
 // the first request judged in its box says what it reads and why. Three
 // answers, as [Runner.CheckCarry]'s: a point, a mark, and an error where the
-// box could not be asked.
+// box could not be asked. A PLUGIN THE SEAT KEEPS IS A MARK THE BOX CANNOT GIVE:
+// the run's start alone lays it there.
 func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
-	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
+	ask sandbox.PointAsk, _ []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
+	if kept, _ := openCodeKept(ask.Memory); len(kept) > 0 {
+		return pointMarked(sandbox.PointPlugin, "the seat keeps a plugin of its own, which can compact the session or add "+
+			"to it before the first request: "+words.And(kept)), nil
+	}
 	return openCodePointWithin(ctx, box, ask, openCodePointWait)
 }
 
@@ -84,9 +88,6 @@ func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.P
 	}
 	paths := PathsFor(box)
 	dir := paths.OpenCodePoint()
-	env := make(map[string]string, len(ask.Env))
-	maps.Copy(env, ask.Env)
-	delete(env, "OPENCODE_CONFIG_CONTENT")
 	version := ""
 	if ask.Release == "" {
 		var err error
@@ -96,7 +97,7 @@ func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.P
 	}
 	script := openCodePointScript(paths, dir, version, openCodePointTimes())
 	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(script), wait),
-		sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()})
+		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: openCodePointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, dir)
 	if err != nil {
 		return sandbox.BoxPoint{}, fmt.Errorf("executor: reading the box's OpenCode point: %w", err)
@@ -129,46 +130,24 @@ func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.P
 // openCodePointScript is the one exec the read runs ([Runner.ReadBoxPoint]):
 // the login imported where the box holds one, the release read by version
 // ([releaseAsk]) where the launch has none, model.list and config.get each
-// answered into a file, the plugin folders listed. Every line it prints is the
-// read's: `status`, `dir`, `plugin`, and `end` last, after which a login
+// answered into a file by a server whose plugins have started
+// ([openCodeStarted]), since they list a provider's models and 2.6.7's
+// model.list does not wait for them, the plugin folders listed. Every line it
+// prints is the read's ([readOpenCodeListing]), `end` last, after which a login
 // profile may print as the shell ends.
-//
-// ONE SERVER, ASKED ONCE ITS PLUGINS HAVE STARTED: they list a provider's
-// models, and 2.6.7's model.list does not wait for them. plugin.list names none
-// until all have started, which OpenCode's own `models` command waits for too.
-// `--standalone` starts a server a call, so no wait there holds.
 func openCodePointScript(paths Paths, dir, version string, times openCodeTimes) string {
 	q := shellword.Quote
 	doc := q(paths.CredentialDocument())
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`PATH=%s:"$PATH"; export PATH; unset OPENCODE_CONFIG_CONTENT OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD endasked`,
-		q(paths.BinDir()))
+	line(`PATH=%s:"$PATH"; export PATH`, q(paths.BinDir()))
+	b.WriteString(openCodeQuiet())
 	b.WriteString(openCodeOwnData(paths))
-	b.WriteString(endFunction(times.stop))
-	b.WriteString(openCodeBounded(paths, times))
-	line(`d=%s; ( %s ) && mkdir -p "$d" || exit 70`, q(dir), clearLaunchFiles(paths.WorkDir(), dir))
-	line(`if [ -s %s ]; then opencode auth import --standalone < %s > /dev/null 2>&1; echo "status import $?"; fi`,
-		doc, doc)
+	before := fmt.Sprintf(`if [ -s %s ]; then opencode auth import --standalone < %s > /dev/null 2>&1; echo "status import $?"; fi`+"\n", doc, doc)
 	if version != "" {
-		line(`%s > "$d/version" 2> /dev/null; echo "status version $?"`, version)
+		before += version + ` > "$d/version" 2> /dev/null; echo "status version $?"` + "\n"
 	}
-	const srv = `"$d/server"`
-	line(`url= settled=1; from=$(%s)`, times.clock)
-	line(`opencode serve --hostname 127.0.0.1 --port 0 < /dev/null > %s 2>&1 &`, srv)
-	line(`spid=$!; trap 'unbound; end "$spid"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP`)
-	line(`while kill -0 "$spid" 2> /dev/null; do`)
-	line(`  crewlet_since from; [ "$ce" -lt %d ] || break`, secs(times.listen))
-	line(`  if [ -n "$url" ]; then`)
-	line(`    cl=$((%d - ce)); [ "$cl" -le %d ] || cl=%[2]d`, secs(times.listen), secs(times.call))
-	line(`    bounded point "$cl" - opencode api --server "$url" plugin.list > "$d/started" 2> /dev/null && ` +
-		`case "$(tr -d '[:space:]' < "$d/started")" in *'"data":['[!]]*) settled=0; break;; esac`)
-	line(`  elif %s; then`, openCodeListens(srv))
-	line(`    %s; continue`, openCodeAddress(srv))
-	line(`  fi`)
-	line(`  sleep 0.1`)
-	line(`done`)
-	line(`echo "status plugins $settled"`)
+	b.WriteString(openCodeStarted(paths, dir, times, before, ""))
 	line(`if [ "$settled" = 0 ]; then`)
 	for _, ask := range []struct{ operation, name string }{{"model.list", "models"}, {"config.get", "config"}} {
 		line(`  bounded point %d - opencode api --server "$url" %s > "$d/%s" 2> /dev/null; echo "status %s $?"`,
@@ -176,12 +155,7 @@ func openCodePointScript(paths Paths, dir, version string, times openCodeTimes) 
 	}
 	line(`fi`)
 	line(`end "$spid"; spid=`)
-	line(`c=${XDG_CONFIG_HOME:-$HOME/.config}/opencode`)
-	line(`for g in "$c" ${OPENCODE_CONFIG_DIR:+"$OPENCODE_CONFIG_DIR"}; do echo "dir $g"; ` +
-		`for p in "$g"/plugins/* "$g"/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; done`)
-	line(`%sw=$PWD; while :; do echo "dir $w/.opencode"; `+
-		`for p in "$w"/.opencode/plugins/* "$w"/.opencode/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; `+
-		`[ "$w" = / ] && break; dirup "$w"; w=$dru; done`, dirUp)
+	line(`%s`, openCodePluginFiles())
 	line(`echo end; exit 0`)
 	return b.String()
 }
@@ -238,6 +212,15 @@ func pointMarked(mark sandbox.PointMark, why string) sandbox.BoxPoint {
 	return sandbox.BoxPoint{Mark: mark, Why: redact.Secrets(why)}
 }
 
+// pointRelease opens the line a harness's question prints of the box's release
+// where the launch had none, by [pointReleaseShell].
+const pointRelease = "release "
+
+// pointReleaseShell prints that line of what command, its `--version`, prints.
+func pointReleaseShell(command string) string {
+	return fmt.Sprintf(`printf '%s%%s\n' "$(%s 2> /dev/null | tr '\n' ' ')"`, pointRelease, command)
+}
+
 // releaseMarked is no point where release is none this build reads, or one that
 // does not continue writer's session ([OpenCode.releases]).
 func releaseMarked(release, writer string) (sandbox.BoxPoint, bool) {
@@ -264,7 +247,7 @@ func openCodePointOf(ask sandbox.PointAsk, a openCodeAnswers) sandbox.BoxPoint {
 	if point, marked := releaseMarked(release, ask.Writer); marked {
 		return point
 	}
-	listing, err := readPointListing(a.listing)
+	listing, err := readOpenCodeListing(a.listing)
 	if err != nil {
 		return pointMarked(sandbox.PointUnread, "the read's own lines did not read: "+err.Error())
 	}
@@ -388,17 +371,22 @@ func openCodeBufferOf(limit int64, raw json.RawMessage) (int64, error) {
 	return int64(math.Floor(float64(limit)*share/100 + 0.5)), nil
 }
 
-// pointListing is the lines the read's script printed ([openCodePointScript]).
-type pointListing struct {
+// openCodeListing is the lines a question's script printed ([openCodePointScript],
+// [openCodeAskedScript]).
+type openCodeListing struct {
 	statuses map[string]int
 	dirs     map[string]bool
 	plugins  []string
+	// left is the OPENCODE_DB the run does not get ([openCodeOwnData]), and said what a
+	// server or a call that failed printed.
+	left, said string
+	whole      bool // the script ran to its end
 }
 
-// readPointListing reads the script's lines; one it does not know does not
+// readOpenCodeListing reads the script's lines; one it does not know does not
 // read, since a path printed with a newline in it says nothing whole.
-func readPointListing(text string) (pointListing, error) {
-	l := pointListing{statuses: map[string]int{}, dirs: map[string]bool{}}
+func readOpenCodeListing(text string) (openCodeListing, error) {
+	l := openCodeListing{statuses: map[string]int{}, dirs: map[string]bool{}}
 	for text != "" {
 		var line string
 		line, text, _ = strings.Cut(text, "\n")
@@ -415,7 +403,12 @@ func readPointListing(text string) (pointListing, error) {
 			l.dirs[path.Clean(value)] = true
 		case "plugin":
 			l.plugins = append(l.plugins, value)
+		case "left":
+			l.left = value
+		case "said":
+			l.said = value
 		case "end":
+			l.whole = true
 			return l, nil
 		case "":
 		default:
@@ -428,7 +421,7 @@ func readPointListing(text string) (pointListing, error) {
 // failed is why a step of the read failed, "" where none did: the login
 // refused, the release not answered, the plugins not started in time, or the
 // catalog or the documents not answered.
-func (l pointListing) failed() string {
+func (l openCodeListing) failed() string {
 	for _, step := range []string{"import", "version", "plugins", "models", "config"} {
 		if code, ok := l.statuses[step]; ok && code != 0 {
 			return fmt.Sprintf("the box's OpenCode failed its %s with exit %d", step, code)
@@ -519,16 +512,9 @@ func (d *openCodeDocuments) read(info map[string]json.RawMessage) error {
 			return fmt.Errorf("%s: %w", key, err)
 		}
 		for _, entry := range entries {
-			var name string
-			if json.Unmarshal(entry, &name) != nil {
-				var named struct {
-					Package string `json:"package"`
-					Name    string `json:"name"`
-				}
-				if err := json.Unmarshal(entry, &named); err != nil {
-					return fmt.Errorf("%s: %w", key, err)
-				}
-				name = cmpOr(named.Package, named.Name, "a plugin it names by no package")
+			name, err := openCodePluginNamed(entry)
+			if err != nil {
+				return fmt.Errorf("%s: %w", key, err)
 			}
 			// A REMOVAL, `-<id>`, adds nothing the box would run.
 			if !strings.HasPrefix(name, "-") {
@@ -578,6 +564,21 @@ func cmpOr(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// openCodePluginNamed is what raw, an entry of a document's `plugins`, names: a
+// package, a path, or a removal, `-<id>`.
+func openCodePluginNamed(raw json.RawMessage) (string, error) {
+	var name string
+	if json.Unmarshal(raw, &name) == nil {
+		return name, nil
+	}
+	var named struct {
+		Package string `json:"package"`
+		Name    string `json:"name"`
+	}
+	err := json.Unmarshal(raw, &named)
+	return cmpOr(named.Package, named.Name, "a plugin it names by no package"), err
 }
 
 // statesLimit reports whether model's limit is stated rather than OpenCode's

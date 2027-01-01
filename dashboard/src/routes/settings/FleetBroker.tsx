@@ -185,7 +185,11 @@ export function voterState(voter?: MetaPeer): string {
   if (!voter) return "not a voter";
   if (voter.leader) return "leader";
   if (voter.self || voter.current) return "current";
-  if (voter.offline) return `offline, last heard ${fmtDuration(voter.active / 1e6)} ago`;
+  if (voter.offline) {
+    return voter.active !== null
+      ? `offline, last heard ${fmtDuration(voter.active / 1e6)} ago`
+      : "offline";
+  }
   return "behind";
 }
 

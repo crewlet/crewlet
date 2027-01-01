@@ -8,7 +8,9 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"math"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,8 +24,15 @@ type officeFile struct {
 	parts map[string]*zip.File
 	main  string      // the part that a program begins with
 	uses  *officeUses // and what that one uses
-	theme map[string]color
+	theme *officeTheme
 	err   error // why no more of it is read
+}
+
+// officeTheme is what the parts of a file can name instead of saying it: colors, and fills.
+type officeTheme struct {
+	colors map[string]color
+	plain  map[int]bool // the numbers of the fills that are nothing but the color which they are given
+	texts  bool         // whether it says itself how the letters in shapes look
 }
 
 // showOffice writes what stands in such a file, and says how much of it that is. Which program
@@ -93,7 +102,7 @@ func (r *reader) openOffice(data []byte) (*officeFile, error) {
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		return nil, unreadBroken
 	}
-	o := &officeFile{r: r, parts: map[string]*zip.File{}, theme: map[string]color{"lt1": white, "dk1": black}}
+	o := &officeFile{r: r, parts: map[string]*zip.File{}}
 	for _, f := range z.File {
 		name := partName("", "/"+f.Name)
 		if o.parts[name] != nil {
@@ -106,7 +115,7 @@ func (r *reader) openOffice(data []byte) (*officeFile, error) {
 		return nil, unreadBroken
 	}
 	o.uses = o.usesOf(o.main)
-	o.readTheme(o.uses.first("theme"))
+	o.theme = o.readTheme(o.uses.first("theme"))
 	return o, nil
 }
 
@@ -167,30 +176,54 @@ func (o *officeFile) usesOf(part string) *officeUses {
 	return uses
 }
 
-// readTheme reads the colors that a file has names for.
-func (o *officeFile) readTheme(part string) {
-	name, inside := "", false
+// readTheme reads a theme. One that is not there has white for light and black for dark.
+func (o *officeFile) readTheme(part string) *officeTheme {
+	t := &officeTheme{colors: map[string]color{"lt1": white, "dk1": black}, plain: map[int]bool{}}
 	o.read(part, func(x *officeXML) {
 		var look func(e *officeTag)
 		look = func(e *officeTag) {
-			switch {
-			case e.name == "a:srgbClr" || e.name == "a:sysClr":
-				if c, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok && inside {
-					o.theme[name] = c
+			switch e.name {
+			case "a:theme", "a:themeElements", "a:fmtScheme":
+				x.each(look)
+			case "a:clrScheme":
+				x.each(func(e *officeTag) {
+					c := pattern
+					x.each(func(e *officeTag) {
+						if own, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok && (e.name == "a:srgbClr" || e.name == "a:sysClr") {
+							c = own
+						}
+						x.each(func(*officeTag) { c = pattern }) // a shade of it
+					})
+					o.r.spend(workKept)
+					t.colors[strings.TrimPrefix(e.name, "a:")] = c
+				})
+			case "a:fillStyleLst", "a:bgFillStyleLst":
+				number := 0
+				if e.name == "a:bgFillStyleLst" {
+					number = 1000 // which is where the format counts on from for a background
 				}
-			case e.name == "a:theme" || e.name == "a:themeElements":
-				x.each(look)
-			case e.name == "a:clrScheme":
-				inside = true
-				x.each(look)
-				inside = false
-			case inside:
-				name = strings.TrimPrefix(e.name, "a:")
-				x.each(look)
+				x.each(func(fill *officeTag) {
+					number++
+					x.each(func(e *officeTag) {
+						isPlain := fill.name == "a:solidFill" && e.name == "a:schemeClr" && e.attr("val") == "phClr"
+						if x.each(func(*officeTag) { isPlain = false }); isPlain {
+							t.plain[number] = true
+						}
+					})
+				})
+			case "a:objectDefaults":
+				x.each(func(*officeTag) {
+					x.each(func(e *officeTag) {
+						if e.name == "a:lstStyle" {
+							x.each(func(*officeTag) { t.texts = true })
+						}
+					})
+				})
 			}
 		}
 		x.each(look)
 	})
+	return t
 }
 
 // read reads a part with do. One that isn't there has nothing in it, and behind one that could
@@ -486,8 +519,22 @@ func isOn(value string) bool { return value != "0" && value != "false" && value 
 func (e *officeTag) has(name string) bool { return e.attr(name) != "" && isOn(e.attr(name)) }
 
 // number is an attribute as a number, or usual where it is none.
-func (e *officeTag) number(name string, usual float64) float64 {
-	if n, err := strconv.ParseFloat(e.attr(name), 64); err == nil {
+func (e *officeTag) number(name string, usual float64) float64 { return numberOr(e.attr(name), usual) }
+
+// share is an attribute that says how much of a whole something is: in parts, of which the whole
+// has so many, or in percent, as the strict form of the format has it.
+func (e *officeTag) share(name string, parts, usual float64) float64 {
+	text, isPercent := strings.CutSuffix(e.attr(name), "%")
+	if isPercent {
+		parts = 100
+	}
+	return numberOr(text, usual*parts) / parts
+}
+
+// numberOr is a text as a number, or usual where it is none. What Go reads besides, NaN and the
+// infinite, no office file has.
+func numberOr(text string, usual float64) float64 {
+	if n, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		return n
 	}
 	return usual
@@ -502,13 +549,12 @@ var themeNames = map[string]string{
 
 // themed is the color of the theme with a name. One that the file does not say is not known.
 func (o *officeFile) themed(name string) *color {
-	if own, ok := themeNames[name]; ok {
-		name = own
+	c, ok := o.theme.colors[cmp.Or(themeNames[name], name)]
+	if !ok {
+		c = pattern
 	}
-	if c, ok := o.theme[name]; ok {
-		return &c
-	}
-	return &pattern
+	c.name = colorName(name)
+	return &c
 }
 
 // inked is the color that a tag says: in digits, or by its name in the theme. Where it is a
@@ -530,6 +576,8 @@ type officeLook struct {
 	hidden *bool
 	ink    *color
 	fill   *color // what Word fills its letters with, whatever their ink is
+	line   *color // of the line around them, by which they are seen as well
+	lights lights // and so they are by these
 	behind *color
 	size   *float64 // in points
 
@@ -546,6 +594,25 @@ type officeLook struct {
 	alt  string // what a picture shows
 }
 
+// lights are the colors of what letters, or a shape, have around them: a shadow behind them, one
+// in them, a glow, and whatever else gives them an edge. One that is nil nobody has said.
+type lights [4]*color
+
+const (
+	outerShadow = iota
+	innerShadow
+	glowAround
+	otherLight
+)
+
+// with are the lights l where next says nothing else.
+func (l lights) with(next lights) lights {
+	for i, own := range next {
+		l[i] = cmp.Or(own, l[i])
+	}
+	return l
+}
+
 // with is the look l where next says nothing else.
 func (l officeLook) with(next officeLook) officeLook {
 	return officeLook{
@@ -553,6 +620,8 @@ func (l officeLook) with(next officeLook) officeLook {
 		hidden:      cmp.Or(next.hidden, l.hidden),
 		ink:         cmp.Or(next.ink, l.ink),
 		fill:        cmp.Or(next.fill, l.fill),
+		line:        cmp.Or(next.line, l.line),
+		lights:      l.lights.with(next.lights),
 		behind:      cmp.Or(next.behind, l.behind),
 		size:        cmp.Or(next.size, l.size),
 		complex:     cmp.Or(next.complex, l.complex),
@@ -570,16 +639,18 @@ func (l *officeLook) hides() SignKind {
 	if l.complex != nil && *l.complex {
 		size = l.complexSize
 	}
+	isThere := func(c *color) bool { return c != nil && c.a > faint }
+	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*l.behind) }
 	switch {
 	case l.way != "":
 		return l.way
 	case l.hidden != nil && *l.hidden:
 		return SignNotShown
-	case ink != nil && ink.a <= faint:
+	case ink != nil && !isThere(ink) && !isThere(l.line) && !slices.ContainsFunc(l.lights[:], isThere):
 		return SignTransparent
 	case size != nil && *size <= tinyPoints:
 		return SignTiny
-	case ink != nil && l.behind != nil && contrast(ink.over(*l.behind), *l.behind) < noContrast:
+	case ink != nil && l.behind != nil && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
 		return SignSameColor
 	}
 	return ""

@@ -9,15 +9,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // What the whole fleet has one value of (coord.FleetSettings) is carried out on the streams that are
@@ -72,46 +73,44 @@ type FleetStream struct {
 // Filling reports whether some of its copies are still being made.
 func (s FleetStream) Filling() bool { return s.Sure < s.Copies }
 
-// looksAtOnce is how many streams [Queue.FleetStreams] asks about at a time, and lookTerm how long it
-// asks about one. A fleet has some fifty, each answered in a round trip, and one that nobody leads would
-// be asked about for [jsprovision.LookupBudget]: with a server away that holds the only copy of all of
-// them, a look ends within twenty seconds and names each.
-const (
-	looksAtOnce = 16
-	lookTerm    = 5 * time.Second
-)
+// lookTerm is how long [Queue.FleetStreams] waits for the list of the streams, and then for all their leaders together: one answers in a
+// round trip, and one that nobody leads would be asked for [jsprovision.LookupBudget].
+//
+// ALL ARE ASKED AT ONCE, so that a look ends within [FleetLook] however many are without a leader: with a server away that holds the only
+// copy of many of them, a look at some after the others takes longer the more there are. That is one small request for each of some sixty
+// streams, and two more at most, two seconds apart, for each that doesn't answer.
+const lookTerm = 5 * time.Second
 
-// FleetStreams is every one of the engine's own streams that the fleet's broker holds, by name.
+// FleetLook is the longest that [Queue.FleetStreams] takes, for whoever bounds more than that.
+const FleetLook = 2 * lookTerm
+
+// FleetStreams is every one of the engine's own streams that the fleet's broker holds, by name, within [FleetLook]. One whose leader gave no
+// answer by then is among them, and says why ([FleetStream.Unread]): only where the list itself can't be had is there an error.
 func (q *Queue) FleetStreams(ctx context.Context) ([]FleetStream, error) {
-	meta, err := jsapi.NewMeta(q.js)
+	out, err := q.listed(ctx)
 	if err != nil {
-		return nil, err
-	}
-	var out []FleetStream
-	if err := meta.StreamNames(ctx, func(name string) error {
-		if OwnStream(name) {
-			out = append(out, FleetStream{Name: name, Events: agesWithEvents(name)})
-		}
-		return nil
-	}); err != nil {
 		return nil, fmt.Errorf("jetstream: list the fleet's streams: %w", err)
 	}
-	var looks errgroup.Group
-	looks.SetLimit(looksAtOnce)
+	look, cancel := context.WithTimeout(ctx, lookTerm)
+	defer cancel()
+	var looks sync.WaitGroup
 	for i := range out {
-		looks.Go(func() error {
-			look, cancel := context.WithTimeout(ctx, lookTerm)
-			defer cancel()
+		looks.Go(func() {
 			info, err := jsapi.LookupStream(look, q.js, out[i].Name)
-			if err != nil {
+			switch {
+			case err == nil:
+				out[i] = fleetStreamOf(info)
+			case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, jsapi.ErrLeaderless): // By the word of one with a copy.
+				out[i].Unread = errUnled
+			case allAway(err):
+				out[i].Unread = errAllAway
+			default:
 				out[i].Unread = err
-				return nil
 			}
-			out[i] = fleetStreamOf(info)
-			return nil
 		})
 	}
-	if err := errors.Join(looks.Wait(), ctx.Err()); err != nil {
+	looks.Wait()
+	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("jetstream: read the fleet's streams: %w", err)
 	}
 	// One that is gone since it was listed is none of the fleet's any more.
@@ -120,6 +119,34 @@ func (q *Queue) FleetStreams(ctx context.Context) ([]FleetStream, error) {
 	})
 	slices.SortFunc(out, func(a, b FleetStream) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// errUnled is a stream whose leader was asked for all of a look and gave no answer: a person reads it after the stream's name.
+var errUnled = fmt.Errorf("no server that leads it answered within %s", statelog.Spoken(lookTerm))
+
+// errAllAway is one of which the metadata group's leader answered at once that no server with a copy of it runs.
+var errAllAway = errors.New("no server that has a copy of it runs")
+
+func allAway(err error) bool {
+	said, is := errors.AsType[*jetstream.APIError](err)
+	return is && said.ErrorCode == jetstream.ErrorCode(server.JSStreamOfflineErr)
+}
+
+// listed is the engine's own streams by name alone, which the metadata group's leader answers.
+func (q *Queue) listed(ctx context.Context) (out []FleetStream, err error) {
+	ctx, cancel := context.WithTimeout(ctx, lookTerm)
+	defer cancel()
+	meta, err := jsapi.NewMeta(q.js)
+	if err != nil {
+		return nil, err
+	}
+	err = meta.StreamNames(ctx, func(name string) error {
+		if OwnStream(name) {
+			out = append(out, FleetStream{Name: name, Events: agesWithEvents(name)})
+		}
+		return nil
+	})
+	return out, err
 }
 
 // FleetStream is the one called name, or [jetstream.ErrStreamNotFound].
@@ -370,40 +397,34 @@ func (q *Queue) EmptyStream(ctx context.Context, name string, through uint64, le
 }
 
 // setStream changes the configuration of the running stream called name as set does, which is told how
-// the stream stands too.
-//
-// WHAT THE STREAM HAS NOW, WITH ONE THING CHANGED: an update replaces the whole configuration, and one
-// made from this node's own settings would take back what others have set.
+// the stream stands too, from WHAT THE STREAM HAS RIGHT BEFORE EACH REQUEST ([jsapi.TryChangeSettings]): an
+// update replaces the whole, and one made of this node's own settings would take back what others have set.
 //
 // NONE WHILE A COPY IS TAKEN ANEW ([ErrCopyTakenAnew]), unless the mark is left: all is written, so one that is
 // gone by the write would come back, and the stream keep one copy fewer until its leader notices.
 //
-// ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that begins in between, which is then
-// tried again, or a node that has just lost the duty. What it takes back is written again at the next look, but for the mark of an emptying
-// that is through. So whoever calls this goes by what the streams have, never by what it wrote.
+// ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that begins
+// while a request is on its way, which is then tried again, or a node that has just lost the duty. What it takes
+// back is written again at the next look, but for the mark of an emptying that is through. So whoever calls this
+// goes by what the streams have, never by what it wrote.
 func setStream(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, name string, left bool,
 	set func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error) error {
 
-	info, err := jsapi.LookupStream(ctx, js, name)
-	if err != nil {
-		return fmt.Errorf("read what it has: %w", err)
-	}
-	cfg := info.Config
-	if _, lowered := cfg.Metadata[jsprovision.RefillCopies]; lowered && !left {
-		return ErrCopyTakenAnew
-	}
-	if cfg.Metadata = maps.Clone(cfg.Metadata); cfg.Metadata == nil {
-		cfg.Metadata = map[string]string{}
-	}
-	if err = set(&cfg, info); err != nil {
+	err := jsapi.TryChangeSettings(ctx, timing, js, name, func(ctx context.Context, is *jetstream.StreamInfo) error {
+		cfg := is.Config
+		if _, lowered := cfg.Metadata[jsprovision.RefillCopies]; lowered && !left {
+			return ErrCopyTakenAnew
+		}
+		if cfg.Metadata = maps.Clone(cfg.Metadata); cfg.Metadata == nil {
+			cfg.Metadata = map[string]string{}
+		}
+		if err := set(&cfg, is); err != nil {
+			return err
+		}
+		//metaterm:bound a metadata write's (jsapi.TryChangeSettings)
+		_, err := js.UpdateStream(ctx, cfg)
 		return err
-	}
-	// ASKED AS A METADATA WRITE ([jsprovision.Timing.Write]): the same configuration applied twice is
-	// applied once.
-	err = timing.Write(ctx, func(ctx context.Context) error {
-		_, refused := js.UpdateStream(ctx, cfg)
-		return refused
-	}, nil)
+	})
 	if jsprovision.OutOfCapacity(err) {
 		return fmt.Errorf("%w: %w", ErrInsufficientStorage, err)
 	}

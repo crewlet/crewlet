@@ -54,7 +54,7 @@ func (q *Queue) SubscribeBatch(
 			blocked := a.readGate()
 			a.atTop(ctx, blocked)
 			if blocked {
-				if sleep(ctx, a.q.fetchWait()) != nil {
+				if a.waitOpen(ctx) != nil {
 					return
 				}
 				continue
@@ -309,7 +309,7 @@ func (d delivery) sameMessage(e delivery) bool { return d.seq != 0 && d.seq == e
 func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queue.BatchHandler,
 	key queue.BatchKeyFunc, opts *queue.BatchOptions) {
 
-	left := queue.NewDispatch(batch, key, eventOf, a.attemptOf, delivery.size, &a.tried)
+	left := queue.NewDispatch(batch, key, a.mailbag(), opts.TurnHolds(), &a.tried)
 	defer a.waitInDrain(nil)
 	a.waitInDrain(left.Rest())
 
@@ -370,6 +370,11 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 		// leave the consumer's unfinished count.
 		done()
 	}
+}
+
+// mailbag is how a plan reads a's deliveries.
+func (a *attachment) mailbag() queue.Mail[delivery] {
+	return queue.Mail[delivery]{EventOf: eventOf, Attempt: a.attemptOf, Size: delivery.size, FailedWith: delivery.failedWith}
 }
 
 // gatherWaiting puts into left what waits to run before its next partition or in it:

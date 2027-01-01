@@ -18,17 +18,15 @@ func init() {
 // RawWebhook is one authenticated provider delivery, on its way from the API's
 // webhook edge to the transport that understands it.
 //
-// The BODY AND THE BYTES BOTH TRAVEL: the parsed body is what routing reads,
-// and re-serializing it would not reproduce the raw bytes a signature covers
-// (key order, whitespace and number formatting are free in JSON).
+// IT TRAVELS ONCE, in one of two forms: as the bytes that were sent, in BodyRaw, or
+// as a change feed's record, in Body. The stream takes an event only up to a size, and
+// a delivery carried both ways would reach it at half the length.
 //
 // Verification has ALREADY happened when this is published: the API refuses an
-// unsigned delivery at the edge, and nothing downstream checks again. The raw
-// bytes are kept because a parser needs the delivery exactly as sent.
+// unsigned delivery at the edge, and nothing downstream checks again.
 type RawWebhook struct {
-	// Body is the delivery's JSON where that is an object. A module's vendor
-	// may send a list, which is in BodyRaw alone.
-	Body map[string]any `json:"body"`
+	// Body is the record a change feed relays, and nil in every other delivery.
+	Body map[string]any `json:"body,omitempty"`
 
 	// Headers are the request's, with the credential-bearing ones
 	// redacted. Providers put half the delivery's meaning in headers —
@@ -41,8 +39,11 @@ type RawWebhook struct {
 	// delivery.
 	Query map[string]string `json:"query,omitempty"`
 
-	// BodyRaw is the exact bytes signed. Marshals as base64.
-	BodyRaw []byte `json:"body_raw"`
+	// BodyRaw is what was sent, byte for byte: a vendor's delivery as it was signed,
+	// whose keys may come twice and whose numbers may have more digits than a float
+	// holds, or the JSON of a wake the engine makes itself. Marshals as base64, four
+	// bytes for every three, whatever they are.
+	BodyRaw []byte `json:"body_raw,omitempty"`
 
 	// Handle names the seat a per-seat delivery was addressed to. An
 	// app may give each agent its own, so the URL path carries the seat and

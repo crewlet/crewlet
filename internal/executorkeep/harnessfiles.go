@@ -56,16 +56,22 @@ func (k FileKind) Valid() bool { return slices.Contains(FileKinds, k) }
 const SkillFile = "SKILL.md"
 
 // SkillsFolder is the name of the folder every harness keeps its skills in, each a
-// directory of it.
-const SkillsFolder = "skills"
+// directory of it, skillFolder the other OpenCode gives its own, and archivedSkills that
+// of the one Qwen Code moves a skill to that no run used for long.
+const (
+	SkillsFolder   = "skills"
+	skillFolder    = "skill"
+	archivedSkills = "archived-skills"
+)
 
 // IsSkillFile reports whether a file at p makes its directory a skill. A SKILL.md
-// straight in the outermost [SkillsFolder] does not: no skill is the folder all of
+// straight in the outermost folder of skills does not: no skill is the folder all of
 // them stand in, or deleting that one would delete every skill the seat has.
 func IsSkillFile(p string) bool {
+	ofSkills := func(name string) bool { return name == SkillsFolder || name == skillFolder || name == archivedSkills }
 	dir := path.Dir(p)
 	return path.Base(p) == SkillFile &&
-		(path.Base(dir) != SkillsFolder || strings.Contains("/"+path.Dir(dir)+"/", "/"+SkillsFolder+"/"))
+		(!ofSkills(path.Base(dir)) || slices.ContainsFunc(strings.Split(path.Dir(dir), "/"), ofSkills))
 }
 
 // SkillDir is the skill directory a skill file at p belongs to: the nearest
@@ -603,17 +609,24 @@ const (
 	// that fails in every later run, where a note only reads oddly.
 	LeftHoldsSecret LeftOutReason = "holds_secret"
 
-	// LeftOverrules is an entry of the harness's settings ([LeftOut.Entry]) that would take
-	// from a run what its launch gives it, or decide that in the launch's place: its model,
-	// its sign-in, its own tools. The turn's is not kept, and one the seat holds is given to
-	// no run whose launch it would overrule.
+	// LeftOverrules is an entry of the harness's settings ([LeftOut.Entry]), or a file the
+	// harness runs or reads rules in, that would take from a run what its launch gives it, or
+	// decide that in the launch's place: its model, its sign-in, its own tools. The turn's is
+	// not kept, and an entry the seat holds is given to no run whose launch it would overrule.
 	LeftOverrules LeftOutReason = "overrules_launch"
 
 	// LeftInvalid is an entry the harness itself reads no setting in ([LeftOut.Entry]), or a
-	// file it can't read: Claude Code drops a whole settings file for one value of a wrong
-	// type, and Codex every command rule for one file it can't parse, so kept it would cost
+	// file it can't read or would not start with: Claude Code drops a whole settings file for
+	// one value of a wrong type, Codex every command rule for one file it can't parse, and
+	// OpenCode answers nothing beside a plugin whose setup never ends, so kept it would cost
 	// the seat every other.
 	LeftInvalid LeftOutReason = "invalid"
+
+	// LeftSameName is a file, or an entry of one ([LeftOut.Entry]), that gives a thing the name
+	// of another the run has, where the harness starts with no two of one name: Qwen Code's
+	// extensions, whatever the case of their letters. The stored copy stands, and a run is given
+	// it once the other is gone.
+	LeftSameName LeftOutReason = "same_name"
 
 	// LeftSetupUnknown is a memory directory the harness shares with the
 	// box's setup, in a box whose setup the engine cannot list: what of it is
@@ -773,6 +786,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftOtherKey:          false,
 	LeftInCheckout:        false,
 	LeftSetupUnknown:      false,
+	LeftSameName:          false, // at every take while the other stands
 	LeftUnlisted:          false,
 	LeftOutsideHome:       false,
 	LeftHoldsHarnessFiles: false,
@@ -895,7 +909,7 @@ func (r LeftOutReason) HoldsRemovals() bool {
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftPending, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftHoldsSecret, LeftOverrules, LeftInvalid, LeftSetupUnknown,
+	LeftInCheckout, LeftNeverCarried, LeftHoldsSecret, LeftOverrules, LeftInvalid, LeftSameName, LeftSetupUnknown,
 	LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,

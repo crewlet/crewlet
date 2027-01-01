@@ -59,8 +59,9 @@
 //
 // # A plain put is right for a credential and wrong for a key
 //
-// An operator's rotation is last-write-wins by design. The engine's own keys
-// are not, and neither is a rekey: a key is minted with [Estate.Create], never
+// An operator's rotation is last-write-wins by design. So is a write that may have
+// to be taken back ([Store.Replace]), which goes by the row it replaces to put that
+// back. The engine's own keys are not, and neither is a rekey: a key is minted with [Estate.Create], never
 // over one that exists, so two minters keep one key, and the rekey re-seals every row at the version it
 // read — because a plain write of what either read undoes whatever landed in
 // between.
@@ -81,6 +82,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -175,9 +178,10 @@ func (s *Store) Create(ctx context.Context, name, value string, by secrets.Autho
 	return created, nil
 }
 
-// OpOf is the operation key of the create that sealed name, empty for a row
-// any other write left, when the row was sealed, and whether a row is stored
-// at all. It reads the row's provenance and never opens its value.
+// OpOf is the operation key of the create that sealed name, when the row was
+// sealed, and whether a row is stored at all. A row that another write left has
+// none, or one that nobody was told ([Store.Replace]). It reads the row's
+// provenance and never opens its value.
 //
 // THE SEAL'S TIME IS THE ENGINE'S, stamped as the row was written, never the
 // key's: a caller mints its own key, and the instant a UUIDv7 carries is
@@ -231,6 +235,97 @@ func (s *Store) Reclaim(ctx context.Context, name, value string, by secrets.Auth
 		return false, fmt.Errorf("fleetsecrets: re-seal %s: %w", displayName(name), err)
 	}
 	return wrote, nil
+}
+
+// Replace is [Store.Set] for a write that may have to be taken back. undo has the
+// row it replaced stand again WHOLE, with who stored it and when, or none where
+// there was none, and does so only while the row is still this write's: what
+// somebody else has stored since is theirs, and leaving it is no error.
+//
+// undo comes back beside an error too wherever something may be written: an answer
+// can be lost on its way.
+func (s *Store) Replace(ctx context.Context, name, value string, by secrets.Author,
+	source secrets.Source, now time.Time) (undo func(context.Context) error, err error) {
+
+	if err := s.writable(name, value, by, source); err != nil {
+		return nil, err
+	}
+	rec := provenance(name, by, source, now)
+	rec.OpID = uuid.NewString()
+	for range movedRowAttempts {
+		was, held, err := s.fleet.Secret(ctx, name)
+		if err != nil {
+			return nil, fmt.Errorf("fleetsecrets: read %s: %w", displayName(name), err)
+		}
+		rec.WriteOnly = was.WriteOnly
+		if rec, err = s.seal(rec, value); err != nil {
+			return nil, err
+		}
+		var wrote bool
+		if held {
+			wrote, err = s.fleet.UpdateSecret(ctx, rec, was.Version)
+		} else {
+			wrote, err = s.fleet.CreateSecret(ctx, rec)
+		}
+		unanswered := err != nil
+		undo := func(ctx context.Context) error { return s.putBack(ctx, rec, was, held, unanswered) }
+		if err != nil {
+			return undo, fmt.Errorf("fleetsecrets: replace %s: %w", displayName(name), err)
+		}
+		if wrote {
+			return undo, nil
+		}
+	}
+	return nil, fmt.Errorf("fleetsecrets: %s was rewritten %d times while it was replaced; try again",
+		displayName(name), movedRowAttempts)
+}
+
+// putBack has was stand under rec's name again, or nothing where none was held, while the row
+// there is still rec's: a rekey moves it and leaves it so.
+//
+// UNANSWERED, THE WRITE MAY STILL COME after a look that finds nothing of it. So it is settled
+// first, by another one at the version that it named: the store decides what reaches it in
+// order, and whichever comes second finds the row moved.
+func (s *Store) putBack(ctx context.Context, rec, was coord.SecretRecord, held, unanswered bool) error {
+	name := rec.Name
+	if unanswered {
+		var stands bool
+		var err error
+		if held {
+			stands, err = s.fleet.UpdateSecret(ctx, was, was.Version)
+		} else {
+			_, err = s.fleet.CreateSecret(ctx, rec) // and gone again below
+		}
+		if err != nil {
+			return fmt.Errorf("fleetsecrets: put back %s: %w", displayName(name), err)
+		}
+		if stands {
+			return nil
+		}
+	}
+	for range movedRowAttempts {
+		row, found, err := s.fleet.Secret(ctx, name)
+		if err != nil {
+			return fmt.Errorf("fleetsecrets: read %s: %w", displayName(name), err)
+		}
+		if !found || row.OpID != rec.OpID {
+			return nil
+		}
+		var done bool
+		if held {
+			done, err = s.fleet.UpdateSecret(ctx, was, row.Version)
+		} else {
+			done, err = s.fleet.DeleteSecretAt(ctx, name, row.Version)
+		}
+		if err != nil {
+			return fmt.Errorf("fleetsecrets: put back %s: %w", displayName(name), err)
+		}
+		if done {
+			return nil
+		}
+	}
+	return fmt.Errorf("fleetsecrets: %s was rewritten %d times while it was put back; try again",
+		displayName(name), movedRowAttempts)
 }
 
 // writable holds a write of an operator's secret to the store's rules.
@@ -680,10 +775,13 @@ type Rekeyed struct {
 // estate's log-derived personal values the node re-seals beside this pass
 // (iamdomain's `Writer.Reseal`).
 //
-// A row already under the active key is left alone, so a second run costs one
-// read. THE PROVENANCE AND WRITE-ONLY MARK ARE KEPT: stamping the rekeyer
-// would make every credential read as set by whoever rotated, the loss
-// [secrets.Author] exists to prevent.
+// A row already under it is left alone. THE PROVENANCE AND WRITE-ONLY MARK ARE
+// KEPT: stamping the rekeyer would make every credential read as set by
+// whoever rotated, the loss [secrets.Author] exists to prevent.
+//
+// ONE THAT STAYS KEEPS NO OTHER FROM MOVING: a row under a key that was lost
+// never opens again. The error names each that stayed, beside what moved. A
+// store that doesn't answer ends the pass.
 func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 	if s == nil || s.cipher == nil {
 		return Rekeyed{}, secrets.ErrNoKeyring
@@ -693,17 +791,16 @@ func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 	if err != nil {
 		return out, fmt.Errorf("fleetsecrets: read the secrets: %w", err)
 	}
+	var errs []error
 	for _, row := range rows {
-		moved, err := s.rekeyRow(ctx, row, out.Under)
+		moved, stays, err := s.rekeyRow(ctx, row, out.Under)
 		if err != nil {
-			// The names moved so far come back WITH the error: a
-			// partial rekey is a fact an operator has to act on, and
-			// discarding the list would leave them re-running a pass
-			// with no idea which rows already moved.
-			slices.Sort(out.Moved)
-			return out, err
+			errs = append(errs, err)
+			break
 		}
 		switch {
+		case stays != nil:
+			errs = append(errs, stays)
 		case !moved:
 		case secrets.Reserved(row.Name):
 			out.EngineKeys++
@@ -712,7 +809,7 @@ func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 		}
 	}
 	slices.Sort(out.Moved)
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 // movedRowAttempts bounds how many times a rekey re-reads a row a concurrent
@@ -726,7 +823,7 @@ func (s *Store) Rekey(ctx context.Context) (Rekeyed, error) {
 const movedRowAttempts = 3
 
 // rekeyRow re-seals one row under the active key, reporting whether it moved
-// it.
+// it, and why it stays where that is the row's own fault; err is the store's.
 //
 // AT THE VERSION IT READ, and judged again when that lost. The pass reads every
 // row first and writes each afterwards, and a plain put of the value it READ
@@ -735,46 +832,43 @@ const movedRowAttempts = 3
 // row that moved is read again and judged on what it holds now (a writer on the
 // active key already has nothing to move), and a row that went is left gone.
 func (s *Store) rekeyRow(ctx context.Context, row coord.SecretRecord,
-	activeKeyID string) (bool, error) {
+	activeKeyID string) (moved bool, stays, err error) {
 
 	for attempt := 1; ; attempt++ {
 		if row.KeyID == activeKeyID {
-			return false, nil
+			return false, nil, nil
 		}
-		value, err := s.cipher.Decrypt(row.Value, secrets.AADForVar(row.Name))
-		if err != nil {
-			// ABORTS THE WHOLE PASS. A row this keyring cannot open is
-			// under a key that was lost, and moving the others while
-			// leaving it would report a successful rekey over a secret
-			// that nothing reads any more. An engine row is NAMED by its
-			// owner rather than in full, for the listing's reason.
+		value, shut := s.cipher.Decrypt(row.Value, secrets.AADForVar(row.Name))
+		if shut != nil {
+			// An engine row is NAMED by its owner rather than in full, for the
+			// listing's reason.
 			return false, fmt.Errorf("fleetsecrets: open %s for rekey: %w",
-				displayName(row.Name), err)
+				displayName(row.Name), shut), nil
 		}
 		resealed, err := s.seal(row, value)
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
 		wrote, err := s.fleet.UpdateSecret(ctx, resealed, row.Version)
 		if err != nil {
-			return false, fmt.Errorf("fleetsecrets: re-seal %s: %w",
+			return false, nil, fmt.Errorf("fleetsecrets: re-seal %s: %w",
 				displayName(row.Name), err)
 		}
 		if wrote {
-			return true, nil
+			return true, nil, nil
 		}
 		if attempt == movedRowAttempts {
 			return false, fmt.Errorf("fleetsecrets: %s was rewritten %d times "+
 				"while the rekey moved it; run the rekey again", displayName(row.Name),
-				movedRowAttempts)
+				movedRowAttempts), nil
 		}
 		current, found, err := s.fleet.Secret(ctx, row.Name)
 		if err != nil {
-			return false, fmt.Errorf("fleetsecrets: re-read %s for rekey: %w",
+			return false, nil, fmt.Errorf("fleetsecrets: re-read %s for rekey: %w",
 				displayName(row.Name), err)
 		}
 		if !found {
-			return false, nil
+			return false, nil, nil
 		}
 		row = current
 	}

@@ -205,6 +205,15 @@ func storePaths(b *config.Bootstrap) []string {
 // storesHeld names each file the node already holds that a restore would replace: its
 // databases, its own snapshots, which read further than an older backup, and an unfinished restore's marker.
 func storesHeld(b *config.Bootstrap, m backup.Manifest) []string {
+	out := filesHeld(b, m)
+	if _, err := os.Stat(RestoreMarker(b)); err == nil {
+		out = append(out, "an unfinished restore ("+RestoreMarker(b)+")")
+	}
+	return out
+}
+
+// filesHeld is [storesHeld] less the mark of an unfinished restore.
+func filesHeld(b *config.Bootstrap, m backup.Manifest) []string {
 	var out []string
 	for _, path := range storePaths(b) {
 		if databaseAt(path) {
@@ -214,9 +223,6 @@ func storesHeld(b *config.Bootstrap, m backup.Manifest) []string {
 	// ONE THAT CAN'T BE READ counts: the restore fails on it before it has placed a database.
 	if files, err := statelog.SnapshotFiles(b.Store.SnapshotDirFor()); err != nil || len(files) > 0 {
 		out = append(out, "this node's snapshots in "+b.Store.SnapshotDirFor()+readsFurther(b, m))
-	}
-	if _, err := os.Stat(RestoreMarker(b)); err == nil {
-		out = append(out, "an unfinished restore ("+RestoreMarker(b)+")")
 	}
 	return out
 }

@@ -389,6 +389,12 @@ func (r *claudeReading) prose(t *valueText, out *[3][]pendingEntry) {
 			out[i] = append(out[i], r.b.held(r.entry(kind), "", c.next))
 			continue
 		}
+		if r.b.handsCommand(kind) {
+			// SHAPED ON ITS OWN: a brief leaves out words the text's other
+			// readings show.
+			out[i] = append(out[i], r.b.held(r.entry(kind), text, c.next))
+			continue
+		}
 		if !done {
 			shaped, done = r.b.held(r.entry(kind), text, c.next), true
 		}

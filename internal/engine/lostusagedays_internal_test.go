@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -88,7 +89,7 @@ func trimSays(t *testing.T, fleet coord.Fleet, domain string, created time.Time,
 	}
 	was.Domain, was.Generation = domain, max(was.Generation, 1)
 	was.Removed, was.RemovedFrom, was.At = removed, created.UTC(), time.Now().UTC()
-	if err := fleet.PutFloor(t.Context(), was); err != nil {
+	if err := coordtest.SetFloor(t.Context(), fleet, was); err != nil {
 		t.Fatalf("publish the %s floor: %v", domain, err)
 	}
 }
@@ -97,6 +98,18 @@ func trimSays(t *testing.T, fleet coord.Fleet, domain string, created time.Time,
 // while meanwhile leaves the log starting past B's next record. It answers what B's
 // heartbeat asks a snapshot with.
 func (f *usageFleet) stagesShort(t *testing.T, meanwhile func()) func(context.Context) error {
+	t.Helper()
+	rejoin := f.staysBehind(t, meanwhile)
+	stands := f.onB.runner.Committed().Seq
+	first, _, err := f.onA.log.Bounds(t.Context())
+	if err != nil || statelog.Replayable(stands, first) {
+		t.Fatalf("the premise: the log starts at %d (%v), want it past B's next record after %d", first, err, stands)
+	}
+	return rejoin
+}
+
+// staysBehind is [usageFleet.stagesShort] wherever meanwhile leaves the log.
+func (f *usageFleet) staysBehind(t *testing.T, meanwhile func()) func(context.Context) error {
 	t.Helper()
 	f.publish(t, 9, 8, 7)
 	waitApplied(t, f.onB)
@@ -107,11 +120,6 @@ func (f *usageFleet) stagesShort(t *testing.T, meanwhile func()) func(context.Co
 	s.rejoinMu.Unlock()
 	s.haltApplier(f.onB.domain.Name())
 	meanwhile()
-	stands := f.onB.runner.Committed().Seq
-	first, _, err := f.onA.log.Bounds(t.Context())
-	if err != nil || statelog.Replayable(stands, first) {
-		t.Fatalf("the premise: the log starts at %d (%v), want it past B's next record after %d", first, err, stands)
-	}
 	return rejoin
 }
 
@@ -151,7 +159,7 @@ func TestANodeBackAfterItsEvictionHoldsEveryUsageDay(t *testing.T) {
 	waitUntil(t, 90*time.Second, "B to adopt a snapshot and follow the log", func() bool {
 		sb.publishPositions(t.Context())
 		_, last, err := onB.log.Bounds(t.Context())
-		return err == nil && sb.estateOpen() && onB.runner.Committed().Seq >= last
+		return err == nil && sb.estateOpen() && onB.runner.Committed().Seq >= last && joinIsOver(sb)
 	})
 	if got := usageDays(t, b, "node-a"); got != 9 {
 		t.Errorf("B holds %d of A's 9 days", got)
@@ -163,11 +171,16 @@ func TestANodeBackAfterItsEvictionHoldsEveryUsageDay(t *testing.T) {
 // time it looks: the log starts past its next one, and holds the newer ones. It reads on.
 // Once a trim does remove records there, the same node asks.
 //
+// THE TRIM'S ROW IS THERE, and says that none was removed. Without one the node can't tell, and
+// asks ([TestANodeAloneBehindALogNoRowSpeaksForGoesOn]).
+//
 // Mutation: judge the usage log by where it starts, at the heartbeat, the join or a read.
 func TestANodeMomentsBehindReadsPastReplacedUsage(t *testing.T) {
 	t.Parallel()
 	f := bootUsageFleet(t)
 	s, days, back := f.b.core.Load().log, f.onB.domain.Name(), f.b.backends.Fleet
+	says := func(removed uint64) { trimSays(t, back, days, f.onB.runner.StreamCreatedAt(), removed) }
+	says(0) // Before the log is short, or a beat of B's own that comes in between asks, as it should.
 	f.stagesShort(t, func() {
 		f.publish(t, 9, 8, 7)
 		f.publish(t, 9, 8, 7)
@@ -176,7 +189,6 @@ func TestANodeMomentsBehindReadsPastReplacedUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the usage log: %v", err)
 	}
-	says := func(removed uint64) { trimSays(t, back, days, stats.CreatedAt, removed) }
 	asked := make(chan struct{}, 8)
 	s.rejoinMu.Lock()
 	s.rejoinAfter = time.Time{}
@@ -210,7 +222,6 @@ func TestANodeMomentsBehindReadsPastReplacedUsage(t *testing.T) {
 			func() publishedFloors { return s.readFloors(t.Context()) }, s.removedOf(usage.Domain{}))
 	}
 
-	says(0)
 	if got := copied(); got.refused != nil || got.unread != nil {
 		t.Errorf("a copy from B's place is refused (%v, %v) over records only replaced", got.refused, got.unread)
 	}

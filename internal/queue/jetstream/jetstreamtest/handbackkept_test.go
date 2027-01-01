@@ -51,7 +51,7 @@ func TestMailHandedBackOutlivesItsMailboxesLeader(t *testing.T) {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	await(1)
-	held := awaitMailbox(t, nc, func(i *jetstream.ConsumerInfo) bool {
+	held := awaitMailbox(t, nc, topic, func(i *jetstream.ConsumerInfo) bool {
 		return i.NumAckPending == 1 && i.Cluster != nil
 	})
 	if _, err := q.Detach(ctx, topic, group); err != nil {
@@ -64,7 +64,7 @@ func TestMailHandedBackOutlivesItsMailboxesLeader(t *testing.T) {
 		"$JS.API.CONSUMER.LEADER.STEPDOWN."+held.Stream+"."+held.Name, nil); err != nil {
 		t.Logf("the step-down was not answered: %v", err)
 	}
-	awaitMailbox(t, nc, func(i *jetstream.ConsumerInfo) bool {
+	awaitMailbox(t, nc, topic, func(i *jetstream.ConsumerInfo) bool {
 		return i.Cluster != nil && i.Cluster.Leader != "" && i.Cluster.Leader != old
 	})
 
@@ -105,8 +105,8 @@ func takenBack(t *testing.T, nc *nats.Conn) (await func(n int)) {
 	}
 }
 
-// awaitMailbox reads bob's mailbox until done says it is what the case needs.
-func awaitMailbox(t *testing.T, nc *nats.Conn, done func(*jetstream.ConsumerInfo) bool) *jetstream.ConsumerInfo {
+// awaitMailbox reads the mailbox of topic until done says it is what the case needs.
+func awaitMailbox(t *testing.T, nc *nats.Conn, topic string, done func(*jetstream.ConsumerInfo) bool) *jetstream.ConsumerInfo {
 	t.Helper()
 	api, err := jetstream.New(nc)
 	if err != nil {
@@ -114,11 +114,11 @@ func awaitMailbox(t *testing.T, nc *nats.Conn, done func(*jetstream.ConsumerInfo
 	}
 	var last *jetstream.ConsumerInfo
 	for deadline := time.Now().Add(30 * time.Second); ; {
-		stream, err := api.StreamNameBySubject(t.Context(), "crewlet.agent.bob.inbox")
+		stream, err := api.StreamNameBySubject(t.Context(), topic)
 		if err == nil {
 			if s, err := api.Stream(t.Context(), stream); err == nil {
 				for info := range s.ListConsumers(t.Context()).Info() {
-					if info.Config.FilterSubject != "crewlet.agent.bob.inbox" {
+					if info.Config.FilterSubject != topic {
 						continue
 					}
 					if last = info; done(info) {

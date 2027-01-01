@@ -128,7 +128,7 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 		// most they may take together.
 		Memory: SeatMemory{
 			Keepers: []string{"Antigravity CLI", "Claude Code", "Codex", "Grok Build", "Hermes Agent", "Muse Code",
-				"Qwen Code"},
+				"OpenCode", "Qwen Code"},
 			Unkept:     true,
 			UnkeptCell: true,
 			Note:       strings.Repeat("note", MemoryNoteTokens/2),
@@ -186,9 +186,9 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // number, so the control cannot go on proving the allowance against a budget
 // the assertion left.
 const (
-	executorBudget  = 2000
+	executorBudget  = 2300
 	reviewBudget    = 500
-	wholeTurnBudget = 3300
+	wholeTurnBudget = 3600
 )
 
 // EVERY BUDGET IS A WHOLE STEP, so none is set to the measure and rewritten by

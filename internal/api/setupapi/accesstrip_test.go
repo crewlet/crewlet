@@ -83,7 +83,7 @@ func TestAPersonMakesAnAgentsAccountThemselves(t *testing.T) {
 	s.access.landed = connection.Landed{Then: "approve", Brought: true}
 	if res := s.lands(t, who, state); res.Code != http.StatusSeeOther ||
 		!strings.HasPrefix(res.Header().Get("Location"), fixtureExternalBase+"/trips/robots/go?state=") ||
-		!slices.Equal(s.access.cameBack, []string{"sre-lead@robots create made by ada.admin"}) {
+		!slices.Equal(s.access.cameBack, []string{"sre-lead@robots create made by ada.admin in " + who.Via}) {
 		t.Fatalf("landing answers %d %v, and the program is asked %q", res.Code, res.Header(), s.access.cameBack)
 	}
 	synced := func(brought bool) {
@@ -208,6 +208,21 @@ func TestATripIsOfTheCompanyAsItIsNow(t *testing.T) {
 	s.gate.down.Store(false)
 	if res := s.lands(t, who, state); res.Code != http.StatusSeeOther {
 		t.Errorf("with the company back they land on %d", res.Code)
+	}
+}
+
+// A TRIP IS OF THE SESSION IT WAS BEGUN IN: signed out of it they begin again, though they are
+// signed in as somebody who may. Mutation: take every session for one that stands.
+func TestATripIsOfTheSessionItWasBegunIn(t *testing.T) {
+	t.Parallel()
+	s, who := waitsForVisit(t, newSurface(t)), signedIn()
+	state := s.setsOut(t, who)
+	s.signedOut, who.Via = who.Via, iam.SessionName(uuid.NewString())
+	for _, res := range []*httptest.ResponseRecorder{s.goes(t, who, state), s.lands(t, who, state)} {
+		if res.Code != http.StatusBadRequest || len(s.access.setOuts)+len(s.access.cameBack) != 0 {
+			t.Errorf("signed out meanwhile they get %d, and the program is asked %q %q; want 400 and nothing asked", res.Code,
+				s.access.setOuts, s.access.cameBack)
+		}
 	}
 }
 

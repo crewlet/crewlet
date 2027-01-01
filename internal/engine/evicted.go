@@ -290,13 +290,15 @@ type fleetGeneration struct {
 // a leader may not hold up): a row at 2 of a deleted log is past nothing on the next one. Evicted
 // nodes' rows and floors are left out too (this file's top comment), and answered in given, which a
 // passed verdict's remedy turns on ([statelog.Runner.RecheckPassed]). A node whose row can't be read
-// counts by what it last said and by the generations it opened on the log ([stateLog.openedBy]).
+// counts by what it last said and by the generations it opened on the log ([stateLog.openedBy]). A DAMAGED
+// FLOOR IS NO ERROR, or no node could start beside one: whoever opened a generation on the log counts instead.
 func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain, register registerRows,
 	floors publishedFloors, log *jetstream.DomainLog, stats statsOf, above uint32) (of fleetGeneration) {
 
 	name := domain.Name()
 	floor, published, err := floors.row(name)
-	if err != nil {
+	damaged := errors.Is(err, coord.ErrFloorUnreadable)
+	if err != nil && !damaged {
 		return fleetGeneration{err: fmt.Errorf("engine: establish which generation %s is on: %w", name, err)}
 	}
 	var ahead []standsAt
@@ -320,7 +322,7 @@ func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain
 	if published {
 		stands(floor.By, floorStands(floor), byRecord)
 	}
-	if len(ahead) == 0 && (len(register.unread) == 0 || !domain.ClaimsIdentity()) {
+	if len(ahead) == 0 && (len(register.unread) == 0 && !damaged || !domain.ClaimsIdentity()) {
 		return of
 	}
 	if log == nil {
@@ -340,7 +342,7 @@ func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain
 		return fleetGeneration{err: err}
 	}
 	standing := statelog.StandingOf(log, verifier)
-	opened, err := s.openedBy(ctx, domain, standing, live, above, register.unread)
+	opened, err := s.openedBy(ctx, domain, standing, live, above, register.unread, damaged)
 	if err != nil {
 		return fleetGeneration{err: err}
 	}

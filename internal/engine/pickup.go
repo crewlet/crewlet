@@ -114,7 +114,7 @@ func (e *Engine) pickupPass(ctx context.Context) {
 
 // picker is the engine's one [pickup.Picker], built on first use over the
 // engine's own seams: this node's conditions, the estate router's ready-work
-// read, the fleet's completion ledger and claims, and the node's wake queue.
+// read, the fleet's completion ledger and claims, and the node's queue.
 func (e *Engine) picker() *pickup.Picker {
 	e.pickup.mu.Lock()
 	defer e.pickup.mu.Unlock()
@@ -124,7 +124,7 @@ func (e *Engine) picker() *pickup.Picker {
 			Ready:     e.router.Work(),
 			Ledger:    e.dispatch.Completions,
 			Claims:    e.backends.Fleet,
-			Publisher: e.wakes(),
+			Publisher: e.backends.Queue,
 			Trace:     tracing.TraceOf,
 			Now:       e.now,
 			Fleet:     e.FleetTime(),

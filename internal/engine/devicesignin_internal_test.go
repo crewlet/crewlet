@@ -32,20 +32,27 @@ func wallStarted(d time.Duration) fleettime.Started   { return wallClock(d).Star
 func wallDeadline(d time.Duration) fleettime.Deadline { return wallClock(d).DeadlineIn(0) }
 
 // fakeDeviceLogin is a harness's device login a case drives: it prints its code at
-// once and waits for the case to end it or for its context to.
+// once and waits for the case to end it or for its context to, and then asks whether
+// what it wrote may be kept, as [harness.DeviceLogin] does.
 type fakeDeviceLogin struct {
 	finish chan error
 }
 
-func (f *fakeDeviceLogin) login(ctx context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode)) error {
+func (f *fakeDeviceLogin) login(ctx context.Context, _ *harness.Provider, _ harness.Stamper, out func(harness.DeviceCode),
+	keep func(context.Context) error) error {
+
 	out(harness.DeviceCode{URL: "https://auth.example.com/codex/device", Code: "QXJM-7KPD",
 		Lifetime: 15 * time.Minute})
+	var ended error
 	select {
-	case err := <-f.finish:
-		return err
+	case ended = <-f.finish:
 	case <-ctx.Done():
-		return ctx.Err()
+		ended = ctx.Err()
 	}
+	if err := keep(ctx); err != nil && ended == nil {
+		return err
+	}
+	return ended
 }
 
 // signInNode is one node of a fleet sharing fleet, named node, running a codex
@@ -382,13 +389,13 @@ func TestARemovedModelsSignInGoesWithIt(t *testing.T) {
 	}
 
 	next, _ := chainCompany(t, chainMember{key: "plan", agent: "claude-code", model: "opus"})
-	one.clearRemovedDeviceSignIns(t.Context(), next)
+	one.clearRemovedDeviceSignIns(t.Context(), one.clearing(next))
 	if all, _ := fleet.ListDeviceSignIns(t.Context()); len(all) != 3 {
 		t.Fatalf("a company no activation named cleared sign-ins: %+v", all)
 	}
 	next.ActivatedAt = current.At
 	session := runningSession(one, "codex-review")
-	one.clearRemovedDeviceSignIns(t.Context(), next)
+	one.clearRemovedDeviceSignIns(t.Context(), one.clearing(next))
 	sessionEnded(t, session)
 	if all, err := fleet.ListDeviceSignIns(t.Context()); err != nil || len(all) != 1 || all[0].Entry != "elsewhere" {
 		t.Fatalf("sign-ins kept %+v (%v), want node-2's alone", all, err)

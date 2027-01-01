@@ -28,8 +28,9 @@ const variables = ["QWEN_COMPACT_SCREENSHOT", "QWEN_IMAGE_"]
 const moving = ["chatCompression", "sessionTokenLimit", ...variables]
 
 // moved searches what a run's Qwen Code loads of this box: the workspace's
-// settings, the home's and a defaults file the box names (every other tier is
-// the run's own), each `.env` up the tree and in the home, and the environment.
+// settings, the home's, those of the seat's its start brings either, which are
+// the question's system settings, and a defaults file the box names; each `.env`
+// up the tree and in the home, and the environment.
 function moved() {
   const home = os.homedir()
   const names = (words) => (file) => {
@@ -41,12 +42,14 @@ function moved() {
       return false
     }
   }
-  const settings = [path.resolve(".qwen", "settings.json"), path.join(home, ".qwen", "settings.json")]
+  const seats = process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH
+  const settings = [path.resolve(".qwen", "settings.json"), path.join(home, ".qwen", "settings.json"), seats]
   if (process.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH) settings.push(process.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH)
   const dirs = [process.cwd()]
   while (path.dirname(dirs.at(-1)) !== dirs.at(-1)) dirs.push(path.dirname(dirs.at(-1)))
   const dotenvs = [...dirs, home].flatMap((dir) => [path.join(dir, ".qwen", ".env"), path.join(dir, ".env")])
-  return [...new Set([...settings.filter(names(moving)), ...dotenvs.filter(names(variables)),
+  const found = settings.filter(names(moving)).map((file) => (file === seats ? "the seat's settings" : file))
+  return [...new Set([...found, ...dotenvs.filter(names(variables)),
     ...Object.keys(process.env).filter((name) => variables.some((v) => name.startsWith(v)))])]
 }
 

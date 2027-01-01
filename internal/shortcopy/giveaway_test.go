@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -24,6 +25,8 @@ type groupOfThree struct {
 	asked func(n int, lowered bool, m *nats.Msg)
 	// lowering is called before the count is lowered, and raising before it goes back up.
 	lowering, raising func()
+	// meanwhile is what others set once the first change was carried out, whose answer nobody hears then.
+	meanwhile func(cfg *server.StreamConfig)
 
 	mu  sync.Mutex
 	cfg server.StreamConfig
@@ -79,6 +82,14 @@ func (g *groupOfThree) watch(t *testing.T) *Watch {
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			g.cfg = cfg
+			if set := g.meanwhile; set != nil {
+				g.meanwhile = nil
+				set(&g.cfg)
+				if err := m.RespondMsg(&nats.Msg{Header: nats.Header{"Status": {"503"}}}); err != nil {
+					t.Error(err)
+				}
+				return
+			}
 			answer(t, m, server.JSApiStreamUpdateResponse{StreamInfo: &server.StreamInfo{Config: cfg}})
 		},
 		"$JS.API.STREAM.PEER.REMOVE.S": func(m *nats.Msg) {
@@ -89,9 +100,7 @@ func (g *groupOfThree) watch(t *testing.T) *Watch {
 	} {
 		// A connection each: one of them waits for another.
 		c := dial()
-		if _, err := c.Subscribe(subject, handle); err != nil {
-			t.Fatal(err)
-		}
+		jsapitest.Handle(t, c, subject, handle)
 		if err := c.Flush(); err != nil {
 			t.Fatal(err)
 		}
@@ -183,6 +192,63 @@ func TestTheRemovalIsAskedForAgainWhereNobodyAnswered(t *testing.T) {
 	}
 	if err := g.watch(t).leaveLowered(t.Context(), "S"); err != nil || after == 0 {
 		t.Errorf("asked %d times once the count was lowered (%v), want at least once and no error", after, err)
+	}
+}
+
+// A CHANGE OF THE COUNT WHOSE ANSWER NOBODY HEARD TAKES NOTHING BACK that others set since, and
+// is known to be this member's.
+//
+// Mutations: read what the stream is set to once, before all requests; take a count that is
+// lowered by the second one for another member's.
+func TestAChangeOfTheCountNobodyHeardOfTakesNothingBack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		change func(*Watch, context.Context, string) error
+		marked bool // as it begins
+		count  int  // as it ends
+	}{
+		"lowered":  {change: (*Watch).lower, count: 2},
+		"put back": {change: (*Watch).raise, marked: true, count: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := &groupOfThree{meanwhile: func(cfg *server.StreamConfig) { cfg.MaxAge = time.Hour }}
+			w := g.watch(t)
+			if tc.marked {
+				g.mu.Lock()
+				g.cfg.Replicas, g.cfg.Metadata = 2, map[string]string{jsprovision.RefillCopies: "3"}
+				g.mu.Unlock()
+			}
+			if err := tc.change(w, t.Context(), "S"); err != nil {
+				t.Fatal(err)
+			}
+			count, marked := g.copies()
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if count != tc.count || marked == tc.marked || g.cfg.MaxAge != time.Hour {
+				t.Errorf("the stream is kept in %d copies, marked %t, for %v; want %d, %t and the hour that others set",
+					count, marked, g.cfg.MaxAge, tc.count, !tc.marked)
+			}
+		})
+	}
+}
+
+// A COUNT THAT ANOTHER MEMBER LOWERED IS NOT THIS ONE'S: two that take their copies anew at once would leave the stream
+// one whole copy.
+//
+// Mutation: take whatever mark the stream has for this member's own.
+func TestACountThatAnotherMemberLoweredIsLeftToIt(t *testing.T) {
+	t.Parallel()
+	g := &groupOfThree{lowering: func() { t.Error("the count is set, which another member lowered") }}
+	w := g.watch(t)
+	g.mu.Lock()
+	g.cfg.Replicas, g.cfg.Metadata = 2, map[string]string{jsprovision.RefillCopies: "3"}
+	g.mu.Unlock()
+	if err := w.lower(t.Context(), "S"); err == nil {
+		t.Error("a member lowers the count that another one had lowered, and takes that for done")
+	}
+	if count, marked := g.copies(); count != 2 || !marked {
+		t.Errorf("the stream is then kept in %d copies, marked %t; want 2, and the other member's mark", count, marked)
 	}
 }
 

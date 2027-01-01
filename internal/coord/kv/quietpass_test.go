@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // quietKV is a bucket whose pass hands over the entries it was given and then
@@ -22,7 +24,7 @@ type quietKV struct {
 }
 
 // watchHeaders is the pass a sweep makes ([watchWalk]).
-func (k quietKV) watchHeaders(context.Context, []string, time.Duration) (jetstream.KeyWatcher, error) {
+func (k quietKV) watchHeaders(context.Context, []string) (jetstream.KeyWatcher, error) {
 	ch := make(chan jetstream.KeyValueEntry, len(k.pass))
 	for _, kve := range k.pass {
 		ch <- kve
@@ -51,7 +53,7 @@ func TestASweepWhosePassGoesQuietEndsWithWhatItWasHanded(t *testing.T) {
 		t.Fatalf("setup: the recorded pass is %v, want the one delete marker", pass)
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 4*passIdle)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*jsapi.PassIdle)
 	defer cancel()
 	swept, err := sweepMarkers(ctx, f.js, quietKV{KeyValue: f.budgets, pass: pass},
 		time.Now().Add(time.Hour))

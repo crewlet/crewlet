@@ -38,6 +38,14 @@ import (
 // changes no answer: a full bucket and an absent one admit alike.
 const MaxBuckets = 16_384
 
+// lookEvery is how often a limiter past [MaxBuckets] looks for those that have
+// refilled. A look goes through every bucket while all other charges wait, so
+// with one at each charge a charge costs more the more buckets there are, also
+// where none has refilled. A SECOND IS SOON ENOUGH: a charge brings two buckets
+// at most, of 130 bytes with their keys (measured), so ten thousand new
+// principals in that second are 3 MB until the next look.
+const lookEvery = time.Second
+
 // Rates are a limiter's two buckets: what each earns a second and how much it
 // holds.
 type Rates struct {
@@ -85,6 +93,7 @@ type Limiter struct {
 	mu         sync.Mutex
 	principals map[[2]string]*bucket
 	scopes     map[string]*bucket
+	looked     time.Time // when it last looked for those that have refilled
 }
 
 // New builds a limiter charging at rates on a clock (nil is the wall clock).
@@ -110,7 +119,8 @@ func (l *Limiter) Take(scope, principal string, cost int) *Refusal {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if len(l.principals)+len(l.scopes) > MaxBuckets {
+	if len(l.principals)+len(l.scopes) > MaxBuckets && now.Sub(l.looked) >= lookEvery {
+		l.looked = now
 		l.forgetFull(now)
 	}
 	key := [2]string{scope, principal}

@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -38,6 +40,18 @@ const (
 	daysOfA = 5
 )
 
+// rebuiltRow is which trim's row the fleet has once its usage log was built again.
+type rebuiltRow string
+
+const (
+	// rowOfTheDeleted is the one a trim wrote of the log since deleted, which any fleet has whose trim ran once.
+	rowOfTheDeleted rebuiltRow = "the deleted log's row"
+	// rowOfTheNext is what the first tick over the new log makes of that.
+	rowOfTheNext rebuiltRow = "the next tick's row"
+	// noRowLeft is none. B then holds one day more, written once A had stopped for good on the deleted log.
+	noRowLeft rebuiltRow = "no row"
+)
+
 // usageDays counts the days of node that e's rows hold.
 func usageDays(t *testing.T, e *Engine, node string) int {
 	t.Helper()
@@ -47,7 +61,7 @@ func usageDays(t *testing.T, e *Engine, node string) int {
 // stageRebuiltUsage stages it. Where trimmed is set B is evicted on every log
 // meanwhile, the trim removes A's first days, and B is readmitted; else every record
 // of A's is published twice, so the log starts as far in and lacks nothing.
-func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
+func stageRebuiltUsage(t *testing.T, trimmed bool, left rebuiltRow) rebuiltUsage {
 	t.Helper()
 	base := brokertest.TempDir(t)
 	d := rebuiltUsage{a: testBootstrap(t)}
@@ -91,6 +105,23 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 	// THE LOG IS DELETED, and A builds it again at its next boot.
 	e, back = bootNode(t, &d.a, d.cfg)
 	waitApplied(t, e.core.Load().log.Domain(days))
+	if left == noRowLeft {
+		stop(e, back)
+		e, back = bootNode(t, &d.b, d.cfg)
+		running = e.core.Load().log.Domain(days)
+		publishTurns(t, running, d.b.Node.ID, dayBack(daysOfB), 1+daysOfB)
+		waitApplied(t, running)
+		d.place = running.runner.Committed().Seq
+		e.core.Load().log.publishPositions(t.Context())
+	}
+	quietRetention(t, e)
+	if err := ticksOne(t, trimsAs(e, "node-t"), e.core.Load().log.Domain(days)); err != nil {
+		t.Fatalf("the trim's tick over the log that is deleted next: %v", err)
+	}
+	deleted, found, err := back.Fleet.Floor(t.Context(), days)
+	if err != nil || !found || deleted.Removed != 0 || deleted.RemovedFrom.IsZero() {
+		t.Fatalf("the premise: the first log's row is %+v (found %v, %v), want one that names its log and no removal", deleted, found, err)
+	}
 	js := jetStreamOn(t, back)
 	e.Stop(context.Background())
 	if err := js.DeleteStream(t.Context(), running.spec.Name); err != nil {
@@ -127,6 +158,17 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 	}
 	publishTurns(t, running, d.a.Node.ID, dayBack(daysOfA-1), 31)
 	waitApplied(t, running)
+	switch {
+	case trimmed:
+	case left == rowOfTheNext:
+		if err := ticksOne(t, trimsAs(e, "node-t"), running); err != nil {
+			t.Fatalf("the trim's tick over the log built again: %v", err)
+		}
+	default:
+		if err := coordtest.SetFloor(t.Context(), back.Fleet, deleted); err != nil {
+			t.Fatalf("leave the deleted log's row: %v", err)
+		}
+	}
 
 	stats, err := running.log.Stats(t.Context())
 	if err != nil || stats.FirstSeq <= 1 || !statelog.Replayable(d.place, stats.FirstSeq) {
@@ -143,6 +185,12 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 		t.Fatalf("A needs a snapshot of %v (%v), whose rows hold all the log was given", need.behind, err)
 	}
 	d.offered = snapshotOf(t, e, d.a.Node.ID)
+	if left == noRowLeft {
+		if held := usageDays(t, e, d.b.Node.ID); held != daysOfB {
+			t.Fatalf("the premise: A's snapshot holds %d of B's days, want all %d but the last", held, daysOfB)
+		}
+		removesRow(t, back, days)
+	}
 	stop(e, back)
 	return d
 }
@@ -150,6 +198,14 @@ func stageRebuiltUsage(t *testing.T, trimmed bool) rebuiltUsage {
 // trimWithout evicts node on every log, trims running's past the window that fences
 // it, and readmits the node.
 func trimWithout(t *testing.T, e *Engine, running *runningLog, node string) {
+	t.Helper()
+	if err := trimWithoutOver(t, e, running, node, e.backends.Fleet); err != nil {
+		t.Fatalf("the trim's tick: %v", err)
+	}
+}
+
+// trimWithoutOver is [trimWithout] by a trim that reads and writes fleet, and answers what its tick did.
+func trimWithoutOver(t *testing.T, e *Engine, running *runningLog, node string, fleet fleetRegister) error {
 	t.Helper()
 	s := e.core.Load().log
 	applied := func() {
@@ -172,20 +228,20 @@ func trimWithout(t *testing.T, e *Engine, running *runningLog, node string) {
 	}
 	applied()
 	past := time.Now().UTC().Add(statelog.EvictionFenceWindow + time.Hour)
-	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, db: e.backends.Store, nodeID: s.nodeID,
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}, logClocks: func(*runningLog) logClock { return logClockAt(past) }})
+	r := onDutysClock(&retention{fleet: fleet, state: s, db: e.backends.Store, nodeID: s.nodeID,
+		estate: func() statelog.ReadEstate { return s.estate().Reader() },
+		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}, logClocks: func(*runningLog) logClock { return logClockAt(past) }})
 	shared, err := r.read(t.Context())
 	if err != nil {
 		t.Fatalf("read the tick's inputs: %v", err)
 	}
-	if err := trimLog(t.Context(), r, running, shared); err != nil {
-		t.Fatalf("the trim's tick: %v", err)
-	}
+	trimmed := trimLog(t.Context(), r, running, shared)
 	if res, err := e.core.Load().gate.Readmit(t.Context(), GateRequest{Node: node,
 		OpID: statelog.NewOpID(time.Now(), "readmit"), By: gateOperator}); err != nil || !res.Complete() {
 		t.Fatalf("readmit %s: %+v, %v", node, res, err)
 	}
 	applied()
+	return trimmed
 }
 
 // A NODE BACK ON A REBUILT USAGE LOG ADOPTS WHERE RECORDS IT NEVER APPLIED ARE GONE.
@@ -197,7 +253,7 @@ func trimWithout(t *testing.T, e *Engine, running *runningLog, node string) {
 // Mutation: the tick states no instant of what it removes, which the stage finds.
 func TestANodeBackOnARebuiltUsageLogAdoptsWhatATrimRemoved(t *testing.T) {
 	t.Parallel()
-	d := stageRebuiltUsage(t, true)
+	d := stageRebuiltUsage(t, true, rowOfTheDeleted)
 	days := usage.Domain{}.Name()
 
 	// WITH NO DONOR it is never left waiting: it comes up on its own rows, and a
@@ -248,7 +304,7 @@ func TestANodeBackOnARebuiltUsageLogAdoptsWhatATrimRemoved(t *testing.T) {
 // does, and asks for a snapshot once a trim has removed records.
 func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T) {
 	t.Parallel()
-	d := stageRebuiltUsage(t, false)
+	d := stageRebuiltUsage(t, false, rowOfTheDeleted)
 	days := usage.Domain{}.Name()
 	e, back := bootNodeWith(t, &d.b, d.cfg, d.offered)
 	s := e.core.Load().log
@@ -302,7 +358,7 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	}
 	row := coord.TrimFloor{Domain: days, Generation: max(was.Generation, 1), TrimTo: stats.FirstSeq, Floor: max(was.Floor, stats.FirstSeq),
 		Removed: stats.FirstSeq, RemovedFrom: stats.CreatedAt.Add(-time.Hour).UTC(), At: time.Now().UTC(), By: d.a.Node.ID}
-	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, row); err != nil {
 		t.Fatalf("publish the deleted log's floor: %v", err)
 	}
 	if beat() {
@@ -310,7 +366,7 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	}
 	// NOR DOES A REANCHOR take a trim that has not said for one that removed nothing.
 	row.Removed, row.RemovedFrom = 0, time.Time{}
-	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, row); err != nil {
 		t.Fatalf("publish a floor that names no stream: %v", err)
 	}
 	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.LacksUnread == nil || in.Lacks {
@@ -318,8 +374,13 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 			in.Lacks, in.LacksUnread, err)
 	}
 	row.Removed, row.RemovedFrom = stats.FirstSeq, stats.CreatedAt.UTC()
-	if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+	if err := coordtest.SetFloor(t.Context(), back.Fleet, row); err != nil {
 		t.Fatalf("publish the floor: %v", err)
+	}
+	// NOR A NUMBER WITHOUT AN INSTANT for what a trim removed: records that were only replaced raise that one too.
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !errors.Is(in.LacksUnread, statelog.ErrRemovedUnstated) || in.Lacks {
+		t.Errorf("under a number without an instant a reanchor reads lacking %v, unread %v (%v), want that nobody can tell",
+			in.Lacks, in.LacksUnread, err)
 	}
 	waitUntil(t, 20*time.Second, "B to ask for a snapshot once records are gone", beat)
 	quietHeartbeat(s)
@@ -332,6 +393,118 @@ func TestANodeBackOnARebuiltUsageLogKeepsItsRowsWhereNothingWasLost(t *testing.T
 	waitApplied(t, running)
 	if own, peers := usageDays(t, e, d.b.Node.ID), usageDays(t, e, d.a.Node.ID); own != daysOfB || peers != daysOfA {
 		t.Fatalf("re-anchored, B holds %d of its %d days and %d of A's %d", own, daysOfB, peers, daysOfA)
+	}
+}
+
+// AND A PLAIN REANCHOR ENDS IT, by the deleted log's row as by the one that the next tick makes of it: neither counts what
+// the new log's first records were replaced by as removed.
+//
+// Mutations: take a row of another stream for one that doesn't say; have the next tick count what was replaced.
+func TestANodeBackOnARebuiltUsageLogReanchorsWithoutTheFlag(t *testing.T) {
+	t.Parallel()
+	for _, left := range []rebuiltRow{rowOfTheDeleted, rowOfTheNext} {
+		t.Run(string(left), func(t *testing.T) {
+			t.Parallel()
+			d := stageRebuiltUsage(t, false, left)
+			days := usage.Domain{}.Name()
+			e, _ := bootNodeWith(t, &d.b, d.cfg, d.offered)
+			quietHeartbeat(e.core.Load().log)
+			running := e.core.Load().log.Domain(days)
+			if err := running.runner.StreamIdentity(); !errors.Is(err, statelog.ErrStreamRecreated) || adoptions(t, e.backends) != 0 {
+				t.Fatalf("B came back with %v and took %d snapshot(s), want its own rows and the rebuild named", err, adoptions(t, e.backends))
+			}
+			if did := reanchorWhatItIsAheadOn(t, e); !slices.Equal(did, []string{days}) {
+				t.Fatalf("B re-anchored %v, want its usage days", did)
+			}
+			waitApplied(t, running)
+			if own, peers := usageDays(t, e, d.b.Node.ID), usageDays(t, e, d.a.Node.ID); own != daysOfB || peers != daysOfA {
+				t.Errorf("re-anchored, B holds %d of its %d days and %d of A's %d", own, daysOfB, peers, daysOfA)
+			}
+		})
+	}
+}
+
+// WITHOUT A ROW A NODE'S OWN SNAPSHOT IS NO HELP on a usage log that came back from an older copy: its rows would ask for a
+// peer's again from there on. Where a row says that nothing was removed, it helps. And a log that was built again and lost
+// nothing yet asks a reanchor for no force.
+//
+// Mutations: take the doubt for a read that failed; take the snapshot for a help beside it; ask for force on a log that has
+// all its records.
+func TestWithoutARowOnlyAWholeUsageLogIsTakenForComplete(t *testing.T) {
+	t.Parallel()
+	e, js := aRunningNode(t)
+	quietRetention(t, e)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running := s.Domain(usageName)
+	for turns := 1; turns <= 3; turns++ {
+		putDay(t, e, "node-gone", turns)
+	}
+	stats, err := running.log.Stats(t.Context())
+	if err != nil || stats.FirstSeq <= 1 {
+		t.Fatalf("the premise: the log starts at %d (%v), want its first records replaced", stats.FirstSeq, err)
+	}
+	// ROWS OF BEFORE THE RESTORE: as far as the log's first record by number, and older than it by the broker's instant.
+	older := statelog.DomainPosition{Stream: running.spec.Name, Generation: running.runner.Committed().Generation,
+		StreamCreatedAt: stats.CreatedAt, Seq: stats.FirstSeq, NewestStoredAt: stats.CreatedAt}
+	asks := func() (string, error) {
+		floors, _ := s.readFloors(t.Context()).unsaid()
+		return s.asksFrom(t.Context(), running, older, joinNeed{}, floors)
+	}
+	removesRow(t, e.backends, usageName)
+	if why, err := asks(); err != nil || !strings.Contains(why, "lacks too") {
+		t.Errorf("without a row the snapshot is asked past with %q (%v), want that it lacks the records too", why, err)
+	}
+	if err := coordtest.SetFloor(t.Context(), e.backends.Fleet, coord.TrimFloor{Domain: usageName, Floor: stats.FirstSeq,
+		RemovedFrom: stats.CreatedAt.UTC(), At: time.Now().UTC(), By: "node-t"}); err != nil {
+		t.Fatalf("publish a row that says nothing was removed: %v", err)
+	}
+	if why, err := asks(); err != nil || why != "" {
+		t.Errorf("where nothing was removed the snapshot is asked past with %q (%v), want it to help", why, err)
+	}
+
+	rebuildLog(t, js, usage.Domain{}.Stream())
+	waitUntil(t, 30*time.Second, "the node to find its usage log rebuilt", func() bool {
+		s.publishPositions(t.Context())
+		return errors.Is(running.runner.StreamIdentity(), statelog.ErrStreamRecreated)
+	})
+	removesRow(t, e.backends, usageName)
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.LacksUnread != nil || in.Lacks {
+		t.Errorf("of a rebuilt log that has all its records a reanchor reads lacking %v, unread %v (%v), want neither",
+			in.Lacks, in.LacksUnread, err)
+	}
+}
+
+// WITH NO ROW NOBODY CAN TELL, so B takes A's snapshot by itself, and loses no day of its own by that: the one that only its
+// rows held is kept before the install and back on the log afterwards, where A reads it too.
+//
+// Mutation: no save before the install.
+func TestANodeBackOnARebuiltUsageLogWithoutARowAdoptsAndKeepsItsDays(t *testing.T) {
+	t.Parallel()
+	d := stageRebuiltUsage(t, false, noRowLeft)
+	days := usage.Domain{}.Name()
+	e, back := adoptsAtBoot(t, &d.b, d.cfg, d.offered)
+	waitUntil(t, 60*time.Second, "B to put its day back", func() bool {
+		if p := e.core.Load().log.usagePublisher.Load(); p != nil {
+			p.Nudge()
+		}
+		return len(owedDays(t, e.backends.Store)) == 0
+	})
+	running := e.core.Load().log.Domain(days)
+	waitApplied(t, running)
+	if err := running.runner.StreamIdentity(); err != nil {
+		t.Errorf("B's usage days are %v after the adoption, want them in service", err)
+	}
+	if own, peers := usageDays(t, e, d.b.Node.ID), usageDays(t, e, d.a.Node.ID); own != daysOfB+1 || peers != daysOfA {
+		t.Errorf("B holds %d of its %d days and %d of A's %d", own, daysOfB+1, peers, daysOfA)
+	}
+	e.Stop(context.Background())
+	back.Close(context.Background())
+
+	e, _ = bootNode(t, &d.a, d.cfg)
+	waitApplied(t, e.core.Load().log.Domain(days))
+	if held := usageDays(t, e, d.b.Node.ID); held != daysOfB+1 {
+		t.Errorf("A holds %d of B's %d days, want the one that only B had, off the log", held, daysOfB+1)
 	}
 }
 
@@ -359,6 +532,8 @@ func TestWhichRowsLackWhatALogRemoved(t *testing.T) {
 		"a rebuilt log that starts past 1":       {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6, first: 4},
 		"a rebuilt log that starts past the old place": {domain: usage.Domain{}, keyed: made.Add(-time.Hour),
 			created: made, at: 6, first: 40},
+		"a rebuilt log, nobody says which": {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6, first: 4,
+			unsaid: true, want: true},
 		"a rebuilt log the trim removed from": {domain: usage.Domain{}, keyed: made.Add(-time.Hour), created: made, at: 6,
 			first: 4, removed: 4, want: true},
 		"a rebuilt log older than its records are kept": {domain: usage.Domain{}, keyed: made.Add(-400 * 24 * time.Hour),
@@ -423,7 +598,7 @@ func TestALogWhoseRecordsAgedOutIsJudgedByWhereItStarts(t *testing.T) {
 
 // WHAT A TICK SAYS IT REMOVED is its own purge or an earlier one of the same stream, and
 // nothing of a stream since deleted: never a rise of the first record by itself. All that
-// is gone where the earlier row doesn't say, or a node would read it as nothing. ON A LOG
+// is gone where the earlier row doesn't say or isn't there, or a node would read it as nothing. ON A LOG
 // THAT CLAIMS AN IDENTITY the instant is of the record right below what it names, and unsaid
 // where that is another's: a wrong one stops a healthy node.
 //
@@ -450,8 +625,9 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 		newest, last time.Time
 	}{
 		"it purges":                          {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 1, Last: 90}, created: made, want: 30, newest: purged, last: purged},
-		"the log already starts there":       {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
-		"it is blocked":                      {decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made},
+		"no row, of a log already cut":       {decision: statelog.TrimDecision{To: 30}, ends: statelog.LogEnds{First: 30, Last: 90}, created: made, want: 30},
+		"no row, and it is blocked":          {decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made, want: 30},
+		"no row, of a whole log":             {decision: blocked, ends: statelog.LogEnds{First: 1, Last: 90}, created: made},
 		"the earlier row doesn't say":        {previous: unsaid, decision: blocked, ends: statelog.LogEnds{First: 30, Last: 90}, created: made, want: 30},
 		"nor does it, of a whole log":        {previous: unsaid, decision: blocked, ends: statelog.LogEnds{First: 1, Last: 90}, created: made},
 		"it is blocked after an earlier one": {previous: earlier, decision: blocked, ends: statelog.LogEnds{First: 40, Last: 90}, created: made, want: 40, newest: then, last: then},
@@ -488,7 +664,9 @@ func TestATickNamesWhatWasRemovedOfItsOwnStream(t *testing.T) {
 // A BACKUP JUDGES THE USAGE LOG AS THE NODE RESTORING IT DOES, and every other log by
 // where it starts; a row about another stream than the copy's says nothing of either.
 //
-// Mutation: take that row for "nothing was removed".
+// NO ROW, OR A DAMAGED ONE, IS NEITHER, and no gap: nobody can tell, and the error says when that ends.
+//
+// Mutations: take the other stream's row for "nothing was removed"; take no row, or a damaged one, for the log's start.
 func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
 	t.Parallel()
 	made := time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
@@ -498,26 +676,95 @@ func TestWhatABackupsCopyOfTheUsageLogLacks(t *testing.T) {
 		return &coord.TrimFloor{Domain: usage.Domain{}.Name(), Removed: removed, RemovedFrom: from}
 	}
 	for name, tc := range map[string]struct {
-		domain statelog.Domain
-		row    *coord.TrimFloor
-		want   uint64
+		domain  statelog.Domain
+		row     *coord.TrimFloor
+		damaged bool
+		want    uint64
+		untold  bool
 	}{
 		"another log":             {domain: worklet.Domain{}, row: row(3, made), want: 9},
-		"no tick has run":         {domain: usage.Domain{}},
+		"no row":                  {domain: usage.Domain{}, untold: true},
+		"a damaged row":           {domain: usage.Domain{}, damaged: true, untold: true},
 		"a row that doesn't say":  {domain: usage.Domain{}, row: row(0, time.Time{}), want: 9},
 		"removed below it":        {domain: usage.Domain{}, row: row(3, made), want: 3},
 		"of a stream made since":  {domain: usage.Domain{}, row: row(3, made.Add(time.Hour)), want: 9},
 		"of a stream gone before": {domain: usage.Domain{}, row: row(3, made.Add(-time.Hour)), want: 9},
 	} {
-		fleet := coordmem.NewFleet()
+		var fleet coord.Fleet = coordmem.NewFleet()
 		if tc.row != nil {
-			if err := fleet.PutFloor(t.Context(), *tc.row); err != nil {
+			if err := coordtest.SetFloor(t.Context(), fleet, *tc.row); err != nil {
 				t.Fatalf("%s: publish the row: %v", name, err)
 			}
 		}
+		if tc.damaged {
+			fleet = &oneFloorUnread{fleetRegister: fleet, domain: tc.domain.Name()}
+		}
 		got, err := goneFromLog(t.Context(), fleet, tc.domain.Stream().Name, at, 9, 20, now)
+		if tc.untold {
+			if !errors.Is(err, statelog.ErrRemovedUnstated) || !strings.Contains(err.Error(), "on its next run, as its node starts and every 15 minutes") {
+				t.Errorf("%s: gone below %d (%v), want that nobody can tell and when that ends", name, got, err)
+			}
+			continue
+		}
 		if err != nil || got != tc.want {
 			t.Errorf("%s: gone below %d (%v), want %d", name, got, err, tc.want)
+		}
+	}
+}
+
+// THAT NOBODY CAN TELL ENDS WITH THE TRIM'S NEXT RUN, and doesn't come back: the row it writes anew says "all below where the
+// log starts now", and a later run keeps that number. So a backup taken after it is accepted over records that were only
+// replaced since, though the log starts further on. Did the doubt move with the log's start, a small company, whose few
+// subjects are written over and over, would get no backup until a trim removes something.
+//
+// Mutation: have each run take the number from the log's start again.
+func TestABackupOverReplacedUsageIsTakenOnceTheRowIsWrittenAnew(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	quietRetention(t, e)
+	e.stopUsage()
+	days, at := usage.Domain{}.Name(), time.Now()
+	running := s.Domain(days)
+	replaces := func(from int) jetstream.LogStats {
+		t.Helper()
+		for i := range 3 {
+			publishTurns(t, running, s.nodeID, at.UTC().AddDate(0, 0, -1).Format(time.DateOnly), from+i)
+		}
+		waitApplied(t, running)
+		stats, err := running.log.Stats(t.Context())
+		if err != nil || stats.FirstSeq != stats.LastSeq {
+			t.Fatalf("the premise: the log holds %d to %d (%v), want the last record alone", stats.FirstSeq, stats.LastSeq, err)
+		}
+		return stats
+	}
+	gone := func(copied uint64, stats jetstream.LogStats) (uint64, error) {
+		return goneFromLog(t.Context(), e.backends.Fleet, running.spec.Name, statelog.FileCursor{
+			Position: statelog.Position{Stream: running.spec.Name, Generation: 1, Seq: copied}, StreamCreatedAt: stats.CreatedAt, StoredAt: at,
+		}, stats.FirstSeq, stats.LastSeq, at)
+	}
+
+	before := replaces(1)
+	damagesRow(t, e.backends, days, `{"domain":`)
+	if below, err := gone(before.FirstSeq-2, before); !errors.Is(err, statelog.ErrRemovedUnstated) {
+		t.Fatalf("beside the damaged row a copy behind the log's start lacks what is below %d (%v), want that nobody can tell", below, err)
+	}
+	r := trimsAs(e, "node-t")
+	if err := ticksOne(t, r, running); err != nil {
+		t.Fatalf("the trim's tick: %v", err)
+	}
+	// THE LATER BACKUP: its copy stands where the log ended then, and newer records replaced every one after it.
+	after := replaces(4)
+	if statelog.Replayable(before.LastSeq, after.FirstSeq) {
+		t.Fatalf("the premise: the log starts at %d, want it past the copy at %d", after.FirstSeq, before.LastSeq)
+	}
+	for _, when := range []string{"after the row was written anew", "after the next tick too"} {
+		if below, err := gone(before.LastSeq, after); err != nil || below != before.FirstSeq || !statelog.Replayable(before.LastSeq, below) {
+			t.Errorf("%s the copy at %d lacks what is below %d (%v), want %d, where the log started then", when, before.LastSeq, below, err, before.FirstSeq)
+		}
+		if err := ticksOne(t, r, running); err != nil {
+			t.Fatalf("the trim's next tick: %v", err)
 		}
 	}
 }

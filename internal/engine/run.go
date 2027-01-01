@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -453,6 +452,10 @@ type Engine struct {
 	// signIns is the device sign-ins this node runs, and the watch that hears
 	// their cancels ([deviceSignIns]).
 	signIns deviceSignIns
+	// starterAsks is [Engine.starterStands] outside a test, and landingWait, how long a
+	// browser waits while this node can't tell, [oauthStoreBudget].
+	starterAsks func(ctx context.Context, name string) error
+	landingWait time.Duration
 	// modelChecks is the model checks this node runs on its own time
 	// (modelcheckrun.go).
 	modelChecks modelChecks
@@ -973,8 +976,12 @@ type Engine struct {
 	// ONE per process keeps a row this node wrote readable.
 	keys   fleetKeys
 	cipher secrets.Cipher
-	// keysFollowed has the node hear of each key that is made ([Engine.followKeys]).
+	// keysFollowed has the node hear of each key that is made ([Engine.followKeys]), and keysMoved is woken once it has read them.
 	keysFollowed *loop
+	keysMoved    *wakeful
+	// keysRenewal is this node's part in renewing them ([Engine.startKeysRenewal]), and keysWaits what that waits for while it has the duty.
+	keysRenewal *keysRenewal
+	keysWaits   atomic.Pointer[keysWait]
 
 	// profile is what this node declared it does: claims seats, serves inbound
 	// traffic, runs the fleet's singleton duties. The duty gate reads it on
@@ -1047,7 +1054,11 @@ type Engine struct {
 	// worker is stopped, its in-flight tick waited out, before the new one
 	// starts, so there is never a second loop. Atomic because that write
 	// happens while running ([Engine.rebuildMaintenance]).
-	maintenance  atomic.Pointer[maintenance.Worker]
+	maintenance atomic.Pointer[maintenance.Worker]
+	// sweptNative is the native half its job list was built over, nil for none yet
+	// ([Engine.sweepLacksNative]). Only a boot and then an apply, under applying,
+	// touch it.
+	sweptNative  *native
 	integrations *integration.Worker
 	connections  connections
 
@@ -2373,6 +2384,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// The company's coalescing knobs, live: an apply writes through this and
 		// every seat attachment reads it.
 		BatchOptions: e.batch,
+		TurnHolds:    e.wakesHeldBy,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine: node: %w", err)
@@ -2448,23 +2460,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	e.limitLastWholeCopies()
 
-	// Every mailbox a wake travels through, before anything below can send one:
-	// each seat's inbox and priority lane, and the inbound edge's durable. Both
-	// streams drop what is published to a subject no consumer covers, and the
-	// scheduler, change feeds and notification router publish the moment they
-	// start, so mailboxes made after them lost a boot's first wakes (a feed
-	// replaying a person's message). The wake queue ([Engine.wakes]) backstops a
-	// seat whose create the broker refused, not the boot path. Best effort per
-	// seat as everywhere; the inbound edge's is fatal, like the router's own
-	// subscribe ([Engine.ensureInboundMailbox]).
-	if e.node != nil {
-		e.node.EnsureMailboxes(ctx)
-	}
-	if e.Company() != nil {
-		if err := e.ensureInboundMailbox(ctx); err != nil {
-			return nil, fmt.Errorf("engine: %w", err)
-		}
-	}
 	// Which seats a person paused, read before the seat host claims anything
 	// ([Engine.Start] runs it), so the first mail this node is handed meets a
 	// node that knows. Bounded: past its budget the watch keeps trying and the
@@ -2549,6 +2544,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startFleetSettings(ctx)
 	// And whoever is to go from the fleet for good, whose holder has the state logs count it no more.
 	e.startNodeRemovals(ctx)
+	// And the renewal of the fleet's own keys, whose holder writes to the identity log and the access log.
+	e.startKeysRenewal(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -3300,6 +3297,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopMachineHistory()
 	e.stopFleetSettings()
 	e.stopNodeRemovals()
+	e.stopKeysRenewal()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache
@@ -3680,32 +3678,6 @@ func (e *Engine) seatFence(handle string) func() error {
 	}
 }
 
-// wakes is the queue every producer of a seat's wake publishes through: the
-// node's ([node.Node.Wakes]), which confirms the seat's mailbox, its inbox and
-// its priority lane, before a wake is sent to it, so a wake published while
-// boot or an apply has not made the mailbox yet is retried rather than
-// discarded by the stream. An engine built with no node (`crewlet validate`)
-// has no mailboxes to confirm and publishes on its queue as it is.
-func (e *Engine) wakes() queue.EventQueue {
-	if e.node == nil {
-		return e.backends.Queue
-	}
-	return e.node.Wakes()
-}
-
-// mailboxConfirmer is what a producer that spends something before it
-// publishes (the scheduler's claim of a fire) asks first:
-// the node's [node.Node.ConfirmMailbox], so a refusal leaves nothing half
-// done. Nil on an engine with no node, which confirms nothing.
-func (e *Engine) mailboxConfirmer() interface {
-	ConfirmMailbox(context.Context, uuid.UUID) error
-} {
-	if e.node == nil {
-		return nil
-	}
-	return e.node
-}
-
 // park requeues a partition onto the seat's own inbox, republished one at a
 // time. A failure part way is reported: the dispatcher acks only on success, so
 // a partial requeue is a NAK and the whole partition is redelivered. Same-id
@@ -3722,7 +3694,7 @@ func (e *Engine) park(ctx context.Context, handle string, evs []*events.Event) (
 	// whole, siblings with it, not the marked event alone with the rest on the
 	// inbox's tail ([queue.Together]).
 	for _, ev := range queue.Together(evs) {
-		if err := e.wakes().Publish(ctx, subject, ev); err != nil {
+		if err := e.backends.Queue.Publish(ctx, subject, ev); err != nil {
 			// The seat by name: the subject is a uuid, which tells a reader nothing
 			// of which colleague lost their mail.
 			return fmt.Errorf("engine: requeue %s onto seat %q (%s): %w",
@@ -3963,20 +3935,35 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 	// this does not.
 	tel.goesBack = goesBack(ctx, req, res, err)
 	e.endSegment(ctx, tel, spend, res, err, charge)
-	stoppedAtPark := false
+	endedAtPark := false
 	if res.Suspended {
 		// Its answer is what the indicator follows, not `res.Suspended`: intent
 		// to park and a run that can be resumed differ, and this call establishes
 		// the second ([stillWorking]).
-		parked, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge)
-		if turn.Stopped(parkErr) {
+		var settle func(context.Context, error) error
+		if req.HandsBack && e.dispatch != nil {
+			settled := res
+			settle = func(ctx context.Context, ended error) error {
+				return e.dispatch.settleOwed(ctx, req.Handle, req, settled, ended)
+			}
+		}
+		parked, owed, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge, settle)
+		res.ParkOwed = owed && settle != nil
+		switch {
+		case turn.Stopped(parkErr):
 			// A person stopped the run between its launch and its park: the run is
 			// ended and announced, the refused park closed the turn as stopped
 			// ([Engine.closeStoppedAtPark]), and this frame ends as a turn stopped
 			// at its next round does, the dispatcher's own record of who stopped it
 			// and that the trigger is worked ([Dispatcher.stopped]).
-			res.Suspended, err, stoppedAtPark = false, parkErr, true
-		} else {
+			res.Suspended, err, endedAtPark = false, parkErr, true
+		case errors.Is(parkErr, errTurnTooLong), errors.Is(parkErr, seat.ErrSeatMoved):
+			// Its run is ended as lost, by this node or the seat's next holder, which
+			// records the turn's end. Here its messages are not worked: a turn too long
+			// gives them up, and a seat that moved hands them on.
+			working = false
+			res.Suspended, err, endedAtPark = false, parkErr, true
+		default:
 			working = stillWorking(parked, parkErr)
 			if working {
 				e.keepRunStart(ctx, req)
@@ -3984,10 +3971,10 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 		}
 	}
 	// The turn's end, where it ended here (a parked turn's is the frame that ends
-	// it). Not for a turn whose run a stop ended, between launch and park or
-	// while launching ([stoppedByRun]): that stop's ending records the end on the
-	// executor log ([sandbox.CoordinatorOptions.CloseStopped]).
-	if stoppedAtPark || stoppedByRun(err) {
+	// it). Not for a turn whose run was ended, between launch and park or while
+	// launching ([stoppedByRun]): that run's ending records the end on the executor
+	// log ([sandbox.CoordinatorOptions.CloseStopped], TurnLost).
+	if endedAtPark || stoppedByRun(err) {
 		e.abandonedLaunches.Delete(req.RunID)
 		return res, err
 	}
@@ -4192,9 +4179,9 @@ func (e *Engine) BoxTokens() *host.BoxTokens { return e.boxTokens }
 // never nil, exposed for [Engine.BoxTokens]' reason.
 func (e *Engine) CheckTokens() *host.CheckTokens { return e.checkTokens }
 
-// TokenKeys is what every token of the fleet is signed under but the logs' records: what a surface built beside this engine mints and
-// verifies its own with.
-func (e *Engine) TokenKeys() runtoken.Source { return e.keys.Tokens() }
+// SignInKeys is what lets a person in is signed under: what a surface built beside this engine signs sessions with, and whatever else acts as
+// somebody. Once everybody is signed out nothing counts that it signed before ([FleetKeyring.SignOut]).
+func (e *Engine) SignInKeys() runtoken.Source { return e.keys.SignIns() }
 
 // observe publishes an engine-side observability event, best effort: a failed
 // publish is logged and swallowed, as failing real work to keep a feed row is

@@ -60,7 +60,7 @@ func (s *suite) runListing(t *testing.T) {
 		if _, err := q.EnsureSubscription(ctx, "gone.doomed.inbox", "grp"); err != nil {
 			t.Fatalf("EnsureSubscription: %v", err)
 		}
-		if deleted, err := q.DeleteSubscription(ctx, "gone.doomed.inbox", "grp"); err != nil || !deleted {
+		if deleted, err := q.DeleteSubscription(ctx, "gone.doomed.inbox", "grp", 0); err != nil || !deleted {
 			t.Fatalf("DeleteSubscription = (%v, %v), want (true, nil)", deleted, err)
 		}
 		requireListed(ctx, t, q, "gone.>", queue.Subscription{Topic: "gone.kept.inbox", Group: "grp"})
@@ -108,9 +108,9 @@ func (s *suite) runListing(t *testing.T) {
 		// rewritten character are two subscriptions, never one.
 		q := s.start(ctx, t)
 		want := []queue.Subscription{
-			{Topic: "exact.shared", Group: "h.i"},
-			{Topic: "exact.shared", Group: "h_i"},
-			{Topic: "exact.shared", Group: "with space"},
+			{Topic: "crewlet.events.exact.shared", Group: "h.i"},
+			{Topic: "crewlet.events.exact.shared", Group: "h_i"},
+			{Topic: "crewlet.events.exact.shared", Group: "with space"},
 			{Topic: "exact.a.b", Group: "g"},
 			{Topic: "exact.a_b", Group: "g"},
 		}
@@ -119,21 +119,21 @@ func (s *suite) runListing(t *testing.T) {
 				t.Skipf("backend refuses the pair (%q, %q): %v", sub.Topic, sub.Group, err)
 			}
 		}
-		requireListed(ctx, t, q, "exact.>", want...)
+		requireListed(ctx, t, q, ">", want...)
 	})
 
 	t.Run("a_stream_subscription_is_not_a_mailbox", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
-		unsub, err := q.SubscribeStream(ctx, "eph.>", func(context.Context, string, *events.Event) {})
+		unsub, err := q.SubscribeStream(ctx, "crewlet.events.eph.>", func(context.Context, string, *events.Event) {})
 		if err != nil {
 			t.Fatalf("SubscribeStream: %v", err)
 		}
 		t.Cleanup(func() { _ = unsub(context.WithoutCancel(ctx)) })
-		if _, err := q.EnsureSubscription(ctx, "eph.durable", "grp"); err != nil {
+		if _, err := q.EnsureSubscription(ctx, "crewlet.events.eph.durable", "grp"); err != nil {
 			t.Fatalf("EnsureSubscription: %v", err)
 		}
-		requireListed(ctx, t, q, "eph.>", queue.Subscription{Topic: "eph.durable", Group: "grp"})
+		requireListed(ctx, t, q, "crewlet.events.eph.>", queue.Subscription{Topic: "crewlet.events.eph.durable", Group: "grp"})
 	})
 
 	t.Run("a_peer_lists_what_another_client_created", func(t *testing.T) {

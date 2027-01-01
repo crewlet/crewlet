@@ -29,7 +29,9 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "it holds a secret, and would not work with the secret taken out, so none of it is kept",
   overrules_launch:
     "it would decide how the seat's runs are started, such as their model, sign-in or own tools, so none is given it",
-  invalid: "its harness cannot read it",
+  invalid: "its harness cannot read it, or would not start with it",
+  same_name:
+    "it has the name of another the seat's runs have, and its harness starts with no two of one name, so no run is given it while the other is there",
   setup_unknown:
     "shared with the box's setup, and what that left there could not be listed, so none of the seat's files were put there or taken from there; a new box gets them again, unless its setup leaves the same there",
   unlisted:

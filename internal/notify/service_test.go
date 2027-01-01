@@ -3,6 +3,7 @@ package notify_test
 import (
 	"github.com/google/uuid"
 
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -377,6 +378,63 @@ func TestAWakeCarriesItsSendersName(t *testing.T) {
 	if n := wakeOf("backend-engineer"); n.SenderName != "" || n.Sender != "ana" {
 		t.Errorf("a stranger's wake carries name %q for sender %q, want none for ana",
 			n.SenderName, n.Sender)
+	}
+}
+
+// A TURN IS TITLED WITH WHOEVER CAUSED IT, by what says who they are: the seat that a first-party notice's writer
+// holds, and else the account that acted ([notify.CausedBy]), which stands there itself for somebody the company
+// doesn't know. That account is the wake's sender. Another sender beside it decides nothing, and names nobody.
+func TestATurnIsTitledWithWhoeverCausedIt(t *testing.T) {
+	t.Parallel()
+	const accounts, handles, neither = "tracker", "wiki", "mail"
+	for name, tc := range map[string]struct {
+		source, sender, actor string
+		writer                *types.NotificationWriter
+		titled                string
+	}{
+		"a person, whatever they go by":                {accounts, "Dana F.", "acct-dana", nil, "Dana Founder"},
+		"an agent, whatever it goes by":                {accounts, "The CTO", "acct-backend", nil, "Backend Engineer"},
+		"a colleague who goes by another's account":    {accounts, "acct-backend", "acct-dana", nil, "Dana Founder"},
+		"a stranger who goes by a colleague's account": {accounts, "acct-dana", "acct-tom", nil, "acct-tom"},
+		"a stranger who goes by a colleague's name":    {accounts, "Dana Founder", "acct-tom", nil, "acct-tom"},
+		"a sender beside no actor":                     {accounts, "acct-dana", "", nil, "Dana Founder"},
+		"an actor beside no sender":                    {accounts, "", "acct-dana", nil, "Dana Founder"},
+		"a person's record": {neither, "dana-founder", "",
+			notify.FirstPartyWriter(iam.ActorHuman, "dana-founder", nil, nil), "Dana Founder"},
+		"the engine's record, by a node called like a seat": {handles, "dana-founder", "dana-founder",
+			notify.FirstPartyWriter(iam.ActorSystem, "dana-founder", nil, nil), "dana-founder"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newService(t, func(_ *notify.Options, h *harness) {
+				o := company()
+				o.Normalize()
+				h.reg = notify.NewRegistry(o, handles)
+			})
+			for account, seat := range map[string]string{"acct-backend": "backend-engineer", "acct-dana": "dana-founder"} {
+				if err := h.reg.Register(accounts, account, seat); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := to(notify.Recipient{Handle: "engineering-lead"}, "please look")
+			r.Source, r.Sender, r.Writer = tc.source, tc.sender, tc.writer
+			if tc.actor != "" {
+				r.Metadata[notify.ActorField] = tc.actor
+			}
+			h.parser.out = []notify.Routed{r}
+			h.svc.Handle(t.Context(), delivery("tracker"))
+			woken := h.inbox(t, "engineering-lead")
+			if len(woken) != 1 {
+				t.Fatalf("the seat was woken %d times, want once", len(woken))
+			}
+			if got, want := woken[0].Summary(), "Message from "+tc.titled+": ENG-42"; got != want {
+				t.Errorf("the turn is titled %q, want %q", got, want)
+			}
+			n, _ := events.DataAs[*types.ExternalNotification](woken[0])
+			if want, name := cmp.Or(tc.actor, tc.sender), n.Metadata[notify.ActorNameField]; n.Sender != want || name != "" {
+				t.Errorf("the wake is from %q, called %q; want %q, and no name where the app gave none", n.Sender, name, want)
+			}
+		})
 	}
 }
 

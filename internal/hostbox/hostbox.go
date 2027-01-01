@@ -32,6 +32,12 @@
 // read whatever that user can. What it removes is the engine handing its
 // secrets over.
 //
+// WHOEVER STARTS A PROCESS SAYS WHAT IT IS HANDED: one of these environments, a
+// few variables of its own, or none. Unsaid, os/exec hands over this process's
+// whole environment, which is what os.Environ() is too. starts_test.go looks for
+// both wherever a package the binary links makes a command, and lists the few
+// that mean it.
+//
 // Nothing here imports the rest of Crewlet: it sits below every consumer.
 package hostbox
 

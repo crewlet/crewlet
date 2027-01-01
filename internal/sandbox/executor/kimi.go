@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -255,7 +256,6 @@ func kimiUsage(paths Paths) string {
 		q(paths.KimiLinesBefore()) + ` 2> /dev/null) || { crunread; continue; }; before=${before:-0}
         awk -v n="$before" ` + q(kimiRecordLines) + ` "$w" 2> /dev/null || crunread
         crpast "$before" "$w" 2> /dev/null | ` + kimiUnanswered + `
-        [ ! -d ` + q(paths.MCPServers()) + ` ] || ` + linesPast("before", `"$w"`) + ` 2> /dev/null | awk ` + q(kimiServerFailed) + ` >> ` + q(paths.mcpMissing()) + `
       done
     done; fi
   fi
@@ -264,14 +264,6 @@ func kimiUsage(paths Paths) string {
 fi
 `
 }
-
-// kimiServerFailed is the awk that names each server Kimi Code started the run
-// without, of an agent's wire records from the run's first on: a failure the main
-// agent recorded BEFORE THE RUN'S FIRST STEP, which waits for every server's start.
-// One after it is a server the run had and lost, recorded alike (measured on
-// 2.11.1). Never its `error`, which quotes what the server printed.
-const kimiServerFailed = `/^[{]"type":"context.append_loop_event"/ && /"event":[{]"type":"step.begin"/ { exit }
-/^[{]"type":"mcp.server_failed"/ && /[,{]"agentId":"main"[,}]/ && match($0, /[,{]"serverName":"[^"\\]*"/) { print substr($0, RSTART + 15, RLENGTH - 16) }`
 
 // kimiUnanswered reads one agent's wire records for a request with no answer when
 // they end ([unansweredMark]): a step or a compaction begun, with neither its
@@ -460,9 +452,12 @@ type kimiSettings struct {
 	ServerPid string   `json:"serverPid"`
 	Servers   []string `json:"servers"`
 	MCPConfig string   `json:"mcpConfig"`
-	// ServerStartMs is each server's startupTimeoutMs ([kimiServerStartMs]),
-	// which bounds the driver's wait for their tools before the brief.
-	ServerStartMs int `json:"serverStartMs"`
+	// ServerStartMs is each server's startupTimeoutMs ([kimiStartMs]), which
+	// bounds the driver's wait for its tools before the brief.
+	ServerStartMs map[string]int64 `json:"serverStartMs"`
+	// Missing is where the driver keeps the servers the run went without
+	// ([Paths.mcpMissing]).
+	Missing string `json:"missing"`
 	// DisabledTools is what the run is refused of Kimi's own tools ([kimiDenied]),
 	// which the driver posts with every prompt as the session's disabled_tools.
 	DisabledTools []string `json:"disabledTools"`
@@ -564,7 +559,8 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
-	served, err := runServers(ctx, box, paths, paths.KimiNoteHelper(), helperErr, false, req.MCPServers)
+	served, err := runServers(ctx, box, paths,
+		serversTaken{helper: paths.KimiNoteHelper(), noHelper: helperErr, drops: true}, req.MCPServers)
 	if err != nil {
 		return "", err
 	}
@@ -585,7 +581,10 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		Staging: paths.sessionReportStaging(), ServerPid: paths.KimiServerPid(),
 		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), DisabledTools: denied,
 		TurnCap:       max(req.Limits.MaxTurns, 0),
-		ServerStartMs: kimiServerStartMs}
+		ServerStartMs: map[string]int64{}, Missing: paths.mcpMissing()}
+	for name, s := range req.MCPServers {
+		settings.ServerStartMs[name] = kimiStartMs(s)
+	}
 	if helperErr == nil {
 		settings.Checkouts = kimiNested(paths)
 	}
@@ -801,13 +800,20 @@ func kimiMCPFile(text string) (map[string]any, map[string]any, error) {
 // KIMI_MCP_STARTUP_TIMEOUT_MS. Measured on 2.7.2: 1 ms in either left the run
 // without its tools, the server never reached; 30000 per server restored them
 // in both; the bridge's tools were listed within 10 ms of the session's
-// creation.
+// creation. A server with a limit of the company's has that instead
+// ([kimiStartMs]).
 const kimiServerStartMs = 30_000
+
+// kimiStartMs is s's startupTimeoutMs, which bounds its handshake and its
+// listing together (measured on 2.12.0: 25 s of each failed under 35).
+func kimiStartMs(s sandbox.MCPServer) int64 {
+	return cmp.Or(waitMillis(s.StartTimeout), kimiServerStartMs)
+}
 
 // kimiMCP is one server as Kimi's mcp.json reads it (2.7.2): an HTTP server's
 // url and headers, a command's command, args and env; every one `deferred:
 // false`, so its tools are on every request rather than behind a tool search,
-// its own start bound ([kimiServerStartMs]), and `toolTimeoutMs` where the
+// its own start bound ([kimiStartMs]), and `toolTimeoutMs` where the
 // engine sets a wait (a call is cancelled at it with `notifications/cancelled`,
 // measured).
 func kimiMCP(s sandbox.MCPServer) map[string]any {
@@ -824,7 +830,7 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 		}
 	}
 	out["deferred"] = false
-	out["startupTimeoutMs"] = kimiServerStartMs
+	out["startupTimeoutMs"] = kimiStartMs(s)
 	if ms := waitMillis(s.CallTimeout); ms > 0 {
 		out["toolTimeoutMs"] = ms
 	}

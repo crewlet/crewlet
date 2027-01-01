@@ -205,6 +205,31 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 		{
 			name:    "a page that says a set that no browser knows",
 			message: lines("Content-Type: text/html", "", `<meta charset=ibm037><p>gr`+"\u00fcn"),
+			text:    "gr\u00fcn", signs: []mailread.SignKind{mailread.SignUnknownSet},
+		},
+		{
+			name:    "a page that says such a set as its type",
+			message: lines("Content-Type: text/html", "", `<meta content="text/html; Charset = 'UTF-7'" http-equiv=Content-Type><p>gr+APw-n`),
+			text:    "gr+APw-n", signs: []mailread.SignKind{mailread.SignUnknownSet},
+		},
+		{
+			name:    "a page that says such a set and then one that they know",
+			message: lines("Content-Type: text/html", "", `<meta charset=utf-7><meta charset=windows-1251><p>`+"\xcf\xf0\xe8\xe2\xe5\xf2"),
+			text:    "\u041f\u0440\u0438\u0432\u0435\u0442", signs: []mailread.SignKind{mailread.SignUnknownSet},
+		},
+		{
+			name:    "a page that says such a set far behind where it begins",
+			message: lines("Content-Type: text/html", "", "<!--"+strings.Repeat("x", 2_000)+"--><meta charset=utf-7><p>gr\u00fcn"),
+			text:    "gr\u00fcn", signs: []mailread.SignKind{mailread.SignUnknownSet},
+		},
+		{
+			name:    "a page that says such a set below a header that says another",
+			message: lines("Content-Type: text/html; charset=utf-8", "", `<meta charset=utf-7><p>gr`+"\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a page that names no set where it should",
+			message: lines("Content-Type: text/html", "", `<meta charset=" "><meta http-equiv=content-type content="text/html; charset='utf-7"><p>gr`+"\u00fcn"),
 			text:    "gr\u00fcn",
 		},
 		{
@@ -239,6 +264,17 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 				t.Errorf("has the signs %q, and not %q", signs, c.signs)
 			}
 		})
+	}
+}
+
+// TestAPageInASetThatNobodyKnowsIsCountedOnce holds that the checks are told how many texts are
+// in such a set, and which one, and not how often a page says so.
+func TestAPageInASetThatNobodyKnowsIsCountedOnce(t *testing.T) {
+	t.Parallel()
+	page := []string{"--b", "Content-Type: text/html", "", `<meta http-equiv=content-type content="charset; charset=utf-7; x"><meta charset=x-nonsense><p>one`}
+	m := mailread.Read(lines(slices.Concat([]string{"Content-Type: multipart/mixed; boundary=b", ""}, page, page, []string{"--b--"})...))
+	if s := signOf(m, mailread.SignUnknownSet); s.Count != 2 || s.Example != "utf-7" {
+		t.Errorf("two pages that say it twice give the sign %+v", s)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,11 +37,17 @@ import (
 // Exports are slowed by a sleep, not a packer stand-in busybox would bypass.
 const fakeOpenCode = `#!/bin/sh
 d="$FAKE_DIR"
-echo "$*" >> "$d/calls"
+docs=${FAKE_DOCUMENTS-} # a launch's own question is answered before anything is recorded
+` + executor.AskedOpenCode + `echo "$*" >> "$d/calls"
 printf '%s|%s|%s %s\n' "${OPENCODE_DISABLE_MODELS_FETCH-}" "${OPENCODE_DISABLE_AUTOUPDATE-}" "$1" "$2" >> "$d/pinned"
-printf '%s|%s %s\n' "${OPENCODE_CONFIG_CONTENT+handed}" "$1" "$2" >> "$d/configured"
+[ "$1" = serve ] || printf '%s|%s %s\n' "${OPENCODE_CONFIG_CONTENT-}" "$1" "$2" >> "$d/configured"
 printf '%s|%s %s\n' "${CREWLET_RUN_SESSION-}" "$1" "$2" >> "$d/session-handed"
+# FAKE_SERVE_ENDS is the call, run or an operation, at which the server ends by itself, its exit 3: that call
+# and every later one reach none.
+op=$1; [ "$1" != api ] || op=${4-}
 authed() {
+  [ "${FAKE_SERVE_ENDS-}" != "$op" ] || { : > "$d/serve-ends"; while up; do sleep 0.05; done; }
+  [ ! -e "$d/serve-ends" ] || { echo "Could not reach server at http://127.0.0.1:4242: ECONNREFUSED" >&2; exit 1; }
   [ "${OPENCODE_PASSWORD:-${OPENCODE_SERVER_PASSWORD:-}}" = "$(cat "$d/server-password" 2> /dev/null)" ] && return 0
   echo "Error: Server at http://127.0.0.1:4242 rejected the password" >&2; exit 1
 }
@@ -53,14 +60,16 @@ hangs() {
 }
 hold() { mkdir -p "$d/sessions" && : > "$d/sessions/$1"; }
 held() { [ -n "$1" ] && [ -e "$d/sessions/$1" ]; }
-serving() { : > "$d/serve-settled"; exec sleep 60; }
+serving() {
+  : > "$d/serve-settled"; [ -n "${FAKE_SERVE_ENDS-}" ] || exec sleep 60
+  until [ -e "$d/serve-ends" ]; do sleep 0.05; done; exit 3
+}
 up() {
   p=$(cat "$d/serve.pid" 2> /dev/null); [ -n "$p" ] || return 1
   if [ -r /proc/self/stat ]; then set -- $(sed 's/.*) //' "/proc/$p/stat" 2> /dev/null); else set -- $(ps -o stat= -p "$p" 2> /dev/null); fi
   case "${1-}" in '' | [Xx]*) return 1 ;; Z*) [ "${18:-1}" -gt 1 ] ;; esac
 }
 case "$1" in
-debug) cat "$d/agents.json" 2> /dev/null || echo '[]' ;;
 --version)
   [ -z "${FAKE_VERSION_FAIL:-}" ] || { echo "$FAKE_VERSION_FAIL" >&2; exit 3; }
   echo "${FAKE_VERSION:-opencode v2.3.2}" ;;
@@ -881,36 +890,59 @@ func TestTheBriefWaitsForTheSeatsTools(t *testing.T) {
 	})
 }
 
-// ONLY THE SERVER IS HANDED THE CONFIGURATION: WriteConfig's file, as
-// OPENCODE_CONFIG_CONTENT, verbatim with `$` and backquotes unexpanded. The
-// login's import and export, the run's client and its `api` calls get none.
+// quietOpenCode is the configuration an OpenCode server of ours is handed where the
+// script that starts it has none of its own for it: automations off, under both
+// names, and nothing else.
+const quietOpenCode = `{"automations":false,"experimental":{"automations":false}}`
+
+// ONLY THE RUN'S SERVER IS HANDED ITS CONFIGURATION: WriteConfig's file, as
+// OPENCODE_CONFIG_CONTENT, verbatim with `$` and backquotes unexpanded. Every other
+// command, those that start a server of their own among them, has [quietOpenCode],
+// whatever the box's environment carries: such a server fires what is due as any does.
 //
-// Mutation: export the variable for the whole script, and every command has it.
+// Mutations, each red: export the run's configuration for the whole script; leave
+// the quiet one out.
 func TestOnlyTheServerIsHandedTheConfiguration(t *testing.T) {
 	t.Parallel()
-	forEachShell(t, func(t *testing.T, sh boxShell) {
-		run := runScript(t, scriptOpts{shell: sh, login: seededLogin,
-			req: sandbox.RunRequest{MCPServers: bridgeOnly}, env: []string{"FAKE_REFRESH=" + refreshedLogin}})
-		if run.code != 0 {
-			t.Fatalf("exit %d:\n%s", run.code, run.stderr)
-		}
-		if got := readIn(t, run.dir, "serve-config"); got != scriptConfig {
-			t.Errorf("the server was handed %q, want the run's configuration verbatim %q", got, scriptConfig)
-		}
-		seen := map[string]bool{}
-		for _, line := range strings.Split(strings.TrimSpace(readIn(t, run.dir, "configured")), "\n") {
-			handed, call, _ := strings.Cut(line, "|")
-			seen[call] = true
-			if (handed == "handed") != strings.HasPrefix(call, "serve ") {
-				t.Errorf("%q was handed the configuration: %t, want it on the server alone", call, handed == "handed")
-			}
-		}
-		for _, call := range []string{"serve --hostname", "auth import", "auth export", "run --server", "api --server"} {
-			if !seen[call] {
-				t.Errorf("the script never ran %q, so what it was handed went unasked: %v", call, seen)
-			}
-		}
-	})
+	for name, c := range map[string]struct {
+		opts  scriptOpts
+		calls []string // the kinds of command the case is to have run
+	}{
+		"a new session": {scriptOpts{login: seededLogin, env: []string{"FAKE_REFRESH=" + refreshedLogin},
+			req: sandbox.RunRequest{MCPServers: bridgeOnly}}, []string{"auth import", "auth export", "run --server", "api --server"}},
+		"a continued one": {scriptOpts{session: &continuingOpenCode, held: []string{carriedOpenCode},
+			env: []string{"OPENCODE_CONFIG_CONTENT=the box's own"},
+			req: sandbox.RunRequest{Resume: carriedOpenCode, MCPServers: bridgeOnly}},
+			[]string{"api --standalone", "session export", "session delete", "session import", "run --server"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				opts := c.opts
+				opts.shell = sh
+				run := runScript(t, opts)
+				if run.code != 0 {
+					t.Fatalf("exit %d:\n%s", run.code, run.stderr)
+				}
+				if got := readIn(t, run.dir, "serve-config"); got != scriptConfig {
+					t.Errorf("the server was handed %q, want the run's configuration verbatim %q", got, scriptConfig)
+				}
+				seen := map[string]bool{}
+				for line := range strings.Lines(readIn(t, run.dir, "configured")) {
+					handed, call, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "|")
+					seen[call] = true
+					if !strings.HasPrefix(call, "--version") && handed != quietOpenCode {
+						t.Errorf("%q was handed the configuration %q, want %q", call, handed, quietOpenCode)
+					}
+				}
+				for _, call := range c.calls {
+					if !seen[call] {
+						t.Errorf("the script never ran %q, so what it was handed went unasked: %v", call, seen)
+					}
+				}
+			})
+		})
+	}
 }
 
 // ONLY THE SERVER IS HANDED THE RUN'S SESSION, wired to notes or not: the
@@ -1155,6 +1187,12 @@ func TestTheReadinessCheckSpellsANameAsOpenCodeDoes(t *testing.T) {
 		}
 		if polls := strings.TrimSpace(readIn(t, run.dir, "polls")); polls != "1" {
 			t.Errorf("mcp.list was asked %s times, want once: the first answer settles both", polls)
+		}
+		for name := range servers {
+			said := regexp.MustCompile(`(?m)^crewlet: the MCP server ` + regexp.QuoteMeta(name) + ` did not start in [0-9]+s, so the run went without its tools$`)
+			if n := len(said.FindAllString(run.stderr, -1)); n != 1 {
+				t.Errorf("the run says %d times that it went without %q, want once:\n%s", n, name, run.stderr)
+			}
 		}
 	})
 }
@@ -1447,6 +1485,45 @@ func TestTheRunWaitsForTheServersAddressAndItsPassword(t *testing.T) {
 	})
 }
 
+// A RUN WHOSE OPENCODE ENDS SAYS SO, with its exit, at whichever call to it the script makes
+// next, before the brief or under it, in place of that call's guess: 2.3.2's run whose
+// plugin ended it a second after its setup named another document that had taken the
+// bridge's place (measured). One that lives and refuses a call is not taken for one that ended.
+//
+// Mutations, each red: leave the look out of any of the four calls; take a server that
+// refuses a call for one that ended.
+func TestARunWhoseOpenCodeEndsSaysSo(t *testing.T) {
+	t.Parallel()
+	const ended = "this box's OpenCode ended before its run did (exit 3)"
+	engine := sandbox.RunRequest{MCPServers: map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", Command: "false", AlwaysLoaded: true}}}
+	listed := `FAKE_MCP_LIST={"data":[{"name":"crewlet","status":{"status":"connected"}}]}`
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for at, guess := range map[string]string{"credential.list": "could not list the logins", "mcp.list": "still connecting",
+			"config.get": "declare the MCP server", "run": ""} {
+			t.Run(at, func(t *testing.T) {
+				t.Parallel()
+				run := runScript(t, scriptOpts{shell: sh, req: engine, env: []string{listed, "FAKE_SERVE_ENDS=" + at},
+					times: &executor.OpenCodeTimes{MCP: 3 * time.Second, Sync: time.Hour}})
+				if run.code == 0 || !strings.Contains(run.stderr, ended) || guess != "" && strings.Contains(run.stderr, guess) {
+					t.Errorf("exit %d, want the run failed, saying %q and no guess:\n%s", run.code, ended, run.stderr)
+				}
+				if began := run.callIndex("run ") >= 0; began != (at == "run") {
+					t.Errorf("the brief was run: %v:\n%s", began, strings.Join(run.calls, "\n"))
+				}
+				assertServerStopped(t, run)
+			})
+		}
+		t.Run("one that lives", func(t *testing.T) {
+			t.Parallel()
+			run := runScript(t, scriptOpts{shell: sh, req: engine, env: []string{listed, "FAKE_RUN_EXIT=1"}})
+			if run.code == 0 || strings.Contains(run.stderr, "ended before its run did") {
+				t.Errorf("exit %d, want the run failed and its OpenCode not said to have ended:\n%s", run.code, run.stderr)
+			}
+			assertServerStopped(t, run)
+		})
+	})
+}
+
 // A CAPPED OPENCODE RUN WHOSE COUNT PLUGIN COULD NOT WRITE ITS COUNT IS NEVER
 // COUNTED AS FINE: the plugin ends the server, marking it beside the counter,
 // and the script, once the run is over, finds the mark and fails the run, its
@@ -1459,8 +1536,11 @@ func TestACappedOpenCodeRunWhoseCountWasNotWrittenIsNeverASuccess(t *testing.T) 
 	t.Parallel()
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		capped := sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 5}}
-		run := runScript(t, scriptOpts{shell: sh, req: capped, env: []string{"FAKE_COUNT_UNWRITTEN=1"}})
+		run := runScript(t, scriptOpts{shell: sh, req: capped, env: []string{"FAKE_COUNT_UNWRITTEN=1", "FAKE_SERVE_ENDS=run"}})
 		res := executor.OpenCode{}.Parse([]byte(run.stdout))
+		if strings.Contains(run.stderr, "OpenCode ended before its run did") {
+			t.Errorf("the server the plugin ended is said to have ended by itself:\n%s", run.stderr)
+		}
 		if run.code == 0 || res.Success || !strings.Contains(res.Error, "could no longer be counted") {
 			t.Errorf("exit %d, success %v, error %q; want the run failed, its requests no longer counted", run.code,
 				res.Success, res.Error)

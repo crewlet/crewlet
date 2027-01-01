@@ -123,7 +123,7 @@ func (w *Writer) Reseal(ctx context.Context, reader *Reader) (ResealReport, erro
 		return report, errors.New("iamdomain: this node holds no keyring to " +
 			"re-seal anybody's values with")
 	}
-	people, err := reader.sealedOutside(ctx, w.sealer.active)
+	people, err := reader.sealedOutside(ctx, w.sealer.cipher.ActiveKeyID())
 	if err != nil {
 		return report, err
 	}
@@ -135,7 +135,7 @@ func (w *Writer) Reseal(ctx context.Context, reader *Reader) (ResealReport, erro
 		moved := 0
 		result, err := w.UpdatePerson(ctx, PersonUpdate{
 			PersonID: id, OpID: statelog.NewOpID(w.Now(), "reseal"),
-			Reason: "re-sealed under keyring key " + w.sealer.active,
+			Reason: "re-sealed under keyring key " + w.sealer.cipher.ActiveKeyID(),
 			Apply: func(p Person) (Person, error) {
 				// The last run's count is the landed record's: a decide may rerun
 				// against a fresh snapshot.
@@ -229,7 +229,7 @@ func (s *Sealer) reseal(personID string, p Person) (Person, int, error) {
 		seal func(string) (string, error)) (string, error) {
 
 		key, ok := secrets.EnvelopeKeyID(sealed)
-		if !ok || key == s.active {
+		if !ok || key == s.cipher.ActiveKeyID() {
 			return sealed, nil
 		}
 		plain, err := open(sealed)

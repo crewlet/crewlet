@@ -92,7 +92,7 @@ func shared(texts, theirs []string) rows {
 	return r
 }
 
-// digests is what a row of words is digested with, in this process alone.
+// digests is what a row of words and a link are digested with, in this process alone.
 var digests = maphash.MakeSeed()
 
 // rowsIn are the rows in a text, by digest and place: one for each word that has enough words

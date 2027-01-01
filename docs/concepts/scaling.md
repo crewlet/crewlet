@@ -37,7 +37,7 @@ node:
 | `ingress` | Serves the HTTP API — every integration's webhooks, the dashboard, the REST and WebSocket read surface, and the tool bridge every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too ([Running a Fleet](../guides/fleet.md#what-a-fleet-needs)) |
 | `mail` | Takes the [agents' email](email.md) from other mail servers, and sends what agents write, where the company has it on. It says that it has taken an email only once its own copy holds it, so it requires `data` |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns, and answers their executor runs' tool calls: a `container` box is relayed to it from an `ingress` node through the fleet's `CREWLET_MCP_BRIDGE_URL`, and a `direct` box dials its own node's listener on loopback — on a node without `ingress`, `api.port`, served to that host alone |
-| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the state logs' trim, the identity sweep, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
+| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the state logs' trim, the identity sweep, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the key renewal, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
 
 ```mermaid
 flowchart TB
@@ -630,13 +630,10 @@ in [Coordination](coordination.md).
 
 The stream carries the other half: one durable consumer per seat inbox, plus one
 for its priority lane, attached only by the node holding the seat's lease. That
-consumer **is** the mailbox: it holds an unowned seat's mail until somebody
-claims it, created with no inactivity threshold so nothing reaps it between
-owners. It must exist *before* anything publishes: the agent and notification
-streams keep a message only while some durable consumer that has not acked it
-exists, so a subject no consumer covers drops what is published to it. Hence
-every wake goes through the node's wake queue and is refused rather than
-published while its mailbox is not confirmed. See
+consumer **is** the mailbox: it remembers how far the seat got, whoever owns it,
+created with no inactivity threshold so nothing reaps it between owners. The
+mail itself is the stream's, which keeps each letter until the consumer has
+acked it, also one sent before the consumer exists. See
 [a seat's mailbox](event-system.md#a-seats-mailbox-exists-before-the-seat-is-running)
 and [the fleet guide](../guides/fleet.md#what-a-fleet-needs).
 
@@ -673,7 +670,7 @@ company that cannot claim a seat. See
   that entry's harness processes for each kind of caller, also per node.)
 - **A spent plan's sit-out.** An entry whose harness reported a spent plan or a
   rate limit sits out on the node that heard it, until the reset the vendor
-  named (never more than an hour away) or, where none, for 1, 2, 5, then 15
+  named, however far away, or, where none, for 1, 2, 5, then 15
   minutes, stepping up with each probe the limit refuses. Other nodes are not
   told: each learns from its own calls once per window, at most `max_concurrent`
   of them for each kind of caller (a call queued behind those is refused once one reports), cheaper than
@@ -807,7 +804,7 @@ A node therefore **asks before it creates**: it reads the broker's subscription 
 
 Both columns are **per node**. Every node ensures every seat, so a fleet of three used to pay the metadata group `seats × nodes` writes on every boot and configuration change. A hire now costs one proposal per node that reaches the create before a peer's has landed, at most one each (against `seats` each before) and in practice one in total: nodes apply a revision on their own reconcile ticks, so by the time the second node lists, the first's mailbox exists.
 
-A converged node spends **nothing** per [seat sweep](seat-ownership.md#the-unowned-seat) in steady state: with every seat in its set and the set younger than a lease, the pass makes no broker call. The listing returns on a boot, a revision that adds a seat, a failed create, or when the set is older than the **seat lease TTL**, the interval at which a node re-asks rather than trusting itself. That last case makes convergence survive a recreated stream: the consumers are gone, nothing announces it, and a node trusting its own memory would leave every seat silently dropping its mail.
+A converged node spends **nothing** per [seat sweep](seat-ownership.md#the-unowned-seat) in steady state: with every seat in its set and the set younger than a lease, the pass makes no broker call. The listing returns on a boot, a revision that adds a seat, a failed create, or when the set is older than the **seat lease TTL**, the interval at which a node re-asks rather than trusting itself. That last case makes convergence survive a recreated stream: the consumers are gone, nothing announces it, and a node trusting its own memory would leave every seat's mail waiting for a reader.
 
 The embedded broker doesn't limit how many consumers a stream holds, so it never decides how many agents a company has. nats-server does unless told otherwise, so an external cluster [has to be](../guides/deployment.md#the-consumer-limit-every-server-must-lift).
 

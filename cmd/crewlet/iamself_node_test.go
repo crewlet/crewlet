@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -65,15 +68,17 @@ func TestYourOwnTokenMintsOnARealNode(t *testing.T) {
 		"secret": secret, "login": "jane.founder", "name": "Jane Founder",
 		"password": password,
 	})
-	status, body := post(t, client, base+"/auth/invite/"+id, founder)
-	if status != http.StatusOK {
-		t.Fatalf("the founder's redemption answered %d: %s", status, body)
+	said, _ := asksAgain(t, "the founder's redemption", func(ctx context.Context) nodeSaid {
+		return postAs(ctx, t, client, base+"/auth/invite/"+id, founder, nil)
+	})
+	if said.status != http.StatusOK {
+		t.Fatalf("the founder's redemption answered %d: %s", said.status, said.body)
 	}
 	var signedIn struct {
 		Person string `json:"person"`
 	}
-	if err := json.Unmarshal([]byte(body), &signedIn); err != nil || signedIn.Person == "" {
-		t.Fatalf("the redemption answered no person (%v): %s", err, body)
+	if err := json.Unmarshal([]byte(said.body), &signedIn); err != nil || signedIn.Person == "" {
+		t.Fatalf("the redemption answered no person (%v): %s", err, said.body)
 	}
 
 	// THE COMMAND, as a founder types it, pointed at the deployment by the
@@ -145,24 +150,16 @@ func inviteOverHTTP(t *testing.T, client *http.Client, base, email, seat string,
 	t.Helper()
 	raw, _ := json.Marshal(map[string]any{"email": email, "seat": seat,
 		"grants": grants})
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-		base+"/iam/invitations", bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+cliFixtureToken)
-	res, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("invite %s: %v", email, err)
-	}
-	defer res.Body.Close()
+	key := uuid.Must(uuid.NewV7()).String()
+	said, _ := asksAgain(t, "the invitation", func(ctx context.Context) nodeSaid {
+		return postAs(ctx, t, client, base+"/iam/invitations", raw, http.Header{
+			"Authorization": {"Bearer " + cliFixtureToken}, opkey.Header: {key}})
+	})
 	var issued struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&issued); err != nil ||
-		res.StatusCode != http.StatusCreated {
-		t.Fatalf("the invitation answered %d (%v)", res.StatusCode, err)
+	if err := json.Unmarshal([]byte(said.body), &issued); err != nil || said.status != http.StatusCreated {
+		t.Fatalf("the invitation answered %d (%v): %s", said.status, err, said.body)
 	}
 	return linkIn(t, issued.URL, base, "invite")
 }
@@ -170,20 +167,8 @@ func inviteOverHTTP(t *testing.T, client *http.Client, base, email, seat string,
 // post sends one unauthenticated JSON write and answers its status and body.
 func post(t *testing.T, client *http.Client, url string, body []byte) (int, string) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url,
-		bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("post %s: %v", url, err)
-	}
-	defer res.Body.Close()
-	var answer bytes.Buffer
-	_, _ = answer.ReadFrom(res.Body)
-	return res.StatusCode, answer.String()
+	said := postAs(t.Context(), t, client, url, body, nil)
+	return said.status, said.body
 }
 
 // appendFile adds text to the end of a file a case wrote.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -40,17 +41,24 @@ func newDirectoryOfTwo(t *testing.T) *directoryOfTwo {
 	d.admin, d.proof = d.enrol("dana.founder", founderSeat, iam.GrantAdmin)
 	d.colleague, d.password = d.enrol("priya.shah", colleagueSeat)
 	d.signIn()
+	d.mintToken()
+	return d
+}
+
+// mintToken has the colleague mint a machine token of theirs, d.token from here on.
+func (d *directoryOfTwo) mintToken() string {
+	d.t.Helper()
 	secret, err := credential.NewTokenSecret()
 	d.must("make a token", err)
 	d.token = uuid.Must(uuid.NewV7()).String()
 	// MINTED BY ITS OWNER, the one a person's token is made by.
 	owner := iam.Principal{ID: uuid.MustParse(d.colleague), Kind: iam.KindPerson, Login: "priya.shah",
 		Seat: colleagueSeat, Stage: iam.StageActive}
-	_, err = d.node.IAMWriter().As(owner).MintToken(t.Context(), iamdomain.TokenMint{PersonID: d.colleague, ID: d.token,
+	_, err = d.node.IAMWriter().As(owner).MintToken(d.t.Context(), iamdomain.TokenMint{PersonID: d.colleague, ID: d.token,
 		Verifier: credential.TokenVerifier(d.token, secret), Lifetime: credential.DefaultTokenLifetime,
 		OpID: caseOp(), Reason: "a case"})
 	d.must("mint the colleague's token", err)
-	return d
+	return d.token
 }
 
 // signIn opens the administrator a session, the one every later ask is made under.
@@ -66,6 +74,71 @@ func (d *directoryOfTwo) signInTo(amend func(*iamdomain.SessionStart)) {
 	amend(&start)
 	_, err := d.node.IAMWriter().OpenSession(d.t.Context(), start)
 	d.must("open the administrator's session", err)
+}
+
+// endInTheLogAlone signs the administrator's session lineage out where the node's applier
+// waits: the log has that end, and the node's rows lack it until letGo is called, which
+// answers how the sign-out went. They are signed in to another one of theirs meanwhile,
+// which has ended.
+func (d *directoryOfTwo) endInTheLogAlone(lineage string) (letGo func() error) {
+	d.t.Helper()
+	ctx := d.t.Context()
+	signOut := func(lineage string) error {
+		_, err := d.node.IAMWriter().CloseSession(ctx, lineage, d.admin, "a case", caseOp())
+		return err
+	}
+	d.signIn()
+	other, waits, goesOn := d.lineage, make(chan struct{}), make(chan struct{})
+	d.node.SetOnIdentityMoved(func(moved iamdomain.Moved) {
+		if slices.Contains(moved.Sessions, other) {
+			close(waits)
+			<-goesOn
+		}
+	})
+	release := sync.OnceFunc(func() { close(goesOn) })
+	d.t.Cleanup(release)
+	d.must("sign the other session out", signOut(other))
+	<-waits
+	before, err := d.node.IdentityLogEnd(ctx)
+	d.must("read how far the log goes", err)
+	ended := make(chan error, 1)
+	go func() { ended <- signOut(lineage) }()
+	waitUntil(d.t, 20*time.Second, "the sign-out to be in the log", func() bool {
+		end, err := d.node.IdentityLogEnd(ctx)
+		return err == nil && end > before
+	})
+	return func() error {
+		release()
+		return <-ended
+	}
+}
+
+// identityLog is the node's identity log, and where that ends now.
+func (d *directoryOfTwo) identityLog() (running *runningLog, end uint64) {
+	d.t.Helper()
+	running = d.node.core.Load().log.Domain(iamdomain.Domain{}.Name())
+	end, err := running.log.End(d.t.Context())
+	d.must("read how far the identity log goes", err)
+	return running, end
+}
+
+// written is what counts the changes that the identity log has taken since: its records but
+// for the barriers, by which a change learns where the log ends and which change nobody.
+func (d *directoryOfTwo) written() (since func() int) {
+	d.t.Helper()
+	_, from := d.identityLog()
+	return func() (n int) {
+		d.t.Helper()
+		running, end := d.identityLog()
+		for at := from + 1; at <= end; at++ {
+			subject, _, _, _, err := running.log.At(d.t.Context(), at)
+			d.must("read a record of the identity log", err)
+			if subject != running.spec.SubjectPrefix+"."+statelog.BarrierKind {
+				n++
+			}
+		}
+		return n
+	}
 }
 
 func caseOp() string { return statelog.NewOpID(time.Now(), "case") }
@@ -321,16 +394,209 @@ func (d *directoryOfTwo) pagesOver(changes estate.PeopleChanger, through func(es
 	served.listBy(d.node.IAM())
 	e := statelessWithDirectoryOver(d.t, served, through)
 	e.core.Store(d.node.core.Load())
-	p := iam.Principal{ID: uuid.MustParse(d.admin), Kind: iam.KindPerson, Login: "dana.founder", Seat: founderSeat,
-		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, Via: iam.SessionName(d.lineage), AsOf: d.asker().AsOf}
+	p := d.administrator()
 	if amend != nil {
 		amend(&p)
 	}
-	w := e.PeopleWriter(d.node.IAMWriter(), p, func(context.Context) auth.LineageSettings {
-		return auth.LineageSettings{Admin: iam.AdminServe, StepUp: 15 * time.Minute, Token: config.APIToken{}}
-	})
+	w := e.PeopleWriter(d.node.IAMWriter(), p, serving)
 	w.out = func(context.Context) bool { return true }
 	return w
+}
+
+// administrator is them as a door lets them in on the rows as they stand.
+func (d *directoryOfTwo) administrator() iam.Principal {
+	return iam.Principal{ID: uuid.MustParse(d.admin), Kind: iam.KindPerson, Login: "dana.founder", Seat: founderSeat,
+		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, Via: iam.SessionName(d.lineage), AsOf: d.asker().AsOf}
+}
+
+// serving is a node's settings that let an administrator be one.
+func serving(context.Context) auth.LineageSettings {
+	return auth.LineageSettings{Admin: iam.AdminServe, StepUp: 15 * time.Minute, Token: config.APIToken{}}
+}
+
+// pagesChange is each change the people pages make on this node, in an order one
+// directory can take them in, the last of which ends every session.
+func (d *directoryOfTwo) pagesChange() []struct {
+	name string
+	make func(PeopleWriter) error
+	want error
+} {
+	ctx, login, invitation := d.t.Context(), "priya.kowalski", ""
+	link, _ := d.passwordLink(d.colleague)
+	invited, robot := d.invitee("lee.park@example.com", colleagueSeat), d.robot("ci:release")
+	stage := func(to iam.Stage) func(PeopleWriter) error {
+		return func(w PeopleWriter) error { _, err := w.SetStage(ctx, d.colleague, to, caseOp(), "a case"); return err }
+	}
+	return []struct {
+		name string
+		make func(PeopleWriter) error
+		want error
+	}{
+		{"sign one person out", func(w PeopleWriter) error {
+			_, err := w.Revoke(ctx, d.colleague, caseOp(), "a case")
+			return err
+		}, nil},
+		{"revoke a machine token", func(w PeopleWriter) error {
+			_, err := w.RevokeCredential(ctx, iamdomain.CredentialRevocation{PersonID: d.colleague, CredentialID: d.token,
+				OpID: caseOp(), Reason: "a case"})
+			return err
+		}, nil},
+		{"suspend", stage(iam.StageSuspended), nil},
+		{"reactivate", stage(iam.StageActive), nil},
+		{"reset a second factor", func(w PeopleWriter) error {
+			_, err := w.ResetSecondFactor(ctx, iamdomain.SecondFactorReset{PersonID: d.colleague, OpID: caseOp(), Reason: "a case"})
+			return err
+		}, nil},
+		{"give a permission", func(w PeopleWriter) error {
+			_, err := w.EditPerson(ctx, iamdomain.PersonEdit{PersonID: d.colleague, OpID: caseOp(), Reason: "a case",
+				Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantWorklet}}})
+			return err
+		}, nil},
+		{"change a login", func(w PeopleWriter) error {
+			_, err := w.SetIdentity(ctx, iamdomain.IdentityEdit{PersonID: d.colleague, Login: &login, OpID: caseOp(),
+				Reason: "a case"})
+			return err
+		}, nil},
+		{"remove a single sign-on link", func(w PeopleWriter) error {
+			_, err := w.SetIssuerLink(ctx, iamdomain.IssuerLinkEdit{PersonID: d.colleague, OpID: caseOp(), Reason: "a case"})
+			return err
+		}, iamdomain.ErrNotLinked},
+		{"issue a password link", func(w PeopleWriter) error { _, err := w.IssuePasswordLink(ctx, link); return err }, nil},
+		{"remove", func(w PeopleWriter) error { _, err := w.Remove(ctx, d.colleague, caseOp(), "a case"); return err }, nil},
+		{"invite", func(w PeopleWriter) error {
+			issued, err := w.Invite(ctx, invited)
+			invitation = issued.ID
+			return err
+		}, nil},
+		{"withdraw an invitation", func(w PeopleWriter) error {
+			_, err := w.CancelInvitation(ctx, invitation, caseOp(), "a case")
+			return err
+		}, nil},
+		{"add a service account", func(w PeopleWriter) error { _, err := w.Create(ctx, robot); return err }, nil},
+		{"make a token", func(w PeopleWriter) error { _, err := w.MintToken(ctx, d.tokenOf(robot.PersonID)); return err }, nil},
+		{"sign everybody out", func(w PeopleWriter) error { _, err := w.InvalidateAll(ctx, caseOp(), "a case"); return err }, nil},
+	}
+}
+
+// WHOEVER IS SIGNED OUT WHILE THEIR REQUEST IS UNDER WAY CHANGES NOTHING MORE ON THIS
+// NODE, as on another. It was let in before it had come in whole, which its sender may
+// draw out, and what it gives would outlast their end. The CONTROL is each made
+// through a session that stands.
+//
+// Mutations: write what the door let in; let one that is over through.
+func TestAnAdministratorSignedOutMeanwhileChangesNobody(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	gone := d.node.PeopleWriter(d.node.IAMWriter(), d.administrator(), serving)
+	_, err := d.node.IAMWriter().CloseSession(t.Context(), d.lineage, d.admin, "signed out", caseOp())
+	d.must("sign the administrator out", err)
+	d.signIn()
+	w := d.node.PeopleWriter(d.node.IAMWriter(), d.administrator(), serving)
+	for _, change := range d.pagesChange() {
+		written := d.written()
+		var refused *authz.Refused
+		if err := change.make(gone); !errors.As(err, &refused) || !refused.Over || refused.Newer {
+			t.Errorf("%s, signed out meanwhile = %v, want it nobody's", change.name, err)
+		}
+		if n := written(); n != 0 {
+			t.Errorf("%s, signed out meanwhile, wrote %d records", change.name, n)
+		}
+		if err := change.make(w); !errors.Is(err, change.want) {
+			t.Errorf("%s = %v, want %v", change.name, err, change.want)
+		}
+	}
+}
+
+// NOBODY CHANGES ANYBODY ON ROWS THAT LACK THEIR OWN END. These may be a minute behind the
+// log, which says nothing of it: the broker arbitrates on the person who is changed. The
+// change waits for the rows, writes nothing where they don't come, and is refused on them.
+//
+// Mutation: judge whoever asks on the rows as they are.
+func TestNobodyChangesAnybodyOnRowsThatLackTheirEnd(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	w := d.node.PeopleWriter(d.node.IAMWriter(), d.administrator(), serving)
+	change := func(ctx context.Context) error {
+		_, err := w.EditPerson(ctx, iamdomain.PersonEdit{PersonID: d.colleague, OpID: caseOp(), Reason: "a case",
+			Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantWorklet}}})
+		return err
+	}
+	letGo := d.endInTheLogAlone(d.lineage)
+	written := d.written()
+	var behind *statelog.Unavailable
+	if err := change(statelog.WithResolveBudget(t.Context(), time.Second)); !errors.As(err, &behind) ||
+		behind.Reason != statelog.ReasonBehind {
+		t.Errorf("signed out in the log alone, their change = %v, want it to wait for these rows", err)
+	}
+	if n := written(); n != 0 {
+		t.Errorf("signed out in the log alone, their change wrote %d records", n)
+	}
+	d.must("sign the session out", letGo())
+	var refused *authz.Refused
+	if err := change(t.Context()); !errors.As(err, &refused) || !refused.Over {
+		t.Errorf("signed out on the rows, their change = %v, want it nobody's", err)
+	}
+}
+
+// WHAT NO ROWS SAY ANYTHING OF IS NOT ASKED OF THEM: a development principal has no
+// session to end. Mutation: ask whether it stands, and nobody does.
+func TestAChangeThroughNoCredentialOfTheRowsIsMade(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	p := d.administrator()
+	p.Via, p.Kind, p.Login = "", iam.KindMachine, auth.DevPrincipalLoginPrefix+"laptop"
+	w := d.node.PeopleWriter(d.node.IAMWriter(), p, serving)
+	if _, err := w.EditPerson(t.Context(), iamdomain.PersonEdit{PersonID: d.colleague, OpID: caseOp(), Reason: "a case",
+		Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantWorklet}}}); err != nil {
+		t.Errorf("a change through a developer = %v, want it made", err)
+	}
+}
+
+// ASK CREWLET CHANGES PEOPLE ONLY WHILE WHOEVER IT ASKS FOR IS SIGNED IN, on rows that hold
+// their end: they are let in on rows that may be a minute old, and a token or a permission
+// outlasts them. A request that doesn't say whom it asks for changes nobody. The CONTROL is
+// a change made in the same session before it ends.
+//
+// Mutations: judge nothing of Ask Crewlet's; judge it by the grant's own name.
+func TestAskCrewletChangesPeopleOnlyWhileWhoeverItAsksForIsSignedIn(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	_, err := d.node.IAMWriter().EditPerson(t.Context(), iamdomain.PersonEdit{PersonID: d.colleague, OpID: caseOp(),
+		Reason: "a case", Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantAdmin}}})
+	d.must("make them an administrator", err)
+	browser := d.browserAt(false)
+	browser.startOver(false, false)
+	browser.signIn(false, false)
+	// The context of Ask Crewlet's request, which is over by the time that its change is judged.
+	var asks context.Context
+	browser.begin(true, func(ctx context.Context, _ iam.Actor) { asks = context.WithoutCancel(ctx) })
+	p, _ := iam.From(asks)
+	claims, _ := auth.AssistOf(asks)
+	w := d.node.PeopleWriter(d.node.IAMWriter(), p, serving)
+	change := func(ctx context.Context) error {
+		_, err := w.EditPerson(ctx, iamdomain.PersonEdit{PersonID: d.admin, OpID: caseOp(), Reason: "a case",
+			Grants: iamdomain.GrantsEdit{Add: []iam.Grant{iam.GrantWorklet}}})
+		return err
+	}
+	if err := change(asks); err != nil {
+		t.Errorf("while they are signed in, their change = %v, want it made", err)
+	}
+	changesNobody := func(when string, change func() error) {
+		t.Helper()
+		written := d.written()
+		var refused *authz.Refused
+		if err := change(); !errors.As(err, &refused) || !refused.Over {
+			t.Errorf("%s, the change = %v, want it nobody's", when, err)
+		}
+		if n := written(); n != 0 {
+			t.Errorf("%s, the change wrote %d records", when, n)
+		}
+	}
+	changesNobody("for nobody who is named", func() error { return change(iam.WithPrincipal(t.Context(), p)) })
+	_, ended := d.node.IAMWriter().CloseSession(t.Context(), strings.TrimPrefix(claims.Credential, iam.SessionPrefix), d.colleague,
+		"signed out", caseOp())
+	d.must("sign them out", ended)
+	changesNobody("signed out meanwhile", func() error { return change(asks) })
 }
 
 // WHAT ANOTHER NODE TOOK AWAY IS GONE HERE AT ONCE, whatever this node's own rows
@@ -702,28 +968,6 @@ func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
 			t.Errorf("%s: the token is served on this node's own rows, at epoch %d and generation %d", name,
 				row.Owner.Epoch, row.FleetGeneration)
 		}
-	}
-}
-
-// AN END MADE BY ANOTHER NODE SAYS WHETHER THAT ONE HAD MEASURED ITS CLOCK, which its
-// number came from: this node's own says nothing of it. Mutation: drop it from either
-// node's answer.
-func TestAnEndMadeElsewhereSaysWhetherItsClockWasMeasured(t *testing.T) {
-	t.Parallel()
-	d := newDirectoryOfTwo(t)
-	for _, measured := range []bool{false, true} {
-		makes, writer := d.changes(), *d.node.IAMWriter()
-		writer.Fleet = fleettime.New(time.Now, func() (time.Duration, time.Duration, bool) { return 0, 0, measured })
-		makes.writer = &writer
-		ended, err := d.pagesOver(makes, func(q estate.Asker) estate.Asker { return q }, nil).
-			InvalidateAll(t.Context(), caseOp(), "a case")
-		if err != nil || !durable(ended.Result) {
-			t.Fatalf("the end = %+v, %v, want it to land", ended, err)
-		}
-		if ended.Unmeasured == measured {
-			t.Errorf("made on a clock measured %v, it answers unmeasured %v", measured, ended.Unmeasured)
-		}
-		d.signIn() // Everybody's end ended the session it was asked under.
 	}
 }
 

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
@@ -82,4 +84,39 @@ func removed(refusal *server.ApiError, done bool) error {
 		return errors.New("the leader answered with neither success nor an error")
 	}
 	return nil
+}
+
+// DeleteStream deletes the stream called name, a metadata write asked as one is ([jsprovision.Timing.Write]): a loaded member's answer
+// outlasts the client's five seconds (#2482). One that a second ask finds gone is the first ask's deletion, answered to nobody.
+//
+// IT RETURNS ONCE THE METADATA LEADER KNOWS NO STREAM OF THAT NAME: the deletion is answered by the stream's own leader, which may have
+// applied it first, and until the other has too it refuses a stream that is to be made or restored under the name.
+func DeleteStream(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) error {
+	if err := t.Write(ctx, func(ctx context.Context) error {
+		err := js.DeleteStream(ctx, name)
+		if errors.Is(err, jetstream.ErrStreamNotFound) {
+			return nil
+		}
+		return err
+	}, nil); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, t.Budget)
+	defer cancel()
+	for {
+		_, err := LookupStreamWith(ctx, t, js, name)
+		if errors.Is(err, jetstream.ErrStreamNotFound) {
+			return nil
+		}
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("jsapi: wait until the broker's metadata leader knows %s no more, which was deleted: %w", name, err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(t.ReAsk):
+		}
+	}
 }

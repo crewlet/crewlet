@@ -26,11 +26,11 @@ import (
 // seat host's hooks write). Never held across a broker call.
 type mailboxes struct {
 	// pass is the one slot whole convergence passes take in turn
-	// ([mailboxes.enter]). The loop's tick, a config apply and a wake's
-	// confirmation drive them concurrently, and without it an apply landing
-	// on a tick sends the broker two creates for every seat the revision
-	// added, which is the cost this pass exists to remove. A pass with
-	// nothing to do makes no broker call, so the wait is normally on nothing.
+	// ([mailboxes.enter]). The loop's tick and a config apply drive them
+	// concurrently, and without it an apply landing on a tick sends the
+	// broker two creates for every seat the revision added, which is the
+	// cost this pass exists to remove. A pass with nothing to do makes no
+	// broker call, so the wait is normally on nothing.
 	//
 	// Order is pass -> mu, never the reverse; mu is taken only by the small
 	// accessors below and never held across a broker call.
@@ -68,50 +68,18 @@ func newMailboxes() *mailboxes {
 	}
 }
 
-// EnsureMailboxes converges the durable subscription behind every agent seat
-// in the company — not just the ones this node claims.
+// EnsureMailboxes converges the durable subscription behind every agent seat in
+// the company, not this node's share. A letter waits without one, but a seat no
+// node serves gets its reader, the record it is retired by and an alarm only from
+// here: the node's start, its convergence loop and a config apply run it.
 //
-// A DURABLE SUBSCRIPTION IS A SEAT'S MAILBOX: it retains what is published
-// while nothing is attached, and publishing to a topic no subscription covers
-// DROPS THE EVENT SILENTLY: during boot, a rollout, and permanently for a seat
-// no live node's placement matches. EVERY seat, not this node's share.
-//
-// Exported because the node's start, the config apply (a revision that ADDS a
-// role adds a seat whose mail is dropped until it has a mailbox), the
-// convergence loop and a wake to an unconfirmed seat ([Node.Wakes]) run it.
-func (n *Node) EnsureMailboxes(ctx context.Context) {
-	n.ensureMailboxes(ctx, n.cfg.Seats())
-}
-
-// EnsureMailboxesFor converges the mailboxes of the seats given rather than of
-// the company the node is serving: the seats of a revision an apply is about
-// to publish.
-//
-// IT EXISTS FOR THE ORDER AN APPLY RUNS IN. A revision's parties are indexed
-// before it is published, so that a delivery naming a seat it adds resolves
-// from that moment, and a seat that resolves is a seat a wake is published
-// to. Its mailbox has to exist first: the company the
-// node serves does not have that seat yet, so neither [Node.EnsureMailboxes]
-// nor [Node.Wakes] would make it, and the stream drops what is published to a
-// subject with no consumer. The same pass, the same set and the same
-// registration as every other caller; only the seat list differs.
-func (n *Node) EnsureMailboxesFor(ctx context.Context, seats []placement.Seat) {
-	n.ensureMailboxes(ctx, seats)
-}
-
-// ensureMailboxes is the pass both of those run, over one seat list: a
-// convergence, not a sweep. A create is a proposal through the broker's Raft
+// A CONVERGENCE, NOT A SWEEP. A create is a proposal through the broker's Raft
 // group even for an existing consumer, so one per seat per apply cost N
-// replicated writes (docs/concepts/scaling.md). So it asks first:
-//
-//   - The existing mailboxes are SEEDED FROM THE BROKER by one listing over the
-//     seat-inbox subject space, diffed against the company's seats.
-//   - Only the difference is ensured; nothing missing and a fresh seed means no
-//     broker call.
-//   - The seed is re-taken once older than the seat lease TTL (how long the
-//     fleet tolerates an unserved seat): a recreated stream has lost its
-//     consumers, which a node reading its own memory would never notice.
-func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
+// replicated writes (docs/concepts/scaling.md). So it asks the broker what it has
+// ([Node.listMailboxes]), ensures only the difference, and asks again once that
+// answer is older than the seat lease TTL, how long the fleet tolerates an unserved
+// seat: a recreated stream has lost its consumers, and nothing announces it.
+func (n *Node) EnsureMailboxes(ctx context.Context) {
 	if !n.mail.enter(ctx) {
 		n.reportInterrupted(ctx)
 		return
@@ -138,7 +106,7 @@ func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
 	// ONE READ of the seat list for the walk and the line that reports it.
 	// Two reads straddled an apply that changed the seats, and the log then
 	// claimed a count the walk never covered.
-	seats := addressable(company)
+	seats := addressable(n.cfg.Seats())
 
 	missing, stale := n.mail.diff(seats, n.host.TTL(), time.Now())
 	if len(missing) == 0 && !stale {
@@ -154,8 +122,8 @@ func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
 		// consumer it has just created and not yet reported back costs
 		// one redundant ensure on this pass, which is a create that
 		// returns the consumer that is already there; a consumer that is
-		// GONE and remembered as present costs a seat its mail for the
-		// life of the process.
+		// GONE and remembered as present leaves a seat's mail waiting for
+		// the life of the process.
 		missing = n.mail.adopt(seats, listed, time.Now())
 	} else if len(missing) == 0 {
 		// The listing is the only thing that could have told this pass
@@ -174,7 +142,8 @@ func (n *Node) ensureMailboxes(ctx context.Context, company []placement.Seat) {
 		// REGISTERED FIRST: once the seat leaves the company its handle is gone
 		// from the org the name derives from, and the record is what retirement
 		// runs on. A failed registration is logged and the mailbox created
-		// anyway: lost mail is worse than one the sweep registers next tick.
+		// anyway: a seat whose mail nobody takes is worse than a mailbox the
+		// sweep registers next tick.
 		if n.cfg.Mailboxes != nil {
 			if err := n.cfg.Mailboxes.Register(ctx, s); err != nil {
 				if ctx.Err() != nil {
@@ -283,8 +252,8 @@ func (n *Node) listMailboxes(ctx context.Context) (map[uuid.UUID]struct{}, bool)
 		}
 		// A MAILBOX WITHOUT ITS PRIORITY LANE IS NOT A MAILBOX YET: a
 		// person's message to the seat is published to the lane and would
-		// reach nobody. Left out, it is ensured on this pass like a missing
-		// one, which completes it (queue.Subscription.Partial).
+		// wait there for nobody. Left out, it is ensured on this pass like a
+		// missing one, which completes it (queue.Subscription.Partial).
 		if sub.Partial {
 			continue
 		}
@@ -315,7 +284,7 @@ func (n *Node) reportInterrupted(ctx context.Context) {
 // ONE LEASE TTL, and the threshold is not this alarm's own (ADR-0015): a failed
 // create is retried every tick, so alarming on the first would fire for a
 // condition that clears itself. A seat without a mailbox for as long as the
-// fleet tolerates an unserved seat is dropping mail nothing else will report.
+// fleet tolerates an unserved seat has mail no node takes, unreported elsewhere.
 //
 // READ FROM THE HOST rather than copied from [seat.SeatLeaseTTL] (the ADR's
 // second clause): a deployment that shortens its lease shortens this with it.
@@ -338,14 +307,14 @@ func (n *Node) alarmMissingMailbox(seat placement.Seat, cause error) {
 		"outstanding", outstanding, "grace", ttl,
 		"detail", "this seat has had no mailbox for longer than a seat lease, so every "+
 			"event published to it — every webhook, notification and scheduled trigger — "+
-			"is being dropped rather than retained. The next tick retries it")
+			"waits and no turn takes it. The next tick retries it")
 }
 
 // enter takes the pass slot, reporting false where ctx ended first.
 //
-// A SLOT AND NOT A MUTEX, whose Lock ends only with the pass in flight: a caller
-// with a bound of its own (the scheduler's tick, through [Node.ConfirmMailbox])
-// would wait out another's hung broker call.
+// A SLOT AND NOT A MUTEX, whose Lock ends only with the pass in flight: an apply
+// with a bound of its own, or a node that is stopping, would wait out another's
+// hung broker call.
 func (m *mailboxes) enter(ctx context.Context) bool {
 	select {
 	case m.pass <- struct{}{}:
@@ -400,14 +369,6 @@ func (m *mailboxes) adopt(seats []placement.Seat, listed map[uuid.UUID]struct{},
 	}
 	m.seededAt = now
 	return missing
-}
-
-// has reports whether the set holds a mailbox for the seat.
-func (m *mailboxes) has(id uuid.UUID) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	_, ok := m.ensured[id]
-	return ok
 }
 
 // ensuredNow records a mailbox this node has just been told exists.

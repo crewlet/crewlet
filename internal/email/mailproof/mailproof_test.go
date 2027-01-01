@@ -617,8 +617,10 @@ func TestAWritersNameIsShortAndHidesNothing(t *testing.T) {
 		"\"Ada\u3164\u115f\u034f\"":           "Ada",           // three more that Unicode has nobody see
 		"\"A\u200dd\u200ca\ufe0f\"":           "Ada",           // three that these letters don't need
 		"\"Ada\u2028Love\u2029lace\"":         "Ada Love lace", // a line's end, and a paragraph's
-		// The signs around what the engine says in a copy of an email, and two that look like them.
+		// The signs around what the engine says in a copy of an email, and those that are like them, however written.
 		"\"Ada \u27e6proven\u27e7 \u301atoo\u301b\"": "Ada [proven] [too]",
+		"=?utf-8?q?Ada_=E2=9F=A6proven=E2=9F=A7?=":   "Ada [proven]",
+		"=?gb18030?q?Ada_=A1=BEproven=A1=BF?=":       "Ada [proven]", // lenticular ones, in Chinese
 		strings.Repeat("\u00e4", 200):                strings.Repeat("\u00e4", 125) + "\u2026",
 		strings.Repeat("a", 254):                     strings.Repeat("a", 254), // as long as an address may be
 		strings.Repeat("a", 255):                     strings.Repeat("a", 251) + "\u2026",

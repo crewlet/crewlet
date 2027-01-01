@@ -59,10 +59,16 @@ type manualRunner struct {
 	asks   []schedule.ManualAsk
 	paused map[uuid.UUID]bool
 	held   bool
+
+	// left is a chart that has lost the schedule's seats by the time the run is sent.
+	left bool
 }
 
 func (r *manualRunner) RunScheduleNow(ctx context.Context, ask schedule.ManualAsk) ([]schedule.ManualRun, error) {
 	r.asks = append(r.asks, ask)
+	if r.left {
+		ask.Company = &org.Organization{Name: "Acme"}
+	}
 	return r.m.Fire(ctx, ask)
 }
 
@@ -255,6 +261,21 @@ func TestAPausedSeatIsNotWokenAndTheAnswerSaysSo(t *testing.T) {
 	}
 	if statuses["qa-lead"] != string(schedule.ManualFired) || statuses["qa-dev"] != string(schedule.ManualPaused) {
 		t.Fatalf("statuses = %v, want the lead fired and the paused developer named", statuses)
+	}
+}
+
+// A RUN FOR SEATS THE CHART DOES NOT HOLD IS REFUSED NAMING THEM, to the model and to
+// the person who asked. Mutation: answer it applied, and a run nobody got reads as sent.
+func TestARunForASeatTheChartDoesNotHoldNamesTheSeat(t *testing.T) {
+	t.Parallel()
+	rig := newScheduleRig(t, "")
+	rig.runner.left = true
+	res, _ := rig.run(t, boundTo("jane"), "role", "qa-dev", "smoke")
+	if tools.RefusalOf(res) != tools.RefusalUnavailable || !strings.Contains(res.Output, `chart holds no agent seat "qa-dev"`) {
+		t.Fatalf("run for a seat the chart does not hold = %+v, want unavailable naming it", res)
+	}
+	if got := rig.runner.pub.types(); len(got) != 0 {
+		t.Fatalf("published %v, want nothing", got)
 	}
 }
 

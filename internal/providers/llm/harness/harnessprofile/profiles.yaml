@@ -670,8 +670,8 @@ claude-code:
   capture_token_args: ["setup-token"]
   # A SPENT PLAN IS RECOGNISED BY ITS STATUS FIRST, and by the vendor's words
   # second. The harness's result event says it plainly: `is_error: true` and
-  # `api_error_status: 429`, with the vendor's sentence in `result`, on a
-  # zero exit or not (as Claude Code 2.1.312 writes it). The status is matched as a
+  # `api_error_status: 429`, with the vendor's sentence in `result` and exit 1
+  # (measured on 2.1.263, 2.1.311 and 2.1.358). The status is matched as a
   # structured field of the harness's own event (harnessprofile.LimitEvent), where a
   # model cannot write it, and it survives the rewording that retired every
   # sentinel this profile shipped before.
@@ -755,28 +755,23 @@ claude-code:
         - {path: ["type"], equals: "system"}
         - {path: ["subtype"], equals: "api_retry"}
         - {path: ["error"], equals: "authentication_failed"}
-  # MEASURED AGAINST THE INSTALLED HARNESS, NOT REMEMBERED. The sentinel this
-  # profile first shipped ("Claude AI usage limit reached", with the reset
-  # instant after a pipe) was 1.x's wording; "Usage limit reached" was 2.1.263's,
-  # and 2.1.312 says "You've hit your 5-hour limit". A sentinel that cannot
+  # MEASURED AGAINST THE INSTALLED HARNESS, NOT REMEMBERED. A sentinel that cannot
   # match is a silent hole: a spent plan the harness reports as a failed run then
   # reaches the chain as SERVER, which never sits the entry out, so every round
   # of every seat starts a harness to hear the same sentence again. The status
-  # above is what closes that hole; the sentinels stay for a report that
-  # arrives without the result event (a run cut short before it wrote one).
+  # above is what closes that hole; the sentinels are for a report that carries
+  # none: 2.1.0 and 2.1.100 write no status, and say "You've hit your limit ·
+  # resets …" for a plan and "API Error: 429 {…}" for a key. Every 2.1 release
+  # measured (2.1.0 to 2.1.358) ends such a run with is_error and exit 1.
   #
-  # The sentinels are matched on the terms harnessprofile.MarkerScope gives: the
-  # harness's own line counts where it OPENS the answer of a clean run, and
-  # anywhere in a run the harness flags failed (a non-zero exit or is_error); the
-  # relayed API error sits after "API Error: 429", so it counts only in a
-  # failed run.
-  #
-  # 2.1.312's own opening, "You've hit your", is deliberately NOT one: it
-  # opens a clean answer as readily as a report ("You've hit your Q3 target"),
-  # and a sentinel that matches an answer benches a working entry for every
-  # seat on the node. Its report carries the status above, which is the
-  # evidence; its words are not.
+  # NONE IS READ IN A RUN THAT ANSWERED (harnessprofile.MarkerScope). A model
+  # opens an answer with these words too: "You've hit your Q3 target", or "Usage
+  # limit reached", which 2.1.263 and later say to their MODEL as a plan runs
+  # low, asking it to end by telling the user so.
   limit_markers:
+    - sentinel: "You've hit your"
+      reset_separator: "resets "
+      reset_unit: clock
     - sentinel: "Usage limit reached"
       reset_separator: "resets "
       reset_unit: clock
@@ -2655,12 +2650,14 @@ copilot:
   # No logout_args: 1.0.129 has no logout command (`copilot logout` exits 1 on
   # "Invalid command format", and `copilot --help` lists none, measured);
   # `/logout` is a slash command. A logout removes the login's files.
-  # NOT MEASURED, the limit markers below: generic phrases rather than this
-  # harness's own sentences, safe to keep only because of WHERE they are matched
-  # — on stderr, in a run the harness reported failed, or where one OPENS a
-  # clean run's answer, never inside it (harnessprofile.MarkerScope). A model
-  # writing about a rate limit is answering. If your harness reports these
+  # EVERY FAILURE IS SAID ON STDERR, with exit 1: signed out, a key refused, a 429
+  # and a 400 each left stdout empty, and an answer whose stream broke off left
+  # the model's words there and the reason on stderr (measured on 1.0.129). So
+  # stderr alone is searched (harnessprofile.MarkerScope), which is what makes the
+  # limit markers below safe to keep: they are NOT MEASURED, generic phrases
+  # rather than this harness's own sentences. If your harness reports these
   # differently, override them.
+  marker_scope: stderr
   limit_markers:
     - sentinel: "usage limit"
     - sentinel: "rate limit"
@@ -3002,9 +2999,10 @@ grok:
   # "API error (status 402 Payment Required): …", and a 429 is relayed as the
   # service's own code and message, for a rate limit and for spent credits
   # alike; the rest are its own sentences read from 2.0.15's binary ("Rate
-  # limited", "usage limit"). They are matched on stderr, in a run the harness
-  # reported failed, or where one OPENS a clean run's answer, never inside it
-  # (harnessprofile.MarkerScope).
+  # limited", "usage limit"). Each is said on stderr, as are the refused
+  # sign-ins below, and a text function's stdout is its model's words, so stderr
+  # alone is searched (harnessprofile.MarkerScope).
+  marker_scope: stderr
   limit_markers:
     - sentinel: "status 402 Payment Required"
     - sentinel: "Some resource has been exhausted"
@@ -4739,15 +4737,17 @@ hermes:
   # stderr empty); a start with no credential at all prints its setup notice
   # there too, with exit 1. A marker scoped to stderr could therefore never
   # see a spent plan or a refused key. In the default scope a sentinel counts
-  # anywhere in what a FAILED run printed, and on a run that exited 0 only
-  # where it opens the answer (see [MarkerScope]), so a seat asked about rate
-  # limits cannot answer its way into sitting its entry out.
+  # anywhere in what a FAILED run printed and nowhere in an answer (see
+  # [MarkerScope]), so a seat asked about rate limits cannot answer its way into
+  # sitting its entry out.
   #
   # THE SENTINELS ARE THE HARNESS'S OWN SENTENCES, most with the provider's
   # label before them, which is why they start mid-sentence. Measured on
   # 0.23.3: a spent account, "Billing or credits exhausted: HTTP 429: …"; a
   # rate limit its own retries and fallbacks could not wait out,
-  # "<provider> rate-limited every one of <n> attempts — …" (after three); a
+  # "<provider> rate-limited every one of <n> attempts — …" (after three), or
+  # "<provider> is rate-limiting requests right now — …" after the one attempt a
+  # home's agent.api_max_retries: 1 allows (recorded on 1.1.1); a
   # refused key, "<provider> rejected your API key, so the model can't be
   # reached. …"; and no credential at all, "It looks like Hermes isn't
   # configured yet -- no API keys or providers found." Read from 0.23.3's
@@ -4762,6 +4762,7 @@ hermes:
   limit_markers:
     - sentinel: "Billing or credits exhausted"
     - sentinel: "rate-limited every one of"
+    - sentinel: "is rate-limiting requests right now"
   auth_markers:
     - sentinel: "rejected your API key, so the model can't be reached"
     - sentinel: "rejected your sign-in, so the model can't be reached"

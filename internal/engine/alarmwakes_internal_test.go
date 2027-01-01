@@ -100,8 +100,9 @@ func TestAnAlarmWakesExactlyTheSeatsTheHealthToolsAdmit(t *testing.T) {
 // (builtin.ceilingOf) bounds nothing and the seat reads on its own grant —
 // never as a stranger's turn, which reads no code, code_status among it.
 //
-// Mutation: give the alarms' inbound a sender (the raising node, which no seat
-// or person maps to) and the wake reads as a stranger's: red.
+// Mutation: have the alarms' inbound name the raising node, which no seat or
+// person maps to, as its sender and no longer the engine as its writer: the wake
+// reads as a stranger's.
 func TestAnAlarmsWakeIsNobodysErrand(t *testing.T) {
 	t.Parallel()
 	c, err := NewCompany(parseCompany(t, healthToolsCompany))
@@ -130,7 +131,9 @@ func TestAnAlarmsWakeIsNobodysErrand(t *testing.T) {
 	reg := notify.NewRegistry(c.Org)
 	e := &Engine{}
 	e.notify.registry = reg
-	evs := []*events.Event{noticeOf(t, reg, parser, alarmwake.Prompt{}, w.BodyRaw, "sre")}
+	delivery := events.New(w, events.NewTrace())
+	delivery.Source = alarmwake.Source
+	evs := []*events.Event{deliveredWith(t, c.Org, reg, "sre", parser, alarmwake.Prompt{}, delivery)}
 
 	interactions := e.interactionsOf(evs, "sre")
 	if len(interactions) == 0 {

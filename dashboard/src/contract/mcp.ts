@@ -1297,8 +1297,9 @@ export interface McpValueRefusal {
 /**
  * The call a parked executor's run holds for a person's approval, on its row
  * of the executors board (`held_call`): who reads the run's question reads
- * it, never what it would send (`held_arguments`, the seat's trail). It is
- * answered through `POST /mcp-approvals/{id}`, never the run's own answer.
+ * it, never what it would send (`held_arguments`, the seat's trail and its
+ * approvers'). It is answered through `POST /mcp-approvals/{id}`, never the
+ * run's own answer.
  */
 export interface McpHeldCall {
   /** What the approval is answered by. */

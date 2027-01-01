@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
-	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -19,7 +18,7 @@ import (
 )
 
 // runLinkRate holds a leaf's link to 420 KiB a second each way: a run's
-// record at its bound crosses raw in 14.6 s, past passIdle and the client's
+// record at its bound crosses raw in 14.6 s, past jsapi.PassIdle and the client's
 // ten-second reset of its watch, far inside the runs bucket's quiet across a
 // link.
 const runLinkRate = 420 << 10
@@ -42,16 +41,16 @@ func runAtTheBound(t *testing.T) []byte {
 }
 
 // A RUNS LISTING ACROSS A LEAF'S LINK DELIVERS ITS RECORDS IN ITS PASS. Two
-// records at the bound arrive 14.6 s apart, so a pass given up after passIdle is
+// records at the bound arrive 14.6 s apart, so a pass given up after jsapi.PassIdle is
 // lost between them, as is every one after it, and leaves the listing to its reads
 // by key; here those go to a reader nobody answers, so only a pass given its
 // records' crossing lists them.
 //
-// Mutation: give the pass passIdle, and the listing fails on the blind read.
+// Mutation: give the pass jsapi.PassIdle, and the listing fails on the blind read.
 func TestARunsListingAcrossALeafsLinkDeliversItsRecordsInItsPass(t *testing.T) {
 	t.Parallel()
 	pace := time.Second * (1 << 20) / runLinkRate
-	if raw := jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, pace); raw <= 2*passIdle {
+	if raw := jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, pace); raw <= 2*jsapi.PassIdle {
 		t.Fatalf("a record at its bound crosses the link raw in %v, inside two idle intervals", raw)
 	}
 	member, leaf, _ := overASlowLeaf(t, runLinkRate)
@@ -95,10 +94,11 @@ func TestARunsListingAcrossALeafsLinkDeliversItsRecordsInItsPass(t *testing.T) {
 // CROSS. The client's watch resets its consumer when nothing arrived in two
 // five-second heartbeats, and no heartbeat passes a delivery still crossing,
 // so a record taking 25 s is cut and asked for again every ten seconds and
-// never lands, each copy on the link. The bucket's own watcher beats at its
-// quiet, so the record lands once.
+// never lands, each copy on the link. The bucket's own watcher takes no silence
+// for a loss ([jsapi.Following.Each]), so the record lands once.
 //
-// Mutation: let Watch delegate to the client's handle, and nothing arrives.
+// Mutations: let Watch delegate to the client's handle, and nothing arrives; take
+// the consumer for gone once it has been silent for two beats.
 func TestAWatchAcrossASlowLinkDeliversARecordLongerThanTwoHeartbeatsToCross(t *testing.T) {
 	t.Parallel()
 	member, leaf, link := overASlowLeaf(t, watchLinkRate)
@@ -111,23 +111,6 @@ func TestAWatchAcrossASlowLinkDeliversARecordLongerThanTwoHeartbeatsToCross(t *t
 	}
 	if first := <-updates; first.Found {
 		t.Fatalf("the watch's first state found a record nobody wrote")
-	}
-	heartbeat := leaf.runs.(settledBucket).quiet(key)
-	stream, err := member.js.Stream(ctx, bucketStream(member.runs))
-	if err != nil {
-		t.Fatal(err)
-	}
-	consumers := stream.ListConsumers(ctx)
-	watching := 0
-	for info := range consumers.Info() {
-		watching++
-		if info.Config.IdleHeartbeat != heartbeat {
-			t.Errorf("the watch's consumer beats every %v, want the bucket's quiet %v",
-				info.Config.IdleHeartbeat, heartbeat)
-		}
-	}
-	if err := consumers.Err(); err != nil || watching == 0 {
-		t.Fatalf("the runs stream's consumers = %d, %v: want the watch's", watching, err)
 	}
 	before := link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried
 	value := runAtTheBound(t)
@@ -147,23 +130,6 @@ func TestAWatchAcrossASlowLinkDeliversARecordLongerThanTwoHeartbeatsToCross(t *t
 	}
 }
 
-// headersSpy is a settled bucket that keeps the consumer of each headers-only
-// watch it opens, as the broker holds it.
-type headersSpy struct {
-	settledBucket
-	info *nats.ConsumerInfo
-	err  error
-}
-
-func (s *headersSpy) watchHeaders(ctx context.Context, keys []string, beat time.Duration) (jetstream.KeyWatcher, error) {
-	w, err := s.settledBucket.watchHeaders(ctx, keys, beat)
-	if err != nil {
-		return nil, err
-	}
-	s.info, s.err = w.(*bucketWatcher).sub.ConsumerInfo()
-	return w, nil
-}
-
 // THE MARKER SWEEP ACROSS A LINK CARRIES HEADERS ONLY: it decides on a key's
 // operation, revision and instant, so a run's record at its bound never
 // crosses for it. A guard for the sweep's move onto the bucket's own watcher.
@@ -176,17 +142,13 @@ func TestTheMarkerSweepAcrossALinkCarriesHeadersOnly(t *testing.T) {
 	if _, err := member.runs.Put(brokertest.LargeWrite(t), encodeKey("t1"), runAtTheBound(t)); err != nil {
 		t.Fatalf("put a run's record at its bound: %v", err)
 	}
-	spy := &headersSpy{settledBucket: leaf.runs.(settledBucket)}
 	before := link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried
-	pass, err := walkForSweep(t.Context(), leaf.js, spy)
+	pass, err := walkForSweep(t.Context(), leaf.js, leaf.runs)
 	if err != nil {
 		t.Fatalf("the sweep's walk across the link: %v", err)
 	}
 	if _, ok := pass.keys[encodeKey("t1")]; !ok {
 		t.Errorf("the sweep's walk did not see the run's key")
-	}
-	if spy.info == nil || !spy.info.Config.HeadersOnly {
-		t.Errorf("the sweep's consumer = %+v, %v: want one delivering headers only", spy.info, spy.err)
 	}
 	if carried := link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried - before; carried >= 64<<10 {
 		t.Errorf("the sweep carried %d bytes to the leaf: a record's value crossed", carried)

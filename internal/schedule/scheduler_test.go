@@ -11,6 +11,7 @@ package schedule
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -435,12 +437,12 @@ func TestAnInvertedCatchupWindowCollapsesToItsFloor(t *testing.T) {
 // Mutation: judge a fire by the setting alone, and none of these runs.
 func TestACeilingUnderTheTickStopsNoOrdinaryFire(t *testing.T) {
 	t.Parallel()
-	boxes := refuseMailboxes("qa")
+	claims := &unansweredClaims{seats: []string{"qa"}}
 	short := func(o *Options) { o.Tick, o.CatchupMin, o.CatchupMax = 50*time.Second, time.Second, time.Second }
-	h := build(t, roleOrg(), short, func(o *Options) { o.Mailboxes = boxes })
+	h := build(t, roleOrg(), short, claims.leave)
 	h.seed(tickAt(8, 59, 50))
 	h.tick(tickAt(9, 0, 40))
-	boxes.admit()
+	claims.answer()
 	if got := h.tick(tickAt(9, 1, 30)); got != 1 {
 		t.Fatalf("a fire found 40s late that waited one tick more: Tick = %d, want 1", got)
 	}
@@ -515,6 +517,30 @@ func TestARoleScheduleFiresToItsOwnInbox(t *testing.T) {
 	}
 	if h.q.lifecycleEvents() != 1 {
 		t.Errorf("ScheduledTaskFired events = %d, want 1", h.q.lifecycleEvents())
+	}
+}
+
+// THE LARGEST TASK A SCHEDULE MAY HAVE FITS ITS SEAT'S MAILBOX, whatever is in it: a
+// fire refused there is sent again at every tick, and never arrives.
+//
+// Mutation: raise org.ScheduleTaskMaxBytes to 512 KiB.
+func TestTheLargestTaskFitsItsSeatsMailbox(t *testing.T) {
+	t.Parallel()
+	o := roleOrg()
+	o.Roles[0].Schedules[0].Task = strings.Repeat("<", org.ScheduleTaskMaxBytes)
+	h := build(t, o)
+	h.seed(tickAt(8, 59, 30))
+	h.tick(tickAt(9, 0, 30))
+	tasks := h.q.inboxTasks()
+	if len(tasks) != 1 {
+		t.Fatalf("%d fires were sent, want one", len(tasks))
+	}
+	wire, err := json.Marshal(tasks[0].ev)
+	if err != nil {
+		t.Fatalf("encode the fire: %v", err)
+	}
+	if err := queue.EventFits(tasks[0].topic, wire); err != nil {
+		t.Error(err)
 	}
 }
 

@@ -11,6 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -276,7 +278,7 @@ func TestEveryFaultOfARelaySaysWhatToDo(t *testing.T) {
 				return &smtptalk.NoLogin{Why: why, Code: 535, Enhanced: "5.7.8"}
 			})
 			a, _ := e.relayAccount(e.Company())
-			_, err := e.emailRoad().Try(t.Context(), smtptalk.Delivery{}, nil, nil) // the next email finds it
+			_, _, err := e.emailRoad().Try(t.Context(), smtptalk.Delivery{}, nil, nil) // the next email finds it
 			shut := e.emailSendingShut()
 			if err == nil || shut == nil || r.Shut(a) == nil {
 				t.Fatalf("%s: an email comes to %v, and sending is held back by %v", why, err, shut)
@@ -336,6 +338,70 @@ func TestAnEmailLeavesByTheWayOfThatMoment(t *testing.T) {
 		}
 		w.holds()
 	})
+}
+
+// AN EMAIL SAYS HOW IT LEFT: encrypted, in the clear, or encrypted to the relay, which is as far as anybody
+// here sees. It is how the try went that delivered it, whichever way the ones before it took.
+//
+// Mutation: keep how the first try went, or how each did; take the relay for the receiver's own server; or
+// leave out that an email went in the clear.
+func TestAnEmailSaysWhetherItLeftEncrypted(t *testing.T) {
+	t.Parallel()
+	type try struct {
+		said  smtptalk.Result
+		relay bool
+	}
+	over := func(said smtptalk.Result) smtptalk.Result {
+		said.Encrypted = true
+		return said
+	}
+	straight := func(said smtptalk.Result) try { return try{said, false} }
+	relayed := func(said smtptalk.Result) try { return try{over(said), true} }
+	for name, c := range map[string]struct {
+		tries []try
+		want  email.Encryption
+	}{
+		"encrypted":                                {[]try{straight(over(saidYes))}, email.EncryptionToServer},
+		"in the clear":                             {[]try{straight(saidYes)}, email.EncryptionNone},
+		"through the relay":                        {[]try{relayed(saidYes)}, email.EncryptionToRelay},
+		"put off encrypted, taken in the clear":    {[]try{straight(over(saidLater)), straight(saidYes)}, email.EncryptionNone},
+		"put off in the clear, taken encrypted":    {[]try{straight(saidLater), straight(over(saidYes))}, email.EncryptionToServer},
+		"unanswered encrypted, taken in the clear": {[]try{straight(over(saidNothing)), straight(saidYes)}, email.EncryptionNone},
+		"put off by the relay, taken in the clear": {[]try{relayed(saidLater), straight(saidYes)}, email.EncryptionNone},
+		"put off in the clear, taken by the relay": {[]try{straight(saidLater), relayed(saidYes)}, email.EncryptionToRelay},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w := wayOutOf(t, "node-a")
+				e := w.servers[0].e
+				throughARelay(e)
+				var id uuid.UUID
+				for i, try := range c.tries {
+					w.outside.answers(always(try.said))
+					hasEmail(e, func(m *config.Email) {
+						if m.Relay = (config.EmailRelay{}); try.relay {
+							m.Relay = theRelay
+						}
+					})
+					mayLeave(e)
+					if i == 0 {
+						id, _ = w.toDana("client-1.example")
+					} else {
+						w.bookPasses(time.Hour)
+					}
+					state, want := email.StateWaiting, email.Encryption("")
+					if i == len(c.tries)-1 {
+						state, want = email.StateDelivered, c.want
+					}
+					if m := w.servers[0].message(id); m.State != state || m.Tries != i+1 || m.Encryption != want {
+						t.Errorf("after %d tries the email is %s and says that it left with %q, want %s and %q", m.Tries, m.State, m.Encryption, state, want)
+					}
+				}
+				w.holds()
+			})
+		})
+	}
 }
 
 // A RELAY THAT TAKES NO LOGIN HOLDS EVERY EMAIL BACK AND ENDS NONE. The first ones that hear the no

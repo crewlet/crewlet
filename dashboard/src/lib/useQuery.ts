@@ -110,6 +110,21 @@ export interface QueryReading<T> extends QueryResult<T> {
   moved: () => void;
 }
 
+/**
+ * What [useQuery] hands the screen that asked: its reading, and [saved] for a
+ * write of its own. Apart from [QueryReading], which a frame hands on to every
+ * screen that draws its answer (`lib/runs.ts`), and which none of them writes.
+ */
+export interface OwnReading<T> extends QueryReading<T> {
+  /**
+   * A write of this screen's has landed and left `data` stored, by the
+   * engine's own receipt and never a guess: it is drawn until the engine
+   * answers an ask sent after this, WHATEVER THAT ANSWER HOLDS. The ask out
+   * was sent before it and is given up, and one is sent now.
+   */
+  saved: (data: T) => void;
+}
+
 export interface QueryOptions {
   /** Skip the query entirely — for a screen whose parameter is not chosen yet. */
   enabled?: boolean;
@@ -225,7 +240,7 @@ export function useQuery<K extends QueryName>(
   what: K,
   params?: Record<string, unknown>,
   options: QueryOptions = {},
-): QueryReading<QueryMap[K]> {
+): OwnReading<QueryMap[K]> {
   const { socket, store } = useClient();
   const { connected } = useConnection();
   const {
@@ -301,6 +316,25 @@ export function useQuery<K extends QueryName>(
     moves.current++;
     askAfterMoves();
   }, [askAfterMoves]);
+
+  // WHAT THIS SCREEN SAVED ([OwnReading.saved]). The ask out is given up HERE,
+  // not when the effect re-runs: its answer can land in between, and would be
+  // drawn over the save as if it had been asked for after it.
+  const saved = useCallback(
+    (data: QueryMap[K]) => {
+      generation.current++;
+      setState({
+        data,
+        loading: false,
+        error: null,
+        refusal: null,
+        question,
+        answered: question,
+      });
+      refetch();
+    },
+    [question, refetch],
+  );
 
   // A RECONNECT ASKS AGAIN, COUNTED: the ask's effect re-runs on the count,
   // which only a socket coming back moves. It re-ran on the flag
@@ -487,6 +521,7 @@ export function useQuery<K extends QueryName>(
     ...(current && state.featureWithheld ? { featureWithheld: state.featureWithheld } : {}),
     refetch,
     moved,
+    saved,
   };
 }
 

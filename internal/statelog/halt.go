@@ -87,6 +87,10 @@ const (
 	// open again, so every log's copy is out of service ([Runner.EstateLost]).
 	StopNotOpen StopCause = "not_open"
 
+	// StopUnplaced is a log of which the replicated database can't say how far the rows
+	// have it, while it can of others ([TakePlaces]).
+	StopUnplaced StopCause = "unplaced"
+
 	// StopRetrying is no stop of the loop: it has failed for longer than
 	// [ApplyRetryBudget], when its copy leaves service ([Runner.Retrying]).
 	StopRetrying StopCause = "retrying"
@@ -96,7 +100,7 @@ const (
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopReadBefore, StopPassed, StopNoDonor, StopNoDonorRebuilt,
 	StopNotInstalled, StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt,
-	StopNotOpen, StopRetrying}
+	StopNotOpen, StopUnplaced, StopRetrying}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -134,12 +138,30 @@ const reanchorOnOne = "Start every data node first, since what only a stopped on
 // ([Domain.ClaimsIdentity]), whose copy every data node keeps and re-anchors.
 const reanchorOwn = "Each data node re-anchors its own copy of this log. Run here "
 
+// ownMayLack follows it where such a log was restored: a trim may have removed records since that these rows lack, and
+// once its row is lost nobody can tell. A lone node has no peer to wait for.
+const ownMayLack = ". If it says that records are gone, or that nobody can tell, another data node's snapshot brings them, " +
+	"and this node asks for one by itself. If no node has one, run it with `-force`: those records' usage figures are then missing for good"
+
 // rebuiltRemedy is how this node's rows go on where a log was rebuilt under them AND
 // re-anchored by a peer. The reanchor waits for the peer's eviction ([PermitReanchor]),
 // which this node writes itself ([Publisher.gateRebuilt]).
 const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, stop " +
 	"every node that stands at the new generation and evict it here (`crewlet retention evict <peer> -confirm " +
 	"<peer>`). Then re-anchor here every log this node refuses"
+
+// asksReanchor is what a node that a peer's reanchor left behind does where no snapshot comes. THE VERB, NEVER AN EVICTION BEFORE IT:
+// who has to go, and whether anybody does, is judged by every node's rows ([PermitReanchor]). A text that is the same for every node
+// would give up the peer that holds the most, or send a node that is evicted itself to evict.
+func asksReanchor(stream string) string {
+	return "If none comes, ask `crewlet retention reanchor -stream " + stream + "` here before you evict any node. It changes nothing until you confirm " +
+		"it, and says what comes first, also where that is an eviction"
+}
+
+// noDonor is what ends the two stops where nobody offers a snapshot, the log rebuilt or not.
+var noDonor = "This node goes on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could not " +
+	"use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why that " +
+	"takes none. " + asksReanchor("%s")
 
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.
@@ -194,18 +216,9 @@ var stopWords = map[StopCause][2]string{
 		"of this node's own that did not finish, so there is no snapshot to adopt",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
 	StopNoDonor: {"a peer re-anchored the log past this node's rows, and no node offers a snapshot of what it " +
-		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
-		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, " +
-		"`statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why " +
-		"that takes none. Where two nodes each re-anchored a log, neither can adopt from the other: evict " +
-		"the one whose newer rows you give up. If the peer is gone for good, evict " +
-		"it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
-		"`crewlet retention reanchor -stream %s`"},
+		"continues from that this one can use", noDonor},
 	StopNoDonorRebuilt: {"the log was deleted and built again, a peer re-anchored it past this node's rows, " +
-		"and no node offers a snapshot of what it continues from that this one can use", "This node goes " +
-		"on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could " +
-		"not use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet " +
-		"retention status` on the peer why that takes none. " + rebuiltRemedy},
+		"and no node offers a snapshot of what it continues from that this one can use", noDonor},
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
 		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
 		"`statelog_adoption_refused` or `statelog_estate_lost`, or on `statelog_rejoin_deferred` if a " +
@@ -228,6 +241,12 @@ var stopWords = map[StopCause][2]string{
 	StopNotOpen: {"its replicated database is not open, so it answers nothing from any log's copy ({why})",
 		"This node tries to open the file again every few seconds, and the alarm ends once it does. Until " +
 			"then fix what the error names: the disk, the file's permissions, or a file the store refuses to open"},
+	StopUnplaced: {"its replicated database can't say how far this node's rows have the log ({why})",
+		"The other logs go on, and the alarm ends once this node can read it, which it goes on trying. Don't just " +
+			"restart the node: it doesn't start on such a database. With another data node, or where the logs still " +
+			"begin at their first record: stop this node, put the database (`store.replicated_path`, with its `-wal`) " +
+			"aside and start it, and it takes a peer's snapshot or reads the logs again. A node alone with trimmed " +
+			"logs is restored from its backup instead. Keep the database that was put aside until the node serves again"},
 	StopRetrying: {"its applier keeps failing: {why}", "It goes on trying, and the alarm ends with the first " +
 		"try that succeeds. Until then look at what the error names: the message broker, or this node's disk " +
 		"and database"},
@@ -276,7 +295,7 @@ type Halt struct {
 	// what is said of the logs that could not be asked, and of a node evicted already ([BesidesSaid]).
 	Kept, Besides string
 
-	// Why is the error [StopNotOpen] and [StopRetrying] stand on, and what [StopReadBefore] is over.
+	// Why is the error [StopNotOpen], [StopUnplaced] and [StopRetrying] stand on, and what [StopReadBefore] is over.
 	Why string
 
 	// Way is what ends [StopReadBefore] where that isn't the cause's own remedy ([LostRead.way]), "" where it is.
@@ -297,9 +316,12 @@ func (h Halt) said() string {
 	remedy := cmp.Or(h.Way, words[1])
 	if h.EachOwn {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
+		if h.Cause == StopDiverged {
+			remedy += ownMayLack
+		}
 	}
 	where := fmt.Sprintf("this node applies nothing past %s", h.At)
-	if h.Cause == StopReadBefore {
+	if h.Cause == StopReadBefore || h.Cause == StopUnplaced {
 		where = "this node answers nothing from " + h.At.Stream
 	}
 	return fmt.Sprintf("%s: %s. %s", where,
@@ -312,7 +334,8 @@ func (h Halt) said() string {
 // nothing ([Runner.Run]), a log a live peer re-anchored is followed by adopting
 // that peer's snapshot while one can come ([Runner.SnapshotAsked]), and a
 // recreation no live reading has confirmed may be this runner's own stale
-// instant ([Runner.RecreationStale]).
+// instant ([Runner.RecreationStale]). Nor is one read of a place that failed: it is
+// a stop once the loop's own load failed at it too.
 //
 // A database that is not open first, since there are no rows to judge. Then the
 // verdicts, in the refusals' own order ([findingOf]), since each refuses the rows
@@ -329,6 +352,11 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 		closed := halt(StopNotOpen)
 		closed.Why = r.lost.Error()
 		return closed, true
+	}
+	if r.unplaced != nil {
+		silent := halt(StopUnplaced)
+		silent.Why = r.unplaced.Error()
+		return silent, r.unplacedAgain
 	}
 	switch findingOf(r.foreign, r.passed, r.diverged, r.lostRead, r.ahead) {
 	case foundRecreated:
@@ -380,12 +408,12 @@ func (r *Runner) EstateLost(why error) {
 	r.lost = why
 }
 
-// Lost is why this node has no replicated database open ([Runner.EstateLost]),
-// and nil while it has.
+// Lost is why this node has no rows of this log to speak for: no replicated database
+// open ([Runner.EstateLost]), or one that can't say where they stand ([TakePlaces]).
 func (r *Runner) Lost() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.lost
+	return cmp.Or(r.lost, r.unplaced)
 }
 
 // NamedBy is the alarm that judges what this log refuses a read with code over,

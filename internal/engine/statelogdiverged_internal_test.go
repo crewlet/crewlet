@@ -123,8 +123,10 @@ func stageRestoredBroker(t *testing.T) divergedBroker {
 		})
 	}
 	d.before = taskState(t, e2, "t-1")
-	d.checkpoint = readCursorRow(t, e2, worklet.Domain{}.Name())
 	e2.Stop(context.Background())
+	// ONCE IT HAS STOPPED: until then the checkpoint moves on over records that
+	// no test writes, such as a barrier of the object collector's.
+	d.checkpoint = readCursorRow(t, e2, worklet.Domain{}.Name())
 	back2.Close(context.Background())
 
 	// THE RESTORE.
@@ -711,7 +713,7 @@ func TestTheEnginesPublisherWatchesWhereItsRecordsLand(t *testing.T) {
 		t.Fatalf("the rows stand at %s, want them past the first record", at)
 	}
 	pub, _, err := s.publisherOver(running.domain, running.spec, answersAt{Appender: running.log, seq: 1}, running.log,
-		running.runner, running.reserve)
+		running.runner, running.reserve, nil)
 	if err != nil {
 		t.Fatalf("a publisher over a log that went back: %v", err)
 	}
@@ -749,7 +751,11 @@ func TestABarrierAndTheTrimsRecordAreWatchedToo(t *testing.T) {
 	}
 	for name, appends := range map[string]func(*runningLog) error{
 		"a linearizable read's barrier": func(ahead *runningLog) error {
-			reader, err := s.readerFor(ahead.domain, ahead.spec, ahead.log, ahead.runner, running)
+			index, err := s.indexFor(ahead.domain, ahead.spec, ahead.log, ahead.runner, ahead.signer, ahead.reserve)
+			if err != nil {
+				return err
+			}
+			reader, err := s.readerFor(ahead.domain, ahead.spec, index, ahead.runner, running)
 			if err != nil {
 				return err
 			}

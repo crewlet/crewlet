@@ -186,7 +186,7 @@ func endThrough(ctx context.Context, opID string,
 }
 
 // endedThrough is what was ended here while this node's own copy was out of
-// service, each until the rows that answer hold it ([endedThrough.before]). A
+// service, each until the rows that answer hold it ([endedThrough.forget]). A
 // copy out of service may never take the record, and one back IN service may
 // still be behind it, as a copy within the grace is. Who was let back in through
 // another node is held beside it, for an older end told of later.
@@ -344,9 +344,9 @@ func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
 	t.held.everybody = endedEpoch{epoch: max(generation, held.epoch), at: at}
 }
 
-// before is what own's next read is corrected by, taken BEFORE that read, so
-// what is dropped here is in the rows read. Dropped is every end the rows of a
-// copy IN SERVICE are current through.
+// before is what own's next read is corrected by, taken BEFORE that read: every end but
+// those the rows of a copy IN SERVICE are current through. It drops none
+// ([endedThrough.forget]), and [corrected] holds it and the read to one file.
 //
 // THERE THE POSITIONS ALONE ORDER THE TWO, with neither one's log beside them
 // ([iamdomain.Through.Covers]): rows of a log built again serve nothing before
@@ -354,37 +354,59 @@ func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
 // OF SERVICE a position may be another log's, so only a record a copy that goes on
 // applying holds on the same log is left out, and only of what another server may
 // have given back since: that somebody is gone, their permissions, their login and
-// their seat. It stays
-// held, since such a copy may go back.
+// their seat.
 func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	if t == nil {
 		return endedView{}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.held.sessions) == 0 && len(t.held.people) == 0 && len(t.held.edits) == 0 &&
-		len(t.held.credentials) == 0 && len(t.held.seats) == 0 && t.held.everybody == (endedEpoch{}) {
+	if t.held.empty() {
 		return t.held
 	}
 	reached := own.Through()
-	if out {
-		view := t.held
-		view.people, view.edits = maps.Clone(view.people), editsPast(view.edits, reached.Covers)
-		view.seats = maps.Clone(view.seats)
-		maps.DeleteFunc(view.seats, func(_ string, at iamdomain.Through) bool { return reached.Covers(at) })
-		for person, e := range view.people {
-			e.gone = e.gone && !reached.Covers(e.stood)
-			view.people[person] = e
-		}
-		return view
+	if !out {
+		return t.held.past(reached)
 	}
+	view := t.held
+	view.people, view.edits = maps.Clone(view.people), editsPast(view.edits, reached.Covers)
+	view.seats = maps.Clone(view.seats)
+	maps.DeleteFunc(view.seats, func(_ string, at iamdomain.Through) bool { return reached.Covers(at) })
+	for person, e := range view.people {
+		e.gone = e.gone && !reached.Covers(e.stood)
+		view.people[person] = e
+	}
+	return view
+}
+
+// forget drops every end that the rows of a copy in service hold, which are current through
+// reached. For a place read of the same file as rows since answered from ([corrected]).
+func (t *endedThrough) forget(reached iamdomain.Through) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.held.empty() {
+		t.held = t.held.past(reached)
+	}
+}
+
+// empty is whether v corrects nothing.
+func (v endedView) empty() bool {
+	return len(v.sessions) == 0 && len(v.people) == 0 && len(v.edits) == 0 &&
+		len(v.credentials) == 0 && len(v.seats) == 0 && v.everybody == (endedEpoch{})
+}
+
+// past is v without the ends that rows current through reached hold.
+func (v endedView) past(reached iamdomain.Through) endedView {
 	holds := func(at statelog.Position) bool {
 		return reached.Known() && !at.IsZero() && reached.At.Packed() >= at.Packed()
 	}
 	ended := func(_ string, at statelog.Position) bool { return holds(at) }
-	next := endedView{sessions: maps.Clone(t.held.sessions), people: maps.Clone(t.held.people),
-		edits: editsPast(t.held.edits, func(at iamdomain.Through) bool { return holds(at.At) }),
-		seats: maps.Clone(t.held.seats), credentials: maps.Clone(t.held.credentials), everybody: t.held.everybody}
+	next := endedView{sessions: maps.Clone(v.sessions), people: maps.Clone(v.people),
+		edits: editsPast(v.edits, func(at iamdomain.Through) bool { return holds(at.At) }),
+		seats: maps.Clone(v.seats), credentials: maps.Clone(v.credentials), everybody: v.everybody}
 	maps.DeleteFunc(next.seats, func(_ string, at iamdomain.Through) bool { return holds(at.At) })
 	maps.DeleteFunc(next.sessions, ended)
 	maps.DeleteFunc(next.credentials, ended)
@@ -392,8 +414,7 @@ func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	if holds(next.everybody.at) {
 		next.everybody = endedEpoch{}
 	}
-	t.held = next
-	return t.held
+	return next
 }
 
 // editsPast is edits without those held says some rows hold.

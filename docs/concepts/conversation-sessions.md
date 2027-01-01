@@ -586,9 +586,9 @@ in a seat's inbox together run once, on that one key.
 - **Kept for the retention.** A schedule whose fires are further apart than
   `retention_days` never continues.
 - **Paid for on every request.** A continued fire sends the schedule's session with
-  every request of its run, up to about its model's compaction point with Claude
-  Code. There is no per-schedule switch: `enabled: false` starts every fire fresh,
-  as it does every conversation's next turn.
+  every request of its run, up to about its harness's compaction point. There is no
+  per-schedule switch: `enabled: false` starts every fire fresh, as it does every
+  conversation's next turn.
 - **Nobody replies into it.** Nothing a person writes carries the key, so a fire is
   never taken as the answer to the question the last fire's run parked on; such a
   run is answered by its turn.
@@ -617,8 +617,8 @@ run carries it, mostly read from the prompt cache, every token counted against t
 seat's windows. The harness's compaction bounds it, each at its model's window less
 the harness's headroom, so a request is never much larger than one turn's
 ([What a continued launch costs](code-sandbox.md#what-a-continued-launch-costs)).
-A schedule pays it on every fire: ten Claude Code requests on a session at the
-window are charged about a million input tokens, mostly cache reads
+A schedule pays it on every fire: ten Claude Code requests on a session of
+367 000 tokens are charged about 3.7 million input tokens, mostly cache reads
 ([Schedules](#schedules)).
 
 **Its first launch is held to that context.** The launch needs the larger of

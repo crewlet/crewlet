@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -45,7 +45,7 @@ func TestADonorRightBelowATrimOnAnotherRecordIsNotTaken(t *testing.T) {
 			if parted {
 				took = took.Add(time.Second) // what stood there once the log was restored
 			}
-			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), TrimTo: last, Floor: last,
+			if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{Domain: running.domain.Name(), TrimTo: last, Floor: last,
 				Removed: last, RemovedFrom: running.runner.StreamCreatedAt(), RemovedAt: took, LeftAt: left,
 				At: time.Now().UTC(), By: "right-below"}); err != nil {
 				t.Fatalf("publish what the trim removed: %v", err)
@@ -121,7 +121,7 @@ func TestANodeRightBelowATrimIsHeldToWhatItTook(t *testing.T) {
 			if err := log.Purge(t.Context(), at.Seq+1); err != nil {
 				t.Fatalf("purge: %v", err)
 			}
-			if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), TrimTo: at.Seq + 1,
+			if err := coordtest.SetFloor(t.Context(), back.Fleet, coord.TrimFloor{Domain: running.domain.Name(), TrimTo: at.Seq + 1,
 				Floor: at.Seq + 1, Removed: at.Seq + 1, RemovedFrom: running.runner.StreamCreatedAt(), RemovedAt: took,
 				LeftAt: left, At: time.Now().UTC(), By: "node-gone"}); err != nil {
 				t.Fatalf("publish what the trim removed: %v", err)
@@ -165,13 +165,12 @@ func TestANodeRightBelowATrimIsHeldToWhatItTook(t *testing.T) {
 	}
 }
 
-// AN EVICTED NODE READS ON ONCE A TRIM'S ROW THAT WAS DAMAGED IS REMOVED, and doesn't start before, so a reanchor's answer sends
-// people to do both ([statelog.ReadsOn]). Away while its peer wrote and trimmed, it ends right below the log's first record, where
-// the row alone would tell whether the record that is gone was its own. It says that it can't tell, and reads what was written
-// since its eviction.
+// AN EVICTED NODE READS ON BESIDE A DAMAGED TRIM ROW, so a reanchor's answer can send people to start it ([statelog.ReadsOn]).
+// Away while its peer wrote and trimmed, it ends right below the log's first record, where the row alone would tell whether the
+// record that is gone was its own. It says that it can't tell, and reads what was written since its eviction.
 //
-// Mutations: start beside the damaged row; stop where no row says what the trim took.
-func TestAnEvictedNodeReadsOnOnceADamagedTrimRowIsRemoved(t *testing.T) {
+// Mutations: refuse the start beside that row; stop where no row says what the trim took.
+func TestAnEvictedNodeReadsOnBesideADamagedTrimRow(t *testing.T) {
 	logs := captureLogs(t)
 	base := brokertest.TempDir(t)
 	fleet := testBootstrap(t) // one keyring
@@ -223,35 +222,22 @@ func TestAnEvictedNodeReadsOnOnceADamagedTrimRowIsRemoved(t *testing.T) {
 	stopNode(e, back)
 
 	from := len(logs.records(t))
-	back, err = OpenBackends(t.Context(), b, nil)
-	if err != nil {
-		t.Fatalf("OpenBackends: %v", err)
-	}
-	rows, err := jetStreamOn(t, back).KeyValue(t.Context(), "crewlet_statelog_positions")
-	if err != nil {
-		t.Fatalf("open the bucket of the trim's rows: %v", err)
-	}
-	key := coord.FloorKey(tracker)
-	if _, err = rows.Put(t.Context(), key, []byte("not a floor")); err != nil {
-		t.Fatalf("damage the trim's row: %v", err)
-	}
-	if e, err = New(t.Context(), Options{Bootstrap: b, Company: cfg, Backends: back}); !errors.Is(err, coord.ErrFloorUnreadable) ||
-		!strings.Contains(err.Error(), key) {
-		if err == nil {
-			e.Stop(context.Background())
+	e, back = bootNodeWith(t, b, cfg, func(back *Backends) {
+		damagesRow(t, back, tracker, "not a floor")
+		// ANOTHER NODE HAS THE TRIM'S DUTY, or this one's own trim could write the row anew before it is looked at. Refused,
+		// the claim of node A still stands, which does as well.
+		if _, _, err := back.Coord.TryAcquire(t.Context(), coord.WorkerResource(retentionDutyName),
+			coord.AcquireOptions{Owner: "node-c:1", TTL: time.Hour}); err != nil {
+			t.Fatalf("another node claims the trim's duty: %v", err)
 		}
-		t.Fatalf("node B starts beside the damaged row with %v, want a refusal that names %s", err, key)
-	}
-	if err = rows.Purge(t.Context(), key); err != nil {
-		t.Fatalf("remove the damaged row: %v", err)
-	}
-	back.Close(context.Background())
-
-	e, back = bootNode(t, b, cfg)
+	})
 	running = e.core.Load().log.Domain(tracker)
 	waitUntil(t, 20*time.Second, "node B to read what was written since its eviction", func() bool {
 		return running.runner.Committed().Seq >= stats.LastSeq
 	})
+	if _, _, err = back.Fleet.Floor(t.Context(), tracker); !errors.Is(err, coord.ErrFloorUnreadable) {
+		t.Fatalf("the premise: once node B has read on, the trim's row reads (%v), want it damaged still", err)
+	}
 	if title := taskState(t, e, "t-1").title; title != since || !evicted(e) {
 		t.Errorf("node B reads the task as %q, evicted: %v, want %q, and evicted", title, evicted(e), since)
 	}

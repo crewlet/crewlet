@@ -152,11 +152,11 @@ func WidestPositionsRecords() []PositionsWidest {
 	}
 	add(PositionsWidest{Class: coord.FloorClass, Key: coord.FloorKey(floor.Domain), Bound: coord.SmallValueBytes,
 		Record: floor,
-		Write:  func(ctx context.Context, f coord.Fleet) error { return f.PutFloor(ctx, floor) },
+		Write:  func(ctx context.Context, f coord.Fleet) error { return SetFloor(ctx, f, floor) },
 		Past: func(ctx context.Context, f coord.Fleet) error {
 			past := floor
 			past.Terms = append(append([]coord.TrimTerm{}, floor.Terms...), floor.Terms[0])
-			return f.PutFloor(ctx, past)
+			return SetFloor(ctx, f, past)
 		}})
 
 	backup := coord.BackupPoint{Owner: plain(coord.MaxNodeIDBytes), At: provedAt(widestAt), Streams: widestStreams(),
@@ -581,7 +581,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	// instants the register stamped; added, it is written with neither.
 	device := coord.PushDevice{ID: strings.Repeat("f", 64), Person: uuid.Max.String(),
 		Session: coord.PushSession{Lineage: uuid.Max.String(), Epoch: math.MaxUint64,
-			Generation: math.MaxUint64, Start: math.MaxUint64},
+			Generation: math.MaxUint64, Start: math.MaxUint64, KeyTag: plain(coord.MaxPushKeyTagBytes)},
 		Key: plain(87), Sealed: plain(coord.MaxPushDeviceSealedBytes)}
 	for i := range coord.MaxPushDeviceGroups {
 		device.Groups = append(device.Groups,
@@ -731,6 +731,20 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		}})
 
+	over := coord.RestoreOver{Restore: uuid.Max, At: widestAt, Streams: map[string]uint64{}}
+	for i := range coord.MaxRestoredStreams {
+		over.Streams[fmt.Sprintf("%0*d", coord.MaxRestoredStreamName, i)] = math.MaxUint64
+	}
+	add(PositionsWidest{Class: coord.RestoreOverClass, Key: coord.RestoreOverKey(), Bound: coord.SmallValueBytes,
+		Record: over,
+		Write:  func(ctx context.Context, f coord.Fleet) error { return f.SetRestoreOver(ctx, over) },
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := over
+			past.Streams = maps.Clone(over.Streams)
+			past.Streams["one-more"] = 1
+			return f.SetRestoreOver(ctx, past)
+		}})
+
 	losses := coord.EmailLosses{Runs: slices.Repeat([]coord.EmailLoss{lost}, coord.MaxEmailLosses)}
 	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailLossKey(), Bound: coord.SmallValueBytes,
 		Record: losses,
@@ -755,6 +769,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	for range coord.MaxObjectBackends {
 		unopened.Unopened = append(unopened.Unopened, coord.UnopenedStore{At: math.MaxInt64, Why: escaped(coord.MaxAwayUnopenedWhyBytes / 6)})
 	}
+	keys := &coord.KeysStatus{Newest: "0123456789ab", Store: "0123456789ab", Use: math.MaxInt, Shut: []string{"0123456789ab", "ba9876543210"}}
 	for i := range away.Nodes {
 		n := coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
 			Reason: coord.AwayStop, State: coord.AwayStopped, By: plain(coord.MaxActorBytes),
@@ -768,7 +783,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	waiting := coord.NodesAway{Nodes: slices.Clone(away.Nodes)}
 	for i := range coord.MaxNodesAway {
 		n := &waiting.Nodes[i]
-		n.State, n.Failed, n.Files = coord.AwayWaiting, nil, unopened
+		n.State, n.Failed, n.Files, n.Keys = coord.AwayWaiting, nil, unopened, keys
 		n.Waits = escaped(coord.MaxAwayWaitsBytes/6) + plain(coord.MaxAwayWaitsBytes%6)
 	}
 	for _, one := range []struct {
@@ -875,7 +890,8 @@ func WidestPositionsRecords() []PositionsWidest {
 	// A USE OF A KEY OF THE FLEET UNDER AS MANY OF THE FILES' AS IT MAY BE, each of the longest name.
 	at := fleettime.New(func() time.Time { return widestAt }, nil).Started()
 	key := coord.FleetKey{ID: strings.Repeat("f", 12), Rank: math.MaxInt, MadeAt: at, By: plain(coord.MaxNodeIDBytes),
-		Use: math.MaxInt, UsedSince: at, Store: strings.Repeat("f", 12), Sealed: slices.Repeat([]string{plain(coord.MaxFleetKeySealBytes)}, coord.MaxFleetKeySeals)}
+		SignsOut: plain(coord.MaxFleetKeySignsOutBytes), After: strings.Repeat("e", 12), Use: math.MaxInt, UsedSince: at, Store: strings.Repeat("f", 12),
+		Sealed: slices.Repeat([]string{plain(coord.MaxFleetKeySealBytes)}, coord.MaxFleetKeySeals)}
 	add(PositionsWidest{Class: coord.FleetKeyClass, Key: coord.FleetKeyKey(key.Name()), Bound: coord.SmallValueBytes, Record: key,
 		Write: func(ctx context.Context, f coord.Fleet) error {
 			_, _, err := f.CreateFleetKey(ctx, key)
@@ -997,7 +1013,7 @@ func widestSignIn() coord.OAuthSignIn {
 		Detail: escaped(coord.MaxGrantWords), StartedAt: fleetAt(widestAt).Started(),
 		ExpiresAt: fleetAt(widestAt).DeadlineIn(time.Hour),
 		Sealed:    plain(coord.MaxOAuthSealedBytes), By: plain(coord.MaxActorBytes), ByKind: iam.ActorOperator,
-		OperatorID: plain(coord.MaxActorBytes)}
+		OperatorID: plain(coord.MaxActorBytes), Credential: plain(coord.MaxActorBytes)}
 }
 
 // widestPositionsCases hold every backend to each positions family's widest

@@ -427,14 +427,27 @@ func (r *Reader) RefusedRun(now time.Time) RefusedRun { return r.runs.longest(no
 // ([ReadIndex.Beyond]). A node that appends nothing cannot say.
 func (r *Reader) Beyond(ctx context.Context, at Position, asked time.Time) (Position, bool, error) {
 	if r.index == nil {
-		return Position{}, false, fmt.Errorf("statelog: %s: this node appends no barrier, so it can't say where "+
-			"the log ends", r.stream)
+		return Position{}, false, r.noBarrier()
 	}
 	return r.index.Beyond(ctx, at, asked)
 }
 
+// End is where this log ends as the caller asks, proved ([ReadIndex.End]). A node that
+// appends nothing cannot say.
+func (r *Reader) End(ctx context.Context) (Position, error) {
+	if r.index == nil {
+		return Position{}, r.noBarrier()
+	}
+	return r.index.End(ctx)
+}
+
+func (r *Reader) noBarrier() error {
+	return fmt.Errorf("statelog: %s: this node appends no barrier, so it can't say where the log ends", r.stream)
+}
+
 // readStore is the database, as narrowly as a read needs it.
 type readStore interface {
+	Opened
 	Read(ctx context.Context, fn func(*sql.Tx) error) error
 }
 
@@ -598,6 +611,25 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 			"and resolves one — an object named by reference has no scope " +
 			"until its rows are read")
 	}
+	var answer Answer
+	var paid Spent
+	err := OnOneFile(r.db, func(same func() error) (err error) {
+		answer, err = r.readOnce(ctx, q, floor, &paid, started, same, fn)
+		return err
+	})
+	if errors.Is(err, ErrFileReplaced) {
+		h, _ := r.health()
+		return r.refusePaid(h, q, RefuseBehind, "this node's rows were replaced by a snapshot's twice while "+
+			"this read waited for them, and may end before what it asks for", started, paid)
+	}
+	return answer, err
+}
+
+// readOnce is one try at a read over the rows same speaks of ([OnOneFile]). paid is what the
+// read has paid for on this node: a second try waits for the first one's barrier.
+func (r *Reader) readOnce(ctx context.Context, q Query, floor Position, paid *Spent, started time.Time,
+	same func() error, fn func(*sql.Tx, Position) error) (Answer, error) {
+
 	h, unread := r.health()
 	if unread != nil {
 		return r.refuse(Health{}, q, UnreadRefusal(unread), unreadHealth(unread), started)
@@ -651,7 +683,7 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 	// 3. The freshness target and, for a linearizable read, its read index,
 	// which every refusal from here on carries ([Refused.Spent]) so the next
 	// node asked appends no barrier of its own.
-	spent := spentOf(ctx)
+	spent := spentOf(ctx).Merge(*paid)
 	target, index, waits, err := r.target(ctx, q, floor, h, spent)
 	if err != nil {
 		var refusal *Refused
@@ -660,7 +692,6 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 		}
 		return Answer{}, err
 	}
-	var paid Spent
 	if !index.IsZero() {
 		paid.Index = []Position{index}
 	}
@@ -675,7 +706,7 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 		if target.Stream != "" && target.Stream != r.stream {
 			return r.refusePaid(h, q, RefuseWrongStream,
 				fmt.Sprintf("this read names a position on %s and this domain "+
-					"reads %s", target.Stream, r.stream), started, paid)
+					"reads %s", target.Stream, r.stream), started, *paid)
 		}
 		// WITHIN WHAT THE ASKER LEFT ([WithReplyMargin]): `behind` said
 		// after it stopped listening is heard as a node gone. Not at all
@@ -699,7 +730,7 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 				paid.Waited = []Position{target}
 			}
 			return r.refusePaid(h, q, RefuseBehind,
-				r.behindDetail(target, index, spent, bound, waited), started, paid)
+				r.behindDetail(target, index, spent, bound, waited), started, *paid)
 		}
 		answer.Position = r.waiter.Reached()
 
@@ -709,11 +740,11 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 		// describes another moment.
 		post, unread := r.health()
 		if unread != nil {
-			return r.refusePaid(Health{}, q, UnreadRefusal(unread), unreadHealth(unread), started, paid)
+			return r.refusePaid(Health{}, q, UnreadRefusal(unread), unreadHealth(unread), started, *paid)
 		}
 		answer.Lag = post.Lag
 		if refusal := r.pastBound(q, post); refusal != nil {
-			return r.refusePaid(post, q, refusal.Code, refusal.Detail, started, paid)
+			return r.refusePaid(post, q, refusal.Code, refusal.Detail, started, *paid)
 		}
 	}
 
@@ -721,6 +752,9 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 	// is a position its rows hold every row of ([Reader.ReadThrough]).
 	released := answer.Position
 	if err := r.db.Read(ctx, func(tx *sql.Tx) error {
+		if err := same(); err != nil {
+			return err
+		}
 		// THE SAME HOLE THROUGH ANOTHER DOOR: a deferred record landing
 		// between the probe above and this transaction. UNCONDITIONAL, not
 		// gated on step 1's snapshot: the wait is exactly where such a

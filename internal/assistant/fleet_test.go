@@ -471,10 +471,12 @@ func TestAResumedTurnContinuesItsNumberingOnAnotherNode(t *testing.T) {
 // node-a and approved on node-b runs on node-b, so its row names node-b's
 // process from the resume, and a stop pressed on node-a is carried out there.
 // A row still naming node-a's would be answered "not running" and the turn
-// closed interrupted while node-b runs it.
+// closed interrupted while node-b runs it. The runner that parked the turn is
+// still there, tearing down, and its end is no answer to the stop.
 //
-// Mutation: Resume records no incarnation (ResumeTurn(..., s.node, "")), red:
-// the stop is unavailable.
+// Mutations: Resume records no incarnation (ResumeTurn(..., s.node, "")), red:
+// the stop is unavailable. Stop asks a runner here whatever process the row
+// names, red: the runner that parked the turn answers, and node-b runs on.
 func TestAStopOfAResumedTurnReachesTheResumingProcess(t *testing.T) {
 	t.Parallel()
 	opts := proposing(t)
@@ -483,6 +485,9 @@ func TestAStopOfAResumedTurnReachesTheResumingProcess(t *testing.T) {
 	a, b := fleetOf(t, opts, evals.RigOptions{Tools: opts.Tools, Acts: opts.Acts,
 		Rounds: []evals.Round{{Text: "Created it.", Input: 100, Output: 20, Streamed: streamed,
 			Hold: hold}}})
+	tearing := make(chan struct{})
+	t.Cleanup(func() { close(tearing) })
+	a.Audit.Hold(tearing)
 	accepted, err := a.Ask("propose", "File a task to rotate keys", nil)
 	if err != nil {
 		t.Fatal(err)

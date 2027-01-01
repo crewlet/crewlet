@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -392,7 +393,7 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 		if floor.RemovedFrom.IsZero() {
 			floor.RemovedFrom = running.runner.StreamCreatedAt()
 		}
-		if err := back.Fleet.PutFloor(t.Context(), floor); err != nil {
+		if err := coordtest.SetFloor(t.Context(), back.Fleet, floor); err != nil {
 			t.Fatalf("%s: publish the floor: %v", when, err)
 		}
 		if _, err := e.core.Load().log.consumedNames()[name](t.Context()); err != nil {

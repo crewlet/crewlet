@@ -315,7 +315,7 @@ export function ScheduleActions({
 }
 
 /** What a run asked for came to, from the act's receipt: each seat's word. */
-function ranNow(receipt: unknown): string | undefined {
+export function ranNow(receipt: unknown): string | undefined {
   const runs = (receipt as { runs?: { handle?: string; status?: string }[] } | null)?.runs;
   if (!Array.isArray(runs)) return undefined;
   const by = (status: string) =>
@@ -323,11 +323,18 @@ function ranNow(receipt: unknown): string | undefined {
   const sent = [...by("fired"), ...by("already_fired")];
   const paused = by("paused");
   const onHold = by("held");
-  const waiting = [...by("not_ready"), ...by("unknown")];
+  const outside = by("not_ready");
+  const waiting = by("unknown");
   const parts = [sent.length ? `Sent to ${list(sent)}.` : ""];
   if (onHold.length) parts.push("The company is on hold, so nobody was woken.");
   if (paused.length)
-    parts.push(`${list(paused)} ${paused.length === 1 ? "is" : "are"} paused and was not woken.`);
+    parts.push(
+      `${list(paused)} ${paused.length === 1 ? "is paused and was" : "are paused and were"} not woken.`,
+    );
+  if (outside.length)
+    parts.push(
+      `${list(outside)} ${outside.length === 1 ? "is not an agent" : "are not agents"} in the company, so nothing was sent.`,
+    );
   if (waiting.length)
     parts.push(`Not confirmed for ${list(waiting)}: its runs say whether it arrived.`);
   return parts.filter(Boolean).join(" ");

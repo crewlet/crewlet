@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // A SERVER THAT CANNOT CARRY THE CONTRACT IS REFUSED WHEN THE QUEUE OPENS.
@@ -431,7 +432,8 @@ func TestAMessageTooLargeNamesTheServersOwnLimit(t *testing.T) {
 		e.Extra = map[string]json.RawMessage{
 			"blob": json.RawMessage(`"` + strings.Repeat("x", size) + `"`),
 		}
-		err := q.Publish(t.Context(), "crewlet.agent.big.inbox", e)
+		// A mailbox whose own limit is above the server's: a seat's would refuse first.
+		err := q.Publish(t.Context(), topics.NotificationsInbound, e)
 		if !errors.Is(err, queue.ErrTooLarge) {
 			t.Fatalf("an event over the server's limit was refused with %v, "+
 				"want %v", err, queue.ErrTooLarge)

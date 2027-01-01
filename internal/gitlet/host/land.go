@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -157,9 +158,10 @@ func unchecked(err error) error {
 // blob scan; 4 --atomic; 5 nothing left (5b an attempt, recorded with nothing
 // stored); 6 the size, 7 the pack bound and 8 the engine's committer, each
 // before any byte is uploaded; 9 the bundle stored while the listing runs; 10
-// the proposal; 11 the outcome, `ok` only from the applied row; 12 the
-// adoption, whose failure is logged and never the push's. Every failure that
-// leaves no outcome is a *landingError carrying the words the pusher is shown.
+// whoever pushes asked for once more, and the proposal; 11 the outcome, `ok`
+// only from the applied row; 12 the adoption, whose failure is logged and never
+// the push's. Every failure that leaves no outcome is a *landingError carrying
+// the words the pusher is shown.
 func (s *Server) land(ctx context.Context, l landing) (landed, error) {
 	if l.Progress == nil {
 		l.Progress = func(string) {}
@@ -422,7 +424,21 @@ func (s *Server) land(ctx context.Context, l landing) (landed, error) {
 		}
 	}
 
-	// 10 THE PROPOSAL, under the caller's context: cancellation and no deadline
+	// 10 WHOEVER PUSHES IS ASKED FOR ONCE MORE, as late as can be: their pack can have
+	// been hours in coming, and nothing lands of what a token began that has ended since.
+	if !attempt {
+		switch ended := auth.StillLetIn(ctx); {
+		case ended == nil:
+		case ended.Refusal == nil:
+			return landed{}, unchecked(ended.Unsure)
+		default:
+			cmds = refuseRest(cmds, gitlet.RefusalNotPermitted, ended.Refusal.Detail)
+			result.outcome, result.refusal = types.AuditRefused, AuditRefusal(gitlet.RefusalNotPermitted)
+			return done(landed{Commands: cmds, Result: result}), nil
+		}
+	}
+
+	// THE PROPOSAL, under the caller's context: cancellation and no deadline
 	// of its own, so each data node gets the router's write attempt. A merge's
 	// is its record's, to the same committer (landing.Merge).
 	l.Progress("committing the push")

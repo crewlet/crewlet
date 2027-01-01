@@ -309,12 +309,12 @@ roles:
   - name: CEO
     handle: ceo
 `)
-	e.clearRemovedMCPRestarts(t.Context(), next)
+	e.clearRemovedMCPRestarts(t.Context(), e.clearing(next))
 	if left, _ := fleet.ListMCPRestarts(t.Context()); len(left) != 4 {
 		t.Fatalf("a company no activation named cleared restarts: %+v", left)
 	}
 	next.ActivatedAt = current.At
-	e.clearRemovedMCPRestarts(t.Context(), next)
+	e.clearRemovedMCPRestarts(t.Context(), e.clearing(next))
 	left, err := fleet.ListMCPRestarts(t.Context())
 	if err != nil {
 		t.Fatal(err)

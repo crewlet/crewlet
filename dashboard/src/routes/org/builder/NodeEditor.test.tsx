@@ -636,7 +636,9 @@ describe("the unsaved-changes prompt", () => {
     expect(view.onClose).not.toHaveBeenCalled();
 
     act(() => history.back());
-    fireEvent.click(within(await prompt()).getByRole("button", { name: "Discard changes" }));
+    const last = await prompt();
+    await waitFor(() => expect(location.hash).toBe("#/company/org"));
+    fireEvent.click(within(last).getByRole("button", { name: "Discard changes" }));
     expect(view.onClose).toHaveBeenCalledTimes(1);
     // The move the reader asked for is made: back past the entry they were on.
     await waitFor(() => expect(location.hash).toBe("#/company/integrations"));

@@ -84,17 +84,17 @@ const deviceTailLines = 5
 // DeviceLogin signs p's harness in by its vendor's DEVICE-CODE flow: it runs the
 // profile's device_login_args in the entry's login home, relays the address and
 // the one-time code the harness prints to out, ONCE, and waits for approval.
-//
-// NOTHING IS PASTED BACK THROUGH CREWLET: the person approves at the vendor, the
-// harness learns of it by polling and writes its own login file, and the engine
-// only reads what it printed and carries that file into the credential
-// directory: why this flow starts a sign-in from the dashboard.
+// NOTHING IS PASTED BACK THROUGH CREWLET, so the dashboard can start it: the harness
+// learns of the approval by polling and writes its own login file.
 //
 // APPROVED is the harness exiting 0 having printed a code, with a login where
 // the entry reads one, carried over under the shared login's lock with a new
-// install record ([LoginInstall]); exit 0 with no login is refused.
-func DeviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(DeviceCode)) error {
-	return deviceLogin(ctx, p, stamp, out, deviceLoginTimingDefault)
+// install record ([LoginInstall]); exit 0 with no login is refused. keep is asked
+// before any of it leaves the login home, since who may sign this entry in can have
+// changed while the code waited: its error is answered, and nothing is left. It is
+// handed ctx, WHICH MAY BE OVER BY THEN, and says itself how long it takes.
+func DeviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(DeviceCode), keep func(context.Context) error) error {
+	return deviceLogin(ctx, p, stamp, out, keep, deviceLoginTimingDefault)
 }
 
 // deviceLogin is [DeviceLogin] on a timing of the caller's, which the suite
@@ -109,7 +109,8 @@ func DeviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(Devic
 // thirty seconds ([deviceLoginTimingDefault]); a harness that prints no code
 // within a minute is stopped. A lapsed code answers [ErrDeviceCodeExpired], a
 // cancelled ctx the context's error.
-func deviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(DeviceCode), timing deviceTiming) error {
+func deviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(DeviceCode), keep func(context.Context) error,
+	timing deviceTiming) error {
 	if !p.profile.HasDeviceLogin() {
 		return fmt.Errorf("%w: the %q harness has no device sign-in, so it cannot be signed in "+
 			"without a terminal on the engine host: %s", ErrNoLoginCommand, p.harness, p.loginRemedy(nil))
@@ -120,14 +121,17 @@ func deviceLogin(ctx context.Context, p *Provider, stamp Stamper, out func(Devic
 			"so a device sign-in would store a login none of its calls reads; set auth.mode: "+
 			"subscription to sign it in with one", p.key, sign.Mode, sign.Reads)
 	}
-	if out == nil {
+	switch {
+	case out == nil:
 		return errors.New("harness: a device sign-in was started with nowhere to relay its code")
+	case keep == nil:
+		return errors.New("harness: a device sign-in was started with nobody to say whether its login may be kept")
 	}
 	rx, err := p.devicePatterns()
 	if err != nil {
 		return err
 	}
-	holds, err := p.inCredentialHome(ctx, syncLogin, stamp, nil,
+	holds, err := p.inCredentialHome(ctx, syncLogin, stamp, nil, keep,
 		func(ctx context.Context, home string, env []string) error {
 			return p.runDeviceLogin(ctx, home, env, rx, timing, out)
 		})

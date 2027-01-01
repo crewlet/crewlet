@@ -356,17 +356,11 @@ func (p principal) name() string {
 	return p.id
 }
 
-// runPrincipal is whom run works for, read in the order the ceiling composes
-// it: its WorkingFor where set, else its Requester where set and not its own
-// seat, else its RequesterLogin with RequesterApps, else its own work.
+// runPrincipal is whom run works for ([CarrierOf]) as the ceiling reads them: its
+// own work where that is its own seat's, or names nobody.
 func runPrincipal(run PendingRun) principal {
-	switch {
-	case run.WorkingFor != nil:
-		return carriedPrincipal(run.WorkingFor, run.AgentHandle)
-	case run.Requester != "" && run.Requester != run.AgentHandle:
-		return principal{kind: principalSeat, id: run.Requester}
-	case run.RequesterLogin != "":
-		return credentialPrincipal(run.RequesterLogin, len(run.RequesterApps))
+	if works := CarrierOf(run); works != nil {
+		return carriedPrincipal(works, run.AgentHandle)
 	}
 	return principal{kind: principalOwn}
 }
@@ -1487,6 +1481,9 @@ func (c *Coordinator) retryOwed(turnID string) {
 		// ending somebody finished, a claim somebody ended.
 		c.endingDone(turnID)
 		c.revivalDone(turnID)
+		// RECOUNTED: the run may still be counted, its delete unanswered or another
+		// node's, and a gone run brings no recount of its own.
+		c.syncSeat(ctx, handle)
 		c.settleOwed(ctx, handle, turnID)
 		return
 	}

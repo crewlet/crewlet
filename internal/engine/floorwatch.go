@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -121,5 +123,26 @@ func (w *floorWatch) unread(domain string, passed bool) (time.Duration, string) 
 	if _, ahead := errors.AsType[*floorAheadError](cause); ahead && passed {
 		return 0, ""
 	}
+	if errors.Is(cause, coord.ErrFloorUnreadable) {
+		return w.at.Sub(first), fmt.Sprintf("Trim row %s can't be read as %s's. The trim replaces it on its next run. "+
+			"If this lasts, no node can run the trim, or a node in a later generation of the log keeps it from that: see "+
+			"\"An unreadable trim floor\" in docs/guides/retention.md", coord.FloorKey(domain), domain)
+	}
 	return w.at.Sub(first), cause.Error()
+}
+
+// damaged reports whether the latest observation found a row that is there and can't be read as its log's floor, which
+// a trim writes anew ([retention.heartbeat]).
+func (w *floorWatch) damaged() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, cause := range w.cause {
+		if errors.Is(cause, coord.ErrFloorUnreadable) {
+			return true
+		}
+	}
+	return false
 }

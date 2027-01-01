@@ -19,7 +19,7 @@ func Reference() string {
 		"type; a widget names only the fields its type reads. `[]` is each element of a list " +
 		"and `{}` each value of an object keyed by name. " + toolname.ListDashboardSources +
 		" lists the engine sources.\n\n## Every key of " + EntryPath + "\n\n")
-	b.WriteString(Form.Outline(map[string]string{
+	b.WriteString(Form().Outline(map[string]string{
 		"v":                 fmt.Sprintf("required, always %d", FormatVersion),
 		"datasets[].source": jsonform.OneOf(SourceKinds),
 		"widgets[].type":    jsonform.OneOf(WidgetTypes),

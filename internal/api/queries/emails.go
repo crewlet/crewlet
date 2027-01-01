@@ -88,6 +88,9 @@ type EmailRow struct {
 	// for other words.
 	Tries    int `json:"tries"`
 	Rewrites int `json:"rewrites"`
+	// Encryption is how one that the agent sent went to the mail server that took it, absent until one
+	// did and where nobody can tell.
+	Encryption email.Encryption `json:"encryption,omitempty"`
 	// Size is how many bytes of the files' space it takes.
 	Size int64 `json:"size"`
 }
@@ -216,16 +219,21 @@ func (s Sources) ReadableEmail(ctx context.Context, id uuid.UUID) (email.Message
 		return email.Message{}, NewRefusal("email_message", first)
 	}
 	m, err := s.oneEmail(ctx, email.Filter{ID: id})
-	if err != nil || first.Allowed {
+	if first.Allowed {
 		return m, err
 	}
-	switch _, err := s.oneEmail(ctx, email.Filter{ID: id, Agent: m.Agent}); {
-	case errors.Is(err, ErrNotFound):
-		return email.Message{}, s.mayReadEmailOf(ctx, "email_message", "")
-	case err != nil:
-		return email.Message{}, err
+	if err == nil {
+		_, err = s.oneEmail(ctx, email.Filter{ID: id, Agent: m.Agent})
 	}
-	if err := s.mayReadEmailOf(ctx, "email_message", m.Agent); err != nil {
+	if err == nil {
+		err = s.mayReadEmailOf(ctx, "email_message", m.Agent)
+	}
+	// A LEAD HEARS THAT IT IS NOT THERE of an email that they may not read, whoever's it is, as of one that was erased:
+	// that there is one is an administrator's to know.
+	if _, refused := errors.AsType[*Refusal](err); refused {
+		err = ErrNotFound
+	}
+	if err != nil {
 		return email.Message{}, err
 	}
 	return m, nil
@@ -387,8 +395,8 @@ func decodeEmailCursor(raw string) (at time.Time, id uuid.UUID, ok bool) {
 // NewEmailRow is m as a person is shown it.
 func NewEmailRow(m email.Message) EmailRow {
 	row := EmailRow{ID: m.ID, Thread: m.Thread, Answers: m.Answers, Agent: m.Agent, Out: m.Out, Kind: m.Kind, State: m.State,
-		Reason: m.Reason, Said: emailSaid(m), Subject: m.Subject, At: m.At, Due: m.Due, AnswerBy: m.AnswerBy, Late: m.Late,
-		Tries: m.Tries, Rewrites: m.Rewrites, Size: m.Size,
+		Reason: m.Reason, Said: emailSaid(m), Subject: m.About(), At: m.At, Due: m.Due, AnswerBy: m.AnswerBy, Late: m.Late,
+		Tries: m.Tries, Rewrites: m.Rewrites, Encryption: m.Encryption, Size: m.Size,
 		Party: EmailParty{Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat,
 			Proof: m.Party.Proof}}
 	if m.Party.Doubt != "" && !m.Out {

@@ -136,6 +136,9 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		`; printf 'searched %s\nrelease %s\n' "$srch" "$v"; } > ` + q(paths.SessionRecord()))
 	line(`printf '%s %s\n' "$s" "$n" > ` + q(paths.QwenRunStart()))
 	line(`if [ "$k" = yes ]; then m=load; else m=new; fi`)
+	// THE EXTENSIONS THE BOX LACKS, before Qwen Code starts ([qwenExtensionsBring]).
+	b.WriteString(endBefore(paths))
+	b.WriteString(qwenExtensionsBring(paths))
 	// ITS DEBUG LOG KEPT, for its memory recall ([qwenRecallStart]).
 	b.WriteString(qwenRecallStart(paths))
 	// THE FILE ITS REQUESTS ARE RECORDED IN, named for the count ([qwenPointer]).
@@ -248,14 +251,16 @@ const qwenDashScope = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 // fills each variable its environment lacks from an `.env` file, the variables
 // that move the key or replace the prompt: OPENAI_BASE_URL the entry's or Qwen
 // Code's own (its subscription sign-in reads none), the prompt files off, the
-// run's settings as its system tier ([Paths.QwenSettings]), and its managed
-// memory in a directory of its own, keyed by the working directory however a
-// `.git` above it lies (s0-qwen16, s0-qwen18; [qwenProjectKey]).
+// run's settings as its system tier ([Paths.QwenSettings]) with the list of
+// directories it trusts ([Paths.QwenTrusted]), and its managed memory in a
+// directory of its own, keyed by the working directory however a `.git` above
+// it lies (s0-qwen16, s0-qwen18; [qwenProjectKey]).
 func (QwenCode) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{{Name: "QWEN_SYSTEM_IDENTITY_MD", Value: paths.System()},
 		{Name: "QWEN_SYSTEM_MD", Value: "false"}, {Name: "QWEN_WRITE_SYSTEM_MD", Value: "false"},
 		{Name: "OPENAI_BASE_URL", Value: cmp.Or(req.Env["OPENAI_BASE_URL"], qwenDashScope)},
 		{Name: "QWEN_CODE_SYSTEM_SETTINGS_PATH", Value: paths.QwenSettings()},
+		{Name: "QWEN_CODE_TRUSTED_FOLDERS_PATH", Value: paths.QwenTrusted()},
 		{Name: qwenMemoryBase, Value: paths.QwenMemoryDir()},
 		{Name: "QWEN_CODE_MEMORY_PROJECT_SCOPE", Value: "workspace"}}
 	if req.Model != "" {
@@ -297,14 +302,15 @@ func (QwenCode) artifactFiles(p Paths) []string {
 	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenSystemDefaults(), p.QwenHelper(),
 		p.HoldClient(), p.QwenHelperConfig(), p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(),
 		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextFile(),
-		p.QwenDreamNext()}
+		p.QwenDreamNext(), p.QwenTrusted(), p.qwenPointSettings()}
 }
 
 // artifactDirs is the directories a Qwen Code run leaves of its own
-// ([artifactDirHolder]), removed whole: its skills and its checkouts'
-// instructions.
+// ([artifactDirHolder]), removed whole: its skills, its checkouts'
+// instructions, the home its kept settings were asked about in and those its
+// extensions were fetched in.
 func (QwenCode) artifactDirs(p Paths) []string {
-	return []string{p.QwenSkills(), p.QwenInstructions()}
+	return []string{p.QwenSkills(), p.QwenInstructions(), p.qwenAskedHome(), p.qwenExtensionsDir()}
 }
 
 // WriteConfig writes what a run's helper and harness read: the run's system
@@ -320,6 +326,7 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		system = withNoteInstruction(system, q.NoteInstruction())
 	}
 	files := map[string][]byte{
+		paths.mcpStart():   []byte(pidScript),
 		paths.System():     []byte(system),
 		paths.QwenHelper(): qwenHelperScript,
 		paths.HoldClient(): holdClient,
@@ -411,17 +418,15 @@ func qwenSkillName(s sandbox.Skill) string { return sandbox.SkillNamespace + "-"
 // ([qwenEvents.Requests]).
 var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mode"}
 
-// qwenSettings is the run's settings, Qwen Code's system tier
-// ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
-// stays in the run's environment too); every MCP server, each tool offered
-// from the start ([qwenMCP]); off: Qwen Code's own co-author trailer (the
-// run's git hook credits a commit), the follow-up suggestion, usage statistics
-// and the update check; managed memory on, its requests counted off the usage
-// file ([markTotal]), off where its path is too long to key ([qwenMemoryFits]); the chat file kept, since a note is
-// confirmed by its record there; the tools denied ([qwenDenied]); the round
-// cap, as model.maxSessionTurns; the run's skills beside every other level's,
-// with the hook reporting each load. The dream and the skill review are
-// Crewlet's defaults ([qwenDefaults]), for a home or a repository to decide.
+// qwenSettings is the run's settings, Qwen Code's system tier ([Paths.QwenSettings]): the key, read by the OpenAI
+// sign-in (OPENAI_API_KEY stays in the run's environment too); every MCP server, each tool offered from the start
+// ([qwenMCP]); off: Qwen Code's own co-author trailer (the run's git hook credits a commit), the follow-up
+// suggestion, usage statistics and the update check; managed memory on, its requests counted off the usage file
+// ([markTotal]), off where its path is too long to key ([qwenMemoryFits]); the chat file kept, since a note is
+// confirmed by its record there; the tools denied ([qwenDenied]); the round cap, as model.maxSessionTurns; the run's
+// skills beside every other level's, with the hook reporting each load; and trust in directories off, until the
+// helper switches it on (qwen_helper.mjs, trustStart). The dream and the skill review are Crewlet's
+// defaults ([qwenDefaults]), for a home or a repository to decide.
 func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[string]any {
 	settings := map[string]any{
 		"general": map[string]any{
@@ -444,6 +449,12 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 		"ui":          map[string]any{"enableFollowupSuggestions": false},
 		"privacy":     map[string]any{"usageStatisticsEnabled": false},
 		"permissions": map[string]any{"deny": qwenDenied},
+		// NO TIMER OF ITS OWN ON A CALL, which gives up one that has said nothing
+		// for five minutes, or for as long as the home's settings have it, however
+		// long the server may take (measured on 0.35.1, read on 0.28.4): each
+		// server's `timeout` holds its calls ([qwenMCP]), and ten minutes those of
+		// one that states none (read).
+		"mcp": map[string]any{"toolIdleTimeoutMs": 0},
 		// A SUBAGENT ANSWERS INLINE UNLESS ITS CALL ASKS FOR THE BACKGROUND,
 		// where the run waits for it to report (qwen_helper.mjs, settle).
 		"agents": map[string]any{"defaultBackground": false},
@@ -461,12 +472,20 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 	if req.Limits.MaxTurns > 0 {
 		settings["model"].(map[string]any)["maxSessionTurns"] = req.Limits.MaxTurns
 	}
+	// NOT LEFT TO THE HOME'S SETTINGS: with it on there, and no list naming the
+	// directory a run starts in, a run had neither its tools nor its documents
+	// (measured, 0.28.4 and 0.35.1).
+	security := map[string]any{"folderTrust": map[string]any{"enabled": false}}
 	if key := req.Env["OPENAI_API_KEY"]; key != "" {
-		settings["security"] = map[string]any{"auth": map[string]any{"apiKey": key}}
+		security["auth"] = map[string]any{"apiKey": key}
 	}
+	settings["security"] = security
 	if len(req.MCPServers) > 0 {
 		servers := make(map[string]any, len(req.MCPServers))
 		for name, s := range req.MCPServers {
+			if s.Transport == sandbox.TransportStdio {
+				s.Command, s.Args = "/bin/sh", slices.Concat([]string{paths.mcpStart(), paths.mcpServerPid(name), s.Command}, s.Args)
+			}
 			servers[name] = qwenMCP(s)
 		}
 		settings["mcpServers"] = servers
@@ -485,22 +504,28 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 	var used []any
 	if len(req.Skills) > 0 {
 		settings["skills"] = map[string]any{"directories": []string{paths.QwenSkills()}}
-		used = append(used, map[string]any{
-			"matcher": "skill",
-			"hooks": []any{map[string]any{
-				"type": "command", "timeout": int(qwenHookTimeout / time.Second),
-				"command": "node " + shellword.Quote(paths.QwenHelper()) + " skill " +
-					shellword.Quote(paths.QwenHelperConfig()),
-			}},
-		})
+		used = append(used, qwenHook("skill", qwenSkillReport(paths)))
 	}
 	if helped {
-		used = append(used, qwenCheckoutsEntry(paths))
+		used = append(used, qwenHook("", qwenCheckoutsReport(paths)))
 	}
 	if len(used) > 0 {
 		settings["hooks"] = map[string]any{"PostToolUse": used}
 	}
 	return settings
+}
+
+// qwenHook is the PostToolUse entry that runs command after each call of the tool
+// matcher names, "" for every tool.
+func qwenHook(matcher, command string) map[string]any {
+	return map[string]any{"matcher": matcher, "hooks": []any{map[string]any{
+		"type": "command", "timeout": int(qwenHookTimeout / time.Second), "command": command}}}
+}
+
+// qwenSkillReport is the command of the run's hook on the tool that loads its
+// skills, the helper's.
+func qwenSkillReport(paths Paths) string {
+	return "node " + shellword.Quote(paths.QwenHelper()) + " skill " + shellword.Quote(paths.QwenHelperConfig())
 }
 
 // qwenHookTimeout bounds one firing of the skill hook, in Qwen Code's whole
@@ -545,6 +570,9 @@ func qwenMCP(s sandbox.MCPServer) map[string]any {
 	if ms := waitMillis(s.CallTimeout); ms > 0 {
 		out["timeout"] = ms
 	}
+	if ms := waitMillis(s.StartTimeout); ms > 0 {
+		out["discoveryTimeoutMs"] = ms
+	}
 	if s.AlwaysLoaded {
 		out["alwaysLoadTools"] = true
 	}
@@ -577,6 +605,9 @@ type qwenHelperConfig struct {
 	// tool's, [harnessprofile.BridgeToolName]).
 	BridgeURL string `json:"bridgeURL,omitempty"`
 	MCPWaitMs int64  `json:"mcpWaitMs"`
+	// Starts is how the helper waits for each server with a start limit; any
+	// other, the bridge among them, is given MCPWaitMs.
+	Starts map[string]qwenStart `json:"starts,omitempty"`
 	// Notes is the run's notes route, Skills its skill route, each "" for none.
 	Notes     string `json:"notes,omitempty"`
 	Skills    string `json:"skills,omitempty"`
@@ -594,6 +625,13 @@ type qwenHelperConfig struct {
 	// the helper hands Qwen Code under the keys of a defaults file the box
 	// names itself (QWEN_CODE_SYSTEM_DEFAULTS_PATH), 0.28.4 reading only one.
 	Defaults string `json:"defaults"`
+	// Checkouts is where a launch records the directories of the workspace it found
+	// to be a repository's checkout ([Paths.memoryCheckouts]): a run that starts in
+	// one trusts no directory's hooks (the helper's trustStart).
+	Checkouts string `json:"checkouts"`
+	// Extensions is how the helper has Qwen Code install the extensions the box lacks
+	// ([qwenExtensionsBring]).
+	Extensions qwenFetch `json:"extensions"`
 	// MemoryChainMs and MemoryAnswerMs make the helper's bound on its wait for
 	// memory's own agents past the turn, with Qwen Code's own limit on them
 	// ([qwenMemoryChain], [qwenMemoryAnswer]).
@@ -624,12 +662,29 @@ type qwenHelperConfig struct {
 	LimitRecordMs int64 `json:"limitRecordMs"`
 }
 
-// qwenMCPWait bounds the wait for the run's MCP servers to connect before its
-// prompt goes in: a server the settings name connected 0.3 s after
-// session/new (measured on 0.28.4), and sixty seconds is the room an OpenCode
-// run's servers get for the same bridge (openCodeMCPWait), short of holding a
-// seat for a bridge that is not coming.
+// qwenMCPWait bounds the wait for the bridge to connect before the run's prompt
+// goes in, each other server's wait being its own limit's (Starts): it
+// connected 0.3 s after session/new (measured on 0.28.4), and sixty seconds is
+// the least an OpenCode run gives the same bridge (openCodeMCPWait), short of
+// holding a seat for a bridge that is not coming.
 const qwenMCPWait = 60 * time.Second
+
+// qwenStart is how the helper waits for one server to start: WaitMs at the
+// most, and no longer than the process whose id is in the file Pid runs, "" for
+// a server at an address.
+type qwenStart struct {
+	WaitMs int64  `json:"waitMs"`
+	Pid    string `json:"pid,omitempty"`
+}
+
+// qwenStartMost is the most Qwen Code gives a server to start, whatever its
+// discoveryTimeoutMs says (read: 0.35.0's clamp), and qwenStartRoom the time
+// past a server's limit for Qwen Code to begin its start and to say it is
+// connected (0.5 s, measured on 0.35.1).
+const (
+	qwenStartMost = 5 * time.Minute
+	qwenStartRoom = 2 * time.Second
+)
 
 // qwenMemoryChain is the longest Qwen Code's memory agents run past the turn,
 // which a closed stdin cuts off (measured on 0.28.4 and 0.30.9), where its
@@ -708,16 +763,19 @@ const qwenNoteRewrite = 2 * qwenMemoryAnswer
 // qwenHelperConfigOf is req's [qwenHelperConfig].
 func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	c := qwenHelperConfig{
-		AuthType:        qwenSignIn(req.Env),
-		Model:           req.Model,
-		QwenHome:        paths.QwenDir(),
-		Record:          paths.SessionRecord(),
-		FreshBrief:      paths.FreshBrief(),
-		Servers:         slices.Sorted(maps.Keys(req.MCPServers)),
-		MCPWaitMs:       qwenMCPWait.Milliseconds(),
-		Namespace:       sandbox.SkillNamespace,
-		Kept:            paths.QwenRunStart(),
-		Defaults:        paths.QwenSystemDefaults(),
+		AuthType:   qwenSignIn(req.Env),
+		Model:      req.Model,
+		QwenHome:   paths.QwenDir(),
+		Record:     paths.SessionRecord(),
+		FreshBrief: paths.FreshBrief(),
+		Servers:    slices.Sorted(maps.Keys(req.MCPServers)),
+		MCPWaitMs:  qwenMCPWait.Milliseconds(),
+		Namespace:  sandbox.SkillNamespace,
+		Kept:       paths.QwenRunStart(),
+		Defaults:   paths.QwenSystemDefaults(),
+		Checkouts:  paths.memoryCheckouts(),
+		Extensions: qwenFetch{Dir: paths.qwenExtensionsDir(), AtOnce: qwenExtensionsAtOnce,
+			BoundMs: qwenExtensionsFetch.Milliseconds()},
 		MemoryChainMs:   qwenMemoryChain.Milliseconds(),
 		MemoryAnswerMs:  qwenMemoryAnswer.Milliseconds(),
 		MemoryExtractMs: qwenMemoryExtract.Milliseconds(),
@@ -730,6 +788,20 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		LimitRecordMs:   qwenLimitRecord.Milliseconds(),
 		Finishing:       paths.Finishing(),
 		PassesEnded:     paths.PassesEnded(),
+	}
+	for name, s := range req.MCPServers {
+		limit := min(s.StartTimeout, qwenStartMost)
+		if limit <= 0 || s.AlwaysLoaded {
+			continue
+		}
+		if c.Starts == nil {
+			c.Starts = map[string]qwenStart{}
+		}
+		start := qwenStart{WaitMs: (limit + qwenStartRoom).Milliseconds()}
+		if s.Transport == sandbox.TransportStdio {
+			start.Pid = paths.mcpServerPid(name)
+		}
+		c.Starts[name] = start
 	}
 	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
 		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL

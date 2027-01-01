@@ -314,6 +314,62 @@ func TestEverybodysEndIsHeldToTheFurthestRecord(t *testing.T) {
 	}
 }
 
+// countedFile is a replicated file by how often it was opened.
+type countedFile struct{ openings uint64 }
+
+func (f *countedFile) Opening() uint64 { return f.openings }
+
+// replacedUnder is own rows whose file is replaced, by one that ends at 40, as they are read the
+// first times times.
+type replacedUnder struct {
+	*ownRows
+	file  *countedFile
+	times int
+}
+
+func (o replacedUnder) Resolve(ctx context.Context, lineage, person string) (session.Identity, error) {
+	if int(o.file.openings) < o.times {
+		o.file.openings++
+		o.through = rowsAt(40, tokenDirectory{}).through
+	}
+	return o.ownRows.Resolve(ctx, lineage, person)
+}
+
+// WHAT A LOG'S ROWS HELD BACK IS DROPPED BY THE PLACE OF THE FILE IT IS IN: rows through 60 hold an
+// ending at 50, and those of a snapshot put in place as they are read, through 40, don't. It is held
+// against them, and dropped once a read was of one file that has it.
+//
+// Mutations: drop as the place is read; ask nothing again over the new file; never drop.
+func TestAnEndingIsDroppedByThePlaceOfItsOwnFile(t *testing.T) {
+	t.Parallel()
+	at := rowsAt(50, tokenDirectory{}).through.At
+	for name, tc := range map[string]struct {
+		times       int
+		ended, held bool
+		err         error
+	}{
+		"one file that has it":               {},
+		"a snapshot without it put in place": {times: 1, ended: true, held: true},
+		"and another after it":               {times: 2, held: true, err: statelog.ErrFileReplaced},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var ended endedThrough
+			ended.close(callerLineage, at)
+			file := &countedFile{}
+			own := replacedUnder{file: file, times: tc.times, ownRows: &ownRows{tokenDirectory: rowsAt(60, tokenDirectory{
+				session: func(string, string) session.Identity { return liveCaller(40) }})}}
+			got, err := callerRows{own: own, over: &ended, file: file}.session(t.Context(), callerLineage, callerPerson)
+			if !errors.Is(err, tc.err) || got.Session.Ended != tc.ended {
+				t.Errorf("the session is ended = %v (%v), want %v (%v)", got.Session.Ended, err, tc.ended, tc.err)
+			}
+			if _, held := ended.held.sessions[callerLineage]; held != tc.held {
+				t.Errorf("its ending is held = %v, want %v", held, tc.held)
+			}
+		})
+	}
+}
+
 // WHOEVER IS LET BACK IN IS SERVED HERE, from their reactivation's record on: made
 // through this server, whichever answer came first, or on any other, once the rows
 // of a copy that is out and goes on applying hold it on the same log. A later

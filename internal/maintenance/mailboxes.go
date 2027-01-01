@@ -43,12 +43,12 @@ import (
 const MailboxRetirementGrace = 24 * time.Hour
 
 // mailboxRetireBudget bounds the work of one retirement, from before its mark
-// to the delete of its record. Thirty seconds: a lease claim, two deletes and
-// two conditional writes (each bounded by the client's five-second API
-// timeout), plus a box kill and record delete per left-behind run, the session
-// removal's publish and a tracker write per open item. A retirement that
-// outruns it is undone and resumes next tick, where the items it re-homed are
-// no longer the seat's, so a long backlog is re-homed over several ticks. A
+// to the delete of its record. Thirty seconds: a lease claim, three reads, two
+// deletes and two conditional writes (each bounded by the client's five-second
+// API timeout), plus a box kill and record delete per left-behind run, the
+// session removal's publish and a tracker write per open item. A retirement that
+// outruns it is undone and resumes next tick, where the items it re-homed are no
+// longer the seat's, so a long backlog is re-homed over several ticks. A
 // registering node that finds a retirement in flight waits twice this long
 // before taking the record over, so the retiring sweep can no longer delete a
 // subscription the node is about to create. Capped at half the seat lease TTL
@@ -121,12 +121,15 @@ type MailboxRecords interface {
 	DeleteMailbox(ctx context.Context, seat uuid.UUID, version uint64) (bool, error)
 }
 
-// MailboxQueue is the slice of the event queue a sweep calls: the listing that
-// finds a mailbox nothing registered, and the two verbs a retirement acts with.
+// MailboxQueue is the slice of the event queue a sweep calls: the two listings
+// that find a mailbox nothing registered, by its readers and by its letters, and
+// the three verbs a retirement acts with.
 type MailboxQueue interface {
 	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
-	DeleteSubscription(ctx context.Context, topic, group string) (bool, error)
+	DeleteSubscription(ctx context.Context, topic, group string, end queue.MailEnd) (bool, error)
+	MailEnd(ctx context.Context, topic string) (queue.MailEnd, error)
 	ListSubscriptions(ctx context.Context, topicPattern string) ([]queue.Subscription, error)
+	ListMail(ctx context.Context, topicPattern string) ([]string, error)
 }
 
 // SeatLeases is the slice of the lease store a retirement claims a seat through.
@@ -383,8 +386,8 @@ func (m *Mailboxes) Jobs() []Job {
 // is in flight is NOT overwritten at once, since the sweep may still delete the
 // subscription this node is about to create: the node waits, taking it over
 // after twice the budget on its own monotonic clock (no two nodes' wall clocks
-// compared). On error the caller creates the mailbox anyway: lost mail is worse
-// than a record the next sweep adds.
+// compared). On error the caller creates the mailbox anyway: a seat whose mail
+// nobody takes is worse than a record the next sweep adds.
 func (m *Mailboxes) Register(ctx context.Context, seat placement.Seat) error {
 	handle := seat.Handle
 	if seat.ID == uuid.Nil {
@@ -514,16 +517,16 @@ func (m *Mailboxes) sweep(ctx context.Context, _, _ time.Time) (int64, error) {
 }
 
 // discover registers the mailboxes the broker holds for seats that are neither
-// in the roster nor in the registry, and stamps each absent.
+// in the roster nor in the registry, and stamps each absent. BY THEIR LETTERS TOO:
+// one published to a seat after its retirement has no reader, and nothing else
+// would ever take it.
 //
-// THE LISTING IS READ AFTER THE REGISTRY, and the order is what keeps it from
-// resurrecting a mailbox a peer is retiring. A retirement deletes the
-// subscriptions before the record, so a record this sweep did not see was
-// either never written or already deleted after its subscriptions were; a
-// listing taken later cannot find subscriptions a finished retirement left.
+// THE LISTINGS ARE READ AFTER THE REGISTRY, or they would resurrect a mailbox a
+// peer is retiring: a retirement deletes the subscriptions and their mail before
+// the record, so a record this sweep did not see was never written, or what a
+// later listing would find is gone.
 //
-// A listing that cannot be read discovers nothing this tick, and says why:
-// the registry's own mailboxes were judged above regardless, and a mailbox
+// One that cannot be read discovers nothing this tick, and says why: a mailbox
 // that escaped the registry has waited this long already.
 func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placement.Seat,
 	registered map[uuid.UUID]bool, now coord.StoreNow[coord.InMailboxes],
@@ -537,16 +540,25 @@ func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placemen
 		return fmt.Errorf("the broker's seat mailboxes could not be listed, so a mailbox with no "+
 			"registry record is not found this tick: %w", err)
 	}
+	mail, err := m.queue.ListMail(ctx, topics.AgentInboxPrefix+">")
+	if errors.Is(err, queue.ErrNotLive) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the seats' waiting mail could not be listed, so mail to a seat with no "+
+			"registry record is not found this tick: %w", err)
+	}
 	var seats []uuid.UUID
+	found := func(id uuid.UUID, ok bool) {
+		if _, inRoster := present[id]; ok && !inRoster && !registered[id] && !slices.Contains(seats, id) {
+			seats = append(seats, id)
+		}
+	}
 	for _, sub := range subs {
-		id, ok := topics.MailboxSeat(sub.Topic, sub.Group)
-		if !ok || registered[id] || slices.Contains(seats, id) {
-			continue
-		}
-		if _, inRoster := present[id]; inRoster {
-			continue
-		}
-		seats = append(seats, id)
+		found(topics.MailboxSeat(sub.Topic, sub.Group))
+	}
+	for _, topic := range mail {
+		found(topics.SeatOfTopic(topic))
 	}
 	slices.SortFunc(seats, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 
@@ -570,9 +582,10 @@ func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placemen
 			continue
 		}
 		log.WarnContext(ctx, "seat_mailbox_discovered", "handle", handle,
-			"detail", "the broker holds a mailbox for a seat that is not in the active revision and "+
-				"had no registry record (a registration that failed); it is registered now and "+
-				"retired after the grace period like any other removed seat's")
+			"detail", "the broker holds a mailbox or mail for a seat that is not in the active "+
+				"revision and had no registry record (a registration that failed, or an event sent "+
+				"to the seat after its mailbox was deleted); it is registered now and retired "+
+				"after the grace period like any other removed seat's")
 		if _, err := m.judge(ctx, rec, now); err != nil {
 			errs = append(errs, err)
 		}
@@ -596,6 +609,12 @@ func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat plac
 		// interfering would race its deletes.
 		return nil
 	}
+	return m.takeBack(ctx, rec, seat, "sweep")
+}
+
+// takeBack writes rec as its seat, back in the active revision, makes it, and
+// restores the inbox a retirement may have deleted. by is who found the seat.
+func (m *Mailboxes) takeBack(ctx context.Context, rec coord.MailboxRecord, seat placement.Seat, by string) error {
 	cleared, ok, err := m.records.UpdateMailbox(ctx, presentRecord(rec, seat))
 	if err != nil {
 		return fmt.Errorf("clear the absence of seat %q: %w", seat.Handle, err)
@@ -607,12 +626,12 @@ func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat plac
 	}
 	if !rec.Present() {
 		log.InfoContext(ctx, "seat_mailbox_returned", "handle", cleared.Handle,
-			"absent_since", rec.AbsentSince, "by", "sweep")
+			"absent_since", rec.AbsentSince, "by", by)
 	}
 	if rec.Retiring {
-		// AN ABANDONED RETIREMENT of a seat that is back. It may have
-		// deleted the inbox before it died, and the seat's mail is dropped
-		// until something creates it again.
+		// A RETIREMENT of a seat that is back, abandoned or ended here. It or
+		// an attempt before it may have deleted the inbox, and no node takes
+		// the seat's mail until something creates it again.
 		return m.restoreInbox(ctx, seat)
 	}
 	return nil
@@ -771,7 +790,17 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, 
 		m.unmark(ctx, marked)
 		return false, fmt.Errorf("delete the emails of retired seat %q: %w", handle, emailsErr)
 	}
-	if deleteErr := m.deleteSubscriptions(work, rec.Seat, handle); deleteErr != nil {
+	// WHERE ITS MAIL ENDS, BEFORE THE REVISION IS READ AGAIN: a letter sent once
+	// that read has found the seat absent is for its return, and lies past the end.
+	subs, endErr := m.subscriptionsOf(work, rec.Seat, handle)
+	if endErr != nil {
+		m.unmark(ctx, marked)
+		return false, endErr
+	}
+	if gone, goneErr := m.stillGone(ctx, work, marked); goneErr != nil || !gone {
+		return false, goneErr
+	}
+	if deleteErr := m.deleteSubscriptions(work, subs, handle); deleteErr != nil {
 		m.unmark(ctx, marked)
 		return false, deleteErr
 	}
@@ -810,6 +839,35 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, 
 	return true, nil
 }
 
+// stillGone reads the active revision again, last before a retirement deletes the
+// seat's mail, and reports whether the seat is still absent from it.
+//
+// THE TICK'S ROSTER IS AS OLD AS THE TICK, and no wake looks at the mark: one is
+// sent to a seat as soon as a node has applied a revision that has it. The fleet's
+// pointer names that revision before any node applies it, so where this read finds
+// the seat absent, no letter sent before it was for the seat's return, and the
+// delete takes none sent after it ([queue.MailEnd]).
+//
+// A seat that is back keeps its mailbox, and so does one this read can't answer
+// for: the retirement is undone, and the next tick judges the seat.
+func (m *Mailboxes) stillGone(ctx, work context.Context, marked coord.MailboxRecord) (bool, error) {
+	roster, err := m.roster(work)
+	if err != nil {
+		m.unmark(ctx, marked)
+		if errors.Is(err, ErrNoActiveRevision) || errors.Is(err, ErrRevisionPropagating) {
+			log.DebugContext(ctx, "seat_mailboxes_not_judged", "handle", recordLabel(marked), "reason", err.Error())
+			return false, nil
+		}
+		return false, fmt.Errorf("the active revision's seats could not be read again, so the mail of "+
+			"retired seat %q is kept: %w", recordLabel(marked), err)
+	}
+	seat, back := seatIn(roster, marked.Seat)
+	if !back {
+		return true, nil
+	}
+	return false, m.takeBack(ctx, marked, seat, "retirement")
+}
+
 // workLimit is how long one retirement may act, from before its lease claim to
 // the delete of its record.
 //
@@ -841,20 +899,40 @@ func (m *Mailboxes) releaseSeat(ctx context.Context, lease coord.Lease) {
 	}
 }
 
-// deleteSubscriptions deletes every durable subscription a seat's mailbox
-// comprises: the inbox every node creates, and the sandbox control topic the
-// seat's owner subscribes — every one named by the seat's ID, as the seat host
-// names them. Each is attempted even when one
-// fails, so a retirement that is retried has less left to do.
-func (m *Mailboxes) deleteSubscriptions(ctx context.Context, seat uuid.UUID, handle string) error {
+// seatSubscription is one durable subscription of a seat's mailbox, and where the
+// mail on it ended when a retirement asked.
+type seatSubscription struct {
+	topic, group string
+	end          queue.MailEnd
+}
+
+// subscriptionsOf is every durable subscription a seat's mailbox comprises: the
+// inbox every node creates, and the sandbox control topic the seat's owner
+// subscribes, both named by the seat's ID, as the seat host names them.
+func (m *Mailboxes) subscriptionsOf(ctx context.Context, seat uuid.UUID, handle string) ([]seatSubscription, error) {
+	subs := []seatSubscription{
+		{topic: topics.AgentInbox(seat), group: topics.AgentInboxGroup(seat)},
+		{topic: topics.AgentControl(seat), group: topics.AgentControlGroup(seat)},
+	}
+	for i := range subs {
+		end, err := m.queue.MailEnd(ctx, subs[i].topic)
+		if err != nil {
+			return nil, fmt.Errorf("ask where the mail of retired seat %q ends: %w", handle, err)
+		}
+		subs[i].end = end
+	}
+	return subs, nil
+}
+
+// deleteSubscriptions deletes a seat's subscriptions and their mail up to the end
+// each has. Each is attempted even when one fails, so a retirement that is retried
+// has less left to do.
+func (m *Mailboxes) deleteSubscriptions(ctx context.Context, subs []seatSubscription, handle string) error {
 	var errs []error
-	for _, sub := range [][2]string{
-		{topics.AgentInbox(seat), topics.AgentInboxGroup(seat)},
-		{topics.AgentControl(seat), topics.AgentControlGroup(seat)},
-	} {
-		if _, err := m.queue.DeleteSubscription(ctx, sub[0], sub[1]); err != nil {
+	for _, sub := range subs {
+		if _, err := m.queue.DeleteSubscription(ctx, sub.topic, sub.group, sub.end); err != nil {
 			errs = append(errs, fmt.Errorf("delete subscription %s/%s of retired seat %q: %w",
-				sub[0], sub[1], handle, err))
+				sub.topic, sub.group, handle, err))
 		}
 	}
 	return errors.Join(errs...)

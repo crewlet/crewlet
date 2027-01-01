@@ -136,7 +136,7 @@ func (f *FleetStore) removeNodeStatusEntry(ctx context.Context, kve jetstream.Ke
 	if epoch, ok := coord.NodeStatusRowEpoch(kve.Value()); ok && epoch > through {
 		return nil
 	}
-	err := f.nodeStatus.Purge(ctx, kve.Key(), jetstream.LastRevision(kve.Revision()))
+	err := f.nodeStatus.Purge(ctx, kve.Key(), lastRevision(kve.Revision()))
 	switch {
 	case err == nil:
 		return nil

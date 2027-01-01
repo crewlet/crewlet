@@ -284,28 +284,32 @@ below. To have it back while its cluster still runs:
    what was written to this log on it alone**: on the tracker's the tasks, on the
    chat's the messages, on the code log the pushes.
 
-A company on one node, or on the last one of a cluster, moves to several over an
-external NATS server:
+A company on one node, or on the last one of a cluster, moves to several by its backup:
 
-1. Set up [the server or cluster](deployment.md#an-external-nats-server).
-2. **On the last one of a cluster only**: start it alone, without `stream.cluster` and
+1. **On the last one of a cluster only**: start it alone, without `stream.cluster` and
    with `stream.replicas: 1`. Its broker makes each log anew there, so it serves none of
    them at first. `crewlet retention status` names them, and `crewlet retention reanchor
    -stream <log>` [says how each goes on](retention.md#re-anchoring-a-recreated-or-restored-log)
    from what this node had read. Do that for every log before the backup. The tasks and
    the chat are served again then, and the files and the messages that still wait for an
    agent are kept.
-3. [Back the node up](backup.md) and stop it right after: what the company does
+2. [Back the node up](backup.md) and stop it right after: what the company does
    later isn't in the backup.
-4. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
-   set `coordination.type: embedded-kv`, and give the node a new `store.path`. The
-   old files stay as they are, and with the old Tier A the node still starts on
-   them. Never run both: they are the same company twice.
-5. [Restore the backup](backup.md#restoring) on that node and start it.
-6. Start the other nodes, each with an id of its own, an empty database and the
-   same `secrets.keys`. They take the company from the first.
-7. On a cluster, `crewlet fleet set stream.replicas=3 -wait` gives each stream
-   [its copies](node-settings.md#settings-of-the-whole-fleet).
+3. [Restore the backup onto all servers of the new cluster](backup.md#restoring-onto-a-cluster)
+   at once, on new directories. Each stream has its copies from the start.
+
+The old files stay as they are, and with the old Tier A the node still starts on them.
+Never run both: they are the same company twice.
+
+**Onto an external NATS server** instead, once the backup is made:
+
+1. Set up [the server or cluster](deployment.md#an-external-nats-server).
+2. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
+   set `coordination.type: embedded-kv`, and give the node a new `store.path`. For a
+   cluster, set `stream.replicas: 3` too: each stream has its copies from the start.
+3. [Restore the backup](backup.md#restoring) on that node and start it.
+4. Start the other nodes, each with an id of its own, an empty database and the
+   same `secrets.keys` and `stream.replicas`. They take the company from the first.
 
 **Changing `stream.type` alone doesn't move the company either.** The streams stay
 in `stream.store_dir`, and the external server has none of them.
@@ -374,14 +378,16 @@ removed (a member cannot see itself dropped). It is refused while the voter's
 node still holds a live presence lease **as a member**, or is away: a running
 member taken out of the group stores and answers nothing until its next start.
 `-force` overrides that for a member wedged in a way that still renews its
-lease. A node that came back as a **leaf** or **client** under the voter's name
+lease, but never takes out one that the others need: of three with one down,
+the one that is down goes first. A node that came back as a **leaf** or **client** under the voter's name
 is removed without `-force`: its broker never rejoins. The dead member is often
 the group's **leader**, and only a leader answers a membership change, so the
-removal asks again every second while the survivors elect another, and returns
+removal asks again while the survivors elect another, and returns
 once the member carrying it no longer counts the dead one. The whole removal is
-bounded by one wait (two minutes and five seconds): nobody answering as leader
-for all of it is a group without quorum, which cannot change its own
-membership, so bring enough members back first; a carrying member that goes
+bounded by one wait (two minutes and eleven seconds). Where nobody answers as
+leader for ten seconds before it is asked for, nothing is removed: ask again,
+and where it stays so the group is without quorum and cannot change its own
+membership, so bring enough members back first. A carrying member that goes
 silent ends it as an outcome nobody knows, so read `list` before asking again.
 A member carries each signed removal once: it takes each request's id once,
 and the removal names the member as it runs now, so a copy replayed later
@@ -391,6 +397,13 @@ gets a vote and copies five minutes after it was taken out, at the earliest.
 On the dashboard the **Broker members** panel (**Settings › Nodes**) offers
 **Remove the node** for a dead member, and **Remove from the group** for one that
 no node can be named for.
+
+**Where too few are left for a majority and none comes back**, the company goes on
+[on the last one alone](#from-one-node-to-several), or from its backup, for which [one
+server is enough](backup.md#restoring-a-fleet-onto-one-server). It has to be a backup
+from before the loss: none can be taken while no server leads the others, and what was
+written since is only on the servers that are left. Where several are, one goes on and the
+others stay stopped: they would be the same company twice.
 
 ## Node roles
 
@@ -411,7 +424,7 @@ node:
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
 | `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
-| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
+| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the files' move, the key renewal, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
 **which state logs it applies**: a data node applies all fourteen (the
@@ -1065,6 +1078,21 @@ while a node that stays has all of the company's data. Else nobody can tell what
 takes `-without-copies` once it is down. The check says by which earlier report it is known what
 the node had read, or that nobody knows.
 
+**A stream that no server leads can't be read**, as when too many of the servers with a copy of
+it are down, and then nobody can tell whether the node has the only one. The check names each
+such stream, and a node that is down goes `-without-copies`. Where that is so of the fleet's own
+store, which a removal is kept in, every removal is refused. Take the node's server out of
+the broker first, through a node that is a member, whose refusal names the command:
+
+```sh
+crewlet fleet broker remove -peer 9iReXzcw -confirm 9iReXzcw -force
+```
+
+While none of the broker's servers leads the others, none can be taken out of it, and the refusal
+says so: start those that are down until more than half of them run, and ask again. Where they
+[are gone for good](#a-member-that-is-gone-for-good), the company goes on on the last one
+alone, or from a backup.
+
 A role is given up by its name: another that only this node has later is asked for again.
 Copies and records are given up only for as long as the node is down. Of one that runs none
 is ever lost, since whatever only it has is given to others first. What can't be, such as a
@@ -1296,6 +1324,9 @@ nodes.
 - **`files_left_behind`**: the company's files were moved out of the fleet's own
   bucket, and [what they left there](../concepts/object-store.md#moving-the-files-to-a-bucket)
   can't be deleted. The alarm names what keeps it.
+- **`fleet_key_waits`**: the next of [the fleet's own keys](../concepts/secret-store.md#renewing-the-fleets-own-keys)
+  can't come into use, because a node that runs hasn't said that it has it. The
+  alarm names the node, and the key that its `secrets.keys` lacks where it is that.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -697,7 +698,7 @@ func TestWhatLiesBehindATrimmedReanchorIsNamed(t *testing.T) {
 			}
 			if !shown {
 				row.OpenedSeq, row.OpenedAt = 0, time.Time{}
-				if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+				if err := coordtest.SetFloor(t.Context(), back.Fleet, row); err != nil {
 					t.Fatalf("publish the row without it: %v", err)
 				}
 			}

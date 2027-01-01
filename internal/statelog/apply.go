@@ -363,6 +363,13 @@ type Runner struct {
 	stoppedStarting bool
 	runs            uint64
 
+	// unplaced is why the replicated database can't say where these rows stand
+	// ([TakePlaces]), nil once a load read it, and unplacedAgain that a load failed at it too.
+	// stood is the place they had reached before, of no stream where none was ever loaded.
+	unplaced      error
+	unplacedAgain bool
+	stood         Position
+
 	// lost is why the node has no replicated database open ([Runner.EstateLost]).
 	lost error
 
@@ -609,9 +616,19 @@ func (r *Runner) Reached() Position {
 // ReachedOn is [Runner.Reached] with the creation instant of the stream it is a
 // position on ([Runner.KeyedTo]), in one reading: a reanchor moves both, and either one
 // beside the other's old value names a place in a history it isn't of.
+//
+// THE LAST PLACE KNOWN while the database can't say ([Stance.Unread]): no row is answered from
+// it then, and a peer that answers instead must hold at least as much. Where none was ever
+// known it is on no stream, which is unknown and never the log's beginning.
 func (r *Runner) ReachedOn() (at Position, keyedTo time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.unplaced != nil {
+		if r.stood.Stream == "" {
+			return Position{}, time.Time{}
+		}
+		return r.stood, r.keyedLocked()
+	}
 	return r.reached, r.keyedLocked()
 }
 
@@ -703,10 +720,16 @@ func (r *Runner) reachedThrough(run []Record) bool {
 //
 // Opener is the checkpoint's [Checkpoint.Opener], zero once the rows consumed it.
 type Stance struct {
-	At        Position
-	StoredAt  time.Time
-	KeyedTo   time.Time
-	Opener    Opener
+	At       Position
+	StoredAt time.Time
+	KeyedTo  time.Time
+	Opener   Opener
+
+	// Unread is why nobody knows where it stands ([TakePlaces]). At is then the log's beginning,
+	// which holds the trim there in the register's row and says NOTHING of the rows: whoever
+	// judges by a stance asks this first.
+	Unread error
+
 	rows      uint64
 	shortEnds uint64
 	reached   Position
@@ -716,7 +739,8 @@ type Stance struct {
 func (r *Runner) Stance() Stance {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), rows: r.rows, shortEnds: r.shortEnds, reached: r.reached}
+	s := Stance{At: r.cursor, StoredAt: r.checkpointAt, KeyedTo: r.keyedLocked(), Unread: r.unplaced,
+		rows: r.rows, shortEnds: r.shortEnds, reached: r.reached}
 	if r.opener.Seq > r.cursor.Seq {
 		s.Opener = r.opener
 	}
@@ -887,6 +911,9 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	at := s.At
+	if s.Unread != nil || r.unplaced != nil {
+		return false, false // the beginning it names is no place, to find past an end or to clear one by
+	}
 	if at.Generation < r.cursor.Generation {
 		// A reading from before a reanchor says nothing about the adopted
 		// stream, and a verdict on it would refuse writes until the log reached
@@ -937,6 +964,7 @@ func (r *Runner) ObserveEnd(s Stance, last uint64) (established, reached bool) {
 //     reanchor or adoption.
 //   - [ErrAheadOfLog]: the log's end was last read below the checkpoint; while
 //     it stays below.
+//   - what [TakePlaces] couldn't read of these rows' place; until a load does.
 func (r *Runner) StreamIdentity() error { return r.Identity().Err }
 
 // IdentityReading is one reading of an applier's identity verdicts, taken
@@ -960,9 +988,13 @@ type IdentityReading struct {
 func (r *Runner) Identity() IdentityReading {
 	r.mu.Lock()
 	foreign, passed, diverged, lost, ahead := r.foreign, r.passed, r.diverged, r.lostRead, r.ahead
+	unplaced := r.unplaced
 	r.mu.Unlock()
+	if unplaced != nil {
+		unplaced = fmt.Errorf("%w: %w", ErrStoreUnreadable, unplaced)
+	}
 	return IdentityReading{
-		Err:      identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, lost, ahead),
+		Err:      cmp.Or(identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, lost, ahead), unplaced),
 		Diverged: diverged != nil, OpenerLost: ahead != nil && ahead.opener > ahead.at.Seq,
 	}
 }
@@ -2414,97 +2446,102 @@ func (r *Runner) backOff(ctx context.Context, pause time.Duration) time.Duration
 
 // loadCursor reads this domain's checkpoint at boot.
 func (r *Runner) loadCursor(ctx context.Context) error {
-	return r.db.Read(ctx, func(tx *sql.Tx) error {
-		row, found, err := r.tables.readCursor(ctx, tx)
-		if err != nil {
-			return err
-		}
-		at, created := row.at, row.created
-		leftOut, err := r.tables.readLeftOut(ctx, tx)
-		if err != nil {
-			return err
-		}
-		d, hasDefer, err := r.tables.oldestDeferred(ctx, tx)
+	err := r.db.Read(ctx, func(tx *sql.Tx) error {
+		p, err := r.placeIn(ctx, tx)
 		if err != nil {
 			return err
 		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		// The abandoned generations travel with the checkpoint: this loop may be
-		// resuming part-way through them, after a restart or over a peer's snapshot.
-		r.reanchors, r.leftOut = row.reanchors, leftOut
-		if found {
-			if at.Packed() != r.cursor.Packed() {
-				r.stopped = nil // another file's rows: the stop was over the last one's
-			}
-			// Together, for [Runner.checkpointAt]'s reason.
-			r.cursor, r.checkpointAt, r.newestAt, r.opener = at, row.storedAt, row.newest, row.opener
-		}
-		r.rows++
-		// A starting run owes a verification of that record before applying past
-		// it: a boot is when a node meets a broker restored from an older copy.
-		// Reached goes back too ([Runner.doubtLocked]): an uncommitted barrier of
-		// a previous run comes back, and an adoption may have replaced its rows.
-		r.doubtLocked()
-		// A verdict about a checkpoint this runner left is dropped: over an adopted
-		// snapshot it would refuse writes until the log reached a number this node
-		// has left. The boot's own reading is paired with this row and survives.
-		if r.ahead != nil && r.ahead.at != r.cursor {
-			r.ahead = nil
-		}
-		r.deferred, r.hasDefer = d, hasDefer
-		// A RECREATED STREAM IS DETECTED HERE AND IS A STOP: every stored sequence
-		// names a dead number space, and a resumed consumer waits for ever
-		// reporting nothing pending, until an operator reanchors. RECORDED as well
-		// as returned, because the publisher asks [Runner.StreamIdentity], never
-		// the loop's error. Compared through [IdentityOf] at the row's microseconds
-		// (the broker reports nanoseconds), against the live instant this runner
-		// knows best: a recreation verdict's, else the one it was built with.
-		//
-		// RE-DERIVED against the row, never remembered: an adoption may have
-		// replaced it without the re-key ([Runner.Rejoined]), and a row keyed to
-		// the live stream clears it.
-		live := r.created
-		if r.foreign != nil {
-			live = r.foreign.live
-		}
-		switch {
-		case live.IsZero():
-		case !found:
-			// No row to judge by: a verdict that holds stands, none is reached.
-		case IdentityOf(created, live, true) == StreamRecreated:
-			// A NEW VALUE, keyed to the ROW'S instant, which [Runner.KeyedTo]
-			// publishes and [Runner.RecreationStale] judges by. Confirmed only
-			// where a live reading already was, against these same rows.
-			r.foreign = &foreignStream{keyed: created, live: live,
-				confirmed: r.foreign != nil && r.foreign.confirmed &&
-					IdentityOf(r.foreign.keyed, created, true) == StreamSame}
-		default:
-			r.created, r.foreign = live, nil
-		}
+		r.standLocked(p)
+		// A RECREATED STREAM IS A STOP: every stored sequence names a dead number
+		// space, and a resumed consumer waits for ever reporting nothing pending,
+		// until an operator reanchors. RECORDED as well as returned, because the
+		// publisher asks [Runner.StreamIdentity], never the loop's error.
 		if r.foreign != nil {
 			return fmt.Errorf("%w: %w", ErrStopped,
 				r.foreign.err(r.domain.Name(), r.spec.Name))
 		}
-		// So does a generation the fleet moved past: a re-run would apply the new
+		// So is a generation the fleet moved past: a re-run would apply the new
 		// generation's records into these rows ([Runner.decode] stops a running loop).
-		if r.passed != nil && found && at.Generation >= r.passed.fleet {
-			r.passed = nil
-		}
 		if r.passed != nil {
 			return fmt.Errorf("%w: %w", ErrStopped,
 				r.passed.err(r.domain.Name(), r.spec.Name, false)) // a recreation returned above
-		}
-		// A divergence is judged by the record the row names: same checkpoint and
-		// record are the same rows, anything else is a file an adoption replaced.
-		if r.diverged != nil && found && !r.diverged.about(row.checkpoint()) {
-			r.diverged, r.divergedStored = nil, false
 		}
 		if r.diverged != nil {
 			return fmt.Errorf("%w: %w", ErrStopped, r.diverged.err(r.spec.Name))
 		}
 		return nil
 	})
+	if err != nil && ctx.Err() == nil {
+		r.mu.Lock()
+		r.unplacedAgain = r.unplaced != nil
+		r.mu.Unlock()
+	}
+	return err
+}
+
+// standLocked has the runner stand where p says the rows do, and re-derives each verdict
+// that was about where they stood. Called under mu.
+func (r *Runner) standLocked(p filePlace) {
+	r.unplaced, r.unplacedAgain = nil, false
+	at, created := p.row.at, p.row.created
+	// The abandoned generations travel with the checkpoint: this loop may be
+	// resuming part-way through them, after a restart or over a peer's snapshot.
+	r.reanchors, r.leftOut = p.row.reanchors, p.leftOut
+	if p.found {
+		if at.Packed() != r.cursor.Packed() {
+			r.stopped = nil // another file's rows: the stop was over the last one's
+		}
+		// Together, for [Runner.checkpointAt]'s reason.
+		r.cursor, r.checkpointAt, r.newestAt, r.opener = at, p.row.storedAt, p.row.newest, p.row.opener
+	}
+	r.rows++
+	// A starting run owes a verification of that record before applying past
+	// it: a boot is when a node meets a broker restored from an older copy.
+	// Reached goes back too ([Runner.doubtLocked]): an uncommitted barrier of
+	// a previous run comes back, and an adoption may have replaced its rows.
+	r.doubtLocked()
+	// A verdict about a checkpoint this runner left is dropped: over an adopted
+	// snapshot it would refuse writes until the log reached a number this node
+	// has left. The boot's own reading is paired with this row and survives.
+	if r.ahead != nil && r.ahead.at != r.cursor {
+		r.ahead = nil
+	}
+	r.deferred, r.hasDefer = p.deferred, p.hasDefer
+	// Whose stream the rows are of is compared through [IdentityOf] at the row's
+	// microseconds (the broker reports nanoseconds), against the live instant this
+	// runner knows best: a recreation verdict's, else the one it was built with.
+	//
+	// RE-DERIVED against the row, never remembered: an adoption may have
+	// replaced it without the re-key ([Runner.Rejoined]), and a row keyed to
+	// the live stream clears it.
+	live := r.created
+	if r.foreign != nil {
+		live = r.foreign.live
+	}
+	switch {
+	case live.IsZero():
+	case !p.found:
+		// No row to judge by: a verdict that holds stands, none is reached.
+	case IdentityOf(created, live, true) == StreamRecreated:
+		// A NEW VALUE, keyed to the ROW'S instant, which [Runner.KeyedTo]
+		// publishes and [Runner.RecreationStale] judges by. Confirmed only
+		// where a live reading already was, against these same rows.
+		r.foreign = &foreignStream{keyed: created, live: live,
+			confirmed: r.foreign != nil && r.foreign.confirmed &&
+				IdentityOf(r.foreign.keyed, created, true) == StreamSame}
+	default:
+		r.created, r.foreign = live, nil
+	}
+	if r.passed != nil && p.found && at.Generation >= r.passed.fleet {
+		r.passed = nil
+	}
+	// A divergence is judged by the record the row names: same checkpoint and
+	// record are the same rows, anything else is a file an adoption replaced.
+	if r.diverged != nil && p.found && !r.diverged.about(p.row.checkpoint()) {
+		r.diverged, r.divergedStored = nil, false
+	}
 }
 
 // ReprocessPage bounds how many retained records one read takes, so a node

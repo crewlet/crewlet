@@ -1113,8 +1113,10 @@ func TestTheAnswerCountsWhatAnEvictedPeerWrote(t *testing.T) {
 	c.sync()
 	e := w.join("e")
 	w.nodes = []*fleetNode{e}
-	if _, err := e.gates("b", false, w.op()); err != nil {
-		t.Fatal(err)
+	for _, node := range []string{"b", "c"} { // c's eviction is older than the loss of what it wrote, so it gave up none of that
+		if _, err := e.gates(node, false, w.op()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if plan := e.goesOnUnasked(); plan.VoidOfEvicted == 0 {
 		w.fails("e goes on in generation %d and counts nothing of c's as void", plan.Generation)

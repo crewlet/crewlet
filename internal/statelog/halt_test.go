@@ -94,7 +94,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Fatalf("RecheckPassed: %v", err)
 			}
 			return h
-		}, "evict it"},
+		}, "If none comes, ask `" + reanchor + "` here before you evict any node"},
 		{statelog.StopNoDonor, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -111,7 +111,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			passByPeer(t, h)
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return h
-		}, "evict it here (`crewlet retention evict <peer> -confirm <peer>`)"},
+		}, "If none comes, ask `" + reanchor + "` here before you evict any node"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -157,6 +157,14 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.EstateLost(errors.New("permission denied"))
 			return h
 		}, "not open, so it answers nothing from any log's copy (permission denied). This node tries to open the file again"},
+		// NO PLACE IN THE DATABASE, whatever the rows before it were found to be.
+		{statelog.StopUnplaced, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			losesItsPlace(t, h)
+			failsToLoad(t, h)
+			return h
+		}, "can't say how far this node's rows have the log"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -169,8 +177,12 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			if len(fired) != 1 || fired[0].Kind != statelog.KindLogStopped {
 				t.Fatalf("a halt raised %+v, want log_stopped alone", fired)
 			}
-			if !strings.Contains(fired[0].Detail, tc.says) || !strings.Contains(fired[0].Detail, halt.At.String()) {
-				t.Errorf("the alarm says %q, want it to name %s and say %q", fired[0].Detail, halt.At, tc.says)
+			where := halt.At.String()
+			if tc.cause == statelog.StopUnplaced {
+				where = halt.At.Stream
+			}
+			if !strings.Contains(fired[0].Detail, tc.says) || !strings.Contains(fired[0].Detail, where) {
+				t.Errorf("the alarm says %q, want it to name %s and say %q", fired[0].Detail, where, tc.says)
 			}
 			// A BROKER THAT LOST ONE LOG LOST THEM ALL, and a snapshot is adopted whole:
 			// the advice to re-anchor says to do every log on one node.
@@ -180,10 +192,9 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				strings.Contains(fired[0].Detail, "`log_truncated` names over the same restore too"); says != whole {
 				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
 			}
-			rebuilt := tc.cause == statelog.StopNoDonorRebuilt || tc.cause == statelog.StopUndecidedRebuilt
-			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts !=
-				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided || rebuilt) {
-				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good, or given up, alone",
+			undecided := tc.cause == statelog.StopUndecided || tc.cause == statelog.StopUndecidedRebuilt
+			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts != undecided {
+				t.Errorf("the alarm over %s says %q: an eviction is named to who decided against a peer's rows, alone",
 					tc.cause, fired[0].Detail)
 			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
@@ -194,7 +205,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			// refuses with: another code on the same log is another fault.
 			explained := statelog.RefuseStalled
 			switch tc.cause {
-			case statelog.StopNotOpen:
+			case statelog.StopNotOpen, statelog.StopUnplaced:
 				explained = statelog.RefuseStoreUnreadable
 			case statelog.StopRecreated, statelog.StopDiverged, statelog.StopPassed, statelog.StopNoDonor,
 				statelog.StopNoDonorRebuilt, statelog.StopNotInstalled, statelog.StopNotAsked, statelog.StopNotOffered,
@@ -203,7 +214,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			}
 			for _, code := range []statelog.ReadRefusal{statelog.RefuseStalled, statelog.RefuseWrongStream,
 				statelog.RefuseBelowFloor, statelog.RefuseStoreUnreadable} {
-				if tc.cause == statelog.StopNotOpen && code == statelog.RefuseWrongStream {
+				if explained == statelog.RefuseStoreUnreadable && code == statelog.RefuseWrongStream {
 					continue // the peer's reanchor beneath it, which this alarm judges too
 				}
 				kind, named := h.runner.NamedBy(statelog.Health{}, code)
@@ -212,6 +223,23 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// THE WAY OUT OF A RESTORED LOG THAT EACH NODE KEEPS ITS OWN COPY OF is named where nobody has a snapshot too.
+//
+// Mutation: leave out what a node without peers does.
+func TestARestoredCopyOfOnesOwnNamesTheWayOnWithoutAPeer(t *testing.T) {
+	t.Parallel()
+	for _, each := range []bool{true, false} {
+		fired := statelog.Evaluate(statelog.Reading{Stopped: &statelog.Halt{Cause: statelog.StopDiverged, EachOwn: each,
+			At: statelog.Position{Stream: probeStream, Seq: 3}}})
+		if len(fired) != 1 {
+			t.Fatalf("it raised %+v, want log_stopped alone", fired)
+		}
+		if named := strings.Contains(fired[0].Detail, "If no node has one, run it with `-force`"); named != each {
+			t.Errorf("a copy of one's own %v: the alarm says %q", each, fired[0].Detail)
+		}
 	}
 }
 
@@ -414,17 +442,17 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		passByPeer(t, h)
 		quiet(t, h, "a recreated log whose peer re-anchored")
 		namedByLogStopped(t, h)
-		// AND THE REFUSAL SAYS THE SAME, leading with the peer: asked for a
-		// reanchor, an operator would be refused one. It still IS a recreation,
+		// AND THE REFUSAL SAYS THE SAME, leading with the peer: a reanchor is
+		// refused while that one counts, and says so. It still IS a recreation,
 		// which a node's gate is written by.
 		refusal := h.runner.StreamIdentity()
 		if !errors.Is(refusal, statelog.ErrGenerationPassed) || !errors.Is(refusal, statelog.ErrStreamRecreated) {
 			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
 		}
 		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
-			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "evict it here (`crewlet retention evict") {
+			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "If none comes, ask `crewlet retention reanchor") {
 			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and then "+
-				"how the peer is evicted", said)
+				"whom to ask where none comes", said)
 		}
 		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
 		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {
@@ -589,8 +617,8 @@ func TestEveryStopCauseHasWords(t *testing.T) {
 		halt := statelog.Halt{Cause: cause, At: statelog.Position{Stream: probeStream, Generation: 1, Seq: 7}}
 		fired := statelog.Evaluate(statelog.Reading{Stopped: &halt})
 		where := halt.At.String()
-		if cause == statelog.StopReadBefore {
-			where = halt.At.Stream // its rows read on, so a position would be another by the next beat
+		if cause == statelog.StopReadBefore || cause == statelog.StopUnplaced {
+			where = halt.At.Stream // its rows read on, so a position would be another by the next beat; or nobody knows one
 		}
 		if len(fired) != 1 || !strings.Contains(fired[0].Detail, where) || strings.Contains(fired[0].Detail, "%") {
 			t.Errorf("a halt over %q says %+v", cause, fired)

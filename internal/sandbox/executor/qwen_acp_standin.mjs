@@ -109,8 +109,9 @@
 //                     that stops it, hook-stopped.updates.jsonl), recorded
 //                     it and ended its turn, blockSaysMs after the hook's end
 //                     before saying why, a sub-agent's request starting as
-//                     the hook runs and ending meanwhile, blockName the
-//                     hook's name in place of the one recorded;
+//                     the hook runs and ending meanwhile, blockName and
+//                     blockSource the hook's name and source in place of
+//                     those recorded;
 //                     usageSlowMs, how long context_usage takes to answer;
 //                     noDrain, a brief's turn that asks for no notes;
 //                     noRequest, a prompt's text answered with no request,
@@ -208,7 +209,19 @@ const env = process.env
 const log = (entry) => fs.appendFileSync(env.QWEN_FAKE_LOG, JSON.stringify(entry) + "\n")
 const capture = (file) => fs.readFileSync(file, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l))
 
-log({ argv: process.argv.slice(2), defaults: env.QWEN_CODE_SYSTEM_DEFAULTS_PATH ?? null })
+const settled = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"))
+  } catch {
+    return null
+  }
+}
+
+// Its start: what it was started with, and, of its settings, whether it goes by
+// trust and the directories it then trusts.
+log({ argv: process.argv.slice(2), defaults: env.QWEN_CODE_SYSTEM_DEFAULTS_PATH ?? null,
+  trust: settled(env.QWEN_CODE_SYSTEM_SETTINGS_PATH)?.security?.folderTrust?.enabled ?? null,
+  trusted: settled(env.QWEN_CODE_TRUSTED_FOLDERS_PATH) })
 const start = capture(env.QWEN_FAKE_START)
 
 // replayedHistory is the text of the history a load replays.
@@ -253,6 +266,15 @@ const status = answersTo(start, "qwen/status/workspace/mcp")
 const disconnected = status.find((m) => JSON.stringify(m).includes('"disconnected"'))
 const connected = status.find((m) => JSON.stringify(m).includes('"mcpStatus":"connected"'))
 let statusAsks = 0
+// servers is the state of each server beside the recorded one, by its name: one for
+// each look, the last for every later look (QWEN_FAKE_SERVERS).
+const servers = Object.entries(JSON.parse(env.QWEN_FAKE_SERVERS ?? "{}"))
+const withServers = (m) => {
+  const told = structuredClone(m)
+  const list = (told.result ?? told).servers
+  for (const [name, states] of servers) list.push({ ...list[0], name, mcpStatus: states[Math.min(statusAsks, states.length) - 1] })
+  return told
+}
 
 let nextID = 1000
 const waiting = new Map()
@@ -290,8 +312,12 @@ async function blocked(id, text, fold) {
 
 // blockSay tells of a hook's block as blocked does, its turn left to end.
 async function blockSay(fold) {
-  const named = (u) => !background?.blockName || !u._meta?.hookLifecycle ? u :
-    { ...u, _meta: { hookLifecycle: { ...u._meta.hookLifecycle, name: background.blockName } } }
+  const named = (u) => {
+    const life = u._meta?.hookLifecycle
+    if (!life) return u
+    const { blockName: name = life.name, blockSource: source = life.source } = background ?? {}
+    return { ...u, _meta: { hookLifecycle: { ...life, name, source } } }
+  }
   const [started, ...rest] = (background?.blockHow === "stop" ? hookStop : hookBlock).map(named)
   update(started)
   if (background?.blockSaysMs) update(subagentRequest[0])
@@ -917,7 +943,7 @@ process.stdin.on("data", (chunk) => {
         break
       case "qwen/status/workspace/mcp":
         statusAsks++
-        answer(m.id, env.QWEN_FAKE_NEVER_CONNECT || statusAsks === 1 ? disconnected : connected, sessionOf(start))
+        answer(m.id, withServers(env.QWEN_FAKE_NEVER_CONNECT || statusAsks === 1 ? disconnected : connected), sessionOf(start))
         break
       case "qwen/status/session/context_usage": {
         for (const step of memorySteps("usage")) memoryStep(step)

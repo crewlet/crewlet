@@ -61,10 +61,22 @@ type settledBucket struct {
 	// for as one its maker alone reads ([settledBucket.watch]).
 	timing jsprovision.Timing
 
-	// wholly is the bucket's one log line for the listings that read every
-	// key by itself ([answerUnder]).
-	wholly *sync.Once
+	// said is what the log is told of the bucket once.
+	said *said
+
+	// proof is where its stream ended a moment ago, which every read by key is
+	// held to ([leaderReader.last]), by its leader's word or by what this node
+	// wrote to it ([settledBucket.settle]).
+	//
+	// said and proof are THE BUCKET'S, whichever connection a handle asks
+	// over ([settledBucket.over]): a write over one is read over another.
+	proof *jsapi.Proof
 }
+
+// said is one log line each for a bucket's listings that read every key by
+// itself ([answerUnder]) and its reads that nothing proves
+// ([leaderReader.proven]).
+type said struct{ wholly, unproven sync.Once }
 
 // reply is how long a class's leader reads wait for a reply beyond the read
 // term (internal/jsapi's Leader).
@@ -111,7 +123,7 @@ type keyClass struct {
 // class of a bucket that declares no other, and in one that does a small
 // value no key the store writes reaches (TestFleetContract). It
 // bounds every write ([settledBucket.carriedBack]) and times every read
-// ([leaderReader.leaderFor]), pass and watch ([settledBucket.quiet]). Per
+// ([leaderReader.leaderFor]) and pass ([settledBucket.passQuiet]). Per
 // bucket, never per key name: one name means different things in different
 // buckets.
 type holding struct {
@@ -306,6 +318,7 @@ var (
 		{keys: coord.DocumentFilter(coord.CompanyExportClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.EmailStopClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.RestoreOverClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsStateClass), class: smallValue},
@@ -414,26 +427,17 @@ func nodeStatusKeys() []keyClass {
 	return out
 }
 
-// quiet is how long a pass or a watch over keys may go without a delivery
-// before it is presumed stalled: [passIdle], and the RAW crossing of the
-// largest value a key under keys may hold at the bucket's pace (a delivery
-// carries a value as stored, never base64), behind the protocol line
-// [jsapi.Sending] counts. 185 s for a run's value across a link; 5 s in
-// process and for a class read at the term.
-func (b settledBucket) quiet(keys string) time.Duration {
-	sized := b.holding.most(keys).sized()
-	if sized == 0 {
-		return passIdle
-	}
-	return passIdle + jsapi.Sending(sized+kvHeaderBytes, b.pace)
-}
-
-// quietUnder is [settledBucket.quiet] of a pass over several filters: the
-// widest's, since any of their values may be the one still crossing.
-func (b settledBucket) quietUnder(keys []string) time.Duration {
-	var quiet time.Duration
+// passQuiet is [jsapi.Pass.Quiet] of a pass over keys: the RAW crossing of the
+// largest value under any of them, since that may be the one still on its way and
+// a delivery carries it as it is stored, never base64; in process its crossing
+// between two members ([jsapi.PassQuiet]). 185 s for a run's value across a link,
+// [jsapi.PassIdle] for a class read at the term.
+func (b settledBucket) passQuiet(keys []string) time.Duration {
+	quiet := jsapi.PassIdle
 	for _, k := range keys {
-		quiet = max(quiet, b.quiet(k))
+		if sized := b.holding.most(k).sized(); sized > 0 {
+			quiet = max(quiet, jsapi.PassQuiet(sized+kvHeaderBytes, b.pace))
+		}
 	}
 	return quiet
 }
@@ -518,9 +522,8 @@ func checkReach(config string, r Reach) error {
 // kvHeaderBytes is the most header a write carries beside key and value: a
 // removal's operation, a purge's rollup, a conditional write's revision and a
 // purge marker's age, each at its longest, and a run's standing at its widest
-// ([standingHeader]). The client sets the first four from options this package
-// cannot read back, so every write is counted at the most (342 bytes,
-// milliseconds at the floor). "KV-Operation" and "PURGE" are the client's
+// ([standingHeader]). Every write is counted at the most: 342 bytes are
+// milliseconds at the floor. "KV-Operation" and "PURGE" are the client's
 // words, which it does not export.
 var kvHeaderBytes = func() int {
 	h := nats.Header{
@@ -539,7 +542,7 @@ var kvHeaderBytes = func() int {
 // settled with h is returned as it is, so wrapping twice never doubles a
 // retry.
 func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, clustered bool,
-	h holding) jetstream.KeyValue {
+	h holding) settledBucket {
 
 	// Every bucket declares its classes where it is opened, once; one that
 	// does not, or a second declaration the handle would silently ignore, is
@@ -551,13 +554,30 @@ func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, cluster
 		if !b.holding.same(h) {
 			panic(fmt.Sprintf("coord/kv: %s is settled again with a holding other than its own", kv.Bucket()))
 		}
-		return kv
+		return b
 	}
 	timing := jsprovision.Clustered(clustered).Timing()
 	if reach == AcrossLink {
 		timing = jsapi.Across(timing)
 	}
-	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h, timing: timing, wholly: new(sync.Once)}
+	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h, timing: timing,
+		said: new(said), proof: new(jsapi.Proof)}
+}
+
+// of is the bucket whose stream facts were read of, so that what is written to it is held against no
+// other stream of its name ([jsapi.ProofOf]).
+func (b settledBucket) of(facts bucketFacts) settledBucket {
+	if facts.proof != nil {
+		b.proof = facts.proof
+	}
+	return b
+}
+
+// over is the bucket through kv, a handle that js, another connection of this
+// node's, opened on it.
+func (b settledBucket) over(js jetstream.JetStream, kv jetstream.KeyValue) settledBucket {
+	b.KeyValue, b.js = kv, js
+	return b
 }
 
 // budget is the budget of a write of key and size bytes, a header's counted
@@ -609,9 +629,9 @@ func (b settledBucket) Put(ctx context.Context, key string, value []byte) (uint6
 	if err := b.carriedBack(key, len(value)); err != nil {
 		return 0, err
 	}
-	send, done := b.budget(key, len(value)).Whole(ctx)
-	defer done()
-	return b.KeyValue.Put(send, key, value)
+	return b.settle(ctx, "put", key, len(value), func(ctx context.Context) (uint64, error) {
+		return b.KeyValue.Put(ctx, key, value)
+	})
 }
 
 // PutString is [settledBucket.Put] of a string, never the client's own,
@@ -667,8 +687,7 @@ func (b settledBucket) write(ctx context.Context, key string, value []byte, expe
 	if err != nil {
 		return 0, err
 	}
-	var rev uint64
-	err = b.settle(ctx, "update", key, size, func(ctx context.Context) error {
+	return b.settle(ctx, "update", key, size, func(ctx context.Context) (uint64, error) {
 		// A HEADER OF ITS OWN each attempt: the publish stamps its
 		// expectation into the header it is handed.
 		sent := nats.Header{}
@@ -677,12 +696,10 @@ func (b settledBucket) write(ctx context.Context, key string, value []byte, expe
 		}
 		ack, sendErr := b.js.PublishMsg(ctx, &nats.Msg{Subject: subject, Header: sent, Data: value}, expect)
 		if sendErr != nil {
-			return revisionMismatch(sendErr)
+			return 0, revisionMismatch(sendErr)
 		}
-		rev = ack.Sequence
-		return nil
+		return ack.Sequence, nil
 	})
-	return rev, err
 }
 
 // revisionMismatch marks a leader's "wrong last sequence" refusal, decided or
@@ -697,38 +714,102 @@ func revisionMismatch(err error) error {
 	return err
 }
 
-// Delete leaves a delete marker; one conditioned on a revision is SETTLED.
+// atRevision is [jetstream.LastRevision] that a [settledBucket] can read back.
+type atRevision struct {
+	jetstream.KVDeleteOpt
+	revision uint64
+}
+
+// lastRevision conditions a removal on the key being at revision still.
+func lastRevision(revision uint64) jetstream.KVDeleteOpt {
+	return atRevision{KVDeleteOpt: jetstream.LastRevision(revision), revision: revision}
+}
+
+// Delete leaves a delete marker; one conditioned on a revision ([lastRevision])
+// is SETTLED.
 func (b settledBucket) Delete(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
-	return b.settle(ctx, "delete", key, 0, func(ctx context.Context) error {
-		return b.KeyValue.Delete(ctx, key, opts...)
-	})
+	return b.mark(ctx, "delete", key, opts, nats.Header{server.KVOperation: {kvOperationDelete}})
 }
 
 // Purge leaves a purge marker and drops the key's history; one conditioned on
-// a revision is SETTLED.
+// a revision ([lastRevision]) is SETTLED.
 func (b settledBucket) Purge(ctx context.Context, key string, opts ...jetstream.KVDeleteOpt) error {
-	return b.settle(ctx, "purge", key, 0, func(ctx context.Context) error {
-		return b.KeyValue.Purge(ctx, key, opts...)
+	return b.mark(ctx, "purge", key, opts, nats.Header{
+		server.KVOperation:  {string(server.KVOperationValuePurge)},
+		jetstream.MsgRollup: {jetstream.MsgRollupSubject},
 	})
 }
 
-// settle runs one write of key and size bytes (none for a removal) until the
-// stream leader DECIDES it, every attempt within the one whole bound
-// [settledBucket.budget] fixed at the start. A write naming no revision is
-// never answered in flight, so it runs once. op and key name an undecided
-// write in its error.
-func (b settledBucket) settle(ctx context.Context, op, key string, size int,
-	write func(context.Context) error) error {
+// mark leaves a marker with header on key, published as the client's own
+// removals are (nats.go jetstream/kv.go Delete). Those keep the revision it is
+// stored at to themselves, and a read after it is held to that revision
+// ([settledBucket.settle]). opts are [lastRevision] or none.
+func (b settledBucket) mark(ctx context.Context, op, key string, opts []jetstream.KVDeleteOpt, header nats.Header) error {
+	var after uint64
+	for _, opt := range opts {
+		at, ok := opt.(atRevision)
+		if !ok {
+			return fmt.Errorf("coord/kv: %s %q in %s: it takes lastRevision and no other option", op, key, b.Bucket())
+		}
+		after = at.revision
+	}
+	if !validKey(key) {
+		return fmt.Errorf("coord/kv: %s %q in %s: %w", op, key, b.Bucket(), jetstream.ErrInvalidKey)
+	}
+	subject, err := putSubject(b, key)
+	if err != nil {
+		return err
+	}
+	_, err = b.settle(ctx, op, key, 0, func(ctx context.Context) (uint64, error) {
+		// A HEADER OF ITS OWN each attempt, as in [settledBucket.update].
+		msg := &nats.Msg{Subject: subject, Header: maps.Clone(header)}
+		var still []jetstream.PublishOpt
+		if after != 0 {
+			still = append(still, jetstream.WithExpectLastSequencePerSubject(after))
+		}
+		ack, sendErr := b.js.PublishMsg(ctx, msg, still...)
+		if sendErr != nil {
+			return 0, revisionMismatch(sendErr)
+		}
+		return ack.Sequence, nil
+	})
+	return err
+}
 
+// settle runs EVERY write of a bucket's: of key and size bytes (none for a
+// removal), until the stream leader DECIDES it, every attempt within the one
+// whole bound [settledBucket.budget] fixed at the start, and answers the
+// revision it is stored at. A write naming no revision is never answered in
+// flight, so it runs once. op and key name an undecided write in its error.
+//
+// THE BUCKET'S PROOF IS TOLD, so that no read of this node's takes the key from
+// before it: a write stored is held against each for a moment. One refused was
+// overtaken by another's, and one with no answer may be stored at a revision
+// nobody knows, so either ends what the reads go by.
+func (b settledBucket) settle(ctx context.Context, op, key string, size int,
+	write func(context.Context) (uint64, error)) (uint64, error) {
+
+	var (
+		revision uint64
+		began    time.Time
+	)
 	sends := b.budget(key, size)
 	err := jsinflight.Decide(ctx, sends, func(ctx context.Context) error {
 		send, done := sends.Whole(ctx)
 		defer done()
-		return write(send)
+		began = time.Now()
+		var sendErr error
+		revision, sendErr = write(send)
+		return sendErr
 	})
-	var undecided *jsinflight.Undecided
-	if errors.As(err, &undecided) {
-		return fmt.Errorf("coord/kv: %s %s in %s: %w", op, key, b.Bucket(), err)
+	if err != nil {
+		b.proof.End()
+		var undecided *jsinflight.Undecided
+		if errors.As(err, &undecided) {
+			err = fmt.Errorf("coord/kv: %s %s in %s: %w", op, key, b.Bucket(), err)
+		}
+		return 0, err
 	}
-	return err
+	b.proof.Wrote(revision, began)
+	return revision, nil
 }

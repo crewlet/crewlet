@@ -72,7 +72,7 @@ Objects go into a JetStream **object store** bucket, `crewlet_files`, on the bro
 - **A listing is given the time its start takes.** Before the broker hands over the first entry it reads each block of the bucket holding a file's newest entry, about the whole bucket, from disk (it lets go of what it read two minutes later). So a listing gets five seconds plus a tenth of a second per MiB the bucket holds to start, about a minute for 580 MB, rather than the NATS client's five seconds, which a 580 MB bucket outgrew at 13.6 seconds on a nearly full disk, failing the hourly collection. A listing never started fails once that time has passed, saying how long it waited, and the collection is retried ten minutes later. On a single data node the broker holds the bucket's uploads and downloads while it reads, so they wait too.
 - **A delete marker another client left is no object.** The engine deletes by purging, but `nats object rm` or any other client of the format leaves a marker under the name. The engine reads the name as holding nothing, and the collector lists and clears it like any other object no row names.
 - **Quorum is the broker's.** Every message of an object is a replicated stream append needing a majority of the stream's replicas, as a tracker write does: a three-member fleet keeps writing files with one member down; a two-member fleet at two replicas cannot write with either down. Objects are read from the stream's **leader**, so a file uploaded on one node is readable on the next the moment its upload answered. Files change nothing about what a fleet of a given size survives (see [Scaling Out](scaling.md)).
-- **A backup carries it as a stream.** The backup's stream snapshot includes `OBJ_crewlet_files`, snapshotted after every other stream so it holds every object a record of those snapshots names; no object is copied on its own, and a restore brings the bucket back with every other stream.
+- **A backup carries it as a stream.** The backup's stream snapshot includes `OBJ_crewlet_files`, snapshotted after every log so it holds every object a record of theirs names; no object is copied on its own, and a restore brings the bucket back with every other stream.
 
 The cost: **every member holding a copy holds every object**, since the bucket is one stream on one replica set. For the three or five data nodes a fleet runs that is what any placement would do. A company whose files outgrow one member's disk, or that would rather keep them in storage it already runs, takes the S3 backend.
 
@@ -173,9 +173,9 @@ All nodes keep the files in one store, and **the fleet's record says which**: a 
 
 To renew credentials that the whole fleet was told, [store the new ones](../reference/cli.md#crewlet-secrets-set) under the same names. Each node looks once a minute, and goes on with the old ones until the bucket has opened with the new.
 
-**A running node follows the record.** While it can't open a store that files go into, its uploads fail, it serves what the others have, and its log holds `object_store_unopened`, saying why.
+**A running node follows the record**, also back to an older one when the broker is put back from an older copy of its store. While it can't open a store that files go into, its uploads fail, it serves what the others have, and its log holds `object_store_unopened`, saying why.
 
-**After each file that it puts, it asks whether the record still stands**, by one small write to the coordination store (`object_backends_stand`). So an upload into a store that the fleet has let go of meanwhile is refused (`503`), to be sent again, and never kept where nobody looks. Measured on three broker members in one process: 0.2 to 0.4 ms at the median, and up to 0.67 s with 32 at once.
+**After each file that it puts, it reads the record and asks whether that stands**, by one small write to the coordination store (`object_backends_stand`). So an upload into a store that the fleet has let go of meanwhile is refused (`503`), to be sent again, and never kept where nobody looks. The write takes, measured on three broker members in one process, 0.2 to 0.4 ms at the median, and up to 0.67 s with 32 at once.
 
 ### Moving the files to a bucket
 
@@ -524,7 +524,9 @@ dashboard draws the same under **Settings › File storage**.
     Storage has none) gets one deletion per object, up to 16 out, a quarter of
     the prefix's writes only if a deletion averages under 18 ms.
   - **`nats`**: a question by name is a read from the bucket stream's leader,
-    a deletion three requests to it, two of them replicated writes. The
+    a small one to any member and, at most each half second, one for
+    [where the stream ends](coordination.md#every-read-is-the-leaders); a
+    deletion is three requests to the leader, two of them replicated writes. The
     benchmark answered 15,000–19,000 questions a second with 32 out on a
     member's own client against 4,800–8,600 one at a time, and 5,600–23,400
     against 2,100–2,800 from a follower at three replicas: about two minutes

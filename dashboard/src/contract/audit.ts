@@ -3,9 +3,10 @@
  * that keep no record of their own — every operator tool call that is not a
  * proven read, every `POST /backup`, every repair asked of the damaged
  * repository copies (the Advisor's own among them), every node told to restart, to
- * drain or to start, every gesture on a model or an MCP server, every watch, take and
- * hand-back of an agent's browser, and every trust and revoke of a repository's
- * harness config for a seat. The Audit log's fifth source.
+ * drain or to start, every other key that somebody asked to encrypt under or that came into
+ * use, every gesture on a model or an MCP server, every watch, take and hand-back of an
+ * agent's browser, and every trust and revoke of a repository's harness config for a seat.
+ * The Audit log's fifth source.
  *
  * EXACTLY WHAT `internal/events/types` PUBLISHES — held there by
  * `TestTheAuditLogReadsEveryRuntimeAuditType`.
@@ -24,6 +25,7 @@ export const RUNTIME_AUDIT_TYPES = [
   "node_ordered",
   "fleet_settings_changed",
   "object_store_given_up",
+  "fleet_key_acted",
   "model_acted",
   "mcp_server_acted",
   "assistant_conversation_read",

@@ -87,6 +87,9 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	// replicated file whole, and this writes a checkpoint in it.
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
+	if err = running.unheld(); err != nil {
+		return Reanchored{}, err
+	}
 
 	wasRunning := s.haltApplier(name)
 	completed := false
@@ -158,6 +161,11 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	if err != nil {
 		return done, err
 	}
+	defer func() {
+		if err == nil {
+			done.StillEvicted = s.stillEvicted(ctx)
+		}
+	}()
 	if done.Case == statelog.ReanchorServed {
 		// NOTHING MOVED, so its applier goes on as it stood, and it serves from here on.
 		if err = s.takesReadBack(ctx, running, done.ReadBefore); err != nil {
@@ -307,10 +315,6 @@ func (e *Engine) reanchorInputs(ctx context.Context, running *runningLog) (state
 // ([Engine.ReanchorStatusWithin]).
 var errTimeUp = errors.New("engine: the time was up before the log was read")
 
-// errRemovedUnstated is a trim's row that can be read and doesn't say what the trim removed of the live log
-// ([statelog.Removed.Unstated]). The next trim writes one that does.
-var errRemovedUnstated = errors.New("engine: the trim's row doesn't say what it removed of this log")
-
 // walkUntil runs walk, whose time goes with a log's length, until by, zero for as long as it
 // takes: [errTimeUp] where that was too short.
 func walkUntil(ctx context.Context, by time.Time, walk func(context.Context) error) error {
@@ -400,10 +404,9 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		which, _, _ := in.Case()
 		switch {
 		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
-			name := running.domain.Name()
-			gone, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
-			if floorErr == nil && gone.Unstated {
-				floorErr = errRemovedUnstated
+			gone, floorErr := s.removedOf(running.domain)(ctx, stats.CreatedAt, stats.LastSeq)
+			if floorErr == nil && !gone.Told() {
+				floorErr = statelog.ErrRemovedUnstated
 			}
 			if stats.FirstSeq > 1 {
 				in.LacksUnread = floorErr
@@ -420,7 +423,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 					"from there", stream)
 			}
 			in.Start, in.LacksSince = from.start, checkpoint.NewestAt
-			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks, fromErr, from.removedAt
+			in.Lacks, in.LacksUnread, in.RemovedAt = from.lacks && fromErr == nil, fromErr, from.removedAt
 		}
 		return in, nil
 	}
@@ -444,11 +447,6 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	floors := readFloorsOf(ctx, c.log.fleet, registeredNames())
 	floor, published, floorErr := floors.row(domain)
 	in.FloorUnread = floorErr
-	for _, d := range registeredDomains() { // a node's start reads every one of them
-		if _, _, unread := floors.row(d.Name()); errors.Is(unread, coord.ErrFloorUnreadable) {
-			in.Damaged = append(in.Damaged, d.Stream().Name)
-		}
-	}
 	if floorErr == nil && published {
 		in.Trim = trimOf(floor, stats, self)
 	}
@@ -707,21 +705,25 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which of the other nodes run couldn't be read, and where one "+
 			"serves %s no generation is opened", stream)
 	}
+	others, out, err := c.log.othersOn(ctx, running, register, self, runs)
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
+			"read, and a reanchor would give it up without naming them", stream)
+	}
+	in.OwnEvicted = out[self]
 	// WHO SERVES IT NOW no row says that can't be read now.
-	if err = in.Weigh(ctx, running.log, standingPeers(register.read, domain, self, in.StreamCreatedAt, runs, evicted), openers,
+	if err = in.Weigh(ctx, running.log, standingPeers(register.read, domain, self, in.StreamCreatedAt, runs, evicted, out), openers,
 		evicted); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the other nodes follow %s couldn't be read, "+
 			"and only one that does has a snapshot to give", stream)
 	}
-	others, err := c.log.othersOn(ctx, running, register, self, runs)
-	if err == nil {
-		err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
-			statelog.LogPlaces{Log: running.log, Trim: trim}, &in, others,
-			facts.Gone)
-	}
-	if err != nil {
+	if err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
+		statelog.LogPlaces{Log: running.log, Trim: trim, Wrote: stamps}, &in, others, facts.Gone); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
 			"read, and a reanchor would give it up without naming them", stream)
+	}
+	if in.Readmits, err = c.log.readmits(ctx, running, in.Others, register); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether this node is evicted from %s couldn't be read", stream)
 	}
 	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
 		running.standing(), in.Generation); err != nil {
@@ -745,32 +747,32 @@ func ownRow(ctx context.Context, fleet coord.PositionRegister, rows []coord.Node
 	return coord.NodePositions{}, nil
 }
 
-// standingPeers is where the register has every peer of self's in domain that counts, and which of them run ([stateLog.runNow]).
+// standingPeers is where the register has every peer of self's in domain that counts, which of them run ([stateLog.runNow]), and which
+// stand evicted: NOT EVERY SUCH ONE IS gone, since one that read on after its eviction counts.
 func standingPeers(rows []coord.NodePositions, domain, self string, created time.Time,
-	runs func(coord.NodePositions) bool, evicted map[string]bool) (peers []statelog.PeerStanding) {
+	runs func(coord.NodePositions) bool, gone, evicted map[string]bool) (peers []statelog.PeerStanding) {
 
 	for _, row := range rows {
 		at, holds := row.Domains[domain]
-		if !holds || row.NodeID == self || evicted[row.NodeID] {
+		if !holds || row.NodeID == self || gone[row.NodeID] {
 			continue
 		}
 		at = at.Judged()
 		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created), Created: created,
 			Runs: runs(row), Asks: at.Asks != nil && *at.Asks, AsksNothing: at.Asks != nil && !*at.Asks,
-			Diverged: at.LogDiverged, Stood: at.Stood,
+			Diverged: at.LogDiverged, Stood: at.Stood, Evicted: evicted[row.NodeID],
 			GivenUp: statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}})
 	}
 	return peers
 }
 
-// othersOn is the row of every node but self on running's log, one that stands evicted included. ONE THAT CAN'T BE READ IS THERE BY
-// ITS NAME ALONE, though its node last said where it stood: it may have read more since, and nobody can tell what.
+// othersOn is the row of every node but self on running's log, and which of them and self stand evicted. ONE THAT CAN'T BE
+// READ IS THERE BY ITS NAME ALONE, though its node last said where it stood: it may have read more since, and nobody can tell what.
 func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register registerRows, self string,
-	runs func(coord.NodePositions) bool) ([]statelog.RegisterRow, error) {
+	runs func(coord.NodePositions) bool) (out []statelog.RegisterRow, evicted map[string]bool, err error) {
 
-	var out []statelog.RegisterRow
 	unread := register.hidden(self)
-	nodes := slices.Clone(unread)
+	nodes := append(slices.Clone(unread), self)
 	for _, row := range register.read {
 		at, holds := row.Domains[running.domain.Name()]
 		if !holds || row.NodeID == self {
@@ -785,15 +787,52 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 	for _, node := range unread {
 		out = append(out, statelog.RegisterRow{Node: node, Unread: true})
 	}
-	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), nodes)
+	evicted, err = s.evictedOn(ctx, running.domain, running.spec, running.standing(), nodes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i := range out {
 		out[i].Evicted = evicted[out[i].Node]
 	}
 	slices.SortFunc(out, func(a, b statelog.RegisterRow) int { return strings.Compare(a.Node, b.Node) })
-	return out, nil
+	return out, evicted, nil
+}
+
+// readmits is [statelog.ReanchorInputs.Readmits]: how the readmission of each of others that is evicted from running's log is
+// judged, and this node's, over one reading. ONE THAT CAN'T BE JUDGED ISN'T IN IT, and the command says why.
+func (s *stateLog) readmits(ctx context.Context, running *runningLog, others []statelog.RegisterRow,
+	register registerRows) (map[string]error, error) {
+
+	out, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), []string{s.nodeID})
+	if err != nil {
+		return nil, err
+	}
+	var nodes []string
+	if out[s.nodeID] {
+		nodes = append(nodes, s.nodeID)
+	}
+	for _, row := range others {
+		if row.Evicted {
+			nodes = append(nodes, row.Node)
+		}
+	}
+	return s.readmitsOf(ctx, nodes, register.read, register.unread), nil
+}
+
+// readmitsOf judges the readmission of each of nodes by the rows of the register, as the gate does ([permitsReadmission]).
+func (s *stateLog) readmitsOf(ctx context.Context, nodes []string, rows []coord.NodePositions, unread []string) map[string]error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	bounds, failed := s.readmissionBounds(ctx, s.readFloors(ctx), rows, unread)
+	judged := make(map[string]error, len(nodes))
+	for _, node := range nodes {
+		_, err := permitsReadmission(node, rows, unread, bounds, failed, false)
+		if _, unjudged := errors.AsType[*ReadmissionUnjudged](err); !unjudged {
+			judged[node] = err
+		}
+	}
+	return judged
 }
 
 // runNow is which of the nodes that the register has a row of run as this is asked ([runsNow]).
@@ -1185,6 +1224,10 @@ type ReanchorView struct {
 	// up, or on a log whose domain names nothing.
 	GivesBack string
 
+	// Evicted says of a node that stands evicted that its rows go on only once it's readmitted, and where that counts, so that
+	// nobody evicts another one first ([statelog.ReanchorInputs.OutFirst]). Empty for any other, or where the answer says how.
+	Evicted string
+
 	// OwnSnapshot is this node's newest snapshot, where that reads this log further than the rows and the
 	// log do, nil otherwise: it can go back to that first ([Engine.AdoptOwnSnapshot]), or Refused says why not.
 	OwnSnapshot *OwnSnapshot
@@ -1226,6 +1269,7 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	if left == countedNone {
 		view.Uncounted = fmt.Sprintf("the time was up before %s was read, so what a reanchor would do isn't known. "+
 			"`crewlet retention reanchor -stream %s` reads all of it before it asks for a confirmation", stream, stream)
+		view.sayFirst(in)
 		return view, nil
 	}
 	if in.ClaimsIdentity { // BEFORE ANY REFUSAL IS WORDED, as for the verb: one says what isn't known of the other logs
@@ -1272,7 +1316,20 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	}
 	back, _ := running.domain.(givesBack)
 	view.sayWhatElseGoes(in, running.runner.LeavesOut(), back)
+	view.sayFirst(in)
 	return view, nil
+}
+
+// sayFirst sets [ReanchorView.Evicted], which an operator needs before doing what the rest of the view says, once that is there: BY
+// WHAT IS SHOWN OF IT, which is one refusal alone where there is one.
+func (v *ReanchorView) sayFirst(in statelog.ReanchorInputs) {
+	shown := []string{v.Discarding, v.Lacking, v.ReadElsewhere}
+	if v.Case == "" {
+		shown = []string{v.Refusal}
+	} else if v.Splitting != "" {
+		shown = []string{v.Splitting}
+	}
+	v.Evicted = in.OutFirst(shown...)
 }
 
 // givesBack is a domain some of whose records take something away from somebody, so that giving one up

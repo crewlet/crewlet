@@ -13,11 +13,13 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/executorread"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -345,5 +347,29 @@ func TestAReadItsCallerLeftNamesTheRowItWasReading(t *testing.T) {
 					page)
 			}
 		})
+	}
+}
+
+// A SESSION IS READ BY WHAT ITS CONVERSATION DECIDES, as the turn's row names it: the brief
+// of a run that decides a command for a server reads without the command, and words fenced
+// alike in any other session's read as they stand.
+//
+// Mutation: read a session without saying which conversation it is of.
+func TestASessionIsReadByWhatItsConversationDecides(t *testing.T) {
+	t.Parallel()
+	store, _ := sessionStore(t)
+	brief := "Decide it.\n\n" + provenance.ServerCommand("sre").Fence(provenance.NewBoundary(), "mysql -popen-sesame-7")
+	row := sealedSession(t, store, "ana", gzipText(t, openCodeExport(brief)))
+	for conversation, shown := range map[string]bool{row.ConversationKey: true,
+		delegated.KindSSHOperate.Conversation("req-1"): false} {
+		row.ConversationKey = conversation
+		page, err := read(t, &stubRows{rows: []executordomain.Session{row}}, store, row.Turn)
+		if err != nil || len(page.Transcript.Entries) != 1 {
+			t.Fatalf("the session of %s reads %+v, %v", conversation, page.Transcript.Entries, err)
+		}
+		if got := page.Transcript.Entries[0].Text; strings.Contains(got, "open-sesame-7") != shown ||
+			!strings.Contains(got, "Decide it.") {
+			t.Errorf("the session of %s reads\n%s\nwant the command shown: %v", conversation, got, shown)
+		}
 	}
 }

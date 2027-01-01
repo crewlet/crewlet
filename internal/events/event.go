@@ -260,7 +260,7 @@ type (
 
 	// Actorer names the actor outright, overriding the chain — for events
 	// whose actor is neither the role nor the publisher, such as an
-	// inbound notification's human sender.
+	// inbound notification's sender.
 	Actorer interface{ Actor() string }
 
 	// Roler contributes the payload's role, the chain's first link.

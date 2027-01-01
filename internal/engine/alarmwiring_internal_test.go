@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -169,7 +170,7 @@ func TestABlockedTrimIsNamedOnARunningNodeOnlyPastTheWindow(t *testing.T) {
 			aged.Terms[i].Seq = at.Last + 1
 		}
 	}
-	if err := r.fleet.PutFloor(ctx, aged); err != nil {
+	if err := coordtest.SetFloor(ctx, r.fleet, aged); err != nil {
 		t.Fatalf("publish the aged floor: %v", err)
 	}
 	r.beat(ctx)
@@ -200,7 +201,7 @@ func TestABlockedTrimIsNamedOnARunningNodeOnlyPastTheWindow(t *testing.T) {
 	// A FLOOR FROM ANOTHER GENERATION IS NOT THIS LOG'S: its terms and its
 	// clock describe a sequence space this log does not have.
 	aged.Generation++
-	if err := r.fleet.PutFloor(ctx, aged); err != nil {
+	if err := coordtest.SetFloor(ctx, r.fleet, aged); err != nil {
 		t.Fatalf("publish the other generation's floor: %v", err)
 	}
 	r.beat(ctx)
@@ -397,7 +398,7 @@ func TestTheFloorUnknownAlarmFiresOnARunningNode(t *testing.T) {
 	generation := r.state.Domain(name).runner.Committed().Generation
 	ahead := coord.TrimFloor{Domain: name, Generation: generation + 1,
 		RemovedFrom: r.state.Domain(name).runner.StreamCreatedAt(), At: time.Now().UTC(), By: "node-b"}
-	if err := r.fleet.PutFloor(ctx, ahead); err != nil {
+	if err := coordtest.SetFloor(ctx, r.fleet, ahead); err != nil {
 		t.Fatalf("publish a floor ahead of this node: %v", err)
 	}
 
@@ -437,7 +438,7 @@ func TestTheFloorUnknownAlarmFiresOnARunningNode(t *testing.T) {
 	// THE FLEET PUBLISHES AT THIS NODE'S GENERATION AGAIN, and the next beat
 	// clears it.
 	ahead.Generation = generation
-	if err := r.fleet.PutFloor(ctx, ahead); err != nil {
+	if err := coordtest.SetFloor(ctx, r.fleet, ahead); err != nil {
 		t.Fatalf("publish the floor at this node's generation: %v", err)
 	}
 	r.now = func() time.Time { return t0.Add(statelog.FloorCacheStale + 2*statelog.AlarmInterval) }
@@ -554,7 +555,7 @@ func TestATrimWithAnUnreadAgeIsJudgedByTheLogsFirstRecord(t *testing.T) {
 		t.Fatalf("write a record to the identity log: %v", err)
 	}
 	name := iamdomain.Domain{}.Name()
-	if err := r.fleet.PutFloor(ctx, coord.TrimFloor{
+	if err := coordtest.SetFloor(ctx, r.fleet, coord.TrimFloor{
 		Domain: name, Generation: r.state.Domain(name).runner.Committed().Generation, Floor: 1,
 		BlockedBy: string(statelog.TermAgeFloor), BlockedSince: time.Now().UTC().Add(-60 * 24 * time.Hour),
 		Terms:       []coord.TrimTerm{{Name: string(statelog.TermAgeFloor), Detail: "the leader did not answer"}},

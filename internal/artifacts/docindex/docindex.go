@@ -35,6 +35,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -321,7 +322,7 @@ func tabFile(src artifacts.FileSource, p string) *Finding {
 
 // IndexForm is every key `doc.json` may carry and the type of each, derived
 // from [Index] ([jsonform.Of]).
-var IndexForm = jsonform.Of[Index]()
+var IndexForm = sync.OnceValue(jsonform.Of[Index])
 
 // ParseIndex reads `doc.json` as a publish holds it, answering every problem
 // with it. A nil index is one that could not be read at all.
@@ -335,7 +336,7 @@ func parseIndex(raw []byte, decode jsonform.Reader) (*Index, []Finding) {
 	}
 	var idx Index
 	// EVERY STRUCTURAL FAULT AT ONCE ([jsonform.Decode]).
-	d := decode(raw, IndexForm, jsonform.Subject{File: IndexPath, Format: "the doc index"}, &idx)
+	d := decode(raw, IndexForm(), jsonform.Subject{File: IndexPath, Format: "the doc index"}, &idx)
 	for _, f := range d.Faults {
 		found = append(found, Finding{Path: IndexPath, Rule: RuleIndex, Message: f.Message})
 	}

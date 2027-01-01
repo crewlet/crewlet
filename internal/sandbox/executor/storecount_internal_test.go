@@ -144,15 +144,24 @@ func TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
 		runner *Runner
 		ask    func(context.Context, sandbox.Sandbox, sandbox.PointAsk, time.Duration) (sandbox.BoxPoint, error)
 	}{
-		"claude": {NewClaudeCode(), claudePointWithin},
-		"codex":  {NewCodex(), codexPointWithin},
+		"claude": {NewClaudeCode(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
+			wait time.Duration) (sandbox.BoxPoint, error) {
+			return claudePointWithin(ctx, box, ask, nil, wait)
+		}},
+		"codex": {NewCodex(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
+			wait time.Duration) (sandbox.BoxPoint, error) {
+			return codexPointWithin(ctx, box, ask, nil, wait)
+		}},
 		"copilot": {NewCopilot(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
 			wait time.Duration) (sandbox.BoxPoint, error) {
 			// AN HOUR FOR ITS ANSWER, so its own wait never ends it first and
 			// only the bound in the box is left to.
 			return copilotPointWithin(ctx, box, ask, wait, time.Hour)
 		}},
-		"qwen": {NewQwenCode(), qwenPointWithin},
+		"qwen": {NewQwenCode(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
+			wait time.Duration) (sandbox.BoxPoint, error) {
+			return qwenPointWithin(ctx, box, ask, nil, wait)
+		}},
 		"opencode": {NewOpenCode(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
 			wait time.Duration) (sandbox.BoxPoint, error) {
 			ask.Model = "stub/m" // a model of no provider is no question to the box

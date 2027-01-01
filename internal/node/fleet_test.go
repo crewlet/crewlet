@@ -59,7 +59,11 @@ type substrate struct {
 	build func(t *testing.T) (mkQueue func(t *testing.T) queue.EventQueue, backend coord.Backend)
 }
 
-func substrates() []substrate {
+func substrates() []substrate { return substratesLeasing(fleetTTL) }
+
+// substratesLeasing is the substrates for a case whose leases last ttl: a store forgets
+// a lease that long after its last renewal, whatever the node that holds it asked for.
+func substratesLeasing(ttl time.Duration) []substrate {
 	return []substrate{
 		{
 			name: "twin",
@@ -101,7 +105,7 @@ func substrates() []substrate {
 				// provisions a single node (clusteredStream is false there).
 				// The cluster substrate below is the one that says Clustered.
 				backend, err := coordkv.Open(t.Context(), admin.JetStream(), admin.JetStream(),
-					coordkv.Config{TTL: fleetTTL, Reach: coordkv.InProcess})
+					coordkv.Config{TTL: ttl, Reach: coordkv.InProcess})
 				if err != nil {
 					t.Fatalf("coord kv: %v", err)
 				}
@@ -140,7 +144,7 @@ func substrates() []substrate {
 				// without it the buckets are provisioned on the SOLO budget
 				// against a three-member metadata group.
 				backend, err := coordkv.Open(t.Context(), admin.JetStream(), admin.JetStream(), coordkv.Config{
-					TTL: fleetTTL, Replicas: len(c.Servers), Clustered: true, Reach: coordkv.InProcess,
+					TTL: ttl, Replicas: len(c.Servers), Clustered: true, Reach: coordkv.InProcess,
 				})
 				if err != nil {
 					t.Fatalf("coord kv: %v", err)
@@ -289,14 +293,13 @@ func (f *fleet) start(id string) *node.Node {
 
 // ensureMailboxes creates every seat's subscription with nothing attached.
 //
-// This is what makes an unclaimed seat's mail survivable at all, and it is
-// deliberately explicit in the suite: a test that let attachment create the
-// subscription would never exercise the case the property is about.
+// Deliberately explicit in the suite: a test that let attachment create the
+// subscription would never exercise a mailbox that nobody has attached to.
 //
 // It used to say the engine did this behind a singleton duty. Nothing did —
 // EnsureSubscription had no caller anywhere outside this file — and the suite
-// doing it by hand is exactly why nobody noticed. [node.Node.Start] does it
-// now, for every seat in the company, which is what
+// doing it by hand is exactly why nobody noticed. [node.Node.EnsureMailboxes]
+// does it now, for every seat in the company, which is what
 // an_unplaceable_seat_still_retains_its_mail below certifies.
 func (f *fleet) ensureMailboxes() {
 	f.t.Helper()
@@ -423,13 +426,10 @@ func TestFleet(t *testing.T) {
 
 			// A SEAT NOBODY CAN CLAIM STILL KEEPS ITS MAIL.
 			//
-			// A durable subscription IS the mailbox: a topic no subscription
-			// covers DROPS the event silently, so a seat's mail existed only once
-			// some node attached a consumer. A pinned seat (to a node that is
-			// down, or a label nobody has) makes that permanent, and boots and
-			// rollouts lose the same way. The sweep reports it unplaceable; it
-			// must also keep the work. The harness does NOT pre-create mailboxes:
-			// the node's own start has to.
+			// A pinned seat (to a node that is down, or a label nobody has) is
+			// attached by nobody for good. The sweep reports it unplaceable; its
+			// mailbox must also keep the work, with a reader that any node made:
+			// the harness does NOT pre-create mailboxes.
 			t.Run("an_unplaceable_seat_still_retains_its_mail", func(t *testing.T) {
 				t.Parallel()
 				f := newFleet(t, sub, "ceo", "ghost")
@@ -442,6 +442,11 @@ func TestFleet(t *testing.T) {
 				if held := a.Attached(); held[0] != "ceo" {
 					t.Fatalf("attached %v, want only the placeable seat", held)
 				}
+				broker := f.mkQueue(t)
+				eventually(t, "the unplaceable seat's mailbox", func() bool {
+					there, err := holdsMailbox(t.Context(), broker, inbox("ghost"), inboxGroup("ghost"))
+					return err == nil && there
+				})
 
 				f.send("ghost", "w1", "w2")
 
@@ -458,6 +463,24 @@ func TestFleet(t *testing.T) {
 				eventually(t, "the retained mail to be delivered", func() bool {
 					return len(f.workSeen("ghost")) == 2
 				})
+			})
+
+			// NOTHING THAT SENDS A WAKE ASKS FOR THE SEAT'S MAILBOX: one sent before any
+			// node has made it is worked once, by whoever comes, ahead of what came after.
+			//
+			// Mutation: let go of a letter whose topic has no group, and it is never worked.
+			t.Run("a_wake_sent_before_the_mailbox_is_worked_once", func(t *testing.T) {
+				t.Parallel()
+				f := newFleet(t, sub, "ceo")
+				f.send("ceo", "early")
+				f.start("node-a")
+				f.send("ceo", "late")
+				eventually(t, "the later wake to be worked", func() bool {
+					return slices.Contains(f.workSeen("ceo"), "late")
+				})
+				if got, want := f.workSeen("ceo"), []string{"early", "late"}; !slices.Equal(got, want) {
+					t.Fatalf("the seat worked %v, want %v", got, want)
+				}
 			})
 
 			t.Run("a_trigger_reaches_only_the_owner", func(t *testing.T) {

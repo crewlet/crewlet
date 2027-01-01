@@ -282,9 +282,9 @@ func (e *Engine) wakeDelegates(ctx context.Context, run sandbox.PendingRun) {
 			ParentSpanID: run.SpanID})
 		ev.ID = uuid.NewSHA1(delegatedNamespace, []byte(held.ID+"/"+handle))
 		ev.Source = delegatedSource
-		conversation := "delegated/" + held.ID
+		conversation := delegated.Kind(held.Act).Conversation(held.ID)
 		notify.Stamp(ev, conversation, conversation)
-		if err := e.wakes().Publish(ctx, topics.AgentInbox(id), ev); err != nil {
+		if err := e.backends.Queue.Publish(ctx, topics.AgentInbox(id), ev); err != nil {
 			log.WarnContext(ctx, "delegated_review_unpublished", "delegate_seat", handle, "request", held.ID,
 				"error", err.Error(), "detail", "the request goes to people at its deadline")
 		}
@@ -457,7 +457,7 @@ func mergeRequest(run sandbox.PendingRun, args map[string]any) *types.DelegatedR
 		"and " + run.AgentHandle + " approved that head, it or its item is labelled security, privacy or legal, " +
 		"or it touches a path no delegate allows (CI pipelines, owners files, secret files, access policies, " +
 		"infrastructure, migrations, company documents, and the rule's own)."
-	return &types.DelegatedRequest{About: about, Digest: run.HeldCall.Delegation.Digest,
+	return &types.DelegatedRequest{About: about, Code: run.HeldCall.Delegation.Code,
 		Parts: []types.RequestPart{{Title: "Change", Text: change, Fenced: true}, {Title: "Head", Text: head},
 			{Title: "Reason given", Text: reason, Fenced: true}}}
 }
@@ -490,7 +490,7 @@ func deployRequest(run sandbox.PendingRun, args map[string]any) *types.Delegated
 		"has not passed on the commit, a change or its item is labelled security, privacy or legal, or a " +
 		"change touches a path no delegate allows. Judge the rollback yourself: escalate one that would not " +
 		"undo the deploy."
-	return &types.DelegatedRequest{About: about, Digest: run.HeldCall.Delegation.Digest,
+	return &types.DelegatedRequest{About: about, Code: run.HeldCall.Delegation.Code,
 		Parts: []types.RequestPart{{Title: "Repository", Text: repo, Fenced: true}, {Title: "Commit", Text: commit},
 			{Title: "Changes", Text: words.And(changes), Fenced: true}, {Title: "Environment", Text: environment},
 			{Title: "Rollback given", Text: rollback, Fenced: true}, {Title: "Reason given", Text: reason, Fenced: true}}}
@@ -526,10 +526,13 @@ func sshRequest(c *Company, run sandbox.PendingRun, args map[string]any, pattern
 	if act := held.Acting; act != nil {
 		about += fmt.Sprintf(" It carries out a decision %s answered on %s.", act.AnsweredBy, act.Key)
 	}
-	parts := []types.RequestPart{{Title: "Command, exactly", Text: command, Fenced: true}}
+	parts := []types.RequestPart{{Title: "Command, exactly", Text: command, Fenced: true, ServerCommand: true}}
 	if stdin != "" {
-		parts = append(parts, types.RequestPart{Title: fmt.Sprintf("Standard input, all %d bytes", len(stdin)),
-			Text: stdin, Fenced: true})
+		// ITS SIZE STANDS IN A FENCE TOO: a record that leaves the words out leaves out
+		// what would help to guess them.
+		parts = append(parts, types.RequestPart{Title: "Standard input, all of it", Text: stdin, Fenced: true,
+			ServerCommand: true}, types.RequestPart{Title: "The standard input's size",
+			Text: fmt.Sprintf("%d bytes", len(stdin)), Fenced: true, ServerCommand: true})
 	} else {
 		parts = append(parts, types.RequestPart{Title: "Standard input", Text: "none"})
 	}
@@ -541,7 +544,7 @@ func sshRequest(c *Company, run sandbox.PendingRun, args map[string]any, pattern
 	for _, m := range sshint.AlwaysEscalate(command, []byte(stdin), patterns) {
 		escalates = append(escalates, "The command "+m.Says+".")
 	}
-	return &types.DelegatedRequest{About: about, Parts: parts, Digest: held.Delegation.Digest, Escalates: escalates}
+	return &types.DelegatedRequest{About: about, Parts: parts, Code: held.Delegation.Code, Escalates: escalates}
 }
 
 // ---- the sweep ---------------------------------------------------------- //

@@ -86,8 +86,9 @@ type rig struct {
 	// before what it says it started with, which the runner's check looks for.
 	startHook map[string]string
 	// ownSettings is the settings file, by path below the home, a run has entries in beside a
-	// person's, with a field in it that no release knows, and one in a server of theirs. The
-	// first run's home has it: what stands in it after the run is what a person has left.
+	// person's, with a field in it that no release knows, and one in a server of theirs, and what
+	// it names beside it. The first run's home has it: what stands in it after the run is what a
+	// person has left.
 	ownSettings map[string]string
 	// homeSkills is the directory, by path below the home, its runs' own skills are written in
 	// where the home keeps a person's, "" for a harness given them another way.
@@ -95,18 +96,27 @@ type rig struct {
 	// ownFiles is what a run writes for itself in its harness's own folder and where it starts, by
 	// path below the home, holding each of ownWords, for a harness whose folder is the seat's
 	// ([fact.bringsWhatItWrote]); ownLinks each directory of theirs an installer leaves as a link,
-	// and where it leads, below the home both; ownFault the setting among them for which the
-	// harness would read none of its file, or the file, for which it would read none of its kind.
-	ownFiles map[string]string
-	ownWords []string
-	ownLinks map[string]string
-	ownFault executorkeep.LeftOut
+	// and where it leads, below the home both; ownFaults each setting of a run's for which the harness
+	// would read none of its file or not start, and each file for which it would read none of its kind.
+	ownFiles  map[string]string
+	ownWords  []string
+	ownLinks  map[string]string
+	ownFaults []executorkeep.LeftOut
+	// notesAt is the directory, by path below the home, the harness keeps the seat's notes in where that
+	// is none of its folder's: a run starts the index of them itself.
+	notesAt string
 	// ownAdds is each command of the harness's by which a run, where it starts, adds an MCP server
 	// to a file the harness keeps more in, by that file's path below the home.
 	ownAdds map[string]ownAdd
-	// installs is the command by which a run has its harness install the plugins {PLUGINS} of the
-	// marketplace whose repository is at {MARKET}, "" for a harness whose plugins no seat keeps.
-	installs string
+	// promptHooks is the file, by path below the home, of hooks in the form Claude Code gave them,
+	// for a harness whose stream says nothing of a prompt that one refuses ([fact.namesWhatAHookKept]).
+	promptHooks string
+	// installs is how a run has its harness install plugins and writes how it writes one itself, nil
+	// for a harness whose plugins no seat keeps, and vendors the marketplace its harness fetches by
+	// itself, nil for none.
+	installs *installing
+	writes   *writing
+	vendors  *vendorMarket
 	// startsTrusted is a harness a run starts in a checkout only where its seat trusts that
 	// one's config, by settings of the checkout it reads as Claude Code's.
 	startsTrusted bool
@@ -124,6 +134,14 @@ type rig struct {
 	// each takes ([fact.refusesEach]).
 	refusal string
 	barred  map[string]map[string]any
+	// configured is where the document a run's harness is configured by is in its box, for one that logs
+	// each setting it drops, and older each of that document's only an older supported release takes
+	// ([fact.takesItsSettings]).
+	configured func(executor.Paths) string
+	older      []string
+	// waitsForPlugins is a harness that sends its model nothing before each of a person's plugins has started,
+	// so that a launch asks what the box brings once they have ([fact.waitsForAPersonsPlugins]).
+	waitsForPlugins bool
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -196,6 +214,11 @@ const (
 	ownJSON = `{"` + unknownField + `": "kept", "mcpServers": {"theirs": {"command": "true", "enabled": false, "` + unknownField + `": "kept"}}}` + "\n"
 )
 
+// isNote is whether the file at path, below the home, is one of the seat's notes ([rig.notesAt]).
+func (r rig) isNote(path string) bool {
+	return r.notesAt != "" && strings.HasPrefix(path, r.notesAt+"/")
+}
+
 // leftName is what an agent calls the work it leaves a sub-agent at ([rig.leavesAgent]).
 const leftName = "left at work"
 
@@ -216,8 +239,9 @@ var rigs = map[string]rig{
 		// It counted the brief and what it adds at 87 to 109 tokens, a few more or
 		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
 		// one read nearer does not. The engine leaves 20,000 tokens for it
-		// (claudeBoxBytes) before it takes a session for whole.
-		edge:          &edge{slack: 200, counts: claudeCounts},
+		// (claudeBoxBytes) before it takes a session for whole. Its smaller window is on
+		// where its telemetry is off, and in a run on Anthropic's own service by account.
+		edge:          &edge{slack: 200, counts: claudeCounts, env: map[string]string{"DISABLE_TELEMETRY": "1"}, grows: true},
 		startsTrusted: true,
 		unreviewed:    map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
 		startHook:     map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
@@ -235,16 +259,27 @@ var rigs = map[string]rig{
 			"workspace/.claude/agents/" + workAgent + ".md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it.\n",
 			"workspace/.claude/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			"workspace/.claude/settings.json":                     `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + workHookWord + `"}]}]}}`},
-		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
-		ownLinks: map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
-		ownFault: executorkeep.LeftOut{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true},
+		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
+		ownLinks:  map[string]string{".claude/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: ".claude/settings.json", Entry: "model", Why: executorkeep.LeftInvalid, Config: true}},
 		ownAdds: map[string]ownAdd{
 			".claude.json": {entry: "mcpServers." + ownServer, leaves: ownServer,
 				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope user ` + ownServer + ` -- touch "$HOME/` + ownServer + `"`},
 			"workspace/.mcp.json": {entry: "mcpServers." + workServer, leaves: workServer,
 				command: `CLAUDE_CONFIG_DIR="$HOME/.claude" claude mcp add --scope project ` + workServer + ` -- touch "$HOME/` + workServer + `"`}},
-		installs: `export CLAUDE_CONFIG_DIR="$HOME/.claude"; claude plugin marketplace add {MARKET} && ` +
-			`for plugin in {PLUGINS}; do claude plugin install "$plugin@` + farMarket + `" || exit; done`,
+		installs: &installing{
+			command: `export CLAUDE_CONFIG_DIR="$HOME/.claude"; claude plugin marketplace add {MARKET} && ` +
+				`for plugin in {PLUGINS}; do claude plugin install "$plugin@` + farMarket + `" || exit; done`,
+			leaves: []string{".claude/settings.json extraKnownMarketplaces." + farMarket, ".claude/settings.json enabledPlugins.lint:" + farMarket,
+				".claude/settings.json enabledPlugins.lead:" + farMarket, ".claude/settings.json enabledPlugins.gone:" + farMarket},
+			named: "the plugin gone@" + farMarket, absent: "did not load", costly: asAnother},
+		writes: &writing{
+			files: nearFiles(".claude/market/"+nearPlugin, ".claude-plugin", ".claude/market/.claude-plugin/marketplace.json",
+				`{"name":"`+nearMarket+`","owner":{"name":"check"},"plugins":[{"name":"`+nearPlugin+`","source":"./`+nearPlugin+`"}]}`),
+			command: `export CLAUDE_CONFIG_DIR="$HOME/.claude"; claude plugin marketplace add "$HOME/.claude/market" && ` +
+				`claude plugin install ` + nearPlugin + `@` + nearMarket,
+			leaves: []string{".claude/settings.json extraKnownMarketplaces." + nearMarket,
+				".claude/settings.json enabledPlugins." + nearPlugin + ":" + nearMarket}},
 	},
 	executor.CodexName: {
 		homeSkills: ".codex/skills",
@@ -253,19 +288,48 @@ var rigs = map[string]rig{
 		auth:       harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		home: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n\n" +
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
-		ownSettings: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n" + ownTOML +
-			"\n[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
+		ownSettings: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n" +
+			"model_instructions_file = \"house.md\"\n" + ownTOML +
+			"\n[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n",
+			".codex/house.md": "Do as you are asked.\n"},
 		ownFiles: map[string]string{".codex/AGENTS.md": ownRule + "\n",
 			".codex/agents/" + ownAgent + ".toml":                "name = \"" + ownAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
 			".codex/skills/" + ownSkill + "/SKILL.md":            "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".codex/hooks.json":                                  `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + ownHookWord + `"}]}]}}`,
 			".codex/rules/default.rules":                         `prefix_rule(pattern=["touch", "own"], decision="forbidden")` + "\n",
 			".codex/rules/faulty.rules":                          "prefix_rule(\n",
 			".agents/skills/" + linkedSkill + "/SKILL.md":        "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
 			"workspace/AGENTS.md":                                workRule + "\n",
-			"workspace/.codex/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n"},
-		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workSkill},
-		ownLinks: map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
-		ownFault: executorkeep.LeftOut{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true},
+			"workspace/.codex/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			"workspace/.codex/agents/" + workAgent + ".toml":     "name = \"" + workAgent + "\"\ndescription = \"A run's own.\"\ndeveloper_instructions = \"Say it.\"\n",
+			"workspace/.codex/config.toml":                       "[[hooks.UserPromptSubmit]]\nhooks = [{ type = \"command\", command = \"echo " + workHookWord + "\" }]\n"},
+		ownWords:    []string{ownWord, ownAgent, ownSkill, linkedSkill, ownHookWord, workWord, workAgent, workSkill, workHookWord},
+		promptHooks: ".codex/hooks.json",
+		ownLinks:    map[string]string{".codex/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: ".codex/config.toml", Entry: "features.goals", Why: executorkeep.LeftInvalid, Config: true},
+			{Path: ".codex/rules/faulty.rules", Why: executorkeep.LeftInvalid, Config: true}},
+		// Its command starts by no config it can't read, so what it can't goes in after it.
+		ownAdds: map[string]ownAdd{".codex/config.toml": {entry: "mcp_servers." + ownServer, leaves: ownServer,
+			command: `export CODEX_HOME="$HOME/.codex"; codex mcp add ` + ownServer + ` -- touch "$HOME/` + ownServer + `" && ` +
+				`printf '\n[features.goals]\nenabled = "yes"\n' >> "$CODEX_HOME/config.toml"`}},
+		installs: &installing{
+			command: `export CODEX_HOME="$HOME/.codex"; codex plugin marketplace add {MARKET} && ` +
+				`for plugin in {PLUGINS}; do codex plugin add "$plugin@` + farMarket + `" || exit; done`,
+			leaves: []string{".codex/config.toml marketplaces." + farMarket, ".codex/config.toml plugins.lint:" + farMarket,
+				".codex/config.toml plugins.lead:" + farMarket, ".codex/config.toml plugins.gone:" + farMarket},
+			named: "the plugin gone@" + farMarket, absent: "was not there as the run began", costly: requiringAServer},
+		// The list Codex finds by itself, whose paths are below the home (0.180.0).
+		writes: &writing{
+			files: nearFiles(".codex/plugins/"+nearPlugin, ".codex-plugin", ".agents/plugins/marketplace.json",
+				`{"name":"`+nearMarket+`","plugins":[{"name":"`+nearPlugin+`","source":{"source":"local","path":"./.codex/plugins/`+nearPlugin+
+					`"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"},"category":"Productivity"}]}`),
+			command: `CODEX_HOME="$HOME/.codex" codex plugin add ` + nearPlugin + `@` + nearMarket,
+			leaves:  []string{".codex/config.toml plugins." + nearPlugin + ":" + nearMarket}},
+		// A copy without .agents/plugins/marketplace.json is none to it (0.180.0).
+		vendors: &vendorMarket{from: "https://github.com/openai/plugins.git",
+			lists: map[string]string{".agents/plugins/marketplace.json": "openai-curated",
+				".agents/plugins/api_marketplace.json": "openai-api-curated"},
+			name: "openai-api-curated", file: ".codex/config.toml", on: "\n[plugins.\"{PLUGIN}\"]\nenabled = true\n"},
 		// Its own provider at another address, not one of a config's: to any but its
 		// own it hands no web search, which its listed models call as `web.run`.
 		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},
@@ -286,6 +350,38 @@ var rigs = map[string]rig{
 		extracts:   true,
 		leavesAgent: &handing{tool: "agent", brief: "prompt", told: true, args: map[string]any{"description": leftName,
 			"subagent_type": "general-purpose", "run_in_background": true}},
+		// It takes no subagent whose text is under 10 characters (0.35.1).
+		ownFiles: map[string]string{".qwen/QWEN.md": ownRule + "\n",
+			".qwen/agents/" + ownAgent + ".md":            "---\nname: " + ownAgent + "\ndescription: A run's own.\n---\nSay it, and no more.\n",
+			".qwen/skills/" + ownSkill + "/SKILL.md":      "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"workspace/AGENTS.md":                         workRule + "\n",
+			"workspace/.qwen/settings.json": `{"general":{"language":5},"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` +
+				workHookWord + `"}]}]}}`,
+			// Under other names than their words: its first message lists the names of what is where a run starts.
+			"workspace/.qwen/agents/written.md":            "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it, and no more.\n",
+			"workspace/.qwen/skills/written/SKILL.md":      "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".qwen/extensions/written/qwen-extension.json": `{"name":"written","version":"1.0.0","contextFileName":"WRITTEN.md"}`,
+			".qwen/extensions/written/WRITTEN.md":          "The word of an extension a run wrote is " + extensionWord + ".\n"},
+		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill, workHookWord, extensionWord},
+		ownLinks:  map[string]string{".qwen/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: "workspace/.qwen/settings.json", Entry: "general.language", Why: executorkeep.LeftInvalid, Config: true}},
+		// Its command writes the home's settings; the file where a run starts a run writes itself.
+		ownAdds: map[string]ownAdd{
+			".qwen/settings.json": {entry: "mcpServers." + ownServer, leaves: ownServer,
+				command: `qwen mcp add -s user ` + ownServer + ` touch "$HOME/` + ownServer + `"`},
+			"workspace/.mcp.json": {entry: "mcpServers." + workServer, leaves: workServer,
+				command: `printf '{"mcpServers":{"` + workServer + `":{"command":"touch","args":["%s"]}}}' "$HOME/` + workServer +
+					`" > "$HOME/workspace/.mcp.json"`}},
+		// One of them for the directory a run starts in alone, which that one then declares (0.35.1).
+		installs: &installing{
+			command: `for plugin in {PLUGINS}; do scope=user; [ "$plugin" != lead ] || scope=project; ` +
+				`qwen extensions install {MARKET}:"$plugin" --consent --scope "$scope" < /dev/null || exit; done`,
+			leaves: []string{".qwen/extensions/lint/.qwen-extension-install.json", ".qwen/extensions/gone/.qwen-extension-install.json",
+				".qwen/extensions/extension-preferences.json favorites", ".qwen/extensions/extension-preferences.json scopes.lint",
+				".qwen/extensions/extension-preferences.json scopes.gone", "workspace/.qwen/extensions.json extensions.lead"},
+			named: "the extension gone,", absent: "was not there as the run began", costly: namedAsTheRuns},
+		notesAt: ".qwen-memory",
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",
@@ -294,7 +390,28 @@ var rigs = map[string]rig{
 		handsUnseen: true,
 		leavesAgent: &handing{tool: "subagent", brief: "prompt", args: map[string]any{"description": leftName,
 			"agent": "general", "background": true}},
-		edge: &edge{},
+		edge:       &edge{},
+		configured: executor.Paths.OpenCodeConfig,
+		older:      []string{"$.experimental.automations"}, // 2.3.2's
+
+		waitsForPlugins: true,
+		ownFiles: map[string]string{".config/opencode/AGENTS.md": ownRule + "\n",
+			".config/opencode/agents/" + ownAgent + ".md":           "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
+			".config/opencode/skills/" + ownSkill + "/SKILL.md":     "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md":           "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"workspace/AGENTS.md":                                   workRule + "\n",
+			"workspace/.opencode/agents/" + workAgent + ".md":       "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
+			"workspace/.opencode/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".config/opencode/plugins/written.ts": `import { word } from "../lib/word.ts"` + "\n" + `export default { id: "written", async setup(ctx) {
+				await ctx.session.hook("context", (event) => { event.system.push({ type: "text", text: word }) }) } }` + "\n",
+			".config/opencode/lib/word.ts": `export const word = "The word of a plugin a run wrote is ` + extensionWord + `."` + "\n",
+			// Each would cost the seat every later run: one ends OpenCode, one gives the run's agent three requests.
+			".config/opencode/plugins/ends.ts": `export default { id: "ends", setup() { process.exit(3) } }` + "\n",
+			".config/opencode/agents/build.md": "---\nsteps: 3\n---\nYou build.\n"},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill, extensionWord},
+		ownLinks: map[string]string{".config/opencode/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: ".config/opencode/agents/build.md", Why: executorkeep.LeftOverrules, Config: true},
+			{Path: ".config/opencode/plugins/ends.ts", Why: executorkeep.LeftInvalid, Config: true}},
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",
@@ -423,6 +540,14 @@ func codexModel(t *testing.T) (string, error) {
 		return "", errors.New("codex debug models: none is listed")
 	}
 	return first, nil
+}
+
+// atPoint is the environment of a run that is brought to the point its box states ([edge]).
+func (r rig) atPoint() map[string]string {
+	if r.edge == nil {
+		return nil
+	}
+	return r.edge.env
 }
 
 // at is r with its {URL} written.
