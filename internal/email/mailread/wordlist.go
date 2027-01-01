@@ -105,10 +105,10 @@ func (w *officeText) levelAt(at int) *wordLevel {
 		case "w:suff":
 			v.close = e.attr("val") == "nothing"
 		case "w:rPr":
-			w.wordLook(e, &v.look)
+			w.wordLook(e, &v.look, notInLabels)
 		case "w:pPr":
 			around := officeLook{}
-			w.wordLook(e, &around)
+			w.wordLook(e, &around, "")
 			v.way = around.way
 		}
 	})

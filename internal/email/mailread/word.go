@@ -229,7 +229,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.row(&next)
 
 	case "w:pPr", "w:rPr", "w:tcPr", "w:trPr", "w:tblPr":
-		if w.wordLook(e, l); e.name == "w:pPr" {
+		if w.wordLook(e, l, ""); e.name == "w:pPr" {
 			w.label(l)
 		}
 	case "w:background":
@@ -423,9 +423,9 @@ func (w *officeText) readStyles(part string, page *officeLook) {
 				}
 				x.each(look)
 			case (e.name == "w:rPr" || e.name == "w:pPr") && now != nil:
-				w.wordLook(e, &now.look)
+				w.wordLook(e, &now.look, notInStyles)
 			case e.name == "w:rPr":
-				w.wordLook(e, page)
+				w.wordLook(e, page, notInStyles)
 			default:
 				x.each(look)
 			}
@@ -448,9 +448,21 @@ func (w *officeText) readStyles(part string, page *officeLook) {
 	w.usual = w.styles[usual]
 }
 
-// wordLook reads what an element with properties says into l.
-func (w *officeText) wordLook(of *officeTag, l *officeLook) {
+// What Word does not allow in the look that the labels of a list have, and in those that a style or a
+// letter as a whole gives to its words, where it is passed over (Microsoft's notes on sections
+// 17.9.24, 17.7.5.4 and 17.7.9.1 of the format).
+const (
+	notInLabels = " w:highlight w:rStyle "
+	notInStyles = notInLabels + "w:cs w:rtl "
+)
+
+// wordLook reads what an element with properties says into l, but for what Word passes over there.
+func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
+	var marker *color // which covers a shading (section 17.3.2.15)
 	w.x.each(func(e *officeTag) {
+		if isAmong(e.name, passed) {
+			return
+		}
 		value := e.attr("val")
 		switch e.name {
 		case "w:pStyle":
@@ -474,7 +486,7 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 			l.ink = cmp.Or(w.o.inked(e, "val", "themeColor"), &pattern)
 		case "w:highlight":
 			if c, ok := hexColor(wordHighlights()[value]); ok {
-				l.behind = &c
+				marker = &c
 			}
 		case "w:shd":
 			switch value {
@@ -532,6 +544,7 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 			})
 		}
 	})
+	l.behind = cmp.Or(marker, l.behind)
 }
 
 // wordFill is what the element begun last fills letters or the line around them with, or nil

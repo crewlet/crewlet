@@ -61,8 +61,9 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	shaded := func(clear string) string {
 		return `<w14:shadow w14:dist="38100"><w14:srgbClr w14:val="000000"><w14:alpha w14:val="` + clear + `"/></w14:srgbClr></w14:shadow>`
 	}
-	listed := func(own, label, text string) string { // an item whose level has these looks
+	listed := func(own, label, text string) string { // an item whose level has these looks, in a letter with a white style
 		return wordOf(t, `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>`+text+`</w:t></w:r></w:p>`, map[string]string{
+			"word/styles.xml": styles(`<w:style w:styleId="a"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>`)["word/styles.xml"],
 			"word/numbering.xml": `<w:numbering` + officeNames + `><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="` + label + `"/>` + own + `</w:lvl></w:abstractNum>` +
 				`<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
 		})
@@ -258,12 +259,16 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one in what the letter calls its text":  {"a.docx", mapped(`w:bg1="dark1" w:t1="light1"`), mapped(`w:bg1="light1" w:t1="dark1"`), same},
 		"one in the green of a marker":           {"a.docx", word(run(`<w:color w:val="00FF00"/><w:highlight w:val="green"/>`), ""), word(run(`<w:color w:val="008000"/><w:highlight w:val="green"/>`), ""), same},
 		"one in a yellow that no page knows":     {"a.docx", word(run(`<w:color w:val="808000"/><w:highlight w:val="darkYellow"/>`), ""), word(run(`<w:color w:val="FFFF00"/><w:highlight w:val="darkYellow"/>`), ""), same},
+		"one with a marker over its shading":     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:highlight w:val="white"/><w:shd w:val="clear" w:fill="000000"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:highlight w:val="black"/><w:shd w:val="clear" w:fill="FFFFFF"/>`), ""), same},
+		"one whose style has the marker":         {"a.docx", word(run(`<w:rStyle w:val="a"/><w:color w:val="FFFFFF"/>`), `<w:style w:styleId="a"><w:rPr><w:highlight w:val="black"/></w:rPr></w:style>`), word(run(`<w:rStyle w:val="a"/><w:highlight w:val="black"/>`), `<w:style w:styleId="a"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>`), same},
+		"one in a letter that has one":           {"a.docx", word(run(`<w:color w:val="FFFFFF"/>`), `<w:docDefaults><w:rPrDefault><w:rPr><w:highlight w:val="black"/></w:rPr></w:rPrDefault></w:docDefaults>`), word(run(`<w:highlight w:val="black"/>`), `<w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:rPrDefault></w:docDefaults>`), same},
 		"one filled with black that is lighter":  {"a.docx", filled(`srgbClr w14:val="000000"`, `<w14:lumMod w14:val="5000"/><w14:lumOff w14:val="95000"/>`), filled(`srgbClr w14:val="000000"`, `<w14:lumMod w14:val="50000"/><w14:lumOff w14:val="50000"/>`), same},
 		"one on a fill that is left to Word":     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:color="auto" w:fill="auto"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="solid" w:color="auto" w:fill="auto"/>`), ""), same},
 		"one on a page that is left to Word":     {"a.docx", wordOf(t, `<w:background w:color="auto"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), wordOf(t, `<w:background w:color="auto"/>`+run(`<w:color w:val="000000"/>`), settings(`<w:displayBackgroundShape/>`)), same},
 		"one above the text of a dark page":      {"a.docx", headed(`<w:background w:color="000080"/>`, "000080"), headed(`<w:background w:color="000080"/>`, "FFFFFF"), same},
 		"a small word":                           {"a.docx", word(run(`<w:sz w:val="2"/>`), ""), word(run(`<w:sz w:val="12"/>`), ""), tiny},
 		"a small word as Arabic ones are":        {"a.docx", word(run(`<w:cs/><w:szCs w:val="2"/>`), ""), word(run(`<w:szCs w:val="2"/>`), ""), tiny},
+		"one whose style goes to the left":       {"a.docx", word(run(`<w:rStyle w:val="a"/><w:sz w:val="2"/><w:szCs w:val="24"/>`), `<w:style w:styleId="a"><w:rPr><w:rtl/></w:rPr></w:style>`), word(run(`<w:rStyle w:val="a"/><w:rtl/>`), `<w:style w:styleId="a"><w:rPr><w:sz w:val="2"/><w:szCs w:val="24"/></w:rPr></w:style>`), tiny},
 		"one that goes to the left":              {"a.docx", word(run(`<w:rtl/><w:sz w:val="24"/><w:szCs w:val="2"/>`), ""), word(run(`<w:rtl/><w:sz w:val="2"/><w:szCs w:val="24"/>`), ""), tiny},
 		"one that is narrow in percent":          {"a.docx", word(run(`<w:w w:val="1%"/>`), ""), word(run(`<w:w w:val="80%"/>`), ""), tiny},
 		"a narrow word":                          {"a.docx", word(run(`<w:w w:val="1"/>`), ""), word(run(`<w:w w:val="80"/>`), ""), tiny},
@@ -278,6 +283,8 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a table off the page":                   {"a.docx", word(table(`<w:tblInd w:w="-20000"/>`, ""), ""), word(table(`<w:tblInd w:w="-108"/>`, ""), ""), off},
 		"a table that is moved below it":         {"a.docx", word(table(`<w:tblpPr w:tblpX="9" w:tblpY="20000"/>`, ""), ""), word(table(`<w:tblpPr w:tblpX="9" w:tblpY="2000"/>`, ""), ""), off},
 		"a white label of an item":               {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:color w:val="000080"/></w:rPr>`, "SECRET", "x"), same},
+		"one with a white style":                 {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:rStyle w:val="a"/></w:rPr>`, "SECRET", "x"), same},
+		"one that is white on a marker":          {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/><w:highlight w:val="black"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="000000"/></w:rPr>`, "SECRET", "x"), same},
 		"an item off the page":                   {"a.docx", listed(`<w:pPr><w:ind w:left="-20000"/></w:pPr>`, "", "SECRET"), listed(`<w:pPr><w:ind w:left="720"/></w:pPr>`, "", "SECRET"), off},
 		"an element that no program knows":       {"a.docx", word(`<w:p>`+other+run("")[5:len(run(""))-6]+`</zzz:x></w:p>`, ""), word(`<w:p><w:smartTag>`+run("")[5:len(run(""))-6]+`</w:smartTag></w:p>`, ""), none},
 		"a box off the page":                     {"a.docx", word(drawing("-20000000", ""), ""), word(drawing("2000000", ""), ""), off},
