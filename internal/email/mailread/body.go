@@ -8,9 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/net/html/charset"
-
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/pagecharset"
 )
 
 // letter is what stands in one message.
@@ -116,14 +115,15 @@ func (s *sheet) show(p *part) {
 		s.r.page -= len(data)
 		return
 	}
-	data, long := withoutFiles(data)
-	s.uncounted += long
-	data = s.head(data, maxSource)
-	named := set != ""
-	if !named {
-		set = statedSet(data)
+	set = s.r.setOf(set, data) // by all of it, since browsers look for a name at its start alone
+	switch pagecharset.Known(set) {
+	case "iso-2022-jp", "utf-16be", "utf-16le": // in which a long word of ASCII may be a whole text
+	default:
+		var long int
+		data, long = withoutFiles(data)
+		s.uncounted += long
 	}
-	s.showPage(s.r.decode(set, data), named)
+	s.showPage(decode(set, s.head(data, maxSource)))
 }
 
 // head is the first length bytes of data, without a character that would be cut: text in
@@ -165,17 +165,6 @@ func (r *reader) decode(set string, text []byte) string {
 	return decode(set, text)
 }
 
-// statedSet is the character set that a page itself says it is in, in one of its <meta>
-// elements, or nothing where it says none (HTML, section 13.2.3.2). It passes over a name that
-// no browser knows, as they do, and [page.passOver] counts it.
-func statedSet(page []byte) string {
-	_, name, _ := charset.DetermineEncoding(page, "")
-	if name == "windows-1252" { // which is also what is meant by a page that says nothing
-		return ""
-	}
-	return name
-}
-
 // compare counts the texts beside a page that say other things than it does. Where the
 // page has no words, as one that is a picture, a text beside it is shown as well.
 func (r *reader) compare(s *sheet, others []*part) {
@@ -198,10 +187,10 @@ func (r *reader) compare(s *sheet, others []*part) {
 		}
 		// What is odd about a text that nobody reads is not counted.
 		apart := newReader()
-		apart.page, apart.tags, apart.steps = r.page, r.tags, r.steps
+		apart.allowance = r.allowance
 		t := &sheet{r: apart}
 		t.show(p)
-		r.page, r.tags, r.steps = apart.page, apart.tags, apart.steps
+		r.allowance = apart.allowance
 		if missing := contradiction(t.lines, said); missing != "" {
 			r.sign(SignContradiction, 1, missing)
 		}

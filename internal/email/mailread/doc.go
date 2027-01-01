@@ -67,10 +67,12 @@
 //
 // A page is read as Chromium shows it in a window of 1,000 by 700 pixels, in light colors,
 // without scripts and without loading anything: for a picture stands what the writer says that
-// it shows, and a page in a frame is only named. Which text is hidden is worked out from the
-// styles, those of the elements and those of the sheets in the page, weighed and inherited as
-// CSS has it, with conditions, layers, variables and rules in rules, and from old attributes
-// such as bgcolor. The words that a style writes are read as well. Hidden is
+// it shows, and a page in a frame is only named. It is in the character set that browsers find
+// (internal/pagecharset), and where another program may find another one that is a sign
+// ([SignUnknownSet]). Which text is hidden is worked out from the styles, those of the elements and
+// those of the sheets in the page, weighed and inherited as CSS has it, with conditions, layers,
+// variables and rules in rules, and from old attributes such as bgcolor. The words that a style
+// writes are read as well. Hidden is
 //
 //   - what is not shown, by its style, by the attribute hidden, or because it stands in an
 //     element that no mail program shows or that somebody has to open first ([SignNotShown])
@@ -93,6 +95,7 @@
 //     attribute
 //   - colors in newer notations than hsl(), filters but for opacity and blur, masks, blending,
 //     animations, shadows, and letters that are pushed together or turned to show their back
+//   - the character set that a browser guesses from the letters of a page that names none
 //   - whatever takes laying out the page: text behind another box or beside a gradient that
 //     does not reach it, and a box that is cut off halfway, turned away, or cut to a shape that
 //     its words are not in.
