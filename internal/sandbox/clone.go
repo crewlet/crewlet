@@ -14,9 +14,9 @@ import (
 // THE ONE WAY: an executor's launch and a check's both take their step from
 // [CloneRecipe], so what a box's git is asked to do, and the floor it is held
 // to ([GitVersionStep]), are written once. Each is an ordinary [SetupStep] run
-// with the launch's environment (the box's shell expands "$CREWLET_GIT_URL"),
-// so a failure fails the launch naming the step rather than leaving the
-// harness to find a missing checkout.
+// with the launch's environment (the box's shell expands [GitURLVar] in it), so a
+// failure fails the launch naming the step rather than leaving the harness to
+// find a missing checkout.
 //
 // THE CHECKOUT IS IN THE BOX'S WORKSPACE, wherever the command runs: a harness
 // may start in a checkout, so each recipe enters "$CREWLET_WORKSPACE"

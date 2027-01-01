@@ -1929,8 +1929,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 				"bridge; every integration is deaf here"
 		case profile.RunsSeats():
 			hint += ", and its direct boxes have no listener of this node's to " +
-				"dial, so they reach their tools at " + mcpbridge.BaseURLVar +
-				" alone"
+				"dial, so they reach their tools at the fleet's own address " +
+				"(api.external_url, or " + mcpbridge.BaseURLVar + ") alone"
 		}
 		// Warn only where nothing else did: an ingress node whose DECLARED
 		// roles name ingress got the `api.port` advisory already

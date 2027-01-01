@@ -83,7 +83,7 @@
 // bases, Gitlet's and _API's, are written as the box dials them: in a
 // container one naming the engine host's loopback is under the runtime's name
 // for the host ([sandbox.Manager.EngineHost]); a pod has no such name, so
-// they are as written, the same CREWLET_BOX_GIT_URL a run's box dials. Its
+// they are as written, the same addresses a run's box dials. Its
 // image carries git and whatever the check's command runs (code-sandbox.md).
 // Its setup writes that file (the token is in
 // no variable), checks the git floor and checks out its ONE COMMIT, depth one,

@@ -258,8 +258,8 @@
 //
 // # One address for the fleet
 //
-// WHAT THE TOKEN DOES NOT CARRY IS AN ADDRESS. The box dials [BaseURLVar], the FLEET's:
-// any node that serves the route, a load balancer in front of several included. The node
+// WHAT THE TOKEN DOES NOT CARRY IS AN ADDRESS. The box dials the FLEET's ([BaseURLVar],
+// else [Options.FleetURL]): any node that serves the route, or a load balancer. The node
 // a call lands on finds the run's holder by the seat's lease and the holder answers,
 // relayed over the broker where it is another node ([Bridge.Join], internal/httprelay).
 // ADR-0056 records why. A box sharing its launching node's loopback (the `direct`
@@ -433,8 +433,8 @@ type Session struct {
 
 	// OnHost is whether the run's box shares this node's loopback — the
 	// `direct` cell — and so dials the bridge at this node's own listener
-	// ([Options.HostURL]) where the node serves one, rather than at
-	// [BaseURLVar]'s address. It moves only the address the token is
+	// ([Options.HostURL]) where the node serves one, rather than at the
+	// fleet's address. It moves only the address the token is
 	// minted under, never who may call: a seat's call that lands here is
 	// still relayed to the seat's holder as any other is.
 	OnHost bool
@@ -775,8 +775,8 @@ type Options struct {
 	Clock fleettime.Clock
 
 	// BaseURL is where a box reaches the fleet's bridge, e.g.
-	// "https://engine.example.com" ([BaseURLVar]). Empty mints no endpoint for a
-	// box that does not share this node's loopback, reported as an absent bridge.
+	// "https://engine.example.com", as [BaseURLVar] names it. Empty leaves a box
+	// that does not share this node's loopback the fleet's own address.
 	BaseURL string
 
 	// HostURL is where a box sharing THIS NODE'S LOOPBACK (the `direct` cell)
