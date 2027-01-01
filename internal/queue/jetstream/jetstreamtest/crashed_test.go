@@ -316,6 +316,9 @@ func twoShort(t *testing.T, back, other int) (m *usedMail, leads func(member int
 		c.StopMember(back) // Its log begins at its own state after that.
 		c.restartServer(t, back)
 		leads(back)
+		// SO THE TWO ARE BESIDE EACH OTHER FOR NEARLY A MINUTE: else the short one may give the lead away before the wrong rule proves them.
+		m.givesLead(t, 3-back-other)
+		leads(back)
 		c.restartServer(t, other)
 		dropped := m.drops(t, other)
 		t.Logf("the other one started beside %s, and dropped what that lacks: %v", m.held(t), dropped)
@@ -326,6 +329,13 @@ func twoShort(t *testing.T, back, other int) (m *usedMail, leads func(member int
 	}
 	t.Fatalf("the other one never drops what its leader lacks: %s", m.held(t))
 	return nil, nil
+}
+
+// givesLead waits for a short leader to give the lead to member, whose copy is whole. IT GIVES IT TO THE SAME ONE ONLY A MINUTE AFTER THAT,
+// and else at its next look, whenever that comes: so whoever wants it to lead for a while has it give the lead away first.
+func (m *usedMail) givesLead(t *testing.T, member int) {
+	t.Helper()
+	eventually(t, 2*time.Minute, "the short one to give the lead to the whole one", func() bool { return m.c.Servers[member].LeadsStream(m.stream) })
 }
 
 // drops waits for member's copy to drop the block that one lost, and is whether it did within half a minute of its start.
@@ -352,7 +362,7 @@ func (m *usedMail) drops(t *testing.T, member int) bool {
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
-// Mutation: have a member's copy vouch from its clean start on.
+// Mutation: let a copy never have to meet the others; or let a copy that was cut down prove another.
 func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
 	const whole, back, other = 0, 1, 2
 	m, leads := twoShort(t, back, other)
@@ -409,7 +419,10 @@ func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
 		}
 		due = false
 		if restarts++; restarts == 1 {
-			leads(other) // It lacks the same, so this restart heals nothing.
+			beside := back + other - named // It lacks the same, so this restart heals nothing.
+			leads(beside)
+			m.givesLead(t, whole)
+			leads(beside)
 		}
 		t.Logf("both alarms name %s, which is restarted", c.Configs[named].ServerName)
 		c.StopMember(named)
@@ -418,7 +431,7 @@ func TestAMailboxCutDownByAShortLeaderVouchesForNone(t *testing.T) {
 		return false
 	})
 	if restarts < 2 {
-		t.Error("one restart ended them, so the full one led at the first")
+		t.Error("one restart ended them, beside a leader that lacks the same")
 	}
 	_, api := memberAPI(t, c, whole)
 	for i := range c.Servers {
