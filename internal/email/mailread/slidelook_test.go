@@ -440,6 +440,13 @@ func TestAnHonestSlideHidesNothing(t *testing.T) {
 		"white cells of a table": {func(d *deck) {
 			d.shapes = `<p:graphicFrame><p:nvGraphicFramePr/><p:xfrm><a:off x="0" y="0"/><a:ext cx="9000000" cy="900000"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblPr firstRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr><a:tr h="1"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/>` + run(inks("bg1"), "Item") + `</a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
 		}, "Item"},
+		"a label in the color of its bar": {func(d *deck) {
+			d.shapes, d.more = "", map[string]string{
+				"ppt/slides/_rels/slide1.xml.rels": usedBy("rId1", "slideLayout", "../slideLayouts/slideLayout7.xml", "rId3", "chart", "../charts/chart1.xml"),
+				"ppt/charts/chart1.xml": `<c:chartSpace` + officeNames + `><c:chart><c:plotArea><c:ser><c:spPr>` + inks(navy) + `</c:spPr><c:dLbls><c:dLbl><c:tx><c:rich>` + run(inks(navy), "12 more") +
+					`</c:rich></c:tx></c:dLbl></c:dLbls></c:ser></c:plotArea></c:chart></c:chartSpace>`,
+			}
+		}, "12 more"},
 		"a link in white": {func(d *deck) {
 			d.shapes = box("", at(1, 1, 8, 2)+form, run(inks("bg1")+`<a:hlinkClick r:id="rId2"/>`, "our offer"))
 		}, "our offer \u27e6link 1: https://example.com/more\u27e7"},

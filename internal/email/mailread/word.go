@@ -30,8 +30,9 @@ type officeText struct {
 	notes    map[string]int // the footnotes that the text named so far, by what they are counted as
 	comments map[string]string
 
-	slide *slideLook  // the slide whose text is written now, or nil
-	drawn *drawnThing // and the shape on it
+	slide  *slideLook       // the slide whose text is written now, or nil
+	drawn  *drawnThing      // and the shape on it
+	titles map[int64]*color // what the titles of the chart stand on whose text is written now, or nil
 }
 
 // wordField is a part of a text that Word works out, such as the number of a page: how that
@@ -93,8 +94,18 @@ func (w *officeText) showUsed(by string, l officeLook, kinds ...string) {
 		if !slices.Contains(kinds, u.kind) || u.outside {
 			continue
 		}
-		if w.show(u.target, l); u.kind == "drawing" {
+		switch u.kind {
+		case "chart":
+			w.showChart(u.target, l)
+		case "drawing":
+			w.show(u.target, l)
 			w.showUsed(u.target, l, "chart", "diagramData")
+		case "diagramData": // what its words stand on is in a part that isn't read
+			on := l
+			on.behind = &pattern
+			w.show(u.target, on)
+		default:
+			w.show(u.target, l)
 		}
 	}
 }
@@ -253,8 +264,11 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		if min(e.number("cx", math.Inf(1)), e.number("cy", math.Inf(1))) <= tinyPoints*12_700 {
 			l.way = SignNoRoom
 		}
+	case "title": // of a chart
+		next.behind = cmp.Or(w.titles[w.x.at], next.behind)
+		w.inside(&next)
 	case "spPr", "grpSpPr":
-		if w.slide != nil { // where this was read before
+		if w.slide != nil || w.titles != nil { // where this was read before
 			w.x.leave(e)
 			return
 		}

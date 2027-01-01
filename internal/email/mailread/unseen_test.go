@@ -117,6 +117,33 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 			"word/header1.xml":  `<w:hdr` + officeNames + `>` + run(`<w:color w:val="`+color+`"/>`) + `</w:hdr>`,
 		})
 	}
+	// charted is a letter with a chart, by the parts of that in their order. more is what it uses.
+	chart := func(before, title, plot, about string) string {
+		return officeWords + `<c:chartSpace` + officeNames + `>` + before + `<c:chart>` + title + `<c:plotArea>` + plot + `</c:plotArea></c:chart>` + about + `</c:chartSpace>`
+	}
+	charted := func(before, title, plot, about string, more ...string) string {
+		return wordOf(t, `<w:p/>`, map[string]string{"word/charts/chart1.xml": chart(before, title, plot, about), "word/charts/_rels/chart1.xml.rels": usedBy(more...)})
+	}
+	covered := func(title, about string) string { // a book with one over its cells
+		return excelOf(t, "", map[string]string{
+			"xl/drawings/drawing1.xml":            `<xdr:wsDr` + officeNames + `/>`,
+			"xl/drawings/_rels/drawing1.xml.rels": usedBy("rId1", "chart", "../charts/chart1.xml"),
+			"xl/charts/chart1.xml":                chart("", title, "", about),
+		})
+	}
+	said := func(color string) string {
+		return `<c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="` + color + `"/></a:solidFill></a:rPr><a:t>SECRET</a:t></a:r></a:p></c:rich></c:tx>`
+	}
+	titled := func(color, own string) string { return `<c:title>` + said(color) + own + `</c:title>` }
+	area := func(fill string) string { return `<c:spPr>` + fill + `</c:spPr>` }
+
+	diagram := func(own, color string) string { // a letter with one, of a shape that says this of itself
+		return wordOf(t, `<w:p/>`, map[string]string{
+			"word/_rels/document.xml.rels": usedBy("rId1", "diagramData", "diagrams/data1.xml"),
+			"word/diagrams/data1.xml": `<dgm:dataModel` + officeNames + ` xmlns:dgm="` + officeOpen + `drawingml/2006/diagram"><dgm:ptLst><dgm:pt>` + own +
+				`<dgm:t><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="` + color + `"/></a:solidFill></a:rPr><a:t>SECRET</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>`,
+		})
+	}
 
 	for name, c := range map[string]struct {
 		file         string
@@ -219,6 +246,18 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"an item off the page":                   {"a.docx", listed(`<w:pPr><w:ind w:left="-20000"/></w:pPr>`, "", "SECRET"), listed(`<w:pPr><w:ind w:left="720"/></w:pPr>`, "", "SECRET"), off},
 		"an element that no program knows":       {"a.docx", word(`<w:p>`+other+run("")[5:len(run(""))-6]+`</zzz:x></w:p>`, ""), word(`<w:p><w:smartTag>`+run("")[5:len(run(""))-6]+`</w:smartTag></w:p>`, ""), none},
 		"a box off the page":                     {"a.docx", word(drawing("-20000000", ""), ""), word(drawing("2000000", ""), ""), off},
+		"a white title of a chart":               {"a.docx", charted("", titled("FFFFFF", ""), "", ""), charted("", titled("FFFFFF", ""), "", area(blue)), same},
+		"one in the color of the chart":          {"a.docx", charted("", titled("000080", ""), "", area(blue)), charted("", titled("000080", ""), "", ""), same},
+		"one in the color of its box":            {"a.docx", charted("", titled("000080", area(blue)), "", ""), charted("", titled("FFFFFF", area(blue)), "", ""), same},
+		"one of an axis":                         {"a.docx", charted("", "", `<c:valAx>`+titled("000080", "")+area(white)+`</c:valAx>`+area(white), area(blue)), charted("", "", `<c:valAx>`+titled("FFFFFF", "")+area(white)+`</c:valAx>`+area(white), area(blue)), same},
+		"one on a chart that is not filled":      {"a.docx", charted("", titled("FFFFFF", ""), "", area(`<a:noFill/>`)), charted("", titled("FFFFFF", ""), "", area(`<a:gradFill/>`)), same},
+		"one on a chart in a dark style":         {"a.docx", charted(`<c:style val="42"/>`, titled("000000", ""), "", ""), charted(`<c:style val="42"/>`, titled("FFFFFF", ""), "", ""), same},
+		"one by the later number of a style":     {"a.docx", charted(`<c:style val="102"/>`, titled("FFFFFF", ""), "", ""), charted(`<c:style val="148"/>`, titled("FFFFFF", ""), "", ""), same},
+		"one that is moved":                      {"a.docx", charted("", titled("FFFFFF", `<c:layout/>`), "", ""), charted("", titled("FFFFFF", `<c:layout><c:manualLayout/></c:layout>`), "", ""), same},
+		"one that lies over the bars":            {"a.docx", charted("", titled("FFFFFF", `<c:overlay val="0"/>`), "", ""), charted("", titled("FFFFFF", `<c:overlay/>`), "", ""), same},
+		"one of a chart with a theme":            {"a.docx", charted("", titled("FFFFFF", ""), "", "", "rId1", "image", "x"), charted("", titled("FFFFFF", ""), "", "", "rId1", "themeOverride", "x"), same},
+		"one, and not the label of a bar":        {"a.docx", charted("", titled("000080", area(blue)), "", ""), charted("", "", `<c:ser>`+area(blue)+`<c:dLbls><c:dLbl>`+said("000080")+`</c:dLbl></c:dLbls></c:ser>`, ""), same},
+		"a word of a diagram":                    {"a.docx", diagram(`<dgm:spPr>`+blue+`</dgm:spPr>`, "000080"), diagram("", "FFFFFF"), same},
 		"a box that is not shown":                {"a.docx", word(drawing("0", `hidden="1"`), ""), word(drawing("0", `hidden="0"`), ""), none},
 
 		"a table that is not shown":        {"a.xlsx", state(`state="hidden"`), state(`state="visible"`), none},
@@ -238,6 +277,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a cell in black on black":      {"a.xlsx", book(secret("18")), book(secret("16")), same},
 		"a white cell on a pattern":     {"a.xlsx", book(secret("15")), book(secret("19")), same},
 		"a cell in a shade of white":    {"a.xlsx", book(secret("2")), book(secret("17")), same},
+		"a white title over the cells":  {"a.xlsx", covered(titled("FFFFFF", ""), ""), covered(titled("FFFFFF", ""), area(blue)), same},
 		"a cell in small letters":       {"a.xlsx", book(secret("3")), book(secret("0")), tiny},
 		"a text that its format hides":  {"a.xlsx", book(secret("4")), book(secret("8")), none},
 		"one that it writes over":       {"a.xlsx", book(secret("14")), book(secret("13")), none},

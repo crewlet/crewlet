@@ -333,6 +333,16 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 			held := box(`<p:ph/>`, "", lists("a:lstStyle", 1, inks("tx1")))
 			return withFile("a.pptx", []byte(deck{layout: held, master: held + lists("p:bodyStyle", 1, inks("tx1")), shapes: box(`<p:ph/>`, "", strings.Repeat(`<a:p/>`, 2_000_000))}.file(t)))
 		},
+		"titles of a chart": func() []byte {
+			return withFile("a.docx", []byte(wordOf(t, "", map[string]string{
+				"word/charts/chart1.xml": `<c:chartSpace` + officeNames + `><c:chart>` + strings.Repeat(`<c:title/>`, 1_500_000) + `</c:chart></c:chartSpace>`,
+			})))
+		},
+		"charts that are one": func() []byte {
+			return withFile("a.docx", []byte(wordOf(t, "", map[string]string{
+				"word/_rels/document.xml.rels": strings.Replace(usedBy("a", "x", "x"), "<Relationship ", strings.Repeat(`<Relationship Type="chart" Target="a"/>`, 600_000)+"<Relationship ", 1), "word/a": "",
+			})))
+		},
 		"lists of looks": func() []byte {
 			return withFile("a.pptx", []byte(deck{shapes: strings.Repeat(box("", "", `<a:lstStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></a:lstStyle>`), 200_000)}.file(t)))
 		},
