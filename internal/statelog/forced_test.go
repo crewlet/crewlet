@@ -2,6 +2,7 @@ package statelog_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -189,7 +190,7 @@ func TestTheReadmissionOfANodeWhoseEvictionNobodyPlacesIsJudged(t *testing.T) {
 //
 // Mutations: take the force flag for one that helps wherever one is asked for; leave out who runs; leave out what the first answer
 // says; ask for a flag because somebody runs; leave out that one is evicted, or say it of each whose row can't be read; ask about a
-// floor where no number is given out; name somebody in the record of whom nobody was told.
+// floor where no number is given out; name somebody in the record of whom nobody was told; say twice whose database is damaged.
 func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 	t.Parallel()
 	running := func(node string) []statelog.SeenPeer {
@@ -259,6 +260,9 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 			if !strings.Contains(barred.Error(), says) {
 				t.Errorf("%s: no %q in\n%v", name, says, barred)
 			}
+		}
+		if n := strings.Count(fmt.Sprint(barred), "can't say where its rows are"); n > 1 {
+			t.Errorf("%s: an operator is told %d times whose database is damaged:\n%v", name, n, barred)
 		}
 		guard := confirmed()
 		guard.Discard, guard.Force = true, tc.says != nil
