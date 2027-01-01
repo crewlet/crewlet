@@ -13,6 +13,7 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
@@ -44,28 +45,48 @@ func onBrokerOf(t *testing.T, srv *externaltest.Server, change func(natsjs.JetSt
 	}
 }
 
+// deletesReaders has srv hold no node's reader of stream.
+func deletesReaders(t *testing.T, srv *externaltest.Server, stream string) {
+	t.Helper()
+	onBrokerOf(t, srv, func(js natsjs.JetStream) error {
+		s, err := js.Stream(t.Context(), stream)
+		if err != nil {
+			return err
+		}
+		var gone error
+		for name := range s.ConsumerNames(t.Context()).Name() {
+			if strings.HasPrefix(name, "statelog__") {
+				gone = errors.Join(gone, s.DeleteConsumer(t.Context(), name))
+			}
+		}
+		return gone
+	})
+}
+
 // A NODE STARTS BESIDE A LOG THAT IS LED AND WHOSE READER ISN'T, as after a whole fleet restarted, when each
 // reader still elects. It waits [jetstream]'s bound for it and no lookup's half minute, says so ONCE for the
 // whole start and warns of nothing, and serves the log once its reader has a leader. NOT PARALLEL: it reads the
 // process's log.
 //
-// UNTIL THEN IT SERVES ITS ROWS, which were held against the log's leader, and no read that needs a record they lack:
-// as a running node does that lost its reader's leader.
+// UNTIL THEN IT SERVES ITS ROWS, which were held against the log's leader, and one read of the log as it is now: that read
+// writes a barrier, which the rows then lack, and a node behind this log admits no seat. So it is at a running node that lost
+// its reader's leader.
 //
 // Mutations: end the start on a reader without a leader, as before; never place a reader that was left to the
 // loop, and the record is never read; begin its loop's failures at a warning.
 func TestANodeStartsBesideAReaderWithoutALeader(t *testing.T) { //nolint:paralleltest // it reads the process's log
 	e, srv, again := engineWithRecords(t)
-	tracker := worklet.Domain{}
-	waitApplied(t, e.core.Load().log.Domain(tracker.Name())) // its rows lack nothing of the log
+	// THE PAGES' LOG, since it gates seats and a start writes nothing to it: the tracker's gets a record, which the rows lack.
+	pages := doclet.Domain{}
+	waitApplied(t, e.core.Load().log.Domain(pages.Name()))
 	var held *jsapitest.Held
 	logs := captureLogs(t)
 	began := time.Now()
-	next := again(func(*config.Bootstrap) { held = unledReaders(t, srv, tracker.Stream().Name) })
+	next := again(func(*config.Bootstrap) { held = unledReaders(t, srv, pages.Stream().Name) })
 	if took := time.Since(began); took > jsprovision.LookupBudget { //fixedwait:measure a start waits three seconds for the reader, and a lookup's budget is thirty
 		t.Errorf("the node started after %s, want it not to wait a lookup's budget for its reader", took)
 	}
-	running := next.core.Load().log.Domain(tracker.Name())
+	running := next.core.Load().log.Domain(pages.Name())
 	if running.consumer.Placed() {
 		t.Fatal("premise: a reader that nobody leads is placed")
 	}
@@ -81,9 +102,15 @@ func TestANodeStartsBesideAReaderWithoutALeader(t *testing.T) { //nolint:paralle
 	if err := latest(); err != nil {
 		t.Errorf("rows that lack nothing of the log are refused: %v", err)
 	}
-	wrote := writesOne(t, running)
 	if err := latest(); err == nil {
-		t.Error("a log is read as it is now from rows that lack its last record")
+		t.Error("a log is read as it is now from rows that lack its last record, the read's before it")
+	}
+	_, wrote, err := running.log.Bounds(t.Context())
+	if at := running.runner.Committed(); err != nil || at.Seq >= wrote {
+		t.Errorf("without a reader the rows reached %s, and the log ends at %d (%v)", at, wrote, err)
+	}
+	if ok, why := next.core.Load().log.Established(t.Context(), true); ok || why != statelog.RefuseBehind {
+		t.Errorf("by pages that lack a record of their log the node admits a seat: %v (%q), want it to say %q", ok, why, statelog.RefuseBehind)
 	}
 	if running.consumer.Placed() {
 		t.Error("premise: a reader that nobody leads is placed")
@@ -103,8 +130,8 @@ func TestANodeStartsBesideAReaderWithoutALeader(t *testing.T) { //nolint:paralle
 			t.Errorf("a reader that elects for some seconds is a warning: %v", line)
 		}
 	}
-	if len(later) != 1 || !slices.Equal(later[0], []any{tracker.Name()}) {
-		t.Errorf("the start names the logs whose reader comes later as %v, want one line with %s alone", later, tracker.Name())
+	if len(later) != 1 || !slices.Equal(later[0], []any{pages.Name()}) {
+		t.Errorf("the start names the logs whose reader comes later as %v, want one line with %s alone", later, pages.Name())
 	}
 }
 
@@ -173,19 +200,7 @@ func TestAReaderRefusedAfterTheStartSaysWhatToChange(t *testing.T) {
 	stream := tracker.Stream().Name
 	var unled, refused *jsapitest.Held
 	next := again(func(*config.Bootstrap) {
-		onBrokerOf(t, srv, func(js natsjs.JetStream) error {
-			var gone error
-			s, err := js.Stream(t.Context(), stream)
-			if err != nil {
-				return err
-			}
-			for name := range s.ConsumerNames(t.Context()).Name() {
-				if strings.HasPrefix(name, "statelog__") {
-					gone = errors.Join(gone, s.DeleteConsumer(t.Context(), name))
-				}
-			}
-			return gone
-		})
+		deletesReaders(t, srv, stream)
 		unled = jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(stream), nats.Token(externaltest.Token))
 		refused = jsapitest.AnswerAll(t, srv.NATS(), jsapitest.ConsumerCreate(stream), func(r *jsapitest.Read) error {
 			return r.Refuse(server.NewJSMaximumConsumersLimitError())
@@ -209,6 +224,46 @@ func TestAReaderRefusedAfterTheStartSaysWhatToChange(t *testing.T) {
 	}
 	asked := refused.Count()
 	waitUntil(t, 30*time.Second, "the loop to ask on", func() bool { return refused.Count() > asked })
+	refused.Release()
+	waitUntil(t, 60*time.Second, "the node to admit seats once the broker makes its reader", hydrated(t, next))
+}
+
+// A READER THAT THE BROKER HAS TOO FEW SERVERS FOR IS SAID IN THE LOG WITH THAT ANSWER AND WHAT TO CHANGE, as a warning and
+// not as a missing leader: the log has one, and a limit of the servers' answers alike, which no server's return ends. The
+// node starts beside it. NOT PARALLEL: it reads the process's log.
+//
+// Mutations: take that answer for a leader that is missing where the loop judges what to say, and it is no warning; hand on
+// the broker's words alone.
+func TestAReaderWithTooFewServersIsSaidInTheLog(t *testing.T) { //nolint:paralleltest // it reads the process's log
+	_, srv, again := engineWithRecords(t)
+	tracker := worklet.Domain{}
+	stream := tracker.Stream().Name
+	logs := captureLogs(t)
+	var refused *jsapitest.Held
+	next := again(func(*config.Bootstrap) {
+		deletesReaders(t, srv, stream)
+		refused = jsapitest.AnswerAll(t, srv.NATS(), jsapitest.ConsumerCreate(stream), func(r *jsapitest.Read) error {
+			return r.Refuse(server.NewJSInsufficientResourcesError())
+		}, nats.Token(externaltest.Token))
+	})
+	running := next.core.Load().log.Domain(tracker.Name())
+	if running.unverified.Load() || running.consumer.Placed() {
+		t.Fatalf("premise: the log had no leader as the node started (%v), or its reader was made (%v)",
+			running.unverified.Load(), running.consumer.Placed())
+	}
+	answer := server.NewJSInsufficientResourcesError()
+	words := strings.TrimSpace(jsprovision.ConsumerRefusal(stream,
+		&natsjs.APIError{Code: answer.Code, ErrorCode: natsjs.ErrorCode(answer.ErrCode), Description: answer.Description}))
+	if words == "" {
+		t.Fatal("premise: too few servers say nothing of what to change")
+	}
+	waitUntil(t, 60*time.Second, "the log to say why the reader isn't made, and what to change", func() bool {
+		return slices.ContainsFunc(logs.records(t), func(line map[string]any) bool {
+			said, _ := line["error"].(string)
+			return line["msg"] == "statelog_apply_retrying" && line["domain"] == tracker.Name() && line["level"] == "WARN" &&
+				strings.Contains(said, answer.Description) && strings.Contains(said, words)
+		})
+	})
 	refused.Release()
 	waitUntil(t, 60*time.Second, "the node to admit seats once the broker makes its reader", hydrated(t, next))
 }
