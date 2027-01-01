@@ -842,8 +842,7 @@ func validateOne(file string, tier Tier, offline, asJSON bool, stdout io.Writer)
 		// payload promises an array.
 		res.Warnings = append(res.Warnings, engine.BootstrapWarnings(boot)...)
 		res.Summary = map[string]any{
-			"stream": boot.Stream.Type, "coordination": boot.Coordination.Type,
-			"store": boot.Store.Path, "roles": boot.Node.Roles,
+			"stream": boot.Stream.Type, "store": boot.Store.Path, "roles": boot.Node.Roles,
 		}
 		return report(stdout, res, asJSON)
 	}
@@ -971,7 +970,7 @@ func validateBoth(cfg configFlags, offline, asJSON bool, stdout io.Writer) error
 	res.Summary = map[string]any{
 		"company": company.Name, "seats": len(company.epoch.Seats()),
 		"llm_providers": len(company.epoch.Models.Keys()),
-		"stream":        boot.Stream.Type, "coordination": boot.Coordination.Type,
+		"stream":        boot.Stream.Type,
 	}
 	return report(stdout, res, asJSON)
 }
@@ -1077,15 +1076,13 @@ func summaryLine(res validation) string {
 		line := fmt.Sprintf("%s: %d agent seats, %d LLM providers",
 			name, res.Summary["seats"], res.Summary["llm_providers"])
 		if stream, both := res.Summary["stream"]; both {
-			line += fmt.Sprintf(", stream %q, coordination %q",
-				stream, res.Summary["coordination"])
+			line += fmt.Sprintf(", stream %q", stream)
 		}
 		return line
 	}
 	// The prose carries every field the JSON does: most people run without -json.
-	return fmt.Sprintf("%s: stream %q, coordination %q, store %q, roles %v",
-		res.File, res.Summary["stream"], res.Summary["coordination"],
-		res.Summary["store"], res.Summary["roles"])
+	return fmt.Sprintf("%s: stream %q, store %q, roles %v",
+		res.File, res.Summary["stream"], res.Summary["store"], res.Summary["roles"])
 }
 
 // errSilent asks the caller to exit non-zero without printing anything more.

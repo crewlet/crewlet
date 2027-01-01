@@ -28,6 +28,7 @@ import (
 func TestADamagedCopyIsRepairedAtOneAskingOfTheEngine(t *testing.T) {
 	t.Parallel()
 	b := gitletNodeBootstrap(t, nil)
+	engine.KeepsStandInsForTest(b)
 	e, err := newGitletNode(t, b, gitCompany)
 	if err != nil {
 		t.Fatalf("New: %v", err)

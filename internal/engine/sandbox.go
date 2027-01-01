@@ -4133,8 +4133,8 @@ const waiterDutyName = "launch-node-watch"
 
 // waiterDuty is the claim of the launch-node watch for this node's waiter.
 //
-// Nil where there is no coordination backend, which is the single-node case:
-// that node's runs are all its own, and no node can leave its fleet.
+// Nil where there is no coordination backend, which only an engine that a case
+// builds lacks: its runs are all its own, and no node can leave its fleet.
 //
 // An interval whose duty no backend will grant is refused HERE, at start,
 // rather than on every pass, where a refused claim would leave no node judging

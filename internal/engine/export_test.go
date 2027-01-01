@@ -123,9 +123,17 @@ func CodeReadingForTest(ctx context.Context, e *Engine) statelog.Reading {
 	return r
 }
 
+// StandInLeaseForTest is how long a case outside the package holds a lease that
+// nobody renews.
+const StandInLeaseForTest = standInLease
+
+// KeepsStandInsForTest has b's node keep a lease for as long as that.
+func KeepsStandInsForTest(b *config.Bootstrap) { keepsStandIns(b) }
+
 // LiveForTest has e's node stand live among its fleet's, holding roles, as a
 // started one claims it does: for a case outside the package that never starts
-// e, and whose subject asks the live nodes.
+// e, and whose subject asks the live nodes. Its bootstrap goes through
+// [KeepsStandInsForTest].
 func LiveForTest(t testing.TB, e *Engine, roles ...string) {
 	t.Helper()
 	claimPresences(t, e.backends.Coord, map[string][]string{e.selfNode(): roles})
