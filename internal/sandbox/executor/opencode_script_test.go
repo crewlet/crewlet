@@ -39,7 +39,7 @@ const fakeOpenCode = `#!/bin/sh
 d="$FAKE_DIR"
 echo "$*" >> "$d/calls"
 printf '%s|%s|%s %s\n' "${OPENCODE_DISABLE_MODELS_FETCH-}" "${OPENCODE_DISABLE_AUTOUPDATE-}" "$1" "$2" >> "$d/pinned"
-printf '%s|%s %s\n' "${OPENCODE_CONFIG_CONTENT+handed}" "$1" "$2" >> "$d/configured"
+[ "$1" = serve ] || printf '%s|%s %s\n' "${OPENCODE_CONFIG_CONTENT-}" "$1" "$2" >> "$d/configured"
 printf '%s|%s %s\n' "${CREWLET_RUN_SESSION-}" "$1" "$2" >> "$d/session-handed"
 authed() {
   [ "${OPENCODE_PASSWORD:-${OPENCODE_SERVER_PASSWORD:-}}" = "$(cat "$d/server-password" 2> /dev/null)" ] && return 0
@@ -882,36 +882,59 @@ func TestTheBriefWaitsForTheSeatsTools(t *testing.T) {
 	})
 }
 
-// ONLY THE SERVER IS HANDED THE CONFIGURATION: WriteConfig's file, as
-// OPENCODE_CONFIG_CONTENT, verbatim with `$` and backquotes unexpanded. The
-// login's import and export, the run's client and its `api` calls get none.
+// quietOpenCode is the configuration an OpenCode server of ours is handed where the
+// script that starts it has none of its own for it: automations off, under both
+// names, and nothing else.
+const quietOpenCode = `{"automations":false,"experimental":{"automations":false}}`
+
+// ONLY THE RUN'S SERVER IS HANDED ITS CONFIGURATION: WriteConfig's file, as
+// OPENCODE_CONFIG_CONTENT, verbatim with `$` and backquotes unexpanded. Every other
+// command, those that start a server of their own among them, has [quietOpenCode],
+// whatever the box's environment carries: such a server fires what is due as any does.
 //
-// Mutation: export the variable for the whole script, and every command has it.
+// Mutations, each red: export the run's configuration for the whole script; leave
+// the quiet one out.
 func TestOnlyTheServerIsHandedTheConfiguration(t *testing.T) {
 	t.Parallel()
-	forEachShell(t, func(t *testing.T, sh boxShell) {
-		run := runScript(t, scriptOpts{shell: sh, login: seededLogin,
-			req: sandbox.RunRequest{MCPServers: bridgeOnly}, env: []string{"FAKE_REFRESH=" + refreshedLogin}})
-		if run.code != 0 {
-			t.Fatalf("exit %d:\n%s", run.code, run.stderr)
-		}
-		if got := readIn(t, run.dir, "serve-config"); got != scriptConfig {
-			t.Errorf("the server was handed %q, want the run's configuration verbatim %q", got, scriptConfig)
-		}
-		seen := map[string]bool{}
-		for _, line := range strings.Split(strings.TrimSpace(readIn(t, run.dir, "configured")), "\n") {
-			handed, call, _ := strings.Cut(line, "|")
-			seen[call] = true
-			if (handed == "handed") != strings.HasPrefix(call, "serve ") {
-				t.Errorf("%q was handed the configuration: %t, want it on the server alone", call, handed == "handed")
-			}
-		}
-		for _, call := range []string{"serve --hostname", "auth import", "auth export", "run --server", "api --server"} {
-			if !seen[call] {
-				t.Errorf("the script never ran %q, so what it was handed went unasked: %v", call, seen)
-			}
-		}
-	})
+	for name, c := range map[string]struct {
+		opts  scriptOpts
+		calls []string // the kinds of command the case is to have run
+	}{
+		"a new session": {scriptOpts{login: seededLogin, env: []string{"FAKE_REFRESH=" + refreshedLogin},
+			req: sandbox.RunRequest{MCPServers: bridgeOnly}}, []string{"auth import", "auth export", "run --server", "api --server"}},
+		"a continued one": {scriptOpts{session: &continuingOpenCode, held: []string{carriedOpenCode},
+			env: []string{"OPENCODE_CONFIG_CONTENT=the box's own"},
+			req: sandbox.RunRequest{Resume: carriedOpenCode, MCPServers: bridgeOnly}},
+			[]string{"api --standalone", "session export", "session delete", "session import", "run --server"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				opts := c.opts
+				opts.shell = sh
+				run := runScript(t, opts)
+				if run.code != 0 {
+					t.Fatalf("exit %d:\n%s", run.code, run.stderr)
+				}
+				if got := readIn(t, run.dir, "serve-config"); got != scriptConfig {
+					t.Errorf("the server was handed %q, want the run's configuration verbatim %q", got, scriptConfig)
+				}
+				seen := map[string]bool{}
+				for line := range strings.Lines(readIn(t, run.dir, "configured")) {
+					handed, call, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "|")
+					seen[call] = true
+					if !strings.HasPrefix(call, "--version") && handed != quietOpenCode {
+						t.Errorf("%q was handed the configuration %q, want %q", call, handed, quietOpenCode)
+					}
+				}
+				for _, call := range c.calls {
+					if !seen[call] {
+						t.Errorf("the script never ran %q, so what it was handed went unasked: %v", call, seen)
+					}
+				}
+			})
+		})
+	}
 }
 
 // ONLY THE SERVER IS HANDED THE RUN'S SESSION, wired to notes or not: the

@@ -66,7 +66,9 @@
 // by itself, that a session on an endpoint of a person's own goes on there, that a
 // settings file it saves beside a run's own settings stays one it reads, and how it refuses
 // a session begun with a key since replaced, told from a provider that refuses the request,
-// and that a run whose model takes no connection says it waits for it and goes on once it does.
+// and that a run whose model takes no connection says it waits for it and goes on once it does;
+// and, of OpenCode, that it takes each setting a run configures it by, and makes and fires no
+// automation under them though a person turned them on.
 // What a runner reads of its harness's own code is held by a run that says it went without
 // nothing: each says what it did without on its error stream, a name gone from that code
 // among it.

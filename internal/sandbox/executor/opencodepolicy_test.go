@@ -13,21 +13,22 @@ import (
 
 // A CONFIGURATION'S POLICY MAY NOT STOP AN OPENCODE RUN'S PLUGINS UNSEEN. The
 // launch asks the box's OpenCode for its configuration documents (`opencode
-// api --standalone config.get`, in the run's environment without its own
-// content) and refuses a run whose plugin, seat skill or bridge a document's
-// policies deny, or whose seat skill its agent's last matching `skill`
-// permission denies, the run's own rules ranked as OpenCode ranks them, or
-// that switches the run's agent or bridge off, or whose opencode answers no
-// documents, naming what stops it; a login profile's output is read past.
-// Mutations, each red: skip the check; check the notes' plugin alone; keep the
-// run's own content; skip the skills, the bridge, the permission or either
-// switch; rank the run's top rules last; read the first match; pass on no
-// answer; read from the first byte.
+// api --standalone config.get`, without the run's own content) and refuses a run
+// whose plugin, seat skill or bridge a document's policies deny, or whose seat
+// skill its agent's last matching `skill` permission denies, the run's own rules
+// ranked as OpenCode ranks them, or that switches the run's agent or bridge off,
+// or whose opencode answers no documents, naming what stops it; a login profile's
+// output is read past. Mutations, each red: skip the check; check the notes'
+// plugin alone; keep the run's own content; ask either question with automations
+// on; skip the skills, the bridge, the permission or either switch; rank the
+// run's top rules last; read the first match; pass on no answer; read from the
+// first byte.
 func TestAnOpenCodeRunsPluginsCannotBeStoppedByAPolicyUnseen(t *testing.T) {
 	t.Parallel()
 	const standIn = `#!/bin/sh
-case "$*" in *config.get*) [ -z "${OPENCODE_CONFIG_CONTENT:-}" ] || exit 9; cat "$HOME/config-get.json" 2> /dev/null || exit 1 ;;
-*debug*agents*) cat "$HOME/agents.json" 2> /dev/null || echo '[]' ;; esac
+case "$*" in *config.get*) [ "${OPENCODE_CONFIG_CONTENT-}" = '` + quietOpenCode + `' ] || exit 9; cat "$HOME/config-get.json" 2> /dev/null || exit 1 ;;
+*debug*agents*) case "${OPENCODE_CONFIG_CONTENT-}" in '{"automations":false,"experimental":{"automations":false},"permissions":['*) ;; *) exit 9 ;; esac
+cat "$HOME/agents.json" 2> /dev/null || echo '[]' ;; esac
 exit 0
 `
 	for name, tc := range map[string]struct {
