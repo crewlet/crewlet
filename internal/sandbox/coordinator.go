@@ -5080,13 +5080,14 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 // FailRun settles a run the turn that launched it cannot suspend into: its job runs
 // in a box, and no recovery pass or poll reads a run left launching. ONLY THE FRAME'S
 // OWN JOB, STILL LAUNCHING, on the row as read and as the ending is decided. launch is
-// that job, empty where the turn recorded no conversation and so names none: then it is
-// whichever job the row launches. A RECORD THE STORE DID NOT READ OUT is ended all the
-// same, kept until the store answers ([Coordinator.oweEnding]).
+// that job, empty where the turn recorded no conversation: then whichever the row launches.
 //
 // ours is whether that job was still the turn's to end: false where the turn comes back
-// without it, parked after all or launched again, or somebody else ended the run. Where
-// this node has lost the seat it had under launched, [ErrSeatNotHeld], and nothing is ended.
+// without it, parked after all or launched again, or somebody else ended the run.
+// [ErrSeatNotHeld] where the seat this node had under launched is lost, or can't be proved
+// and the run is over or can't be read: a next holder may have ended it. A RECORD NOT READ
+// is owed its ending either way until the store answers ([Coordinator.oweEnding]), for a
+// lease that is renewed after all: a later holder's run refuses it.
 func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch string, launched Fence,
 	reason, detail string) (ours bool, err error) {
 	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true,
@@ -5106,6 +5107,9 @@ func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch string
 			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
 		e.fence = fence
 		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
+		if !c.proves(handle) {
+			return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
+		}
 		return true, nil
 	}
 	if !found || run.Status != StatusLaunching {

@@ -186,16 +186,18 @@ func TestARefusedParkOfASeatThatMovedIsItsNextHolders(t *testing.T) {
 		a       *seatClaim // how the seat stands on the parking node by then
 		settled bool       // the message is that node's to settle
 	}{
-		"too long, the run unread":                     {long: true, silent: true, a: lost},
-		"too long, the run unread, the seat held":      {long: true, silent: true, a: &seatClaim{3, true}, settled: true},
-		"too long, the run launching":                  {long: true, a: lost},
-		"too long, the run ended":                      {long: true, early: true, a: lost},
-		"a state no row takes":                         {silent: true, refuses: sandbox.ErrStateTooLarge, a: lost},
-		"a run that has a newer lease":                 {refuses: sandbox.ErrSeatNotHeld, a: lost},
-		"the run ended":                                {early: true, a: lost},
-		"the run ended, the seat taken again":          {early: true, a: &seatClaim{9, true}},
-		"the run ended, the seat's lease past its end": {early: true, a: &seatClaim{3, false}},
-		"the run ended, the seat held":                 {early: true, a: &seatClaim{3, true}, settled: true},
+		"too long, the run unread":                         {long: true, silent: true, a: lost},
+		"too long, the run unread, the seat held":          {long: true, silent: true, a: &seatClaim{3, true}, settled: true},
+		"too long, the run unread, its lease past its end": {long: true, silent: true, a: &seatClaim{3, false}},
+		"too long, the run launching":                      {long: true, a: lost},
+		"too long, the run ended":                          {long: true, early: true, a: lost},
+		"a state no row takes":                             {silent: true, refuses: sandbox.ErrStateTooLarge, a: lost},
+		"a state no row takes, its lease past its end":     {silent: true, refuses: sandbox.ErrStateTooLarge, a: &seatClaim{3, false}},
+		"a run that has a newer lease":                     {refuses: sandbox.ErrSeatNotHeld, a: lost},
+		"the run ended":                                    {early: true, a: lost},
+		"the run ended, the seat taken again":              {early: true, a: &seatClaim{9, true}},
+		"the run ended, the seat's lease past its end":     {early: true, a: &seatClaim{3, false}},
+		"the run ended, the seat held":                     {early: true, a: &seatClaim{3, true}, settled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wake := wakeSaying(t, "short")
