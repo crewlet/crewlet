@@ -386,8 +386,8 @@ func (m *Mailboxes) Jobs() []Job {
 // is in flight is NOT overwritten at once, since the sweep may still delete the
 // subscription this node is about to create: the node waits, taking it over
 // after twice the budget on its own monotonic clock (no two nodes' wall clocks
-// compared). On error the caller creates the mailbox anyway: lost mail is worse
-// than a record the next sweep adds.
+// compared). On error the caller creates the mailbox anyway: a seat whose mail
+// nobody takes is worse than a record the next sweep adds.
 func (m *Mailboxes) Register(ctx context.Context, seat placement.Seat) error {
 	handle := seat.Handle
 	if seat.ID == uuid.Nil {
