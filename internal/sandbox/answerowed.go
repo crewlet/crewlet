@@ -1677,6 +1677,18 @@ func (c *Coordinator) waitBegins(ctx context.Context, run PendingRun) {
 	}
 }
 
+// askAgainBeside hands back the mail set aside under run's own key, as its end comes to a wait that may
+// take hours: what waited for the run only while it worked, a lead's message about none of its work,
+// starts a turn now, and before any later message of its conversation. What is about its work is set
+// aside again.
+func (c *Coordinator) askAgainBeside(ctx context.Context, run PendingRun) {
+	c.mu.Lock()
+	c.freed[run.AgentHandle] = append(c.freed[run.AgentHandle],
+		freedKey{key: RunKey(run.TurnID), turn: run.TurnID, resumed: true})
+	c.mu.Unlock()
+	c.readmitFreed(ctx, run.AgentHandle)
+}
+
 // holdsItsOwn reports whether this node counts turnID's run, so that its slot and its conversation
 // are held without the seat owing it.
 func (c *Coordinator) holdsItsOwn(turnID string) bool {
@@ -1695,15 +1707,11 @@ func (c *Coordinator) holdsItsOwnLocked(turnID string) bool {
 
 // waitsApart reports whether run's ending, which another attempt on this node is finishing, is at a wait
 // that holds the run's slot and its conversation alone ([Coordinator.waitBegins]) or has its box's keep
-// ahead. At one, what the seat owes for the ending is lifted for this attempt too: a seat taken back
-// beside the wait owes it afresh, and the attempt that waits came to it before that.
-func (c *Coordinator) waitsApart(ctx context.Context, run PendingRun) bool {
+// ahead. Never of a run this node counts nowhere, which holds neither.
+func (c *Coordinator) waitsApart(run PendingRun) bool {
 	c.mu.Lock()
-	at := c.endWaits[run.TurnID]
+	at := c.endWaits[run.TurnID] && c.holdsItsOwnLocked(run.TurnID)
 	c.mu.Unlock()
-	if at {
-		c.waitBegins(ctx, run)
-	}
 	return at || c.keepAhead(run)
 }
 

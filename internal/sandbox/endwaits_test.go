@@ -2,9 +2,13 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // sharesAlone fails the case unless turn's run has its slot of swe and its work's messages wait for
@@ -26,13 +30,13 @@ func (r *coordRig) sharesAlone(when string, holds *holdSpy, turn string, held bo
 // what is about its work, where the seat's other messages go on beside it. So it is however the run ended,
 // for an ending another frame meets meanwhile, and for the seat's next holder. Once the session is saved the
 // end is recorded and the run gives back what it held. Where the log then refuses the end, the seat owes the
-// ending again and the whole inbox waits. What waited for the run is handed back as it goes, and nothing of
-// the wait stays in the node's memory.
+// ending again and the whole inbox waits. What waited under the run's own key is handed back once as the
+// wait begins, to be asked about again, and as the run goes; nothing of the wait stays in the node's memory.
 //
 // Mutations: owe the ending through the wait, as the frame that decided it hands it on, as the retry comes to
 // it, as a second attempt meets it, as a takeover leaves it, or as the seat taken back finds it; leave the
-// run out of a takeover's count; owe nothing for a step that fails after the wait; or keep the turn marked
-// as at a wait.
+// run out of a takeover's count; owe nothing for a step that fails after the wait; keep the turn marked as at
+// a wait; or hand nothing back as the wait begins, or at every look.
 func TestAnEndThatWaitsForItsSessionHoldsItsRunsShareAlone(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -108,6 +112,17 @@ func TestAnEndThatWaitsForItsSessionHoldsItsRunsShareAlone(t *testing.T) {
 						now.Ending, now.Capture)
 				}
 				rig.sharesAlone("while the session is being saved", holds, "t1", tc.limit == 1)
+				time.Sleep(2 * captureWaitTick)
+				synctest.Wait()
+				again := 0
+				for _, key := range holds.readmitted() {
+					if key == "swe/"+RunKey("t1") {
+						again++
+					}
+				}
+				if again != 1 {
+					t.Errorf("what waited under the run's key was handed back %d times as the wait began, want once", again)
+				}
 				if tc.again {
 					if _, err := c.endRecord(t.Context(), rig.get("t1"), ending{fence: fenceOf(run),
 						whileIn: Active, launch: EveryLaunch}); err != nil {
@@ -122,6 +137,8 @@ func TestAnEndThatWaitsForItsSessionHoldsItsRunsShareAlone(t *testing.T) {
 						t.Fatalf("RecoverSeat: %v", err)
 					}
 					rig.fireRetries()
+					time.Sleep(2 * captureWaitTick) // the attempt at the wait looks again
+					synctest.Wait()
 					rig.sharesAlone("once the seat is taken back", holds, "t1", tc.limit == 1)
 				}
 				holds.readmitted()
@@ -144,6 +161,190 @@ func TestAnEndThatWaitsForItsSessionHoldsItsRunsShareAlone(t *testing.T) {
 				if !rig.gone("t1") || c.SeatCount("swe").Holding != 0 || holds.holding("swe") {
 					t.Errorf("once the session is saved the run is gone: %v, the seat's count is %+v, the inbox held: %v; "+
 						"want it gone and the seat free", rig.gone("t1"), c.SeatCount("swe"), holds.holding("swe"))
+				}
+			})
+		})
+	}
+}
+
+// endsOnceOpen is a log that answers no end until open is closed.
+type endsOnceOpen struct {
+	*sessionWrites
+	open chan struct{}
+}
+
+func (w endsOnceOpen) End(ctx context.Context, e EndRecord) (LogAnswer, error) {
+	select {
+	case <-w.open:
+		return w.sessionWrites.End(ctx, e)
+	case <-ctx.Done():
+		return LogUnsettled, errors.New("the log is silent")
+	}
+}
+
+// readsThen is a store that, once armed, runs then after it has read a run whose end is decided.
+type readsThen struct {
+	PendingStore
+	then func()
+}
+
+func (s *readsThen) Get(ctx context.Context, turn string) (PendingRun, bool, error) {
+	run, found, err := s.PendingStore.Get(ctx, turn)
+	if then := s.then; then != nil && found && run.Ending != nil {
+		s.then = nil
+		then()
+	}
+	return run, found, err
+}
+
+// A SEAT'S NEXT HOLDER COUNTS AN ENDED RUN FOR AS LONG AS ITS RECORD STANDS, however it comes to the
+// ending: counted nowhere, with an ending the seat doesn't owe, the run would leave its conversation's next
+// message to a turn beside it. So it is where the holder ends the run itself beside a save, where the
+// capture began after it listed the runs, where nobody had begun to finish the end, and where the seat comes
+// back to this node beside an attempt at the log or not yet at its wait. Once the record goes, nothing is
+// counted for it, whichever of the delete and the takeover's read came first.
+//
+// Mutations: count the run nowhere; count one whose record is gone; leave out the recount after the
+// takeovers; or look only as the wait begins whether the run is counted.
+func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"ended by the holder beside a save", "its capture begun after the listing",
+		"a stop nobody had begun to finish", "taken back before the wait", "taken back beside a slow log",
+		"its record gone before the takeover reads it", "its record gone after the takeover read it"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, writes, keep := keepingRig(t)
+				rig.withCap(2)
+				holds, c := rig.withHold(), rig.coordinator
+				run := rig.launchKept(t, "t1")
+				c.syncSeat(t.Context(), "swe")
+				tried := make(chan struct{})
+				retry := func() {
+					go func() { defer close(tried); rig.fireRetries() }()
+					synctest.Wait()
+				}
+				recovers := func() {
+					t.Helper()
+					c.ReleaseSeat("swe")
+					holds.detach("swe")
+					if err := rig.recoverSeat(t.Context(), "node-b:1", rigLease.Epoch+1); err != nil {
+						t.Fatalf("RecoverSeat: %v", err)
+					}
+				}
+				stops := func() {
+					t.Helper()
+					keep.gate = make(chan struct{})
+					rig.runner.Finish(Result{Text: "done"})
+					if err := c.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+						t.Fatalf("StopSeat: %v", err)
+					}
+				}
+				counted := func() {
+					t.Helper()
+					busy, err := c.KeyBusy(t.Context(), "swe", RunKey("t1"))
+					if count := c.SeatCount("swe"); err != nil || !busy || count.Holding != 1 || rig.gone("t1") {
+						t.Errorf("after the takeover the seat counts %+v, the run's work waits for it: %v (%v), its "+
+							"record is gone: %v; want it counted beside its record", count, busy, err, rig.gone("t1"))
+					}
+				}
+
+				saved := func() { close(keep.gate) }
+				switch name {
+				case "ended by the holder beside a save":
+					save, _ := overtakenSave(t, rig, "t1", "", 0, CaptureRefused)
+					saved = func() { stampOut(t, rig, "t1", save, CaptureLanded) }
+					if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(run.LaunchID),
+						rigLease); err != nil || !won {
+						t.Fatalf("ClaimForResume = %v, %v", won, err)
+					}
+					recovers()
+					counted()
+					retry()
+				case "its capture begun after the listing":
+					owingEnd(t, rig, "t1")
+					if _, ok, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{Reason: "done",
+						License: License{WhileIn: Active, Launch: EveryLaunch}}); err != nil || !ok {
+						t.Fatalf("DecideEnding = %v, %v", ok, err)
+					}
+					store := &listsThen{PendingStore: c.pending}
+					c.pending = store
+					store.arm(func() {
+						listed := rig.get("t1")
+						begun := SessionCapture{LaunchSeq: listed.LaunchSeq, CaptureSeq: nextCaptureSeq(listed),
+							Launch: listed.LaunchID, State: CaptureBegun, Final: true, Through: new(0), At: rig.now,
+							Harness: "claude-code", HarnessVersion: "2.1.310", SessionID: "s-1",
+							ArchiveFormat: FakeArchiveFormat}
+						if took, err := rig.pending.StampCapture(t.Context(), "t1", begun); err != nil || !took {
+							t.Fatalf("StampCapture = %v, %v", took, err)
+						}
+						saved = func() { stampOut(t, rig, "t1", begun, CaptureLanded) }
+					})
+					recovers()
+					counted()
+					retry()
+				case "a stop nobody had begun to finish":
+					stops()
+					recovers()
+					counted()
+					retry()
+				case "taken back before the wait":
+					closing := make(chan struct{})
+					c.closeStopped = func(_ context.Context, run PendingRun, _ RunCalls) (executorkeep.Ending, error) {
+						<-closing
+						return executorkeep.Ending{Outcome: executorkeep.OutcomeStopped, StoppedBy: run.Stop.By}, nil
+					}
+					stops()
+					retry()
+					c.ReleaseSeat("swe")
+					holds.detach("swe")
+					close(closing)
+					synctest.Wait()
+					recovers()
+					counted()
+					rig.fireRetries()
+				default: // an attempt past its wait, at a log that doesn't answer
+					c.recordBudget = sessionRecordBudget
+					open := make(chan struct{})
+					c.sessions = endsOnceOpen{writes, open}
+					stops()
+					retry()
+					close(keep.gate)
+					rig.awaitKeeps()
+					time.Sleep(2 * captureWaitTick)
+					synctest.Wait()
+					goes := func() { close(open); <-tried }
+					saved = func() {}
+					switch name {
+					case "its record gone before the takeover reads it":
+						store := &listsThen{PendingStore: c.pending}
+						c.pending = store
+						store.arm(goes)
+						recovers()
+					case "its record gone after the takeover read it":
+						c.pending = &readsThen{PendingStore: c.pending, then: goes}
+						recovers()
+					default:
+						recovers()
+						counted()
+						goes()
+					}
+				}
+				if !rig.gone("t1") {
+					time.Sleep(2 * captureWaitTick)
+					synctest.Wait()
+					if now := rig.get("t1"); !captureInFlight(now, rig.now) {
+						t.Fatalf("premise: the run's capture is %+v, want one still being saved", now.Capture)
+					}
+					rig.sharesAlone("while the session is being saved", holds, "t1", false)
+					saved()
+					<-tried
+				}
+				rig.awaitKeeps()
+				rig.fireRetries()
+				if !rig.gone("t1") || c.SeatCount("swe") != (SeatCount{Cap: 2}) || holds.holding("swe") {
+					t.Errorf("at the end the record is gone: %v, the seat counts %+v, its inbox is held: %v; want it "+
+						"gone and nothing left of it", rig.gone("t1"), c.SeatCount("swe"), holds.holding("swe"))
 				}
 			})
 		})
@@ -205,7 +406,8 @@ func TestARunWithUnmarkedMessagesHoldsItsShareAlone(t *testing.T) {
 // run's own work from a turn beside an end still to be recorded. Once a recount finds it, it holds its own
 // share as any.
 //
-// Mutations: hand the ending on, or come to its wait, as for a counted run; or so for the unmarked messages.
+// Mutations: hand the ending on, or come to its wait, as for a counted run, or so for the unmarked messages;
+// or look only as the wait begins whether the run is counted.
 func TestAnEndingOfAnUncountedRunIsOwedThroughItsWaits(t *testing.T) {
 	t.Parallel()
 	for name, unmarked := range map[string]bool{"its session being saved": false, "its messages unmarked": true} {
@@ -245,6 +447,10 @@ func TestAnEndingOfAnUncountedRunIsOwedThroughItsWaits(t *testing.T) {
 				synctest.Wait()
 				if !unmarked {
 					owed("as its retry comes to the wait")
+					c.syncSeat(t.Context(), "swe")
+					time.Sleep(2 * captureWaitTick)
+					synctest.Wait()
+					rig.sharesAlone("once the run is counted beside the wait", holds, "t1", false)
 					release()
 					<-tried
 					return

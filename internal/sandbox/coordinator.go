@@ -5453,13 +5453,13 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// and job: the retry finishes the decision recorded.
 		kept := e
 		kept.whileIn, kept.launch = Active, EveryLaunch
-		if c.waitsApart(ctx, decided) {
+		if c.waitsApart(decided) {
 			c.finishWaiting(decided, kept, answerRetryCeiling, false) // A WAIT OF MINUTES, maybe
 			return &ending, nil
 		}
 		c.oweEndingAfter(ctx, decided, kept, answerRetryCeiling)
 		return &ending, nil
-	case !finished && c.waitsApart(ctx, decided):
+	case !finished && c.waitsApart(decided):
 		// THE OTHER ATTEMPT MAY BE KEEPING ITS BOX OR WAITING FOR ITS CAPTURE, minutes that
 		// hold the run's slot and conversation alone, whichever attempt meets it.
 		c.finishWaiting(decided, e, answerRetryCeiling, false)
@@ -5841,14 +5841,11 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			leftMeets = true
 		}
 		if len(run.OwedEnd) > 0 {
-			saving := captureInFlight(run, c.now())
-			switch {
-			case !mayAsk && c.keepsSessions() && saving:
-				return errCaptureAhead
-			case !mayAsk && c.keepsSessions():
+			if !mayAsk && c.keepsSessions() {
+				if captureInFlight(run, c.now()) {
+					return errCaptureAhead
+				}
 				return errAskAway
-			case saving:
-				c.waitBegins(ctx, run)
 			}
 			waited, found, err := c.awaitEndCaptures(ctx, run)
 			switch {
@@ -6368,14 +6365,42 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 	if len(active) == 0 {
 		return nil
 	}
+	stands := false
 	for i, run := range active {
-		c.takeoverAnswered(takeovers[i], c.recoverRun(ctx, run, owner, epoch, &tally, true))
+		counted := c.recoverRun(ctx, run, owner, epoch, &tally, true)
+		if counted == "" {
+			counted = c.endedStands(ctx, run, Fence{Owner: owner, Epoch: epoch})
+			stands = stands || counted != ""
+		}
+		c.takeoverAnswered(takeovers[i], counted)
+	}
+	if stands {
+		// AN ATTEMPT OF THIS NODE'S MAY HAVE DELETED THE RECORD between its read and the
+		// takeover's answer, which then counted a run that is gone.
+		c.syncSeat(ctx, handle)
 	}
 	log.InfoContext(ctx, "sandbox_seat_recovered",
 		"seat", handle, "epoch", epoch, "running", tally.running,
 		"parked", tally.parked, "abandoned", tally.abandoned, "finished", tally.finished,
 		"finishing", tally.finishing, "keeping", tally.keeping, "revived", tally.revived, "owed", len(tally.owed), "held", len(tally.held), "active", len(active))
 	return nil
+}
+
+// endedStands is the status a takeover counts run in though its end is decided: its record's,
+// while that stands under this holder's lease. ITS END MAY WAIT FOR HOURS, for its session to be
+// saved, and holds then only the slot and the conversation it is counted for
+// ([Coordinator.finishWaiting]): counted nowhere, its conversation's next message would start a
+// turn beside it. Where the record can't be read the run counts as listed: the recount after the
+// takeovers reads it, or is owed.
+func (c *Coordinator) endedStands(ctx context.Context, run PendingRun, fence Fence) string {
+	latest, found, err := c.pending.Get(ctx, run.TurnID)
+	switch {
+	case err != nil:
+		return run.Status
+	case !found, latest.Ending == nil, outranked(latest, fence):
+		return ""
+	}
+	return latest.Status
 }
 
 // markWakes has the messages that started each parked turn among runs marked worked
@@ -6618,13 +6643,6 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 			// wait for: this node's retry makes it, the run holding its slot and its
 			// conversation until then as it did before the engine stopped.
 			c.finishWaiting(run, kept, 0, false)
-			tally.keeping++
-			return run.Status
-		}
-		if captureInFlight(run, c.now()) {
-			// AND SO WHERE ITS TURN'S SESSION IS STILL BEING SAVED, owed until the retry
-			// comes to that wait: a reply may still have to be handed back before it.
-			c.oweEndingAfter(ctx, run, kept, 0)
 			tally.keeping++
 			return run.Status
 		}
