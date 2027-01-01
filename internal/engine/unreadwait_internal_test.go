@@ -413,6 +413,7 @@ func TestOnlyADecidedDeliveryEndsAWait(t *testing.T) {
 			return evs, besideAnswer{Key: sandbox.EmailKey, Unheard: true}
 		}
 	}
+	waitsForMeet := queue.Aside(sandbox.UnreadMeetKey(uuid.New()), meetUnreadReason)
 	for name, tc := range map[string]struct {
 		gate    func(*Dispatcher)
 		decided bool
@@ -422,6 +423,7 @@ func TestOnlyADecidedDeliveryEndsAWait(t *testing.T) {
 		"it waits for a run":                {gate(queue.Aside("chat:C1", "a run works it"), true), true},
 		"it is parked":                      {paused(nil), true},
 		"it waits for the runs to be read":  {gate(queue.Aside(sandbox.UnreadKey, unreadReason), true), false},
+		"it waits for its meet to be read":  {gate(waitsForMeet, true), false},
 		"it is deferred":                    {gate(queue.Defer(queue.DeferExecutorHolds, "not now"), true), false},
 		"a record it needs did not answer":  {gate(queue.NakNode(failed), true), false},
 		"it failed":                         {gate(queue.Nak(failed), true), false},
@@ -537,7 +539,8 @@ func TestAFullListCostsASilentWaitNoDelivery(t *testing.T) {
 }
 
 // THE NOTICE OF AN END A RUN MADE waits like other mail while the runs it is offered to cannot
-// be read: it is acknowledged as soon as they were offered it, so none would hear of it after.
+// be read, or one parked in a meet cannot be carried on: it is acknowledged as soon as they were
+// offered it, so none would hear of it after.
 //
 // Mutation: take no notice of the wait there, and the end is acknowledged untold.
 func TestAnEndNobodyCouldBeToldOfWaits(t *testing.T) {
@@ -545,18 +548,22 @@ func TestAnEndNobodyCouldBeToldOfWaits(t *testing.T) {
 	end := events.New(types.ExternalNotification{NotificationSource: worklet.Source,
 		Metadata: map[string]string{worklet.MetaEndedIn: "run-2",
 			worklet.MetaSeatEnd: string(worklet.SeatEndTold)}}, events.TraceContext{})
-	d := &Dispatcher{Ledgered: inbox.Ledgered, Now: time.Now,
-		StaleWakes: func(_ context.Context, _ string, evs []*events.Event) (left, ends []*events.Event) {
-			return evs, evs
-		},
-		Beside: func(context.Context, string, []*events.Event) (besideAnswer, error) { return waitsUnread, nil },
-		Turn: func(context.Context, Request) (turn.Result, error) {
-			t.Error("a turn ran on the notice of an end")
-			return turn.Result{}, nil
-		}}
-	if got := d.Dispatch(t.Context(), "swe", []*events.Event{end}); got.Outcome != queue.OutcomeAside ||
-		got.Key != sandbox.UnreadKey {
-		t.Errorf("the notice was answered %+v, want it waiting for the runs to be read", got)
+	for _, key := range []string{sandbox.UnreadKey, sandbox.UnreadMeetKey(uuid.New())} {
+		d := &Dispatcher{Ledgered: inbox.Ledgered, Now: time.Now,
+			StaleWakes: func(_ context.Context, _ string, evs []*events.Event) (left, ends []*events.Event) {
+				return evs, evs
+			},
+			Beside: func(context.Context, string, []*events.Event) (besideAnswer, error) {
+				return besideAnswer{Key: key, Again: true}, nil
+			},
+			Turn: func(context.Context, Request) (turn.Result, error) {
+				t.Error("a turn ran on the notice of an end")
+				return turn.Result{}, nil
+			}}
+		if got := d.Dispatch(t.Context(), "swe", []*events.Event{end}); got.Outcome != queue.OutcomeAside ||
+			got.Key != key {
+			t.Errorf("the notice was answered %+v, want it waiting under %s", got, key)
+		}
 	}
 }
 
