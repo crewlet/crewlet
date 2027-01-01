@@ -341,7 +341,7 @@ func (l leadsPlaced) Raftz(opts *server.RaftzOptions) *server.RaftzStatus { retu
 
 // THE LEAD THAT A CLOSER ANSWER GIVES UP GOES, with nobody looking again: the server is told. A mailbox's waits for a regular look.
 //
-// Mutation: tell nobody, or hand over a mailbox's too.
+// Mutation: tell nobody, or again in the next round; or hand over a mailbox's too.
 func TestACloserAnswerMovesTheLead(t *testing.T) {
 	t.Parallel()
 	for name, told := range map[string][]string{"a bucket": {"S"}, "a mailbox": nil} {
@@ -360,6 +360,7 @@ func TestACloserAnswerMovesTheLead(t *testing.T) {
 		logs := map[string]raftLog{"S-1": log}
 		r.closerAsked[p.member] = question{at: time.Now(), own: copies(mine, true), groups: []string{"S-1"}, from: logs, to: logs, theirs: copies(theirs, false)}
 		w.judgesCloser(p.member, false)
+		w.gives()
 		if w.gives(); !slices.Equal(leads.told, told) || r.differs[p].last.Equal(noted) {
 			t.Errorf("%s: the server is told to give up %q, want %q; found %+v", name, leads.told, told, r.differs[p])
 		}

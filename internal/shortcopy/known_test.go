@@ -251,7 +251,7 @@ func TestACopyThatLostFilesIsKnownUntilEveryoneWasCompared(t *testing.T) {
 // run or found by this one, until it has been whole for a minute and was proven to be.
 func TestAMailboxThatLooksWholeForAMomentStaysShort(t *testing.T) {
 	t.Parallel()
-	mailbox := func(c *streamCopy) { c.dropsOnAcks, c.place, c.readers = true, place{1, 300}, "r" }
+	mailbox := func(c *streamCopy) { c.dropsOnAcks, c.place = true, place{1, 300} }
 	short, whole, full := with(held("a", 197, 70, 266), mailbox), with(held("a", 266, 1, 266), mailbox), with(held("b", 266, 1, 266), mailbox)
 	for name, before := range map[string]func(*record){
 		"known": func(r *record) {

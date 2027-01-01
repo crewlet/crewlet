@@ -88,7 +88,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	case v.sure() && of.member != of.against:
 		delete(r.closer, of)
 		r.rest[of] = now.Add(staysFor) // The next one is so late that the two prove it.
-		return verdict{compared: true, readers: v.readers}, l, true
+		return verdict{compared: true}, l, true
 	case v.level:
 		l.level++
 	case v.missing > 0:
@@ -279,24 +279,21 @@ type question struct {
 	heard  time.Time
 	// checked is when its server was last asked whether it is done with it.
 	checked time.Time
-	// groups is the raft groups whose logs it was asked about before its counts and once more after them, and readers
-	// whether it was asked who reads its streams.
-	groups  []string
-	readers bool
+	// groups is the raft groups whose logs it was asked about before its counts and once more after them.
+	groups []string
 	// from, theirs and to are what it said so far, in this order: a server answers as it was asked.
 	from, to map[string]raftLog
 	theirs   map[string]streamCopy
 }
 
 // asksCloser asks each member of which wants says so for its counts, to tell whether a copy is whole. ONE AT A TIME:
-// what comes back is held against this member's copies as they were before it was asked, however slow the way is. WHO READS
-// A STREAM is asked once a look, for a server lists every consumer it has.
+// what comes back is held against this member's copies as they were before it was asked, however slow the way is.
 //
 // THE ANSWERS COUNT FOR THAT, and where one shows that this member's own copy lacks messages its consumers go, and the
 // stream's lead unless it is a mailbox ([record.lacksCloser]). A refill goes by the regular looks.
 func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) bool) {
 	w.checksLate(time.Now())
-	now, servers, questions, groups, anew := time.Now(), map[peerID]string{}, map[peerID]question{}, []string{}, false
+	now, servers, questions, groups := time.Now(), map[peerID]string{}, map[peerID]question{}, []string{}
 	w.mu.Lock()
 	r := w.record
 	for member, said := range r.said {
@@ -304,9 +301,8 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 			streams := r.asksAbout(member, now)
 			r.closerNumbered++
 			is := question{at: now, number: r.closerNumbered, groups: r.groupsOf(streams), from: map[string]raftLog{}, to: map[string]raftLog{}}
-			is.readers = len(is.groups) > 0 && r.asksReaders(member, streams, now)
 			servers[member], questions[member], r.closerAsked[member] = said.server, is, is
-			groups, anew = append(groups, is.groups...), anew || is.readers
+			groups = append(groups, is.groups...)
 		}
 	}
 	w.mu.Unlock()
@@ -314,7 +310,7 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 		return
 	}
 	slices.Sort(groups)
-	own, err := w.ownPlaced(slices.Compact(groups), anew)
+	own, err := w.ownPlaced(slices.Compact(groups))
 	w.mu.Lock()
 	for member, is := range questions {
 		is.own, is.heard = own, time.Now()
@@ -327,34 +323,6 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 	for member, id := range servers {
 		w.unasked(askPlaced(w.system, id, w.closerAnswers, questions[member]))
 	}
-}
-
-// asksReaders is whether it is time to ask again who reads the streams, here and at member: once a look, and AT ONCE WHERE THE TWO SAY
-// ANOTHER THING of one of streams, which are looked at: one of them told before a reader was made, or the stream itself, and the two
-// wouldn't meet before the next time. Where they still differ then, that look asks no more.
-func (r *record) asksReaders(member peerID, streams []string, now time.Time) bool {
-	here, there := r.readers[r.self], r.readers[member]
-	at := here.at
-	if there.at.Before(at) {
-		at = there.at
-	}
-	return now.Sub(at) >= closeFor || slices.ContainsFunc(streams, func(stream string) bool {
-		is := here.of[stream]
-		return r.own[stream].dropsOnAcks && (is == "" || is != there.of[stream]) && !r.lookedSince(stream, member, at)
-	})
-}
-
-// lookedSince is whether a look goes on at stream for which member is asked, and each such one began before at.
-func (r *record) lookedSince(stream string, member peerID, at time.Time) (goesOn bool) {
-	for of, l := range r.closer {
-		if of.stream != stream || of.member != member && of.against != member {
-			continue
-		} else if !l.began.Before(at) {
-			return false
-		}
-		goesOn = true
-	}
-	return goesOn
 }
 
 // waits is whether nothing is to be done about q yet: something of its answer came within closeGap, or q isn't sent.
@@ -387,9 +355,7 @@ func askPlaced(system *nats.Conn, whom, inbox string, q question) error {
 	if err := places(); err != nil {
 		return err
 	}
-	counts := askedCloser
-	counts.Consumer, counts.Config = q.readers, q.readers
-	if err := askServer(system, countsAsked, whom, inbox+closerSaidTo(q.number), counts); err != nil {
+	if err := askServer(system, countsAsked, whom, inbox+closerSaidTo(q.number), askedCloser); err != nil {
 		return err
 	}
 	return places()
@@ -425,9 +391,6 @@ func (w *Watch) counted(subject string, resp server.ServerAPIJszResponse) {
 	if !asked || !strings.HasSuffix(subject, closerSaidTo(q.number)) || resp.Data.Disabled || r.said[member].server != resp.Server.ID {
 		w.mu.Unlock()
 		return
-	}
-	if q.readers {
-		r.readers[member] = readers{time.Now(), readersIn(resp.Data)}
 	}
 	q.theirs, q.heard = theirs, time.Now()
 	r.closerAsked[member] = q
@@ -493,7 +456,7 @@ func (w *Watch) judgesCloser(member peerID, lapsed bool) {
 	if !complete {
 		return
 	}
-	own, err := w.ownPlaced(q.groups, false)
+	own, err := w.ownPlaced(q.groups)
 	if err != nil {
 		return
 	}
@@ -504,7 +467,6 @@ func (w *Watch) judgesCloser(member peerID, lapsed bool) {
 		if lapsed {
 			maps.DeleteFunc(q.theirs, func(_ string, c streamCopy) bool { return c.place == place{} })
 		}
-		w.record.reads(member, q.theirs)
 		short, hand = w.answeredCloser(member, own, q.theirs, now)
 	}
 	for _, stream := range short {

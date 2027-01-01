@@ -848,7 +848,7 @@ func TestAMailboxLeftWithOneCopyDropsItsSet(t *testing.T) {
 		"the other one is refilled":   {func(c *streamCopy) { c.copies, c.lowered = 1, true }, false},
 		"its server names nobody now": {func(c *streamCopy) { c.copies = 3 }, false},
 	} {
-		m, own, _, _ := wholeSince(t, func(c *streamCopy) { c.dropsOnAcks, c.place, c.readers = true, place{1, 200}, "r" })
+		m, own, _, _ := wholeSince(t, func(c *streamCopy) { c.dropsOnAcks, c.place = true, place{1, 200} })
 		delete(m.w.record.met, "S") // As after a start.
 		own["S"] = with(leader(own["S"]), func(is *streamCopy) { is.members = ids("a"); c.is(is) })
 		m.w.record.own = own

@@ -34,7 +34,6 @@ func (r *record) startedAnew(member peerID) {
 		passes(by, member)
 		return p.member == member
 	})
-	delete(r.readers, member)
 	delete(r.counted, member)
 	delete(r.closerAsked, member) // Whoever was asked answers no more.
 	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return of.member == member || of.against == member })

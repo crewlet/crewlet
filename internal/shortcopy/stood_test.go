@@ -227,8 +227,8 @@ func TestWhatTheOwnCopyMetEndsWithALeaderInDoubt(t *testing.T) {
 	t.Parallel()
 	r, at := ledFleet(), noon.Add(relookEvery)
 	for _, m := range ids("b", "c") {
-		r.notes(versus{pair{"S", r.self}, m}, proof{since: noon.Add(-staysFor), last: noon, readers: "r"})
-		r.notes(versus{pair{"S", m}, r.self}, proof{since: noon.Add(-staysFor), last: noon, readers: "r"})
+		r.notes(versus{pair{"S", r.self}, m}, proof{since: noon.Add(-staysFor), last: noon})
+		r.notes(versus{pair{"S", m}, r.self}, proof{since: noon.Add(-staysFor), last: noon})
 	}
 	mine := underLead(mail("a", 990), 2, "b")
 	r.runs[idOf("b")] = run{crashed: true, began: at}
@@ -355,7 +355,7 @@ func TestTheOneInDoubtIsSparedForTheOwnCopyAlone(t *testing.T) {
 	hearsFrom(r, mine, "b", "2", at)
 	hearsFrom(r, mine, "c", "1", at)
 	r.disproves(pair{"S", c})
-	twice := proof{since: at, last: at.Add(staysFor), readers: "r"}
+	twice := proof{since: at, last: at.Add(staysFor)}
 	r.notes(versus{pair{"S", c}, r.self}, twice)
 	r.notes(versus{pair{"S", r.self}, c}, twice)
 	if own, theirs := r.metEvery("S", r.self), r.metEvery("S", c); !own || theirs {
@@ -399,7 +399,7 @@ func TestNoCloserLookBesideACopyThatStandsStill(t *testing.T) {
 func TestAProvenCopyIsProvenAfterALookThatShowsLess(t *testing.T) {
 	t.Parallel()
 	r, c, mine := ledFleet(), pair{"S", idOf("c")}, underLead(mail("a", 990), 1, "c")
-	r.notes(versus{c, idOf("b")}, proof{since: noon.Add(-staysFor), last: noon, readers: "r"})
+	r.notes(versus{c, idOf("b")}, proof{since: noon.Add(-staysFor), last: noon})
 	r.cut[pair{"S", idOf("b")}] = cut{}
 	shows(r, mine, fewer("c"), "1", noon.Add(relookEvery))
 	less := r.countsWhole(c)

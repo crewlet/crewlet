@@ -23,7 +23,7 @@ import (
 // that holds as many.
 func mail(member string, msgs uint64) streamCopy {
 	return with(held(member, msgs, 1, 1000), func(c *streamCopy) {
-		c.dropsOnAcks, c.leader, c.place, c.readers = true, idOf("b"), place{1, 2000}, "r"
+		c.dropsOnAcks, c.leader, c.place = true, idOf("b"), place{1, 2000}
 	})
 }
 
@@ -57,8 +57,8 @@ func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 	t.Parallel()
 	level, short := verdict{compared: true, hides: true, level: true}, verdict{compared: true, missing: 6, settles: true, hides: true}
 	untell, open := verdict{compared: true, hides: true}, verdict{compared: true, open: true}
-	met := verdict{compared: true, level: true, readers: "r"}
-	whole := verdict{compared: true, readers: "r"}
+	met := verdict{compared: true, level: true}
+	whole := verdict{compared: true}
 	of := versus{pair{"S", idOf("c")}, idOf("a")}
 	outOf := func(levels, shorts int) []verdict {
 		return slices.Concat(slices.Repeat([]verdict{level}, levels), slices.Repeat([]verdict{short}, shorts), slices.Repeat([]verdict{untell}, 40-levels-shorts))
@@ -656,16 +656,15 @@ func TestAMailboxNothingIsSaidOfHoldsUpNoOther(t *testing.T) {
 			copied.writes = writingOn // As its health check says.
 			theirs[stream] = copied
 		}
-		is, groups := readers{of: map[string]string{}}, []string{}
+		groups := []string{}
 		for stream, copied := range own {
-			is.of[stream], r.mustMeet[stream] = "r", true
+			r.mustMeet[stream] = true
 			groups = append(groups, copied.group)
 		}
 		slices.Sort(groups)
-		r.hears(c, "C1", theirs, time.Now()) // What was known of who reads there goes with its first answer.
-		r.readers[r.self], r.readers[c] = is, is
+		r.hears(c, "C1", theirs, time.Now())
 		r.look(own, theirs, time.Now())
-		places, err := w.ownPlaced(groups, false)
+		places, err := w.ownPlaced(groups)
 		if err != nil {
 			t.Fatal(err)
 		}

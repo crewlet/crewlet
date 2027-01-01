@@ -227,7 +227,7 @@ func TestACopyInQuestionIsAskedForAlone(t *testing.T) {
 		if err != nil {
 			t.Fatalf("question %d never comes: %v", n+1, err)
 		}
-		whom, settings := everyServer, n == 2 || n == 4 // The other time for who reads the streams, which is told with them.
+		whom, settings := everyServer, n == 2
 		if n > 2 {
 			whom = "C1"
 		}

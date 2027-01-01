@@ -367,10 +367,10 @@ func TestCopiesThatAreAlikeBehindOneEntryAreInNoDoubt(t *testing.T) {
 		return func(m *mender) {
 			r := m.w.record
 			rests := func(at uint64) map[string]streamCopy {
-				return map[string]streamCopy{"S": with(r.own["S"], func(c *streamCopy) { c.place, c.readers = place{1, at}, "r" })}
+				return map[string]streamCopy{"S": with(r.own["S"], func(c *streamCopy) { c.place = place{1, at} })}
 			}
-			r.closerAsked[idOf("b")], r.readers[idOf("b")] = question{own: rests(before)}, readers{of: map[string]string{"S": "r"}}
-			other := with(r.said[idOf("b")].copies["S"], func(c *streamCopy) { c.place, c.readers, c.msgs = place{1, theirs}, "r", c.msgs-lacks })
+			r.closerAsked[idOf("b")] = question{own: rests(before)}
+			other := with(r.said[idOf("b")].copies["S"], func(c *streamCopy) { c.place, c.msgs = place{1, theirs}, c.msgs-lacks })
 			m.w.answeredCloser(idOf("b"), rests(now), map[string]streamCopy{"S": other}, noon.Add(at+time.Second))
 		}
 	}
@@ -459,7 +459,7 @@ func TestWhatAShortLeaderTookFromAMemberThatCameBackIsSetAside(t *testing.T) {
 			r.groups["S"] = own["S"].members
 			entry := uint64(2000)
 			rests := func(c streamCopy) map[string]streamCopy {
-				return copies(with(c, func(c *streamCopy) { c.place, c.readers = place{1, entry}, "r" }), c.leads)
+				return copies(with(c, func(c *streamCopy) { c.place = place{1, entry} }), c.leads)
 			}
 			mine := rests(with(own["S"], gap))
 			lose := func(member string) map[string]streamCopy {
@@ -475,7 +475,6 @@ func TestWhatAShortLeaderTookFromAMemberThatCameBackIsSetAside(t *testing.T) {
 				t.Fatalf("premise, %s, %s: beside the short leader's this member's copy differs", kind, name)
 			}
 			r.look(mine, r.said[idOf("c")].copies, at)
-			r.readers[idOf("c")] = readers{of: map[string]string{"S": "r"}}
 			for range 2 {
 				r.closerAsked[idOf("c")] = question{own: rests(mine["S"])}
 				m.w.answeredCloser(idOf("c"), rests(mine["S"]), rests(r.said[idOf("c")].copies["S"]), at.Add(closeEvery))
@@ -573,7 +572,7 @@ func TestTwoLevelCopiesAreAlikeButForWhatExpired(t *testing.T) {
 		}
 		return c
 	}
-	mailbox, read := func(c *streamCopy) { c.dropsOnAcks = true }, func(c *streamCopy) { c.dropsOnAcks, c.readers = true, "r" }
+	mailbox := func(c *streamCopy) { c.dropsOnAcks = true }
 	for name, c := range map[string]struct {
 		mine, theirs streamCopy
 		level, alike bool
@@ -588,13 +587,12 @@ func TestTwoLevelCopiesAreAlikeButForWhatExpired(t *testing.T) {
 		"ten expired there, and it lacks 9":             {at("a", 200, 1, day), at("b", 181, 11, day), true, false},
 		"ten expired here, and it lacks 9":              {at("a", 181, 11, day), at("b", 200, 1, day), true, false},
 		"nothing expires, and it begins later":          {at("a", 200, 1), at("b", 190, 11), true, false},
-		"a mailbox":                                     {at("a", 200, 1, read), at("b", 200, 1, read), true, true},
-		"a mailbox of which nobody knows who reads it":  {at("a", 200, 1, mailbox), at("b", 200, 1, mailbox), false, false},
-		"it lacks the first ten of a mailbox":           {at("a", 200, 1, read), at("b", 190, 11, read), true, false},
-		"this one does":                                 {at("a", 190, 11, read), at("b", 200, 1, read), true, false},
-		"it lacks ten more than this one, at the front": {at("a", 197, 1, read), at("b", 190, 11, read), true, false},
-		"it holds none":                                 {at("a", 200, 1, read), at("b", 0, 201, read), true, false},
-		"it lacks one of a mailbox":                     {at("a", 200, 1, read), at("b", 199, 1, read), true, false},
+		"a mailbox":                                     {at("a", 200, 1, mailbox), at("b", 200, 1, mailbox), true, true},
+		"it lacks the first ten of a mailbox":           {at("a", 200, 1, mailbox), at("b", 190, 11, mailbox), true, false},
+		"this one does":                                 {at("a", 190, 11, mailbox), at("b", 200, 1, mailbox), true, false},
+		"it lacks ten more than this one, at the front": {at("a", 197, 1, mailbox), at("b", 190, 11, mailbox), true, false},
+		"it holds none":                                 {at("a", 200, 1, mailbox), at("b", 0, 201, mailbox), true, false},
+		"it lacks one of a mailbox":                     {at("a", 200, 1, mailbox), at("b", 199, 1, mailbox), true, false},
 	} {
 		if level, alike := c.mine.level(c.theirs), c.mine.alike(c.theirs); level != c.level || alike != c.alike {
 			t.Errorf("%s: level %t, alike %t, want %t and %t", name, level, alike, c.level, c.alike)

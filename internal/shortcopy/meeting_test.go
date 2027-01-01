@@ -33,8 +33,8 @@ func TestAMailboxReadEmptyMakesNoShortCopyWhole(t *testing.T) {
 }
 
 // TWO COPIES PROVE NOTHING TO EACH OTHER unless they are of one raft group, were counted at rest behind the same entry, by
-// its number and its term, under the same readers, and are alike. Each of these alone may hide letters that one lacks: an
-// entry that only one has applied, the same number in another history, or what a removed reader left at one of them.
+// its number and its term, and are alike. Each of these alone may hide letters that one lacks: an entry that only one has
+// applied, or the same number in another history.
 //
 // Mutation: leave out any one of them.
 func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
@@ -44,8 +44,6 @@ func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
 		"at work":                   func(c *streamCopy) { c.place = place{} },
 		"an entry behind":           func(c *streamCopy) { c.place.index-- },
 		"the entry of another term": func(c *streamCopy) { c.place.term++ },
-		"another reader":            func(c *streamCopy) { c.readers = "r and one more" },
-		"nobody told who reads it":  func(c *streamCopy) { c.readers = "" },
 		"a letter more":             func(c *streamCopy) { c.msgs++ },
 		"another first letter":      func(c *streamCopy) { c.first++ },
 	} {
@@ -60,9 +58,6 @@ func TestCopiesProveEachOtherOnlyWhereTheyMeet(t *testing.T) {
 		if got := r.told(c); (got == copyWhole) != (name == "they meet") || got == copyLacking {
 			t.Errorf("%s, at two looks half a minute apart: the copy counts as %q", name, got)
 		}
-	}
-	if untold := with(mail("c", 990), func(c *streamCopy) { c.readers = "" }); untold.meets(untold) {
-		t.Error("two whose readers nobody told of meet")
 	}
 	if there := with(mail("c", 990), func(c *streamCopy) { c.place = place{} }); there.meets(there) {
 		t.Error("two that were both at work meet")
@@ -131,36 +126,9 @@ func TestACopyRestsWhileNothingIsLeftToApply(t *testing.T) {
 	}
 }
 
-// WHO READS A STREAM is told by the names and by what each one reads, in whatever order a server lists them.
-//
-// Mutation: go by the names alone, or by the order.
-func TestReadersAreToldByNameAndByWhatTheyRead(t *testing.T) {
-	t.Parallel()
-	reads := func(name string, subjects ...string) *server.ConsumerInfo {
-		return &server.ConsumerInfo{Name: name, Config: &server.ConsumerConfig{FilterSubjects: subjects}}
-	}
-	word := func(consumers ...*server.ConsumerInfo) string {
-		return readersIn(&server.JSInfo{AccountDetails: []*server.AccountDetail{{Id: server.DEFAULT_GLOBAL_ACCOUNT,
-			Streams: []server.StreamDetail{{Name: "S", Consumer: consumers}}}, {Id: "OTHER", Streams: []server.StreamDetail{{Name: "S"}}}}})["S"]
-	}
-	is := word(reads("x", "m.1", "m.2"), reads("y", "m.3"))
-	if is == "" || word() == "" || is != word(reads("y", "m.3"), reads("x", "m.2", "m.1")) {
-		t.Errorf("the same readers in another order: %q and %q; of a stream nobody reads: %q", is, word(reads("y", "m.3"), reads("x", "m.2", "m.1")), word())
-	}
-	for name, other := range map[string]string{
-		"one gone":        word(reads("x", "m.1", "m.2")),
-		"another subject": word(reads("x", "m.1", "m.2"), reads("y", "m.4")),
-		"another name":    word(reads("x", "m.1", "m.2"), reads("z", "m.3")),
-	} {
-		if other == is {
-			t.Errorf("%s: it is told as the same readers, %q", name, other)
-		}
-	}
-}
-
 // THE FIRST MEETING STANDS UNTIL THE SECOND, half a minute later or more, however many looks between them can't tell: where
 // mail never pauses two copies meet now and then. WHAT CAME BETWEEN ENDS IT where that may have changed one of the two: a
-// look that finds the copy short, a new start of either member, another raft group, or other readers.
+// look that finds the copy short, a new start of either member, or another raft group.
 //
 // Mutation: drop it at a look that can't tell; keep it over any one of the others; or have a proof that stands end with
 // the other member's next start.
@@ -183,10 +151,6 @@ func TestTheFirstMeetingStandsUntilTheSecond(t *testing.T) {
 		"a start of the other one":   {func(r *record, _ time.Time) { r.startedAnew(of.against) }, false},
 		"another group": {func(r *record, _ time.Time) {
 			r.forget(copies(with(mail("a", 990), func(c *streamCopy) { c.group = "S-2" }), false))
-		}, false},
-		"another reader": {func(r *record, at time.Time) {
-			in := func(c *streamCopy) { c.readers = "r and one more" }
-			looksLong(r, with(mail("a", 990), in), with(mail("c", 990), in), at)
 		}, false},
 	} {
 		r := recordOf("a")
@@ -514,7 +478,7 @@ func TestACopyIsNotedWithTheOneItWasShortBeside(t *testing.T) {
 func TestAMeetingCountsFromEitherSide(t *testing.T) {
 	t.Parallel()
 	b, c, now := idOf("b"), idOf("c"), time.Now()
-	met := proof{since: now.Add(-staysFor), last: now, readers: "r"}
+	met := proof{since: now.Add(-staysFor), last: now}
 	old := met
 	old.past = true
 	for name, tc := range map[string]struct {
@@ -772,54 +736,13 @@ func TestAnOwnFindEndsTheOwnProofs(t *testing.T) {
 	}
 }
 
-// WHO READS IS ASKED AGAIN ONCE A LOOK, for a reader that was removed or made since changes what a member may drop, and two
-// copies meet only under the same ones. AN ANSWER COUNTS ONCE IT IS ALL THERE, the logs' ends after the counts among it. And
-// the group of a copy that another one is held against is asked for too.
+// AN ANSWER COUNTS ONCE IT IS ALL THERE, the logs' ends after the counts among it. And the group of a copy that another one is held
+// against is asked for too.
 //
-// Mutation: ask who reads once for good, only once a look, or at every asking while the two differ; judge before the logs' ends are
-// there; ask only for the copies in doubt; or for each log.
+// Mutation: judge before the logs' ends are there; ask only for the copies in doubt; or for each log.
 func TestACloserLookAsksForAllThatItJudgesBy(t *testing.T) {
 	t.Parallel()
 	r, b, c, now := recordOf("a"), idOf("b"), idOf("c"), time.Now()
-	of := versus{pair{"S", r.self}, b}
-	r.own = copies(mail("a", 990), false)
-	for name, tc := range map[string]struct {
-		here, there     time.Duration // Since when it is known who reads.
-		byHere, byThere string        // Who does by that.
-		began, other    time.Duration // Since when the looks at S go on that b is asked for, if any does.
-		asks            bool
-	}{
-		"just asked":                         {byHere: "x", byThere: "x"},
-		"asked at b long ago":                {there: closeFor, byHere: "x", byThere: "x", asks: true},
-		"asked here long ago":                {here: closeFor, byHere: "x", byThere: "x", asks: true},
-		"b told before a reader was made":    {there: time.Second, byHere: "x y", byThere: "x", asks: true},
-		"both told before the stream was":    {here: time.Second, there: time.Second, asks: true},
-		"a look has just begun that differs": {there: 2 * time.Second, byHere: "x y", byThere: "x", began: time.Second, asks: true},
-		"it still differs since":             {there: time.Second, byHere: "x y", byThere: "x", began: 2 * time.Second},
-		"but another look began later":       {there: 2 * time.Second, byHere: "x y", byThere: "x", began: 3 * time.Second, other: time.Second, asks: true},
-	} {
-		clear(r.closer)
-		if tc.began > 0 {
-			r.closer[of] = closeLook{began: now.Add(-tc.began), latest: now}
-		}
-		if tc.other > 0 {
-			r.closer[versus{pair{"S", b}, r.self}] = closeLook{began: now.Add(-tc.other), latest: now}
-		}
-		r.readers[r.self] = readers{at: now.Add(-tc.here), of: map[string]string{"S": tc.byHere}}
-		r.readers[b] = readers{at: now.Add(-tc.there), of: map[string]string{"S": tc.byThere}}
-		if r.asksReaders(b, []string{"S"}, now) != tc.asks {
-			t.Errorf("%s: it is asked again: %t, want %t", name, !tc.asks, tc.asks)
-		}
-	}
-	r.readers[r.self], r.readers[b] = readers{at: now, of: map[string]string{"S": "x"}}, readers{at: now}
-	if r.asksReaders(b, nil, now) {
-		t.Error("with nothing looked at it is asked again where the two differ")
-	}
-	r.own = copies(held("a", 990, 1, 1000), false)
-	if r.closer[of] = (closeLook{began: now}); r.asksReaders(b, []string{"S"}, now) {
-		t.Error("it is asked again for a log, whose copies are level whoever reads it")
-	}
-	clear(r.closer)
 	q := question{groups: []string{"g"}, from: map[string]raftLog{"g": {}}, to: map[string]raftLog{}, theirs: map[string]streamCopy{}}
 	if q.said() {
 		t.Error("an answer without where the log stood after the counts is taken for all of it")

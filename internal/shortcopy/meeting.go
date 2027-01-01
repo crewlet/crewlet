@@ -33,50 +33,17 @@ func between(from, to raftLog) place {
 	return place{to.PTerm, to.Committed}
 }
 
-// readers is who reads each stream by a member's own word, and when it gave that.
-type readers struct {
-	at time.Time
-	of map[string]string
-}
-
-// readersIn is the consumers of each stream that info names, with what each one reads, as one word a stream: two members
-// that list the same ones give the same.
-func readersIn(info *server.JSInfo) map[string]string {
-	out := map[string]string{}
-	for _, account := range info.AccountDetails {
-		if account == nil || account.Id != server.DEFAULT_GLOBAL_ACCOUNT {
-			continue
-		}
-		for _, s := range account.Streams {
-			names := []string{}
-			for _, c := range s.Consumer {
-				if c == nil || c.Config == nil {
-					continue
-				}
-				reads := append(slices.Clone(c.Config.FilterSubjects), c.Config.FilterSubject)
-				slices.Sort(reads)
-				names = append(names, c.Name+strings.Join(reads, " "))
-			}
-			slices.Sort(names)
-			out[s.Name] = "read by " + strings.Join(names, "\n") // Never empty, which is a stream nobody told of.
-		}
-	}
-	return out
-}
-
 // meets is whether c and other hold the same letters: both were counted behind the same entry of the same log, and are
 // alike. WRITES AND DROPS ARE BOTH ENTRIES OF THAT LOG, so by then the two were told the same, and a letter that one of
-// them lacks shows, wherever it was (the package doc). When each was counted doesn't matter.
-//
-// UNDER THE SAME READERS: what a removed one leaves behind each member drops by itself, not by the log.
+// them lacks shows, wherever it was (the package doc). When each was counted doesn't matter, nor who reads the stream: what
+// a removed reader leaves behind goes by an entry too.
 func (c streamCopy) meets(other streamCopy) bool {
 	return c.level(other) && c.msgs == other.msgs && c.first == other.first && c.last == other.last
 }
 
-// level is whether both were counted behind the same entry, so that they are alike or one lacks something. A mailbox's under the
-// same readers.
+// level is whether both were counted behind the same entry, so that they are alike or one lacks something.
 func (c streamCopy) level(other streamCopy) bool {
-	return c.group == other.group && c.place != place{} && c.place == other.place && (!c.dropsOnAcks || c.readers != "" && c.readers == other.readers)
+	return c.group == other.group && c.place != place{} && c.place == other.place
 }
 
 // alike is whether they are level and neither lacks anything. WHERE A STREAM'S MESSAGES EXPIRE each member drops them by its
@@ -277,8 +244,8 @@ func (r *record) clear(p pair) bool {
 
 // meets notes that the copy of names, which may have been cut down ([record.mayBeCut]), was found alike beside the other one. WHAT
 // THE LOOKS SAY OF IT STAYS AS IT IS, for a stop goes by that: this alone lets it vouch again.
-func (r *record) meets(of versus, readers string, now time.Time) {
-	r.meetsAt(of, readers, !r.vouches(of), now)
+func (r *record) meets(of versus, now time.Time) {
+	r.meetsAt(of, !r.vouches(of), now)
 }
 
 // meetsCloser takes a closer look at c, the copy p names, beside mine for the same. Whatever else it shows says nothing: under
@@ -286,7 +253,7 @@ func (r *record) meets(of versus, readers string, now time.Time) {
 func (r *record) meetsCloser(p pair, c, mine, before streamCopy, now time.Time) {
 	of := versus{p, r.self}
 	if v, _, over := r.looksCloser(of, beside(c, mine, before), now); over && v.sure() {
-		r.meets(of, v.readers, now)
+		r.meets(of, now)
 		r.vouched(p.stream)
 	}
 }
@@ -431,14 +398,6 @@ func (r *record) lookedAgainst(stream string, member peerID) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Keys(r.closer)), func(of versus) bool { return of.stream == stream && of.against == member })
 }
 
-// reads fills in who reads each of member's copies, by its last word on that.
-func (r *record) reads(member peerID, copies map[string]streamCopy) {
-	for stream, c := range copies {
-		c.readers = r.readers[member].of[stream]
-		copies[stream] = c
-	}
-}
-
 // ownLogs is what this member's server says of each of groups, read one by one: asked for all, it goes through those of the streams'
 // consumers too, which took 108 ms and more where 200 mailboxes' own took 2 to 48.
 func (w *Watch) ownLogs(groups []string) map[string]raftLog {
@@ -455,17 +414,14 @@ func (w *Watch) ownLogs(groups []string) map[string]raftLog {
 	return out
 }
 
-// ownPlaced is [Watch.ownCopies] with the place of those in groups, and with who reads them, asked anew where anew says so.
-func (w *Watch) ownPlaced(groups []string, anew bool) (map[string]streamCopy, error) {
+// ownPlaced is [Watch.ownCopies] with the place of those in groups.
+func (w *Watch) ownPlaced(groups []string) (map[string]streamCopy, error) {
 	from := w.ownLogs(groups)
-	own, err := w.ownCopiesBy(anew)
+	own, err := w.ownCopies()
 	if err != nil {
 		return nil, err
 	}
 	places(own, from, w.ownLogs(groups))
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.record.reads(w.record.self, own)
 	return own, nil
 }
 

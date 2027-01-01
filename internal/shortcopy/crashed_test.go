@@ -613,7 +613,7 @@ func TestACleanStopEndsACrashOnlyForACopyShownWhole(t *testing.T) {
 		}
 		mail := func(member string, msgs uint64) streamCopy {
 			return with(held(member, msgs, 1, 1000), func(c *streamCopy) {
-				c.dropsOnAcks, c.leader, c.place, c.readers = true, idOf("b"), place{1, 2000}, "r"
+				c.dropsOnAcks, c.leader, c.place = true, idOf("b"), place{1, 2000}
 			})
 		}
 		mine := mail("a", whole)
