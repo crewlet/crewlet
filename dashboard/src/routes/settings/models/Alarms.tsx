@@ -416,7 +416,7 @@ function words(
         <>
           No node they may run on has all that the model needs, so they wait. Install what is
           missing on one, and they start within a minute:{" "}
-          <a className="t-link" href={href(["settings", "nodes"])}>
+          <a className="t-link prose-link" href={href(["settings", "nodes"])}>
             see what is missing where
           </a>
           .
