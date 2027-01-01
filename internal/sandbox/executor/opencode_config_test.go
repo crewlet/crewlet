@@ -427,13 +427,8 @@ func TestAPersonsExperimentalOpenCodeSettingsCountInTheirRun(t *testing.T) {
 			t.Parallel()
 			_, box := openCodeBox(t, t.TempDir())
 			p := executor.PathsFor(box)
-			writeBoxStandIn(t, box, p.BinDir()+"/opencode", `#!/bin/sh
-case "$*" in
-*config.get*) printf '[%s,{"type":"document","info":%s}]' "$(cat "$HOME/documents")" "$OPENCODE_CONFIG_CONTENT" ;;
-*) echo '[]' ;;
-esac
-`)
-			plant(t, box, map[string]string{"documents": tc.docs})
+			writeBoxStandIn(t, box, p.BinDir()+"/opencode", "#!/bin/sh\ndocs=$(cat \"$HOME/documents\")\n"+executor.AskedOpenCode)
+			plant(t, box, map[string]string{"documents": "[" + tc.docs + "]"})
 			at, err := (executor.OpenCode{}).WriteConfig(t.Context(), box, sandbox.RunRequest{Brief: "go"}, executor.Session{}, p)
 			if err != nil {
 				t.Fatal(err)

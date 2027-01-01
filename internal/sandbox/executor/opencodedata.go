@@ -35,7 +35,7 @@ var openCodeRestores = map[string]string{"XDG_DATA_HOME": openCodeDataWas, "OPEN
 // directory of the box's own ([Paths.OpenCodeData]), by XDG_DATA_HOME, which moves its
 // log too. OPENCODE_DB names the database whatever that says, relative to the data
 // directory: unset where it leads out, its value kept as croleft for the launch to name
-// ([openCodeDocs]), and where empty, with which 2.3.2 does not start (both measured).
+// ([openCodeAsked]), and where empty, with which 2.3.2 does not start (both measured).
 //
 // crodb is the database's file, its links followed ([homeFileShell]) and its
 // directory's ([openCodeRealShell]): beside it SQLite keeps what it has not written
