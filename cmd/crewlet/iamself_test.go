@@ -116,7 +116,7 @@ func newSelfNode(t *testing.T) *selfNode {
 		}
 		httpjson.Write(w, http.StatusOK, map[string]string{"status": "signed out"})
 	})
-	n.server = httptest.NewServer(auth.NewCSRF(&boot).Middleware(mux))
+	n.server = httptest.NewServer(asEngine(auth.NewCSRF(&boot).Middleware(mux)))
 	t.Cleanup(n.server.Close)
 	return n
 }
@@ -223,13 +223,14 @@ func TestASecondFactorCodeIsNeverAFlag(t *testing.T) {
 	}
 }
 
-// A REFUSED MINT STILL SIGNS OUT, and says what refused it.
+// A REFUSED MINT STILL SIGNS OUT, and says what refused it: the node made
+// nothing, so nothing is said of a token that may be there.
 func TestARefusedMintStillSignsOut(t *testing.T) {
 	n := newSelfNode(t)
 	n.mintCode = http.StatusForbidden
 	_, _, err := runSelf(t, n, "a long pass phrase\n")
-	if err == nil || !strings.Contains(err.Error(), "Not today.") {
-		t.Fatalf("a refused mint answered %v, want the node's refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "Not today.") || strings.Contains(err.Error(), "unknown") {
+		t.Fatalf("a refused mint answered %v, want the node's refusal alone", err)
 	}
 	if strings.Join(n.steps, ",") != "login,mint,logout" {
 		t.Errorf("the node saw %v — the session a refused mint opened was left "+

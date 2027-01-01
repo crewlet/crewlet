@@ -139,6 +139,13 @@ subcommand below is served by it.
 > token, not the request, and say why the node didn't
 > take it, or what it lacks and what to use instead.
 
+> **A command that gets no answer says how far it came.** Where nothing took
+> its request, it couldn't reach the node: start that one, or name another with
+> `-api`. A node that took the request and didn't answer in time, ten seconds for
+> most commands, runs and is busy: give it a moment before you ask again. A
+> change that it was asked for may be made all the same: where asking again would
+> make it twice, the command says what to do.
+
 ### Where a command reads the company's values
 
 **`crewlet llm`, which reads the Tier B company document,** resolves `${VAR}` as
@@ -619,6 +626,7 @@ show`, `GET /config` and the dashboard's Copy as YAML mask every inline credenti
 
 Through a node the write is a [compare-and-set](api-endpoints.md#concurrent-writes) on the revision the fleet's pointer names (every node answers it alike, one that refused the fleet's revision included), so it loses only to a write landing between the node's pointer read and its own.
 - Coordination store unreadable before anything is stored: `503 unavailable`, nothing stored; run again.
+- The node takes the import and doesn't answer to the end, as a busy one: it may have stored and activated the document all the same. See `GET /config` for whether it did before running the import again.
 - Store stops answering after the revision is stored, during activation: the import names the stored revision and says the outcome is unknown. See `GET /config` for whether it is live, and the node's `revert` route to make it live if not; running the import again makes another revision, over this one if it landed.
 - Another write activated first: the import says so and names the winner. If the node kept the document as an inactive revision it names that too, with the routes to compare and activate it (`GET /config/revisions/<UUID>/diff`, `POST /config/revisions/<UUID>/revert`), because `crewlet config diff` and `crewlet config activate` open the store the running engine holds. It names the node that stored the revision, whose history alone holds it: where `-api` is shared by several nodes (a load balancer, a Service), send diff and revert to that node's own address, or get `404`.
 
@@ -830,8 +838,9 @@ conflict, since it holds the address and the seat. `token` and
 `reset-password` are the exceptions because their routes read no key: a mint
 or an issue answered `unknown`, with an unreadable outcome, or with none,
 names the op id the node answered for the trail and is run again as a new
-one. A token that may have landed is one nobody holds and expires; a reset
-link issued again revokes the one before.
+one, and so is one the node never answered. A token that may have landed is
+one nobody holds and expires: where `iam credentials` lists two new ones then,
+revoke the older one. A reset link issued again revokes the one before.
 
 **An edit refused partway says what landed.** `bind`, `suspend` and the rest
 are one `PATCH`, which moves the login and the seat in one record before the

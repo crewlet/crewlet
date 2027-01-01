@@ -261,11 +261,10 @@ func (c *nodeClient) exchange(ctx context.Context, method, path string,
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := callNode(c.http, c.base, req, "This command acts on state the RUNNING engine holds. Start the node, "+
+		"or pass -api to name another one")
 	if err != nil {
-		return nil, noAnswer{fmt.Errorf("reach the node at %s: %w\n\n"+
-			"This command acts on state the RUNNING engine holds. Start the node, "+
-			"or pass -api to name another one", c.base, err)}
+		return nil, noAnswer{err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
