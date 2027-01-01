@@ -84,12 +84,12 @@ func TestTwoNodesWithTheSameKeysProveThemselvesToEachOther(t *testing.T) {
 
 func TestANodeWithoutTheKeysProvesNothing(t *testing.T) {
 	t.Parallel()
-	ours, theirs := identity(t, "node-0", "k1"), identity(t, "stranger", "k2")
+	ours, theirs := identity(t, "node-0", "k1"), named(t, "k1", "another company's material")
 	for name, c := range map[string]struct{ client, server *tls.Config }{
 		"a stranger that dials":    {knowing(theirs.Client(protocol), ours), ours.Server(protocol)},
 		"a stranger that answers":  {ours.Client(protocol), knowing(theirs.Server(protocol), ours)},
 		"a dialler that has none":  {bare(ours.Client(protocol)), ours.Server(protocol)},
-		"a key under another name": {identity(t, "node-1", "k1").Client(protocol), renamed(t).Server(protocol)},
+		"a key under another name": {identity(t, "node-1", "k1").Client(protocol), named(t, "k9", "material of k1").Server(protocol)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -114,14 +114,15 @@ func bare(c *tls.Config) *tls.Config {
 	return c
 }
 
-// renamed is a node whose only key has k1's material under another id.
-func renamed(t *testing.T) *nodetls.Identity {
+// named is a node whose only key has this material under this id. ONE OF ANOTHER COMPANY under an id that ours has too
+// is what a stranger is told apart by its proof alone for: its authority goes by our authority's name.
+func named(t *testing.T, id, material string) *nodetls.Identity {
 	t.Helper()
-	id, err := nodetls.New(runtoken.OneKey("k9", "material of k1"), "node-9")
+	of, err := nodetls.New(runtoken.OneKey(id, material), "node-9")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return id
+	return of
 }
 
 // The keyring's rotation runbook adds a key everywhere, makes it the active one node by node, and takes the

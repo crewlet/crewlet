@@ -84,6 +84,8 @@ func TestTheWayInIsOpenBeforeANodeHasRecovered(t *testing.T) {
 			t.Parallel()
 			b := testBootstrap(t)
 			b.API.Port, b.API.ExternalURL, b.API.Auth.Admin = tc.port, "https://crewlet.example.com", iam.AdminRefuse
+			b.API.Auth.Tokens = []config.APIToken{{ID: "ops", Token: "a-token-value-nobody-reads-here",
+				Grants: []iam.Grant{iam.GrantWorklet}}}
 			b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 			brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 			SeedStore(t, &b)

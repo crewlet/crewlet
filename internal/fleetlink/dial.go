@@ -39,10 +39,10 @@ type Dialer struct {
 	Identity *nodetls.Identity
 }
 
-// Client dials over HTTP/1.1, the one version that an upgrade to a WebSocket is asked for in, and through the
-// machine's proxy where it has one.
+// Client dials through the machine's proxy where it has one, and trusts an address's certificate where any client on
+// this machine does.
 func Client() *http.Client {
-	return httpx.Customized(0, httpx.HTTP1, func(t *http.Transport) {
+	return httpx.Customized(0, func(t *http.Transport) {
 		t.DialContext = (&net.Dialer{Timeout: dialStep}).DialContext
 		t.TLSHandshakeTimeout, t.ResponseHeaderTimeout = dialStep, dialStep
 	})

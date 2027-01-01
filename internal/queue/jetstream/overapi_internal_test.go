@@ -275,8 +275,8 @@ func TestAMembersOwnListenerTakesWhatComesOverItsAPI(t *testing.T) {
 			c.StoreDir, c.StoreMaxBytes = brokertest.TempDir(t), brokertest.StoreMaxBytes
 			conn, err := startTestServer(t, testTimings(c)).DialLeafListener(t.Context())
 			if c.LeafPort == 0 {
-				if err == nil {
-					t.Fatal("a broker without a leaf listener gave a connection to one")
+				if err == nil || !strings.Contains(err.Error(), "no broker that other nodes' leaves join") {
+					t.Errorf("a broker without a leaf listener was asked for a connection to one: %v, want it to say so", err)
 				}
 				return
 			}

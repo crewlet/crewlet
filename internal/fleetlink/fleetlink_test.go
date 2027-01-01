@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -449,6 +452,13 @@ func TestADialThatOpensNoLinkSaysWhy(t *testing.T) {
 				},
 				"the node there has not taken the link within",
 			},
+			"the node has proven itself and its broker says nothing": {
+				onAPI(fleetlink.NewServer(identity(t, "node-0", "ours"), func(context.Context) (net.Conn, error) {
+					silent, _ := net.Pipe()
+					return silent, nil
+				})).ServeHTTP,
+				"the node there has not taken the link within",
+			},
 			"the node closes what it has opened": {
 				func(w http.ResponseWriter, r *http.Request) {
 					if ws, err := websocket.Accept(w, r, nil); err == nil {
@@ -487,28 +497,37 @@ func TestAPageOfAnotherOriginOpensNoLink(t *testing.T) {
 	}
 }
 
-// [fleetlink.Client] is what a running node dials with: an upgrade is a request of HTTP/1.1, whatever else an
-// address behind TLS speaks.
-func TestANodeDialsAnAddressThatSpeaksHTTP2(t *testing.T) {
+// [fleetlink.Client] is what a running node dials with. The company's keys prove the node that answers, and the
+// address's own certificate is looked at all the same, as anybody's who opens the dashboard there: a request to
+// whoever holds the address is a request to a stranger.
+func TestANodeDialsNoAddressWhoseCertificateItDoesNotTrust(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ws, err := websocket.Accept(w, r, nil); err == nil {
 			_ = ws.CloseNow()
 		}
 	}))
-	srv.EnableHTTP2 = true
+	srv.EnableHTTP2 = true // as a proxy in front of a node does; an upgrade is asked for in HTTP/1.1 even so
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.StartTLS()
 	defer srv.Close()
+
+	var unknown x509.UnknownAuthorityError
+	if raw, err := (fleetlink.Dialer{Client: fleetlink.Client()}).Open(t.Context(), srv.URL); err == nil {
+		_ = raw.Close()
+		t.Error("an address with a certificate of nobody's was dialled")
+	} else if !errors.As(err, &unknown) {
+		t.Errorf("an address with a certificate of nobody's: %v, want it to say so", err)
+	}
+
 	client := fleetlink.Client()
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok {
 		t.Fatalf("the client's transport is a %T", client.Transport)
 	}
-	trusted, ok := srv.Client().Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("the test server's transport is a %T", srv.Client().Transport)
-	}
-	transport.TLSClientConfig.RootCAs = trusted.TLSClientConfig.RootCAs
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots}
 	raw, err := fleetlink.Dialer{Client: client}.Open(t.Context(), srv.URL)
 	if err != nil {
 		t.Fatal(err)
