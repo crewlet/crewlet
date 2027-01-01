@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -182,15 +183,26 @@ func (w endsOnceOpen) End(ctx context.Context, e EndRecord) (LogAnswer, error) {
 	}
 }
 
-// readsThen is a store that, once armed, runs then after it has read a run whose end is decided.
+// readsThen is a store that runs then once, after the first read of a run that follows the decision of its
+// end, and reads no run while silent.
 type readsThen struct {
 	PendingStore
-	then func()
+	then    func()
+	decided bool
+	silent  atomic.Bool
+}
+
+func (s *readsThen) DecideEnding(ctx context.Context, turn string, d Decision) (PendingRun, bool, error) {
+	s.decided = true
+	return s.PendingStore.DecideEnding(ctx, turn, d)
 }
 
 func (s *readsThen) Get(ctx context.Context, turn string) (PendingRun, bool, error) {
+	if s.silent.Load() {
+		return PendingRun{}, false, errRefusedCall
+	}
 	run, found, err := s.PendingStore.Get(ctx, turn)
-	if then := s.then; then != nil && found && run.Ending != nil {
+	if then := s.then; then != nil && s.decided && found && run.Ending != nil {
 		s.then = nil
 		then()
 	}
@@ -204,13 +216,14 @@ func (s *readsThen) Get(ctx context.Context, turn string) (PendingRun, bool, err
 // back to this node beside an attempt at the log or not yet at its wait. Once the record goes, nothing is
 // counted for it, whichever of the delete and the takeover's read came first.
 //
-// Mutations: count the run nowhere; count one whose record is gone; leave out the recount after the
-// takeovers; or look only as the wait begins whether the run is counted.
+// Mutations: count the run nowhere; leave out the recount after the takeovers; or look only as the wait
+// begins whether the run is counted.
 func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"ended by the holder beside a save", "its capture begun after the listing",
 		"a stop nobody had begun to finish", "taken back before the wait", "taken back beside a slow log",
-		"its record gone before the takeover reads it", "its record gone after the takeover read it"} {
+		"its record gone before the takeover reads it", "its record gone after the takeover read it",
+		"its record gone and no longer read"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
@@ -321,6 +334,13 @@ func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 						c.pending = store
 						store.arm(goes)
 						recovers()
+					case "its record gone and no longer read":
+						reads := &readsThen{PendingStore: c.pending}
+						store := &listsThen{PendingStore: reads}
+						c.pending = store
+						store.arm(func() { goes(); reads.silent.Store(true) })
+						recovers()
+						reads.silent.Store(false)
 					case "its record gone after the takeover read it":
 						c.pending = &readsThen{PendingStore: c.pending, then: goes}
 						recovers()
@@ -329,6 +349,10 @@ func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 						counted()
 						goes()
 					}
+				}
+				if count := c.SeatCount("swe"); rig.gone("t1") && name != "taken back beside a slow log" &&
+					count != (SeatCount{Cap: 2}) {
+					t.Errorf("with its record gone the takeover left the seat counting %+v, want nothing", count)
 				}
 				if !rig.gone("t1") {
 					time.Sleep(2 * captureWaitTick)

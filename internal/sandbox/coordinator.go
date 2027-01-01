@@ -6375,8 +6375,8 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 		c.takeoverAnswered(takeovers[i], counted)
 	}
 	if stands {
-		// AN ATTEMPT OF THIS NODE'S MAY HAVE DELETED THE RECORD between its read and the
-		// takeover's answer, which then counted a run that is gone.
+		// THE RECORD MAY NOT HAVE BEEN READ, or an attempt of this node's deleted it since:
+		// a run that is gone, counted here, would keep its slot.
 		c.syncSeat(ctx, handle)
 	}
 	log.InfoContext(ctx, "sandbox_seat_recovered",
@@ -6393,11 +6393,11 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 // turn beside it. Where the record can't be read the run counts as listed: the recount after the
 // takeovers reads it, or is owed.
 func (c *Coordinator) endedStands(ctx context.Context, run PendingRun, fence Fence) string {
-	latest, found, err := c.pending.Get(ctx, run.TurnID)
+	latest, _, err := c.pending.Get(ctx, run.TurnID)
 	switch {
 	case err != nil:
 		return run.Status
-	case !found, latest.Ending == nil, outranked(latest, fence):
+	case latest.Ending == nil, outranked(latest, fence): // a record gone holds none
 		return ""
 	}
 	return latest.Status

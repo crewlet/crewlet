@@ -1707,10 +1707,10 @@ func (c *Coordinator) holdsItsOwnLocked(turnID string) bool {
 
 // waitsApart reports whether run's ending, which another attempt on this node is finishing, is at a wait
 // that holds the run's slot and its conversation alone ([Coordinator.waitBegins]) or has its box's keep
-// ahead. Never of a run this node counts nowhere, which holds neither.
+// ahead.
 func (c *Coordinator) waitsApart(run PendingRun) bool {
 	c.mu.Lock()
-	at := c.endWaits[run.TurnID] && c.holdsItsOwnLocked(run.TurnID)
+	at := c.endWaits[run.TurnID]
 	c.mu.Unlock()
 	return at || c.keepAhead(run)
 }
