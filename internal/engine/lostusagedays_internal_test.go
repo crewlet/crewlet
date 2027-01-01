@@ -179,6 +179,8 @@ func TestANodeMomentsBehindReadsPastReplacedUsage(t *testing.T) {
 	t.Parallel()
 	f := bootUsageFleet(t)
 	s, days, back := f.b.core.Load().log, f.onB.domain.Name(), f.b.backends.Fleet
+	says := func(removed uint64) { trimSays(t, back, days, f.onB.runner.StreamCreatedAt(), removed) }
+	says(0) // Before the log is short, or a beat of B's own that comes in between asks, as it should.
 	f.stagesShort(t, func() {
 		f.publish(t, 9, 8, 7)
 		f.publish(t, 9, 8, 7)
@@ -187,7 +189,6 @@ func TestANodeMomentsBehindReadsPastReplacedUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the usage log: %v", err)
 	}
-	says := func(removed uint64) { trimSays(t, back, days, stats.CreatedAt, removed) }
 	asked := make(chan struct{}, 8)
 	s.rejoinMu.Lock()
 	s.rejoinAfter = time.Time{}
@@ -221,7 +222,6 @@ func TestANodeMomentsBehindReadsPastReplacedUsage(t *testing.T) {
 			func() publishedFloors { return s.readFloors(t.Context()) }, s.removedOf(usage.Domain{}))
 	}
 
-	says(0)
 	if got := copied(); got.refused != nil || got.unread != nil {
 		t.Errorf("a copy from B's place is refused (%v, %v) over records only replaced", got.refused, got.unread)
 	}
