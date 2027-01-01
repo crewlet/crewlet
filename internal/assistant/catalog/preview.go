@@ -598,6 +598,13 @@ func answerPreview(t Tool) proposal.Previewer {
 		if err != nil {
 			return proposal.Preview{}, err
 		}
+		// WHAT APPROVES ONE EXACT THING IS CHOSEN UNDER THE WHOLE QUESTION (ADR-0125), which this
+		// card names by its headline; and no assistant takes an approval's verb (ADR-0052).
+		if choice := a.String("choice"); choice != "" && choice == value(q.comment, "act.approve") {
+			return proposal.Preview{}, fmt.Errorf("%w: option %q approves exactly what the question says, so it "+
+				"stays with the person: they choose it under the whole question, in their Inbox. Any other "+
+				"answer can be proposed", ErrInvalidArguments, choice)
+		}
 		options := q.options()
 		// An agent's grant request is answered in the engine's words (ADR-0118).
 		if g, ok := grantChoiceOf(options, a.String("choice")); ok {

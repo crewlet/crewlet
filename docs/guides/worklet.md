@@ -1211,7 +1211,10 @@ Its author may correct a question's wording afterwards
 (`PATCH /worklet/items/{key}/comments/{cid}`); that changes its words and
 nothing else: an answered question stays answered, nobody is asked again, and
 the person asked, the answer it closed and the decision it carries stay as its
-post made them. A remark that asks or answers nothing can also be taken down
+post made them. A question whose answer approves something exact (a command
+[put to a person as a decision](delegated-decisions.md#approve-once-at-the-decision))
+keeps its wording too, since that wording is what is approved: withdraw it and
+ask again. A remark that asks or answers nothing can also be taken down
 (`DELETE` on the same address), by its author or by an admin moderating: the row
 stays on the thread with its words blanked so replies still read in order, and
 neither the item's history nor anybody's inbox goes on quoting it. A question or
@@ -1329,7 +1332,9 @@ the asker's turn.
 The asker is woken with the choice **by its label** (the card reads
 `Chose “Ship Friday”: <the note>`), and the ask's row in `asked_of_me` carries
 the decision with the recommendation already filled in as the `choice` of its
-`answer_with` call, so a reader who agrees sends it as written.
+`answer_with` call, so a reader who agrees sends it as written. Where an option
+approves one exact thing (the row's `act` names it) and the row left the question
+out, the call names no `choice`: what is approved is read whole first.
 
 **Asking.** `comment_on_work_item` takes `ask` and `decision` together (a
 `decision` without `ask` is refused, since options put to nobody wake nobody),
@@ -1391,8 +1396,8 @@ question to them, with how many there are in all and when the longest began. Wit
 no `handle` it is the caller's own (your own asks are listed whether or not you
 hold `worklet`, since [you may answer what you were asked](#who-may-do-what));
 naming somebody else's is a lead's or an administrator's to ask, with `worklet`.
-The dashboard's Home answers them in place: each option of a structured ask is a
-button that sends the choice, and a parked run is answered by its turn.
+The dashboard's Home answers them in place: a question
+[as **Asked of me** does](#a-persons-own-state), and a parked run by its turn.
 
 **What a person decided lately** is the other half (`GET
 /worklet/decisions/answered`, `answered_decisions`): the asks put to them and
@@ -1650,7 +1655,7 @@ for the binding.
 
 **No notice names a credential.** A token or service account bound to no seat files and watches items like anybody, and the item lists it as reporter or watcher, but no notice is written for it under any reason: it holds no turn and nobody reads its inbox. The writer leaves every credential out of a change's recipients; everybody else hears as before. A token bound to a seat writes as that seat and hears as it.
 
-**Asked of me is answered where it stands.** Each question put to the person is drawn as the landing screen's "Needs your decision" draws it: grouped under who asked, with the role they are asked in and one line naming what the asker recommends. **Accept** sends that option; **Change** opens every option with its detail, plus **Something else** for a reply in your own words, and **Submit** sends the choice (`comment_on_work_item{answers, choice}` or `{answers, body}`). A question with no options offers **Reply**. **Asked by me** is the other end: work this person asked a question on that still waits for its answer (`asked_by=`, every task status, since an open question on finished work is still waited on). It asks under their seat, which their assistant also writes as, so questions put through it appear beside dashboard ones.
+**Asked of me is answered where it stands.** Each question put to the person is drawn as the landing screen's "Needs your decision" draws it: grouped under who asked, with the role they are asked in and one line naming what the asker recommends. **Accept** sends that option; **Change** opens every option with its detail, plus **Something else** for a reply in your own words, and **Send** sends the choice (`comment_on_work_item{answers, choice}` or `{answers, body}`). An option that approves one exact thing, such as [a command for a server](delegated-decisions.md#approve-once-at-the-decision), is sent from under the whole question, which **Review and accept** opens. A question with no options offers **Answer**. **Asked by me** is the other end: work this person asked a question on that still waits for its answer (`asked_by=`, every task status, since an open question on finished work is still waited on). It asks under their seat, which their assistant also writes as, so questions put through it appear beside dashboard ones.
 
 **Somebody else's day is read, not worked.** Whoever may read a person's day (whoever leads them, or an administrator) opens it with the whose-day picker; every change on the page is disabled with a sentence saying whose day it is. Questions put to them are theirs to answer (the engine refuses anybody else), and their work is changed from the work screens. The one exception: somebody **above them in the chart** may reorder their queue, and the page says before the press that they are told.
 

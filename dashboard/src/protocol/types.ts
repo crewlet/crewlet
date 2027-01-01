@@ -124,6 +124,7 @@ import type {
 import type { LimitsAnswer } from "../contract/limits.ts";
 import type { SettingsAnswer } from "../contract/settings.ts";
 import type {
+  DelegatedAct,
   DelegatedBranchesAnswer,
   DelegatedChecksAnswer,
   DelegatedDecisionsAnswer,
@@ -4200,6 +4201,9 @@ export interface WorkComment {
   /** The structure an ask carries when it asks somebody to choose. Set only
    *  on the comment that asks, and never changed after. */
   decision?: WorkDecision;
+  /** What one of those options approves, sent with the digest that binds it.
+   *  The words of a comment that carries one never change. */
+  act?: WorkAskAct;
   /** The option an answer chose, by id — one of the answered ask's own. */
   choice?: string;
   /** A person's "not yet" on the answer that put an ask off. */
@@ -6918,6 +6922,16 @@ export interface WorkDecision {
   inform?: { surface: string; channel: string };
 }
 
+/** What a question is for, where one of its options approves one exact thing,
+ *  such as a command for a server (`worklet.AskAct`, ADR-0125). The engine sets
+ *  it, and only on a question it composed itself. */
+export interface WorkAskAct {
+  kind: DelegatedAct;
+  /** The option whose choice approves it, which a screen sends only once the
+   *  whole question was shown (`AnswerAsk`). */
+  approve: string;
+}
+
 export interface WorkDecisionOption {
   id: string;
   label: string;
@@ -6961,10 +6975,15 @@ export interface WorkAskRow extends WorkSummary {
   comment: string;
   asked_by: string;
   asked_at: string;
+  /** The question whole, or empty where `work_my_work` left it out, which
+   *  `body_not_included` then says with its size. */
   body: string;
+  body_not_included?: string;
   /** Present when the ask asks somebody to choose, which an agent's
    *  question to a person always does; an older one asked in words has none. */
   decision?: WorkDecision;
+  /** What one of those options approves; absent where none approves anything. */
+  act?: WorkAskAct;
   /** Whether the ask is still waiting on an answer. */
   open?: boolean;
   /** The literal call that answers it. A model handed a comment id still has

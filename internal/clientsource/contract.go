@@ -494,6 +494,9 @@ var contract = []Entry{
 	{"WithheldFeature", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"FeatureKey", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 
+	// unseen.ts
+	{"OTHER_BLANKS", ReadScalar, "internal/unseen.TestTheDashboardKnowsEveryOtherBlank"},
+
 	// vendortext.ts
 	{"VendorTextPart", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 

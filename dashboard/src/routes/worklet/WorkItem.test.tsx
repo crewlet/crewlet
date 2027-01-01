@@ -1946,6 +1946,64 @@ test("an asked person opens the item and answers without Worklet", async () => {
   ]);
 });
 
+// A THREAD FOLDS A LONG COMMENT, so the choice that approves one exact thing
+// (ADR-0125) is sent from under the whole question, the newest's too.
+// Mutation: leave the comment's act off its answer, and Accept sends it.
+test("an approving choice in the thread is sent from under the whole question", async () => {
+  const script = Array.from({ length: 60 }, (_, i) => `echo "step ${i + 1}"`).join("\n");
+  mount(<WorkItemPage id="ENG-42" />, {
+    viewer: {
+      login: "sam.ito",
+      grants: ["worklet"],
+      handle: "sam",
+      owner: "sam",
+      name: "Sam Ito",
+      kind: "human",
+      acts: ["comment_on_work_item"],
+    },
+    answers: {
+      work_comments: {
+        item: "t-1",
+        key: "ENG-42",
+        title: "Fix the login race",
+        comments: [
+          {
+            id: "c-1",
+            task: "t-1",
+            author: "ada",
+            author_kind: "agent",
+            body: `ada asks to run this.\n\n\`\`\`text\n${script}\n\`\`\``,
+            created_at: "2031-04-12T09:00:00Z",
+            ask: "sam",
+            decision: {
+              question: "May ada run a command on api-1 as ops?",
+              options: [
+                { id: "run", label: "Run it once" },
+                { id: "not-now", label: "Not now" },
+              ],
+              recommended: "run",
+              role: "approver",
+            },
+            act: { kind: "ssh_operate", approve: "run", digest: "ab".repeat(32), host: "api-1" },
+          },
+        ],
+      },
+    },
+  });
+  await settle();
+  expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Review and accept" }));
+  await settle();
+  expect(posted).toEqual([]);
+  const review = screen.getByRole("dialog", { name: "May ada run a command on api-1 as ops?" });
+  expect(review.querySelector(".exact-text")?.textContent).toBe(script);
+  fireEvent.click(within(review).getByRole("button", { name: "Run it once" }));
+  await settle();
+  expect(posted).toEqual([
+    { tool: "comment_on_work_item", args: { item: "ENG-42", answers: "c-1", choice: "run" } },
+  ]);
+});
+
 /** Every REST write a remark gesture sends, answered as a landed tracker write. */
 function recordRemarkWrites(): {
   method: string;

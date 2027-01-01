@@ -44,7 +44,7 @@ func listBuilder() *transcriptBuilder {
 // three calls after a warm-up, read off the process's counts with no goroutine
 // but the test binary's own beside each ([requireNoStrays]). For a reader that
 // allocates on goroutines it starts, or draws on a sync.Pool, which
-// [ownAllocations]' collections would empty. GOMAXPROCS is one meanwhile, as
+// [alloctest.Of]'s collections would empty. GOMAXPROCS is one meanwhile, as
 // testing.AllocsPerRun's is.
 func allocationsOf(t testing.TB, read func()) (objects, bytes uint64) {
 	t.Helper()

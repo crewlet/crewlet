@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -57,6 +58,10 @@ type AskRow struct {
 	// evidence), so a person and a model decide from the same read.
 	Decision *decision.Decision `json:"decision,omitempty"`
 
+	// Act is what the ask is for, where one of its options approves one exact
+	// thing ([Comment.Act]); absent on any other ask.
+	Act *AskAct `json:"act,omitempty"`
+
 	// Open says the ask still waits on an answer. Every my_work row does,
 	// but the row shape is shared with lists that also hold answered asks.
 	Open bool `json:"open"`
@@ -64,6 +69,15 @@ type AskRow struct {
 	// Answer is the literal call that answers it (see [answerCall]).
 	// Absent on an answered ask, which nothing answers again.
 	Answer string `json:"answer_with,omitempty"`
+}
+
+// AskAct is an ask's act as its row says it: the kind, and the option whose
+// choice approves it, so a screen shows whoever makes that choice the whole
+// question first (ADR-0125). The digest stays on the comment: it binds the
+// approval and tells a reader nothing.
+type AskAct struct {
+	Kind    delegated.Kind `json:"kind"`
+	Approve string         `json:"approve"`
 }
 
 // ChecklistRow is one sub-item claimed by this person.
@@ -550,11 +564,8 @@ func askRowsOf(ctx context.Context, tx *sql.Tx, pending []askRecord,
 			Decision: stored.Decision,
 			Open:     open,
 		}
-		if open {
-			// On the task's ADDRESS, not its key: through a key
-			// another task claimed first, the answer would land on
-			// the claimant, where the comment it `answers` is not.
-			ask.Answer = answerCall(row.Address(), a.comment, stored.Decision)
+		if stored.Act != nil {
+			ask.Act = &AskAct{Kind: stored.Act.Kind, Approve: stored.Act.Approve}
 		}
 		// Whole or by reference: the first ask is always whole; one
 		// past the budget names its size and its read, on the answer's
@@ -566,6 +577,17 @@ func askRowsOf(ctx context.Context, tx *sql.Tx, pending []askRecord,
 				len(a.body), row.Address(), a.comment)
 		} else {
 			weight += len(a.body)
+		}
+		if open {
+			offered := stored.Decision
+			if ask.Act != nil && ask.Body == "" {
+				// What an act's choice approves is read whole before it is made.
+				offered = nil
+			}
+			// On the task's ADDRESS, not its key: through a key
+			// another task claimed first, the answer would land on
+			// the claimant, where the comment it `answers` is not.
+			ask.Answer = answerCall(row.Address(), a.comment, offered)
 		}
 		out = append(out, ask)
 	}
