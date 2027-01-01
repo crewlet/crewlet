@@ -454,16 +454,22 @@ func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) b
 	slices.Sort(groups)
 	own, err := w.ownPlaced(slices.Compact(groups))
 	w.mu.Lock()
-	for member, is := range questions {
-		is.own, is.heard = own, time.Now()
-		questions[member], r.closerAsked[member] = is, is
-	}
+	r.putsCloser(questions, own, time.Now())
 	w.mu.Unlock()
 	if err != nil {
 		return // It is asked again as after an answer that got lost.
 	}
 	for member, id := range servers {
 		w.unasked(askPlaced(w.system, id, w.closerAnswers, questions[member]))
+	}
+}
+
+// putsCloser notes own, this member's copies just before, for the questions that it puts to each member now.
+func (r *record) putsCloser(questions map[peerID]question, own map[string]streamCopy, now time.Time) {
+	r.notesUnfilled(own, now)
+	for member, is := range questions {
+		is.own, is.heard = own, now
+		questions[member], r.closerAsked[member] = is, is
 	}
 }
 

@@ -72,11 +72,20 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 		return nil, nil
 	}}
 	go func() {
-		for {
+		for noted := false; ; {
 			select {
 			case <-t.Context().Done():
 				return
 			case <-w.wake:
+			}
+			if mine != nil {
+				asked := copies(mine(time.Since(began)), false)
+				w.mu.Lock()
+				if noted = noted || r.before == nil; noted { // A test may state what it held then.
+					r.asksNow([]string{everyServer}, asked, time.Now())
+					r.before = asked
+				}
+				w.mu.Unlock()
 			}
 			select {
 			case <-t.Context().Done():

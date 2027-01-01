@@ -356,22 +356,36 @@ func (r *record) undecidedNew(p pair) bool {
 	return looked && r.arrived[p]
 }
 
-// hasCome ends that the copy p names is new, once it is found whole beside this member's, mine, by v, what a look says of c, its
-// counts. WHERE MESSAGES ARE ALWAYS WRITTEN NO LOOK MAY FIND THAT of a stream with gaps: there it has come once it goes as far as the
-// fullest one did when it was asked, before, and lacks nothing that shows. A mailbox's has closer looks for that. NOT WHILE MINE IS BEHIND
-// ANOTHER'S: it may be as new, and two empty ones are alike. Nor while mine is empty and another member hasn't told of its own yet; one that
-// holds something waits for nobody, or a member that is gone for good would hold up every stop.
-func (r *record) hasCome(p pair, c, before, mine streamCopy, v verdict, whole bool) {
-	far := v.compared && !v.unsure && v.missing == 0 && !r.mailbox(p) && before.group == c.group && c.last >= before.last
-	behind := slices.ContainsFunc(mine.members, func(m peerID) bool {
-		other, holds := r.said[m].copies[p.stream]
-		if m != r.self && (!holds || other.group != mine.group) {
-			return mine.last == 0
-		}
-		return m != r.self && other.writes != writingStopped && other.last > mine.last
-	})
-	if (whole || far) && !behind {
+// hasCome ends that the copy p names is new, once a look says by v of c, its counts, that it is filled. HELD AGAINST THIS MEMBER'S OWN, as
+// it was when it asked, before: c goes as far, and lacks nothing that shows. Of a mailbox the look has to find it whole, for which it has
+// closer ones; of another stream with gaps none may, while messages come. HOW MANY EACH HOLDS DOESN'T TELL: a mailbox's half filled copy
+// still has letters that were read since. NOT WHERE THIS MEMBER'S WAS UNFILLED ITSELF, as where it came with c: two that are filled from
+// one state are alike all along, however full this one is by now.
+func (r *record) hasCome(p pair, c, before streamCopy, v verdict) {
+	filled := v.compared && !v.unsure && v.missing == 0 && (v.whole() || !r.mailbox(p))
+	if filled && before.group == c.group && c.last >= before.last && !before.unfilled {
 		delete(r.arrived, p)
+	}
+}
+
+// notesUnfilled notes in own, this member's copies as it puts a question, which of them go less far than another's. BY WHAT WAS TOLD UNTIL
+// THEN, which is older: mail that comes meanwhile makes none unfilled. Nobody told of it who doesn't count this member in the group yet, and
+// is waited for while it was heard of within [lookEvery]: A STOP CAN WAIT THAT MUCH LONGER, but not for good where one is gone. An empty copy
+// waits for all.
+func (r *record) notesUnfilled(own map[string]streamCopy, now time.Time) {
+	for stream, mine := range own {
+		mine.unfilled = slices.ContainsFunc(mine.members, func(m peerID) bool {
+			said := r.said[m]
+			other := said.copies[stream]
+			switch {
+			case m == r.self || other.writes == writingStopped:
+				return false
+			case other.group != mine.group, !other.unnamed() && !slices.Contains(other.members, r.self):
+				return mine.last == 0 || now.Sub(said.at) < lookEvery
+			}
+			return other.last > mine.last
+		})
+		own[stream] = mine
 	}
 }
 
@@ -409,7 +423,7 @@ func (r *record) meets(of versus, now time.Time) {
 func (r *record) meetsCloser(p pair, c, mine, before streamCopy, now time.Time) {
 	of := versus{p, r.self}
 	if v, _, over := r.looksCloser(of, beside(c, mine, before), now); over && v.sure() {
-		if r.hasCome(p, c, before, mine, v, true); r.mayBeCut(p) {
+		if r.hasCome(p, c, before, v); r.mayBeCut(p) {
 			r.meets(of, now)
 			r.vouched(p.stream)
 		}

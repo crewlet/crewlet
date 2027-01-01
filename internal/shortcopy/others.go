@@ -360,7 +360,7 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 			d, doubt := c.found[p], r.inDoubt(versus{p, r.self}, said.copies[stream])
 			v := beside(said.copies[stream], mine, said.asked[stream])
 			if member != r.self && !said.at.Before(asked) && !doubt {
-				r.hasCome(p, said.copies[stream], said.asked[stream], mine, v, v.whole())
+				r.hasCome(p, said.copies[stream], said.asked[stream], v)
 			}
 			switch {
 			case member == r.self:

@@ -426,6 +426,9 @@ type streamCopy struct {
 	// writes is whether its server still writes it.
 	writes writing
 
+	// unfilled is whether this member's own went less far than another one when a question was put ([record.notesUnfilled]).
+	unfilled bool
+
 	// place is where it stood in the stream's log while it was counted, by an answer to a closer look
 	// alone ([streamCopy.meets]).
 	place place
@@ -1336,6 +1339,9 @@ func (r *record) weigh(theirs, before map[string]streamCopy, now time.Time) {
 		default:
 			r.weighs(p, c, streamCopy{}, streamCopy{}, now)
 		}
+		if !r.inDoubt(versus{p, r.self}, c) {
+			r.hasCome(p, c, before[stream], beside(c, mine, before[stream]))
+		}
 		r.vouched(stream)
 	}
 }
@@ -1377,7 +1383,6 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 		}
 	}
 	r.weighed(p, is, lackOf(v, c, fullest))
-	r.hasCome(p, c, before, r.own[p.stream], v, is == copyWhole && looks.whole())
 	if l, short := r.lacked[p]; short && v.more && l.Beside == fullest.member {
 		l.Unlikely = true
 		r.lacked[p] = l

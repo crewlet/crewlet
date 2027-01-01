@@ -99,6 +99,7 @@ func (r *record) isFree(member peerID, now time.Time) bool {
 // asksNow notes a regular question that is put to whom now, and own, this member's copies just before, and is its number.
 func (r *record) asksNow(whom []string, own map[string]streamCopy, now time.Time) uint64 {
 	r.numbered++
+	r.notesUnfilled(own, now)
 	due, everyone := map[peerID]bool{}, slices.Contains(whom, everyServer)
 	if everyone {
 		due[everyServer] = true

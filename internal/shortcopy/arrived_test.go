@@ -202,7 +202,8 @@ func TestACopyIsNewOnlyWhereItCameMeanwhile(t *testing.T) {
 // there once it goes as far as the fullest did when it was asked, and lacks nothing that shows. A mailbox's hasn't by that: what it
 // should hold, nobody can tell by where it ends.
 //
-// Mutations: wait for a whole look; take one for filled that doesn't go as far, lacks some, or is a mailbox's; or go by no copy at all.
+// Mutations: wait for a whole look; take one for filled that doesn't go as far, lacks some, or is a mailbox's; or go by no copy at all, or by
+// one that was unfilled.
 func TestANewCopyOfAStreamAlwaysWrittenHasComeOnceItWentAsFar(t *testing.T) {
 	t.Parallel()
 	c := pair{"S", idOf("c")}
@@ -210,18 +211,22 @@ func TestANewCopyOfAStreamAlwaysWrittenHasComeOnceItWentAsFar(t *testing.T) {
 		msgs, last uint64
 		change     func(c *streamCopy)
 		none       bool
+		unfilled   bool
 		come       bool
 	}{
-		"as far":                     {msgs: 900, last: 1000, come: true},
-		"further":                    {msgs: 903, last: 1003, come: true},
-		"not as far":                 {msgs: 899, last: 999},
-		"as far, and lacks some":     {msgs: 800, last: 1000},
-		"as far, and is a mailbox's": {msgs: 900, last: 1000, change: func(c *streamCopy) { c.dropsOnAcks = true }},
-		"this member held none then": {msgs: 900, last: 1000, none: true},
+		"as far":                 {msgs: 900, last: 1000, come: true},
+		"further":                {msgs: 903, last: 1003, come: true},
+		"not as far":             {msgs: 899, last: 999},
+		"as far, and lacks some": {msgs: 800, last: 1000},
+		"half filled, a mailbox's that holds more": {msgs: 950, last: 970, change: func(c *streamCopy) { c.dropsOnAcks = true }},
+		"as far, and is a mailbox's":               {msgs: 900, last: 1000, change: func(c *streamCopy) { c.dropsOnAcks = true }},
+		"this member held none then":               {msgs: 900, last: 1000, none: true},
+		"its own was unfilled then":                {msgs: 900, last: 1000, unfilled: true},
 	} {
 		r := startedRecord("a")
 		r.arrived[c] = true
 		theirs, before, mine := held("c", tc.msgs, 1, tc.last), held("a", 900, 1, 1000), held("a", 905, 1, 1005)
+		before.unfilled = tc.unfilled
 		if tc.change != nil {
 			tc.change(&theirs)
 		}
@@ -230,11 +235,104 @@ func TestANewCopyOfAStreamAlwaysWrittenHasComeOnceItWentAsFar(t *testing.T) {
 		}
 		r.said[c.member] = report{at: noon, copies: copies(theirs, false)}
 		v := beside(theirs, mine, before)
-		if v.whole() {
+		if v.whole() && tc.msgs <= 905 {
 			t.Errorf("premise, %s: one look finds it whole", name)
 		}
-		if r.hasCome(c, theirs, before, mine, v, v.whole()); r.arrived[c] == tc.come {
+		if r.hasCome(c, theirs, before, v); r.arrived[c] == tc.come {
 			t.Errorf("%s: it is still new: %t, want %t", name, r.arrived[c], !tc.come)
+		}
+	}
+}
+
+// TWO NEW COPIES THAT ARE FILLED FROM ONE STATE ARE ALIKE ALL ALONG, so what counts is how far this member's own went when it asked, and not
+// by then. It is unfilled while another goes further, by what was told before: by one that counts it in the group already, or is waited for.
+//
+// Mutations: go by the copy as it is once the answer is there; or by what one told that didn't know of it; wait for one that is gone for
+// good, or where this one is empty not for all; or take one for further that is no longer written.
+func TestACopyIsUnfilledWhileAnotherGoesFurther(t *testing.T) {
+	t.Parallel()
+	group := ids("a", "b", "c")
+	for name, tc := range map[string]struct {
+		mine     uint64
+		told     uint64        // How far b's goes by its last answer, 0 for none of the stream.
+		ago      time.Duration // When that was.
+		change   func(c *streamCopy)
+		unfilled bool
+	}{
+		"goes as far":                           {mine: 1000, told: 1000},
+		"goes further, under mail":              {mine: 1003, told: 1000},
+		"is half filled":                        {mine: 500, told: 1000, unfilled: true},
+		"b told before it came":                 {mine: 500, told: 400, ago: relookEvery, change: func(c *streamCopy) { c.members = ids("b") }, unfilled: true},
+		"b told so long ago, and nothing since": {mine: 500, told: 400, ago: lookEvery, change: func(c *streamCopy) { c.members = ids("b") }},
+		"is empty, and b told nothing for long": {mine: 0, ago: time.Hour, unfilled: true},
+		"b's log is closed":                     {mine: 1000, told: 1000, change: func(c *streamCopy) { c.members = ids("b"); c.copies = 3 }},
+		"b's is no longer written":              {mine: 500, told: 1000, change: func(c *streamCopy) { c.writes = writingStopped }},
+	} {
+		r := startedRecord("a")
+		at := func(member string, last uint64) streamCopy {
+			c := held(member, last, 1, last)
+			c.members = group
+			return c
+		}
+		r.said[idOf("c")] = report{at: noon, copies: copies(at("c", tc.mine), false)}
+		b := report{at: noon.Add(-tc.ago)}
+		if tc.told > 0 {
+			c := at("b", tc.told)
+			if tc.change != nil {
+				tc.change(&c)
+			}
+			b.copies = copies(c, true)
+		}
+		r.said[idOf("b")] = b
+		own := copies(at("a", tc.mine), false)
+		r.asksNow([]string{everyServer}, own, noon)
+		if got := r.questions[0].own["S"].unfilled; got != tc.unfilled {
+			t.Errorf("one that %s: unfilled is %t, want %t", name, got, tc.unfilled)
+		}
+	}
+}
+
+// WHAT WAS ASKED WHILE THIS MEMBER'S OWN WAS HALF FILLED ENDS NOTHING, though the other new copy stood at the same point and this one is
+// full by the time the answer is judged: at a regular look, which is enough for a log, and at a closer one for a mailbox. Under mail the
+// first question after that does, which every letter since then can't hold up.
+//
+// Mutations: mark no copy as a regular question is put; none as a closer one is; or end it whatever the mark says.
+func TestTwoCopiesFilledAlikeDontVouchForEachOther(t *testing.T) {
+	t.Parallel()
+	c := pair{"S", idOf("c")}
+	for name, mailbox := range map[string]bool{"a log's": false, "a mailbox's": true} {
+		in := func(member string, last uint64) map[string]streamCopy {
+			return copies(with(held(member, last, 1, last), func(c *streamCopy) {
+				c.members, c.least, c.most = ids("a", "b", "c"), last, last
+				if mailbox {
+					c.dropsOnAcks, c.leader, c.place, c.ends = true, idOf("b"), place{1, last}, 1
+				}
+			}), member == "b")
+		}
+		r, at := startedRecord("a"), noon
+		r.looked = true // It held none of the stream until now.
+		w := &Watch{record: r}
+		// looks is whether c's is still new after a question put while b had told of told messages, this member held asked and c as many,
+		// and judged while this one held judged.
+		looks := func(told, asked, judged uint64) bool {
+			at = at.Add(relookEvery)
+			r.hears(idOf("b"), "1", in("b", told), at)
+			mine := in("a", asked)
+			r.asksNow([]string{everyServer}, mine, at)
+			r.before = mine
+			r.hears(c.member, "1", in("c", asked), at)
+			r.look(in("a", judged), in("c", asked), at)
+			r.putsCloser(map[peerID]question{c.member: {at: at}}, in("a", asked), at)
+			w.answeredCloser(c.member, in("a", judged), in("c", asked), at)
+			return r.arrived[c]
+		}
+		for _, asked := range []uint64{300, 600, 999} {
+			if !looks(1000, asked, 1000) {
+				t.Errorf("%s: both stood at %d of 1000 when it asked, and the other counts as filled", name, asked)
+			}
+		}
+		if looks(1300, 1305, 1308) {
+			t.Errorf("%s: it is still new after both went as far as the full one, under mail", name)
 		}
 	}
 }
