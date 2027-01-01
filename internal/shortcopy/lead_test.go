@@ -383,6 +383,63 @@ func TestACopyThatMayBeCutIsOnlyMetByTheCloserLooks(t *testing.T) {
 	}
 }
 
+// WHICH CLOSER LOOKS ONLY WAIT UNTIL TWO COPIES MEET. At one that has just come they do, for under mail it shows fewer by what is on its way.
+// One that is back from a crash is judged by them although a new leader may have cut it down too: else a loss stays unfound under mail.
+//
+// Mutations: judge a new copy by what such a look shows; or have one that is in doubt only meet.
+func TestACloserLookJudgesACopyInDoubtAndOnlyMeetsANewOne(t *testing.T) {
+	t.Parallel()
+	c := pair{"S", idOf("c")}
+	asks := func(r *record, mine, theirs streamCopy, at time.Time) {
+		w := &Watch{record: r, closer: make(chan struct{}, 1)}
+		r.closerAsked[c.member] = question{at: at, own: copies(mine, false)}
+		w.answeredCloser(c.member, copies(underLead(mine, 1, "c"), false), copies(theirs, false), at)
+	}
+
+	r := ledFleet()
+	r.arrived[c] = true
+	if theirs, _ := r.open("S", c.member, noon); !theirs {
+		t.Fatal("c's copy has just come, and is looked at no closer")
+	}
+	at := noon
+	for ; at.Before(noon.Add(2 * closeFor)); at = at.Add(closeEvery) { //fixedwait:stated the instants it has a look at
+		asks(r, atWork(mail("a", 990)), atWork(mail("c", 985)), at)
+	}
+	if r.told(c) != copyWhole || !r.arrived[c] {
+		t.Errorf("under mail the copy that has just come counts as %q, and as new: %t; want it as it was", r.told(c), r.arrived[c])
+	}
+	if asks(r, mail("a", 990), mail("c", 990), at.Add(lookEvery)); r.arrived[c] {
+		t.Error("the copy that came was found alike, and still counts as new")
+	}
+
+	b := besideC(40)
+	b.record.cut[c] = cut{}
+	if _, short := b.looks(50*time.Second, 10*time.Millisecond, copyLacking, lacking(200)); !short {
+		t.Error("back from a crash and under a new leader, the copy lacks messages, and the closer looks don't call it short")
+	}
+}
+
+// WHILE A CLOSER LOOK GOES ON, THE REGULAR ONES ASK FOR NONE: it asks every [closeEvery] by itself, and begins again where its answers got
+// lost.
+//
+// Mutation: ask beside it.
+func TestNoneIsAskedForACloserLookWhileOneGoesOn(t *testing.T) {
+	t.Parallel()
+	r, c := ledFleet(), pair{"S", idOf("c")}
+	r.cut[c], r.met["S"] = cut{}, true
+	delete(r.proofs, c)
+	if !r.proving(c.member, noon) {
+		t.Fatal("c's copy may have been cut down, and c isn't asked")
+	}
+	r.closer[versus{c, r.self}] = closeLook{latest: noon}
+	if r.proving(c.member, noon.Add(closeGap)) {
+		t.Error("c is asked beside the look that goes on")
+	}
+	if !r.proving(c.member, noon.Add(closeGap+time.Second)) {
+		t.Error("the look got no answer for so long that it has to begin again, and c isn't asked")
+	}
+}
+
 // A DEAD MEMBER'S LAST LEAD KEEPS NOBODY IN DOUBT. b comes back from a crash, leads and is gone for good: what the others may have
 // lost to it, it lacks itself, so they need only meet each other, however often it crashed before. A leader that was itself cut
 // down by it alone hands on nothing further. THAT ENDS ONCE b's COPY MAY HAVE BEEN FILLED: then it may be the only one that holds
