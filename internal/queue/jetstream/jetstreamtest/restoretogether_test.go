@@ -200,7 +200,7 @@ func onto(broker *js.Coordination, servers int) backup.Onto {
 }
 
 // shortOn is broker's Short for one look, which has the 30 seconds that a restore's command gives it: SHORT ASKS UNTIL ITS CONTEXT ENDS where a server
-// stays silent, as all others do for one that leads a stream while the ways to the leader are cut, and a test's own context ends with the package.
+// stays silent, and a test's own context ends with the package.
 func shortOn(t *testing.T, broker *js.Coordination, in []shortcopy.Restored, copies, servers int) ([]shortcopy.ShortRestored, error) {
 	look, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -248,11 +248,11 @@ func TestARestoreDoesNotTakeTheLeadersWord(t *testing.T) {
 	})
 	c := StartPartitionableCluster(t, servers, js.Config{}) // For its ports and keys, and for the ways between them.
 	brokers := restoreMembers(t, c)
-	var lost []func(string) bool
+	var strayed []func() int
 	for from := range servers {
 		for to := range servers {
 			if from != to {
-				lost = append(lost, c.LoseFrom(t, from, to, request, 1))
+				strayed = append(strayed, c.Misdirect(t, from, to, request))
 			}
 		}
 	}
@@ -261,7 +261,7 @@ func TestARestoreDoesNotTakeTheLeadersWord(t *testing.T) {
 		t.Fatalf("restore into the cluster: %v", err)
 	}
 	eventually(t, time.Minute, "a request to be lost and the leader to call every copy current", func() bool { // The premise.
-		if !slices.ContainsFunc(lost, func(lost func(string) bool) bool { return lost(request) }) {
+		if !slices.ContainsFunc(strayed, func(strayed func() int) bool { return strayed() > 0 }) {
 			return false
 		}
 		for _, broker := range brokers { // The leader's own server among them: what another sends it may be lost.
