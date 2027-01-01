@@ -236,9 +236,9 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	// adopted. Not named in `applied`: [Engine.followCompany] names it for
 	// both paths. A refusal after this costs only a rebuild.
 	//
-	// Every seat it indexes gets its mailbox first: its wakes go to its inbox,
-	// which the stream discards while no consumer covers it, and the wake
-	// queue ([Engine.wakes]) ensures only the served company's seats. A refusal
+	// Every seat it indexes gets its mailbox first: its wakes go to its inbox
+	// from then on, and the wake queue ([Engine.wakes]) ensures only the served
+	// company's seats. A refusal
 	// leaves mailboxes the retirement sweep removes.
 	if e.node != nil {
 		e.node.EnsureMailboxesFor(ctx, next.Seats())

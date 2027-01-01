@@ -25,10 +25,10 @@ import (
 // and by the check a message read passes (JetStreamIsStreamLeader). It proposes and stores nothing,
 // so nobody removes it: the leader drops it once unheard for [passStays].
 //
-// NEVER OVER A STREAM KEPT BY INTEREST: [Leader.Messages] and [Leader.Next] refuse it, [Leader.Newest] is
-// for a bucket or a state log and doesn't ask. The leader alone counts it as a reader that wants the rest:
-// a message acknowledged while it stands goes from the leader's copy when it goes, and stays on the
-// others' where an older one lies before it (measured on v2.15.4).
+// NEVER OVER A STREAM THAT DROPS WHAT WAS READ, a work queue (every mailbox stream) or one by interest:
+// [Leader.Messages] and [Leader.Next] refuse it, [Leader.Newest] is for a bucket or a state log and doesn't
+// ask. The leader alone counts the pass as a reader (v2.15.4). Without acks it deletes what no other reader
+// is to have. With them, what others ack meanwhile goes from its copy alone, or stays (a queue of one copy).
 
 // ErrPassLost is a pass that did not come to its end: its consumer refused, not answered
 // for, silent, or a delivery short. Nothing of it is used, and another may be made.

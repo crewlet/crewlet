@@ -206,7 +206,7 @@ func TestLettersAreReadFromWhatWasKept(t *testing.T) {
 			}
 			goes.away(t, c)
 			_, left := memberAPI(t, c, 1)
-			theirs, gone := 0, c.Configs[whole].ServerName
+			theirs, waits, gone := 0, map[string]int{}, c.Configs[whole].ServerName
 			eventually(t, time.Minute, "the short ones to lead the mailbox", func() bool {
 				s, err := left.Stream(t.Context(), mail)
 				if err != nil {
@@ -218,17 +218,21 @@ func TestLettersAreReadFromWhatWasKept(t *testing.T) {
 			for _, reader := range []string{"r1", "r2"} {
 				eventually(t, time.Minute, "the short ones to lead reader "+reader, func() bool {
 					r, err := left.Consumer(t.Context(), mail, reader)
-					return err == nil && r.CachedInfo().Cluster.Leader != "" && r.CachedInfo().Cluster.Leader != gone
+					if err != nil {
+						return false
+					}
+					waits[reader] = int(r.CachedInfo().NumPending)
+					return r.CachedInfo().Cluster.Leader != "" && r.CachedInfo().Cluster.Leader != gone
 				})
 			}
-			if theirs == 0 || theirs == letters {
-				t.Fatalf("premise: the short copies hold %d letters of %d", theirs, letters)
+			if theirs == 0 || theirs == letters || waits["r1"]+waits["r2"] != theirs {
+				t.Fatalf("premise: the short copies hold %d letters of %d, and %v wait", theirs, letters, waits)
 			}
 			for _, reader := range []string{"r1", "r2"} {
-				lettersFor(t, left, mail, reader, map[uint64]bool{}, theirs)
+				lettersFor(t, left, mail, reader, map[uint64]bool{}, waits[reader])
 			}
 			for range 200 { // More than 8 MiB, past which their logs no longer hold what the one away missed.
-				if _, err := left.Publish(t.Context(), mail+".letter", incompressible(64<<10)); err != nil {
+				if _, err := left.Publish(t.Context(), mail+".r1", incompressible(64<<10)); err != nil {
 					t.Fatal(err)
 				}
 			}

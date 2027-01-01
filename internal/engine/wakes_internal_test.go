@@ -18,12 +18,9 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
-// A WAKE NEVER LANDS ON A SUBJECT WITH NO CONSUMER.
-//
-// A seat's inbox and the inbound edge are both interest-retention: what is
-// published before the consumer exists is discarded and reported as sent.
-// These cases hold the two engine-side orders that keep a wake out of that
-// window; internal/node covers the node's wake queue.
+// A WAKE NEVER LANDS ON A SUBJECT WITH NO CONSUMER, for a seat's inbox as for the
+// inbound edge: these cases hold the two engine-side orders that make the consumer
+// first; internal/node covers the node's wake queue.
 
 // wakesCompany is a company of two seats; wakesCompanyPlusCFO adds a third.
 const wakesCompany = `
@@ -108,8 +105,7 @@ func parseWakesCompany(t *testing.T, doc string) *config.Company {
 //
 // An apply indexes the revision's parties before it publishes the revision,
 // so a delivery naming the new seat resolves, and its wake is published, from
-// that moment: the mailbox must already exist, or the stream discards the
-// wake. Observed when the new seat's mailbox is made: the registry must not be
+// that moment: the mailbox must already exist. Observed when the new seat's mailbox is made: the registry must not be
 // answering for the seat yet.
 //
 // Mutation: drop the revision's ensure from the apply and the seat's mailbox
@@ -165,8 +161,7 @@ func TestASeatARevisionAddsHasAMailboxBeforeItCanBeWoken(t *testing.T) {
 	}
 	if routable {
 		t.Fatal("the added seat's mailbox was first made after the registry already resolved " +
-			"the seat, so a wake routed to it in between was published onto a subject the " +
-			"stream discards")
+			"the seat, so a wake routed to it in between was published to a seat without one")
 	}
 }
 

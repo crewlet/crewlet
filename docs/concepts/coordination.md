@@ -211,8 +211,10 @@ The moment that is left for a listing (above) is left here too.
 key is. The newest record of an object on a state log, which lets no other member answer, is read
 as a listing is. A message at a given place is the same on every copy that has it, so one that is
 found is taken as it comes. Only finding none there, or none after it, is held to a copy that
-reaches the stream's end. What a stream holds and where it ends is the word of a leader that heard
-from a majority within three seconds.
+reaches the stream's end. A mailbox is the exception: no pass may be made over a work queue, so its
+leader's word is taken. A letter that such a leader lacks stays, and a busy agent's node hears of it
+within ten seconds after the new one leads. What a stream holds and where it ends is the word of a
+leader that heard from a majority within three seconds.
 
 A leader read **nobody answers is asked again**, never waited out. Only the
 leader answers one — a key's last message, the key index, a lease bucket's

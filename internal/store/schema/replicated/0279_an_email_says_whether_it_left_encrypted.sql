@@ -1,0 +1,12 @@
+-- An email of an agent's keeps how it went to the mail server that took it: encrypted or in
+-- the clear, straight there or to the company's relay (internal/email, Encryption).
+--
+-- WHO HAS TO AGREE ON IT: every data node, identically, derived from the
+-- CREWLET_EMAIL_LOG stream by its one applier, as 0267 states for the row.
+--
+-- 'to_server', 'to_relay' or 'none', and '' until a mail server has said that it took the
+-- email, and of one that came in. In the clear beside `state`, since it names nobody. No
+-- index: nothing is found by it.
+--
+-- NO BACKFILL: no released build has written an email.
+ALTER TABLE email_messages ADD COLUMN encryption TEXT NOT NULL DEFAULT '';

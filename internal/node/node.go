@@ -33,9 +33,8 @@
 //
 // # Wakes
 //
-// A wake reaches a mailbox or is refused. The agent stream discards what no
-// consumer covers, so every producer of a seat's wake publishes through
-// [Node.Wakes], which checks the seat's mailbox, inbox and priority lane
+// A wake reaches a mailbox that is there, or is refused: every producer of a
+// seat's wake publishes through [Node.Wakes], which checks the seat's mailbox, inbox and priority lane
 // against an in-memory set first and refuses with [queue.ErrUnavailable]
 // otherwise. It backstops boot (every mailbox exists before a producer starts)
 // and apply ([Node.EnsureMailboxesFor] before parties are indexed). A producer

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
@@ -127,8 +129,11 @@ func TestATurnHoldsEveryTextItsWakeCarries(t *testing.T) {
 					}
 					t.Logf("%s: the state takes %d bytes with %s", cell, state, name)
 				}
-				if _, letter := wakeSays(t, wake); len(letter) >= notify.MaxWakeText {
-					t.Errorf("the letter of %s takes %d bytes, want under %d", name, len(letter), notify.MaxWakeText)
+				_, letter := wakeSays(t, wake)
+				if err := queue.EventFits(topics.AgentInbox(uuid.New()), letter); err != nil ||
+					len(letter) >= notify.MaxWakeText {
+					t.Errorf("the letter of %s takes %d bytes, want under %d and one its mailbox takes: %v", name,
+						len(letter), notify.MaxWakeText, err)
 				}
 			}
 			t.Logf("whole up to %d characters", len(short))
@@ -196,8 +201,8 @@ func TestWakesPutBackTogetherAreTheLettersTheyWere(t *testing.T) {
 }
 
 // A BROKER HANDS ITS AGENT WHAT A LONG DELIVERY MADE, and keeps nothing of it as a dead
-// letter: 690 KiB of `<` is a delivery of under 1 MB, and carried whole its wake was over
-// the 8 MiB that the broker takes, so every try to route it failed until it was given up.
+// letter: 690 KiB of `<` is a delivery of under 1 MB, and carried whole its wake is over
+// four times what a mailbox takes, so every try to route it fails until it is given up.
 //
 // Mutation: cut nothing, and the agent is not woken.
 func TestTheBrokerTakesTheWakeOfALongText(t *testing.T) {

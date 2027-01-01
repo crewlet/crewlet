@@ -35,7 +35,7 @@ Three deadlines bound a request on **every** route, each covering a phase the ot
 | Phase | Bound | What it stops |
 |---|---|---|
 | Request line and headers | 10 s | A connection opened and left silent. |
-| Reading the request body | 30 s | A client that *dribbles* a body under every size cap a few bytes at a time (a cap alone stops only the other failure). 30 s carries the largest other body, a module's archive of 32 MiB, at about 9 Mbit/s, and a 6 MiB webhook delivery at about 2. A project file's upload is the one exception: it streams up to a gibibyte, so it is held to thirty seconds for each mebibyte (see [Project files](#project-files)). |
+| Reading the request body | 30 s | A client that *dribbles* a body under every size cap a few bytes at a time (a cap alone stops only the other failure). 30 s carries the largest other body, a module's archive of 32 MiB, at about 9 Mbit/s, and a webhook delivery of 4.5 MiB at about 1.3. A project file's upload is the one exception: it streams up to a gibibyte, so it is held to thirty seconds for each mebibyte (see [Project files](#project-files)). |
 | Between keep-alive requests | 60 s | A client that finished a request and went quiet while holding its connection slot. |
 
 **A body that takes more than a second to arrive has its request judged twice**: as it comes in, and once more by the same session or token when the last of the body is there. Where that has ended meanwhile, the request changes nothing and is answered as one sent then would be.
@@ -10402,6 +10402,7 @@ Both are `email.stop`, decided as a write of the settings is (`admin`, at the `s
 - `reason` is why the email is in its state: the name of a rule, a word of the checks, a line of another mail server's, which begins with its code such as `550`, or a few words of Crewlet's own where no server spoke. `said` is that in a sentence, and absent where the state or those words say it all.
 - `kind` is `mail`, `automatic` (an automatic reply) or `returned` (a notice that an email didn't arrive) for one that came in, and `answer`, `sentence` (Crewlet's own, that there is no answer), `first` or `colleague` for one that goes out (`out`).
 - `answer_by` is until when whoever wrote has to have heard something, `late` that this has passed, and `due` when Crewlet looks at the email again, each absent where nothing is to happen. The first two are never said of a stray, whose writer was promised nothing. `tries` is how often its delivery was tried, and `rewrites` how often its agent was asked for other words. `size` is how many bytes of [the room for emails](../concepts/email.md#how-much-room-the-files-have) it takes.
+- `encryption` is [how an email left](../concepts/email.md#how-an-email-leaves): `to_server`, encrypted to the receiver's mail server; `to_relay`, encrypted to [your relay](../concepts/email.md#through-a-relay), which is as far as anybody here sees; or `none`, in the clear. It is of the try that delivered the email, so it is absent before that, and where an email arrived and nobody heard the other server's answer.
 
 #### A list by address
 
@@ -10409,7 +10410,7 @@ An address stands in no URL, since every proxy on the way writes one down. `GET 
 
 **A slip is refused and never passed over** (`400 bad_params`), since the answer would be everybody's emails: a name that isn't in the table, a list or a number where one text belongs, and a parameter in the URL beside the body. No refusal repeats what stood there.
 
-**`GET /email/messages/{id}`** answers `{email, text, unseen, unseen_text, order, turn, original}`. `text` is the email as plain text: of one that came in the very copy its agent reads, and of one that goes out the agent's words as they leave. `unseen` is how many signs that nobody sees [were taken out of those](../concepts/email.md#who-can-read-it), and `unseen_text` what they say where they are letters: the check judges them too. `order` is who asked for it, and for what, and `turn` the [turn](../concepts/agent-runtime.md) of the agent in which it was written, by its id. Of a refused email, an automatic reply and a notice nothing is kept of what they say, so `text` is empty. `original` says whether there is one to download. `404 not_found` where there is no such email, or none any more. An email whose file can't be read is never an empty one: `503 unavailable` where the store of files doesn't answer, `500 query_failed` where the file is broken.
+**`GET /email/messages/{id}`** answers `{email, text, unseen, unseen_text, order, turn, original}`. `email` is as in a list. `text` is the email as plain text: of one that came in the very copy its agent reads, and of one that goes out the agent's words as they leave. `unseen` is how many signs that nobody sees [were taken out of those](../concepts/email.md#who-can-read-it), and `unseen_text` what they say where they are letters: the check judges them too. `order` is who asked for it, and for what, and `turn` the [turn](../concepts/agent-runtime.md) of the agent in which it was written, by its id. Of a refused email, an automatic reply and a notice nothing is kept of what they say, so `text` is empty. `original` says whether there is one to download. `404 not_found` where there is no such email, or none any more. An email whose file can't be read is never an empty one: `503 unavailable` where the store of files doesn't answer, `500 query_failed` where the file is broken.
 
 **`GET /email/messages/{id}/original`** is the email as it came, or as it was to leave before it was signed: `application/octet-stream`, an attachment named `email-<id>.eml`, kept by no cache. It is a stranger's file, so it is handed out as bytes and never as a page. `404 not_found` where nothing is kept of it, `500 content_corrupt` where its file is broken, `503 content_unavailable` where the store of files doesn't answer. One that breaks off on its way ends the connection without the end of the answer.
 
@@ -11706,7 +11707,7 @@ A refusal on every `/webhooks/*` route is the engine's one [refusal envelope](#e
 | `503` | `no_webhook_secret` | The route has no secret configured to verify against | `300` — a person editing the configuration |
 | `503` | `unusable_webhook_secret` | The configured secret cannot do its check: a shared token shorter than 26 characters on a route whose provider signs nothing, or a module's signing key in a form its vendor never signs with | `300` |
 | `503` | `unavailable` | The delivery verified and the broker would not take it; its claim is released so the retry is not refused as a duplicate | `4` — the broker's minimum election timeout, the hint every surface gives for an unreachable broker (a refused publish waits on a reconnection or election) |
-| `413` | `body_too_large` | Over 6 MiB, which is what the event stream can take, or a verified delivery whose headers leave it no room there; refused for good, so the provider stops retrying | none |
+| `413` | `body_too_large` | Over 4.5 MiB (4,718,016 bytes), which is what the [inbound mailbox](../concepts/event-system.md#a-seats-mailbox-exists-before-the-seat-is-running) can take, or a verified delivery whose headers leave it no room there; refused for good, so the provider stops retrying | none |
 | `400` | `unreadable_body`, `invalid_body` | The body did not arrive whole, or is not one JSON object | none |
 
 ### `GET /webhooks/mcp-oauth`
@@ -11727,7 +11728,7 @@ Receives a delivery for a [module](https://github.com/crewlet/crewlet/issues/372
 | `400 invalid_body` | The body is no JSON object or list, or has one key twice in the same object |
 | `401 invalid_signature` | The delivery is not proven, is older than the module allows, or names an agent with no secret here. All three read the same, so the answer does not say who is connected |
 | `404 not_found` | No connection of this company takes deliveries at this address, or a `GET` that does not try the address |
-| `413 body_too_large` | The body is over 6 MiB |
+| `413 body_too_large` | The body is over 4.5 MiB |
 | `503` | No secret is set, the one that is set can't check a delivery, or it could not be read. The sender retries |
 
 A delivery's token, where a module is proven with one, is in no log and no record, whether it came in a header or in the address.
@@ -11738,7 +11739,7 @@ A delivery that is taken may still be too large for its row in the event log, wh
 
 Senders enforce delivery deadlines and abort slow requests. When a sender hangs up before the body is fully read, there is nothing to verify and nobody to tell: the receiver logs `webhook_body_unreadable` (`component=api.webhooks`, keyed by `path` and `error`) and still writes a `400` (a handler that writes nothing answers `200`, telling the sender its abandoned delivery was accepted). The delivery is dropped; redelivery is up to the sender's retry policy, so recurring `webhook_body_unreadable` warnings on a webhook path mean events are lost because the API answers too slowly.
 
-The body is read **whole even when the request will be refused**, bounded at 6 MiB (`body_too_large`, then `413`; every JSON surface answers a 413 with that one code) and at 30 s (see [Request timeouts](#request-timeouts)). Answering without draining leaves unread bytes in the socket and the sender sees a connection reset instead of the status, which for a `401` reads as "retry forever" rather than "your signature is wrong".
+The body is read **whole even when the request will be refused**, bounded at 4.5 MiB (`body_too_large`, then `413`; every JSON surface answers a 413 with that one code) and at 30 s (see [Request timeouts](#request-timeouts)). Answering without draining leaves unread bytes in the socket and the sender sees a connection reset instead of the status, which for a `401` reads as "retry forever" rather than "your signature is wrong".
 
 ---
 

@@ -3687,7 +3687,7 @@ func (c *Coordinator) TryResumeFromAnswer(ctx context.Context, handle string, re
 		log.WarnContext(ctx, "sandbox_answer_lookup_failed",
 			"agent", handle, "conversation", reply.Conv.Identity,
 			"partition", reply.Conv.Partition, "error", err.Error())
-		return c.answerLookupFailed(ctx, handle, trigger, err)
+		return c.answerLookupFailed(ctx, handle, reply, err)
 	}
 	// THE LOOKUP ANSWERED, so what this seat counted against an unreadable store
 	// is spent.
@@ -3785,10 +3785,10 @@ func (c *Coordinator) TryResumeFromAnswer(ctx context.Context, handle string, re
 		// LOST: another reply was recorded first or the run moved on; read again
 		// so the decision is made against what the store holds now.
 		if runs, err = c.pending.ListActiveForSeat(ctx, handle); err != nil {
-			return c.answerLookupFailed(ctx, handle, trigger, err)
+			return c.answerLookupFailed(ctx, handle, reply, err)
 		}
 	}
-	return c.answerLookupFailed(ctx, handle, trigger,
+	return c.answerLookupFailed(ctx, handle, reply,
 		errors.New("sandbox: the seat's runs kept changing under the answer's record"))
 }
 

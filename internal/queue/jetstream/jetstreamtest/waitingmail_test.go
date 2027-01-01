@@ -122,24 +122,23 @@ func onlyReaderOf(t *testing.T, api jetstream.JetStream, stream, subject string)
 }
 
 // MAIL THAT WAS ACCEPTED IS SHOWN though one member's copy stands still, through whichever member it is
-// looked for: that copy lacks it, and knows of nothing that it lacks. The leader answers for the mail, and is
-// one that writes.
+// looked for, and through a leaf: that copy lacks it, and knows of nothing that it lacks. The leader answers
+// for the mail, and is one that writes.
 //
 // Mutation: look through a consumer, which the broker puts on any copy, the one that stands still among them.
 func TestAcceptedMailIsShownThoughACopyStandsStill(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	c := StartCluster(t, 3, js.Config{SyncAlways: true, Replicas: 3})
+	c := startCluster(t, 3, js.Config{SyncAlways: true, Replicas: 3}, true)
 	const still, topic, filler, group = 1, "seat.waits", "seat.filler", "grp"
 	conn, api := memberAPI(t, c, 0)
 	clients := make([]*js.Queue, len(c.Servers))
 	for i := range clients {
 		clients[i] = c.Client(t, i)
 	}
-	for _, topic := range []string{topic, filler} { // The filler's too, since mail that nobody waits for isn't stored.
-		if _, err := clients[0].EnsureSubscription(ctx, topic, group); err != nil {
-			t.Fatalf("make the mailbox of %s: %v", topic, err)
-		}
+	clients = append(clients, leafOf(t, c))
+	if _, err := clients[0].EnsureSubscription(ctx, topic, group); err != nil {
+		t.Fatalf("make the mailbox: %v", err)
 	}
 	send := func(what string) {
 		t.Helper()
@@ -165,8 +164,25 @@ func TestAcceptedMailIsShownThoughACopyStandsStill(t *testing.T) {
 				shown = append(shown, ev.Type)
 			}
 			if want := []string{"before", "after"}; err != nil || !slices.Equal(shown, want) {
-				t.Fatalf("the mail through member %d is %q, %v; want %q", i, shown, err, want)
+				t.Fatalf("the mail through client %d, the leaf's the last, is %q, %v; want %q", i, shown, err, want)
 			}
 		}
 	}
+}
+
+// leafOf is the client of a leaf that joined c, a cluster with leaf listeners.
+func leafOf(t *testing.T, c *Cluster) *js.Queue {
+	t.Helper()
+	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: "leaf", LeafURLs: c.LeafURLs(),
+		Replicas: len(c.Servers), FleetAuth: fleetAuth()})
+	if err != nil {
+		t.Fatalf("start a leaf of the cluster: %v", err)
+	}
+	t.Cleanup(leaf.Shutdown)
+	q, err := leaf.Client(t.Context())
+	if err != nil {
+		t.Fatalf("a client of the leaf: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	return q
 }

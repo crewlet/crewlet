@@ -379,12 +379,12 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 // group on [topics.NotificationsInbound], before anything on this node
 // publishes onto it.
 //
-// The stream keeps only what a consumer covers: a delivery published before
-// the group's durable exists is discarded yet reported as sent. The router's
-// attachment ([notify.Service.Start]) starts last on the edge, after the
-// change feeds, so each path that starts a publisher makes the mailbox first: boot, [Engine.startNativeFor] and
-// [Engine.startNotifications]. An error is the caller's to refuse on: a node
-// that cannot hold its inbound mail routes nothing while looking healthy.
+// NOT FOR THE DELIVERIES' SAKE, which wait for their group, but for the node's:
+// one that cannot have the mailbox routes nothing while looking healthy, so an
+// error is the caller's to refuse on. The router's own attachment
+// ([notify.Service.Start]) starts last on the edge, after the change feeds, so
+// each path that starts a publisher asks here first: boot,
+// [Engine.startNativeFor] and [Engine.startNotifications].
 func (e *Engine) ensureInboundMailbox(ctx context.Context) error {
 	if _, err := e.backends.Queue.EnsureSubscription(ctx,
 		topics.NotificationsInbound, notify.InboundGroup); err != nil {
