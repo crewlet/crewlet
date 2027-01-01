@@ -21,8 +21,8 @@ const voidOver = "were opened over more than the log still holds"
 
 // WHAT A GENERATION WAS OPENED OVER GOES WITH IT, and only the rows of whoever took it still have it once the log lost it. So who goes
 // past that generation is asked about it by record where a node that isn't evicted may still hold it, stopped or with a row that can't
-// be read, also where that is all it's asked about. NOT ABOUT WHAT ISN'T LOST, a record that its own rows hold, nor about what evicted
-// nodes alone have: the answer lists that, whether it was lost before their eviction or after it. No node here was evicted itself.
+// be read, also where that is all it's asked about. NOT ABOUT WHAT ISN'T LOST, a record that its own rows hold, nor about what nodes
+// alone have that were evicted since: the answer lists that. No node that goes past it was evicted itself.
 //
 // Mutations: name nothing; name what its rows hold; name it and go on without the discard flag; ask about what evicted ones alone
 // hold; leave it out of the answer.
@@ -42,7 +42,7 @@ func TestWhatAGenerationThatGoesVoidWasOpenedOverIsNamed(t *testing.T) {
 		"who opened it is, the other can't say":  {out: []string{"b"}, unread: true, asked: true},
 		"everybody who may hold it is":           {out: []string{"b", "d"}},
 		"everybody is, and somebody wrote in it": {writes: true, out: []string{"b", "d"}},
-		"one was before the log lost it":         {out: []string{"b", "d"}, before: true},
+		"one was before too, and is once more":   {out: []string{"b", "d"}, before: true},
 		"its own rows hold it":                   {writes: true, holds: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -121,6 +121,177 @@ func TestWhatAGenerationThatGoesVoidWasOpenedOverIsNamed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AN EVICTION GAVE UP WHAT THAT NODE ALONE HAD, NOT WHAT THE LOG STILL HELD THEN. So b, evicted before the log lost room-2, makes the
+// next reanchor ask about it, whether the log kept that eviction or the generation record brought it along, and is named with its
+// ways: evicted once more it asks nobody, and readmitted it goes on with the room. One evicted after the loss, though before the
+// generation was opened, asks nobody at once.
+//
+// Mutations: take every eviction for a consent; go by the generation record, not by the first record its rows lacked; count one that
+// the log lost.
+func TestAnEvictionOlderThanTheLossIsNoConsent(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		when string // b is evicted before room-2 is written, once it was, or once the log lost it
+		more bool   // and another node right before it
+		asks bool
+	}{
+		"before it was written":                    {when: "before", asks: true},
+		"while the log held it":                    {when: "while", asks: true},
+		"after the log lost it":                    {when: "after"},
+		"after the log lost it, as the second one": {when: "after", more: true},
+	} {
+		history := func(t *testing.T) (w *fleetWorld, a, b *fleetNode, lost statelog.HeldRecord) {
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			w.goesAway(c)
+			a.opensRoom(1)
+			out := func(when string, by *fleetNode) {
+				if tc.when == when {
+					by.takes("b", false)
+					by.sync()
+				}
+			}
+			out("before", d)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep := len(w.log.recs)
+			d.opensRoom(2)
+			d.sync()
+			b.sync()
+			out("while", d)
+			cp, _ := d.checkpoint(t.Context()) // the generation is opened over its rows
+			lost = statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+			w.restored(keep)
+			w.onlyRuns("a")
+			if a.build(); tc.more {
+				a.takes("c", false)
+			}
+			out("after", a) // d's rows are past the log's end, so it can write no gate
+			w.onlyRuns("d")
+			d.build()
+			if said, _, done := d.goesOnAnyhow(); !done {
+				w.fails("d doesn't open generation 1: %s", said)
+			}
+			w.onlyRuns("a")
+			a.build()
+			a.takes("d", false)
+			a.sync()
+			return w, a, b, lost
+		}
+		if !tc.asks {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				w, a, _, lost := history(t)
+				in, err := a.inputs(t.Context())
+				if w.must(err); len(in.Voids) != 1 || in.Voids[0].Records != 1 || in.Voids[0].AtLeast {
+					w.fails("%v goes void, want %s alone", in.Voids, lost)
+				}
+				if plan := a.goesOnUnasked(); !holdsRecord(plan.Lost, lost) {
+					w.fails("a goes on without %s, want %s among it", plan.Lost, lost)
+				}
+			})
+			continue
+		}
+		asked := func(a *fleetNode, lost statelog.HeldRecord) {
+			a.says(a.asksUnflagged(), voidSaid, lost.String(), `"b" is evicted, but nothing shows that this covers all it has read`,
+				"retention readmit b -confirm b", "stop it and evict it again")
+		}
+		t.Run(name+", and is given up", func(t *testing.T) {
+			t.Parallel()
+			w, a, _, lost := history(t)
+			asked(a, lost)
+			a.takes("b", false)
+			a.sync()
+			if plan := a.goesOnUnasked(); !holdsRecord(plan.Lost, lost) {
+				w.fails("b is evicted once more, and a goes on without %s, want %s among it", plan.Lost, lost)
+			}
+		})
+		t.Run(name+", and is readmitted", func(t *testing.T) {
+			t.Parallel()
+			w, a, b, lost := history(t)
+			asked(a, lost)
+			w.onlyRuns("a", "b")
+			if res, err := a.gatesForced("b", true, true, w.op()); err != nil || res.Outcome != statelog.OutcomeApplied && res.Outcome != statelog.OutcomePending {
+				w.fails("b isn't readmitted (%+v): %v", res, err)
+			}
+			b.build()
+			if said, _, done := b.goesOnAnyhow(); !done || !slices.Contains(b.rooms(), "room-2") {
+				w.fails("b goes on %v with %v, where a sent the operator: %s", done, b.rooms(), said)
+			}
+		})
+	}
+}
+
+// AFTER ONE LOSS IS BEFORE THE NEXT. d never read b's eviction, which came after the log had lost room-2. In the first case d took it over
+// with generation 1 and wrote room-5, which b read and the log lost then. In the second a wrote room-3 after it, which b read and the log
+// lost, before d opened a generation over room-2. Each time b read on after its eviction, and is asked about.
+//
+// Mutations: take one that the rows took over for one they never read; take one that they never read for later than any loss.
+func TestAnEvictionBetweenTwoLossesIsNoConsentToTheSecond(t *testing.T) {
+	t.Parallel()
+	const uncovered = `"b" is evicted, but nothing shows that this covers all it has read`
+	history := func(t *testing.T) (w *fleetWorld, a, b, c, d *fleetNode) {
+		w, a, b, c = fleetOf(t, "d")
+		d = w.nodes[3]
+		a.opensRoom(1)
+		for _, n := range w.nodes {
+			n.sync()
+		}
+		keep := len(w.log.recs)
+		d.opensRoom(2)
+		d.sync()
+		w.restored(keep)
+		w.onlyRuns("a", "b")
+		a.build()
+		b.build()
+		a.takes("b", false)
+		return w, a, b, c, d
+	}
+	goesOn := func(w *fleetWorld, n *fleetNode) {
+		w.onlyRuns(n.id)
+		n.build()
+		if said, _, done := n.goesOnAnyhow(); !done {
+			w.fails("%s opens no generation: %s", n.id, said)
+		}
+	}
+	t.Run("the opener took it over", func(t *testing.T) {
+		t.Parallel()
+		w, a, b, _, d := history(t)
+		goesOn(w, d)
+		a.adoptsFrom("d")
+		keep := len(w.log.recs)
+		d.opensRoom(5)
+		d.sync()
+		b.adoptsFrom("d")
+		cp, _ := d.checkpoint(t.Context())
+		lost := statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+		w.restored(keep)
+		goesOn(w, d)
+		w.onlyRuns("a")
+		a.build()
+		a.takes("d", false)
+		a.sync()
+		a.says(a.asksUnflagged(), voidSaid, lost.String(), uncovered)
+	})
+	t.Run("the opener never read it", func(t *testing.T) {
+		t.Parallel()
+		w, a, b, c, d := history(t)
+		keep := len(w.log.recs)
+		a.opensRoom(3)
+		a.sync()
+		b.sync()
+		w.restored(keep)
+		goesOn(w, d)
+		w.onlyRuns("c")
+		c.build()
+		c.takes("a", false)
+		c.takes("d", false)
+		c.sync()
+		c.says(c.asksUnflagged(), uncovered)
+	})
 }
 
 // A NODE KNOWS WHAT ITS OWN ROWS HOLD, however far they read past it: where b opened the generation over less than a had read, a is
@@ -359,6 +530,85 @@ func TestWhoOpenedAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 				w.fails("a is told that b may still hold %s: %v, want %v: %s", lost, names, !tc.evicted, said)
 			}
 		})
+	}
+}
+
+// WHERE NOTHING IS RE-ANCHORED NOTHING GOES VOID: the log still holds all that a's rows are missing, so its reanchor is refused for that,
+// whatever b's generation was opened over, and that answer asks about no record.
+//
+// Mutation: list what goes void whatever the verb answers.
+func TestARefusedReanchorVoidsNothing(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.goesAway(c)
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	keep := len(w.log.recs)
+	b.opensRoom(2)
+	b.sync()
+	w.restored(keep)
+	w.onlyRuns("b")
+	b.build()
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b doesn't open generation 1: %s", said)
+	}
+	w.onlyRuns("a")
+	a.build()
+	in, err := a.inputs(t.Context())
+	w.must(err)
+	if _, _, refused := in.Case(); refused == nil || len(in.Kept) == 0 {
+		w.fails("a's reanchor is refused by its case: %v, and %d records are only in rows, want both", refused, len(in.Kept))
+	}
+	if said := a.asksUnflagged(); len(in.Voids) > 0 || said == "" || strings.Contains(said, voidSaid) {
+		w.fails("a's reanchor is refused, and %v goes void by it: %s", in.Voids, said)
+	}
+}
+
+// NOR WHERE THE LOG IS SERVED: a's database was replaced by an empty one, and so is that of e, which runs and lost nothing. a's reanchor
+// only answers what its rows had read, and no record becomes void by it, whatever b's generation was opened over.
+//
+// Mutation: list what goes void on a served log too.
+func TestAReanchorOfAServedLogVoidsNothing(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.asksItself()
+	up := map[string]bool{"a": true, "b": true, "c": true}
+	beats := func(nodes ...*fleetNode) {
+		for range 2 {
+			for _, n := range nodes {
+				n.beat(false, up)
+			}
+		}
+	}
+	w.runs = up
+	a.opensRoom(1)
+	beats(a, b, c)
+	keep := len(w.log.recs)
+	b.opensRoom(2)
+	beats(a, b)
+	w.restored(keep)
+	w.onlyRuns("b")
+	b.build()
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b doesn't open generation 1: %s", said)
+	}
+	c.build()
+	c.takes("b", false)
+	w.goesAway(c)
+	w.onlyRuns("a", "e")
+	w.join("e")
+	delete(w.register, "c")
+	a.build()
+	a.replaced(nil)
+	a.judgeRead()
+	in, err := a.inputs(t.Context())
+	w.must(err)
+	if which, _, refused := in.Case(); refused != nil || which != statelog.ReanchorServed || len(in.Kept) == 0 {
+		w.fails("a's reanchor is %s (%v), and %d records are only in rows, want a served log and one of those", which, refused, len(in.Kept))
+	}
+	if len(in.Voids) > 0 {
+		w.fails("a's reanchor of a log that e serves lists %v as void", in.Voids)
 	}
 }
 

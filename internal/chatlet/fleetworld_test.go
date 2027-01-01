@@ -364,6 +364,9 @@ type fleetRoom struct {
 	seq            uint64
 	created        time.Time
 	applied, given bool
+	// lost is that a restore took it off the log, and answered how many gates had been accepted by then.
+	lost     bool
+	answered int
 	// shown is the generation records written from rows that held it, and by whom.
 	shown []fleetShown
 }
@@ -876,12 +879,12 @@ func (n *fleetNode) evictedOn(ctx context.Context, nodes ...string) (map[string]
 }
 
 // registerRows is internal/engine's stateLog.registerRows, over what of the model's register can be read.
-func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, err error) {
+func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetStands) (out []statelog.RegisterRow, evicted map[string]bool, err error) {
 	w := n.w
 	nodes := slices.Sorted(maps.Keys(register))
-	evicted, err := n.evictedOn(ctx, append(slices.Clone(w.damaged), nodes...)...)
+	evicted, err = n.evictedOn(ctx, slices.Concat(w.damaged, nodes, []string{n.id})...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, id := range nodes {
 		if at := register[id]; id != n.id {
@@ -894,7 +897,7 @@ func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetS
 			out = append(out, statelog.RegisterRow{Node: id, Unread: true, Evicted: evicted[id]})
 		}
 	}
-	return out, nil
+	return out, evicted, nil
 }
 
 // goneOn is internal/engine's stateLog.goneOn.
@@ -1509,19 +1512,20 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 		in.Passed = append(in.Passed, statelog.GivenUp{Node: id, Generation: unlisted[id], Seq: in.LastSeq, StoredAt: at})
 	}
+	said, stands, err := n.registerRows(ctx, register)
+	if err != nil {
+		return in, err
+	}
+	in.OwnEvicted = stands[n.id]
 	var peers []statelog.PeerStanding
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		if at := w.register[id]; id != n.id && !evicted[id] {
 			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created), Created: created, Stood: at.stood,
-				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent,
+				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent, Evicted: stands[id],
 				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
 	if err = in.Weigh(ctx, w.log, peers, openers, evicted); err != nil {
-		return in, err
-	}
-	said, err := n.registerRows(ctx, register)
-	if err != nil {
 		return in, err
 	}
 	if err = statelog.WhoHolds(ctx, d, spec, enc, db, n.standing(),
@@ -2067,6 +2071,13 @@ func alikeUpTo(a, b []fleetRecord) int {
 func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first uint64) {
 	was := slices.Clone(w.log.recs)
 	w.log.recs, w.log.ids, w.log.first = recs, ids, first
+	for _, room := range w.rooms {
+		on := slices.ContainsFunc(recs, func(rec fleetRecord) bool { return rec.id == room.op })
+		if !on && !room.lost {
+			room.answered = len(w.accepted)
+		}
+		room.lost = !on
+	}
 	created, _ := w.log.CreatedAt(w.t.Context())
 	if !w.floorStays && sameLog(w.floor.created, created) {
 		w.floors = slices.DeleteFunc(w.floors, func(f fleetFloor) bool {
