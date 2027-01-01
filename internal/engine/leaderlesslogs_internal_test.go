@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +20,9 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -224,20 +227,29 @@ func TestAStartWithoutALeaderStillFindsWhatWasLost(t *testing.T) {
 	}
 }
 
-// losesLeaderAsItStarts has goes run as the node's start reads its own last row, right before it opens its logs. NOT
-// BEFORE THE START: beside a row that can't be read it asks each log's leader for the generation the fleet is on.
+// losesLeaderAsItStarts has goes run as the node's start turns to its logs, whose streams it opened before. NOT BEFORE IT
+// JOINED: beside a row that can't be read that asks each log's leader for the generation the fleet is on.
 func losesLeaderAsItStarts(back *Backends, goes func()) {
-	back.Fleet = &readsOwnRow{sharedFleet: back.Fleet, first: sync.OnceFunc(goes)}
+	back.Queue = &startsLogs{Queue: back.Queue.(*jetstream.Queue), goes: sync.OnceFunc(goes)}
 }
 
-type readsOwnRow struct {
-	sharedFleet
-	first func()
+// startsLogs runs goes as the start asks for the time that its logs' consumers are given, the first it does once joined.
+type startsLogs struct {
+	*jetstream.Queue
+	opened atomic.Bool
+	goes   func()
 }
 
-func (f *readsOwnRow) PositionsOf(ctx context.Context, node string) (coord.NodePositions, bool, error) {
-	f.first()
-	return f.sharedFleet.PositionsOf(ctx, node)
+func (q *startsLogs) DomainLog(ctx context.Context, stream string) (*jetstream.DomainLog, error) {
+	q.opened.Store(true)
+	return q.Queue.DomainLog(ctx, stream)
+}
+
+func (q *startsLogs) Clustered() jsprovision.Clustered {
+	if q.opened.Load() {
+		q.goes()
+	}
+	return q.Queue.Clustered()
 }
 
 // A WITNESS THAT CAN'T BE READ IS ASKED ABOUT though the start that found it heard no leader, and though the node ended

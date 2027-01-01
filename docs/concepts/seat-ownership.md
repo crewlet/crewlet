@@ -172,7 +172,7 @@ Six states are *wrong*, each a fact about one log's rows rather than how far alo
 - its applied position has **stopped moving** for a minute while records wait: a stall, the one of these that looks like lag and is not, since the node owes progress and is not making it;
 - it has held a record it **cannot decode** for longer than the deferral grace, meaning it runs a build that cannot read what its peers write.
 
-Every log's copy is out of service at once while the node has **no replicated database open**, after a [join that could not open it again](../guides/retention.md#the-join-runbook); `log_stopped` then stands on every log. Where the database is open and can't say how far it has one log, that log's copy alone is.
+Every log's copy is out of service at once while the node has **no replicated database open**, after a [join that could not open it again](../guides/retention.md#the-join-runbook); `log_stopped` then stands on every log. Where the database is open and can't say what it has of one log, that log's copy alone is.
 
 **Lag is never one of them, at any size.** A node a million records behind keeps its seats and works through the backlog; a node one record behind (every data node, between a write landing on the log and its applier reaching it) is not in a different state from one that is level. The `apply_lag` [alarm](../reference/alarms.md) says being behind is worth looking at, by the rule a request is refused on, but it is not what moves work.
 

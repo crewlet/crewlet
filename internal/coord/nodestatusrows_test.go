@@ -16,6 +16,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -119,6 +120,11 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 	for range 4 * coord.MaxObjectBackends {
 		files.Unopened = append(files.Unopened, coord.UnopenedStore{At: math.MinInt, Why: long})
 	}
+	endings := &coord.EndingsStuck{Runs: math.MaxInt, Seat: long, Since: widestInstant, Error: long}
+	for range 4 * coord.MaxEndingsStuck {
+		endings.HoldInbox = append(endings.HoldInbox, uuid.NewString())
+		endings.Others = append(endings.Others, uuid.NewString())
+	}
 	const key = "0123456789ab"
 	keys := &coord.KeysStatus{Newest: key, Store: key, Use: math.MaxInt, Shut: []string{long, key, key, key}}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
@@ -128,6 +134,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 			Bucket: long, Region: long, Endpoint: long, RestsOnCopies: math.MaxInt},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
 		Clock:          &coord.RefusedClock{Connection: long, Ahead: math.MinInt64, Since: widestInstant},
+		Endings:        endings,
 		Machine:        reading,
 		Errors:         errs,
 		Alarms:         alarms,
@@ -208,6 +215,9 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"an unopened store":   {len(read.Files.Unopened[0].Why), coord.MaxUnopenedWhyBytes},
 		"the unopened stores": {len(read.Files.Unopened), coord.MaxObjectBackends},
 		"the shut keys":       {len(read.Keys.Shut), 2},
+		"the stuck endings":   {len(read.Endings.HoldInbox) + len(read.Endings.Others), coord.MaxEndingsStuck},
+		"a stuck run's seat":  {len(read.Endings.Seat), iam.MaxLogin},
+		"an ending's error":   {len(read.Endings.Error), coord.MaxEndingErrorBytes},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])
@@ -501,6 +511,7 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 		{Class: coord.NodeStatusMail, Node: "pod.example.com"},
 		{Class: coord.NodeStatusFiles, Node: "pod.example.com"},
 		{Class: coord.NodeStatusRefusedClock, Node: "pod.example.com"},
+		{Class: coord.NodeStatusEndings, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: coord.ConnectionServer("desk", "search")},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},

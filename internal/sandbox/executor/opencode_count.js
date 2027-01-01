@@ -1,8 +1,6 @@
 // crewlet.count — the plugin every OpenCode run's server loads so its agents'
-// steps are counted, for its turn cap where it has one: one for each
-// `session.usage.updated` the server emits, every session's (measured on 2.3.2:
-// one an answered request, a retried one once), but for a compaction's, which is
-// spend ([SPAN]). It keeps the count as one line rewritten whole,
+// steps are counted, for its turn cap where it has one: one for each step the model
+// answered, every session's ([answered]). It keeps the count as one line rewritten whole,
 // {"started":true,"requests":N,"undecided":0}, written as it loads, so a capped
 // run that never loaded it reads as such (docs/concepts/code-sandbox.md,
 // "OpenCode"; opencodecountplugin.go). A count it cannot write ends a capped run's
@@ -22,16 +20,14 @@ import { renameSync, writeFileSync } from "node:fs"
 // publish, far inside a window of this many events (about 40 bytes an id).
 const SEEN_IDS = 4096
 
-// SPAN is the events that say whether a session is compacting: its summary's
-// requests, a second attempt's too, each update its usage between the
-// compaction's start and its end or failure (measured on 2.6.7). The session's
-// next step ends one as well, so an end never heard hides no later step.
-const SPAN = {
-  "session.compaction.started": true,
-  "session.compaction.ended": false,
-  "session.compaction.failed": false,
-  "session.step.started": false,
-}
+// answered reports whether event ends a step the model answered, a retried one once; one
+// that failed unanswered states no tokens. A REQUEST THAT IS NO STEP IS SPEND, AND ENDS
+// NONE: a compaction's summary, one sent to keep a prompt cache warm, what a plugin or Code
+// Mode asks a model. Each updates its session's usage as a step does, so
+// `session.usage.updated` would count it against the run's cap (read in 2.3.2 and 2.7.0;
+// a summary and a warming request measured on both).
+const answered = (event) =>
+  event?.type === "session.step.ended" || (event?.type === "session.step.failed" && event.data?.tokens !== undefined)
 
 // ONE COUNT A COUNTER, PROCESS-WIDE: OpenCode 2.3.2 sets a plugin up once for
 // each instance it runs in one server process, and may evaluate the module again
@@ -83,7 +79,7 @@ const mark = (file, what) => {
 const counterFor = (file, capped) => {
   let counter = counters.get(file)
   if (counter) return counter
-  counter = { requests: 0, of: new Map(), seen: new Set(), order: [], compacting: new Set(), said: false }
+  counter = { requests: 0, of: new Map(), seen: new Set(), order: [], said: false }
   counter.keep = () => {
     try {
       writeFileSync(file + ".next", JSON.stringify({ started: true, requests: counter.requests, undecided: 0 }) + "\n")
@@ -105,8 +101,7 @@ const counterFor = (file, capped) => {
     }
   }
   counter.hear = (event) => {
-    const type = event?.type
-    if (type !== "session.usage.updated" && !Object.hasOwn(SPAN, type ?? "")) return
+    if (!answered(event)) return
     const id = event.id
     if (typeof id === "string" && id !== "") {
       if (counter.seen.has(id)) return
@@ -115,12 +110,6 @@ const counterFor = (file, capped) => {
       if (counter.order.length > SEEN_IDS) counter.seen.delete(counter.order.shift())
     }
     const session = event.data?.sessionID
-    if (type !== "session.usage.updated") {
-      if (SPAN[type]) counter.compacting.add(session)
-      else counter.compacting.delete(session)
-      return
-    }
-    if (counter.compacting.has(session)) return
     counter.requests++
     counter.of.set(session, (counter.of.get(session) ?? 0) + 1)
     counter.keep()

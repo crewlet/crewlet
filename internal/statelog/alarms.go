@@ -430,6 +430,8 @@ const (
 
 	// The executor's: a seat's run whose finished job waits for an operator.
 	KindExecutorResumeBlocked Kind = "executor_resume_blocked"
+	// And one that is over and can't be closed.
+	KindExecutorEndingWaits Kind = "executor_ending_waits"
 
 	// The MCP kinds, each about ONE configured MCP server ([PerEntryKinds]).
 	KindMCPServerFailing     Kind = "mcp_server_failing"
@@ -1037,6 +1039,17 @@ type Reading struct {
 	ExecutorResumeBlockedNode string
 	ExecutorResumeBlockedKind string
 	ExecutorResumeBlockedFor  time.Duration
+
+	// ExecutorEndingsStuck is how many runs of seats, across the fleet, are over and
+	// can't be closed (internal/sandbox's Coordinator.EndingsStuck). ...Seat is the
+	// one failing longest, ...Node the node holding it, ...For how long it has
+	// failed, ...Error why its last try did. Read fleet-wide, as the runs waiting
+	// for an operator are.
+	ExecutorEndingsStuck     int
+	ExecutorEndingStuckSeat  string
+	ExecutorEndingStuckNode  string
+	ExecutorEndingStuckFor   time.Duration
+	ExecutorEndingStuckError string
 
 	// Models is each configured model entry's condition across the fleet, and
 	// ModelsAt the instant it was gathered, which expiry and waiting are
@@ -3253,6 +3266,30 @@ var table = []rule{
 			"rather than ends, so the review of its finished job is not thrown " +
 			"away: the next attempt after the fix resumes it, and the alarm " +
 			"clears. A turn with a wall-clock cap still ends at its cap.",
+	},
+	{
+		// A seat's run that is over and whose ending fails at every try. The sandbox
+		// counted how long, so the rule fires at any count (ADR-0015). BESIDE THE ALARM
+		// THAT NAMES ITS CAUSE, where one does: whether a stopped stream or log is the
+		// one that this run needs isn't known here. None that halts work, since a store
+		// that answers again ends it without a person.
+		kind:  KindExecutorEndingWaits,
+		title: "An agent's finished run can't be closed",
+		person: "Each finished run that can't be closed takes up a slot of its agent or keeps messages waiting. " +
+			"Follow the steps in its details.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d finished run(s) can't be closed: each takes up a slot of its seat or holds up messages "+
+					"(the longest: %s's, held by %s, for %s; its last try: %s)",
+					r.ExecutorEndingsStuck, r.ExecutorEndingStuckSeat, r.ExecutorEndingStuckNode,
+					spoken(r.ExecutorEndingStuckFor), r.ExecutorEndingStuckError),
+				r.ExecutorEndingsStuck > 0
+		},
+		remedy: "Where any node raises `stream_writes_stopped` or `log_stopped`, follow that one first: it " +
+			"is then the likely cause. Otherwise the line says why the last try failed. A store or a log that " +
+			"doesn't answer, or takes no write, is what to see to. A record that a newer build wrote needs the " +
+			"upgrade finished on the node holding the seat. Anything else is a defect of Crewlet's: report it " +
+			"with the line. The node tries again every 30 seconds, and the alarm clears once the run is closed " +
+			"or a try gets further. A message that waits is kept, and read then. A restart only tries again.",
 	},
 	{
 		// No instance serving, past the restart schedule's ceiling: what the MCP

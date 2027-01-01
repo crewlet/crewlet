@@ -8,10 +8,12 @@ import (
 )
 
 // openCodeDataDir is, in the box's shell, where OpenCode keeps its data
-// (measured on 2.3.2, `opencode debug paths`), and openCodeDB, once
-// [openCodeOwnData] has run, the database of its sessions and its logins.
+// (measured on 2.3.2, `opencode debug paths`), openCodeLog the log there that
+// all its processes append to, and openCodeDB, once [openCodeOwnData] has run,
+// the database of its sessions and its logins.
 const (
 	openCodeDataDir = `${XDG_DATA_HOME:-$HOME/.local/share}/opencode`
+	openCodeLog     = openCodeDataDir + `/log/opencode.log`
 	openCodeDB      = `$crodb`
 )
 

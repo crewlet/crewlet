@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/alloctest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -259,7 +260,7 @@ var claudeSummaryFrames = []string{methodsOf((*claudeSummaryReading).line), meth
 // ([claudeSummaryFrames]) is at least its words and at most them
 // [claudeSummaryWordsAllocates] times over and [claudeSummaryStateAllocates]:
 // no second reader reads their line again. Counted alone, a pool's refill
-// aside ([ownAllocationsWithin]), never as the difference of two whole reads,
+// aside ([alloctest.In]), never as the difference of two whole reads,
 // which the walk's json v2 decoder pools, letting a quarter of what is put
 // back go under -race, swing by over a hundred kilobytes.
 //
@@ -279,7 +280,7 @@ func TestAClaudeSummaryAddsOnlyItsWordsToTheWalk(t *testing.T) {
 			Session: b.session, Release: b.release, Count: true, Summary: true})
 	}
 	read()
-	_, own := ownAllocationsWithin(read, claudeSummaryFrames...)
+	_, own := alloctest.In(read, claudeSummaryFrames...)
 	if reading.Summary.Text != words {
 		t.Fatalf("the read reads the summary %.40q (%s), want its words", reading.Summary.Text,
 			reading.Summary.Unread)

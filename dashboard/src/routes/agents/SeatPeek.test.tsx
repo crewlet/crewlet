@@ -403,6 +403,34 @@ test("the state card watches the running turn, and only a running one", async ()
   expect(screen.queryByRole("link", { name: "Watch live" })).toBeNull();
 });
 
+// ONE TURN'S LINE, CLOCK AND LINK: a run that can't be closed leaves its parked turn first on
+// the row, and the seat is at work on the other, or on one that the row doesn't name. The run has
+// a link of its own. Mutations: read the row's first turn as it is; leave that link out.
+test("the state card reads the turn at work beside a run that can't be closed", async () => {
+  const swe = structuredClone(SWE);
+  swe.turns = [
+    { turn_id: "turn-1", started_at: "2030-05-01T08:00:00Z", stage: "parked" },
+    ...swe.turns!,
+  ];
+  swe.ending = { turn_id: "turn-1", at: "2030-05-01T09:00:00Z", stuck: true, holds_inbox: false };
+  await mount(OPERATOR, { agents: [swe] });
+  const state = screen.getByRole("region", { name: "Doing now" });
+  expect(within(state).getByText(/Executing ENG-412/).textContent).not.toMatch(/turns|\d{3,}h/);
+  expect(within(state).getByRole("link", { name: "Watch live" }).getAttribute("href")).toBe(
+    "#/live/turns/turn-2?tab=transcript",
+  );
+  const open = { name: "Open the run that isn't closed" };
+  expect(within(state).getByRole("link", open).getAttribute("href")).toBe(
+    "#/live/executors/turn-1",
+  );
+  cleanup();
+  await mount(OPERATOR, { agents: [{ ...swe, turns: swe.turns!.slice(0, 1), live_calls: [] }] });
+  const alone = screen.getByRole("region", { name: "Doing now" });
+  expect(alone.textContent).not.toMatch(/\d{3,}h/);
+  expect(within(alone).queryByRole("link", { name: "Watch live" })).toBeNull();
+  expect(within(alone).getByRole("link", open)).toBeTruthy();
+});
+
 // A BUDGET IS LABELLED BY ITS OWN WINDOW, never by a period the screen
 // assumed: a month's ceiling under "Budget today" is a different claim.
 test("each capped window is labelled with its own period", async () => {

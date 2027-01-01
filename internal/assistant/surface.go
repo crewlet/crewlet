@@ -500,7 +500,7 @@ func (s *surface) twinOf(ctx context.Context, drafted assistantdomain.NewProposa
 		}
 		title := "the same change"
 		if c := p.Card.Proposal; c != nil && c.Title != "" {
-			title = "“" + oneLine(c.Title) + "”"
+			title = quoted(c.Title)
 		}
 		switch proposal.StateNow(p, fleet, onLog) {
 		case wire.ProposalProposed, wire.ProposalApproved, wire.ProposalExecuting, wire.ProposalApplying,

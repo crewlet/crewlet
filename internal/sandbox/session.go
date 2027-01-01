@@ -3270,7 +3270,7 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 	case errors.Is(err, ErrBoxHostSilent) && !c.hostGivenUp(run, c.hostSilence(run, asked, err)):
 		// NOT YET, as a stop's: the reclaim behind this read deletes the session.
-		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
+		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, hostGraceWait{err})
 	case !errors.Is(err, ErrStoreSilent):
 		if !c.lossSettledSince(ctx, run, err) {
 			sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
@@ -3289,6 +3289,8 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 				"detail", unnamed.Error())
 		}
 		return nil
+	case rowRead && !local:
+		err = hostGraceWait{err} // THE HOST'S STORE ALONE, given up as the host is.
 	}
 	return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 }

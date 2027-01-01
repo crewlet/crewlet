@@ -30,7 +30,7 @@ type rowsOfLog struct {
 // that misses somebody would agree with a refusal that misses them too.
 //
 // Mutations: take the peers on the live log from those beside these rows alone; name them where the log still has its first record;
-// count one that had read nothing.
+// count one that had read nothing; take a snapshot of rows that the table made up.
 func TestAReanchorNamesEverybodyWhoHoldsMore(t *testing.T) {
 	t.Parallel()
 	e, _, _ := engineWithRecords(t)
@@ -93,6 +93,9 @@ func TestAReanchorNamesEverybodyWhoHoldsMore(t *testing.T) {
 		}
 		return in
 	}
+	// ITS SNAPSHOT IS OF ROWS THAT IT HAD: one of rows that the table made up would say from then on that this node had read them.
+	beside("its snapshot", rowsOfLog{live, last})
+	taken := snapshotOfItsRows(t, s)
 	// WHO SERVES THE LOG IS DECIDED FROM A COPY that follows the leases, so nothing is asked until that one shows it. The bar reads the store.
 	shows := func(runs bool) {
 		t.Helper()
@@ -183,10 +186,30 @@ func TestAReanchorNamesEverybodyWhoHoldsMore(t *testing.T) {
 		t.Fatalf("the trimmed log is %+v (%v), want it from 4 on", stats, err)
 	}
 	table("trimmed", stats.FirstSeq)
+	if newest, _ := newestSnapshot(s.snapshotDir); newest.Artifact != taken {
+		t.Errorf("its newest snapshot is %s, want %s: one of rows that the table made up says that it had read them", newest.Artifact, taken)
+	}
 	t.Logf("%v", counted)
 	if counted["named before and after"] < 20 || counted["not named, so it keeps its rows"] < 15 || counted["not asked about"] < 15 {
 		t.Errorf("the cells are %v, so the table shows little", counted)
 	}
+}
+
+// snapshotOfItsRows has s's loop take its one snapshot, of the rows it has now, and names it. The loop takes none until another node is
+// there, no second one within its interval, and none of a log that counts as stalled: one that no heartbeat has looked at for a minute
+// ([statelog.StallGrace]), so a test that holds the heartbeat has each looked at here.
+func snapshotOfItsRows(t *testing.T, s *stateLog) (artefact string) {
+	t.Helper()
+	for _, running := range s.running() {
+		running.progress.observe(time.Now(), coord.DomainPosition{Seq: running.runner.Committed().Seq}, false)
+	}
+	s.nudgeSnapshot()
+	waitUntil(t, snapshotSkipRetry+30*time.Second, "a snapshot of the node's rows", func() bool {
+		newest, have := newestSnapshot(s.snapshotDir)
+		artefact = newest.Artifact
+		return have
+	})
+	return artefact
 }
 
 // setCheckpoint puts e's rows of running's log at rows, none at 0.

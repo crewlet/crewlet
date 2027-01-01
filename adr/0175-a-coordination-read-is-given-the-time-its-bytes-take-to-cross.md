@@ -468,7 +468,7 @@ is rows now, each a key of its own and each held to
 
 | Class | Key | Widest |
 |---|---|---|
-| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, which of the fleet's keys it has, its backups | `node_status.<node>` | 14,808 bytes, its key ids at most 4 KiB of them |
+| the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, which of the fleet's keys it has, its backups | `node_status.<node>` | 14,857 bytes, its key ids at most 4 KiB of them |
 | one configured MCP server | `mcp_status.<node>.<server>` | 6,105 bytes, and its unlisted keys |
 | one model entry | `model_status.<node>.<entry>` | 16,382 bytes, its work in flight and homes as many as fit, each list counted where cut |
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
@@ -476,6 +476,7 @@ is rows now, each a key of its own and each held to
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 | the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
 | the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 12,090 bytes |
+| the runs of its seats that the node can't close, one of every seat first, at most 384 | `ending_status.<node>` | 15,692 bytes |
 | how far the node is with the record of where the company's files are, and why it can't use a store that this names, at most 3 | `files_status.<node>` | 1,800 bytes |
 
 The machine's figures are a row of their own, which moves with every reading, every 15 seconds, and so are the errors, which move with every line logged
@@ -503,7 +504,7 @@ model rows; the MCP pages the MCP rows; the atlas both, and the alarm beat both
 where each is configured; the Advisor's notices the growth rows, its rules the
 error rows, and both the alarm rows; the fleet's page and the health tool the
 machine, box and alarm rows; the runners page and the resume alarm the own rows
-alone. It reads them in ONE
+alone; the alarm on runs that can't be closed and every node's seats the ending rows. It reads them in ONE
 pass, one key index read and one consumer filtered to those classes, never a
 pass per class, and counts a node whole or not at all: one with a row at a
 later epoch than its own is not counted on that read. The writer writes each

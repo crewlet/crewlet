@@ -46,7 +46,7 @@ import { useToastClearOf } from "~/app/toastInset.tsx";
 import { waitedOn } from "~/lib/budget.ts";
 import { plural, possessive } from "~/lib/format.ts";
 import type { SeatLive } from "~/lib/seatLive.ts";
-import { turnsOf } from "~/lib/seatturn.ts";
+import { workTurnsOf } from "~/lib/seatturn.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useWriteAccess, type WriteAccess } from "~/lib/useWriteAccess.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
@@ -310,13 +310,13 @@ export function SeatControlDialog({
 
 /**
  * The turns of a seat a person may steer, each with the words its control
- * says: one per turn the seat is on (`lib/seatturn.ts`), since a seat runs up
+ * says: one per turn the seat is at work on (`lib/seatturn.ts`), since a seat runs up
  * to its `sandbox.max_concurrent_runs` at once and a note is for one turn. A
  * seat on one turn is steered as it always was, with no `which`; one on
  * several names each turn by its item ("on ENG-4"), or by its place ("2 of 3").
  */
 export function steerTargets(s: SeatLive): { turnId: string; which: string }[] {
-  const turns = turnsOf(s.row);
+  const turns = workTurnsOf(s.row);
   return turns.map((t, i) => {
     if (turns.length === 1) return { turnId: t.turn_id, which: "" };
     const key = t.work_item?.key;

@@ -13,7 +13,7 @@
 import { pathOf } from "~/app/frame/objects.ts";
 import { href } from "~/app/router.tsx";
 import { doingWords, RUNNING_ROWS, workingLongestFirst } from "./seats.ts";
-import { callOf, narrowTo, turnOf } from "./seatturn.ts";
+import { callOf, narrowTo, turnById, turnOf, workTurnsOf } from "./seatturn.ts";
 import { WORKLET_ITEM_BACKEND } from "./work.ts";
 import type { AgentRow, TurnRow, WorkItemRef } from "~/protocol/index.ts";
 
@@ -66,6 +66,11 @@ export function runningNow(
   if (turn.complete) return null;
   const seat = seatOnTurn(agents, turn.turn_id);
   if (!seat) return null;
+  // A RUN THAT CAN'T BE CLOSED leaves its turn without an end, and nobody at work on it.
+  const turnNow = turnById(seat, turn.turn_id);
+  if (turnNow && !workTurnsOf(seat).includes(turnNow)) {
+    return { words: "over · can't be closed yet", item: turnNow.work_item ?? null };
+  }
   const parked = turnOf(seat)?.stage === "parked";
   return {
     words: `${parked ? "parked" : "running"} · ${doingWords(seat)}`,

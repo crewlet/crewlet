@@ -130,7 +130,7 @@ import type {
   WorkTombstone,
 } from "~/protocol/index.ts";
 import { ago } from "~/lib/ago.ts";
-import { narrowTo, turnsOf } from "~/lib/seatturn.ts";
+import { narrowTo, workTurnsOf } from "~/lib/seatturn.ts";
 
 /** How often a task and its sub-tasks are asked again: nothing pushes either. */
 const ITEM_POLL_MS = 15_000;
@@ -287,7 +287,7 @@ export function liveOn(
   if (detail.flow?.state !== "working" || !handle) return null;
   const seat = rows.find((row) => row.handle === handle && row.activity === "working");
   if (!seat) return null;
-  const here = turnsOf(seat).find((t) => detail.task.id && t.work_item?.id === detail.task.id);
+  const here = workTurnsOf(seat).find((t) => detail.task.id && t.work_item?.id === detail.task.id);
   return (here && narrowTo(seat, here.turn_id)) ?? seat;
 }
 

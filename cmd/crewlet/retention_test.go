@@ -239,13 +239,13 @@ func blockedReport() *statelog.Report {
 			NodeID: "node-1", Counted: true, Live: true,
 			At: stamp("2031-04-02T03:13:58Z"),
 			Domains: map[string]statelog.NodeDomainReport{"tracker": {
-				Seq: 918280001, AppliedThrough: 918280001, Lag: &caughtUp,
+				Generation: new(uint32(0)), Seq: new(uint64(918280001)), AppliedThrough: new(uint64(918280001)), Lag: &caughtUp,
 			}},
 		}, {
 			NodeID: "node-4", Counted: false, Live: false,
 			At: stamp("2031-03-28T09:00:00Z"),
 			Domains: map[string]statelog.NodeDomainReport{"tracker": {
-				Seq: 918000000, AppliedThrough: 918000000,
+				Generation: new(uint32(0)), Seq: new(uint64(918000000)), AppliedThrough: new(uint64(918000000)),
 			}},
 			Evicted: &statelog.EvictionReport{
 				By: "sre@example.com", At: stamp("2031-04-01T12:00:00Z"),
@@ -392,9 +392,11 @@ func TestRetentionStatusNamesARefusedDomainAndAStalePeer(t *testing.T) {
 		Detail: "peer node-4 stands at sequence 918000000",
 	}
 	report.Nodes[1].Domains["tracker"] = statelog.NodeDomainReport{
-		Generation: 0, Seq: 918000000, AppliedThrough: 918000000,
+		Generation: new(uint32(0)), Seq: new(uint64(918000000)), AppliedThrough: new(uint64(918000000)),
 		GenerationState: statelog.GenerationLeft, LogDiverged: true,
 	}
+	// A NODE THAT CAN'T SAY WHERE ITS ROWS ARE has dashes, and why: a 0 is the log's beginning.
+	report.Nodes[1].Domains["pages"] = statelog.NodeDomainReport{GenerationState: statelog.GenerationUnknown}
 	// AND A LOG WHOSE EVICTIONS IT COULD NOT READ, whose EVICTED column is
 	// then not an answer — which the node block alone cannot say.
 	report.Domains[0].EvictionsUnreadable = true
@@ -414,6 +416,7 @@ func TestRetentionStatusNamesARefusedDomainAndAStalePeer(t *testing.T) {
 		"could not read tracker's evictions",
 		"left gen 0",
 		"LOG DIVERGED",
+		"CAN'T SAY how far its rows have this log",
 		"GEN",
 	} {
 		if !strings.Contains(stdout, want) {

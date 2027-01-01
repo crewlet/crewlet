@@ -237,3 +237,40 @@ test("a seat this tab just added has no state until it is placed", () => {
   expect(seen.problems).toEqual([]);
   expect(live(unplaced).problems.map((p) => p.tag)).toEqual(["No node"]);
 });
+
+// A RUN THE ENGINE CAN'T CLOSE IS A PROBLEM of its seat's, whatever the seat reads: its messages wait for
+// it, one that asks a person taking no answer by message, or it holds up a slot or those about its work.
+// Mutations: say it only on a seat stopped over it, or of a run that is only being closed; say that the
+// messages wait for each, or for none.
+test("a seat whose last run can't be closed names that problem, whatever else it reads", () => {
+  const ending = (stuck: boolean, holds_inbox = stuck) => ({
+    turn_id: "t-1",
+    at: "2026-06-14T11:59:00Z",
+    stuck,
+    holds_inbox,
+  });
+  const said = ["Run not closed", "Its last run can't be closed yet, so its messages wait."];
+  for (const over of [
+    { activity: "stopped", stopped_reason: "ending" },
+    { activity: "stopped", stopped_reason: "paused", paused: { by: "ana" } },
+    { activity: "stopped", stopped_reason: "provider" },
+    { activity: "needs" },
+    { activity: "working" },
+  ]) {
+    const problems = live(row({ ...over, ending: ending(true) })).problems;
+    expect(problems.map((p) => [p.tag, p.sentence])).toEqual([said]);
+  }
+  for (const activity of ["idle", "working", "needs"]) {
+    const problems = live(row({ activity, ending: ending(true, false) })).problems;
+    expect(problems.map((p) => [p.tag, p.sentence, p.tone])).toEqual([
+      [
+        "Run not closed",
+        "A finished run can't be closed yet and holds up a slot or messages about its work.",
+        "warning",
+      ],
+    ]);
+  }
+  const spent = live(row({ activity: "stopped", stopped_reason: "budget", ending: ending(true) }));
+  expect(spent.problems.map((p) => p.tag)).toEqual(["Budget spent", "Run not closed"]);
+  expect(live(row({ activity: "working", ending: ending(false) })).problems).toEqual([]);
+});

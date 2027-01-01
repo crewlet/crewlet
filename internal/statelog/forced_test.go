@@ -2,6 +2,7 @@ package statelog_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -189,7 +190,7 @@ func TestTheReadmissionOfANodeWhoseEvictionNobodyPlacesIsJudged(t *testing.T) {
 //
 // Mutations: take the force flag for one that helps wherever one is asked for; leave out who runs; leave out what the first answer
 // says; ask for a flag because somebody runs; leave out that one is evicted, or say it of each whose row can't be read; ask about a
-// floor where no number is given out; name somebody in the record of whom nobody was told.
+// floor where no number is given out; name somebody in the record of whom nobody was told; say twice whose database is damaged.
 func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 	t.Parallel()
 	running := func(node string) []statelog.SeenPeer {
@@ -224,6 +225,13 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 		}, []string{`"node-e" had read more of them`, "To take its snapshot then, stop this node, " + statelog.MoveAside, "gives up what only this node's rows hold of any of them", `stop "node-e" first`}},
 		"a peer whose eviction counts": {func(in *statelog.ReanchorInputs) { in.ReanchoredPeers = []string{"node-2"} },
 			[]string{"evict it here (`crewlet retention evict <peer> -confirm <peer>`)"}},
+		"the same beside one whose database is damaged, and both run": {func(in *statelog.ReanchorInputs) {
+			further(in)
+			in.ReanchoredPeers, in.Running = []string{"node-2"}, append(running("node-2"), running("node-b")...)
+			in.Peers = []statelog.PeerStanding{{Live: true, Serves: true, GivenUp: statelog.GivenUp{Node: "node-2", Generation: 2, Seq: 9_600}},
+				{Live: true, Unplaced: true, GivenUp: statelog.GivenUp{Node: "node-b", Generation: 1, Seq: 9_500}}}
+		}, []string{"evict it here (`crewlet retention evict <peer> -confirm <peer>`)", `the database of "node-b" can't say where its rows are`,
+			`To go on without them instead, stop "node-b" first and re-run`}},
 		"the last generation there is": {func(in *statelog.ReanchorInputs) {
 			further(in)
 			in.Generation = statelog.MaxGeneration
@@ -252,6 +260,9 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 			if !strings.Contains(barred.Error(), says) {
 				t.Errorf("%s: no %q in\n%v", name, says, barred)
 			}
+		}
+		if n := strings.Count(fmt.Sprint(barred), "can't say where its rows are"); n > 1 {
+			t.Errorf("%s: an operator is told %d times whose database is damaged:\n%v", name, n, barred)
 		}
 		guard := confirmed()
 		guard.Discard, guard.Force = true, tc.says != nil

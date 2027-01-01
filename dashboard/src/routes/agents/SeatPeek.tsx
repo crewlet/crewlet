@@ -91,6 +91,7 @@ import {
   Tag,
 } from "@crewlethq/ui";
 import { EllipsisGlyph, UserGlyph } from "@crewlethq/icons/glyphs";
+import { pathOf } from "~/app/frame/objects.ts";
 import { href } from "~/app/router.tsx";
 import { AnswerRunButton } from "~/components/answers.tsx";
 import { AssignToSeatButton, MessageSeatButton } from "~/components/writes.tsx";
@@ -138,7 +139,7 @@ import { answersAddress, turnAddress } from "~/lib/work.ts";
 import type { AgentRow, BudgetWindow, LiveCall, LiveTurn } from "~/protocol/types.ts";
 import { useRuns } from "~/lib/runs.ts";
 import { runStanding } from "~/lib/runStanding.ts";
-import { callOf, turnOf } from "~/lib/seatturn.ts";
+import { callOf, stuckTurnOf, turnOf } from "~/lib/seatturn.ts";
 import { turnIdOf, watchHref } from "~/lib/turns.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import { PERIOD_WORDS } from "~/lib/budget.ts";
@@ -256,6 +257,7 @@ function SeatPeekBody({
   const status = human ? undefined : statusOf(state);
   const turn = turnOf(agent);
   const call = callOf(agent);
+  const unclosed = human ? "" : stuckTurnOf(agent);
   const ref = call?.work_item?.key ? call.work_item : (turn?.work_item ?? null);
   // ASKED FOR BY ITS ADDRESS ([turnAddress]): a key another task claimed first
   // would number this turn on the claimant's list.
@@ -352,6 +354,11 @@ function SeatPeekBody({
         {state === "working" && turnIdOf(agent) && (
           <a className="t-link seat-peek-watch" href={watchHref(turnIdOf(agent))}>
             Watch live
+          </a>
+        )}
+        {unclosed && (
+          <a className="t-link seat-peek-watch" href={href(pathOf({ kind: "run", id: unclosed }))}>
+            Open the run that isn't closed
           </a>
         )}
       </section>

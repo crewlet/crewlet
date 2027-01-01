@@ -1191,15 +1191,17 @@ async function edit() {
   return screen.findByRole("form", { name: "Edit web!42" });
 }
 
-// EDIT IS ONE UPDATE of the fields that moved, against the version on screen.
-// Mutation: send both fields always, and the second press sends the title too.
+// EDIT IS ONE UPDATE of the fields that moved, against the version on screen, the title on one
+// line: a tab it was pasted with is a space.
+// Mutation: send both fields always, and the second press sends the title too; send the title as
+// it was typed.
 test("Edit sends the title and the description in one update against the version on screen", async () => {
   let acted = stubEngine(described(), () => json({ outcome: "applied" }));
   mount();
   let form = await edit();
   const title = within(form).getByRole("textbox", { name: "Title" });
   expect(document.activeElement).toBe(title);
-  fireEvent.change(title, { target: { value: "Retry the upload with a backoff" } });
+  fireEvent.change(title, { target: { value: "Retry the upload\twith a backoff" } });
   fireEvent.change(within(form).getByRole("textbox", { name: "Description" }), {
     target: { value: "Three tries." },
   });

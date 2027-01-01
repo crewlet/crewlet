@@ -2453,7 +2453,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// read until it lands ([observe.Seeding]): in sequence a slow history seed
 	// starved the others. Read again whenever the feed below may have missed
 	// events.
-	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), app.Stream())
+	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), e.EndingsStuck,
+		app.Stream())
 	composedOrg := func() *org.Organization {
 		_, composed := companyConfig(e)
 		return composed
@@ -2473,8 +2474,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		observe.BootSeed{
 			Name:      "the executors in flight",
 			NotSeeded: "sandbox_panel_not_seeded", Seeded: "sandbox_panel_seeded",
-			Hint: "the running-runs panel starts from what this process hears until " +
-				"the durable run record is read",
+			Hint: "until what the error names is read, the running-runs panel starts from what this " +
+				"process hears, or a seat with a run that can't be closed reads as working",
 			Attempt: runs.Reconcile,
 		})
 

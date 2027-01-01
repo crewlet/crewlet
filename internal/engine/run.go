@@ -478,7 +478,7 @@ type Engine struct {
 	entryInputs entryInputs
 
 	// blockedSaid is the last word of each live node on its seats' runs
-	// waiting for an operator ([Engine.executorReading]).
+	// waiting for an operator or for their ending ([Engine.executorReading]).
 	blockedSaid blockedSaid
 
 	// applying serialises [Engine.Apply] against [Engine.Drain]; stopped,

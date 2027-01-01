@@ -124,6 +124,7 @@ import type {
 import type { LimitsAnswer } from "../contract/limits.ts";
 import type { SettingsAnswer } from "../contract/settings.ts";
 import type {
+  DelegatedAct,
   DelegatedBranchesAnswer,
   DelegatedChecksAnswer,
   DelegatedDecisionsAnswer,
@@ -870,6 +871,16 @@ export interface BudgetMeter {
   windows: BudgetWindow[];
 }
 
+/** A run that is over and not closed yet, when its ending was decided, "" where nobody
+ *  knows, whether it can't be closed, and whether all its messages wait for it then,
+ *  whatever the seat reads. */
+export interface SeatEnding {
+  turn_id: string;
+  at: string;
+  stuck: boolean;
+  holds_inbox: boolean;
+}
+
 /** The live half of a seat row, merged onto its static config row. */
 export interface Overlay {
   /**
@@ -880,6 +891,9 @@ export interface Overlay {
   /** Why a `stopped` seat cannot take work; null on a seat that is not
    *  stopped. Always present, so a seat that started again sheds its reason. */
   stopped_reason?: StoppedReason | null;
+  /** A run of the seat's that is over and not closed yet: what a `working` seat
+   *  finishes, or what can't be closed (`stuck`). Null for none. */
+  ending?: SeatEnding | null;
   /** The phase a turn of the seat last started, cleared when that turn ends. A
    *  screen reads a turn's own phase off its call (`lib/seatturn.ts`). */
   current_phase?: string | null;
@@ -3041,11 +3055,13 @@ export interface RetentionNodeAway {
 }
 
 export interface RetentionNodeDomain {
-  generation: number;
-  seq: number;
+  /** NULL, as `seq` and `applied_through` are, where the node can't say how
+   *  far its rows have the log: its database is damaged there. */
+  generation: number | null;
+  seq: number | null;
   /** BESIDE seq, never instead of it: a node applying nothing while its
    *  position advances looks identical to a caught-up one from either alone. */
-  applied_through: number;
+  applied_through: number | null;
   /** Whether `seq` compares with the log's at all. */
   generation_state: RetentionGenerationState;
   /** ABSENT rather than zero when the stream could not be read — and for a
@@ -3521,6 +3537,7 @@ export type WorkFlowCause =
   | "unplaced"
   | "budget"
   | "limit"
+  | "ending"
   | "parked_elsewhere"
   | "departed"
   | "nobody"
@@ -4186,6 +4203,9 @@ export interface WorkComment {
   /** The structure an ask carries when it asks somebody to choose. Set only
    *  on the comment that asks, and never changed after. */
   decision?: WorkDecision;
+  /** What one of those options approves, sent with the digest that binds it.
+   *  The words of a comment that carries one never change. */
+  act?: WorkAskAct;
   /** The option an answer chose, by id — one of the answered ask's own. */
   choice?: string;
   /** A person's "not yet" on the answer that put an ask off. */
@@ -6904,6 +6924,16 @@ export interface WorkDecision {
   inform?: { surface: string; channel: string };
 }
 
+/** What a question is for, where one of its options approves one exact thing,
+ *  such as a command for a server (`worklet.AskAct`, ADR-0125). The engine sets
+ *  it, and only on a question it composed itself. */
+export interface WorkAskAct {
+  kind: DelegatedAct;
+  /** The option whose choice approves it, which a screen sends only once the
+   *  whole question was shown (`AnswerAsk`). */
+  approve: string;
+}
+
 export interface WorkDecisionOption {
   id: string;
   label: string;
@@ -6947,10 +6977,15 @@ export interface WorkAskRow extends WorkSummary {
   comment: string;
   asked_by: string;
   asked_at: string;
+  /** The question whole, or empty where `work_my_work` left it out, which
+   *  `body_not_included` then says with its size. */
   body: string;
+  body_not_included?: string;
   /** Present when the ask asks somebody to choose, which an agent's
    *  question to a person always does; an older one asked in words has none. */
   decision?: WorkDecision;
+  /** What one of those options approves; absent where none approves anything. */
+  act?: WorkAskAct;
   /** Whether the ask is still waiting on an answer. */
   open?: boolean;
   /** The literal call that answers it. A model handed a comment id still has

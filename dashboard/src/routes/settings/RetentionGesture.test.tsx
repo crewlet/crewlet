@@ -301,6 +301,19 @@ test("a complete eviction somebody else undid is let go of once the report inclu
   // PAST EVERY RECORD THE GOLDEN'S GESTURE WROTE.
   const past = servingNode(pastEvery);
   expect(held(gestures, [node(), past], "node-1")).toEqual({});
+  // The same but for one log that its damaged database can't place it on.
+  const unplacedOn = (domain: string): RetentionNode => ({
+    ...past,
+    domains: {
+      ...past.domains,
+      [domain]: {
+        generation: null,
+        seq: null,
+        applied_through: null,
+        generation_state: "unknown",
+      },
+    },
+  });
   // NOT WHILE THE SERVING NODE IS BEHIND ANY RECORD — a `pending` record it
   // has not applied is exactly why a report disagrees — nor on another
   // generation's number space, nor when it cannot say where it is.
@@ -315,6 +328,10 @@ test("a complete eviction somebody else undid is let go of once the report inclu
           ],
           "node-1",
         ] as const,
+    ),
+    ...gateLogs.map(
+      (log) =>
+        [`unplaced on the ${log.domain} log`, [node(), unplacedOn(log.domain)], "node-1"] as const,
     ),
     ["another generation", [node(), servingNode(pastEvery, 2)], "node-1"] as const,
     ["no row of its own", [node()], "node-1"] as const,

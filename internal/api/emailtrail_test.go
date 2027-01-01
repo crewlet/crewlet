@@ -131,7 +131,7 @@ func newEmailTrail(t *testing.T, chart leadOf) *emailTrail {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out.state.ReconcileExecutors(observe.SandboxRecords(runs), time.Now().UTC().Add(time.Second))
+	out.state.ReconcileExecutors(observe.SandboxRecords(runs, nil), time.Now().UTC().Add(time.Second))
 	return out
 }
 

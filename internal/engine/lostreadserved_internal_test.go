@@ -94,6 +94,18 @@ func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
 // later of the two, and the node would ask by that.
 func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Duration) statelog.KnownRead {
 	t.Helper()
+	own, _ := n.saysEarlier(t, domain, by)
+	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
+		if !at.Holds.StoredAt.IsZero() {
+			at.Holds.StoredAt = at.Holds.StoredAt.Add(-by)
+		}
+	})
+	return own
+}
+
+// saysEarlier is [lostRead.keptEarlier] in the node's own database alone, for one that keeps no snapshot, with when it had read it.
+func (n *lostRead) saysEarlier(t *testing.T, domain statelog.Domain, by time.Duration) (statelog.KnownRead, time.Time) {
+	t.Helper()
 	ctx, stream := t.Context(), domain.Stream().Name
 	db, err := store.OpenNode(ctx, n.node.Store.Path, storeOptions(&n.node, 0))
 	if err != nil {
@@ -104,16 +116,12 @@ func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 	if err != nil || own.Stood.Seq == 0 {
 		t.Fatalf("the node's own database says %+v of %s (%v)", own, stream, err)
 	}
-	own.Stood.StoredAt = own.Stood.StoredAt.Add(-by)
+	read := own.Stood.StoredAt
+	own.Stood.StoredAt = read.Add(-by)
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
-	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
-		if !at.Holds.StoredAt.IsZero() {
-			at.Holds.StoredAt = at.Holds.StoredAt.Add(-by)
-		}
-	})
-	return own
+	return own, read
 }
 
 // manifestsSay has the manifests of the stopped node's snapshots say of domain's log what change makes of it.
@@ -2066,8 +2074,7 @@ func oneChosen(t *testing.T) (*lostRead, *Engine, map[string]uint32) {
 	t.Helper()
 	identity := iamdomain.Domain{}.Stream().Name
 	n := beforeACopy(t)
-	e, back := bootNode(t, &n.node, n.cfg)
-	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	e, back := n.bootsApart(t)
 	retitle(t, e, "op-both", "t-1", "both read this")
 	stopNode(e, back)
 	n.aged.Stream = n.node.Stream

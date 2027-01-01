@@ -86,6 +86,9 @@ const (
 	FlowCauseBudget FlowCause = "budget"
 	// FlowCauseLimit is a seat out of its model limit.
 	FlowCauseLimit FlowCause = "limit"
+	// FlowCauseEnding is a seat whose whole inbox waits for a run that is over
+	// and can't be closed.
+	FlowCauseEnding FlowCause = "ending"
 	// FlowCauseParkedElsewhere is the assignee's run parked on another item,
 	// waiting on a person's answer, while its runs fill its
 	// sandbox.max_concurrent_runs: a seat whose runs fill it takes no other
@@ -100,7 +103,7 @@ const (
 // FlowCauses are every cause, grouped by the state each explains.
 var FlowCauses = []FlowCause{FlowCauseTurn, FlowCauseRun,
 	FlowCauseStart, FlowCauseQuestion, FlowCauseParked,
-	FlowCausePaused, FlowCauseUnplaced, FlowCauseBudget, FlowCauseLimit,
+	FlowCausePaused, FlowCauseUnplaced, FlowCauseBudget, FlowCauseLimit, FlowCauseEnding,
 	FlowCauseParkedElsewhere, FlowCauseDeparted, FlowCauseNobody}
 
 // Valid reports whether a cause off the wire is one this build knows, the
@@ -110,7 +113,7 @@ func (c FlowCause) Valid() bool { return c == "" || slices.Contains(FlowCauses, 
 // stops reports a seat's stop reason, the causes a [SeatPosture] carries.
 func (c FlowCause) stops() bool {
 	return c == FlowCausePaused || c == FlowCauseUnplaced || c == FlowCauseBudget ||
-		c == FlowCauseLimit
+		c == FlowCauseLimit || c == FlowCauseEnding
 }
 
 // Flow is an item in progress's state, the fact that put it there and the

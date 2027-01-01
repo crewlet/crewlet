@@ -31,6 +31,7 @@ import { pathOf, refToken } from "~/app/frame/objects.ts";
 import { PeekHost, PeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { loadChunk } from "~/app/lazyScreen.ts";
 import { FrameReadings } from "~/app/Shell.tsx";
+import { turnOf } from "~/lib/seatturn.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
 import { reloadForTest } from "~/lib/prefs.ts";
@@ -1372,6 +1373,17 @@ test("the live row appears only where the engine reads the item working", async 
   expect(liveOn([on("ENG-42")] as never, detail({ task: task({ assignee: "swe" }) }))).toBeNull();
   expect(liveOn([on("ENG-42", "stopped")] as never, WORKED)).toBeNull();
   expect(liveOn([on("ENG-42")] as never, WORKED)?.handle).toBe("swe");
+  // READ THROUGH THE TURN AT WORK, never one whose run is over and can't be closed.
+  const [done, now] = [on("ENG-42").turns[0]!, on("ENG-9").turns[0]!];
+  const stuck = {
+    ...on("ENG-42"),
+    turns: [
+      { ...done, turn_id: "run-8", stage: "parked" },
+      { ...now, turn_id: "run-9" },
+    ],
+    ending: { turn_id: "run-8", at: "", stuck: true, holds_inbox: false },
+  };
+  expect(turnOf(liveOn([stuck] as never, WORKED))?.turn_id).toBe("run-9");
 
   mount(<WorkItemPage id="ENG-42" />, {
     agents: [on("ENG-42")],
@@ -1771,13 +1783,14 @@ test("a checklist tick is sent without a version", async () => {
   ]);
 });
 
-// "+" FILES A SUB-TASK UNDER THIS TASK, in its project.
+// "+" FILES A SUB-TASK UNDER THIS TASK, in its project, its title on one line: a tab it was
+// pasted with is a space.
 test("a sub-task is filed under the task it was added from", async () => {
   mount(<WorkItemPage id="ENG-42" />);
   await settle();
   fireEvent.click(screen.getByRole("button", { name: "Add a sub-task" }));
   fireEvent.change(screen.getByRole("textbox", { name: "New sub-task of ENG-42" }), {
-    target: { value: "e2e: a slow switch port" },
+    target: { value: "e2e:\ta slow switch port" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await settle();
@@ -1931,6 +1944,64 @@ test("an asked person opens the item and answers without Worklet", async () => {
   await settle();
   expect(posted).toEqual([
     { tool: "comment_on_work_item", args: { item: "ENG-42", answers: "c-1", choice: "eu" } },
+  ]);
+});
+
+// A THREAD FOLDS A LONG COMMENT, so the choice that approves one exact thing
+// (ADR-0125) is sent from under the whole question, the newest's too.
+// Mutation: leave the comment's act off its answer, and Accept sends it.
+test("an approving choice in the thread is sent from under the whole question", async () => {
+  const script = Array.from({ length: 60 }, (_, i) => `echo "step ${i + 1}"`).join("\n");
+  mount(<WorkItemPage id="ENG-42" />, {
+    viewer: {
+      login: "sam.ito",
+      grants: ["worklet"],
+      handle: "sam",
+      owner: "sam",
+      name: "Sam Ito",
+      kind: "human",
+      acts: ["comment_on_work_item"],
+    },
+    answers: {
+      work_comments: {
+        item: "t-1",
+        key: "ENG-42",
+        title: "Fix the login race",
+        comments: [
+          {
+            id: "c-1",
+            task: "t-1",
+            author: "ada",
+            author_kind: "agent",
+            body: `ada asks to run this.\n\n\`\`\`text\n${script}\n\`\`\``,
+            created_at: "2031-04-12T09:00:00Z",
+            ask: "sam",
+            decision: {
+              question: "May ada run a command on api-1 as ops?",
+              options: [
+                { id: "run", label: "Run it once" },
+                { id: "not-now", label: "Not now" },
+              ],
+              recommended: "run",
+              role: "approver",
+            },
+            act: { kind: "ssh_operate", approve: "run", digest: "ab".repeat(32), host: "api-1" },
+          },
+        ],
+      },
+    },
+  });
+  await settle();
+  expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Review and accept" }));
+  await settle();
+  expect(posted).toEqual([]);
+  const review = screen.getByRole("dialog", { name: "May ada run a command on api-1 as ops?" });
+  expect(review.querySelector(".exact-text")?.textContent).toBe(script);
+  fireEvent.click(within(review).getByRole("button", { name: "Run it once" }));
+  await settle();
+  expect(posted).toEqual([
+    { tool: "comment_on_work_item", args: { item: "ENG-42", answers: "c-1", choice: "run" } },
   ]);
 });
 
@@ -2461,7 +2532,8 @@ test("a draft does not follow the peek to another task", async () => {
 });
 
 // A LONG TITLE COLLAPSED TO A SLIVER in a one-line box. It is now the kit's
-// one-line textarea, whose Enter still saves as the form's did.
+// one-line textarea, whose Enter still saves as the form's did, and a pasted tab
+// saves as a space: a title is one line.
 test("the title's editor wraps its words, and Enter saves it", async () => {
   mount(<WorkItemPage id="ENG-42" />);
   await settle();
@@ -2470,7 +2542,7 @@ test("the title's editor wraps its words, and Enter saves it", async () => {
   const title = screen.getByRole("textbox", { name: "Title of ENG-42" });
   expect(title.tagName).toBe("TEXTAREA");
   expect(title.getAttribute("aria-multiline")).toBe("false");
-  fireEvent.change(title, { target: { value: "A title that reads whole" } });
+  fireEvent.change(title, { target: { value: "A title\tthat reads whole" } });
   fireEvent.keyDown(title, { key: "Enter" });
   await settle();
   expect(posted).toEqual([

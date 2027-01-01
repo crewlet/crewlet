@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -168,28 +169,24 @@ func TestARejoinIsSaidOnlyOnceAPeersRowsAreIn(t *testing.T) {
 	s := e.core.Load().log
 	quietHeartbeat(s)
 	running, at, last := loseRecords(t, e, q, 2)
-	said := func() (rejoined, nothing int) {
+	said := func() (rejoined int) {
 		t.Helper()
 		for _, line := range logs.records(t) {
-			switch line["msg"] {
-			case "statelog_rejoined":
+			if line["msg"] == "statelog_rejoined" {
 				rejoined++
-			case "statelog_rejoin_adopted_nothing":
-				nothing++
 			}
 		}
-		return rejoined, nothing
+		return rejoined
 	}
 
-	if err := e.rejoin(t.Context(), s); err != nil {
-		t.Fatalf("a rejoin with no gap a peer could fill: %v", err)
+	if err := e.rejoin(t.Context(), s); !errors.Is(err, errNothingTaken) {
+		t.Fatalf("a rejoin with no gap a peer could fill ends with %v, want %v", err, errNothingTaken)
 	}
 	if now := running.runner.Committed(); now != at {
 		t.Fatalf("the node stands at %+v, want the premise, its own rows at %+v", now, at)
 	}
-	if rejoined, nothing := said(); rejoined != 0 || nothing != 1 {
-		t.Errorf("a rejoin that adopted nothing was said as one %d time(s) and as nothing adopted %d, want 0 and 1",
-			rejoined, nothing)
+	if rejoined := said(); rejoined != 0 {
+		t.Errorf("a rejoin that adopted nothing was said as one %d time(s), want none", rejoined)
 	}
 
 	serveAdvancedDonor(t, e, back, q, running, at, last, nil)
@@ -209,9 +206,8 @@ func TestARejoinIsSaidOnlyOnceAPeersRowsAreIn(t *testing.T) {
 	if now := running.runner.Committed().Seq; now < last {
 		t.Fatalf("the node stands at %d, want the peer's snapshot adopted at %d", now, last)
 	}
-	if rejoined, nothing := said(); rejoined != 1 || nothing != 1 {
-		t.Errorf("after the adoption the log says a rejoin %d time(s) and nothing adopted %d, want 1 and 1",
-			rejoined, nothing)
+	if rejoined := said(); rejoined != 1 {
+		t.Errorf("after the adoption the log says a rejoin %d time(s), want once", rejoined)
 	}
 }
 
@@ -533,7 +529,7 @@ func TestCrossedLossesKeepTheRowsUntilAPeerHoldsBoth(t *testing.T) {
 		defer s.recovering.Unlock()
 		s.haltAppliers()
 		defer s.launchAppliers(s.run)
-		outcome, need, err := e.join(t.Context(), s, s.openLogs())
+		outcome, need, err := e.join(t.Context(), s, s.openLogs(), nil)
 		if err != nil {
 			t.Fatalf("join: %v", err)
 		}

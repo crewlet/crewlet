@@ -100,7 +100,7 @@ func TestAPlanMovesOnlyWithTheSetupOrThePersonAndStaysWithTheConversation(t *tes
 		t.Fatal("the turn drew no plan")
 	}
 	answer, _ := lastToolAnswer(f, "c1")
-	if !strings.Contains(answer.Content, "[token] Sign in to Acme Shop") ||
+	if !strings.Contains(answer.Content, `[token] "Sign in to Acme Shop"`) ||
 		strings.Contains(answer.Content, shopCallback) {
 		t.Errorf("the model read %q, want the steps and never the address to copy", answer.Content)
 	}

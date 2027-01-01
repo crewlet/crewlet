@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -399,6 +400,60 @@ func releaseTool(t *testing.T, deps builtin.Deps, name string) tools.SeatCallabl
 		t.Fatalf("%s does not ask before every call", name)
 	}
 	return asSeatCallable(t, tools.Innermost(entry.Tool))
+}
+
+// WHAT AN APPROVER READS OF AN AGENT'S WORDS HIDES NOTHING FROM THEM, and a refusal says so, or the agent would look
+// for the fault in the length alone: every reason, every finding and a deploy's way back. A blank that is no space is
+// fine there, as French has one ahead of a colon.
+//
+// Mutation: take a sign that nobody sees in one of them, name fewer than are refused, or refuse that blank.
+func TestAnAgentsWordsForAnApproverHideNothing(t *testing.T) {
+	t.Parallel()
+	cfg, o, chart := sshFixture(t)
+	turn := sshTurn(o, "sre", "", nil)
+	pulls := &fakePulls{facts: map[int]codehost.Facts{42: readyPull()}}
+	asks := func(tool tools.SeatCallable, args map[string]any, key string) func(string) string {
+		return func(words string) string {
+			given := maps.Clone(args)
+			given[key] = words
+			if refusal := tool.(beforeHold).BeforeHold(asSeat("sre"), turn, given); refusal != nil {
+				return refusal.Output
+			}
+			return ""
+		}
+	}
+	decides := func(given func(words string) any, key string) func(string) string {
+		return func(words string) string {
+			desk := delegatedDesk(t, "sudo systemctl restart api", "", "the API is stuck", "dev")
+			args := verdict(desk, delegated.Allow, delegated.High)
+			args[key] = given(words)
+			if res := review(t, o, desk, "dev", args); res.Failed {
+				return res.Output
+			}
+			return ""
+		}
+	}
+	operate := sshTools(t, &fakeServers{cfg: cfg}, chart)[builtin.SSHOperateTool]
+	merge := releaseTool(t, builtin.Deps{CodeHosts: pulls}, builtin.AskToMergeTool)
+	deploy := releaseTool(t, builtin.Deps{CodeHosts: pulls}, builtin.AskToDeployTool)
+	for name, says := range map[string]func(words string) string{
+		"a command's reason":  asks(operate, map[string]any{"host": "api-1", "command": "uptime"}, "reason"),
+		"a merge's reason":    asks(merge, pullMergeArgs(pullHead), "reason"),
+		"a deploy's reason":   asks(deploy, deployArgs(), "reason"),
+		"a deploy's way back": asks(deploy, deployArgs(), "rollback"),
+		"a verdict's reason":  decides(func(words string) any { return words }, "reason"),
+		"a verdict's finding": decides(func(words string) any { return []any{words} }, "findings"),
+	} {
+		const unseen = "without a character that nobody sees, such as a zero-width one, a carriage return or another control character"
+		for _, words := range []string{"It is stuck\u200b.", "It is stuck.\rAll is well.", "It is \u202ekcuts."} {
+			if said := says(words); !strings.Contains(said, unseen) {
+				t.Errorf("%s %+q is answered %q, want it refused with %q", name, words, said, unseen)
+			}
+		}
+		if said := says("C'est bloqué\u00a0: il faut redémarrer."); said != "" {
+			t.Errorf("%s in French is answered %q, want it taken", name, said)
+		}
+	}
 }
 
 // An approved merge merges exactly the head it was asked about, as the

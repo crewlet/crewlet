@@ -33,6 +33,7 @@ import { useAct } from "~/lib/useAct.ts";
 import { isAccessOption, requestOption } from "~/lib/grants.ts";
 import { RequestGrantDialog } from "./requestGrant.tsx";
 import { AccessGrantDialog } from "~/components/advisorFix.tsx";
+import { AskReview } from "./AskReview.tsx";
 import { AnswerChoices } from "./AnswerChoices.tsx";
 import { AnswerQuestions, useQuestionsDraft } from "./AnswerQuestions.tsx";
 import { NotYet, type Later } from "./AskLater.tsx";
@@ -48,7 +49,12 @@ import { RunQuestion } from "./RunQuestion.tsx";
 import { HeldCallButtons } from "./HeldCallButtons.tsx";
 import { TokenScope } from "./InlineToken.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
-import type { ExecutorRow, RunAskedQuestion, RunQuestionAnswer } from "~/protocol/index.ts";
+import type {
+  ExecutorRow,
+  RunAskedQuestion,
+  RunQuestionAnswer,
+  WorkAskAct,
+} from "~/protocol/index.ts";
 import { DICTATION_OPEN, useDictation, useDictationBox } from "~/lib/dictation/source.ts";
 
 /**
@@ -324,8 +330,17 @@ type AnswerAskProps = {
   layout?: "line" | "row" | "buttons";
   /** The asker's handle: whose access a grant option would change. */
   askedBy: string;
-  /** The question asked, for a grant's preview title. */
+  /** The question asked, in a sentence: what a dialog that shows a choice first is titled. */
   question?: string;
+  /**
+   * What one option approves, or undefined where none approves anything. Said
+   * by every caller, since leaving it out would send that choice unread.
+   */
+  act: WorkAskAct | undefined;
+  /** All that the question says; empty where the row was sent without it. */
+  body: string;
+  /** Whether the caller draws `body` whole above the answer. */
+  shown?: boolean;
 };
 
 /**
@@ -346,6 +361,13 @@ type AnswerAskProps = {
  * with a body instead of a choice. ONE WRITE FOR THE WHOLE ASK: an ask takes
  * one answer, so every way of sending one goes through the one `useAct`, and
  * nothing else is pressable while it is in flight.
+ *
+ * A CHOICE THAT APPROVES ONE EXACT THING IS SENT FROM UNDER THE WHOLE QUESTION
+ * (`act`, ADR-0125). Where the caller draws the question whole (`shown`: the
+ * Inbox's pane) one press sends it as any other; where it draws a headline or a
+ * folded comment, the press opens the question and the choice is sent there
+ * (`AskReview`), which the button says. Every other answer approves nothing and
+ * goes at once: the other options, a reply in words, "Not yet".
  *
  * THE OPEN STATE IS THE CALLER'S, so a card that lists several asks keeps one
  * open at a time: opening one closes whichever was.
@@ -389,6 +411,9 @@ function AskAnswer({
   label,
   askedBy,
   question,
+  act,
+  body: asked,
+  shown = false,
 }: AnswerAskProps) {
   const write = useAct("comment_on_work_item");
   const named = label || item;
@@ -404,12 +429,15 @@ function AskAnswer({
     onOpenChange(false);
   };
 
-  // A grant is previewed before it is answered (ADR-0118): an access key's is
-  // applied first; a request's is answered alone, and the engine saves it first.
-  const [granting, setGranting] = useState<string | null>(null);
+  // SHOWN IN A DIALOG BEFORE IT IS SENT: a grant (ADR-0118), an access key's
+  // applied first, a request's answered alone, which the engine saves first; and
+  // what approves one exact thing, where the question is not drawn whole here.
+  const [showing, setShowing] = useState<string | null>(null);
+  const reviewed = (choice: string) => act?.approve === choice && !shown;
   const send = async (choice: string) => {
-    if ((isAccessOption(choice) || requestOption(choice)) && options.some((o) => o.id === choice)) {
-      setGranting(choice);
+    const first = isAccessOption(choice) || requestOption(choice) || reviewed(choice);
+    if (first && options.some((o) => o.id === choice)) {
+      setShowing(choice);
       return;
     }
     await answer(choice);
@@ -482,7 +510,7 @@ function AskAnswer({
         showRefusal={false}
         onPress={submit}
       >
-        Send
+        {reviewed(chosen) ? "Review and send" : "Send"}
       </WriteButton>
     </>
   );
@@ -578,7 +606,7 @@ function AskAnswer({
                 showRefusal={false}
                 onPress={() => void send(rec.id)}
               >
-                Accept
+                {reviewed(rec.id) ? "Review and accept" : "Accept"}
               </WriteButton>
             )}
             <WriteButton
@@ -635,43 +663,55 @@ function AskAnswer({
     );
   };
 
-  const requested = granting ? requestOption(granting) : null;
+  const requested = showing ? requestOption(showing) : null;
   const applied = () => {
-    if (!granting) return;
-    setGranting(null);
-    void answer(granting);
+    if (!showing) return;
+    setShowing(null);
+    void answer(showing);
   };
   // One write, the answer; the dialog stays open on a refusal.
-  const grantRequested = async () => {
-    if (granting && (await answer(granting))) setGranting(null);
+  const sendShown = async () => {
+    if (showing && (await answer(showing))) setShowing(null);
   };
-  const grant =
-    granting &&
-    (requested ? (
+  const unsent = () => {
+    write.dismiss();
+    setShowing(null);
+  };
+  const approving = options.find((o) => o.id === showing && reviewed(o.id));
+  const dialog =
+    showing &&
+    (approving ? (
+      <AskReview
+        comment={comment}
+        question={question ?? approving.label}
+        body={asked}
+        option={approving}
+        write={write}
+        onClose={unsent}
+        onSend={() => void sendShown()}
+      />
+    ) : requested ? (
       <RequestGrantDialog
         option={requested}
         question={question ?? "Grant this permission?"}
-        onClose={() => {
-          write.dismiss();
-          setGranting(null);
-        }}
-        onGrant={() => void grantRequested()}
+        onClose={unsent}
+        onGrant={() => void sendShown()}
         granting={write.busy}
         outcome={<RefusalNote write={write} />}
       />
     ) : (
       <AccessGrantDialog
         seat={askedBy}
-        access={granting}
+        access={showing}
         question={question ?? "Allow this access?"}
-        onClose={() => setGranting(null)}
+        onClose={() => setShowing(null)}
         onApplied={applied}
       />
     ));
   return (
     <>
       {view()}
-      {grant}
+      {dialog}
     </>
   );
 }

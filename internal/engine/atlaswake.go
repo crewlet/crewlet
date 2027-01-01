@@ -117,8 +117,8 @@ func (e *Engine) atlasDrift(ctx context.Context) (atlaswake.Reading, bool, error
 
 // seatTakesWork reports whether seat handle would start a turn on a wake now:
 // an agent seat the chart holds that none of livestate.StoppedReasons stops
-// (paused, unheld, parked on its budget, parked by its holder), each read where
-// it is agreed. An error is a read that could not be made.
+// (paused, unheld, parked on its budget, parked by its holder, its last run not to
+// be closed), each read where it is agreed. An error is a read that could not be made.
 func (e *Engine) seatTakesWork(ctx context.Context, handle string) (bool, error) {
 	company := e.Company()
 	if company == nil || company.Org == nil {
@@ -155,7 +155,14 @@ func (e *Engine) seatTakesWork(ctx context.Context, handle string) (bool, error)
 	if err != nil {
 		return false, fmt.Errorf("engine: whether a park holds the inbox of %s: %w", handle, err)
 	}
-	return !held, nil
+	if held {
+		return false, nil
+	}
+	stuck, err := e.endingHoldsInboxOf(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("engine: whether the inbox of %s waits for a run that can't be closed: %w", handle, err)
+	}
+	return !stuck, nil
 }
 
 // publishAtlasWake sends one wake as the inbound delivery atlaswake reads,

@@ -1654,3 +1654,22 @@ func TestANotReadyDomainNamesTheFindingBehindIt(t *testing.T) {
 		}
 	}
 }
+
+// A NODE THAT CAN'T SAY WHERE ITS ROWS ARE IS SHOWN WITH NO PLACE: null and never 0, which is the log's beginning, in the log's first
+// generation too, where a zero would be the right one.
+//
+// Mutations: print the zeros; compare them with the log's.
+func TestANodeThatCantSayWhereItIsIsShownWithNoPlace(t *testing.T) {
+	t.Parallel()
+	d := healthyDomain("tracker", true)
+	d.Generation, d.LastSeq = 0, 40
+	rep := statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true, Domains: []statelog.DomainInputs{d},
+		Register: []coord.NodePositions{{NodeID: "node-2", At: reportAt, Domains: map[string]coord.DomainPosition{"tracker": {Unplaced: true}}}}})
+	raw, err := json.Marshal(rep.Nodes[0].Domains["tracker"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"generation":null,"seq":null,"applied_through":null,"generation_state":"unknown"}`; string(raw) != want {
+		t.Errorf("it's shown as %s, want %s", raw, want)
+	}
+}

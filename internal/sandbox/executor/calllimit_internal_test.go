@@ -44,7 +44,7 @@ func TestEveryHarnessIsToldAServersCallLimit(t *testing.T) {
 			"Claude Code":     {written(claudeCodeMCP(s), nil), `"timeout":20000`},
 			"Codex":           {codexConfigTOML(servers, ""), "tool_timeout_sec = 20\n"},
 			"Qwen Code":       {written(qwenMCP(s), nil), `"timeout":20000`},
-			"OpenCode":        {written(openCodeMCP(servers, &openCodeValueFiles{dir: "/values"}), nil), `"timeout":{"execution":20000}`},
+			"OpenCode":        {written(openCodeMCP(servers, &openCodeValueFiles{dir: "/values"}), nil), `"timeout":{"catalog":30000,"execution":20000,"startup":30000}`},
 			"Copilot":         {written(copilotMCP(s), nil), `"timeout":20000`},
 			"Grok Build":      {written(grok, grokErr), "tool_timeout_sec = 20\n"},
 			"Muse Code":       {written(museMCP(s), nil), `"tool_timeout_sec":20`},

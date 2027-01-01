@@ -11,18 +11,17 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// THE RUNS WAITING FOR AN OPERATOR, ACROSS THE FLEET: what the
-// executor_resume_blocked alarm reads ([statelog.KindExecutorResumeBlocked]).
+// THE RUNS WAITING FOR AN OPERATOR, ACROSS THE FLEET: what the executor_resume_blocked alarm
+// reads ([statelog.KindExecutorResumeBlocked]), and the runs whose ending can't be finished
+// the same way (endingsstuck.go).
 //
-// Each node says its own in its status record
-// ([coord.NodeStatusRecord.ResumesBlocked], from
-// [sandbox.Coordinator.ResumesBlocked]) and every data node raises it from the
-// live records, this node's own runs read from its memory: a satellite judges
-// only what it measures of itself, so read from each node's memory alone the
-// alarm is never raised for a seat it held. A live node whose record is not
-// counted keeps its last word at the same epoch ([coord.LiveNodeStatusesKept]),
-// and a failed listing stands on the last that answered. The package doc's
-// "Whose alarm a status record carries" says why.
+// Each node says its own in its status record ([coord.NodeStatusRecord.ResumesBlocked], from
+// [sandbox.Coordinator.ResumesBlocked]) and every data node raises it from the live records,
+// this node's own runs read from its memory: a satellite judges only what it measures of
+// itself, so from each node's memory alone the alarm is never raised for a seat it held. A
+// live node whose record is not counted keeps its last word at the same epoch
+// ([coord.LiveNodeStatusesKept]), and a failed listing stands on the last that answered. The
+// package doc's "Whose alarm a status record carries" says why.
 
 // blockedSaid is what [Engine.executorReading] last read of each live node's
 // status record, a live node whose record is not counted keeping the one it
@@ -39,7 +38,12 @@ type blockedSaid struct {
 // raises the same alarm whichever node holds the seat. A fleet with no such run
 // leaves the fields zero, which the table reads as nothing wrong.
 func (e *Engine) executorReading(ctx context.Context, now time.Time, out *statelog.Reading) {
-	said := e.blockedByNode(ctx)
+	records := e.executorRecords(ctx)
+	endingsReading(e.endingsByNode(records), now, out)
+	said := make(map[string]*coord.ResumesBlocked, len(records)+1)
+	for node, r := range records {
+		said[node] = r.ResumesBlocked
+	}
 	said[e.selfNode()] = e.resumesBlocked()
 	var oldest *coord.ResumesBlocked
 	holder := ""
@@ -62,28 +66,24 @@ func (e *Engine) executorReading(ctx context.Context, now time.Time, out *statel
 	out.ExecutorResumeBlockedFor = max(now.Sub(oldest.Since), 0)
 }
 
-// blockedByNode is each live node's word on the runs of its seats waiting for an
-// operator, by node id, off one listing of the presence leases and one of the
+// executorRecords is each live node's status record as the executors' alarms read it,
+// by node id, off one listing of the presence leases and one of the
 // status records, joined by epoch ([coord.LiveNodeStatusesKept]): a live node
 // whose record is not counted keeps its last word at the same epoch, and the
 // last listings that answered stand for a pair that failed.
-func (e *Engine) blockedByNode(ctx context.Context) map[string]*coord.ResumesBlocked {
+func (e *Engine) executorRecords(ctx context.Context) map[string]coord.NodeStatusRecord {
 	in := &e.blockedSaid
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{})
+	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Endings: true})
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if err != nil {
 		log.WarnContext(ctx, "executor_alarm_records_unread", "error", err.Error(),
-			"detail", "the runs of seats waiting for an operator are judged on the status records "+
-				"this node last read")
+			"detail", "the runs of seats waiting for an operator or for their ending are judged on the "+
+				"status records this node last read")
 	} else {
 		in.records = coord.LiveNodeStatusesKept(records, leases, in.records)
 	}
-	out := make(map[string]*coord.ResumesBlocked, len(in.records)+1)
-	for node, r := range in.records {
-		out[node] = r.ResumesBlocked
-	}
-	return out
+	return maps.Clone(in.records)
 }
 
 // statusListings is one listing of the presence leases and one of the status

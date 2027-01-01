@@ -29,6 +29,7 @@ import {
   stateGroupOf,
   stateLine,
   stateWord,
+  stuckEndingOf,
   toneOf,
   turnItemKey,
   type NameOf,
@@ -45,7 +46,7 @@ import type { AgentRow, ExecutorEntry } from "~/protocol/index.ts";
 
 /** Something on a seat a person would act on, worst first. */
 export interface SeatProblem {
-  key: "failed" | "limit" | "fallback" | "budget" | "near" | "unplaced";
+  key: "failed" | "limit" | "fallback" | "budget" | "near" | "unplaced" | "ending";
   /** The short form, for a tag. */
   tag: string;
   /** The whole sentence, for a tooltip and a panel. */
@@ -186,6 +187,12 @@ export function problemsOf(row: AgentRow | undefined, now: number): SeatProblem[
       sentence: "No engine node has taken this seat, so it runs nothing.",
       tone: "danger",
     });
+  }
+  // WHATEVER THE SEAT READS: one that asks somebody takes no answer by message meanwhile.
+  const ending = stuckEndingOf(row);
+  if (ending) {
+    const { sentence, tone } = ending;
+    out.push({ key: "ending", tag: "Run not closed", sentence, tone });
   }
   return out;
 }

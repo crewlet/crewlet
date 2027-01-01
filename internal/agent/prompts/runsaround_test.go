@@ -40,8 +40,8 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 	}
 	for _, want := range []string{
 		"rather than duplicate or collide with its work. Leave the others be.",
-		"turn `run-b` (this seat), running, on work item ENG-1, in this conversation, branch `logout`:\n",
-		"turn `run-c` (this seat), a run for `bob`, parked on question, on work item ENG-2, in a chatlet conversation, branch `plan`:\n",
+		"turn `run-b` (this seat), running, on work item ENG-1, in this conversation, branch \"logout\":\n",
+		"turn `run-c` (this seat), a run for `bob`, parked on question, on work item ENG-2, in a chatlet conversation, branch \"plan\":\n",
 		"turn `run-d` (this seat), your seat's own work, parked on question",
 		"turn `run-e` (this seat), a run for somebody the company does not know, parked on question",
 		"turn `run-f` (this seat), a run for somebody outside the company who wrote an email, parked on question",

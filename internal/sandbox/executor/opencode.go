@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -142,10 +143,16 @@ const sinceMostSeconds = 24 * 60 * 60
 
 // openCodeMCPWait is the least the run waits for its declared MCP servers to
 // connect before the brief is sent, their own limits where longer
-// ([startsWait]). OpenCode gives one server thirty seconds to list its tools by
-// default, and they connect concurrently, so one still pending past twice that
-// is stuck: the run starts without it, as OpenCode would, and says so on stderr.
+// ([startsWait]). A server has thirty seconds to connect and thirty to list its tools
+// ([openCodeServerStart]), and they connect concurrently, so one still pending past both
+// is stuck: the run starts without it, as OpenCode would, and says so on stderr, or ends
+// where it is the engine's own ([openCodeOwnServer]).
 const openCodeMCPWait = 60 * time.Second
+
+// openCodeServerStart is how long OpenCode gives a server the engine sets no start limit
+// for ([sandbox.MCPServer.StartTimeout]) to connect, and again to list its tools:
+// OpenCode's own default for both (2.3.2, 2.7.0).
+const openCodeServerStart = 30 * time.Second
 
 // openCodeCallWait bounds one call a run's script makes to its own server
 // whose answer is small: the readiness `mcp.list`, `session.get`, the usage's
@@ -667,7 +674,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`fi`)
 
 	if checks := openCodeReadiness(req.MCPServers); checks != "" {
-		line(`wfrom=$(%s); om=`, times.clock)
+		line(`wfrom=$(%s); om= own= lost=`, times.clock)
 		line(`while :; do`)
 		// A REQUEST HERE starts no run, leaving the tail to export the session
 		// through the server that is up, and ends a call it finds in flight.
@@ -681,14 +688,17 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null || [ -n "$endasked" ] || ! serverended || exit 1`, ans)
 		line(`  s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans)
 		b.WriteString(openCodeShadowCheck(req.MCPServers))
-		line(`  ready=1; crewlet_since wfrom`) // after the call, which may wait for a server itself
+		line(`  ready=1 own=; crewlet_since wfrom`) // after the call, which may wait for a server itself
 		b.WriteString(checks)
-		line(`  [ "$ready" = 1 ] && break`)
-		line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; break; fi`, int(times.mcp.Seconds()), times.mcp)
+		line(`  if [ -n "$lost" ] || [ "$ready" = 1 ]; then break; fi`)
+		line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then`, int(times.mcp.Seconds()))
+		line(`    if [ -n "$own" ]; then lost='still connecting after %s'; else echo 'crewlet: an MCP server was still connecting after %s; the run starts without it' >&2; fi; break`, times.mcp, times.mcp)
+		line(`  fi`)
 		line(`  sleep 0.5`)
 		line(`done`)
 	}
 	b.WriteString(openCodeBridgeDeclared(req.MCPServers, ans, secs(times.call)))
+	b.WriteString(openCodeOwnServerLost(req.MCPServers))
 
 	// WHERE THE RUN BEGAN IN THE SESSION IT CONTINUES, recorded before the
 	// run takes it up: see [openCodeRunStart]. Its end's pack trims by it.
@@ -704,6 +714,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`if [ "$k" = yes ]; then if bounded before %d e opencode api --server "$url" session.get --param sessionID="$sid" > %s 2> /dev/null && before=$(cat %s) && case "$before" in '{'*) :;; *) false;; esac; then printf '{"type":"%s","report":%%s}\n' "$before"; else printf '{"type":"%s"}\n'; fi; fi; rm -f %s`,
 			secs(times.call), ans, ans, openCodeUsageBefore, openCodeUsageBeforeUnread, ans)
 	}
+	line(`[ ! -f %[1]s ] || cat %[1]s`, shellword.Quote(paths.OpenCodePlugins()))
 	line(`[ -n "$endasked" ] || printf '%%s\n' '{"type":"%s"}'`, openCodeBeganEvent)
 	over, endClient, ifOver := openCodeOver(paths, secs(times.call))
 	watch, unwatch := overWatch(paths, over, endClient)
@@ -1237,7 +1248,8 @@ func openCodeStaleSteers() string {
 // against every server the run declares: present, and not `pending`; empty
 // when it declares none. Matched as literal text spelled as the answer spells
 // it ([jsonStringify]), since a box may have no JSON parser. An absent name is
-// still connecting: the workspace's servers start when first asked about.
+// still connecting: the workspace's servers start when first asked about. The
+// engine's own is held to more ([openCodeOwnServer]).
 func openCodeReadiness(servers map[string]sandbox.MCPServer) string {
 	names := make([]string, 0, len(servers))
 	for name := range servers {
@@ -1251,6 +1263,7 @@ func openCodeReadiness(servers map[string]sandbox.MCPServer) string {
 		fmt.Fprintf(&b, "  case \"$s\" in *%s*) case \"$s\" in *%s*) ready=0;; esac;; *) ready=0;; esac\n",
 			shellword.Quote(present), shellword.Quote(pending))
 		if servers[name].AlwaysLoaded {
+			b.WriteString(openCodeOwnServer(name, present+`,"status":{"status":"`))
 			continue
 		}
 		// SAID ONCE, when it is first seen to have failed, with the time it was given.
@@ -1259,6 +1272,36 @@ func openCodeReadiness(servers map[string]sandbox.MCPServer) string {
 			shellword.Quote(present+`,"status":{"status":"failed"`), shellword.Quote("/"+name+"/"), shellword.Quote(name))
 	}
 	return b.String()
+}
+
+// openCodeOwnServer reads off the answer how OpenCode has the server the run offers
+// directly ([sandbox.MCPServer.AlwaysLoaded]), the engine's own, whose state the answer
+// gives after status: `own` is its name while it is pending, and `lost` why OpenCode has
+// it neither connected nor pending, in the error OpenCode gives or by the state itself.
+//
+// WITHOUT IT A RUN HAS NONE OF THE TOOLS IT REPORTS AND ASKS THROUGH, so it ends before
+// its brief ([openCodeOwnServerLost]) rather than work and then be failed as it is
+// collected ([bridgeUnconnected]). ONLY ON OPENCODE'S WORD: an answer that never names
+// it, or in a shape this check does not know, starts the run as before.
+func openCodeOwnServer(name, status string) string {
+	state, why := shellword.Quote(status), shellword.Quote(`","error":"`)
+	return fmt.Sprintf("  case \"$s\" in *%[1]sconnected\\\"*) ;; *%[1]s*) own=%[2]s r=${s#*%[1]s}; e=${r%%%%\\\"*}\n"+
+		"    if [ \"$e\" != pending ]; then case \"$r\" in \"$e\"%[3]s*) lost=${r#\"$e\"%[3]s}; lost=${lost%%%%\\\"\\}*};; "+
+		"*) lost=\"OpenCode has it as $e\";; esac; fi;; esac\n", state, shellword.Quote(name), why)
+}
+
+// openCodeOwnServerLost ends a run whose own server OpenCode did not connect
+// ([openCodeOwnServer]), before its brief; empty for a run that has none. AFTER
+// [openCodeBridgeDeclared], which knows better where a document took the server's place.
+func openCodeOwnServerLost(servers map[string]sandbox.MCPServer) string {
+	for _, s := range servers {
+		if s.AlwaysLoaded {
+			return saidShell + `if [ -n "$lost" ] && [ -z "$endasked" ]; then { printf '%s' "crewlet: OpenCode did not connect Crewlet's own ` +
+				`MCP server $own, without which the run has none of its seat's tools, so it was ended before its brief: "; ` +
+				`printf '%s\n' "$lost" | ` + saidStart(openCodeSaidMax) + `; } >&2; exit 1; fi` + "\n"
+		}
+	}
+	return ""
 }
 
 // openCodeShadowCheck ends a run before it starts where the `mcp.list` answer
@@ -1478,7 +1521,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if len(skillNames) > 0 {
 		own = append(own, paths.OpenCodeSkillsPlugin())
 	}
-	if err := openCodePolicy(home, openCodeGiven{servers: req.MCPServers, skills: skillNames, plugins: own, top: top,
+	if err := openCodePolicy(home, openCodeGiven{model: req.Model, servers: req.MCPServers, skills: skillNames, plugins: own, top: top,
 		agent: openCodeRunRules("agents."+openCodeAgent+".permissions", rules...)}); err != nil {
 		return "", openCodeRefusal(req, err)
 	}
@@ -1590,6 +1633,14 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		"package": paths.OpenCodeToolEnvPlugin(),
 		"options": map[string]any{"names": openCodeHarnessEnv, "restores": openCodeRestores},
 	})
+	// AND NOT A PACKAGE THAT DID NOT COME, which would hold the run's first request while
+	// OpenCode asks for it again (opencodeplugins.go).
+	if len(home.denied) > 0 {
+		cfg["policies"] = openCodeRuleList(openCodeDenied(home.denied, home.plugins))
+	}
+	if err := writeOpenCodeMissing(ctx, box, paths, home.missing); err != nil {
+		return "", err
+	}
 	for _, v := range values.files {
 		if err := box.WriteFile(ctx, v.path, []byte(v.value)); err != nil {
 			return "", fmt.Errorf("executor: writing a value of OpenCode's configuration: %w", err)
@@ -1738,18 +1789,17 @@ func openCodeReferable(path string) error {
 	return nil
 }
 
-// openCodeMCP translates the generic launch specs into OpenCode 2's schema,
-// every value a reference to a value file ([openCodeValueFiles]). THE ENGINE'S
-// OWN TOOLS ARE OFFERED DIRECTLY (`codemode: false`,
-// [sandbox.MCPServer.AlwaysLoaded]); every other server is left to Code Mode,
-// OpenCode's default, one `execute` tool searching the rest, each call still
-// its own MCP call the bridge decides and records. So submit_work and
-// ask_and_wait are `crewlet_<tool>` on every model. A REMOTE SERVER NEVER
-// STARTS OAUTH: a headless run has nobody to complete it, and the bridge's
-// token is in its URL path. EVERY SERVER IS ON ([OpenCode.WriteConfig]).
-// `timeout.execution`, in milliseconds, ONLY WHERE THE ENGINE SETS A WAIT
-// ([sandbox.MCPServer.CallTimeout]): OpenCode cancels a call past it whatever
-// progress flows, and unset waits twelve hours.
+// openCodeMCP translates the generic launch specs into OpenCode 2's schema, every value a
+// reference to a value file ([openCodeValueFiles]). THE ENGINE'S OWN TOOLS ARE OFFERED DIRECTLY
+// (`codemode: false`, [sandbox.MCPServer.AlwaysLoaded]); every other server is left to Code Mode,
+// OpenCode's default, one `execute` tool searching the rest, each call still its own MCP call the
+// bridge decides and records. So submit_work and ask_and_wait are `crewlet_<tool>` on every model.
+// A REMOTE SERVER NEVER STARTS OAUTH: a headless run has nobody to complete it, and the bridge's
+// token is in its URL path. EVERY SERVER IS ON ([OpenCode.WriteConfig]) AND STATES ITS OWN LIMITS,
+// in milliseconds: one unstated is the `mcp.timeout` of the box's own documents, where 1 ms cost a
+// run its tools ([openCodeServerStart]). `timeout.execution` only where the engine sets a wait
+// ([sandbox.MCPServer.CallTimeout]): OpenCode cancels a call past it whatever progress flows, and
+// unset waits twelve hours.
 func openCodeMCP(servers map[string]sandbox.MCPServer, values *openCodeValueFiles) map[string]any {
 	out := make(map[string]any, len(servers))
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
@@ -1758,16 +1808,12 @@ func openCodeMCP(servers map[string]sandbox.MCPServer, values *openCodeValueFile
 		if s.AlwaysLoaded {
 			entry["codemode"] = false
 		}
-		timeout := map[string]any{}
-		if ms := waitMillis(s.StartTimeout); ms > 0 {
-			timeout["startup"], timeout["catalog"] = ms, ms
-		}
+		start := waitMillis(cmp.Or(s.StartTimeout, openCodeServerStart))
+		timeout := map[string]any{"startup": start, "catalog": start}
 		if ms := waitMillis(s.CallTimeout); ms > 0 {
 			timeout["execution"] = ms
 		}
-		if len(timeout) > 0 {
-			entry["timeout"] = timeout
-		}
+		entry["timeout"] = timeout
 		if s.Transport == sandbox.TransportHTTP {
 			entry["type"] = "remote"
 			entry["url"] = values.ref(s.URL)
@@ -1914,6 +1960,9 @@ type openCodeEvent struct {
 		ID   string `json:"id"`
 		Kind string `json:"kind"`
 	} `json:"jobs"`
+	// Notes are what the engine has to say of the run before OpenCode starts
+	// ([openCodePluginsEvent]).
+	Notes []string `json:"notes"`
 	// Answer is the jobs the server listed as the script ended the client
 	// ([openCodeJobsEvent]).
 	Answer struct {
@@ -2185,6 +2234,12 @@ func (d *openCodeEvents) Line(line []byte) {
 	if ok && ev.Type == openCodeBeganEvent {
 		// The script's, and no output of the harness's.
 		d.began = true
+		return
+	}
+	if ok && ev.Type == openCodePluginsEvent { // the engine's
+		for _, note := range ev.Notes {
+			d.transcript.add(activityline.Words(activityline.TagNote, note))
+		}
 		return
 	}
 	d.sawLine = true
@@ -2820,7 +2875,7 @@ func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeDatabase() + ".next", p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
 		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeWebUsed(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
 		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
-		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
+		p.OpenCodeContext(), p.OpenCodePlugins(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its

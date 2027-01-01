@@ -441,6 +441,8 @@ func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 	t.Parallel()
 	raw := errors.New("nats: timeout")
 	reanchorTold := &statelog.Telling{Say: "the confirmation names \"x\"", Err: statelog.ErrReanchorRefused}
+	unplaced := &statelog.Telling{Say: "this node's database can't say what its rows have of CREWLET_PAGES_LOG",
+		Err: fmt.Errorf("%w: %w: %w", statelog.ErrReanchorRefused, statelog.ErrNoPlace, raw)}
 	cases := []struct {
 		name, method, path string
 		err                error
@@ -460,6 +462,11 @@ func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", raw,
 			http.StatusServiceUnavailable, httpjson.CodeStreamUnreadable,
 			"Couldn't read CREWLET_TRACKER_LOG just now, so nothing was decided. Ask again in a moment."},
+		// ASKING AGAIN READS THE SAME DAMAGED ROW, so nobody is told to, though the log that was asked about is fine.
+		{"a reanchor status over rows without a place", http.MethodGet,
+			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", unplaced,
+			http.StatusConflict, httpjson.CodeReanchorRefused,
+			"This node's database can't say what its rows have of CREWLET_PAGES_LOG."},
 		{"a reanchor refusal", http.MethodPost,
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG&confirm=x", reanchorTold,
 			http.StatusConflict, httpjson.CodeReanchorRefused,
@@ -744,6 +751,19 @@ func TestAReadmissionBelowTheFloorIsRefusedAsAnAnswer(t *testing.T) {
 	if got := actionsOf(body); !slices.Equal(got, []string{string(statelog.GateRetrySameOp),
 		string(statelog.GateOtherNode)}) {
 		t.Errorf("actions = %v, want the same gesture again, here or through another node", got)
+	}
+
+	// OVER A DAMAGED ROW NOBODY IS SENT BACK HERE: it reads the same, and another node judges by its own.
+	gate.readmit = fmt.Errorf("engine: readmit node node-4: %w", &engine.ReadmissionUnjudged{Node: "node-4", Log: "pages",
+		Err: fmt.Errorf("read its readmission bound: %w: %w", statelog.ErrNoPlace, errors.New("sql: no such page"))})
+	rendered, _ := api.RenderGateRefusal("node-4", "op", gate.readmit)
+	code, body = postAck(t, a, "/worklet/retention/readmit/node-4?confirm=node-4")
+	if code != http.StatusServiceUnavailable || rendered.RetryAfter != 0 || !slices.Equal(actionsOf(body), []string{string(statelog.GateOtherNode)}) {
+		t.Errorf("a damaged row answered %d after %d s with %v, want another node named and no wait", code, rendered.RetryAfter, body)
+	}
+	if said := fmt.Sprint(body["detail"], body["hint"]); !strings.Contains(said, "what its rows have of that log") ||
+		!strings.Contains(said, "`log_stopped`") || strings.Contains(said, "sql:") {
+		t.Errorf("it is told %q, want the damaged row and where the way on is said", said)
 	}
 
 	// AND A FAILURE THE ENGINE DID NOT TYPE STAYS A FAILURE.

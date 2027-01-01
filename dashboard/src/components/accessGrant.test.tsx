@@ -135,6 +135,8 @@ function mount() {
           comment="c-1"
           asker="Ada"
           askedBy="ada"
+          act={undefined}
+          body=""
           question="Allow Ada to watch the engine's health and wake on its alarms?"
           options={[
             { id: "grant-health", label: "Approve the release" },
@@ -280,6 +282,8 @@ test("a GitHub grant sets its one permission on the entity as read, and keeps th
           comment="c-1"
           asker="Ada"
           askedBy="ada"
+          act={undefined}
+          body=""
           options={[
             { id: "grant-github-pull_requests-write", label: "Allow it" },
             { id: "decline", label: "Not now" },

@@ -102,6 +102,11 @@ type NodeStatusRecord struct {
 	// signs by its own clock.
 	Clock *RefusedClock
 
+	// Endings is the runs of seats this node holds whose ending it can't finish
+	// ([EndingsStuck]). Nil is a node with none, or one that does not say. ON THE RECORD,
+	// since only the node that tries knows, and it may hold no data.
+	Endings *EndingsStuck
+
 	// Machine is what this node's machine is doing, as its meter last read it
 	// (internal/machine): its processors, memory, volumes and network. Nil is a
 	// node that has not read it yet, or one that does not say. ON THE RECORD

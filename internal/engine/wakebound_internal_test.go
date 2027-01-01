@@ -23,11 +23,14 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// wakeSaying is the wake of swe that a module's event saying text makes.
+// wakeSaying is the wake of swe that a comment saying text makes at a module's app. A
+// COMMENT, since of several whole texts of one ticket a turn shows the last
+// ([notify.BodyWholeField]), and here each of them counts.
 func wakeSaying(t *testing.T, text string) *events.Event {
 	t.Helper()
 	o := firstPartyChart(t)
-	return wakeSurfaces()[moduleSource].wake(t, o, partyRegistry(o), text)
+	return routedWake(moduleSource, modulePrompt(), "Somebody commented", "a ticket",
+		map[string]string{notify.BodyAuthorField: "mallory"})(t, o, partyRegistry(o), text, anyName)
 }
 
 // wakeSays is the text of ev, and ev as JSON.

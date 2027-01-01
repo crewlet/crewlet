@@ -27,8 +27,7 @@
  *
  * The whole row is a link to the turn's trace — the one place its rounds,
  * calls and output are readable — whenever the engine has named the turn. A
- * seat whose turn has not published an id yet draws the same row, unlinked,
- * rather than a link to nothing.
+ * seat at work on no turn that has an id draws the same row and opens the seat.
  *
  * # Status for everybody, the trail for an admin
  *
@@ -38,7 +37,7 @@
  * reader who may not read that seat's (`body_withheld`): the row then names
  * the tool and nothing it was handed ([lastCallLine]). The turn's page is the
  * company-wide trail and an admin's, so only an admin's row is a link to it;
- * anybody else's would open on a lock.
+ * anybody else's would open on a lock. A seat's page is everybody's.
  */
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -49,7 +48,14 @@ import { href } from "~/app/router.tsx";
 import { pathOf } from "~/app/frame/objects.ts";
 import { fmtElapsed, fmtUptime, possessive } from "~/lib/format.ts";
 import { waitingCount } from "~/lib/inboxWaiting.ts";
-import { staleness, stateLine, turnItemKey, type OrgIndex, type Seat } from "~/lib/seats.ts";
+import {
+  seatPath,
+  staleness,
+  stateLine,
+  turnItemKey,
+  type OrgIndex,
+  type Seat,
+} from "~/lib/seats.ts";
 import { callOf, turnOf } from "~/lib/seatturn.ts";
 import { turnIdOf } from "~/lib/turns.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -132,7 +138,13 @@ export function LiveTurnRow({ row, index, now }: { row: AgentRow; index: OrgInde
   // WHAT WOKE IT, WHAT IT CALLS AND THE LINK'S NAME can repeat an email it holds.
   const words = emailWords(call?.emails);
   const { admin } = useViewer();
-  const linked = turnId !== "" && admin;
+  const opens = turnId
+    ? admin
+      ? pathOf({ kind: "turn", id: turnId })
+      : null
+    : handle
+      ? seatPath({ handle, name })
+      : null;
   const body = (
     <>
       <SeatAvatar name={name} kind="agent" avatar={seat?.avatar} status="working" size="sm" />
@@ -183,15 +195,15 @@ export function LiveTurnRow({ row, index, now }: { row: AgentRow; index: OrgInde
       </span>
     </>
   );
-  // THE ROW OPENS ITS TURN through a link stretched over it, and a reference
+  // THE ROW OPENS ITS TURN, or its seat where it has none, through a link stretched over it, and a reference
   // the trigger names stands above that link and opens its own page.
   return (
     <li>
-      <span className={cx("live-row", linked && "live-row--linked")}>
-        {linked && (
+      <span className={cx("live-row", opens && "live-row--linked")}>
+        {opens && (
           <a
             className="live-row__open"
-            href={href(pathOf({ kind: "turn", id: turnId }))}
+            href={href(opens)}
             aria-label={`${name}: ${doing}`}
             {...words}
           />

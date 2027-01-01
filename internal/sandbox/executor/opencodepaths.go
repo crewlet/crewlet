@@ -79,6 +79,10 @@ func (p Paths) OpenCodeRequestLost() string { return p.WorkDir() + "/opencode-re
 // tools, as its count plugin saw ([memoryStore.WebSeen]).
 func (p Paths) OpenCodeWebUsed() string { return p.WorkDir() + "/opencode-web-used" }
 
+// OpenCodePlugins is the line of its stream that says which of the box's plugins an
+// OpenCode run goes without ([writeOpenCodeMissing]).
+func (p Paths) OpenCodePlugins() string { return p.WorkDir() + "/opencode-plugins.json" }
+
 // OpenCodeSkills is the DIRECTORY an OpenCode run's own skills are written into
 // ([sandbox.RunRequest.Skills], [OpenCode.WriteConfig]), a directory per skill,
 // and named in the run's configuration's `skills`. Its own, under WorkDir, for

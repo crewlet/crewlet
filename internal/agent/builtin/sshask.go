@@ -20,6 +20,7 @@ import (
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/unseen"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -30,9 +31,10 @@ import (
 //
 // THE ACT BINDS THE CALL, never the words: the engine sets it from the call
 // (server and the digest over the server as shown, command, stdin); a command
-// quoted in a model's prose binds nothing. The choice is decided as an SSH
-// approval at its step-up (the tracker refuses it otherwise), and the person
-// is held to it again at the hold.
+// quoted in a model's prose binds nothing. SO THE WORDS SHOW ALL IT BINDS, or
+// nobody is asked here ([unshown]). The choice is decided as an SSH approval
+// at its step-up (the tracker refuses it otherwise), and the person is held to
+// it again at the hold.
 
 // SSHAskOperateTool is the ask, named after its authority row.
 const SSHAskOperateTool = toolname.AskToOperate
@@ -78,22 +80,22 @@ var _ tools.SeatCallable = (*askToOperate)(nil)
 func (t *askToOperate) Name() string { return SSHAskOperateTool }
 
 func (t *askToOperate) Description() string {
-	return "Ask an administrator or a named SSH approver, on the work item that needs it, to approve one operate " +
-		"command before you run it. Once they do, your " + SSHOperateTool + " call with exactly the same host, " +
-		"command and stdin runs once without a second prompt, in the turn their answer starts. Any difference " +
-		"is asked again."
+	return fmt.Sprintf("Ask an administrator or a named SSH approver, on the work item that needs it, to approve one "+
+		"operate command before you run it. They read all of it there: for a stdin past %d KiB, call %s instead. "+
+		"Once approved, your %[2]s call with exactly the same host, command and stdin runs once without a second "+
+		"prompt, in the turn their answer starts. Any difference is asked again.", sshCommandMaxBytes>>10, SSHOperateTool)
 }
 
 func (t *askToOperate) Parameters() map[string]any {
+	mostShown := fmt.Sprintf("At most %d KiB, with no character that nobody sees.", sshCommandMaxBytes>>10)
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"item":    map[string]any{"type": "string", "description": itemRef},
 			"ask":     map[string]any{"type": "string", "description": "The person's handle."},
 			"host":    map[string]any{"type": "string", "description": "The server's id, as your SSH access names it."},
-			"command": map[string]any{"type": "string", "description": "Exactly as you will run it."},
-			"stdin": map[string]any{"type": "string",
-				"description": "Exactly as you will send it. At most 128 KiB."},
+			"command": map[string]any{"type": "string", "description": "Exactly as you will run it. " + mostShown},
+			"stdin":   map[string]any{"type": "string", "description": "Exactly as you will send it. " + mostShown},
 			"reason": map[string]any{"type": "string",
 				"description": "Why it is needed: one line of at most 500 characters."},
 		},
@@ -124,6 +126,10 @@ func (t *askToOperate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if refusal != nil {
 		return *refusal, nil
 	}
+	if why := unshown(a.stdin); why != "" {
+		return failed(t.Name() + " asked nobody: " + why + " Call " + SSHOperateTool + " instead: its approver " +
+			"reads the whole call, and is shown every character of it."), nil
+	}
 	h, refusal := reachedHost(t.Name(), t.deps.Servers.Reach(handle), a.host, config.SSHLevelOperate)
 	if refusal != nil {
 		return *refusal, nil
@@ -140,14 +146,16 @@ func (t *askToOperate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		"**Command**\n\n%s", handle, h.ID, h.Address, h.PortOrDefault(), h.Users.Operate, words.CodeBlock(a.command))
 	if len(a.stdin) > 0 {
 		fmt.Fprintf(&body, "\n\n**Standard input**: %d bytes, SHA-256 `%s`\n\n%s", len(a.stdin),
-			stdinDigest(a.stdin), words.CodeBlock(string(clipRune(a.stdin, sshStdinPreviewBytes))))
+			stdinDigest(a.stdin), words.CodeBlock(string(a.stdin)))
 	}
-	body.WriteString("\n\n**Reason given**\n\n" + words.Inert(redact.Secrets(a.reason)))
+	// REDACTED ONCE, before any cut: a cut key is one that no rule knows any more.
+	reason := redact.Secrets(a.reason)
+	body.WriteString("\n\n**Reason given**\n\n" + words.Inert(reason))
 	posted := map[string]any{
 		"item": argString(args, "item"), "body": body.String(), "ask": person, "asks": true,
 		"decision": map[string]any{
 			"question": question, "role": string(decision.RoleApprover),
-			"recommended": sshRunOnce, "rationale": textcutRunes(a.reason, decision.MaxRationale),
+			"recommended": sshRunOnce, "rationale": textcutRunes(reason, decision.MaxRationale),
 			"options": []any{
 				map[string]any{"id": sshRunOnce, "label": "Run it once",
 					"detail": fmt.Sprintf("Runs the command quoted above once on %s as %s, exactly as quoted, "+
@@ -165,6 +173,20 @@ func (t *askToOperate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		AsSeat: true, Turn: turn, Where: t.Name(),
 	})
 	return res, err
+}
+
+// unshown is why a decision could not show a person the whole of stdin, "" where
+// it can. ONE BOUND AND ONE RULE for the two things approved there: a command's.
+func unshown(stdin []byte) string {
+	switch {
+	case len(stdin) > sshCommandMaxBytes:
+		return fmt.Sprintf("whoever decides reads all of `stdin` on the work item, so it is at most %d bytes "+
+			"there, and this one is %d.", sshCommandMaxBytes, len(stdin))
+	case unseen.ConcealsInCode(string(stdin)):
+		return "whoever decides reads `stdin` on the work item, and it holds " + unseenInCode +
+			" (a tab and a line break are fine)."
+	}
+	return ""
 }
 
 // textcutRunes is s cut to at most n bytes at a character's start.

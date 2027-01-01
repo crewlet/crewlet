@@ -23,10 +23,7 @@ func TestWhatANodeGaveUpReachesNoNodeThatJoins(t *testing.T) {
 	n := beforeACopy(t)
 
 	// The node reads on past the copy: a room, a title, and a tail that no start-up record reaches. Then its snapshot.
-	first := n.node
-	first.Store.SnapshotDir = filepath.Join(t.TempDir(), "elsewhere")
-	e, back := bootNode(t, &first, n.cfg)
-	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	e, back := n.bootsApart(t)
 	ceo := chatlet.Actor{Handle: "ceo", Kind: chatlet.AuthorAgent, WrittenFor: types.ForTurn(nil)}
 	room, err := e.native.Load().chat.CreateChannel(t.Context(), ceo, chatlet.NewChannel{Name: "given-up", Kind: chatlet.KindPublic})
 	if err != nil {

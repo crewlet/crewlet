@@ -214,6 +214,31 @@ test("a turn that has only started is on its Context step, timed from its start"
   expect(row.textContent).toMatch(/2m/);
 });
 
+// A SEAT AT WORK ON NO TURN THE ROW NAMES LEADS TO ITS PAGE, which says what it is doing: here the
+// one turn named is of a run that can't be closed. Mutations: link a turn's row alone; read that
+// turn as the one at work.
+test("a working seat with no turn to open opens the seat", async () => {
+  mount({
+    agents: [
+      {
+        agent_id: "a1",
+        id: "a1",
+        role: "Search Engineer",
+        handle: "eng-search",
+        activity: "working",
+        turns: [{ turn_id: "t-over", started_at: ago(900_000), stage: "parked" }],
+        ending: { turn_id: "t-over", at: ago(800_000), stuck: true, holds_inbox: false },
+      },
+    ],
+  });
+  const card = cardOf("Running turns");
+  const row = liveRowOf(await within(card).findByRole("link", { name: /Search Engineer/ }));
+  expect(row.querySelector(".live-row__open")?.getAttribute("href")).toBe(
+    "#/company/org/seats/eng-search",
+  );
+  expect(row.textContent).not.toMatch(/15m/);
+});
+
 // WHAT WAITS BEHIND A RUNNING TURN IS ON ITS ROW, as the node holding the seat
 // counts it: one count of what is queued, with messages from people said first
 // and apart in its words. The turn's own mail is not in the count, so a seat

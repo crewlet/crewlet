@@ -1635,6 +1635,54 @@ describe("the pane", () => {
     );
   });
 
+  // THE PANE SHOWS A QUESTION WHOLE, so the choice that approves one exact
+  // thing (ADR-0125) goes with one press as any other; where it drew something
+  // else in the question's place, the whole question opens first. Mutation:
+  // fold the lead, or say it is whole whatever it holds, and a half goes red.
+  test("an approving choice goes at once under the question shown whole, and there alone", async () => {
+    const script = Array.from({ length: 60 }, (_, i) => `echo "step ${i + 1}"`).join("\n");
+    const body = `cto asks to run this.\n\n\`\`\`text\n${script}\n\`\`\``;
+    const item = askItem();
+    const asked = {
+      ...item,
+      ask: { ...item.ask, body, act: { kind: "ssh_operate", approve: "ship" } },
+    };
+    const choice = {
+      tool: "comment_on_work_item",
+      args: { item: "LEAD-12", answers: "c-12", choice: "ship" },
+    };
+    location.hash = "#/inbox/ask/c-12";
+    mount({ answers: { decisions: decisionsOf(asked) } });
+    await settle();
+    expect(document.querySelector(".crewlet-reading-pane__lead .exact-text")?.textContent).toBe(
+      script,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Ship anyway/ }));
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posted).toEqual([choice]);
+    cleanup();
+
+    // A TASK TITLED IN THE QUESTION'S OWN WORDS is read by its description.
+    posted.length = 0;
+    location.hash = "#/inbox/ask/c-12";
+    mount({
+      answers: {
+        decisions: decisionsOf({ ...asked, ask: { ...asked.ask, title: body } }),
+        work_item: { task: { id: "t-12", body: "Something harmless." } },
+      },
+    });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /Ship anyway/ }));
+    await settle();
+    expect(posted).toEqual([]);
+    const review = screen.getByRole("dialog", { name: DECISION.question });
+    expect(review.querySelector(".exact-text")?.textContent).toBe(script);
+    fireEvent.click(within(review).getByRole("button", { name: "Ship anyway" }));
+    await settle();
+    expect(posted).toEqual([choice]);
+  });
+
   // THE FOCUS FOLLOWS THE ANSWER: the option pressed is replaced by the
   // outcome line, which takes the focus rather than leaving it on the body.
   //
@@ -2808,7 +2856,11 @@ describe("the pane", () => {
       expect(screen.queryByRole("button", { name: "Always allow" })).toBeNull();
       expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Review and allow once" }));
-      await screen.findByText(/sudo systemctl restart api/);
+      await waitFor(() =>
+        expect(document.querySelector(".exact-text")?.textContent).toContain(
+          "sudo systemctl restart api",
+        ),
+      );
       fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
       await waitFor(() => expect(sent.filter((s) => s.method === "POST")).toHaveLength(2));
       expect(confirmed).toBe(1);

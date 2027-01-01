@@ -599,6 +599,8 @@ const ANSWERS: Readonly<Record<keyof typeof answers, Fixture>> = {
       item: "LEAD-12",
       comment: "c-1",
       asker: "CEO",
+      act: undefined,
+      body: "",
       options: [{ id: "hold", label: "Hold release" }],
       recommended: "hold",
       open: false,

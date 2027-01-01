@@ -1783,7 +1783,7 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 	if err != nil && !guard.Force {
 		err = in.unlooked(err)
 	}
-	return plan, err
+	return plan, in.saidOfDamaged(err)
 }
 
 func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
@@ -1979,8 +1979,8 @@ func (in ReanchorInputs) Asked() (forcing, barred error) {
 	guard.Force = true
 	stopped := in
 	stopped.Running = nil
-	if _, err := PermitReanchor(stopped, guard); err != nil {
-		return nil, err
+	if _, err := stopped.permit(guard); err != nil {
+		return nil, in.saidOfDamaged(err) // BY WHO RUNS: one that does is stopped first, whatever else it takes
 	}
 	if _, err := PermitReanchor(in, guard); err != nil {
 		nodes, run, it, its := make([]string, len(in.Running)), "runs", "it is", "its"

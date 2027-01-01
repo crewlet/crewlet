@@ -83,9 +83,10 @@ func TestEvaluateLocalJudgesNoOtherRule(t *testing.T) {
 		ApplyLag: time.Hour, ObjectsMissing: 3, ExecutorResumesBlocked: 1,
 		ExecutorResumeBlockedSeat: "swe", ExecutorResumeBlockedNode: "sat-1",
 		ExecutorResumeBlockedKind: "disk_full", ExecutorResumeBlockedFor: time.Hour,
+		ExecutorEndingsStuck: 1, ExecutorEndingStuckFor: time.Hour,
 	}
 	others := []statelog.Kind{statelog.KindApplyLag, statelog.KindObjectsMissing,
-		statelog.KindExecutorResumeBlocked}
+		statelog.KindExecutorResumeBlocked, statelog.KindExecutorEndingWaits}
 	whole := kindsOf(statelog.Evaluate(r))
 	for _, kind := range others {
 		if !slices.Contains(whole, kind) {

@@ -1,5 +1,6 @@
 // Package unseen knows the signs that take no room where a text is shown, and is the one rule for
-// which of them a text needs.
+// which of them a text needs. It knows those that end a line too ([BreaksLine]), which no title and
+// no other line may hold.
 //
 // Such a sign parts a word that a person reads whole, and enough of them carry a message past
 // everybody's eyes to a program or a model that reads the text. Yet many a text needs one: a
@@ -17,6 +18,9 @@
 //   - A line that the engine writes itself, with a name in it that somebody else chose, shows where
 //     one was that hides something ([Exposed]).
 //   - Whoever looks in a text for an address or a secret looks at it without any ([WithoutAny]).
+//   - A text that a person approves, and that a program then runs, has none that hides something, and no
+//     blank but a space, a tab and a line feed ([ConcealsInCode]). The words that they approve it by may
+//     have another, as French has one ahead of many a mark ([Conceals]).
 //
 // Whoever takes a name or a text in and whoever shows one go by this rule, so it has one
 // implementation (ADR-0008): a name that is whole in one place and broken in another would be two
@@ -44,6 +48,11 @@ func Is(c rune) bool {
 	return c >= 0xad && unicode.In(c, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) &&
 		!unicode.Is(unicode.Prepended_Concatenation_Mark, c)
 }
+
+// BreaksLine is whether c is what no line of a text holds: one of the signs that end it, or any other
+// control character. Whoever keeps a title refuses one that holds it, and whoever writes a name into
+// a line of their own has a blank in its place.
+func BreaksLine(c rune) bool { return unicode.In(c, unicode.Cc, unicode.Zl, unicode.Zp) }
 
 // Signs is what a text has of the signs that nobody sees.
 type Signs struct {
@@ -91,6 +100,29 @@ func WithoutAny(text string) string {
 		}
 		return c
 	}, text)
+}
+
+// Conceals is whether text has something that nobody who reads it sees: a sign that takes no room and that
+// nothing needs; any of format, also a joiner that a letter needs and those around a number in Arabic, which
+// are easily overlooked; a control character; or a line break that only Unicode knows. A tab and a line feed
+// are seen.
+func Conceals(text string) bool {
+	return strings.ContainsFunc(text, func(c rune) bool {
+		return c != '\t' && c != '\n' && unicode.In(c, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+	}) || In(text).Needless != ""
+}
+
+// otherBlanks are the signs that Unicode draws as nothing and has in none of its categories of blanks: an
+// empty pattern of Braille, the place of an object, a note without its head, and those that fill a place
+// among hieroglyphs and in Khitan.
+const otherBlanks = "\u2800\ufffc\U0001d159\U00013441\U00013442\U00016fe4"
+
+// ConcealsInCode is [Conceals] for a text that a program runs, where a blank that is no space counts too:
+// it looks like one, and a shell takes it for a letter of the word that it stands in.
+func ConcealsInCode(text string) bool {
+	return Conceals(text) || strings.ContainsFunc(text, func(c rune) bool {
+		return c != ' ' && (unicode.Is(unicode.Zs, c) || strings.ContainsRune(otherBlanks, c))
+	})
 }
 
 // Exposed is [WithoutNeedless] with U+FFFD in the place of each sign that is taken out, so that a

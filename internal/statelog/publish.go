@@ -1855,7 +1855,7 @@ func (p *Publisher) checkIdentity(req Request) error {
 	if errors.Is(err, ErrStoreUnreadable) {
 		return &Unavailable{
 			Reason: ReasonStoreUnreadable,
-			Detail: fmt.Sprintf("this node's database can't say how far its rows have this log, so nothing can be "+
+			Detail: fmt.Sprintf("this node's database can't say what its rows have of this log, so nothing can be "+
 				"decided from them and %s was not published. The reason is in this node's log", req.Subject),
 			OpID:  req.OpID,
 			Cause: err,

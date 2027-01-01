@@ -200,7 +200,7 @@ An **option** is a word, or:
 | `note` | | What it means, at most 160 |
 | `with` | | Further values the answer stands for, by name, such as the hosts of a region |
 
-A **run** sets the vendor up to trust a key of the company's own. The person sees all of it before they run it.
+A **run** sets the vendor up to trust a key of the company's own. The person sees all of it before they run it, so it may hold no character that nobody sees, and no blank but a space, a tab and a line break.
 
 | Key | | What it holds |
 |---|---|---|

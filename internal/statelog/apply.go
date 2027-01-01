@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/keyring"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -1099,6 +1100,16 @@ func (r *Runner) Diverged() bool {
 	return r.diverged != nil
 }
 
+// DivergedSince is [Runner.Diverged] of rows that can't say where they are and had read the log up to stood. A RUNNER BUILT SINCE
+// HOLDS NO VERDICT and takes up none ([Runner.recallDiverged]), so what this node recorded of them answers.
+func (r *Runner) DivergedSince(ctx context.Context, stood coord.StoodIn) (bool, error) {
+	if r.Diverged() {
+		return true, nil
+	}
+	recorded, found, err := readDiverged(ctx, r.node, r.spec.Name)
+	return found && recorded.about(LastReadAt(r.spec.Name, stood)), err
+}
+
 // checkpointCheck is what one comparison of the checkpoint's record with the
 // log concluded.
 type checkpointCheck int
@@ -1173,10 +1184,11 @@ func (r *Runner) verifyCheckpoint(ctx context.Context, ends *LogEnds) (establish
 // adopted only while it is about the checkpoint this runner stands at (same
 // position, same record): those are the rows it was found against. Any other is
 // about a file a reanchor or adoption replaced, and is removed: those alone end
-// a divergence, never a reading of the log.
+// a divergence, never a reading of the log. ROWS THAT CAN'T SAY WHERE THEY ARE
+// tell neither, so beside them it is left as it is.
 func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 	r.mu.Lock()
-	cp, held, stored, rows := r.checkpointLocked(), r.diverged, r.divergedStored, r.rows
+	cp, held, stored, rows, unplaced := r.checkpointLocked(), r.diverged, r.divergedStored, r.rows, r.unplaced != nil
 	r.mu.Unlock()
 	if held != nil {
 		if stored {
@@ -1190,6 +1202,9 @@ func (r *Runner) recallDiverged(ctx context.Context) (*divergedLog, error) {
 			r.divergedStored = true
 		}
 		r.mu.Unlock()
+		return nil, nil
+	}
+	if unplaced {
 		return nil, nil
 	}
 	recorded, found, err := readDiverged(ctx, r.node, r.spec.Name)
@@ -1669,18 +1684,19 @@ func (r *Runner) PassedUnread() {
 func (r *Runner) SnapshotAsked(waits StopCause) {
 	r.shortAsked(waits == StopNoDonor)
 	r.updatePassed(func(p *passedGeneration) {
-		p.waits, p.kept, p.besides, p.unasked, p.coming = waits, "", "", failures{}, time.Time{}
+		p.waits, p.kept, p.besides, p.noRows, p.unasked, p.coming = waits, "", "", false, failures{}, time.Time{}
 	})
 }
 
 // SnapshotKeptOut records that this node adopts no snapshot, since one replaces
 // every row and only an operator can give up kept ([RowsTheLogLost]). unread is the
-// streams that could not be asked, which may have lost more of them.
-func (r *Runner) SnapshotKeptOut(kept []LostRows, unread []string) {
+// streams that could not be asked, which may have lost more of them, and noRows is
+// whether these rows can't be chosen as they are ([KeepsNoRows]).
+func (r *Runner) SnapshotKeptOut(kept []LostRows, unread []string, noRows bool) {
 	r.shortAsked(false)
 	said, besides := LostRowsSaid(kept), UnreadSaid(unread)
 	r.updatePassed(func(p *passedGeneration) {
-		p.waits, p.kept, p.besides, p.unasked, p.coming = StopUndecided, said, besides, failures{}, time.Time{}
+		p.waits, p.kept, p.besides, p.noRows, p.unasked, p.coming = StopUndecided, said, besides, noRows, failures{}, time.Time{}
 	})
 }
 
@@ -1710,7 +1726,7 @@ func (r *Runner) snapshotDue(at time.Time) {
 		}
 		p.unasked = failures{}
 		if p.waits == StopNoDonor || p.waits == StopUndecided {
-			p.waits, p.kept, p.besides = "", "", ""
+			p.waits, p.kept, p.besides, p.noRows = "", "", "", false
 		}
 	})
 }
@@ -2446,10 +2462,11 @@ func (r *Runner) backOff(ctx context.Context, pause time.Duration) time.Duration
 
 // loadCursor reads this domain's checkpoint at boot.
 func (r *Runner) loadCursor(ctx context.Context) error {
+	var unread error
 	err := r.db.Read(ctx, func(tx *sql.Tx) error {
-		p, err := r.placeIn(ctx, tx)
-		if err != nil {
-			return err
+		var p filePlace
+		if p, unread = r.tables.placeIn(ctx, tx); unread != nil {
+			return unread
 		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -2473,10 +2490,8 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		}
 		return nil
 	})
-	if err != nil && ctx.Err() == nil {
-		r.mu.Lock()
-		r.unplacedAgain = r.unplaced != nil
-		r.mu.Unlock()
+	if unread != nil && ctx.Err() == nil && !store.Unanswered(unread) {
+		r.failsToPlace(ctx, unread)
 	}
 	return err
 }

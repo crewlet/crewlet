@@ -261,7 +261,7 @@ func TestTwoAgentsOwnStepsAreNeverOne(t *testing.T) {
 func TestAStepWithNoPageSaysWhereItsLinksAre(t *testing.T) {
 	t.Parallel()
 	form := &wire.Link{Label: "Acme Shop setup", Href: "#/company/integrations/shop?edit=settings"}
-	links := ", with the links “" + wire.PlanLabelOpen + " Acme Shop setup” shows"
+	links := ", with the links \"" + wire.PlanLabelOpen + " Acme Shop setup\" shows"
 	done := ", then press “" + wire.PlanLabelDone + "”"
 	for name, tc := range map[string]struct {
 		step wire.PlanStep
@@ -319,7 +319,7 @@ func TestAModulesSentencesAreFencedWhereverAPlanIsTold(t *testing.T) {
 	if strings.Contains(engines, said) || !strings.Contains(engines, "API key") {
 		t.Errorf("the engine says\n%s", engines)
 	}
-	if next := plan.Next(card, plan.Asked{}); strings.Contains(next, said) || !strings.Contains(next, "The person is on step “Prepare the connection” (Acme Shop): ") {
+	if next := plan.Next(card, plan.Asked{}); strings.Contains(next, said) || !strings.Contains(next, `The person is on step "Prepare the connection" (Acme Shop): `) {
 		t.Errorf("the next step reads %q", next)
 	}
 	for _, authored := range []bool{true, false} {
@@ -510,7 +510,8 @@ func TestAPlanEndsWithWhatTheAppIsUsedFor(t *testing.T) {
 		s.Text != "It can be your company's work tracker or chat. Nothing changes until you choose." {
 		t.Errorf("the question is %+v", s)
 	}
-	for _, want := range []string{s.Title, s.Text, "one question", "PATCH /config", `"shop"`} {
+	for _, want := range []string{"one question is left: " + provenance.InQuotes(s.Title) + ". " + s.Text,
+		"PATCH /config", `"shop"`} {
 		if !strings.Contains(next, want) {
 			t.Errorf("the model is told %q, want %q in it", next, want)
 		}

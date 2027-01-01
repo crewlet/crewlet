@@ -44,7 +44,7 @@ func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec st
 	if len(nodes) == 0 || !domain.ClaimsIdentity() {
 		return out, nil // as [stateLog.evictedOn] has it
 	}
-	standings, err := statelog.NewStandings(ctx, domain, spec, log, s.estate().Reader())
+	standings, err := s.standingsOf(ctx, domain, spec, log)
 	if err != nil {
 		return nil, err
 	}
@@ -98,15 +98,17 @@ func (s *stateLog) lastStandsOn(domain statelog.Domain) statelog.PeerReader {
 	}
 }
 
-// standingIn is where row has its node on domain's log, zero where it names no place there.
+// standingIn is where row has its node on domain's log, zero where it names no place there. OF ONE WHOSE DATABASE CAN'T SAY, where it
+// last stood: its damage is no news since an eviction that names that place.
 func standingIn(row coord.NodePositions, domain statelog.Domain) statelog.PeerStands {
 	at, runs := row.Domains[domain.Name()]
 	if !runs {
 		return statelog.PeerStands{}
 	}
+	at = at.LastPlace()
 	return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
 		Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
-		OpenerStoredAt: at.OpenerStoredAt}
+		OpenerStoredAt: at.OpenerStoredAt, LastRead: at.Unplaced}
 }
 
 // evictedOn reports which of nodes are evicted from one domain's log, by its order alone:
@@ -132,7 +134,7 @@ func (s *stateLog) evictedOn(ctx context.Context, domain statelog.Domain,
 				domain.Name(), err)
 		}
 	}
-	standings, err := statelog.NewStandings(ctx, domain, spec, log, s.estate().Reader())
+	standings, err := s.standingsOf(ctx, domain, spec, log)
 	if err != nil {
 		return nil, err
 	}
@@ -289,8 +291,9 @@ type fleetGeneration struct {
 // asked of such a log alone, says which stream that is ([statsSeen] for a caller that a log without
 // a leader may not hold up): a row at 2 of a deleted log is past nothing on the next one. Evicted
 // nodes' rows and floors are left out too (this file's top comment), and answered in given, which a
-// passed verdict's remedy turns on ([statelog.Runner.RecheckPassed]). A node whose row can't be read
-// counts by what it last said and by the generations it opened on the log ([stateLog.openedBy]). A DAMAGED
+// passed verdict's remedy turns on ([statelog.Runner.RecheckPassed]). A node whose row can't be read, or
+// can't say where its rows are, counts by what it last said and by the generations it opened on the log
+// ([stateLog.openedBy]): one that it hasn't consumed yet is in neither. A DAMAGED
 // FLOOR IS NO ERROR, or no node could start beside one: whoever opened a generation on the log counts instead.
 func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain, register registerRows,
 	floors publishedFloors, log *jetstream.DomainLog, stats statsOf, above uint32) (of fleetGeneration) {
@@ -309,20 +312,27 @@ func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain
 			of.newest = max(of.newest, at.Generation)
 		}
 	}
+	untold := slices.Clone(register.unread) // who may have gone on in a generation that no row says
 	for _, row := range register.read {
 		if at, runs := row.Domains[name]; runs {
+			if row.NodeID != s.nodeID { // whose damaged rows are no peer that went past them
+				if at.Unplaced {
+					untold = append(untold, row.NodeID)
+				}
+				at = at.LastPlace()
+			}
 			stands(row.NodeID, at, byItsRow)
 		}
 	}
 	for _, row := range register.last {
 		if at, runs := row.Domains[name]; runs {
-			stands(row.NodeID, at, byItsLastWord)
+			stands(row.NodeID, at.LastPlace(), byItsLastWord)
 		}
 	}
 	if published {
 		stands(floor.By, floorStands(floor), byRecord)
 	}
-	if len(ahead) == 0 && (len(register.unread) == 0 && !damaged || !domain.ClaimsIdentity()) {
+	if len(ahead) == 0 && (len(untold) == 0 && !damaged || !domain.ClaimsIdentity()) {
 		return of
 	}
 	if log == nil {
@@ -342,7 +352,7 @@ func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain
 		return fleetGeneration{err: err}
 	}
 	standing := statelog.StandingOf(log, verifier)
-	opened, err := s.openedBy(ctx, domain, standing, live, above, register.unread, damaged)
+	opened, err := s.openedBy(ctx, domain, standing, live, above, untold, damaged)
 	if err != nil {
 		return fleetGeneration{err: err}
 	}

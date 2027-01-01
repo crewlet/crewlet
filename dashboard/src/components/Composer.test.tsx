@@ -212,6 +212,8 @@ test("an answer in words sends on Enter, and its hint says the keys", async () =
       comment="c-1"
       asker="Ada Okonkwo"
       askedBy="ada"
+      act={undefined}
+      body=""
       options={[]}
       open
       onOpenChange={() => {}}

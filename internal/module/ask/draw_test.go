@@ -13,7 +13,8 @@ import (
 )
 
 // TestATextToRunIsWrittenWithoutARequest holds what a program is told for it, that it may
-// ask nobody anything meanwhile, and what is no text: a person runs it on sight.
+// ask nobody anything meanwhile, and what is no text: a person runs it on sight, so it holds
+// nothing that a command somebody approves may not ([unseen.ConcealsInCode]).
 func TestATextToRunIsWrittenWithoutARequest(t *testing.T) {
 	b := benchOf(t, []byte(moduletest.Cloud))
 	b.stored = map[string]any{"company.slug": "acme", "company.region": "eu-1", "company.anchor": "acme:42:anchor/ab1"}
@@ -47,6 +48,13 @@ func TestATextToRunIsWrittenWithoutARequest(t *testing.T) {
 		"far too much":      {map[string]any{"text": strings.Repeat("a", maxDrawn+1)}, "is the most"},
 		"what is not seen":  {map[string]any{"text": "echo a\u202e"}, "nobody can see"},
 		"a line that hides": {map[string]any{"text": "rm -rf /\recho hello"}, "nobody can see"},
+
+		"a line break of Unicode's": {map[string]any{"text": "true\u2028rm -rf /"}, "nobody can see"},
+		"a filler":                  {map[string]any{"text": "echo a\u3164"}, "nobody can see"},
+		"a way to draw no sign has": {map[string]any{"text": "echo a\ufe00"}, "nobody can see"},
+		"one of the later ones":     {map[string]any{"text": "echo a\U000e0100"}, "nobody can see"},
+		"a joiner of marks":         {map[string]any{"text": "echo a\u034fb"}, "nobody can see"},
+		"a blank that is no space":  {map[string]any{"text": "echo a\u00a0# ; rm -rf /"}, "no space"},
 	} {
 		if _, err := draw(c.answer); !strings.Contains(failed(t, err).Why, c.want.(string)) {
 			t.Errorf("%s says %v, want %q", name, err, c.want)

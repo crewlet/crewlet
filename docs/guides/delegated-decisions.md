@@ -239,14 +239,25 @@ it cannot judge.
 
 `ask_to_operate {item, ask, host, command, stdin, reason}` puts one exact
 command to a person as a decision on the work item, before the agent calls.
-Crewlet composes it, quoting the server, the command and the standard input's
-SHA-256, and stamps it with its act. **Run it once** is an SSH approval: only
-an administrator or a person `integrations.ssh.approvers` or an `ssh_operate`
-rule's `escalate_to` names may choose it, signed in again within the step-up
-window. In the turn that answer starts, the agent's `ssh_operate` call
-matching the act byte for byte runs once without a second prompt; any
-difference is asked again, and the audit records the command as approved by
-that person through that decision.
+**What is approved is what is shown.** Crewlet composes the question, quoting
+the server, the command and its standard input whole, stamps it with its act
+and never rewrites it. A standard input that could not be read there whole,
+one past 4 KiB or with a character that nobody sees or a blank that is no
+space, isn't asked there: the agent is sent to `ssh_operate`.
+
+The dashboard draws both exactly: a number for each line, so one that wraps
+isn't taken for two; a mark for each blank and each tab; a line under what
+isn't ASCII, where many a letter looks like another; and a run of empty lines
+in one row that says how many.
+
+**Run it once** is an SSH approval: only an administrator or a person
+`integrations.ssh.approvers` or an `ssh_operate` rule's `escalate_to` names may
+choose it, signed in again within the step-up window. The dashboard sends it
+from under the whole question, which **Review and accept** opens where a list
+or a thread shows less. In the turn that answer starts, the agent's
+`ssh_operate` call matching the act byte for byte runs once without a second
+prompt; any difference is asked again, and the audit records the command as
+approved by that person through that decision.
 
 ## Checks a rule requires
 

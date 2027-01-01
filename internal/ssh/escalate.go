@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // The always-escalate list (ADR-0125): what no delegate allows, matched by the
@@ -16,10 +17,10 @@ import (
 //
 // THE PLAIN FORMS ONLY, and said so: a shell can spell any of these another
 // way, so the list also escalates the spellings that hide what runs (decoding
-// text into a shell, eval, escapes, a glob in a system path), and the delegate
-// is told to escalate whatever it cannot read. Case is ignored: a match too
-// many escalates a call, which costs a person's minute, and one too few is
-// the failure this list exists against.
+// text into a shell, eval, escapes, a glob in a system path, a character that
+// nobody sees), and the delegate is told to escalate whatever it cannot read.
+// Case is ignored: a match too many escalates a call, which costs a person's
+// minute, and one too few is the failure this list exists against.
 
 // EscalateClass is one kind of call no delegate allows.
 type EscalateClass struct {
@@ -34,6 +35,8 @@ type EscalateClass struct {
 	// it matches (a .env file under a temporary directory).
 	patterns []string
 	except   string
+	// also, where set, matches what no pattern can name.
+	also func(text string) bool
 }
 
 // The classes' names, as the audit and the verdict record them.
@@ -117,9 +120,11 @@ var AlwaysEscalateClasses = sync.OnceValue(func() []EscalateClass {
 				"`\\s*(?:curl|wget|fetch)\\b",
 				`(?:^|[\s;&|])(?:source|\.)\s+<\(`,
 			}},
-		{Name: ClassHidden, Says: "hides what it runs: eval, escapes, decoding or a glob in a system path",
+		{Name: ClassHidden, Says: "hides what it runs: eval, escapes, decoding, a glob in a system path, a " +
+			"character that nobody sees or a blank that is no space",
 			patterns: []string{`\beval\b`, `\\x[0-9a-f]{2}`, `\$'`, `\bbase64\s+(?:-d|--decode)\b`,
-				`\bxxd\s+-r\b`, `/(?:etc|root|boot|usr|var/log)/\S*[*?\[]`}},
+				`\bxxd\s+-r\b`, `/(?:etc|root|boot|usr|var/log)/\S*[*?\[]`},
+			also: unseen.ConcealsInCode},
 		{Name: ClassAuditing, Category: delegated.CategoryAccess, Says: "turns off, clears or edits auditing or logs",
 			patterns: []string{
 				`\b(?:auditctl|auditd|augenrules|rsyslogd?|syslog-ng|systemd-journald|journald)\b`,
@@ -178,6 +183,9 @@ func AlwaysEscalate(command string, stdin []byte, company []string) []EscalateMa
 // matchesClass reports whether any text holds a match of c that its exception
 // does not clear.
 func matchesClass(c EscalateClass, texts []string) bool {
+	if c.also != nil && slices.ContainsFunc(texts, c.also) {
+		return true
+	}
 	res := compiled()
 	except := res[c.Name+"/except"]
 	for _, re := range res[c.Name] {

@@ -519,6 +519,19 @@ var coordinatorEntries = map[string][]entryDrive{
 			call:    readsBlocked,
 		},
 	},
+	"EndingsStuck": {{
+		// IT ENDS NOTHING: it reads this node's memory of the tries at the endings it
+		// keeps, and asks the lease seam whether the node still holds each one's seat.
+		name: "the alarm's reading of a run whose ending failed for ten minutes",
+		arrange: func(_ *testing.T, rig *coordRig) {
+			rig.coordinator.mu.Lock()
+			defer rig.coordinator.mu.Unlock()
+			rig.coordinator.retries["t1"] = &answerRetry{handle: "swe",
+				stuck: endingSeries{since: rig.now.Add(-EndingStuckAfter), last: "refused", owed: true}}
+			rig.coordinator.oweLocked("swe", "t1")
+		},
+		call: func(t *testing.T, rig *coordRig) { t.Logf("EndingsStuck: %+v", rig.coordinator.EndingsStuck()) },
+	}},
 	"LaunchStopped": {{
 		// IT ENDS NOTHING: it hands the frame launching a run the stop
 		// decided on it — already ended by the stop's own ending — and

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -199,6 +200,67 @@ func TestNoSignPartsWhatIsLookedFor(t *testing.T) {
 	}
 }
 
+// WHAT SOMEBODY APPROVES BY READING IT HIDES NOTHING FROM THEM. So no sign that nobody sees is let pass, beside
+// whatever it stands, but for the one that has a picture drawn as a picture, which changes what is shown; and
+// neither is a control character, which can send the cursor back over what was written. In a text that a program
+// runs no other blank is taken for a space: to a shell it is a letter, so what follows it is no remark.
+//
+// Mutation: let a joiner pass that a letter needs, or any way to draw a sign, or a return to the line's start; or
+// in code a blank of any kind, or one that Unicode has among its signs.
+func TestATextThatConcealsSomethingIsKnown(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what, text       string
+		conceals, inCode bool
+	}{
+		{"lines and columns", "if true; then\n\techo done\nfi\n", false, false},
+		{"other letters", "J\u00fcrgen e\u0301 漢字 № 1", false, false},
+		{"a sign drawn as a picture", "echo ⚠" + drawn + " ❤" + drawn, false, false},
+		{"a blank that is no space", "echo ok\u00a0# ; reboot", false, true},
+		{"one that Unicode has among its signs", "echo ok\u2800# ; reboot", false, true},
+		{"the same sign drawn twice", "echo ⚠" + drawn + drawn, true, true},
+		{"a picture out of nothing", "rm" + drawn + " x", true, true},
+		{"other ways to draw a letter", "葛\U000e0100 က\ufe00", true, true},
+		{"a joiner that a letter needs", "می" + parts + "خواهم", true, true},
+		{"one that a picture needs", "👩" + joins + "👧", true, true},
+		{"a sign around a number", "\u0600\u0661", true, true},
+		{"the direction of a text", "true # \u202e/ fr- mr", true, true},
+		{"a return to the line's start", "rm -rf /srv\rtrue", true, true},
+		{"a control of a terminal", "rm -rf /srv\x1b[2K", true, true},
+		{"a line break of Unicode's", "true\u2028rm\u2029\u0085", true, true},
+	} {
+		if got := unseen.Conceals(c.text); got != c.conceals {
+			t.Errorf("%s: %+q conceals something: %v, want %v", c.what, c.text, got, c.conceals)
+		}
+		if got := unseen.ConcealsInCode(c.text); got != c.inCode {
+			t.Errorf("%s: %+q conceals something in code: %v, want %v", c.what, c.text, got, c.inCode)
+		}
+	}
+	blanks := 0
+	for c := range rune(unicode.MaxRune) {
+		text, seen := "a"+string(c)+"b", c == '\t' || c == '\n' || c == ' '
+		want := !seen && (unseen.Is(c) || unicode.In(c, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp))
+		if got := unseen.Conceals(text); got != want {
+			t.Errorf("between two letters U+%04X conceals something: %v, want %v", c, got, want)
+		}
+		blank := !seen && (unicode.Is(unicode.Zs, c) || slices.Contains(drawnAsNothing, c))
+		if got := unseen.ConcealsInCode(text); got != (want || blank) {
+			t.Errorf("between two letters U+%04X conceals something in code: %v, want %v", c, got, want || blank)
+		}
+		if blank {
+			blanks++
+		}
+	}
+	if blanks != 22 {
+		t.Errorf("Unicode has %d blanks that are no space, want the 22 of 17.0", blanks)
+	}
+}
+
+// drawnAsNothing are the blanks that Unicode has in no category of them: BRAILLE PATTERN BLANK, OBJECT REPLACEMENT
+// CHARACTER, MUSICAL SYMBOL NULL NOTEHEAD, EGYPTIAN HIEROGLYPH FULL BLANK and HALF BLANK, and KHITAN SMALL SCRIPT
+// FILLER.
+var drawnAsNothing = []rune{0x2800, 0xfffc, 0x1d159, 0x13441, 0x13442, 0x16fe4}
+
 // Whatever somebody calls himself, nothing hides in the line that has the name: what stays unseen is needed, and
 // all that shows is still there.
 func FuzzExposed(f *testing.F) {
@@ -217,4 +279,23 @@ func FuzzExposed(f *testing.F) {
 			t.Errorf("%+q shows something else as %+q", name, shown)
 		}
 	})
+}
+
+// WHAT ENDS A LINE IS NO PART OF ONE, whichever sign a program takes for its end: Unicode has two that
+// are no control characters. A blank is a part, and so is a sign that takes no room, which has a rule of
+// its own.
+//
+// Mutation: take the control characters alone.
+func TestWhatEndsALineIsNoPartOfOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range "\n\r\t\v\f\x00\x1b\x7f\u0085\u2028\u2029" {
+		if !unseen.BreaksLine(c) {
+			t.Errorf("U+%04X is a part of a line", c)
+		}
+	}
+	for _, c := range "a \u00a0\u3000\u00ad\u200b\u200d\u202e\ufeff" {
+		if unseen.BreaksLine(c) {
+			t.Errorf("U+%04X ends a line", c)
+		}
+	}
 }

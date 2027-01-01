@@ -295,6 +295,49 @@ func TestARefusalOverAPeersRowOutlivesARestartBesideItUnreadable(t *testing.T) {
 	})
 }
 
+// THE DAMAGE OF THE PEER THAT A REFUSAL RESTS ON DECIDES NOTHING: its row names no place from then on, and what its node had read stays
+// read. So it does over a restart, beside that row, and beside it unreadable. It says nobody should re-anchor there.
+//
+// Mutations: judge the peer, or the last word of a row that can't be read, by the zeros that such a row has for a place; keep them as one.
+func TestADamagedPeerTakesNoRefusalBack(t *testing.T) {
+	t.Parallel()
+	eachRefusal(t, func(t *testing.T, p *besidePeer) {
+		p.says("node-x", true)
+		p.beats()
+		p.refuses("beside the row", true)
+		at := p.level
+		p.refusal.ahead(&at)
+		if err := p.back.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): {Unplaced: true, LogDiverged: at.LogDiverged,
+				Stood: coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq,
+					StoredAt: at.CheckpointStoredAt}}}}); err != nil {
+			t.Fatal(err)
+		}
+		holds := func(when string) {
+			t.Helper()
+			words := p.refuses(when, true)
+			if errors.Is(p.refusal.is, statelog.ErrLogTruncated) && (!strings.Contains(words, "can't say where its rows are") ||
+				!strings.Contains(words, "never on that peer")) {
+				t.Errorf("%s the refusal says %q, want what is wrong with node-x, and that nobody re-anchors there", when, words)
+			}
+			p.keeps(when, "node-x")
+		}
+		p.beats()
+		holds("once node-x can't say where its rows are,")
+		p.starts()
+		holds("started again beside that row,")
+		unreadRow(t, p.back, "node-x", true)
+		p.beats()
+		holds("with that row unreadable too,")
+		p.starts()
+		holds("started again beside it,")
+		p.says("node-x", false)
+		p.beats()
+		p.refuses("once node-x has its rows again", false)
+		p.keeps("once node-x has its rows again")
+	})
+}
+
 // A REFUSAL NAMES NO INSTANT AT WHICH THE ROW DIDN'T SAY SO, and over a restart it names the newest the node read, if it ran as the
 // row went bad. A beat that finds the row saying the same writes nothing.
 //

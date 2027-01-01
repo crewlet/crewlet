@@ -43,7 +43,14 @@ import { DataGrid } from "~/app/frame/DataGrid.tsx";
 
 import { QueryState } from "~/components/common.tsx";
 import { AwayTag } from "./AwayTag.tsx";
-import { Checks, DomainRefusals, DomainSize, FloorFact, TrimStatus } from "./Retention.tsx";
+import {
+  Checks,
+  DomainRefusals,
+  DomainSize,
+  FloorFact,
+  TrimStatus,
+  UNPLACED,
+} from "./Retention.tsx";
 import { useRetentionReport } from "./retentionReport.ts";
 import type { RetentionGenerationState } from "~/contract/retention.ts";
 import type { RetentionNode } from "~/protocol/index.ts";
@@ -63,12 +70,16 @@ interface Position {
   log_diverged?: boolean;
   /** Its row can't be read: it has a position, and nobody can tell which. */
   row_unreadable?: boolean;
+  /** The node itself can't say how far its rows have this log. */
+  unplaced?: boolean;
 }
 
 const noPositionHere = (p: Position): string =>
   p.row_unreadable
     ? "This node’s row can’t be read, so where it stands is unknown"
-    : "This node has published no position for this log";
+    : p.unplaced
+      ? UNPLACED
+      : "This node has published no position for this log";
 
 export function DomainScreen({ name }: { name: string }) {
   const { data, loading, error, refusal } = useRetentionReport(name !== "");
@@ -105,10 +116,11 @@ export function DomainScreen({ name }: { name: string }) {
         counted: node.counted,
         live: node.live,
         away: node.away,
-        seq: at.seq,
-        applied_through: at.applied_through,
+        seq: at.seq ?? -1,
+        applied_through: at.applied_through ?? -1,
         lag: at.lag,
-        generation: at.generation,
+        generation: at.generation ?? 0,
+        unplaced: at.seq === null,
         generation_state: at.generation_state,
         log_diverged: at.log_diverged,
       });

@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // WHAT THE MODEL FOUND REACHES THE PAGE (ADR-0166). A finding the model
@@ -95,7 +95,7 @@ func (w Wording) Problem(s string, limit int) string {
 		return "holds a link"
 	case strings.ContainsAny(s, "<>`[]"):
 		return "holds markup (<, >, `, [ or ])"
-	case strings.ContainsFunc(s, breaksLine):
+	case strings.ContainsFunc(s, unseen.BreaksLine):
 		return "holds a line break or a control character"
 	}
 	if at := w.leadsTo(s); at != "" {
@@ -103,9 +103,6 @@ func (w Wording) Problem(s string, limit int) string {
 	}
 	return ""
 }
-
-// breaksLine reports whether r ends a line, or is a control character.
-func breaksLine(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }
 
 // Precheck is every way sub breaks the wording rule, each in words a model
 // rewrites it by ("title is longer than 120 characters"): what the deep run is
@@ -167,7 +164,7 @@ func unitsSaid() string {
 func (w Wording) Said(s string, limit int) string {
 	mapped := strings.Map(func(r rune) rune {
 		switch {
-		case breaksLine(r):
+		case unseen.BreaksLine(r):
 			return ' '
 		case strings.ContainsRune("<>`[]", r):
 			return -1

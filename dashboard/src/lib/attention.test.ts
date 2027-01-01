@@ -788,7 +788,7 @@ describe("a stopped seat's row", () => {
   // A PAUSE WAITS ON A PERSON: every condition said "Clears on its own" under
   // a "Go to it" button, a pause an admin must lift included.
   test("says a person lifts a pause or a missing placement, and names its button", () => {
-    const seat = (id: string, stopped_reason: "paused" | "unplaced") => ({
+    const seat = (id: string, stopped_reason: "paused" | "unplaced" | "ending") => ({
       id,
       agent_id: id,
       role: id,
@@ -796,13 +796,22 @@ describe("a stopped seat's row", () => {
       activity: "stopped" as const,
       stopped_reason,
     });
-    const items = attentionQueue(input({ agents: [seat("p", "paused"), seat("u", "unplaced")] }));
+    const items = attentionQueue(
+      input({ agents: [seat("p", "paused"), seat("u", "unplaced"), seat("e", "ending")] }),
+    );
     const paused = items.find((i) => i.id === "seat-state-p");
     const unplaced = items.find((i) => i.id === "seat-state-u");
     expect(paused?.clears).toBe("Clears once someone resumes the seat.");
     expect(paused?.action).toBe("Open the seat to resume it");
     expect(unplaced?.clears).toBe("Clears once an admin places the seat on a node.");
-    for (const item of [paused, unplaced]) expect(item?.clears).not.toMatch(/on its own/);
+    const ending = items.find((i) => i.id === "seat-state-e");
+    expect(ending?.detail).toBe(
+      "The seat cannot take work: its last run can't be closed yet, so its messages wait.",
+    );
+    expect(ending?.clears).toBe(
+      "Clears once the engine can close the run. Its alarm says why it can't.",
+    );
+    for (const item of [paused, unplaced, ending]) expect(item?.clears).not.toMatch(/on its own/);
   });
 
   // EACH ROW IS ITS SEAT'S, BY AGENT ID: two seats sharing a name that both

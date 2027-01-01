@@ -199,7 +199,7 @@ func TestThePlanTheModelReadsCarriesEachVerify(t *testing.T) {
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
 		{ID: "make-key", Title: "Generate a key at Acme Cloud", Where: "Acme Cloud",
 			Kind: wire.PlanOutside, State: wire.PlanNext, Verify: "The row no longer reads Refused."}}}
-	if said := plan.Said(card, provenance.NewBoundary()); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
+	if said := plan.Said(card, provenance.NewBoundary()); !strings.Contains(said, `verified when: "The row no longer reads Refused."`) {
 		t.Errorf("the plan reads %q, want the step's recorded verify", said)
 	}
 }

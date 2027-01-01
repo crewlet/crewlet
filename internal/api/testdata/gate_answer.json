@@ -1272,10 +1272,31 @@
         "floor_generation": 1,
         "generation": 1,
         "hint": "Start node-4 if it isn't running: it catches up on its own, replaying what the log still holds and adopting a peer's snapshot where it doesn't (the retention report's snapshots say whether any peer can donate one). Readmit it once it has applied every record up to the one just before the higher of the floor and the first surviving sequence this refusal names: its position on that log in the retention report at that bound minus one or above, at the log's current generation.",
-        "message": "That node is too far behind to be counted again yet, so nothing was written. The detail gives the positions.",
+        "message": "That node can't be counted again yet, so nothing was written. The detail says why.",
         "node": "node-4",
         "op_id": "01a0c450-6c00-7f2e-8314-ccf84cf44c32.readmit-node-4",
         "position": 1200,
+        "published": true
+      }
+    },
+    "readmission_refused_unplaced": {
+      "status": 409,
+      "body": {
+        "actions": [
+          "wait"
+        ],
+        "detail": "node-4 may not be readmitted: it can't say itself (reported 2026-09-21T12:00:00Z) how far its rows have the tracker log, as its database is damaged there.",
+        "domain": "tracker",
+        "error": "readmission_refused",
+        "first_seq": 8800,
+        "floor": 9000,
+        "floor_generation": 1,
+        "generation": null,
+        "hint": "Start node-4 if it isn't running: it takes another data node's snapshot by itself, evicted or not, and can be readmitted after that. Where its line `statelog_adoption_undecided` says that it takes none, decide there what that asks. Where `statelog_join_unable` says that it can't, fix what that names. Or stop node-4, move its replicated database and the `-wal` file beside it aside, keep both, and start it, which gives up the usage days that only its rows hold. If the log lacks records that those rows held, the node asks about them once after that start: `crewlet retention reanchor` there says what is gone, and with `-discard` it goes on without them.",
+        "message": "That node can't be counted again yet, so nothing was written. The detail says why.",
+        "node": "node-4",
+        "op_id": "01a0c450-6c00-7249-a433-79983eeeeb36.readmit-node-4",
+        "position": null,
         "published": true
       }
     },

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // A CHANGE'S CLOSED SETS: the values code_changes holds (replicated migrations
@@ -443,8 +444,8 @@ func DeliveredTitle(subject, branch, head string) string {
 }
 
 // AsTitle is s made a change's title, or "" where it cannot be one: valid
-// UTF-8 (a subject in another encoding is none), one line, every run of
-// spaces and control characters one space, and past [MaxChangeTitleBytes] cut
+// UTF-8 (a subject in another encoding is none), one line, every run of spaces
+// and of what breaks a line one space, and past [MaxChangeTitleBytes] cut
 // on a rune boundary with a marker, since an unwritten title previews a
 // subject its commit keeps whole. Exported for revert_change's "Revert
 // <repo>!<n>" (internal/gitlet/host), whose repository name has no bound
@@ -454,7 +455,7 @@ func AsTitle(s string) string {
 		return ""
 	}
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unseen.BreaksLine(r) {
 			return ' '
 		}
 		return r
@@ -462,8 +463,8 @@ func AsTitle(s string) string {
 	return textcut.Within(strings.Join(strings.Fields(s), " "), MaxChangeTitleBytes)
 }
 
-// TitleProblem is why s is no change's title, or "": one line, not empty, at
-// most [MaxChangeTitleBytes] of valid UTF-8 with no control character.
+// TitleProblem is why s is no change's title, or "": one line
+// ([unseen.BreaksLine]), not empty, at most [MaxChangeTitleBytes] of valid UTF-8.
 // Exported for internal/agent/builtin, which holds an executor's ask to open a
 // change to it before a box costs anything.
 func TitleProblem(s string) string {
@@ -474,8 +475,8 @@ func TitleProblem(s string) string {
 		return fmt.Sprintf("%d bytes, past the %d a title holds (MaxChangeTitleBytes)", len(s), MaxChangeTitleBytes)
 	case !utf8.ValidString(s):
 		return "not valid UTF-8"
-	case strings.ContainsFunc(s, unicode.IsControl):
-		return "holds a control character: a title is one line"
+	case strings.ContainsFunc(s, unseen.BreaksLine):
+		return "holds a line break or a control character: a title is one line"
 	}
 	return ""
 }

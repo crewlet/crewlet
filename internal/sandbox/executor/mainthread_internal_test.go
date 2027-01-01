@@ -24,6 +24,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/crewlet/crewlet/internal/alloctest"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -211,7 +212,7 @@ func scratchGrown(tb testing.TB, line string, typeText int) int {
 	var r *threadReader
 	made := ^uint64(0)
 	for range 3 {
-		_, bytes := ownAllocations(func() { r = newThreadReader(src, threadPlainMax) })
+		_, bytes := alloctest.Of(func() { r = newThreadReader(src, threadPlainMax) })
 		made = min(made, bytes)
 	}
 	if _, err := r.Next(context.Background()); err != nil {

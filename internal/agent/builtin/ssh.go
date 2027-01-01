@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
@@ -25,6 +24,7 @@ import (
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
+	"github.com/crewlet/crewlet/internal/unseen"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -58,9 +58,6 @@ const (
 	sshStdinMaxBytes = 128 << 10
 	// sshReasonMaxRunes is an operate call's reason.
 	sshReasonMaxRunes = 500
-	// sshStdinPreviewBytes is how much of the stdin a work item's question shows
-	// ([askToOperate]).
-	sshStdinPreviewBytes = 2 << 10
 )
 
 // SSHServers is the engine's SSH as the SSH tools use it, declared by its
@@ -160,9 +157,13 @@ func sshArgsOf(tool string, args map[string]any, operate bool) (sshArgs, *tools.
 		return refuse("`host` is the id of one of this agent's servers.")
 	case a.command == "" || len(a.command) > sshCommandMaxBytes:
 		return refuse(fmt.Sprintf("`command` is 1 to %d bytes.", sshCommandMaxBytes))
-	case !utf8.ValidString(a.command) || hasControl(a.command, operate):
-		return refuse("`command` is UTF-8 text with no control characters" +
-			map[bool]string{true: " other than tabs and line breaks.", false: " (one line)."}[operate])
+	case !utf8.ValidString(a.command) || unseen.ConcealsInCode(a.command) ||
+		!operate && strings.Contains(a.command, "\n"):
+		kind, fine := "UTF-8 text", "a tab and a line break are fine"
+		if !operate {
+			kind, fine = "one line of UTF-8 text", "a tab is fine"
+		}
+		return refuse("`command` is " + kind + " without " + unseenInCode + " (" + fine + ").")
 	}
 	if !operate {
 		return a, nil
@@ -178,26 +179,29 @@ func sshArgsOf(tool string, args map[string]any, operate bool) (sshArgs, *tools.
 		a.stdin = []byte(text)
 	}
 	a.reason = strings.TrimSpace(argString(args, "reason"))
-	if n := utf8.RuneCountInString(a.reason); n == 0 || n > sshReasonMaxRunes || hasControl(a.reason, false) {
-		return refuse(fmt.Sprintf("`reason` is 1 to %d characters on one line: why the command is "+
-			"needed, which the approver reads.", sshReasonMaxRunes))
+	if must := wordsMustBe(a.reason, sshReasonMaxRunes, false); must != "" {
+		return refuse("`reason` is " + must + ": why the command is needed, which the approver reads.")
 	}
 	return a, nil
 }
 
-// hasControl reports whether s holds a control character, tabs aside, and
-// line breaks aside where lines allows them: what could hide part of a
-// command from the person reading it.
-func hasControl(s string, lines bool) bool {
-	return strings.ContainsFunc(s, func(r rune) bool {
-		switch {
-		case r == '\t', lines && r == '\n':
-			return false
-		}
-		// FORMAT CHARACTERS TOO: a zero-width space, a joiner or a tag shows
-		// nothing, so the text read is not the text run.
-		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Cf, r)
-	})
+// How a refusal names what nobody sees: in words ([unseen.Conceals]) and in a text that runs
+// ([unseen.ConcealsInCode]).
+const (
+	unseenInWords = "a character that nobody sees, such as a zero-width one, a carriage return or another control character"
+	unseenInCode  = "a character that nobody sees, such as a zero-width one, a blank that is no space, a carriage return " +
+		"or another control character"
+)
+
+// wordsMustBe is what an agent's words for an approver must be, "" where text is that: 1 to most characters, none
+// that nobody sees, and on one line unless lines allows more. ONE RULE AND ONE SENTENCE for every reason, every
+// finding and a deploy's way back, so that a refusal says all that it asks.
+func wordsMustBe(text string, most int, lines bool) string {
+	n := utf8.RuneCountInString(text)
+	if n > 0 && n <= most && !unseen.Conceals(text) && (lines || !strings.Contains(text, "\n")) {
+		return ""
+	}
+	return fmt.Sprintf("1 to %d characters%s without %s", most, map[bool]string{false: " on one line"}[lines], unseenInWords)
 }
 
 // reachedHost is the host a's call names as handle reaches it at level, or

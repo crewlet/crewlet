@@ -167,6 +167,15 @@ func (rows reanchorRows) missed() missedRecords {
 	return rows[0].missed
 }
 
+// withoutMissed is rows that say nothing of what they went on without: what they drop for another reason.
+func (rows reanchorRows) withoutMissed() reanchorRows {
+	rows = slices.Clone(rows)
+	for i := range rows {
+		rows[i].missed, rows[i].lacking = nil, nil
+	}
+	return rows
+}
+
 // without is what rows that stand after these went on without, and those that r re-anchored did not: what a trim had
 // taken, and what a restored log's reanchor of theirs made void, unless r's rows went through that one too. What r's
 // may have held stays in. OR BOTH READ THE TAIL THAT THE RESTORE TOOK, and lacked the same: what landed instead of it
@@ -302,10 +311,7 @@ func (in ReanchorInputs) relost(missed missedRecords) *GoneRecords {
 func regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader, in ReanchorInputs,
 	own reanchorRows, said missedRecords) (RegainedRecords, error) {
 
-	out, dropped := RegainedRecords{}, slices.Clone(own)
-	for i := range dropped {
-		dropped[i].missed, dropped[i].lacking = nil, nil
-	}
+	out, dropped := RegainedRecords{}, own.withoutMissed()
 	for _, g := range own.missed() {
 		last, after := min(g.To, in.LastSeq), max(g.From, in.FirstSeq, 1)-1
 		if last <= after {

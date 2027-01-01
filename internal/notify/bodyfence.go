@@ -81,17 +81,19 @@ func actorWrote(sender string, meta map[string]string) bool {
 // Happening is a parser's statement ([Inbound.Happened]) of an event that is more
 // than words somebody wrote, nil where did is "": did is the engine's sentence,
 // with NOTHING ANYBODY ELSE CHOSE in it, and facts what it names, the ones to
-// keep first: a blank one is left out, one past [types.MaxFactRunes] is cut at
-// "…", and what [types.MaxFactsRunes] has no room for is counted.
+// keep first: a blank one is left out ([types.NotificationFact.Blank]), one past
+// [types.MaxFactRunes] is cut at "…", and what [types.MaxFactsRunes] has no room
+// for is counted.
 func Happening(did string, facts ...types.NotificationFact) *types.NotificationEvent {
 	if did == "" {
 		return nil
 	}
 	said, room := &types.NotificationEvent{Did: did}, types.MaxFactsRunes
 	for _, f := range facts {
-		if f.Value = strings.TrimSpace(f.Value); f.Value == "" {
+		if f.Blank() {
 			continue
 		}
+		f.Value = strings.TrimSpace(f.Value)
 		if runes := []rune(f.Value); len(runes) > types.MaxFactRunes {
 			f.Value = string(runes[:types.MaxFactRunes-1]) + "…"
 		}

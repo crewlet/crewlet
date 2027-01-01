@@ -192,12 +192,12 @@ func (p *Publisher) outlived(ctx context.Context, req Request, gates foldedGates
 		}
 		row, err := p.peers(ctx, gate.node)
 		if errors.Is(err, coord.ErrPositionsUnreadable) {
-			return nil // It shows nothing against the eviction ([unchanged]).
+			return nil // It shows nothing against the eviction ([standingRecord.unchanged]).
 		}
 		if err != nil {
 			return fmt.Errorf("statelog: read where %s stands on %s: %w", gate.node, p.stream, err)
 		}
-		if gate.names.Same(row) {
+		if gate.unchanged(row) {
 			return nil
 		}
 	}

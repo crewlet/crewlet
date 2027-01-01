@@ -18,8 +18,8 @@ import (
 // `mcp_status.<node>.<server>`, `model_status.<node>.<entry>`,
 // `machine_status.<node>`, `box_pods_status.<node>`,
 // `error_status.<node>`, `alarm_status.<node>`, `mail_status.<node>`,
-// `files_status.<node>` and `clock_status.<node>`, each class declared at [coord.MaxNodeStatusRowBytes] and read at
-// the term ([nodeStatusHolding]). A node writes only under its own name, and the node is
+// `files_status.<node>`, `clock_status.<node>` and `ending_status.<node>`, each class declared at
+// [coord.MaxNodeStatusRowBytes] and read at the term ([nodeStatusHolding]). A node writes only under its own name, and the node is
 // stamped from the key. The bucket's age, the apply status's, removes a dead node's rows
 // (coord's nodestatusrecord.go).
 

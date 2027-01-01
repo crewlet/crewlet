@@ -424,7 +424,7 @@ func (c *Coordinator) readStopped(ctx context.Context, run PendingRun, rowRead b
 			}
 			log.InfoContext(ctx, "sandbox_stop_read_waits", append(attrs, "error", err.Error(), "detail", detail)...)
 			return Result{}, false, stopUnread{}, fmt.Errorf("sandbox: reading what stopped run %s had spent: %w",
-				run.TurnID, err)
+				run.TurnID, hostGraceWait{err})
 		}
 		// NOTHING READ, the host given up: said once the stop's record of
 		// that lands ([Coordinator.collectStopped]), with what gave it up.

@@ -84,6 +84,7 @@ auth)
 serve)
   printf '%s|%s' "${OPENCODE_PASSWORD:-}" "${OPENCODE_SERVER_PASSWORD:-}" > "$d/serve-env"
   printf '%s' "${OPENCODE_CONFIG_CONTENT-}" > "$d/serve-config"
+  printf '%s|%s' "${npm_config_fetch_retries-}" "${npm_config_fetch_timeout-}" > "$d/serve-npm"
   if [ -n "${FAKE_VALUES:-}" ]; then
     cat "$FAKE_VALUES/v1" > "$d/served-value" 2> /dev/null
     if [ -e "$FAKE_VALUES-fresh" ]; then echo yes; else echo no; fi > "$d/served-beside-other"
@@ -121,6 +122,7 @@ api)
     printf '%s\n' "$docs" ;;
   mcp.list)
     n=$(cat "$d/polls" 2> /dev/null || echo 0); n=$((n+1)); echo "$n" > "$d/polls"
+    if [ "$n" = 1 ] && [ -n "${FAKE_MCP_FIRST:-}" ]; then printf '%s\n' "$FAKE_MCP_FIRST"; exit 0; fi
     if [ -n "${FAKE_MCP_LIST:-}" ]; then printf '%s\n' "$FAKE_MCP_LIST"; exit 0; fi
     case "$n" in
     1) echo '{"data":[]}' ;;
@@ -1297,6 +1299,86 @@ func TestAnOpenCodeRunWhoseBridgeEtcReplacesIsRefusedBeforeItsBrief(t *testing.T
 	})
 }
 
+// AN OPENCODE RUN WHOSE OWN SERVER DID NOT CONNECT ENDS BEFORE ITS BRIEF, in OpenCode's
+// words, as far as they fit one sentence: without the engine's own server it has none of
+// its seat's tools, and would work only to be failed as it is collected. Only on what
+// OpenCode says of that server: a run whose server connects starts, as does one beside a
+// seat's server that failed, and one of an answer that never names it or has another shape.
+//
+// Mutations, each red: start the run all the same; end it only where the server failed, or
+// with its first pending answer; hold a seat's server to it; say OpenCode's words whole.
+func TestAnOpenCodeRunWhoseOwnServerDidNotConnectEndsBeforeItsBrief(t *testing.T) {
+	t.Parallel()
+	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", Command: "false", AlwaysLoaded: true},
+		"github": {Name: "github", Command: "false"}}
+	listed := func(crewlet string) string {
+		return `{"data":[{"name":"github","status":{"status":"failed","error":"no such program"}},{"name":"crewlet",` + crewlet + `}]}`
+	}
+	beside := func(crewlet string) string { // the other still connecting
+		return `{"data":[{"name":"github","status":{"status":"pending"}},{"name":"crewlet","status":{"status":"` + crewlet + `"}}]}`
+	}
+	const ended = "crewlet: OpenCode did not connect Crewlet's own MCP server crewlet, without which the run has none of its " +
+		"seat's tools, so it was ended before its brief: "
+	for name, c := range map[string]struct{ first, list, why string }{
+		"refused":                 {list: listed(`"status":{"status":"failed","error":"Connection \"closed\": {}"}`), why: `Connection \"closed\": {}`},
+		"asking for a sign-in":    {list: listed(`"status":{"status":"needs_auth","error":"401"}`), why: "401"},
+		"switched off":            {list: listed(`"status":{"status":"disabled"}`), why: "OpenCode has it as disabled"},
+		"still connecting":        {list: listed(`"status":{"status":"pending"}`), why: "still connecting after 2s"},
+		"refused at length":       {list: listed(`"status":{"status":"failed","error":"` + strings.Repeat("a page ", 900) + `"}`), why: "a page a page"},
+		"connected":               {list: listed(`"status":{"status":"connected"}`)},
+		"never named":             {list: `{"data":[{"name":"github","status":{"status":"failed","error":"no such program"}}]}`},
+		"of a shape nobody knows": {list: listed(`"state":"failed"`)},
+		"beside one that connected": {
+			list: `{"data":[{"name":"github","status":{"status":"connected"}},{"name":"crewlet","status":{"status":"connected"}}]}`},
+		"connected after a while, beside one that never does": {first: beside("pending"), list: beside("connected")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				run := runScript(t, scriptOpts{shell: sh, req: sandbox.RunRequest{MCPServers: servers},
+					env:   []string{"FAKE_MCP_FIRST=" + c.first, "FAKE_MCP_LIST=" + c.list},
+					times: &executor.OpenCodeTimes{MCP: 2 * time.Second, Sync: time.Hour}})
+				if c.why == "" {
+					if run.code != 0 || run.callIndex("run ") < 0 || strings.Contains(run.stderr, "before its brief") {
+						t.Errorf("the run did not start (exit %d):\n%s", run.code, run.stderr)
+					}
+					return
+				}
+				if run.code == 0 || run.callIndex("run ") >= 0 {
+					t.Fatalf("the run started (exit %d):\n%s", run.code, strings.Join(run.calls, "\n"))
+				}
+				if _, why, said := strings.Cut(run.stderr, ended); !said || !strings.HasPrefix(why, c.why) || len(why) > 500 {
+					t.Errorf("the end does not give OpenCode's reason %q in one sentence:\n%.2000s", c.why, run.stderr)
+				}
+				assertServerStopped(t, run)
+			})
+		})
+	}
+}
+
+// AN END ASKED FOR IS NOT BLAMED ON THE RUN'S SERVER. A request that comes once OpenCode has said the run's own
+// server failed, while the script asks on, ends the run as one asked to, and its output blames nothing.
+//
+// Mutation: say why the server did not connect whatever was asked of the run.
+func TestAnEndRequestIsNotBlamedOnAnOpenCodeRunsServer(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		j := startScript(t, scriptOpts{shell: sh, req: sandbox.RunRequest{MCPServers: map[string]sandbox.MCPServer{
+			"crewlet": {Name: "crewlet", Command: "false", AlwaysLoaded: true}}},
+			times: &executor.OpenCodeTimes{Call: time.Minute, MCP: time.Minute, Sync: time.Hour},
+			env: []string{"FAKE_HANG=config.get",
+				`FAKE_MCP_LIST={"data":[{"name":"crewlet","status":{"status":"failed","error":"refused"}}]}`}})
+		j.await("the script to ask for the box's documents", func() bool {
+			return strings.Contains(readIn(t, j.dir, "hung"), "config.get ")
+		})
+		j.signalScript(syscall.SIGUSR1)
+		run := j.waitWithin(promptEnd, "an end request before the run waited on something")
+		if strings.Contains(run.stderr, "before its brief") || run.callIndex("run ") >= 0 {
+			t.Errorf("a run asked to end blames its server, or started:\n%s", run.stderr)
+		}
+	})
+}
+
 // JSON.stringify's spelling, to the byte: `"`, `\` and the control characters
 // escaped (five by their short forms, the rest as lowercase \u hex) and the
 // rest literal, DEL and U+2029 included. A byte that is not UTF-8 is U+FFFD
@@ -1585,6 +1667,29 @@ func TestTheScriptReportsTheSessionsUsageAndKeepsTheRunsExit(t *testing.T) {
 			res.SessionID != ran || ran != session.ID {
 			t.Errorf("result = %+v, want the run's session and the two under it read: in 1151 out 225 "+
 				"cost 0.875 session %s", res, ran)
+		}
+	})
+}
+
+// WHAT A RUN GOES WITHOUT OPENS ITS TRANSCRIPT: the line its launch left of the plugins OpenCode
+// did not load comes first in its stream. ITS OWN SERVER KEEPS NPM'S BOUNDS, whose environment the
+// commands its model runs and its local servers take.
+//
+// Mutations, each red: leave the line out, or put it after the run; bound the run's own npm.
+func TestAnOpenCodeRunsTranscriptOpensWithThePluginsItGoesWithout(t *testing.T) {
+	t.Parallel()
+	const line = `{"type":"crewlet.plugins","notes":["the plugin a@1, which /h/opencode.json switches on, did not load: 404"]}`
+	p := executor.Paths{Home: "/h"}
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		run := runScript(t, scriptOpts{shell: sh, inWorkDir: map[string]string{strings.TrimPrefix(p.OpenCodePlugins(), p.WorkDir()+"/"): line + "\n"}})
+		if first, _, _ := strings.Cut(run.stdout, "\n"); first != line {
+			t.Errorf("the stream begins %q, want the line of the plugins", first)
+		}
+		if got := (executor.OpenCode{}).Parse([]byte(run.stdout)).Transcript; !strings.HasPrefix(got, "[note] the plugin a@1, which") {
+			t.Errorf("the transcript is %q, want it to open with the plugin the run goes without", got)
+		}
+		if npm := readIn(t, run.dir, "serve-npm"); npm != "|" {
+			t.Errorf("the run's own server has npm's retries and timeout %q, want the box's", npm)
 		}
 	})
 }

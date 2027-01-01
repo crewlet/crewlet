@@ -498,6 +498,78 @@ func TestAnAskRowCarriesItsDecision(t *testing.T) {
 	}
 }
 
+// AN ASK'S ROW SAYS THAT IT CARRIES AN ACT, by its kind and the option whose
+// choice approves it, in every list that holds asks, and never its digest: a
+// screen shows the whole question before it sends that option (ADR-0125). The
+// answering call of a row whose question was left out names no option there,
+// since nobody has read in it what one approves.
+//
+// Mutation: leave the act out of the row, and a screen sends the approving
+// option off a list; name the recommended option as the approving one, and it
+// reviews the wrong choice; recommend on a question left out, and a reader who
+// sends the call as written approves what it was not shown.
+func TestAnAskRowSaysThatItCarriesAnAct(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	digest := strings.Repeat("ab", 32)
+	// ANOTHER OPTION THAN THE RECOMMENDED "ship", so that neither passes for the other.
+	act := &delegated.Act{Kind: delegated.KindSSHOperate, Approve: "hold", Host: "api-1", Digest: digest}
+	long := strings.Repeat("a line of the command\n", 500)
+	for i, c := range []worklet.Comment{
+		{ID: "c-plain", Body: "no act. " + long},
+		{ID: "c-left-out", Body: "left out. " + long, Act: act},
+		{ID: "c-whole", Body: "whole. " + long, Act: act},
+	} {
+		c.Task, c.Author, c.AuthorKind = "on-"+c.ID, "dev", worklet.AuthorAgent
+		c.Ask, c.Decision = "jane", decisionFixture()
+		c.CreatedAt = wednesday.Add(time.Duration(i) * time.Minute)
+		assign(t, r, c.Task, "dev")
+		askOn(t, r, "op-"+c.ID, c.Task, c)
+	}
+	check := func(where string, row worklet.AskRow) {
+		t.Helper()
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := &worklet.AskAct{Kind: delegated.KindSSHOperate, Approve: "hold"}
+		if row.Comment == "c-plain" {
+			want = nil
+		}
+		if !reflect.DeepEqual(row.Act, want) || strings.Contains(string(raw), digest) {
+			t.Errorf("%s: the ask %s carries the act %+v, want %+v and never its digest", where,
+				row.Comment, row.Act, want)
+		}
+	}
+	mine := r.myWork("jane").AskedOfMe
+	waiting := r.decisions("jane").Asks
+	if len(mine) != 3 || len(waiting) != 3 {
+		t.Fatalf("jane has %d asks in my_work and %d in decisions, want her three", len(mine), len(waiting))
+	}
+	for i, row := range mine {
+		check("my_work", row)
+		check("decisions", waiting[i])
+		if left := row.Body == ""; left != (row.Comment != "c-whole") {
+			t.Fatalf("my_work left the body of %s out: %v; the fixture holds the newest alone whole",
+				row.Comment, left)
+		}
+		if offers := strings.Contains(row.Answer, `choice: "ship"`); offers != (row.Comment != "c-left-out") {
+			t.Errorf("my_work's answering call for %s names the recommended option: %v (%s)",
+				row.Comment, offers, row.Answer)
+		}
+		if !strings.Contains(waiting[i].Answer, `choice: "ship"`) {
+			t.Errorf("decisions, which carries %s whole, offers %q", row.Comment, waiting[i].Answer)
+		}
+	}
+	answerOn(t, r, "op-answer", "on-c-whole", "c-answer", "jane", "c-whole", "ship",
+		choseWords("ship", ""), wednesday)
+	closed := r.answered("jane").Asks
+	if len(closed) != 1 {
+		t.Fatalf("jane answered %d asks, want the one", len(closed))
+	}
+	check("answered", closed[0].Ask)
+}
+
 // choseWords is the body of an answer choosing the fixture's option id, a note
 // after it ([worklet.ChoiceWords]); an id the fixture does not offer stands for
 // its own label.

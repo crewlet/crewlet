@@ -29,6 +29,7 @@ func mergeOverlay(row map[string]any, o Overlay) {
 func mergeStatus(row map[string]any, o Overlay) {
 	row["activity"] = o.Activity
 	row["stopped_reason"] = o.StoppedReason
+	row["ending"] = o.Ending
 	row["current_phase"] = o.CurrentPhase
 	row["current_iteration"] = o.CurrentIteration
 	row["last_error"] = o.LastError

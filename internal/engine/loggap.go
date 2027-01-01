@@ -180,15 +180,22 @@ func (s *stateLog) weighOnRows(ctx context.Context, domain statelog.Domain, l *j
 func (s *stateLog) onlyInRows(ctx context.Context, domain statelog.Domain, l *jetstream.DomainLog,
 	artefact statelog.DomainPosition) (*statelog.LostRows, error) {
 
-	at, keyed, found, err := statelog.CursorFor(ctx, s.estate().Reader(), domain.Stream().Name)
-	if err != nil || !found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
+	rows, err := s.rowsOf(ctx, domain, l, l.Stats)
+	if err != nil {
 		return nil, err
+	}
+	if rows.untold != nil {
+		return s.untoldRows(ctx, domain, l)
+	}
+	at := rows.cp.At
+	if !rows.found || at.Generation != artefact.Generation || at.Seq <= artefact.Seq {
+		return nil, nil
 	}
 	stats, err := l.Stats(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.lostInside(ctx, domain, l, at, keyed, stats, artefact.Seq)
+	return s.lostInside(ctx, domain, l, at, rows.cp.KeyedTo, stats, artefact.Seq)
 }
 
 // appliedThrough is a peer whose rows applied running's log through seq, "" for none: on

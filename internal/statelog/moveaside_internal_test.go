@@ -26,6 +26,9 @@ import (
 func TestEveryTextThatMovesADatabaseNamesItsWAL(t *testing.T) {
 	t.Parallel()
 	texts := map[string]string{"the undecided stops": keepPeers}
+	if !strings.Contains(KeepsNoRows, MoveAside+" and keep both") {
+		t.Errorf("the way over a backup gives the present database up: %q", KeepsNoRows)
+	}
 	for cause, said := range stopWords {
 		texts["the stop "+string(cause)] = said[0] + " " + said[1]
 	}

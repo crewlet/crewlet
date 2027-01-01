@@ -562,9 +562,15 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The judgement reads the register once it has judged the rows. There the swap begins, and is held as it reads that too.
+	// The judgement reads the register once it has judged the rows. There the swap begins, and is held as it reads that too
+	// with its rows marked, before it replaces them.
 	joins, goesOn, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-	held := sync.OnceFunc(func() { close(joins); <-goesOn })
+	holds := sync.OnceFunc(func() { close(joins); <-goesOn })
+	held := func() {
+		if running.unjudged.Load() {
+			holds()
+		}
+	}
 	swaps := sync.OnceFunc(func() {
 		go func() { done <- e.rejoin(onRead(s.run, held), s) }()
 		<-joins
@@ -760,8 +766,8 @@ func TestAJoinThatAdoptsNothingAsksForNoBeat(t *testing.T) {
 	s := e.core.Load().log
 	quietHeartbeat(s)
 	standsStill(t, s)
-	if err := e.rejoin(s.run, s); err != nil {
-		t.Fatalf("rejoin: %v", err)
+	if err := e.rejoin(s.run, s); !errors.Is(err, errNothingTaken) {
+		t.Fatalf("rejoin: %v, want %v", err, errNothingTaken)
 	}
 	if len(s.heartbeatNudge) != 0 {
 		t.Error("a beat is asked for, though no rows were replaced")

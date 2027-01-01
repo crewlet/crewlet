@@ -34,6 +34,7 @@ func TestWhatAPeersRowShowedIsTheSame(t *testing.T) {
 		"another place":                    func(p *coord.DomainPosition) { p.Seq++ },
 		"another record there":             func(p *coord.DomainPosition) { p.CheckpointStoredAt = at },
 		"that the log diverged":            func(p *coord.DomainPosition) { p.LogDiverged = true },
+		"no place":                         func(p *coord.DomainPosition) { p.Unplaced = true },
 		"that it asks":                     func(p *coord.DomainPosition) { p.Asks = new(true) },
 		"not whether it asks":              func(p *coord.DomainPosition) { p.Asks = nil },
 		"that it had read another log":     func(p *coord.DomainPosition) { p.Stood.StreamCreatedAt = at.Add(time.Second) },

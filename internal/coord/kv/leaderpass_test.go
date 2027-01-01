@@ -370,29 +370,40 @@ func TestAListingWhosePassFailsIsUnavailableRatherThanShort(t *testing.T) {
 // hundred keys across a link are past any caller's deadline, and all of them together wait
 // in the server.
 //
+// So is a batch of messages looked up in the completion ledger.
+//
 // Mutation: read the keys one by one, or all at once, and it is red.
-func TestAListingAsksItsLeaderForSoManyKeysAtATime(t *testing.T) {
+func TestAReadOfManyAsksItsLeaderForSoManyKeysAtATime(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		reach Reach
-		runs  bool
+		name   string
+		reach  Reach
+		runs   bool
+		ledger bool
 	}{
-		{"small values", InProcess, false},
-		{"small values across a link", AcrossLink, false},
-		{"runs in process", InProcess, true},
+		{name: "small values", reach: InProcess},
+		{name: "small values across a link", reach: AcrossLink},
+		{name: "runs in process", reach: InProcess, runs: true},
+		{name: "a batch's marks across a link", reach: AcrossLink, ledger: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ns, nc := embeddedServer(t)
 			f := openFleetVia(t, jsOf(nc), tc.reach, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 			kv := f.budgets
-			if tc.runs {
+			switch {
+			case tc.runs:
 				kv = f.runs
+			case tc.ledger:
+				kv = f.ledger
 			}
-			var keys []string
+			var names, keys []string
 			for i := range 2*readsAtOnce + 1 {
-				keys = append(keys, encodeKey(fmt.Sprintf("k%02d", i)))
+				names = append(names, fmt.Sprintf("k%02d", i))
+				keys = append(keys, encodeKey(names[i]))
+				if tc.ledger {
+					keys[i] = ledgerKey("swe", names[i])
+				}
 				if _, err := kv.Put(t.Context(), keys[i], []byte(`{}`)); err != nil {
 					t.Fatal(err)
 				}
@@ -403,15 +414,20 @@ func TestAListingAsksItsLeaderForSoManyKeysAtATime(t *testing.T) {
 			}
 			held := jsapitest.Hold(t, ns, jsapitest.MsgGet(bucketStream(kv)))
 			type answer struct {
-				found []jetstream.KeyValueEntry
+				found int
 				err   error
 			}
 			done := make(chan answer, 1)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			go func() {
+				if tc.ledger {
+					by, err := f.WorkedBy(ctx, "swe", names)
+					done <- answer{len(by), err}
+					return
+				}
 				found, err := read.each(ctx, keys, 0)
-				done <- answer{found, err}
+				done <- answer{len(found), err}
 			}()
 			// ONE ASKED AGAIN, held for longer than a read waits, is the key it was.
 			asked := map[string]*jsapitest.Read{}
@@ -441,8 +457,8 @@ func TestAListingAsksItsLeaderForSoManyKeysAtATime(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := <-done; got.err != nil || len(got.found) != len(keys) {
-				t.Errorf("read %d of %d keys, %v", len(got.found), len(keys), got.err)
+			if got := <-done; got.err != nil || got.found != len(keys) {
+				t.Errorf("read %d of %d keys, %v", got.found, len(keys), got.err)
 			}
 		})
 	}

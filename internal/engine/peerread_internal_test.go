@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -19,7 +20,7 @@ import (
 // says so without a flag, no node is called the furthest, and only the force flag goes on. Where these rows hold the very
 // record that the other had read, nothing is lost and nobody is asked.
 //
-// Mutations: weigh the other node by where its rows stand alone; call the peer's rows the furthest; ask though these
+// Mutations: pass over a node whose database can't say where its rows are; weigh the other node by where its rows stand alone; call the peer's rows the furthest; ask though these
 // rows went through that record.
 func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 	t.Parallel()
@@ -35,8 +36,7 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 				waitApplied(t, p.core.Load().log.Domain(tracker))
 				stopNode(p, back)
 			}
-			e, back := bootNode(t, &n.node, n.cfg)
-			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+			e, back := n.bootsApart(t)
 			for i := range 2 {
 				retitle(t, e, fmt.Sprintf("op-both-%d", i), "t-1", fmt.Sprintf("both read this %d", i))
 			}
@@ -58,7 +58,7 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 			s.publishPositions(t.Context())
 			stopNode(e, back)
 
-			p, _ := bootNode(t, &n.aged, n.cfg)
+			p, pBack := bootNode(t, &n.aged, n.cfg)
 			ps := p.core.Load().log
 			running := ps.Domain(tracker)
 			waitUntil(t, 20*time.Second, "the peer to find its rows past the log", func() bool {
@@ -118,6 +118,23 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 				if !strings.Contains(view.Forcing, want) || !strings.Contains(said, want) {
 					t.Errorf("neither may leave out %q: the status says\n%s\nand the refusal\n%s", want, view.Forcing, said)
 				}
+			}
+
+			// STOPPED WITH A DAMAGED DATABASE IT'S ASKED ABOUT ALIKE, by all that its row says then.
+			row, _, err := pBack.Fleet.PositionsOf(t.Context(), n.node.Node.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			was := row.Domains[tracker]
+			row.Domains[tracker] = coord.DomainPosition{Unplaced: true, Stood: was.Stood, SnapshotSeq: was.SnapshotSeq, SnapshotGeneration: was.SnapshotGeneration,
+				SnapshotAt: was.SnapshotAt}
+			if err = pBack.Fleet.PutPositions(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
+			_, err = p.Reanchor(t.Context(), ask)
+			if damaged, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(damaged, fmt.Sprintf("%s reached %d", n.node.Node.ID, read)) ||
+				!strings.Contains(damaged, fmt.Sprintf("the database of %q can't say where its rows are", n.node.Node.ID)) || !strings.Contains(damaged, "force flag") {
+				t.Errorf("past what a stopped node with a damaged database had read = %v, want that it may hold it, and what comes first there", err)
 			}
 			ask.Force = true
 			plan, err := p.Reanchor(t.Context(), ask)

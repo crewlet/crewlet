@@ -1,0 +1,81 @@
+/*
+ * A text that somebody approves by reading it (`components/ExactText.tsx`): each line beside its number, each
+ * blank and each tab with a mark, and what nobody sees by its code. None of the marks is a character of the page,
+ * so what is selected is the text itself. It has no height of its own, or a part would be out of sight inside it.
+ */
+
+.exact-text {
+  margin: 0;
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  line-height: var(--font-line-height-normal);
+  min-width: 0;
+  /* A blank takes its room at the end of a row too, where `pre-wrap` has it hang over. */
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  tab-size: 8;
+  direction: ltr;
+}
+
+.exact-text__row {
+  display: block;
+  position: relative;
+  padding-inline-start: calc(var(--exact-digits) * 1ch + var(--spacing-3));
+}
+
+.exact-text__row::before {
+  content: attr(data-line);
+  position: absolute;
+  inset-inline-start: 0;
+  width: calc(var(--exact-digits) * 1ch);
+  color: var(--color-text-tertiary);
+  text-align: end;
+}
+
+/* The empty lines are there, and take the one row that says how many they are. */
+.exact-text__row--folded {
+  max-height: 1lh;
+  overflow: hidden;
+}
+
+/* A cell for each blank, parted from the next one. Nothing that is typed looks like it. */
+.exact-text__blanks {
+  background: linear-gradient(90deg, var(--color-border-strong) calc(100% - 1px), transparent 0) 0
+    0 / 1ch 100% round;
+}
+
+.exact-text__tab {
+  position: relative;
+  background: var(--color-border-strong);
+}
+
+.exact-text__tab::before {
+  content: "\2192";
+  position: absolute;
+  inset-inline-start: 0;
+  color: var(--color-text-tertiary);
+}
+
+/* Two pixels thick, or the line under one letter is overlooked. */
+.exact-text__other {
+  text-decoration: underline 2px var(--color-feedback-warning);
+}
+
+/* The sign itself takes no room beside its code, and turns nothing of what follows it. */
+.exact-text__sign {
+  font-size: 0;
+  unicode-bidi: isolate;
+}
+
+.exact-text__sign::before {
+  content: attr(data-says);
+  border-radius: var(--radius-sm);
+  background: var(--color-feedback-warning-soft);
+  color: var(--color-feedback-warning-ink);
+  font-size: var(--font-size-xs);
+}

@@ -221,7 +221,7 @@ func TestEachPlanMoveFromTheChatIsThePersonsPress(t *testing.T) {
 			said: "checked a moment ago, so it is not checked again yet", soon: true,
 			holds: func(p wire.PlanCard) bool { return stepOf(p, "invite").State == wire.PlanFailed }},
 		{name: "check", args: map[string]any{"move": catalog.MoveCheck, "step": "invite"},
-			said: "Checked “", holds: func(p wire.PlanCard) bool {
+			said: `Checked "`, holds: func(p wire.PlanCard) bool {
 				s := stepOf(p, "invite")
 				return s.Check != nil && s.Check.Outcome != wire.PlanCheckDone
 			}},

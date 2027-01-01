@@ -318,6 +318,9 @@ func TestEveryStopReasonIsAFlowCause(t *testing.T) {
 		case livestate.StoppedProvider:
 			s.Apply(env("seat_provider_parked", map[string]any{"agent_id": "id-a",
 				"provider_keys": []any{"default"}}, at("2026-06-14T11:00:00Z"), id("k")))
+		case livestate.StoppedEnding:
+			s.ReconcileExecutors([]livestate.ExecutorRecord{closing("tn-1", "id-a",
+				livestate.ExecutorRunning, true)}, now)
 		}
 		wantState(t, s, "id-a", livestate.ActivityStopped, reason)
 		seat, held := s.Posture(seatsOfOne(map[string]string{"id-a": "a"})).Seats["a"]

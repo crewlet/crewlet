@@ -337,6 +337,7 @@ export const FLOW_CAUSES = [
   { cause: "unplaced", phrase: "no node holds its assignee's seat" },
   { cause: "budget", phrase: "its assignee is out of its token budget" },
   { cause: "limit", phrase: "its assignee is out of its model limit" },
+  { cause: "ending", phrase: "its assignee's last run can't be closed yet" },
   {
     cause: "parked_elsewhere",
     phrase: "its assignee's run on another item waits for a person's answer",

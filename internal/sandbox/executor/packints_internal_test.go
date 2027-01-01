@@ -38,7 +38,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot", map[string]string{"app": "https://github.com/acme/app.git"}), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"where OpenCode compacts":          openCodePointScript(p, p.OpenCodePoint(), "", openCodePointTimes()),
-		"what a box's OpenCode brings":     openCodeAskedScript(p, p.OpenCodePoint(), openCodeAskedTimes(), ""),
+		"what a box's OpenCode brings":     openCodeAskedScript(p, p.OpenCodePoint(), openCodeQuestion{times: openCodeAskedTimes()}),
 		"a harness memory listing's files": memoryListEach(memoryListBounds), "a memory clear's listing": memoryNameEach(),
 		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
 			[]memoryListScope{{dir: "a", stored: "a", enter: true, above: true}}, memoryListEach(memoryListBounds), memoryListBounds),
@@ -116,7 +116,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "hermeshold.go": true, "hermeswait.go": true, "homehold.go": true, "homesettle.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "launchedhome.go": true, "lease.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeasked.go": true, "opencodedata.go": true, "opencodeended.go": true, "opencodepoint.go": true,
+		"kimicarry.go": true, "launchedhome.go": true, "lease.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodeasked.go": true, "opencodedata.go": true, "opencodeended.go": true, "opencodeplugins.go": true, "opencodepoint.go": true,
 		"pi.go": true, "planshed.go": true, "qwen.go": true, "qwenrecall.go": true, "qwenusage.go": true, "releaserule.go": true, "runskills.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")

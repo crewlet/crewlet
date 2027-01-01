@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -280,6 +281,9 @@ func singleSHAClone(r RunRepo) string {
 // cloneBrief is what the harness is told the step made true: where the
 // repository is, at what, how much of it, and how it pushes, so a run never
 // spends rounds rediscovering how its git reaches Gitlet ("Your environment").
+// THE BRANCH AND THE DIRECTORIES STAND IN QUOTES ([provenance.Quoted]), since
+// somebody else may have named either. The push names neither, so it is the same
+// command whatever the branch is called.
 func cloneBrief(r RunRepo, purpose ClonePurpose) string {
 	var b strings.Builder
 	switch {
@@ -287,21 +291,21 @@ func cloneBrief(r RunRepo, purpose ClonePurpose) string {
 		fmt.Fprintf(&b, "Repository `%s` is checked out at `$"+WorkspaceVar+"/%s` at commit %s, with no history "+
 			"(file contents are fetched as git needs them)", r.Repo, r.Repo, shortCommit(r.Base))
 	case r.Base == "":
-		fmt.Fprintf(&b, "Repository `%s` is at `$"+WorkspaceVar+"/%s` on branch `%s`, which has no commits yet: the "+
-			"repository is empty", r.Repo, r.Repo, r.Branch)
+		fmt.Fprintf(&b, "Repository `%s` is at `$"+WorkspaceVar+"/%s` on branch %s, which has no commits yet: the "+
+			"repository is empty", r.Repo, r.Repo, provenance.Place("", r.Branch))
 	default:
 		// HOW TO FETCH ANOTHER BRANCH, and where it lands, since `git branch -r`
 		// shows the default branch alone: otherwise an agent concludes the host
 		// lacks it.
-		fmt.Fprintf(&b, "Repository `%s` is checked out at `$"+WorkspaceVar+"/%s` on branch `%s`, from %s (a blobless "+
+		fmt.Fprintf(&b, "Repository `%s` is checked out at `$"+WorkspaceVar+"/%s` on branch %s, from %s (a blobless "+
 			"clone of the default branch alone: file contents are fetched as git needs them, and another "+
 			"branch with `git fetch origin <branch>`, which leaves it at `FETCH_HEAD`)", r.Repo, r.Repo,
-			r.Branch, shortCommit(r.Base))
+			provenance.Place("", r.Branch), shortCommit(r.Base))
 	}
 	if len(r.Paths) > 0 {
 		cone := make([]string, len(r.Paths))
 		for i, p := range r.Paths {
-			cone[i] = "`" + p + "`"
+			cone[i] = provenance.Quoted("", p, MaxConePathBytes)
 		}
 		fmt.Fprintf(&b, ", with only %s checked out (git sparse-checkout)", strings.Join(cone, ", "))
 	}
@@ -314,8 +318,8 @@ func cloneBrief(r RunRepo, purpose ClonePurpose) string {
 		fmt.Fprintf(&b, " Your git is configured for Gitlet, and this run was given "+
 			"`%s` to read: a push to it is refused.", r.Repo)
 	default:
-		fmt.Fprintf(&b, " Your git is configured for Gitlet: push with `git push origin %s`, "+
-			"and every push is recorded under this run and reported back for you.", r.Branch)
+		b.WriteString(" Your git is configured for Gitlet: push that branch with `git push origin HEAD`, " +
+			"and every push is recorded under this run and reported back for you.")
 	}
 	return b.String()
 }

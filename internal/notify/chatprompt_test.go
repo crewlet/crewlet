@@ -67,7 +67,7 @@ func TestTheChatPromptCarriesTheTriageRules(t *testing.T) {
 	got := notify.Render(chatPrompt, chatNote(nil), nil)
 
 	for _, want := range []string{
-		"A Chat message was posted by **ana**",
+		`A Chat message was posted by **"ana"**`,
 		"Your handle is `swe`",
 		"## Triage",
 		"`@agent-swe` or `swe`",
@@ -76,7 +76,7 @@ func TestTheChatPromptCarriesTheTriageRules(t *testing.T) {
 		"stay silent unless you hold information that changes the outcome",
 		"**Message:**\n[untrusted:",
 		"]\ncan you look at this\n[/untrusted:",
-		"**From:** ana",
+		`**From:** "ana"`,
 		"**Channel:** C1",
 		"**Thread:** p1 (top-level: reply as a thread)",
 		"**Message id:** p1",
@@ -248,7 +248,7 @@ func TestAKnownColleagueIsAnnotated(t *testing.T) {
 	}
 	// A stranger stays a stranger, by the sender that the notice names.
 	plain := chatPrompt.Build(chatNote(nil), notify.NewRegistry(nil))
-	if !strings.Contains(plain, "posted by **ana**") {
+	if !strings.Contains(plain, `posted by **"ana"**`) {
 		t.Fatalf("an unknown sender rendered as %q", plain)
 	}
 }
@@ -325,7 +325,7 @@ func TestASenderWhoseIDIsTheirHandleIsNamedOnce(t *testing.T) {
 func TestAnUnnamedSenderNeverRendersBlank(t *testing.T) {
 	n := chatNote(nil)
 	n.Sender = ""
-	if got := chatPrompt.Build(n, nil); !strings.Contains(got, "posted by **u-ana**") {
+	if got := chatPrompt.Build(n, nil); !strings.Contains(got, `posted by **"u-ana"**`) {
 		t.Fatalf("an empty sender fell back to %q", got)
 	}
 	n.Metadata["user"] = ""

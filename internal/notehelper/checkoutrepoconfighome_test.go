@@ -6,15 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/alloctest"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
@@ -264,36 +263,24 @@ func escaped(name string) string {
 
 // A FILE THAT DOES NOT PARSE IS SEARCHED IN MEMORY ONE NAME LONG: the search
 // for a run's name in a file of empty strings, of escapes, or of escaped
-// quotes, each a string to try, costs the allocations an empty file does and
-// a few KiB however long the file. 1 MiB shows that as well as the 64 MiB a
-// launch reads would, at a sixty-fourth of the cost.
-//
-// Not parallel, and the least of up to ten: the counts are the whole process's,
-// and what else it does meanwhile only adds to them.
+// quotes, each a string to try, allocates no more than it does for an empty
+// file. 1 MiB shows that as well as the 64 MiB a launch reads would, at a
+// sixty-fourth of the cost.
 //
 // Mutations, each red: keep every string read; decode each with
 // encoding/json; take a buffer as long as the file.
 func TestAnUnparsableFileIsSearchedInBoundedMemory(t *testing.T) {
-	names := []string{"crewlet", "crewlet_ab12"}
-	empty := testing.AllocsPerRun(1, func() { quotesName(nil, names) })
+	t.Parallel()
+	// Longer than the 16-byte blocks that small objects share, so a buffer for it counts in every search or none.
+	names := []string{"crewlet", "crewlet_ab12cd34ef56"}
+	emptyObjects, emptyBytes := alloctest.Of(func() { quotesName(nil, names) })
 	const size = 1 << 20
 	for name, unit := range map[string]string{"empty strings": `"",`, "escapes": `"\u0041\n",`,
 		"escaped quotes": `\"`} {
 		raw := append(bytes.Repeat([]byte(unit), size/len(unit)), " x"...)
-		allocs, took := math.Inf(1), uint64(math.MaxUint64)
-		for try := 0; try < 10 && (allocs > empty+1 || took > 16<<10); try++ {
-			allocs = min(allocs, testing.AllocsPerRun(1, func() { quotesName(raw, names) }))
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
-			quotesName(raw, names)
-			runtime.ReadMemStats(&after)
-			took = min(took, after.TotalAlloc-before.TotalAlloc)
-		}
-		if allocs > empty+1 {
-			t.Errorf("%s: the search made %v allocations over %d bytes, want at most %v", name, allocs, len(raw), empty+1)
-		}
-		if took > 16<<10 {
-			t.Errorf("%s: the search allocated %d bytes over %d, want at most 16 KiB", name, took, len(raw))
+		if objects, took := alloctest.Of(func() { quotesName(raw, names) }); objects > emptyObjects || took > emptyBytes {
+			t.Errorf("%s: the search of %d bytes makes %d objects, %d bytes in all, and that of an empty file %d, %d bytes",
+				name, len(raw), objects, took, emptyObjects, emptyBytes)
 		}
 	}
 }

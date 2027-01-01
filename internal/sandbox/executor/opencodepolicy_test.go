@@ -11,19 +11,19 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// A CONFIGURATION'S POLICY MAY NOT STOP AN OPENCODE RUN'S PLUGINS UNSEEN. The
-// launch asks the box's OpenCode what it brings, with automations off and nothing
-// else of the run's, and refuses a run whose plugin, seat skill or bridge a
-// document's policies deny, whose plugin's id one of the box's own takes, or whose
-// seat skill its agent's last matching `skill` permission denies, the run's own
-// rules ranked as OpenCode ranks them, or where a document or an agent file
-// switches the run's agent or bridge off, naming what stops it; a login profile's
-// output is read past. Mutations, each red: skip the check; check the notes'
-// plugin alone; keep the box's own content; ask with automations on; skip the
-// skills, the bridge, the permission, the ids or any switch; rank the run's top
-// rules last, or an agent file's first; read the first match; read from the first
-// byte.
-func TestAnOpenCodeRunsPluginsCannotBeStoppedByAPolicyUnseen(t *testing.T) {
+// WHAT AN OPENCODE RUN WORKS BY CANNOT BE TAKEN AWAY UNSEEN. The launch asks the
+// box's OpenCode what it brings, with automations off and nothing else of the run's,
+// and refuses a run whose plugin, seat skill, bridge, call of either or model a
+// document's policies deny, whose plugin's id one of the box's own takes, whose seat
+// skill its agent's last matching `skill` permission denies, the run's own rules
+// ranked as OpenCode ranks them, or where a document or an agent file switches the
+// run's agent or bridge off or takes out a plugin of OpenCode's own that it works by,
+// naming what does; a login profile's output is read past.
+//
+// Mutations, each red: skip any of them; check the notes' plugin alone; keep the box's
+// own content; ask with automations on; rank the run's top rules last, or an agent
+// file's first; read the first match, or from the first byte.
+func TestWhatAnOpenCodeRunWorksByIsNotTakenAwayUnseen(t *testing.T) {
 	t.Parallel()
 	const standIn = `#!/bin/sh
 case "${OPENCODE_CONFIG_CONTENT-}" in '{"automations":false,"experimental":{"automations":false},"permissions":['*) ;; *) exit 9 ;; esac
@@ -32,6 +32,8 @@ docs=$(cat "$HOME/config-get.json"); [ ! -e "$HOME/brings" ] || . "$HOME/brings"
 	for name, tc := range map[string]struct {
 		answer, profile string // answer is the box's documents
 		brings          string // what else it brings, as the stand-in's variables
+		unskilled       bool   // the run is handed no skill
+		tool            string // one the bridge lists
 		fails           []string
 	}{
 		"no policy": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`},
@@ -83,7 +85,50 @@ docs=$(cat "$HOME/config-get.json"); [ ! -e "$HOME/brings" ] || . "$HOME/brings"
 		"a document removes the tool environment's plugin by a pattern": {answer: `[{"type":"document","path":"/w/opencode.json","info":{"plugins":["-crewlet.*"]}}]`,
 			fails: []string{`/w/opencode.json's plugins remove "-crewlet.*", the run's plugin`, "opencode-tool-env, which the run never loads back"}},
 		"a document removes every plugin": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-*"]}}]`,
-			fails: []string{`/h/opencode.json's plugins remove "-*", the run's plugin`, "opencode-tool-env"}},
+			fails: []string{`/h/opencode.json's plugins entry "-*" takes out OpenCode's own "opencode.config.agent"`, "remove that entry"}},
+		"a document takes out what reads the run's system text": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-opencode.config.instruction"]}},` +
+			`{"type":"document","path":"/w/opencode.json","info":{}}]`,
+			fails: []string{`would not read all of a run's own configuration: /h/opencode.json's plugins entry "-opencode.config.instruction" ` +
+				`takes out OpenCode's own "opencode.config.instruction"; remove that entry`}},
+		"two documents take out all that reads a run's configuration": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-opencode.config.mcp"]}},` +
+			`{"type":"document","path":"/w/opencode.json","info":{"plugins":["-opencode.config.*",{"package":"-opencode.config.skill"},"-opencode.config.skill"]}}]`,
+			fails: []string{`/w/opencode.json's plugins entry "-opencode.config.*" takes out OpenCode's own "opencode.config.agent", "opencode.config.compaction", ` +
+				`"opencode.config.instruction" and "opencode.config.mcp"; /w/opencode.json's plugins entry "-opencode.config.skill" takes out OpenCode's own "opencode.config.skill"`}},
+		"a later entry brings it back": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-opencode.config.mcp"]}},` +
+			`{"type":"document","path":"/w/opencode.json","info":{"plugins":["opencode.config.mcp"]}}]`,
+			brings: `plugins='{"id":"opencode.config.mcp","source":{"type":"builtin"},"state":{"status":"active"}},'`},
+		"an entry that keeps what this release does not list": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["opencode.config.*","opencode.tool.skill","*"]}}]`},
+		"a document takes out what no run works by":           {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-opencode.config.snapshot","-opencode.plan","-opencode.tool.grep"]}}]`},
+		"a document takes out what brings the run's agent": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-opencode.agent"]}}]`, brings: `agentless=yes`,
+			fails: []string{`/h/opencode.json's plugins entry "-opencode.agent" takes out OpenCode's own opencode.agent, which brings the agent build`}},
+		"a document takes out the tool that loads a skill": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-opencode.tool.skill"]}}]`,
+			fails: []string{`/h/opencode.json's plugins entry "-opencode.tool.skill" takes out OpenCode's own opencode.tool.skill, which loads the seat's skills`}},
+		"one of a run that is handed none": {unskilled: true,
+			answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-opencode.tool.skill"]}}]`},
+		"the bridge's calls denied": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"tool.use","resource":"crewlet_*","effect":"deny"}]}}]`,
+			fails: []string{`/h/opencode.json's policies deny tool.use "crewlet_*" (effect deny), which stops the calls of Crewlet's MCP server crewlet's tools; remove`}},
+		"one of its tools' calls denied": {tool: "submit_work",
+			answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"tool.use","resource":"crewlet_submit_work:*","effect":"deny"}]}}]`,
+			fails:  []string{`/h/opencode.json's policies deny tool.use "crewlet_submit_work:*" (effect deny), which stops the calls of`}},
+		"a policy on a tool's bare name, which hits no call": {tool: "submit_work",
+			answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"tool.use","resource":"crewlet_submit_work","effect":"deny"}]}}]`},
+		"every call left to ask": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"tool.use","resource":"*","effect":"allow"},` +
+			`{"action":"experimental.tool.auto","resource":"*","effect":"deny"}]}}]`,
+			fails: []string{`deny experimental.tool.auto "*" (effect deny), which stops the calls of Crewlet's`, "which stops the loading of the seat skill crewlet:mcp-github"}},
+		"a seat skill's loading denied": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"tool.use","resource":"skill:crewlet:*","effect":"deny"}]}}]`,
+			fails: []string{`tool.use "skill:crewlet:*" (effect deny), which stops the loading of the seat skill crewlet:mcp-github;`}},
+		"calls denied but the run's own": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"tool.use","resource":"*","effect":"deny"},` +
+			`{"action":"tool.use","resource":"crewlet_*","effect":"allow"},{"action":"tool.use","resource":"skill:*","effect":"allow"},` +
+			`{"action":"experimental.tool.auto","resource":"shell:*","effect":"deny"}]}}]`},
+		"the run's provider denied": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"provider.use","resource":"*","effect":"deny"},` +
+			`{"action":"provider.use","resource":"anthropic","effect":"allow"}]}}]`,
+			fails: []string{`/h/opencode.json's policies deny provider.use "*" (effect deny), which stops the run's model openai/gpt-5#high`}},
+		"every other provider denied": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"provider.use","resource":"*","effect":"deny"},` +
+			`{"action":"provider.use","resource":"openai","effect":"allow"},{"action":"integration.use","resource":"anthropic*","effect":"deny"}]}}]`},
+		"every sign-in denied": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"integration.use","resource":"open*","effect":"deny"}]}}]`,
+			fails: []string{`deny integration.use "open*" (effect deny), which stops the run's model openai/gpt-5#high`}},
+		"a sign-in with a key denied, which the run's may not be": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"integration.use","resource":"openai","effect":"deny"}]}}]`},
+		"an account's sign-in denied, which the run's may not be": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"integration.use","resource":"openai#*","effect":"deny"}]}}]`},
 		"removals OpenCode does not match to the run's plugins": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-other",{"package":"/x"},"crewlet.steer",` +
 			`"-HOME/.crewlet/opencode-tool-env","-file://HOME/.crewlet/opencode-tool-env","-crewlet*","-*.toolenv","-crewlet.toolenv.*","-CREWLET.TOOLENV",{"package":"-crewlet.toolenv"}]}}]`},
 		"a later document switches the agent and the bridge back on": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"agents":{"build":{"disabled":true}},"mcp":{"servers":{"crewlet":{"type":"remote","disabled":true}}}}},` +
@@ -106,9 +151,17 @@ docs=$(cat "$HOME/config-get.json"); [ ! -e "$HOME/brings" ] || . "$HOME/brings"
 			if tc.profile != "" {
 				plant(t, box, map[string]string{".profile": tc.profile})
 			}
-			_, err := (executor.OpenCode{}).WriteConfig(t.Context(), box, sandbox.RunRequest{Brief: "go",
-				Steer: steerWiring, Skills: handedSkills(), SkillLoads: skillWiring(), MCPServers: loadsBridge,
-				Env: map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"}}, executor.Session{}, p)
+			req := sandbox.RunRequest{Brief: "go", Model: "openai/gpt-5#high", Steer: steerWiring, MCPServers: loadsBridge,
+				Env: map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"}}
+			if tc.tool != "" {
+				bridge := loadsBridge["crewlet"]
+				bridge.Tools = []string{tc.tool}
+				req.MCPServers = map[string]sandbox.MCPServer{"crewlet": bridge}
+			}
+			if !tc.unskilled {
+				req.Skills, req.SkillLoads = handedSkills(), skillWiring()
+			}
+			_, err := (executor.OpenCode{}).WriteConfig(t.Context(), box, req, executor.Session{}, p)
 			if len(tc.fails) == 0 {
 				if err != nil {
 					t.Fatalf("a run no policy stops was refused: %v", err)

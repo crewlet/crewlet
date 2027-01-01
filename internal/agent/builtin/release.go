@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -158,9 +157,8 @@ func definitionDigest(t tools.Callable) string {
 // [releaseReasonMaxRunes] characters, which the approver reads.
 func releaseReason(tool string, args map[string]any) (string, *tools.Result) {
 	reason := strings.TrimSpace(argString(args, "reason"))
-	if n := utf8.RuneCountInString(reason); n == 0 || n > releaseReasonMaxRunes || hasControl(reason, false) {
-		r := failed(fmt.Sprintf("%s didn't ask anything: `reason` is 1 to %d characters on one line, why it is "+
-			"needed, which the approver reads.", tool, releaseReasonMaxRunes))
+	if must := wordsMustBe(reason, releaseReasonMaxRunes, false); must != "" {
+		r := failed(tool + " didn't ask anything: `reason` is " + must + ": why it is needed, which the approver reads.")
 		return "", &r
 	}
 	return reason, nil
@@ -614,9 +612,8 @@ func (d ReleaseDeps) deployAskOf(tool string, args map[string]any) (deployAsk, *
 		return refuse(fmt.Sprintf("`environment` is a name of up to %d letters, digits, dots, hyphens and "+
 			"underscores, such as production.", environmentMaxBytes))
 	}
-	if n := utf8.RuneCountInString(a.rollback); n == 0 || n > rollbackMaxRunes || hasControl(a.rollback, true) {
-		return refuse(fmt.Sprintf("`rollback` is 1 to %d characters: how to roll the deploy back, which the "+
-			"approver reads.", rollbackMaxRunes))
+	if must := wordsMustBe(a.rollback, rollbackMaxRunes, true); must != "" {
+		return refuse("`rollback` is " + must + ": how to roll the deploy back, which the approver reads.")
 	}
 	reason, refusal := releaseReason(tool, args)
 	if refusal != nil {

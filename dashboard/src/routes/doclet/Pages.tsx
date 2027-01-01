@@ -60,7 +60,7 @@ import { QueryState } from "~/components/common.tsx";
 import { PAGE_TITLE_MAX_BYTES } from "~/contract/pages.ts";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import { useNow } from "~/lib/clock.ts";
-import { fmtDateCompact, fmtDateTime, plural, textBudget } from "~/lib/format.ts";
+import { fmtDateCompact, fmtDateTime, oneLine, plural, textBudget } from "~/lib/format.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useWriteAccess } from "~/lib/useWriteAccess.ts";
@@ -706,7 +706,7 @@ function FolderField({
   const field = useRef<HTMLInputElement>(null);
   const hintID = useId();
   useEffect(() => field.current?.focus(), []);
-  const title = draft.trim();
+  const title = oneLine(draft);
   const budget = textBudget(draft, PAGE_TITLE_MAX_BYTES, "a folder's name");
   const blocked = !title ? "Give the folder a name." : budget.over ? budget.line : undefined;
 

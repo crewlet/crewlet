@@ -4,9 +4,10 @@
  * answer ([HeldCallWhole], which the home board reaches) does not carry it.
  */
 
-import { CodeBlock, Stack, Text } from "@crewlethq/ui";
+import { Stack, Text } from "@crewlethq/ui";
 import { clipUtf8 } from "~/lib/clip.ts";
 import type { HeldCommandText } from "~/lib/heldCall.ts";
+import { ExactText } from "./ExactText.tsx";
 
 /**
  * How much of a command's standard input a question draws, in bytes: the start
@@ -26,13 +27,13 @@ export function HeldCommand({ held }: { held: HeldCommandText }) {
       <Text as="p" variant="label">
         Command
       </Text>
-      <CodeBlock plain wrap copyable code={held.command} />
+      <ExactText text={held.command} />
       {held.stdin && (
         <>
           <Text as="p" variant="label">
             Standard input
           </Text>
-          <CodeBlock plain wrap code={stdin} />
+          <ExactText text={stdin} />
           {stdin !== held.stdin && (
             <Text as="p" variant="caption">
               This is its start. The review shows all of it.

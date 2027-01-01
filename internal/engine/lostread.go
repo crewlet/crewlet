@@ -105,11 +105,12 @@ func (s *stateLog) knownReads(domain statelog.Domain) []statelog.KnownRead {
 func (s *stateLog) keptRead(ctx context.Context) error {
 	rows := false
 	for _, domain := range registeredDomains() {
-		cp, _, err := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
+		place, err := statelog.PlaceOf(ctx, s.estate().Reader(), domain)
 		if err != nil {
 			return err
 		}
-		rows = rows || cp.At.Seq > 0
+		// A row that can't be read is still one that this node wrote.
+		rows = rows || place.Unread != nil || place.Checkpoint.At.Seq > 0
 	}
 	s.keepsRead(rows)
 	return nil

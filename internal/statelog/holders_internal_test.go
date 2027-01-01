@@ -77,6 +77,10 @@ func TestWhoMayHoldALostRecord(t *testing.T) {
 		"on the deleted log, at the very record":            {RegisterRow{Held: at(before, 0, 6)}, deleted, anew, keepsIt},
 		"on another log than the one that is there now":     {RegisterRow{Held: at(since, 0, 4)}, deleted, anew, mayKeep},
 		"on a log built again since, its generation's gone": {RegisterRow{Held: at(live, 2, 4)}, deleted, anew, mayKeep},
+		"on the deleted log, below the record":              {RegisterRow{Held: at(before, 0, 5)}, deleted, anew, keepsNot},
+		"damaged, and it last read below the record":        {RegisterRow{Held: at(before, 0, 5), Unplaced: true}, deleted, anew, mayKeep},
+		"damaged, and it last read below the loss":          {RegisterRow{Held: at(live, 0, 4), Unplaced: true}, lost, lines, keepsNot},
+		"damaged, and nothing says what it had read":        {RegisterRow{Unplaced: true}, lost, lines, mayKeep},
 	} {
 		keeps, err := tc.row.keeps(t.Context(), tc.lost, tc.lines, onLog)
 		if err != nil || keeps != tc.keeps {
@@ -342,8 +346,9 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 }
 
 // NO GATE OF AN EVICTED NODE LANDS, though it runs, follows the log and has a snapshot to give. So nobody is told to evict another there.
+// Nor on one that can't say where its rows are, which writes none.
 //
-// Mutations: take an evicted node's gate for one that counts, on the live log or one built again; name whoever serves first.
+// Mutations: take the last for any other; take an evicted node's gate for one that counts, on the live log or one built again; name whoever serves first.
 func TestNoGateIsAskedOfAnEvictedNode(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
@@ -363,6 +368,13 @@ func TestNoGateIsAskedOfAnEvictedNode(t *testing.T) {
 		}
 	}
 	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5, Position: 5}
+	for _, of := range []time.Time{live, live.Add(-time.Hour)} {
+		damaged := peer("node-b", of, false)
+		damaged.Unplaced, damaged.AsksNothing = true, false
+		if err := in.Weigh(t.Context(), stoodLog{5: live}, []PeerStanding{damaged}, nil, nil); err != nil || in.Peers[0].Evicts || in.Peers[0].Serves {
+			t.Errorf("one that can't say where its rows are, of the log made %s, is weighed as %+v (%v), want no gate and no snapshot of it", of, in.Peers, err)
+		}
+	}
 	for _, tc := range []struct {
 		peers []PeerStanding
 		on    string

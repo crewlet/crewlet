@@ -474,6 +474,7 @@ function FlowRemedy({
     case "paused":
     case "unplaced":
     case "budget":
+    case "ending":
     case "parked_elsewhere":
       return handle ? (
         <a className="t-link" href={href(seatPath({ handle, name: "" }))}>

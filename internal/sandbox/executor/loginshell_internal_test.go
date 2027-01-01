@@ -270,7 +270,7 @@ func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {
 				return of(openCodeAsked(ctx, box, sandbox.RunRequest{}, PathsFor(box)))
-			}, want: "{docs:[] plugins:[] before:[] after:[] agentless:false steps:0}"},
+			}, want: "{docs:[] plugins:[] before:[] after:[] agentless:false steps:0 missing:[] denied:[]}"},
 		"what an OpenCode brings": {
 			box: func(t *testing.T) sandbox.Sandbox {
 				return stand(t, "opencode", `docs='[{"type":"document","path":"/c/o.json","info":{"share":"manual"}}]'`+"\n"+AskedOpenCode)

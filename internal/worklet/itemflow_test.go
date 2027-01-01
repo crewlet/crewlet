@@ -284,6 +284,11 @@ func TestAnItemInProgressSaysWhyItIsNotMoving(t *testing.T) {
 				Since: &created, Until: &reset},
 			live: true,
 		},
+		"a seat whose last run can't be closed holds its items": {
+			posture: live(map[string]worklet.SeatPosture{"ada": {Stop: worklet.FlowCauseEnding, Full: true}}),
+			want:    &worklet.Flow{State: worklet.FlowHeld, Cause: worklet.FlowCauseEnding},
+			live:    true,
+		},
 		"the assignee's run parked on another item holds this one": {
 			posture: live(map[string]worklet.SeatPosture{"ada": {Parked: []worklet.PostureItem{{Item: "other", Cause: worklet.FlowCauseParked, Since: passed}}, Full: true}}),
 			want:    &worklet.Flow{State: worklet.FlowHeld, Cause: worklet.FlowCauseParkedElsewhere, Since: &passed},

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -297,10 +298,15 @@ func answerRead(chosen, own string, label *provenance.Label, b provenance.Bounda
 
 // answerer is how the prompts name who answered.
 func (a Asked) answerer(b provenance.Boundary) string {
-	if a.By != "" {
-		return provenance.Neutralise(b, a.By)
-	}
-	return "The person you asked"
+	return cmp.Or(actorName(b, a.By), "The person you asked")
+}
+
+// actorName is a seat's handle or a login as a sentence of the engine's holds it, "" for
+// none: on its line, defused under b ([provenance.OneLine]), and without quotes, since the
+// engine checked both where they were given. A branch, a file or any other name somebody
+// chose stands in quotes ([provenance.Place]).
+func actorName(b provenance.Boundary, name string) string {
+	return provenance.OneLine(b, name, iam.MaxLogin)
 }
 
 // asked is the run's own question, as it is read back to it.
@@ -466,8 +472,8 @@ func workLeft(boxKept bool, branch string) string {
 // known only at its launch, which this is written before.
 func workFound(boxKept bool, branch string) string {
 	pushed := "check out any work-in-progress branch it pushed"
-	if branch != "" {
-		pushed = "check out the branch `" + branch + "` it pushed"
+	if named := provenance.Place("", branch); named != "" {
+		pushed = "check out the branch " + named + " it pushed"
 	}
 	if !boxKept {
 		return "Its box is gone, with anything it had not pushed: you are on a FRESH machine, so " + pushed +
@@ -489,7 +495,7 @@ func (a Asked) waited(b provenance.Boundary, who string) string {
 	if a.Question != "" {
 		out.WriteString(who + " stopped to wait: " + a.asked(b) + "\n\n")
 	}
-	run := "Run `" + provenance.Neutralise(b, w.Turn) + "` of " + provenance.Neutralise(b, w.Seat)
+	run := "Run `" + provenance.Neutralise(b, w.Turn) + "` of " + actorName(b, w.Seat)
 	switch w.Left {
 	case types.RunLeftEnded:
 		out.WriteString(run + " ended: " + provenance.Neutralise(b, strings.ReplaceAll(w.Outcome, "_", " ")) + ".")
@@ -501,14 +507,18 @@ func (a Asked) waited(b provenance.Boundary, who string) string {
 	}
 	switch w.Pushed {
 	case types.RunPushedSome:
-		out.WriteString(" It pushed " + provenance.Neutralise(b, strings.Join(w.Refs, ", ")) + ".")
+		refs := make([]string, len(w.Refs))
+		for i, ref := range w.Refs {
+			refs[i] = provenance.Place(b, ref)
+		}
+		out.WriteString(" It pushed " + strings.Join(refs, ", ") + ".")
 	case types.RunPushedNone:
 		out.WriteString(" It pushed nothing.")
 	default:
 		out.WriteString(" What it pushed could not be read: check its branch before you build on it.")
 	}
-	if w.Branch != "" {
-		out.WriteString(" It named the branch `" + provenance.Neutralise(b, w.Branch) + "`.")
+	if branch := provenance.Place(b, w.Branch); branch != "" {
+		out.WriteString(" It named the branch " + branch + ".")
 	}
 	if w.Report != "" {
 		out.WriteString("\n\nWhat its reviewer said landed:\n" + provenance.ExecutorSession(w.Seat).Fence(b, w.Report))

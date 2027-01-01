@@ -74,6 +74,22 @@ test("a running turn is what the seat running it is doing, on the item it is cha
   });
 });
 
+// ITS EXECUTOR IS DONE, and it has no end yet. Mutation: call it parked on an executor.
+test("the turn of a run that can't be closed says so", () => {
+  const [on] = seat().turns!;
+  const ending = {
+    turn_id: on!.turn_id,
+    at: "2026-01-01T11:59:00Z",
+    stuck: true,
+    holds_inbox: true,
+  };
+  const stuck = seat({ turns: [{ ...on!, stage: "parked" }], live_calls: [], ending });
+  expect(runningNow(row(), [stuck])).toEqual({
+    words: "over · can't be closed yet",
+    item: { backend: "native", id: ID, key: "ENG-32", project: "ENG" },
+  });
+});
+
 test("a turn that ended, or that no seat is running, is not running now", () => {
   expect(runningNow(row({ complete: true }), [seat()])).toBeNull();
   expect(runningNow(row({ turn_id: "t-dead" }), [seat()])).toBeNull();
