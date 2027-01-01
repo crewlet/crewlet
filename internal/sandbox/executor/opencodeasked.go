@@ -174,7 +174,7 @@ func openCodeAskedScript(paths Paths, dir string, times openCodeTimes) string {
 			`echo "status %[3]s $c"; [ "$c" = 0 ] || sd="$d/%[3]s.said"`, secs(times.call), operation, name)
 	}
 	b.WriteString(openCodeStarted(paths, dir, times, "", ask("config", "config.get")+`; [ "$c" = 0 ] || break; `))
-	line(`if [ "$settled" = 0 ]; then %s; %s; fi`, ask("agent", "agent.get --param agentID="+openCodeAgent), openCodeEnded)
+	line(`if [ "$settled" = 0 ]; then %s; [ "$c" = 0 ] || %s; fi`, ask("agent", "agent.get --param agentID="+openCodeAgent), openCodeEnded)
 	line(`[ -n "$sd" ] || [ "$settled" = 0 ] || sd="$d/server"; [ -n "$spid" ] || sd="$d/server"`)
 	line(`if [ -n "$sd" ]; then %s`, openCodePluginFiles())
 	// A server's first lines say where it listens and its password, which no message may carry.
@@ -198,14 +198,14 @@ func openCodeStarted(paths Paths, dir string, times openCodeTimes, before, heard
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`unset OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD endasked`)
-	b.WriteString(endFunction(times.stop))
+	b.WriteString(endFunction(times.stop) + goneFunction + openCodeServerGone)
 	b.WriteString(openCodeBounded(paths, times))
 	line(`d=%s; ( %s ) && mkdir -p "$d" || exit 70`, shellword.Quote(dir), clearLaunchFiles(paths.WorkDir(), dir))
 	b.WriteString(before)
 	line(`url= settled=1; from=$(%s)`, times.clock)
 	line(`opencode serve --hostname 127.0.0.1 --port 0 < /dev/null > %s 2>&1 &`, srv)
 	line(`spid=$!; trap 'unbound; end "$spid"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP`)
-	line(`while kill -0 "$spid" 2> /dev/null; do`)
+	line(`until gone "$spid"; do`)
 	line(`  crewlet_since from; [ "$ce" -lt %d ] || break`, secs(times.listen))
 	line(`  if [ -n "$url" ]; then`)
 	line(`    cl=$((%d - ce)); [ "$cl" -le %d ] || cl=%[2]d`, secs(times.listen), secs(times.call))
@@ -217,13 +217,13 @@ func openCodeStarted(paths Paths, dir string, times openCodeTimes, before, heard
 	line(`  sleep 0.1`)
 	line(`done`)
 	line(`echo "status plugins $settled"; [ -z "$url" ] || echo 'status listens 0'`)
-	line(`%s`, openCodeEnded)
+	line(`[ "$settled" = 0 ] || %s`, openCodeEnded)
 	return b.String()
 }
 
 // openCodeEnded is the shell that says with what exit the server of [openCodeStarted] ended,
-// where it did, and empties `spid`.
-const openCodeEnded = `if ! kill -0 "$spid" 2> /dev/null; then wait "$spid"; echo "status ended $?"; spid=; fi`
+// where it did ([openCodeServerGone]).
+const openCodeEnded = `! servergone || echo "status ended $sx"`
 
 // openCodePluginFiles is the shell that prints each folder OpenCode looks for plugins in,
 // `dir`, and each file and directory there, `plugin`: the global one, the one the box's

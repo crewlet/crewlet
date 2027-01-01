@@ -580,6 +580,10 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		cfg, cfg)
 	line(`imported= spid= xpid= xout=%s url=`, loop)
 	b.WriteString(openCodeStops())
+	b.WriteString(openCodeServerGone)
+	// SAID WHEREVER A CALL TO IT FAILS, or what is said is the call's guess: an MCP
+	// server still connecting, a document that takes the bridge's place.
+	line(`serverended() { servergone || return 1; echo "crewlet: this box's OpenCode ended before its run did (exit $sx); a plugin of the box's can end it" >&2; }`)
 	b.WriteString(openCodeBounded(paths, times))
 	b.WriteString(openCodeCursor())
 	// holds: the file is a whole, non-empty JSON array. A database that
@@ -674,7 +678,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		// calls.
 		line(`  crewlet_since wfrom; mr=$(( %d - ce )); [ "$mr" -le %d ] || mr=%d; [ "$mr" -ge 1 ] || mr=1`,
 			int(times.mcp.Seconds()), secs(times.call), secs(times.call))
-		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null; s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans, ans)
+		line(`  bounded mcp "$mr" e opencode api --server "$url" mcp.list > %s 2> /dev/null || [ -n "$endasked" ] || ! serverended || exit 1`, ans)
+		line(`  s=$(cat %s 2> /dev/null); rm -f %s`, ans, ans)
 		b.WriteString(openCodeShadowCheck(req.MCPServers))
 		line(`  ready=1; crewlet_since wfrom`) // after the call, which may wait for a server itself
 		b.WriteString(checks)
@@ -713,6 +718,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`if [ -e %s ]; then printf '{"type":"%s"}\n'; code=1; fi`, shellword.Quote(paths.OpenCodeCountLost()),
 			openCodeCountLostEvent)
 	}
+	// A SERVER THAT ENDED UNDER ITS CLIENT, but for the count plugin's end of it, said above.
+	line(`[ "$code" = 0 ] || [ -n "$endasked" ] || [ -e %s ] || serverended`, shellword.Quote(paths.OpenCodeCountLost()))
 	// NOTHING THE PLUGIN ADMITTED IS LEFT IN THE SESSION once the run has
 	// ended: see [openCodeLeftoverSteers].
 	if req.Steer.Set() || req.Hold != "" {
@@ -755,6 +762,13 @@ func openCodeListens(srv string) string {
 func openCodeAddress(srv string) string {
 	return fmt.Sprintf(`url=$(sed -n 's/^server listening on //p' %[1]s); OPENCODE_PASSWORD=$(sed -n 's/^server password //p' %[1]s); export OPENCODE_PASSWORD`, srv)
 }
+
+// openCodeServerGone defines `servergone`, asked where a call to the script's OpenCode
+// server, spid, failed: true where that ended by itself, its exit then in sx and spid
+// empty. It looks for a second, since a server closes its socket before it is gone, or
+// until an end request, and needs `gone` ([goneFunction]).
+const openCodeServerGone = `servergone() { [ -n "$spid" ] || return 1; si=0; until gone "$spid"; do [ "$si" -lt 10 ] && [ -z "$endasked" ] || return 1; si=$((si + 1)); sleep 0.1; done; wait "$spid"; sx=$?; spid=; }
+`
 
 // openCodeRunStart records, for a run that continues its session (`continued
 // yes`), WHERE THE RUN BEGAN IN IT: the newest message the session holds
@@ -799,7 +813,7 @@ func openCodeAnswerFile(paths Paths) string {
 // starts. Each call is bounded by wait seconds and ended by an end request,
 // after which nothing more is asked: no run starts.
 func openCodeForgetLogins(ans string, wait int) string {
-	list := fmt.Sprintf(`bounded forget %[2]d e opencode api --server "$url" credential.list > %[1]s 2>&1 || [ -n "$endasked" ] || { echo "crewlet: OpenCode could not list the logins its database holds: $(cat %[1]s)" >&2; exit 1; }`, ans, wait)
+	list := fmt.Sprintf(`bounded forget %[2]d e opencode api --server "$url" credential.list > %[1]s 2>&1 || [ -n "$endasked" ] || { serverended || echo "crewlet: OpenCode could not list the logins its database holds: $(cat %[1]s)" >&2; exit 1; }`, ans, wait)
 	return `if [ -z "$endasked" ]; then` + "\n" +
 		"  " + list + "\n" +
 		`  if [ -z "$endasked" ] && grep -q '"id":' ` + ans + `; then` + "\n" +
@@ -1293,8 +1307,11 @@ func openCodeBridgeDeclared(servers map[string]sandbox.MCPServer, ans string, wa
 			continue
 		}
 		key := shellword.Quote(jsonStringify(name) + ":{")
-		fmt.Fprintf(&b, "if [ -z \"$endasked\" ]; then bounded mcp %d e opencode api --server \"$url\" config.get > %s 2> /dev/null; "+
-			"c=$(cat %s 2> /dev/null); rm -f %s; r=$c dn=0\n", wait, ans, ans, ans)
+		fmt.Fprintf(&b, "if [ -z \"$endasked\" ]; then bounded mcp %d e opencode api --server \"$url\" config.get > %s 2> /dev/null; dc=$?\n", wait, ans)
+		fmt.Fprintf(&b, "  c=$(cat %s 2> /dev/null); rm -f %s; r=$c dn=0\n", ans, ans)
+		fmt.Fprintf(&b, "  if [ \"$dc\" != 0 ] && [ -z \"$endasked\" ]; then serverended || echo \"crewlet: this box's OpenCode gave no "+
+			"configuration documents (opencode api config.get, exit $dc), which say whether one takes the place of Crewlet's own "+
+			"server %s; fix that opencode or its configuration\" >&2; exit 1; fi\n", shellword.Quote(name))
 		fmt.Fprintf(&b, "  while :; do case \"$r\" in *%s*) r=${r#*%s}; dn=$((dn + 1));; *) break;; esac; done\n", key, key)
 		fmt.Fprintf(&b, "  if [ \"$dn\" != 1 ] && [ -z \"$endasked\" ]; then echo \"crewlet: OpenCode's configuration documents "+
 			"declare the MCP server %s $dn times, not once in the run's own: a repository's or home's MCP server may not "+
