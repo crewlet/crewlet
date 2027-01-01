@@ -1055,8 +1055,9 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 		return reanchorUnread(err, "what %s holds again that this node's rows went on without couldn't be read, "+
 			"so what a reanchor would lose is unknown", stream)
 	}
-	if in.Behind, err = statelog.Behind(ctx, running.domain, running.spec, enc, running.standing(), *in); err != nil {
-		return reanchorUnread(err, "what %s holds behind an earlier reanchor's record that a trim took couldn't be read, "+
+	if in.Behind, err = statelog.Behind(ctx, running.domain, running.spec, enc, c.log.estate().Reader(),
+		running.standing(), *in); err != nil {
+		return reanchorUnread(err, "what %s holds that this node's rows lack or that an earlier reanchor left out couldn't be read, "+
 			"so what a reanchor would lose is unknown", stream)
 	}
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {

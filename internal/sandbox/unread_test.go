@@ -139,10 +139,11 @@ func (h *failingReadmit) Readmit(ctx context.Context, handle, key, turn string, 
 }
 
 // EVERY WAIT ENDS: with the seat's last run, though the store stays silent; at the next look
-// where the queue handed nothing back; and with the seat, whose next holder owes none of it.
+// where the queue handed nothing back, whatever was decided meanwhile; and with the seat, whose
+// next holder owes none of it.
 //
-// Mutations, each red: ask on for a seat with no run; count a refused hand-back as done; keep
-// the wait past the seat's release.
+// Mutations, each red: ask on for a seat with no run; count a refused hand-back as done; go on
+// only with the wait that was refused; keep the wait past the seat's release.
 func TestASeatsWaitForItsRunsEnds(t *testing.T) {
 	t.Parallel()
 	t.Run("with its last run", func(t *testing.T) {
@@ -166,6 +167,22 @@ func TestASeatsWaitForItsRunsEnds(t *testing.T) {
 			t.Fatal("a hand-back the queue refused ended the wait")
 		}
 		queue.fails = false
+		rig.fireRetries()
+		if got := holds.readmitted(); len(got) != 1 || holds.holding("swe") {
+			t.Errorf("%v was handed back, the inbox held %v; want the mail, and the inbox open", got, holds.holding("swe"))
+		}
+	})
+	t.Run("at the next look where it refused and a delivery was decided meanwhile", func(t *testing.T) {
+		t.Parallel()
+		rig, holds, store := unreadSeat(t)
+		queue := &failingReadmit{holdSpy: holds, fails: true,
+			meanwhile: func() { rig.coordinator.RunsRead(t.Context(), "swe") }}
+		rig.coordinator.hold, store.silent = queue, false
+		rig.fireRetries()
+		if !rig.coordinator.AwaitsRuns(t.Context(), "swe") || !holds.holding("swe") {
+			t.Fatal("what the queue kept aside waits for no look")
+		}
+		queue.fails, queue.meanwhile = false, nil
 		rig.fireRetries()
 		if got := holds.readmitted(); len(got) != 1 || holds.holding("swe") {
 			t.Errorf("%v was handed back, the inbox held %v; want the mail, and the inbox open", got, holds.holding("swe"))
