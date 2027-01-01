@@ -11,7 +11,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
-	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -110,10 +109,8 @@ func TestANodeStartsBesideALogThatLostItsMajority(t *testing.T) {
 	waitFor(t, "every log of it to be ready", hydrated(t, c.nodes[back].engine))
 }
 
-// keepsThreeOf has three members keep stream in place of all, and answers which.
-//
-// It waits for the fleet to put the stream back to five once, and lowers it again right after, since the duty of
-// the fleet's settings does so at each look, half a minute apart, and would undo it under a caller that had less.
+// keepsThreeOf has three members keep stream in place of all, and answers which. It stays so: this fleet is set to no
+// number of copies, and what nobody sets stays as it is.
 func (c *cluster) keepsThreeOf(t *testing.T, stream string) (keepers []int) {
 	t.Helper()
 	js, err := jetstream.New(c.conn(t, 0))
@@ -126,34 +123,22 @@ func (c *cluster) keepsThreeOf(t *testing.T, stream string) (keepers []int) {
 	}
 	cfg := s.CachedInfo().Config
 	cfg.Replicas = 3
-	lower := func() {
-		t.Helper()
-		if _, err := js.UpdateStream(t.Context(), cfg); err != nil {
-			t.Fatalf("have three members keep %s: %v", stream, err)
-		}
+	if _, err := js.UpdateStream(t.Context(), cfg); err != nil {
+		t.Fatalf("have three members keep %s: %v", stream, err)
 	}
-	// kept is the members that keep it, nil until so many do, each with all of it and none still on its way.
-	kept := func(copies int) []string {
+	waitFor(t, "three members to keep the log, one of them its leader", func() bool {
+		keepers = nil
 		info, err := s.Info(t.Context())
-		if err != nil || info.Config.Replicas != copies || info.Cluster == nil || info.Cluster.Leader == "" ||
-			len(info.Cluster.Replicas) != copies-1 || info.Config.Metadata[jsprovision.WholeCopies] != "" {
-			return nil
+		if err != nil || info.Cluster == nil || info.Cluster.Leader == "" || len(info.Cluster.Replicas) != 2 {
+			return false
 		}
 		names := []string{info.Cluster.Leader}
 		for _, peer := range info.Cluster.Replicas {
 			if !peer.Current {
-				return nil
+				return false
 			}
 			names = append(names, peer.Name)
 		}
-		return names
-	}
-	lower()
-	waitFor(t, "the fleet to put it back to five", func() bool { return kept(5) != nil })
-	lower()
-	waitFor(t, "three members to keep the log, one of them its leader", func() bool {
-		names := kept(3)
-		keepers = nil
 		for m, n := range c.nodes {
 			if slices.Contains(names, n.id) {
 				keepers = append(keepers, m)
