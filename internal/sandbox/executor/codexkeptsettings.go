@@ -250,10 +250,8 @@ func codexReadsCommand(paths Paths, switches string) string {
 // "$gf", from where laid has put it with what it names beside it, in the directory "$gt" made for that;
 // nothing where there is no Codex or no room to ask it. It has no way out, and flags for more arguments.
 func codexReadsLaid(paths Paths, switches, laid, flags string) string {
-	const nowhere = "http://127.0.0.1:9"
 	return shellword.Login("PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; ` + switches + `
 gf=` + shellword.Quote(paths.codexAskedConfig()) + `; gt=; trap 'rm -rf "$gt" "$gf"' EXIT
 command -v codex > /dev/null && gt=$(mktemp -d) || exit 1
-` + laid + `CODEX_HOME="$gh" HTTPS_PROXY=` + nowhere + " https_proxy=" + nowhere + " HTTP_PROXY=" + nowhere + " http_proxy=" + nowhere +
-		` NO_PROXY= no_proxy= codex features list` + flags + ` < /dev/null > /dev/null; echo "$?"`)
+` + laid + `CODEX_HOME="$gh" ` + noWayOut + `codex features list` + flags + ` < /dev/null > /dev/null; echo "$?"`)
 }

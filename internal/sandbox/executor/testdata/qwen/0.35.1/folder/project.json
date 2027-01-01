@@ -1,6 +1,6 @@
 {
  "release": "0.35.1",
- "how": "qwens: a path for each name Qwen Code's program joins to the .qwen of the directory it works in, for itself (read, its source at v0.35.1), and what a killed run leaves beside its state there; but not settings.json, which a person writes too, and settings.local.json, which only its next program reads. persons: what it only reads there, or leaves alone (read); of those a new box gave its next run the rules, skills, agents, commands and output-language.md (measured, 0.28.4 and 0.35.1).",
+ "how": "qwens: a path for each name Qwen Code's program joins to the .qwen of the directory it works in, for itself (read, its source at v0.35.1), what a killed run leaves beside its state there, and its copies of its settings (.corrupted measured, .orig read). persons: what it only reads there, or leaves alone (read); of those a new box gave its next run the rules, skills, agents, commands and output-language.md (measured, 0.28.4 and 0.35.1).",
  "qwens": [
   ".env",
   "batch/plans/f.md",
@@ -16,6 +16,8 @@
   "review-leases/f",
   "reviews/f.md",
   "sandbox.venv/bin/python",
+  "settings.json.corrupted",
+  "settings.json.orig",
   "skill-curator.json.0a1b2c3d4e5f.tmp",
   "skill-curator.lock",
   "tmp/f",
@@ -40,6 +42,8 @@
   "rules/go/tests.md",
   "sandbox.Dockerfile",
   "sandbox.bashrc",
+  "settings.json",
+  "settings.local.json",
   "skills/mine/SKILL.md",
   "skills/mine/scripts/run.sh",
   "system.md",

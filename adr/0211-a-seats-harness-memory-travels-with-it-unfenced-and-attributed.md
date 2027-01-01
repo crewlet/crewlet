@@ -212,6 +212,13 @@
   - `internal/sandbox/executor.TestWhatQwenCodeReadsInARepositoryIsTheRepositorys`
   - `internal/sandbox/executor.TestQwensCuratorGoesOnInTheSeatsNextBox`
   - `internal/executorkeep.TestTwoRunsOfOneSeatKeepEachOthersSkillUses`
+  - `internal/executorkeep.TestTwoRunsQwenSettingsEachLand`
+  - `internal/sandbox/executor.TestWhatAQwenCodeRunSetsInItsHomeIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatAQwenCodeRunSetsWhereItStartsIsSetInTheSeatsLaterRuns`
+  - `internal/sandbox/executor.TestWhatALaunchGivesItsQwenCodeRunNoSettingDecides`
+  - `internal/sandbox/executor.TestNoKeptSettingIsOneALaunchRefusesItsRunFor`
+  - `internal/sandbox/executor.TestASettingQwenCodeCannotReadIsWithheldFromARunAndStands`
+  - `internal/sandbox/executor.TestAQwenRunTrustsWhereItStartsButNotACheckout`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -818,6 +825,9 @@ Code's own cloud, where the launch's environment takes precedence over a setting
 file's. Kept, one would start every later run by another model or sign-in than its
 entry's, or without its tools. Each launch judges the stored ones again, since what
 a launch gives is its own to change: one it decides itself is withheld and stays.
+Which those are is measured, each setting alone in a run of the oldest release and the
+newest, and one is judged under every name its harness still takes it by. One that changes
+only the harness's own tools is the seat's to make, as a person's is theirs.
 
 **Of a plugin the settings are kept, and its files are fetched again.** On a person's
 machine both last, and a new box has neither. The settings say which plugins there are
@@ -837,9 +847,9 @@ for one, the image's settings with it, and tells the run nothing. Which those ar
 only the release in the box knows, so the take asks it, about the seat's settings
 alone and in a home of their own. So it is with a file the harness drops others for:
 one rules file Codex can't read costs a run every command rule, its company's too.
-Codex starts nothing at all for one setting it can't read. So there a launch asks as
-well: once a release stops reading what an earlier one read, no later run of the seat
-would start, and none could take the setting out.
+Codex and Qwen Code start nothing at all for one setting they can't read. So there a
+launch asks as well: once a release stops reading what an earlier one read, no later run
+of the seat would start, and none could take the setting out.
 
 **Codex's `~/.codex` is the second such folder**, with the skills it reads in
 `~/.agents`. Its vendor publishes no list of what a session's folder is seeded with, so
@@ -885,7 +895,9 @@ run nothing: not where Codex can't read what lies there, nor where a setting the
 the place of the run's own instructions or changes a server it is given, since Codex ranks
 that file over the one its launch writes into. A repository's checkout is not the launch's to
 vouch for ([ADR-0215](0215-a-repositorys-harness-config-loads-only-at-the-digest-its-seat-trusted.md)),
-and what the box's home says of a directory stands.
+and what the box's home says of a directory stands. Qwen Code runs the hooks of a
+directory's settings only once somebody trusts it, and loads the rest of it unasked. So its
+launch trusts that one directory for its run alone, and no checkout there.
 
 **Refused:**
 

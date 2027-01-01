@@ -49,10 +49,10 @@
 // What one harness alone does is its runner's suite's, but for this: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
 // run's directory; that the folder of Claude Code, of Codex and of Qwen Code, which is the
-// seat's, holds nothing after a run but what the run wrote there, and that the next run loads
-// that in another box; of the first two, with an MCP server the harness's own command gave the
-// first, and that the harness says itself which setting of it it can't read; that a hook which
-// refuses a Codex run its brief is named; that a plugin a run of either installed is there from
+// seat's, holds nothing after a run but what the run wrote there, that the next run loads
+// that in another box, an MCP server the harness's own command added among it, and that the
+// harness says itself which setting of it it can't read; that a hook which refuses a Codex
+// run its brief is named; that a plugin a run of Claude Code or of Codex installed is there from
 // the first request of the seat's next run, in another box, by its settings alone, and one the
 // run wrote itself by its files, until a person deletes those; that no plugin takes a tool of the run's or ends it, and one that
 // can't be had is named; that a plugin of Codex's own marketplace is there as a run starts; what

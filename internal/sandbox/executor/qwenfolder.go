@@ -15,8 +15,9 @@ import (
 // skills of `~/.agents/skills`, where an installer keeps one for several harnesses, are the seat's too,
 // and so is what it reads where a run starts, but in a repository's checkout.
 //
-// NONE OF IT CAN END A RUN'S START: a rule, an agent, a command, a style or a skill Qwen Code can't read
-// costs a run itself alone (measured, both releases), so no take asks it about one.
+// NONE OF IT BUT ITS SETTINGS CAN END A RUN'S START: a rule, an agent, a command, a style or a skill Qwen
+// Code can't read costs a run itself alone (measured, both releases), so no take asks it about one. Its two
+// settings.json are kept a setting at a time (qwenkeptsettings.go).
 
 // Where the set keeps Qwen Code's folder of the home, and where every box has it ([Paths.QwenDir]), and
 // the one of the directory a run starts in.
@@ -62,8 +63,8 @@ var qwenFolderScope = memoryScope{Dir: qwenFolder, Kind: executorkeep.FileConfig
 			"usage_record.jsonl*",
 			// What it makes again at each start of the language it is set to, and Python beside a script.
 			"output-language.md*", "**/__pycache__",
-			// Its settings, of which one value it can't take ends every start, and the extensions it installs.
-			"settings.json*", "extension-store", "extension-versions", "extensions",
+			// Its copies of its settings, and the extensions it installs.
+			"settings.json.*", "extension-store", "extension-versions", "extensions",
 			// What the engine keeps beside the skills it copies there of the run's repositories
 			// (checkoutcopies.go), which a killed run leaves.
 			"skills" + heldShared + "*",
@@ -74,14 +75,14 @@ var qwenFolderScope = memoryScope{Dir: qwenFolder, Kind: executorkeep.FileConfig
 
 // qwenWorkFolderScope holds what no other scope does of the folder where a run starts. Its OWN are the
 // names its program keeps there for itself (testdata/qwen/0.35.1/folder/project.json), with what a killed
-// run leaves of the memory's and the curator's state beside each, and its settings, as the home's.
+// run leaves of the memory's and the curator's state beside each, and its copies of its settings.
 var qwenWorkFolderScope = memoryScope{Dir: qwenWorkFolder, Kind: executorkeep.FileConfig, Shared: true, Around: true,
 	WorkspaceRepo: true,
 	Folder: &memoryFolder{
 		Own: []string{".*", "batch", "cache", "generated-images", "omni", "pending-skills", "review-cache", "review-leases",
 			"reviews", "sandbox.venv", "tmp", "worktrees",
 			"consolidation.lock", "dream-baseline.json*", "extract-cursor.json*", "meta.json*", "skill-curator.*",
-			"settings.json*", "settings.local.json", "**/__pycache__"},
+			"settings.json.*", "**/__pycache__"},
 		Trees:        fetchedTrees,
 		Instructions: []string{"output-language.md", "rules/**"},
 	}}
@@ -107,5 +108,5 @@ var qwenFolderScopes = func() []memoryScope {
 		{Dir: qwenWorkCurator, Kind: executorkeep.FileMemory, File: true, Shared: true},
 		qwenSkills(qwenFolder + "/skills"), qwenSkills(agentsSkillsStored), shared,
 		workspaceFile("QWEN.md", executorkeep.FileInstructions), workspaceFile("AGENTS.md", executorkeep.FileInstructions),
-		qwenWorkFolderScope, qwenFolderScope}
+		workspaceFile(path.Base(claudeWorkServersStored), executorkeep.FileConfig), qwenWorkFolderScope, qwenFolderScope}
 }()
