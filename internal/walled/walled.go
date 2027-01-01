@@ -2,6 +2,7 @@ package walled
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"syscall"
@@ -48,6 +49,31 @@ type Keep struct {
 // link to the folder it is in, whatever is closed above that.
 const Here = "/proc/self/cwd"
 
+// NameFolder is err with this process's folder under the name that its engine has for it, also
+// where the process was told another ([Here]). It is for what keeps a process from being ready:
+// behind [GiveUp] it can no longer find out.
+func NameFolder(err error) error {
+	dir, no := os.Readlink(Here)
+	if no != nil {
+		return err
+	}
+	return errors.New(strings.ReplaceAll(err.Error(), Here, dir))
+}
+
+// Closed is err with what there is to do where it comes of a file that root's process may not read.
+// Its engine can, by a right that the process has given up ([StartAgain]).
+func Closed(err error) error { return closedTo(os.Geteuid(), err) }
+
+// closedTo is [Closed] for a process of the user uid. It goes by the words, which are all that a
+// dynamic loader has.
+func closedTo(uid int, err error) error {
+	if uid != 0 || !strings.Contains(strings.ToLower(err.Error()), syscall.EACCES.Error()) {
+		return err
+	}
+	return fmt.Errorf("%w (this process has none of root's rights: what it reads has to be root's own, or open to "+
+		"everybody with the folders above it, chmod -R o+rX)", err)
+}
+
 // Footprint is what a process holds of memory ([FootprintOf]).
 type Footprint struct {
 	// Resident is what it has of its own in RAM, the files it maps aside.
@@ -83,8 +109,9 @@ func Filtered(ended *os.ProcessState) error {
 	if status, _ := ended.Sys().(syscall.WaitStatus); status.Signal() != syscall.SIGSYS {
 		return nil
 	}
-	return errors.New("a system call filter ended its process: one around the engine has to allow the call that the kernel's " +
-		"audit log names (capset, where the engine has a right of root's)")
+	return errors.New("a system call filter ended its process: one around the engine has to allow seccomp, " +
+		"landlock_create_ruleset, landlock_add_rule, landlock_restrict_self and, where the engine has a right of root's, " +
+		"capset (the kernel's audit log names the call that it ended it for)")
 }
 
 // yield has the thread that calls it, and each that it starts, weigh less than the engine's

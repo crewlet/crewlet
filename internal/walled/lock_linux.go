@@ -231,7 +231,7 @@ func granted(keep Keep, known uint64) ([]rule, error) {
 func leave(set int, r rule) error {
 	fd, err := unix.Open(r.path, unix.O_PATH|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return fmt.Errorf("opening %s for a Landlock rule: %w", r.path, err)
+		return Closed(fmt.Errorf("opening %s for a Landlock rule: %w", r.path, err))
 	}
 	defer func() { _ = unix.Close(fd) }()
 	attr := unix.LandlockPathBeneathAttr{Allowed_access: r.access, Parent_fd: int32(fd)} //nolint:gosec // a descriptor
@@ -290,23 +290,28 @@ func loading() []unix.SockFilter {
 
 // GiveUp leaves this process the system calls a Go program makes to run on what it
 // already has, and refuses every other: it opens nothing, connects nowhere, starts
-// nothing, and maps no memory it could write code to. It holds every thread, is never
-// undone, and returns what it is called where a person reads it.
+// nothing, and maps no memory it could write code to. It holds every thread and is never
+// undone. It returns the walls that hold the process, called what a person reads: this one, and
+// that which [StartAgain] named, if any.
 //
 // A LIST OF WHAT IS ALLOWED, since a list of what is not would let through each call
 // Linux has yet to grow.
-func GiveUp() (string, error) {
+func GiveUp(wall string) ([]string, error) {
 	if err := seccomp(computing(uint32(os.Getpid()))); err != nil { //nolint:gosec // a process id
-		return "", err
+		return nil, err
 	}
 	// Asked, not assumed: nothing is read but behind a filter seen to refuse.
 	if fd, err := unix.Open("/", unix.O_RDONLY|unix.O_CLOEXEC, 0); !errors.Is(err, unix.EPERM) {
-		return "", fmt.Errorf("the system call filter let it open a file (descriptor %d, %w)", fd, err)
+		return nil, fmt.Errorf("the system call filter let it open a file (descriptor %d, %w)", fd, err)
 	}
 	if fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0); !errors.Is(err, unix.EPERM) {
-		return "", fmt.Errorf("the system call filter let it open a socket (descriptor %d, %w)", fd, err)
+		return nil, fmt.Errorf("the system call filter let it open a socket (descriptor %d, %w)", fd, err)
 	}
-	return "seccomp", nil
+	walls := []string{"seccomp"}
+	if wall != "" {
+		walls = append(walls, wall)
+	}
+	return walls, nil
 }
 
 // seccomp has the kernel run prog for each system call of every thread of this process
@@ -316,7 +321,7 @@ func seccomp(prog []unix.SockFilter) error {
 	thread, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC,
 		uintptr(unsafe.Pointer(&arg)))
 	if errno != 0 {
-		return fmt.Errorf("setting a system call filter: %w", errno)
+		return fmt.Errorf("setting a system call filter, for which one around the engine has to let it call seccomp: %w", errno)
 	}
 	if thread != 0 {
 		return fmt.Errorf("setting a system call filter: thread %d is not held by it", thread)

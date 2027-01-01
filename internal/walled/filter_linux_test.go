@@ -120,10 +120,11 @@ func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 	}
 }
 
-// NO WALLED PROCESS TAKES MEMORY OUT OF THE MACHINE'S USE OR GETS INTO ANOTHER NAMESPACE, whoever
-// its engine runs as, and not while it still loads what it runs either. Only the filters are
-// asked here. NOBODY GIVES THOSE TWO ADVICES TO TRY THEM: a kernel follows root's, and the page is
-// gone until the machine starts again.
+// NO WALLED PROCESS STARTS A PROGRAM, OPENS A SOCKET, GETS INTO ANOTHER NAMESPACE OR TAKES MEMORY
+// OUT OF THE MACHINE'S USE, whoever its engine runs as, and not while it still loads what it runs
+// either. Only the filters are asked here: where a kernel has Landlock, that refuses a program too,
+// and hides a filter that does not. NOBODY GIVES THE TWO ADVICES ON MEMORY TO TRY THEM: a kernel
+// follows root's, and the page is gone until the machine starts again.
 func TestWhatEveryFilterRefuses(t *testing.T) {
 	const pid, high = 4321, 1 << 32 // the kernel looks at the low half of both arguments
 	thread := uint64(unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_THREAD)
@@ -150,6 +151,10 @@ func TestWhatEveryFilterRefuses(t *testing.T) {
 			unix.CLONE_NEWIPC, unix.CLONE_NEWUSER, unix.CLONE_NEWPID, unix.CLONE_NEWNET} {
 			wants(refuse, unix.SYS_CLONE, thread|namespace)
 			wants(refuse, unix.SYS_CLONE, uint64(unix.SIGCHLD)|namespace)
+		}
+		for _, nr := range []uint32{unix.SYS_EXECVE, unix.SYS_EXECVEAT, unix.SYS_SOCKET, unix.SYS_PTRACE, unix.SYS_IO_URING_SETUP,
+			unix.SYS_BPF, unix.SYS_PIDFD_OPEN, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV} {
+			wants(refuse, nr)
 		}
 		wants(refuse, unix.SYS_UNSHARE, unix.CLONE_NEWUSER)
 		wants(refuse, unix.SYS_SETNS, 3, unix.CLONE_NEWUSER)

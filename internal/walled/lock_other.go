@@ -19,4 +19,4 @@ func StartAgain(keep Keep, _ func(wall, dir string) []string) error {
 func RefuseStarts() error { return nil }
 
 // GiveUp gives nothing up here, and names no wall.
-func GiveUp() (string, error) { return "", nil }
+func GiveUp(string) ([]string, error) { return []string{}, nil }

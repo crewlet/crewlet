@@ -435,7 +435,7 @@ func TestAWorkerThatAFilterEnds(t *testing.T) {
 			return exec.Command(os.Args[0], "filtered")
 		}
 		_, err := h.Run(t.Context(), shipped("tracker", answers), json.RawMessage(`{}`), newVendor())
-		wantReason(t, err, Unloadable, "a system call filter ended its process: one around the engine has to allow the call")
+		wantReason(t, err, Unloadable, "a system call filter ended its process: one around the engine has to allow seccomp, ")
 	}
 }
 
