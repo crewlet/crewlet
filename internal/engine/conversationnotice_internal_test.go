@@ -33,8 +33,8 @@ func TestATurnsConversationIsToldOnTheEnginesChat(t *testing.T) {
 		"another surface":    {"slack:C1:1700000000.1", "", "", false},
 	} {
 		rooms := &noticeRooms{}
-		tellConversation(t.Context(), rooms, at, "t1", tc.key, verdict)
-		tellConversation(t.Context(), rooms, at, "t1", tc.key, verdict)
+		tellConversation(t.Context(), rooms, at, "t1", tc.key, continuedNotice(verdict))
+		tellConversation(t.Context(), rooms, at, "t1", tc.key, continuedNotice(verdict))
 		if !tc.told {
 			if len(rooms.said) != 0 {
 				t.Errorf("%s: told %+v, want nothing", name, rooms.said)
@@ -67,7 +67,7 @@ func TestANoticesOperationIsTheVerdictsFacts(t *testing.T) {
 	at := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	keyOf := func(v executorkeep.NotContinued) string {
 		rooms := &noticeRooms{}
-		tellConversation(t.Context(), rooms, at, "t1", "chat:room-1", v)
+		tellConversation(t.Context(), rooms, at, "t1", "chat:room-1", continuedNotice(v))
 		return rooms.said[0].actor.OpKey
 	}
 	lost := *executorkeep.Lost(executorkeep.LossTooLarge, executorkeep.InsteadFresh, "the store said no")

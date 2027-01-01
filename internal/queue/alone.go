@@ -2,12 +2,15 @@ package queue
 
 import (
 	"cmp"
+	"maps"
 	"slices"
+	"sort"
 	"sync"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/panics"
 )
 
 // A FAILED PARTITION COMES BACK AS ONE TURN, so a message that fails every turn
@@ -185,12 +188,13 @@ func (t *TriedAlone) forget(id uuid.UUID) {
 // turn: every backend takes its partitions from [Dispatch.Next] and answers each
 // one's outcome through [Dispatch.Ran]. Not safe for concurrent use.
 type Dispatch[T any] struct {
-	key     BatchKeyFunc
-	eventOf func(T) *events.Event
-	attempt func(T) Attempt
-	size    func(T) int
-	tried   *TriedAlone
-	parts   []Partition[T]
+	key   BatchKeyFunc
+	mail  Mail[T]
+	holds TurnHolds
+	tried *TriedAlone
+	parts []Partition[T]
+	// asked is what holds answered last, by key ([Dispatch.turnOf]).
+	asked map[string]heldTurn
 	// waiting is lane mail that did not fit what the drain still holds, in order
 	// ([Dispatch.Join]).
 	waiting []T
@@ -200,12 +204,22 @@ type Dispatch[T any] struct {
 	hurried map[string]bool
 }
 
-// NewDispatch is a drain's items, partitioned by key and ordered. size is what one
-// encodes to; tried is the consumer's own, kept from drain to drain.
-func NewDispatch[T any](items []T, key BatchKeyFunc, eventOf func(T) *events.Event,
-	attempt func(T) Attempt, size func(T) int, tried *TriedAlone) *Dispatch[T] {
+// Mail is how a [Dispatch] reads a backend's deliveries.
+type Mail[T any] struct {
+	EventOf func(T) *events.Event
+	Attempt func(T) Attempt
+	// Size is what one encodes to.
+	Size func(T) int
+	// FailedWith names the failed turn that brought it back, the same for each of that
+	// turn's, and "" for one that no failure did.
+	FailedWith func(T) string
+}
 
-	d := &Dispatch[T]{key: key, eventOf: eventOf, attempt: attempt, size: size, tried: tried}
+// NewDispatch is a drain's items, partitioned by key and ordered. holds is the
+// consumer's ([BatchOptions.TurnHolds]), nil for none; tried is its own, kept from
+// drain to drain.
+func NewDispatch[T any](items []T, key BatchKeyFunc, mail Mail[T], holds TurnHolds, tried *TriedAlone) *Dispatch[T] {
+	d := &Dispatch[T]{key: key, mail: mail, holds: holds, tried: tried}
 	d.plan(items)
 	return d
 }
@@ -257,38 +271,48 @@ func (d *Dispatch[T]) Join(lane []T) {
 // Gather decides, BEFORE EVERY PARTITION RUNS, what goes with the mail a drain holds of
 // what its consumer keeps: kept, taken in hand and not run. NOTHING OVERTAKES WITHIN A
 // CONVERSATION, so each the drain holds mail of takes what is kept of it, by the events'
-// instants as [OrderForDispatch] has them, up to one turn of maxBatch and [MaxDrainBytes].
+// instants as [OrderForDispatch] has them, up to one turn ([Dispatch.turnOf]): of maxBatch,
+// [MaxDrainBytes] and what its consumer says that a turn holds.
 //
 // joins is what goes in, for the consumer to keep no more and to [Dispatch.Take]; later
 // what had no room, which has left the drain and is the consumer's to keep, unspent,
 // behind what goes ahead of it. A conversation the drain holds nothing of is not looked
-// at, and none waits for another's. It asks for no [Attempt], as [Dispatch.Next] does not.
+// at, and none waits for another's. It asks for no [Attempt], as [Dispatch.Next] does not,
+// but asks the consumer, so NO BACKEND CALLS IT UNDER A LOCK.
 func (d *Dispatch[T]) Gather(kept []T, maxBatch int) (joins, later []T) {
 	held := map[string][]T{}
-	for _, item := range d.Rest() {
-		held[d.keyOf(item)] = nil
-	}
 	isKept := map[*events.Event]bool{}
+	// WHAT IS KEPT AHEAD OF WHAT CAME LATER, where one instant has both.
 	for _, item := range kept {
-		if key := d.keyOf(item); d.Holds(item) {
+		if d.Holds(item) {
+			key := d.keyOf(item)
 			held[key] = append(held[key], item)
-			isKept[d.eventOf(item)] = true
+			isKept[d.mail.EventOf(item)] = true
 		}
 	}
-	for _, item := range d.Rest() {
-		if key := d.keyOf(item); held[key] != nil {
+	// WHERE NOTHING IS KEPT the drain's own counts have decided already, and lane mail
+	// that waits for room ([Dispatch.Join]) goes on waiting: only the consumer is asked.
+	joined, planned := maps.Clone(held), map[string]int{}
+	for _, item := range d.planned() {
+		key := d.keyOf(item)
+		held[key] = append(held[key], item)
+		planned[key]++
+	}
+	for _, item := range d.waiting {
+		if key := d.keyOf(item); joined[key] != nil {
 			held[key] = append(held[key], item)
 		}
 	}
 	leaves := map[*events.Event]bool{}
 	d.hurried = map[string]bool{}
 	for key, items := range held {
-		slices.SortStableFunc(items, func(a, b T) int {
-			return d.eventOf(a).Timestamp.Compare(d.eventOf(b).Timestamp)
-		})
-		turn := NewFilling(maxBatch)
-		for _, item := range items {
-			ev, fits := d.eventOf(item), turn.Takes(d.size(item), 0)
+		most := maxBatch
+		if joined[key] == nil {
+			most = max(maxBatch, planned[key])
+		}
+		ordered, n := d.turnOf(key, items, most)
+		for i, item := range ordered {
+			ev, fits := d.mail.EventOf(item), i < n
 			if !fits && Prioritized(ev) {
 				d.hurried[key] = true
 			}
@@ -301,13 +325,130 @@ func (d *Dispatch[T]) Gather(kept []T, maxBatch int) (joins, later []T) {
 			}
 		}
 	}
-	left := func(item T) bool { return leaves[d.eventOf(item)] }
+	left := func(item T) bool { return leaves[d.mail.EventOf(item)] }
 	for i := range d.parts {
 		d.parts[i].Items = slices.DeleteFunc(d.parts[i].Items, left)
 	}
 	d.parts = slices.DeleteFunc(d.parts, func(p Partition[T]) bool { return len(p.Items) == 0 })
 	d.waiting = slices.DeleteFunc(d.waiting, left)
 	return joins, later
+}
+
+// heldTurn is a question to the consumer and its answer: of the messages ids, in this
+// order, a turn holds the first n.
+type heldTurn struct {
+	ids []uuid.UUID
+	n   int
+}
+
+// turnOf is one conversation's items in the order they are taken in, and how many of the
+// first are one turn. WHAT FAILED TOGETHER GOES FIRST AND WHOLE, ahead of an older message
+// that came late: it was one turn, so it fits as one, and split it would be another turn
+// than the one that failed. Everything else follows by the events' instants, up to the
+// first that does not fit. One item is always a turn.
+//
+// THE CONSUMER IS ASKED ABOUT ALL OF THEM FIRST, which is nearly always the answer, and
+// else by halves; again only once the items are others.
+func (d *Dispatch[T]) turnOf(key string, items []T, maxBatch int) ([]T, int) {
+	units := d.units(items)
+	items = slices.Concat(units...)
+	// ends is where the turn may end: behind each unit that fits.
+	var ends []int
+	turn, n := NewFilling(maxBatch), 0
+	for i, unit := range units {
+		with, took := *turn, 0
+		for took < len(unit) && with.Takes(d.mail.Size(unit[took]), 0) {
+			took++
+		}
+		if took < len(unit) {
+			if i == 0 {
+				ends = upTo(took)
+			}
+			break
+		}
+		*turn, n = with, n+took
+		ends = append(ends, n)
+	}
+	n = ends[len(ends)-1]
+	if d.holds == nil || n == 1 {
+		return items, n
+	}
+	ids := make([]uuid.UUID, n)
+	for i, item := range items[:n] {
+		ids[i] = d.id(item)
+	}
+	if last, ok := d.asked[key]; ok && slices.Equal(last.ids, ids) {
+		return items, last.n
+	}
+	if !d.fit(items[:n]) {
+		ends = ends[:len(ends)-1]
+		if len(ends) == 0 || ends[0] > 1 && !d.fit(items[:ends[0]]) {
+			// ONE THAT NO LONGER FITS: what its texts are rendered with has changed
+			// since, or what failed meanwhile shares its wait.
+			ends = upTo(len(units[0]) - 1)
+		}
+		n = ends[sort.Search(len(ends)-1, func(i int) bool { return !d.fit(items[:ends[i+1]]) })]
+	}
+	if d.asked == nil {
+		d.asked = map[string]heldTurn{}
+	}
+	d.asked[key] = heldTurn{ids: ids, n: n}
+	return items, n
+}
+
+// upTo is 1 to n.
+func upTo(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i + 1
+	}
+	return out
+}
+
+// units is items as they may be parted: what failed together, the oldest such turn first,
+// then each of the others.
+func (d *Dispatch[T]) units(items []T) [][]T {
+	slices.SortStableFunc(items, d.byInstant)
+	var failed, rest [][]T
+	at := map[string]int{}
+	for _, item := range items {
+		with := d.mail.FailedWith(item)
+		if with == "" {
+			rest = append(rest, []T{item})
+			continue
+		}
+		i, ok := at[with]
+		if !ok {
+			i = len(failed)
+			at[with], failed = i, append(failed, nil)
+		}
+		failed[i] = append(failed[i], item)
+	}
+	return append(failed, rest...)
+}
+
+func (d *Dispatch[T]) byInstant(a, b T) int {
+	return d.mail.EventOf(a).Timestamp.Compare(d.mail.EventOf(b).Timestamp)
+}
+
+// fit asks the consumer whether one turn holds items, handed over in the order the turn
+// would have them in. One whose answer panics is taken to hold them, as one that is not
+// asked: a question must never block delivery.
+func (d *Dispatch[T]) fit(items []T) (fits bool) {
+	ordered := slices.Clone(items)
+	slices.SortStableFunc(ordered, d.byInstant)
+	evs := make([]*events.Event, len(ordered))
+	for i, item := range ordered {
+		evs[i] = d.mail.EventOf(item)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			contained := panics.Recovered(panics.ScopeQueue, r)
+			log.Error("turn_holds_failed", "event_count", len(evs), "panic", r, "stack", contained.Stack)
+			fits = true
+		}
+	}()
+	return d.holds(evs)
 }
 
 // Take plans what [Dispatch.Gather] had join.
@@ -324,7 +465,7 @@ func (d *Dispatch[T]) Holds(item T) bool {
 	return slices.ContainsFunc(d.Rest(), func(held T) bool { return d.keyOf(held) == key })
 }
 
-func (d *Dispatch[T]) keyOf(item T) string { return safeKey(d.eventOf(item), d.key) }
+func (d *Dispatch[T]) keyOf(item T) string { return safeKey(d.mail.EventOf(item), d.key) }
 
 // admit plans what of the waiting lane mail fits now, as mail joins and as a turn
 // has run: never in [Dispatch.Next], which a backend may call under the lock an
@@ -341,7 +482,7 @@ func (d *Dispatch[T]) admit() {
 	}
 	n := 0
 	for _, item := range d.waiting {
-		size, key := d.size(item), safeKey(d.eventOf(item), d.key)
+		size, key := d.mail.Size(item), safeKey(d.mail.EventOf(item), d.key)
 		_, known := keys[key]
 		if held+size > MaxDrainBytes && (known || held > MaxDrainBytes) {
 			break
@@ -362,7 +503,7 @@ func (d *Dispatch[T]) admit() {
 func (d *Dispatch[T]) held() int {
 	total := 0
 	for _, item := range d.planned() {
-		total += d.size(item)
+		total += d.mail.Size(item)
 	}
 	return total
 }
@@ -406,7 +547,7 @@ func (d *Dispatch[T]) settles(part Partition[T], outcome Outcome) []T {
 		return d.failed(part)
 	default:
 		for _, item := range part.Items {
-			if outcome != OutcomeAside && d.attempt(item).last() {
+			if outcome != OutcomeAside && d.mail.Attempt(item).last() {
 				d.tried.forget(d.id(item))
 			}
 		}
@@ -415,15 +556,15 @@ func (d *Dispatch[T]) settles(part Partition[T], outcome Outcome) []T {
 }
 
 func (d *Dispatch[T]) failed(part Partition[T]) []T {
-	reached := func(item T) bool { return d.attempt(item).Nth >= aloneAfter }
+	reached := func(item T) bool { return d.mail.Attempt(item).Nth >= aloneAfter }
 	if len(part.Items) == 1 {
 		item := part.Items[0]
 		settled := part.Items
 		if (reached(item) || d.trying(item)) &&
-			d.tried.failed(d.id(item), part.Key, d.attempt(item).Nth) {
+			d.tried.failed(d.id(item), part.Key, d.mail.Attempt(item).Nth) {
 			settled = append(settled, d.endTrial(part.Key)...)
 		}
-		if d.attempt(item).last() {
+		if d.mail.Attempt(item).last() {
 			d.tried.forget(d.id(item))
 		}
 		return settled
@@ -433,7 +574,7 @@ func (d *Dispatch[T]) failed(part Partition[T]) []T {
 	}
 	ids := make(map[uuid.UUID]int, len(part.Items))
 	for _, item := range part.Items {
-		ids[d.id(item)] = d.attempt(item).Nth
+		ids[d.id(item)] = d.mail.Attempt(item).Nth
 	}
 	d.tried.open(part.Key, ids)
 	log.Info("batch_tried_alone", "batch_key", part.Key, "event_count", len(ids),
@@ -460,13 +601,13 @@ func (d *Dispatch[T]) endTrial(key string) []T {
 // plan partitions and orders items, each partition divided by [Dispatch.divide].
 func (d *Dispatch[T]) plan(items []T) {
 	var parts []Partition[T]
-	for _, p := range PartitionByKey(items, d.key, d.eventOf) {
+	for _, p := range PartitionByKey(items, d.key, d.mail.EventOf) {
 		for _, part := range d.divide(p) {
 			part.Hurried = d.hurried[p.Key]
 			parts = append(parts, part)
 		}
 	}
-	d.parts = OrderForDispatch(parts, d.eventOf)
+	d.parts = OrderForDispatch(parts, d.mail.EventOf)
 	d.longestUntriedFirst()
 }
 
@@ -514,7 +655,7 @@ func (d *Dispatch[T]) divide(p Partition[T]) []Partition[T] {
 	}
 	var fresh []T
 	if held {
-		isNew := func(item T) bool { return d.attempt(item).Nth <= 1 }
+		isNew := func(item T) bool { return d.mail.Attempt(item).Nth <= 1 }
 		for _, item := range rest {
 			if isNew(item) {
 				fresh = append(fresh, item)
@@ -531,7 +672,7 @@ func (d *Dispatch[T]) divide(p Partition[T]) []Partition[T] {
 }
 
 func (d *Dispatch[T]) id(item T) uuid.UUID {
-	if ev := d.eventOf(item); ev != nil {
+	if ev := d.mail.EventOf(item); ev != nil {
 		return ev.ID
 	}
 	return uuid.Nil
@@ -539,13 +680,13 @@ func (d *Dispatch[T]) id(item T) uuid.UUID {
 
 // trying reports whether item is one of a trial's still to run.
 func (d *Dispatch[T]) trying(item T) bool {
-	return d.tried.get(d.id(item)).trying == d.attempt(item).Nth
+	return d.tried.get(d.id(item)).trying == d.mail.Attempt(item).Nth
 }
 
 // owedAlone reports whether item's next turn is its own: in a trial, at its last
 // delivery, or late in its budget where it has had none so late.
 func (d *Dispatch[T]) owedAlone(item T) bool {
-	now := d.attempt(item)
+	now := d.mail.Attempt(item)
 	had := Attempt{Nth: d.tried.get(d.id(item)).alone, Budget: now.Budget}
 	return d.trying(item) || now.last() || now.late() && !had.late()
 }
