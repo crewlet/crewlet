@@ -112,6 +112,21 @@ func openCodePersonsRules(docs []openCodePolicyDoc) []openCodePolicyRule {
 	return rules
 }
 
+// openCodeRulesOver is what a run states for every agent over docs.
+//
+// ALLOW, STATED RATHER THAN INHERITED, in 2.0's ordered rule list: `opencode run` is
+// headless, so a gate left at `ask` refuses the call and the run carries on without it. The
+// box is the boundary, as for claude-code's bypassPermissions ([ClaudeCode.Script]), and a
+// vendor default moves between releases. The person's own top-level rules follow it, an ask
+// as allow, so their deny still decides ([openCodePersonsRules]). `question` alone is
+// denied: it asks a PERSON through a form a headless run cancels, where the bridge's
+// `ask_and_wait` parks the run on an answer. An agent's own rules are read after these (2.3.2).
+func openCodeRulesOver(docs []openCodePolicyDoc) []openCodePolicyRule {
+	return slices.Concat(openCodeRunRules("permissions", map[string]string{"action": "*", "resource": "*", "effect": "allow"}),
+		openCodePersonsRules(docs),
+		openCodeRunRules("permissions", map[string]string{"action": "question", "resource": "*", "effect": "deny"}))
+}
+
 // openCodeRunRules is rules as the run's own, under key, and
 // openCodeRuleList them as its configuration writes them.
 func openCodeRunRules(key string, rules ...map[string]string) []openCodePolicyRule {
@@ -274,33 +289,42 @@ func openCodePluginStopped(home openCodeHome, p string) []string {
 	return said
 }
 
-// openCodePolicy refuses req's run where home ([openCodeAsked]) would deny
-// one of the run's plugins, its seat skills (skill.use) or its own MCP server
+// openCodeGiven is what a launch gives its run of its own that what the box brings could take
+// away: its MCP servers, its seat skills by the names they are listed under, its plugins by
+// their directories, and the rules it states for every agent (top) and for its own (agent).
+type openCodeGiven struct {
+	servers    map[string]sandbox.MCPServer
+	skills     []string
+	plugins    []string
+	top, agent []openCodePolicyRule
+}
+
+// openCodePolicy refuses a run where home ([openCodeAsked]) would deny
+// one of given's plugins, its seat skills (skill.use) or its own MCP server
 // (mcp.use), or, under the run's own rules (top and agent), its agent the
 // `skill` permission for a seat skill, which hides it, or a tool of the
 // bridge, ranked without the run's agent rules, which would otherwise
 // override it (each measured on 2.3.2): naming the document and the rule.
-func openCodePolicy(home openCodeHome, req sandbox.RunRequest, plugins []string, top,
-	agent []openCodePolicyRule) error {
-	docs, resolved := home.docs, home.rules(top)
+func openCodePolicy(home openCodeHome, given openCodeGiven) error {
+	docs, resolved, top, agent := home.docs, home.rules(given.top), given.top, given.agent
 	var said []string
 	deny := func(action, target, what string) {
 		if r, denied := openCodePolicyDenies(docs, action, target); denied {
 			said = append(said, openCodeDenial(r, what))
 		}
 	}
-	for _, p := range plugins {
+	for _, p := range given.plugins {
 		said = append(said, openCodePluginStopped(home, p)...)
 	}
-	for _, s := range req.Skills {
-		deny("skill.use", s.Listed(), "the seat skill "+s.Listed())
-		if r, denied := openCodePermissionDenies(docs, top, agent, "skill", s.Listed()); denied {
+	for _, skill := range given.skills {
+		deny("skill.use", skill, "the seat skill "+skill)
+		if r, denied := openCodePermissionDenies(docs, top, agent, "skill", skill); denied {
 			said = append(said, fmt.Sprintf("%s's %s denies skill %q, which hides the seat skill %s from the "+
-				"run's agent %s", r.doc, r.key, r.Resource, s.Listed(), openCodeAgent))
-		} else if r, denied := openCodeRulesDeny(resolved, "skill", s.Listed()); denied {
+				"run's agent %s", r.doc, r.key, r.Resource, skill, openCodeAgent))
+		} else if r, denied := openCodeRulesDeny(resolved, "skill", skill); denied {
 			said = append(said, fmt.Sprintf("%s deny skill %q, which hides the seat skill %s: an agent file "+
 				"config.get does not list (.opencode/agent/%s.md or agents/%s.md) holds that rule", r.doc,
-				r.Resource, s.Listed(), openCodeAgent, openCodeAgent))
+				r.Resource, skill, openCodeAgent, openCodeAgent))
 		}
 	}
 	// A DOCUMENT'S SWITCH OF THE RUN'S AGENT OR SERVER, which the run's own
@@ -318,7 +342,7 @@ func openCodePolicy(home openCodeHome, req sandbox.RunRequest, plugins []string,
 		if v := d.Info.Agents[openCodeAgent].Disabled; v != nil {
 			agentOff = map[bool]string{true: d.Path, false: ""}[*v]
 		}
-		for _, name := range crewletServers(req.MCPServers) {
+		for _, name := range crewletServers(given.servers) {
 			if v := d.Info.MCP.Servers[name].Disabled; v != nil {
 				serverOff[name] = map[bool]string{true: d.Path, false: ""}[*v]
 			}
@@ -331,17 +355,17 @@ func openCodePolicy(home openCodeHome, req sandbox.RunRequest, plugins []string,
 		said = append(said, fmt.Sprintf("OpenCode has no agent %s there, the agent the run is: an agent file (agents/%s.md, "+
 			"say) switches it off, or a plugins entry removes what brings OpenCode's own", openCodeAgent, openCodeAgent))
 	}
-	for _, name := range crewletServers(req.MCPServers) {
+	for _, name := range crewletServers(given.servers) {
 		if serverOff[name] != "" {
 			said = append(said, fmt.Sprintf("%s switches Crewlet's MCP server %s off (mcp.%s.enabled false)",
 				serverOff[name], name, name))
 		}
 	}
-	for _, name := range crewletServers(req.MCPServers) {
+	for _, name := range crewletServers(given.servers) {
 		deny("mcp.use", name, "Crewlet's MCP server "+name+", which the run's tools go through")
 		// A tool the bridge has not listed yet is held to by a name no rule
 		// spells, which only a pattern covering every tool of the server matches.
-		for _, tool := range append(slices.Clone(req.MCPServers[name].Tools), "\x00") {
+		for _, tool := range append(slices.Clone(given.servers[name].Tools), "\x00") {
 			action := openCodeToolPrefix(name) + "_" + tool
 			if r, denied := openCodePermissionDenies(docs, top, nil, action, "*"); denied {
 				said = append(said, fmt.Sprintf("%s's %s denies %q, which takes Crewlet's MCP server %s's tools away",

@@ -1396,21 +1396,9 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	}
 	home, askErr := openCodeAsked(ctx, box, req, paths)
 	if askErr != nil {
-		return "", askErr
+		return "", openCodeRefusal(req, askErr)
 	}
-	// ALLOW, STATED RATHER THAN INHERITED, in 2.0's ordered rule list:
-	// `opencode run` is headless, so a gate left at `ask` refuses the call and
-	// the run carries on without it. The box is the boundary, as for
-	// claude-code's bypassPermissions ([ClaudeCode.Script]), and a vendor
-	// default moves between releases. The person's own top-level rules follow
-	// it, an ask as allow, so their deny still decides ([openCodePersonsRules]).
-	// `question` alone is denied: it asks a PERSON through a form a headless run
-	// cancels, where the bridge's `ask_and_wait` parks the run on an answer. An
-	// agent's own rules are read after these (2.3.2).
-	top := append(openCodeRunRules("permissions", map[string]string{"action": "*", "resource": "*",
-		"effect": "allow"}), openCodePersonsRules(home.docs)...)
-	top = append(top, openCodeRunRules("permissions", map[string]string{"action": "question", "resource": "*",
-		"effect": "deny"})...)
+	top := openCodeRulesOver(home.docs)
 	cfg := map[string]any{
 		"$schema": "https://opencode.ai/config.json",
 		// Sharing is disabled: a run's transcript is company work, and
@@ -1483,12 +1471,16 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if req.Steer.Set() {
 		own = append(own, paths.OpenCodeSteerPlugin())
 	}
-	if len(req.Skills) > 0 {
+	var skillNames []string
+	for _, s := range req.Skills {
+		skillNames = append(skillNames, s.Listed())
+	}
+	if len(skillNames) > 0 {
 		own = append(own, paths.OpenCodeSkillsPlugin())
 	}
-	if err := openCodePolicy(home, req, own, top, openCodeRunRules("agents."+openCodeAgent+".permissions",
-		rules...)); err != nil {
-		return "", err
+	if err := openCodePolicy(home, openCodeGiven{servers: req.MCPServers, skills: skillNames, plugins: own, top: top,
+		agent: openCodeRunRules("agents."+openCodeAgent+".permissions", rules...)}); err != nil {
+		return "", openCodeRefusal(req, err)
 	}
 	values := &openCodeValueFiles{dir: paths.OpenCodeValues()}
 	wired := openCodeWiring(sandbox.Wiring{MCPServers: req.MCPServers, Steer: req.Steer, Hold: req.Hold,
@@ -1576,7 +1568,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	plugins = append(plugins, map[string]any{
 		"package": paths.OpenCodeCountPlugin(),
 		"options": map[string]any{"file": paths.OpenCodeCount(), "lost": paths.OpenCodeRequestLost(),
-			"capped": req.Limits.MaxTurns > 0},
+			"web": paths.OpenCodeWebUsed(), "capped": req.Limits.MaxTurns > 0},
 	})
 	// THE PLUGIN THAT SAYS THE RUN IS OVER though a background shell still
 	// runs, on every run ([openCodeOver]), asking the engine through the note
@@ -2826,7 +2818,7 @@ func (OpenCode) notesOffWhy() string {
 // artifactFiles is the files an OpenCode run leaves in its box of its own.
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeDatabase() + ".next", p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
-		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
+		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeWebUsed(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
 		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
 		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }

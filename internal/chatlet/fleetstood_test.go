@@ -546,6 +546,104 @@ func TestAGenerationsNumberIsNotGivenOutTwice(t *testing.T) {
 	}
 }
 
+// A GENERATION THAT NO ROW TOLD OF CAN BE OPENED TWICE, AND NOBODY READS ON FROM ONE IN THE OTHER. a opened generation 1 and stopped
+// before its next heartbeat, and the log is restored to before that record. c, which can't know, opens generation 1 as well. a comes
+// back: its rows aren't of c's generation, wherever the log ends by then and whatever a trim took. Where a's row told of it, c opens
+// the next number.
+//
+// Mutations: take a node's place for the log's own by its number and generation; count the openers on the log alone; leave out the
+// number that an evicted node's row reports.
+func TestNobodyReadsOnInAGenerationThatAnotherOpenedAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		told  bool // a's row says that it stands in generation 1
+		out   bool // b evicts a on the restored log, before c goes on
+		wrote int  // how many rooms a opened there
+		then  int  // how many c opens in its own
+		trim  int  // how far past a's place the log begins then, -1 for no trim
+	}{
+		"their openers have one place":           {trim: -1},
+		"c wrote on from there":                  {then: 3, trim: -1},
+		"the log ends below a's rows":            {wrote: 3, then: 1, trim: -1},
+		"the log ends at a's place":              {wrote: 2, then: 2, trim: -1},
+		"the log goes on past a's rows":          {wrote: 2, then: 5, trim: -1},
+		"a trim took the record at a's place":    {wrote: 2, then: 5, trim: 1},
+		"a trim took the opener's place":         {then: 3, trim: 1},
+		"a trim took more than a's rows":         {wrote: 2, then: 6, trim: 3},
+		"a's row told of it":                     {told: true, wrote: 2, then: 5, trim: -1},
+		"a's row told of it, and a trim came by": {told: true, wrote: 2, then: 5, trim: 1},
+		"a's row told of it, and a is evicted":   {told: true, out: true, wrote: 2, then: 5, trim: -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			a.opensRoom(1)
+			for _, m := range w.nodes {
+				m.sync()
+			}
+			w.goesAway(b)
+			keep := len(w.log.recs)
+			a.opensRoom(2)
+			c.sync()
+			a.sync()
+			w.quiet["a"] = !tc.told
+			w.restored(keep)
+			a.build()
+			a.sync()
+			a.goesOn(false)
+			for z := range tc.wrote {
+				a.opensRoom(10 + z)
+			}
+			a.sync()
+			at := a.stands()
+			w.goesAway(a)
+			w.restored(keep)
+			if tc.out {
+				b.build()
+				b.sync()
+				b.takes("a", false)
+			}
+			w.onlyRuns("c")
+			c.build()
+			c.sync()
+			if _, err := c.goesByWord(); err != nil {
+				w.fails("c can't go on: %v", err)
+			}
+			want := uint32(1)
+			if tc.told {
+				want = 2
+			}
+			if its := c.stands(); at.gen != 1 || its.gen != want {
+				w.fails("a stands in generation %d and c in %d, want 1 and %d", at.gen, its.gen, want)
+			}
+			if on, err := c.evictedOn(t.Context(), "a"); err != nil || tc.out && !on["a"] {
+				w.fails("c reads a evicted %v (%v): the premise fails", on["a"], err)
+			}
+			for z := range tc.then {
+				c.opensRoom(20 + z)
+			}
+			c.sync()
+			if tc.trim >= 0 {
+				w.trimmedTo(at.seq + uint64(tc.trim))
+			}
+			delete(w.quiet, "a")
+			w.nodes = []*fleetNode{a, c}
+			w.onlyRuns("a", "c")
+			a.build()
+			for round := range 3 {
+				if a.sync(); a.up() {
+					w.fails("a reads on in generation %d from %v, and c's rows of that number hold %v", a.stands().gen, a.rooms(), c.rooms())
+				}
+				c.opensRoom(30 + round)
+			}
+			c.sync()
+			w.say("a at %+v holds %v and is told %q", a.stands(), a.rooms(), a.asksUnflagged())
+			a.beat(true, w.runs)
+			w.say("after its join a at %+v (up %v) holds %v, and c %v", a.stands(), a.up(), a.rooms(), c.rooms())
+		})
+	}
+}
+
 // WHAT A SECOND TRIM TOOK AGAIN IS NAMED. a went on over a trim, without its first room. The log is restored to before
 // that trim, and an empty database reads the room there. A trim takes it again, and the database that never had it is put
 // back: no record on the log says the room was ever there, so the answer says what these rows had gone on without.

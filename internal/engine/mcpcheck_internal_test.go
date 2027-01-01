@@ -213,12 +213,12 @@ mcp_servers:
   - name: tracker
     command: tracker-server
 `)
-	e.clearRemovedMCPChecks(t.Context(), next)
+	e.clearRemovedMCPChecks(t.Context(), e.clearing(next))
 	if all, _ := fleet.ListMCPChecks(t.Context()); len(all) != 2 {
 		t.Fatalf("a company no activation named cleared tests: %+v", all)
 	}
 	next.ActivatedAt = current.At
-	e.clearRemovedMCPChecks(t.Context(), next)
+	e.clearRemovedMCPChecks(t.Context(), e.clearing(next))
 	all, err := fleet.ListMCPChecks(t.Context())
 	if err != nil || len(all) != 1 || all[0].Server != "tracker" {
 		t.Fatalf("tests kept %+v (%v), want the server the company still declares", all, err)

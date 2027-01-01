@@ -886,6 +886,9 @@ const (
 	// as a member, or does not say what its broker is. 409: a running member taken out
 	// stores and answers nothing until its next start, so stop it first or force this.
 	CodeMemberLive Code = "member_live"
+	// CodeVoterNeeded is a removal of a running member without which those left could
+	// decide nothing. 409, forced or not: start or remove those that are down first.
+	CodeVoterNeeded Code = "voter_needed"
 	// CodeRemovalOutcomeUnknown is a removal whose carrying member may have
 	// proposed it and gave no answer that settles it: silent, unbelievable, or
 	// its own view of the group lost. 504: it may have been committed, so read
@@ -1645,6 +1648,8 @@ var codes = map[Code]string{
 		"changed. Name it by the peer id the broker listing shows.",
 	CodeMemberLive: "That member is still running, so it was not removed. The " +
 		"hint says what to do first.",
+	CodeVoterNeeded: "The broker's other servers can't do without that one yet, so " +
+		"nothing changed. The hint says what to do first.",
 	CodeRemovalOutcomeUnknown: "The member carrying the removal may have " +
 		"proposed it and gave no answer that settles it, so it may or may not " +
 		"have been made. Read the broker listing before asking again.",

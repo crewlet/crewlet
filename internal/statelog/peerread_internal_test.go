@@ -196,7 +196,7 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 					asks.ReadBefore, asks.ReadUnread = nil, unread
 				}
 				said, _ := Tell(asks.losing(nil))
-				if strings.Contains(said, "readmit this node first") != evicted || strings.Contains(said, "put it back and re-anchor there") == evicted {
+				if strings.Contains(said, "readmit this node first") != evicted || strings.Contains(said, "put it back, keep the present one, and re-anchor there") == evicted {
 					t.Errorf("%s, evicted: %v, what it had read unread: %q, it is told %q", name, evicted, unread, said)
 				}
 			}

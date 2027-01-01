@@ -91,7 +91,8 @@ func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
 
 // keptEarlier has the stopped node have read domain's log up to the same record, but by than it did, in what it keeps
 // itself: its own database, whose word it returns, and its snapshots' manifests. The log lacks that record, so nothing
-// there says when it was written.
+// there says when it was written. A MANIFEST MOVES ALSO WHERE IT NAMES AN EARLIER RECORD: left as it was, it would be the
+// later of the two, and the node would ask by that.
 func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Duration) statelog.KnownRead {
 	t.Helper()
 	ctx, stream := t.Context(), domain.Stream().Name
@@ -104,14 +105,13 @@ func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 	if err != nil || own.Stood.Seq == 0 {
 		t.Fatalf("the node's own database says %+v of %s (%v)", own, stream, err)
 	}
-	read := own.Stood.StoredAt
-	own.Stood.StoredAt = read.Add(-by)
+	own.Stood.StoredAt = own.Stood.StoredAt.Add(-by)
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
 	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
-		if statelog.SameRecord(at.Holds.StoredAt, read) {
-			at.Holds.StoredAt = own.Stood.StoredAt
+		if !at.Holds.StoredAt.IsZero() {
+			at.Holds.StoredAt = at.Holds.StoredAt.Add(-by)
 		}
 	})
 	return own
@@ -327,7 +327,7 @@ func staysUnjudged(t *testing.T, b, a *Engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	peers := standingPeers(shared.positions, name, a.id, stats.CreatedAt.UTC(), runs, nil)
+	peers := standingPeers(shared.positions, name, a.id, stats.CreatedAt.UTC(), runs, nil, nil)
 	if i := slices.IndexFunc(peers, func(p statelog.PeerStanding) bool { return p.Node == s.nodeID }); i < 0 || !peers[i].Runs ||
 		peers[i].Asks || peers[i].AsksNothing {
 		t.Errorf("the other node weighs %+v, want this one running, and nothing said of a question", peers)
@@ -877,7 +877,7 @@ func TestAnEvictionTooSoonAfterAReadIsStillAskedAbout(t *testing.T) {
 			b, back := bootPresent(t, &n.node, n.cfg)
 			quietRetention(t, b)
 			takesTheRowsOf(t, b, a)
-			const first, whole = "readmit this node first", "put it back and re-anchor there"
+			const first, whole = "readmit this node first", "put it back, keep the present one, and re-anchor there"
 			said := asksEvicted(t, b, node, identity, n.aged.Node.ID)
 			if !strings.Contains(said, "`-discard`") || !strings.Contains(said, first) || strings.Contains(said, whole) {
 				t.Fatalf("it is refused with %q, want its own answer, and a readmission before an older database", said)
@@ -2124,7 +2124,7 @@ func TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo(t *testing.T) {
 		rows := []coord.NodePositions{{NodeID: "node-b", StoredAt: c.took, Domains: map[string]coord.DomainPosition{
 			"tracker": {Seq: 5, StreamCreatedAt: now, CheckpointStoredAt: now, Asks: c.asks}}}}
 		peers := standingPeers(rows, "tracker", "node-a", now,
-			func(row coord.NodePositions) bool { return runsNow(row, at, c.live) }, nil)
+			func(row coord.NodePositions) bool { return runsNow(row, at, c.live) }, nil, nil)
 		asks := c.asks != nil && *c.asks
 		if len(peers) != 1 || peers[0].Runs != c.runs || peers[0].AsksNothing != c.asksNo || peers[0].Asks != asks {
 			t.Errorf("%s: %+v, want runs %v, asks %v and asks nothing %v", name, peers, c.runs, asks, c.asksNo)
@@ -2133,7 +2133,7 @@ func TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo(t *testing.T) {
 	for _, diverged := range []bool{false, true} {
 		rows := []coord.NodePositions{{NodeID: "node-b", Domains: map[string]coord.DomainPosition{
 			"tracker": {StreamCreatedAt: now, LogDiverged: diverged}}}}
-		peers := standingPeers(rows, "tracker", "node-a", now, func(coord.NodePositions) bool { return false }, nil)
+		peers := standingPeers(rows, "tracker", "node-a", now, func(coord.NodePositions) bool { return false }, nil, nil)
 		if len(peers) != 1 || peers[0].Diverged != diverged {
 			t.Errorf("a row that says the log diverged (%v) is weighed as %+v", diverged, peers)
 		}

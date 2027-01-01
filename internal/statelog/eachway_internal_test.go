@@ -46,6 +46,13 @@ func TestAFlagGoesPastARunningNodeOnlyByTheAnswerThatNamedIt(t *testing.T) {
 			in.Skipped = SkippedRecords{Evicted: 1, EvictedWriters: []string{"node-d"},
 				NewestEvicted: &TailRecord{Seq: 7, Writer: "node-d", StoredAt: live.Add(time.Minute)}}
 		}, []string{`"node-d" is evicted and may still run`, "discard flag"}, false},
+		"an evicted one that runs and that no flag readmits": {func(in *ReanchorInputs) {
+			in.Others = append(in.Others, RegisterRow{Node: "node-d", Runs: true, Evicted: true})
+			in.Skipped = SkippedRecords{Evicted: 1, EvictedWriters: []string{"node-d"},
+				NewestEvicted: &TailRecord{Seq: 7, Writer: "node-d", StoredAt: live.Add(time.Minute)}}
+			in.Readmits = map[string]error{"node-d": &ReadmissionRefusal{NodeID: "node-d", Domain: "probe", Published: true, Seq: 1,
+				Bound: ReadmissionBound{Domain: "probe", Floor: 9, First: 8}}}
+		}, []string{`"node-d" is evicted and may still run, but can't be readmitted. Re-run with the discard flag`}, false},
 		"an evicted one whose row can't be read": {func(in *ReanchorInputs) {
 			in.Others = append(in.Others, RegisterRow{Node: "node-d", Unread: true, Evicted: true})
 			in.Skipped = SkippedRecords{Evicted: 1, EvictedWriters: []string{"node-d"},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -566,9 +567,12 @@ func (s *stateLog) ownLogs(ctx context.Context) (map[string]statelog.OwnLog, map
 			logs[name] = own
 			continue
 		}
-		if own.Generation, err = s.openGeneration(ctx, running, created[name]); err != nil {
+		// THE ROWS' OWN GENERATION COUNTS, whether or not a restore took its record: this is for the snapshot of these rows.
+		open := statelog.ReadmissionBound{StreamCreatedAt: created[name]}
+		if err := s.openGeneration(ctx, running, statelog.TrimSaid{First: math.MaxUint64}, &open); err != nil {
 			return nil, nil, fmt.Errorf("engine: read which generation %s is in: %w", running.spec.Name, err)
 		}
+		own.Generation = open.Generation
 		if lost := running.runner.LostRead(); lost != nil {
 			own.Generation = max(own.Generation, lost.Read.Generation)
 		}

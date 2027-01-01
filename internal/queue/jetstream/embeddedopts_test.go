@@ -287,7 +287,7 @@ func TestABrokerWithNoMetadataGroupSaysSo(t *testing.T) {
 	if _, err := srv.MetaGroup(); !errors.Is(err, ErrNoMetaGroup) {
 		t.Errorf("a solo member's metadata group read answered %v", err)
 	}
-	if err := srv.RemovePeer(t.Context(), "node-b"); !errors.Is(err, ErrNoMetaGroup) {
+	if err := srv.RemovePeer(t.Context(), "node-b", nil); !errors.Is(err, ErrNoMetaGroup) {
 		t.Errorf("a solo member's removal answered %v", err)
 	}
 }

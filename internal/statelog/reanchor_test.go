@@ -661,7 +661,8 @@ func TestARefusalBesideAnUnreadRowNamesEverybodyTheForceFlagPasses(t *testing.T)
 		"another node is":      {func(in *statelog.ReanchorInputs) { in.Ahead = ahead }, []string{"node-c reached 9000", unread, starts}},
 		"two rows can't be read": {func(in *statelog.ReanchorInputs) { in.UnreadRows = []string{"node-x", "node-y"} }, []string{"the rows of", "node-y",
 			"how far each of them had read", "Start each of", "what only they hold is lost"}},
-		"the floor can't be read": {func(in *statelog.ReanchorInputs) { in.FloorUnread, in.Ahead = errNoAnswer, ahead }, []string{"node-c reached 9000", "could open that number a second time", unread}},
+		"a node that is evicted opened the next one": {func(in *statelog.ReanchorInputs) { in.Abandoned = in.Generation + 1 }, []string{unread, starts, "force flag"}},
+		"the floor can't be read":                    {func(in *statelog.ReanchorInputs) { in.FloorUnread, in.Ahead = errNoAnswer, ahead }, []string{"node-c reached 9000", "could open that number a second time", unread}},
 	} {
 		in := in
 		tc.in(&in)
@@ -743,13 +744,13 @@ func TestADomainClaimingNoIdentityIsNotHeldToTheFleetGuards(t *testing.T) {
 
 // WHAT KEEPS THE RECORDS A REANCHOR WOULD DISCARD IS SAID ONLY WHERE IT CAN HAPPEN. A node that starts without its rows
 // reads a log that still begins at its first record, and stands empty over any other until somebody gives a snapshot.
-// The writer's rows hold what it wrote, and nobody takes them while it stands evicted, so its readmission comes first.
+// The writer's rows hold what it wrote, so where it stands evicted it is to be back before anybody gives that up.
 //
 // Mutations: promise the replay of every log; name no evicted writer, or one that isn't.
 func TestTheWayThatKeepsWhatAReanchorDiscardsIsOneThatWorks(t *testing.T) {
 	t.Parallel()
 	const replays, given = "replays the log", "the log starts at 40 and can't be replayed"
-	readmit := "start it FIRST, wait a minute, so that this node has seen it, and readmit it (`crewlet retention readmit node-c"
+	readmit := "is evicted. Its rows hold that record, so if its database still exists, start it FIRST, wait a minute, so that this node has seen it, and readmit it (`crewlet retention readmit node-c"
 	newest := &statelog.TailRecord{Seq: 45, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
 	restored := func(in *statelog.ReanchorInputs) { in.LastSeq, in.Position, in.Unheld = 50, 60, newest }
 	below := func(in *statelog.ReanchorInputs) {

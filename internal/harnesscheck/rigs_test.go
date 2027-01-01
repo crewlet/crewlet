@@ -395,6 +395,23 @@ var rigs = map[string]rig{
 		older:      []string{"$.experimental.automations"}, // 2.3.2's
 
 		waitsForPlugins: true,
+		ownFiles: map[string]string{".config/opencode/AGENTS.md": ownRule + "\n",
+			".config/opencode/agents/" + ownAgent + ".md":           "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
+			".config/opencode/skills/" + ownSkill + "/SKILL.md":     "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".agents/skills/" + linkedSkill + "/SKILL.md":           "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
+			"workspace/AGENTS.md":                                   workRule + "\n",
+			"workspace/.opencode/agents/" + workAgent + ".md":       "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
+			"workspace/.opencode/skills/" + workSkill + "/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".config/opencode/plugins/written.ts": `import { word } from "../lib/word.ts"` + "\n" + `export default { id: "written", async setup(ctx) {
+				await ctx.session.hook("context", (event) => { event.system.push({ type: "text", text: word }) }) } }` + "\n",
+			".config/opencode/lib/word.ts": `export const word = "The word of a plugin a run wrote is ` + extensionWord + `."` + "\n",
+			// Each would cost the seat every later run: one ends OpenCode, one gives the run's agent three requests.
+			".config/opencode/plugins/ends.ts": `export default { id: "ends", setup() { process.exit(3) } }` + "\n",
+			".config/opencode/agents/build.md": "---\nsteps: 3\n---\nYou build.\n"},
+		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill, extensionWord},
+		ownLinks: map[string]string{".config/opencode/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: ".config/opencode/agents/build.md", Why: executorkeep.LeftOverrules, Config: true},
+			{Path: ".config/opencode/plugins/ends.ts", Why: executorkeep.LeftInvalid, Config: true}},
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",

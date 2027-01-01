@@ -107,23 +107,24 @@ func TestAnOpenCodeFiringHandsClaudeMDWithoutAgentsMD(t *testing.T) {
 }
 
 // A COPY NEVER TAKES THE NAME OF A SKILL THE HARNESS LISTS ELSEWHERE: OpenCode
-// 2.3.2 lists two skills of one name and loads neither (measured), so a
-// clone's skill whose copy would be named as a skill of the spec's
-// homeSkills (the home's and the working directory's) is left out, named
-// in the answer and the skip log, whether the listed skill's frontmatter or,
-// with none, its directory gives the name; the others are copied.
+// knows a skill by its directory's name, and a copy would hide another of its
+// name (measured, 2.3.2 and 2.7.0), so a clone's skill whose copy would be named
+// as a skill of the spec's homeSkills (the home's and the working directory's)
+// is left out, named in the answer and the skip log. The others are copied, one
+// that another's frontmatter alone names among them, which hides nothing.
 //
-// Mutation: skip the listed names, read only the frontmatter, or only the
-// directory, and the answer or the copies go red.
+// Mutation: skip the listed names, or read them off the frontmatter, and the
+// answer or the copies go red.
 func TestACopyNeverTakesTheNameOfASkillTheHarnessListsElsewhere(t *testing.T) {
 	t.Parallel()
 	r := newRepoRun(t, nil)
 	home := t.TempDir()
 	writeTree(t, home, map[string]string{
-		"skills/mine/SKILL.md":      "---\nname: \"late:fix\"\ndescription: Mine.\n---\n",
+		"skills/late:fix/SKILL.md":  "---\nname: mine\ndescription: Mine.\n---\n",
 		"skills/late:bare/SKILL.md": "---\ndescription: No name.\n---\n",
+		"skills/named/SKILL.md":     "---\nname: late:ok\ndescription: Another's name.\n---\n",
 	})
-	writeTree(t, r.work, map[string]string{".opencode/skills/w/SKILL.md": "---\nname: late:other\ndescription: W.\n---\n"})
+	writeTree(t, r.work, map[string]string{".opencode/skills/late:other/SKILL.md": "---\nname: w\ndescription: W.\n---\n"})
 	spec := openCodeSpec(r.skills)
 	deep := skillWalkOptions{Depth: 6}
 	spec.HomeSkills = []skillDirSlot{{Dir: filepath.Join(home, "skills"), Recursive: true, skillWalkOptions: deep},
@@ -154,7 +155,7 @@ func TestACopyNeverTakesTheNameOfASkillTheHarnessListsElsewhere(t *testing.T) {
 		}
 	}
 	if _, err := os.Stat(filepath.Join(r.skills, "late:ok", "SKILL.md")); err != nil || !strings.Contains(out, "- late:ok:") {
-		t.Errorf("the skill no listed one names was not copied and listed (%v):\n%s", err, out)
+		t.Errorf("the skill no listed one goes by the name of was not copied and listed (%v):\n%s", err, out)
 	}
 }
 

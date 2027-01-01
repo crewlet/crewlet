@@ -419,6 +419,14 @@ const runKeyPrefix = "run/"
 // conversation, waits aside under: freed when that run leaves [Holding].
 func RunKey(turn string) string { return runKeyPrefix + turn }
 
+// parkPrefix begins [ParkKey], a slash as in [runKeyPrefix].
+const parkPrefix = "park/"
+
+// ParkKey is the key the messages turn was started for wait aside under while its
+// park is owed ([ParkOwed]). No run holds it: turn's own frame hands it back once the
+// park is settled ([Park.Late]).
+func ParkKey(turn string) string { return parkPrefix + turn }
+
 // sealedPrefix begins a [SealedKey]. No conversation's key begins so: a source names itself
 // before its first colon.
 const sealedPrefix = "sealed/"

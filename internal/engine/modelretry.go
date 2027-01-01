@@ -409,17 +409,18 @@ func (e *Engine) selfNode() string {
 
 // clearRemovedModelRetries deletes the retry of every entry the next revision
 // removed: a retry goes with its entry.
-func (e *Engine) clearRemovedModelRetries(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedModelRetries(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Config == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "model_retries_not_swept", "reason", err.Error(),
-			"detail", "a removed model's retry is cleared by the company the fleet is pointed "+
-				"at; this one is not it yet")
+	if !pass.current(ctx) {
 		return
 	}
 	retries, err := e.backends.Fleet.ListModelRetries(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "model_retries_not_swept", "error", err,
 			"detail", "a removed model's retry record stays until the next apply clears it")
@@ -429,7 +430,9 @@ func (e *Engine) clearRemovedModelRetries(ctx context.Context, next *Company) {
 		if _, still := next.Config.Providers.LLM[r.Key]; still {
 			continue
 		}
-		if _, err := e.backends.Fleet.DeleteModelRetry(ctx, r.Key, r.Version); err != nil {
+		if _, err := e.backends.Fleet.DeleteModelRetry(ctx, r.Key, r.Version); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "model_retry_not_cleared", "provider", r.Key, "error", err)
 		}
 	}

@@ -80,7 +80,7 @@ func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
 }
 
 var (
-	apartEvicts = regexp.MustCompile("evict \"(\\w+)\" on (this node|\"\\w+\" itself) \\(`crewlet retention evict \\w+ -confirm \\w+ -force`\\), re-run here, and readmit")
+	apartEvicts = regexp.MustCompile("evict \"(\\w+)\" on (this node|\"\\w+\" itself) \\(`crewlet retention evict \\w+ -confirm \\w+ -force`\\) and re-run here\\. .* Then readmit")
 	apartRuns   = regexp.MustCompile(`run the verb on "(\w+)"`)
 	apartStops  = regexp.MustCompile(`so stop "(\w+)", re-run here with the force flag, and start`)
 )
@@ -92,7 +92,7 @@ func (w *fleetWorld) goOnTogether(asked *fleetNode) error {
 	by := func(id string) *fleetNode {
 		return w.nodes[slices.IndexFunc(w.nodes, func(m *fleetNode) bool { return m.id == id })]
 	}
-	var back []func()
+	var back []func() error
 	force, discard, sent := false, false, map[string]bool{}
 	for range 24 {
 		w.log.forget()
@@ -103,7 +103,9 @@ func (w *fleetWorld) goOnTogether(asked *fleetNode) error {
 		}
 		if asked.up() {
 			for _, then := range back {
-				then()
+				if err := then(); err != nil {
+					return err
+				}
 			}
 			back, force, discard = nil, false, false
 			at := slices.IndexFunc(w.nodes, func(m *fleetNode) bool { m.beat(true, w.runs); return !m.up() })
@@ -115,6 +117,14 @@ func (w *fleetWorld) goOnTogether(asked *fleetNode) error {
 		_, err := asked.reanchorsAs(force, false, discard)
 		if err == nil {
 			asked.sync()
+			if w.hasty && asked.up() {
+				for _, then := range back {
+					if err := then(); err != nil {
+						return err
+					}
+				}
+				back = nil
+			}
 			continue
 		}
 		text, on := err.Error(), asked
@@ -126,15 +136,27 @@ func (w *fleetWorld) goOnTogether(asked *fleetNode) error {
 			if _, refused := where.gates(gone.id, false, w.op()); refused != nil {
 				return fmt.Errorf("%s is told to evict %s on %s, which refuses it: %w", on.id, gone.id, where.id, refused)
 			}
-			back = append(back, func() {
-				_, _ = on.gates(gone.id, true, w.op())
+			back = append(back, func() error {
+				if w.hasty {
+					if _, err := w.readmitsAtOnce(on, gone, false); err != nil {
+						return err
+					}
+					w.tooEarly++
+					on.sync()
+					return nil
+				}
+				gone.beat(true, w.runs)
+				if _, err := on.gates(gone.id, true, w.op()); err != nil {
+					return fmt.Errorf("%s is told to readmit %s once it took the snapshot, which is refused: %w", on.id, gone.id, err)
+				}
 				on.sync()
+				return nil
 			})
 		} else if named := apartRuns.FindStringSubmatch(text); named != nil && !sent[text] {
 			asked, force, discard = by(named[1]), false, false
 		} else if named := apartStops.FindStringSubmatch(text); named != nil && !sent[text] {
 			w.runs[named[1]], force = false, true
-			back = append(back, func() { w.runs[named[1]] = true })
+			back = append(back, func() error { w.runs[named[1]] = true; return nil })
 		} else if !discard && strings.Contains(text, "discard flag") {
 			discard = true
 		} else if !force && strings.Contains(text, "force flag") {

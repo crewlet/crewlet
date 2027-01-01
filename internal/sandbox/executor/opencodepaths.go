@@ -75,6 +75,10 @@ func (p Paths) OpenCodeOver() string { return p.WorkDir() + "/opencode-over" }
 // it again, as its count plugin saw ([lostRequestMark]).
 func (p Paths) OpenCodeRequestLost() string { return p.WorkDir() + "/opencode-request-lost" }
 
+// OpenCodeWebUsed marks that a session of the run's called one of OpenCode's web
+// tools, as its count plugin saw ([memoryStore.WebSeen]).
+func (p Paths) OpenCodeWebUsed() string { return p.WorkDir() + "/opencode-web-used" }
+
 // OpenCodeSkills is the DIRECTORY an OpenCode run's own skills are written into
 // ([sandbox.RunRequest.Skills], [OpenCode.WriteConfig]), a directory per skill,
 // and named in the run's configuration's `skills`. Its own, under WorkDir, for

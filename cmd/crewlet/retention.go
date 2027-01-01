@@ -209,6 +209,9 @@ type retentionNode struct {
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
 
+	// EvictedOn is the logs that it is evicted from where that isn't all of them.
+	EvictedOn []string `json:"evicted_on"`
+
 	// RowUnreadable is that its row can't be read, so that nobody can tell where it stands.
 	RowUnreadable bool `json:"row_unreadable"`
 
@@ -833,6 +836,12 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 					"stop, or isn't coming back), or one this node cannot look for "+
 					"(503 eviction_unjudged); only when you know it is gone, or on "+
 					"the node itself, to give up its rows")
+		} else {
+			force = fs.Bool("force", false,
+				"readmit a node whose rows are of an earlier generation of a log, of "+
+					"one that a restore took from it, or of a log that was deleted, to "+
+					"keep what only they hold: re-anchor the log on it then. The refusal "+
+					"without this says what that costs")
 		}
 	})
 	if err != nil {
@@ -862,7 +871,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	if err != nil {
 		return err
 	}
-	forced := force != nil && *force
+	forced := *force
 	// THE COMMAND THAT FINISHES THIS GESTURE, with the flags that decide it:
 	// -force carried, because a retry without it is judged again against
 	// the very lease the operator overrode, and refused.
@@ -1142,7 +1151,12 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 		case statelog.GateNewGesture:
 			out = append(out, "run it again without -op-id, so it takes a fresh one")
 		case statelog.GateForce:
-			if !c.forced && !c.readmit {
+			switch {
+			case c.forced:
+			case c.readmit:
+				out = append(out, "or, to keep what only "+c.node+"'s rows hold, readmit it with -force and "+
+					"re-anchor there: `crewlet retention reanchor` on "+c.node+" says what that gives up")
+			default:
 				out = append(out, "or, if you know "+c.node+" is gone, evict it with "+
 					"-force")
 			}
@@ -1290,6 +1304,9 @@ func noteOrStamp(n retentionNode) string {
 		}
 		return fmt.Sprintf("evicted by %s, effective %s", n.Evicted.By,
 			stampOrDash(n.Evicted.EffectiveAt))
+	}
+	if len(n.EvictedOn) > 0 {
+		return "evicted on " + strings.Join(n.EvictedOn, ", ")
 	}
 	if n.RowUnreadable {
 		return "row can't be read"

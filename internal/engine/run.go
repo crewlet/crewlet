@@ -3940,7 +3940,15 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 		// Its answer is what the indicator follows, not `res.Suspended`: intent
 		// to park and a run that can be resumed differ, and this call establishes
 		// the second ([stillWorking]).
-		parked, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge)
+		var settle func(context.Context, error) error
+		if req.HandsBack && e.dispatch != nil {
+			settled := res
+			settle = func(ctx context.Context, ended error) error {
+				return e.dispatch.settleOwed(ctx, req.Handle, req, settled, ended)
+			}
+		}
+		parked, owed, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge, settle)
+		res.ParkOwed = owed && settle != nil
 		switch {
 		case turn.Stopped(parkErr):
 			// A person stopped the run between its launch and its park: the run is
