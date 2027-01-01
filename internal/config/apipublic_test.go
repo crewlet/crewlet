@@ -125,6 +125,20 @@ func TestAPublicListenerThatCannotWorkIsRefused(t *testing.T) {
 	}
 }
 
+// A PUBLIC LISTENER THAT A NODE DOESN'T BIND CLASHES WITH NOTHING THERE: a node
+// without ingress names it for the address its boxes reach the fleet at, and its
+// own listener may have the same port.
+//
+// Mutation: count the public listener whatever the node's roles.
+func TestAPublicListenerAnotherNodeBindsTakesNoPortHere(t *testing.T) {
+	t.Parallel()
+	doc := "node:\n  roles: [data, seats]\napi:\n  host: 127.0.0.1\n  port: 8080\n" +
+		"  public:\n    port: 8080\n    external_url: https://hooks.example.com\n"
+	if _, err := ParseRunnableBootstrap([]byte(doc), EnvOnly()); err != nil {
+		t.Errorf("a node was refused for a listener that it doesn't bind: %v", err)
+	}
+}
+
 // THE API PORT AND THE BROKER'S OWN LISTENERS ARE HELD APART TOO: the rule is
 // every socket this file opens, so the collision the public block made easy to
 // write is not the only one caught.

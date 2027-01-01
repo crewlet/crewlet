@@ -374,10 +374,11 @@ func (b *Bootstrap) ValidateListeners() error {
 	if b.API.Port > 0 {
 		open = append(open, listener{"api.port", b.API.Host, b.API.Port})
 	}
-	if b.API.Public.Port > 0 {
+	// THE PUBLIC AND THE ARTIFACT LISTENERS, only where they are bound: on an
+	// ingress node. Another's file names them for the fleet's addresses alone.
+	if ingress && b.API.Public.Port > 0 {
 		open = append(open, listener{"api.public.port", b.API.Public.Host, b.API.Public.Port})
 	}
-	// THE ARTIFACT LISTENER, only where it is bound: on an ingress node.
 	if ingress && b.API.Artifacts.Port > 0 {
 		open = append(open, listener{"api.artifacts.port", b.API.Artifacts.Host, b.API.Artifacts.Port})
 	}
