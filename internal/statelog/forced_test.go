@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -11,47 +12,53 @@ import (
 // WHOEVER GIVES THE FORCE FLAG HAS BEEN TOLD OF EVERYBODY IT GOES PAST: each case with every set of doubts is refused once, by all
 // of them, and the flag then lets it through. What an operator is told before they run it is that same refusal.
 //
-// Mutations: leave out any one of them beside another; answer with the first; word the status by a list of its own.
+// Mutations: leave out any one of them beside another; answer with the first; word the status by a list of its own; leave what a log
+// built again lost to the question that the flag skips.
 func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 	t.Parallel()
 	type part struct {
-		is   func(*statelog.ReanchorInputs)
-		says string
+		is     func(*statelog.ReanchorInputs)
+		says   string
+		beside bool // it's asked only beside a doubt: on its own it is as the reanchor is confirmed
 	}
 	same := func(in *statelog.ReanchorInputs) { in.KeyedTo, in.LastSeq = in.StreamCreatedAt, in.Position+500 }
 	cases := map[string]part{
-		"another log": {func(*statelog.ReanchorInputs) {}, ""},
-		"a trim passed these rows": {func(in *statelog.ReanchorInputs) {
+		"another log": {is: func(*statelog.ReanchorInputs) {}},
+		"an empty database, and a peer that had read what the log lost": {is: func(in *statelog.ReanchorInputs) {
+			in.KeyedTo, in.Generation, in.Position, in.FirstSeq = time.Time{}, 0, 0, 50
+			in.OnLog = []statelog.GivenUp{{Node: "node-e", Seq: 60}}
+		}, says: `lost its first records (1 to 49), and "node-e" had read more of them`, beside: true},
+		"a trim passed these rows": {is: func(in *statelog.ReanchorInputs) {
 			same(in)
 			in.FirstSeq = in.Position + 100
-		}, "these rows never had them"},
-		"a peer past rows that can evict nobody": {func(in *statelog.ReanchorInputs) {
+		}, says: "these rows never had them"},
+		"a peer past rows that can evict nobody": {is: func(in *statelog.ReanchorInputs) {
 			in.ReanchoredPeers, in.Trimmed = []string{"node-2"}, true
-		}, `"node-2"`},
-		"the database was replaced": {func(in *statelog.ReanchorInputs) {
+		}, says: `"node-2"`},
+		"the database was replaced": {is: func(in *statelog.ReanchorInputs) {
 			same(in)
 			in.Followed = &statelog.Followed{Opener: statelog.Opener{Generation: 2, Seq: 9_200}, Writer: "node-a", Cursor: 5,
 				Lost: []statelog.ReanchoredRows{{Opened: 2, Held: statelog.HeldRecord{StreamCreatedAt: in.StreamCreatedAt, Generation: 1, Seq: 9_300}}}}
-		}, "The rows it was opened over had read up to"},
+		}, says: "The rows it was opened over had read up to"},
 	}
 	doubts := []part{
-		{func(in *statelog.ReanchorInputs) {
+		{is: func(in *statelog.ReanchorInputs) {
 			in.Highest = 9_900
 			in.Ahead = []statelog.AheadPeer{{GivenUp: statelog.GivenUp{Node: "node-b", Generation: 1, Seq: 9_900}}}
-		}, "node-b reached 9900"},
-		{func(in *statelog.ReanchorInputs) {
+		}, says: "node-b reached 9900"},
+		{is: func(in *statelog.ReanchorInputs) {
 			in.PeersRead = []statelog.PeerRead{{Node: "node-r", Read: statelog.HeldRecord{StreamCreatedAt: in.StreamCreatedAt,
 				Generation: in.Generation, Seq: 9_950}}}
-		}, "node-r had read"},
-		{func(in *statelog.ReanchorInputs) { in.FloorUnread = errNoAnswer }, "the floor that"},
-		{func(in *statelog.ReanchorInputs) {
+		}, says: "node-r had read"},
+		{is: func(in *statelog.ReanchorInputs) { in.FloorUnread = errNoAnswer }, says: "the floor that"},
+		{is: func(in *statelog.ReanchorInputs) {
 			in.RegisterReadable, in.UnreadRows = false, []string{"node-x"}
-		}, "node-x's row in the positions register can't be read"},
+		}, says: "node-x's row in the positions register can't be read"},
 	}
 	for name, which := range cases {
 		for set := range 1 << len(doubts) {
 			in, want := reanchorInputs(), []string{}
-			if which.is(&in); which.says != "" {
+			if which.is(&in); which.says != "" && (!which.beside || set > 0) {
 				want = append(want, which.says)
 			}
 			for i, doubt := range doubts {

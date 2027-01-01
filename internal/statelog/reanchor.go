@@ -1907,11 +1907,35 @@ func (in ReanchorInputs) forced(which ReanchorCase) error {
 	}
 	switch {
 	case len(in.UnreadRows) > 0:
-		return in.besideUnread(refusal)
+		refusal = in.besideUnread(refusal)
 	case !in.RegisterReadable && (in.Followed == nil || !in.Followed.Unread):
-		return andAlso(refusal, in.registerUnread(which))
+		refusal = andAlso(refusal, in.registerUnread(which))
+	}
+	if refusal != nil && which == ReanchorRecreated {
+		// ON ITS OWN THIS ISN'T ASKED HERE but as the reanchor is confirmed ([ReanchorInputs.lostBeginning]), and not of whoever
+		// gave the flag for something else.
+		refusal = andAlso(refusal, in.beginningElsewhere())
 	}
 	return refusal
+}
+
+// beginningElsewhere is the refusal of a reanchor of a log built again that lost its first records while a peer had read more of
+// them than these rows, nil where none had.
+func (in ReanchorInputs) beginningElsewhere() error {
+	gone, holds := in.beginning(), in.fuller()
+	if gone == nil || len(holds) == 0 {
+		return nil
+	}
+	nodes, their, they := make([]string, len(holds)), "its", "it"
+	for i, peer := range holds {
+		nodes[i] = peer.Node
+	}
+	if len(nodes) > 1 {
+		their, they = "their", "one of them"
+	}
+	return refuseReanchor("%s lost its first records (%d to %d), and %s had read more of them than this node. Going on here gives up "+
+		"what only %s rows hold. If %s can still come back, start it first and ask again", in.Stream, gone.From, gone.To,
+		words.And(nodes), their, they)
 }
 
 // andAlso is refusal and also in one, each of which may be nil: the same flag accepts both.
