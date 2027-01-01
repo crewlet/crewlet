@@ -156,7 +156,7 @@ func TestAnEngineThatCannotTellWhichItIsTouchesNoBox(t *testing.T) {
 		t.Errorf("Create = %v; want it refused, and why", err)
 	}
 	for cell, probe := range map[string]CellProbe{"direct": ProbeDirect(root, lost),
-		"container": ProbeContainer(t.Context(), "docker", nil, lost)} {
+		"container": ProbeContainer(t.Context(), nil, "docker", nil, lost)} {
 		if probe.Ready || probe.Fix == "" || !strings.Contains(probe.Detail, unread.Error()) {
 			t.Errorf("the %s cell reads %+v; want it not ready, and why", cell, probe)
 		}
