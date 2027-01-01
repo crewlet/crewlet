@@ -8,57 +8,57 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding"
-	"golang.org/x/text/encoding/charmap"
-	"golang.org/x/text/encoding/htmlindex"
 	"golang.org/x/text/encoding/ianaindex"
+
+	"github.com/crewlet/crewlet/internal/pagecharset"
 )
 
 // Decode is text, written in the character set called name, in UTF-8. It is always
 // valid, and holds a replacement character for whatever could not be read.
+//
+// Without a name, or in ASCII by its name, it may be in one of two sets: a program that says so and
+// writes more than that means one of them, and only text in the first one, UTF-8, reads as it.
 func Decode(name string, text []byte) string {
-	set, known := charset(name)
-	switch {
-	case !known:
+	name = strings.TrimSpace(name)
+	if isASCII(name) {
+		if utf8.Valid(text) {
+			return string(text)
+		}
+		name = "windows-1252"
+	}
+	if set := pagecharset.Known(name); set != "" {
+		return pagecharset.Decode(set, text)
+	}
+	set := elsewhere(name)
+	if set == nil {
 		return readable(text)
-	case set != nil:
-		return decoded(set, text)
-	case utf8.Valid(text):
-		return string(text)
-	default:
-		return decoded(charmap.Windows1252, text)
 	}
-}
-
-// Knows is whether [Decode] reads the character set called name. Of text in one that it
-// does not, only what is ASCII is left.
-func Knows(name string) bool {
-	_, known := charset(name)
-	return known
-}
-
-// charset is the set called name, and whether there is one. It is nil for ASCII and for
-// no name: a program that says so and writes more than that means one of two sets, and
-// only text in the first one, UTF-8, reads as it.
-func charset(name string) (encoding.Encoding, bool) {
-	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" || name == "us-ascii" || name == "ascii" {
-		return nil, true
-	}
-	if set, err := htmlindex.Get(name); err == nil && set != encoding.Replacement {
-		return set, true
-	}
-	if set, err := ianaindex.MIME.Encoding(name); err == nil && set != nil {
-		return set, true
-	}
-	return nil, false
-}
-
-func decoded(set encoding.Encoding, text []byte) string {
 	read, err := set.NewDecoder().Bytes(text)
 	if err != nil {
 		return readable(text)
 	}
 	return strings.ToValidUTF8(string(read), string(utf8.RuneError))
+}
+
+// Knows is whether [Decode] reads the character set called name. Of text in one that it
+// does not, only what is ASCII is left.
+func Knows(name string) bool {
+	name = strings.TrimSpace(name)
+	return isASCII(name) || pagecharset.Known(name) != "" || elsewhere(name) != nil
+}
+
+// isASCII is whether a name says no more than that a text is in ASCII, as no name does.
+func isASCII(name string) bool {
+	return name == "" || strings.EqualFold(name, "us-ascii") || strings.EqualFold(name, "ascii")
+}
+
+// elsewhere is a character set that mail programs know and browsers don't, such as those of DOS.
+func elsewhere(name string) encoding.Encoding {
+	set, err := ianaindex.MIME.Encoding(name)
+	if err != nil {
+		return nil
+	}
+	return set
 }
 
 // readable is what of a text in an unknown set is known all the same: its ASCII.

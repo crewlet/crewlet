@@ -391,6 +391,9 @@ func TestACharacterSetNobodyKnowsLosesOnlyWhatItAloneCouldRead(t *testing.T) {
 		{"x-nobody", "a\xe9b", "a\ufffdb"},
 		{"utf-7", "+ADw-", "+ADw-"},
 		{"iso-2022-kr", "plain", "plain"},
+		{"gb2312", "\xd6<b>", "\ufffd<b>"}, // half a letter takes no sign of the markup with it
+		{"iso-2022-jp", "a\x1b$BF|\x1b(Bb", "a\u65e5b"},
+		{"Shift_JIS", "\x93\xfa", "\u65e5"},
 	} {
 		if got := mailtext.Decode(c.set, []byte(c.text)); got != c.want {
 			t.Errorf("%q in %q was read as %q, want %q", c.text, c.set, got, c.want)
