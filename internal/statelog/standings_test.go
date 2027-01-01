@@ -126,7 +126,7 @@ func (listingProbe) Evictions(context.Context, store.ReplicatedReader) ([]statel
 // take the rows' word once the log lost the record; skip the match for one the rows read; take
 // a peer whose row is gone for one that never stood past these rows. Of a damaged peer: hold what it
 // last read to the very place named; not to that sequence, its generation, its instant or its log; take
-// no instant named for none to hold it to; ask nothing of what it wrote since, or of a generation that
+// no instant named for none to hold it to, or none of its own for one before it; ask nothing of what it wrote since, or of a generation that
 // it opened for nothing.
 func TestAnEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 	t.Parallel()
@@ -147,7 +147,8 @@ func TestAnEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 	untimed.StoredAt = time.Time{}
 	opener.OpenerSeq, opener.OpenerStoredAt = 5, reanchorCreated.Add(5*time.Second)
 	passed.OpenerSeq, passed.OpenerStoredAt = opener.OpenerSeq, opener.OpenerStoredAt
-	elsewhere := lastRead(4, 1, time.Second)
+	elsewhere, nameless := lastRead(4, 1, time.Second), lastRead(4, 1, 0)
+	nameless.StoredAt = time.Time{}
 	elsewhere.StreamCreatedAt = reanchorCreated.Add(-time.Hour)
 	names := func(at *statelog.PeerStands) gateLine {
 		return gateLine{writer: "node-a", gen: 3, node: "node-b", evicts: true, stands: at}
@@ -184,6 +185,8 @@ func TestAnEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 		"damaged, and it read none of that generation":   {lines: []gateLine{names(&passed)}, row: lastRead(3, 2, 2*time.Second), gone: true},
 		"damaged, and its eviction names no instant":     {lines: []gateLine{names(&untimed)}, row: lastRead(4, 1, time.Second), gone: true},
 		"damaged, and it read one stored after that":     {lines: []gateLine{names(&untimed)}, row: lastRead(4, 1, 2*time.Second)},
+		"damaged, and its row names no instant":          {lines: []gateLine{names(&barrier)}, row: nameless},
+		"evicted beside that row":                        {lines: []gateLine{names(&nameless)}, row: nameless, gone: true},
 		"damaged, and it had read on":                    {lines: []gateLine{names(&barrier)}, row: lastRead(4, 4, 3*time.Second)},
 		"damaged, and it had read a generation on":       {lines: []gateLine{names(&barrier)}, row: lastRead(5, 1, 3*time.Second)},
 		"damaged, and it read those sequences anew":      {lines: []gateLine{names(&barrier)}, row: lastRead(4, 2, 4*time.Second)},

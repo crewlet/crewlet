@@ -203,15 +203,16 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 //
 // A DAMAGED NODE'S says only what it last read, so it is asked whether that is nothing past the place
 // named, which was its checkpoint, whatever generation record it had yet to consume. BY THE INSTANT TOO,
-// the eviction's own where it names none: a restored log gives the same sequences out again. What the
-// node wrote since, a generation included, the log says ([foldedGates.cameBack]).
+// the eviction's own where it names none: a restored log gives the same sequences out again. A row that
+// names none shows nothing, and an eviction beside it names that very row. What the node wrote since,
+// a generation included, the log says ([foldedGates.cameBack]).
 func (r standingRecord) unchanged(row PeerStands) bool {
 	switch {
 	case r.names == nil:
 		return false
 	case r.names.Same(row):
 		return true
-	case !row.LastRead || row.Seq == 0 || !sameInstant(r.names.StreamCreatedAt, row.StreamCreatedAt):
+	case !row.LastRead || row.Seq == 0 || row.StoredAt.IsZero() || !sameInstant(r.names.StreamCreatedAt, row.StreamCreatedAt):
 		return false
 	}
 	until := r.names.StoredAt
