@@ -106,7 +106,7 @@ type fewer struct {
 // each entry between the two at most: what is lost here is read and dropped at the others. It is kept from look to look, since few can
 // tell while mail comes, until the log ends in another term or the copy is seen to hold as many as the other did, or more. THAT DOESN'T
 // PROVE IT WHOLE, since letters read long ago may stand in for lost ones. But those only get fewer, so where one asking showed a loss
-// they hide it later only once it has shrunk to as many, and then none shows it until they are gone, and two do after that.
+// they hide it later only once it has shrunk to as many, and then none shows it until they are fewer than that, and two do after that.
 func (r *record) loses(of versus, by span, now time.Time) {
 	was, seen := r.fewer[of]
 	switch {
@@ -122,11 +122,11 @@ func (r *record) loses(of versus, by span, now time.Time) {
 
 // aging is the first letter that a mailbox's copy held once others older than that were gone from it, and when the other copy was counted
 // that still had some, by its own server's clock: zero until one was counted after that. over is whether it was given expiryMargin to drop
-// them too, and didn't, and theirs the first letter it held last.
+// them too, and didn't, and theirs the first letter it held last, stored at theirsAt.
 type aging struct {
-	first, theirs uint64
-	seen, at      time.Time
-	over          bool
+	first, theirs      uint64
+	seen, at, theirsAt time.Time
+	over               bool
 }
 
 // ages is c, the copy that of names, as it is to be held against other: without its age limit where that doesn't explain any more why it
@@ -134,13 +134,15 @@ type aging struct {
 // gets the same time for the one that is the first now. Where it hasn't, what it has before that one is lost in c, UNTIL IT COMES THERE.
 // How long c has begun later says nothing: while one letter after the other grows too old, a whole copy does all the time.
 //
-// THE LOSS THAT WAS SEEN SHRINKS MEANWHILE by what grows too old at other, and no entry of the log says so ([record.loses]).
+// THE LOSS THAT WAS SEEN SHRINKS MEANWHILE by what grows too old at other, and no entry of the log says so ([record.loses]). What is read
+// there takes nothing off it: that is an entry, and a loss of few would be forgotten between two askings.
 func (r *record) ages(of versus, c, other streamCopy) streamCopy {
 	if !c.dropsOnAcks || c.keepsFor == 0 || c.group != other.group {
 		return c
 	}
 	is, known := r.aging[of]
-	if was, seen := r.fewer[of]; known && seen && other.first > is.theirs {
+	old := !is.theirsAt.IsZero() && other.agedOut(is.theirsAt) // An empty copy has no first letter.
+	if was, seen := r.fewer[of]; known && seen && old && other.first > is.theirs {
 		if was.least <= other.first-is.theirs {
 			delete(r.fewer, of)
 		} else {
@@ -148,13 +150,13 @@ func (r *record) ages(of versus, c, other streamCopy) streamCopy {
 			r.fewer[of] = was
 		}
 	}
-	is.theirs = other.first
+	is.theirs, is.theirsAt = other.first, other.firstAt
 	switch {
 	case c.first <= other.first:
 		delete(r.aging, of)
 		return c
 	case !known || other.first >= is.first:
-		is = aging{first: c.first, theirs: other.first, seen: other.at}
+		is = aging{first: c.first, theirs: other.first, theirsAt: other.firstAt, seen: other.at}
 	case is.at.IsZero() && other.at.After(is.seen):
 		is.at = other.at
 	case !is.at.IsZero() && other.at.Sub(is.at) >= expiryMargin:

@@ -79,7 +79,7 @@ func lacking(lost uint64) func(int) uint64 { return func(int) uint64 { return lo
 // ONE ASKING THAT SHOWS ANOTHER MEMBER'S COPY WITH FEWER CALLS IT SHORT NO MORE THAN IT CALLS IT WHOLE: not where no other can tell, since
 // mail is read all the while, and not where the next one that can shows another loss, or none.
 //
-// Mutation: take one asking; forget none once the copy held everything; or call a copy whole that nothing is said of.
+// Mutation: take one asking; forget none once the copy held everything, or once it met the other; or call a copy whole that nothing is said of.
 func TestOneAskingThatShowsFewerDecidesNothing(t *testing.T) {
 	t.Parallel()
 	slow, quick, holdsMore := time.Second, 10*time.Millisecond, ^uint64(400)+1
@@ -107,6 +107,11 @@ func TestOneAskingThatShowsFewerDecidesNothing(t *testing.T) {
 	b.looks(2*time.Second, quick, copyLacking, once)
 	if took, short := b.looks(time.Minute, slow, copyLacking, once); short {
 		t.Errorf("once, then everything was there, and once again when no other can tell: called short after %v", took)
+	}
+	b = besideC(2)
+	b.looks(2*time.Second, quick, copyLacking, once)
+	if r := b.record; r.proofs[pair{"S", idOf("c")}][r.self].since.IsZero() || len(r.fewer) > 0 {
+		t.Errorf("once, and then the two met: the loss is still noted in %d, with the proofs %+v", len(r.fewer), r.proofs)
 	}
 }
 
@@ -830,6 +835,27 @@ func TestALossThatGrewTooOldIsForgotten(t *testing.T) {
 		}
 		if is, kept := r.fewer[of]; kept != (want > 0) || is.least != want {
 			t.Errorf("%v later a loss of three is kept: %t, as one of %d; want %d", grown, kept, is.least, want)
+		}
+	}
+}
+
+// WHAT IS READ AT THE OTHER MEMBER TAKES NOTHING OFF IT: a loss of a few letters in a mailbox in use would be forgotten between any two
+// askings. Nor does what that one held none of, where it was empty for a moment.
+//
+// Mutation: take off all that the other's first letter moved by; or take an empty copy's for one that is too old.
+func TestALossStandsWhileMailIsRead(t *testing.T) {
+	t.Parallel()
+	const at = 30 * time.Minute // Nothing is too old yet.
+	mailbox, of := unread{every: time.Second}, versus{pair{"S", idOf("a")}, idOf("b")}
+	read := []uint64{1, 2, 3, 4}
+	empty := with(mailbox.at("b", at, 0), func(c *streamCopy) { c.msgs, c.first, c.firstAt = 0, 1, time.Time{} })
+	for name, before := range map[string]streamCopy{"it held them all": mailbox.at("b", at, 0), "it was empty": empty} {
+		r := recordOf("a")
+		r.fewer[of] = fewer{span: span{3, 3, 2000, 1, true, false}, since: noon}
+		r.ages(of, mailbox.at("a", at, 0, 1, 2, 3, 4, 5, 6), before)
+		r.ages(of, mailbox.at("a", at+time.Second, 0, 1, 2, 3, 4, 5, 6), mailbox.at("b", at+time.Second, 0, read...))
+		if is := r.fewer[of]; is.least != 3 {
+			t.Errorf("%s: with four letters read a loss of three is one of %d", name, is.least)
 		}
 	}
 }
