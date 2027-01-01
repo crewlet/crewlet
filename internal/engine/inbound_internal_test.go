@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -54,6 +55,40 @@ roles:
 	}
 }
 
+// A FIRST COMPANY REFUSED OVER ITS INBOUND MAIL LEAVES NO NATIVE HALVES UP. They are built
+// for the company that starts them, so the next one would find the refused one's.
+//
+// Mutation: start the halves before the broker was asked for the inbound edge's mailbox,
+// and a company that hosts code is served none until the node restarts.
+func TestAFirstCompanyRefusedOverItsInboundMailLeavesNoHalves(t *testing.T) {
+	t.Parallel()
+	cfg := parseWakesCompany(t, wakesCompany)
+	b, back, broker := refusingBackends(t)
+	e, err := New(t.Context(), Options{Bootstrap: b, Backends: back})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { e.Stop(context.Background()) })
+
+	broker.refuses(topics.NotificationsInbound)
+	_, applied, err := e.Apply(t.Context(), cfg, time.Now())
+	if err == nil || e.Company() != nil {
+		t.Fatalf("premise: the apply is refused: %v, %v", applied, err)
+	}
+	if slices.Contains(applied, "native") {
+		t.Errorf("the refused apply got through %v, want it refused before native", applied)
+	}
+	hosting := &config.Company{Code: config.Code{Backend: config.CodeGitlet}}
+	if waits := e.AwaitingRestart(hosting); len(waits) != 0 {
+		t.Errorf("a next company that hosts code would wait for a restart to have %v served, want it served at once", waits)
+	}
+
+	broker.refuses("")
+	if _, applied, err = e.Apply(t.Context(), cfg, time.Now()); err != nil || !slices.Contains(applied, "native") {
+		t.Errorf("once the broker answers, the apply got through %v, %v, want native among it", applied, err)
+	}
+}
+
 // A FIRST COMPANY REFUSED ONCE STILL GETS THE TRACKER'S SWEEP. The native halves that
 // the refused apply brought up stay, so the one that succeeds starts none of them.
 //
@@ -70,7 +105,7 @@ func TestAFirstCompanyRefusedOnceStillGetsTheTrackersSweep(t *testing.T) {
 	}
 	t.Cleanup(func() { e.Stop(context.Background()) })
 
-	broker.refuses(topics.NotificationsInbound)
+	broker.refusesReader(topics.NotificationsInbound)
 	_, applied, err := e.Apply(t.Context(), cfg, time.Now())
 	if err == nil || e.Company() != nil || !slices.Contains(applied, "native") {
 		t.Fatalf("premise: the apply is refused after its halves came up: %v, %v", applied, err)

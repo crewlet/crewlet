@@ -49,42 +49,50 @@ var wakesCompanyPlusCFO = wakesCompany + `  - name: CFO
     llm: zulu
 `
 
-// mailboxRefuser is the engine's queue on a broker that makes no mailbox of one topic.
+// mailboxRefuser is the engine's queue on a broker that makes no mailbox of one topic, or
+// makes it and lets nobody read it.
 //
 // The concrete backend is embedded, not the contract: a boot asks the broker
 // for what the contract does not carry (a state log's conditional append),
 // which a wrapper over the interface would fail the boot on.
 type mailboxRefuser struct {
 	*jetstream.Queue
-	mu     sync.Mutex
-	refuse string
+	mu           sync.Mutex
+	made, reader string
 }
 
 // refuses has q refuse topic's mailbox from here on, and no other's.
-func (q *mailboxRefuser) refuses(topic string) {
+func (q *mailboxRefuser) refuses(topic string) { q.refusing(topic, topic) }
+
+// refusesReader has q make every mailbox from here on, and refuse whoever reads topic's.
+func (q *mailboxRefuser) refusesReader(topic string) { q.refusing("", topic) }
+
+func (q *mailboxRefuser) refusing(made, reader string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.refuse = topic
+	q.made, q.reader = made, reader
 }
 
-func (q *mailboxRefuser) answer(topic string) error {
+// refused is the broker's answer about topic's mailbox, which it is asked to make or to
+// have read.
+func (q *mailboxRefuser) refused(topic string, making bool) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if topic == q.refuse {
+	if making && topic == q.made || !making && topic == q.reader {
 		return errors.New("the broker did not answer")
 	}
 	return nil
 }
 
 func (q *mailboxRefuser) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {
-	if err := q.answer(topic); err != nil {
+	if err := q.refused(topic, true); err != nil {
 		return false, err
 	}
 	return q.Queue.EnsureSubscription(ctx, topic, group)
 }
 
 func (q *mailboxRefuser) Subscribe(ctx context.Context, topic, group string, h queue.Handler) error {
-	if err := q.answer(topic); err != nil {
+	if err := q.refused(topic, false); err != nil {
 		return err
 	}
 	return q.Queue.Subscribe(ctx, topic, group, h)

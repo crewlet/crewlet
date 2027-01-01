@@ -41,6 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -620,6 +621,12 @@ func (n *native) objectEstates() []collect.Estate {
 func (e *Engine) startNativeFor(ctx context.Context, c *Company) (bool, error) {
 	if e.native.Load() != nil || e.remote.Load() != nil || c == nil {
 		return false, nil
+	}
+	// A BROKER THAT REFUSES THE INBOUND EDGE'S MAILBOX REFUSES THE COMPANY HERE, not
+	// once the edge attaches to it at the end: the halves would stay up as this
+	// company has them, and the next one's Gitlet would wait for a restart.
+	if _, err := e.backends.Queue.EnsureSubscription(ctx, topics.NotificationsInbound, notify.InboundGroup); err != nil {
+		return false, fmt.Errorf("make the inbound edge's mailbox: %w", err)
 	}
 	if err := e.startNative(ctx, e.boot, c); err != nil {
 		return false, err
