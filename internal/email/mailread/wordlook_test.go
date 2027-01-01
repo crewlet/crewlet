@@ -65,6 +65,20 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	table := func(place, row, inside string) string {
 		return `<w:tbl><w:tblPr>` + place + `</w:tblPr><w:tr><w:trPr>` + row + `</w:trPr><w:tc>` + inside + `</w:tc></w:tr></w:tbl>`
 	}
+	// old is a drawing in the form of before 2010.
+	old := func(name, about string) string {
+		return `<w:pict><v:` + name + ` ` + about + `><v:textbox><w:txbxContent>` + secret + `</w:txbxContent></v:textbox></v:` + name + `></w:pict>`
+	}
+	grouped := func(about string) string {
+		return strings.NewReplacer(`<w:pict>`, `<w:pict><v:group `+about+`>`, `</w:pict>`, `</v:group></w:pict>`).Replace(old("rect", `style="position:absolute"`))
+	}
+	// paged is a letter on a page with a color, and with a drawing that fills it.
+	paged := func(isShown, color, fill, body string) string {
+		return wordOf(t, `<w:background w:color="`+color+`">`+fill+`</w:background>`+body, map[string]string{
+			"word/settings.xml": `<w:settings` + officeNames + `><w:displayBackgroundShape w:val="` + isShown + `"/></w:settings>`})
+	}
+	const plain, navy = `<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>`, `<a:solidFill><a:srgbClr val="000080"/></a:solidFill>`
+	const navyPage, whitePage = `<v:background fillcolor="#000080"/>`, `<v:background fillcolor="white [3212]"/>`
 
 	for name, c := range map[string]struct {
 		hides, shows string
@@ -118,14 +132,24 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one behind a box in that run":                       {of(behind(white), style(paragraph, "S", letters(white))), of(behind(""), style(paragraph, "S", letters(white))), same},
 
 		// A drawing that floats has nothing of where its line stands.
-		"a box on a line without height":        {of(in(flat, run("", box("inline", ""))), ""), of(in(flat, run("", box("anchor", ""))), ""), noRoom},
-		"a box on a line off the page":          {of(in(left, run("", box("inline", ""))), ""), of(in(left, run("", box("anchor", ""))), ""), off},
-		"one that floats beside a letter there": {of(in(left, run("", box("anchor", from("character", "0")))), ""), of(in(left, run("", box("anchor", from("column", "0")))), ""), off},
-		"one that floats by a hidden word":      {of(in("", run(vanish, box("anchor", ""))), ""), of(in("", run("", box("anchor", ""))), ""), none},
-		"one that floats in a table":            {of(table(`<w:tblInd w:w="-20000"/>`, "", in("", run("", box("anchor", "")))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in("", run("", box("anchor", "")))), ""), off},
-		"one that is placed in the simple way":  {of(in("", run("", box(`anchor simplePos="1"`, at("-20000000", "0")))), ""), of(in("", run("", box(`anchor simplePos="0"`, at("-20000000", "0")))), ""), off},
-		"one that is not, and in the other":     {of(in("", run("", box(`anchor simplePos="0"`, at("0", "0")+from("page", "-20000000")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "0")+from("page", "-20000000")))), ""), off},
-		"one that is placed by centimeters":     {of(in("", run("", box(`anchor simplePos="1"`, at("0", "-1000cm")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "10cm")))), ""), off},
+		"a box on a line without height":         {of(in(flat, run("", box("inline", ""))), ""), of(in(flat, run("", box("anchor", ""))), ""), noRoom},
+		"a box on a line off the page":           {of(in(left, run("", box("inline", ""))), ""), of(in(left, run("", box("anchor", ""))), ""), off},
+		"one that floats beside a letter there":  {of(in(left, run("", box("anchor", from("character", "0")))), ""), of(in(left, run("", box("anchor", from("column", "0")))), ""), off},
+		"one that floats by a hidden word":       {of(in("", run(vanish, box("anchor", ""))), ""), of(in("", run("", box("anchor", ""))), ""), none},
+		"one that floats in a table":             {of(table(`<w:tblInd w:w="-20000"/>`, "", in("", run("", box("anchor", "")))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in("", run("", box("anchor", "")))), ""), off},
+		"one that is placed in the simple way":   {of(in("", run("", box(`anchor simplePos="1"`, at("-20000000", "0")))), ""), of(in("", run("", box(`anchor simplePos="0"`, at("-20000000", "0")))), ""), off},
+		"one that is not, and in the other":      {of(in("", run("", box(`anchor simplePos="0"`, at("0", "0")+from("page", "-20000000")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "0")+from("page", "-20000000")))), ""), off},
+		"one that is placed by centimeters":      {of(in("", run("", box(`anchor simplePos="1"`, at("0", "-1000cm")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "10cm")))), ""), off},
+		"an old drawing on a line off the page":  {of(in(left, run("", old("rect", `style="width:9pt;height:9pt"`))), ""), of(in(left, run("", old("rect", `style="position:absolute;width:9pt;height:9pt"`))), ""), off},
+		"one of a group of them there":           {of(in(left, run("", grouped(`style="width:9pt"`))), ""), of(in(left, run("", grouped(`style="position:absolute"`))), ""), off},
+		"an old drawing that is not shown":       {of(in("", run("", old("shape", `style="visibility:hidden"`))), ""), of(in("", run("", old("shape", `style="visibility:visible"`))), ""), none},
+		"the form of old drawings, which is not": {of(in("", run("", old("shapetype", `id="a"`))), ""), of(in("", run("", old("shape", `id="a"`))), ""), none},
+
+		// What fills the page.
+		"a page that an old drawing fills": {paged("1", "000080", whitePage, in("", word(white))), paged("1", "FFFFFF", navyPage, in("", word(white))), same},
+		"one that shows no color":          {paged("0", "FFFFFF", navyPage, in("", word(white))), paged("1", "FFFFFF", navyPage, in("", word(white))), same},
+		"a box that floats on a dark page": {paged("1", "FFFFFF", navyPage, in("", run("", boxed("anchor", "", `<a:noFill/>`, `<w:color w:val="000080"/>`)))), paged("1", "FFFFFF", navyPage, in("", run("", boxed("anchor", "", `<a:noFill/>`, white)))), same},
+		"a drawing of today on the page":   {paged("0", "FFFFFF", boxed("anchor", "", plain, white), ""), paged("0", "FFFFFF", boxed("anchor", "", navy, white), ""), same},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -21,7 +21,8 @@ const (
 		` xmlns:m="` + officeOpen + `officeDocument/2006/math" xmlns:c="` + officeOpen + `drawingml/2006/chart"` +
 		` xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"` +
 		` xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas"` +
-		` xmlns:lc="` + officeOpen + `drawingml/2006/lockedCanvas"`
+		` xmlns:lc="` + officeOpen + `drawingml/2006/lockedCanvas"` +
+		` xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"`
 	excelNames = ` xmlns="` + officeOpen + `spreadsheetml/2006/main" xmlns:r="` + officeOpen + `officeDocument/2006/relationships"`
 )
 

@@ -25,9 +25,10 @@ type officeText struct {
 	first  officeLook            // of all its paragraphs, whatever their styles say besides
 	wordParagraph
 	lists    map[string]*wordList
-	simple   bool   // whether the drawing that floats now says its place in the simple way
-	colored  bool   // whether its pages are seen in their color, which Word shows only where it is told to
-	paper    *color // and that color, or nil where they have none
+	forms    map[string]oldFill // what fills the drawings of before 2010 that take one of these forms
+	simple   bool               // whether the drawing that floats now says its place in the simple way
+	colored  bool               // whether its pages are seen in their color, which Word shows only where it is told to
+	paper    *color             // and that color, or nil where they have none
 	fields   []wordField
 	notes    map[string]int // the footnotes that the text named so far, by what they are counted as
 	comments map[string]string
@@ -218,6 +219,8 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "inline", "anchor", "w:pict", "w:object":
 		next = next.within()
 		w.drawing(e, &next)
+	case "v:shape", "v:shapetype", "v:rect", "v:roundrect", "v:oval", "v:group", "v:arc", "v:curve", "v:line", "v:polyline", "v:image":
+		w.oldShape(e, &next)
 	case "wgp", "wpc", "lockedCanvas": // groups, in which one thing can lie behind another
 		next.behind = &pattern
 		w.inside(&next)
@@ -241,8 +244,16 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "w:background":
 		if w.colored {
 			l.behind = cmp.Or(w.o.inked(e, "color", "themeColor"), l.behind)
-			w.paper = l.behind
 		}
+		w.x.each(func(e *officeTag) {
+			switch {
+			case e.name != "v:background": // one of today, which Word shows on the first page (its notes on section 17.2.1)
+				w.element(e, l)
+			case w.colored: // what lies over that color
+				w.oldShape(e, l)
+			}
+		})
+		w.paper = l.behind
 	case "a:rPr":
 		w.drawnLook(e, l)
 	case "positionH", "positionV", "simplePos": // of a drawing that floats, which says whether the last one counts or the others

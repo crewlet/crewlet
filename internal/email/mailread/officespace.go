@@ -40,6 +40,7 @@ var officePrefixes = map[string]string{
 	"officeDocument/2006/math": "m:", "officeDocument/math": "m:",
 	"markup-compatibility/2006": "mc:",
 	"2010/wordml":               "w14:",
+	"vml":                       "v:",
 }
 
 // officeStandard are the namespaces of ECMA-376, parts 1 and 3, and officeOwn those that

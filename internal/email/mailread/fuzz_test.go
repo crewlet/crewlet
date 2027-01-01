@@ -118,6 +118,10 @@ func FuzzWord(f *testing.F) {
 	f.Add(`<w:p><w:r><w:rPr><w:highlight w:val="green"/><w14:textFill><w14:solidFill><w14:schemeClr w14:val="tx1"><w14:lumMod w14:val="5%"/><w14:alpha w14:val="9"/></w14:schemeClr></w14:solidFill></w14:textFill></w:rPr><w:t>a</w:t></w:r></w:p>`,
 		`<w:docDefaults><w:rPrDefault><w:rPr><w:color w:themeColor="text1" w:themeTint="0D"/><w:shd w:val="clear" w:themeFill="background2" w:themeFillShade="BF"/></w:rPr></w:rPrDefault></w:docDefaults><w:style><w:style/></w:style>`,
 		`<c:style val="142"/><c:chart><c:title><c:tx><a:p><a:r><a:rPr>`+inks("bg1")+`</a:rPr><a:t>a</a:t></a:r></a:p></c:tx><c:layout/><c:overlay val="0"/><c:spPr>`+inks("accent1")+`</c:spPr></c:title><c:ser><c:v>1</c:v></c:ser></c:chart><c:spPr><a:noFill/></c:spPr>`)
+	f.Add(`<w:tbl><w:tblPr><w:tblStyle w:val="t"/></w:tblPr><w:tr><w:tc><w:p><w:r><w:ruby><w:rubyPr><w:hps w:val="1pt"/></w:rubyPr><w:rt><w:r><w:t>a</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>b</w:t></w:r></w:rubyBase></w:ruby>`+
+		`<w:pict><v:shapetype id="f" o:spt="23"/><v:group><v:shape type="#f" style="position:absolute" fillcolor="#123 [3]"><v:fill opacity="9f" on="t"/><v:textbox><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:shape></v:group></w:pict>`+
+		`<w:drawing><wp:anchor simplePos="1"><wp:simplePos x="-9cm" y="9"/><wp:positionH relativeFrom="character"/></wp:anchor></w:drawing></w:r></w:p></w:tc></w:tr></w:tbl>`,
+		`<w:style w:type="table" w:default="1" w:styleId="t"><w:tblStylePr><w:tcPr><w:shd w:val="pct5" w:color="FFFFFF"/></w:tcPr><w:rPr><w:shd w:val="solid"/></w:rPr></w:tblStylePr></w:style><w:style w:type="table" w:styleId="u"><w:basedOn w:val="t"/></w:style>`, "")
 	f.Fuzz(func(t *testing.T, body, looks, chart string) {
 		const first = "the first words"
 		parts := styles(looks)

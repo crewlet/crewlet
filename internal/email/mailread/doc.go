@@ -241,7 +241,8 @@
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
 //   - in every office file: the looks and the place of letters by the style of their table, the
 //     looks of a cell by a condition, a theme that a slide or a chart brings with it, the shadows
-//     that the theme has for a shape, and the styles of drawings in the form of before 2010
+//     that the theme has for a shape, and of a drawing in the form of before 2010 its place, its
+//     size and each fill but a plain color
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //

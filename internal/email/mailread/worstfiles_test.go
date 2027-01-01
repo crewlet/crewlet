@@ -206,6 +206,9 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"fields of a letter": func() []byte {
 			return word("<w:p>"+strings.Repeat(`<w:fldChar w:fldCharType="begin"/><w:instrText>x</w:instrText>`, 200_000)+"</w:p>", "")
 		},
+		"old drawings of a letter": func() []byte {
+			return word("<w:p><w:r><w:pict>"+many(100_000, `<v:shapetype id="#" path="m"/><v:rect type="#" fillcolor="red [9]"/>`)+"</w:pict></w:r></w:p>", "")
+		},
 		"tables in tables of a letter": func() []byte {
 			return word(strings.Repeat(strings.Repeat("<w:tbl><w:tr><w:tc>", 80)+run+strings.Repeat("</w:tc></w:tr></w:tbl>", 80), 1_000), "")
 		},

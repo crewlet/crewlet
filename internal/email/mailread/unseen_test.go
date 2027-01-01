@@ -498,8 +498,13 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		return `<w:r><w:drawing><wp:inline><lc:lockedCanvas><a:sp><a:spPr>` + fill + `</a:spPr><a:txSp><a:txBody><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="INK"/></a:solidFill></a:rPr>` +
 			`<a:t>SECRET</a:t></a:r></a:p></a:txBody></a:txSp></a:sp></lc:lockedCanvas></wp:inline></w:drawing></w:r>`
 	}
+	// old is a drawing in the form of before 2010, by what it says of itself, in it and in the form that it has.
+	old := func(about, inside, form string) string {
+		return `<w:r><w:pict><v:shapetype id="form" ` + form + `</v:shapetype><v:shape type="#form" ` + about + `>` + inside + `<v:textbox><w:txbxContent>` + in("", word("")) + `</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`
+	}
 
-	for name, c := range map[string]struct{ body, more, on string }{
+	type row struct{ body, more, on string }
+	rows := map[string]row{
 		"a word":                              {in("", word(dark)), "", fill},
 		"one that says no fill":               {in(as("p", "L"), word(`<w:shd w:val="clear"/>`)), "", page},
 		"one that Word passes over":           {in("", word(passed)), "", page},
@@ -535,35 +540,64 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"a cell without one in another":       {cell("", dark, cell(as("tbl", "T"), none, in("", word("")))), "", fill},
 		"a table in a cell, and its style":    {cell("", dark, cell(as("tbl", "T"), "", in("", word("")))), "", unknown},
 
-		"a pattern that is all of its ink":       {in("", word(pattern("solid", page, fill))), "", page},
-		"one whose two colors are one":           {in("", word(pattern("pct50", fill, fill))), "", fill},
-		"one whose paper is left to the program": {in("", word(pattern("pct50", page, "auto"))), "", page},
-		"one whose two colors differ":            {in("", word(pattern("pct50", fill, page))), "", unknown},
-		"one whose ink is left to the program":   {in("", word(pattern("pct5", "auto", page))), "", unknown},
-		"one that doesn't say which":             {in("", word(`<w:shd w:color="1F497D" w:fill="1F497D"/>`)), "", unknown},
-		"a cell that says more than its table":   {cell(as("tbl", "T"), dark, in("", word(""))), "", fill},
-		"a style on that of a table":             {cell(as("tbl", "T1"), "", in("", word(""))), "", unknown},
-		"a table's style, behind its paragraphs": {cell(as("tbl", "behind paragraphs"), none, in("", word(""))), "", unknown},
-		"a paragraph takes that away as well":    {cell(as("tbl", "behind paragraphs"), "", in(none, word(""))), "", page},
-		"one behind its letters":                 {cell(as("tbl", "behind letters"), none, in(none, word(""))), "", unknown},
-		"a word takes that away as well":         {cell(as("tbl", "behind letters"), "", in("", word(none))), "", page},
-		"one between its cells":                  {cell(as("tbl", "between cells"), "", in("", word(""))), "", page},
-		"one that Word takes for empty":          {cell(as("tbl", "TableNormal"), "", in("", word(""))), "", page},
-		"one that is for paragraphs":             {cell(as("tbl", "P"), "", in("", word(""))), "", page},
-		"one of all tables":                      {cell("", "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
-		"and of one that is not there":           {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
-		"a run around a word with a guide":       {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word("")+`</w:rubyBase></w:ruby></w:r>`), "", unknown},
-		"that word itself":                       {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word(dark)+`</w:rubyBase></w:ruby></w:r>`), "", fill},
-		"a white box on a word":                  {in("", strings.Replace(box("inline", "", clear), `<w:r>`, `<w:r>`+of("r", dark), 1)), "", page},
-		"a box that floats":                      {in("", box("anchor", "", glass)), "", page},
-		"one over a paragraph":                   {in(dark, box("anchor", "", glass)), "", unknown},
-		"one with a fill":                        {in("", box("anchor", "", blue)), "", fill},
-		"one of a group":                         {in("", box("inline", "wpg:wgp", glass)), "", unknown},
-		"one with a fill, of a group":            {in("", box("inline", "wpg:wgp", blue)), "", fill},
-		"one of a canvas":                        {in("", box("inline", "wpc:wpc", glass)), "", unknown},
-		"one of a canvas that is locked":         {in("", locked(glass)), "", unknown},
-		"one with a fill, of such a canvas":      {in("", locked(blue)), "", fill},
-	} {
+		"a pattern that is all of its ink":         {in("", word(pattern("solid", page, fill))), "", page},
+		"one whose two colors are one":             {in("", word(pattern("pct50", fill, fill))), "", fill},
+		"one whose paper is left to the program":   {in("", word(pattern("pct50", page, "auto"))), "", page},
+		"one whose two colors differ":              {in("", word(pattern("pct50", fill, page))), "", unknown},
+		"one whose ink is left to the program":     {in("", word(pattern("pct5", "auto", page))), "", unknown},
+		"one that doesn't say which":               {in("", word(`<w:shd w:color="1F497D" w:fill="1F497D"/>`)), "", unknown},
+		"a cell that says more than its table":     {cell(as("tbl", "T"), dark, in("", word(""))), "", fill},
+		"a style on that of a table":               {cell(as("tbl", "T1"), "", in("", word(""))), "", unknown},
+		"a table's style, behind its paragraphs":   {cell(as("tbl", "behind paragraphs"), none, in("", word(""))), "", unknown},
+		"a paragraph takes that away as well":      {cell(as("tbl", "behind paragraphs"), "", in(none, word(""))), "", page},
+		"one behind its letters":                   {cell(as("tbl", "behind letters"), none, in(none, word(""))), "", unknown},
+		"a word takes that away as well":           {cell(as("tbl", "behind letters"), "", in("", word(none))), "", page},
+		"one between its cells":                    {cell(as("tbl", "between cells"), "", in("", word(""))), "", page},
+		"one that Word takes for empty":            {cell(as("tbl", "TableNormal"), "", in("", word(""))), "", page},
+		"one that is for paragraphs":               {cell(as("tbl", "P"), "", in("", word(""))), "", page},
+		"one of all tables":                        {cell("", "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
+		"and of one that is not there":             {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
+		"a run around a word with a guide":         {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word("")+`</w:rubyBase></w:ruby></w:r>`), "", unknown},
+		"that word itself":                         {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word(dark)+`</w:rubyBase></w:ruby></w:r>`), "", fill},
+		"a white box on a word":                    {in("", strings.Replace(box("inline", "", clear), `<w:r>`, `<w:r>`+of("r", dark), 1)), "", page},
+		"a box that floats":                        {in("", box("anchor", "", glass)), "", page},
+		"one over a paragraph":                     {in(dark, box("anchor", "", glass)), "", unknown},
+		"one with a fill":                          {in("", box("anchor", "", blue)), "", fill},
+		"one of a group":                           {in("", box("inline", "wpg:wgp", glass)), "", unknown},
+		"one with a fill, of a group":              {in("", box("inline", "wpg:wgp", blue)), "", fill},
+		"one of a canvas":                          {in("", box("inline", "wpc:wpc", glass)), "", unknown},
+		"one of a canvas that is locked":           {in("", locked(glass)), "", unknown},
+		"one with a fill, of such a canvas":        {in("", locked(blue)), "", fill},
+		"an old drawing":                           {in(dark, old("", "", ">")), "", page},
+		"one in a color":                           {in("", old(`fillcolor="#1F497D"`, "", ">")), "", fill},
+		"one that says its number too":             {in("", old(`fillcolor="#1f497d [3215]"`, "", ">")), "", fill},
+		"one in a color with a name":               {in(dark, old(`fillcolor="White [3212]"`, "", `fillcolor="red">`)), "", page},
+		"one in a color of Windows":                {in("", old(`fillcolor="window"`, "", ">")), "", unknown},
+		"one in a color of eight digits":           {in(dark, old(`fillcolor="#FFFFFF00"`, "", ">")), "", unknown},
+		"one by its fill":                          {in("", old("", `<v:fill color="#1F497D"/>`, ">")), "", fill},
+		"one by its form":                          {in("", old("", "", `fillcolor="#1F497D">`)), "", fill},
+		"one by the fill of that":                  {in("", old("", "", `><v:fill color="#1F497D"/>`)), "", fill},
+		"one without a fill":                       {in(dark, old(`filled="f"`, "", ">")), "", fill},
+		"one without one by its form":              {in(dark, old("", "", `filled="false">`)), "", fill},
+		"one whose fill is off":                    {in(dark, old("", `<v:fill on="f"/>`, ">")), "", fill},
+		"one that fills what its form doesn't":     {in(dark, old(`filled="t"`, "", `filled="f">`)), "", page},
+		"one whose outline lets nothing be filled": {in(dark, old("", `<v:path fillok="f"/>`, ">")), "", fill},
+		"one that lets all through":                {in(dark, old("", `<v:fill opacity="0"/>`, ">")), "", fill},
+		"one that does so in parts":                {in(dark, old("", `<v:fill opacity="655f"/>`, ">")), "", fill},
+		"one that lets nothing through":            {in(dark, old("", `<v:fill opacity="65536f"/>`, ">")), "", page},
+		"one that says that in another way":        {in("", old("", `<v:fill opacity="all"/>`, ">")), "", unknown},
+		"one with a run of colors":                 {in("", old("", `<v:fill type="gradient"/>`, ">")), "", unknown},
+		"one with a hole":                          {in("", old("", "", `o:spt="23">`)), "", unknown},
+		"one with a path of its own":               {in("", old(`path="m0,0l9,9e"`, "", `o:spt="1">`)), "", unknown},
+		"one of an old group":                      {in("", strings.NewReplacer(`<w:pict>`, `<w:pict><v:group>`, `</w:pict>`, `</v:group></w:pict>`).Replace(old(`filled="f"`, "", ">"))), "", unknown},
+		"an old one that floats over a paragraph":  {in(dark, old(`style="width:9pt; position:absolute" filled="f"`, "", ">")), "", unknown},
+	}
+	// Of the other old drawings those that are lines, or show a picture, have no fill that is known.
+	for name, on := range map[string]string{"rect": fill, "roundrect": fill, "oval": fill, "arc": unknown, "curve": unknown, "line": unknown, "polyline": unknown, "image": unknown} {
+		named := strings.NewReplacer("v:shape ", "v:"+name+" ", "/v:shape>", "/v:"+name+">")
+		rows["an old "+name] = row{in("", named.Replace(old(`fillcolor="#1F497D"`, "", ">"))), "", on}
+	}
+	for name, c := range rows {
 		for _, ink := range []string{page, fill} {
 			m := mailread.Read(withFile("a.docx", []byte(wordOf(t, strings.ReplaceAll(c.body, "INK", ink), styles(c.more+looks)))))
 			hidden := strings.Contains(m.Text, "\u27e6hidden, in the color behind it: SECRET\u27e7")
