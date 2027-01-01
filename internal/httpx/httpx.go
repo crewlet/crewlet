@@ -108,6 +108,7 @@
 package httpx
 
 import (
+	"crypto/tls"
 	"net/http"
 	"sync"
 	"time"
@@ -183,4 +184,22 @@ func Customized(timeout time.Duration, opts ...func(*http.Transport)) *http.Clie
 		opt(t)
 	}
 	return &http.Client{Transport: t, Timeout: timeout}
+}
+
+// HTTP1 has a transport of [Customized]'s speak HTTP/1.1 alone, for a client whose
+// requests each need a connection to themselves: one watched at its socket, or
+// one upgraded to another protocol.
+//
+// AND OFFER NOTHING ELSE in the TLS handshake: the clone carries the shared
+// transport's TLS configuration, whose protocols list names `h2` once that
+// transport has spoken HTTP/2 anywhere, and a gateway that takes the offer
+// answers in HTTP/2, whose frames a transport held to HTTP/1.1 reads as a
+// malformed answer.
+func HTTP1(t *http.Transport) {
+	t.Protocols = new(http.Protocols)
+	t.Protocols.SetHTTP1(true)
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	t.TLSClientConfig.NextProtos = []string{"http/1.1"}
 }

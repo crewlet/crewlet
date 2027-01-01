@@ -331,7 +331,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -1670,18 +1669,7 @@ func bucketClient(bundle string, conns int) (*http.Client, error) {
 	}
 	c := httpx.Customized(0, func(t *http.Transport) {
 		t.MaxConnsPerHost = conns
-		t.Protocols = new(http.Protocols)
-		t.Protocols.SetHTTP1(true)
-		if t.TLSClientConfig == nil {
-			t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
-		}
-		// AND OFFERS HTTP/1.1 ALONE in the TLS handshake: the clone carries
-		// the shared transport's own TLS configuration, whose protocols
-		// list names `h2` once that transport has spoken HTTP/2 anywhere,
-		// and a transport set to HTTP/1.1 that still offers `h2` is answered
-		// in HTTP/2 by a gateway that takes it — every request then reads
-		// the gateway's frames as a malformed HTTP/1.1 answer.
-		t.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		httpx.HTTP1(t)
 		if roots != nil {
 			t.TLSClientConfig.RootCAs = roots
 		}
