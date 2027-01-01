@@ -15,8 +15,27 @@ type readmission struct {
 	forced bool   // the flag is part of it
 	refuse string // why it's refused with the flag too, "" where it isn't
 	left   string // how it goes on without its rows, and with them, beside a node that counts further on ([ReadmissionRefusal.Left])
+	silent bool   // it's refused since the register has no row of the node, which shows where it stands only once it runs
 
 	past *ReadmissionRefusal // what the flag goes past, nil where it takes none
+}
+
+// EvictedPeers is every other evicted node that an answer may send to, whose readmission [ReanchorInputs.Readmits] is to judge: those of
+// the register, and those that only records of the log show to hold what this reanchor makes void.
+func (in ReanchorInputs) EvictedPeers() (nodes []string) {
+	for _, row := range in.Others {
+		if row.Evicted {
+			nodes = append(nodes, row.Node)
+		}
+	}
+	for _, r := range in.Voids {
+		for _, h := range r.Holders {
+			if h.Evicted && !slices.Contains(nodes, h.Node) {
+				nodes = append(nodes, h.Node)
+			}
+		}
+	}
+	return nodes
 }
 
 // readmits is the readmission of node by a node that isn't evicted, over [ReanchorInputs.Readmits]. ONE THAT COULDN'T BE JUDGED is
@@ -31,6 +50,7 @@ func (in ReanchorInputs) readmits(node string) readmission {
 		r.forced, r.past = true, refusal
 		r.verb = fmt.Sprintf("`crewlet retention readmit %s -confirm %s -force`", node, node)
 	case refused:
+		r.silent = !refusal.Published
 		if r.refuse = refusal.Tell(); refusal.Left() {
 			r.left = refusal.without()
 			if evict, gives := refusal.GoneFirst(); evict != "" {
@@ -49,6 +69,9 @@ func (back readmission) cannot() string {
 	switch {
 	case back.left != "":
 		return "It can't go on from its rows: " + back.refuse + ". " + back.left
+	case back.silent:
+		return "Whether it can go on from its rows isn't known: " + back.refuse + ". Start it if it doesn't run, and ask here again once " +
+			"`crewlet retention status` lists it"
 	case back.refuse != "":
 		return "It can't go on from its rows: " + back.refuse + ". It takes the snapshot of a node that has one to give by itself, which " +
 			"gives up what only its rows hold. Keep a copy of its database before that"

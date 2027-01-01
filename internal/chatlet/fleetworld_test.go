@@ -1090,22 +1090,16 @@ func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) (
 }
 
 // readmits is internal/engine's stateLog.readmits.
-func (n *fleetNode) readmits(ctx context.Context, others []statelog.RegisterRow) (map[string]error, error) {
+func (n *fleetNode) readmits(ctx context.Context, evicted []string) (map[string]error, error) {
 	out, err := n.evictedOn(ctx, n.id)
 	if err != nil {
 		return nil, err
 	}
-	var nodes []string
 	if out[n.id] {
-		nodes = append(nodes, n.id)
-	}
-	for _, row := range others {
-		if row.Evicted {
-			nodes = append(nodes, row.Node)
-		}
+		evicted = append(slices.Clip(evicted), n.id)
 	}
 	judged := map[string]error{}
-	for _, node := range nodes {
+	for _, node := range evicted {
 		_, err := n.readmissible(ctx, node, false)
 		if _, refused := errors.AsType[*statelog.ReadmissionRefusal](err); refused || err == nil {
 			judged[node] = err
@@ -1532,7 +1526,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		statelog.LogPlaces{Log: w.log, Trim: w.trimWord(), Wrote: stamps}, &in, said, facts.Gone); err != nil {
 		return in, err
 	}
-	if in.Readmits, err = n.readmits(ctx, in.Others); err != nil {
+	if in.Readmits, err = n.readmits(ctx, in.EvictedPeers()); err != nil {
 		return in, err
 	}
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, n.standing(), in.Generation); err != nil {

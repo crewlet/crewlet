@@ -781,9 +781,9 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 	ahead := in.further()
 	var told *Telling
 	var nodes []string
-	for _, row := range in.Others {
-		if row.Evicted && (slices.Contains(among, row.Node) || slices.ContainsFunc(ahead, func(p AheadPeer) bool { return p.Node == row.Node })) {
-			nodes = append(nodes, row.Node)
+	for _, node := range in.EvictedPeers() {
+		if slices.Contains(among, node) || slices.ContainsFunc(ahead, func(p AheadPeer) bool { return p.Node == node }) {
+			nodes = append(nodes, node)
 		}
 	}
 	if len(nodes) == 0 || !errors.As(refusal, &told) {
