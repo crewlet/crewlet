@@ -643,15 +643,17 @@ func (w *officeText) inStyle(l, style officeLook) officeLook {
 
 // shading is what a shading of Word lays behind a text: a color, or a clear one where it takes away
 // what a style laid there. It is nil for the one that Word passes over, with its colors (Microsoft's
-// notes on section 17.18.78).
+// notes on section 17.18.78). A pattern has two, black on white where it leaves them to the program
+// (CellColorHandler.cxx in LibreOffice), and is known where nobody can tell them apart.
 func (w *officeText) shading(e *officeTag) *color {
-	switch e.attr("val") {
-	case "nil":
+	fill, ink := w.o.inked(e, "fill", "themeFill"), cmp.Or(w.o.inked(e, "color", "themeColor"), &black)
+	switch kind := e.attr("val"); {
+	case kind == "nil":
 		return nil
-	case "clear":
-		return cmp.Or(w.o.inked(e, "fill", "themeFill"), &color{})
-	case "solid":
-		return cmp.Or(w.o.inked(e, "color", "themeColor"), &pattern)
+	case kind == "clear":
+		return cmp.Or(fill, &color{})
+	case kind == "solid", kind != "" && !ink.isSeenOn(*cmp.Or(fill, &white)):
+		return ink
 	}
 	return &pattern
 }

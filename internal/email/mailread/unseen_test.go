@@ -479,6 +479,9 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 	cell := func(table, look, inside string) string {
 		return `<w:tbl>` + of("tbl", table) + `<w:tr><w:tc>` + of("tc", look) + inside + `</w:tc></w:tr></w:tbl>`
 	}
+	pattern := func(kind, ink, fill string) string {
+		return `<w:shd w:val="` + kind + `" w:color="` + ink + `" w:fill="` + fill + `"/>`
+	}
 	glass := `<w:r><w:drawing><wp:inline><wps:wsp><wps:spPr><a:noFill/></wps:spPr><wps:txbx><w:txbxContent>` + in("", word("")) + `</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing></w:r>`
 
 	for name, c := range map[string]struct{ body, more, on string }{
@@ -517,9 +520,15 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"a cell without one in another":       {cell("", dark, cell(as("tbl", "T"), none, in("", word("")))), "", fill},
 		"a table in a cell, and its style":    {cell("", dark, cell(as("tbl", "T"), "", in("", word("")))), "", unknown},
 
-		"one that Word takes for empty": {cell(as("tbl", "TableNormal"), "", in("", word(""))), "", page},
-		"one that is for paragraphs":    {cell(as("tbl", "P"), "", in("", word(""))), "", page},
-		"and of one that is not there":  {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
+		"a pattern that is all of its ink":       {in("", word(pattern("solid", page, fill))), "", page},
+		"one whose two colors are one":           {in("", word(pattern("pct50", fill, fill))), "", fill},
+		"one whose paper is left to the program": {in("", word(pattern("pct50", page, "auto"))), "", page},
+		"one whose two colors differ":            {in("", word(pattern("pct50", fill, page))), "", unknown},
+		"one whose ink is left to the program":   {in("", word(pattern("pct5", "auto", page))), "", unknown},
+		"one that doesn't say which":             {in("", word(`<w:shd w:color="1F497D" w:fill="1F497D"/>`)), "", unknown},
+		"one that Word takes for empty":          {cell(as("tbl", "TableNormal"), "", in("", word(""))), "", page},
+		"one that is for paragraphs":             {cell(as("tbl", "P"), "", in("", word(""))), "", page},
+		"and of one that is not there":           {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
 	} {
 		for _, ink := range []string{page, fill} {
 			m := mailread.Read(withFile("a.docx", []byte(wordOf(t, strings.ReplaceAll(c.body, "INK", ink), styles(c.more+looks)))))

@@ -62,6 +62,9 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"a style that a word can't name":           {of(in(by("p", "S"), word(by("p", "plain"))), style(paragraph, "S", letters(vanish))+style(paragraph, "plain", "")), of(in("", word(by("p", "S")+by("tbl", "S"))), style(paragraph, "S", letters(vanish))), none},
 		"what a list says of the height of a line": {of(in(flat, word("")), ""), listed(flat), noRoom},
 		"where a list puts a frame":                {of(in(`<w:framePr w:x="-20000"/>`, word("")), ""), listed(`<w:framePr w:x="-20000"/>`), off},
+
+		// A shading that leaves its colors to Word.
+		"a black word on all of an ink": {of(in("", word(`<w:color w:val="000000"/><w:shd w:val="solid" w:color="auto" w:fill="FFFFFF"/>`)), ""), of(in("", word(white+`<w:shd w:val="solid" w:color="auto" w:fill="FFFFFF"/>`)), ""), same},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
