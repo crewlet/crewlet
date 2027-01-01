@@ -10,10 +10,10 @@
 //     anything is attached, retains events published while nothing is, and
 //     replays them in order when a consumer attaches. Seat ownership rests
 //     entirely on that — a seat between owners must hold its mail, not lose it.
-//     Publishing to a topic with no subscription drops the event, which is why
-//     EnsureSubscription exists — but for a DEAD-LETTER subject, which keeps
-//     what reaches it by age, as the broker's dead-letter stream does (see
-//     deadletter.go).
+//     A letter published to a mailbox before its subscription exists waits for
+//     it. An event on a log with no subscription is dropped, but for a
+//     DEAD-LETTER subject, which keeps what reaches it by age, as the broker's
+//     dead-letter stream does (see deadletter.go).
 //   - Members of a group COMPETE: each event goes to exactly one of them, in
 //     rotation. Delivering always to the first-registered member made the
 //     double-attach split-brain — two nodes consuming one seat — invisible, so
@@ -1394,9 +1394,7 @@ func (q *Queue) Attachment(_ context.Context, topic, group string) (queue.Attach
 // It does NOT create the subscription. A hold is process-local state about one
 // attachment and creates nothing remote on a real broker; a twin kinder than
 // the broker certifies what no backend does. A stray hold racing a
-// DeleteSubscription would also RESURRECT it, retaining every event for a
-// decommissioned role. Retention before attachment is EnsureSubscription's
-// job: publishing to a topic with no subscription drops the event.
+// DeleteSubscription would also RESURRECT the mailbox of a decommissioned role.
 func (q *Queue) PauseTopic(_ context.Context, topic, group string, at queue.Attachment, reason string) error {
 	key := subKey{topic, group}
 	reason = normalizeReason(reason)

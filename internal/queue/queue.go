@@ -18,8 +18,8 @@
 //
 //   - A durable subscription IS a seat's mailbox. It exists without a
 //     consumer, retains what is published while nothing is attached, and
-//     replays in order when someone attaches. Publishing to a topic with no
-//     subscription drops the event silently — hence EnsureSubscription.
+//     replays in order when someone attaches. A letter published before it
+//     exists waits for it, so no publisher asks whether it does.
 //   - Handlers have five outcomes, not two. Ack, Nak (a failure), Defer
 //     (hand it back and stop consuming: a condition of the node), Pass
 //     (hand it back for a peer and go on consuming: this node will not
