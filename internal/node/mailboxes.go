@@ -53,7 +53,8 @@ type mailboxes struct {
 	seededAt time.Time
 
 	// unmade is each seat whose mailbox the broker said is missing and this
-	// node could not make, cleared the moment the mailbox exists.
+	// node could not make, cleared only once it has made or found it itself:
+	// the broker goes on naming a consumer none of its servers could open.
 	unmade map[uuid.UUID]*overdue
 
 	// unsaid is the broker not saying which mailboxes exist, cleared by its
@@ -137,12 +138,12 @@ func (n *Node) EnsureMailboxes(ctx context.Context) {
 	// GONE and remembered as present leaves a seat's mail waiting for the life of
 	// the process.
 	asked := time.Now()
-	unmade, err := n.missingMailboxes(ctx, seats)
+	named, err := n.missingMailboxes(ctx, seats)
 	if err != nil {
 		n.reportUnsaid(ctx, asked, len(seats), len(missing), err)
 		return
 	}
-	n.mail.adopt(seats, unmade, time.Now())
+	unmade := n.mail.adopt(seats, named, time.Now())
 
 	// BEST EFFORT PER SEAT: a failed create stays OUT of the set so the next
 	// tick retries it, and a seat still missing one TTL later raises
@@ -386,23 +387,29 @@ func (m *mailboxes) diff(seats []placement.Seat, ttl time.Duration, now time.Tim
 	return missing, now.Sub(m.seededAt) > ttl
 }
 
-// adopt replaces the set with what the broker answered: every one of the company's
-// seats but the missing has its mailbox.
-func (m *mailboxes) adopt(seats, missing []placement.Seat, now time.Time) {
+// adopt replaces the set with what the broker answered, and reports which of the
+// company's seats to ensure: the missing, and each that this node failed to make before,
+// since a name alone does not say that its create came through ([mailboxes.unmade]).
+func (m *mailboxes) adopt(seats, missing []placement.Seat, now time.Time) []placement.Seat {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.ensured = make(map[uuid.UUID]struct{}, len(seats))
-	for _, s := range seats {
-		m.ensured[s.ID] = struct{}{}
-	}
+	absent := make(map[uuid.UUID]struct{}, len(missing))
 	for _, s := range missing {
-		delete(m.ensured, s.ID)
+		absent[s.ID] = struct{}{}
 	}
-	for id := range m.ensured {
-		delete(m.unmade, id)
+	m.ensured = make(map[uuid.UUID]struct{}, len(seats))
+	var ensure []placement.Seat
+	for _, s := range seats {
+		_, gone := absent[s.ID]
+		if _, failed := m.unmade[s.ID]; gone || failed {
+			ensure = append(ensure, s)
+			continue
+		}
+		m.ensured[s.ID] = struct{}{}
 	}
 	m.seededAt = now
 	m.unsaid = overdue{}
+	return ensure
 }
 
 // unanswered records that the broker did not say which mailboxes exist when asked at

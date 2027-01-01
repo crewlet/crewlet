@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -188,4 +189,32 @@ func TestACreateThatFailsForAllEndsThePass(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A NAME DOES NOT SETTLE A CREATE THAT FAILED. The broker goes on naming a consumer that none
+// of its servers could open, so an agent whose mailbox this node failed to make is ensured at
+// each pass until that succeeds, and is spoken of until then.
+//
+// Mutation: take the seat out of unmade once the broker names its mailbox.
+func TestAFailedCreateIsTriedAgainThoughItsMailboxIsNamed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, q, logged := unledNode(t, "swe", "pm")
+		q.refused["ceo"] = errors.New("the servers can't open it")
+		n.EnsureMailboxes(t.Context())
+		ceo := testSeat("ceo")
+		if _, err := q.Queue.EnsureSubscription(t.Context(), topics.AgentInbox(ceo.ID), topics.AgentInboxGroup(ceo.ID)); err != nil {
+			t.Fatalf("leave the name behind: %v", err)
+		}
+		time.Sleep(time.Minute)
+		n.EnsureMailboxes(t.Context())
+		if !strings.Contains(logged.String(), "msg=seat_mailbox_unavailable handle=ceo ") {
+			t.Errorf("a lease later logged %s, want ceo's mailbox still spoken of", logged)
+		}
+		delete(q.refused, "ceo")
+		n.EnsureMailboxes(t.Context())
+		n.EnsureMailboxes(t.Context())
+		if want := []string{"ceo", "ceo", "ceo"}; !slices.Equal(q.ensured, want) {
+			t.Errorf("ensured %v, want %v: at each pass until it succeeds, and no more then", q.ensured, want)
+		}
+	})
 }
