@@ -181,12 +181,12 @@ func harnesses(names []string) string {
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
 // slipping past the budget: Claude Code's (how a note names its project, and
-// what else of a run the seat keeps), Codex's and Antigravity CLI's (what of
-// a run it keeps) and GitHub Copilot CLI's (the scopes it may be offered and
-// where, who reads it and wrote its recall). A whole number of budgetStep, set
-// by its rule (budget_test.go).
+// what else of a run the seat keeps), Codex's, Qwen Code's and Antigravity
+// CLI's (what of a run it keeps) and GitHub Copilot CLI's (the scopes it may be
+// offered and where, who reads it and wrote its recall). A whole number of
+// budgetStep, set by its rule (budget_test.go).
 // Only that test's room reads it: nothing caps or reserves a note at run time.
-const MemoryNoteTokens = 800
+const MemoryNoteTokens = 1000
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.

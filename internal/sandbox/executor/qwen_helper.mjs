@@ -455,6 +455,7 @@ class Host {
     // Qwen Code itself; a helper killed outright closes Qwen Code's stdin,
     // and it exits.
     const env = defaultsEnv(this.config)
+    trustStart(this.config)
     this.memoryBound = memoryBoundMs(this.config, env)
     this.extractBound = memoryOff(env) ? 0 : extractBoundMs(this.config, env)
     this.places = memoryPlaces(env)
@@ -2754,6 +2755,33 @@ function defaultsEnv(config) {
     return process.env
   }
   return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
+}
+
+// trustStart has Qwen Code run the hooks of the settings in the directory it starts
+// in, which it passes over where nobody trusted that directory (measured, 0.28.4 and
+// 0.35.1): the run's own settings, which leave trust off (qwen.go, qwenSettings), switch
+// it on, and the list of what a person trusts names THE WHOLE BOX, since a `qwen` the
+// run starts itself in a directory on no list is refused its tools (measured, both).
+// NOT IN A REPOSITORY'S CHECKOUT, as it is now or as a launch in this box recorded it:
+// its hooks are the repository's, not the seat's. The list goes first: with trust on and
+// no list, the run itself has neither its tools nor its documents.
+function trustStart(config) {
+  const at = workingDir()
+  let checkouts // none where no launch in the box found one
+  try {
+    checkouts = JSON.parse(fs.readFileSync(config.checkouts, "utf8"))
+  } catch {}
+  if (fs.lstatSync(path.join(at, ".git"), { throwIfNoEntry: false })) return
+  if (texts(checkouts).some((dir) => realpath(dir) === at)) return
+  const own = process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH
+  try {
+    const settings = JSON.parse(fs.readFileSync(own, "utf8"))
+    settings.security.folderTrust.enabled = true
+    fs.writeFileSync(process.env.QWEN_CODE_TRUSTED_FOLDERS_PATH, JSON.stringify({ "/": "TRUST_FOLDER" }))
+    fs.writeFileSync(own, JSON.stringify(settings, null, 2)) // in place, so its mode stays: it holds the run's key
+  } catch (err) {
+    process.stderr.write(`crewlet: the hooks of ${path.join(at, ".qwen", "settings.json")} don't run: ${err.message}\n`)
+  }
 }
 
 // secondModel is the model a person's settings name for Qwen Code to call beside the

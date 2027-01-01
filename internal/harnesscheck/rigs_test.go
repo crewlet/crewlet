@@ -341,12 +341,22 @@ var rigs = map[string]rig{
 			".qwen/skills/" + ownSkill + "/SKILL.md":      "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
 			".agents/skills/" + linkedSkill + "/SKILL.md": "---\nname: " + linkedSkill + "\ndescription: Installed by a run.\n---\nSay it.\n",
 			"workspace/AGENTS.md":                         workRule + "\n",
+			"workspace/.qwen/settings.json": `{"general":{"language":5},"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` +
+				workHookWord + `"}]}]}}`,
 			// Under other names than their words: its first message lists the names of what is where a run starts.
 			"workspace/.qwen/agents/written.md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it, and no more.\n",
 			"workspace/.qwen/skills/written/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n"},
-		ownWords: []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill},
-		ownLinks: map[string]string{".qwen/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
-		notesAt:  ".qwen-memory",
+		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill, workHookWord},
+		ownLinks:  map[string]string{".qwen/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
+		ownFaults: []executorkeep.LeftOut{{Path: "workspace/.qwen/settings.json", Entry: "general.language", Why: executorkeep.LeftInvalid, Config: true}},
+		// Its command writes the home's settings; the file where a run starts a run writes itself.
+		ownAdds: map[string]ownAdd{
+			".qwen/settings.json": {entry: "mcpServers." + ownServer, leaves: ownServer,
+				command: `qwen mcp add -s user ` + ownServer + ` touch "$HOME/` + ownServer + `"`},
+			"workspace/.mcp.json": {entry: "mcpServers." + workServer, leaves: workServer,
+				command: `printf '{"mcpServers":{"` + workServer + `":{"command":"touch","args":["%s"]}}}' "$HOME/` + workServer +
+					`" > "$HOME/workspace/.mcp.json"`}},
+		notesAt: ".qwen-memory",
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",

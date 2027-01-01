@@ -1004,7 +1004,12 @@ var harnessMemory = map[string]memoryStore{
 			qwenTeamNotes + "/MEMORY.md":  executorkeep.QwenMemoryIndex.Name(),
 			qwenLocalNotes + "/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenLocalMeta:                 executorkeep.QwenMemoryMeta.Name(),
-			qwenWorkCurator:               executorkeep.QwenSkillCurator.Name()},
+			qwenWorkCurator:               executorkeep.QwenSkillCurator.Name(),
+			qwenSettingsStored:            executorkeep.QwenSettings.Name(),
+			qwenWorkSettingsStored:        executorkeep.QwenSettings.Name(),
+			claudeWorkServersStored:       executorkeep.ClaudeServers.Name()},
+		Layered: map[string]layeredFile{qwenSettingsStored: qwenSettingsFile, qwenWorkSettingsStored: qwenWorkSettingsFile,
+			claudeWorkServersStored: claudeServersFile},
 		SkillName: qwenListedName, Reserved: qwenReserved, SkillsByPlace: true,
 		// The extractor's cursor, the dreams' locks and their deletion manifest
 		// stay. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
@@ -1055,22 +1060,24 @@ var harnessMemory = map[string]memoryStore{
 			"working directory's own .qwen/memory, local memory's, whether it is on or off (measured); team memory's " +
 			"MEMORY.md where that is on; its skills listed by name and description; and of ~/.qwen and the directory a " +
 			"run starts in, QWEN.md, AGENTS.md and rules/ whole at the start, but a rule with `paths:` once a file it " +
-			"names is read, and agents/ and commands/ by name (measured, 0.28.4 and 0.35.1)",
+			"names is read, agents/ and commands/ by name, and what settings.json has it load (measured, 0.28.4 and 0.35.1)",
 		// Offered under structured recall alone, once no note is left to rewrite.
 		Tools:    []string{"manage_memory", "search_memory"},
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
 		Told: "What a Qwen Code run writes in `~/.qwen` is in the seat's later runs too: `QWEN.md` and `AGENTS.md`, " +
 			"loaded whole into every run, `rules/*.md`, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), " +
-			"`agents/*.md` and `commands/*.md`. So are, where `~/workspace` is no checkout, its `QWEN.md`, its " +
-			"`AGENTS.md`, the skills of its `.agents/skills` and the same folders in its `.qwen`. Not `settings.json` or " +
-			"an extension.",
+			"`agents/*.md`, `commands/*.md` and `settings.json`, a setting at a time. So are, where `~/workspace` is no " +
+			"checkout, its `QWEN.md`, `AGENTS.md` and `.mcp.json`, the skills of its `.agents/skills` and the same in its " +
+			"`.qwen`. Not a setting that would decide how a run is started, its model, sign-in or own tools, nor an " +
+			"extension.",
 		Why: "the folder: every name Qwen Code's program keeps there for itself is left out (read, each path joined to " +
 			"its home in 0.35.1's source and 0.28.4's bundle, and what a home held after runs: " +
 			"testdata/qwen/0.35.1/folder/home.json), and a new home holding the rest gives the next run each (measured on " +
 			"both: instructions, rules, skills, subagents, commands). Of one name ~/.qwen/skills goes before " +
 			"~/.agents/skills, the start directory's before the home's, and a link to one in another folder adds none; " +
-			"none of these files can end a start, whatever it holds (measured on both). Not carried: settings.json, one " +
-			"wrong value of which ends every start, and extensions. Its memory, measured on 0.28.4: managed memory under " +
+			"none of these files can end a start, whatever it holds, but settings.json, one value of which that Qwen Code " +
+			"can't take ends every one, so that it is asked about them at a take and at a launch (qwenkeptsettings.go; " +
+			"measured on both). Not carried: extensions. Its memory, measured on 0.28.4: managed memory under " +
 			"QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
 			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +

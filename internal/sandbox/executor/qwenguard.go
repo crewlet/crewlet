@@ -17,6 +17,7 @@ import (
 // wrapper unsets the variable, which a `.env` or a settings `env` would set
 // again. So the script's helper reads them before Qwen Code starts and refuses
 // the run naming the file, the key and the entry (qwen_helper.mjs's guard).
+// What a run writes of the kind is not kept either ([qwenOverrules]).
 
 // qwenGuard is the guard's arguments for req, a flag and its value each: the
 // run's own servers ([crewletServers]) and, for a run handed skills, the hook
