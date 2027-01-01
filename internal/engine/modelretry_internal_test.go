@@ -147,7 +147,7 @@ func planNode(t *testing.T, fleet coord.Fleet, weekPercent int) (*Engine, *Compa
 	spec.StateDir = t.TempDir()
 	spec.Overrides = map[string]any{"binary": filepath.Join(dir, "claude")}
 	c.Config.Providers.LLM["plan"] = spec
-	rebuilt, err := buildProviders(c.Config, config.NewResolver(config.MapSource{}), harness.NewPlans(nil), nil)
+	rebuilt, err := buildProviders(c.Config, config.NewResolver(config.MapSource{}), harness.NewPlans(nil), nil, nil)
 	if err != nil {
 		t.Fatalf("buildProviders: %v", err)
 	}

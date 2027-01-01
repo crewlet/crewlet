@@ -2412,6 +2412,8 @@ export interface FleetNode {
    */
   broker: BrokerKind | string;
   labels?: Record<string, string> | null;
+  /** What its machine is without of what agents that may run there need; absent where nothing is. */
+  lacks?: (MachineThing & { seats: string[] })[];
   /** The lease's fencing token — node id plus a per-process suffix. */
   owner?: string;
   /** The seat-ownership protocol version this node speaks. */
@@ -3299,12 +3301,33 @@ export interface FleetPlacement {
   labels?: Record<string, string>;
 }
 
+/**
+ * Something of a node's machine that agents need (`placement.Thing`): a cell that a run is made in, a
+ * program that the engine (`program`) or a run on its host (`box-program`) starts, or what signs a model in.
+ */
+export interface MachineThing {
+  kind: "cell" | "program" | "box-program" | "sign-in" | (string & {});
+  name: string;
+}
+
+/** An agent seat that runs nowhere and that no live node takes, with why. */
+export interface UnplaceableSeat {
+  handle: string;
+  /** Where it may run. */
+  placement?: FleetPlacement;
+  /** What keeps it from each live node that this names; absent where it names none. */
+  missing?: { node: string; lacks: MachineThing[] }[];
+  /** The node it was on and waits for, where no live node is signed in for its work. */
+  waits_for?: string;
+  /** The live nodes that could run it, where none of them takes an agent now. */
+  closed?: string[];
+}
+
 export interface FleetAnswer {
   nodes: FleetNode[];
   seats: FleetSeatLease[];
   duties: FleetDutyLease[];
-  /** Agent seats no live node that runs seats may claim, with the constraint that rules them out. */
-  unplaceable: { handle: string; placement?: FleetPlacement }[];
+  unplaceable: UnplaceableSeat[];
   unmanned_roles: string[];
   /** The nodes that take no work now, in the order they were told. */
   away: AwayNode[];

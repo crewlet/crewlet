@@ -112,6 +112,13 @@ type Config struct {
 	Loads func(context.Context) (map[uuid.UUID]placement.Load, error)
 	Room  func() placement.Load
 
+	// Lacks is what this node's machine is without of what the seats need: see
+	// [seat.Config].Lacks. Nil lacks nothing.
+	Lacks func() []placement.Thing
+
+	// Removed is whether somebody removed a node from the fleet: see [seat.Config].Removed.
+	Removed func(node string) bool
+
 	// Status is what this node is DOING, advertised to peers on the
 	// presence heartbeat. Nil publishes none, which reads as "did not
 	// say" rather than as an idle node.
@@ -371,6 +378,8 @@ func New(cfg Config) (*Node, error) {
 		Profile:           cfg.Profile,
 		Loads:             cfg.Loads,
 		Room:              cfg.Room,
+		Lacks:             cfg.Lacks,
+		Removed:           cfg.Removed,
 		Status:            cfg.Status,
 		GitBackground:     cfg.GitBackground,
 		PresenceClaimed:   cfg.PresenceClaimed,

@@ -277,9 +277,10 @@ const (
 	// ReasonDrain is a graceful shutdown. Voluntary.
 	ReasonDrain ReleaseReason = "drain"
 
-	// ReasonRebalance is a seat given to a node with more room for it, which its
-	// lease then names ([placement.Spread]). Voluntary, and never of a seat with a
-	// turn at work: another of the node's goes, or this one later.
+	// ReasonRebalance is a seat given to a node with more room for it, or with what it
+	// needs and this one lacks, which its lease then names ([placement.Spread]).
+	// Voluntary, and never of a seat with a turn at work: another of the node's goes,
+	// or this one later.
 	ReasonRebalance ReleaseReason = "rebalance"
 
 	// ReasonRoleGone is a decommissioned role. Voluntary: a turn at work ends as
@@ -289,11 +290,12 @@ const (
 
 	// ReasonPlacement is this node no longer matching the seat's
 	// placement — the selector changed under a live apply, or this node's
-	// labels did. Voluntary: the lease is still held, so the in-flight turn
-	// finishes and an eligible peer picks the seat up. Distinct from
-	// ReasonRebalance only so the log says which of the two happened; a
-	// rebalance and a pin change look identical otherwise, and one of them
-	// is an operator action they will want to see land.
+	// labels did — or its machine being without what the seat's work runs in.
+	// Voluntary: the lease is still held, so the in-flight turn finishes and
+	// an eligible peer picks the seat up. Distinct from ReasonRebalance only
+	// so the log says which of the two happened; a rebalance and a pin change
+	// look identical otherwise, and one of them is an operator action they
+	// will want to see land.
 	ReasonPlacement ReleaseReason = "placement"
 
 	// ReasonLeaseLost is a renew that reported false, or a TTL grace that
@@ -481,12 +483,12 @@ type SweepResult struct {
 	// erased whatever the pass had shed, so a node that gave back two
 	// seats and then lost a third reported only the third.
 	Lost []string
-	// Unplaceable are the seats whose placement matches no live node
-	// placing seats. Nothing this node can act on — a pin to a node that is
-	// down or withdrawn, a label nobody carries — but it is the one
-	// placement failure that is otherwise invisible: the seat is simply
-	// not served, and every node in the fleet reports a perfectly healthy
-	// sweep.
+	// Unplaceable are the seats that no live node placing seats can run.
+	// Nothing this node can act on — a pin to a node that is down or
+	// withdrawn, a label nobody carries, a program that is on none — but
+	// it is the one placement failure that is otherwise invisible: the
+	// seat is simply not served, and every node in the fleet reports a
+	// perfectly healthy sweep.
 	Unplaceable []string
 	// BlockedByProtocol is the fleet's protocol floor when a seat is free and an
 	// older-protocol peer's presence or seat lease keeps this node from claiming

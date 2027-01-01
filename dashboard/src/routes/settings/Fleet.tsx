@@ -29,7 +29,7 @@
  * single place it is read and the rule that keeps it honest.
  */
 
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { uiletTone } from "~/ui/primitives.tsx";
 
 import {
@@ -78,13 +78,7 @@ import { fmtCount, fmtDuration, plural } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { configStanding, offRevision, type ConfigStanding } from "~/lib/configStanding.ts";
 import { standingCaption, standingWords } from "./standingWords.ts";
-import type {
-  FleetAnswer,
-  FleetDutyLease,
-  FleetNode,
-  FleetPlacement,
-  FleetSeatLease,
-} from "~/protocol/index.ts";
+import type { FleetAnswer, FleetDutyLease, FleetNode, FleetSeatLease } from "~/protocol/index.ts";
 import { BrokerKindTag, BrokerMembership } from "./FleetBroker.tsx";
 import { InUseCell, MachineCard, cpuInUse, diskInUse, memoryInUse, shareOf } from "./Machine.tsx";
 import { MachineUseCard } from "./MachineUse.tsx";
@@ -94,6 +88,8 @@ import { downTag, GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 import { FleetSettingsView } from "./FleetSettings.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
+import { NodeLacksCard, unplaceableNotices } from "./NodeLacks.tsx";
+import { strandedOf } from "./stranded.ts";
 import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
 import {
   RemovalNote,
@@ -268,6 +264,7 @@ function FleetScreen() {
   // nothing says it runs the fleet's revision — and its row says it is silent
   // rather than behind.
   const behind = nodes.filter((n) => data && offRevision(data, n));
+  const stranded = strandedOf(data?.unplaceable).length;
 
   return (
     <>
@@ -295,12 +292,8 @@ function FleetScreen() {
             />
             <StatCard
               label="Unplaceable"
-              value={data?.unplaceable?.length ?? 0}
-              sub={
-                data?.unplaceable?.length
-                  ? "a placement constraint cannot be satisfied"
-                  : "nothing is stranded"
-              }
+              value={stranded}
+              sub={stranded > 0 ? "no live node can run them" : "nothing is stranded"}
             />
             <StatCard
               label="Behind on config"
@@ -731,17 +724,7 @@ function FleetScreen() {
                         title: "Isn’t running on any node",
                         detail: "Its work waits until a node runs it.",
                       })),
-                      ...(data?.unplaceable ?? []).map((u) => ({
-                        kind: `unplaceable ${u.handle}`,
-                        subject: u.handle,
-                        title: "Can’t be placed",
-                        detail: <>Because {unplaceableWords(u.placement)}</>,
-                        action: (
-                          <a className="t-link" href={href(["company", "org", "seats", u.handle])}>
-                            Open the seat
-                          </a>
-                        ),
-                      })),
+                      ...unplaceableNotices(data?.unplaceable ?? []),
                     ],
                     { count: (s) => plural(s.length, "role") },
                   )}
@@ -1215,42 +1198,6 @@ function lagValue(standing: ConfigStanding) {
  * What a standing is read off, for a reader who hovers it: the epoch and
  * revision the node attempted, the one it runs, and the fleet's.
  */
-/**
- * Why no node may claim a seat, said from its placement: the node it is pinned
- * to, the labels it needs, or both, against the nodes that run seats.
- */
-export function unplaceableWords(placement: FleetPlacement | undefined): ReactNode {
-  const node = placement?.node;
-  const labels = Object.entries(placement?.labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
-  if (!node && labels.length === 0) return "no live node runs seats.";
-  const pairs = labels.map(([k, v]) => `${k}=${v}`);
-  return (
-    <>
-      no live node that runs seats
-      {node && (
-        <>
-          {" "}
-          is named <InlineCode>{node}</InlineCode>
-        </>
-      )}
-      {node && pairs.length > 0 && " and"}
-      {pairs.length > 0 && (
-        <>
-          {" "}
-          carries {pairs.length === 1 ? "the label" : "the labels"}{" "}
-          {pairs.map((pair, i) => (
-            <Fragment key={pair}>
-              {i > 0 && (i === pairs.length - 1 ? " and " : ", ")}
-              <InlineCode>{pair}</InlineCode>
-            </Fragment>
-          ))}
-        </>
-      )}
-      .
-    </>
-  );
-}
-
 function standingTitle(node: FleetNode, answer: Pick<FleetAnswer, "activation">): string {
   const target = answer.activation;
   const attempted = `attempted epoch ${node.config_epoch ?? 0}${
@@ -1352,6 +1299,7 @@ function NodePanels({
         </div>
       </Card>
 
+      <NodeLacksCard node={node} />
       <MachineCard machine={node.machine} now={now} />
       <MachineUseCard machine={node.machine} />
       {history}
