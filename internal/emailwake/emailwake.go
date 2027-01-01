@@ -41,7 +41,7 @@
 //
 // WHAT BECAME OF AN EMAIL THAT ANSWERS NOBODY IS FOR WHOEVER ASKED FOR IT, within what the turn
 // held that wrote it ([Request.For]), and for the agent itself where nobody had. Whoever it went
-// to has not written yet, and their apps are not what the agent goes by as it looks for another
+// to has not answered yet, and their apps are not what the agent goes by as it looks for another
 // way. One that doesn't say who asked is told as a stranger's.
 //
 // The conversation is the thread in each case ([types.EmailConversation]).
@@ -127,7 +127,7 @@ type Request struct {
 	Begun Begun `json:"begun,omitzero"`
 }
 
-// Begun is an email that an agent wrote to somebody who had not written to it, or to a colleague.
+// Begun is an email that answered nobody: an agent began a conversation with it.
 type Begun struct {
 	At      time.Time `json:"at"`
 	Subject string    `json:"subject,omitempty" untrusted:"name"`

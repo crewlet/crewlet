@@ -280,7 +280,7 @@ What an agent only reads isn't tracked: a page, a repository, a file, its own no
 |---|---|
 | to somebody outside who had such an email of the company's and has not answered | that it is their turn |
 | to somebody outside while such an email of another agent's to them needs other words | that it has not left, and that there is room again in about a day if that agent writes none |
-| to one more new address than [a day has](#limits-that-always-hold) | from when on there is room |
+| to somebody outside once [the day's first emails](#limits-that-always-hold) are used up | from when on there is room |
 | to somebody who wants no more email, and to an address that doesn't exist | that no agent writes there first any more |
 | to an address of the company's own agents | to reach them where the work is |
 
@@ -477,7 +477,7 @@ These come on top of the budgets and are no settings.
 | All outsiders together | three quarters of each budget, and writers no agent has answered yet half |
 | One of the company's people, or one system or site that it listed | 100 emails a day |
 | Answers to one outsider in one thread | 5 a day |
-| First emails, to outsiders who have not written | 5 a day for each agent, 20 for the company, one to the same person until they answer |
+| [First emails](#writing-first) to outsiders, also to one who wrote before | 5 a day for each agent, 20 for the company, one to the same person until they answer |
 | A mail domain that has only begun to send | 50 a day, and half as many more after every three days on which it sent. After 24 such days the company's budget alone counts |
 
 An email that its server brings again on the same day counts once. If the writer's name, the subject or the text has changed, or the conversations that it goes on with, it counts as another one.
