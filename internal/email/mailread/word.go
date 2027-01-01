@@ -152,30 +152,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		}
 		w.inside(&next)
 	case "w:p", "a:p":
-		w.newline()
-		w.ending = wordSaid{}
-		if w.around = next.within(); e.name == "w:p" {
-			w.around = w.around.with(w.first)
-			next = w.around.with(w.style("paragraph", ""))
-		} else { // to which the styles of a letter say nothing
-			next = w.around.with(w.slide.look(w.drawn, 0))
-		}
-		first := true
-		w.x.each(func(e *officeTag) {
-			if first && e.name != "w:pPr" { // which would say of which list it is
-				w.label(&next)
-			}
-			if first = false; e.name == "a:pPr" {
-				w.drawnParagraph(e, &next)
-				return
-			}
-			w.element(e, &next)
-		})
-		if first { // Word counts one with nothing in it as well
-			w.label(&next)
-		}
-		w.lineEnd()
-		w.item = ""
+		w.paragraph(e.name == "w:p", next.within(), next.table)
 	case "w:t", "a:t", "m:t":
 		w.say(w.x.text(), l.hides())
 	case "w:delText":
@@ -238,6 +215,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.field(e.attr("fldCharType"))
 	case "w:tbl":
 		next = next.within()
+		w.styleTable(&next, "")
 		w.inside(&next)
 	case "w:tr", "a:tr":
 		w.row(&next)
@@ -285,6 +263,39 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	default:
 		w.inside(&next)
 	}
+}
+
+// paragraph writes the paragraph begun last, by what is said of it from outside and by what the style of its
+// table says. isWord is whether it is one of Word's own, and not one in a drawing.
+func (w *officeText) paragraph(isWord bool, around officeLook, table *officeLook) {
+	w.newline()
+	w.around, w.ending = around, wordSaid{}
+	var l officeLook
+	if isWord {
+		// What holds for all of the letter comes first, then the style of a table, then its own (section 17.7.2).
+		if w.around = w.around.with(w.first); table != nil {
+			w.around = w.around.with(*table)
+		}
+		l = w.around.with(w.style("paragraph", ""))
+	} else { // to which the styles of a letter say nothing
+		l = w.around.with(w.slide.look(w.drawn, 0))
+	}
+	first := true
+	w.x.each(func(e *officeTag) {
+		if first && e.name != "w:pPr" { // which would say of which list it is
+			w.label(&l)
+		}
+		if first = false; e.name == "a:pPr" {
+			w.drawnParagraph(e, &l)
+			return
+		}
+		w.element(e, &l)
+	})
+	if first { // Word counts one with nothing in it as well
+		w.label(&l)
+	}
+	w.lineEnd()
+	w.item = ""
 }
 
 // noteID is what a footnote is known by, or one that stands at the end of the letter.
@@ -461,12 +472,13 @@ func (w *officeText) readStyles(part string) {
 			case e.name == "w:basedOn" && now != nil:
 				now.base = e.attr("val")
 			case now != nil && now.kind == "table":
-				// Which cells a table fills goes by where they stand in it, so what is behind
-				// them is not known.
-				if e.name == "w:shd" && w.shading(e).isPaint() {
-					now.own.behind = &pattern
-				}
-				x.each(look)
+				w.x.each(func(in *officeTag) {
+					if in.name != "w:shd" {
+						look(in)
+					} else if w.shading(in).isPaint() {
+						now.fill(e.name)
+					}
+				})
 			case e.name == "w:pPr" && now != nil && now.kind == "character":
 				// Words have nothing of a paragraph (section 17.7.9).
 			case e.name == "w:rPr" || e.name == "w:pPr":
@@ -497,6 +509,26 @@ func (w *officeText) readStyles(part string) {
 			}
 		}
 	}
+}
+
+// fill says that the style of a table lays something behind what the properties in an element are of: its
+// cells, its paragraphs or their letters. Which of them that are goes by where they stand in the table,
+// so the color is not known. What lies behind the table itself shows between its cells alone.
+func (s *wordStyle) fill(in string) {
+	switch in {
+	case "w:tcPr":
+		s.own.under = &pattern
+	case "w:pPr":
+		s.own.behind = &pattern
+	case "w:rPr":
+		s.own.shade = &pattern
+	}
+}
+
+// styleTable gives a table with the look l, and all that stands in it, the style with a name.
+func (w *officeText) styleTable(l *officeLook, name string) {
+	s := w.style("table", name)
+	l.behind, l.table = s.under, &officeLook{behind: s.behind, shade: s.shade}
 }
 
 // What Word passes over in the look that the labels of a list have, in what a list says of its paragraphs,
@@ -545,7 +577,7 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 		case "w:rPr": // of the end of a paragraph
 			w.ending = w.wordSays(e, &officeLook{}, notOfEnds)
 		case "w:tblStyle":
-			*l = l.with(officeLook{behind: w.style("table", value).behind})
+			w.styleTable(l, value)
 		case "w:vanish", "w:cs", "w:rtl", "w:shadow", "w:emboss", "w:imprint":
 			own.switches[wordSwitches[e.name]] = new(isOn(value))
 		case "w:hidden": // a row

@@ -466,7 +466,9 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 	looks := style("paragraph", "P", "", of("p", dark)) + style("paragraph", "P0", "P", of("p", none)) + style("paragraph", "plain", "", "") +
 		style("paragraph", "L", "", of("r", dark)) + style("paragraph", "PL0", "P", of("r", none)) +
 		style("character", "C", "", of("r", dark)) + style("character", "C0", "", of("r", none)) +
-		style("table", "T", "", of("tc", dark)) + style("table", "T0", "", of("tc", none)) + style("table", "TableNormal", "", of("tc", dark))
+		style("table", "T", "", of("tc", dark)) + style("table", "T0", "", of("tc", none)) + style("table", "T1", "T", "") + style("table", "TableNormal", "", of("tc", dark)) +
+		style("table", "behind paragraphs", "", of("p", dark)) + style("table", "behind letters", "", `<w:tblStylePr>`+of("r", dark)+`</w:tblStylePr>`) +
+		style("table", "between cells", "", of("tbl", dark))
 	all := func(letters, paragraph string) string { // what a letter says of all its paragraphs
 		return `<w:docDefaults><w:rPrDefault>` + of("r", letters) + `</w:rPrDefault><w:pPrDefault>` + of("p", paragraph) + `</w:pPrDefault></w:docDefaults>`
 	}
@@ -528,8 +530,16 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one whose two colors differ":            {in("", word(pattern("pct50", fill, page))), "", unknown},
 		"one whose ink is left to the program":   {in("", word(pattern("pct5", "auto", page))), "", unknown},
 		"one that doesn't say which":             {in("", word(`<w:shd w:color="1F497D" w:fill="1F497D"/>`)), "", unknown},
+		"a cell that says more than its table":   {cell(as("tbl", "T"), dark, in("", word(""))), "", fill},
+		"a style on that of a table":             {cell(as("tbl", "T1"), "", in("", word(""))), "", unknown},
+		"a table's style, behind its paragraphs": {cell(as("tbl", "behind paragraphs"), none, in("", word(""))), "", unknown},
+		"a paragraph takes that away as well":    {cell(as("tbl", "behind paragraphs"), "", in(none, word(""))), "", page},
+		"one behind its letters":                 {cell(as("tbl", "behind letters"), none, in(none, word(""))), "", unknown},
+		"a word takes that away as well":         {cell(as("tbl", "behind letters"), "", in("", word(none))), "", page},
+		"one between its cells":                  {cell(as("tbl", "between cells"), "", in("", word(""))), "", page},
 		"one that Word takes for empty":          {cell(as("tbl", "TableNormal"), "", in("", word(""))), "", page},
 		"one that is for paragraphs":             {cell(as("tbl", "P"), "", in("", word(""))), "", page},
+		"one of all tables":                      {cell("", "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
 		"and of one that is not there":           {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
 	} {
 		for _, ink := range []string{page, fill} {

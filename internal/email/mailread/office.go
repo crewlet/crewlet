@@ -584,6 +584,8 @@ type officeLook struct {
 	under  *color // what is behind the paragraph, or the table, that it stands in
 	behind *color // what fills the paragraph, the cell or the shape
 	shade  *color // and what lies behind the letters alone: their own shading, or a marker
+	// table is what the style of the table that it stands in says of the paragraphs in that, or nil.
+	table *officeLook
 
 	// A letter says a second size, for the writings that Word calls complex, as Arabic is.
 	complexSize *float64
@@ -646,9 +648,10 @@ func (l officeLook) with(next officeLook) officeLook {
 		line:        cmp.Or(next.line, l.line),
 		lights:      l.lights.with(next.lights),
 		switches:    l.switches.with(next.switches),
-		under:       l.under,
+		under:       cmp.Or(next.under, l.under),
 		behind:      cmp.Or(next.behind, l.behind),
 		shade:       cmp.Or(next.shade, l.shade),
+		table:       l.table,
 		size:        cmp.Or(next.size, l.size),
 		thin:        cmp.Or(next.thin, l.thin),
 		complexSize: cmp.Or(next.complexSize, l.complexSize),
