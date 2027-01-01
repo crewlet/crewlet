@@ -147,6 +147,13 @@ func (e *Engine) awaitRuns(ctx context.Context, handle string, why error) bool {
 	return rt != nil && rt.coordinator.AwaitRuns(ctx, handle, why)
 }
 
+// runsRead is [Dispatcher.RunsRead], through the same.
+func (e *Engine) runsRead(ctx context.Context, handle string) {
+	if rt := e.sandbox.Load(); rt != nil {
+		rt.coordinator.RunsRead(ctx, handle)
+	}
+}
+
 // beside is [Dispatcher.Beside]: [Engine.besideRuns], and where what it reads did not answer,
 // the seat's mail waits until it does ([sandbox.Coordinator.AwaitRuns]). A delivery that
 // arrives meanwhile waits too, and asks nothing.
@@ -159,10 +166,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		return waitsUnread, nil
 	}
 	at, err := e.besideRuns(ctx, rt, handle, evs)
-	switch {
-	case err == nil:
-		rt.coordinator.RunsRead(ctx, handle)
-	case rt.coordinator.AwaitRuns(ctx, handle, err):
+	if err != nil && rt.coordinator.AwaitRuns(ctx, handle, err) {
 		return waitsUnread, nil
 	}
 	return at, err

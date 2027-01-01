@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/workkey"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -103,6 +104,9 @@ var unreadParts = []string{partRuns, partLog, partLedger}
 // partDispatcher is the completion ledger as the dispatcher alone asks it.
 const partDispatcher = "the dispatcher's read of the ledger"
 
+// partHurry is the write that has a run's harness hurry for a message that waits on it.
+const partHurry = "the write that hurries the run"
+
 // silent has parts not answer, and every other.
 func (u *silentStoreRig) silent(parts ...string) {
 	for i, part := range u.parts {
@@ -160,8 +164,8 @@ func (u *silentStoreRig) subscribe(t *testing.T) {
 			u.ran = append(u.ran, wakeIDsOf(req.Events)...)
 			return turn.Result{Decision: phase.Done}, nil
 		},
-		Beside: u.e.beside, AwaitRuns: u.e.awaitRuns, Intake: u.e.intake, Started: u.e.noteStarted,
-		SetAside: u.e.setAside, HoldAside: u.e.holdAside, HoldSandbox: u.e.holdSandboxSeat,
+		Beside: u.e.beside, AwaitRuns: u.e.awaitRuns, RunsRead: u.e.runsRead, Intake: u.e.intake,
+		Started: u.e.noteStarted, SetAside: u.setAside, HoldAside: u.e.holdAside, HoldSandbox: u.e.holdSandboxSeat,
 		Settled: u.e.settleWaiting, Gone: u.e.deliveryGone}
 	if err := u.q.SubscribeBatch(t.Context(), u.subject, u.group,
 		func(ctx context.Context, evs []*events.Event) queue.Result {
@@ -174,6 +178,14 @@ func (u *silentStoreRig) subscribe(t *testing.T) {
 		}, notify.KeyOf, nil); err != nil {
 		t.Fatalf("SubscribeBatch: %v", err)
 	}
+}
+
+// setAside is the engine's, refused while the store takes no write for a run.
+func (u *silentStoreRig) setAside(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error {
+	if at.Run != "" && slices.ContainsFunc(u.parts, func(part *atomic.Value) bool { return part.Load() == partHurry }) {
+		return errStoreDown
+	}
+	return u.e.setAside(ctx, handle, at, evs)
 }
 
 func (u *silentStoreRig) send(t *testing.T, conversation, words string, seq uint64) string {
@@ -297,6 +309,46 @@ func TestMailOutlivesAStoreThatCannotSayWhatTheRunsWorkOn(t *testing.T) {
 				waitFor(t, "a message after the silence to run", func() bool { return slices.Contains(u.turns(), next) })
 			})
 		}
+	}
+}
+
+// THE WAITS GROW WHILE A MESSAGE STAYS UNDECIDED, whether the store leaves a read of what
+// decides it unanswered or refuses the write that has its run hurry for it; and ONCE IT IS
+// DECIDED the next silence is waited out from a second again, though it was never routed, as
+// one found worked as it comes back.
+//
+// Mutations, each red: forget the wait as soon as the seat's runs were read; forget it only for
+// a message that was routed.
+func TestAWaitGrowsUntilItsMessageIsDecided(t *testing.T) {
+	t.Parallel()
+	for _, part := range []string{partLog, partHurry} {
+		t.Run(part, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			u := newSilentStoreRig(t, unreadQueues["memory"](t))
+			u.silent(part)
+			u.subscribe(t)
+			sent := u.send(t, "chat:C1", "and mind the EU region", 7)
+			for _, want := range []time.Duration{1, 2, 4, 8, 16, 30, 30} {
+				waitFor(t, "the message to wait", func() bool { return u.seat.AwaitsRuns(ctx, "swe") })
+				if got := u.looks.fire(t); got < want*time.Second*4/5 || got > want*time.Second*6/5 {
+					t.Fatalf("the store was asked again after %s, want about %s", got, want*time.Second)
+				}
+			}
+			waitFor(t, "the message to wait", func() bool { return u.seat.AwaitsRuns(ctx, "swe") })
+			if err := u.ledger.Record(ctx, "swe", workkey.Derive([]string{sent}), "another turn", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			u.looks.fire(t)
+			if u.seat.AwaitsRuns(ctx, "swe") || len(u.turns()) != 0 {
+				t.Fatalf("the message found worked waits on, or ran: %v", u.turns())
+			}
+			u.send(t, "chat:C1", "and the US one", 8)
+			waitFor(t, "the next message to wait", func() bool { return u.seat.AwaitsRuns(ctx, "swe") })
+			if got := u.looks.fire(t); got > 2*time.Second {
+				t.Errorf("the next silence was first asked about after %s, want about a second", got)
+			}
+		})
 	}
 }
 

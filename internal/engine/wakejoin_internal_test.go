@@ -416,28 +416,37 @@ func (s silentOnce) FileWake(ctx context.Context, turn string, w sandbox.WakeFil
 	return s.PendingStore.FileWake(ctx, turn, w)
 }
 
-// BELOW THE CAP, A COMMENT ITS RUN'S RECORD DID NOT ANSWER FOR IS OFFERED AGAIN,
-// never set aside: nothing reads what waits aside until the run leaves. Offered
-// again it is filed, and then waits on the run.
+// BELOW THE CAP, A COMMENT ITS RUN'S RECORD DID NOT ANSWER FOR IS OFFERED AGAIN: it waits
+// for the seat's runs to be read, no run holding it, and the coordinator's next look hands
+// it back. Offered again it is filed, and then waits on the run, which answers it once.
 //
-// Mutation: set it aside whatever the record answered, and this goes red.
+// Mutations, each red: have it wait on the run whatever the record answered; have the look
+// hand nothing back.
 func TestACommentTheRecordDidNotAnswerForIsOfferedAgain(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	r, _ := besideRig(t)
+	ctx, alarms := t.Context(), &looks{}
+	r, coordinator := besideRigCapped(t, 2, func(_ *routerRig, o *sandbox.CoordinatorOptions) { o.After = alarms.after })
 	chartRigFor(t, r)
 	r.runs.store = silentOnce{PendingStore: r.store, asked: &atomic.Bool{}}
+	ran := subscribeBeside(t, r)
 	ev := r.post(t, "ceo", "chat:C1", "and mind the EU region", 7)
-	if at, err := r.e.beside(ctx, "swe", []*events.Event{ev}); err == nil {
-		t.Fatalf("the comment waits on %+v, want it offered again", at)
+	if !coordinator.AwaitsRuns(ctx, "swe") {
+		t.Fatal("the comment waits for no look, want it offered again")
 	}
-	at, err := r.e.beside(ctx, "swe", []*events.Event{ev})
-	if err != nil || at.Key == "" {
-		t.Fatalf("offered again it waits on %+v, %v, want the run", at, err)
+	if got := r.filed(t); len(got) != 0 {
+		t.Fatalf("the record holds %v, which did not answer", got)
+	}
+	startedOn(t, "on a silent record", ran)
+	alarms.fire(t)
+	if coordinator.AwaitsRuns(ctx, "swe") {
+		t.Error("the seat's mail still waits for its runs, which were read")
 	}
 	if got := r.filed(t); !slices.Equal(got, []string{ev.ID.String()}) {
-		t.Errorf("the record holds %v, want the comment", got)
+		t.Fatalf("offered again, the record holds %v, want the comment", got)
 	}
+	readByRun(t, r)
+	runLeaves(t, r, coordinator)
+	startedOn(t, "answered by its run", ran)
 }
 
 // BELOW THE CAP, AN EVENT ABOUT A RUN'S WORK WAITS ON THE RUN, HANDED TO IT WHERE ITS

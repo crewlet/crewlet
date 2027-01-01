@@ -132,6 +132,10 @@ type Dispatcher struct {
 	// ([sandbox.Coordinator.AwaitRuns]), false where nothing would hand it back. Nil defers.
 	AwaitRuns func(ctx context.Context, handle string, why error) bool
 
+	// RunsRead says that a delivery of the seat's was decided, so a wait AwaitRuns began is
+	// over and the next begins anew ([sandbox.Coordinator.RunsRead]). Nil tells nobody.
+	RunsRead func(ctx context.Context, handle string)
+
 	// Beside decides, below the seat's cap, whether a delivery waits on one of
 	// the seat's running executor runs (ADR-0169): the key it waits aside
 	// under, empty where it starts a turn of its own beside them; an error is a
@@ -595,6 +599,20 @@ type holding struct {
 	room *sandbox.RoomClaim
 }
 
+// decide is [Dispatcher.gates], and says so where that decided evs ([Dispatcher.RunsRead]). NOT
+// BEFORE THE LAST GATE: a delivery whose runs were read may still wait for the store, told so
+// by a write it refused, and a wait forgotten each time asks it every second for ever.
+func (d *Dispatcher) decide(ctx context.Context, handle string, evs []*events.Event,
+	held *holding) ([]*events.Event, queue.Result, bool) {
+
+	surviving, outcome, settled := d.gates(ctx, handle, evs, held)
+	waits := settled && (outcome.Key == sandbox.UnreadKey || outcome.Outcome == queue.OutcomeDefer)
+	if d.RunsRead != nil && !waits {
+		d.RunsRead(ctx, handle)
+	}
+	return surviving, outcome, settled
+}
+
 // gates passes evs through every gate that can keep a turn from starting on
 // them, in order, and answers what is left to start one on, or true and the
 // result of a delivery one of them settled, set aside or handed back. It narrows
@@ -902,7 +920,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// THE ROOM ITS RUN WAS GIVEN goes back however this ends, unless its launch
 	// took it.
 	defer func() { held.room.Release() }()
-	surviving, outcome, settled := d.gates(ctx, handle, evs, held)
+	surviving, outcome, settled := d.decide(ctx, handle, evs, held)
 	if settled {
 		return outcome
 	}
@@ -934,7 +952,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		// EVERY GATE AGAIN: a pause, a company hold or a reassignment that came
 		// as the seat was asked keeps this delivery from starting as it does any
 		// other, and one the seat gave to a run is handed to it here.
-		if surviving, outcome, settled = d.gates(ctx, handle, surviving, held); settled {
+		if surviving, outcome, settled = d.decide(ctx, handle, surviving, held); settled {
 			return outcome
 		}
 		// GIVEN TO A RUN THAT HAS LEFT SINCE, so it is asked about again, among the

@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/backoff"
 )
 
 // A SEAT WHOSE RUNS CANNOT BE READ starts nothing beside them, as a delivery may be work one
@@ -17,8 +19,8 @@ import (
 const UnreadKey = "node/runs-unread"
 
 // unreadRuns is one seat's wait. It is kept once the store answered until a delivery was
-// decided ([Coordinator.RunsRead]): what that reads besides the listing may be silent still,
-// and the next wait is then longer than the last.
+// decided ([Coordinator.RunsRead]): what that reads besides the listing, or has to write, may
+// go unanswered still, and the next wait is then longer than the last.
 type unreadRuns struct {
 	since time.Time
 	tries int
@@ -76,7 +78,7 @@ func (c *Coordinator) awaitsRunsLocked(handle string) bool {
 	return u != nil && u.waiting
 }
 
-// RunsRead says a delivery of handle's was decided on its runs: a later wait begins anew.
+// RunsRead says a delivery of handle's was decided, whatever on: a later wait begins anew.
 func (c *Coordinator) RunsRead(ctx context.Context, handle string) {
 	c.mu.Lock()
 	u := c.unread[handle]
@@ -91,13 +93,23 @@ func (c *Coordinator) RunsRead(ctx context.Context, handle string) {
 	}
 }
 
-// askRunsLaterLocked arms u's next look, as far apart as a recorded answer's tries
-// ([answerRetryDelay]): a store back after a moment costs the seat a second, one silent
-// for long is asked as often as it is for an owed recount. The caller holds c.mu.
+// unreadJitter spreads a seat's looks by a fifth, as the engine's router does its reads
+// (routeRetryJitter): evenly spaced, a store that answers for a few seconds in every thirty is
+// missed each time.
+const unreadJitter = 0.2
+
+// unreadDelay is how long a wait's look comes after tries of them: as far apart as a recorded
+// answer's tries ([answerRetryDelay]), spread. A store back after a moment costs the seat a
+// second, one silent for long is asked as often as it is for an owed recount.
+func unreadDelay(tries int) time.Duration {
+	return min(answerRetryCeiling, backoff.Jitter(answerRetryDelay(tries), unreadJitter))
+}
+
+// askRunsLaterLocked arms u's next look ([unreadDelay]). The caller holds c.mu.
 func (c *Coordinator) askRunsLaterLocked(handle string, u *unreadRuns) {
 	u.tries++
 	c.inflight.Add(1)
-	u.stop = c.after(answerRetryDelay(u.tries), func() {
+	u.stop = c.after(unreadDelay(u.tries), func() {
 		defer c.inflight.Done()
 		c.askRuns(handle, u)
 	})
