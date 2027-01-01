@@ -458,6 +458,9 @@ type NodeReport struct {
 
 	// Evicted is its tombstone, when it has one.
 	Evicted *EvictionReport `json:"evicted,omitempty"`
+
+	// EvictedOn is each log that it is evicted from where that isn't all of them: those drop what it writes, and the others don't.
+	EvictedOn []string `json:"evicted_on,omitempty"`
 }
 
 // NodeAwayReport is what a node that takes no work is doing, in the words of its
@@ -1174,10 +1177,22 @@ func (in ReportInputs) nodes() []NodeReport {
 				// log's trim still waits for.
 				Effective: !pending[id],
 			}
+		} else {
+			row.EvictedOn = in.evictedOn(id)
 		}
 		out = append(out, row)
 	}
 	return out
+}
+
+// evictedOn is each log whose own evictions hold node.
+func (in ReportInputs) evictedOn(node string) (logs []string) {
+	for _, d := range in.Domains {
+		if slices.ContainsFunc(d.Tombstones, func(t Tombstone) bool { return t.NodeID == node }) {
+			logs = append(logs, d.Domain)
+		}
+	}
+	return logs
 }
 
 // snapshots builds the register's view of who can donate.

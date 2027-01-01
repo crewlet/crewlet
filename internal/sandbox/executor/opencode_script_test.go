@@ -37,11 +37,17 @@ import (
 // Exports are slowed by a sleep, not a packer stand-in busybox would bypass.
 const fakeOpenCode = `#!/bin/sh
 d="$FAKE_DIR"
-echo "$*" >> "$d/calls"
+docs=${FAKE_DOCUMENTS-} # a launch's own question is answered before anything is recorded
+` + executor.AskedOpenCode + `echo "$*" >> "$d/calls"
 printf '%s|%s|%s %s\n' "${OPENCODE_DISABLE_MODELS_FETCH-}" "${OPENCODE_DISABLE_AUTOUPDATE-}" "$1" "$2" >> "$d/pinned"
 [ "$1" = serve ] || printf '%s|%s %s\n' "${OPENCODE_CONFIG_CONTENT-}" "$1" "$2" >> "$d/configured"
 printf '%s|%s %s\n' "${CREWLET_RUN_SESSION-}" "$1" "$2" >> "$d/session-handed"
+# FAKE_SERVE_ENDS is the call, run or an operation, at which the server ends by itself, its exit 3: that call
+# and every later one reach none.
+op=$1; [ "$1" != api ] || op=${4-}
 authed() {
+  [ "${FAKE_SERVE_ENDS-}" != "$op" ] || { : > "$d/serve-ends"; while up; do sleep 0.05; done; }
+  [ ! -e "$d/serve-ends" ] || { echo "Could not reach server at http://127.0.0.1:4242: ECONNREFUSED" >&2; exit 1; }
   [ "${OPENCODE_PASSWORD:-${OPENCODE_SERVER_PASSWORD:-}}" = "$(cat "$d/server-password" 2> /dev/null)" ] && return 0
   echo "Error: Server at http://127.0.0.1:4242 rejected the password" >&2; exit 1
 }
@@ -54,14 +60,16 @@ hangs() {
 }
 hold() { mkdir -p "$d/sessions" && : > "$d/sessions/$1"; }
 held() { [ -n "$1" ] && [ -e "$d/sessions/$1" ]; }
-serving() { : > "$d/serve-settled"; exec sleep 60; }
+serving() {
+  : > "$d/serve-settled"; [ -n "${FAKE_SERVE_ENDS-}" ] || exec sleep 60
+  until [ -e "$d/serve-ends" ]; do sleep 0.05; done; exit 3
+}
 up() {
   p=$(cat "$d/serve.pid" 2> /dev/null); [ -n "$p" ] || return 1
   if [ -r /proc/self/stat ]; then set -- $(sed 's/.*) //' "/proc/$p/stat" 2> /dev/null); else set -- $(ps -o stat= -p "$p" 2> /dev/null); fi
   case "${1-}" in '' | [Xx]*) return 1 ;; Z*) [ "${18:-1}" -gt 1 ] ;; esac
 }
 case "$1" in
-debug) cat "$d/agents.json" 2> /dev/null || echo '[]' ;;
 --version)
   [ -z "${FAKE_VERSION_FAIL:-}" ] || { echo "$FAKE_VERSION_FAIL" >&2; exit 3; }
   echo "${FAKE_VERSION:-opencode v2.3.2}" ;;
@@ -1477,6 +1485,45 @@ func TestTheRunWaitsForTheServersAddressAndItsPassword(t *testing.T) {
 	})
 }
 
+// A RUN WHOSE OPENCODE ENDS SAYS SO, with its exit, at whichever call to it the script makes
+// next, before the brief or under it, in place of that call's guess: 2.3.2's run whose
+// plugin ended it a second after its setup named another document that had taken the
+// bridge's place (measured). One that lives and refuses a call is not taken for one that ended.
+//
+// Mutations, each red: leave the look out of any of the four calls; take a server that
+// refuses a call for one that ended.
+func TestARunWhoseOpenCodeEndsSaysSo(t *testing.T) {
+	t.Parallel()
+	const ended = "this box's OpenCode ended before its run did (exit 3)"
+	engine := sandbox.RunRequest{MCPServers: map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", Command: "false", AlwaysLoaded: true}}}
+	listed := `FAKE_MCP_LIST={"data":[{"name":"crewlet","status":{"status":"connected"}}]}`
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		for at, guess := range map[string]string{"credential.list": "could not list the logins", "mcp.list": "still connecting",
+			"config.get": "declare the MCP server", "run": ""} {
+			t.Run(at, func(t *testing.T) {
+				t.Parallel()
+				run := runScript(t, scriptOpts{shell: sh, req: engine, env: []string{listed, "FAKE_SERVE_ENDS=" + at},
+					times: &executor.OpenCodeTimes{MCP: 3 * time.Second, Sync: time.Hour}})
+				if run.code == 0 || !strings.Contains(run.stderr, ended) || guess != "" && strings.Contains(run.stderr, guess) {
+					t.Errorf("exit %d, want the run failed, saying %q and no guess:\n%s", run.code, ended, run.stderr)
+				}
+				if began := run.callIndex("run ") >= 0; began != (at == "run") {
+					t.Errorf("the brief was run: %v:\n%s", began, strings.Join(run.calls, "\n"))
+				}
+				assertServerStopped(t, run)
+			})
+		}
+		t.Run("one that lives", func(t *testing.T) {
+			t.Parallel()
+			run := runScript(t, scriptOpts{shell: sh, req: engine, env: []string{listed, "FAKE_RUN_EXIT=1"}})
+			if run.code == 0 || strings.Contains(run.stderr, "ended before its run did") {
+				t.Errorf("exit %d, want the run failed and its OpenCode not said to have ended:\n%s", run.code, run.stderr)
+			}
+			assertServerStopped(t, run)
+		})
+	})
+}
+
 // A CAPPED OPENCODE RUN WHOSE COUNT PLUGIN COULD NOT WRITE ITS COUNT IS NEVER
 // COUNTED AS FINE: the plugin ends the server, marking it beside the counter,
 // and the script, once the run is over, finds the mark and fails the run, its
@@ -1489,8 +1536,11 @@ func TestACappedOpenCodeRunWhoseCountWasNotWrittenIsNeverASuccess(t *testing.T) 
 	t.Parallel()
 	forEachShell(t, func(t *testing.T, sh boxShell) {
 		capped := sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 5}}
-		run := runScript(t, scriptOpts{shell: sh, req: capped, env: []string{"FAKE_COUNT_UNWRITTEN=1"}})
+		run := runScript(t, scriptOpts{shell: sh, req: capped, env: []string{"FAKE_COUNT_UNWRITTEN=1", "FAKE_SERVE_ENDS=run"}})
 		res := executor.OpenCode{}.Parse([]byte(run.stdout))
+		if strings.Contains(run.stderr, "OpenCode ended before its run did") {
+			t.Errorf("the server the plugin ended is said to have ended by itself:\n%s", run.stderr)
+		}
 		if run.code == 0 || res.Success || !strings.Contains(res.Error, "could no longer be counted") {
 			t.Errorf("exit %d, success %v, error %q; want the run failed, its requests no longer counted", run.code,
 				res.Success, res.Error)

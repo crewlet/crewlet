@@ -316,6 +316,10 @@ func TestANodesLastColumnSaysThatItsRowCantBeRead(t *testing.T) {
 	if got := noteOrStamp(x); got != "row can't be read" {
 		t.Errorf("node-x's last column says %q", got)
 	}
+	x.EvictedOn = []string{"pages", "iam"}
+	if got := noteOrStamp(x); got != "evicted on pages, iam" {
+		t.Errorf("evicted on two logs, node-x's last column says %q", got)
+	}
 	x.Evicted = &retentionEviction{By: "ops", Effective: true}
 	if got := noteOrStamp(x); !strings.HasPrefix(got, "evicted by ops") {
 		t.Errorf("evicted, node-x's last column says %q", got)
@@ -1352,6 +1356,30 @@ func TestReadmittingANodeBelowTheFloorIsRefused(t *testing.T) {
 		t.Fatalf("retention status against a real node: %v\n%s", err, stdout)
 	} else if !strings.Contains(stdout, "node-away") {
 		t.Errorf("retention status against a real node never lists node-away:\n%s", stdout)
+	}
+
+	// ONE WHOSE ROWS ARE OF A DELETED LOG IS READMITTED WITH THE FLAG, and the refusal without it says both ways. Mutations: send
+	// the flag for an eviction alone, in the verb or in the route; say the eviction's words.
+	if _, _, err := cli(t, append([]string{"retention", "evict", "node-away", "-confirm", "node-away"}, node...)...); err != nil {
+		t.Fatalf("evict node-away once more: %v", err)
+	}
+	if err := fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-away", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{"tracker": {Generation: tracker.Generation, Seq: tracker.LastSeq,
+			StreamCreatedAt: time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)}}}); err != nil {
+		t.Fatalf("publish node-away's position on a deleted log: %v", err)
+	}
+	_, _, err = cli(t, readmit...)
+	if err == nil {
+		t.Fatal("a node with rows of a deleted log was readmitted without the flag")
+	}
+	for _, want := range []string{"readmission_refused", "of a stream that was deleted", "take the snapshot of a node",
+		"readmit it with -force and re-anchor there"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal never says %q:\n%v", want, err)
+		}
+	}
+	if stdout, _, err = cli(t, append(readmit, "-force")...); err != nil || !strings.Contains(stdout, "tracker: applied") {
+		t.Errorf("the forced readmission answered %v:\n%s", err, stdout)
 	}
 }
 

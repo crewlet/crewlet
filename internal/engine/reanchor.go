@@ -161,6 +161,11 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	if err != nil {
 		return done, err
 	}
+	defer func() {
+		if err == nil {
+			done.StillEvicted = s.stillEvicted(ctx)
+		}
+	}()
 	if done.Case == statelog.ReanchorServed {
 		// NOTHING MOVED, so its applier goes on as it stood, and it serves from here on.
 		if err = s.takesReadBack(ctx, running, done.ReadBefore); err != nil {
@@ -708,12 +713,15 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	others, err := c.log.othersOn(ctx, running, register, self, runs)
 	if err == nil {
 		err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
-			statelog.LogPlaces{Log: running.log, Trim: trim}, &in, others,
+			statelog.LogPlaces{Log: running.log, Trim: trim, Wrote: stamps}, &in, others,
 			facts.Gone)
 	}
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
 			"read, and a reanchor would give it up without naming them", stream)
+	}
+	if in.Readmits, err = c.log.readmits(ctx, running, in.Others, register); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether this node is evicted from %s couldn't be read", stream)
 	}
 	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
 		running.standing(), in.Generation); err != nil {
@@ -786,6 +794,43 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 	}
 	slices.SortFunc(out, func(a, b statelog.RegisterRow) int { return strings.Compare(a.Node, b.Node) })
 	return out, nil
+}
+
+// readmits is [statelog.ReanchorInputs.Readmits]: how the readmission of each of others that is evicted from running's log is
+// judged, and this node's, over one reading. ONE THAT CAN'T BE JUDGED ISN'T IN IT, and the command says why.
+func (s *stateLog) readmits(ctx context.Context, running *runningLog, others []statelog.RegisterRow,
+	register registerRows) (map[string]error, error) {
+
+	out, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), []string{s.nodeID})
+	if err != nil {
+		return nil, err
+	}
+	var nodes []string
+	if out[s.nodeID] {
+		nodes = append(nodes, s.nodeID)
+	}
+	for _, row := range others {
+		if row.Evicted {
+			nodes = append(nodes, row.Node)
+		}
+	}
+	return s.readmitsOf(ctx, nodes, register.read, register.unread), nil
+}
+
+// readmitsOf judges the readmission of each of nodes by the rows of the register, as the gate does ([permitsReadmission]).
+func (s *stateLog) readmitsOf(ctx context.Context, nodes []string, rows []coord.NodePositions, unread []string) map[string]error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	bounds, failed := s.readmissionBounds(ctx, s.readFloors(ctx), rows, unread)
+	judged := make(map[string]error, len(nodes))
+	for _, node := range nodes {
+		_, err := permitsReadmission(node, rows, unread, bounds, failed, false)
+		if _, unjudged := errors.AsType[*ReadmissionUnjudged](err); !unjudged {
+			judged[node] = err
+		}
+	}
+	return judged
 }
 
 // runNow is which of the nodes that the register has a row of run as this is asked ([runsNow]).
