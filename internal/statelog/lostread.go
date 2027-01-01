@@ -229,8 +229,8 @@ func takenBack(stream string, servedBy []string, evicted bool) string {
 // evictedAgain is what ends the question on a node that is evicted while nobody serves the log. NO EVICTION GIVES UP what can't be named, so that takes
 // a readmission.
 func (l LostRead) evictedAgain(stream string) string {
-	back := fmt.Sprintf("readmit it there (`crewlet retention readmit %s -confirm %s`) and re-anchor the stream "+
-		"here (`crewlet retention reanchor -stream %s`), which asks about it again", l.Evicted, l.Evicted, stream)
+	back := fmt.Sprintf("readmit it there (%s) and re-anchor the stream "+
+		"here (`crewlet retention reanchor -stream %s`), which asks about it again", ReanchorInputs{}.readmits(l.Evicted).verb, stream)
 	if l.Unread != "" {
 		return "This node is evicted, which doesn't answer that. " + l.By.waysToRead() + ". Otherwise go to another node: " + back
 	}

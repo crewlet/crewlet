@@ -197,25 +197,17 @@ func TestALongOutageIsHeldAsOneStretchASchedule(t *testing.T) {
 // the node that takes the duty over finds nothing to send.
 func TestTheMarkWaitsForTheOldestUnsettledFire(t *testing.T) {
 	t.Parallel()
-	refused := refuseMailboxes("qa")
 	for name, c := range map[string]struct {
 		fleet *silentFleet
-		apply func(*Options)
 		tick  time.Time
 		want  string
 	}{
-		"its claim was not answered": {fleet: &silentFleet{silent: true}, tick: tickAt(9, 0, 10), want: "0900 fired"},
-		"its mailbox is not confirmed": {fleet: &silentFleet{}, tick: tickAt(9, 0, 10), want: "0900 fired",
-			apply: func(o *Options) { o.Mailboxes = refused }},
+		"its claim was not answered":       {fleet: &silentFleet{silent: true}, tick: tickAt(9, 0, 10), want: "0900 fired"},
 		"whether it ran could not be read": {fleet: &silentFleet{unread: true}, tick: tickAt(17, 0, 0), want: "0900 missed"},
 		"its record was refused":           {fleet: &silentFleet{silent: true}, tick: tickAt(17, 0, 0), want: "0900 missed"},
 	} {
 		c.fleet.Fleet = memory.NewFleet()
-		apply := []func(*Options){}
-		if c.apply != nil {
-			apply = append(apply, c.apply)
-		}
-		h, _ := onFleet(t, c.fleet, roleOrg(), apply...)
+		h, _ := onFleet(t, c.fleet, roleOrg())
 		h.downSince(tickAt(8, 59, 30))
 		h.tick(c.tick)
 		if got := c.fleet.marks.through(); !got.Before(tickAt(9, 0, 0)) { //fixedwait:stated instants the case names
@@ -714,13 +706,11 @@ func TestAMissNotAnsweredIsAskedAgain(t *testing.T) {
 // was never sent is in no history.
 func TestAFireSomeRunnersHandledIsMissedByTheOthers(t *testing.T) {
 	t.Parallel()
-	h := build(t, unitOrg(org.TargetEach))
-	h.q.refuse[seatInbox("qa-dev")] = errors.New("refused")
-	boxes := refuseMailboxes("qa-dev")
-	h.opts.Mailboxes = boxes
+	claims := &unansweredClaims{seats: []string{"qa-dev"}}
+	h := build(t, unitOrg(org.TargetEach), claims.leave)
 	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(9, 0, 10))
-	boxes.admit()
+	claims.answer()
 	h.restart()
 	h.tick(tickAt(17, 0, 0))
 	h.restart()
@@ -779,19 +769,18 @@ func TestAMinuteAnotherFireOfWaitsIsNotRecordedYet(t *testing.T) {
 	}
 }
 
-// A NODE THE DUTY LEFT KEEPS ONLY WHAT IT ASKED FOR: the peer finds the rest from
-// the mark. Mutation: keep every waiting fire, and once both mailboxes are
-// confirmed two nodes ask for one.
+// A NODE THE DUTY LEFT KEEPS NO FIRE IT HAD STILL TO SEND: the peer finds it from the
+// mark. Mutation: keep every waiting fire, and two nodes ask for one.
 func TestAFireNobodyClaimedGoesWithTheDuty(t *testing.T) {
 	t.Parallel()
-	holds, boxes := true, refuseMailboxes("qa")
-	fleet := &silentFleet{Fleet: memory.NewFleet()}
+	holds := true
+	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
 	h, _ := onFleet(t, fleet, roleOrg(), func(o *Options) {
-		o.Mailboxes, o.Duty = boxes, func(context.Context) (bool, error) { return holds, nil }
+		o.Duty = func(context.Context) (bool, error) { return holds, nil }
 	})
 	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(9, 0, 10))
-	holds = false
+	holds, fleet.silent = false, false
 	h.tick(tickAt(9, 0, 20))
 	if got := h.waiting(); got != 0 {
 		t.Fatalf("%d fires still wait on the node the duty left", got)

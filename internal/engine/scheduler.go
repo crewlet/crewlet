@@ -96,15 +96,10 @@ func (e *Engine) armSchedulerLocked(ctx context.Context, c *Company, applied tim
 		return
 	}
 	s, err := schedule.New(schedule.Options{
-		// Through the node's wake queue ([Engine.wakes]): a fire to a seat
-		// whose mailbox is not complete is refused, not discarded.
-		Publisher: e.wakes(),
+		Publisher: e.backends.Queue,
 		// Every claim's FiredAt is stamped on it, so a fire's age reads alike
 		// on every node.
 		Fleet: e.FleetTime(),
-		// Confirmed before it is claimed, so the next tick retries a refused
-		// fire rather than spending a claim on nothing.
-		Mailboxes: e.mailboxConfirmer(),
 		// A function, not the value: every apply swaps the org, and a
 		// captured pointer would fire deleted seats' schedules forever.
 		Org:    e.Chart,
@@ -283,12 +278,11 @@ func (e *Engine) RunScheduleNow(ctx context.Context, ask schedule.ManualAsk) ([]
 		return nil, err
 	}
 	manual, err := schedule.NewManual(schedule.ManualOptions{
-		Publisher: e.wakes(),
+		Publisher: e.backends.Queue,
 		Ledger:    claimer,
 		Fleet:     e.FleetTime(),
 		Paused:    e.seatPaused,
 		Held:      e.scheduleHeld,
-		Mailboxes: e.mailboxConfirmer(),
 	})
 	if err != nil {
 		return nil, err

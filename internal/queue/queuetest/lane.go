@@ -382,7 +382,7 @@ func (s *suite) runLane(t *testing.T) {
 		if got := labelsOf(backlogOf(q, topic, "g")); !equalStrings(got, []string{"person"}) {
 			t.Fatalf("the subscription retains %v, want the lane's message", got)
 		}
-		if _, err := q.DeleteSubscription(ctx, topic, "g"); err != nil {
+		if _, err := q.DeleteSubscription(ctx, topic, "g", 0); err != nil {
 			t.Fatalf("DeleteSubscription: %v", err)
 		}
 		if subs, err := q.ListSubscriptions(ctx, topic); err != nil || len(subs) != 0 {

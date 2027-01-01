@@ -41,10 +41,10 @@ func qwenFolderNames(t *testing.T, name string) (qwens, persons []string) {
 // WHAT A QWEN CODE RUN WRITES FOR ITSELF IS IN THE SEAT'S NEXT BOX: a file of any name in its folder, in
 // the home and where a run starts, the skills of `~/.agents`, and what it reads where a run starts, each by
 // its kind and with its executable bit; and one the run deletes is gone from it. NEVER WHAT QWEN CODE KEEPS
-// THERE FOR ITSELF, which no take names either, a closed directory of its among them; nor its extensions; nor a
-// repository's skill, which the run's script copied there and a killed run left; nor the rest of the directory a
-// run starts in, its work and its repositories. Its settings say nothing here: they are kept one at a time
-// ([TestWhatAQwenCodeRunSetsInItsHomeIsSetInTheSeatsLaterRuns]).
+// THERE FOR ITSELF, which no take names either, a closed directory of its among them; nor a repository's skill,
+// which the run's script copied there and a killed run left; nor the rest of the directory a run starts in, its
+// work and its repositories. Its settings say nothing here, nor what that directory declares: each is kept one at
+// a time ([TestWhatAQwenCodeRunSetsInItsHomeIsSetInTheSeatsLaterRuns], [TestWhatAQwenRunInstallsIsInItsNextBox]).
 //
 // Mutations, each red: drop any one of qwenFolderScopes; keep its instructions as configuration; walk a
 // directory of Qwen Code's own, which the closed one fails; take a copied skill for the seat's.
@@ -60,7 +60,7 @@ func TestWhatAQwenRunWritesForItselfIsInItsNextBox(t *testing.T) {
 		".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md", "workspace/.agents/skills/there/SKILL.md",
 		"workspace/QWEN.md", "workspace/AGENTS.md"}) {
 		switch {
-		case path.Base(p) == "settings.json":
+		case path.Base(p) == "settings.json", p == qwenDeclaredStored:
 			continue
 		case strings.Contains(p, "/skills/"):
 			seats[p] = executorkeep.FileSkill
@@ -72,8 +72,7 @@ func TestWhatAQwenRunWritesForItselfIsInItsNextBox(t *testing.T) {
 		put(t, home, p, "of "+p+"\n")
 	}
 	for _, p := range slices.Concat(under(qwenFolder, qwens), under(qwenWorkFolder, workQwens), []string{
-		".qwen/settings.json", "workspace/.qwen/settings.json", ".qwen/extensions/x/qwen-extension.json",
-		".qwen/hooks/__pycache__/format.pyc",
+		".qwen/settings.json", "workspace/.qwen/settings.json", ".qwen/hooks/__pycache__/format.pyc",
 		".qwen/skills/mine/__pycache__/x.pyc", "workspace/.qwen/hooks/__pycache__/format.pyc", ".qwen/skills/repo-lint/SKILL.md",
 		".qwen/skills" + heldShared + ".lock", ".qwen/skills" + heldShared + ".d/0a1b", "workspace/notes.txt",
 		"workspace/repo/QWEN.md", "workspace/repo/.qwen/skills/lint/SKILL.md", "workspace/repo/.qwen/agents/a.md"}) {
@@ -130,15 +129,15 @@ func TestWhatAQwenRunWritesForItselfIsInItsNextBox(t *testing.T) {
 }
 
 // WHAT IS LEFT OUT OF QWEN CODE'S TWO FOLDERS IS WHAT ITS PROGRAM KEEPS THERE, no name of it the seat's and
-// every other name; and nothing is left out beside it but its extensions, what the run's script keeps there and
-// what Python makes again.
+// every other name; and nothing is left out beside it but what the run's script keeps there and what Python makes
+// again.
 //
 // Mutations, each red: drop a name of a folder's own; add one; widen one until it holds a person's
 // (`managed-*`).
 func TestTheNamesQwenCodeKeepsForItselfAreItsPrograms(t *testing.T) {
 	t.Parallel()
 	row, _ := memoryOf(QwenCodeName)
-	ours := []string{"extensions", "skills" + heldShared + "*", "**/__pycache__"}
+	ours := []string{"skills" + heldShared + "*", "**/__pycache__"}
 	for name, folder := range map[string]memoryScope{"home": qwenFolderScope, "project": qwenWorkFolderScope} {
 		qwens, persons := qwenFolderNames(t, name)
 		seats := func(rel string) bool {

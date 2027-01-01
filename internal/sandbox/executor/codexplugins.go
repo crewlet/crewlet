@@ -187,7 +187,7 @@ func codexPluginsBring(paths Paths) string {
 	return fmt.Sprintf(`if [ -s %[1]s ]; then
 "$rh" -adapter codex-plugins -config %[1]s -- codex app-server "$@" < /dev/null > %[2]s &
 %[3]sif wait "$cpid"; then IFS= read -r pl < %[2]s; [ -z "$pl" ] || set -- "$@" -c "$pl"; else echo %[4]s >&2; fi; fi
-`, shellword.Quote(paths.CodexPlugins()), codexPluginsLine, codexAwaited, shellword.Quote(codexPluginsUnbrought))
+`, shellword.Quote(paths.CodexPlugins()), codexPluginsLine, awaited("endbefore"), shellword.Quote(codexPluginsUnbrought))
 }
 
 // codexPluginsSaid is the part that puts what came of it into the stream.
@@ -231,17 +231,12 @@ func codexPluginsBrought(line []byte) (codexUpToDate, []string) {
 		if m.Market != "" {
 			why = marketUnfetched(m.Market, m.Why)
 		}
-		missing.add(m.Plugin, pluginCause{by: m.By, why: why})
+		missing.add(m.Plugin, pluginCause{which: switchedOnBy(m.By), why: why})
 	}
-	notes := missing.notes(func(n int, why string) string {
-		if n > 1 {
-			return "were not there as the run began: " + why
-		}
-		return "was not there as the run began: " + why
-	})
+	notes := missing.notes("plugin", notThere)
 	for _, w := range event.Without {
-		notes = append(notes, fmt.Sprintf("the plugin %s, which %s switches on, is without its tool server %s in this run: %s",
-			pluginWords(w.Plugin), pluginWords(w.By), pluginWords(w.Server), pluginWords(w.Why)))
+		notes = append(notes, fmt.Sprintf("the plugin %s, %s, is without its tool server %s in this run: %s",
+			pluginWords(w.Plugin), switchedOnBy(w.By), pluginWords(w.Server), pluginWords(w.Why)))
 	}
 	return upToDate, fewPluginNotes(notes)
 }

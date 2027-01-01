@@ -437,12 +437,12 @@ func TestAnInvertedCatchupWindowCollapsesToItsFloor(t *testing.T) {
 // Mutation: judge a fire by the setting alone, and none of these runs.
 func TestACeilingUnderTheTickStopsNoOrdinaryFire(t *testing.T) {
 	t.Parallel()
-	boxes := refuseMailboxes("qa")
+	claims := &unansweredClaims{seats: []string{"qa"}}
 	short := func(o *Options) { o.Tick, o.CatchupMin, o.CatchupMax = 50*time.Second, time.Second, time.Second }
-	h := build(t, roleOrg(), short, func(o *Options) { o.Mailboxes = boxes })
+	h := build(t, roleOrg(), short, claims.leave)
 	h.seed(tickAt(8, 59, 50))
 	h.tick(tickAt(9, 0, 40))
-	boxes.admit()
+	claims.answer()
 	if got := h.tick(tickAt(9, 1, 30)); got != 1 {
 		t.Fatalf("a fire found 40s late that waited one tick more: Tick = %d, want 1", got)
 	}

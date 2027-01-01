@@ -501,11 +501,10 @@ func TestAFollowUpThatNamesNobodyItWorksForIsNeverSent(t *testing.T) {
 	}
 }
 
-// A FOLLOW-UP WHOSE SEAT'S MAILBOX IS NOT CONFIRMED STAYS DUE, unclaimed, and
-// a later tick sends it; a page of such fires never hides the next page's.
-// Mutation: record the deferred fire, and it is never sent; stop at the first
-// page, and the other seat's follow-up waits behind it.
-func TestAFollowUpWhoseMailboxIsNotConfirmedStaysDue(t *testing.T) {
+// A PAGE OF FOLLOW-UPS THAT HAVE TO WAIT NEVER HIDES THE NEXT PAGE'S, and they go out
+// themselves on a later tick. Mutation: stop at the first page, and the other seat's
+// follow-up waits behind it.
+func TestAPageOfFollowUpsThatWaitHidesNoOther(t *testing.T) {
 	t.Parallel()
 	company := &org.Organization{Name: "Acme", Roles: []*org.Role{
 		{Name: "QA Engineer", DeclaredHandle: "qa"}, {Name: "Writer", DeclaredHandle: "writer"},
@@ -515,17 +514,14 @@ func TestAFollowUpWhoseMailboxIsNotConfirmedStaysDue(t *testing.T) {
 		book.put(followUpOf("qa", tickAt(9, 0, 0), "chat:C1"))
 	}
 	book.put(followUpOf("writer", tickAt(9, 0, 0), "chat:C2"))
-	boxes := refuseMailboxes("qa")
-	h := build(t, company, withBook(book), func(o *Options) { o.Mailboxes = boxes })
+	claims := &unansweredClaims{seats: []string{"qa"}}
+	h := build(t, company, withBook(book), claims.leave)
 	if got := h.tick(tickAt(9, 0, 10)); got != 1 {
 		t.Fatalf("Tick = %d, want the writer's one fire past qa's page", got)
 	}
-	if got := h.ledger.count(); got != 1 {
-		t.Fatalf("%d claims spent, want the writer's alone", got)
-	}
-	boxes.admit()
+	claims.answer()
 	if got := h.tick(tickAt(9, 0, 20)); got != 3 {
-		t.Fatalf("Tick = %d once qa's mailbox is confirmed, want its 3", got)
+		t.Fatalf("Tick = %d once qa's claims are answered, want its 3", got)
 	}
 }
 

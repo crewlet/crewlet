@@ -1272,8 +1272,8 @@ func holdForOneBatch(ctx context.Context, t *testing.T, q queue.EventQueue, topi
 // partitioning, the order, the cap), not how an arrival joins an open window.
 // Published to an attached consumer, such a case asserts that every publish
 // lands inside one linger window, a property of the runner's round trips that
-// a loaded runner loses. The subscription is created first because a publish
-// to a topic with no subscription is dropped (queue.EventQueue.EnsureSubscription).
+// a loaded runner loses. The subscription is created first for a topic that is a
+// log: in memory, one made later gets nothing published before it.
 // How fast a backend collects the held mail is unobservable here: the case's
 // window bounds it.
 func queueBacklog(ctx context.Context, t *testing.T, q queue.EventQueue, topic, group string, evs ...*events.Event) {

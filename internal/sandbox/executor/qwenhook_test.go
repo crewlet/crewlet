@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"maps"
@@ -47,6 +48,62 @@ func TestAQwenRunWhoseBriefAHookBlockedEndsFailedNamingIt(t *testing.T) {
 			if code != 1 || res.Success || !strings.Contains(res.Error, "Qwen Code kept the run's brief from the model: "+qwenHookBlocked(says)) ||
 				!strings.Contains(res.Error, qwenHookFile+"; such a hook") {
 				t.Errorf("exit %d, success %v (%s); want the run failed naming the hook that kept its brief", code, res.Success, res.Error)
+			}
+		})
+	}
+}
+
+// A HOOK THAT BLOCKED A QWEN RUN'S BRIEF IS NAMED BY WHERE IT STANDS: a hook one run leaves fails each later run of its
+// seat until a person deletes it. Of an extension's Qwen Code says no more than that, so each with such a hook is named.
+//
+// Mutations, each red: name the start directory's or an extension's as Qwen Code does; name an extension with a hook of
+// another event or a file of another kind, or none installed for a directory or linked; read its manifest, the files at
+// its root or those in hooks/ no more, or the events of none but a file with them under hooks; name the first of two.
+func TestAHookThatBlockedAQwenRunsBriefIsNamedByWhereItStands(t *testing.T) {
+	t.Parallel()
+	const on = `"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "exit 2"}]}]`
+	for name, tc := range map[string]struct {
+		source string            // "extensions" where unset
+		files  map[string]string // below the run's directory, <dir>, whose qwen-home is Qwen Code's
+		of     string
+	}{
+		"of the directory it starts in": {source: "project", of: "its project settings, in <dir>/work/.qwen"},
+		"of a managed policy":           {source: "system", of: "its system settings"},
+		"its hooks' file": {files: map[string]string{"qwen-home/extensions/guard/hooks/hooks.json": `{"hooks": {` + on + `}}`,
+			"qwen-home/extensions/other/hooks/hooks.json": `{"hooks": {"Stop": []}}`, "qwen-home/extensions/other/notes.md": `{` + on + `}`},
+			of: "its extension <dir>/qwen-home/extensions/guard"},
+		"its manifest": {files: map[string]string{"qwen-home/extensions/guard/qwen-extension.json": `{"name": "guard", "hooks": {` + on + `}}`},
+			of: "its extension <dir>/qwen-home/extensions/guard"},
+		"a file at its root": {files: map[string]string{"qwen-home/extensions/guard/hooks.json": `{` + on + `}`},
+			of: "its extension <dir>/qwen-home/extensions/guard"},
+		"one for a directory": {files: map[string]string{"qwen-home/extension-versions/guard/1.0.0/hooks/hooks.json": `{` + on + `}`},
+			of: "its extension <dir>/qwen-home/extension-versions/guard/1.0.0"},
+		"a linked one": {files: map[string]string{"made/hooks/hooks.json": `{` + on + `}`,
+			"qwen-home/extensions/guard/.qwen-extension-install.json": `{"type": "link", "source": "<dir>/made"}`},
+			of: "its extension <dir>/qwen-home/extensions/guard"},
+		"two": {files: map[string]string{"qwen-home/extensions/a/hooks/hooks.json": `{` + on + `}`,
+			"qwen-home/extensions/b/hooks/hooks.json": `{` + on + `}`},
+			of: "one of its extensions, <dir>/qwen-home/extensions/a or <dir>/qwen-home/extensions/b"},
+		"none that says so": {of: "one of its extensions"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			files := map[string]string{}
+			for rel, content := range tc.files {
+				files[rel] = strings.ReplaceAll(content, "<dir>", dir)
+			}
+			raw, _ := json.Marshal(map[string]any{"blockBrief": true, "blockSource": cmp.Or(tc.source, "extensions"),
+				"asks": []map[string]any{{"tasks": []any{}}}})
+			run := startQwenHelperIn(t, dir, "new", nil, files, "", "acp-note.jsonl", nil, "QWEN_FAKE_BACKGROUND="+string(raw))
+			stream, _ := io.ReadAll(run.stdout)
+			_ = run.cmd.Wait()
+			want := `; the hook "command #1" of ` + strings.ReplaceAll(tc.of, "<dir>", dir) + "; such a hook"
+			if res := (executor.QwenCode{}).Parse(stream); res.Success || !strings.Contains(res.Error, want) {
+				t.Errorf("success %v, %q; want the run failed with %q", res.Success, res.Error, want)
 			}
 		})
 	}

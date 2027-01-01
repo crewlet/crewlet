@@ -3028,6 +3028,9 @@ export interface RetentionNode {
   row_unreadable?: boolean;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
+  /** Each log that it is evicted from where that isn't all of them, ABSENT
+   *  otherwise: those drop what it writes. */
+  evicted_on?: string[];
 }
 
 /** The part of its entry in `GET /fleet`'s `away` that says what the node does. */
@@ -3150,7 +3153,8 @@ export interface RetentionGateResult {
   /** Whether every log holds the record durably (`applied` or `pending`). */
   complete: boolean;
   /** As of when it is known what the evicted node had read, or that it isn't,
-   *  in a sentence. Absent on a readmission. */
+   *  in a sentence. Of a readmission, the refusal that the force flag went
+   *  past and what it costs, absent where it went past nothing. */
   gives_up?: string;
   domains: RetentionGateDomain[];
 }

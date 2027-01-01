@@ -1071,9 +1071,15 @@ func (c *cluster) dir(t *testing.T, i int) string {
 // conn is member i's own broker connection.
 func (c *cluster) conn(t *testing.T, i int) *nats.Conn {
 	t.Helper()
-	q, ok := c.nodes[i].engine.Backends().Queue.(interface{ Conn() *nats.Conn })
+	return connOf(t, c.nodes[i])
+}
+
+// connOf is n's own broker connection.
+func connOf(t *testing.T, n *node) *nats.Conn {
+	t.Helper()
+	q, ok := n.engine.Backends().Queue.(interface{ Conn() *nats.Conn })
 	if !ok || q.Conn() == nil {
-		t.Fatalf("member %d has no broker connection", i)
+		t.Fatalf("%s has no broker connection", n.id)
 	}
 	return q.Conn()
 }

@@ -74,10 +74,6 @@ type ManualOptions struct {
 	// nothing; an error is unknown and the run is sent ([Options.Held]).
 	Held func() (bool, error)
 
-	// Mailboxes confirms a runner seat's mailbox before its fire is
-	// claimed, as a tick does ([Options.Mailboxes]). Nil confirms nothing.
-	Mailboxes Mailboxes
-
 	// Trace mints the trace each run is sent under; nil is the scheduler's
 	// own minter.
 	Trace func(ctx context.Context) events.TraceContext
@@ -86,9 +82,8 @@ type ManualOptions struct {
 // Manual fires schedules on a person's ask.
 type Manual struct {
 	dispatcher
-	paused    func(seat uuid.UUID) (bool, error)
-	held      func() (bool, error)
-	mailboxes Mailboxes
+	paused func(seat uuid.UUID) (bool, error)
+	held   func() (bool, error)
 }
 
 // NewManual builds a Manual, refusing an unusable wiring as [New] does.
@@ -104,9 +99,8 @@ func NewManual(opts ManualOptions) (*Manual, error) {
 	return &Manual{
 		dispatcher: dispatcher{pub: opts.Publisher, ledger: opts.Ledger, fleet: opts.Fleet,
 			trace: cmpOrFunc(opts.Trace, newTrace)},
-		paused:    opts.Paused,
-		held:      opts.Held,
-		mailboxes: opts.Mailboxes,
+		paused: opts.Paused,
+		held:   opts.Held,
 	}, nil
 }
 
@@ -147,8 +141,8 @@ const (
 	// (ADR-0205). Nothing was sent or recorded; the lift, not a person in the
 	// company, ends it.
 	ManualHeld ManualStatus = "held"
-	// ManualNotReady is a seat whose mailbox could not be confirmed.
-	// Nothing was claimed, so asking again is safe.
+	// ManualNotReady is a seat the company's chart does not hold as an
+	// agent's. Nothing was claimed, so asking again is safe.
 	ManualNotReady ManualStatus = "not_ready"
 	// ManualUnknown is a run that may or may not have been sent: the claim
 	// could not be read, or the publish after it failed. The same ask made
@@ -254,17 +248,6 @@ func (m *Manual) fire(ctx context.Context, ask ManualAsk, handle string, at time
 					"sent; a paused seat's inbox holds it rather than running it")
 		} else if paused {
 			run.Status = ManualPaused
-			return run
-		}
-	}
-	// THE MAILBOX BEFORE THE CLAIM: see [Options.Mailboxes].
-	if m.mailboxes != nil {
-		if err := m.mailboxes.ConfirmMailbox(ctx, agentID); err != nil {
-			log.WarnContext(ctx, "schedule_fire_deferred", "schedule", e.Schedule.Name,
-				"handle", handle, "fire_label", label, "error", err,
-				"detail", "the runner seat's mailbox could not be confirmed, so the run a "+
-					"person asked for was not claimed")
-			run.Status = ManualNotReady
 			return run
 		}
 	}

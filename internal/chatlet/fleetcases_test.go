@@ -87,6 +87,32 @@ func (n *fleetNode) takes(node string, readmit bool) statelog.Result {
 	return res
 }
 
+// takesAnyhow is n's readmission of node, forced where that takes it ([fleetNode.readmitsAnyhow]), which has to be taken.
+func (n *fleetNode) takesAnyhow(node string) statelog.Result {
+	n.w.t.Helper()
+	res, err := n.readmitsAnyhow(node)
+	return n.wasTaken(node, res, err)
+}
+
+// takesOnAnOldRow is n's readmission of node, judged by what node reported before its database was put back: at those rows it
+// would be refused. The check is guidance, so every node has to read such a record alike.
+func (n *fleetNode) takesOnAnOldRow(node string) statelog.Result {
+	n.w.t.Helper()
+	if _, err := n.readmissible(n.w.t.Context(), node, true); err == nil {
+		n.w.fails("%s may readmit %s as it stands", n.id, node)
+	}
+	res, err := n.writesGate(node, true, n.w.op())
+	return n.wasTaken(node, res, err)
+}
+
+func (n *fleetNode) wasTaken(node string, res statelog.Result, err error) statelog.Result {
+	n.w.t.Helper()
+	if err != nil || res.Outcome != statelog.OutcomeApplied && res.Outcome != statelog.OutcomePending {
+		n.w.fails("%s's readmission of %s is %s (%v), want it taken", n.id, node, res.Outcome, err)
+	}
+	return res
+}
+
 // refusedGate is n's gate on node, which has to be refused for reason, saying says. It
 // stands on the log only where the answer says that it was dropped there.
 func (n *fleetNode) refusedGate(node string, reason statelog.Reason, says ...string) {
@@ -188,9 +214,10 @@ func TestAnEvictionTheDeletedLogHeldKeepsItsNodeOut(t *testing.T) {
 			b.sync()
 			b.runs()
 			w.agrees()
-			// READMITTED BY ONE THAT COUNTS, it takes their rows and counts.
-			a.takes("c", true)
+			// IT TAKES THEIR ROWS, and one that counts readmits it then.
 			c.adoptsFrom("a")
+			a.takes("c", true)
+			c.sync()
 			c.takes("z3", false)
 			a.sync()
 			w.agrees()
@@ -253,8 +280,9 @@ func TestANodeEvictedWhileItReanchorsStopsThere(t *testing.T) {
 			c.goesOn(false)
 			b.adoptsFrom("c")
 			w.agrees()
-			c.takes("a", true)
 			a.adoptsFrom("c")
+			c.takes("a", true)
+			a.sync()
 			a.takes("z1", false)
 			w.agrees()
 		})
@@ -318,7 +346,7 @@ func TestAReanchorCarriesNoEvictionTheNewLogSpeaksOf(t *testing.T) {
 	w, a, b, c := fleetOf(t)
 	a.takes("c", false)
 	w.deleted()
-	b.takes("c", true)
+	b.takesAnyhow("c")
 	a.goesOn(false)
 	_, payload, _, _, err := w.standing().At(t.Context(), uint64(len(w.log.recs)))
 	w.must(err)
@@ -384,8 +412,9 @@ func TestAnOpenerThatMissedAReadmissionStopsTheNodeItReadmits(t *testing.T) {
 	a.staysOut(false)
 	a.staysOut(true)
 	w.agrees()
-	b.takes("a", true)
 	a.adoptsFrom("b")
+	b.takes("a", true)
+	a.sync()
 	a.takes("z4", false)
 	b.sync()
 	w.agrees()
@@ -402,7 +431,7 @@ func TestAReadmissionItsOwnReanchorMakesVoidKeepsANodeOut(t *testing.T) {
 	w.deleted()
 	c.takes("b", false)
 	a.goesOn(false)
-	a.takes("b", true)
+	a.takesAnyhow("b")
 	w.say("  a is gone for good")
 	c.takes("a", false)
 	b.sync()
@@ -420,14 +449,14 @@ func TestAReadmissionAnOlderRecordsReanchorMakesVoidKeepsANodeOut(t *testing.T) 
 	w.deleted()
 	c.takes("b", false)
 	a.goesOn(false)
-	a.takes("b", true)
+	a.takesAnyhow("b")
 	w.say("  a is gone for good")
 	c.takes("a", false)
 	w.recordsSayNoRows()
 	b.sync()
 	b.staysOut(false, "c evicted this node", "crewlet retention readmit b")
 	c.goesOn(false)
-	c.takes("b", true)
+	c.takesAnyhow("b")
 	b.adoptsFrom("c")
 	w.agrees()
 }
@@ -500,7 +529,7 @@ func TestAGateInFlightWhileSomebodyGoesOnWithoutItsWriterCountsForNobody(t *test
 				}
 				c.goesOn(void)
 				if void {
-					c.takes("d", true)
+					c.takesOnAnOldRow("d")
 				}
 			}
 			res, err := writer.gates("c", false, w.op())
@@ -554,7 +583,7 @@ func TestAnEvictionWrittenSinceARestoreStaysTaken(t *testing.T) {
 			w.fails("%s's rows hold %v, want z1 and z2 evicted too", n.id, rows)
 		}
 	}
-	b.takes("c", true)
+	b.takesAnyhow("c")
 	d.sync()
 	d.reads("a")
 	w.agrees()
@@ -576,8 +605,9 @@ func TestANodeEvictedWhileItReanchorsARestoredLogStops(t *testing.T) {
 	c.staysOut(false, "\"b\" stands on record 2", "retention evict") // b wrote past that eviction
 	c.takes("b", false)
 	c.goesOn(false)
-	c.takes("b", true)
 	b.adoptsFrom("c")
+	c.takes("b", true)
+	b.sync()
 	a.adoptsFrom("c")
 	a.reads()
 	w.agrees()
@@ -836,9 +866,10 @@ func TestAnEvictionThePeersDroppedLetsNobodyPastAfterASecondRestore(t *testing.T
 	c.staysOut(false, `The eviction of "b" on the log`)
 	a.adoptsFrom("b")
 	a.reads("c")
+	c.adoptsFrom("b")
 	b.takes("c", true)
 	b.sync()
-	c.adoptsFrom("b")
+	c.sync()
 	a.sync()
 	for _, n := range w.nodes {
 		n.reads()
@@ -912,7 +943,7 @@ func TestAPassedGenerationStaysPassedThoughARestoreTookBothRecords(t *testing.T)
 		a.takes("b", false)
 		a.takes("d", false)
 		a.goesOn(false)
-		a.takes("d", true)
+		a.takesOnAnOldRow("d")
 		for _, z := range []string{"z2", "z3", "z4", "z5"} {
 			a.takes(z, false)
 		}
@@ -1003,9 +1034,10 @@ func TestAPeerPassedInTurnComesBackByTheRowsPastIt(t *testing.T) {
 	c.takes("a", false)
 	c.goesOn(false)
 	a.reads("a", "b")
+	a.adoptsFrom("c")
 	c.takes("a", true)
 	c.sync()
-	a.adoptsFrom("c")
+	a.sync()
 	a.runs()
 	b.sync()
 	for _, n := range w.nodes {
@@ -1068,7 +1100,7 @@ func TestANodeReadmittedPastTheReanchorGoesOn(t *testing.T) {
 	b.goesOn(false)
 	a.takes("b", false)
 	c.staysOut(false, "evicted")
-	a.takes("c", true)
+	a.takesAnyhow("c")
 	c.goesOn(false)
 	a.adoptsFrom("c")
 	for _, n := range []*fleetNode{a, c} {
@@ -1188,8 +1220,9 @@ func TestAnEvictionNobodyCanPlaceReleasesNobody(t *testing.T) {
 			w.fails("a follows the log past d's generation")
 		}
 		a.staysOut(false)
-		d.takes("a", true)
 		a.adoptsFrom("d")
+		d.takes("a", true)
+		a.sync()
 		a.takes("z4", false)
 		d.sync()
 		d.runs()
@@ -1240,7 +1273,7 @@ func TestAGateSentAgainPastTheDuplicateWindowIsNotWrittenAgain(t *testing.T) {
 	if _, err := c.gates("a", false, op); err != nil {
 		w.fails("c's eviction of a: %v", err)
 	}
-	b.takes("a", true)
+	b.takesAnyhow("a")
 	w.log.forget()
 	on := len(w.log.recs)
 	_, err := c.gates("a", false, op)
@@ -1540,7 +1573,7 @@ func TestANewcomerReadsTheEvictionsAReanchorCarried(t *testing.T) {
 	w.deleted()
 	a.goesOn(false)
 	d.reads("b", "d")
-	a.takes("d", true)
+	a.takesAnyhow("d")
 	d.reads("b")
 	b.reads("b")
 }
@@ -1831,9 +1864,10 @@ func TestAnEvictionTakenBackInAGenerationThatIsPassedLetsNobodyPast(t *testing.T
 	b.takes("z1", false)
 	w.restored(saved)
 	b.goesOn(false)
+	c.adoptsFrom("b")
 	b.takes("c", true)
 	b.sync()
-	c.adoptsFrom("b")
+	c.sync()
 	c.takes("z8", false)
 	d.takes("b", false)
 	d.staysOut(false, `"c"`)
@@ -2515,7 +2549,7 @@ func TestANodeReadmittedOnTheNewLogReanchorsIt(t *testing.T) {
 	w.deleted()
 	c.staysOut(false, "removed from the fleet")
 	c.refusedGate("z1", statelog.ReasonEvicted)
-	a.takes("c", true)
+	a.takesAnyhow("c")
 	c.takes("z1", false)
 	c.goesOn(false)
 	c.reads()

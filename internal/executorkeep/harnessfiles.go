@@ -620,6 +620,12 @@ const (
 	// the seat every other.
 	LeftInvalid LeftOutReason = "invalid"
 
+	// LeftSameName is a file, or an entry of one ([LeftOut.Entry]), that gives a thing the name
+	// of another the run has, where the harness starts with no two of one name: Qwen Code's
+	// extensions, whatever the case of their letters. The stored copy stands, and a run is given
+	// it once the other is gone.
+	LeftSameName LeftOutReason = "same_name"
+
 	// LeftSetupUnknown is a memory directory the harness shares with the
 	// box's setup, in a box whose setup the engine cannot list: what of it is
 	// the setup's is not known, so it is neither emptied, restored nor taken.
@@ -778,6 +784,7 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftOtherKey:          false,
 	LeftInCheckout:        false,
 	LeftSetupUnknown:      false,
+	LeftSameName:          false, // at every take while the other stands
 	LeftUnlisted:          false,
 	LeftOutsideHome:       false,
 	LeftHoldsHarnessFiles: false,
@@ -900,7 +907,7 @@ func (r LeftOutReason) HoldsRemovals() bool {
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftPending, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftHoldsSecret, LeftOverrules, LeftInvalid, LeftSetupUnknown,
+	LeftInCheckout, LeftNeverCarried, LeftHoldsSecret, LeftOverrules, LeftInvalid, LeftSameName, LeftSetupUnknown,
 	LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,

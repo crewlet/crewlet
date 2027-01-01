@@ -160,6 +160,21 @@ func askSession(paths Paths) string {
 	return "printf 'asked\\n' 2> /dev/null > " + shellword.Quote(paths.SessionAsked()) + " || :\n"
 }
 
+// endBefore is the part of a script with steps of its own before its harness starts
+// that ends it there for an end request, by its function `endbefore`, one that came by
+// now included: recorded as `before` ([launchHarness]).
+func endBefore(paths Paths) string {
+	return "endbefore() { endedas=before; " + strings.TrimSuffix(recordEnded(paths), "\n") + "; exit 143; }\n" +
+		`[ -z "$endasked" ] || endbefore` + "\n"
+}
+
+// awaited is the shell that waits for the script's newest background command (cpid), an
+// end request meanwhile ending it and then running ended, the script's word on that end.
+func awaited(ended string) string {
+	return "cpid=$!\n" +
+		`while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; ` + ended + `; }; sleep 0.1; done` + "\n"
+}
+
 // launchHarness runs harness (its command line) under the end protocol, leaving
 // its exit status in code. A request before the launch starts nothing: code
 // 143, as SIGTERM leaves, recorded as `before`. Otherwise the harness runs in

@@ -453,7 +453,8 @@ const WAYS: [string, () => void, string][] = [
 ];
 
 // WHAT WAS CHOSEN FOR AN AGENT IS NOT LOST TO A CLICK: every way off the tab asks first, stays
-// with the choice, or leaves and writes nothing. Mutation: hold no guard.
+// with the choice, or leaves and writes nothing. A link and Back have moved the address by the
+// time they ask, and are undone after it. Mutation: hold no guard.
 test.each(WAYS)(
   "leaving the Agents tab by %s asks where a change isn't saved",
   async (_, go, to) => {
@@ -463,10 +464,12 @@ test.each(WAYS)(
     expect(await screen.findByText("What you changed for Acme Desk isn’t saved.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByText("Leave without saving?")).toBeNull());
-    expect(location.hash).toBe(TAB);
+    await waitFor(() => expect(location.hash).toBe(TAB));
     expect(unsaved()).toContain("One change not saved");
     go();
-    fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
+    const leave = await screen.findByRole("button", { name: "Leave" });
+    await waitFor(() => expect(location.hash).toBe(TAB));
+    fireEvent.click(leave);
     await waitFor(() => expect(location.hash).toBe(to));
     expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   },
