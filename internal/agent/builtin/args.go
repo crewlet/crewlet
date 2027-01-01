@@ -297,9 +297,14 @@ func RetryAfter(err error, otherwise time.Duration) time.Duration {
 // condition no wait clears says so ([conditionNext]).
 func condition(err error) (conditionSaid, bool) {
 	var unknownKeys *estate.ErrUnknownKeys
+	var gaveUp *GaveUp
 	switch {
 	case err == nil:
 		return conditionSaid{}, false
+	case errors.As(err, &gaveUp):
+		return conditionSaid{clause: "the node " + gaveUp.waited(),
+			person: "This node " + gaveUp.waited() + ". " + statelog.TryAgainSoon,
+			kind:   llm.KindTimeout.String()}, true
 	case errors.Is(err, statelog.ErrUnavailable):
 		return stateLogSaid(err), true
 	case errors.Is(err, objstore.ErrFull):

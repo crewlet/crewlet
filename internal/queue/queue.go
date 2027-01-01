@@ -53,7 +53,9 @@
 //   - The durable subscriptions a broker holds can be LISTED
 //     (ListSubscriptions). A mailbox outlives everything that knew its name,
 //     a removed seat's handle included, so the broker has to be able to say
-//     which mailboxes exist or a leaked one can never be found again.
+//     which mailboxes exist or a leaked one can never be found again. Which of
+//     some KNOWN ones are missing is the cheaper question (MissingSubscriptions):
+//     nobody who serves a subscription has to answer it.
 //   - A subscription's mail can be READ WITHOUT CONSUMING IT (Backlog): lane
 //     first, at most a limit, no delivery made or spent and no hold touched,
 //     possibly with mail already acked. A busy seat's router reads its held
@@ -761,8 +763,8 @@ type Subscription struct {
 	// Partial reports a subscription on a laned topic ([HasLane]) whose
 	// priority lane has no group: a priority event published to it waits, and
 	// nobody takes it until EnsureSubscription completes the pair. A reader
-	// that converges mailboxes treats a partial one as missing; one that
-	// retires them treats it as present, because its mail is still somebody's.
+	// that retires mailboxes treats a partial one as present, because its mail
+	// is still somebody's; [EventQueue.MissingSubscriptions] counts it missing.
 	Partial bool
 }
 
@@ -1142,6 +1144,15 @@ type EventQueue interface {
 	// name: a registry beside the broker can miss a removed seat's mailbox,
 	// which would retain its mail for the life of the deployment unfound.
 	ListSubscriptions(ctx context.Context, topicPattern string) ([]Subscription, error)
+
+	// MissingSubscriptions reports which of the pairs asked about the broker does
+	// not hold whole, in the order asked: no durable subscription, or a laned one
+	// without its priority lane. Each is EnsureSubscription's to make or complete.
+	//
+	// THERE IS NOT SERVED: no subscription is asked anything, so one whose server
+	// is away, or that has no leader for now, is not missing. An error says
+	// nothing of any pair, and no caller may read it as one that is missing.
+	MissingSubscriptions(ctx context.Context, pairs []Subscription) ([]Subscription, error)
 
 	// ListMail reports every mailbox topic matching topicPattern that holds a
 	// letter, one its group is at work on too, and a laned topic once whichever

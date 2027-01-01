@@ -382,15 +382,6 @@ func memberBootstrap(t *testing.T, relays *jetstreamtest.Relays, i, n int,
 	// one replica a publish is durable on the member that took it, and a
 	// case asserting a peer sees it would be asserting timing.
 	boot.Stream.Replicas = n
-	// ONE LEASE STORE FOR THE FLEET, which makes it a fleet rather than n
-	// nodes sharing a log. The default, `local`, keeps every lease in this
-	// process (Tier A refuses it on a clustered stream), so each member
-	// claimed every seat and duty itself, every fleet singleton ran once
-	// per member, and every membership read counted one node. It went
-	// unnoticed because the loader validates a FILE and this bootstrap is
-	// built in code; engine.New validates it now, which is also why
-	// [fleetSize] is three.
-	boot.Coordination.Type = config.CoordinationEmbeddedKV
 	// AND A PERSON'S TOKEN: a git push is a person's own, under a token the
 	// identity directory binds to their human seat ([bindDev] binds this
 	// one to the developer), and one bound to nobody fetches only.

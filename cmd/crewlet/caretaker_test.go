@@ -511,11 +511,11 @@ func TestWhatStandsInForAnEngineAnswersWhereverItCan(t *testing.T) {
 	if listening(t, socket) {
 		t.Errorf("it still listens at %s", at)
 	}
-	if again, err := files.Keep(); err != nil {
+	again, err := files.Keep()
+	if err != nil {
 		t.Errorf("the next engine is refused the node: %v", err)
-	} else {
-		again()
 	}
+	again.Release()
 }
 
 // THE NODE'S DISK MAY BE WHAT ITS ENGINE FAILS AT, and what stands in for that one says so all
@@ -569,12 +569,12 @@ func TestWhatStandsInForAnEngineOpensNothingItDoesNotServe(t *testing.T) {
 		t.Errorf("it binds %s", addr)
 		return nil, errors.New("not here")
 	}
-	cfg, kept := bootstrapForURL(t, "http://127.0.0.1:1"), bootstrapForURL(t, "http://127.0.0.1:1")
-	release, err := nodestart.Beside(filepath.Join(filepath.Dir(kept), "index.db")).Keep()
+	cfg, taken := bootstrapForURL(t, "http://127.0.0.1:1"), bootstrapForURL(t, "http://127.0.0.1:1")
+	kept, err := nodestart.Beside(filepath.Join(filepath.Dir(taken), "index.db")).Keep()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer release()
+	defer kept.Release()
 	for name, tc := range map[string]struct {
 		args  []string
 		fails bool
@@ -582,7 +582,7 @@ func TestWhatStandsInForAnEngineOpensNothingItDoesNotServe(t *testing.T) {
 		"no port":                     {[]string{cfg, "-api-port", strconv.Itoa(0)}, false},
 		"no such file":                {[]string{cfg + ".gone"}, true},
 		"a role unknown":              {[]string{cfg, "-roles", "nonsense"}, true},
-		"another process is the node": {[]string{kept}, true},
+		"another process is the node": {[]string{taken}, true},
 	} {
 		flags, err := parseNodeFlags("run", tc.args, t.Output())
 		if err != nil {

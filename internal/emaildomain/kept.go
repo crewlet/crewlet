@@ -45,8 +45,8 @@ func Unreached(m email.Message) bool {
 	return slices.Contains(unreachedStates, m.State) || slices.Contains(unreachedKinds, m.Kind)
 }
 
-// THE QUESTIONS BELOW NEED NO KEY, since what they ask for is not sealed. They are asked at
-// all times in a company that never had an email, and asked with keys they would make them.
+// THE QUESTIONS BELOW NEED NO KEY, since what they ask for is not sealed. They are asked at all
+// times, and in a company that never had an email each would look for its keys in vain.
 
 const (
 	overOfAll   = `SELECT id FROM email_messages INDEXED BY email_messages_at_idx WHERE at < ? ORDER BY at, id LIMIT ?`

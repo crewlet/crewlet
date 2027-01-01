@@ -2183,11 +2183,13 @@ renders, calls, copies, runs or links:
   in the schema). Each takes a reference field on one of its kinds, or a stated
   reason it has none; a test holds the two lists to each other both ways, so a
   credential added here fails its build until mapped.
-- **A route or an answer it calls.** `/health`, `/ready`, `/fleet`, `/agents`,
-  `/config`, `/secrets` and the pause tools of `/operator/mcp`: the path, method,
-  status, error envelope, a field it reads (`/ready`'s `reason`; `/health`'s
-  `status`, `posture` and `applied_epoch`; `/fleet`'s nodes and seat leases), the
-  paths a validation error names, or who may call it.
+- **A route or an answer it calls.** Every one that its `internal/engine` asks,
+  such as `/health`, `/ready`, `/fleet`, `/config`, `/secrets`, `/integrations`,
+  `/email/status`, those under `/operate/v1/` and the pause tools of
+  `/operator/mcp`: the path, method, status, error envelope, a field it reads
+  (`/ready`'s `reason`; `/health`'s `status`, `posture` and `applied_epoch`;
+  `/fleet`'s nodes and seat leases), the paths a validation error names, or who
+  may call it.
 - **A table or a function it copies a decision from.** Its
   `internal/render/mirror_test.go` fingerprints engine functions by file and
   name (the executor's launch and the address checks the boot refuses to start

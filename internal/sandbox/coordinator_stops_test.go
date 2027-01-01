@@ -555,6 +555,24 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the engine handing back what the seat put off",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.HandBack(t.Context(), "swe", AnyRunKey) },
 	}},
+	"AwaitRuns": {{
+		// IT ENDS NOTHING: it holds the inbox and lists the seat's runs until the store
+		// answers, then hands mail back, and writes no run's row.
+		name: "the seat's mail waiting until its runs can be read",
+		call: func(t *testing.T, rig *coordRig) {
+			rig.coordinator.AwaitRuns(t.Context(), "swe", coord.ErrUnavailable)
+			rig.fireRetries()
+		},
+	}},
+	"AwaitsRuns": {{
+		name: "whether the seat's mail waits for its runs to be read",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.AwaitsRuns(t.Context(), "swe") },
+	}},
+	"RunsRead": {{
+		// IT ENDS NOTHING: a wait in memory is forgotten.
+		name: "a delivery decided on the seat's runs",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.RunsRead(t.Context(), "swe") },
+	}},
 	"HandBackFrom": {{
 		// IT ENDS NOTHING: it recounts the seat from the store and hands mail back
 		// on its inbox, and writes no run's row.

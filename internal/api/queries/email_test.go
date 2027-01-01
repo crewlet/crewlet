@@ -3,23 +3,30 @@ package queries_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book/booktest"
 	"github.com/crewlet/crewlet/internal/email/mailready"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // emailOf is a node that has the company's email stand so.
@@ -252,4 +259,94 @@ func TestTheStatusOfEmailIsNoAnswerWhereTheFleetIsUnread(t *testing.T) {
 			t.Errorf("without %s email_status answered %+v, want no answer", name, got)
 		}
 	}
+}
+
+// slowEmail is a node that gets no word on email before its time is over: of its emails where rows is set, of
+// what one of them says where file is, and else of how email stands. cut is the error that it makes of its end.
+type slowEmail struct {
+	*booktest.Shelf
+	emailOf
+	rows, file bool
+	cut        func(ctx context.Context) error
+}
+
+func (s slowEmail) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
+	if !s.rows {
+		return s.Shelf.List(ctx, f)
+	}
+	<-ctx.Done()
+	return nil, false, s.cut(ctx)
+}
+
+func (s slowEmail) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
+	if !s.file {
+		return s.Shelf.Body(ctx, id)
+	}
+	<-ctx.Done()
+	return email.Body{}, s.cut(ctx)
+}
+
+func (s slowEmail) EmailState(ctx context.Context) (engine.EmailState, error) {
+	<-ctx.Done()
+	return engine.EmailState{}, s.cut(ctx)
+}
+
+// A QUESTION ABOUT EMAIL THAT TAKES TOO LONG IS ENDED BY ITS NODE, WHICH SAYS WHAT IT WAITED FOR, whatever that came
+// to beneath, be it only why it was ended: whoever asks still listens then. Nobody is told so whose own wait was over
+// first, nor of an email that is known to have gone, nor by a node that no wait mends.
+//
+// Mutation: leave a question without the limit, have it ended for a reason that is no deadline, go by the asker's end
+// as by the node's own, or put down to the time what is an answer, or what asking again won't change.
+func TestANodeGivesUpAQuestionAboutEmailInTime(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		shelf := booktest.NewShelf(t)
+		came := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
+		one := map[string]any{"id": came.ID.String()}
+		late := func(ctx context.Context) error { return fmt.Errorf("read the rows: %w", ctx.Err()) }
+		away := func(ctx context.Context) error { return fmt.Errorf("%w: %w", coord.ErrUnavailable, ctx.Err()) }
+		why := func(ctx context.Context) error { return fmt.Errorf("ask another node: %w", context.Cause(ctx)) }
+		for name, tc := range map[string]struct {
+			what   string
+			params map[string]any
+			node   slowEmail
+			waited string
+			stands error // what is so however late it comes
+		}{
+			"a list":                {"email_messages", nil, slowEmail{rows: true, cut: late}, "the company's emails", nil},
+			"another node's list":   {"email_messages", nil, slowEmail{rows: true, cut: why}, "the company's emails", nil},
+			"an email":              {"email_message", one, slowEmail{rows: true, cut: away}, "this email", nil},
+			"the file of an email":  {"email_message", one, slowEmail{file: true, cut: late}, "this email", nil},
+			"the status":            {"email_status", nil, slowEmail{cut: away}, "the state of the company's email", nil},
+			"one that is gone then": {"email_message", one, slowEmail{file: true, cut: func(context.Context) error { return email.ErrLost }}, "", queries.ErrNotFound},
+			"a node put out of the fleet": {"email_messages", nil, slowEmail{rows: true, cut: func(context.Context) error {
+				return &statelog.Refused{Code: statelog.RefuseEvicted}
+			}}, "", statelog.ErrUnavailable},
+		} {
+			tc.node.Shelf = shelf
+			s := emailSources(tc.node)
+			s.Email, s.Coord, s.NodeStatuses = tc.node, coordmemory.New(), coordmemory.NewFleet()
+			r := registryOver(t, s)
+			began := time.Now()
+			got, err := r.Answer(everyGrant(t), tc.what, tc.params)
+			if took := time.Since(began); took != queries.EmailAnsweredWithin || got != nil {
+				t.Errorf("%s: after %s the node answers %+v, want an end after %s", name, took, got, queries.EmailAnsweredWithin)
+			}
+			if tc.stands != nil {
+				if !errors.Is(err, tc.stands) || errors.As(err, new(*builtin.GaveUp)) {
+					t.Errorf("%s: %v, want %v and no word of the time", name, err, tc.stands)
+				}
+				continue
+			}
+			said, _ := builtin.ConditionSentence(err)
+			if want := "This node waited 8s for " + tc.waited + " and gave up. Try again in a moment."; !errors.Is(err, queries.ErrUnavailable) || said != want {
+				t.Errorf("%s: whoever asked is told %q (%v), want %q", name, said, err, want)
+			}
+			impatient, end := context.WithTimeout(everyGrant(t), time.Second)
+			if _, err = r.Answer(impatient, tc.what, tc.params); err == nil || errors.As(err, new(*builtin.GaveUp)) {
+				t.Errorf("%s: whoever waited one second hears %v, which the node didn't end", name, err)
+			}
+			end()
+		}
+	})
 }

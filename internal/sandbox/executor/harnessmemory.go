@@ -692,9 +692,11 @@ var harnessMemory = map[string]memoryStore{
 			claudeLocalAgentStored + "/*/" + claudeMemoryIndex:   executorkeep.ClaudeMemoryIndex.Name(),
 			claudeSettingsStored: executorkeep.ClaudeSettings.Name(), claudeWorkSettingsStored: executorkeep.ClaudeSettings.Name(),
 			claudeWorkLocalSettingsStored: executorkeep.ClaudeSettings.Name(),
-			claudeServersStored:           executorkeep.ClaudeServers.Name(), claudeWorkServersStored: executorkeep.ClaudeServers.Name()},
+			claudeServersStored:           executorkeep.ClaudeServers.Name(), claudeWorkServersStored: executorkeep.ClaudeServers.Name(),
+			claudeHomeServersStored: executorkeep.ClaudeServers.Name()},
 		Layered: map[string]layeredFile{claudeSettingsStored: claudeSettingsFile, claudeWorkSettingsStored: claudeSettingsFile,
-			claudeWorkLocalSettingsStored: claudeSettingsFile, claudeServersStored: claudeServersFile, claudeWorkServersStored: claudeServersFile},
+			claudeWorkLocalSettingsStored: claudeSettingsFile, claudeServersStored: claudeServersFile, claudeWorkServersStored: claudeServersFile,
+			claudeHomeServersStored: claudeServersFile},
 		Reads:       &claudeMemoryReads,
 		Stated:      claudeStatedMemory,
 		StatedScope: claudeAutoMemoryStored,
@@ -715,9 +717,9 @@ var harnessMemory = map[string]memoryStore{
 			"Code run writes in `~/.claude` is in the seat's later runs too: `CLAUDE.md`, `rules/`, `skills/` (one linked " +
 			"there, by its files), `agents/`, `commands/`, `output-styles/`, `workflows/` and `settings.json`, a setting " +
 			"at a time. So are the MCP servers it adds, the plugins it installs for the user (a new box fetches them " +
-			"again) and, where `~/workspace` is no checkout, the same in `~/workspace/.claude` and its `CLAUDE.md`, " +
-			"`AGENTS.md` and `.mcp.json`. Not a setting that would decide how a run is started: its model, sign-in, " +
-			"permission mode or own tools.",
+			"again), and `CLAUDE.md`, `AGENTS.md` and `.mcp.json` in `~` and in a `~/workspace` that is no checkout, with " +
+			"its `.claude`. Not a setting that would decide how a run is started: its model, sign-in, permission mode or " +
+			"own tools.",
 		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
 			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
 			"policy or the start directory's .claude decides as it would in their own session (read, the " +
@@ -732,9 +734,10 @@ var harnessMemory = map[string]memoryStore{
 			"a subagent with a memory scope, its own directory's MEMORY.md (read; measured, its directory); of " +
 			"the folder, what lies where it looks: CLAUDE.md with the files it imports, rules, skills, subagents, " +
 			"commands, output styles, workflows and settings.json (measured, 2.1.358, a home holding those files alone); " +
-			"of its state, the user's MCP servers and those of the directory it starts in (measured, 2.1.358); and of " +
+			"of its state, the user's MCP servers and those of the directory it starts in (measured, 2.1.358); of " +
 			"that directory, its instructions, its .mcp.json and its .claude, the whole of it as the home's, where a run " +
-			"that starts in a checkout below it has the instructions, the rules and the servers alone (measured, 2.1.358)",
+			"that starts in a checkout below it has the instructions, the rules and the servers alone; and the same four " +
+			"files beside the home's .claude, an AGENTS.md only where neither place has another of them (measured, 2.1.358)",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "the folder: what Claude Code's own cloud runner seeds a session with of a host's ~/.claude, and what " +
 			"it leaves out (measured, testdata/claude/2.1.358/folder/seeded.json). Of the one it reads where a run " +
@@ -1108,15 +1111,17 @@ var harnessMemory = map[string]memoryStore{
 			"working directory's own .qwen/memory, local memory's, whether it is on or off (measured); team memory's " +
 			"MEMORY.md where that is on; its skills listed by name and description; and of ~/.qwen and the directory a " +
 			"run starts in, QWEN.md, AGENTS.md and rules/ whole at the start, but a rule with `paths:` once a file it " +
-			"names is read, agents/ and commands/ by name, and what settings.json has it load (measured, 0.28.4 and 0.35.1)",
+			"names is read, agents/ and commands/ by name, and what settings.json has it load (measured, 0.28.4 and " +
+			"0.35.1); and the home's own QWEN.md and AGENTS.md, unless that directory is a repository's (measured, 0.28.4 " +
+			"and 0.36.0)",
 		// Offered under structured recall alone, once no note is left to rewrite.
 		Tools:    []string{"manage_memory", "search_memory"},
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
 		Told: "What a Qwen Code run writes in `~/.qwen` is in the seat's later runs too: `QWEN.md` and `AGENTS.md`, " +
 			"loaded whole into every run, `rules/*.md`, `skills/<name>/SKILL.md` (`~/.agents/skills` alike), " +
-			"`agents/*.md`, `commands/*.md` and `settings.json`, a setting at a time. So are, where `~/workspace` is no " +
-			"checkout, its `QWEN.md`, `AGENTS.md` and `.mcp.json`, the skills of its `.agents/skills` and the same in its " +
-			"`.qwen`. So is an extension, one from elsewhere installed anew in each new box. Not a setting that would " +
+			"`agents/*.md`, `commands/*.md` and `settings.json`, a setting at a time. So are `QWEN.md` and `AGENTS.md` in " +
+			"`~` and in a `~/workspace` that is no checkout, with its `.mcp.json`, its `.qwen` and the skills of its " +
+			"`.agents/skills`. So is an extension, one from elsewhere installed anew in each new box. Not a setting that would " +
 			"decide how a run is started, its model, sign-in or own tools.",
 		Why: "the folder: every name Qwen Code's program keeps there for itself is left out (read, each path joined to " +
 			"its home in 0.35.1's source and 0.28.4's bundle, and what a home held after runs: " +

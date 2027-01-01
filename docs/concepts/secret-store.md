@@ -174,7 +174,9 @@ The listing does not name them; it **counts** them per key of the fleet's as `en
 - the seats' executor sessions (`executor_values`, each session a turn's row names, counted by the key its object is sealed under);
 - the [harness memory that waits](code-sandbox.md#harness-memory-that-waits-for-a-node) for a node to apply it (`waiting_memory_values`, each job's counted once under every key that seals part of it).
 
-The identity directory's key and the two that agents' emails are sealed and found by are never minted over one that was deleted: they come back with the coordination store they lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)). The push key is minted again, which ends every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) made for the lost one. So is the key that agents' emails are signed with, whose name in the DNS is made of it: the mail domain then needs the new one's entry.
+The two that agents' emails are sealed and found by are made by a node with the company's data, as soon as email is on or its settings list a [system or a site](email.md#a-private-address), and with the first email that is decided about at the latest. Looking at the emails makes none. A company without the keys is told that it has no emails or, where there are some, that a key was deleted.
+
+The identity directory's key and those two are never minted over one that was deleted: they come back with the coordination store they lived in, from the backup that holds it ([Backups § Restoring](../guides/backup.md#restoring)). The push key is minted again, which ends every [device](identity-and-access.md#a-device-outlives-the-session-it-was-added-from) made for the lost one. So is the key that agents' emails are signed with, whose name in the DNS is made of it: the mail domain then needs the new one's entry.
 
 ---
 

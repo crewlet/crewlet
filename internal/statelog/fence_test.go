@@ -533,8 +533,8 @@ func TestOnlyANodeGateGoesPastAFloorAhead(t *testing.T) {
 			_, err = h.write(probeSubject("a"), "op-write", "x")
 			requireReason(t, "the write", err, tc.write)
 			if tc.write == statelog.ReasonFloorUnknown && errors.Is(tc.reads.floorErr, statelog.ErrFloorAhead) &&
-				!strings.Contains(fmt.Sprint(err), "evict <node> -confirm <node>`), then run `crewlet retention reanchor -stream "+probeStream) {
-				t.Errorf("the write is refused %v, want the eviction and the reanchor that end it", err)
+				!strings.Contains(fmt.Sprint(err), "If none comes, ask `crewlet retention reanchor -stream "+probeStream+"` here before you evict any node") {
+				t.Errorf("the write is refused %v, want it to send to the reanchor, which says what ends it", err)
 			}
 		})
 	}

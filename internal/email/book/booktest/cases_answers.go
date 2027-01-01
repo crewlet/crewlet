@@ -589,7 +589,7 @@ func closingLosesNoAnswerUnderWay(w *world) {
 	w.is(in.ID, email.StateAnswered)
 }
 
-// unasked is an email that an agent writes to somebody who did not write first.
+// unasked is an email of an agent's that answers nobody.
 func (w *world) unasked(agent string, to email.Party) email.Draft {
 	n := w.next()
 	return email.Draft{ID: uuid.NewSHA1(uuid.Nil, []byte{1, byte(n), byte(n >> 8)}), Agent: agent, Subject: "Hello", To: to,

@@ -161,6 +161,20 @@ type sherpa struct {
 
 var _ recognizer = (*sherpa)(nil)
 
+// openLibrary maps the library and all that it is linked to into this process.
+func openLibrary(library string) error {
+	_, err := dlopen(library)
+	return err
+}
+
+func dlopen(library string) (uintptr, error) {
+	handle, err := purego.Dlopen(library, purego.RTLD_NOW|purego.RTLD_LOCAL)
+	if err != nil {
+		return 0, fmt.Errorf("loading %s: %w", library, err)
+	}
+	return handle, nil
+}
+
 // loadRecognizer loads the library and the model m keeps in dir.
 func loadRecognizer(library string, m Model, dir string) (recognizer, error) {
 	return loadSherpa(library, m, dir)
@@ -168,9 +182,9 @@ func loadRecognizer(library string, m Model, dir string) (recognizer, error) {
 
 // loadSherpa loads library and the model m keeps in dir.
 func loadSherpa(library string, m Model, dir string) (*sherpa, error) {
-	handle, err := purego.Dlopen(library, purego.RTLD_NOW|purego.RTLD_LOCAL)
+	handle, err := dlopen(library)
 	if err != nil {
-		return nil, fmt.Errorf("loading %s: %w", library, err)
+		return nil, err
 	}
 	api, err := bind(handle)
 	if err != nil {

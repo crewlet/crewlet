@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -30,11 +31,12 @@ func askStore[T any](t testing.TB, what string, ask func(context.Context) (T, er
 
 // pastUnavailable is ask's first answer other than UNAVAILABLE
 // ([coord.ErrUnavailable]), the store's "cannot tell", which says nothing of
-// what was asked. It asks again until ctx ends, with no bound of its own.
+// what was asked. It asks again until ctx ends, with no bound of its own: but
+// not a store that has closed ([queue.ErrNotLive]), which never answers again.
 func pastUnavailable[T any](ctx context.Context, ask func(context.Context) (T, error)) (T, error) {
 	for {
 		got, err := ask(ctx)
-		if !errors.Is(err, coord.ErrUnavailable) {
+		if !errors.Is(err, coord.ErrUnavailable) || errors.Is(err, queue.ErrNotLive) {
 			return got, err
 		}
 		select {
@@ -179,21 +181,26 @@ func TestARigAsksAgainWhatTheStoreCouldNotAnswer(t *testing.T) {
 }
 
 // ONLY "UNAVAILABLE" IS ASKED AGAIN, AND ONLY WHILE THE TEST RUNS: any other
-// error is an answer, returned after one ask, and the test's end returns what
-// the store last said.
+// error is an answer, returned after one ask, a closed store's as well, and the
+// test's end returns what the store last said.
 //
-// Mutation: ask again on any error, and the first half goes red; ignore the
-// context between two asks, and the second never ends.
+// Mutation: ask again on any error, or a store that has closed, and the first
+// half goes red; ignore the context between two asks, and the second never ends.
 func TestOnlyAnUnavailableStoreIsAskedAgain(t *testing.T) {
 	t.Parallel()
-	broken, asks := errors.New("the record does not decode"), 0
-	if _, err := pastUnavailable(t.Context(), func(context.Context) (int, error) {
-		if asks++; asks > 1 {
-			return 0, nil
+	for name, final := range map[string]error{
+		"a failed read":  errors.New("the record does not decode"),
+		"a closed store": fmt.Errorf("%w: %w", coord.ErrUnavailable, queue.ErrNotLive),
+	} {
+		asks := 0
+		if _, err := pastUnavailable(t.Context(), func(context.Context) (int, error) {
+			if asks++; asks > 1 {
+				return 0, nil
+			}
+			return 0, final
+		}); !errors.Is(err, final) || asks != 1 {
+			t.Errorf("%s answered %v after %d asks, want its error after one", name, err, asks)
 		}
-		return 0, broken
-	}); !errors.Is(err, broken) || asks != 1 {
-		t.Errorf("a failed read answered %v after %d asks, want its error after one", err, asks)
 	}
 
 	ctx, end := context.WithCancel(t.Context())

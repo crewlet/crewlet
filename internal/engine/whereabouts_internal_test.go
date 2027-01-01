@@ -24,7 +24,7 @@ import (
 func holdsPresence(t *testing.T, leases coord.Backend, node, process string) {
 	t.Helper()
 	lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(node),
-		coord.AcquireOptions{Owner: process, TTL: time.Hour})
+		coord.AcquireOptions{Owner: process, TTL: standInLease})
 	if err != nil || lease == nil {
 		t.Fatalf("take %s's presence up as %s: %v, %v", node, process, lease, err)
 	}

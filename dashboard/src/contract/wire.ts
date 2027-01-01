@@ -143,9 +143,11 @@ export const RECORDED_EVENT_TYPE = "event_recorded";
  * AND LONGER THAN THE ENGINE'S OWN READS BEHIND AN ANSWER, held there by
  * `internal/api`'s `TestTheDashboardWaitsPastEveryReadAQueryWaitsOn`: the
  * `fleet_broker` query asks a member for the metadata group
- * (`engine.BrokerReadWait`), and `llm_models` asks a harness for its models'
- * names (`engine.HarnessNamesWait`). Each may spend that long, and a screen
- * that gave up first would report a slow answer as a failed one.
+ * (`engine.BrokerReadWait`), `llm_models` asks a harness for its models' names
+ * (`engine.HarnessNamesWait`), and a question about the company's email has
+ * `queries.EmailAnsweredWithin`, past which the node says what it waited for.
+ * Each may spend that long, and a screen that gave up first would report a slow
+ * answer as a failed one.
  */
 export const QUERY_TIMEOUT_MS = 10_000;
 

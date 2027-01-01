@@ -174,7 +174,6 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
       "stream.sync": "When a write has to be on the disk",
       "stream.event_retention_hours": "Events are kept for",
       "stream.debug": "Broker’s debug log",
-      "coordination.type": "Coordination",
       "coordination.lease_ttl_seconds": "How long a lease lasts",
       "stream.cluster.name": "Cluster name",
       "stream.cluster.host": "Cluster listening address",

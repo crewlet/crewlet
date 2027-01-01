@@ -1109,6 +1109,8 @@ type Coordinator struct {
 	// keeps ([Coordinator.HoldForAside]). Under mu.
 	freed     map[string][]freedKey
 	asideFull map[string]bool
+	// unread is each seat whose mail waits for its runs to be read (unread.go). Under mu.
+	unread map[string]*unreadRuns
 
 	// moves counts what this node has done to each seat's runs that a recount
 	// from the store must not be read across (every [Coordinator.adjustLocked]
@@ -1425,6 +1427,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		asideFull:    map[string]bool{},
 		marksFailed:  map[string]int{},
 		marksPutOff:  map[string]time.Time{},
+		unread:       map[string]*unreadRuns{},
 		moves:        map[string]uint64{},
 		attempts:     map[answerKey]map[string]answerBudget{},
 		retries:      map[string]*answerRetry{},
@@ -1548,6 +1551,9 @@ func (c *Coordinator) Stop() {
 	c.dropParksLocked("")
 	for handle := range c.recounts {
 		c.dropRecountLocked(handle)
+	}
+	for handle := range c.unread {
+		c.dropUnreadLocked(handle)
 	}
 	// Kept completions' re-fires too: nothing waits for them
 	// ([Coordinator.keepLocked]) and the next holder owes the announcement.
@@ -7214,6 +7220,8 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.dropParksLocked(handle)
 	// AND A RECOUNT STILL OWED: the successor counts the seat afresh.
 	c.dropRecountLocked(handle)
+	// AND ITS MAIL'S WAIT for its runs to be read: the release hands the mail back.
+	c.dropUnreadLocked(handle)
 	delete(c.runs, handle)
 	// AND THE WRITES OUT ON THE SEAT'S RUNS, same step: a later answer moves
 	// nothing and a recovery here counts each run afresh (countwrite.go).

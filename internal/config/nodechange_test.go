@@ -94,8 +94,7 @@ func TestWhatWasShownSentBackChangesNothing(t *testing.T) {
 	for name, text := range map[string]string{
 		"kept":     nodeText,
 		"repeated": repeatingText,
-		"brokers": withStream("  type: nats\n  url: nats://crewlet:br0ker-passw0rd@b1.example.com:4222\n  replicas: 1\n") +
-			"coordination:\n  type: embedded-kv\n",
+		"brokers":  withStream("  type: nats\n  url: nats://crewlet:br0ker-passw0rd@b1.example.com:4222\n  replicas: 1\n"),
 	} {
 		file := parsedNode(t, text)
 		change, err := file.Change(file.Shown(), nodeEnv(t))
@@ -203,11 +202,11 @@ func TestAChangeThatBringsAVariableIsAPersons(t *testing.T) {
 // else that is wrong; and so is giving a node the data role or taking it, where any other role is only a restart.
 //
 // Mutations: refuse the first alone; judge the values first; judge the roles by their list; keep the lease's rule on a
-// node that is alone.
+// node whose broker is its own, or open it on one whose broker isn't.
 func TestAProcedureIsPointedTo(t *testing.T) {
 	t.Parallel()
-	fleet := withStream("  store_dir: /srv/crewlet/stream\n  cluster:\n    name: crewlet\n    port: 6222\n"+
-		"    peers: [nats://b.example.com:6222, nats://c.example.com:6222]\n") + "coordination:\n  type: embedded-kv\n"
+	fleet := withStream("  store_dir: /srv/crewlet/stream\n  cluster:\n    name: crewlet\n    port: 6222\n" +
+		"    peers: [nats://b.example.com:6222, nats://c.example.com:6222]\n")
 	for name, tc := range map[string]struct {
 		text, patch string
 		want        []string
@@ -218,6 +217,10 @@ func TestAProcedureIsPointedTo(t *testing.T) {
 		"data taken away":     {nodeText, `{"node": {"roles": ["seats"]}}`, []string{"node.roles"}},
 		"data given":          {strings.Replace(nodeText, "ingress, data]", "ingress]", 1), `{"node": {"roles": null}}`, []string{"node.roles"}},
 		"a fleet's lease":     {fleet, `{"coordination": {"lease_ttl_seconds": 60}}`, []string{"coordination.lease_ttl_seconds"}},
+		"a leaf's lease": {withStream("  leaf:\n    urls: [nats-leaf://a.example.com:7422]\n"),
+			`{"coordination": {"lease_ttl_seconds": 60}}`, []string{"coordination.lease_ttl_seconds"}},
+		"a lease on a broker of others": {withStream("  type: nats\n  url: nats://b1.example.com:4222\n"),
+			`{"coordination": {"lease_ttl_seconds": 60}}`, []string{"coordination.lease_ttl_seconds"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

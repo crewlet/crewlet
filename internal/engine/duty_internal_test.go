@@ -29,9 +29,8 @@ func TestANodeWithoutTheWorkersRoleRefusesEveryDuty(t *testing.T) {
 	}
 }
 
-// A WORKER WITH NO COORDINATION STORE IS THE SINGLE-NODE CASE: nil, since a
-// wrapper that always said yes would report a lone node as a fleet member.
-func TestALoneWorkerNodeGetsNoDutyFunctionAtAll(t *testing.T) {
+// A WORKER WITH NO COORDINATION STORE HAS NO CLAIM TO MAKE: nil, which every caller reads as always held.
+func TestAWorkerWithNoCoordinationStoreGetsNoDutyFunction(t *testing.T) {
 	t.Parallel()
 	e := &Engine{profile: placement.NodeProfile{
 		ID: "n1", Roles: placement.Roles(placement.RoleWorkers),
@@ -50,7 +49,7 @@ func TestAnUnconfiguredNodeRunsWorkerDuties(t *testing.T) {
 		t.Fatal("a node that declared no roles does not run worker duties")
 	}
 	if duty := e.workerDuty("maintenance", time.Minute); duty != nil {
-		t.Fatal("the single-node case should have no claim function")
+		t.Fatal("a node with no coordination store got a claim function")
 	}
 }
 

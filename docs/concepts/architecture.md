@@ -145,12 +145,12 @@ steps exist because of what happens if they swap.
 4. The **epoch**, built from the revision this node boots on (the last one its engine applied, or an offline change not yet published; [Control plane](control-plane.md#a-nodes-own-store-keeps-three-facts-apart)), organization included, and published. Every reader from here on is a single atomic load. A node that boots on no revision starts unconfigured: the engine never boots on a Tier B file, so a `-company` bootstrap or an `-import-company` file comes in by its import once the node is up. The reconciler then converges the node on the revision the fleet's pointer names.
 5. The **node**: its seats, duties and inbound edge.
 
-**Two slots and a file.** The stream and coordination are the two *chosen*
-backends, validated together: a multi-node fleet cannot coordinate locally, and
-a two-member fleet has no quorum. The store is this node's own file, opened with
-them because everything writing to it is driven by them; a node holding one
-without the others could hear work it may not do, hold seats it cannot serve, or
-run turns it cannot record.
+**One broker and a file.** The stream and coordination are on one broker, the
+only backend that is *chosen*, and a two-member fleet is refused, having no
+quorum. The store is this node's own file, opened with them because everything
+writing to it is driven by them; a node holding one without the others could
+hear work it may not do, hold seats it cannot serve, or run turns it cannot
+record.
 
 **Coordination lives on the stream's broker**, never a second estate and never
 the store file; see [Coordination](coordination.md) for the line between the
@@ -163,11 +163,8 @@ own on every topology, so no bulk the node sends queues a renewal where the path
 shares fairly between connections. The
 connections can fail independently, so each is watched: the NATS client closing
 one for good stops the node, and a node holds leases only while its data path
-answers. Only
-the *lease* half follows `coordination.type`: on a single node it falls back to
-an in-process store, while the shared buckets (activation pointer, ledgers,
-counters, the company's secrets) are opened on every topology, because a lone
-node still reads back what it wrote.
+answers. Every topology opens the same buckets, the leases' among them: [a single
+node is a fleet of one](coordination.md#one-node-has-the-same-store).
 
 **The routes `ingress` terminates.**
 
@@ -673,9 +670,9 @@ generation record it appends to the adopted log — the usage days keep none.
 
 | Bucket | What it holds |
 |---|---|
-| **`crewlet_leases`** | `node:` · `seat:` ownership, and nothing else. The bucket's age **is** the lease TTL |
+| **`crewlet_leases`** | `node:` · `seat:` ownership, and nothing else. The bucket's age **is** the lease TTL, or longer where [a single node's was shortened](coordination.md#the-lease-ttl-bounds-seats-and-presence-only) |
 | **`crewlet_duties`** | `worker:` ownership, and every other lease, Worklet's `move:` · `merge:` claims among them. Each record is judged by its own deadline; the bucket's age only has to outlive the longest duty |
-| **`crewlet_epochs`** | The fencing counter. A lost record does not reset it, though the next number can be below the last [where the clock reads earlier than that](coordination.md#the-leases-follow-coordinationtype-the-shared-state-does-not). A single node's in-process leases mint from it too, since their tokens are written into records that outlive the process. No age at all (see below) |
+| **`crewlet_epochs`** | The fencing counter. A lost record does not reset it, though the next number can be below the last [where the clock reads earlier than that](coordination.md#one-node-has-the-same-store). Its tokens are written into records that outlive the process, so no age at all (see below) |
 | **`crewlet_config`** | The activation pointer — its own revision **is** the epoch — and the sealed company document it names, `body.<sha256>` |
 | **`crewlet_status`** | One key per node: the epoch and revision it last attempted, how that went (`error` or `degraded` is a refusal), and the revision it serves. A refused re-activation of the revision a node already runs names one revision in both, so a refusal is read from the status, never from the two differing |
 | `crewlet_node_status` | A node's [status record](coordination.md#its-status-record) as rows, each its own key of at most 16 KiB: `node_status.<node>` (its runners, what it runs on, the runs of its seats waiting for an operator, the waiting harness memory it can open, which of the fleet's keys it has and its backup schedule), one `mcp_status.<node>.<server>` per MCP server, one `model_status.<node>.<entry>` per model entry, `machine_status.<node>`, `box_pods_status.<node>` (on the node that counts the boxes on Kubernetes), `error_status.<node>`, `alarm_status.<node>`, `mail_status.<node>`, `files_status.<node>`, `clock_status.<node>` and `ending_status.<node>` (the runs it can't close); beside its presence rather than on it, each row counted only at the epoch of the node's own row and its presence. The bucket's age, the same minute as `crewlet_status`, removes a dead node's |
@@ -777,7 +774,7 @@ for the same subsystem.
 ## 6. One node, or a fleet
 
 One node is the degenerate case, not a lesser path: it runs the API, every seat
-and every duty, with an embedded stream and local coordination. The code path
+and every duty, over an embedded stream and its own coordination KV. The code path
 does not change when a second node appears; ownership starts being contested,
 and a lease already settles that.
 

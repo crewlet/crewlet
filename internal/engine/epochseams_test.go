@@ -106,7 +106,7 @@ var classified = map[string]struct {
 	"worklet.WriterDeps.Publisher": {seamNone, "the tracker log's write authority"},
 	"worklet.WriterDeps.DB":        {seamNone, "the replicated rows a write decides from"},
 	"worklet.WriterDeps.Claims":    {seamNone, "the fleet's leases, for the key counters"},
-	"worklet.WriterDeps.NodeID":    {seamNone, "the deciding node"},
+	"worklet.WriterDeps.Process":   {seamNone, "the process that takes the claims"},
 	"worklet.WriterDeps.World": {seamValue, "a people field resolved to a handle, and a " +
 		"project's default assignee checked, against the epoch's roster"},
 	"worklet.WriterDeps.Actor":     {seamNone, "who writes, which the asker's credential states"},
@@ -389,6 +389,8 @@ var classified = map[string]struct {
 	"emaildomain.Options.Reader":    {seamNone, "the email log's read authority"},
 	"emaildomain.Options.Keys": {seamNone, "the two keys of the company's emails, from its secrets, " +
 		"which never change while it runs"},
+	"emaildomain.Options.MakeKeys": {seamNone, "the same two keys, made where the company has none"},
+	"emaildomain.Options.Clock":    {seamNone, "the email log's own clock"},
 	"emaildomain.Options.Limits": {seamValue, "the budgets, the domain, the time zone and the agents' " +
 		"handles of the epoch: an email that a stale one lets in or out is one that, decided a " +
 		"moment before the revision, would have been too"},

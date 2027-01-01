@@ -51,9 +51,6 @@ stream:
 
 store:
   path: "/var/lib/crewlet/company.db"    # ONE file, this process only
-
-coordination:
-  type: local                 # one node holding its own seat leases
 ```
 
 ```bash
@@ -660,10 +657,6 @@ stream:
   replicas: 3                          # a publish is committed by a quorum
                                        #   before Publish returns
 
-coordination:
-  type: embedded-kv                    # the leases live on the stream's own
-                                       #   broker; nothing else to set
-
 secrets:                               # the SAME keys on every member: each
   active_key_id: "2026-01"             #   one verifies what the others sign,
   keys:                                #   and the broker admits only a peer
@@ -700,7 +693,7 @@ stream:
 
 **It is the resolved id, so the environment is enough.** The precedence is `node.id` in the file, then `CREWLET_NODE_ID`, then the default, so an orchestrator injecting a pod name needs no `node:` block. `node.id: "${CREWLET_NODE_ID}"` (or `"${HOSTNAME}"`, where the host name is stable: a StatefulSet pod's, never a Deployment's, whose every restart is a new name, a new peer and one more of the per-node records the coordination store keeps without an age) means the same: Tier A expands `${VAR}` before it decodes. A reference expands anywhere in a text field, but must be the whole value of a number or boolean (a port, `stream.replicas`) (see [Environment Variable References](../getting-started/configuration.md#environment-variable-references)).
 
-**One node or three, never two.** Two embedded-KV members have no quorum without each other, so the fleet stops when either restarts, and a rolling upgrade restarts them one at a time. Tier A refuses a two-member config by name, counting this node and the **other** members `stream.cluster.peers` names: an entry recognisably this node's own route, or a repeat, is left out with a warning; an alias of this host it cannot recognise counts as a member. See [Running a Fleet](fleet.md#what-a-fleet-needs).
+**One node or three, never two.** Two embedded members have no quorum without each other, so the fleet stops when either restarts, and a rolling upgrade restarts them one at a time. Tier A refuses a two-member config by name, counting this node and the **other** members `stream.cluster.peers` names: an entry recognisably this node's own route, or a repeat, is left out with a warning; an alias of this host it cannot recognise counts as a member. See [Running a Fleet](fleet.md#what-a-fleet-needs).
 
 **A fresh cluster takes seconds to form, and the engine waits rather than hanging.** A member accepts connections once listening, but the metadata group takes seconds to elect a leader (about eight on a quiet three-member cluster), and until then creating a replicated stream *blocks* instead of failing. Four waits at boot, in order, fail for different reasons:
 
@@ -982,9 +975,6 @@ stream:
     ca: /etc/crewlet/ca.pem                  # the private CA to trust
     cert: /etc/crewlet/client.pem            # this engine's own certificate
     key: /etc/crewlet/client.key
-
-coordination:
-  type: embedded-kv
 
 secrets:                                     # required on every node, and the
   active_key_id: "2026-01"                   #   same keys on each of them
@@ -1268,7 +1258,7 @@ What to point where:
 
 Run ingress as its own node to keep the webhook receiver up across engine restarts, or to put the two on separate hosts.
 
-**Two processes need a stream they can both reach.** A solo embedded stream binds no socket, so each process would have its own. Use either shape from [the section above](#the-stream-beyond-one-host): a *clustered* embedded stream (`stream.cluster`), or an external NATS server (`stream.type: nats` plus `stream.url`). They also need shared coordination: Tier A refuses `coordination.type: local` alongside either, by name, rather than let two nodes each claim every seat.
+**Two processes need a stream they can both reach.** A solo embedded stream binds no socket, so each process would have its own. Use either shape from [the section above](#the-stream-beyond-one-host): a *clustered* embedded stream (`stream.cluster`), or an external NATS server (`stream.type: nats` plus `stream.url`).
 
 Both nodes can read the same Tier A file. Against an external NATS server only two things are per-node:
 
@@ -1338,6 +1328,13 @@ config write answer with the entry's `run_in` path, and `crewlet llm doctor` rep
 it under `executor` as a problem. Run the engine as a non-root user (the container
 image already does). An OpenCode entry is not
 affected.
+
+### The engine's walled processes
+
+To [open emails](../concepts/email.md#what-opens-an-email), to run a module's program and to [hear dictation](dictation.md#how-it-works) the engine starts itself once more. On Linux such a process gives up files, connections, starting programs and any right of root's before it takes anything in. What is around the engine has to let it:
+
+- **A filter of system calls has to allow the calls that put the walls up**: `seccomp`, `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self`, and `capset` where the engine has a right of root's. In a systemd unit, `SystemCallFilter=@system-service` holds them all from systemd 257 on. From 254 add `@sandbox`, and before that the first four by name.
+- **Where root runs the engine, what such a process reads has to be root's own or open to everybody**, since it has none of root's rights: the engine's binary (`chmod a+x`), and a dictation recognizer that [you prepared](dictation.md#where-the-recognizer-comes-from).
 
 ### Where a box writes
 
@@ -1998,20 +1995,9 @@ throughput lever: `max_concurrent` is per process, so N nodes is
 N × that ceiling.
 
 **[Running a Fleet](fleet.md)** is the guide: node roles, seat placement,
-draining, and rolling upgrades. The two things that bite hardest:
+draining, and rolling upgrades. The thing that bites hardest:
 
-> **A fleet needs shared coordination.**
->
-> Seat leases live in the coordination slot. `coordination.type: local` is a
-> per-process store, so every node would believe it owns the whole company;
-> a Tier A file that pairs it with a clustered or external stream
-> is refused at load on `coordination.type`. A fleet needs
-> `coordination.type: embedded-kv`; see [Running a Fleet](fleet.md). The slot
-> governs the *leases* only: the fleet's shared records, and the fencing counter
-> the leases mint epochs from (written into those records), are on the KV
-> regardless, on the stream's own broker, because they must survive a restart as much as a peer.
->
-> **And, when the nodes *are* the broker, a quorum to keep it on.**
+> **When the nodes *are* the broker, they need a quorum to keep it on.**
 >
 > One node or three, never two: two embedded members have no quorum without
 > each other, so the fleet stops serving the moment either restarts, and Tier
@@ -2657,7 +2643,7 @@ Linux lets only root open a port below 1024, and other mail servers come to 25 a
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 ```
 
-The processes that [open emails](../concepts/email.md#what-opens-an-email) and run modules give that right up before they read a word. A unit that filters system calls (`SystemCallFilter`) has to allow `capset` for it. Where root runs the engine, they give up every right of root's, so the binary has to be root's own or executable for everybody (`chmod a+x`).
+[The engine's walled processes](#the-engines-walled-processes) give that right up before they take anything in.
 
 **In the firewall**, with the port it leads to in the node's file, `mail.port: 2525`:
 

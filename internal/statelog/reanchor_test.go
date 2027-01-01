@@ -862,6 +862,8 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 		// skip is how many generations past the next one the plan opens:
 		// the ones an evicted node abandoned.
 		skip uint32
+		// forced is whether it takes the force flag: a log built again that has lost its first records.
+		forced bool
 	}{
 		"a recreated stream still holding its first records": {
 			in: func() statelog.ReanchorInputs {
@@ -877,7 +879,7 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 				in.FirstSeq, in.LastSeq = 42, 60
 				return in
 			}(),
-			want: statelog.ReanchorRecreated, cursor: 41,
+			want: statelog.ReanchorRecreated, cursor: 41, forced: true,
 		},
 		"a recreated stream nobody has written": {
 			in: reanchorInputs(), want: statelog.ReanchorRecreated, cursor: 0,
@@ -889,7 +891,7 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 				in.FirstSeq, in.LastSeq = 5, 9
 				return in
 			}(),
-			want: statelog.ReanchorRecreated, cursor: 4,
+			want: statelog.ReanchorRecreated, cursor: 4, forced: true,
 		},
 		"a restored copy ending below the checkpoint": {
 			in: restored(), want: statelog.ReanchorRestored, cursor: 7_000,
@@ -964,7 +966,7 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 				in.FirstSeq, in.LastSeq, in.Diverged = 42, 60, true
 				return in
 			}(),
-			want: statelog.ReanchorRecreated, cursor: 41,
+			want: statelog.ReanchorRecreated, cursor: 41, forced: true,
 		},
 		"the same stream continuing in a generation only an evicted node held": {
 			in: func() statelog.ReanchorInputs {
@@ -990,7 +992,7 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 				in.Abandoned = in.Generation + 1
 				return in
 			}(),
-			want: statelog.ReanchorRecreated, cursor: 41, skip: 1,
+			want: statelog.ReanchorRecreated, cursor: 41, skip: 1, forced: true,
 		},
 		"an evicted node at this node's own generation abandoned nothing": {
 			in: func() statelog.ReanchorInputs {
@@ -1014,6 +1016,13 @@ func TestAReanchorNamesTheCaseItAnswers(t *testing.T) {
 					}
 				}
 				return
+			}
+			if guard := confirmed(); tc.forced {
+				if !errors.Is(permitErr, statelog.ErrReanchorRefused) {
+					t.Errorf("without the force flag it's answered %v, want it refused", permitErr)
+				}
+				guard.Force = true
+				plan, permitErr = statelog.PermitReanchor(tc.in, guard)
 			}
 			if err != nil || permitErr != nil {
 				t.Fatalf("Case = %v, PermitReanchor = %v, want %s", err, permitErr, tc.want)
@@ -1515,9 +1524,9 @@ func TestAReanchorMovesOnlyTheDomainItNamed(t *testing.T) {
 		statelog.Position{Stream: probeStream, Generation: 1, Seq: 9_000}, keyedCreated)
 	seedCursor(t, f.estate, secondProbeStream, secondAt, secondCreated)
 
-	in := reanchorInputs()
-	in.FirstSeq = 42
-	plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed())
+	in, guard := reanchorInputs(), confirmed()
+	in.FirstSeq, guard.Force = 42, true // a log built again without its beginning is gone on with by the flag alone
+	plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
 	gen := plan.Generation
 	if err != nil {
 		t.Fatalf("Reanchor: %v", err)
@@ -2473,14 +2482,14 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 			}
 		}
 	}
-	adopt := []string{"adopts a snapshot", "evicts that peer", "re-anchors this stream"}
+	adopt := []string{"adopts a snapshot", "If none comes, ask `crewlet retention reanchor -stream " + probeStream + "` here before you evict any node"}
 	nothingToAdopt := []string{"only nodes the fleet has evicted", "re-anchors this stream"}
 	nobody := func(string) bool { return false }
 
 	t.Run("a live peer's record is adopted from", func(t *testing.T) {
 		t.Parallel()
 		h := passedBy(t, "node-peer", nobody)
-		says(t, h.runner.StreamIdentity(), append(adopt, "node-peer"), []string{"re-runs"})
+		says(t, h.runner.StreamIdentity(), append(adopt, "node-peer"), []string{"re-runs", "retention evict"})
 	})
 
 	t.Run("an evicted node's record is re-anchored past", func(t *testing.T) {
@@ -2948,19 +2957,22 @@ func TestAReanchorAsksWhoReadsItsRecord(t *testing.T) {
 
 // A LOG THAT LOST ITS FIRST RECORDS holds this node back until its operator says that no other
 // node is left: an eviction of this one can be among them, or stand on it by a writer nobody can
-// place, who may go on writing beside it.
+// place, who may go on writing beside it. ALSO WHERE A TRIM TOOK THEM ONLY SINCE the permission read where the log begins.
 //
-// Mutations: re-anchor past an eviction there unasked; ask only where the log still holds one.
+// Mutations: re-anchor past an eviction there unasked; ask only where the log still holds one; leave it to the permission alone.
 func TestAReanchorPastAnEvictionNobodyCanPlaceIsAskedFor(t *testing.T) {
 	t.Parallel()
+	holds := []string{"holds an eviction of this node, and lost its first records", "`crewlet retention readmit node-a -confirm node-a`"}
 	for name, tc := range map[string]struct {
-		node string
-		says []string
+		node  string
+		since bool // trimmed once the permission had read where the log begins
+		says  []string
 	}{
-		"it holds one": {"node-a", []string{"holds an eviction of this node, and lost its first records",
-			"`crewlet retention readmit node-a -confirm node-a`"}},
-		"it can have lost one": {"node-y", []string{"lost its first records, which this node's rows never had",
-			"let this one take its snapshot"}},
+		"it holds one": {"node-a", false, holds},
+		"it can have lost one": {"node-y", false, []string{"lost its first records, which this node's rows never had",
+			"To take its snapshot then, stop this node, " + statelog.MoveAside, "what only this node's rows hold of any of them"}},
+		"it holds one, and was trimmed since":         {"node-a", true, holds},
+		"it can have lost one, and was trimmed since": {"node-y", true, []string{"an eviction of this node can be among them"}},
 	} {
 		for _, force := range []bool{false, true} {
 			f := newReanchorFixture(t)
@@ -2971,6 +2983,10 @@ func TestAReanchorPastAnEvictionNobodyCanPlaceIsAskedFor(t *testing.T) {
 			before := f.log.records()
 			in := reanchorInputs()
 			in.Position, in.Highest, in.Trimmed, in.FirstSeq, in.LastSeq = 4, 4, true, 2, 2
+			in.Node, in.Unplaced = "node-a", []string{"node-x", tc.node}
+			if tc.since {
+				in.Trimmed, in.FirstSeq, in.Unplaced = false, 1, nil
+			}
 			deps := f.deps(evictingProbe{})
 			deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
 			guard := confirmed()
@@ -2991,6 +3007,28 @@ func TestAReanchorPastAnEvictionNobodyCanPlaceIsAskedFor(t *testing.T) {
 			if after := f.log.records(); after != before {
 				t.Errorf("%s: a refused reanchor left %d records on a log of %d", name, after, before)
 			}
+		}
+	}
+}
+
+// AN EMPTY DATABASE KNOWS AS WELL WHOSE EVICTION NOBODY CAN PLACE on a log without its first records: who gives the force flag there is
+// told it before, or never ([ReanchorInputs.Unplaced]).
+//
+// Mutation: say it only to rows of another log.
+func TestAnEmptyDatabaseIsToldOfAnEvictionNobodyCanPlace(t *testing.T) {
+	t.Parallel()
+	f := newReanchorFixture(t)
+	f.log.put(probePrefix+".eviction.node-x", "gone", []byte(`{"gen":0,"writer":"node-b","evicts":true}`))
+	f.log.put(probePrefix+".eviction.node-a", "evict-it", []byte(`{"gen":0,"writer":"node-b","evicts":true}`))
+	for _, trimmed := range []bool{false, true} {
+		var want []string
+		if trimmed {
+			f.log.forget(1)
+			want = []string{"node-a"}
+		}
+		got, err := standingsOn(t, evictingProbe{}, f.log, f.estate.Reader()).Rebuilt(t.Context(), "node-a")
+		if err != nil || !slices.Equal(got.Unplaced, want) {
+			t.Errorf("trimmed %v: the evictions nobody can place are of %q (%v), want %q", trimmed, got.Unplaced, err, want)
 		}
 	}
 }
@@ -3844,12 +3882,12 @@ func TestAReanchorFinishesAfterItsCallerHasGone(t *testing.T) {
 	f := newReanchorFixture(t)
 	seedCursor(t, f.estate, probeStream,
 		statelog.Position{Stream: probeStream, Generation: 1, Seq: 9_000}, keyedCreated)
-	in := reanchorInputs()
-	in.FirstSeq = 42
+	in, guard := reanchorInputs(), confirmed()
+	in.FirstSeq, guard.Force = 42, true
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	f.log.landed = cancel
-	plan, err := statelog.Reanchor(ctx, f.deps(probeDomain{}), in, confirmed())
+	plan, err := statelog.Reanchor(ctx, f.deps(probeDomain{}), in, guard)
 	if err != nil {
 		t.Fatalf("a reanchor whose caller gave up after the append = %v, want it "+
 			"finished", err)

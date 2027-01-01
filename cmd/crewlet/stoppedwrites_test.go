@@ -23,7 +23,6 @@ func TestStoppedWritesAreSaidWithTheLeasesThemselvesStopped(t *testing.T) {
 	t.Parallel()
 	const kind = string(statelog.KindStreamWritesStopped)
 	n := bootUnconfiguredWith(t, "a-test-token-long-enough-for-tier-a", func(b *config.Bootstrap) {
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 	})
 	if err := n.e.Start(t.Context()); err != nil {
 		t.Fatalf("start the node: %v", err)

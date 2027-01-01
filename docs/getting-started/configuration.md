@@ -3,7 +3,7 @@
 
 Crewlet companies are defined across **two tiers** (design: [Configuration concept page](../concepts/configuration.md)).
 
-- **Tier A** (`crewlet.yaml`, restart-only): this node's identity and roles, the store's files, the stream and coordination slots, API host/port/auth, the secret keyring, logging (level, shape, optional rotating log file), and on a node that serves git its repository cache and git processes.
+- **Tier A** (`crewlet.yaml`, restart-only): this node's identity and roles, the store's files, the stream, how long a lease stands, API host/port/auth, the secret keyring, logging (level, shape, optional rotating log file), and on a node that serves git its repository cache and git processes.
 - **Tier B** (`company.yaml` imported into the store, live-editable): everything else: identity, providers, integrations, MCP servers, roles, units, turn engine, budgets, scheduling.
 
 This page documents **Tier B**. For Tier A see [Configuration concept page §"Tier A example"](../concepts/configuration.md#tier-a-example-crewletyaml).
@@ -366,8 +366,8 @@ example, what each setting is for, and what turning email on asks for;
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
 | `systems` | none | The programs whose emails start a job, such as whoever sends the bills: at most 100, each with the four fields [below](#a-system-that-sends-email). |
 | `signups` | none | The sites that agents may sign up at by themselves, each by the domain its emails come from, such as `tool.example.com` ([Systems and sign-ups](../concepts/email.md#systems-and-sign-ups)). At most 100, each held to the rules of a system's `from`. |
-| `checks.model` | none | The model that reads every email that an agent is to read or has written: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
-| `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
+| `checks.model` | none | The model that reads every email that an agent is to read or has written: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). It alone reads what leaves, so name the more careful of your two models here. |
+| `checks.second_model` | none | The model that has to agree before an email that comes in is refused, held to the same rule. It is asked only where the first objects. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
 | `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Outsiders may have [three quarters of it](../concepts/email.md#who-goes-first), and writers no agent has answered yet half. |
 | `checks.never_send` | none | What no email to somebody outside may say, in the company's words: at most 4000 characters, and never a credential. |
 | `budget` | 200 received and 1000 sent a day | How many emails the whole company may receive and send. |
@@ -780,8 +780,7 @@ stream:
                                     #   even with no peers, so it must persist
                                     #   (`store_dir`, as above: the leaves that
                                     #   join it keep nothing, so it keeps
-                                    #   everything they do) and needs
-                                    #   `coordination.type: embedded-kv`
+                                    #   everything they do)
   #   host: 10.0.0.11               #   the interface the listener binds. It
                                     #   admits only a leaf whose link presents
                                     #   a key derived from `secrets.keys` (no
@@ -1420,18 +1419,16 @@ store:
                                     #   is refused before git runs; a proxy
                                     #   HTTPS_PROXY names is dialed either way
 
-coordination:
-  type: local                       # one node holding its own seat leases;
-                                    #   a fleet needs `embedded-kv`. There is no
-                                    #   address to give it: the coordination KV
-                                    #   lives on the stream's OWN broker. On the
-                                    #   embedded one it holds a second
-                                    #   connection, and holds ride a lease
-                                    #   connection of their own; each is
-                                    #   watched: any closing for good stops the
-                                    #   node, so it never holds live leases
-                                    #   while the one carrying its inbox is gone
-  # lease_ttl_seconds: 45           # 0 takes the seat layer's own measured
+# coordination:                     # the KV with the leases and what the nodes
+                                    #   share. It has no address: it lives on
+                                    #   the stream's OWN broker. On the embedded
+                                    #   one it holds a second connection, and
+                                    #   holds ride a lease connection of their
+                                    #   own; each is watched: any closing for
+                                    #   good stops the node, so it never holds
+                                    #   live leases while the one carrying its
+                                    #   inbox is gone
+#   lease_ttl_seconds: 45           # 0 takes the seat layer's own measured
                                     #   default of 45s — three heartbeat
                                     #   intervals, so two consecutive missed
                                     #   renewals still leave a full interval to
@@ -1446,6 +1443,8 @@ coordination:
                                     #   sizes its lease from its own tick and
                                     #   a tracker move or merge from its own
                                     #   work.
+                                    #   A node whose broker is its own takes a
+                                    #   new value at its next start. ON A FLEET
                                     #   IT IS THE BUCKET'S TTL, set by whichever
                                     #   node created the lease bucket first and
                                     #   ADOPTED by every node after it — a peer
@@ -2561,7 +2560,7 @@ String values support `${ENV_VAR}` syntax, keeping secrets out of config files. 
 
 - **Tier B (the company)** keeps every reference verbatim (in the store, a backup, `GET /config`) and resolves it where the provider, transport or integration using it is constructed: from the [secret store](../concepts/secret-store.md) first (an encrypted table the provisioning CLIs can write into directly; inert until you store something), then the environment. It validates what is **written**, not what a reference resolves to, so a field with a closed set or pattern (an enum, a seat handle, a unit id) takes a reference only where its own entry says so.
 - **Tier A (`crewlet.yaml`)** resolves from the **environment only** (it holds the keys to the secret store, so it can never read from it), at startup, **before** the file is decoded. The result depends on the field:
-  - **Text field**: the reference is substituted whole or embedded (`edge-${ZONE}`) and the result is that text exactly, so it works in any text field, one with a pattern or closed set included (`node.id: "${HOSTNAME}"`, `logging.level: "${LOG_LEVEL}"`), which is then judged on the resolved value. A reference nothing answers leaves the text empty, which reads as unset: the default where there is one (`stream.type` and `coordination.type` fall back to `embedded` and `local`), a refusal where a value is required. The exception is `logging.file.path`, where empty means "write no file", so an unanswered path variable stops the boot instead of silently running with no durable log.
+  - **Text field**: the reference is substituted whole or embedded (`edge-${ZONE}`) and the result is that text exactly, so it works in any text field, one with a pattern or closed set included (`node.id: "${HOSTNAME}"`, `logging.level: "${LOG_LEVEL}"`), which is then judged on the resolved value. A reference nothing answers leaves the text empty, which reads as unset: the default where there is one (`stream.type` falls back to `embedded`), a refusal where a value is required. The exception is `logging.file.path`, where empty means "write no file", so an unanswered path variable stops the boot instead of silently running with no durable log.
   - **Number or boolean field** (a port, replica count, anything `*_seconds`, `*_bytes` or `*_hours`, a count, a switch): the reference must be the **whole** value, read exactly as the same characters written there, trimmed of surrounding space as every Tier A string is. `api.port: "${API_PORT}"` with `API_PORT=8080` is `api.port: 8080` (also when `API_PORT` is read from a file ending in a newline), and `stream.debug: "${DEBUG}"` with `DEBUG=true` is `stream.debug: true` (a switch also takes `yes`, `no`, `on` and `off`). Two shapes are refused by name: a reference with other text around it (`"80${N}"`), and one resolving to nothing, since a number silently falling back to its default would run with a value nobody chose. `crewlet schema bootstrap` encodes exactly that.
 
 **A number is the number it spells, in both tiers, however it arrives.** A fraction in a field that counts whole units (a port, a replica count, a round cap) is refused naming the field rather than truncated (`api.port: 8080.9`), and so is a number that is not finite: YAML's `.nan` and `.inf`, written out or resolved from a Tier A reference.

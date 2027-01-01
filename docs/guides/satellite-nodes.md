@@ -110,10 +110,6 @@ stream:
       - "nats-leaf://node-a.internal:7422"
       - "nats-leaf://node-b.internal:7422"
 
-coordination:
-  type: embedded-kv               # the fleet's replicated KV, reached over
-                                  #   the same link
-
 secrets:                          # REQUIRED on every node, this one too
   active_key_id: k1
   keys:

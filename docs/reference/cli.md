@@ -110,7 +110,7 @@ subcommand below is served by it.
 | `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run or was stopped; see [When the engine fails](#when-the-engine-fails) |
 | `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
-| `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
+| `crewlet speech-worker` | Not for people: the dictation recognizer, which the engine starts from its own binary ([Voice Dictation](../guides/dictation.md#how-it-works)). It is handed nothing secret and, on Linux, gives up files, sockets, starting programs and any right of root's before it takes in a sound |
 | `crewlet module-worker` | Not for people: the process the engine starts from its own binary to run one module's program in, compiled from WebAssembly. It is handed nothing secret and, on Linux, gives up files, sockets, starting programs and any right of root's before it runs any of a module's code |
 | `crewlet email-worker` | Not for people: the process the engine starts from its own binary to take emails in, to open one, or to take one to another mail server ([Agents' Email](../concepts/email.md#what-opens-an-email)). It is handed nothing secret, and starts on Linux alone, where it gives up files, new connections, starting programs and any right of root's before it reads a word |
 | `crewlet version` | Show the installed version (`--version` and `-v` too) |
@@ -138,6 +138,13 @@ subcommand below is served by it.
 > `401`, and a `403 unauthorized` naming the rule that refused, concern the
 > token, not the request, and say why the node didn't
 > take it, or what it lacks and what to use instead.
+
+> **A command that gets no answer says how far it came.** Where nothing took
+> its request, it couldn't reach the node: start that one, or name another with
+> `-api`. A node that took the request and didn't answer in time, ten seconds for
+> most commands, runs and is busy: give it a moment before you ask again. A
+> change that it was asked for may be made all the same: where asking again would
+> make it twice, the command says what to do.
 
 ### Where a command reads the company's values
 
@@ -619,6 +626,7 @@ show`, `GET /config` and the dashboard's Copy as YAML mask every inline credenti
 
 Through a node the write is a [compare-and-set](api-endpoints.md#concurrent-writes) on the revision the fleet's pointer names (every node answers it alike, one that refused the fleet's revision included), so it loses only to a write landing between the node's pointer read and its own.
 - Coordination store unreadable before anything is stored: `503 unavailable`, nothing stored; run again.
+- The node takes the import and doesn't answer to the end, as a busy one: it may have stored and activated the document all the same. See `GET /config` for whether it did before running the import again.
 - Store stops answering after the revision is stored, during activation: the import names the stored revision and says the outcome is unknown. See `GET /config` for whether it is live, and the node's `revert` route to make it live if not; running the import again makes another revision, over this one if it landed.
 - Another write activated first: the import says so and names the winner. If the node kept the document as an inactive revision it names that too, with the routes to compare and activate it (`GET /config/revisions/<UUID>/diff`, `POST /config/revisions/<UUID>/revert`), because `crewlet config diff` and `crewlet config activate` open the store the running engine holds. It names the node that stored the revision, whose history alone holds it: where `-api` is shared by several nodes (a load balancer, a Service), send diff and revert to that node's own address, or get `404`.
 
@@ -830,8 +838,9 @@ conflict, since it holds the address and the seat. `token` and
 `reset-password` are the exceptions because their routes read no key: a mint
 or an issue answered `unknown`, with an unreadable outcome, or with none,
 names the op id the node answered for the trail and is run again as a new
-one. A token that may have landed is one nobody holds and expires; a reset
-link issued again revokes the one before.
+one, and so is one the node never answered. A token that may have landed is
+one nobody holds and expires: where `iam credentials` lists two new ones then,
+revoke the older one. A reset link issued again revokes the one before.
 
 **An edit refused partway says what landed.** `bind`, `suspend` and the rest
 are one `PATCH`, which moves the login and the seat in one record before the
@@ -1189,7 +1198,7 @@ A Tier A document's prose summary names what it resolved to, and a checks
 file's names its checks:
 
 ```
-crewlet.yaml: stream "nats", coordination "embedded-kv", store "…", roles [seats]
+crewlet.yaml: stream "nats", store "…", roles [seats]
 .crewlet/checks.yaml: 2 checks (unit, lint)
 ```
 
@@ -1203,9 +1212,9 @@ holds: a check's secrets are named, never resolved.
 With `-json`, the payload is `{"valid": bool, "tier": str, "file": str,
 "problems": [...], "warnings": [...], "summary": {...}}`. `summary` is what the
 document resolved to: a Tier B file's `company`, `seats` and `llm_providers`; a
-Tier A file's `stream`, `coordination`, `store` and `roles`; a checks file's
+Tier A file's `stream`, `store` and `roles`; a checks file's
 `checks` (how many it defines) and `names` (theirs, in order); for the
-two-tier form the company's three beside `stream` and `coordination`. Each
+two-tier form the company's three beside `stream`. Each
 problem is located and classified, so an editor, CI job, or [AI authoring
 loop](../getting-started/ai-authoring.md) can fix everything in one pass:
 
@@ -2260,7 +2269,7 @@ With email on in the settings, the last two parts say [whether anybody gets in](
 
 An `on`, `off`, `stop` or `resume` the node gave no answer to may have been done: `status` says.
 
-**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, why an email from a colleague's address counts as [an outsider's](../concepts/email.md#who-wrote), how far the email got, and why, of one that left whether it was [encrypted](../concepts/email.md#how-an-email-leaves), and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
+**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, why an email from a colleague's address counts as [an outsider's](../concepts/email.md#who-wrote), how far the email got, and why, of one that left whether it was [encrypted](../concepts/email.md#how-an-email-leaves), and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on. A busy node gives `list`, `show` and `status` up after eight seconds and says what it waited for: ask again.
 
 **`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of one that an agent wrote it says too how many signs that nobody sees were taken out of it, and what they say where they are letters. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
 
@@ -2952,11 +2961,18 @@ these rows could read them.
 A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in
 no abandoned generation, is none of these:
-the verb prints that there is nothing to re-anchor.
+the verb prints that there is nothing to re-anchor. Where another node has
+re-anchored the log past this one, it prints that no flag lets a reanchor
+through, and what to do instead.
 The answer names the case and the sequence the checkpoint went to, and,
 with `-discard`, the newest record it discarded, and with `-force`, every node
 whose rows it went past and every record it went on without. It also counts what evicted nodes wrote in the
 generations it skips.
+
+Without `-confirm` it says all that it would ask for. Where `-force` lets it through, that is
+everything that goes with it: each node whose rows it gives up, or whose row in the positions register
+can't be read, and the records that are gone for good. Where no flag does, as
+usually while one of those nodes still runs, it says why, and prints no command.
 
 `-discard` is separate from `-force`: `-force` says the
 fleet cannot be asked who is most caught up, which says nothing about what a
@@ -2987,9 +3003,10 @@ node can evict nobody, and the refusal says so: on a log
 that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
 on one that ends before this node's rows do, on one that begins past them, or on
 one whose trim may take the next record these rows would read. On that last one it
-still evicts a peer of which the log holds an earlier eviction or readmission. [No
-flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-goes-past-a-running-node)
-and holds what this one lacks. The verb never
+still evicts a peer of which the log holds an earlier eviction or readmission. [It
+gives up the rows of a node that still runs](../guides/retention.md#a-running-nodes-rows-are-kept-with-one-exception)
+only where the answer without it says that each way loses something.
+The verb never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
 

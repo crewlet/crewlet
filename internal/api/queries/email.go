@@ -2,14 +2,45 @@ package queries
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
+
+// EmailAnsweredWithin is how long a node looks for the answer to a question about the company's email: how it
+// stands, which emails there are, or one of them. EIGHT SECONDS, since the command line, the dashboard and, for how
+// it stands, crewlet-operator wait ten for it, and a busy node would otherwise leave them without a word. The other
+// two are for the way there and back and for finding out who asks. How email stands takes the longest: the book and
+// the DNS, side by side, have five of the eight ([engine.Engine.EmailState]), and the reads of the coordination store
+// before them the rest.
+const EmailAnsweredWithin = 8 * time.Second
+
+// errEmailTime is why this node ended such a question. IT IS A DEADLINE, since much of what an answer is read from
+// reports only why it was ended ([context.Cause]), and a reason that is none is told as a fault of the engine's.
+var errEmailTime = fmt.Errorf("queries: the time for an answer about the company's email is over: %w", context.DeadlineExceeded)
+
+// withinEmailTime is answer, ended by this node after [EmailAnsweredWithin]. It then says what it waited for, which
+// what names. ONLY WHAT A NEXT TRY MAY ANSWER IS PUT DOWN TO THE TIME: that there is no such email, that it isn't the
+// asker's to read, or that this node can't say at all stays so, however late it comes.
+func withinEmailTime(what string, answer Answer) Answer {
+	return func(ctx context.Context, p Params) (any, error) {
+		ctx, end := context.WithTimeoutCause(ctx, EmailAnsweredWithin, errEmailTime)
+		defer end()
+		data, err := answer(ctx, p)
+		if errors.Is(context.Cause(ctx), errEmailTime) && errors.Is(ClassifyFailure(err), ErrUnavailable) &&
+			builtin.RetryAfter(err, time.Second) > 0 {
+			err = &builtin.GaveUp{For: what, After: EmailAnsweredWithin, Err: err}
+		}
+		return data, err
+	}
+}
 
 // EmailReader is how the company's email stands, as the answering node has it
 // ([engine.Engine.EmailState]), and what is left of its budgets alone.

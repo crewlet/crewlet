@@ -26,17 +26,24 @@ const (
 // List is the emails that f names, the newest first or the largest, [ListMost] at most, and
 // whether there are more behind the last of them. The next ones begin there
 // ([email.Filter.BeforeID]).
+//
+// IT ASKS FOR NO LIMITS, since it shows none of them: how large the file store is, and whether the
+// log lost records, each wait for an answer of their own. Of all a decision asks for it needs the clock.
 func (l *Log) List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
 	if f.UpToDate {
 		if err = l.catchUp(ctx); err != nil {
 			return nil, false, err
 		}
 	}
-	err = l.judge(ctx, func(v *view, limits book.Limits) error {
+	now, err := l.clock(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	err = l.read(ctx, asItStands, func(v *view) error {
 		rows, unread := v.named(f, ListMost+1)
 		held := statelog.RowsOf(ctx)
 		for _, r := range rows {
-			m := book.Show(limits, r)
+			m := book.Show(now, r)
 			if more = len(shown) == ListMost || !held.TakeEncoded(m); more {
 				break
 			}

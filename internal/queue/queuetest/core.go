@@ -1290,6 +1290,7 @@ func lifecycleVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbRe
 		{"DeleteSubscription", second(q.DeleteSubscription(ctx, topic, "g", 0))},
 		{"MailEnd", endErr(q.MailEnd(ctx, topic))},
 		{"ListSubscriptions", listErr(q.ListSubscriptions(ctx, ns+".>"))},
+		{"MissingSubscriptions", listErr(q.MissingSubscriptions(ctx, []queue.Subscription{{Topic: topic, Group: "g"}}))},
 		{"ListMail", topicsErr(q.ListMail(ctx, ns+".>"))},
 		{"Backlog", mailErr(q.Backlog(ctx, topic, "g", backlogRead))},
 		{"Waiting", waitingErr(q.Waiting(ctx, topic, "g"))},

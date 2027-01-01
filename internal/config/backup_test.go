@@ -108,7 +108,7 @@ func TestTheCompanysFilesAreKnownByEachWayToWriteTheirAddress(t *testing.T) {
 func TestBackupSettingsAreHeldToWhatTheyCanDo(t *testing.T) {
 	t.Parallel()
 	seats := "node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
-		"stream:\n  leaf:\n    urls: [nats://node-a.example.com:7422]\ncoordination:\n  type: embedded-kv\n"
+		"stream:\n  leaf:\n    urls: [nats://node-a.example.com:7422]\n"
 	bucket := "backup:\n  offsite:\n    s3:\n      bucket: acme-backups\n      region: eu-central-1\n"
 	// filesIn is the company's files in the same bucket, of what more its block says.
 	filesIn := func(more string) string {

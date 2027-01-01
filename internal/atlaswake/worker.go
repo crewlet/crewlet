@@ -107,8 +107,8 @@ type Options struct {
 	// Publish puts one wake on the inbound topic.
 	Publish func(ctx context.Context, r Request) error
 
-	// ClaimDuty gates each pass on holding the fleet's duty; nil is the
-	// single-node case. Admits gates it on the node's posture; nil admits.
+	// ClaimDuty gates each pass on holding the fleet's duty; nil always holds
+	// it. Admits gates it on the node's posture; nil admits.
 	ClaimDuty func(ctx context.Context) (bool, error)
 	Admits    func() bool
 

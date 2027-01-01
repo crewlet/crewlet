@@ -205,3 +205,78 @@ func TestWhoReadmitsBeforeTheSnapshotLosesNothingUnnamed(t *testing.T) {
 		}
 	}
 }
+
+// THE READMISSION THAT A NODE'S OWN ANSWER NAMES IS TAKEN AS IT'S PRINTED, before the node took the snapshot of the one that counts, as
+// whoever copies it at once has it, and after, as the sentence has it. c is evicted on a log that lost its first records, its database
+// was replaced, and e, started empty, re-anchored the log. Either way c counts again and has all that e's fleet wrote since.
+//
+// Mutations: print the command without the flag; leave out what the flag is for.
+func TestAReadmissionIsTakenAsTheNodesOwnAnswerPrintsIt(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]bool{"before the snapshot": true, "after the snapshot": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			a.opensRoom(1)
+			a.sync()
+			w.trimmedTo(2)
+			a.takes("c", false)
+			for _, m := range w.nodes {
+				m.sync()
+			}
+			w.goesAway(a)
+			w.goesAway(b)
+			w.onlyRuns("c")
+			c.replaced(nil)
+			e := w.join("e")
+			w.onlyRuns("c", "e")
+			if e.sync(); e.up() {
+				w.fails("the premise: e reads a log that lost its first records")
+			}
+			if said, _, done := e.goesOnAnyhow(); !done {
+				w.fails("the premise: e re-anchors: %s", said)
+			}
+			e.opensRoom(3)
+			e.sync()
+			c.sync()
+			says := c.asksUnflagged()
+			w.say("c is told: %s", says)
+			c.says(says, "(`crewlet retention readmit c -confirm c -force`, which needs the flag only until this node has that snapshot)")
+			if _, err := e.readmissible(t.Context(), "c", false); err == nil {
+				w.fails("the premise: c's readmission needs the flag before the snapshot")
+			}
+			takesSnapshot := func() {
+				if c.beat(true, w.runs); !c.up() {
+					w.fails("c doesn't take e's snapshot")
+				}
+			}
+			if !before {
+				takesSnapshot()
+				if past, err := e.readmissible(t.Context(), "c", true); err != nil || len(past) > 0 {
+					w.fails("after the snapshot the flag goes past %v (%v), want nothing", past, err)
+				}
+			}
+			res, err := e.gatesForced("c", true, true, w.op())
+			e.wasTaken("c", res, err)
+			e.sync()
+			if before {
+				takesSnapshot()
+			}
+			c.sync()
+			c.opensRoom(4)
+			c.sync()
+			e.sync()
+			for _, n := range []*fleetNode{c, e} {
+				if out, err := n.evictedOn(t.Context(), "c"); err != nil || out["c"] {
+					w.fails("%s reads c evicted %v (%v), want it to count again", n.id, out["c"], err)
+				}
+				for _, room := range []string{"room-3", "room-4"} {
+					if !slices.Contains(n.rooms(), room) {
+						w.fails("%s has %q, want %s too", n.id, n.rooms(), room)
+					}
+				}
+			}
+			w.agrees()
+		})
+	}
+}
