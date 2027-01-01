@@ -150,6 +150,19 @@ const rebuiltRemedy = "To go on with this node's rows instead, which gives up wh
 	"every node that stands at the new generation and evict it here (`crewlet retention evict <peer> -confirm " +
 	"<peer>`). Then re-anchor here every log this node refuses"
 
+// asksReanchor is what a node that a peer's reanchor left behind does where no snapshot comes. THE VERB, NEVER AN EVICTION BEFORE IT:
+// who has to go, and whether anybody does, is judged by every node's rows ([PermitReanchor]). A text that is the same for every node
+// would give up the peer that holds the most, or send a node that is evicted itself to evict.
+func asksReanchor(stream string) string {
+	return "If none comes, ask `crewlet retention reanchor -stream " + stream + "` here before you evict any node. It changes nothing until you confirm " +
+		"it, and says what comes first, also where that is an eviction"
+}
+
+// noDonor is what ends the two stops where nobody offers a snapshot, the log rebuilt or not.
+var noDonor = "This node goes on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could not " +
+	"use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why that " +
+	"takes none. " + asksReanchor("%s")
+
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
@@ -227,18 +240,9 @@ var stopWords = map[StopCause][2]string{
 		"of this node's own that did not finish, so there is no snapshot to adopt",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},
 	StopNoDonor: {"a peer re-anchored the log past this node's rows, and no node offers a snapshot of what it " +
-		"continues from that this one can use", "This node goes on asking and adopts one by itself. " +
-		"`statelog_no_snapshot_offered` in its log says why it could not use what it was offered, " +
-		"`statelog_rejoin_deferred` why a later ask failed, and `crewlet retention status` on the peer why " +
-		"that takes none. Where two nodes each re-anchored a log, neither can adopt from the other: evict " +
-		"the one whose newer rows you give up. If the peer is gone for good, evict " +
-		"it (`crewlet retention evict <node> -confirm <node>`), then re-anchor the log here: " +
-		"`crewlet retention reanchor -stream %s`"},
+		"continues from that this one can use", noDonor},
 	StopNoDonorRebuilt: {"the log was deleted and built again, a peer re-anchored it past this node's rows, " +
-		"and no node offers a snapshot of what it continues from that this one can use", "This node goes " +
-		"on asking and adopts one by itself. `statelog_no_snapshot_offered` in its log says why it could " +
-		"not use what it was offered, `statelog_rejoin_deferred` why a later ask failed, and `crewlet " +
-		"retention status` on the peer why that takes none. " + rebuiltRemedy},
+		"and no node offers a snapshot of what it continues from that this one can use", noDonor},
 	StopNotInstalled: {"a peer re-anchored the log past this node's rows, and this node could not install " +
 		"the snapshot it was offered", "Fix what this node's log names on `statelog_join_unable`, " +
 		"`statelog_adoption_refused` or `statelog_estate_lost`, or on `statelog_rejoin_deferred` if a " +

@@ -472,47 +472,6 @@ func TestEachPassMakesTheMailboxOfASeatItsNodeCannotRun(t *testing.T) {
 	}
 }
 
-// partialQueue lists one seat's mailbox as missing its priority lane, which is how a
-// broker answers where a create or a delete stopped between the two.
-type partialQueue struct {
-	*recordingQueue
-	partial string
-}
-
-func (q *partialQueue) ListSubscriptions(ctx context.Context, pattern string) ([]queue.Subscription, error) {
-	subs, err := q.recordingQueue.ListSubscriptions(ctx, pattern)
-	for i := range subs {
-		if subs[i].Topic == q.partial {
-			subs[i].Partial = true
-		}
-	}
-	return subs, err
-}
-
-// A MAILBOX MISSING ITS LANE IS COMPLETED BY THE PASS. A person's message rides the
-// lane, and a lane with no consumer hands it to no turn while the inbox beside it
-// looks healthy.
-//
-// Mutation: count a partial mailbox as one the broker holds, and it is never ensured.
-func TestAMailboxMissingItsLaneIsCompletedByThePass(t *testing.T) {
-	log := &callLog{}
-	q := &partialQueue{recordingQueue: &recordingQueue{Queue: qmem.New(), log: log}, partial: inbox("ceo")}
-	if err := q.Start(t.Context()); err != nil {
-		t.Fatalf("queue.Start: %v", err)
-	}
-	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
-	n := convergingNode(t, q, "node-a", time.Minute, seatsOf("ceo", "swe"))
-	for _, handle := range []string{"ceo", "swe"} {
-		if _, err := q.Queue.EnsureSubscription(t.Context(), inbox(handle), inboxGroup(handle)); err != nil {
-			t.Fatalf("%s's mailbox: %v", handle, err)
-		}
-	}
-	n.EnsureMailboxes(t.Context())
-	if got, want := ensured(log), []string{inbox("ceo")}; !slices.Equal(got, want) {
-		t.Fatalf("the pass ensured %v, want %v: the mailbox without its lane, and only it", got, want)
-	}
-}
-
 // hungQueue is a broker that answers no mailbox call while it hangs.
 type hungQueue struct {
 	*recordingQueue
@@ -520,13 +479,13 @@ type hungQueue struct {
 	asked atomic.Int32
 }
 
-func (q *hungQueue) ListSubscriptions(ctx context.Context, pattern string) ([]queue.Subscription, error) {
+func (q *hungQueue) MissingSubscriptions(ctx context.Context, pairs []queue.Subscription) ([]queue.Subscription, error) {
 	q.asked.Add(1)
 	if q.hangs {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return q.recordingQueue.ListSubscriptions(ctx, pattern)
+	return q.recordingQueue.MissingSubscriptions(ctx, pairs)
 }
 
 func (q *hungQueue) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {

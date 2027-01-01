@@ -147,10 +147,10 @@ func relayRefusal(export, body []byte) error {
 	}
 
 	topology, _ := report["topology"].(map[string]any)
-	if err := exactly(topology, "topology", []string{"nodes", "stream", "coordination", "sandbox"}, nil); err != nil {
+	if err := exactly(topology, "topology", []string{"nodes", "stream", "sandbox"}, nil); err != nil {
 		return err
 	}
-	for _, field := range []string{"nodes", "stream", "coordination", "sandbox"} {
+	for _, field := range []string{"nodes", "stream", "sandbox"} {
 		if err := inSet("topology."+field, topology[field]); err != nil {
 			return err
 		}

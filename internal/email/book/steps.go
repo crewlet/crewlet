@@ -132,7 +132,7 @@ type ripe struct {
 
 // work is row as whoever works it is shown it, and whether that can be done now.
 func (r *ripe) work(row Row) (m email.Message, can bool, err error) {
-	m = Show(r.l, row)
+	m = Show(r.l.Now, row)
 	if b, begun := r.begun[row.ID]; begun && (b.UnderWay || b.State == row.State && b.Due.Equal(row.Due)) {
 		if !b.Failed {
 			_, err = r.wakes(row, true) // It is on its way to its agent, and takes its place there.
@@ -272,7 +272,7 @@ func Claim(v View, l Limits, seen email.Message, by string) (Change, email.Messa
 	} else if err != nil {
 		return d.change(), email.Message{}, err
 	}
-	return d.change(), Show(l, r), nil
+	return d.change(), Show(l.Now, r), nil
 }
 
 // claimCheck lets one server ask the check about r.

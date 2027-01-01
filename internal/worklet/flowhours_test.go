@@ -20,7 +20,7 @@ func TestHowLongWorkStoodInEachStateIsReadOffTheFlowRecord(t *testing.T) {
 	fileInProgress(t, r, "t-1", "ada", nil)
 	fileInProgress(t, r, "t-2", "ada", nil)
 	writer, err := worklet.NewWriter(worklet.WriterDeps{
-		Publisher: r.publisher, DB: r.db.Reader(), NodeID: r.nodeID, Claims: r.claims,
+		Publisher: r.publisher, DB: r.db.Reader(), Process: r.nodeID, Claims: r.claims,
 		Actor: r.nodeID, ActorKind: worklet.AuthorSystem, Now: func() time.Time { return r.at },
 		Fleet: fleettime.New(func() time.Time { return r.at }, nil),
 	})

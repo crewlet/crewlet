@@ -1472,6 +1472,10 @@ type Options struct {
 	// that says of an engine that couldn't start which one it was. Empty mints it.
 	Process string
 
+	// Kept is the node as this process has it ([nodestart.Files.Keep]), by which it gives back
+	// what its last process still holds ([releaseLastHolder]). Nil for an engine whose node nothing keeps.
+	Kept *nodestart.Kept
+
 	// GoesDown is told what is to become of the node each time it takes an order to go down:
 	// nil where it is to be started again, and who stopped it where it is to stay down until
 	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
@@ -1709,9 +1713,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// Tier A's own rules, held here and not only at the loader, which
 	// validates only a file: a bootstrap built in code or edited after loading
 	// (`crewlet run`'s flag overrides) arrives unchecked, and a broken rule
-	// fails later as another problem (`coordination.type: local` over a
-	// clustered stream runs every member as a fleet of one). It NORMALIZES in
-	// place, deliberately: what the rules check is what this engine runs.
+	// fails later as another problem (two members wait for each other at every
+	// restart). It NORMALIZES in place, deliberately: what the rules check is
+	// what this engine runs.
 	if err = opts.Bootstrap.Validate(); err != nil {
 		return nil, fmt.Errorf("engine: the bootstrap config (Tier A) is invalid: %w", err)
 	}
@@ -1805,6 +1809,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 			backends.Queue = opts.wrapQueue(backends.Queue)
 		}
 	}
+	// Before this process takes its first lease.
+	releaseLastHolder(ctx, opts.Kept, backends.Coord, process, !clusteredStream(opts.Bootstrap))
 	// The replicated estate this node holds, opened before anything can read or
 	// copy it, lent backends included: holding is a fact about the node, not
 	// about whoever opened its store.

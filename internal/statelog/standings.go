@@ -121,7 +121,8 @@ func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bo
 
 // evictedAfter is whether the eviction of node that is in force was written once the log had lost what r was opened over. BY WHERE IT
 // STANDS ON THIS LOG, never by the clock: a restored log goes on at the first record that those rows lacked, or with gates they never
-// read, which the reanchor of r names ([CarriedEviction.Unread]), and one built again holds nothing older. FALSE WHERE THE LOG DOESN'T
+// read, which the reanchor of r names ([CarriedEviction.Unread]), and one built again holds nothing older. WRONG WHERE A LONGER COPY WAS RESTORED
+// AFTER A SHORTER ONE: an eviction from before the loss then stands past what was read on the shorter. FALSE WHERE THE LOG DOESN'T
 // SHOW THAT, as of one it lost too, which a generation record brought along.
 func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
 	if s.gated && s.gates.evicting(node) {
@@ -248,7 +249,7 @@ type Rebuilt struct {
 	Dropped []uint32
 
 	// Trimmed is whether the log lost its beginning since, and Unplaced the nodes whose last
-	// eviction there then releases nobody. Lasting is those among them whose eviction is
+	// eviction on a log without it releases nobody. Lasting is those among them whose eviction is
 	// stamped generation 0, which no reanchor makes void: one made here applies it.
 	Trimmed           bool
 	Unplaced, Lasting []string
@@ -258,7 +259,7 @@ type Rebuilt struct {
 	Out string
 }
 
-// Rebuilt says of a log that was not built again under these rows only what is Dropped, and whether node is
+// Rebuilt says of a log that was not built again under these rows only what is Dropped and Unplaced, and whether node is
 // Out by the gates that going on past every later generation can't make void: on one that was, by all that count
 // there, since these rows' evictions are judged with those ([Publisher.standsOnRebuilt]). ROWS WITHOUT A CHECKPOINT are
 // at generation 0: an empty database stops before it has one where the log begins with a generation record.
@@ -276,7 +277,7 @@ func (s *Standings) Rebuilt(ctx context.Context, node string) (Rebuilt, error) {
 		return Rebuilt{}, err
 	}
 	if !s.rebuilt {
-		return Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)),
+		return Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)), Unplaced: slices.Sorted(maps.Keys(gates.unplaced)),
 			Out: s.out(gates.left(s.cp.At.Generation, math.MaxUint64), node)}, nil // 0 without a checkpoint
 	}
 	out := Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)), Trimmed: !gates.whole,

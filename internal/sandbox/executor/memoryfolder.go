@@ -61,6 +61,11 @@ func workspaceFile(name string, kind executorkeep.FileKind) memoryScope {
 	return memoryScope{Dir: path.Join(sandbox.WorkspaceSubdir, name), Kind: kind, File: true, Shared: true, WorkspaceRepo: true}
 }
 
+// homeFile is the scope of the one file name of the box's home itself.
+func homeFile(name string, kind executorkeep.FileKind) memoryScope {
+	return memoryScope{Dir: name, Kind: kind, File: true, Shared: true}
+}
+
 // own reports whether rel, a path below the directory, is the harness's own.
 func (f *memoryFolder) own(rel string) bool {
 	names := strings.Split(rel, "/")

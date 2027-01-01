@@ -38,7 +38,6 @@ func TestALoneNodesCompanyGoesOnOnAnExternalBroker(t *testing.T) {
 
 	srv := externaltest.Start(t, queue.MaxPayloadBytes)
 	target.Stream = config.Stream{Type: config.StreamNATS, URL: srv.URL(), Token: externaltest.Token}
-	target.Coordination.Type = config.CoordinationEmbeddedKV
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 		t.Fatalf("restore onto the external broker: %v", err)
 	}
@@ -64,7 +63,6 @@ func externalTarget(t *testing.T, boot config.Bootstrap) *config.Bootstrap {
 	t.Helper()
 	b := restoreTarget(t, boot)
 	b.Stream = config.Stream{Type: config.StreamNATS, URL: externaltest.Start(t, queue.MaxPayloadBytes).URL(), Token: externaltest.Token}
-	b.Coordination.Type = config.CoordinationEmbeddedKV
 	return b
 }
 

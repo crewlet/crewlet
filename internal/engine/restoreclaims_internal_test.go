@@ -133,7 +133,6 @@ func TestARestoreBesideAClusterHoldsItsStoreToItsLogs(t *testing.T) {
 	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
 		b.Node.ID = coverageNodeID
 		b.Stream = config.Stream{Type: config.StreamNATS, URL: srv.URL(), Token: externaltest.Token}
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 	})
 	applyIdentityRecord(t, e)
 	stream := iamdomain.Domain{}.Stream().Name

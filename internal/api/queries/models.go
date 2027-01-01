@@ -309,8 +309,8 @@ type ModelUse struct {
 	// entry (`advisor.model`).
 	Advisor string `json:"advisor,omitempty"`
 	// Email is "check" where the entry reads every email (`email.checks.model`),
-	// and "second_check" where it has to agree before one is refused
-	// (`email.checks.second_model`). Neither while email is off.
+	// and "second_check" where it has to agree before one that comes in is
+	// refused (`email.checks.second_model`). Neither while email is off.
 	Email    string `json:"email,omitempty"`
 	Position int    `json:"position"`
 	// Written is whether the seat wrote the field that resolved the job;

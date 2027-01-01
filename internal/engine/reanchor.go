@@ -120,7 +120,7 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 		if err = e.replacedElsewhere(ctx, running, &in, time.Time{}); err != nil {
 			return Reanchored{}, err
 		}
-		e.runningPast(ctx, &in)
+		e.runningPast(ctx, &in, GateJudgeBudget)
 		if in.RunningUnread != nil && req.Force {
 			log.WarnContext(ctx, "retention_reanchor_forced_unjudged", "stream", req.Stream, "nodes", in.Passes(),
 				"by", req.By.Name, "operator", req.By.OperatorID, "error", in.RunningUnread.Error(),
@@ -201,14 +201,18 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	return done, nil
 }
 
+// statusJudgeBudget is how long a status that won't wait for minutes asks who still runs. TWO SECONDS: a store that answers does in
+// milliseconds, and the call it is part of has ten, five of them for the count. Cut short it says that nobody could tell.
+const statusJudgeBudget = 2 * time.Second
+
 // runningPast fills in which of the peers in would go past still run or come back, and whether who wrote what
 // a restored log holds beyond these rows does, as an eviction of each is judged ([Engine.nodeSeen]), within
-// its budget: the applier is halted meanwhile.
-func (e *Engine) runningPast(ctx context.Context, in *statelog.ReanchorInputs) {
+// budget: the applier is halted meanwhile.
+func (e *Engine) runningPast(ctx context.Context, in *statelog.ReanchorInputs, budget time.Duration) {
 	if e.backends == nil {
 		return
 	}
-	judge, cancel := context.WithTimeout(ctx, GateJudgeBudget)
+	judge, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	for _, node := range in.Passes() {
 		seen, err := e.nodeSeen(judge, node)
@@ -717,7 +721,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
 			"read, and a reanchor would give it up without naming them", stream)
 	}
-	if in.Readmits, err = c.log.readmits(ctx, running, in.Others, register); err != nil {
+	if in.Readmits, err = c.log.readmits(ctx, running, in, register); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether this node is evicted from %s couldn't be read", stream)
 	}
 	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
@@ -794,25 +798,16 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 	return out, evicted, nil
 }
 
-// readmits is [statelog.ReanchorInputs.Readmits]: how the readmission of each of others that is evicted from running's log is
-// judged, and this node's, over one reading. ONE THAT CAN'T BE JUDGED ISN'T IN IT, and the command says why.
-func (s *stateLog) readmits(ctx context.Context, running *runningLog, others []statelog.RegisterRow,
+// readmits is [statelog.ReanchorInputs.Readmits]: how the readmission of each node is judged that an answer from in can name
+// ([statelog.ReanchorInputs.Readmitted]), over one reading. ONE THAT CAN'T BE JUDGED ISN'T IN IT, and the command says why.
+func (s *stateLog) readmits(ctx context.Context, running *runningLog, in statelog.ReanchorInputs,
 	register registerRows) (map[string]error, error) {
 
 	out, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), []string{s.nodeID})
 	if err != nil {
 		return nil, err
 	}
-	var nodes []string
-	if out[s.nodeID] {
-		nodes = append(nodes, s.nodeID)
-	}
-	for _, row := range others {
-		if row.Evicted {
-			nodes = append(nodes, row.Node)
-		}
-	}
-	return s.readmitsOf(ctx, nodes, register.read, register.unread), nil
+	return s.readmitsOf(ctx, in.Readmitted(out[s.nodeID]), register.read, register.unread), nil
 }
 
 // readmitsOf judges the readmission of each of nodes by the rows of the register, as the gate does ([permitsReadmission]).
@@ -1190,8 +1185,9 @@ type ReanchorView struct {
 	// Case is what a reanchor run now would answer — the log recreated,
 	// restored from an older copy, continuing in a generation only an evicted
 	// peer held, or to be re-anchored again — and Cursor the sequence it would put the new
-	// checkpoint at. Case is empty when there is nothing to re-anchor, and
-	// Refusal then says why, in the transition's own words.
+	// checkpoint at. Case is empty when there is nothing to re-anchor, since this node follows the log as it is
+	// ([statelog.ReanchorInputs.FollowsIt]): Refusal then says so, in the transition's own words. And where something else comes
+	// first, as Barred says.
 	Case    statelog.ReanchorCase
 	Cursor  uint64
 	Refusal string
@@ -1212,25 +1208,16 @@ type ReanchorView struct {
 
 	// Uncounted says that the time was up before every record a reanchor could lose was
 	// looked at ([Engine.ReanchorStatusWithin]): without Discarding, whether it loses any is then
-	// unknown, and without a Case and a Refusal nothing is. Empty once the count is whole.
+	// unknown, and without a Case, a Refusal and a Barred nothing is. Empty once the count is whole.
 	Uncounted string
 
-	// Splitting says why a reanchor here would split the fleet, in the
-	// transition's own words: a peer's rows go on, not this node's
-	// ([statelog.ReanchorInputs.Splitting]). Empty when none do, and nothing the
-	// operator passes waives it, but for the force flag where it says so.
-	Splitting string
+	// Forcing is all that [ReanchorRequest.Force] gives up, in the transition's own words, where that flag lets a reanchor
+	// through that is refused without it. Empty where it isn't needed.
+	Forcing string
 
-	// Lacking says that records of the log are gone which this node's rows never
-	// held, so that a peer's snapshot is what repairs it, or the database this node
-	// had before, in the transition's own words ([statelog.ReanchorInputs.Lacking]). Empty when none are.
-	// [ReanchorRequest.Force] goes on without them.
-	Lacking string
-
-	// ReadElsewhere says that another node had read more of the log than anybody's rows are shown to hold, so that its
-	// snapshot comes first ([statelog.ReanchorInputs.ReadElsewhere]). Empty where none did.
-	// [ReanchorRequest.Force] goes on without it.
-	ReadElsewhere string
+	// Barred is why a reanchor here is refused whatever the operator passes, in the transition's own words, as where another
+	// node's rows are the ones to go on with. Empty where a flag lets it through, or none is needed ([statelog.ReanchorInputs.Asked]).
+	Barred string
 
 	// LeavesOut says, where the reanchor gives something up, that later records which build on it
 	// may be left out as well ([statelog.Runner.LeavesOut]). Empty where nothing is given up, or
@@ -1263,8 +1250,7 @@ type ReanchorView struct {
 //
 // It reads the transition's own inputs ([Engine.reanchorInputs]), fleet
 // included, since the abandoned case is a fact about the register and the log
-// together. The guards are not run (whether this node may is the transition's
-// answer), but for the one no flag waives ([ReanchorView.Splitting]). An
+// together. So are its guards, for what it would ask for ([statelog.ReanchorInputs.Asked]). An
 // unreadable stream is an error that is NOT [ErrUnknownStream]: the log exists and
 // the broker did not answer.
 func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorView, error) {
@@ -1297,9 +1283,19 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
 			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
 		}
+		budget := GateJudgeBudget
+		if within > 0 {
+			budget = statusJudgeBudget
+		}
+		e.runningPast(ctx, &in, budget)
 	}
-	if view.Case, view.Cursor, err = in.Case(); err != nil {
-		view.Refusal = toldOrError(in.Refused(err))
+	forcing, barred := in.Asked()
+	if view.Case, view.Cursor, _ = in.Case(); in.FollowsIt() {
+		view.Refusal = toldOrError(barred)
+	} else if barred != nil {
+		view.Barred = toldOrError(barred)
+	} else if forcing != nil {
+		view.Forcing = toldOrError(forcing)
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Gone, view.Discarding = in.Unheld, in.Gone(), toldOrError(discarding)
@@ -1326,15 +1322,6 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 			"would lose isn't known in full. `crewlet retention reanchor -stream %s` counts to the end before it "+
 			"asks for a confirmation", stream, stream)
 	}
-	if lacking := in.Lacking(); lacking != nil {
-		view.Lacking = toldOrError(lacking)
-	}
-	if read := in.ReadElsewhere(); read != nil {
-		view.ReadElsewhere = toldOrError(read)
-	}
-	if splitting := in.Splitting(); splitting != nil {
-		view.Splitting = toldOrError(splitting)
-	}
 	back, _ := running.domain.(givesBack)
 	view.sayWhatElseGoes(in, running.runner.LeavesOut(), back)
 	view.sayFirst(in)
@@ -1344,11 +1331,9 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 // sayFirst sets [ReanchorView.Evicted], which an operator needs before doing what the rest of the view says, once that is there: BY
 // WHAT IS SHOWN OF IT, which is one refusal alone where there is one.
 func (v *ReanchorView) sayFirst(in statelog.ReanchorInputs) {
-	shown := []string{v.Discarding, v.Lacking, v.ReadElsewhere}
-	if v.Case == "" {
-		shown = []string{v.Refusal}
-	} else if v.Splitting != "" {
-		shown = []string{v.Splitting}
+	shown := []string{v.Discarding, v.Forcing}
+	if alone := v.Refusal + v.Barred; alone != "" { // at most one is set
+		shown = []string{alone}
 	}
 	v.Evicted = in.OutFirst(shown...)
 }
@@ -1359,23 +1344,17 @@ type givesBack interface{ GivesBack() string }
 
 // sayWhatElseGoes sets [ReanchorView.LeavesOut] and [ReanchorView.GivesBack] where the reanchor of in gives something up,
 // once the rest of the view says so. SO DOES ONE THAT SENDS THE OPERATOR TO EVICT what wrote it: nothing asks about that after the
-// eviction. A LOG BUILT AGAIN THAT LOST ITS BEGINNING says it here: the force flag for that is
-// asked for only once somebody has confirmed ([statelog.ReanchorInputs.WithoutBeginning]).
+// eviction.
 func (v *ReanchorView) sayWhatElseGoes(in statelog.ReanchorInputs, leavesOut bool, back givesBack) {
-	gone, first := in.WithoutBeginning(), ""
-	if gone != nil {
-		first = fmt.Sprintf("%s lost its first records (%d to %d), so what they wrote is given up unless a node that "+
-			"holds it is left. ", in.Stream, gone.From, gone.To)
-	} else if v.Discarding+v.Lacking+v.ReadElsewhere == "" && (v.Splitting+v.Refusal == "" || !in.EvictingGivesUp()) {
+	if v.Discarding+v.Forcing == "" && (v.Barred == "" || !in.EvictingGivesUp()) {
 		return
 	}
 	if leavesOut {
-		v.LeavesOut = first + "Records that were written later and build on what is given up may be left out too. " +
+		v.LeavesOut = "Records that were written later and build on what is given up may be left out too. " +
 			"`crewlet retention status` counts them afterwards and names the newest"
-		first = ""
 	}
 	if back != nil {
-		v.GivesBack = first + back.GivesBack()
+		v.GivesBack = back.GivesBack()
 	}
 }
 

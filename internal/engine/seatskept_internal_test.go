@@ -236,12 +236,13 @@ func TestANodeThatStopsServesABoxUntilItsRunsResultIsKept(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			r := newDrainRig(t)
+			keepsStandIns(&r.b)
 			e := r.start(t)
 			e.hasParent = true
 			t.Cleanup(e.StopInstead) // A case that failed leaves a run that nobody ends.
 			r.seedRun(t, e, "t1")
 			if held, _, err := e.backends.Coord.TryAcquire(ctx, coord.NodeResource("node-b"), coord.AcquireOptions{
-				Owner: "node-b:1", TTL: time.Hour, Meta: placement.NodeProfile{ID: "node-b"}.Meta()}); err != nil || held == nil {
+				Owner: "node-b:1", TTL: standInLease, Meta: placement.NodeProfile{ID: "node-b"}.Meta()}); err != nil || held == nil {
 				t.Fatal(held, err)
 			}
 			if _, err := e.orderSelf(ctx, NodeOrder{Op: NodeStop, Now: now, By: ada}, e.id); err != nil {

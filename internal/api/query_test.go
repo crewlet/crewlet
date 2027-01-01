@@ -611,9 +611,10 @@ func TestAStateLogRefusalIsUnavailableOnBothTransports(t *testing.T) {
 // state-log refusal's alone.
 //
 // A coordination store that did not answer, no data node serving, a store busy
-// or closed, a queue down and a read out of time are each `unavailable`, and
-// both transports carry [builtin.ConditionSentence]'s words for every one (as
-// the act route, work surface and artifacts do), never the error's own text.
+// or closed, a queue down, a read out of time and a question the node gave up
+// are each `unavailable`, and both transports carry [builtin.ConditionSentence]'s
+// words for every one (as the act route, work surface and artifacts do), never the
+// error's own text.
 //
 // Mutation: word only a state-log refusal in stream.UnavailableOf, or carry
 // the detail only beside a refusal in Fields, and every row goes red.
@@ -627,6 +628,8 @@ func TestEveryConditionIsToldInTheSameWordsOnEveryTransport(t *testing.T) {
 		"a queue that is not running":              queue.ErrNotLive,
 		"a broker that did not answer":             queue.ErrUnavailable,
 		"a read that ran out of time":              context.DeadlineExceeded,
+		"a question the node gave up": &builtin.GaveUp{For: "the company's emails", After: 8 * time.Second,
+			Err: coord.ErrUnavailable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

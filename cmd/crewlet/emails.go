@@ -387,9 +387,9 @@ func (c *nodeClient) saveOriginal(ctx context.Context, path, file string) (err e
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	resp, err := c.patiently(nodeRequestTimeout + objstore.PaceFor(mailread.MaxMessage)).http.Do(req)
+	resp, err := callNode(c.patiently(nodeRequestTimeout+objstore.PaceFor(mailread.MaxMessage)).http, c.base, req, "")
 	if err != nil {
-		return noAnswer{fmt.Errorf("reach the node at %s: %w", c.base, err)}
+		return noAnswer{err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 || !httpjson.Marked(resp.Header) { // which may be a proxy's page to sign in at

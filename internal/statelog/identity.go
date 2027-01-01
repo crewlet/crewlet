@@ -522,8 +522,8 @@ const (
 // err is the one sentence every refusal over a passed generation carries — the
 // applier's stop, a read's `wrong_stream` and a write's. THE REMEDY FOLLOWS
 // [passedHolder]: promising adoption where no peer holds the generation leaves
-// a node waiting for ever on a repair that cannot come, and rebuilt, a log built
-// again under these rows as well, leaves the eviction refused.
+// a node waiting for ever on a repair that cannot come. rebuilt is a log built again
+// under these rows as well.
 func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 	lead := fmt.Sprintf("%s's rows are at generation %d of %s", domain, p.at.Generation, stream)
 	who := "a peer"
@@ -556,18 +556,15 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 		"history the log now continues is that peer's rows rather than these — "+
 		"neither a read nor a write can be answered from them, and nothing on the log "+
 		"can bring them level; this node adopts a snapshot from a peer at generation "+
-		"%d, which it asks the fleet for on its own",
-		ErrGenerationPassed, lead, who, p.fleet, p.said.goesBy(), p.fleet)
+		"%d, which it asks the fleet for on its own. %s",
+		ErrGenerationPassed, lead, who, p.fleet, p.said.goesBy(), p.fleet, asksReanchor(stream))
 	if rebuilt {
 		// BOTH ARE WRAPPED: this node's expectations are sequences on another
 		// stream, so the one write it still makes takes them off the live log
 		// ([Publisher.gateRebuilt]).
-		return fmt.Errorf("%w. %s (%w)", adopts, rebuiltRemedy, ErrStreamRecreated)
+		return fmt.Errorf("%w (%w)", adopts, ErrStreamRecreated)
 	}
-	return fmt.Errorf("%w — and if no live node holds that generation because the peer "+
-		"that opened it is gone for good, an operator evicts that peer (`crewlet "+
-		"retention evict`) and re-anchors this stream (`crewlet retention reanchor "+
-		"-stream %s`)", adopts, stream)
+	return adopts
 }
 
 // finding is which verdict on an applier's history speaks for its rows.

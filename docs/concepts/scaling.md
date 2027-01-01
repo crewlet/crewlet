@@ -795,16 +795,16 @@ What each decides:
 
 Creating a mailbox is cheap in wall-clock time but **not** free in the cluster. A durable consumer is a replicated object: the create goes to the metadata Raft group and is ordered there, whether or not the consumer already exists. What matters is how many creates a node sends.
 
-A node therefore **asks before it creates**: it reads the broker's subscription listing over the seat-inbox subject space (one read), diffs it against the company's seats, and creates only what is missing. Measured on the embedded broker, over a company whose mailboxes all exist:
+A node therefore **asks before it creates**: it asks the broker which of the company's seats it holds no mailbox for (one read of the consumers' names, 1,024 to a page, which no consumer's own leader has to answer), and creates only what is missing. Measured on the embedded broker, over a company whose mailboxes all exist:
 
 | | One apply over a 10-seat company whose mailboxes exist | Hiring one seat into that company |
 |---|---|---|
 | **Before** — one create per seat, unconditionally | **10** consumer proposals | **10**: the new seat's, plus nine for existing mailboxes |
-| **After** — one listing, then creates for the difference | **0** consumer proposals | **1**: the new seat's mailbox only |
+| **After** — one question, then creates for the missing | **0** consumer proposals | **1**: the new seat's mailbox only |
 
-Both columns are **per node**. Every node ensures every seat, so a fleet of three used to pay the metadata group `seats × nodes` writes on every boot and configuration change. A hire now costs one proposal per node that reaches the create before a peer's has landed, at most one each (against `seats` each before) and in practice one in total: nodes apply a revision on their own reconcile ticks, so by the time the second node lists, the first's mailbox exists.
+Both columns are **per node**. Every node ensures every seat, so a fleet of three used to pay the metadata group `seats × nodes` writes on every boot and configuration change. A hire now costs one proposal per node that reaches the create before a peer's has landed, at most one each (against `seats` each before) and in practice one in total: nodes apply a revision on their own reconcile ticks, so by the time the second node asks, the first's mailbox exists.
 
-A converged node spends **nothing** per [seat sweep](seat-ownership.md#the-unowned-seat) in steady state: with every seat in its set and the set younger than a lease, the pass makes no broker call. The listing returns on a boot, a revision that adds a seat, a failed create, or when the set is older than the **seat lease TTL**, the interval at which a node re-asks rather than trusting itself. That last case makes convergence survive a recreated stream: the consumers are gone, nothing announces it, and a node trusting its own memory would leave every seat's mail waiting for a reader.
+A converged node spends **nothing** per [seat sweep](seat-ownership.md#the-unowned-seat) in steady state: with every seat in its set and the set younger than a lease, the pass makes no broker call. The question is asked again on a boot, a revision that adds a seat, a failed create, or when the set is older than the **seat lease TTL**, the interval at which a node re-asks rather than trusting itself. That last case makes convergence survive a recreated stream: the consumers are gone, nothing announces it, and a node trusting its own memory would leave every seat's mail waiting for a reader.
 
 The embedded broker doesn't limit how many consumers a stream holds, so it never decides how many agents a company has. nats-server does unless told otherwise, so an external cluster [has to be](../guides/deployment.md#the-consumer-limit-every-server-must-lift).
 

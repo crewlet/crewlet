@@ -5,10 +5,10 @@
 // right for it and a machine no program beside the engine's.
 //
 // There are two kinds. One COMPUTES and does nothing else, as what runs the programs of
-// modules does (internal/module/host), which puts its walls up from [StartAgain],
-// [RefuseStarts] and [GiveUp]. One also TALKS, over connections that its engine took or
-// made and hands it. That kind is for email, which anybody can send, and this package has all
-// of it: [Start] is the engine's side, and [Run] the process's.
+// modules (internal/module/host) and what hears dictation (internal/speech) do. Each puts its
+// walls up from [StartAgain], [RefuseStarts] and [GiveUp]. One also TALKS, over connections
+// that its engine took or made and hands it. That kind is for email, which anybody can send,
+// and this package has all of it: [Start] is the engine's side, and [Run] the process's.
 //
 // # The walls
 //
@@ -18,11 +18,12 @@
 //     ends nothing else. But it runs as the engine's user, who can read the engine's
 //     files and its environment, where its secrets are.
 //   - LANDLOCK, on Linux from 5.13 where it is switched on. It leaves the process this
-//     binary, the libraries that is linked to, and at most one folder ([Keep]). From 6.7
-//     it also takes TCP, and from 6.12 signals to a process outside.
+//     binary, the libraries that it is linked to or has loaded, and the files and the folder
+//     that are named for it ([Keep]). From 6.7 it also takes TCP, and from 6.12 signals to a
+//     process outside.
 //   - SYSTEM CALL FILTERS, on every Linux. The first ([RefuseStarts]) takes sockets, of
 //     which Landlock knows one kind, starting programs, and getting into another namespace,
-//     since whoever makes one of users is root in it. The second ([GiveUp]) leaves the 32 calls
+//     since whoever makes one of users is root in it. The second ([GiveUp]) leaves the 33 calls
 //     a Go program computes with: nothing is opened, connected, started or signalled, and no
 //     memory is made code. What gets past is a fault in how the kernel answers those. One that
 //     talks has a single filter, those and five more. None of the three lets by the two advices
@@ -63,7 +64,7 @@
 // is said to be over, or to have broken off, so one that was cut is never read as whole.
 //
 // LANDLOCK IS REQUIRED HERE, where one that computes goes on behind its filters without it:
-// an admin chooses a module, and nobody chooses who writes an email.
+// an admin chooses a module, only a colleague dictates, and nobody chooses who writes an email.
 //
 // NO WALL STANDS BETWEEN THE JOBS OF ONE PROCESS. Whoever gets into one has the channels
 // and the connections of all, and what those before them left in its memory. Two
@@ -71,7 +72,7 @@
 //
 // # What its filter allows
 //
-// 37 calls. Five are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
+// 38 calls. Five are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
 // here and no other, and getsockname and shutdown. With the first it takes in what it is
 // handed, without MSG_PEEK and MSG_OOB: on a Unix socket each has been a way from inside a
 // browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). With the next three Go
@@ -137,7 +138,7 @@
 //     engine's wanted too. A process without [Command.CPU] does so until it is ended.
 //   - Hold its memory, and as many threads as the engine's user or its container has left,
 //     until it is ended.
-//   - Look for a fault in how the kernel answers those 37 calls, and measure what a
+//   - Look for a fault in how the kernel answers those 38 calls, and measure what a
 //     processor gives away of the work beside his.
 //
 // # What it takes

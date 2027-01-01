@@ -124,7 +124,6 @@ func newRestoreRig(t *testing.T, mesh func(context.Context, *testing.T, int) *je
 	r := &restoreRig{dir: filepath.Join(t.TempDir(), "backup"), boots: make([]config.Bootstrap, fleetSize), hook: gitlettest.HookCommand(t)}
 	lone := startNode(t, nodeSpec{boot: func(b *config.Bootstrap) {
 		b.Node.ID = "node-0"
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 		b.Store.Path = filepath.Join(at, "crewlet.db")
 		brokertest.StoreIn(&b.Stream, filepath.Join(at, "stream"))
 		ring.hold(b)

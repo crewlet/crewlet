@@ -16,6 +16,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/walled"
 )
 
 // LocalConfig configures [Local].
@@ -300,7 +303,7 @@ func (l *Local) prepare(st *starting) {
 			"hint", "dictation is offered again after "+RetryAfter.String())
 		st.err = unavailable
 	} else {
-		log.Info("speech_worker_started", "pid", w.pid(), "model", l.model.Name,
+		log.Info("speech_worker_started", "pid", w.pid(), "model", l.model.Name, "walls", w.walls,
 			"took", l.now().Sub(began).Round(time.Millisecond).String())
 		st.worker = w
 	}
@@ -427,13 +430,11 @@ func besideBinary() (string, error) {
 // spawn starts a worker and waits for its first frame: ready, or the cause it
 // could not load.
 func (l *Local) spawn(ctx context.Context, library, dir string) (*worker, error) {
-	argv, err := l.workerCommand(library, dir)
-	if err != nil {
-		return nil, err
-	}
+	argv := l.workerCommand(library, dir)
 	// NO CONTEXT: the worker outlives the dictation that starts it, and ends
 	// when its input is closed ([worker.stop]).
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec,noctx // this binary, with paths it prepared
+	cmd.Args[0] = "crewlet"                   // what a list of processes calls it
 	// NOTHING OF THE ENGINE'S ENVIRONMENT, which holds its secrets: a worker opens
 	// the library and the model by path, and it is the engine that fetches them.
 	// Empty, never nil, which os/exec takes for this process's own.
@@ -463,6 +464,7 @@ func (l *Local) spawn(ctx context.Context, library, dir string) (*worker, error)
 		case f.kind != frameReady:
 			first <- fmt.Errorf("the speech worker sent frame %d before it was ready", f.kind)
 		default:
+			w.walls = strings.Fields(string(f.payload))
 			first <- nil
 		}
 	}()
@@ -478,6 +480,9 @@ func (l *Local) spawn(ctx context.Context, library, dir string) (*worker, error)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		if filtered := walled.Filtered(cmd.ProcessState); filtered != nil {
+			err = filtered
+		}
 		return nil, err
 	}
 	go w.read()
@@ -485,18 +490,12 @@ func (l *Local) spawn(ctx context.Context, library, dir string) (*worker, error)
 }
 
 // workerCommand is what a worker is started as: this binary, told what to load.
-func (l *Local) workerCommand(library, dir string) ([]string, error) {
+func (l *Local) workerCommand(library, dir string) []string {
 	if l.command != nil {
-		return l.command(library, dir), nil
+		return l.command(library, dir)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("the speech worker is this binary, and os.Executable could not name it: %w", err)
-	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return nil, fmt.Errorf("the speech worker is this binary, and its path could not be resolved: %w", err)
-	}
-	return []string{exe, WorkerCommand, "-library", library, "-model", l.model.Name, "-model-dir", dir}, nil
+	s := settings{library: library, model: l.model.Name, dir: dir}
+	return append([]string{sandbox.SelfExe(), WorkerCommand}, s.args()...)
 }
 
 // workerExited is told by a worker's reader that its process ended.
@@ -529,6 +528,7 @@ type worker struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	out    *bufio.Reader
+	walls  []string // what holds it, as it said when it was ready
 	exited chan struct{}
 
 	writeMu sync.Mutex

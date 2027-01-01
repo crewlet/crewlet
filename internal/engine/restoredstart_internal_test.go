@@ -434,7 +434,7 @@ func reanchorForced(t *testing.T, e *Engine, running *runningLog) {
 		t.Fatalf("read the log's ends: %v", err)
 	}
 	view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
-	if err != nil || !strings.Contains(view.Lacking, fmt.Sprintf("starts at %d now", first)) {
+	if err != nil || !strings.Contains(view.Forcing, fmt.Sprintf("starts at %d now", first)) {
 		t.Fatalf("ReanchorStatus = %+v, %v, want what this node's rows lack", view, err)
 	}
 	ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
@@ -588,8 +588,8 @@ func TestARestoredLogWithoutTheTrimsWordCountsAsTrimmed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(view.Lacking, "isn't known") || strings.Contains(view.Lacking, "Ask again") {
-				t.Errorf("the reanchor's status says %q, want that nobody knows, and no promise that asking again helps", view.Lacking)
+			if !strings.Contains(view.Forcing, "isn't known") || strings.Contains(view.Forcing, "Ask again") {
+				t.Errorf("the reanchor's status says %q, want that nobody knows, and no promise that asking again helps", view.Forcing)
 			}
 			ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
 			if _, err = a.Reanchor(t.Context(), ask); err == nil {

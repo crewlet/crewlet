@@ -10,7 +10,8 @@ The engine transcribes speech for the dashboard's composers itself. There is not
 
 The recognizer is k2-fsa's [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with a streaming Zipformer model trained on LibriSpeech and GigaSpeech, plus an English punctuation and casing model. It recognises English.
 
-- **It runs in a child process**, `crewlet speech-worker`, which the engine starts from its own binary and hands nothing of its own environment. A crash in the recognizer's native code ends the dictations it was serving, which are told so, and the next dictation starts a new worker. The engine itself is unaffected, and the exit is logged as `speech_worker_exited`.
+- **It runs in a process of its own**, `crewlet speech-worker`, which the engine starts from its own binary and hands nothing of its own environment. A crash in the recognizer's native code ends the dictations it was serving, which are told so, and the next dictation starts a new worker. The engine itself is unaffected, and the exit is logged as `speech_worker_exited`.
+- **That process reaches nothing else, on Linux.** Before it takes in a sound it gives up all files, every connection, starting programs and any right of root's, so a fault in the native code is one in a process that can only hear and answer. While it loads it reads its library, its model and what the system says about the processor. The log line `speech_worker_started` names what holds it in `walls`: `seccomp`, and `landlock-<version>` on Linux 5.13 or newer with Landlock switched on. On macOS it names nothing: there the process runs with the rights of the engine's user.
 - **It loads on the first dictation** (about two seconds once the model is on disk) and exits after ten minutes with no dictation, handing its memory back.
 - **One worker serves every dictation on the node**, sharing one loaded model.
 
@@ -56,6 +57,8 @@ crewlet speech prepare -dir /srv/crewlet-speech -platform linux/amd64   # on a c
 ```
 
 `-platform` defaults to the machine `prepare` runs on; the libraries are pinned for `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`.
+
+Where root runs the engine and somebody else prepared the recognizer, open it to everybody (`chmod -R o+rX /srv/crewlet-speech`), and the folders above it too (`chmod o+x`), or make all of it root's own: [the process that loads it](deployment.md#the-engines-walled-processes) has none of root's rights.
 
 ## Configuration
 
@@ -105,7 +108,7 @@ The log lines, all at `info` unless noted:
 |---|---|
 | `speech_library_fetching`, `speech_library_fetched` | the library is being downloaded into the native-library cache, and is there |
 | `speech_model_fetching`, `speech_model_fetched` | the model is being downloaded into the data directory, and is there |
-| `speech_worker_started` | a worker loaded the model, with how long that took |
+| `speech_worker_started` | a worker loaded the model, with how long that took and what holds it (`walls`) |
 | `speech_prepare_failed` (`error`) | the library, the model or the worker could not be readied: the reason and the cause |
 | `speech_worker_exited` (`error`) | a worker ended on its own, with its exit status and how many dictations it was serving |
 | `speech_worker_unloaded` | an idle worker was stopped |

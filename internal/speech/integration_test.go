@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,6 +87,15 @@ func TestTheRealRecognizerTranscribesTheFixture(t *testing.T) {
 	}
 	if got == "" || strings.ToUpper(got[:1]) != got[:1] {
 		t.Errorf("the final %q is not cased: the punctuation model did not run", got)
+	}
+
+	// IT HEARD THAT BEHIND ITS WALLS, where a platform has them.
+	l.mu.Lock()
+	walls := l.worker.walls
+	l.mu.Unlock()
+	t.Logf("walls: %q", walls)
+	if runtime.GOOS == "linux" && !slices.Contains(walls, "seccomp") {
+		t.Errorf("its walls were %q, want a system call filter", walls)
 	}
 
 	// NOTHING THE PERSON SAID REACHES A LOG (the package doc's promise).

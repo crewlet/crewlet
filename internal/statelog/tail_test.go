@@ -371,7 +371,7 @@ func TestARestoredReanchorOverUnheldRecordsRunsOnlyOnTheOperatorsWord(t *testing
 	for name, in := range map[string]statelog.ReanchorInputs{
 		"recreated": func() statelog.ReanchorInputs {
 			in := reanchorInputs()
-			in.FirstSeq, in.LastSeq, in.Unheld = 42, 60, written
+			in.FirstSeq, in.LastSeq, in.Unheld = 1, 60, written
 			return in
 		}(),
 		"abandoned": func() statelog.ReanchorInputs {

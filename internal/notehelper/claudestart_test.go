@@ -155,17 +155,34 @@ func TestAClaudeRunStartsInItsFirstCheckoutOnlyWhereTrusted(t *testing.T) {
 
 // A CHECKOUT THAT IS A LINK IS STARTED IN AND TRUSTED BY ITS REAL DIRECTORY, as Claude
 // Code knows it, and one that leads into another repository is not started in: Claude Code
-// reads the `.mcp.json` of the folders above.
+// reads the `.mcp.json` of the folders above. What lies in the home is no reason, where the
+// link stays in it: a run that starts in the workspace reads that as well.
+//
+// Mutations, each red: look no folder above up; look the home up too.
 func TestACheckoutThatIsALinkIsStartedInByItsRealDirectory(t *testing.T) {
 	t.Parallel()
-	for name, above := range map[string]map[string]string{"a repository elsewhere": nil,
-		"one inside another":           {".git/HEAD": "ref: refs/heads/main\n"},
-		"one below a folder's servers": {".mcp.json": `{}`}} {
+	servers, repository := map[string]string{".mcp.json": `{}`}, map[string]string{".git/HEAD": "ref: refs/heads/main\n"}
+	for name, c := range map[string]struct {
+		home, above map[string]string // what lies in the home, and in the folder the real directory is in
+		inHome      bool              // that folder is one of the home's
+	}{"a repository elsewhere": {home: servers},
+		"one inside another":                       {above: repository},
+		"one below a folder's servers":             {above: servers},
+		"one below the home's servers":             {home: servers, inHome: true},
+		"one below a home that is a repository":    {home: repository, inHome: true},
+		"one below a folder's servers in the home": {above: servers, inHome: true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newClaudeRig(t, "api")
 			away := t.TempDir()
-			writeTree(t, away, above)
+			if c.inHome {
+				away = filepath.Join(r.home, "src")
+				if err := os.Mkdir(away, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeTree(t, r.home, c.home)
+			writeTree(t, away, c.above)
 			real, err := filepath.EvalSymlinks(away)
 			if err != nil {
 				t.Fatal(err)
@@ -179,7 +196,7 @@ func TestACheckoutThatIsALinkIsStartedInByItsRealDirectory(t *testing.T) {
 			}
 			r.trust(t, "api")
 			start, list, _ := r.launch(t)
-			if above != nil {
+			if c.above != nil {
 				if start != "" || !strings.Contains(listed(list, "api"), "it is a link to below") {
 					t.Errorf("the run starts in %q and is told\n%s", start, list)
 				}

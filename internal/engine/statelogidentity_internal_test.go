@@ -705,6 +705,7 @@ func aNodeBootedUnder(t *testing.T, bound func(context.Context) context.Context,
 
 	t.Helper()
 	b := testBootstrap(t)
+	keepsStandIns(&b)
 	if amendBoot != nil {
 		amendBoot(&b)
 	}

@@ -43,7 +43,6 @@ func (n *lostRead) together(t *testing.T) *externaltest.Server {
 	for _, b := range []*config.Bootstrap{&n.node, &n.aged} {
 		b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
 		b.Stream.StoreDir, b.Stream.StoreMaxBytes = "", 0
-		b.Coordination.Type, b.Coordination.LeaseTTLSeconds = config.CoordinationEmbeddedKV, time.Hour.Seconds()
 	}
 	return srv
 }
@@ -62,7 +61,7 @@ func bootPresent(t *testing.T, b *config.Bootstrap, cfg *config.Company) (*Engin
 func leaves(t *testing.T, back *Backends, node string) {
 	t.Helper()
 	lease := askStore(t, "read "+node+"'s presence", func(ctx context.Context) (*coord.Lease, error) {
-		lease, _, err := back.Coord.TryAcquire(ctx, coord.NodeResource(node), coord.AcquireOptions{Owner: node + ":1", TTL: time.Hour,
+		lease, _, err := back.Coord.TryAcquire(ctx, coord.NodeResource(node), coord.AcquireOptions{Owner: node + ":1", TTL: standInLease,
 			Meta: map[string]any{"roles": []string{"data"}}})
 		return lease, err
 	})
@@ -214,7 +213,7 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 		t.Fatalf("the log stands as %+v (%v), want the way on", halt, stands)
 	}
 	view, err := e.ReanchorStatus(t.Context(), stream)
-	if err != nil || view.Case != statelog.ReanchorServed || view.Splitting != "" {
+	if err != nil || view.Case != statelog.ReanchorServed || view.Barred != "" {
 		t.Fatalf("the status says %+v (%v), want case %s", view, err, statelog.ReanchorServed)
 	}
 	countsAsHolder(t, e, other, running, false)
@@ -1312,7 +1311,7 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 			t.Fatalf("%s ends at %d (%v), want records on it: %v", stream, ends.LastSeq, err, holds)
 		}
 		view, err := b.ReanchorStatus(t.Context(), stream)
-		if err != nil || view.Case != which || !strings.Contains(view.ReadElsewhere, other) {
+		if err != nil || view.Case != which || !strings.Contains(view.Forcing, other) {
 			t.Fatalf("the status says %+v (%v), want case %s and %s named", view, err, which, other)
 		}
 		_, err = b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
@@ -2191,31 +2190,32 @@ func TestAnEvictedNodesReadingIsAskedAboutByNobody(t *testing.T) {
 	tracker := worklet.Domain{}
 	stream := tracker.Stream().Name
 	_, a, chosen := oneChosen(t)
-	created := a.core.Load().log.Domain(tracker.Name()).runner.KeyedTo()
+	running := a.core.Load().log.Domain(tracker.Name())
+	created := running.runner.KeyedTo()
 	// Its rows are an older copy's, and what it had read before that is of the generation that is open.
 	row := coord.NodePositions{NodeID: "node-gone", Domains: map[string]coord.DomainPosition{tracker.Name(): {
 		StreamCreatedAt: created, Stood: coord.StoodIn{StreamCreatedAt: created, Generation: chosen[stream], Seq: 1 << 30,
 			StoredAt: time.Now()}}}}
-	asked := func() string {
+	asked := func() []statelog.PeerRead {
 		t.Helper()
 		if err := a.backends.Fleet.PutPositions(t.Context(), row); err != nil {
 			t.Fatal(err)
 		}
-		view, err := a.ReanchorStatus(t.Context(), stream)
+		in, err := a.reanchorInputs(t.Context(), running)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return view.ReadElsewhere
+		return in.PeersRead
 	}
-	if said := asked(); !strings.Contains(said, row.NodeID+" had read") {
-		t.Fatalf("while it counts the status says %q, want what it had read", said)
+	if peers := asked(); len(peers) != 1 || peers[0].Node != row.NodeID {
+		t.Fatalf("while it counts a reanchor asks about %+v, want what %s had read", peers, row.NodeID)
 	}
 	if res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: row.NodeID, Force: true,
 		OpID: statelog.NewOpID(time.Now(), "evict-gone"), By: gateOperator}); err != nil || !res.Complete() {
 		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
 	}
-	if said := asked(); said != "" {
-		t.Errorf("evicted, it is still asked about: %s", said)
+	if peers := asked(); len(peers) != 0 {
+		t.Errorf("evicted, it is still asked about: %+v", peers)
 	}
 }
 
