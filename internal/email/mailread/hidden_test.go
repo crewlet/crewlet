@@ -508,6 +508,11 @@ var hiding = []struct {
 		`<div style="background:#000"><p style="color:#0000aa">SECRET</p></div>`,
 	},
 	{
+		"a link in the color that its page gives to links", mailread.SignSameColor,
+		`<body link=white><p><a href=https://example.com>SECRET</a></p></body>`,
+		`<body link=white bgcolor=#0000cc text=white><p><a href=https://example.com>SECRET</a></p></body>`,
+	},
+	{
 		"lilac on a pale blue, and gray on a blue as light", mailread.SignSameColor,
 		`<div style="background:#c0c0ff"><p style="color:#ccc1da">SECRET</p></div>`,
 		`<div style="background:#4f81bd"><p style="color:#898989">SECRET</p></div>`,

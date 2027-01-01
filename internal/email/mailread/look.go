@@ -281,7 +281,7 @@ func oldStyle(tag, name, text string) []declaration {
 		}
 	case "href":
 		if tag == "a" {
-			return one(cssColor, value{paint: []color{{b: 0xee / 255.0, a: 1}}})
+			return one(cssColor, value{word: "link"})
 		}
 	case "dir":
 		way := lowered(text)
@@ -473,6 +473,8 @@ func (w *walk) colors(s *sets, l *look) {
 		return c
 	}
 	switch c := s[cssColor]; {
+	case c.is("link"):
+		l.color = w.links
 	case c.says():
 		l.color = inked(c.paint[0])
 	case c.is("initial"):

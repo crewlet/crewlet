@@ -14,7 +14,8 @@ type walk struct {
 	path  []step  // the elements around, the outermost first, with the one that is read
 	lists []int   // for each list around, the number of its next item, 0 where it has none
 	along float64 // how far an indent and the margins on the line move what comes next on it
-	ink   color   // the color that the page gives to its text
+	ink   color   // the color that the page gives to its text, and
+	links color   // the one that it gives to its links
 }
 
 // step is an element of the path, with what is set for it.
@@ -38,7 +39,12 @@ func (s *sheet) showPage(source string, named bool) {
 		s.showWords(p)
 	default:
 		p.gather(tree)
-		w := &walk{sheet: s, page: p, ink: black}
+		w := &walk{sheet: s, page: p, ink: black, links: color{b: 0xee / 255.0, a: 1}}
+		for _, a := range p.whole["body"] {
+			if c, ok := oldColor(a.Val); ok && a.Key == "link" {
+				w.links = c
+			}
+		}
 		w.children(tree, &firstLook)
 		if p.styles.isCut() {
 			p.broken = "a page with more style rules than are read"
