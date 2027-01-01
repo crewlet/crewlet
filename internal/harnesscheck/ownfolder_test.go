@@ -13,17 +13,17 @@ import (
 )
 
 // bringsWhatItWrote holds a harness whose own folder is the seat's ([rig.ownFiles]), and the one
-// where its runs start, to what keeping them goes by. Everything a run finds there afterwards that
-// nobody wrote is known for the harness's own, or every later run of the seat would start with it.
-// What one run wrote there, or an installer linked there, the next loads in another box, less each
-// setting or file the harness says it can't read, or would not run the seat's next run with; and what a
-// run adds to a file the harness keeps more in ([rig.ownAdds]) is taken of it alone, and is in that box
-// too. All of it is written once the run is over, where its take finds it as it would the run's.
+// where its runs start, with what it reads beside the two, to what keeping them goes by. What a run
+// finds there afterwards that nobody wrote is known for the harness's own, or every later run of the
+// seat would start with it. What one run wrote there, or an installer linked there, the next loads in
+// another box, less each setting or file the harness says it can't read, or would not run the seat's
+// next run with; and what a run adds to a file the harness keeps more in ([rig.ownAdds]) is taken of it
+// alone, and is in that box too. All of it is written once the run is over, where its take finds it.
 //
 // Mutations, each red: drop a name the harness writes from executor's claudeFolderScope, codexFolderScope
 // or qwenFolderScope; hand the next run none of the take's files; keep what the harness can't read; take a
-// file it keeps more in whole; lay it where it isn't read; keep nothing of where a run starts, or have a
-// Codex or a Qwen Code run not trust it.
+// file it keeps more in whole; lay it where it isn't read; keep nothing of where a run starts, or of what
+// lies in the home itself, or have a Codex or a Qwen Code run not trust where it starts.
 func (f *fact) bringsWhatItWrote(t *testing.T) {
 	c, first, made := f.check, f.check.box(t), sandbox.MemorySetup{Made: true}
 	run := c.run(t, first, "own-folder", sandbox.RunRequest{Brief: firstBrief, Memory: &sandbox.HarnessMemory{},
