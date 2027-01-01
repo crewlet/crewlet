@@ -789,7 +789,7 @@ func TestOneEvictedBeforeTheLossIsNamed(t *testing.T) {
 			t.Parallel()
 			w, a, b := history(t)
 			w.onlyRuns("a", "b") // it was started, as b's answer says
-			b.takes("a", true)
+			b.takesAnyhow("a")
 			b.sync()
 			// Where a's last record stood at the place of its readmission now, each way loses something, and a's is one.
 			if said := b.asksUnflagged(); !strings.Contains(said, `run the verb on "a"`) && !strings.Contains(said, `re-anchor on "a"`) {
@@ -874,7 +874,7 @@ func TestAnEvictedNodeIsNamedOnceTheLogIsDeleted(t *testing.T) {
 		w, a, b := history(t, "on")
 		a.says(a.asksUnflagged(), readOn)
 		w.onlyRuns("a", "b") // it was started, as that says
-		a.takes("b", true)
+		a.takesAnyhow("b")
 		a.sync()
 		b.sync()
 		if said, _, done := b.goesOnAnyhow(); !done {
@@ -937,13 +937,13 @@ func TestNobodyIsSentToAnEvictedNode(t *testing.T) {
 				w.onlyRuns("a", "b")
 			}
 			said := a.asksUnflagged()
-			a.says(said, `"b" is evicted, but nothing shows that this covers all it has read`, "readmit it here FIRST (`crewlet retention readmit b -confirm b`)")
+			a.says(said, `"b" is evicted, but nothing shows that this covers all it has read`, "readmit it here FIRST (`crewlet retention readmit b -confirm b")
 			if strings.Contains(said, evictsItself) {
 				w.fails("a is told %q, which leaves both evicted", said)
 			}
 
 			w.onlyRuns("a", "b") // it was started, as that says
-			a.takes("b", true)
+			a.takesAnyhow("b")
 			a.sync()
 			b.sync()
 			if said = a.asksUnflagged(); strings.Contains(said, `"b" is evicted`) {
@@ -954,7 +954,7 @@ func TestNobodyIsSentToAnEvictedNode(t *testing.T) {
 			if said, _, done := b.goesOnAnyhow(); !done {
 				w.fails("b can't go on, where a sent the operator: %s", said)
 			}
-			b.takes("a", true)
+			b.takesAnyhow("a")
 			a.adoptsFrom("b")
 			for _, room := range []string{"room-8", "room-9"} {
 				if !slices.Contains(a.rooms(), room) {
@@ -1091,7 +1091,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			said = a.asksUnflagged()
 			a.says(said, ": an eviction gives up nothing of what came after it")
 			if tc.two {
-				a.says(said, "\"b\" and \"e\" are evicted, but nothing shows that this covers all they have read", " FIRST (`crewlet retention readmit <node> -confirm <node>`)")
+				a.says(said, "\"b\" and \"e\" are evicted, but nothing shows that this covers all they have read", " FIRST (`crewlet retention readmit <node> -confirm <node>")
 			}
 			if strings.Contains(said, " here FIRST (`crewlet retention readmit") == tc.past {
 				w.fails("a is told %q, want it to say whether a itself readmits: %v", said, !tc.past)
@@ -1136,7 +1136,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			}
 			w.onlyRuns(run...) // each was started
 			for _, node := range gone {
-				by.takes(node, true)
+				by.takesAnyhow(node)
 				by.sync()
 			}
 			for _, n := range w.nodes {
@@ -1149,7 +1149,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 					continue
 				}
 				if !tc.past {
-					n.says(n.asksUnflagged(), `evict "a" on "a" itself`, `readmit "a" here (`+"`crewlet retention readmit a -confirm a`)")
+					n.says(n.asksUnflagged(), `evict "a" on "a" itself`, `readmit "a" here (`+"`crewlet retention readmit a -confirm a")
 					a.takes("a", false)
 					n.sync()
 				}
@@ -1157,7 +1157,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 					w.fails("a sent the operator to %s, which can't go on: %s\na said %s", on, said, next)
 				}
 				if !tc.past {
-					n.takes("a", true)
+					n.takesAnyhow("a")
 				}
 			}
 			a.adoptsFrom(on)
@@ -1172,7 +1172,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 					b = n
 				}
 			}
-			on, readmit := b.id, "`crewlet retention readmit "+b.id+" -confirm "+b.id+"`"
+			on, readmit := b.id, "`crewlet retention readmit "+b.id+" -confirm "+b.id
 			if tc.away {
 				w.onlyRuns(gone...) // b runs, and a doesn't
 			}
@@ -1200,7 +1200,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 				b.says(said, `readmit it FIRST on "a"`)
 			}
 			w.onlyRuns(run...)
-			by.takes(on, true)
+			by.takesAnyhow(on)
 			by.sync()
 			for _, n := range w.nodes {
 				n.sync()
@@ -1219,7 +1219,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 				}
 			}
 			if !tc.past {
-				b.takes("a", true)
+				b.takesAnyhow("a")
 			}
 			a.adoptsFrom(on)
 			w.holdsRooms(a, 1, 3, 9)
@@ -1266,7 +1266,7 @@ func rowsAreLeft(t *testing.T) {
 		w.fails("b stands at %+v, want it stopped at 3 in generation 0", at)
 	}
 	said := b.asksUnflagged()
-	b.says(said, "`crewlet retention readmit b -confirm b`", "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else")
+	b.says(said, "`crewlet retention readmit b -confirm b -force`", "An empty node can't follow a log without its beginning. Keep a copy of this node's database before anything else")
 	if strings.Contains(said, "start a data node under another id") || strings.Contains(said, "force flag") {
 		w.fails("b is told %q, want no way named that leads nowhere", said)
 	}
@@ -1274,8 +1274,10 @@ func rowsAreLeft(t *testing.T) {
 	if at := d.stands(); at.seq != 0 || d.up() {
 		w.fails("d, on an empty database beside a log without its beginning, stands at %+v and follows it", at)
 	}
-	if res, err := d.gates("b", true, w.op()); err == nil && res.Outcome == statelog.OutcomeApplied {
-		w.fails("d readmitted b, so the answer leaves out a way that leads on")
+	for _, force := range []bool{false, true} {
+		if res, err := d.gatesForced("b", true, force, w.op()); err == nil && res.Outcome == statelog.OutcomeApplied {
+			w.fails("d readmitted b with the flag %v, so the answer leaves out a way that leads on", force)
+		}
 	}
 	b.sync()
 	if after, _, done := b.goesOnAnyhow(); done {
@@ -1365,7 +1367,7 @@ func TestAnEvictedNodeIsReadmittedByOneThatCounts(t *testing.T) {
 					w.fails("e, evicted, readmitted b, so nobody has to be spared from asking it")
 				}
 				w.onlyRuns("a", "b", "e")
-				a.takes("b", true)
+				a.takesAnyhow("b")
 				every(a, b, e)
 				if said := b.asksUnflagged(); strings.Contains(said, "This node is evicted") {
 					w.fails("b was readmitted, and is told %q", said)
@@ -1420,7 +1422,7 @@ func TestTheFlagIsNamedForAnEvictedNodeWhereItGoesOn(t *testing.T) {
 			}
 			w.onlyRuns("b")
 			said := b.asksUnflagged()
-			b.says(said, "`crewlet retention readmit b -confirm b`")
+			b.says(said, "`crewlet retention readmit b -confirm b")
 			named := strings.Contains(said, "If there's none, the force flag takes them on all the same") ||
 				strings.Contains(said, "If no node that counts is left for that, re-run with the force flag")
 			after, _, done := b.goesOnAnyhow()
@@ -1428,7 +1430,8 @@ func TestTheFlagIsNamedForAnEvictedNodeWhereItGoesOn(t *testing.T) {
 				w.fails("the answer names the force flag for b's rows: %v, and it takes them on: %v, want both %v\nfirst %s\nthen %s", named, done,
 					!c.replaced, said, after)
 			}
-			if c.replaced && (!strings.Contains(said, "keep a copy of its database") || !strings.Contains(after, "keep a copy of its database") ||
+			const keeps = "Keep a copy of this node's database before anything else"
+			if c.replaced && (!strings.Contains(said, keeps) || !strings.Contains(after, keeps) ||
 				strings.Contains(after, "start a data node under another id")) {
 				w.fails("nobody can go on with b's rows, and it's told %q, and with the flags %q", said, after)
 			}
@@ -1517,7 +1520,7 @@ func TestWhatAnEvictedNodeReadAGenerationBackIsNamed(t *testing.T) {
 			by.sync()
 		}
 		w.onlyRuns("a", "b", by.id)
-		by.takes("b", true)
+		by.takesAnyhow("b")
 		for _, n := range w.nodes {
 			n.sync()
 		}
@@ -1639,7 +1642,7 @@ func TestAnEvictionGivesUpNothingThatCameAfterIt(t *testing.T) {
 			d.build()
 			d.sync()
 			w.onlyRuns("a", "b", "d")
-			d.takes("b", true)
+			d.takesAnyhow("b")
 			b.sync()
 			d.sync()
 			if said, _, done := b.goesOnAnyhow(); !done {

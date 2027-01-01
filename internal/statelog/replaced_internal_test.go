@@ -71,6 +71,30 @@ func TestTwoCopiesWentApartWhereOneAloneWentThroughAReanchor(t *testing.T) {
 	}
 }
 
+// ROWS OF A DELETED LOG WENT THROUGH NO REANCHOR OF THIS ONE: a generation opened over them has an older number beside it that is
+// another log's, or a loser's here, and what that was opened over isn't theirs. Of this log's own rows each is followed down.
+//
+// Mutation: go on below a deleted log's rows.
+func TestRowsOfADeletedLogWentThroughNoneOfThisOnes(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	held := func(created time.Time, gen uint32) HeldRecord {
+		return HeldRecord{StreamCreatedAt: created, Generation: gen, Seq: 7, StoredAt: created.Add(time.Hour)}
+	}
+	first := ReanchoredRows{Opened: 1, Held: held(live, 0)}
+	for name, tc := range map[string]struct {
+		over HeldRecord
+		want []uint32
+	}{
+		"over this log's":    {over: held(live, 1), want: []uint32{2, 1}},
+		"over a deleted one": {over: held(live.Add(-time.Hour*48), 1), want: []uint32{2}},
+	} {
+		if went := wentThrough([]ReanchoredRows{{Opened: 2, From: 1, Held: tc.over}, first}, 2, live); !slices.Equal(went, tc.want) {
+			t.Errorf("%s: rows at generation 2 went through %d, want %d", name, went, tc.want)
+		}
+	}
+}
+
 // A NODE THAT HOLDS WHAT THE LOG LOST ISN'T PASSED, in whatever generation it stands: no reanchor goes past it while it
 // runs. One that is evicted, or whose row nobody read, isn't counted among those: the question names it.
 //

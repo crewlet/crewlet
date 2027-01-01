@@ -530,6 +530,85 @@ func TestWhoOpenedAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 	}
 }
 
+// WHERE NOTHING IS RE-ANCHORED NOTHING GOES VOID: the log still holds all that a's rows are missing, so its reanchor is refused for that,
+// whatever b's generation was opened over, and that answer asks about no record.
+//
+// Mutation: list what goes void whatever the verb answers.
+func TestARefusedReanchorVoidsNothing(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.goesAway(c)
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	keep := len(w.log.recs)
+	b.opensRoom(2)
+	b.sync()
+	w.restored(keep)
+	w.onlyRuns("b")
+	b.build()
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b doesn't open generation 1: %s", said)
+	}
+	w.onlyRuns("a")
+	a.build()
+	in, err := a.inputs(t.Context())
+	w.must(err)
+	if _, _, refused := in.Case(); refused == nil || len(in.Kept) == 0 {
+		w.fails("a's reanchor is refused by its case: %v, and %d records are only in rows, want both", refused, len(in.Kept))
+	}
+	if said := a.asksUnflagged(); len(in.Voids) > 0 || said == "" || strings.Contains(said, voidSaid) {
+		w.fails("a's reanchor is refused, and %v goes void by it: %s", in.Voids, said)
+	}
+}
+
+// NOR WHERE THE LOG IS SERVED: a's database was replaced by an empty one, and so is that of e, which runs and lost nothing. a's reanchor
+// only answers what its rows had read, and no record becomes void by it, whatever b's generation was opened over.
+//
+// Mutation: list what goes void on a served log too.
+func TestAReanchorOfAServedLogVoidsNothing(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.asksItself()
+	up := map[string]bool{"a": true, "b": true, "c": true}
+	beats := func(nodes ...*fleetNode) {
+		for range 2 {
+			for _, n := range nodes {
+				n.beat(false, up)
+			}
+		}
+	}
+	w.runs = up
+	a.opensRoom(1)
+	beats(a, b, c)
+	keep := len(w.log.recs)
+	b.opensRoom(2)
+	beats(a, b)
+	w.restored(keep)
+	w.onlyRuns("b")
+	b.build()
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b doesn't open generation 1: %s", said)
+	}
+	c.build()
+	c.takes("b", false)
+	w.goesAway(c)
+	w.onlyRuns("a", "e")
+	w.join("e")
+	delete(w.register, "c")
+	a.build()
+	a.replaced(nil)
+	a.judgeRead()
+	in, err := a.inputs(t.Context())
+	w.must(err)
+	if which, _, refused := in.Case(); refused != nil || which != statelog.ReanchorServed || len(in.Kept) == 0 {
+		w.fails("a's reanchor is %s (%v), and %d records are only in rows, want a served log and one of those", which, refused, len(in.Kept))
+	}
+	if len(in.Voids) > 0 {
+		w.fails("a's reanchor of a log that e serves lists %v as void", in.Voids)
+	}
+}
+
 // The later one: b opened generation 1, d took its rows and opened generation 2, and the register has neither, or both from before.
 func TestWhoOpenedALaterGenerationMayHoldItToo(t *testing.T) {
 	t.Parallel()

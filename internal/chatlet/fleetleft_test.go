@@ -335,6 +335,7 @@ func TestNothingTakesBackANodeWhoseGenerationTheLogWentOnWithout(t *testing.T) {
 		"asked of one that has still to apply": {asks: "c"},
 		"and the log was deleted since": {then: func(w *fleetWorld, b *fleetNode) {
 			w.deleted()
+			b.takes("a", false) // nothing on this log shows that it was evicted after all that it read
 			b.goesOn(false)
 			b.sync()
 		}},
