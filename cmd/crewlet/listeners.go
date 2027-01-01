@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleetlink"
 )
 
 // nodeListeners is the sockets `crewlet run` binds before the boot: api.port,
@@ -165,6 +166,14 @@ func loopbackURL(addr net.Addr) string {
 func (l *nodeListeners) recovered() {
 	if l != nil {
 		l.boot.Recovered()
+	}
+}
+
+// takesLinks hands the boot surface what takes the links of other nodes:
+// [engine.Options.TakesLinks].
+func (l *nodeListeners) takesLinks(links *fleetlink.Server) {
+	if l != nil {
+		l.boot.TakesLinks(links)
 	}
 }
 

@@ -17,12 +17,14 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
+	"github.com/crewlet/crewlet/internal/fleetlink"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/nodetls"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
@@ -145,7 +147,16 @@ type Backends struct {
 	// a node sends behind them all is answered inside its term. Nil on a
 	// member, whose connection crosses no link.
 	window *jsapi.Window
+
+	// links takes what comes to this node's broker over its API, nil where the
+	// broker takes nothing that way.
+	links *fleetlink.Server
 }
+
+// FleetLinks takes the links that other nodes of the company ask this one's
+// broker for over its API. Nil where the broker is an external one, and on a
+// node that serves no API.
+func (b *Backends) FleetLinks() *fleetlink.Server { return b.links }
 
 // meterOf is q's link meter as the object store reads it, and NIL where q has
 // none: a member's queue answers a nil meter, which held in the interface
@@ -203,8 +214,8 @@ func (b *Backends) API() jsapi.API { return b.api }
 // on an EMBEDDED broker, and nil on an external one.
 //
 // For the ONE subsystem whose answer differs between the two: the backup,
-// which snapshots the streams themselves. The embedded broker binds no socket
-// on the default topology, so this connection is the only way to reach them.
+// which snapshots the streams themselves. The embedded broker takes no client
+// from outside its process, so this connection is the only way to reach them.
 //
 // Nil when this node DIALLED an external broker: the queue owns that
 // connection, and the cluster has its own backup tooling. The caller takes no
@@ -594,6 +605,15 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 		return jetstream.Config{}, fmt.Errorf("engine: stream: the broker's credentials "+
 			"from secrets.keys: %w", err)
 	}
+	// WHAT THIS NODE PROVES ITSELF WITH over another's API comes of the same keys, and
+	// like the credentials there is none without them.
+	var identity *nodetls.Identity
+	if material.Usable() {
+		if identity, err = nodetls.New(material, nodeID); err != nil {
+			return jetstream.Config{}, fmt.Errorf("engine: stream: this node's certificate "+
+				"from secrets.keys: %w", err)
+		}
+	}
 	making := makingOf(b)
 	cfg := jetstream.Config{
 		URL:              b.Stream.URL,
@@ -612,6 +632,7 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 		LeafPort:      b.Stream.Leaf.Port,
 		LeafHost:      b.Stream.Leaf.Host,
 		LeafAdvertise: b.Stream.Leaf.Advertise,
+		Identity:      identity,
 		FleetAuth:     fleet,
 		ServerName:    nodeID,
 		Credentials:   b.Stream.Credentials,
@@ -987,6 +1008,11 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		return out, q.Conn(), nil
 	}
 
+	// A MEMBER THAT SERVES THE API LETS OTHER NODES IN BY IT, asked for or not: a broker
+	// opens no way in once it runs, and a company takes its next server without a word
+	// in this one's file. Here alone, so that no command that starts a node's broker for
+	// itself opens any.
+	cfg.LeavesOverAPI = b.BrokerKind() == placement.BrokerMember && b.ServesAPI()
 	server, q, err := jetstream.Join(ctx, cfg, func(began *jetstream.Server) { began.OnPeerRefused(countRefusals(rec)) }, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("engine: stream: %w", err)
@@ -996,6 +1022,9 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 	out := &Backends{Queue: q, stopServer: server.Shutdown, broker: server,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
 		carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
+	if cfg.LeavesOverAPI {
+		out.links = fleetlink.NewServer(cfg.Identity, server.DialLeafListener)
+	}
 	// WITH ITS OWN COPY OUT OF REACH while the start is refused, the stream can't be given more of them first.
 	if err = windowStands(b, server.HeldCopies, "start this node with stream.sync taken out of its file, set the fleet to "+
 		"that many (`crewlet fleet set stream.replicas=%[1]d -wait`), and put stream.sync back then"); err != nil {
