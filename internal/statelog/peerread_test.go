@@ -18,9 +18,11 @@ func (l storedLog) At(_ context.Context, seq uint64) (string, []byte, time.Time,
 }
 
 // A PEER'S LOST READING IS ASKED ABOUT only where neither its rows nor the log nor these rows hold it, and no reanchor
-// decided about it: a node that just started, or reads on from a snapshot, stops nobody.
+// decided about it: a node that just started, or reads on from a snapshot, stops nobody. Of one that can't say where its rows are, what a
+// trim took is asked about too, since its rows may be all that holds it.
 //
-// Mutations: leave out each condition of [statelog.PeerReadBefore] in turn; take rows stored later for ones that hold it.
+// Mutations: leave out each condition of [statelog.PeerReadBefore] in turn; take rows stored later for ones that hold it;
+// leave out a damaged node, or what a trim took of its.
 func TestAPeersLostReadingIsAskedAboutWhereNothingHoldsIt(t *testing.T) {
 	t.Parallel()
 	h := appliedThrough(t, 3)
@@ -41,6 +43,9 @@ func TestAPeersLostReadingIsAskedAboutWhereNothingHoldsIt(t *testing.T) {
 		return statelog.ReanchorInputs{Node: "node-a", Stream: spec.Name, ClaimsIdentity: true, StreamCreatedAt: live,
 			KeyedTo: live, FirstSeq: 3, LastSeq: 6, Generation: own + gen, Position: 7}
 	}
+	damaged := func(was coord.StoodIn) coord.DomainPosition {
+		return coord.DomainPosition{Unplaced: true, Stood: was, SnapshotGeneration: own, SnapshotSeq: 8}
+	}
 	usage, over, unplaced := on(0), on(0), on(0)
 	usage.ClaimsIdentity = false
 	unplaced.Generation = 0
@@ -56,6 +61,10 @@ func TestAPeersLostReadingIsAskedAboutWhereNothingHoldsIt(t *testing.T) {
 		"they do, and a barrier past it":       {on(0), row(at(0, 14, 14), at(0, 12, 12)), false},
 		"it reads on, and the log holds it":    {on(0), row(at(0, 4, 4), at(0, 6, 6)), false},
 		"a trim took it":                       {on(0), row(at(0, 1, 1), at(0, 2, 2)), false},
+		"it's damaged, and had read past it":   {on(0), damaged(at(0, 12, 12)), true},
+		"it is, and a trim took it":            {on(0), damaged(at(0, 2, 2)), true},
+		"it is, and the log holds it":          {on(0), damaged(at(0, 6, 6)), false},
+		"it is, and these rows hold it":        {on(0), damaged(stood(live, own, 2, probeStoredAt(2))), false},
 		"these rows went through it":           {on(0), row(stood(live, own, 1, probeStoredAt(1)), stood(live, own, 3, probeStoredAt(3))), false},
 		"past the log's end":                   {on(0), row(at(0, 4, 4), at(0, 12, 12)), true},
 		"it read on past that by the log":      {on(0), row(at(0, 6, 6), at(0, 5, 4)), true},

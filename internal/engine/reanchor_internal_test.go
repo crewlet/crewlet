@@ -1931,12 +1931,66 @@ func TestAPeerThatCantSayWhereItIsIsWeighedByWhereItLastStood(t *testing.T) {
 				t.Errorf("%s, over rows %s: the peers past them are %v and %v, want %v and %v", name, of, got, further, want, wantFurther)
 			}
 		}
+		passed := func(at coord.DomainPosition) statelog.ReanchorInputs {
+			in := statelog.ReanchorInputs{StreamCreatedAt: live, ReanchoredPeers: []string{"peer"}}
+			if err := passedAt(t.Context(), &in, rowsOf(at), domain.Name(), nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			return in
+		}
+		if got, want := passed(damaged), passed(read); got.PassedAt != want.PassedAt || !slices.Equal(got.Passed, want.Passed) {
+			t.Errorf("%s: it passed these rows at %d with %+v, want %d with %+v", name, got.PassedAt, got.Passed, want.PassedAt, want.Passed)
+		}
 		if at := standingIn(rowsOf(damaged)[0], domain); !at.Same(standingIn(rowsOf(read)[0], domain)) {
 			t.Errorf("%s: an eviction that names its place reads it as gone on, to %+v", name, at)
 		}
 		for _, peer := range standingPeers(rowsOf(damaged), domain.Name(), "self", live, func(coord.NodePositions) bool { return true }, nil, nil) {
 			if peer.Live || !peer.Unplaced || peer.Seq != 0 {
 				t.Errorf("%s: its rows are weighed as %+v, want nothing said of them", name, peer)
+			}
+		}
+	}
+}
+
+// NOR DOES ITS DAMAGE CHANGE WHAT A REANCHOR TAKES FROM THE GENERATION IT STOOD IN: that it was seen there, that evicting it gave that
+// generation up, that it was gone past by its eviction, and that it opened one above these rows.
+//
+// Mutations: go by the zeros on its row in each of them.
+func TestTheGenerationADamagedPeerStoodInCountsForAReanchor(t *testing.T) {
+	t.Parallel()
+	e, _, _ := engineWithRecords(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	name, own := running.domain.Name(), statelog.Checkpoint{At: running.runner.Committed(), KeyedTo: running.runner.KeyedTo()}
+	live, next := running.runner.StreamCreatedAt(), own.At.Generation+1
+	stood := coord.StoodIn{StreamCreatedAt: live, Generation: next, Seq: own.At.Seq + 1, StoredAt: time.Now().UTC()}
+	past, gone := pastOf(own.At.Generation, own.KeyedTo, live), map[string]bool{"peer": true}
+	for of, at := range map[string]coord.DomainPosition{"whose rows read": {StreamCreatedAt: live, Generation: next, Seq: stood.Seq, CheckpointStoredAt: stood.StoredAt,
+		Stood: stood}, "that is damaged": {Unplaced: true, Stood: stood}} {
+		rows := []coord.NodePositions{{NodeID: "peer", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{name: at}}}
+		for what, ok := range map[string]func() (any, bool){
+			"is seen in its generation": func() (any, bool) {
+				seen := standIn(rows, name, next, live)
+				return seen, slices.Equal(seen, []string{"peer"}) && len(standIn(rows, name, 0, live)) == 0
+			},
+			"gives it up once evicted": func() (any, bool) {
+				in := statelog.ReanchorInputs{Generation: own.At.Generation}
+				abandonsStood(&in, rows, name, past, nil, gone)
+				return in.Abandoned, in.Abandoned == next
+			},
+			"is gone past by its eviction": func() (any, bool) {
+				var in statelog.ReanchorInputs
+				err := s.weighEvictions(t.Context(), running, &in, rows, past, nil, gone)
+				return in.GonePeers, err == nil && slices.Equal(in.GonePeers, []string{"peer"})
+			},
+			"stands above these rows": func() (any, bool) {
+				out, err := s.reanchorersOf(t.Context(), running, own, rows, live, nil)
+				at, there := out["peer"]
+				return fmt.Sprintf("%+v (%v)", out, err), err == nil && there && !at.level && !at.deleted
+			},
+		} {
+			if got, right := ok(); !right {
+				t.Errorf("a peer %s %s: no, %v", of, what, got)
 			}
 		}
 	}

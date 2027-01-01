@@ -55,8 +55,10 @@ func PeerReadBefore(ctx context.Context, d Domain, spec StreamSpec, db ReadEstat
 		return nil, nil
 	}
 	if SameRecord(stood.StreamCreatedAt, live) {
-		if stood.Generation < in.over() || stood.Seq < in.FirstSeq {
-			return nil, nil // or a trim took it, which is a snapshot's to bring back ([JudgeRead])
+		// OR A TRIM TOOK IT, which is a snapshot's to bring back ([JudgeRead]). Not of a node that can't say where its rows are: what they
+		// hold counts where they read ([ReanchorInputs.Ahead]), and by this alone where they don't.
+		if stood.Generation < in.over() || stood.Seq < in.FirstSeq && !at.Unplaced {
+			return nil, nil
 		}
 		if held, err := HoldsRecord(ctx, log, stood.Seq, stood.StoredAt); err != nil || held {
 			return nil, err
