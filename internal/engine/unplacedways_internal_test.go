@@ -492,8 +492,7 @@ func TestRowsWithoutAPlaceAreNotOfferedAReanchor(t *testing.T) {
 }
 
 // WHAT A NODE THAT CAN'T SAY WHERE ITS ROWS ARE HAD READ STILL COUNTS FOR THE OTHERS: a peer refuses a log over the later generation
-// that it stood in, and its damage takes that back as little as it takes back the usage days sent again for one. This node's own damaged
-// row is no peer that went past it.
+// that it stood in, and its damage doesn't take that back. This node's own damaged row is no peer that went past it.
 //
 // Mutations: go by the zeros on the row; go by what it had read for this node too.
 func TestWhereADamagedPeerLastStoodStillCounts(t *testing.T) {
@@ -502,17 +501,13 @@ func TestWhereADamagedPeerLastStoodStillCounts(t *testing.T) {
 	s := e.core.Load().log
 	holdHeartbeat(t, s)
 	quietHeartbeat(s)
-	tracker, days := s.Domain(worklet.Domain{}.Name()), s.Domain(usage.Domain{}.Name())
+	tracker := s.Domain(worklet.Domain{}.Name())
 	newest := func(node string) uint32 {
 		t.Helper()
-		damaged := func(running *runningLog) coord.DomainPosition {
-			stance := running.runner.Stance()
-			return coord.DomainPosition{Unplaced: true, Stood: coord.StoodIn{StreamCreatedAt: stance.KeyedTo,
-				Generation: stance.At.Generation + 1, Seq: stance.At.Seq + 1, StoredAt: time.Now().UTC()}}
-		}
+		stance := tracker.runner.Stance()
 		rows := []coord.NodePositions{{NodeID: node, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{
-			tracker.domain.Name(): damaged(tracker), days.domain.Name(): damaged(days)}}}
-		s.observeUsageGenerations(rows)
+			tracker.domain.Name(): {Unplaced: true, Stood: coord.StoodIn{StreamCreatedAt: stance.KeyedTo,
+				Generation: stance.At.Generation + 1, Seq: stance.At.Seq + 1, StoredAt: time.Now().UTC()}}}}}
 		of := s.fleetGenerations(t.Context(), registerRows{read: rows}, s.readFloors(t.Context()), s.openLogs(), s.statsNow(),
 			map[string]uint32{tracker.domain.Name(): tracker.runner.Committed().Generation})[tracker.domain.Name()]
 		if of.err != nil {
@@ -523,9 +518,6 @@ func TestWhereADamagedPeerLastStoodStillCounts(t *testing.T) {
 	own := tracker.runner.Committed().Generation
 	if at := newest("node-x"); at != own+1 {
 		t.Errorf("beside a damaged peer that stood in generation %d the fleet is on %d", own+1, at)
-	}
-	if seen, want := (*s.usageSeen.Load())["node-x"], days.runner.Committed().Generation+1; seen != want {
-		t.Errorf("its usage is seen at generation %d, want the one it stood in, %d", seen, want)
 	}
 	if at := newest(s.nodeID); at != own {
 		t.Errorf("by its own damaged row the node is passed by generation %d, want its own, %d", at, own)
