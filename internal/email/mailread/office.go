@@ -770,6 +770,11 @@ func (l *officeLook) ground() *color {
 	return ground
 }
 
+// areApart is whether two grounds can be told apart, or may be: one that is nil nobody has said.
+func areApart(one, other *color) bool {
+	return cmp.Or(one, &pattern).isSeenOn(*cmp.Or(other, &pattern))
+}
+
 // within is what a paragraph or a table gets of the look l of what it stands in: how that is hidden, and
 // all that it stands on. The letters of a line say nothing of those in a box on it. Whether that is shown
 // comes before where the line stands and how high it is, of which a box that floats has nothing.

@@ -480,6 +480,9 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		return `<w:r>` + of("r", look+`<w:color w:val="INK"/>`) + `<w:t>SECRET</w:t></w:r>`
 	}
 	in := func(look, inside string) string { return `<w:p>` + of("p", look) + inside + `</w:p>` }
+	guided := func(around, base string) string { // a word with a guide, by the looks of the run around both and of its own
+		return `<w:r>` + of("r", around) + `<w:ruby><w:rubyBase>` + word(base) + `</w:rubyBase></w:ruby></w:r>`
+	}
 	cell := func(table, look, inside string) string {
 		return `<w:tbl>` + of("tbl", table) + `<w:tr><w:tc>` + of("tc", look) + inside + `</w:tc></w:tr></w:tbl>`
 	}
@@ -561,8 +564,12 @@ func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
 		"one that is for paragraphs":               {cell(as("tbl", "P"), "", in("", word(""))), "", page},
 		"one of all tables":                        {cell("", "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
 		"and of one that is not there":             {cell(as("tbl", "nobody"), "", in("", word(""))), strings.Replace(style("table", "all", "", of("tc", dark)), `<w:style `, `<w:style w:default="1" `, 1), unknown},
-		"a run around a word with a guide":         {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word("")+`</w:rubyBase></w:ruby></w:r>`), "", unknown},
-		"that word itself":                         {in("", `<w:r>`+of("r", dark)+`<w:ruby><w:rubyBase>`+word(dark)+`</w:rubyBase></w:ruby></w:r>`), "", fill},
+		"a run around a word with a guide":         {in("", guided(dark, "")), "", unknown},
+		"one that is as white as the page":         {in("", guided(strings.Replace(dark, fill, page, 1), "")), "", page},
+		"one whose color is left to the program":   {in("", guided(none, "")), "", page},
+		"one by a style that says no more":         {in("", guided(as("r", "C0"), "")), "", page},
+		"one as dark as its paragraph":             {in(dark, guided(dark, "")), "", fill},
+		"that word itself":                         {in("", guided(dark, dark)), "", fill},
 		"a white box on a word":                    {in("", strings.Replace(box("inline", "", clear), `<w:r>`, `<w:r>`+of("r", dark), 1)), "", page},
 		"a box that floats":                        {in("", box("anchor", "", glass)), "", page},
 		"one over a paragraph":                     {in(dark, box("anchor", "", glass)), "", unknown},

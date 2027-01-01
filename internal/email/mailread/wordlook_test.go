@@ -144,6 +144,7 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"a word with a guide":                                {of(guided("", white), ""), of(guided(white, ""), ""), same},
 		"one in a style that both runs name":                 {of(guided(by("r", "S"), white), style(letter, "S", letters(lit))), of(guided(by("r", "S"), by("r", "S")+white), style(letter, "S", letters(lit))), same},
 		"one in a run that is not shown":                     {of(guided(vanish, `<w:vanish w:val="0"/>`), ""), of(guided(`<w:vanish w:val="0"/>`, ""), ""), none},
+		"one in an element that nobody knows":                {of(`<x:new xmlns:x="urn:new">`+guided("", "")+`</x:new>`, ""), of(guided("", ""), ""), none},
 		"a guide, which has a size of its own":               {of(in("", run("", ruby("1pt", word(`<w:sz w:val="24"/>`), ""))), ""), of(in("", run("", ruby("12", word(`<w:sz w:val="2"/>`), ""))), ""), tiny},
 		"the word below it, which has not that":              {of(in("", run("", ruby("12", "", word(`<w:sz w:val="2"/>`)))), ""), of(in("", run("", ruby("2", "", word("")))), ""), tiny},
 		"a guide without one, which has that of its letters": {of(in("", run("", ruby("0", word(`<w:sz w:val="2"/>`), ""))), ""), of(in("", run("", ruby("0", word(""), ""))), ""), tiny},

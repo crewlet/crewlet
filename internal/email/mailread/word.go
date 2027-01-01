@@ -938,18 +938,20 @@ func (w *officeText) afloat(l *officeLook) {
 	if l.way == SignNoRoom || l.way == SignOffPage {
 		l.way = w.around.way
 	}
-	if cmp.Or(l.ground(), &pattern).isSeenOn(*cmp.Or(w.paper, &white)) {
+	if areApart(l.ground(), cmp.Or(w.paper, &white)) {
 		l.behind = &pattern
 	}
 }
 
 // guided writes words with a guide above them that says how they are spoken. Both have runs of their
 // own, which look as those of their paragraph do where they say nothing else. The run around them
-// hides them, and whether its shading lies behind them no source says.
+// hides them. Whether its shading lies behind them no source says, so what they stand on is not known
+// where that could be told from what is there without it.
 func (w *officeText) guided(l *officeLook) {
 	bare := w.bare
 	words := bare
-	if words.way = l.within().way; l.shade != words.shade {
+	words.way = l.within().way
+	if areApart(l.ground(), words.ground()) {
 		words.shade = &pattern
 	}
 	guide := words
