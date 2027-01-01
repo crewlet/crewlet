@@ -105,30 +105,35 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 				passes = slices.Contains(in.Passes(), "other-node")
 				plan, err := statelog.PermitReanchor(in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(live), Discard: true, Force: force})
 				said, _ := statelog.Tell(err)
-				return plan, said, errors.Is(err, statelog.ErrReanchorRefused) && strings.Contains(said, "other-node")
+				return plan, said, errors.Is(err, statelog.ErrReanchorRefused)
 			}
+			names := func(said string) bool { return strings.Contains(said, "other-node") }
 			no := false
 			read := coord.DomainPosition{Generation: stood.Generation, Seq: stood.Seq, AppliedThrough: stood.Seq, StreamCreatedAt: live, CheckpointStoredAt: stood.StoredAt,
 				Stood: stood, Asks: &no}
 			damaged := coord.DomainPosition{Unplaced: true, Stood: stood}
-			_, want, asked := asks(read, false)
-			_, got, alike := asks(damaged, false)
+			_, want, refused := asks(read, false)
+			_, got, refuses := asks(damaged, false)
+			asked, alike := refused && names(want), refuses && names(got)
 			t.Logf("these rows %s, its record %s: named %v, damaged %v", at, where, asked, alike)
 			if asked {
 				named++
 			}
-			if asked && !alike || strings.Contains(want, "force flag") && !strings.Contains(got, "force flag") {
+			if refused && !refuses || asked && !alike || strings.Contains(want, "force flag") && !strings.Contains(got, "force flag") {
 				t.Errorf("these rows %s, its record %s: over the damaged peer it says\n%q\nand over the readable one\n%q", at, where, got, want)
 			}
 			if alike && !strings.Contains(got, `the database of "other-node" can't say where its rows are`) {
 				t.Errorf("these rows %s, its record %s: it says %q, and nothing of what comes first there", at, where, got)
 			}
 			of := func(g statelog.GivenUp) bool { return g.Node == "other-node" }
-			plan, _, refused := asks(read, true)
-			over, _, refuses := asks(damaged, true)
-			if refused != refuses || slices.ContainsFunc(plan.GivenUp, of) && !slices.ContainsFunc(over.GivenUp, of) {
-				t.Errorf("these rows %s, its record %s: forced it gives up %+v of the damaged peer (refused: %v), and %+v of the readable one (%v)", at, where,
-					over.GivenUp, refuses, plan.GivenUp, refused)
+			plan, want, refused := asks(read, true)
+			over, got, refuses := asks(damaged, true)
+			if refused != refuses || refused && names(want) && !names(got) {
+				t.Errorf("these rows %s, its record %s: forced, it's refused over the damaged peer: %v, by\n%q\nand over the readable one: %v, by\n%q", at, where,
+					refuses, got, refused, want)
+			}
+			if !refused && slices.ContainsFunc(plan.GivenUp, of) && !slices.ContainsFunc(over.GivenUp, of) {
+				t.Errorf("these rows %s, its record %s: forced it gives up %+v of the damaged peer, and %+v of the readable one", at, where, over.GivenUp, plan.GivenUp)
 			}
 
 			lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource("other-node"),
@@ -144,7 +149,7 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 			}
 			if passes {
 				stops++
-				if !running || !strings.Contains(said, "stop it first") && !strings.Contains(said, `stop "other-node"`) {
+				if !running || !names(said) || !strings.Contains(said, "stop it first") && !strings.Contains(said, `stop "other-node"`) {
 					t.Errorf("these rows %s, its record %s: while it runs, forced, it says %q (refused: %v), want it stopped first", at, where, said, running)
 				}
 				if strings.Contains(said, "To go on without them instead") && strings.Count(said, `stop "other-node"`) > 1 {
