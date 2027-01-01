@@ -95,7 +95,7 @@ func TestOneRefusalNamesAllThatTheForceFlagGoesPast(t *testing.T) {
 // past a node that runs they also hear what it holds. One that needs no flag asks for none, whoever runs.
 //
 // Mutations: take the force flag for one that helps wherever one is asked for; leave out who runs; leave out what the first answer
-// says; ask for a flag because somebody runs.
+// says; ask for a flag because somebody runs; leave out that one is evicted, or say it of each whose row can't be read.
 func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 	t.Parallel()
 	running := func(node string) []statelog.SeenPeer {
@@ -116,6 +116,10 @@ func TestAnOperatorIsToldWhereNoFlagHelps(t *testing.T) {
 		"whose row can't be read runs": {func(in *statelog.ReanchorInputs) {
 			in.RegisterReadable, in.UnreadRows, in.Running = false, []string{"node-x"}, running("node-x")
 		}, []string{"node-x's row in the positions register can't be read", `WHILE "node-x" runs`}},
+		"one of two whose rows can't be read is evicted, and runs": {func(in *statelog.ReanchorInputs) {
+			in.RegisterReadable, in.UnreadRows, in.Running = false, []string{"node-x", "node-y"}, running("node-x")
+			in.Others = []statelog.RegisterRow{{Node: "node-x", Unread: true, Evicted: true}, {Node: "node-y", Unread: true}}
+		}, []string{`. "node-x" is evicted, which gives up nothing of what it read since`, `stop "node-x" first and ask again`}},
 		"a peer whose eviction counts": {func(in *statelog.ReanchorInputs) { in.ReanchoredPeers = []string{"node-2"} },
 			[]string{"evict it here (`crewlet retention evict <peer> -confirm <peer>`)"}},
 		"the last generation there is": {func(in *statelog.ReanchorInputs) {
@@ -170,6 +174,11 @@ func TestAnUnreadRowHidesARunningNodeFromNoFlag(t *testing.T) {
 	if _, err = statelog.PermitReanchor(in, guard); !errors.Is(err, statelog.ErrReanchorRefused) ||
 		!strings.Contains(err.Error(), "node-x is running") || strings.Contains(err.Error(), "by itself") {
 		t.Errorf("by force past a node that runs it says %v, want it refused, and no snapshot promised", err)
+	}
+
+	in.Others, in.Running = []statelog.RegisterRow{{Node: "node-x", Unread: true, Evicted: true}}, nil
+	if plan, err := statelog.PermitReanchor(in, guard); err != nil || len(plan.Unread) != 1 || plan.Unread[0] != "node-x" {
+		t.Errorf("by force past an evicted one that is stopped it says %v and names %q, want it to go on and name node-x", err, plan.Unread)
 	}
 
 	split := reanchorInputs()

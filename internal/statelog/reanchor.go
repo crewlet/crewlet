@@ -2101,14 +2101,20 @@ func (in ReanchorInputs) registerUnread(which ReanchorCase) error {
 }
 
 // besideUnread is refusal, which the force flag accepts and which may be nil, with what only the nodes hold whose rows of the
-// register can't be read.
+// register can't be read. AN EVICTED ONE IS AMONG THEM: only its row would show that it read nothing since.
 func (in ReanchorInputs) besideUnread(refusal error) error {
 	had, hold := "it", "it holds"
 	if len(in.UnreadRows) > 1 {
 		had, hold = "each of them", "they hold"
 	}
-	return joined(refusal, fmt.Sprintf("%s, so nobody can say how far %s had read this log. %s. Re-run with the force flag if "+
-		"it's accepted that what only %s is lost", rowsUnread(in.UnreadRows), had, rowsReadAgain(in.UnreadRows), hold))
+	evicted, out := "", slices.DeleteFunc(in.evictedOthers(), func(node string) bool { return !slices.Contains(in.UnreadRows, node) })
+	if len(out) == 1 {
+		evicted = fmt.Sprintf(" %s is evicted, which gives up nothing of what it read since.", words.And(out))
+	} else if len(out) > 1 {
+		evicted = fmt.Sprintf(" %s are evicted, which gives up nothing of what they read since.", words.And(out))
+	}
+	return joined(refusal, fmt.Sprintf("%s, so nobody can say how far %s had read this log.%s %s. Re-run with the force flag if "+
+		"it's accepted that what only %s is lost", rowsUnread(in.UnreadRows), had, evicted, rowsReadAgain(in.UnreadRows), hold))
 }
 
 // rowsUnread is that the rows of nodes can't be read.
