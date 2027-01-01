@@ -514,6 +514,20 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 	return out, told
 }
 
+// streamsIn is the name of every stream that info lists, those too that [copiesIn] leaves out.
+func streamsIn(info *server.JSInfo) map[string]bool {
+	out := map[string]bool{}
+	for _, account := range info.AccountDetails {
+		if account == nil || account.Id != server.DEFAULT_GLOBAL_ACCOUNT {
+			continue
+		}
+		for _, s := range account.Streams {
+			out[s.Name] = true
+		}
+	}
+	return out
+}
+
 // unnamed is whether c's server names itself alone in a group of several, as while c's raft node isn't started: at its start, and
 // while it makes c anew. THAT TELLS NOTHING OF THE GROUP, nor who leads it: it names itself for that too.
 func (c streamCopy) unnamed() bool { return len(c.members) < 2 && c.copies > 1 }
@@ -848,10 +862,10 @@ type record struct {
 	// doubt ([record.comes]).
 	counts      map[string][]peerID
 	besideDoubt map[pair]bool
-	// arrived is the copies that came while this member looked on, until one is found whole ([record.arrives]), and looked whether it has
-	// taken a look since its server started.
+	// arrived is the copies that came while this member looked on, until one is found whole ([record.arrives]), and atStart the streams that
+	// its server listed from the start on ([record.lists]), nil until it did.
 	arrived map[pair]bool
-	looked  bool
+	atStart map[string]bool
 	// led is who led each mailbox's log last ([record.newLeads]).
 	led map[string]*led
 	// glimpsed is the mailboxes' copies among those that only somebody's asking found short, in one second
@@ -1156,7 +1170,6 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 		r.untolds(now)
 		r.startsMet(own, now)
 		r.newLeads(own, now)
-		r.looked = true
 	}()
 	for stream, mine := range own {
 		r.groups[stream] = mine.members
@@ -1539,11 +1552,16 @@ func (r *record) forget(own map[string]streamCopy) {
 	maps.DeleteFunc(r.glimpsed, func(p pair, _ bool) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.met, func(stream string, _ bool) bool { return gone(stream) })
 	maps.DeleteFunc(r.trusted, func(stream string, _ bool) bool { return gone(stream) })
-	maps.DeleteFunc(r.counts, func(stream string, _ []peerID) bool { return gone(stream) })
+	// WHILE IT IS REFILLED, its group goes on as it was: the others' copies aren't new to it afterwards, but for one that was before.
+	left := func(stream string) bool {
+		_, filling := r.filling[stream]
+		return gone(stream) && (!filling || anew(stream))
+	}
+	maps.DeleteFunc(r.counts, func(stream string, _ []peerID) bool { return left(stream) })
 	maps.DeleteFunc(r.besideDoubt, func(p pair, _ bool) bool {
 		return gone(p.stream) || !slices.Contains(r.counts[p.stream], p.member) || r.metEnough(p.stream, p.member) // It holds for that copy until it met one.
 	})
-	maps.DeleteFunc(r.arrived, func(p pair, _ bool) bool { return gone(p.stream) || !slices.Contains(r.counts[p.stream], p.member) })
+	maps.DeleteFunc(r.arrived, func(p pair, _ bool) bool { return left(p.stream) || !slices.Contains(r.counts[p.stream], p.member) })
 	// NOT WHERE IT ISN'T LISTED FOR A LOOK, or it would come back trusted.
 	maps.DeleteFunc(r.mustMeet, func(stream string, _ bool) bool { return anew(stream) })
 	maps.DeleteFunc(r.awaited, func(stream string, _ map[peerID]bool) bool { return anew(stream) })

@@ -22,6 +22,8 @@ func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 	const left, back, part, full, over = 10 * time.Second, 15 * time.Second, 30 * time.Second, 45 * time.Second, 3 * time.Minute
 	log := func(member string, msgs uint64) streamCopy { return held(member, msgs, 1, 1000) }
 	gaps := func(member string, msgs uint64) streamCopy { return held(member, msgs-100, 1, 1000) }
+	// Everything in it was read, or went for its age: it holds as many as an empty one.
+	drained := func(c streamCopy) streamCopy { return with(c, func(c *streamCopy) { c.msgs, c.first = 0, c.last+1 }) }
 	for name, tc := range map[string]struct {
 		is      func(member string, msgs uint64) streamCopy
 		short   bool          // Whether c's copy was found short before.
@@ -44,6 +46,10 @@ func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 		"one that came with this member's own":   {is: log, mine: 35 * time.Second},
 		"one that came so, and b tells later":    {is: log, mine: 35 * time.Second, quiet: 25 * time.Second},
 		"a mailbox's that came so":               {is: mail, mine: 35 * time.Second, quiet: 25 * time.Second},
+		"a mailbox's that is drained":            {is: func(member string, msgs uint64) streamCopy { return drained(mail(member, msgs)) }},
+		"a drained one's that a lone one gets":   {is: func(member string, msgs uint64) streamCopy { return drained(mail(member, msgs)) }, before: []string{"a"}},
+		"a log's that holds nothing any more":    {is: func(member string, msgs uint64) streamCopy { return drained(log(member, msgs)) }},
+		"a drained one's, which came with its":   {is: func(member string, msgs uint64) streamCopy { return drained(mail(member, msgs)) }, mine: 35 * time.Second},
 		"one while b is gone for good":           {is: log, quiet: time.Hour},
 		"one that is silent":                     {is: log, silent: true},
 		"one whose member goes down meanwhile":   {is: log, short: true, down: true},
@@ -113,7 +119,7 @@ func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 					w.record.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: 5, Messages: 1000, Last: 1000})
 				}
 				if tc.mine > 0 { // It looked before, and held none.
-					w.record.looked = true
+					w.record.lists(map[string]bool{})
 					time.Sleep(back)
 				}
 				restarted := false
@@ -154,8 +160,11 @@ func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
 // What comes while the server runs is: all copies of a stream that this member got itself, and one that came between the last look and a
 // stop's question.
 //
-// Mutations: take every copy for new after a start; or only after one whose log was closed; none of a stream that comes later; or let
-// the stop's question go by the last look.
+// A STREAM THAT ITS SERVER LISTS WITHOUT A GROUP AT THE START, as until the cluster has assigned it, is no later one; a copy that the last
+// stop noted stays noted beside it. Nor are the others' copies new to a member that refills its own, but for one that was before.
+//
+// Mutations: take every copy for new after a start; or after one whose log was closed, or whose group came later; none of a stream that
+// comes later; forget the group during a refill, or what was new in it; or let the stop's question go by the last look.
 func TestACopyIsNewOnlyWhereItCameMeanwhile(t *testing.T) {
 	t.Parallel()
 	in := func(stream, member string, members ...string) map[string]streamCopy {
@@ -165,10 +174,15 @@ func TestACopyIsNewOnlyWhereItCameMeanwhile(t *testing.T) {
 		}
 		return map[string]streamCopy{stream: c}
 	}
-	r, at := startedRecord("a"), noon
+	r, at, nameless := startedRecord("a"), noon, map[string]bool{} // What the server lists without a group.
 	look := func(mine, theirs map[string]streamCopy) {
 		at = at.Add(relookEvery)
 		r.before = mine
+		listed := maps.Clone(nameless)
+		for stream := range mine {
+			listed[stream] = true
+		}
+		r.lists(listed)
 		r.hears(idOf("b"), "1", theirs, at)
 		r.look(mine, theirs, at)
 	}
@@ -196,6 +210,43 @@ func TestACopyIsNewOnlyWhereItCameMeanwhile(t *testing.T) {
 	maps.Copy(mine, in("T", "a", "a", "b", "c"))
 	look(mine, nil)
 	arrived("a stream that this member got", pair{"T", idOf("b")}, pair{"T", idOf("c")})
+
+	none, group := map[string]streamCopy{}, in("S", "a", "a", "b", "c")
+	for name, tc := range map[string]struct {
+		stopped []string // Whose copies the last stop noted.
+		first   map[string]bool
+		want    []pair
+	}{
+		"a start whose streams got their group later": {first: map[string]bool{"S": true}},
+		"one after a stop that noted c's":             {first: map[string]bool{"S": true}, stopped: []string{"c"}, want: []pair{{"S", idOf("c")}}},
+		"one that the stream came after":              {first: map[string]bool{}, want: []pair{{"S", idOf("b")}, {"S", idOf("c")}}},
+	} {
+		r, nameless = startedRecord("a"), tc.first
+		r.stopped = map[string]rosterThen{"S": {Group: group["S"].group, Members: ids("a", "b", "c"), Arrived: ids(tc.stopped...)}}
+		look(none, nil)
+		nameless = map[string]bool{}
+		look(group, nil)
+		arrived(name, tc.want...)
+	}
+	r, nameless = startedRecord("a"), map[string]bool{"S": true}
+	look(none, nil)
+	nameless = map[string]bool{}
+	look(none, nil)
+	look(group, nil)
+	arrived("a start whose stream went, and came again", pair{"S", idOf("b")}, pair{"S", idOf("c")})
+
+	for name, want := range map[string][]pair{"a refill of its own copy": nil, "one beside c's that was new": {{"S", idOf("c")}}} {
+		r, nameless = startedRecord("a"), map[string]bool{}
+		look(group, nil)
+		if want != nil {
+			r.arrived[want[0]] = true
+		}
+		r.filling["S"] = Short{}
+		look(none, nil)
+		look(none, nil)
+		look(group, nil)
+		arrived(name, want...)
+	}
 }
 
 // WHERE KEYS ARE WRITTEN ALL THE TIME NO LOOK FINDS A COPY WHOLE that has gaps, for no two answers end at the same one. A new one has come
@@ -310,7 +361,7 @@ func TestTwoCopiesFilledAlikeDontVouchForEachOther(t *testing.T) {
 			}), member == "b")
 		}
 		r, at := startedRecord("a"), noon
-		r.looked = true // It held none of the stream until now.
+		r.lists(map[string]bool{}) // It held none of the stream until now.
 		w := &Watch{record: r}
 		// looks is whether c's is still new after a question put while b had told of told messages, this member held asked and c as many,
 		// and judged while this one held judged.

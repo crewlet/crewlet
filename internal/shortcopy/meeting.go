@@ -296,14 +296,12 @@ func (r *record) trustsNone() {
 // that was removed comes back by a start of its own. And one that crashes meanwhile has this member look as it starts ([Watch.announced]).
 func (r *record) comes(stream string, mine streamCopy) {
 	was, known := r.counts[stream]
-	if mine.unnamed() { // Its log doesn't run, so it can't name the others, who go on as they were.
-		if !known && !r.looked {
-			r.counts[stream] = nil // It was there at the start.
-		}
-		return
+	if mine.unnamed() {
+		return // Its log doesn't run, so it can't name the others, who go on as they were.
 	}
 	members := mine.members
-	r.arrives(stream, mine, was, !known && r.looked)
+	_, filling := r.filling[stream]
+	r.arrives(stream, mine, was, !known && !filling && r.atStart != nil && !r.atStart[stream])
 	r.counts[stream] = members
 	beside := slices.ContainsFunc(slices.Concat(was, members), func(m peerID) bool {
 		return r.doubtOf(stream, m) != doubtNone || r.shorter[pair{stream, m}].stands()
@@ -326,10 +324,22 @@ func (r *record) comes(stream string, mine streamCopy) {
 	}
 }
 
+// lists notes which streams this member's server listed at the first look since it started, as long as it lists them. WITH A GROUP OR
+// WITHOUT: it lists one that it holds at once, and names its group only when the cluster has assigned it, which may be looks later. By the
+// group alone every copy beside it would count as new after each restart.
+func (r *record) lists(streams map[string]bool) {
+	if r.atStart == nil {
+		r.atStart = streams
+		return
+	}
+	maps.DeleteFunc(r.atStart, func(stream string, _ bool) bool { return !streams[stream] })
+}
+
 // arrives notes whose copies came since the last look: of mine's group, which had the members was. COMES NEW, LACKS ALL OF IT, until a look
 // finds it whole ([record.hasCome]), and nobody stops beside it meanwhile: the two others confirm every write together, and the server
-// calls it level while it is still empty. All of them did where this member's own copy came while it ran (new), and after a clean
-// stop those that the list names. IT IS KEPT APART FROM WHAT A LOOK FOUND: no copy is short for being new, which would be an alarm.
+// calls it level while it is still empty. All of them did where this member's own copy came while it ran (isNew), and after a clean
+// stop those that the list names. NOT WHERE THIS MEMBER HELD ONE BEFORE: its server listed the stream from the start on ([record.lists]), or
+// it refills its own copy ([record.filling]), which the others kept theirs through. A stream of one copy that gets three was neither. IT IS KEPT APART FROM WHAT A LOOK FOUND: no copy is short for being new, which would be an alarm.
 func (r *record) arrives(stream string, mine streamCopy, was []peerID, isNew bool) {
 	then := r.stopped[stream]
 	for _, m := range mine.members {
