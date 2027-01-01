@@ -274,6 +274,19 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 		if said := in.instead([]string{"node-b"}); strings.Contains(said, "re-anchor on") != (want != "") || !strings.Contains(said, want) {
 			t.Errorf("where %s, the other way is told as %q, want %q", name, said, want)
 		}
+		// Beside another record that it surely lacks, each is told as sure as it is. Mutations: tell both as sure; leave the second out.
+		other := LostRecord{Held: HeldRecord{StreamCreatedAt: held.StreamCreatedAt, Generation: 1, Seq: 5},
+			Holders: []LostHolder{{RegisterRow: RegisterRow{Node: "node-a"}, Proven: true}}}
+		in.Kept, want = []LostRecord{other}, "which then gives up "+other.String()+"."
+		switch {
+		case lacks && sure:
+			want = "which then gives up " + lostSaid([]LostRecord{other, *in.OwnTail}) + "."
+		case lacks:
+			want += " It may give up " + in.OwnTail.String() + " too."
+		}
+		if said := in.instead([]string{"node-b"}); !strings.HasSuffix(said, want) {
+			t.Errorf("where %s, and it lacks another one: told as %q, want %q", name, said, want)
+		}
 	}
 }
 
