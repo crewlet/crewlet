@@ -911,10 +911,11 @@ function reflected(
  * nothing to press, so the node could not be evicted again from this screen.
  *
  * STRICT, never a guess: a log whose position the answer lacks, a serving node
- * the report does not list or whose own row carries no position there, and a
- * generation that differs all keep the gesture held. A report that has not
- * caught up with a `pending` record disagrees for exactly that reason, and
- * letting go of it then offered the fresh gesture the hold exists to prevent.
+ * the report does not list or whose own row carries no position there, or says
+ * that it can't tell, and a generation that differs all keep the gesture held.
+ * A report that has not caught up with a `pending` record disagrees for exactly
+ * that reason, and letting go of it then offered the fresh gesture the hold
+ * exists to prevent.
  *
  * AND ONLY WHERE THE SERVING NODE READ ITS EVICTIONS on every log the gesture
  * wrote. One it could not read contributes no tombstone, so the node reads as
@@ -939,6 +940,7 @@ function overtaken(
       d.position !== undefined &&
       at !== undefined &&
       at.generation === d.position.generation &&
+      at.applied_through !== null &&
       at.applied_through >= d.position.seq &&
       row !== undefined &&
       !row.evictions_unreadable
