@@ -160,9 +160,12 @@ type node struct {
 	signer    *recordseal.Signer
 	verifier  *recordseal.Verifier
 	// answers is the node's writing end of the log, and noLimits has nobody say what the
-	// limits are.
+	// limits are, nor how much room there is.
 	answers  *lossy
 	noLimits atomic.Bool
+	// noKeys has the company lack its keys until they are made, and made is how often they were.
+	noKeys atomic.Bool
+	made   atomic.Int64
 	// stop ends the node's applier, so that its rows stand still.
 	stop func()
 }
@@ -288,7 +291,19 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	n.moves = moves
 	n.rows, err = emaildomain.NewLog(emaildomain.Options{
 		Publisher: publisher, Reader: reader,
-		Keys: func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
+		Keys: func(context.Context) (*emaildomain.Keys, error) {
+			if n.noKeys.Load() {
+				return nil, emaildomain.ErrNoKeys
+			}
+			return keys, nil
+		},
+		MakeKeys: func(context.Context) (*emaildomain.Keys, error) {
+			if n.noKeys.CompareAndSwap(true, false) {
+				n.made.Add(1)
+			}
+			return keys, nil
+		},
+		Clock: func(context.Context) (time.Time, error) { return limits().Now, nil },
 		Limits: func(context.Context) (book.Limits, error) {
 			if n.noLimits.Load() {
 				return book.Limits{}, errNoLimits
@@ -297,7 +312,12 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 			l.Space = 0 // which Room says
 			return l, nil
 		},
-		Room: func(context.Context) (int64, error) { return limits().Space, nil },
+		Room: func(context.Context) (int64, error) {
+			if n.noLimits.Load() {
+				return 0, errNoLimits
+			}
+			return limits().Space, nil
+		},
 	})
 	must("NewLog", err)
 	n.Book, err = emaildomain.NewBook(n.rows, files, moves)

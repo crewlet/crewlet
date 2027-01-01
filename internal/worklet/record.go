@@ -565,7 +565,8 @@ type Comment struct {
 	Decision *decision.Decision `json:"decision,omitempty"`
 
 	// Act is what the ask is for, set only by the engine on a question it
-	// composed (ADR-0125); nil otherwise. Immutable, as the decision is.
+	// composed (ADR-0125); nil otherwise. Immutable, as the decision is, and
+	// so is the Body beside it: the words say what the choice approves.
 	Act *delegated.Act `json:"act,omitempty"`
 
 	// Choice is the option an ANSWER chose, by id, checked against the

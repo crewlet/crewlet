@@ -8,12 +8,13 @@
  * wrapped, never cut, and money is drawn only through the kit's `Money`, in
  * the account's own currency: a person must see exactly what they allow.
  * Somebody's words (a review, a reply, a campaign name, the agent's reason, a
- * vendor's finding) are plain text, never Markdown.
+ * vendor's finding) are plain text, never Markdown. Those of the call are drawn
+ * exactly beneath where one of their signs isn't seen ([whole]), and a request
+ * exactly alone (`ExactText.tsx`).
  */
 
 import type { ReactNode } from "react";
 import {
-  CodeBlock,
   Disclosure,
   Money,
   ProposalCard,
@@ -35,8 +36,10 @@ import type {
   GrowthCardRequest,
 } from "~/contract/growth.ts";
 import { ArtifactLink, artifactHref } from "~/components/ArtifactLink.tsx";
+import { ExactText } from "~/components/ExactText.tsx";
 import { fmtBytes } from "~/lib/format.ts";
 import { stepUpAhead } from "~/lib/stepUpWords.ts";
+import { conceals } from "~/lib/unseen.ts";
 import { spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
@@ -222,7 +225,12 @@ export function growthCardRows(card: GrowthCard): ChangeListRow[] {
   rows.push(...card.files.map(fileRow));
   if (card.money && currency) rows.push(moneyRow(card.money, currency));
   if (card.reason.trim()) {
-    rows.push({ kind: "fact", label: "The agent's reason", value: card.reason, block: true });
+    rows.push({
+      kind: "fact",
+      label: "The agent's reason",
+      value: whole(card.reason),
+      block: true,
+    });
   }
   if (card.sends.length > 0) rows.push(sentRow(card.sends));
   return rows;
@@ -239,7 +247,7 @@ function fileRow(file: GrowthCardFile): ChangeListRow {
     block: true,
     value: (
       <Stack gap={1}>
-        <span className="growth-decision__text">{file.path}</span>
+        <div className="growth-decision__text">{whole(file.path)}</div>
         <Text as="p" variant="caption">
           {`${file.type}, ${fmtBytes(file.size)}, from `}
           <ArtifactLink
@@ -277,7 +285,7 @@ function sentRow(sends: readonly GrowthCardRequest[]): ChangeListRow {
         <Stack gap={3}>
           {sends.map((sent, index) => (
             <Stack key={index} gap={1}>
-              <CodeBlock plain wrap code={requestText(sent)} />
+              <ExactText text={requestText(sent)} />
               <Text as="p" variant="caption">
                 {sent.undo && `${UNDO_WORDS} `}
                 {sentWords(sent)}
@@ -306,13 +314,25 @@ function sentWords(sent: GrowthCardRequest): string {
   return signedFor.length > 0 ? `${said} Signed for ${signedFor.join(", ")}.` : said;
 }
 
+/** Words as they read and, where one of their signs isn't seen, all of them exactly beneath. */
+function whole(words: string): ReactNode {
+  return conceals(words) ? (
+    <>
+      {words}
+      <ExactText text={words} />
+    </>
+  ) : (
+    words
+  );
+}
+
 function valueOf(
   change: GrowthCardChange,
   side: "before" | "after",
   currency: string | undefined,
 ): ReactNode {
   const value = change[side];
-  if (!change.money) return value;
+  if (!change.money) return whole(value);
   // NEVER BARE MICROS: a figure a million times the amount is worse than none.
   return currency ? (
     <Money micros={value} currency={currency} />
@@ -324,18 +344,19 @@ function valueOf(
 /** The fields act changes. */
 function changeRows(act: GrowthCardAct, currency: string | undefined): ChangeListRow[] {
   const target: ChangeListRow[] = act.target
-    ? [{ kind: "fact", label: "Target", value: act.target, block: true }]
+    ? [{ kind: "fact", label: "Target", value: whole(act.target), block: true }]
     : [];
   return [
     ...target,
     ...act.changes.map((change): ChangeListRow => {
+      const row = { label: change.label, block: [change.before, change.after].some(conceals) };
       if (change.before === "")
-        return { kind: "added", label: change.label, to: valueOf(change, "after", currency) };
+        return { kind: "added", ...row, to: valueOf(change, "after", currency) };
       if (change.after === "")
-        return { kind: "removed", label: change.label, from: valueOf(change, "before", currency) };
+        return { kind: "removed", ...row, from: valueOf(change, "before", currency) };
       return {
         kind: "changed",
-        label: change.label,
+        ...row,
         from: valueOf(change, "before", currency),
         to: valueOf(change, "after", currency),
       };
@@ -359,13 +380,16 @@ function moduleRows(
     rows.push({
       kind: "fact",
       label: place ? `Change ${place}` : "What changes",
-      value: what,
+      value: whole(what),
       block: true,
     });
   for (const change of act.changes) {
-    const block = [change.before, change.after].some((v) => v.length > 60 || v.includes("\n"));
+    const block = [change.before, change.after].some(
+      (v) => v.length > 60 || v.includes("\n") || conceals(v),
+    );
+    const Side = block ? "div" : "span";
     const side = (which: "before" | "after") => (
-      <span className="growth-decision__text">{valueOf(change, which, currency)}</span>
+      <Side className="growth-decision__text">{valueOf(change, which, currency)}</Side>
     );
     const { label } = change;
     if (change.before === "") rows.push({ kind: "fact", label, value: side("after"), block: true });
@@ -384,7 +408,7 @@ function moduleRows(
     rows.push({
       kind: "added",
       label: "Text",
-      to: <p className="growth-decision__text">{act.text}</p>,
+      to: <div className="growth-decision__text">{whole(act.text)}</div>,
       note: lengthOf(act),
       block: true,
     });
@@ -424,7 +448,7 @@ function publicRow(act: GrowthCardAct, place: string): ChangeListRow {
   const post = (
     <div className="growth-decision__post">
       <Answered act={act} by={act.target_author ?? act.target} />
-      <p className="growth-decision__text">{text}</p>
+      <div className="growth-decision__text">{whole(text)}</div>
     </div>
   );
   return replaced === undefined
@@ -432,7 +456,7 @@ function publicRow(act: GrowthCardAct, place: string): ChangeListRow {
     : {
         kind: "changed",
         ...head,
-        from: <p className="growth-decision__text">{replaced}</p>,
+        from: <div className="growth-decision__text">{whole(replaced)}</div>,
         to: post,
       };
 }

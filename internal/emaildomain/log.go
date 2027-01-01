@@ -20,7 +20,12 @@ type Options struct {
 	// Publisher is the log's write authority, and Reader its read authority.
 	Publisher *statelog.Publisher
 	Reader    *statelog.Reader
-	Keys      KeySource
+	// Keys are the company's keys as they are, and MakeKeys makes first what it lacks of them. ONLY A
+	// DECISION HAS THEM MADE: whoever asks a question waits a few seconds for its answer, and a key is
+	// several writes one after another, which a busy node may not be through with by then.
+	Keys, MakeKeys KeySource
+	// Clock is the log's own clock, by which a list says which email waits too long for its answer.
+	Clock func(ctx context.Context) (time.Time, error)
 	// Limits are what one decision is held to, asked for each anew, but for [book.Limits.Space]. Their
 	// clock is the log's own ([book.Limits.Now]), so that no server's clock decides what is due.
 	Limits func(ctx context.Context) (book.Limits, error)
@@ -38,11 +43,12 @@ type Options struct {
 // for those of other nodes, since it lets its decisions wait for each other and would race
 // itself with two.
 type Log struct {
-	publisher *statelog.Publisher
-	log       *statelog.Reader
-	keys      KeySource
-	limits    func(ctx context.Context) (book.Limits, error)
-	room      func(ctx context.Context) (int64, error)
+	publisher      *statelog.Publisher
+	log            *statelog.Reader
+	keys, makeKeys KeySource
+	clock          func(ctx context.Context) (time.Time, error)
+	limits         func(ctx context.Context) (book.Limits, error)
+	room           func(ctx context.Context) (int64, error)
 
 	// turn is held by the decision that is being made.
 	turn chan struct{}
@@ -52,13 +58,15 @@ type Log struct {
 func NewLog(o Options) (*Log, error) {
 	for name, missing := range map[string]bool{
 		"the log's write authority": o.Publisher == nil, "the log's read authority": o.Reader == nil,
-		"the company's keys": o.Keys == nil, "the limits": o.Limits == nil, "the room for files": o.Room == nil,
+		"the company's keys": o.Keys == nil, "what makes the company's keys": o.MakeKeys == nil,
+		"the log's clock": o.Clock == nil, "the limits": o.Limits == nil, "the room for files": o.Room == nil,
 	} {
 		if missing {
 			return nil, fmt.Errorf("emaildomain: the log of all emails needs %s", name)
 		}
 	}
-	return &Log{publisher: o.Publisher, log: o.Reader, keys: o.Keys, limits: o.Limits, room: o.Room, turn: make(chan struct{}, 1)}, nil
+	return &Log{publisher: o.Publisher, log: o.Reader, keys: o.Keys, makeKeys: o.MakeKeys, clock: o.Clock,
+		limits: o.Limits, room: o.Room, turn: make(chan struct{}, 1)}, nil
 }
 
 // Decided is what one decision came to.
@@ -105,7 +113,7 @@ func (l *Log) settle(ctx context.Context, by book.Verb, file *objstore.Object, m
 // [errNeedsFile], which writes nothing. at is the place of the record, none where the
 // decision changes nothing: every node will hold it, unless the error is an [ErrUnsure].
 func (l *Log) decide(ctx context.Context, by book.Verb, file *objstore.Object, make decision) (at statelog.Position, err error) {
-	keys, err := l.keys(ctx)
+	keys, err := l.makeKeys(ctx)
 	if err != nil {
 		return at, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}

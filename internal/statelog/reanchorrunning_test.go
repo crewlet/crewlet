@@ -57,9 +57,8 @@ func TestAReanchorNeverGoesPastARunningNode(t *testing.T) {
 			}
 
 			in.Running, in.RunningUnread = nil, errors.New("the store is away")
-			if _, err := statelog.PermitReanchor(in, confirmed()); !tc.keeps && (err == nil ||
-				!strings.Contains(err.Error(), `make sure yourself that "node-b" is stopped`)) {
-				// An empty database below a trim is asked for the flag over the log's gates, after this.
+			if _, err := statelog.PermitReanchor(in, confirmed()); err == nil ||
+				!strings.Contains(err.Error(), `make sure yourself that "node-b" is stopped`) {
 				t.Errorf("where nobody can tell: %v, want that said before the flag is given", err)
 			}
 			if _, err := statelog.PermitReanchor(in, flags); err != nil {

@@ -760,6 +760,19 @@ func (w *Writer) EditComment(ctx context.Context, opID, taskID, project,
 				return TaskPatch{}, fmt.Errorf("%w: comment %s was written by "+
 					"%s — reply to it instead of rewriting it", ErrNotAuthor,
 					commentID, stored.Author)
+			case stored.Act != nil:
+				// What the person who chooses reads is what they approve (ADR-0125).
+				ask, err := readAsk(ctx, tx, taskID, commentID)
+				if err != nil {
+					return TaskPatch{}, err
+				}
+				instead := "its asker withdraws it, saying why, and asks again"
+				if ask.answeredBy != "" || ask.resolved {
+					instead = "it is closed, so its asker asks again"
+				}
+				return TaskPatch{}, invalid("comment %s asks %s to approve one exact "+
+					"%s request, and its words are what they approve, so they stay as "+
+					"they were asked: %s", commentID, stored.Ask, stored.Act.Kind, instead)
 			}
 			// THE STORED COMMENT WITH ITS BODY REPLACED, whole, so the record (the
 			// history row and the wake quote it) states the remark as it now reads.

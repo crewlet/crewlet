@@ -63,15 +63,15 @@ roles:
     llm: zulu
 `
 
-// sshFixture is sshCompany's document, chart and organisation.
-func sshFixture(t *testing.T) (*config.Company, *org.Organization, authz.Chart) {
+// sshFixture is sshCompany's document, chart and organisation, with more roles behind its own.
+func sshFixture(t *testing.T, more ...string) (*config.Company, *org.Organization, authz.Chart) {
 	t.Helper()
 	key, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public())
 	if err != nil {
 		t.Fatal(err)
 	}
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
-	cfg, err := config.ParseCompany(fmt.Appendf(nil, sshCompany, line))
+	cfg, err := config.ParseCompany(fmt.Appendf(nil, sshCompany+strings.Join(more, ""), line))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -502,14 +502,15 @@ func TestAnSSHCallsArgumentsAreHeldToTheirBounds(t *testing.T) {
 	byName := sshTools(t, servers, chart)
 	turn := sshTurn(o, "sre", "", nil)
 	for name, args := range map[string]map[string]any{
-		"no host":            {"command": "uptime"},
-		"a host with a dot":  {"host": "api.1", "command": "uptime"},
-		"no command":         {"host": "api-1"},
-		"a long command":     {"host": "api-1", "command": strings.Repeat("a", 4097)},
-		"a line break":       {"host": "api-1", "command": "uptime\nreboot"},
-		"an escape":          {"host": "api-1", "command": "uptime \x1b[8mreboot"},
-		"a bidi override":    {"host": "api-1", "command": "uptime \u202ereboot"},
-		"a zero-width space": {"host": "api-1", "command": "uptime\u200b reboot"},
+		"no host":                  {"command": "uptime"},
+		"a host with a dot":        {"host": "api.1", "command": "uptime"},
+		"no command":               {"host": "api-1"},
+		"a long command":           {"host": "api-1", "command": strings.Repeat("a", 4097)},
+		"a line break":             {"host": "api-1", "command": "uptime\nreboot"},
+		"an escape":                {"host": "api-1", "command": "uptime \x1b[8mreboot"},
+		"a bidi override":          {"host": "api-1", "command": "uptime \u202ereboot"},
+		"a zero-width space":       {"host": "api-1", "command": "uptime\u200b reboot"},
+		"a blank that is no space": {"host": "api-1", "command": "uptime\u00a0# ; reboot"},
 	} {
 		if got, _ := byName[builtin.SSHReadTool].CallForTurn(asExecutor("sre"), turn, args); !got.Failed ||
 			tools.RefusalOf(got) != tools.RefusalInvalid {
@@ -517,10 +518,11 @@ func TestAnSSHCallsArgumentsAreHeldToTheirBounds(t *testing.T) {
 		}
 	}
 	for name, args := range map[string]map[string]any{
-		"no reason":     {"host": "api-1", "command": "reboot"},
-		"a long reason": {"host": "api-1", "command": "reboot", "reason": strings.Repeat("a", 501)},
-		"a large stdin": {"host": "api-1", "command": "sh -s", "reason": "r", "stdin": strings.Repeat("a", 128<<10+1)},
-		"a NUL stdin":   {"host": "api-1", "command": "sh -s", "reason": "r", "stdin": "a\x00b"},
+		"no reason":                {"host": "api-1", "command": "reboot"},
+		"a long reason":            {"host": "api-1", "command": "reboot", "reason": strings.Repeat("a", 501)},
+		"a large stdin":            {"host": "api-1", "command": "sh -s", "reason": "r", "stdin": strings.Repeat("a", 128<<10+1)},
+		"a NUL stdin":              {"host": "api-1", "command": "sh -s", "reason": "r", "stdin": "a\x00b"},
+		"a blank that is no space": {"host": "api-1", "command": "uptime\u00a0# ; reboot", "reason": "r"},
 	} {
 		if refusal := byName[builtin.SSHOperateTool].(beforeHold).BeforeHold(asSeat("sre"), turn, args); refusal == nil ||
 			tools.RefusalOf(*refusal) != tools.RefusalInvalid {

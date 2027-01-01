@@ -260,7 +260,7 @@ func (b *twin) Body(_ context.Context, id uuid.UUID) (email.Body, error) {
 func (b *twin) List(_ context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	l := b.limits()
+	now := b.limits().Now
 	rows := b.named(f)
 	slices.SortFunc(rows, func(a, b book.Row) int {
 		if f.Largest {
@@ -270,7 +270,7 @@ func (b *twin) List(_ context.Context, f email.Filter) (shown []email.Message, m
 	})
 	shown = make([]email.Message, len(rows))
 	for i, r := range rows {
-		shown[i] = book.Show(l, r)
+		shown[i] = book.Show(now, r)
 	}
 	return shown, false, nil
 }

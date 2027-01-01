@@ -275,7 +275,7 @@ func openCodeDeny(action, resource string) string {
 //
 // Mutations, each red: ask of a command; ask one by one though none is at fault, or for a document's rule; ask only of the
 // whole box; judge by less than a launch does (its policy, its steps, its plugins' ids, what it allows); leave out what a
-// plugin imports; say one reason for all.
+// plugin imports; say one reason for all; wait for a package the box lacks.
 func TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept(t *testing.T) {
 	t.Parallel()
 	const global, home, work = openCodeFolder + "/", openCodeHomeFolder + "/", openCodeWorkFolder + "/"
@@ -323,6 +323,8 @@ func TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept(t *testing.T) {
 		"a document's own deny": {changed: several, kept: files{"documents": `[{"type":"document","path":"/c/o.json","info":{"permissions":` +
 			`[{"action":"crewlet_*","resource":"*","effect":"deny"}]}}]`}, asked: []string{sound + " " + fine}},
 		"what a launch allows again": {changed: files{build: `before='{"action":"*","resource":"*","effect":"deny"},'`}},
+		"a package that never comes": {kept: files{"documents": `[{"type":"document","path":"/c/o.json","info":{"plugins":["slow@1"]}}]`},
+			changed: files{sound: "fetches=1000", fine: ""}, asked: []string{sound + " " + fine, sound + " " + fine}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

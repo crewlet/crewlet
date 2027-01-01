@@ -21,8 +21,8 @@ import (
 )
 
 // THE THREE RETENTION GESTURES THAT WRITE, over HTTP for one reason: each
-// changes FLEET state held in the broker, and the default embedded broker binds
-// no socket, so a CLI cannot reach it while the engine is UP
+// changes FLEET state held in the broker, and the default embedded broker has no
+// client but the engine, so a CLI cannot reach it while that is UP
 // (internal/queue/jetstream's StoreDirLock). `crewlet retention ack`, `evict`
 // and `readmit` are clients of these routes.
 //
@@ -359,7 +359,7 @@ const reanchorCount = 5 * time.Second
 // serveReanchorStatus answers GET /worklet/retention/reanchor: the stream's own
 // creation instant, which the confirmation has to echo, the case a reanchor would
 // answer now ([statelog.ReanchorCase]) and the sequence the checkpoint would go to, or why
-// there is nothing to re-anchor. The rest of the answer is [engine.ReanchorView]'s.
+// there is nothing to re-anchor, or what comes before it (`barred`). The rest of the answer is [engine.ReanchorView]'s.
 //
 // A SEPARATE READ, so the confirmation says "I looked at the thing I am
 // re-anchoring", not one call confirming against its own output.
@@ -428,14 +428,11 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.Uncounted != "" {
 		answer["uncounted"] = view.Uncounted
 	}
-	if view.Splitting != "" {
-		answer["splitting"] = view.Splitting
+	if view.Forcing != "" {
+		answer["forcing"] = view.Forcing
 	}
-	if view.Lacking != "" {
-		answer["lacking"] = view.Lacking
-	}
-	if view.ReadElsewhere != "" {
-		answer["read_elsewhere"] = view.ReadElsewhere
+	if view.Barred != "" {
+		answer["barred"] = view.Barred
 	}
 	if view.LeavesOut != "" {
 		answer["leaves_out"] = view.LeavesOut
