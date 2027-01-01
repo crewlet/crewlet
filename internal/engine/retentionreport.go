@@ -272,10 +272,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	}
 	in.Tombstones = fleetTombstones(perLog)
 
-	in.Reading = r.reading(ctx, now, applyLag, lagUnread, nodes)
-	in.Reading.ExecutorLogStopped = slices.ContainsFunc(in.Domains, func(d statelog.DomainInputs) bool {
-		return d.Domain == (executordomain.Domain{}).Name() && d.Stopped != nil
-	})
+	in.Reading = r.reading(ctx, now, applyLag, lagUnread, nodes, in.Domains)
 	return statelog.NewReport(in)
 }
 
@@ -490,9 +487,13 @@ func (r *retention) replica() statelog.ReplicaReport {
 // [statelog.Reading]. That is what lets a node with no recorder and no search
 // backend evaluate the same table as one with both.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	applyLag time.Duration, lagUnread bool, nodes nodesRead) statelog.Reading {
+	applyLag time.Duration, lagUnread bool, nodes nodesRead, domains []statelog.DomainInputs) statelog.Reading {
 
 	out := statelog.Reading{ApplyLag: applyLag, ApplyLagUnread: lagUnread}
+	// ONE LOG'S STOP IS NODE-WIDE TOO: the executors', which every ending here waits on.
+	out.ExecutorLogStopped = slices.ContainsFunc(domains, func(d statelog.DomainInputs) bool {
+		return d.Domain == (executordomain.Domain{}).Name() && d.Stopped != nil
+	})
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
 	// the wider bound while it stands ([statelog.Reading.Up]).
 	if r.alarms != nil {
