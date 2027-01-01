@@ -1086,6 +1086,8 @@ func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
 // while that one works, so its leases are where the other will look for them;
 // and what either store holds has to outlive the process (stream.store_dir),
 // the fencing counter above all: a seat's epoch is written into records that do.
+// What a node alone would lose by it, its own leases after a crash, its next
+// process gives back ([releaseLastHolder]).
 func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 	js jetstream.DataWriter, leases jetstream.LeaseWriter) error {
 	// ONE CEILING OVER THE WHOLE BRING-UP, because this is where the
