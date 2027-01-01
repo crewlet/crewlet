@@ -1709,9 +1709,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// Tier A's own rules, held here and not only at the loader, which
 	// validates only a file: a bootstrap built in code or edited after loading
 	// (`crewlet run`'s flag overrides) arrives unchecked, and a broken rule
-	// fails later as another problem (`coordination.type: local` over a
-	// clustered stream runs every member as a fleet of one). It NORMALIZES in
-	// place, deliberately: what the rules check is what this engine runs.
+	// fails later as another problem (two members wait for each other at every
+	// restart). It NORMALIZES in place, deliberately: what the rules check is
+	// what this engine runs.
 	if err = opts.Bootstrap.Validate(); err != nil {
 		return nil, fmt.Errorf("engine: the bootstrap config (Tier A) is invalid: %w", err)
 	}

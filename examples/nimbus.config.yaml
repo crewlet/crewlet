@@ -146,21 +146,6 @@ store:
 gitlet:
   cache_dir: git
 
-# ── Seat ownership ────────────────────────────────────────────────────
-#
-# `local` keeps the leases inside this process — correct for exactly one
-# node, and catastrophic for more than one, since every node would hold
-# every lease and run every seat.  A fleet needs `embedded-kv`: the leases
-# live in a replicated KV on the STREAM's own NATS broker, which is what
-# stops two processes running the same seat.  On an embedded broker the KV
-# holds a second connection beside the queue's, and its holds ride a lease
-# connection of their own; each is watched: any one closing for good stops
-# the node, so it never goes on renewing leases while the one carrying its
-# inbox is dead — alive to its peers, deaf to its work.  See
-# docs/guides/fleet.md.
-coordination:
-  type: local
-
 # ── This process's identity ───────────────────────────────────────────
 #
 # The id is the STICKINESS hint a lease claim carries, so a restarted node
