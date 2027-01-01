@@ -367,6 +367,7 @@
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
 | `fleetlink` | A node's link to another one's broker through the address of its API: a WebSocket with TLS between the two nodes inside it, each of whose ends says what it has passed on. |
 | `nodetls` | What a node proves itself with to another of its company over TLS: a certificate made from each key in its file, trust in those the same keys made, and a pass that tells it from a stranger. |
+| `nodejoin` | What a server says to become a node and what it is told, over one request that it repeats: the code that signs both, the key its settings are sealed to, and the steps in between. |
 | `raftpeer` | How nats-server's raft groups count a member: the peer id, derived from the server's name. |
 | `stoppedwrites` | Tells which streams the embedded broker no longer writes, after a disk error it doesn't recover from without a restart. |
 | `brokerleave` | Decides, among the embedded broker's members, whether one of them can leave the cluster now. |
