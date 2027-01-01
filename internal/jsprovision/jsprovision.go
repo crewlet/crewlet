@@ -994,7 +994,9 @@ func NoApplicableLimitDetail(replicas int) string {
 // ConsumerRefusal is the clause a caller attaches to a consumer's create that
 // the broker refused for want of what somebody can give it, and "" for any
 // other error: stream holds as many consumers as it may, or has too few
-// servers for one more ([errCodeNoConsumerPeers]).
+// servers for one more ([errCodeNoConsumerPeers]), which is also the answer
+// where one of them is at its limit of replicated assets, and then no server's
+// return helps.
 //
 // THE FIRST NAMES THE SERVER'S OWN DEFAULT, which nobody on that cluster may
 // have set: from v2.15.0 on nats-server holds a stream to 1,000 where neither
@@ -1009,8 +1011,9 @@ func ConsumerRefusal(stream string, err error) string {
 			"configuration of every server stream.url reaches (unset, nats-server allows 1000), and "+
 			"leave the account's max_consumers unlimited. An embedded broker never answers this", stream)
 	case ok && apiErr.ErrorCode == errCodeNoConsumerPeers:
-		return fmt.Sprintf(" — %s asks for more copies than servers that run keep it, and a new reader of "+
-			"it needs as many: start the broker's servers that are away, or add one", stream)
+		return fmt.Sprintf(" — %s has too few servers that run, or one of them is at its "+
+			"jetstream { limits { max_ha_assets } }: start the broker's servers that are away, or add one, "+
+			"or raise that limit (an embedded broker has none)", stream)
 	}
 	return ""
 }
