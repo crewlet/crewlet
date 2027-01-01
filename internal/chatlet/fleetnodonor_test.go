@@ -14,7 +14,8 @@ import (
 // whatever state it is in: a and c are left behind by b, which is gone. a's operator does what the refusal and the alarm say, then
 // what each answer says, and nothing else. Both nodes serve afterwards. Where b comes back instead, they take its snapshot.
 //
-// Mutations: name an eviction in either text; leave the verb out of one; have the verb refuse without a way.
+// Mutations: name an eviction in either text; leave the verb out of one; have the verb refuse without a way; offer the force flag only
+// where no other node is left.
 func TestANodeNobodyGivesASnapshotIsSentToTheReanchor(t *testing.T) {
 	t.Parallel()
 	const asks = "If none comes, ask `crewlet retention reanchor -stream "
@@ -99,6 +100,12 @@ func TestANodeNobodyGivesASnapshotIsSentToTheReanchor(t *testing.T) {
 					if w.say("a is told: %s", said); strings.Contains(said, "`crewlet retention readmit a -confirm a") {
 						if err := c.readmitsAsTold(a); err != nil {
 							w.fails("c doesn't readmit a: %v", err)
+						}
+					}
+					if log == "begins past these rows" && peer != "evicted" {
+						// C RUNS, AND CAN'T EVICT B EITHER: the flag is a's all the same, or each is sent to the other.
+						if _, err := c.gates("b", false, w.op()); err == nil || !strings.Contains(said, "or it refuses that as well, stop \"b\" and re-run here with the force flag") {
+							w.fails("c evicts b (%v), or a isn't told what to do where it can't", err)
 						}
 					}
 					told, err := a.goesByWord()
