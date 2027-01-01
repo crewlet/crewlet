@@ -162,7 +162,8 @@ func TestACountThatAnErrorStoppedIsNoWholeOne(t *testing.T) {
 		w.fails("a counts %+v, want 3 records given up", in.Behind.GivenUp)
 	}
 	d := chatlet.Domain{}
-	cut, err := statelog.Behind(t.Context(), d, d.Stream(), chatlet.GenerationRecord{}, breaksAt{w.standing(), 2}, in)
+	cut, err := statelog.Behind(t.Context(), d, d.Stream(), chatlet.GenerationRecord{}, a.estate.Reader(),
+		breaksAt{w.standing(), 2}, in)
 	if err == nil || cut.GivenUp.Records != 1 || !cut.GivenUp.AtLeast {
 		w.fails("stopped at 2 a counts %+v (%v), want at least 1", cut.GivenUp, err)
 	}
