@@ -58,3 +58,32 @@ func TestWhatElseGoesWithALossIsSaidBeforeItIsConfirmed(t *testing.T) {
 		}
 	}
 }
+
+// THAT ITS NODE IS EVICTED IS SAID ONCE IN WHAT THE OPERATOR IS SHOWN: a refusal is shown alone, so where another part of the status
+// says how it's readmitted, it's said beside the refusal all the same.
+//
+// Mutations: go by every part of the status, whichever is shown; say it beside a part that says how.
+func TestItsOwnEvictionIsSaidBesideWhatIsShown(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	in := statelog.ReanchorInputs{Node: "node-a", Stream: "CREWLET_X_LOG", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Generation: 1,
+		Position: 9, FirstSeq: 1, LastSeq: 5, RegisterReadable: true, OwnEvicted: true}
+	const says = "Readmit it first (`crewlet retention readmit node-a -confirm node-a`)"
+	for name, tc := range map[string]struct {
+		view ReanchorView
+		said bool
+	}{
+		"nothing is asked":                     {ReanchorView{Case: statelog.ReanchorRestored}, true},
+		"what it goes past says how":           {ReanchorView{Case: statelog.ReanchorRestored, Forcing: says}, false},
+		"what it gives up says how":            {ReanchorView{Case: statelog.ReanchorRestored, Discarding: says}, false},
+		"the refusal says how":                 {ReanchorView{Refusal: says}, false},
+		"why no flag helps says how":           {ReanchorView{Case: statelog.ReanchorRestored, Barred: says}, false},
+		"only what the refusal hides says how": {ReanchorView{Refusal: "nothing", Discarding: says, Barred: says}, true},
+		"only what that one would hide has it": {ReanchorView{Case: statelog.ReanchorRestored, Barred: "evict it", Discarding: says}, true},
+	} {
+		tc.view.sayFirst(in)
+		if (tc.view.Evicted != "") != tc.said {
+			t.Errorf("%s: says %q, want something: %v", name, tc.view.Evicted, tc.said)
+		}
+	}
+}

@@ -127,7 +127,7 @@ func (in ReanchorInputs) withReadElsewhere(refusal error) error {
 	}
 	ends := fmt.Sprintf(" A reanchor here ends the asking on %s unanswered, and the snapshot there is then replaced by one "+
 		"of this node's rows.", words.And(nodes))
-	instead := " If that reaches further than this node's rows, put it back and re-anchor there instead."
+	instead := " If that reaches further than this node's rows, put it back, keep the present one, and re-anchor there instead."
 	if in.goingPast().served() {
 		ends, instead = "", "" // it opens nothing, so each goes on asking for itself, and a reanchor there stops who serves
 	}

@@ -43,7 +43,7 @@ func (w *fleetWorld) readmitsAtOnce(on, gone *fleetNode, keep bool) (told string
 // each once. The nodes it stopped run again afterwards, and are readmitted once they took n's snapshot.
 func (n *fleetNode) followsItsAnswers() (told string, err error) {
 	w, force, discard := n.w, false, false
-	var stopped, evicted []string
+	var stopped, evicted, twice []string // twice: evicted already, and stays so
 	defer func() {
 		for _, id := range stopped {
 			w.runs[id] = true
@@ -74,7 +74,8 @@ func (n *fleetNode) followsItsAnswers() (told string, err error) {
 					stopped = append(stopped, m.id)
 				}
 			}
-			if m != n && w.runs[m.id] && regexp.MustCompile(`"`+m.id+`" is to go for good, stop it first and re-run`).MatchString(err.Error()) {
+			if m != n && w.runs[m.id] && regexp.MustCompile(`"`+m.id+`" is (?:to go for good, stop it first and re-run`+
+				`|evicted, but nothing shows that this covers .*To give them up, stop it and (?:re-run|evict it again here))`).MatchString(err.Error()) {
 				w.runs[m.id], stops = false, true
 				stopped = append(stopped, m.id)
 			}
@@ -84,8 +85,14 @@ func (n *fleetNode) followsItsAnswers() (told string, err error) {
 			slices.Contains(stopped, gone[1]) && !slices.Contains(evicted, gone[1]) {
 			out = gone[1]
 		}
+		again := regexp.MustCompile(`"(\w+)" is evicted, but nothing shows that this covers .*To give them up, stop it and evict it again here`).FindStringSubmatch(err.Error())
 		switch {
 		case stops:
+		case again != nil && slices.Contains(stopped, again[1]) && !slices.Contains(twice, again[1]):
+			if _, refused := n.gates(again[1], false, w.op()); refused != nil {
+				return told, fmt.Errorf("%s is told to evict %s again, which is refused: %w", n.id, again[1], refused)
+			}
+			twice = append(twice, again[1])
 		case out != "" && !strings.Contains(err.Error(), "it can evict nobody"):
 			if _, refused := n.gates(out, false, w.op()); refused != nil {
 				return told, fmt.Errorf("%s is told to evict %s, which is refused: %w", n.id, out, refused)
@@ -136,10 +143,19 @@ func TestWhoReadmitsBeforeTheSnapshotLosesNothingUnnamed(t *testing.T) {
 		loses func(w *fleetWorld, keep int)
 		since func(a *fleetNode)
 	}{
-		"a restored log":                             {loses: restored},
-		"a restored log, and a wrote since":          {loses: restored, since: func(a *fleetNode) { a.opensRoom(3) }},
-		"a restored log, and a re-anchored it twice": {loses: restored, since: func(a *fleetNode) { a.lostTo(3) }},
-		"a deleted log":                              {loses: func(w *fleetWorld, _ int) { w.deleted() }},
+		"a restored log":                    {loses: restored},
+		"a restored log, and a wrote since": {loses: restored, since: func(a *fleetNode) { a.opensRoom(3) }},
+		"a restored log, and a re-anchored it twice": {loses: restored, since: func(a *fleetNode) {
+			keep := len(a.w.log.recs)
+			a.opensRoom(3)
+			a.sync()
+			a.w.restored(keep)
+			a.build()
+			if said, err := a.followsItsAnswers(); err != nil { // asked about c once more: no record says that it was given up
+				a.w.fails("a doesn't go on again: %v (%s)", err, said)
+			}
+		}},
+		"a deleted log": {loses: func(w *fleetWorld, _ int) { w.deleted() }},
 		"a deleted log, and a wrote since": {loses: func(w *fleetWorld, _ int) { w.deleted() },
 			since: func(a *fleetNode) { a.opensRoom(3) }},
 	} {

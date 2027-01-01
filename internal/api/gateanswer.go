@@ -72,7 +72,8 @@ type GateDomainAnswer struct {
 	Position *statelog.Position `json:"position,omitempty"`
 
 	// GivesUp says what the evicted node had read of this log that the log
-	// doesn't hold, which its eviction gives up. Absent where there is none.
+	// doesn't hold, which its eviction gives up. Of a forced readmission it says what the flag went past, what that costs and what comes
+	// next. Absent where there is none.
 	GivesUp string `json:"gives_up,omitempty"`
 
 	// Error is why the log gave no outcome, and Reason the refusal's name
@@ -93,10 +94,10 @@ type GateDomainAnswer struct {
 	Hint    string                `json:"hint,omitempty"`
 }
 
-// givesUp is [GateAnswer.GivesUp] of result. WHO FORCES AT ONCE NEVER SAW THE REFUSAL, so it's told as it would have been.
+// givesUp is [GateAnswer.GivesUp] of result.
 func givesUp(result engine.GateResult) string {
 	if past := result.WentPast; past != nil {
-		return fmt.Sprintf("Without the force flag the answer was: %s. What to do about it: %s", past.Tell(), past.Remedy().Detail)
+		return past.Forced()
 	}
 	switch known := result.ReadKnown; {
 	case known == nil:

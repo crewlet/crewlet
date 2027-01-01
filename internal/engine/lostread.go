@@ -289,7 +289,7 @@ func (s *stateLog) servedElsewhere(ctx context.Context, domain statelog.Domain, 
 	if err != nil {
 		return nil, err
 	}
-	peers := slices.DeleteFunc(standingPeers(rows, domain.Name(), s.nodeID, stats.CreatedAt.UTC(), runs, nil),
+	peers := slices.DeleteFunc(standingPeers(rows, domain.Name(), s.nodeID, stats.CreatedAt.UTC(), runs, nil, nil),
 		func(peer statelog.PeerStanding) bool {
 			gone, readErr := runner.Evicted(ctx, peer.Node)
 			err = errors.Join(err, readErr)

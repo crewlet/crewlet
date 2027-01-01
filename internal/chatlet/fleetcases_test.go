@@ -289,6 +289,67 @@ func TestANodeEvictedWhileItReanchorsStopsThere(t *testing.T) {
 	}
 }
 
+// SO DOES ONE ON ROWS OF AN EARLIER GENERATION, whether it goes on in the one that is open or opens the next: nobody judged its
+// readmission yet, which may take the force flag there. So the answer leaves that to the command, whose way leads on.
+//
+// Mutation: name the command as if it took no flag.
+func TestANodeEvictedWhileAnOlderCopyGoesOnIsReadmittedByWhatTheCommandSays(t *testing.T) {
+	t.Parallel()
+	for name, opens := range map[string]bool{"in the open generation": false, "opening the next": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep, kept := len(w.log.recs), a.copied()
+			b.opensRoom(2)
+			b.sync()
+			w.restored(keep)
+			w.onlyRuns("b")
+			b.build()
+			if said, _, done := b.goesOnAnyhow(); !done {
+				w.fails("b doesn't open generation 1: %s", said)
+			}
+			w.onlyRuns("a", "c")
+			a.build()
+			c.build()
+			if opens {
+				a.takes("b", false)
+				c.sync()
+			} else {
+				a.adoptsFrom("b") // c doesn't, or a would have to take its snapshot
+				a.opensRoom(3)
+				a.sync()
+				a.replaced(kept)
+				a.sync()
+				a.takes("b", false)
+			}
+			in, err := a.inputs(t.Context())
+			w.must(err)
+			deps, evict := a.reanchorDeps(a.stream(), fleetReset{}), func() { c.takes("a", false) }
+			if opens {
+				deps.Stream = fleetBehind{a.stream(), evict}
+			} else {
+				evict()
+			}
+			if _, err = statelog.Reanchor(t.Context(), deps, in, fleetGuard(in, true)); !errors.Is(err, statelog.ErrReanchorRefused) {
+				w.fails("a re-anchors though c evicted it: %v", err)
+			}
+			a.says(err.Error(), "c evicted this node", "crewlet retention readmit a -confirm a`, whose answer says whether that takes `-force`")
+			c.takesAnyhow("a")
+			if said, _, done := a.goesOnAnyhow(); !done {
+				w.fails("a is readmitted as it was told, and doesn't go on: %s", said)
+			}
+			a.runs()
+			if a.hasRooms("room-1"); !opens {
+				a.hasRooms("room-3")
+			}
+		})
+	}
+}
+
 // fleetBehind is a log on which behind happens right after each record lands.
 type fleetBehind struct {
 	fleetStream
@@ -615,9 +676,11 @@ func TestANodeEvictedWhileItReanchorsARestoredLogStops(t *testing.T) {
 
 // A NODE LEFT BEHIND EVICTS THE PEER THAT WENT PAST IT, though that peer evicted it first: going
 // on past that peer makes void what it said. An eviction from before the peer's move holds: the
-// node's gate then applies nowhere, whoever goes on, and it's told so though it read neither.
+// node's gate then applies nowhere, whoever goes on, and it's told so though it read neither. NOR DOES WHAT IT WROTE SINCE KEEP ANYBODY:
+// c goes past d, whose rows hold what they held when c evicted it.
 //
-// Mutations: judge the gate by the whole log, the peer's word of its writer included; ask the log nothing about the writer.
+// Mutations: judge the gate by the whole log, the peer's word of its writer included; ask the log nothing about the writer; count what
+// d had read by its eviction as read since.
 func TestAGateOfANodeLeftBehindStandsUnlessItWasEvictedBefore(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")

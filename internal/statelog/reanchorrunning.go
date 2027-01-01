@@ -28,8 +28,12 @@ type PeerStanding struct {
 	Live    bool
 	Created time.Time
 
-	// Serves is whether it follows the log, so that it has a snapshot to give, and Evicts whether an
-	// eviction from its rows counts there. Reads is whether that log holds the next record they would read.
+	// Evicted is whether it stands evicted there. ONE THAT READ ON SINCE STILL COUNTS, so it's among these, and gives
+	// a snapshot as any other, but no gate of its own lands.
+	Evicted bool
+
+	// Serves is whether it follows the log, so that it has a snapshot to give, and Evicts whether an eviction or a
+	// readmission that it writes counts there. Reads is whether that log holds the next record its rows would read.
 	Serves, Evicts, Reads bool
 
 	// Runs is whether it runs as this is asked, and Asks and AsksNothing whether its row says that it asks what it had
@@ -252,14 +256,14 @@ func (p PeerStanding) waits(opened uint32) bool {
 	return p.Live && p.Reads && !p.Evicts && p.Generation < opened
 }
 
-// Weigh fills in peers' standing on log, where openers opened its generations past these rows and evicted of
+// Weigh fills in peers' standing on log, where openers opened its generations past these rows and gone of
 // them don't count.
 //
 // A NODE FOLLOWS THE LOG where it stands in the newest generation anybody opened, on a record the log holds
 // or right below its first one, and asks nothing: a node that asks takes no snapshot of its rows until it is answered
 // ([SkipReadBefore]). Any other stopped there as this one did, though it runs.
 func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []PeerStanding, openers map[uint32]string,
-	evicted map[string]bool) error {
+	gone map[string]bool) error {
 
 	newest := max(in.OwnOpened, in.over())
 	if IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) == StreamSame {
@@ -269,7 +273,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 		newest = max(newest, in.Trim.Generation)
 	}
 	for gen, writer := range openers {
-		if !evicted[writer] {
+		if !gone[writer] {
 			newest = max(newest, gen)
 		}
 	}
@@ -281,7 +285,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 	for i := range peers {
 		peer := &peers[i]
 		if !peer.Live {
-			peer.Evicts = in.FirstSeq <= 1
+			peer.Evicts = !peer.Evicted && in.FirstSeq <= 1
 			continue
 		}
 		if err := peer.reads(ctx, log, in.ends()); err != nil {
@@ -296,7 +300,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 				in.waitsOn = append(in.waitsOn, peer.Node)
 			}
 		}
-		peer.Evicts = peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
+		peer.Evicts = !peer.Evicted && peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
 		peer.Serves = peer.Reads && peer.Generation >= newest && !peer.Asks
 	}
 	in.Peers = peers
@@ -425,18 +429,18 @@ func (in ReanchorInputs) apart() error {
 func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	t := in.OwnTail
 	at := in.standing(node)
-	if t == nil || at == nil {
+	if t == nil {
 		return nil, false
 	}
 	deleted := !SameRecord(t.Held.StreamCreatedAt, in.StreamCreatedAt)
-	if deleted && !at.Live || !deleted && at.Generation <= in.Generation {
+	if at != nil && (deleted && !at.Live || !deleted && at.Generation <= in.Generation) {
 		return nil, false
 	}
 	holds := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
 	if holds >= 0 && t.Holders[holds].Proven {
 		return nil, false
 	}
-	return t, holds < 0 && in.tailLost()
+	return t, holds < 0 && at != nil && in.tailLost()
 }
 
 // tailLost is whether the log lost this node's own tail, not a trim that removed it: every record of a deleted log is lost, and its
