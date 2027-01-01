@@ -579,6 +579,10 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the engine handing back what waits on a run that gave a message back",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.HandBackFrom(t.Context(), "swe", "t1") },
 	}},
+	"OnlySaves": {{
+		name: "a reading of whether the run's end waits for its session alone",
+		call: func(t *testing.T, rig *coordRig) { t.Logf("OnlySaves: %v", rig.coordinator.OnlySaves("t1")) },
+	}},
 	"KeyBusy": {{
 		name: "whether a run still holds the key a delivery would wait aside under",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.KeyBusy(t.Context(), "swe", RunKey("t1")) },

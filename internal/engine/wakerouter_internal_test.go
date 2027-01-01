@@ -168,6 +168,8 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 		return sandbox.PendingRun{TurnID: turn, ConversationKey: conversation}
 	}
 	one, two, three := inRoom("run-1", "slack:C1:171"), inRoom("run-2", "slack:C2:172"), inRoom("run-3", "slack:C1:173")
+	ended := inRoom("run-4", "slack:C4:174")
+	ended.Ending = &sandbox.RecordedEnding{}
 	said := func(addressed bool) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: "slack", SourceEventType: "message",
 			Sender: "boss", Body: "stop, roll it back", Addressed: addressed,
@@ -195,6 +197,10 @@ func TestALeadsMessageJoinsTheRunItWasMeantForOrNone(t *testing.T) {
 			wakeOrigin{conversation: "slack:C1:9", room: "slack:C1"}, aLead, "", ruleNone},
 		{"several, a room whose name one's begins with", []sandbox.PendingRun{one, two}, said(true),
 			wakeOrigin{conversation: "slack:C:9", room: "slack:C"}, aLead, "", ruleNone},
+		{"one at work, and one whose end is decided", []sandbox.PendingRun{ended, one}, said(true),
+			wakeOrigin{conversation: "slack:C4:9", room: "slack:C4"}, aLead, "run-1", ruleLead},
+		{"only one whose end is decided", []sandbox.PendingRun{ended}, said(true),
+			wakeOrigin{conversation: "slack:C9:1", room: "slack:C9"}, aLead, "run-4", ruleLead},
 		{"about one run's work, in another's room", []sandbox.PendingRun{one, two}, said(true),
 			wakeOrigin{conversation: "slack:C1:171", room: "slack:C2"}, aLead, "run-1", ruleConversation},
 		{"a remark to the room", []sandbox.PendingRun{one}, said(false),

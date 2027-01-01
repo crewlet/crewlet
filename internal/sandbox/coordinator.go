@@ -1222,6 +1222,9 @@ type Coordinator struct {
 	// endWaits are the turns whose attempt in finishing came to a wait that holds the run's slot
 	// and conversation alone ([Coordinator.waitBegins]). Under mu.
 	endWaits map[string]bool
+	// onlySaves are the turns whose attempt in finishing waits for nothing but the turn's
+	// session ([Coordinator.OnlySaves]). Under mu.
+	onlySaves map[string]bool
 
 	// passesCollecting are the turns an attempt here is collecting the passes
 	// of ([Coordinator.collectPasses]), and unreadPasses how long each turn's
@@ -1462,6 +1465,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		unfit:        map[string]bool{},
 		finishing:    map[string]bool{},
 		endWaits:     map[string]bool{},
+		onlySaves:    map[string]bool{},
 		frames:       map[string]int{},
 		recovering:   map[string]*seatRecovery{},
 		live:         map[string]*liveAttempt{},
@@ -5340,8 +5344,8 @@ type ending struct {
 	// (countwrite.go): a run this node launched or claimed and settles itself
 	// ([Coordinator.settleNoted], [Coordinator.StopSeat], [Coordinator.abandon]).
 	// Kept with the ending so the retry moves the count as its own delete lands.
-	// Every other ending moves nothing at its delete: its run is one this node does
-	// not count yet (a recovery's) or its caller recounts afterwards.
+	// Every other ending moves nothing at its delete: the retry that finishes it, or
+	// its caller, recounts afterwards.
 	counted bool
 }
 
@@ -5466,11 +5470,11 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		return &ending, nil
 	case !finished:
 		return &ending, c.keepEnding(ctx, decided, e, errEndingBusy)
-	case errors.Is(err, errCaptureAhead) && c.holdsItsOwn(decided.TurnID):
+	case errors.Is(err, errCaptureAhead) && c.holdsItsOwn(decided):
 		// ITS TURN'S CAPTURE IS STILL BEING SAVED, which this node's retry waits for now.
 		c.finishWaiting(decided, e, 0, false)
 		return &ending, nil
-	case errors.Is(err, errUnmarked) && c.holdsItsOwn(decided.TurnID):
+	case errors.Is(err, errUnmarked) && c.holdsItsOwn(decided):
 		// EVERYTHING BUT ITS MESSAGES' MARKS IS DONE: a failure, tried again as any, and no
 		// more of the seat's waits for it than while the run worked.
 		c.finishWaiting(decided, e, answerRetryCeiling, false)
@@ -5559,6 +5563,7 @@ func (c *Coordinator) endFinishing(turnID string) {
 	defer c.mu.Unlock()
 	delete(c.finishing, turnID)
 	delete(c.endWaits, turnID)
+	delete(c.onlySaves, turnID)
 	c.endingTryEndsLocked(turnID)
 	if r := c.retries[turnID]; r != nil && r.ending != nil && r.stop != nil {
 		c.scheduleOwedLocked(turnID, 0)
@@ -6369,7 +6374,7 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 	for i, run := range active {
 		counted := c.recoverRun(ctx, run, owner, epoch, &tally, true)
 		if counted == "" {
-			counted = c.endedStands(ctx, run, Fence{Owner: owner, Epoch: epoch})
+			counted = c.endedStands(ctx, run)
 			stands = stands || counted != ""
 		}
 		c.takeoverAnswered(takeovers[i], counted)
@@ -6387,17 +6392,17 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 }
 
 // endedStands is the status a takeover counts run in though its end is decided: its record's,
-// while that stands under this holder's lease. ITS END MAY WAIT FOR HOURS, for its session to be
+// while that stands. ITS END MAY WAIT FOR HOURS, for its session to be
 // saved, and holds then only the slot and the conversation it is counted for
 // ([Coordinator.finishWaiting]): counted nowhere, its conversation's next message would start a
 // turn beside it. Where the record can't be read the run counts as listed: the recount after the
 // takeovers reads it, or is owed.
-func (c *Coordinator) endedStands(ctx context.Context, run PendingRun, fence Fence) string {
+func (c *Coordinator) endedStands(ctx context.Context, run PendingRun) string {
 	latest, _, err := c.pending.Get(ctx, run.TurnID)
 	switch {
 	case err != nil:
 		return run.Status
-	case latest.Ending == nil, outranked(latest, fence): // a record gone holds none
+	case latest.Ending == nil: // a record gone holds none
 		return ""
 	}
 	return latest.Status

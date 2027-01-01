@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -494,17 +495,20 @@ func subscribeBeside(t *testing.T, r *routerRig, with ...func(*routerRig, *Dispa
 	}
 }
 
-// A LEAD'S MESSAGE ABOUT NO RUN'S WORK WAITS FOR THE RUN AT WORK, NEVER FOR ONE WHOSE END IS DECIDED: that
-// reads nothing more, and recording its end may take hours. One written before is asked about again as the
-// wait for it begins, so it starts its turn before a later message of its conversation. What is about the
-// ended run's work goes on waiting for it, whenever it was written.
+// A LEAD'S MESSAGE ABOUT NO RUN'S WORK WAITS FOR THE RUN UNTIL ITS END WAITS FOR NOTHING BUT ITS SESSION,
+// which may take hours to save: the run reads nothing more. Until then the messages of one conversation wait
+// together, the end decided between them, and then start in their order, as a later one does at once. What is
+// about the run's work goes on waiting for it, whenever it was written.
 //
-// Mutations: take every message of a lead's for the ended run's, or none about its work.
-func TestALeadsMessageAboutNoRunsWorkStartsBesideAnEndedRun(t *testing.T) {
+// Mutations: let the run go as its end is decided, or never; or wait for nothing that is about its work.
+func TestALeadsMessageWaitsForARunUntilItsEndOnlySaves(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newChartRig(t)
-	coordinator := besideRigOf(t, r, 2)
+	heads := newHeadLog()
+	coordinator := besideRigOf(t, r, 2, func(_ *routerRig, opts *sandbox.CoordinatorOptions) {
+		opts.Restore, opts.Sessions, opts.Keep = headRestore{heads}, executorRecordsOf(heads, nil), conversingKeep{}
+	})
 	ran := subscribeBeside(t, r)
 	var want []string
 	startedOn := func(when string, evs ...*events.Event) {
@@ -523,31 +527,44 @@ func TestALeadsMessageAboutNoRunsWorkStartsBesideAnEndedRun(t *testing.T) {
 		Wrote:     []types.WrittenRecord{types.ConversationWritten(gitlet.ChangeConversation("c-1"))}}); err != nil {
 		t.Fatalf("record the call that opened the change: %v", err)
 	}
+	row := mustRow(t, r.store, "run-1")
+	saving := sandbox.SessionCapture{LaunchSeq: row.LaunchSeq, CaptureSeq: 1, Launch: row.LaunchID,
+		State: sandbox.CaptureBegun, Final: true, Through: new(0), At: time.Now().UTC(), Harness: "claude-code",
+		HarnessVersion: "2.1.310", SessionID: "s-1", ArchiveFormat: 1}
+	if took, err := r.store.StampCapture(ctx, "run-1", saving); err != nil || !took {
+		t.Fatalf("StampCapture = %v, %v", took, err)
+	}
+	if owed, err := coordinator.OweEnd(ctx, "run-1", executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+		sandbox.EndFacts{}); err != nil || !owed {
+		t.Fatalf("OweEnd = %v, %v", owed, err)
+	}
 
-	plan := r.post(t, "boss", "chat:C2", "what is the plan for Friday?", 7)
+	plan := r.post(t, "boss", "chat:C2", "deploy it to staging", 7)
 	flag := r.commentOn(t, "boss", "c-1", "drop the old flag with it", 8)
 	startedOn("while the run worked")
-	decided, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
-		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}})
-	if err != nil || !ok {
+	if _, ok, err := r.store.DecideEnding(ctx, "run-1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
 		t.Fatalf("DecideEnding = %v, %v", ok, err)
 	}
-	// AS THE ENDING'S WAIT HANDS IT BACK, which internal/sandbox's own cases hold.
-	if _, err := coordinator.HandBack(ctx, "swe", sandbox.RunKey("run-1")); err != nil {
-		t.Fatalf("HandBack: %v", err)
+	stop := r.post(t, "boss", "chat:C2", "no, wait for me", 9)
+	startedOn("once the end was decided")
+
+	// THE NEXT HOLDER FINISHES THE END: its retry comes to the wait for the session.
+	if err := coordinator.RecoverSeat(ctx, "swe", "node-b:1", 2, 1, nil); err != nil {
+		t.Fatalf("RecoverSeat: %v", err)
 	}
-	startedOn("once the end was decided", plan)
-	startedOn("for somebody else in that conversation", r.post(t, "ceo", "chat:C2", "and for Monday?", 9))
-	startedOn("for the lead elsewhere", r.post(t, "boss", "chat:C3", "who is on call?", 10))
-	rename := r.commentOn(t, "boss", "c-1", "and rename the other one", 11)
+	waitFor(t, "the end to wait for the session alone", func() bool { return len(slices.Concat(ran()...)) == 2 })
+	startedOn("as the end waited for the session", plan, stop)
+	startedOn("for somebody else in that conversation", r.post(t, "ceo", "chat:C2", "and for Monday?", 10))
+	startedOn("for the lead elsewhere", r.post(t, "boss", "chat:C3", "who is on call?", 11))
+	rename := r.commentOn(t, "boss", "c-1", "and rename the other one", 12)
 	startedOn("for the ended run's change")
 
-	if _, gone, err := r.store.Finish(ctx, "run-1", decided.Ending.ID); err != nil || !gone {
-		t.Fatalf("Finish = %v, %v", gone, err)
+	saving.State, saving.Reason = sandbox.CaptureRefused, "the object store had no room for the session"
+	if took, err := r.store.StampCapture(ctx, "run-1", saving); err != nil || !took {
+		t.Fatalf("StampCapture = %v, %v", took, err)
 	}
-	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
-		t.Fatalf("OnStarted: %v", err)
-	}
+	waitFor(t, "the run to be gone", func() bool { return len(slices.Concat(ran()...)) == len(want)+2 })
 	startedOn("once the run was gone", flag, rename)
 }
 

@@ -1658,11 +1658,11 @@ func (c *Coordinator) finishWaiting(run PendingRun, e ending, delay time.Duratio
 // replies it owed the seat are handed back by now and only the run's slot and conversation wait. A
 // later step that fails owes it again ([Coordinator.keepEnding]).
 //
-// NOT WHERE THIS NODE COUNTS THE RUN NOWHERE, as one its takeover finished with: lifted, its
-// conversation's next message would start a turn beside an end still to be recorded.
+// NOT FOR A RUN THAT HOLDS NEITHER HERE, as one parked on a person: lifted, its conversation's next
+// message would start a turn beside an end still to be recorded.
 func (c *Coordinator) waitBegins(ctx context.Context, run PendingRun) {
 	c.mu.Lock()
-	if !c.holdsItsOwnLocked(run.TurnID) {
+	if !c.holdsItsOwnLocked(run) {
 		c.mu.Unlock()
 		return
 	}
@@ -1677,32 +1677,46 @@ func (c *Coordinator) waitBegins(ctx context.Context, run PendingRun) {
 	}
 }
 
-// askAgainBeside hands back the mail set aside under run's own key, as its end comes to a wait that may
-// take hours: what waited for the run only while it worked, a lead's message about none of its work,
-// starts a turn now, and before any later message of its conversation. What is about its work is set
-// aside again.
-func (c *Coordinator) askAgainBeside(ctx context.Context, run PendingRun) {
+// onlySavesNow marks run's end as waiting for nothing but its turn's session ([Coordinator.OnlySaves])
+// and hands back the mail set aside under the run's own key, to be asked about again: a lead's message
+// about no run's work starts a turn now, one that waited before any later one, and what is about the run's
+// work is set aside again. AFTER THE RUN'S NOTES HAVE THEIR ENDS, so none it read starts a turn, and BEFORE
+// THE INBOX OPENS ([Coordinator.waitBegins]), so none behind it goes first.
+func (c *Coordinator) onlySavesNow(ctx context.Context, run PendingRun) {
 	c.mu.Lock()
+	c.onlySaves[run.TurnID] = true
 	c.freed[run.AgentHandle] = append(c.freed[run.AgentHandle],
 		freedKey{key: RunKey(run.TurnID), turn: run.TurnID, resumed: true})
 	c.mu.Unlock()
 	c.readmitFreed(ctx, run.AgentHandle)
+	c.reconcileHold(ctx, run.AgentHandle) // a hold for a full list goes with what was on it
 }
 
-// holdsItsOwn reports whether this node counts turnID's run, so that its slot and its conversation
-// are held without the seat owing it.
-func (c *Coordinator) holdsItsOwn(turnID string) bool {
+// OnlySaves reports whether the end of turnID's run waits on this node for nothing but its turn's session
+// to be saved, which may take hours: the run reads nothing more, and no message waits for it but one about
+// its work.
+func (c *Coordinator) OnlySaves(turnID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.holdsItsOwnLocked(turnID)
+	return c.onlySaves[turnID]
 }
 
-// holdsItsOwnLocked is [Coordinator.holdsItsOwn] under mu. A run with a write out counts: its
-// answer says where it is held (countwrite.go).
-func (c *Coordinator) holdsItsOwnLocked(turnID string) bool {
-	_, holds := c.heldRuns[turnID]
-	_, waits := c.waitingRuns[turnID]
-	return holds || waits || c.writing[turnID] != nil
+// holdsItsOwn reports whether run holds its conversation here, and a slot where it takes one, without
+// the seat owing it.
+func (c *Coordinator) holdsItsOwn(run PendingRun) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.holdsItsOwnLocked(run)
+}
+
+// holdsItsOwnLocked is [Coordinator.holdsItsOwn] under mu. A run with a write out, as every one a takeover
+// lists has, holds them once that is answered, where its record's status does: one parked on a person
+// holds nothing.
+func (c *Coordinator) holdsItsOwnLocked(run PendingRun) bool {
+	_, holds := c.heldRuns[run.TurnID]
+	_, waits := c.waitingRuns[run.TurnID]
+	return holds || waits ||
+		c.writing[run.TurnID] != nil && (slices.Contains(Holding, run.Status) || keepsKeys(run, run.Status))
 }
 
 // waitsApart reports whether run's ending, which another attempt on this node is finishing, is at a wait

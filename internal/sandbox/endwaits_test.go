@@ -9,7 +9,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/queue"
 )
 
 // sharesAlone fails the case unless turn's run has its slot of swe and its work's messages wait for
@@ -113,6 +116,9 @@ func TestAnEndThatWaitsForItsSessionHoldsItsRunsShareAlone(t *testing.T) {
 						now.Ending, now.Capture)
 				}
 				rig.sharesAlone("while the session is being saved", holds, "t1", tc.limit == 1)
+				if !c.OnlySaves("t1") {
+					t.Error("the run's end doesn't say that it waits for nothing but the session")
+				}
 				time.Sleep(2 * captureWaitTick)
 				synctest.Wait()
 				again := 0
@@ -156,8 +162,8 @@ func TestAnEndThatWaitsForItsSessionHoldsItsRunsShareAlone(t *testing.T) {
 				if !slices.Contains(holds.readmitted(), "swe/"+RunKey("t1")) {
 					t.Error("what waited for the run was not handed back as it went")
 				}
-				if len(c.endWaits) != 0 {
-					t.Errorf("the node still has %v at a wait", c.endWaits)
+				if len(c.endWaits) != 0 || c.OnlySaves("t1") {
+					t.Errorf("the node still has %v at a wait, t1 at its session's: %v", c.endWaits, c.OnlySaves("t1"))
 				}
 				if !rig.gone("t1") || c.SeatCount("swe").Holding != 0 || holds.holding("swe") {
 					t.Errorf("once the session is saved the run is gone: %v, the seat's count is %+v, the inbox held: %v; "+
@@ -375,6 +381,174 @@ func TestASeatsNextHolderCountsAnEndedRunWhileItsRecordStands(t *testing.T) {
 	}
 }
 
+// slowDecide is a store that takes two looks of an ending's wait to decide an end, once slow.
+type slowDecide struct {
+	PendingStore
+	slow bool
+}
+
+func (s *slowDecide) DecideEnding(ctx context.Context, turn string, d Decision) (PendingRun, bool, error) {
+	if s.slow {
+		s.slow = false
+		time.Sleep(2 * captureWaitTick)
+	}
+	return s.PendingStore.DecideEnding(ctx, turn, d)
+}
+
+// THE ENDING OF A RUN PARKED ON A PERSON IS OWED THROUGH ITS WAIT, a takeover's too: such a run holds no
+// slot and no conversation, so the seat's whole inbox waits, or the conversation's next message would start
+// a turn beside an end still to be recorded. It is so whoever decided the end, and where the seat comes back
+// to the attempt at the wait, a look of which falls inside the takeover.
+//
+// Mutation: take the write a takeover has out for every run for one that holds the run's conversation.
+func TestAParkedRunsEndingIsOwedThroughItsWait(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"decided by the last holder", "decided by the next one", "taken back at the wait"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, _ := keepingRig(t)
+				rig.withCap(2)
+				holds, c := rig.withHold(), rig.coordinator
+				store := &slowDecide{PendingStore: c.pending}
+				c.pending = store
+				rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "conv-1" })
+				save, _ := overtakenSave(t, rig, "t1", "", 0, CaptureRefused)
+				if err := rig.pending.SetStatus(t.Context(), "t1", StatusAwaiting, rigLease); err != nil {
+					t.Fatalf("SetStatus: %v", err)
+				}
+				tried := make(chan struct{})
+				retry := func() {
+					go func() { defer close(tried); rig.fireRetries() }()
+					synctest.Wait()
+				}
+				owed := func(when string) {
+					t.Helper()
+					busy, err := c.ConversationBusy(t.Context(), "swe", "conv-1")
+					if now := rig.get("t1"); err != nil || now.Ending == nil || busy || !holds.holding("swe") {
+						t.Errorf("%s the run has ending %+v, its conversation is busy: %v (%v), the inbox held: %v; want "+
+							"the inbox held for an end that holds nothing by itself", when, now.Ending, busy, err, holds.holding("swe"))
+					}
+				}
+				switch name {
+				case "decided by the next one":
+					c.unresumable = func(context.Context, PendingRun) (*Unresumable, error) {
+						return &Unresumable{Reason: "gone", Detail: "no build resumes it"}, nil
+					}
+				case "taken back at the wait":
+					owingEnd(t, rig, "t1")
+					c.syncSeat(t.Context(), "swe")
+					run := rig.get("t1")
+					if _, err := c.endRecord(t.Context(), run, ending{fence: fenceOf(run), whileIn: Active,
+						launch: EveryLaunch}); err != nil {
+						t.Fatalf("endRecord: %v", err)
+					}
+					retry()
+					owed("at its wait")
+					store.slow = true
+				default:
+					owingEnd(t, rig, "t1")
+					if _, ok, err := rig.pending.DecideEnding(t.Context(), "t1", Decision{Reason: "done",
+						License: License{WhileIn: Active, Launch: EveryLaunch}}); err != nil || !ok {
+						t.Fatalf("DecideEnding = %v, %v", ok, err)
+					}
+				}
+				c.ReleaseSeat("swe")
+				holds.detach("swe")
+				if err := rig.recoverSeat(t.Context(), "node-b:1", rigLease.Epoch+1); err != nil {
+					t.Fatalf("RecoverSeat: %v", err)
+				}
+				owed("after the takeover")
+				if name == "taken back at the wait" {
+					rig.fireRetries()
+				} else {
+					retry()
+				}
+				time.Sleep(2 * captureWaitTick)
+				synctest.Wait()
+				owed("while the session is being saved")
+				stampOut(t, rig, "t1", save, CaptureLanded)
+				<-tried
+				rig.awaitKeeps()
+				rig.fireRetries()
+				if !rig.gone("t1") || holds.holding("swe") {
+					t.Errorf("once saved the record is gone: %v, and the inbox held: %v; want it gone and the inbox open",
+						rig.gone("t1"), holds.holding("swe"))
+				}
+			})
+		})
+	}
+}
+
+// opensSpy is a [holdSpy] that says in which order the inbox is opened and keys are handed back.
+type opensSpy struct {
+	*holdSpy
+	did []string
+}
+
+func (h *opensSpy) Release(ctx context.Context, handle string, at queue.Attachment) error {
+	h.did = append(h.did, "opened")
+	return h.holdSpy.Release(ctx, handle, at)
+}
+
+func (h *opensSpy) Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error) {
+	h.did = append(h.did, key)
+	return h.holdSpy.Readmit(ctx, handle, key, turn, except...)
+}
+
+// WHAT WAITED FOR A RUN IS HANDED BACK BEFORE ITS SEAT'S INBOX OPENS as its end comes to the wait for its
+// session, so a later message held back with the inbox doesn't go first; and a hold taken since the inbox
+// kept no more aside goes with what it kept.
+//
+// Mutations: open the inbox first; leave the hold for the full list.
+func TestWhatWaitedForARunIsHandedBackBeforeTheInboxOpens(t *testing.T) {
+	t.Parallel()
+	for name, full := range map[string]bool{"held for the ending": false, "held for a full list": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, keep := keepingRig(t)
+				rig.withCap(2)
+				c, holds := rig.coordinator, &opensSpy{holdSpy: &holdSpy{}}
+				c.hold = holds
+				rig.launchKept(t, "t1")
+				c.syncSeat(t.Context(), "swe")
+				holds.setAside("swe", RunKey("t1"), 1)
+				keep.gate = make(chan struct{})
+				if full { // A TURN THAT CAME BACK, whose ending its seat doesn't owe: the full list alone holds the inbox
+					owesItsEnd(t, rig, nil)
+					rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &rig.runner.Session.Archive})
+					payload, ev := rig.completion("t1")
+					if err := c.OnCompleted(t.Context(), payload, ev); err != nil {
+						t.Fatalf("OnCompleted: %v", err)
+					}
+					c.HoldForAside(t.Context(), "swe", RunKey("t1"), func() bool { return true })
+				} else {
+					rig.runner.Finish(Result{Text: "done"})
+					if err := c.StopSeat(t.Context(), "swe", RunStop{By: "founder"}); err != nil {
+						t.Fatalf("StopSeat: %v", err)
+					}
+				}
+				if !holds.holding("swe") {
+					t.Fatal("premise: the inbox is open before the end comes to its wait")
+				}
+				holds.did = nil
+				tried := make(chan struct{})
+				go func() { defer close(tried); rig.fireRetries() }()
+				synctest.Wait()
+				back, opened := slices.Index(holds.did, RunKey("t1")), slices.Index(holds.did, "opened")
+				if back < 0 || opened < back || holds.holding("swe") {
+					t.Errorf("as the wait began the seat did %v and its inbox is held: %v; want what waited handed back, "+
+						"then the inbox open", holds.did, holds.holding("swe"))
+				}
+				close(keep.gate)
+				<-tried
+				rig.awaitKeeps()
+			})
+		})
+	}
+}
+
 // A RUN WHOSE MESSAGES THE LEDGER WON'T MARK AS WORKED HOLDS ITS SHARE ALONE too, everything else of its
 // ending done, and goes once the ledger answers. It is a failure all the same: said after ten minutes, and
 // said to hold the inbox only where it has the last slot.
@@ -459,9 +633,9 @@ func TestAnEndingOfAnUncountedRunIsOwedThroughItsWaits(t *testing.T) {
 				}
 				owed := func(when string) {
 					t.Helper()
-					if c.holdsItsOwn("t1") || !holds.holding("swe") {
+					if c.holdsItsOwn(rig.get("t1")) || !holds.holding("swe") {
 						t.Errorf("%s the run is counted: %v, and the inbox held: %v; want it held for a run that holds "+
-							"nothing by itself", when, c.holdsItsOwn("t1"), holds.holding("swe"))
+							"nothing by itself", when, c.holdsItsOwn(rig.get("t1")), holds.holding("swe"))
 					}
 				}
 				_, _ = c.endRecord(t.Context(), run, ending{fence: fenceOf(run), whileIn: Active, launch: EveryLaunch})
@@ -480,9 +654,9 @@ func TestAnEndingOfAnUncountedRunIsOwedThroughItsWaits(t *testing.T) {
 					return
 				}
 				// ITS RETRY HAD THE SEAT COUNTED AGAIN, so the next try finds a run that holds its own share.
-				if !c.holdsItsOwn("t1") || !holds.holding("swe") {
+				if !c.holdsItsOwn(rig.get("t1")) || !holds.holding("swe") {
 					t.Errorf("after the first retry the run is counted: %v, and the inbox held: %v; want both",
-						c.holdsItsOwn("t1"), holds.holding("swe"))
+						c.holdsItsOwn(rig.get("t1")), holds.holding("swe"))
 				}
 				rig.fireRetries()
 				rig.sharesAlone("once the run is counted", holds, "t1", false)
