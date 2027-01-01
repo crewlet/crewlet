@@ -86,7 +86,7 @@ func TestALookThatNamesNobodyForgetsNoLeader(t *testing.T) {
 	}
 }
 
-// WHOEVER LEADS CUTS THE OTHERS DOWN TO ITS OWN COPY, with no start and no silence. So nothing is called whole from the moment a new
+// A SHORT LEADER MAKES THE OTHERS SHORT as it hands mail out, with no start and no silence. So nothing is called whole from the moment a new
 // leader is there until it has answered, and what was met before it ends where its copy doesn't count as whole. Where a leader
 // can't be named, each member may be it.
 //
@@ -599,7 +599,7 @@ func TestAReadingOfTheOwnCopiesTellsOfANewLeader(t *testing.T) {
 }
 
 // A COPY THAT LOST LETTERS WHILE ITS SERVER RAN IS IN DOUBT ONCE IT LEADS, though it had been whole for long: the others drop what it
-// lacks, all are alike then, and the one that is away may hold the rest alone. That it is short shows before, at looks a minute apart or
+// steps over, all are alike then, and the one that is away may hold the rest alone. That it is short shows before, at looks a minute apart or
 // behind two entries of the log. A copy that shows a few letters less now and then, as under mail, stays whole.
 //
 // Mutations: let what was whole once last whatever the looks show since; keep what the own copy met though it was found short; make

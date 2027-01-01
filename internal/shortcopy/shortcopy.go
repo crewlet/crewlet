@@ -64,7 +64,7 @@
 // as many as a whole one. But a drop is an entry of the raft log, as a write is. So a copy in
 // doubt is whole once it MEETS another ([streamCopy.meets]): both at rest behind one entry,
 // and alike. TWICE, half a minute apart, and with one in no doubt.
-// WHOEVER LEADS CUTS THE OTHERS DOWN to its own copy. So a start or a cut-off beside one in
+// A SHORT LEADER MAKES THE OTHERS SHORT ([led]). So a start or a cut-off beside one in
 // doubt, or its lead ([led]), ends what a copy met; without one, nothing does. Where all are, one
 // is whole that met EVERY other ([record.metEvery]), but for the one such leader: two that lost
 // different letters can be alike. What was found short stays so until such a proof, or until

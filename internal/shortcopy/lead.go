@@ -9,9 +9,10 @@ import (
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
-// led is the newest lead of a mailbox's log that this member knows of. WHOEVER LEADS CUTS THE OTHERS DOWN to what it holds
-// itself, and no start and no silence need come with it. So a leader that doesn't count as whole ends what was met before it,
-// and what was called whole for that.
+// led is the newest lead of a mailbox's log that this member knows of. A SHORT LEADER MAKES THE OTHERS SHORT: as it hands mail out,
+// it steps over what its copy lacks, and the others drop that, with no start and no silence. And a member that starts while it leads,
+// or comes back after it was cut off, takes its copy over. Each can happen within one lead, however brief. So a leader that doesn't
+// count as whole ends what was met before it, and what was called whole for that.
 type led struct {
 	term   uint64
 	leader peerID
