@@ -248,8 +248,16 @@ type divergedLog struct {
 
 // about reports whether d was found against the rows at checkpoint cp, by the record it
 // is judged by. Any other is about rows a reanchor or an adoption replaced.
+//
+// OF ROWS KNOWN BY THE LAST RECORD THEY READ it is one found there or later: their checkpoint may have stood on a barrier
+// past it, and what replaced the rows was opened, or stored, after what d was found by.
 func (d divergedLog) about(cp Checkpoint) bool {
 	cp = cp.Judged()
+	if cp.LastRead {
+		return !cp.StoredAt.IsZero() && (d.at.Generation > cp.At.Generation ||
+			d.at.Generation == cp.At.Generation && d.at.Seq >= cp.At.Seq &&
+				!d.consumed.Truncate(identityResolution).Before(cp.StoredAt.Truncate(identityResolution)))
+	}
 	return d.at == cp.At && !cp.StoredAt.IsZero() && SameRecord(d.consumed, cp.StoredAt)
 }
 

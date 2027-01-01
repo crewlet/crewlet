@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -202,6 +203,18 @@ type Checkpoint struct {
 	// Opener is the generation record the reanchor that placed this checkpoint
 	// appended, while the rows have not consumed it; zero for none.
 	Opener Opener
+
+	// LastRead is that At is only the last record the rows are known to have read, as where their own row can't be read
+	// ([LastReadAt]): a read's barrier has its checkpoint stand past that, and leaves no name behind.
+	LastRead bool
+}
+
+// LastReadAt is the checkpoint, for judging alone, of rows that can't say where they are and had read stream up to at.
+func LastReadAt(stream string, at coord.StoodIn) Checkpoint {
+	return Checkpoint{
+		At:      Position{Stream: stream, Generation: at.Generation, Seq: at.Seq},
+		KeyedTo: at.StreamCreatedAt, StoredAt: at.StoredAt, NewestAt: at.StoredAt, LastRead: true,
+	}
 }
 
 // Opener names the generation record of a reanchor whose checkpoint stands below it.

@@ -81,7 +81,7 @@ func (s *stateLog) rowsOf(ctx context.Context, domain statelog.Domain, l *jetstr
 	rows := statelog.KnownRead{By: statelog.WitnessNode, Stood: coord.StoodIn{
 		StreamCreatedAt: of, Generation: newest.Generation, Seq: newest.Seq, StoredAt: newest.StoredAt}}
 	at, _ := statelog.Furthest(live.CreatedAt, append([]statelog.KnownRead{rows}, known...)...)
-	out.cp, out.found = placedAt(domain, at.Stood), true
+	out.cp, out.found = statelog.LastReadAt(domain.Stream().Name, at.Stood), true
 	return out, nil
 }
 
@@ -99,14 +99,6 @@ func (s *stateLog) standingsOf(ctx context.Context, domain statelog.Domain, spec
 		return nil, err
 	}
 	return statelog.StandingsByLog(domain, spec, on, db), nil
-}
-
-// placedAt is the checkpoint of rows that end with the record at.
-func placedAt(domain statelog.Domain, at coord.StoodIn) statelog.Checkpoint {
-	return statelog.Checkpoint{
-		At:      statelog.Position{Stream: domain.Stream().Name, Generation: at.Generation, Seq: at.Seq},
-		KeyedTo: at.StreamCreatedAt, StoredAt: at.StoredAt, NewestAt: at.StoredAt,
-	}
 }
 
 // untoldRows is what keeps these rows where nothing tells how far they go: records of the log that they may hold alone.

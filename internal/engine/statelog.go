@@ -280,6 +280,9 @@ type stateLog struct {
 	stoodUnread error // why that row couldn't be read, nil where it was or there was none
 	readTo      map[string]statelog.KnownRead
 
+	// saidDiverged is which logs this node's last row says diverged from its rows, by domain, under knowing.
+	saidDiverged map[string]bool
+
 	// lastRows is what each node's row last said, and unreadRows whose can't be read now, both as
 	// [stateLog.readRegister] last read them, and shown what the node's own database keeps of them
 	// ([stateLog.keepShown]), under rowsRead. openers is who opened each log's generations, as last
@@ -4937,12 +4940,12 @@ func (s *stateLog) readStood(ctx context.Context) error {
 	case err != nil:
 		return err
 	}
-	stood := make(map[string]coord.StoodIn, len(row.Domains))
+	stood, diverged := make(map[string]coord.StoodIn, len(row.Domains)), make(map[string]bool, len(row.Domains))
 	for name, at := range row.Domains {
-		stood[name] = at.Stood
+		stood[name], diverged[name] = at.Stood, at.LogDiverged
 	}
 	s.knowing.Lock()
-	s.stood, s.stoodBefore, s.stoodUnread = stood, maps.Clone(stood), unreadable
+	s.stood, s.stoodBefore, s.stoodUnread, s.saidDiverged = stood, maps.Clone(stood), unreadable, diverged
 	s.knowing.Unlock()
 	return nil
 }
@@ -4970,6 +4973,33 @@ func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.
 				"register says what it said before; the next beat reads it again")
 	}
 	return stood
+}
+
+// divergedFrom is what this node's next row says of whether running's log diverged from its rows, which stand at pos. ROWS THAT CAN'T
+// SAY WHERE THEY ARE are still those that it diverged from ([statelog.Runner.DivergedSince]), and while this node's own database
+// doesn't answer either, its row goes on saying what it said: "not diverged" would have the peers write again.
+func (s *stateLog) divergedFrom(ctx context.Context, running *runningLog, pos coord.DomainPosition) bool {
+	name, diverged := running.domain.Name(), running.runner.Diverged()
+	s.knowing.Lock()
+	said := s.saidDiverged[name]
+	s.knowing.Unlock()
+	if pos.Unplaced {
+		var err error
+		if diverged, err = running.runner.DivergedSince(ctx, pos.Stood); err != nil {
+			diverged = said
+			if ctx.Err() == nil {
+				log.WarnContext(ctx, "statelog_diverged_unread", "node", s.nodeID, "domain", name, "error", err.Error(),
+					"detail", "whether the log diverged from this node's rows couldn't be read, so its row in the positions register "+
+						"says what it said before; the next beat reads it again")
+			}
+		}
+	}
+	s.knowing.Lock()
+	defer s.knowing.Unlock()
+	if s.saidDiverged != nil {
+		s.saidDiverged[name] = diverged
+	}
+	return diverged
 }
 
 // logLook is where a log's rows stood, and what the log said of itself right after: its ends for a
@@ -5142,14 +5172,14 @@ func (s *stateLog) publish(ctx context.Context) {
 		}
 		below = below || of.below
 		running.progress.observe(row.At, of.pos, of.behind)
-		// Whether the log diverged from these rows, for the peers: a write
-		// by any other node would contradict this node's history
-		// ([coord.DomainPosition.LogDiverged]).
-		of.pos.LogDiverged = running.runner.Diverged()
 		if !running.unjudged.Load() && !of.pos.Unplaced { // until then the row doesn't say
 			of.pos.Asks = new(running.runner.LostRead() != nil)
 		}
 		of.pos.Stood = s.standsIn(ctx, running, looks[i].stats.CreatedAt, looks[i].err, read)
+		// Whether the log diverged from these rows, for the peers: a write
+		// by any other node would contradict this node's history
+		// ([coord.DomainPosition.LogDiverged]).
+		of.pos.LogDiverged = s.divergedFrom(ctx, running, of.pos)
 		row.Domains[name] = of.pos
 	}
 	if ctx.Err() == nil {
