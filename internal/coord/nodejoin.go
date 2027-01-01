@@ -20,23 +20,22 @@ import (
 // what has become of its code stands here for all of them, and every change is written at the version it was read
 // at (internal/engine's nodejoin.go).
 //
-// WHAT THE MACHINE IS GIVEN IS NOT HERE. Each node makes it from its own file and seals it for the machine, so
-// that no copy of the company's keys is kept for a machine that may never come for them.
+// NEITHER THE CODE NOR WHAT THE MACHINE IS GIVEN IS HERE. Each node makes the code of its id, under the fleet's
+// keys ([nodejoin.CodeOf]), and the settings from its own file, sealed for the machine. So whoever reads this can't
+// ask with it, and no copy of the company's keys is kept for a machine that may never come for them.
 
 // NodeJoin is a machine that may become a node: the code that somebody made for it, and what came of that.
 type NodeJoin struct {
 	// ID is the code's first half ([nodejoin.Code.ID]), and the record's key.
 	ID string `json:"id"`
 
-	// Sealed is the whole code under the fleet's keys, for whichever node the machine reaches.
-	Sealed string `json:"sealed"`
-
-	// By, ByKind and OperatorID are who made it, as [SeatPause.By]'s are.
+	// By, ByKind and OperatorID are who made the code, and once somebody has decided who that was, as
+	// [SeatPause.By]'s are.
 	By         string        `json:"by"`
 	ByKind     iam.ActorKind `json:"by_kind"`
 	OperatorID string        `json:"operator_id,omitempty"`
 
-	// At is when.
+	// At is when that was.
 	//
 	//fleettime:local it says when to a person, and nothing ends or begins by it
 	At time.Time `json:"at"`
@@ -87,13 +86,8 @@ func (j *NodeJoin) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-const (
-	// MaxJoinSealedBytes is the longest [NodeJoin.Sealed]: a code's 35 characters, sealed, are about 90.
-	MaxJoinSealedBytes = 256
-
-	// MaxJoinFromBytes is the longest [NodeJoin.From], an IP address and its zone.
-	MaxJoinFromBytes = 64
-)
+// MaxJoinFromBytes is the longest [NodeJoin.From], an IP address and its zone.
+const MaxJoinFromBytes = 64
 
 // ErrInvalidNodeJoin refuses a record [NodeJoin.Validate] refuses.
 var ErrInvalidNodeJoin = errors.New("coord: a node's join was refused")
@@ -107,12 +101,10 @@ func (j NodeJoin) Validate() error {
 	switch {
 	case !nodejoin.ValidID(j.ID):
 		why = "its code has no id"
-	case j.Sealed == "" || !plainWithin(j.Sealed, MaxJoinSealedBytes):
-		why = fmt.Sprintf("it needs its code, sealed: at most %d plain bytes", MaxJoinSealedBytes)
 	case j.By == "" || !j.ByKind.Valid():
-		why = "it needs who made the code, and what sort of author that is"
+		why = "it needs who made the code or decided, and what sort of author that is"
 	case j.At.IsZero() || j.Until.IsZero():
-		why = "it needs when the code was made, and when it is over"
+		why = "it needs when that was, and when it is over"
 	case !j.Step.Valid():
 		why = fmt.Sprintf("%q is none of its steps: %s", j.Step, words.Or(nodejoin.Steps))
 	case asked != (j.Machine != nil) || asked != (len(j.Key) == nodejoin.PublicKeyBytes) || asked == j.AskedAt.IsZero():

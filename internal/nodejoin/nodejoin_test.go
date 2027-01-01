@@ -24,14 +24,10 @@ func code(t *testing.T, text string) nodejoin.Code {
 	return c
 }
 
-func newCode(t *testing.T) nodejoin.Code {
-	t.Helper()
-	c, err := nodejoin.NewCode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
+// companys is a key that every node of one company has.
+var companys = []byte("a key of the company's")
+
+func newCode() nodejoin.Code { return nodejoin.CodeOf(nodejoin.NewID(), companys) }
 
 func newKey(t *testing.T) nodejoin.Key {
 	t.Helper()
@@ -49,14 +45,14 @@ func newKey(t *testing.T) nodejoin.Key {
 // what the last character's spare bits say; print it whole.
 func TestACodeIsReadAsItWasWritten(t *testing.T) {
 	t.Parallel()
-	made := newCode(t)
+	made := newCode()
 	for how, text := range map[string]string{"as it is": made.Text(), "in capitals": strings.ToUpper(made.Text()),
 		"with what was copied around it": "  " + made.Text() + "\n"} {
 		if got := code(t, text); got.Text() != made.Text() || got.ID() != made.ID() {
 			t.Errorf("%s, %q reads as %q with the id %q", how, text, got.Text(), got.ID())
 		}
 	}
-	if again := newCode(t); again.ID() == made.ID() || again.Text() == made.Text() {
+	if again := newCode(); again.ID() == made.ID() || again.Text() == made.Text() {
 		t.Errorf("two codes are %q and %q", made.Text(), again.Text())
 	}
 	id, secret, _ := strings.Cut(made.Text(), "-")
@@ -101,7 +97,7 @@ func TestASignatureIsOfOneSideAndOneMessage(t *testing.T) {
 		"another path":          c.Asks("POST", path+"/taken", body),
 		"another body":          c.Asks("POST", path, []byte(`{"key":"AAAB"}`)),
 		"a path into the body":  c.Asks("POST", path+"{", body[1:]),
-		"another code":          newCode(t).Asks("POST", path, body),
+		"another code":          newCode().Asks("POST", path, body),
 		"another join's secret": other.Asks("POST", path, body),
 		"the company's":         c.Answers("POST", http.StatusOK, body),
 	} {
@@ -122,6 +118,27 @@ func TestASignatureIsOfOneSideAndOneMessage(t *testing.T) {
 	}
 	if !nodejoin.Signed(code(t, strings.ToUpper(fixed)).Asks("POST", path, body), asked) {
 		t.Error("the same code signs the same request otherwise")
+	}
+}
+
+// EVERY NODE OF A COMPANY MAKES THE SAME CODE OF AN ID, whatever build it runs, since a machine asks through
+// whichever answers it. Under another company's key, or of another id, it is another one.
+//
+// Mutations, each red: make it of the key alone; make the secret of fewer bytes.
+func TestEveryNodeOfACompanyMakesTheSameCode(t *testing.T) {
+	t.Parallel()
+	const made = "000g40r4-d35mr7w54sr6jzhvkn4h6w0vkw"
+	if got := nodejoin.CodeOf("000g40r4", companys); got.Text() != made {
+		t.Errorf("the code is %q, want %q, as any other node makes it", got.Text(), made)
+	}
+	for what, other := range map[string]nodejoin.Code{"another company's key": nodejoin.CodeOf("000g40r4", []byte("another")),
+		"another id": nodejoin.CodeOf("100g40r4", companys)} {
+		if strings.HasSuffix(other.Text(), made[8:]) {
+			t.Errorf("%s makes the same secret: %q", what, other.Text())
+		}
+	}
+	if id := nodejoin.NewID(); !nodejoin.ValidID(id) {
+		t.Errorf("%q was drawn, which is no id", id)
 	}
 }
 
