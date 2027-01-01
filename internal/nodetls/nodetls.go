@@ -11,6 +11,9 @@
 // is what ends it. An end of validity would add an outage on the day it comes, and would keep out a machine
 // whose clock is wrong.
 //
+// A PASS GOES BEFORE ALL OF IT, where anybody reaches the listener: a word that each key makes, by which a
+// node is told from a stranger before anything is done for them ([Identity.Pass]).
+//
 // THE NAME IN A CERTIFICATE IS FOR PEOPLE. Every node holds every key and could sign for any name, so a
 // certificate proves that its holder has the company's keys and no more.
 package nodetls
@@ -18,9 +21,11 @@ package nodetls
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math/big"
@@ -32,6 +37,9 @@ import (
 // AuthorityDomain is the domain each key's authority is derived in ([runtoken.DeriveKey]), so that it is no
 // other surface's key.
 const AuthorityDomain = "crewlet.node.tls.v1"
+
+// PassDomain is the domain each key's pass is derived in, so that it tells nothing of what else the key makes.
+const PassDomain = "crewlet.node.pass.v1"
 
 // serverName is the name every certificate is for. A node answers at whatever address a file, a proxy or a
 // load balancer gives it, and the address proves nothing: the authority does.
@@ -48,6 +56,10 @@ var (
 type Identity struct {
 	own   tls.Certificate
 	trust *x509.CertPool
+
+	// pass is the active key's, and passes every key's.
+	pass   string
+	passes []string
 }
 
 // New makes a certificate for node, signed by the authority of the active key, and trusts the authority of
@@ -65,14 +77,31 @@ func New(keys runtoken.Material, node string) (*Identity, error) {
 			return nil, err
 		}
 		id.trust.AddCert(from.cert)
+		pass := base64.RawURLEncoding.EncodeToString(runtoken.DeriveKey(PassDomain, key.ID, key.Material))
+		id.passes = append(id.passes, pass)
 		if key.ID != keys.ActiveID {
 			continue
 		}
+		id.pass = pass
 		if id.own, err = from.sign(node); err != nil {
 			return nil, err
 		}
 	}
 	return id, nil
+}
+
+// Pass is the word this node shows whoever answers, to be told from a stranger. IT PROVES NOBODY: it crosses in
+// clear where the address has no TLS of its own, and whoever has read it can show it too. What it saves is
+// the place and the work that proving takes, which a stranger would otherwise be given for the asking.
+func (i *Identity) Pass() string { return i.pass }
+
+// Admits reports whether said is the pass of any of the keys.
+func (i *Identity) Admits(said string) bool {
+	admits := 0
+	for _, pass := range i.passes {
+		admits |= subtle.ConstantTimeCompare([]byte(said), []byte(pass))
+	}
+	return admits == 1
 }
 
 // authority is what one key signs certificates with. Every node that holds the key derives the same one.

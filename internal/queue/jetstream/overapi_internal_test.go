@@ -18,6 +18,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/fleetlink"
 	"github.com/crewlet/crewlet/internal/nodetls"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -39,7 +40,10 @@ func identityOf(t *testing.T, node, key string) *nodetls.Identity {
 func apiOf(t *testing.T, key string, broker func(context.Context) (net.Conn, error)) string {
 	t.Helper()
 	links := fleetlink.NewServer(identityOf(t, "member", key), broker)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { links.Take(w, r, r.RemoteAddr) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
+		links.Take(w, r, r.RemoteAddr)
+	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
@@ -293,10 +297,11 @@ func TestAMembersOwnListenerTakesWhatComesOverItsAPI(t *testing.T) {
 	}
 }
 
-// A MEMBER THAT REFUSES THIS NODE OVER ITS API IS NAMED WITH WHY, in the line that the leaf's server logs and in what
-// the node says when it gives up, as one that refuses the connection is; and no longer once the link found one.
+// EVERY MEMBER THAT TOOK NO LINK IS NAMED WITH WHY, in the line that the leaf's server logs for it and in what the node says
+// when it gives up. One that is merely down says nothing of the keys that the next one found wrong, and whichever was asked
+// last would hide the other.
 //
-// Mutants: the reason not kept; kept past a dial that reached a member; one reason for both links.
+// Mutants: the reason not kept; kept past a dial that the member took; one reason for both links; the last one's alone.
 func TestALeafIsToldWhyAnAPITookNoLink(t *testing.T) {
 	t.Parallel()
 	api := apiOf(t, "a stranger's", func(context.Context) (net.Conn, error) {
@@ -309,29 +314,70 @@ func TestALeafIsToldWhyAnAPITookNoLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tun.close()
+	away := awayAt(t)
+	otherKeys := fleetlink.ErrOtherKeys.Error()
 	for account, link := range map[string]string{"": dataLink, LeaseAccount: leaseLink} {
-		if why := tun.refusal(account); why != nil {
-			t.Errorf("before its first dial the %s link was refused: %v", link, why)
+		if why := tun.refusals(account); why != "" {
+			t.Errorf("before its first dial the %s link was refused: %s", link, why)
 		}
 		_, _, status := connect(t, tun, "192.0.2.1:1", basic(link, tun.pass))
-		if !strings.HasPrefix(status, "502") || !strings.Contains(status, api) ||
-			!strings.Contains(status, fleetlink.ErrOtherKeys.Error()) {
-			t.Errorf("the %s link was answered %q, want a 502 naming %s and saying %q", link, status, api,
-				fleetlink.ErrOtherKeys)
+		if !strings.HasPrefix(status, "502") || !strings.Contains(status, api) || !strings.Contains(status, otherKeys) {
+			t.Errorf("the %s link was answered %q, want a 502 naming %s and saying %q", link, status, api, otherKeys)
 		}
-		if why := tun.refusal(account); !errors.Is(why, fleetlink.ErrOtherKeys) {
-			t.Errorf("the %s link was refused for %v, want %v", link, why, fleetlink.ErrOtherKeys)
+		if _, _, status := connect(t, tun, away, basic(link, tun.pass)); !strings.HasPrefix(status, "502") {
+			t.Errorf("a member that is down was reached with %q", status)
+		}
+		if why := tun.refusals(account); !strings.Contains(why, otherKeys) || !strings.Contains(why, away) {
+			t.Errorf("the %s link was refused for %q, want what %s and %s said", link, why, api, away)
 		}
 	}
 	if held := tun.meter.heldSockets(); held != 0 {
 		t.Errorf("the meter still counts %d connections, want none", held)
 	}
-	member, _ := echoMember(t, "")
-	if _, _, status := connect(t, tun, member, basic(dataLink, tun.pass)); !strings.HasPrefix(status, "200") {
-		t.Fatalf("a member that listens was reached with %q", status)
+	back, err := net.Listen("tcp", away)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if data, leases := tun.refusal(""), tun.refusal(LeaseAccount); data != nil || !errors.Is(leases, fleetlink.ErrOtherKeys) {
-		t.Errorf("once the data link found a member, it was refused for %v, and the lease link for %v; want nothing, and %v",
-			data, leases, fleetlink.ErrOtherKeys)
+	defer back.Close()
+	if _, _, status := connect(t, tun, away, basic(dataLink, tun.pass)); !strings.HasPrefix(status, "200") {
+		t.Fatalf("a member that is back was reached with %q", status)
+	}
+	if data, leases := tun.refusals(""), tun.refusals(LeaseAccount); strings.Contains(data, away) ||
+		!strings.Contains(data, otherKeys) || !strings.Contains(leases, away) {
+		t.Errorf("once the data link has reached %s again, it was refused for %q, and the lease link for %q; want the "+
+			"first without it and the second with it", away, data, leases)
+	}
+}
+
+// awayAt is an address of this host's at which nobody listens.
+func awayAt(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().String()
+}
+
+// WHAT STANDS FOR AN API'S ADDRESS IS IN NO LINE OF THE LOG, whether the leaf's server quotes it or not, and the list's
+// twelfth isn't taken for its first.
+//
+// Mutants: only the quoted one replaced; replaced in the list's order.
+func TestTheLogNamesEachAPIByItsAddress(t *testing.T) {
+	t.Parallel()
+	cfg := Config{ServerName: "leaf"}
+	for i := range 12 {
+		cfg.LeafURLs = append(cfg.LeafURLs, fmt.Sprintf("https://crewlet-%d.example.com", i+1))
+	}
+	var said bytes.Buffer
+	l := newNATSLogger(cfg, newDeath(), nil)
+	l.log = slog.New(slog.NewJSONHandler(&said, nil))
+	for place, want := range map[int]string{1: "https://crewlet-1.example.com", 12: "https://crewlet-12.example.com"} {
+		said.Reset()
+		l.Warnf("Leafnode connection closed: %s - Host: 192.0.2.1:%d", "Client Closed", place)
+		if line := decode(t, &said)["detail"]; line != "Leafnode connection closed: Client Closed - Host: "+want {
+			t.Errorf("of the list's place %d the log says %q, want %q", place, line, want)
+		}
 	}
 }

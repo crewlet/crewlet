@@ -900,6 +900,10 @@ const (
 	// CodeLinkNotTaken is a node that came to this one's broker over its API
 	// (internal/fleetlink), which dials an external cluster itself. 409.
 	CodeLinkNotTaken Code = "link_not_taken"
+	// CodeLinkOtherKeys is a request for such a link that shows no pass made from one of this node's keys. 401.
+	CodeLinkOtherKeys Code = "link_other_keys"
+	// CodeLinkNoWebSocket is one that arrives as a plain request, past something that passes no WebSocket on. 426.
+	CodeLinkNoWebSocket Code = "link_no_websocket"
 	// CodeNotAMember is a removal of a voter the group does not count. 404.
 	CodeNotAMember Code = "not_a_member"
 	// CodeMembershipChanging is a removal asked while another group change is in
@@ -1661,6 +1665,12 @@ var codes = map[Code]string{
 	CodeLinkNotTaken: "This company's nodes share a NATS server of its own, so none " +
 		"of them takes another's link. Name that server in the new node's file, as " +
 		"stream.url with stream.type nats.",
+	CodeLinkOtherKeys: "Only another of this company's nodes is linked here, and " +
+		"whoever asked shows none of its keys. Give that node's file the " +
+		"secrets.keys that this one's has.",
+	CodeLinkNoWebSocket: "The request for a link arrived as a plain one. Whatever " +
+		"stands in front of this node has to pass a WebSocket on, as it does for " +
+		"the dashboard's live view.",
 	CodeNotAMember: "The broker's metadata group counts no such voter, so there " +
 		"was nothing to remove.",
 	CodeMembershipChanging: "Another change to the broker's membership is in " +

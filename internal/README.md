@@ -365,9 +365,8 @@
 | `vendortext` | The one form of the words a person follows at a vendor: plain words, the vendor's own UI names and menu paths, and each page linked on the words that name it. |
 | `outside` | Each integration's vendor roots (a host and the company's values) a path extends, and shortcuts: what setup steps link and Ask Crewlet offers as a vendor page card. |
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
-| `fleetlink` | A node's link to another one's broker through the address of its API: a WebSocket with TLS between the two nodes inside it, whose far end says what it has taken. |
-| `nodetls` | What a node proves itself with to another of its company over TLS: a certificate made from each key in its file, and trust in those the same keys made. |
-| `unproven` | The connections a listener holds that haven't shown who they are yet, up to a number past which the oldest goes. |
+| `fleetlink` | A node's link to another one's broker through the address of its API: a WebSocket with TLS between the two nodes inside it, each of whose ends says what it has passed on. |
+| `nodetls` | What a node proves itself with to another of its company over TLS: a certificate made from each key in its file, trust in those the same keys made, and a pass that tells it from a stranger. |
 | `raftpeer` | How nats-server's raft groups count a member: the peer id, derived from the server's name. |
 | `stoppedwrites` | Tells which streams the embedded broker no longer writes, after a disk error it doesn't recover from without a restart. |
 | `brokerleave` | Decides, among the embedded broker's members, whether one of them can leave the cluster now. |

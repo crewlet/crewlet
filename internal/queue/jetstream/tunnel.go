@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
-	"github.com/crewlet/crewlet/internal/unproven"
 )
 
 // tunnelDial bounds the tunnel's dial to a member, lookup included
@@ -54,14 +55,14 @@ const tunnelCredentialTerm = jsprovision.ReadTerm
 const tunnelHeaderMax = 4 << 10
 
 // tunnelHandshakes is how many connections the tunnel holds before they have
-// shown its credential ([unproven.Conns]), so callers on the loopback port that
-// send nothing hold no place a leaf's attempt needs: the leaf's carries its
-// CONNECT as it is taken and leaves its place once read ([tunnel.handshake]),
-// so it is closed only if this many more arrive first. 64 makes that a flood
-// that already starves any loopback listener's backlog, and costs at most 64
-// descriptors and goroutines for a second each ([tunnelCredentialTerm]); the
-// leaf needs four (for each of its links, an attempt beside the one it
-// abandoned).
+// shown its credential. At that many, the next one taken closes the OLDEST,
+// never the new one, so callers on the loopback port that send nothing hold
+// no place a leaf's attempt needs: the leaf's carries its CONNECT as it is
+// taken and leaves its place once read ([tunnel.handshake]), so it is closed
+// only if this many more arrive first. 64 makes that a flood that already
+// starves any loopback listener's backlog, and costs at most 64 descriptors
+// and goroutines for a second each ([tunnelCredentialTerm]); the leaf needs
+// four (for each of its links, an attempt beside the one it abandoned).
 const tunnelHandshakes = 64
 
 // tunnelBuffer is what each direction of a tunnelled link is copied through:
@@ -133,11 +134,12 @@ type tunnel struct {
 	// conns is every connection the tunnel holds: each side of every link it
 	// carries, and every one still in its handshake.
 	conns map[net.Conn]struct{}
-	// refused is why each link's last dial found no member, and nil once one
-	// did.
-	refused map[string]error
-	// unproven is every connection that has not yet shown the credential.
-	unproven *unproven.Conns
+	// refused is why each member that a link asked took none, when it was last
+	// asked: by the link's name, and then by what the leaf calls the member.
+	refused map[string]map[string]error
+	// unproven is every connection that has not yet shown the credential,
+	// oldest first: [tunnelHandshakes] at most.
+	unproven []net.Conn
 	wg       sync.WaitGroup
 }
 
@@ -193,8 +195,7 @@ func newTunnel(ctx context.Context, ln net.Listener, dialer memberDialer, meter 
 		credentialTerm: tunnelCredentialTerm,
 		stop:           make(chan struct{}),
 		conns:          map[net.Conn]struct{}{},
-		refused:        map[string]error{},
-		unproven:       unproven.New(tunnelHandshakes),
+		refused:        map[string]map[string]error{dataLink: {}, leaseLink: {}},
 	}
 }
 
@@ -214,12 +215,28 @@ func (t *tunnel) proxy(remotes []*server.RemoteLeafOpts) {
 	}
 }
 
-// refusal is why the last dial of the leaf's link in account found no member,
-// and nil where it found one or there was none.
-func (t *tunnel) refusal(account string) error {
+// refusals is why the members that the leaf's link in account asked took none,
+// one after the other, each as it was last asked. One that took it since says
+// nothing.
+func (t *tunnel) refusals(account string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.refused[linkIn(account)]
+	refused := t.refused[linkIn(account)]
+	said := make([]string, 0, len(refused))
+	for _, member := range slices.Sorted(maps.Keys(refused)) {
+		said = append(said, refused[member].Error())
+	}
+	return strings.Join(said, "; ")
+}
+
+// heard keeps what came of asking member for link ([tunnel.refusals]).
+func (t *tunnel) heard(link, member string, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.refused[link], member)
+	if err != nil {
+		t.refused[link][member] = err
+	}
 }
 
 // close stops accepting, closes every link it carries, waits for its
@@ -305,22 +322,48 @@ func (t *tunnel) hold(c net.Conn) bool {
 }
 
 // take holds c, a connection just accepted, as one that has not yet shown
-// the credential; and answers false once the tunnel is closing, when c is not
-// held.
+// the credential, closing the oldest such where [tunnelHandshakes] are held
+// already; and answers false once the tunnel is closing, when c is not held.
 func (t *tunnel) take(c net.Conn) bool {
-	if !t.hold(c) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closing {
 		return false
 	}
-	t.unproven.Take(c)
+	if len(t.unproven) == tunnelHandshakes {
+		// ITS SERVER'S READ ENDS ON THE CLOSE, and drops it from conns.
+		_ = t.unproven[0].Close()
+		t.unproven = t.unproven[1:]
+	}
+	t.unproven = append(t.unproven, c)
+	t.conns[c] = struct{}{}
 	return true
+}
+
+// proven gives up c's place among the connections that have not shown the
+// credential, where it holds one.
+func (t *tunnel) proven(c net.Conn) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.unprovenLocked(c)
+}
+
+// unprovenLocked removes c from t.unproven; t.mu held.
+func (t *tunnel) unprovenLocked(c net.Conn) {
+	for i, u := range t.unproven {
+		if u == c {
+			t.unproven = append(t.unproven[:i], t.unproven[i+1:]...)
+			return
+		}
+	}
 }
 
 // drop closes c and forgets it.
 func (t *tunnel) drop(c net.Conn) {
 	_ = c.Close()
-	t.unproven.Leave(c)
 	t.mu.Lock()
 	delete(t.conns, c)
+	t.unprovenLocked(c)
 	t.mu.Unlock()
 }
 
@@ -385,12 +428,10 @@ func (t *tunnel) handshake(down net.Conn) (up net.Conn, pending io.Reader, ok bo
 	// PROVEN, so its place goes to the next caller before the dial, and
 	// the rest of the exchange — the dial, the answer — is the leaf's own
 	// term.
-	t.unproven.Leave(down)
+	t.proven(down)
 	_ = down.SetDeadline(time.Now().Add(t.connectTerm))
 	up, err = t.dial(link, req.Host)
-	t.mu.Lock()
-	t.refused[link] = err
-	t.mu.Unlock()
+	t.heard(link, req.Host, err)
 	if err != nil {
 		// THE LEAF LOGS IT, not the tunnel: nats-server prints the status
 		// line it was answered, the dial's error in it ([reason]), and
@@ -464,12 +505,16 @@ func reason(err error) string {
 }
 
 // pipe copies from src to dst through one [tunnelBuffer] until src ends or dst
-// fails.
-func pipe(dst io.Writer, src io.Reader) {
+// fails, which it has where it takes nothing for a whole [fleetlink.SendTerm]:
+// TCP alone waits a quarter of an hour for a member that vanished, and nobody
+// reads meanwhile that the leaf gave the link up. One through an API has the
+// same end and no deadline to set.
+func pipe(dst net.Conn, src io.Reader) {
 	buf := make([]byte, tunnelBuffer)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
+			_ = dst.SetWriteDeadline(time.Now().Add(fleetlink.SendTerm))
 			if _, werr := dst.Write(buf[:n]); werr != nil {
 				return
 			}

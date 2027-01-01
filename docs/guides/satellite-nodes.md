@@ -522,8 +522,8 @@ It is a full engine process with roles subtracted. Before choosing a host:
   satellite.
 - **A proxy that lets a WebSocket through, and leaves it open.** At the
   dashboard's address the link is a WebSocket, as the dashboard's own live view
-  is, at `/fleet/link`. The satellite sends something at least every 25 seconds,
-  so nginx's default limit of a minute of silence is enough. A limit on how long
+  is, at `/fleet/link`. Each end sends something at least every 25 seconds, so
+  nginx's default limit of a minute of silence is enough. A limit on how long
   a connection may last at all breaks the link each time it is reached: the
   satellite joins again by itself, and a message that was crossing starts over.
   So set such a limit to hours. On Google Cloud's classic Application Load

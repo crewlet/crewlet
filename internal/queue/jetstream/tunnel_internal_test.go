@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -447,7 +448,7 @@ func TestTheTunnelHoldsNothingForACallerThatSendsNoConnect(t *testing.T) {
 			idle[i] = c
 		}
 		until(t, "the tunnel to take every idle caller", func() bool {
-			return tun.unproven.Len() == tunnelHandshakes
+			return tun.unprovenHeld() == tunnelHandshakes
 		})
 		c, br, status := connect(t, tun, member, basic(dataLink, tun.pass))
 		if !strings.HasPrefix(status, "200") {
@@ -461,10 +462,34 @@ func TestTheTunnelHoldsNothingForACallerThatSendsNoConnect(t *testing.T) {
 			t.Fatalf("the leaf's link beside idle callers echoed (%q, %v), want ping", line, err)
 		}
 		closedWithin(t, idle[0], "the oldest idle caller, once the cap was reached")
-		if n := tun.unproven.Len(); n != tunnelHandshakes-1 {
+		if n := tun.unprovenHeld(); n != tunnelHandshakes-1 {
 			t.Errorf("the tunnel holds %d connections that showed no credential once the leaf's was "+
 				"served, want %d: every idle caller but the oldest, and not the leaf's", n,
 				tunnelHandshakes-1)
+		}
+	})
+}
+
+// unprovenHeld is how many connections the tunnel holds that have not shown
+// its credential.
+func (t *tunnel) unprovenHeld() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.unproven)
+}
+
+// A MEMBER THAT TAKES NOTHING ANY MORE IS GIVEN UP by whoever waits to write to it. Nobody reads the leaf's side meanwhile, so
+// its server's giving the link up goes unheard, and the two connections would stay for as long as TCP waits.
+//
+// Mutant: a write without an end.
+func TestAMemberThatTakesNothingIsGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up, member := net.Pipe()
+		defer member.Close()
+		began := time.Now()
+		pipe(up, strings.NewReader("what the leaf says"))
+		if took := time.Since(began); took < 4*time.Minute || took > 5*time.Minute {
+			t.Errorf("it was given up after %v, want about four minutes", took)
 		}
 	})
 }

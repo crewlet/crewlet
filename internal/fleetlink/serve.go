@@ -6,32 +6,29 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/coder/websocket"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodetls"
-	"github.com/crewlet/crewlet/internal/unproven"
 )
 
 // proveWithin is how long the two ends have to prove themselves to each other: two round trips, each as long
 // as a request across the link is given ([jsapi.RequestTerm]).
 const proveWithin = 2 * jsapi.RequestTerm
 
-// mostUnproven is how many callers are held at once that have proven nothing ([unproven.Conns]): enough for
-// every server of a large company to come back together, and a few megabytes at most for strangers to hold.
-const mostUnproven = 64
-
 // carried is what one direction of a link is copied through: two TLS records.
 const carried = 32 << 10
 
 // Server takes links for the broker of this node.
 type Server struct {
-	tls      *tls.Config
+	identity *nodetls.Identity
 	broker   func(context.Context) (net.Conn, error)
-	unproven *unproven.Conns
 	log      *slog.Logger
 }
 
@@ -39,30 +36,39 @@ type Server struct {
 // opens: one to this node's own leaf listener, which then asks for the leaf's key, as on a link that dialled
 // it.
 func NewServer(identity *nodetls.Identity, broker func(context.Context) (net.Conn, error)) *Server {
-	return &Server{
-		tls:      identity.Server(Protocol),
-		broker:   broker,
-		unproven: unproven.New(mostUnproven),
-		log:      logging.Get("fleetlink"),
-	}
+	return &Server{identity: identity, broker: broker, log: logging.Get("fleetlink")}
 }
 
 // Take takes the link that r asks for and carries it until either end closes it. The log names whoever asks
 // as client, which the caller knows: r comes from a proxy where one stands in front.
 func (s *Server) Take(w http.ResponseWriter, r *http.Request, client string) {
 	from := logging.Remote(client)
-	// A page of another origin is refused here, by the library: a node sends no Origin.
-	ws, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		s.log.DebugContext(r.Context(), "fleet_link_refused", from, "error", err)
+	// DEBUG: whoever reaches the dashboard can cause it as often as they like. A server that is refused says why in
+	// its own log.
+	refused := func(why any) { s.log.DebugContext(r.Context(), "fleet_link_refused", from, "error", why) }
+	// BEFORE ANYTHING IS HELD FOR WHOEVER ASKS (package doc).
+	if !s.identity.Admits(r.Header.Get(PassHeader)) {
+		refused(httpjson.CodeLinkOtherKeys)
+		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeLinkOtherKeys)
 		return
 	}
-	l := &link{raw: newConn(ws, client, (*conn).tell)}
+	// Both headers are one hop's own, and something in front that passes no WebSocket on leaves them out.
+	if !names(r.Header, "Connection", "upgrade") || !names(r.Header, "Upgrade", "websocket") {
+		refused(httpjson.CodeLinkNoWebSocket)
+		w.Header().Set("Connection", "Upgrade")
+		w.Header().Set("Upgrade", "websocket")
+		httpjson.Fail(w, http.StatusUpgradeRequired, httpjson.CodeLinkNoWebSocket)
+		return
+	}
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		refused(err)
+		return
+	}
+	l := &link{raw: newConn(ws, client)}
 	defer func() { _ = l.Close() }()
 	if err = s.prove(r.Context(), l); err != nil {
-		// DEBUG: whoever reaches the dashboard can cause it as often as they like. A server with the wrong
-		// keys says so in its own log.
-		s.log.DebugContext(r.Context(), "fleet_link_refused", from, "error", err)
+		refused(err)
 		return
 	}
 	broker, err := s.broker(r.Context())
@@ -78,13 +84,20 @@ func (s *Server) Take(w http.ResponseWriter, r *http.Request, client string) {
 	s.log.InfoContext(r.Context(), "fleet_link_closed", "node", node, from)
 }
 
+// names reports whether a header that holds a list has word in it.
+func names(h http.Header, header, word string) bool {
+	return slices.ContainsFunc(h.Values(header), func(list string) bool {
+		return slices.ContainsFunc(strings.Split(list, ","), func(one string) bool {
+			return strings.EqualFold(strings.TrimSpace(one), word)
+		})
+	})
+}
+
 // prove has the caller on l show its certificate, and shows it this node's.
 func (s *Server) prove(ctx context.Context, l *link) error {
-	s.unproven.Take(l)
-	defer s.unproven.Leave(l)
 	ctx, done := context.WithTimeout(ctx, proveWithin)
 	defer done()
-	l.Conn = tls.Server(l.raw, s.tls)
+	l.Conn = tls.Server(l.raw, s.identity.Server(Protocol))
 	return l.HandshakeContext(ctx)
 }
 

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -49,9 +49,10 @@ func newNATSLogger(cfg Config, death *Death, removed *atomic.Bool) natsLogger {
 	var names []string
 	// A list that can't be read starts no server ([embeddedOptions]).
 	members, _ := memberAddresses(cfg.LeafURLs)
-	for _, m := range members {
+	// FROM THE LIST'S END: what stands for its twelfth begins with what stands for its first.
+	for _, m := range slices.Backward(members) {
 		if m.api != "" {
-			names = append(names, strconv.Quote(m.dial.Host), strconv.Quote(m.api))
+			names = append(names, m.dial.Host, m.api)
 		}
 	}
 	return natsLogger{

@@ -2198,8 +2198,9 @@ func (s *Secrets) validate(path Path) error {
 func (s *Secrets) Enabled() bool { return len(s.Keys) > 0 }
 
 // BrokerMaterial is what an embedded fleet's broker credentials are derived from
-// (ADR-0094), and nothing else is: whatever a node signs is under the fleet's own
-// keys (internal/fleetkeys). ALREADY RESOLVED: Tier A expands its document before
+// (ADR-0094), and what a node proves itself to another with (internal/nodetls), and
+// nothing else is: whatever a node signs is under the fleet's own keys
+// (internal/fleetkeys). ALREADY RESOLVED: Tier A expands its document before
 // decoding, so two nodes spelling one key differently (`${K}`, the literal)
 // derive the same.
 func (s *Secrets) BrokerMaterial() (runtoken.Material, error) {

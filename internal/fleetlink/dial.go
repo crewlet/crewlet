@@ -1,6 +1,7 @@
 package fleetlink
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/nodetls"
@@ -67,18 +69,18 @@ func (d Dialer) Dial(ctx context.Context, address string, counted func(net.Conn)
 	return l, nil
 }
 
-// open opens the WebSocket, and keeps it from looking idle.
+// open opens the WebSocket.
 func (d Dialer) open(ctx context.Context, address string) (*conn, error) {
 	at, err := url.Parse(address)
 	if err != nil {
 		return nil, err
 	}
 	client := *d.Client
-	client.CheckRedirect = func(to *http.Request, _ []*http.Request) error {
-		return fmt.Errorf("it sends whoever asks on to %s: name that address in its place",
-			strings.TrimSuffix(to.URL.Redacted(), Path))
-	}
-	ws, answer, err := websocket.Dial(ctx, at.JoinPath(Path).String(), &websocket.DialOptions{HTTPClient: &client})
+	// Nobody else is asked, and shown the pass, because this address says so ([refusal]).
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	ws, answer, err := websocket.Dial(ctx, at.JoinPath(Path).String(), &websocket.DialOptions{
+		HTTPClient: &client, HTTPHeader: http.Header{PassHeader: {d.Identity.Pass()}},
+	})
 	var said []byte
 	if answer != nil && answer.Body != nil {
 		// At most the first KiB of it, which is what the library keeps.
@@ -87,11 +89,11 @@ func (d Dialer) open(ctx context.Context, address string) (*conn, error) {
 	}
 	switch {
 	case errors.Is(err, websocket.ErrBadStatus):
-		return nil, refusal(answer.Status, said)
+		return nil, refusal(answer, said)
 	case err != nil:
 		return nil, bare(err)
 	}
-	return newConn(ws, address, (*conn).ping), nil
+	return newConn(ws, address), nil
 }
 
 // bare is an HTTP client's error without the address, which whoever reads it has just been told.
@@ -103,16 +105,33 @@ func bare(err error) error {
 	return err
 }
 
-// refusal is an answer that opened no link, in the words of whoever gave it where those are this engine's.
-func refusal(status string, said []byte) error {
-	var refused struct {
-		Message string `json:"message"`
+// refusal is an answer that opened no link: in the words of the node that gave it ([httpjson.Marked]), and else as the
+// answer of something in front of one, or in its place, with what to do about it.
+func refusal(answer *http.Response, said []byte) error {
+	if httpjson.Marked(answer.Header) {
+		var refused struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(said, &refused)
+		if refused.Error == string(httpjson.CodeLinkOtherKeys) {
+			return ErrOtherKeys
+		}
+		return fmt.Errorf("it answers %s: %s", answer.Status, cmp.Or(refused.Message, strings.TrimSpace(string(said))))
 	}
-	if json.Unmarshal(said, &refused) == nil && refused.Message != "" {
-		return fmt.Errorf("it answers %s: %s", status, refused.Message)
+	to, _ := answer.Location()
+	switch status := answer.StatusCode; {
+	case to != nil && strings.HasSuffix(to.Path, Path):
+		return fmt.Errorf("it sends whoever asks on to %s://%s%s: name that address in its place",
+			to.Scheme, to.Host, strings.TrimSuffix(to.Path, Path))
+	case to != nil, status == http.StatusUnauthorized, status == http.StatusForbidden:
+		return fmt.Errorf("it answers %s, as something in front of the node does that wants a sign-in of its own: "+
+			"have it let %s through without one", answer.Status, Path)
+	case status == http.StatusBadGateway, status == http.StatusServiceUnavailable, status == http.StatusGatewayTimeout:
+		return fmt.Errorf("it answers %s: just now no node answers behind it", answer.Status)
 	}
 	return fmt.Errorf("it answers %s, and not as a Crewlet server does: name the address that the dashboard is opened at",
-		status)
+		answer.Status)
 }
 
 // link is a link whose two ends have proven themselves to each other.
@@ -134,15 +153,13 @@ func (l *link) taken(ctx context.Context) error {
 		n, err = l.Conn.Read(first)
 		l.first = first[:n]
 	}
-	var other *tls.CertificateVerificationError
-	var told *net.OpError
 	switch {
 	case err == nil:
 		return nil
 	case ctx.Err() != nil:
 		return fmt.Errorf("the node there has not taken the link within %v: %w", DialTerm, ctx.Err())
-	case errors.As(err, &other) && errors.As(err, new(x509.UnknownAuthorityError)),
-		errors.As(err, &told) && told.Op == "remote error":
+	case errors.As(err, new(x509.UnknownAuthorityError)):
+		// Either its active key is none of this node's, or it has none of theirs and took the pass all the same.
 		return fmt.Errorf("%w (%w)", ErrOtherKeys, err)
 	}
 	return fmt.Errorf("the node there closed the link before its broker said anything: %w", err)
@@ -158,6 +175,6 @@ func (l *link) Read(p []byte) (int, error) {
 	return l.Conn.Read(p)
 }
 
-// Close ends the link at once. NO GOODBYE, which waits for a far end that may read nothing any more: neither
-// broker makes anything of how a link ended.
+// Close ends the link at once. NO GOODBYE OF ITS OWN, which waits for a far end that may read nothing any more:
+// neither broker makes anything of how a link ended.
 func (l *link) Close() error { return l.raw.Close() }

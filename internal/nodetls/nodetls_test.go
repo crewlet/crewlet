@@ -145,6 +145,29 @@ func TestARotationOfTheKeysKeepsEveryNodeProven(t *testing.T) {
 	}
 }
 
+// The pass goes by the same keys as the certificates, so that no node is let in by the one and refused by the other.
+func TestAPassIsTakenFromTheKeysHoldersAlone(t *testing.T) {
+	t.Parallel()
+	node := identity(t, "node-0", "new", "old")
+	for name, c := range map[string]struct {
+		said string
+		want bool
+	}{
+		"of the same active key":                 {identity(t, "agents-1", "new").Pass(), true},
+		"of a key that is on its way out":        {identity(t, "agents-1", "old", "new").Pass(), true},
+		"of a key that the node has not":         {identity(t, "agents-1", "newer", "new", "old").Pass(), false},
+		"of another company's key by that name":  {named(t, "new", "another company's material").Pass(), false},
+		"of the same material by another name":   {named(t, "newest", "material of new").Pass(), false},
+		"none":                                   {"", false},
+		"the beginning of one":                   {node.Pass()[:20], false},
+		"what the authority's certificate shows": {runtoken.KeyTag(nodetls.AuthorityDomain, "new"), false},
+	} {
+		if got := node.Admits(c.said); got != c.want {
+			t.Errorf("a pass %s is taken: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestAWrongClockKeepsNoNodeOut(t *testing.T) {
 	t.Parallel()
 	for _, year := range []int{1970, 2525} {

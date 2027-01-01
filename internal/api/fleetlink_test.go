@@ -53,7 +53,7 @@ func greets(context.Context) (net.Conn, error) {
 }
 
 // ANOTHER NODE OF THE COMPANY REACHES THIS ONE'S BROKER THROUGH THE WHOLE API, with the company's keys and no sign-in,
-// and while the node drains, when its broker still serves the others. Somebody who asks for no link reaches no broker.
+// and while the node drains, when its broker still serves the others. Somebody without the keys reaches no broker.
 //
 // Mutants: the route behind the guard; refused during a drain; the connection handed to no broker.
 func TestTheAPITakesTheLinkOfAnotherNode(t *testing.T) {
@@ -68,9 +68,10 @@ func TestTheAPITakesTheLinkOfAnotherNode(t *testing.T) {
 				return greets(ctx)
 			})
 			app := newApp(t, opts)
-			if rec := sendTo(t, app, http.MethodGet, fleetlink.Path); rec.Code != http.StatusUpgradeRequired {
-				t.Errorf("somebody who asked for no link was answered %d %s, want %d", rec.Code, rec.Body,
-					http.StatusUpgradeRequired)
+			if rec := sendTo(t, app, http.MethodGet, fleetlink.Path); rec.Code != http.StatusUnauthorized ||
+				!strings.Contains(rec.Body.String(), `"`+string(httpjson.CodeLinkOtherKeys)+`"`) {
+				t.Errorf("somebody without the keys was answered %d %s, want %d %s", rec.Code, rec.Body,
+					http.StatusUnauthorized, httpjson.CodeLinkOtherKeys)
 			}
 			link, err := anotherNode(t, app)
 			if err != nil {

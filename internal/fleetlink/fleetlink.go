@@ -5,12 +5,15 @@
 //
 // A WEBSOCKET, because whatever stands in front of a dashboard lets one through: the dashboard's own live
 // view is one. TLS INSIDE IT, because the address's own ends at a proxy, or isn't there at all. Each end
-// proves that it has the company's keys before a byte of the link crosses, so the route asks for nothing else.
+// proves that it has the company's keys before a byte of the link crosses.
 //
-// THE FAR END SAYS WHAT IT HAS TAKEN. A proxy acknowledges what it only holds, so this end's socket tells
+// A STRANGER IS TURNED AWAY BY THEIR REQUEST: a node's shows a pass made from those keys ([PassHeader]).
+// Anybody reaches the address, and wherever places are given to whoever asks, somebody who keeps asking
+// takes them from the company's own servers.
+//
+// EACH END SAYS WHAT IT HAS PASSED ON. A proxy acknowledges what it only holds, so an end's socket tells
 // nothing of the node behind it, while the queue judges by that count whether a link still moves
-// (jetstream.LinkMeter). So the end that is dialled counts the bytes it has passed on and says so, in text
-// messages; the link's own go in binary ones.
+// (jetstream.LinkMeter). The counts go in text messages, and the link's own bytes in binary ones.
 package fleetlink
 
 import (
@@ -31,16 +34,24 @@ import (
 // Path is where a node takes a link, on the listener that serves its API.
 const Path = "/fleet/link"
 
+// PassHeader is where a request for a link shows that a node of the company makes it ([nodetls.Identity.Pass]).
+const PassHeader = "X-Crewlet-Pass"
+
 // Protocol is what both ends' TLS is for ([nodetls.Identity.Client]).
 const Protocol = "crewlet-link/1"
 
-// tellEvery is how often the dialled end says how much it has taken, while that grows: as often as the
-// queue's meter reads it. At the slowest pace the engine allows a link, a hundredth of it.
+// tellEvery is how often an end says how much it has passed on, while that grows: as often as the queue's
+// meter reads it. At the slowest pace the engine allows a link, a hundredth of it.
 const tellEvery = 250 * time.Millisecond
 
-// pingEvery is how often the dialling end pings: twice within the minute of silence after which nginx and
-// the large load balancers give a connection up.
-const pingEvery = 25 * time.Second
+// tellAtLeast is how often it says so where nothing crosses: twice within the minute of silence after which
+// nginx and the large load balancers give a connection up.
+const tellAtLeast = 25 * time.Second
+
+// SendTerm is how long anything may wait to leave an end of a link before nobody is taken to be at the other:
+// as long as nats-server leaves a link that answers nothing. At the slowest pace the engine allows one
+// (objstore.MiBPace), 8 MiB have gone by then, twice what Linux lets a socket hold by default.
+const SendTerm = 4 * time.Minute
 
 // conn is one end of a link, as a connection to speak TLS over. One reader and one writer at a time.
 type conn struct {
@@ -54,17 +65,17 @@ type conn struct {
 	// passed is how many bytes this end has passed on, and taken how many the far end says it has.
 	passed, taken atomic.Uint64
 
-	ending sync.Once
-	ended  chan struct{}
-	work   sync.WaitGroup
+	ending  sync.Once
+	ended   chan struct{}
+	telling sync.WaitGroup
 }
 
-// newConn is an end of ws, whose far end is at remote, with work running beside it until it closes.
-func newConn(ws *websocket.Conn, remote string, work func(*conn)) *conn {
+// newConn is an end of ws, whose far end is at remote.
+func newConn(ws *websocket.Conn, remote string) *conn {
 	// Read as it comes, whatever a message's length: nothing here holds one whole.
 	ws.SetReadLimit(-1)
 	c := &conn{ws: ws, remote: addr(remote), ended: make(chan struct{})}
-	c.work.Go(func() { work(c) })
+	c.telling.Go(c.tell)
 	return c
 }
 
@@ -109,7 +120,7 @@ func (c *conn) next() error {
 	}
 }
 
-// hear reads the far end's count of what it has taken.
+// hear reads the far end's count of what it has passed on.
 func (c *conn) hear(message io.Reader) error {
 	// One digit more than the largest count has, so that a longer text is no number.
 	said, err := io.ReadAll(io.LimitReader(message, int64(len("18446744073709551615")+1)))
@@ -118,7 +129,7 @@ func (c *conn) hear(message io.Reader) error {
 	}
 	n, err := strconv.ParseUint(string(said), 10, 64)
 	if err != nil {
-		return fmt.Errorf("fleetlink: the far end's count of what it has taken: %w", err)
+		return fmt.Errorf("fleetlink: the far end's count of what it has passed on: %w", err)
 	}
 	c.taken.Store(n)
 	return nil
@@ -126,10 +137,19 @@ func (c *conn) hear(message io.Reader) error {
 
 // Write sends p as one binary message.
 func (c *conn) Write(p []byte) (int, error) {
-	if err := c.ws.Write(context.Background(), websocket.MessageBinary, p); err != nil {
+	if err := c.send(websocket.MessageBinary, p); err != nil {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// send sends one message, and ends the link where it can't within [SendTerm]: the library closes it under
+// whoever has the turn, who began before anybody that waits for it. Whoever waits here reads nothing
+// meanwhile, so nobody would hear that what stands behind this end has closed its own.
+func (c *conn) send(kind websocket.MessageType, p []byte) error {
+	ctx, done := context.WithTimeout(context.Background(), SendTerm)
+	defer done()
+	return c.ws.Write(ctx, kind, p)
 }
 
 // Taken is how many bytes of what this end wrote the far end has passed on, as it last said
@@ -140,15 +160,20 @@ func (c *conn) Taken() uint64 { return c.taken.Load() }
 func (c *conn) Close() error {
 	c.ending.Do(func() { close(c.ended) })
 	err := c.ws.CloseNow()
-	c.work.Wait()
+	c.telling.Wait()
 	return err
 }
 
-// tell says how much this end has passed on, for as long as the link is open.
+// tell says how much this end has passed on, for as long as the link is open. So the link is never idle to
+// whatever stands between its ends. A far end that is gone is the broker's to find, as on any link.
+//
+// NO PING FOR THAT: the library gives the answer to one five seconds to go out, behind whatever message is on
+// its way, and ends the link where it hasn't. A message that waits its turn costs nothing.
 func (c *conn) tell() {
 	tick := time.NewTicker(tellEvery)
 	defer tick.Stop()
 	var told uint64
+	last := time.Now()
 	for {
 		select {
 		case <-c.ended:
@@ -156,30 +181,13 @@ func (c *conn) tell() {
 		case <-tick.C:
 		}
 		passed := c.passed.Load()
-		if passed == told {
+		if passed == told && time.Since(last) < tellAtLeast {
 			continue
 		}
-		if c.ws.Write(context.Background(), websocket.MessageText, strconv.AppendUint(nil, passed, 10)) != nil {
+		if c.send(websocket.MessageText, strconv.AppendUint(nil, passed, 10)) != nil {
 			return
 		}
-		told = passed
-	}
-}
-
-// ping keeps whatever stands between the two ends from giving the link up for idle. A far end that is gone
-// is the broker's to find, as on any link: its own pings do (nats-server).
-func (c *conn) ping() {
-	tick := time.NewTicker(pingEvery)
-	defer tick.Stop()
-	for {
-		select {
-		case <-c.ended:
-			return
-		case <-tick.C:
-		}
-		if c.ws.Ping(context.Background()) != nil {
-			return
-		}
+		told, last = passed, time.Now()
 	}
 }
 
@@ -195,7 +203,8 @@ func (c *conn) LocalAddr() net.Addr { return addr("local") }
 // RemoteAddr is the address that was dialled, or the one it was dialled from.
 func (c *conn) RemoteAddr() net.Addr { return c.remote }
 
-// NO DEADLINES: what has to end by a time closes the link ([link.taken], [Server]), and nothing else does.
+// NO DEADLINES: what has to end by a time closes the link ([link.taken], [Server], [conn.send]), and nothing else
+// does.
 
 func (c *conn) SetDeadline(time.Time) error      { return os.ErrNoDeadline }
 func (c *conn) SetReadDeadline(time.Time) error  { return os.ErrNoDeadline }

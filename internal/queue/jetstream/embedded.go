@@ -1666,9 +1666,9 @@ func (e *embeddedServer) awaitLinked(ctx context.Context, js jetstream.JetStream
 	if !e.linked(account) {
 		// The key is named: a refusing member looks like an absent one from
 		// here, and only the members' broker_peer_refused lines say which.
-		said := ""
-		if err := e.tunnel.refusal(account); err != nil {
-			said = ". The last that it asked: " + err.Error()
+		said := e.tunnel.refusals(account)
+		if said != "" {
+			said = ". When last asked: " + said
 		}
 		return fmt.Errorf("leaf %q made no %slink to any member (account %s) within %s — "+
 			"stream.leaf.urls names no member that is up and answers there, on its "+

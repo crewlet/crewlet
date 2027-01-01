@@ -624,7 +624,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 > (`Origin`, `Upgrade`, `Accept-Encoding`, `X-Forwarded-For`); the webhook
 > routes' vendor headers (no page calls `/webhooks/*`); the MCP transport's
 > session headers and the browser routes' `X-Crewlet-Frame` and `X-Crewlet-Hub`
-> (`/operator/mcp` and `/mcp/` are reached by programs); and
+> (`/operator/mcp` and `/mcp/` are reached by programs); `X-Crewlet-Pass`, which
+> [another server](#another-servers-link) alone sends; and
 > `Last-Event-ID`, which [Ask Crewlet's stream](#the-turns-stream) resumes by
 > (the stream answers only a person's own browser session and no answer allows
 > another origin credentials, so only the dashboard on this origin opens it). A
@@ -10262,12 +10263,13 @@ A removal is **refused while the voter's node holds a live presence lease as a m
 GET /fleet/link
 ```
 
-A server that holds no data reaches the fleet's broker here, where its file names [this address](../guides/satellite-nodes.md#1-give-the-satellite-a-tier-a-config) in `stream.leaf.urls`. The request opens a WebSocket. In it the two nodes speak TLS 1.3 with each other, each showing a certificate made from the fleet's `secrets.keys`, and whoever has none of those keys is turned away before the broker hears of it. So the route asks for no sign-in, and nobody else has a use for it. It carries the link in binary messages, and the node that answers says in text messages how many bytes of it have reached its broker.
+A server that holds no data reaches the fleet's broker here, where its file names [this address](../guides/satellite-nodes.md#1-give-the-satellite-a-tier-a-config) in `stream.leaf.urls`. The request shows a pass made from the fleet's `secrets.keys` in `X-Crewlet-Pass`, and whoever has none is turned away there. A pass proves nobody, since a proxy can read it, so in the WebSocket that then opens the two nodes speak TLS 1.3 with each other, each showing a certificate made from the same keys, before the broker hears of it. So the route asks for no sign-in, and nobody else has a use for it. The link goes in binary messages. In text messages each end says how many bytes of it it has passed on: four times a second while that grows, and every 25 seconds in any case.
 
 | Status | `error` | When |
 |---|---|---|
 | `101` | | The WebSocket is open. Who the other end is shows inside it |
-| `426` | | The request asks for no WebSocket |
+| `401` | `link_other_keys` | The request shows no pass made from one of this node's keys |
+| `426` | `link_no_websocket` | The request arrived as a plain one: whatever stands in front of the node passes no WebSocket on |
 | `409` | `link_not_taken` | The company's nodes share a NATS server of its own (`stream.type: nats`), so none of them takes a link: the new server's file names that one |
 | `503` | `starting` | The node's broker doesn't run yet |
 
