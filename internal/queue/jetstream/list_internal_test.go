@@ -2,11 +2,17 @@ package jetstream
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"unicode/utf8"
 
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/queue"
@@ -173,4 +179,51 @@ func TestAShortenedConsumerNameIsCutOnACharacter(t *testing.T) {
 			t.Errorf("%s: %d bytes, past the %d-byte bound", name, len(got), consumerNameMax)
 		}
 	}
+}
+
+// NO ANSWER NAMES NOBODY AS MISSING. A metadata leader that says nothing has said of no
+// mailbox that it isn't there: the error is the broker's silence, and the caller gets no
+// pair it could take for a missing one. And the stream is asked ONCE for all its pairs,
+// by its consumers' names alone.
+//
+// Mutation: take the failed listing for an empty one, ask per pair, or ask for the infos.
+func TestWhatIsMissingIsAskedOnceAndSilenceNamesNone(t *testing.T) {
+	t.Parallel()
+	held := openForTest(t, Config{})
+	pairs := []queue.Subscription{{Topic: seatInbox("alice"), Group: "g"}, {Topic: seatInbox("bob"), Group: "g"}}
+	inBubble(t, func(t *testing.T) {
+		for _, answers := range []bool{true, false} {
+			var mu sync.Mutex // a page is asked again beside the one still open
+			var asked []string
+			q := listerOn(held, func(ctx context.Context, subject string) (*nats.Msg, error) {
+				mu.Lock()
+				asked = append(asked, subject)
+				mu.Unlock()
+				if !answers {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				page, err := json.Marshal(server.JSApiConsumerNamesResponse{
+					ApiResponse: server.ApiResponse{Type: server.JSApiConsumerNamesResponseType},
+					ApiPaged:    server.ApiPaged{Total: 2, Limit: 1024},
+					Consumers: []string{consumerName(pairs[0].Topic, "g"),
+						consumerName(queue.LaneOf(pairs[0].Topic), "g")},
+				})
+				return &nats.Msg{Subject: subject, Data: page}, err
+			})
+			missing, err := q.MissingSubscriptions(t.Context(), pairs)
+			synctest.Wait()
+			names := ".CONSUMER.NAMES." + streamAgent
+			if len(asked) == 0 || answers && len(asked) != 1 ||
+				slices.ContainsFunc(asked, func(subject string) bool { return !strings.HasSuffix(subject, names) }) {
+				t.Errorf("answered %t: asked %v, want %s alone, once where it is answered", answers, asked, names)
+			}
+			if answers && (err != nil || !slices.Equal(missing, pairs[1:])) {
+				t.Errorf("missing are %v (%v), want %v", missing, err, pairs[1:])
+			}
+			if !answers && (!errors.Is(err, queue.ErrUnavailable) || missing != nil) {
+				t.Errorf("of a silent broker, missing are %v (%v), want none and the broker unavailable", missing, err)
+			}
+		}
+	})
 }

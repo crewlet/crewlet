@@ -6,8 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/queue"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -18,7 +21,10 @@ import (
 // is set to the member left can say, and opening one asks no more. Waited for a leader, the first of
 // them ended the start. A WHOLE NODE NEEDS MORE, a leader for what it reads and writes as it comes up.
 //
-// Mutation: in jsapi's settings take a leader's word alone.
+// WHICH MAILBOXES EXIST is said then too, by names alone: of an agent that has one and one that has
+// none, the second is named and nobody waits for the first one's leader.
+//
+// Mutation: in jsapi's settings take a leader's word alone, or in MissingSubscriptions list the infos.
 func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 	const prefix = "unled"
 	logStream := worklet.Domain{}.Stream().Name
@@ -41,7 +47,11 @@ func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 		}
 		return err == nil && gone == len(away)
 	})
-	start(t, "a member", c.Servers[left], c.Configs[left], prefix)
+	made, never := mailbox(), mailbox()
+	if _, err := start(t, "a member", c.Servers[left], c.Configs[left], prefix).
+		EnsureSubscription(t.Context(), made.Topic, made.Group); err != nil {
+		t.Fatalf("make an agent's mailbox: %v", err)
+	}
 	for _, i := range away {
 		c.restartServer(t, i)
 	}
@@ -52,7 +62,7 @@ func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 	for _, i := range keepers {
 		c.StopMember(i)
 	}
-	opened := []string{"CREWLET_EVENTS", logStream, "KV_" + prefix + "_leases",
+	opened := []string{"CREWLET_EVENTS", "CREWLET_AGENT", logStream, "KV_" + prefix + "_leases",
 		"KV_" + prefix + "_duties", "KV_" + prefix + "_claims", natsobj.Stream}
 	until(t, "nothing a start opens has a leader", func() bool {
 		_, unled, err := c.Servers[left].Held()
@@ -63,6 +73,10 @@ func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 		began := time.Now()
 		q := start(t, who, c.Servers[member], c.Configs[member], prefix)
 		t.Logf("%s started in %v", who, time.Since(began)) //fixedwait:measure what a start costs then
+		missing, err := q.MissingSubscriptions(t.Context(), []queue.Subscription{made, never})
+		if err != nil || !slices.Equal(missing, []queue.Subscription{never}) {
+			t.Errorf("%s: the missing mailboxes are %v, %v; want %v alone", who, missing, err, never)
+		}
 		// WHERE A LOG STANDS. A node's reader of it has a leader of its own, which that takes too.
 		log, err := q.DomainLog(t.Context(), logStream)
 		if err != nil {
@@ -80,6 +94,12 @@ func TestStreamsWithoutALeaderAreOpened(t *testing.T) {
 			t.Errorf("%s: end the feed: %v", who, err)
 		}
 	}
+}
+
+// mailbox is the pair of a new agent's inbox.
+func mailbox() queue.Subscription {
+	id := uuid.New()
+	return queue.Subscription{Topic: topics.AgentInbox(id), Group: topics.AgentInboxGroup(id)}
 }
 
 // metaLeader is the member that leads the metadata group, and the others.
