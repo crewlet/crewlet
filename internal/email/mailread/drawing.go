@@ -20,7 +20,7 @@ type drawnThing struct {
 	// This says what is behind the letters of a slide, and how they look ([slideLook]).
 	reach  rect         // its place, turned as it is
 	paints bool         // whether there is anything of it to see but letters and thin lines
-	lit    bool         // whether it has a shadow or a light, as its letters do then if nothing fills it
+	lights lights       // which its letters have too if nothing fills it
 	fill   *color       // what fills it, or nil where it doesn't say
 	style  int          // the number of the theme's fill that has this color, or 0 for a plain one
 	unsure bool         // whether its letters may be seen on that in its color, by a hole of its form or a shade of theirs
@@ -83,8 +83,8 @@ func (w *officeText) thing(e *officeTag, in matrix) *drawnThing {
 				case "a:bodyPr":
 					free = point{e.number("lIns", side) + e.number("rIns", side), e.number("tIns", edge) + e.number("bIns", edge)}
 					w.x.each(func(e *officeTag) {
-						if e.name == "a:sp3d" { // letters that are bodies have a shade
-							t.unsure, t.lit = true, true
+						if e.name == "a:sp3d" && w.isBody(e) {
+							t.unsure, t.lights[otherLight] = true, &pattern
 						}
 					})
 				case "a:lstStyle":
@@ -105,8 +105,10 @@ func (w *officeText) thing(e *officeTag, in matrix) *drawnThing {
 					if fill, number := w.styled(e); t.fill == nil {
 						t.fill, t.style = fill, number
 					}
-				case "a:effectRef":
-					t.lit = t.lit || e.attr("idx") != "0"
+				case "a:effectRef": // those of the theme are not read
+					if e.attr("idx") != "0" {
+						t.lights = lights{otherLight: &pattern}.with(t.lights)
+					}
 				case "a:fontRef":
 					if t.ink = w.filled(); e.attr("idx") == "none" {
 						t.ink = &pattern
@@ -130,7 +132,7 @@ func (w *officeText) thing(e *officeTag, in matrix) *drawnThing {
 					w.x.each(func(e *officeTag) { isWide = isWide && e.name != "a:noFill" })
 					t.paints = t.paints || isWide
 				case "a:effectLst", "a:effectDag":
-					w.x.each(func(e *officeTag) { t.lit = t.lit || w.isLight(e) })
+					t.lights = w.effects()
 				default:
 					if fill := w.fillOf(e); fill != nil && !t.picture {
 						t.fill, t.style = fill, 0
@@ -183,7 +185,7 @@ func (w *officeText) levels() (all []officeLook) {
 				return
 			}
 			if all == nil {
-				w.r.spend(12 * workKept) // nine looks take as many bytes
+				w.r.spend(15 * workKept) // nine looks take as many bytes
 				all = make([]officeLook, wordLevels)
 			}
 			w.drawnLook(e, &all[level])

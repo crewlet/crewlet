@@ -167,8 +167,9 @@
 //     what the format of a cell does not write, a layer of a PDF that is off, and a field or a
 //     note that is.
 //
-// Letters of an office file are seen by the line around them as well as by their ink, and with a
-// shadow, a glow or a relief in any color.
+// Letters of an office file are seen by the line around them as well as by their ink, and by a
+// shadow or a glow that is larger than they are and has another color than what is behind it. A
+// relief shows them in any color.
 //
 // Comments, the notes of a slide and what people wrote on a page have a remark of their own.
 //
@@ -206,8 +207,8 @@
 //     the ground of a slide where things come and go
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
 //   - in every office file: the looks of letters by the style of their table and of a cell by a
-//     condition, shades of a color of the theme, and the styles of drawings in the form of before
-//     2010
+//     condition, shades of a color of the theme and the shadows that it has for a shape, and the
+//     styles of drawings in the form of before 2010
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //

@@ -454,10 +454,18 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 			l.fill = cmp.Or(w.wordFill(), &pattern)
 		case "w14:textOutline":
 			l.line = cmp.Or(w.wordFill(), l.line)
-		case "w14:shadow", "w14:glow":
-			l.lit = l.lit || w.filled().isPaint()
-		case "w:shadow", "w:emboss", "w:imprint", "w14:props3d":
-			l.lit = l.lit || isOn(value)
+		case "w14:shadow":
+			l.lights[outerShadow] = w.cast(e)
+		case "w14:glow":
+			l.lights[glowAround] = w.cast(e)
+		case "w:shadow", "w:emboss", "w:imprint":
+			if isOn(value) {
+				l.lights[otherLight] = &pattern
+			}
+		case "w14:props3d":
+			if w.isBody(e) {
+				l.lights[otherLight] = &pattern
+			}
 		case "w:w": // how wide its letters are
 			if e.share("val", 100, 1) <= 0.1 {
 				l.size = new(0.0)
@@ -535,7 +543,7 @@ func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
 		case "a:gradFill", "a:blipFill", "a:pattFill":
 			l.ink = &pattern
 		case "a:effectLst", "a:effectDag":
-			w.x.each(func(e *officeTag) { l.lit = l.lit || w.isLight(e) })
+			l.lights = w.effects()
 		case "a:highlight":
 			l.behind = w.filled()
 		case "a:hlinkClick":
@@ -547,10 +555,54 @@ func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
 	})
 }
 
-// isLight is whether an effect shows letters that have the color of what is behind them, as a
-// shadow and a glow do. A blur and a reflection have no color but theirs.
-func (w *officeText) isLight(effect *officeTag) bool {
-	return !isAmong(effect.name, " a:blur a:reflection a:softEdge ") && w.filled().isPaint()
+// effects are the lights in the element begun last, which has all that there are: what was said
+// before it does not count.
+func (w *officeText) effects() lights {
+	none := &color{}
+	l := lights{none, none, none, none}
+	w.x.each(func(e *officeTag) {
+		switch e.name {
+		case "a:blur", "a:reflection", "a:softEdge": // which have no color but that of the letters
+		case "a:outerShdw":
+			l[outerShadow] = w.cast(e)
+		case "a:innerShdw":
+			l[innerShadow] = w.cast(e)
+		case "a:glow":
+			l[glowAround] = w.cast(e)
+		default:
+			l[otherLight] = w.filled()
+		}
+	})
+	return l
+}
+
+// leastEdge is the least that gives letters an edge, in the units of a drawing: half a point. Of
+// 2,700 shadows in public presentations each reaches a whole one or more.
+const leastEdge = 12_700 / 2
+
+// cast is the color of a shadow or a glow, or a clear one where nobody sees it: where it lies right
+// behind what has it, or has no size, as the one that Word writes for none.
+func (w *officeText) cast(e *officeTag) *color {
+	const degree = 60_000
+	wide, high := e.share("sx", 100_000, 1), e.share("sy", 100_000, 1)
+	isLarger := math.Abs(wide-1) > 0.05 || math.Abs(high-1) > 0.05 // which is half a point of a letter of ten
+	isSlanted := math.Abs(e.number("kx", 0)) >= degree || math.Abs(e.number("ky", 0)) >= degree
+	isBeside := max(e.number("dist", 0), e.number("blurRad", 0), e.number("rad", 0)) >= leastEdge
+	if wide == 0 || high == 0 || !isLarger && !isSlanted && !isBeside {
+		return &color{}
+	}
+	return w.filled()
+}
+
+// isBody is whether an element makes bodies of letters, whose sides have a shade of their own. One
+// that is flat and of a dull stuff changes nothing.
+func (w *officeText) isBody(e *officeTag) bool {
+	is := max(e.number("extrusionH", 0), e.number("contourW", 0)) >= leastEdge || !isAmong(cmp.Or(e.attr("prstMaterial"), "none"), " none flat matte warmMatte ")
+	w.x.each(func(e *officeTag) {
+		const usual = 76_200
+		is = is || strings.Contains(e.name, ":bevel") && min(e.number("w", usual), e.number("h", usual)) >= leastEdge
+	})
+	return is
 }
 
 // linkInk is what the link begun last is written in: the theme's color for links, whichever its

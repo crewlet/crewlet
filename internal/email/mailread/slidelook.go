@@ -273,7 +273,7 @@ func (s *slideLook) complete(t *drawnThing) {
 		if t.reach == everywhere {
 			t.reach, t.tight = from.reach, from.tight
 		}
-		t.lit, t.unsure = t.lit || from.lit, t.unsure || from.unsure
+		t.lights, t.unsure = from.lights.with(t.lights), t.unsure || from.unsure
 	}
 	t.paints = t.paints || !t.hidden && t.fill.isPaint()
 }
@@ -293,7 +293,7 @@ func (s *slideLook) thing(tag int64) *drawnThing {
 
 // groundOf is what the letters in a shape have behind them: what fills it, or what fills the slide
 // where that shows through. It is not known where anything else may lie between the two, or comes
-// and goes, and neither is it where the letters throw a shadow on it.
+// and goes, and neither is it where a light of the shape is seen on it, which its letters have too.
 func (s *slideLook) groundOf(r *reader, t *drawnThing) *color {
 	fill := s.painted(t.fill, t.style)
 	switch {
@@ -303,7 +303,8 @@ func (s *slideLook) groundOf(r *reader, t *drawnThing) *color {
 		return fill
 	}
 	ground := s.ground
-	if t.lit || s.own.moving || s.isPaintedBehind(r, t) {
+	isSeen := func(light *color) bool { return light != nil && s.named(light).isSeenOn(*ground) }
+	if s.own.moving || s.isPaintedBehind(r, t) || slices.ContainsFunc(t.lights[:], isSeen) {
 		ground = &pattern
 	}
 	if fill == nil {
@@ -366,5 +367,8 @@ func (s *slideLook) look(t *drawnThing, level int) (l officeLook) {
 	}
 	l = l.with(at(t.levels))
 	l.ink, l.line, l.behind = s.named(l.ink), s.named(l.line), s.named(l.behind)
+	for i, light := range l.lights {
+		l.lights[i] = s.named(light)
+	}
 	return l
 }

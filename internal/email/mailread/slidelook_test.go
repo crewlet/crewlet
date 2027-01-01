@@ -171,7 +171,9 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 	filledIn := func(color string) string { // the plain fill of the theme, in a color that is not one of its own
 		return `<p:bg><p:bgRef idx="1001"><a:srgbClr val="` + color + `"/></p:bgRef></p:bg>`
 	}
-	const shadow = `<a:effectLst><a:outerShdw><a:srgbClr val="000000"/></a:outerShdw></a:effectLst>`
+	shadow := func(color string) string {
+		return `<a:effectLst>` + strings.ReplaceAll(strings.Replace(inks(color), `solidFill>`, `outerShdw dist="38100">`, 1), `solidFill>`, `outerShdw>`) + `</a:effectLst>`
+	}
 
 	for name, c := range map[string]struct {
 		hides, shows string
@@ -307,9 +309,16 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 		"with one that a list says":        {plain(box("", form, lists("a:lstStyle", 1, line("bg1"))+run(inks(white)))), plain(box("", form, lists("a:lstStyle", 1, line("tx1"))+run(inks(white)))), same},
 		"as bodies":                        {plain(secret(white)), plain(strings.Replace(secret(white), `<a:bodyPr/>`, `<a:bodyPr><a:sp3d><a:bevelT/></a:sp3d></a:bodyPr>`, 1)), same},
 		"as bodies in a shape":             {plain(box("", at(1, 1, 4, 2)+form+inks(navy), run(inks(navy)))), plain(strings.Replace(box("", at(1, 1, 4, 2)+form+inks(navy), run(inks(navy))), `<a:bodyPr/>`, `<a:bodyPr><a:sp3d><a:bevelT/></a:sp3d></a:bodyPr>`, 1)), same},
-		"with one that a list says of all": {plain(box("", form, lists("a:lstStyle", 2, shadow)+run(inks(white)))), plain(box("", form, lists("a:lstStyle", 1, shadow)+run(inks(white)))), same},
-		"with the shadow of their shape":   {plain(box("", form+inks(white)+shadow, run(inks(white)))), plain(box("", form+shadow, run(inks(white)))), same},
+		"as bodies that are flat":          {plain(strings.Replace(secret(white), `<a:bodyPr/>`, `<a:bodyPr><a:sp3d extrusionH="0"/></a:bodyPr>`, 1)), plain(strings.Replace(secret(white), `<a:bodyPr/>`, `<a:bodyPr><a:sp3d extrusionH="57150"/></a:bodyPr>`, 1)), same},
+		"with one that a list says of all": {plain(box("", form, lists("a:lstStyle", 2, shadow("tx1"))+run(inks(white)))), plain(box("", form, lists("a:lstStyle", 1, shadow("tx1"))+run(inks(white)))), same},
+		"with a black one on black":        {with(usual(box("", form, lists("a:lstStyle", 1, shadow("bg1"))+run(inks("000000")))), replace(usualNames, darkNames)), with(usual(box("", form, lists("a:lstStyle", 1, shadow("tx1"))+run(inks("000000")))), replace(usualNames, darkNames)), same},
+		"without the one of that list":     {plain(box("", form, lists("a:lstStyle", 1, shadow("tx1"))+run(inks(white)+`<a:effectLst/>`))), plain(box("", form, lists("a:lstStyle", 1, shadow("tx1"))+run(inks(white)))), same},
+		"with one that the layout says":    {listed(title, lists("a:lstStyle", 1, inks(navy)), func(d *deck) { d.layout = tree("", box(title, "", lists("a:lstStyle", 1, shadow(navy)))) }), listed(title, lists("a:lstStyle", 1, inks(navy)), func(d *deck) { d.layout = tree("", box(title, "", lists("a:lstStyle", 1, shadow("lt1")))) }), same},
+		"with the shadow of their shape":   {plain(box("", form+inks(white)+shadow("tx1"), run(inks(white)))), plain(box("", form+shadow("tx1"), run(inks(white)))), same},
+		"with a black one of it on black":  {with(usual(box("", form+shadow("bg1"), run(inks("000000")))), replace(usualNames, darkNames)), with(usual(box("", form+shadow("tx1"), run(inks("000000")))), replace(usualNames, darkNames)), same},
+		"with one of the layout's shape":   {listed(title, "", func(d *deck) { inMaster("p:titleStyle")(d); d.layout = tree("", box(title, shadow(navy), "")) }), listed(title, "", func(d *deck) { inMaster("p:titleStyle")(d); d.layout = tree("", box(title, shadow("lt1"), "")) }), same},
 		"with one by its style":            {plain(styled(secret(white), `<a:effectRef idx="0"/>`)), plain(styled(secret(white), `<a:effectRef idx="2"/>`)), same},
+		"with none, whatever its style":    {plain(styled(box("", form+`<a:effectLst/>`, run(inks(white))), `<a:effectRef idx="2"/>`)), plain(styled(box("", form, run(inks(white))), `<a:effectRef idx="2"/>`)), same},
 		"with a mark behind them":          {plain(box("", form, run(inks(white)+`<a:highlight><a:srgbClr val="FFFFFF"/></a:highlight>`))), plain(box("", form, run(inks(white)+`<a:highlight><a:srgbClr val="000000"/></a:highlight>`))), same},
 		"in white, beside the slide":       {plain(box("", at(11, 1, 2, 2), run(inks(white)))), plain(box("", at(1, 1, 2, 2), run(inks(navy)))), off},
 	} {

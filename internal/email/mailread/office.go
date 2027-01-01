@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -576,7 +577,7 @@ type officeLook struct {
 	ink    *color
 	fill   *color // what Word fills its letters with, whatever their ink is
 	line   *color // of the line around them, by which they are seen as well
-	lit    bool   // whether they have a shadow or a light, by which they are seen in any color
+	lights lights // and so they are by these
 	behind *color
 	size   *float64 // in points
 
@@ -593,6 +594,25 @@ type officeLook struct {
 	alt  string // what a picture shows
 }
 
+// lights are the colors of what letters, or a shape, have around them: a shadow behind them, one
+// in them, a glow, and whatever else gives them an edge. One that is nil nobody has said.
+type lights [4]*color
+
+const (
+	outerShadow = iota
+	innerShadow
+	glowAround
+	otherLight
+)
+
+// with are the lights l where next says nothing else.
+func (l lights) with(next lights) lights {
+	for i, own := range next {
+		l[i] = cmp.Or(own, l[i])
+	}
+	return l
+}
+
 // with is the look l where next says nothing else.
 func (l officeLook) with(next officeLook) officeLook {
 	return officeLook{
@@ -601,7 +621,7 @@ func (l officeLook) with(next officeLook) officeLook {
 		ink:         cmp.Or(next.ink, l.ink),
 		fill:        cmp.Or(next.fill, l.fill),
 		line:        cmp.Or(next.line, l.line),
-		lit:         next.lit || l.lit,
+		lights:      l.lights.with(next.lights),
 		behind:      cmp.Or(next.behind, l.behind),
 		size:        cmp.Or(next.size, l.size),
 		complex:     cmp.Or(next.complex, l.complex),
@@ -619,17 +639,18 @@ func (l *officeLook) hides() SignKind {
 	if l.complex != nil && *l.complex {
 		size = l.complexSize
 	}
+	isThere := func(c *color) bool { return c != nil && c.a > faint }
 	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*l.behind) }
 	switch {
 	case l.way != "":
 		return l.way
 	case l.hidden != nil && *l.hidden:
 		return SignNotShown
-	case ink != nil && ink.a <= faint && !l.lit && (l.line == nil || l.line.a <= faint):
+	case ink != nil && !isThere(ink) && !isThere(l.line) && !slices.ContainsFunc(l.lights[:], isThere):
 		return SignTransparent
 	case size != nil && *size <= tinyPoints:
 		return SignTiny
-	case ink != nil && l.behind != nil && !l.lit && !isSeen(ink) && !isSeen(l.line):
+	case ink != nil && l.behind != nil && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
 		return SignSameColor
 	}
 	return ""
