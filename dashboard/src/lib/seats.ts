@@ -1720,7 +1720,6 @@ export function stateLine(
     return seat.availability || "Human teammate";
   }
   const state = activityOf(row);
-  const item = turnItemKey(row);
   switch (state) {
     case "working": {
       // NO TURN BUT THE ONE THAT IS OVER: the engine closes its run.
@@ -1733,15 +1732,16 @@ export function stateLine(
       // name says nothing, and the line is Execute's own.
       // A SEAT ON SEVERAL TURNS (`sandbox.max_concurrent_runs`) says so: the
       // line reads its first, and a list of running turns draws each.
-      const more = turnsOf(row).length > 1 ? ` · ${turnsOf(row).length} turns` : "";
-      // ONE THAT CAN'T BE CLOSED may have left the parked turn that the row names first,
-      // and the work be another run's, at it or being closed: no more is known of it.
-      if (row?.ending?.stuck && turnOf(row)?.stage === "parked") return "Working";
-      if (turnOf(row)?.stage === "parked") {
+      const at = withoutStuckTurn(row);
+      // NO TURN LEFT: the work is another run's that the row names no turn of.
+      if (at !== row && turnsOf(at).length === 0) return "Working";
+      const item = turnItemKey(at);
+      const more = turnsOf(at).length > 1 ? ` · ${turnsOf(at).length} turns` : "";
+      if (turnOf(at)?.stage === "parked") {
         const execute = PHASE_DOING.execute!;
         return (item ? `${execute.on} ${item}` : execute.alone) + more;
       }
-      const doing = PHASE_DOING[callOf(row)?.phase ?? row?.current_phase ?? ""] ?? {
+      const doing = PHASE_DOING[callOf(at)?.phase ?? at?.current_phase ?? ""] ?? {
         alone: "Working",
         on: "Working on",
       };
@@ -1810,6 +1810,14 @@ export function seatTurn(agents: readonly AgentRow[], handle: string | undefined
   if (seat?.activity !== "working") return "";
   const ids = turnsOf(seat).flatMap((t) => (t.turn_id ? [t.turn_id] : []));
   return ids.length ? ids.join("+") : (callOf(seat)?.turn_id ?? "");
+}
+
+/** row without the parked turn of its run that can't be closed: no executor works on it. */
+function withoutStuckTurn(row: AgentRow | null | undefined): AgentRow | null | undefined {
+  const over = row?.ending?.stuck ? row.ending.turn_id : "";
+  if (!row || !over) return row;
+  const turns = turnsOf(row).filter((t) => t.stage !== "parked" || t.turn_id !== over);
+  return { ...row, turns };
 }
 
 /**

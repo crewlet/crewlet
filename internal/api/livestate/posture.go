@@ -84,7 +84,7 @@ func (s *LiveState) postureOf(agentID string, runs int) (worklet.SeatPosture, bo
 	// EVERY RUN WAITING ON A PERSON, oldest first. It holds the seat's other
 	// items only while the seat's runs fill its cap: a seat with a run's
 	// slot free takes other work beside it, and one no number limits always has.
-	// A RUN STILL TO BE CLOSED HOLDS ITS SLOT, and its item is worked on until it can't be.
+	// A RUN STILL TO BE CLOSED COUNTS AS ONE, and its item is worked on until it can't be.
 	held, closing := s.runsHeldBy(agentID), s.endingsHeldBy(agentID)
 	out.Full = runs > 0 && len(held)+len(closing) >= runs
 	for _, run := range closing {

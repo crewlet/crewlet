@@ -825,7 +825,7 @@ describe("what a seat is doing", () => {
   // A RUN THAT IS OVER IS NO EXECUTOR AT WORK: with no other turn on the seat the
   // line says what the engine does. Mutation: say it whatever else the seat is on.
   test("a seat whose last run is being closed says so, and its other turns first", () => {
-    const line = (turns: object[], stuck = false) =>
+    const line = (turns: object[], stuck = false, phase = "") =>
       stateLine(
         {
           id: "a",
@@ -833,6 +833,7 @@ describe("what a seat is doing", () => {
           role: "Dev A",
           activity: "working",
           ending: { turn_id: "t-1", at: "2026-01-01T11:59:00Z", stuck, holds_inbox: stuck },
+          current_phase: phase,
           turns: turns as never[],
         },
         { now },
@@ -841,9 +842,19 @@ describe("what a seat is doing", () => {
     expect(line([{ turn_id: "t-1", stage: "parked" }])).toBe("Finishing its last run");
     expect(line([{ turn_id: "t-2", stage: "parked" }])).toBe("Executing");
     expect(line([{ turn_id: "t-2", stage: "running" }])).toBe("Working");
-    // ONE THAT CAN'T BE CLOSED is no work: another run of the seat is, at it or being closed.
-    expect(line([{ turn_id: "t-1", stage: "parked" }], true)).toBe("Working");
+    // ONE THAT CAN'T BE CLOSED is no work, nor is its turn: another run of the seat is, and that
+    // one's turn is named, wherever it stands. Mutations: read the stuck run's turn as an
+    // executor at work, or its phase as the seat's, or count it; say no more than "Working" of
+    // any other.
+    const stuck = { turn_id: "t-1", stage: "parked", work_item: { key: "ENG-1" } };
+    const other = { turn_id: "t-2", stage: "parked", work_item: { key: "ENG-2" } };
+    expect(line([stuck], true, "execute")).toBe("Working");
     expect(line([], true)).toBe("Working");
+    expect(line([stuck, other], true)).toBe("Executing ENG-2");
+    expect(line([other, stuck], true)).toBe("Executing ENG-2");
+    expect(line([stuck, { turn_id: "t-3", stage: "running" }, other], true)).toBe(
+      "Working · 2 turns",
+    );
   });
 
   test("a seat with no handle prints none, rather than a bare @", () => {

@@ -138,7 +138,8 @@ func (c *Coordinator) endingTryEndsLocked(turnID string) {
 //
 // WHATEVER THE SEAT'S OTHER RUNS DO: whether the inbox waits goes with them, so it is said of each
 // run ([EndingStuck.HoldsInbox]) and never decides who is listed. Only one that holds nothing up isn't:
-// it was parked on a person, so it takes no slot, and its conversation's next message starts a turn.
+// it takes no slot, and was parked on a person, so its conversation's next message starts a turn, or
+// its harness ran its passes and it has no conversation.
 func (c *Coordinator) EndingsStuck() []EndingStuck {
 	c.mu.Lock()
 	now := c.now()
