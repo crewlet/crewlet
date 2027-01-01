@@ -492,9 +492,10 @@ func TestRowsWithoutAPlaceAreNotOfferedAReanchor(t *testing.T) {
 }
 
 // WHAT A NODE THAT CAN'T SAY WHERE ITS ROWS ARE HAD READ STILL COUNTS FOR THE OTHERS: a peer refuses a log over the later generation
-// that it stood in, and its damage doesn't take that back. This node's own damaged row is no peer that went past it.
+// that it stood in, and its damage doesn't take that back. This node's own damaged row is no peer that went past it. ONE THAT OPENED A
+// GENERATION AND HASN'T CONSUMED ITS RECORD last read in the one before, and the log says whose the new one is.
 //
-// Mutations: go by the zeros on the row; go by what it had read for this node too.
+// Mutations: go by the zeros on the row; go by what it had read for this node too; ask the log for unreadable rows alone.
 func TestWhereADamagedPeerLastStoodStillCounts(t *testing.T) {
 	t.Parallel()
 	e, _, _ := engineWithRecords(t)
@@ -502,12 +503,12 @@ func TestWhereADamagedPeerLastStoodStillCounts(t *testing.T) {
 	holdHeartbeat(t, s)
 	quietHeartbeat(s)
 	tracker := s.Domain(worklet.Domain{}.Name())
-	newest := func(node string) uint32 {
+	newest := func(node string, in uint32) uint32 {
 		t.Helper()
 		stance := tracker.runner.Stance()
 		rows := []coord.NodePositions{{NodeID: node, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{
 			tracker.domain.Name(): {Unplaced: true, Stood: coord.StoodIn{StreamCreatedAt: stance.KeyedTo,
-				Generation: stance.At.Generation + 1, Seq: stance.At.Seq + 1, StoredAt: time.Now().UTC()}}}}}
+				Generation: in, Seq: stance.At.Seq + 1, StoredAt: time.Now().UTC()}}}}}
 		of := s.fleetGenerations(t.Context(), registerRows{read: rows}, s.readFloors(t.Context()), s.openLogs(), s.statsNow(),
 			map[string]uint32{tracker.domain.Name(): tracker.runner.Committed().Generation})[tracker.domain.Name()]
 		if of.err != nil {
@@ -516,11 +517,21 @@ func TestWhereADamagedPeerLastStoodStillCounts(t *testing.T) {
 		return of.newest
 	}
 	own := tracker.runner.Committed().Generation
-	if at := newest("node-x"); at != own+1 {
+	if at := newest("node-x", own+1); at != own+1 {
 		t.Errorf("beside a damaged peer that stood in generation %d the fleet is on %d", own+1, at)
 	}
-	if at := newest(s.nodeID); at != own {
+	if at := newest(s.nodeID, own+1); at != own {
 		t.Errorf("by its own damaged row the node is passed by generation %d, want its own, %d", at, own)
+	}
+	if at := newest("node-x", own); at != own {
+		t.Errorf("beside a damaged peer that opened no generation the fleet is on %d, want %d", at, own)
+	}
+	opensNext(t, tracker)
+	if at := newest("node-x", own); at != own+1 {
+		t.Errorf("beside a damaged peer that opened generation %d and hasn't consumed its record the fleet is on %d", own+1, at)
+	}
+	if at := newest("node-y", own); at != own {
+		t.Errorf("beside a damaged peer that didn't open generation %d the fleet is on %d, want %d", own+1, at, own)
 	}
 }
 

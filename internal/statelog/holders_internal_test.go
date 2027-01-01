@@ -77,6 +77,10 @@ func TestWhoMayHoldALostRecord(t *testing.T) {
 		"on the deleted log, at the very record":            {RegisterRow{Held: at(before, 0, 6)}, deleted, anew, keepsIt},
 		"on another log than the one that is there now":     {RegisterRow{Held: at(since, 0, 4)}, deleted, anew, mayKeep},
 		"on a log built again since, its generation's gone": {RegisterRow{Held: at(live, 2, 4)}, deleted, anew, mayKeep},
+		"on the deleted log, below the record":              {RegisterRow{Held: at(before, 0, 5)}, deleted, anew, keepsNot},
+		"damaged, and it last read below the record":        {RegisterRow{Held: at(before, 0, 5), Unplaced: true}, deleted, anew, mayKeep},
+		"damaged, and it last read below the loss":          {RegisterRow{Held: at(live, 0, 4), Unplaced: true}, lost, lines, keepsNot},
+		"damaged, and nothing says what it had read":        {RegisterRow{Unplaced: true}, lost, lines, mayKeep},
 	} {
 		keeps, err := tc.row.keeps(t.Context(), tc.lost, tc.lines, onLog)
 		if err != nil || keeps != tc.keeps {
