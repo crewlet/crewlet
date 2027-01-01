@@ -53,8 +53,9 @@
 // that in another box, an MCP server the harness's own command added among it, and that the
 // harness says itself which setting of it it can't read; that a hook which refuses a Codex
 // run its brief is named; that a plugin a run of Claude Code or of Codex installed is there from
-// the first request of the seat's next run, in another box, by its settings alone, and one the
-// run wrote itself by its files, until a person deletes those; that no plugin takes a tool of the run's or ends it, and one that
+// the first request of the seat's next run, in another box, by its settings alone, an extension one of
+// Qwen Code installed by its install record or its declaration, and one the
+// run wrote itself by its files, until a person deletes those; that none takes a tool of the run's or ends it, and one that
 // can't be had is named; that a plugin of Codex's own marketplace is there as a run starts; what
 // Claude Code loads of a checkout it starts in, a plugin of the checkout's own among it, before
 // and after that changed; how it works in its auto mode, as
