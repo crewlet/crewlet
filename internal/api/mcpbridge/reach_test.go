@@ -169,19 +169,22 @@ func TestAFailedAskTakesNothingBackFromAnAnsweredOne(t *testing.T) {
 func TestWhatTheVariableNamesIsNeverAsked(t *testing.T) {
 	t.Parallel()
 	const named = "http://host.containers.internal:8000"
+	answers := httpxtest.InProcess(t, servedBy(fleetsNode(t, "fleet-key"))).Transport
+	client := &http.Client{Transport: dialled(func(r *http.Request) (*http.Response, error) {
+		if at := r.URL.Scheme + "://" + r.URL.Host; at != fleetsOwn {
+			t.Errorf("%s was asked, which the variable names", at)
+		}
+		return answers.RoundTrip(r)
+	})}
 	options := mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "fleet-key"), BaseURL: named}
 	alone := bridgeFor(t, options)
-	if err := alone.TryFleet(t.Context(), &http.Client{Transport: dialled(
-		func(r *http.Request) (*http.Response, error) {
-			t.Errorf("%s was asked, which the variable names", r.URL.Host)
-			return nil, errors.New("no such host")
-		})}); err != nil || alone.Unanswered() != nil || alone.Reaches(false) != named {
+	if err := alone.TryFleet(t.Context(), client); err != nil || alone.Unanswered() != nil || alone.Reaches(false) != named {
 		t.Errorf("asking with no address of the fleet's = %v, unanswered for %v, and a box dials %q, want neither, and %s",
 			err, alone.Unanswered(), alone.Reaches(false), named)
 	}
 	options.FleetURL = fleetsOwn
 	both := bridgeFor(t, options)
-	if err := both.TryFleet(t.Context(), httpxtest.InProcess(t, servedBy(fleetsNode(t, "fleet-key")))); err != nil {
+	if err := both.TryFleet(t.Context(), client); err != nil {
 		t.Fatalf("asking where a member of this fleet answers = %v", err)
 	}
 	if both.Reaches(false) != named || both.Fleet() != fleetsOwn {
