@@ -391,7 +391,7 @@ func TestTheHealthToolsReportOnlyTheTablesVerdicts(t *testing.T) {
 		row := n.(map[string]any)
 		byID[row["id"].(string)] = row
 		for _, key := range keysOf(t, row) {
-			if !slices.Contains([]string{"broker", "expires_in", "id", "labels", "roles", "seats",
+			if !slices.Contains([]string{"broker", "expires_in", "id", "labels", "lacks", "roles", "seats",
 				"status"}, key) {
 				t.Errorf("node %s carries %q, which the tool does not declare", row["id"], key)
 			}

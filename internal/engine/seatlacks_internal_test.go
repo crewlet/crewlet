@@ -129,15 +129,15 @@ func TestANodeSaysWhatItsMachineIsWithout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		none.starts(t)
 		none.says(t, "with none of it", "cell:container", program, "sign-in:plan")
-		none.installs(t)
-		time.Sleep(lacksInterval)
-		none.says(t, "once the program is there", "cell:container", "sign-in:plan")
-		none.signsIn(t)
-		time.Sleep(lacksInterval)
-		none.says(t, "once somebody has signed it in", "cell:container")
 		none.daemon.Store(true)
 		time.Sleep(lacksInterval)
-		none.says(t, "once a container starts")
+		none.says(t, "once a container starts", program, "sign-in:plan")
+		none.installs(t)
+		time.Sleep(lacksInterval)
+		none.says(t, "once the program is there", "sign-in:plan")
+		none.signsIn(t)
+		time.Sleep(lacksInterval)
+		none.says(t, "once somebody has signed it in")
 	})
 }
 

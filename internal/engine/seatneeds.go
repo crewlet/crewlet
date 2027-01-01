@@ -56,10 +56,7 @@ func (e *Engine) needsOf(c *Company, seat *org.Role) placement.Needs {
 	}
 	direct := slices.Contains(n.needs.Runs, placement.CellThing.Named(string(config.PlacementDirect)))
 	for i := range c.Config.MCPServers {
-		server := &c.Config.MCPServers[i]
-		if server.Kind() == config.TransportHTTP {
-			continue
-		}
+		server := &c.Config.MCPServers[i] // One that is reached over HTTP has no command, and needs nothing here.
 		if server.Grants(seat) {
 			n.needs.Tools = withNeed(n.needs.Tools, placement.ProgramThing.Named(server.Command))
 		}

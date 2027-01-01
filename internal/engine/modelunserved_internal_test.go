@@ -65,6 +65,8 @@ func TestAgentsThatNoNodeCanRunAreFoundByWhatTheirModelsRunIn(t *testing.T) {
 		{"with a node that has it all", 0, node("a", "eu"), nil, map[string]statelog.ModelUnserved{}},
 		{"with one that is not signed in", 0, node("a", "eu", "sign-in:claude", "sign-in:codex"), nil,
 			map[string]statelog.ModelUnserved{}},
+		{"with that one, and one that starts no container", 0, node("a", "eu", "sign-in:claude", "sign-in:codex"),
+			[]placement.NodeProfile{node("b", "us", noContainer)}, map[string]statelog.ModelUnserved{}},
 		{"with one that starts no container", time.Minute, node("a", "eu", noContainer), nil,
 			map[string]statelog.ModelUnserved{"claude": {Seats: []string{"dev", "ops", "qa"},
 				Lacks: []statelog.ModelLack{lack("no container starts on", "a")}}}},
