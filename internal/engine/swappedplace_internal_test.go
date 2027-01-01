@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -311,7 +312,18 @@ const (
 // one look at [statelog.Stance.Unread], and its case names the log's beginning for the rows; go by
 // the verdict held alone, and that copy serves.
 func TestADamagedRowTakesOneLogAlone(t *testing.T) {
-	e, back, _ := bootRejoinNode(t)
+	node := openRejoinNode(t)
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(t.Context(), Options{Bootstrap: &node.boot, Company: node.company, Backends: node.back, Metrics: rec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Stop(context.Background()) })
+	presentAsDataNode(t, e, e.id)
+	back := node.back
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	n := &swapRig{e: e, back: back, s: e.core.Load().log, older: filepath.Join(t.TempDir(), "crewlet-replicated.db")}
 	quietHeartbeat(n.s)
@@ -350,12 +362,34 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		halt, stands := pages.runner.Halted(time.Now())
 		return stands && halt.Cause == statelog.StopUnplaced && strings.Contains(halt.Why, pages.spec.Name)
 	})
+	// WHAT `crewlet retention status` AND A NODE'S PAGE SHOW: the log, what it costs the agents and the way on.
+	report, _ := e.RetentionReport(t.Context())
+	for _, on := range report.Domains {
+		switch unready := on.NotReady; {
+		case on.Domain != pages.domain.Name():
+			if unready != nil && unready.Code == string(statelog.RefuseStoreUnreadable) {
+				t.Errorf("the report says %s of %s too: %s", unready.Code, on.Domain, unready.Detail)
+			}
+		case unready == nil || unready.Code != string(statelog.RefuseStoreUnreadable):
+			t.Errorf("the report says %+v of the damaged log, want %s", unready, statelog.RefuseStoreUnreadable)
+		default:
+			for _, want := range []string{pages.spec.Name, "takes on no more agents", "put the database"} {
+				if !strings.Contains(unready.Detail, want) {
+					t.Errorf("the report says %q of the damaged log, want %q in it", unready.Detail, want)
+				}
+			}
+		}
+	}
 	var unwritten *statelog.Unavailable
 	if _, err := e.PagesStore().Create(t.Context(), jane, doclet.NewPage{Container: "HOME", Title: "Refused", Body: "a"}); !errors.As(err, &unwritten) || unwritten.Reason != statelog.ReasonStoreUnreadable {
 		t.Errorf("a write to the damaged log = %v, want %s", err, statelog.ReasonStoreUnreadable)
 	}
 	if upTo := e.LogGenerations(t.Context()); upTo[pages.spec.Name] != statelog.MaxGeneration || upTo[identity.spec.Name] == statelog.MaxGeneration {
 		t.Errorf("a backup can be of generations up to %v, want any of the damaged log alone", upTo)
+	}
+
+	if _, err := e.Backups().Take(t.Context(), filepath.Join(t.TempDir(), "backup")); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a backup over the damaged row = %v, want the refusal that names it", err)
 	}
 
 	// A peer past the beginning's generation, which says nothing of rows nobody can place.
@@ -368,14 +402,31 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err := back.Fleet.PutPositions(t.Context(), later); err != nil {
 		t.Fatal(err)
 	}
+	gauges := []string{metrics.StatelogAppliedThrough, metrics.StatelogDeferredCount}
+	for _, on := range []*runningLog{pages, identity} {
+		for _, name := range gauges {
+			rec.Unset(name, metrics.Attrs{"domain": on.domain.Name()})
+		}
+	}
 	n.s.publishPositions(t.Context())
+	gauged := map[string]int{}
+	for _, g := range rec.Read() {
+		if slices.Contains(gauges, g.Name) {
+			gauged[g.Attrs["domain"]]++
+		}
+	}
+	if gauged[pages.domain.Name()] != 0 || gauged[identity.domain.Name()] != len(gauges) {
+		t.Errorf("of the damaged log %d gauges say how far it is, and of the other %d, want none and %d: a place nobody knows is no 0",
+			gauged[pages.domain.Name()], gauged[identity.domain.Name()], len(gauges))
+	}
 	row, _, err := n.s.fleet.PositionsOf(t.Context(), n.s.nodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if at := row.Domains[pages.domain.Name()]; at.Seq != 0 || at.Generation != 0 || row.Domains[identity.domain.Name()].Seq == 0 {
-		t.Errorf("the register's row has the damaged log at %+v and the identity log at %+v, want the first alone at its beginning",
-			at, row.Domains[identity.domain.Name()])
+	if at := row.Domains[pages.domain.Name()]; !at.Unplaced || at.Asks != nil || at.Seq != 0 || at.Generation != 0 || !at.StreamCreatedAt.IsZero() ||
+		row.Domains[identity.domain.Name()].Seq == 0 || row.Domains[identity.domain.Name()].Unplaced {
+		t.Errorf("the register's row has the damaged log at %+v and the identity log at %+v, want the first alone to say no place, "+
+			"no stream and not whether it asks", at, row.Domains[identity.domain.Name()])
 	}
 	if err := pages.runner.StreamIdentity(); err == nil || errors.Is(err, statelog.ErrGenerationPassed) ||
 		errors.Is(err, statelog.ErrAheadOfLog) || errors.Is(err, statelog.ErrStreamRecreated) {
@@ -433,8 +484,20 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	var unjudged *ReadmissionUnjudged
 	for _, force := range []bool{false, true} { // which goes past a generation, never past not knowing it
 		if _, err := n.s.Readmissible(t.Context(), "node-away", force); !errors.As(err, &unjudged) || unjudged.Log != pages.domain.Name() ||
-			!strings.Contains(err.Error(), pages.spec.Name) {
-			t.Errorf("a readmission, force %v = %v, want it unjudged over the damaged log, which it names", force, err)
+			!errors.Is(err, statelog.ErrNoPlace) || !strings.Contains(err.Error(), pages.spec.Name) {
+			t.Errorf("a readmission, force %v = %v, want it unjudged over the damaged log's row, and the log named", force, err)
+		}
+	}
+	// NOR IS THIS NODE'S SNAPSHOT SAID TO HOLD NO MORE than rows nobody can place.
+	if _, _, err := e.OwnSnapshotStatus(t.Context(), pages.spec.Name); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a look at the way back to this node's snapshot = %v, want it refused over the damaged log's row", err)
+	}
+	// WHAT A REMOVAL SAYS OF IT names the log and where the way on is said, in no driver's words.
+	for _, on := range n.s.Holders(t.Context(), nil) {
+		said := removalSays(on.unread)
+		if on.log == pages.domain.Name() && (!strings.Contains(said, pages.spec.Name) || !strings.Contains(said, "`log_stopped`") ||
+			strings.Contains(said, "statelog:")) {
+			t.Errorf("who has all of the damaged log is told as %q, want the log and the way on", said)
 		}
 	}
 
@@ -468,8 +531,8 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err := back.Store.CloseReplicated(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := statelog.CursorsInFile(t.Context(), back.Store.ReplicatedFile()); err == nil {
-		t.Error("a copy with the damaged row was read as whole, and a snapshot is one")
+	if _, err := statelog.CursorsInFile(t.Context(), back.Store.ReplicatedFile()); !errors.Is(err, statelog.ErrNoPlace) {
+		t.Errorf("a copy with the damaged row was read as whole (%v), and a snapshot is one", err)
 	}
 	setGenerations(t, back.Store.ReplicatedFile(), readablePlace, []*runningLog{pages})
 	if err := n.s.restoreEstate(n.s.run); err != nil {
@@ -483,7 +546,8 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 // goes by it alone ends too. A token bound to no seat goes on, since a node is mended through one.
 // All of it is over once the row reads.
 //
-// Mutations: refuse that token too; read them as they are; ask a peer from the log's beginning; keep the last lag read.
+// Mutations: refuse that token too; read them as they are; ask a peer from the log's beginning; keep the last lag read;
+// say of a log without a place that it asks nothing.
 func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
 	e, back, _ := bootRejoinNode(t)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
@@ -527,6 +591,10 @@ func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
 		t.Errorf("this node's usage is seen at %v, want the generation it had, 3", seen)
 	}
 	n.s.publishPositions(t.Context())
+	row, _, err := n.s.fleet.PositionsOf(t.Context(), n.s.nodeID)
+	if at := row.Domains[days.domain.Name()]; err != nil || !at.Unplaced || at.Asks != nil {
+		t.Errorf("the register's row has the usage log at %+v (%v), want no place, and not whether it asks", at, err)
+	}
 	if lag := identity.lagAt(time.Now().Add(2 * statelog.StallGrace)); lag <= statelog.StallGrace {
 		t.Errorf("its lag two graces after a beat is %s, want it past one", lag)
 	}
@@ -595,10 +663,10 @@ func seedCheckpoint(t *testing.T, back *Backends, on *runningLog) {
 	}
 }
 
-// NO NODE STARTS OVER SUCH A ROW, which is why `log_stopped` says not to restart one: what it says
-// to do instead does start.
+// A RESTART DOESN'T REPAIR SUCH A ROW, as `log_stopped` says. What it says to do instead does: the database is put aside,
+// and the node reads its logs again.
 //
-// Mutation: put the database back rather than aside, and the start fails.
+// Mutation: put the database back rather than aside, and the page is never read.
 func TestANodeStartsWithoutTheDamagedDatabase(t *testing.T) {
 	n := openRejoinNode(t)
 	e := n.start(t)
@@ -613,14 +681,12 @@ func TestANodeStartsWithoutTheDamagedDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	setGenerations(t, file, unreadablePlace, []*runningLog{pages})
-	again, err := New(t.Context(), Options{Bootstrap: &n.boot, Company: n.company, Backends: n.back})
-	if err == nil {
-		again.Stop(context.Background())
-		t.Fatal("the node started over the damaged row")
+	e = n.start(t)
+	if why := e.core.Load().log.Domain(pages.domain.Name()).runner.Lost(); why == nil {
+		t.Fatal("the node started as if its row could be read")
 	}
-	if !strings.Contains(err.Error(), pages.spec.Name) {
-		t.Errorf("the start = %v, want it to name the log", err)
-	}
+	e.StopInstead()
+	e.Stop(context.Background())
 	if err := n.back.Store.CloseReplicated(); err != nil && !errors.Is(err, store.ErrNoEstate) {
 		t.Fatal(err)
 	}

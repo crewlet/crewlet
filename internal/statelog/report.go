@@ -491,9 +491,11 @@ func awayReport(n coord.NodeAway) *NodeAwayReport {
 
 // NodeDomainReport is one node's progress in one domain.
 type NodeDomainReport struct {
-	Generation     uint32 `json:"generation"`
-	Seq            uint64 `json:"seq"`
-	AppliedThrough uint64 `json:"applied_through"`
+	// The node's place, NULL where it can't say how far its rows have the log
+	// ([coord.DomainPosition.Unplaced]): a zero would be the log's beginning.
+	Generation     *uint32 `json:"generation"`
+	Seq            *uint64 `json:"seq"`
+	AppliedThrough *uint64 `json:"applied_through"`
 
 	// GenerationState is this position's generation against the domain's
 	// ([GenerationState]); Seq and AppliedThrough compare with the domain's
@@ -547,7 +549,8 @@ const (
 
 	// GenerationUnknown — the domain is not one the answering node runs, so
 	// there is no generation to compare against, or the log couldn't be read
-	// and the position is of another stream than this node's.
+	// and the position is of another stream than this node's; or the node
+	// can't say where its rows are.
 	GenerationUnknown GenerationState = "unknown"
 )
 
@@ -1123,9 +1126,9 @@ func (in ReportInputs) nodes() []NodeReport {
 			row.At = r.At.UTC()
 			for name, d := range r.Domains {
 				nd := NodeDomainReport{
-					Generation:         d.Generation,
-					Seq:                d.Seq,
-					AppliedThrough:     d.AppliedThrough,
+					Generation:         &d.Generation,
+					Seq:                &d.Seq,
+					AppliedThrough:     &d.AppliedThrough,
 					Deferred:           d.Deferred,
 					LogDiverged:        d.LogDiverged,
 					StreamCreatedAt:    d.StreamCreatedAt.UTC(),
@@ -1137,8 +1140,11 @@ func (in ReportInputs) nodes() []NodeReport {
 				// on it. With the log unread, nobody can tell which of two is newer.
 				current, runs := generation[name]
 				another := IdentityOf(d.StreamCreatedAt, created[name], true) == StreamRecreated
+				if d.Unplaced {
+					nd.Generation, nd.Seq, nd.AppliedThrough = nil, nil, nil
+				}
 				switch {
-				case !runs, another && !readable[name]:
+				case !runs, d.Unplaced, another && !readable[name]:
 					nd.GenerationState = GenerationUnknown
 				case another:
 					nd.GenerationState = GenerationLeft

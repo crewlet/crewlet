@@ -1623,7 +1623,7 @@ func reportedPositions(rows []coord.NodePositions, domain string) []statelog.Nod
 			continue
 		}
 		out = append(out, statelog.NodePosition{
-			NodeID: row.NodeID, Generation: at.Generation, Seq: at.Seq,
+			NodeID: row.NodeID, Generation: at.Generation, Seq: at.Seq, Unplaced: at.Unplaced,
 			StreamCreatedAt: at.StreamCreatedAt, LogDiverged: at.LogDiverged,
 			SnapshotSeq: at.SnapshotSeq,
 			// FROM THE INSTANT RATHER THAN THE SEQUENCE. A snapshot

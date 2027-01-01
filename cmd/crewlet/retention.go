@@ -228,9 +228,10 @@ type retentionEviction struct {
 }
 
 type retentionNodeSeat struct {
-	Generation     uint32 `json:"generation"`
-	Seq            uint64 `json:"seq"`
-	AppliedThrough uint64 `json:"applied_through"`
+	// NIL where the node can't say how far its rows have the log.
+	Generation     *uint32 `json:"generation"`
+	Seq            *uint64 `json:"seq"`
+	AppliedThrough *uint64 `json:"applied_through"`
 
 	// GenerationState is the position's generation against the domain's —
 	// [statelog.GenerationState]. A position from another generation is a
@@ -254,14 +255,22 @@ type retentionNodeSeat struct {
 func (d retentionNodeSeat) lagCell() string {
 	switch d.GenerationState {
 	case string(statelog.GenerationLeft):
-		return fmt.Sprintf("left gen %d", d.Generation)
+		return "left gen " + numberCell(d.Generation)
 	case string(statelog.GenerationAhead):
-		return fmt.Sprintf("ahead gen %d", d.Generation)
+		return "ahead gen " + numberCell(d.Generation)
 	}
 	if d.Lag == nil {
 		return "-"
 	}
 	return strconv.FormatUint(*d.Lag, 10)
+}
+
+// numberCell is n, and a dash where nobody can say it: a zero would be the log's beginning.
+func numberCell[N uint32 | uint64](n *N) string {
+	if n == nil {
+		return "-"
+	}
+	return strconv.FormatUint(uint64(*n), 10)
 }
 
 // retentionSnapshot is one node's artefact, or its absence with the reason.
@@ -596,8 +605,11 @@ func retentionNodes(w io.Writer, report retentionReport) {
 			if d.LogDiverged {
 				note = "LOG DIVERGED at its checkpoint; " + note
 			}
-			fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\n",
-				name, domain, d.Generation, d.Seq, d.AppliedThrough, d.lagCell(),
+			if d.Seq == nil {
+				note = "CAN'T SAY how far its rows have this log: its database is damaged there; " + note
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+				name, domain, numberCell(d.Generation), numberCell(d.Seq), numberCell(d.AppliedThrough), d.lagCell(),
 				d.Deferred, yesNo(n.Counted), report.liveCell(n), note)
 		}
 	}

@@ -223,7 +223,7 @@ const takenAnew = time.Second
 // A backup while another runs on this node is a 409, as are the refusals A
 // ROLLING UPGRADE, a keyring rotation or a rebuilt log makes (a record this
 // build cannot read, one signed under a key this node lacks, a copy keyed to an
-// earlier instance of a log): another node takes the backup. A record whose
+// earlier instance of a log) and rows that can't say how far they have a log: another node takes the backup. A record whose
 // signature no key opens is not among them: no fleet node wrote it, a 500.
 // A copy naming objects the object store did not answer for is a 503, as is a
 // log a restore could not replay to the snapshot: both clear with time.
@@ -251,6 +251,12 @@ func backupRefusal(err error) refusal {
 			hint: "this node's copy is keyed to an earlier instance of a log that has " +
 				"since been recreated; take the backup once this node has re-keyed to the " +
 				"live log, or from a node that has"}
+	case errors.Is(err, statelog.ErrNoPlace):
+		// A copy says how far it has each log, or a restore can't bring what came after.
+		return refusal{status: http.StatusConflict, code: httpjson.CodeBackupFailed,
+			hint: "this node's database can't say what its rows have of one of its logs, so a copy of it would not " +
+				"say what a restore has to read after it, and asking again here finds the same. The alarm " +
+				"`log_stopped` names the log and what ends that; until then take the backup from another data node"}
 	case errors.Is(err, backup.ErrObjectsUnreachable):
 		// THE FLEET'S STATE, NOT THIS NODE'S: named by a code and a
 		// fixed hint, never the list of objects, which is the log's. The

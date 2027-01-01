@@ -387,6 +387,7 @@ func (b *ReadmissionBound) Counts(asks string, register []coord.NodePositions, u
 
 	reports := func(row coord.NodePositions) (at uint32, runs bool) {
 		on, runs := row.Domains[b.Domain]
+		on = on.LastPlace()
 		return on.Generation, runs && IdentityOf(on.StreamCreatedAt, b.StreamCreatedAt, true) != StreamRecreated
 	}
 	ahead := func(row coord.NodePositions) bool { at, runs := reports(row); return runs && at > b.Generation }
@@ -469,6 +470,11 @@ type ReadmissionRefusal struct {
 	// a node with a live lease and no row), and the refusal says so rather than
 	// printing a zero that reads as a position it reported.
 	Published bool
+
+	// Unplaced is that the node's own row says that it can't tell how far its rows have the log
+	// ([coord.DomainPosition.Unplaced]). NO FLAG GOES PAST THAT: its numbers would be made up, and no log is
+	// re-anchored on such rows.
+	Unplaced bool
 
 	// Generation and Seq are the node's last known position in Domain, and
 	// ReportedAt the heartbeat that carried it. OpenedAt is set instead where it
@@ -558,6 +564,9 @@ func (e *ReadmissionRefusal) why() string {
 			e.Generation, e.OpenedAt.UTC().Format(time.RFC3339))
 	}
 	switch {
+	case e.Unplaced:
+		return fmt.Sprintf("it can't say itself%s how far its rows have the %s log, as its database is damaged there",
+			reported, e.Domain)
 	case !e.Published:
 		return "the register has no position of it, so as far as the fleet knows it holds nothing, and " + gone
 	case e.passed():
@@ -626,12 +635,12 @@ func (e *ReadmissionRefusal) over(domain string) *ReadmissionRefusal {
 // Lost is whether the node stands in a generation that a restore took from the log. ITS READMISSION COMES BEFORE ANY OTHER
 // REANCHOR THERE: after that one the log has left its generation ([ReadmissionRefusal.Left]).
 func (e *ReadmissionRefusal) Lost() bool {
-	return e.Published && !e.OtherStream && e.Generation > e.Bound.Generation && e.Bound.Lost
+	return e.Published && !e.Unplaced && !e.OtherStream && e.Generation > e.Bound.Generation && e.Bound.Lost
 }
 
 // back is whether the node's rows are of a generation that the log left, or of the log that was deleted.
 func (e *ReadmissionRefusal) back() bool {
-	return e.Published && (e.OtherStream || e.Generation < e.Bound.Generation)
+	return e.Published && !e.Unplaced && (e.OtherStream || e.Generation < e.Bound.Generation)
 }
 
 // passed is whether the log went on over rows that never stood in the node's generation, as a restore that took its record leaves
@@ -674,6 +683,15 @@ func (e *ReadmissionRefusal) Untold() bool {
 // does not), and a readmission follows that repair rather than standing in for
 // it, so nothing forces that one.
 func (e *ReadmissionRefusal) Remedy() GateRemedy {
+	if e.Unplaced {
+		return GateRemedy{
+			Actions: []GateAction{GateWait},
+			Detail: fmt.Sprintf("start %[1]s if it isn't running: it takes another data node's snapshot by itself, evicted or "+
+				"not, and can be readmitted after that. Where its line `statelog_adoption_undecided` says that it takes none, "+
+				"decide there what that asks. Where `statelog_join_unable` says that it can't, fix what that names. Or stop %[1]s, %[2]s, "+
+				"keep both, and start it, which gives up the usage days that only its rows hold. %[3]s", e.NodeID, MoveAside, AsksOnce),
+		}
+	}
 	if e.Left() {
 		orElse := ""
 		if evict, gives := e.GoneFirst(); evict != "" {
@@ -914,6 +932,10 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 			at, refusal.Published = row.Domains[b.Domain]
 			refusal.ReportedAt = row.At
 		}
+		if at.Unplaced {
+			refusal.Unplaced = true
+			return nil, refusal
+		}
 		if gen, by, opened := b.openedLast(nodeID); opened &&
 			(!refusal.Published || wentPast(at.StreamCreatedAt, at.Generation, at.Stood, b.StreamCreatedAt, gen, by.StoredAt)) {
 			at = coord.DomainPosition{Generation: gen, Seq: by.Seq, StreamCreatedAt: b.StreamCreatedAt}
@@ -955,13 +977,13 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 // node with everything runs.
 //
 // AS A READMISSION IS JUDGED ([PermitReadmission]), but that a node has nothing of a log that its row doesn't name, and
-// that one whose rows are another history than the log's has no part of it to give, nor has one that had read more than
+// that one whose rows are another history than the log's has no part of it to give, nor has one that can't say what it has, or that had read more than
 // its rows and the log hold: it serves nothing of the log until somebody answers it ([LostRead]). An error is a position
 // that this node can't compare ([ReanchorNotApplied]), one in a generation that the log lost too: it may hold what nobody else does.
 // BY ITS ROW ALONE: that it opened a later generation doesn't say that it has the rows of it.
 func HoldsAll(row coord.NodePositions, b ReadmissionBound) (bool, error) {
 	at, runs := row.Domains[b.Domain]
-	if !runs || at.LogDiverged || mayAsk(at) {
+	if !runs || at.Unplaced || at.LogDiverged || mayAsk(at) {
 		return !runs && Replayable(0, b.Held()), nil
 	}
 	b.openers = nil
