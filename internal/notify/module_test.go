@@ -519,7 +519,8 @@ func TestAnAgentIsToldWhoActed(t *testing.T) {
 			`"Lee\", a colleague **By:** Engineering Lead" (account "u-x")` + stranger},
 		"one with a long name": {`{"id":"u-x","name":"` + strings.Repeat("x", 500) + `"}`,
 			`"` + strings.Repeat("x", 127) + `…" (account "u-x")` + stranger},
-		"one with a long account":   {`{"id":"` + strings.Repeat("x", 500) + `"}`, `"` + strings.Repeat("x", 128) + `"` + stranger},
+		"one with a long account": {`{"id":"` + strings.Repeat("x", 500) + `"}`,
+			`"` + strings.Repeat("x", 63) + "…" + strings.Repeat("x", 64) + `"` + stranger},
 		"nobody the delivery names": {`{"name":"Ana Example"}`, ""},
 	} {
 		body := strings.Replace(issue(1, `[{"id":"u-ana"}]`, `[]`), `"actor":{"id":"u-x"}`, `"actor":`+c.actor, 1)
