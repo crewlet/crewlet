@@ -67,6 +67,27 @@ func TestEveryHarnessIsToldAServersStartLimit(t *testing.T) {
 	}
 }
 
+// EVERY SERVER OF AN OPENCODE RUN STATES HOW LONG IT MAY TAKE TO START AND TO LIST ITS
+// TOOLS, its own limit or OpenCode's default. One unstated would be what an `mcp.timeout`
+// of the box's own documents says: 1 ms there left a run without its tools (measured on
+// 2.3.2 and 2.7.0).
+//
+// Mutation: state neither where the server has no limit, or one of the two.
+func TestEveryServerOfAnOpenCodeRunStatesItsStartLimits(t *testing.T) {
+	t.Parallel()
+	values := &openCodeValueFiles{dir: "/values"}
+	for name, entry := range openCodeMCP(map[string]sandbox.MCPServer{
+		"crewlet": {URL: "http://127.0.0.1:9100/mcp/x", Transport: sandbox.TransportHTTP, AlwaysLoaded: true, CallTimeout: time.Minute},
+		"files":   {Command: "mcp-files", StartTimeout: 45 * time.Second},
+	}, values) {
+		timeout, _ := entry.(map[string]any)["timeout"].(map[string]any)
+		want := map[string]int64{"crewlet": 30_000, "files": 45_000}[name]
+		if timeout["startup"] != want || timeout["catalog"] != want {
+			t.Errorf("%s states the limits %v, want %d ms to start and to list its tools", name, timeout, want)
+		}
+	}
+}
+
 // CLAUDE CODE'S ONE BOUND IS THE LONGEST LIMIT, never under what the run's own
 // server needs, and never over one the entry's environment sets.
 //
@@ -128,7 +149,7 @@ func TestARunsScriptWaitsForBothHalvesOfAStart(t *testing.T) {
 			t.Errorf("Codex's check with a limit of %s does not give its other listings %s:\n%s", limit, want.codex, check)
 		}
 		req := sandbox.RunRequest{MCPServers: servers}
-		waits := `"$ce" -ge ` + strconv.Itoa(int(want.openCode/time.Second)) + ` ]; then echo 'crewlet: an MCP server was still connecting`
+		waits := `"$ce" -ge ` + strconv.Itoa(int(want.openCode/time.Second)) + " ]; then\n    if [ -n \"$own\" ]; then lost='still connecting"
 		if script := (OpenCode{}).Script(req, Session{}, paths, ""); !strings.Contains(script, waits) {
 			t.Errorf("OpenCode's script with a limit of %s does not wait %s for the servers:\n%s", limit, want.openCode, script)
 		}
