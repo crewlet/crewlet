@@ -345,8 +345,12 @@ func (in ReanchorInputs) apart() error {
 		}
 		others[i], themselves = peer.Node, themselves && at.Evicts
 	}
+	runs := "it runs"
+	if len(others) > 1 {
+		runs = "they run"
+	}
 	none := fmt.Sprintf("%s and this node run, and none of them follows %s: each stopped there, so none has a snapshot "+
-		"to give, and no flag gives up the rows of a node that runs", words.And(others), in.Stream)
+		"to give, and no flag gives up the rows of %s while %s", words.And(others), in.Stream, words.And(others), runs)
 	const stale = "That's by the positions they last published: where one of them re-anchored only now, wait a minute " +
 		"and ask again first"
 	if refusal := in.apartFrom(others, themselves, none, stale); refusal != nil {
@@ -656,9 +660,9 @@ func (in ReanchorInputs) pastRunning() error {
 			gives = append(gives, peer.Node)
 		}
 	}
-	its, it, is := "its", "it", "is"
+	its, it, is, runs := "its", "it", "is", "it runs"
 	if len(nodes) > 1 {
-		its, it, is = "their", "them", "are"
+		its, it, is, runs = "their", "them", "are", "they run"
 	}
 	way := "Run the verb without a flag: its answer says how what both hold is kept"
 	if len(gives) > 0 {
@@ -677,8 +681,8 @@ func (in ReanchorInputs) pastRunning() error {
 			"of %s, "+rowsAside, words.And(aside))
 	}
 	return refuseReanchor("%s, and this reanchor of %s would go past %s: what only %s rows hold would be gone, on "+
-		"every node. No flag does that to a node that runs. %s. If %s %s to go for good, stop %s first and re-run",
-		words.And(are), in.Stream, words.And(nodes), its, way, words.And(nodes), is, it)
+		"every node. No flag does that while %s. %s. If %s %s to go for good, stop %s first and re-run",
+		words.And(are), in.Stream, words.And(nodes), its, runs, way, words.And(nodes), is, it)
 }
 
 // unlooked is refusal, and that nobody could tell which of the peers it goes past still run: the force flag

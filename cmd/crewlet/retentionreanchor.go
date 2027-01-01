@@ -48,8 +48,8 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 					"has already re-anchored the stream, or another one, only where the "+
 					"refusal says so (this node can evict nobody there). Otherwise that "+
 					"peer's rows are the fleet's history in the new generation, and this "+
-					"node adopts its snapshot instead. It never gives up the rows of a "+
-					"node that still runs")
+					"node adopts its snapshot instead. It gives up the rows of a node that "+
+					"still runs only where the answer without it says that each way loses something")
 			discard = fs.Bool("discard", false,
 				"re-anchor although records are then applied on no node: "+
 					"those a RESTORED log holds that this node's rows do not (written "+

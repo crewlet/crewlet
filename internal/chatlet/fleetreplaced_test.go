@@ -1432,14 +1432,14 @@ func TestNobodyGoesPastAnEarlierGenerationThatHoldsWhatIsLost(t *testing.T) {
 			if _, err := b.reanchorsAs(false, false, false); err == nil {
 				w.fails("b goes on without what a holds, unasked")
 			} else {
-				b.says(err.Error(), `no flag gives up the rows of a node that runs. "a" holds more than this node, so go on with those rows: run `+
+				b.says(err.Error(), `no flag gives up the rows of "a" while it runs. "a" holds more than this node, so go on with those rows: run `+
 					`the verb on "a". Its answer says whether this node is evicted first and readmitted afterwards. This node then `+
 					"takes its snapshot. That's by the positions they last published")
 			}
 			if _, err := b.reanchorsAs(true, false, true); err == nil {
 				w.fails("b goes past a, which runs and holds room-2")
 			} else {
-				b.says(err.Error(), "no flag gives up the rows of a node that runs", `run the verb on "a"`)
+				b.says(err.Error(), `no flag gives up the rows of "a" while it runs`, `run the verb on "a"`)
 			}
 			a.takes("b", false)
 			a.goesOnByWord("room-1", "room-2")

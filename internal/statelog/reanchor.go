@@ -1983,15 +1983,15 @@ func (in ReanchorInputs) Asked() (forcing, barred error) {
 		return nil, err
 	}
 	if _, err := PermitReanchor(in, guard); err != nil {
-		nodes, run, it := make([]string, len(in.Running)), "runs", "it is"
+		nodes, run, it, its := make([]string, len(in.Running)), "runs", "it is", "its"
 		for i, peer := range in.Running {
 			nodes[i] = peer.Node
 		}
 		if len(nodes) > 1 {
-			run, it = "run", "they are"
+			run, it, its = "run", "they are", "their"
 		}
-		return nil, joined(asked, fmt.Sprintf("THE FORCE FLAG DOESN'T HELP WHILE %s %s or may come back: no flag gives up the "+
-			"rows of a node that runs. If %s to go for good, stop %s first and ask again", words.And(nodes), run, it, words.And(nodes)))
+		return nil, joined(asked, fmt.Sprintf("THE FORCE FLAG DOESN'T HELP WHILE %s %s or may come back: no flag gives up %s "+
+			"rows then. If %s to go for good, stop %s first and ask again", words.And(nodes), run, its, it, words.And(nodes)))
 	}
 	return asked, nil
 }

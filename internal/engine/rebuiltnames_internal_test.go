@@ -249,7 +249,7 @@ func TestANodeOnADeletedLogGoesOnEitherWayBesideOneOnTheNext(t *testing.T) {
 			}
 			ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt), Force: true, Discard: true}
 			if plan, err := a.Reanchor(t.Context(), ask); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), `would go past "node-e"`) ||
-				!strings.Contains(err.Error(), "No flag does that to a node that runs") {
+				!strings.Contains(err.Error(), "No flag does that while it runs") {
 				t.Fatalf("with both flags it answers %+v, %v, want it refused beside %s, which runs", plan, err, other)
 			} else {
 				t.Logf("while it runs the status says\n%s\nand the verb\n%v", view.Barred, err)
