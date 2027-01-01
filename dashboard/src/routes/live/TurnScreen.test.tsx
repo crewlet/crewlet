@@ -1488,7 +1488,8 @@ test("a parked turn's transcript draws its executor live, with a way to its page
   );
 });
 
-// A RUN THAT IS OVER AND CAN'T BE CLOSED is no executor at work. Mutation: go by the stage alone.
+// A RUN THAT IS OVER AND CAN'T BE CLOSED is no executor at work: it has no live output, and takes no
+// note. Mutations: go by the stage alone; draw its output as live; offer Steer.
 test("a turn whose run can't be closed isn't said to wait for its executor", async () => {
   const ending = { turn_id: TURN, at: "2026-09-13T10:04:00Z", stuck: true, holds_inbox: false };
   mountWatching(
@@ -1499,6 +1500,10 @@ test("a turn whose run can't be closed isn't said to wait for its executor", asy
   expect((await screen.findAllByText(/can't be closed yet/)).length).toBeGreaterThan(0);
   expect(screen.queryByText(/Parked while its executor runs/)).toBeNull();
   expect(screen.queryByText("executor running in its box")).toBeNull();
+  expect(screen.getByText("Its run is over and can't be closed yet.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the executor" })).toBeTruthy();
+  expect(screen.queryByText("running go test ./provisioner/...")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Steer/ })).toBeNull();
 });
 
 // THE PHASE IT PARKED IN IS OPEN, which is not the first card on a later

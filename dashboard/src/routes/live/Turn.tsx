@@ -1629,16 +1629,19 @@ export function turnCrumbLabel(view: TurnView, ordinal: number | null): string {
 function ParkedRun({
   turnId,
   run,
+  unclosed,
   agent,
   now,
 }: {
   turnId: string;
   run: Span | null;
+  /** The run is over and can't be closed: it has no live output. */
+  unclosed: boolean;
   agent: string;
   now: number;
 }) {
   const browser = useBrowserWatch(turnId, run?.launchId ?? "", {
-    enabled: Boolean(run?.launchId && run.browser !== null),
+    enabled: Boolean(!unclosed && run?.launchId && run.browser !== null),
     running: true,
     row: false,
   });
@@ -1655,7 +1658,9 @@ function ParkedRun({
       >
         <Card.Title>Executor</Card.Title>
       </Card.Header>
-      {run?.launchId ? (
+      {unclosed ? (
+        <span className="t-caption">Its run is over and can't be closed yet.</span>
+      ) : run?.launchId ? (
         <div className="col gap-3">
           <LiveOutput turnId={turnId} launchId={run.launchId} now={now} />
           {run.browser !== null && <BrowserPanel watch={browser} agent={agent} />}
@@ -1946,7 +1951,9 @@ export function TurnScreen({ turnId }: { turnId: string }) {
           seven controls was a line scrolled half off the screen. */}
       <PageActions>
         <>
-          <SteerTurnButton turnId={turnId} seat={role || "the seat"} running={running} />
+          {!view.unclosed && (
+            <SteerTurnButton turnId={turnId} seat={role || "the seat"} running={running} />
+          )}
           {seat && (
             <span className="page-action-folds">
               <SeatControlButtons s={seat} controls={controls} labelled compact />
@@ -2091,6 +2098,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                     <ParkedRun
                       turnId={turnId}
                       run={parkedRun}
+                      unclosed={view.unclosed}
                       agent={role}
                       now={clock || Date.now()}
                     />
