@@ -155,21 +155,19 @@ func (c *Coordinator) askRuns(handle string, u *unreadRuns) {
 	if _, err := c.HandBack(ctx, handle, UnreadKey); err != nil {
 		log.WarnContext(ctx, "sandbox_unread_wait_kept", "agent", handle, "error", err.Error(),
 			"detail", "the mail stays aside and is handed back at the next try")
-		c.waitOn(handle, u)
-		c.reconcileHold(ctx, handle)
+		// A WAIT OF ITS OWN where a delivery decided meanwhile ended this one ([Coordinator.RunsRead]).
+		c.AwaitRuns(ctx, handle, err)
 	}
 }
 
-// waitOn arms u's next look unless the seat was let go, the node stops, or a delivery
-// that asked for itself armed it already.
+// waitOn arms the next look of u, whose mail waits still, unless the seat was let go or the
+// node stops.
 func (c *Coordinator) waitOn(handle string, u *unreadRuns) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.unread[handle] != u || u.stop != nil {
-		return
+	if !c.closed && c.unread[handle] == u {
+		c.askRunsLaterLocked(handle, u)
 	}
-	u.waiting = true
-	c.askRunsLaterLocked(handle, u)
 }
 
 // dropUnreadLocked ends handle's wait, its armed look cancelled: the seat's release, or the
