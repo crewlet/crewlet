@@ -88,7 +88,7 @@ func encodeSuiteGate(node string, readmit bool) ([]byte, error) {
 // framework's stamp is kept or lost.
 func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.ReplicatedReader) error {
 	w, err := worklet.NewWriter(worklet.WriterDeps{
-		Publisher: pub, DB: db, NodeID: statelogtest.SuiteWriter,
+		Publisher: pub, DB: db, Process: statelogtest.SuiteWriter,
 		Actor: "suite", ActorKind: worklet.AuthorSystem, Fleet: fleettime.New(nil, nil),
 	})
 	if err != nil {

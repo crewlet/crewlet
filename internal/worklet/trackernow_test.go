@@ -113,7 +113,7 @@ func TestTheFlowDutyIsNeverEarlyOnANodeAhead(t *testing.T) {
 	// A WRITER WITH NO FLEET CLOCK IS REFUSED: it would judge a departed
 	// seat's work on the node's own clock.
 	if _, err := worklet.NewWriter(worklet.WriterDeps{Publisher: r.publisher, DB: r.db.Reader(),
-		NodeID: r.nodeID, Claims: r.claims, Actor: r.nodeID, ActorKind: worklet.AuthorSystem,
+		Process: r.nodeID, Claims: r.claims, Actor: r.nodeID, ActorKind: worklet.AuthorSystem,
 		Now: func() time.Time { return r.at }}); err == nil {
 		t.Errorf("a writer with no fleet clock was built")
 	}
