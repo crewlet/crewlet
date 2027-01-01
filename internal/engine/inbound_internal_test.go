@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -55,37 +56,39 @@ roles:
 	}
 }
 
-// A FIRST COMPANY REFUSED OVER ITS INBOUND MAIL LEAVES NO NATIVE HALVES UP. They are built
-// for the company that starts them, so the next one would find the refused one's.
+// A FIRST COMPANY REFUSED OVER ITS INBOUND MAIL LEAVES NO NATIVE HALVES UP, and the next one
+// is served as it says. They are built once, for the company that starts them.
 //
 // Mutation: start the halves before the broker was asked for the inbound edge's mailbox,
-// and a company that hosts code is served none until the node restarts.
+// and the next company's Gitlet waits for a restart of the node.
 func TestAFirstCompanyRefusedOverItsInboundMailLeavesNoHalves(t *testing.T) {
 	t.Parallel()
-	cfg := parseWakesCompany(t, wakesCompany)
 	b, back, broker := refusingBackends(t)
-	e, err := New(t.Context(), Options{Bootstrap: b, Backends: back})
+	brokertest.GitletCacheIn(&b.Gitlet)
+	hosting := parseWakesCompany(t, wakesCompany+"code:\n  backend: gitlet\n")
+	RequireNodeGit(t, b, hosting)
+	e, err := New(brokertest.GitletMemoryIn(t.Context()), Options{Bootstrap: b, Backends: back})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { e.Stop(context.Background()) })
 
 	broker.refuses(topics.NotificationsInbound)
-	_, applied, err := e.Apply(t.Context(), cfg, time.Now())
+	_, applied, err := e.Apply(t.Context(), parseWakesCompany(t, wakesCompany), time.Now())
 	if err == nil || e.Company() != nil {
 		t.Fatalf("premise: the apply is refused: %v, %v", applied, err)
 	}
-	if slices.Contains(applied, "native") {
-		t.Errorf("the refused apply got through %v, want it refused before native", applied)
-	}
-	hosting := &config.Company{Code: config.Code{Backend: config.CodeGitlet}}
-	if waits := e.AwaitingRestart(hosting); len(waits) != 0 {
-		t.Errorf("a next company that hosts code would wait for a restart to have %v served, want it served at once", waits)
+	if built, runs := e.runtimeBuilt(); runs || slices.Contains(applied, "native") {
+		t.Errorf("the refused apply got through %v and left a runtime built with %q, want none", applied, built)
 	}
 
 	broker.refuses("")
-	if _, applied, err = e.Apply(t.Context(), cfg, time.Now()); err != nil || !slices.Contains(applied, "native") {
-		t.Errorf("once the broker answers, the apply got through %v, %v, want native among it", applied, err)
+	if _, applied, err = e.Apply(t.Context(), hosting, time.Now()); err != nil {
+		t.Fatalf("Apply, once the broker answers: %v", err)
+	}
+	if built, _ := e.runtimeBuilt(); built != config.CodeGitlet || !slices.Contains(applied, "native") {
+		t.Errorf("the next company turns Gitlet on, and its apply got through %v over a runtime built with %q, "+
+			"want one built for it", applied, built)
 	}
 }
 
