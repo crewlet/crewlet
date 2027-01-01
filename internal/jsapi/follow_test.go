@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -305,5 +306,133 @@ func TestAStoppedFollowerLeavesNoConsumer(t *testing.T) {
 			t.Fatalf("the consumers %v of a follower that is over are still on the leader", left())
 		case <-time.After(50 * time.Millisecond): //fixedwait:liveness
 		}
+	}
+}
+
+// WHO LEADS IS ASKED BEFORE THE CONSUMER IS, since the lead may move between the two: the consumer reads the copy of
+// a member that leads no more then, and is given up by an answer from before it and never by one from after it.
+//
+// Mutation: in [jsapi.Leader.Follow] ask once the consumer is made.
+func TestWhoLeadsIsAskedBeforeAFollowersConsumer(t *testing.T) {
+	t.Parallel()
+	ns, js := leaderServerFor(t)
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := make(chan string, 2)
+	for what, subject := range map[string]string{"who leads": jsapitest.StreamInfo("LOG"), "a consumer": jsapitest.ConsumerCreate("LOG")} {
+		held := jsapitest.Hold(t, ns, subject)
+		go func() {
+			if question, err := held.Next(t.Context()); err == nil {
+				asked <- what
+				_ = question.Pass()
+			}
+		}()
+	}
+	on, err := leader.Follow(t.Context(), jsprovision.Clustered(false).Timing(), jsapi.Follow{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	on.Stop()
+	if first := <-asked; first != "who leads" {
+		t.Errorf("it asked for %s first", first)
+	}
+}
+
+// A LOOK ASKS ONCE WHO LEADS, however long the answer takes: behind a message of megabytes on a slow link none
+// comes, and the answers to questions asked meanwhile would all cross after it. By the time this look is judged, an
+// ordinary reader has asked five times for the info of a stream beside it.
+//
+// Mutation: in [jsapi.Leader.Follow] look by the timing it was given.
+func TestALookAsksOnceWhoLeads(t *testing.T) {
+	t.Parallel()
+	ns, js := leaderServerFor(t)
+	if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: "BESIDE", Subjects: []string{"beside.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	timing := jsprovision.Clustered(false).Timing()
+	timing.ReadTerm, timing.ReAsk = 20*time.Millisecond, 10*time.Millisecond
+	on, err := leader.Follow(t.Context(), timing, jsapi.Follow{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer on.Stop()
+	looks, beside := jsapitest.Hold(t, ns, jsapitest.StreamInfo("LOG")), jsapitest.Hold(t, ns, jsapitest.StreamInfo("BESIDE"))
+	ctx, enough := context.WithCancel(t.Context())
+	var asking sync.WaitGroup
+	defer asking.Wait()
+	defer enough()
+	asking.Go(func() { _, _ = on.Leads(ctx) })
+	if _, err := looks.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asking.Go(func() { _, _ = jsapi.LookupStreamWith(ctx, timing, js, "BESIDE") })
+	for range 5 {
+		if _, err := beside.Next(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if asked := looks.Count(); asked != 1 {
+		t.Errorf("one look asked %d times who leads", asked)
+	}
+}
+
+// THE LEADER'S WORD COMES WITH FEW BEATS. All watches of a node ask for one while a large message crosses a slow
+// link to it, and what their consumers say meanwhile crosses after that. Where the stream is empty the beat is the
+// word, and is there before it is waited for in vain.
+//
+// Mutations: leave out its beat; make it as long as the first patience.
+func TestTheLeadersWordComesWithFewBeats(t *testing.T) {
+	t.Parallel()
+	ns, js := leaderServerFor(t)
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := js.Stream(t.Context(), "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Purge(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	creates := jsapitest.Hold(t, ns, jsapitest.ConsumerCreate("LOG"))
+	spoken := make(chan error, 1)
+	go func() { spoken <- leader.Spoken(t.Context()) }()
+	create, err := creates.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked server.CreateConsumerRequest
+	if err := json.Unmarshal(create.Request(), &asked); err != nil {
+		t.Fatal(err)
+	}
+	if beat := asked.Config.Heartbeat; beat < 2*time.Second {
+		t.Errorf("its consumer beats every %v", beat)
+	}
+	if err := create.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, enough := context.WithCancel(t.Context())
+	defer enough()
+	another := make(chan struct{})
+	go func() {
+		if more, err := creates.Next(ctx); err == nil {
+			close(another)
+			_ = more.Pass()
+		}
+	}()
+	if err := <-spoken; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-another:
+		t.Error("the word of an empty stream was waited for in vain, and another asked for")
+	default:
 	}
 }

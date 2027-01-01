@@ -1,6 +1,7 @@
 package jsapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -75,6 +76,8 @@ type Pass struct {
 	// first, where it is set, ends the pass with the first message from that sequence on, and the
 	// server sends no other ([Leader.none]).
 	first uint64
+	// beat is how often its consumer says that it is there, and [passBeat] where it is zero.
+	beat time.Duration
 }
 
 // Delivery is one message a pass delivered.
@@ -273,6 +276,12 @@ func patiently(ctx context.Context, first func(context.Context) (*nats.Msg, erro
 	}
 }
 
+// wordBeat is the beat of a consumer that is asked for its first word alone ([Leader.firstWord]): that is a
+// message where the stream has any, so the beat is waited for on an empty one only, and half of the least patience
+// is soon enough. At [passBeat] the words that a node's thirty watches wait for behind a large message on a slow
+// link were more than the slowest link carries.
+const wordBeat = PassIdle / 2
+
 // firstWord is the first word of a pass over the headers of the stream's newest message: its body may
 // be megabytes, on the link that is waited for.
 func (l *Leader) firstWord(ctx context.Context, term time.Duration) (*nats.Msg, error) {
@@ -281,7 +290,7 @@ func (l *Leader) firstWord(ctx context.Context, term time.Duration) (*nats.Msg, 
 		return nil, err
 	}
 	defer stop()
-	if _, err := l.pass(ctx, inbox, server.DeliverLast, Pass{HeadersOnly: true, Term: term}); err != nil {
+	if _, err := l.pass(ctx, inbox, server.DeliverLast, Pass{HeadersOnly: true, Term: term, beat: wordBeat}); err != nil {
 		return nil, err
 	}
 	return next(ctx)
@@ -393,7 +402,7 @@ func (l *Leader) pass(ctx context.Context, inbox string, policy server.DeliverPo
 	name := l.api.OwnConsumer("pass", nuid.Next())
 	config := server.ConsumerConfig{Name: name, Direct: true, DeliverSubject: inbox,
 		DeliverPolicy: policy, AckPolicy: server.AckNone, MaxDeliver: 1,
-		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, InactiveThreshold: passStays,
+		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: cmp.Or(p.beat, passBeat), InactiveThreshold: passStays,
 		MemoryStorage: true, Replicas: 1}
 	if p.first > 0 {
 		// THE SERVER STOPS AFTER ONE: it sends no more than it waits to hear of, and nobody tells it

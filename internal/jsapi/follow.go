@@ -34,8 +34,10 @@ var ErrConsumerLost = errors.New("jsapi: the consumer that followed the stream i
 // thirty, and each beat takes some 150 bytes of a slow link.
 const followBeat = 5 * time.Second
 
-// followLook is how often a follower asks who leads: so rarely that the answers, of some 1,400 bytes in a
-// fleet of three, take half as much again of a slow link as the beats do.
+// followLook is how often a follower asks who leads, and how long it waits for that: so rarely that the answers,
+// of some 1,400 bytes in a fleet of three, take half as much again of a slow link as the beats do. ASKED ONCE EACH
+// TIME: behind a message that takes a minute to cross every answer is late, and those to questions asked meanwhile
+// would all cross after it.
 const followLook = 6 * followBeat
 
 // Follow is what is read of a stream as it grows ([Leader.Follow]).
@@ -85,21 +87,28 @@ func ReignOf(info *jetstream.StreamInfo) (r Reign) {
 // its maker alone reads ([jsprovision.MakeOwn]). Whoever gets it stops it.
 //
 // WHO LEADS IS ASKED FIRST, so one that another made by then is given up too, and never one kept that a member
-// made which leads no more.
+// made which leads no more. A caller with no deadline waits t.AskTerm for both.
 //
 // A SERVER THAT MAKES AN ORDINARY ONE ([ErrOtherCopy]) is followed all the same, as a listing falls back to
 // reading every key there: its count shows one that was made again, all but one that had yet to deliver.
 func (l *Leader) Follow(ctx context.Context, t jsprovision.Timing, f Follow) (*Following, error) {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var enough context.CancelFunc
+		ctx, enough = t.Ceiling(ctx, t.AskTerm)
+		defer enough()
+	}
+	info, err := l.lookup(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	under, look := ReignOf(info), t
+	look.ReadTerm, look.Lookup = followLook, followLook
 	leads := func(ctx context.Context) (Reign, error) {
-		info, err := l.lookup(ctx, t)
+		info, err := l.lookup(ctx, look)
 		if err != nil {
 			return Reign{}, err
 		}
 		return ReignOf(info), nil
-	}
-	under, err := leads(ctx)
-	if err != nil {
-		return nil, err
 	}
 	return jsprovision.MakeOwn(ctx, t, func(ctx context.Context, id string) (*Following, error) {
 		inbox, next, stop, err := openInbox(l.nc())
@@ -162,11 +171,13 @@ func (f *Following) Each(ctx context.Context, visit func(Delivery)) error {
 // ousted returns with [ErrConsumerLost] once another leads the stream than the one whose copy is read, or with
 // why ctx ended. ASKED BESIDE THE DELIVERIES, which wait for no answer. None says nothing of who leads.
 func (f *Following) ousted(ctx context.Context) error {
+	look := time.NewTicker(followLook) // So one that got no answer, as where nobody led, is followed by another at once.
+	defer look.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(followLook):
+		case <-look.C:
 		}
 		if now, err := f.leads(ctx); err == nil && now != f.Under {
 			return fmt.Errorf("%w: it reads the copy of %s, and %s leads the stream now", ErrConsumerLost, f.Under.Leader, now.Leader)
