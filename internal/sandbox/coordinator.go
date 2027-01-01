@@ -933,6 +933,10 @@ type Coordinator struct {
 	// marksQuietUntil is until when no takeover tries to mark messages
 	// ([Coordinator.untilMarked]). Guarded by mu.
 	marksQuietUntil time.Time
+	// marksFailed is how often in a row each seat's takeover gave its marks up, and
+	// marksPutOff when each was last refused for another's ([Coordinator.marksWait]).
+	marksFailed map[string]int
+	marksPutOff map[string]time.Time
 	// closeStopped is [CoordinatorOptions.CloseStopped].
 	closeStopped func(ctx context.Context, run PendingRun, calls RunCalls) (executorkeep.Ending, error)
 	// turnLost is [CoordinatorOptions.TurnLost].
@@ -1419,6 +1423,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		waitingRuns:  map[string]heldRun{},
 		freed:        map[string][]freedKey{},
 		asideFull:    map[string]bool{},
+		marksFailed:  map[string]int{},
+		marksPutOff:  map[string]time.Time{},
 		moves:        map[string]uint64{},
 		attempts:     map[answerKey]map[string]answerBudget{},
 		retries:      map[string]*answerRetry{},
@@ -6370,18 +6376,20 @@ const (
 // long each time, within [wakeMarksBudget]. FOR SILENCE ALONE: what the ledger answers
 // otherwise is this seat's own, which no later try changes and no other seat waits out.
 func (c *Coordinator) untilMarked(ctx context.Context, handle string, mark func(context.Context) error) error {
-	c.mu.Lock()
-	quiet := c.now().Before(c.marksQuietUntil)
-	c.mu.Unlock()
-	if quiet {
-		return fmt.Errorf("sandbox: recovering %s: the completion ledger did not answer another seat's "+
-			"takeover a moment ago, and is not asked again yet: %w", handle, seat.ErrPutOff)
+	if why := c.marksWait(handle); why != "" {
+		return fmt.Errorf("sandbox: recovering %s: %s: %w", handle, why, seat.ErrPutOff)
 	}
 	within, done := context.WithTimeout(ctx, wakeMarksBudget)
 	defer done()
 	for wait := time.Second; ; wait *= 2 {
 		err := mark(within)
 		if err == nil || ctx.Err() != nil || within.Err() == nil && !errors.Is(err, coord.ErrUnavailable) {
+			if ctx.Err() == nil {
+				c.mu.Lock()
+				delete(c.marksFailed, handle)
+				delete(c.marksPutOff, handle)
+				c.mu.Unlock()
+			}
 			return err
 		}
 		pause := time.NewTimer(wait)
@@ -6394,6 +6402,8 @@ func (c *Coordinator) untilMarked(ctx context.Context, handle string, mark func(
 		if ctx.Err() == nil {
 			c.mu.Lock()
 			c.marksQuietUntil = c.now().Add(wakeMarksQuiet)
+			c.marksFailed[handle]++
+			delete(c.marksPutOff, handle)
 			c.mu.Unlock()
 			log.WarnContext(ctx, "sandbox_seat_marks_unanswered", "agent", handle, "error", err.Error(),
 				"again_in", wakeMarksQuiet.String(), "detail", "the completion ledger did not answer, so this "+
@@ -6401,6 +6411,33 @@ func (c *Coordinator) untilMarked(ctx context.Context, handle string, mark func(
 		}
 		return err
 	}
+}
+
+// marksWait is why handle's takeover does not ask for its marks now, "" where it does: the
+// ledger was silent a moment ago, or IT GAVE UP TWICE RUNNING WHILE ANOTHER SEAT WAITS that
+// gave up less often. The refused seats come back in one pass, the same one first each time, so one whose
+// marks alone never come would else keep every other away for good. Once is no sign of
+// that: a silence just over meets the first seat to ask. Waiting is a seat refused within
+// the last two [seat.AcquireBackoff]s, by when one that still comes here has come again.
+func (c *Coordinator) marksWait(handle string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now, why := c.now(), ""
+	maps.DeleteFunc(c.marksPutOff, func(_ string, at time.Time) bool { return now.Sub(at) > 2*seat.AcquireBackoff })
+	switch {
+	case now.Before(c.marksQuietUntil):
+		why = "the completion ledger did not answer another seat's takeover a moment ago, and is not asked again yet"
+	case c.marksFailed[handle] > 1:
+		for other := range c.marksPutOff {
+			if other != handle && c.marksFailed[other] < c.marksFailed[handle] {
+				why = "the completion ledger did not answer its last takeovers, so a seat that gave up less often asks first"
+			}
+		}
+	}
+	if why != "" {
+		c.marksPutOff[handle] = now
+	}
+	return why
 }
 
 // recovery counts what a seat's recovery pass found, for its one log line:

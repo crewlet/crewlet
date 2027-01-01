@@ -300,11 +300,13 @@ func (c *Coordinator) LastParks(ctx context.Context, handle string) {
 // deletes its record, where its late park's frame still owes them: gone unmarked, its
 // record would leave the seat's next holder nothing to mark them from
 // ([Coordinator.markWakes]), and they would be worked again. Of a park that landed, or a
-// turn a person stopped; any other end leaves them to be worked.
+// turn a person stopped; any other end leaves them to be worked. Where this node has not
+// heard what the park came to, THE ROW SAYS: it landed where the row holds the state.
 func (c *Coordinator) markSettling(ctx context.Context, run PendingRun) error {
 	c.mu.Lock()
 	p := c.parks[run.TurnID]
-	owes := p != nil && c.wakesWorked != nil && (p.end == ParkLanded || run.Stop != nil)
+	owes := p != nil && c.wakesWorked != nil && (p.end == ParkLanded || run.Stop != nil ||
+		p.end == "" && len(run.ExecuteState) > 0)
 	c.mu.Unlock()
 	if !owes {
 		return nil

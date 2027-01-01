@@ -330,27 +330,106 @@ func TestASilentLedgerHoldsATakeoverUpOnlySoLong(t *testing.T) {
 	}
 }
 
+// A SEAT WHOSE MARKS ALONE NEVER COME KEEPS NO OTHER AWAY FOR GOOD: asked first in every pass,
+// it gives up twice, and then a seat that gave up less often asks before it. So with two such
+// seats, which take turns: one whose marks come back is not kept away by the other. It is
+// itself taken as soon as its marks are there, and a silence over by the second pass costs
+// the seat that met it nothing more.
+//
+// Mutations, each red: let it ask first each time; let it stand aside after one silence, and
+// the seat a short one met comes last; stand aside for any seat that waits; or only for one
+// that gave up less than twice.
+func TestASeatWhoseMarksNeverComeKeepsNoOtherAway(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		failing []string
+		over    time.Duration // when the last failing seat's marks come, zero for never
+		first   bool          // whether the first one's never come all the same
+		within  time.Duration // by when every other seat is taken
+	}{
+		"one seat's never come":  {failing: []string{"s0"}, within: 2 * time.Minute},
+		"two seats' never come":  {failing: []string{"s0", "s1"}, within: 4 * time.Minute},
+		"a silence of a moment":  {failing: []string{"s0"}, over: 12 * time.Second, within: time.Minute},
+		"one of two's come back": {failing: []string{"s0", "s1"}, over: 10 * time.Minute, first: true, within: 4 * time.Minute},
+		"they come after a time": {failing: []string{"s0", "s1"}, over: 10 * time.Minute, within: 4 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.Now = time.Now })
+				c, start := rig.coordinator, time.Now()
+				taken, back := map[string]time.Duration{}, map[string]time.Duration{}
+				seats := []string{"s0", "s1", "s2", "s3"}
+				never := func(handle string) bool {
+					return slices.Contains(tc.failing, handle) && (tc.over == 0 || tc.first && handle == "s0")
+				}
+				// AS THE HOST TAKES ITS SEATS: one after the other every five seconds, the same
+				// first, one it was refused left alone for the backoff.
+				for time.Since(start) < 15*time.Minute {
+					for _, handle := range seats {
+						if _, done := taken[handle]; done || time.Since(start) < back[handle] {
+							continue
+						}
+						err := c.untilMarked(t.Context(), handle, func(context.Context) error {
+							if never(handle) || slices.Contains(tc.failing, handle) && time.Since(start) < tc.over {
+								return coord.ErrUnavailable
+							}
+							return nil
+						})
+						if err == nil {
+							taken[handle] = time.Since(start)
+							continue
+						}
+						back[handle] = time.Since(start) + seat.AcquireBackoff
+					}
+					<-time.After(5 * time.Second)
+				}
+				for _, handle := range seats {
+					at, done := taken[handle]
+					fails := slices.Contains(tc.failing, handle)
+					switch {
+					case never(handle):
+						if done {
+							t.Errorf("%s was taken without its marks", handle)
+						}
+					case !done:
+						t.Errorf("%s was never taken", handle)
+					case fails && tc.over > time.Minute:
+						if at > tc.over+2*seat.AcquireBackoff {
+							t.Errorf("%s was taken after %s, its marks there after %s", handle, at, tc.over)
+						}
+					case at > tc.within:
+						t.Errorf("%s was taken after %s, want it within %s", handle, at, tc.within)
+					}
+				}
+			})
+		})
+	}
+}
+
 // A RUN THAT ENDS BEFORE ITS LATE PARK'S FRAME MARKED ITS MESSAGES HAS THEM MARKED FIRST, and
 // its record stays until they are: the seat's next holder marks a turn's messages from it,
 // and would work them again beside nothing that says they were. An ending whose turn never
 // parked, or whose frame has settled, marks none.
 //
-// Mutations, each red: delete the record all the same; mark those of a turn that never parked.
+// Mutations, each red: delete the record all the same; mark those of a turn that never
+// parked; go by what this node heard of the park alone.
 func TestAnEndingMarksWhatItsLateParkStillOwes(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		silent, settled, stopped bool
-		asked                    int
+		silent, lands, settled, stopped bool
+		asked                           int
 	}{
 		"its park landed, its messages unmarked": {asked: 2},
 		"its frame has settled them":             {settled: true},
 		"its park never landed":                  {silent: true},
+		"its park landed and nobody heard":       {silent: true, lands: true, asked: 2},
 		"a person stopped it before its park":    {silent: true, stopped: true, asked: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			store := &parkAnswers{silent: true}
+			store := &parkAnswers{silent: true, lands: tc.lands}
 			rig := newCoordRig(t)
 			rig.launchingAs("t1", rigLease, func(run *PendingRun) { run.WakeIDs = []string{"w-1"} })
 			rig.coordinator.countRun("swe", StatusLaunching)
