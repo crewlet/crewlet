@@ -1000,17 +1000,19 @@ type memberStats interface {
 }
 
 // unheldAtCheckpoint has a start hold v's rows against the log on at their checkpoint, and answers whether nobody did: the
-// log lost its leader meanwhile, or nobody answered. err is ctx's end alone.
+// log lost its leader meanwhile, or nobody answered, over a connection found down too. err is ctx's end alone.
 //
 // AN ERROR THAT THE LEADER ANSWERED HOLDS NOTHING BACK: a record whose file it can't read ([jsapi.ErrUnread], which may
 // carry the deadline it was asked again until) is answered so at every beat too, and the log would never be served again.
+// Nor does a pass that broke off ([jsapi.ErrPassLost]), which its leader may refuse every time.
 // The loop still applies nothing past the checkpoint before it is verified.
 func (s *stateLog) unheldAtCheckpoint(ctx context.Context, domain string, on memberStats, v checkpointVerifier) (unheld bool, err error) {
 	unheld, err = whileLed(ctx, on, func(asking context.Context) error { return s.verifyCheckpoint(asking, domain, v) })
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
-	return unheld || jsprovision.Unanswered(ctx, err) && !errors.Is(err, jsapi.ErrUnread), nil
+	unanswered := jsprovision.Unanswered(ctx, err) || jsprovision.Reconnecting(err)
+	return unheld || unanswered && !errors.Is(err, jsapi.ErrUnread), nil
 }
 
 // startLog builds one domain's log on the stream [stateLog.provision] opened

@@ -1172,3 +1172,12 @@ func Unanswered(parent context.Context, err error) bool {
 	}
 	return errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil
 }
+
+// Reconnecting reports the client's words for a connection it found down
+// mid-call, each of which it follows with a reconnect.
+func Reconnecting(err error) bool {
+	return errors.Is(err, nats.ErrDisconnected) ||
+		errors.Is(err, nats.ErrConnectionReconnecting) ||
+		errors.Is(err, nats.ErrReconnectBufExceeded) ||
+		errors.Is(err, nats.ErrStaleConnection)
+}

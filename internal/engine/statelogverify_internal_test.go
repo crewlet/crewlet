@@ -84,10 +84,10 @@ func (s says) AnyStats(context.Context) (jetstream.LogStats, error) { return s.s
 
 // ROWS THAT NOBODY HELD AGAINST THE LOG AT THEIR CHECKPOINT ARE NOT SERVED by a start, whichever way it learns that nobody
 // did: a member says that the log's leader is gone, the question ends with that answer although another leads by now, or in
-// silence while no member says anything. AN ERROR THAT WAS ANSWERED is not that: the same record is answered so at every
+// silence while no member says anything, or over a connection that is down. AN ERROR THAT WAS ANSWERED is not that: the same record is answered so at every
 // beat, and a log with one damaged file would be served never again.
 //
-// Mutations: take silence for an answer; go by what the members say alone; hold the rows back for any error, or for the
+// Mutations: take silence, or a connection found down, for an answer; go by what the members say alone; hold the rows back for any error, or for the
 // deadline that an unreadable record's answer carries.
 func TestAStartServesNoRowsThatNobodyHeldAtTheirCheckpoint(t *testing.T) {
 	t.Parallel()
@@ -110,6 +110,8 @@ func TestAStartServesNoRowsThatNobodyHeldAtTheirCheckpoint(t *testing.T) {
 		"another leader came since":    {led, answers(&natsjs.APIError{Code: 503, ErrorCode: 10008}), true},
 		"nobody answers, nor a member": {silent, answers(context.DeadlineExceeded), true},
 		"a request that timed out":     {silent, answers(nats.ErrTimeout), true},
+		"its connection is down":       {silent, answers(nats.ErrDisconnected), true},
+		"the pass over it broke off":   {led, answers(jsapi.ErrPassLost), false},
 		"its file can't be read":       {led, answers(jsapi.ErrUnread), false},
 		"asked again until the end":    {led, answers(fmt.Errorf("%w (before it: %w)", context.DeadlineExceeded, jsapi.ErrUnread)), false},
 		"the leader refuses it":        {led, answers(&natsjs.APIError{Code: 500, ErrorCode: 10049}), false},
