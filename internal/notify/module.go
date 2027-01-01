@@ -559,10 +559,12 @@ func (p *moduleParser) workItem(w deliver.WorkItem) types.WorkItem {
 }
 
 // itemWord is s on one line, and nothing where it is past what an item's words take
-// ([types.MaxAppItemBytes]).
+// ([types.MaxAppItemBytes]) or the engine can't write it as it is in a line of its own
+// ([provenance.OneLine]), which names an item without quotes.
 func itemWord(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if written, err := json.Marshal(s); err != nil || len(written)-len(`""`) > types.MaxAppItemBytes {
+	if written, err := json.Marshal(s); err != nil || len(written)-len(`""`) > types.MaxAppItemBytes ||
+		provenance.OneLine("", s, types.MaxAppItemBytes) != s {
 		return ""
 	}
 	return s

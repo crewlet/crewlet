@@ -193,7 +193,8 @@ func TestALeadDoesNotFollowWhatItIsToldOf(t *testing.T) {
 // A WAKE NAMES THE ITEM ITS EVENT IS ABOUT BY THE CONNECTION AND THE ID WHOLE: one cut
 // short, or that the end of a turn can't record, would be another item's or lost on the
 // way, so it is on none. Its key follows the connection's name, since Worklet may have a
-// WEB-7 too, and one too long for the records is left out.
+// WEB-7 too, and one too long for the records is left out, as is one that hides a sign: a
+// line of the engine's names the item as it is.
 func TestAWakeNamesTheItemItsEventIsAbout(t *testing.T) {
 	t.Parallel()
 	const id = "9007199254740993"
@@ -232,6 +233,7 @@ func TestAWakeNamesTheItemItsEventIsAbout(t *testing.T) {
 		"what JSON escapes":    {strings.Repeat("<", 34), "", ""},
 		"two lines":            {`a\n b`, "tracker/a b", "a b"},
 		"a space":              {" ", "", ""},
+		"a sign nobody sees":   {"WEB\u202e", "", ""},
 	} {
 		if got, ok := item("WEB", tc.says); !ok || got.Key != tc.key || got.Project != tc.project {
 			t.Errorf("%s: the wake names %+v (%v)", name, got, ok)
