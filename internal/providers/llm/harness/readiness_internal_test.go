@@ -2,6 +2,9 @@ package harness
 
 import (
 	"errors"
+	"maps"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -104,6 +107,71 @@ func TestANewLoginLiftsASignedOutVerdict(t *testing.T) {
 	if err := p.Unready(t.Context()); err != nil {
 		t.Errorf("after a new login Unready = %v, want nil", err)
 	}
+}
+
+// AN ANSWERED CALL OUTDOES A READING THAT FINDS NO SIGN-IN, which sees no credential
+// kept where no profile names it, until a call is refused.
+//
+// Mutations, each red: go by the reading alone; keep the answer past a refusal.
+func TestAnAnsweredCallOutdoesAReadingThatFindsNoSignIn(t *testing.T) {
+	t.Parallel()
+	p, _ := signedOutProvider(t)
+	if err := p.SignedOut(t.Context()); llm.KindOf(err) != llm.KindAuth {
+		t.Fatalf("before any call SignedOut = %v, want auth", err)
+	}
+	refused := maps.Clone(p.env)
+	answerNext(p)
+	if _, err := ask(t, p, llm.Request{}); err != nil {
+		t.Fatalf("the harness did not answer: %v", err)
+	}
+	if err := p.SignedOut(t.Context()); err != nil {
+		t.Errorf("after an answered call SignedOut = %v, want nil", err)
+	}
+	p.env = refused
+	if _, err := ask(t, p, llm.Request{}); llm.KindOf(err) != llm.KindAuth {
+		t.Fatalf("the expired login answered %v, want auth", err)
+	}
+	if err := p.SignedOut(t.Context()); llm.KindOf(err) != llm.KindAuth {
+		t.Errorf("after a refused call SignedOut = %v, want auth", err)
+	}
+}
+
+// AN ANSWER SPEAKS FOR THE SIGN-IN IT WAS GIVEN ON, over every apply, which builds the
+// entry anew, and for no other entry: a login taken away since is out.
+//
+// Mutations, each red: keep the answer on the provider; on its plan, which an entry that
+// nothing signs in loses at an apply; take it for whatever the login's files are now.
+func TestAnAnswerSpeaksForTheSignInItWasGivenOn(t *testing.T) {
+	t.Parallel()
+	plans, dir, now := NewPlans([]byte("a fleet key")), t.TempDir(), time.Now()
+	entry := func(key string, mode AuthMode) *Provider {
+		return onPlans(t, plans, key, "opus", Auth{Mode: mode}, dir)
+	}
+	out := func(when string, p *Provider, want bool) {
+		t.Helper()
+		if err := p.SignedOut(t.Context()); (llm.KindOf(err) == llm.KindAuth) != want {
+			t.Errorf("%s: SignedOut = %v, want signed out %v", when, err, want)
+		}
+	}
+	for _, mode := range []AuthMode{AuthEnv, AuthSubscription} {
+		entry("plan", mode).answered(now)
+		out("the entry as an apply built it anew", entry("plan", mode), false)
+		out("another entry on the same directory", entry("other", mode), true)
+	}
+
+	login := filepath.Join(entry("plan", AuthSubscription).ws.CredentialsDir(), ".credentials.json")
+	if err := os.MkdirAll(filepath.Dir(login), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(login, []byte(`{"claudeAiOauth":{"accessToken":"a","refreshToken":"b"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entry("plan", AuthSubscription).answered(now)
+	out("signed in by the files", entry("plan", AuthSubscription), false)
+	if err := os.Remove(login); err != nil {
+		t.Fatal(err)
+	}
+	out("with that login taken away", entry("plan", AuthSubscription), true)
 }
 
 // NOTHING THAT SIGNS THE HARNESS IN IS SAID UP FRONT, and the verdict cannot lock

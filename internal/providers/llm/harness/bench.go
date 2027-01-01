@@ -185,15 +185,16 @@ func (b *bench) record(report limitReport) time.Time {
 // for an answer heard at `at` once those windows are over: the limit has lifted,
 // so a later report naming no reset starts the backoff from its first step, and
 // no refusal names the reset of a limit that is over. The answer is the
-// sign-in's last ([PlanState.LastAnswer]).
+// sign-in's last ([PlanState.LastAnswer]), and speaks for it where no reading
+// finds one ([Provider.SignedOut]).
 //
 // NOT AN ANSWER FROM INSIDE THE WINDOW, OR FROM BEFORE IT. A run already going
 // when another call's report opened the window can answer inside it, and a run's
 // ending is read when its job is collected, hours later, and again on every
-// collection; neither says the limit lifted. Taken as one it erased the reset the
-// vendor named, so every refusal read "resume time unknown". One comparison holds
-// both: a window runs from the report that opened it ([Provider.bench]).
+// collection; neither says the limit lifted, and would erase the reset the vendor
+// named. One comparison holds both: a window runs from its report ([Provider.bench]).
 func (p *Provider) answered(at time.Time) {
+	p.registry().vouch(p.key, p.signInRead())
 	plan := p.Plan()
 	model := p.ModelArgument()
 	plan.mu.Lock()
