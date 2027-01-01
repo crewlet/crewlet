@@ -243,7 +243,7 @@ func (in ReanchorInputs) givesTailUp(own *LostRecord, sure bool) string {
 	if sure {
 		return fmt.Sprintf("gives up %s, as was decided %s", own, in.TailGivenUp.said())
 	}
-	return fmt.Sprintf("may give up %s for good, as was decided %s: nobody can tell whether the rows that come instead hold it", own, in.TailGivenUp.said())
+	return fmt.Sprintf("may give up %s for good, as was decided %s: nobody can tell whether the rows that come instead hold that", own, in.TailGivenUp.said())
 }
 
 // tailKeepsOut says what a snapshot of nodes' takes from this node, and that it doesn't take one by itself for it.
