@@ -2474,8 +2474,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		observe.BootSeed{
 			Name:      "the executors in flight",
 			NotSeeded: "sandbox_panel_not_seeded", Seeded: "sandbox_panel_seeded",
-			Hint: "the running-runs panel starts from what this process hears until " +
-				"the durable run record is read",
+			Hint: "until what the error names is read, the running-runs panel starts from what this " +
+				"process hears, or a seat with a run that can't be closed reads as working",
 			Attempt: runs.Reconcile,
 		})
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
@@ -216,6 +217,22 @@ func (s *recordingSink) ReconcileExecutors(records []livestate.ExecutorRecord, a
 	s.calls = append(s.calls, reconcileCall{records, asOf})
 }
 
+// landed is how many reconciles landed, and last what the newest of them held.
+func (s *recordingSink) landed() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.calls)
+}
+
+func (s *recordingSink) last() []livestate.ExecutorRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.calls) == 0 {
+		return nil
+	}
+	return s.calls[len(s.calls)-1].records
+}
+
 // A RUNNING RUN SHOWS ITS QUESTION ONLY WHILE IT WAITS ON A PERSON: put while
 // the run is held, its question and audience ride the entry and it waits; one
 // recorded on its way to a park waits on nobody yet, so nothing of it shows
@@ -312,7 +329,7 @@ func TestARunToBeClosedIsSaidWhateverItsStatus(t *testing.T) {
 	want := map[string]*livestate.RunEnding{"running": nil, "over": {At: over}, "resumed": {At: over},
 		"passes": nil, "stuck": {At: over, Stuck: true}, "unread": {Stuck: true}}
 	got := map[string]*livestate.RunEnding{}
-	for _, rec := range sink.calls[0].records {
+	for _, rec := range sink.last() {
 		got[rec.Entry.TurnID] = rec.Ending
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -320,17 +337,53 @@ func TestARunToBeClosedIsSaidWhateverItsStatus(t *testing.T) {
 	}
 }
 
-// WHAT THE NODES SAY COULD NOT BE READ LANDS NOTHING, as a failed listing does: a seat would read as
-// at work again over a store blip.
+// THE RUNS LAND WHILE WHICH OF THEM ARE STUCK CAN'T BE READ, as that read last said it: a store
+// that is silent for the nodes' status alone holds up no panel, and takes no seat for closed again
+// or for at work. Its error comes back all the same, and the next good read lifts it.
 //
-// Mutation: go on with none stuck.
-func TestAFailedReadOfTheStuckEndingsLandsNothing(t *testing.T) {
+// Mutations: list the runs once that read has answered; go on with none stuck; keep the error; keep
+// what was read first; or ask for as long as the store is silent.
+func TestTheRunsLandWhileTheStuckOnesCannotBeRead(t *testing.T) {
 	t.Parallel()
-	sink := &recordingSink{}
-	r := observe.NewSandboxReconciler(&fakeRuns{}, func(context.Context) (map[string]bool, error) {
-		return nil, errors.New("the coordination store could not be reached")
-	}, sink)
-	if err := r.Reconcile(t.Context()); err == nil || len(sink.calls) != 0 {
-		t.Errorf("the reconcile answered %v and landed %d reads, want the error and none", err, len(sink.calls))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		over := sandbox.PendingRun{TurnID: "over", AgentHandle: "coder", Status: sandbox.StatusRunning, LaunchID: "l-1",
+			Ending: &sandbox.RecordedEnding{ID: "e-1", At: time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)}}
+		silent := errors.New("the coordination store did not answer")
+		sink := &recordingSink{}
+		var stuck map[string]bool
+		var failed error
+		before := 0
+		r := observe.NewSandboxReconciler(&fakeRuns{runs: []sandbox.PendingRun{over}},
+			func(ctx context.Context) (map[string]bool, error) {
+				if failed != nil {
+					// Silent for as long as it's asked, and nothing else here can go on meanwhile.
+					synctest.Wait()
+					if sink.landed() == before {
+						t.Error("the runs waited for the read that is silent")
+					}
+					<-ctx.Done()
+				}
+				return stuck, failed
+			}, sink)
+		for _, step := range []struct {
+			name   string
+			stuck  map[string]bool
+			failed error
+			want   bool
+		}{
+			{"silent from the start", nil, silent, false},
+			{"answering that it is stuck", map[string]bool{"over": true}, nil, true},
+			{"silent again", nil, silent, true},
+			{"answering that it is not", nil, nil, false},
+		} {
+			stuck, failed, before = step.stuck, step.failed, sink.landed()
+			if err := r.Reconcile(t.Context()); !errors.Is(err, step.failed) {
+				t.Errorf("%s: the reconcile answered %v, want %v", step.name, err, step.failed)
+			}
+			records := sink.last()
+			if len(records) != 1 || records[0].Ending == nil || records[0].Ending.Stuck != step.want {
+				t.Errorf("%s: landed %+v, want the run that is over, stuck %v", step.name, records, step.want)
+			}
+		}
+	})
 }
