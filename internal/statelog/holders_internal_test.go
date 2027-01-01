@@ -250,6 +250,25 @@ func TestOnlyALossThatIsShownIsSure(t *testing.T) {
 		if own, sure := in.tailLostTo("node-b"); (own != nil) != tc.lacks || sure != tc.sure {
 			t.Errorf("where %s: lost %v, for sure %v, want %v and %v", name, own != nil, sure, tc.lacks, tc.sure)
 		}
+		// A snapshot that either of two can give is no surer than the less sure of them. Mutation: be sure by one of them.
+		if own, sure := in.tailBeside([]string{"node-b", "node-without-a-row"}); (own != nil) != tc.lacks || sure {
+			t.Errorf("where %s, and beside a node without a row: lost %v, for sure %v, want %v and not sure", name, own != nil, sure, tc.lacks)
+		}
+		// WHO GOES ON FROM THESE ROWS IS TOLD THE SAME OF THE OTHER WAY. Mutations: say nothing where it isn't sure; say it for sure.
+		if len(tc.peers) > 0 && tc.peers[0].Generation == 1 {
+			continue // it didn't re-anchor past these rows, so there is no other way
+		}
+		in.AfterEviction = VoidedBy{Uncounted: true}
+		want := ""
+		if tc.lacks {
+			want = "which then may give up "
+			if tc.sure {
+				want = "which then gives up "
+			}
+		}
+		if said := in.instead([]string{"node-b"}); strings.Contains(said, "re-anchor on") != (want != "") || !strings.Contains(said, want) {
+			t.Errorf("where %s, the other way is told as %q, want %q", name, said, want)
+		}
 	}
 }
 
@@ -305,7 +324,7 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		}, "It can't go on from its rows: " + below.Tell() + ". It takes the snapshot of a node that has one to give by itself"},
 		"so it is, and the flag goes past that": {func(in *ReanchorInputs) {
 			in.FirstSeq, in.Readmits = 4, map[string]error{"node-a": below}
-		}, "Keep a copy of its database before that. " + flagAlone},
+		}, "Keep a copy of its database and of the `-wal` file beside it before that. " + flagAlone},
 		"it isn't evicted":   {func(in *ReanchorInputs) { in.OwnEvicted = false }, ""},
 		"it follows the log": {func(in *ReanchorInputs) { in.LastSeq = 20 }, ""},
 		"another node serves the log": {func(in *ReanchorInputs) {

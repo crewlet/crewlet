@@ -151,9 +151,9 @@ func TestANodeOfAPassedGenerationComesBackAsItsRefusalSays(t *testing.T) {
 				if !is || refused.Forceable() || !refused.Left() {
 					w.fails("a's readmission of d, force %v, answers %v, want it refused for good", force, err)
 				}
-				a.says(refused.Remedy().Detail, "Stop d, move its replicated database and the `-wal` file beside it aside and KEEP THEM, "+
-					"since they may hold what no other node does. Start it again, let it take the snapshot of a node that is at the log's "+
-					"current generation, and readmit it then")
+				a.says(refused.Remedy().Detail, "Stop d, move its replicated database and the `-wal` file beside it aside, and KEEP BOTH: "+
+					"what only its rows hold is in no node's rows after that, and the newest of it may be in the `-wal` alone. Start it again, let it take the snapshot of a node that is at the log's "+
+					"current generation, and readmit it then. That gives up the usage days that only its rows hold and its own event log no longer has")
 			}
 			d.replaced(nil)
 			d.adoptsFrom("a")
@@ -360,7 +360,7 @@ func TestNothingTakesBackANodeWhoseGenerationTheLogWentOnWithout(t *testing.T) {
 					w.fails("%s's readmission of a, force %v, answers %v, want it refused for good", asked.id, force, err)
 				}
 				asked.says(refused.Tell(), "the log went on without that one", "never stood in 1")
-				asked.says(refused.Remedy().Detail, "a readmission doesn't take a back with the rows it has", "KEEP THEM")
+				asked.says(refused.Remedy().Detail, "a readmission doesn't take a back with the rows it has", "KEEP BOTH")
 			}
 			// Beside b, which runs, a hears that it takes b's rows, or how they are kept; once b is down, the way without its own.
 			// NEVER THE READMISSION, which is refused.
@@ -379,7 +379,7 @@ func TestNothingTakesBackANodeWhoseGenerationTheLogWentOnWithout(t *testing.T) {
 						w.fails("a is told to be readmitted: %v", err)
 					}
 					if len(runs) == 1 && flags[1] {
-						a.says(err.Error(), "a may not be readmitted", "KEEP THEM")
+						a.says(err.Error(), "a may not be readmitted", "KEEP BOTH")
 					}
 				}
 			}

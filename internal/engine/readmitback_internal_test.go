@@ -207,7 +207,7 @@ func readmitsNobodyPassed(t *testing.T, way wayBack) {
 		waitUntil(t, 60*time.Second, "B to admit seats", hydrated(t, e))
 		for _, force := range []bool{false, true} {
 			refused, is := errors.AsType[*statelog.ReadmissionRefusal](asks(e, force))
-			if !is || !refused.Left() || refused.Forceable() || !strings.Contains(refused.Remedy().Detail, "KEEP THEM") {
+			if !is || !refused.Left() || refused.Forceable() || !strings.Contains(refused.Remedy().Detail, "gives up the usage days that only its rows hold") {
 				t.Fatalf("B's readmission of A, force %v, answers %v, want it refused for good and the way on without its rows", force, refused)
 			}
 			t.Logf("B is told, force %v: %s. %s", force, refused.Tell(), refused.Remedy().Detail)
@@ -217,7 +217,7 @@ func readmitsNobodyPassed(t *testing.T, way wayBack) {
 	})
 	g.run(t, &a, func(e *Engine) {
 		_, err := g.reanchors(t, e, e.core.Load().log.Domain(tracker), true, true)
-		if said := toldOrError(err); err == nil || !strings.Contains(said, "It can't go on from its rows") || !strings.Contains(said, "KEEP THEM") {
+		if said := toldOrError(err); err == nil || !strings.Contains(said, "It can't go on from its rows") || !strings.Contains(said, "gives up the usage days that only its rows hold") {
 			t.Fatalf("A re-anchors with %v, want it refused and the way on without its rows", err)
 		}
 	})

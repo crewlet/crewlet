@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -19,17 +20,24 @@ type readmission struct {
 	past *ReadmissionRefusal // what the flag goes past, nil where it takes none
 }
 
+// readmitCommand is the command that readmits node, with flag after it, which is "" or " -force".
+func readmitCommand(node, flag string) string {
+	return fmt.Sprintf("`crewlet retention readmit %[1]s -confirm %[1]s%[2]s`", node, flag)
+}
+
 // readmits is the readmission of node by a node that isn't evicted, over [ReanchorInputs.Readmits]. ONE THAT COULDN'T BE JUDGED is
 // left to the command, whose answer says it.
 func (in ReanchorInputs) readmits(node string) readmission {
-	r := readmission{verb: fmt.Sprintf("`crewlet retention readmit %s -confirm %s`", node, node)}
+	r := readmission{verb: readmitCommand(node, "")}
 	judged, known := in.Readmits[node]
 	refusal, refused := errors.AsType[*ReadmissionRefusal](judged)
 	switch {
 	case known && judged == nil:
 	case refused && refusal.Forceable():
 		r.forced, r.past = true, refusal
-		r.verb = fmt.Sprintf("`crewlet retention readmit %s -confirm %s -force`", node, node)
+		if r.verb = readmitCommand(node, " -force"); refusal.stops() != "" {
+			r.verb += ", which " + refusal.stops()
+		}
 	case refused:
 		if r.refuse = refusal.Tell(); refusal.Left() {
 			r.left = refusal.without()
@@ -59,14 +67,19 @@ func (in ReanchorInputs) Readmitted(evicted bool) (nodes []string) {
 }
 
 // afterwards is how this node is readmitted where it took the snapshot of a node that counts. WHAT REFUSES IT BEFORE, with the flag or
-// without, is that the log left or lost the generation of the rows it has, or that they are behind a trim: that snapshot ends each of
-// them, on every log. So the command is the one that is taken before it too, and says what it has the flag for.
+// without, is that the log left or lost the generation of the rows it has, or that they are behind a trim. THE FLAG GOES BY THOSE ROWS,
+// and not by the snapshot: the node that gives one can be a generation back on another log itself. Where forcing it stops the others the
+// command is the one without the flag, which is refused before the snapshot and stops nobody.
 func (back readmission) afterwards() string {
 	switch {
 	case back.refuse != "":
 		return fmt.Sprintf("This node is readmitted there then (%s), and not before: %s", back.verb, back.refuse)
+	case back.forced && back.past.stops() != "":
+		return fmt.Sprintf("This node is readmitted there then (%s, whose answer says whether that still takes `-force`). Don't force it before "+
+			"this node has that snapshot: that %s", readmitCommand(back.past.NodeID, ""), back.past.stops())
 	case back.forced:
-		return fmt.Sprintf("This node is readmitted there then (%s, which needs the flag only until this node has that snapshot)", back.verb)
+		return fmt.Sprintf("This node is readmitted there then (%s, which needs the flag only while this node's rows are of another "+
+			"generation of a log than the one it is at)", back.verb)
 	}
 	return fmt.Sprintf("This node is readmitted there then (%s)", back.verb)
 }
@@ -78,7 +91,7 @@ func (back readmission) cannot() string {
 		return "It can't go on from its rows: " + back.refuse + ". " + back.left
 	case back.refuse != "":
 		return "It can't go on from its rows: " + back.refuse + ". It takes the snapshot of a node that has one to give by itself, which " +
-			"gives up what only its rows hold. Keep a copy of its database before that"
+			"gives up what only its rows hold. Keep " + copyOfRows + " before that"
 	}
 	return ""
 }
@@ -94,8 +107,12 @@ func ReadmissionSaid(node string, judged map[string]error) string {
 	case r.refuse != "":
 		return "It can't be readmitted yet: " + r.refuse
 	case r.forced:
+		price := ""
+		if stops := r.past.stops(); stops != "" {
+			price = ". Forced, that " + stops
+		}
 		return fmt.Sprintf("Re-anchor first what else this node's rows are a generation back on. Then readmit it on a node that isn't "+
-			"evicted: `crewlet retention readmit %s -confirm %s`, with `-force` where that log can't be re-anchored before", node, node)
+			"evicted: %s, with `-force` where that log can't be re-anchored before%s", readmitCommand(node, ""), price)
 	}
 	return "Readmit it on a node that isn't evicted: " + r.verb
 }
@@ -103,11 +120,13 @@ func ReadmissionSaid(node string, judged map[string]error) string {
 // readmitVerb is the command for one of nodes, each of them named where they take different ones. Those that can't be readmitted
 // are left out, and can is false where none is left.
 func (in ReanchorInputs) readmitVerb(nodes ...string) (verb string, can bool) {
-	var forced []string
+	var forced, stops []string
 	left := slices.DeleteFunc(slices.Clone(nodes), func(node string) bool {
 		r := in.readmits(node)
 		if r.forced {
-			forced = append(forced, node)
+			if forced = append(forced, node); r.past.stops() != "" {
+				stops = append(stops, fmt.Sprintf("; forced for %s, that %s", words.And([]string{node}), r.past.stops()))
+			}
 		}
 		return r.refuse != ""
 	})
@@ -117,14 +136,14 @@ func (in ReanchorInputs) readmitVerb(nodes ...string) (verb string, can bool) {
 	case len(nodes) == 1:
 		return in.readmits(left[0]).verb, true
 	}
-	verb = "`crewlet retention readmit <node> -confirm <node>`"
+	verb = readmitCommand("<node>", "")
 	if len(forced) == len(left) {
-		verb = "`crewlet retention readmit <node> -confirm <node> -force`"
+		verb = readmitCommand("<node>", " -force")
 	} else if len(forced) > 0 {
 		verb += ", with `-force` for " + words.And(forced)
 	}
 	if len(left) < len(nodes) {
 		verb += "; only " + words.And(left) + " can be, and for any other the command says why not"
 	}
-	return verb, true
+	return verb + strings.Join(stops, ""), true
 }
