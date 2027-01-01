@@ -45,8 +45,11 @@ func ownReaders(t *testing.T, q *Queue) []ownReader {
 	appendHeard(t, log, "crewlet.probe.log.repo.a")
 	publishType(ctx, t, q, "own")
 	return []ownReader{
-		{name: "a peek", stream: spec.Name, kind: "peek", read: func(ctx context.Context) error {
-			_, err := q.peek(ctx, spec.Name, spec.Subjects, 1, 1)
+		{name: "a copy's read", stream: spec.Name, kind: "read", read: func(ctx context.Context) error {
+			_, drop, err := q.throwaway(ctx, spec.Name, jetstream.ConsumerConfig{FilterSubjects: spec.Subjects})
+			if err == nil {
+				drop()
+			}
 			return err
 		}},
 		{name: "a log's newest records", stream: spec.Name, kind: "newest", read: func(ctx context.Context) error {

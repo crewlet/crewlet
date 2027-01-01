@@ -158,7 +158,10 @@ func TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox(t *testing.T) {
 			// only the bound in the box is left to.
 			return copilotPointWithin(ctx, box, ask, wait, time.Hour)
 		}},
-		"qwen": {NewQwenCode(), qwenPointWithin},
+		"qwen": {NewQwenCode(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
+			wait time.Duration) (sandbox.BoxPoint, error) {
+			return qwenPointWithin(ctx, box, ask, nil, wait)
+		}},
 		"opencode": {NewOpenCode(), func(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
 			wait time.Duration) (sandbox.BoxPoint, error) {
 			ask.Model = "stub/m" // a model of no provider is no question to the box

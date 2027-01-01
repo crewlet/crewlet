@@ -298,6 +298,18 @@ func (e *Engine) emailDoorOpen() bool {
 	return e.email.server.state == coord.MailOpen
 }
 
+// emailWaitsOnModels reports whether nothing but the tests of the two models could keep this node's door shut: a
+// server that has just started, whose first question to one of them came to nothing, turns every email away until
+// it has asked again.
+func (e *Engine) emailWaitsOnModels() bool {
+	s := &e.email.server
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state == coord.MailOpen || s.allYes(e.emailTests(), e.Company(), func(t emailTest) bool {
+		return !t.out && t.name != emailModelTest && t.name != emailSecondModelTest
+	})
+}
+
 // emailWorks reports whether this node works on the emails that were taken, behind a shut door too.
 func (e *Engine) emailWorks() bool {
 	e.email.server.mu.Lock()
@@ -385,7 +397,7 @@ func (e *Engine) mailStatus() *coord.MailStatus {
 
 // mailTested is the same by what this server's tests found, whoever is at its door.
 func (e *Engine) mailTested() *coord.MailStatus {
-	out := &coord.MailStatus{Carries: emailCarries(), State: coord.MailOff, Address: e.emailSendsFrom()}
+	out := &coord.MailStatus{Carries: emailCarries, State: coord.MailOff, Address: e.emailSendsFrom()}
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()

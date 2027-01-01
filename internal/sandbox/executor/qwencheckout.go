@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -76,14 +75,11 @@ func writeQwenCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 // qwenCheckoutsHook is how the guard names the run's checkouts' hook.
 const qwenCheckoutsHook = "PostToolUse(checkouts)"
 
-// qwenCheckoutsEntry is the PostToolUse entry that runs the helper's
+// qwenCheckoutsReport is the command of the hook that runs the helper's
 // qwen-nested adapter after each tool call ([qwenSettings]).
-func qwenCheckoutsEntry(paths Paths) map[string]any {
+func qwenCheckoutsReport(paths Paths) string {
 	q := shellword.Quote
-	return map[string]any{"matcher": "", "hooks": []any{map[string]any{
-		"type": "command", "timeout": int(qwenHookTimeout / time.Second),
-		"command": q(paths.QwenNoteHelper()) + " -adapter qwen-nested -config " + q(paths.QwenCheckouts()+"/nested.json"),
-	}}}
+	return q(paths.QwenNoteHelper()) + " -adapter qwen-nested -config " + q(paths.QwenCheckouts()+"/nested.json")
 }
 
 // qwenCheckoutsGate is the part of a run's script that hands its checkouts'

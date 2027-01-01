@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -240,11 +241,11 @@ var long = strings.Repeat("Hello\r\n", 600_000)
 func TestACallLeavesNothingOpen(t *testing.T) {
 	s := opened(t, Options{Names: dns(nil), Folder: t.TempDir()})
 	s.texts.free = 0
-	email := fileOf(t, aLetter)
+	letter := fileOf(t, aLetter)
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	talks := func() {
 		door := &porter{reads: func(ctx context.Context, e smtptalk.Envelope, message io.Reader) error {
-			f, err := s.Keep(ctx, e.Client, message)
+			f, err := s.Keep(ctx, email.NetworkOf(e.Client), message)
 			if err != nil {
 				return err
 			}
@@ -259,10 +260,10 @@ func TestACallLeavesNothingOpen(t *testing.T) {
 	talks() // whose process stays
 	before := descriptors(t)
 	for range 4 {
-		if _, err := s.Prove(t.Context(), envelope(), email); err != nil {
+		if _, err := s.Prove(t.Context(), envelope(), letter); err != nil {
 			t.Error(err)
 		}
-		if _, err := s.Read(t.Context(), email); err != nil {
+		if _, err := s.Read(t.Context(), letter); err != nil {
 			t.Error(err)
 		}
 		its, mine := connected(t)

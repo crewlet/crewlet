@@ -2687,12 +2687,6 @@ type noteWatch struct {
 	done   chan struct{}
 }
 
-// steerRewatch bounds how fast a view whose watch broke watches again.
-const (
-	steerRewatchBase    = 100 * time.Millisecond
-	steerRewatchCeiling = 5 * time.Second
-)
-
 // watch starts a view of turnID's notes, which follows the record until stopped.
 func (s *runSteers) watch(ctx context.Context, turnID string) *noteWatch {
 	ctx, cancel := context.WithCancel(ctx)
@@ -2702,30 +2696,10 @@ func (s *runSteers) watch(ctx context.Context, turnID string) *noteWatch {
 	return w
 }
 
-// follow keeps the view on the record, watching again whenever the watch stops
-// hearing — the record's newest state is what a new watch starts with, so
-// nothing written meanwhile is lost.
+// follow keeps the view on the record until the view stops.
 func (w *noteWatch) follow(ctx context.Context) {
 	defer close(w.done)
-	for attempt := 0; ctx.Err() == nil; attempt++ {
-		views, err := w.steers.store.WatchNotes(ctx, w.turnID)
-		if err == nil {
-			for view := range views {
-				attempt = 0
-				w.update(view)
-			}
-		} else if !errors.Is(err, context.Canceled) {
-			log.Debug("steer_notes_unwatched", "turn_id", w.turnID, "error", err.Error())
-		}
-		pause := backoff.Jitter(backoff.Doubling(attempt, steerRewatchBase, steerRewatchCeiling), 0.2)
-		timer := time.NewTimer(pause)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		}
-	}
+	w.steers.followNotes(ctx, w.turnID, w.update)
 }
 
 // update takes a new state of the record into the view: every waiting note and
@@ -2771,4 +2745,54 @@ func (w *noteWatch) stop() {
 	w.mu.Unlock()
 	w.cancel()
 	<-w.done
+}
+
+// followNotes hands take each state of turnID's notes until ctx ends, over as many
+// watches of them as that takes ([rewatch]).
+func (s *runSteers) followNotes(ctx context.Context, turnID string, take func(sandbox.NotesView)) {
+	rewatch(ctx, func(ctx context.Context) (<-chan sandbox.NotesView, error) {
+		return s.store.WatchNotes(ctx, turnID)
+	}, func(err error) bool {
+		log.DebugContext(ctx, "steer_notes_unwatched", "turn_id", turnID, "error", err.Error())
+		return true
+	}, take)
+}
+
+// The pace at which a watch is begun again ([rewatch]): a tenth of a second, so what is
+// written meanwhile is hardly late for one lost watch, doubling to five, so a store that
+// stays away is asked little. Spread by a fifth: a store that was put back from an older
+// copy ends every watch of it at the same moment.
+const (
+	steerRewatchBase    = 100 * time.Millisecond
+	steerRewatchCeiling = 5 * time.Second
+	steerRewatchJitter  = 0.2
+)
+
+// rewatch hands take each state of one record until ctx ends. THE END OF A WATCH SAYS
+// NOTHING OF WHAT IT WATCHED: its broker went away, or its store was put back from an
+// older copy. So the record is watched again after a pause, and since a watch begins with
+// the state as it stands, nothing written meanwhile is missed. The pause grows while
+// watches end or can't begin, though each brought a state first, and starts over after one
+// that lasted the ceiling. refused is told why a watch could not begin, and answers whether
+// another may. CTX ALONE SAYS THAT NOBODY WATCHES ANY MORE: a store begins a watch under a
+// context of its own, so a `context canceled` it answers may be no word of ctx.
+func rewatch[T any](ctx context.Context, watch func(context.Context) (<-chan T, error),
+	refused func(error) bool, take func(T)) {
+
+	for attempt := 1; ctx.Err() == nil; attempt++ {
+		states, err := watch(ctx)
+		if err == nil {
+			began := time.Now()
+			for state := range states {
+				take(state)
+			}
+			if time.Since(began) >= steerRewatchCeiling {
+				attempt = 1
+			}
+		} else if ctx.Err() == nil && !refused(err) {
+			return
+		}
+		sleep(ctx, backoff.Jitter(backoff.Doubling(attempt, steerRewatchBase, steerRewatchCeiling),
+			steerRewatchJitter))
+	}
 }

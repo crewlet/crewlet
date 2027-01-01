@@ -5540,9 +5540,19 @@ export interface ChatReadState {
   updated_at?: string;
   /** The record's own revision, which ORDERS two states of one seat: its
    *  flushes are taken in one order and their pushes can arrive in another,
-   *  so a screen keeps the state with the highest. Absent is a seat with no
+   *  so a screen keeps the state with the highest, except where one takes the
+   *  place of what is held ([Store.applyChatRead]). Absent is a seat with no
    *  record. */
   revision?: number;
+}
+
+/**
+ * A `chat_cursor_moved` push (`stream.ChatRead`): the seat's read state, and
+ * whether it takes the place of the one held whatever their revisions, as what
+ * the record held when the engine began to watch it does.
+ */
+export interface ChatReadPush extends ChatReadState {
+  replaces: boolean;
 }
 
 /**

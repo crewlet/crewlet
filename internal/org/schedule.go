@@ -61,6 +61,11 @@ const DefaultScheduleTimeout = 30 * time.Minute
 // (internal/schedule) and TestAScheduleNameIsBoundedAsItsKeySpellsIt hold it.
 const ScheduleNameMaxBytes = 400
 
+// ScheduleTaskMaxBytes bounds a schedule's task: 32 KiB, as a task on the board has
+// (worklet.MaxBody). Every fire carries it to its seat's mailbox, and one too large
+// for that is refused there and sent again at every tick.
+const ScheduleTaskMaxBytes = 32 << 10
+
 // Schedule is recurring work a seat or a unit owns, fired on a cron
 // expression.
 //
@@ -88,7 +93,8 @@ type Schedule struct {
 	// evaluator accepts.
 	Cron string `yaml:"cron" json:"cron"`
 
-	// Task is the prompt handed to the runner when the schedule fires.
+	// Task is the prompt handed to the runner when the schedule fires. At most
+	// [ScheduleTaskMaxBytes].
 	Task string `yaml:"task" json:"task"`
 
 	// Timezone is the IANA zone Cron is evaluated in. Empty is the
@@ -177,6 +183,10 @@ func (s Schedule) faults(owner string) []fieldError {
 	}
 	if strings.TrimSpace(s.Task) == "" {
 		add("task", fmt.Errorf("%s: schedule %q: %w: task must not be empty", owner, name, ErrInvalidSchedule))
+	}
+	if len(s.Task) > ScheduleTaskMaxBytes {
+		add("task", fmt.Errorf("%s: schedule %q: %w: task is %d bytes and the limit is %d: put what is long in a "+
+			"page and name the page here", owner, name, ErrInvalidSchedule, len(s.Task), ScheduleTaskMaxBytes))
 	}
 	if len(strings.Fields(s.Cron)) != cronFields {
 		add("cron", fmt.Errorf(

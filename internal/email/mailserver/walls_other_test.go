@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
@@ -26,14 +27,14 @@ func TestWithoutWallsNoEmailIsOpened(t *testing.T) {
 		}
 	}
 	at := netip.MustParseAddr(client)
-	email, err := s.Keep(t.Context(), at, strings.NewReader("From: ada@example.com\r\n\r\nHello\r\n"))
+	letter, err := s.Keep(t.Context(), email.NetworkOf(at), strings.NewReader("From: ada@example.com\r\n\r\nHello\r\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = email.Close() }()
-	_, err = s.Read(t.Context(), email)
+	defer func() { _ = letter.Close() }()
+	_, err = s.Read(t.Context(), letter)
 	later("a reading", err)
-	_, err = s.Prove(t.Context(), envelope(), email)
+	_, err = s.Prove(t.Context(), envelope(), letter)
 	later("a proof", err)
 	connected := func() (its, mine *net.TCPConn) {
 		mine, its, err := loopback(t.Context())

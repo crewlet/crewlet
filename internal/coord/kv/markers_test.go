@@ -355,7 +355,7 @@ func TestNothingWatchesASettledBucketThroughTheClient(t *testing.T) {
 	})
 	if len(found) > 0 {
 		t.Errorf("these calls watch a settled bucket through the client's watcher:\n  %s\n"+
-			"a watch goes through settledBucket.Watch, whose heartbeat its largest value fits",
+			"a watch goes through settledBucket.Watch, which takes no value that is still crossing for a loss",
 			strings.Join(found, "\n  "))
 	}
 }

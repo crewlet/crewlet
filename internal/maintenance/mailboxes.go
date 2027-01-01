@@ -121,12 +121,14 @@ type MailboxRecords interface {
 	DeleteMailbox(ctx context.Context, seat uuid.UUID, version uint64) (bool, error)
 }
 
-// MailboxQueue is the slice of the event queue a sweep calls: the listing that
-// finds a mailbox nothing registered, and the two verbs a retirement acts with.
+// MailboxQueue is the slice of the event queue a sweep calls: the two listings
+// that find a mailbox nothing registered, by its readers and by its letters, and
+// the two verbs a retirement acts with.
 type MailboxQueue interface {
 	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
 	DeleteSubscription(ctx context.Context, topic, group string) (bool, error)
 	ListSubscriptions(ctx context.Context, topicPattern string) ([]queue.Subscription, error)
+	ListMail(ctx context.Context, topicPattern string) ([]string, error)
 }
 
 // SeatLeases is the slice of the lease store a retirement claims a seat through.
@@ -514,16 +516,16 @@ func (m *Mailboxes) sweep(ctx context.Context, _, _ time.Time) (int64, error) {
 }
 
 // discover registers the mailboxes the broker holds for seats that are neither
-// in the roster nor in the registry, and stamps each absent.
+// in the roster nor in the registry, and stamps each absent. BY THEIR LETTERS TOO:
+// one published to a seat after its retirement has no reader, and nothing else
+// would ever take it.
 //
-// THE LISTING IS READ AFTER THE REGISTRY, and the order is what keeps it from
-// resurrecting a mailbox a peer is retiring. A retirement deletes the
-// subscriptions before the record, so a record this sweep did not see was
-// either never written or already deleted after its subscriptions were; a
-// listing taken later cannot find subscriptions a finished retirement left.
+// THE LISTINGS ARE READ AFTER THE REGISTRY, or they would resurrect a mailbox a
+// peer is retiring: a retirement deletes the subscriptions and their mail before
+// the record, so a record this sweep did not see was never written, or what a
+// later listing would find is gone.
 //
-// A listing that cannot be read discovers nothing this tick, and says why:
-// the registry's own mailboxes were judged above regardless, and a mailbox
+// One that cannot be read discovers nothing this tick, and says why: a mailbox
 // that escaped the registry has waited this long already.
 func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placement.Seat,
 	registered map[uuid.UUID]bool, now coord.StoreNow[coord.InMailboxes],
@@ -537,16 +539,25 @@ func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placemen
 		return fmt.Errorf("the broker's seat mailboxes could not be listed, so a mailbox with no "+
 			"registry record is not found this tick: %w", err)
 	}
+	mail, err := m.queue.ListMail(ctx, topics.AgentInboxPrefix+">")
+	if errors.Is(err, queue.ErrNotLive) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the seats' waiting mail could not be listed, so mail to a seat with no "+
+			"registry record is not found this tick: %w", err)
+	}
 	var seats []uuid.UUID
+	found := func(id uuid.UUID, ok bool) {
+		if _, inRoster := present[id]; ok && !inRoster && !registered[id] && !slices.Contains(seats, id) {
+			seats = append(seats, id)
+		}
+	}
 	for _, sub := range subs {
-		id, ok := topics.MailboxSeat(sub.Topic, sub.Group)
-		if !ok || registered[id] || slices.Contains(seats, id) {
-			continue
-		}
-		if _, inRoster := present[id]; inRoster {
-			continue
-		}
-		seats = append(seats, id)
+		found(topics.MailboxSeat(sub.Topic, sub.Group))
+	}
+	for _, topic := range mail {
+		found(topics.SeatOfTopic(topic))
 	}
 	slices.SortFunc(seats, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 
@@ -570,9 +581,10 @@ func (m *Mailboxes) discover(ctx context.Context, present map[uuid.UUID]placemen
 			continue
 		}
 		log.WarnContext(ctx, "seat_mailbox_discovered", "handle", handle,
-			"detail", "the broker holds a mailbox for a seat that is not in the active revision and "+
-				"had no registry record (a registration that failed); it is registered now and "+
-				"retired after the grace period like any other removed seat's")
+			"detail", "the broker holds a mailbox or mail for a seat that is not in the active "+
+				"revision and had no registry record (a registration that failed, or an event sent "+
+				"to the seat after its mailbox was deleted); it is registered now and retired "+
+				"after the grace period like any other removed seat's")
 		if _, err := m.judge(ctx, rec, now); err != nil {
 			errs = append(errs, err)
 		}
@@ -611,8 +623,8 @@ func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat plac
 	}
 	if rec.Retiring {
 		// AN ABANDONED RETIREMENT of a seat that is back. It may have
-		// deleted the inbox before it died, and the seat's mail is dropped
-		// until something creates it again.
+		// deleted the inbox before it died, and no node takes the seat's
+		// mail until something creates it again.
 		return m.restoreInbox(ctx, seat)
 	}
 	return nil

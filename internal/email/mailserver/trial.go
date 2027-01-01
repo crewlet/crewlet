@@ -165,7 +165,7 @@ func (*trialDoor) Rcpt(context.Context, mailtext.Address) smtptalk.Answer  { ret
 
 func (d *trialDoor) Message(ctx context.Context, e smtptalk.Envelope, message io.Reader) smtptalk.Answer {
 	d.Envelope = e
-	if d.text, d.err = d.s.Keep(ctx, e.Client, message); d.err != nil {
+	if d.text, d.err = d.s.Keep(ctx, email.NetworkOf(e.Client), message); d.err != nil {
 		return smtptalk.Answer{}
 	}
 	return takes

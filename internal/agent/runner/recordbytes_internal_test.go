@@ -18,7 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/providers/llm"
-	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/queuetest"
 	"github.com/crewlet/crewlet/internal/runstep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -192,11 +192,8 @@ func TestAPhaseRecordAtEveryBoundFitsOneMessage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pub := &collector{}
 			worstEmitter(pub).completed(context.Background(), worstRecord(run))
-			ev, size := published(t, pub)
-			if size > queue.MaxPayloadBytes {
-				t.Fatalf("the record weighs %d bytes, past the queue's %d", size, queue.MaxPayloadBytes)
-			}
-			t.Logf("the record weighs %d bytes, %d short of the queue's ceiling", size, queue.MaxPayloadBytes-size)
+			ev, _ := published(t, pub)
+			queuetest.RequireCarried(t, "the record", ev)
 			rec := *ev.Data.(*types.AgentPhaseCompleted)
 			if len(rec.StepMarks) != runstep.MaxSteps {
 				t.Errorf("the record holds %d marks, want one on each of the %d steps a list may hold", len(rec.StepMarks),

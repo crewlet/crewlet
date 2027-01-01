@@ -98,9 +98,7 @@ func TestLaneMailWaitsForTheRoomToJoin(t *testing.T) {
 					}
 					return ""
 				},
-				func(l *letter) *events.Event { return l.ev },
-				func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: 25} },
-				(*letter).size, &queue.TriedAlone{})
+				bag(itsOwn), nil, &queue.TriedAlone{})
 			part, _ := left.Next()
 			if !slices.Equal(numbers(part.Items), []int{0}) {
 				t.Fatalf("the drain's first turn holds %v, want 0", numbers(part.Items))
@@ -176,16 +174,16 @@ func TestKeptMailGoesWithItsConversation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			mail := bag(itsOwn)
+			mail.Size = func(l *letter) int {
+				if l.n == tc.large {
+					return queue.MaxDrainBytes
+				}
+				return 1
+			}
 			left := queue.NewDispatch(all(tc.holds), func(ev *events.Event) string {
 				return conversations[ev.Timestamp.Second()]
-			}, func(l *letter) *events.Event { return l.ev },
-				func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: 25} },
-				func(l *letter) int {
-					if l.n == tc.large {
-						return queue.MaxDrainBytes
-					}
-					return 1
-				}, &queue.TriedAlone{})
+			}, mail, nil, &queue.TriedAlone{})
 			joins, later := left.Gather(all(tc.kept), 3)
 			if !slices.Equal(numbers(joins), tc.joins) || !slices.Equal(numbers(later), tc.later) {
 				t.Errorf("%v go in and %v wait, want %v and %v", numbers(joins), numbers(later), tc.joins, tc.later)

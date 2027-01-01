@@ -111,56 +111,6 @@ func TestMailIsRetainedWithNothingAttached(t *testing.T) {
 	}
 }
 
-// TestPublishWithNoSubscriptionIsDropped pins the contract: under interest
-// retention a message no subscription covers is gone, which is why
-// EnsureSubscription must run before anything publishes.
-//
-// PROVED BY ORDER, NOT BY A QUIET WINDOW: the subscription starts at the
-// earliest message the stream holds, so a SENTINEL published once it exists
-// comes after anything kept. The first delivery being the sentinel is the
-// proof, however long the broker took to drop the first publish.
-func TestPublishWithNoSubscriptionIsDropped(t *testing.T) {
-	t.Parallel()
-	q := newQueue(t)
-	ctx := t.Context()
-	topic, group := seatInbox("ghost"), seatGroup("ghost")
-
-	if err := q.Publish(ctx, topic, ev(1)); err != nil {
-		t.Fatalf("Publish: %v", err)
-	}
-	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
-		t.Fatalf("EnsureSubscription: %v", err)
-	}
-	// CORROBORATION, not the proof: interest retention discards a message
-	// no consumer covers as it is stored, so the mailbox made after it
-	// holds nothing.
-	if held, err := q.Backlog(ctx, topic, group, 16); err != nil || len(held) != 0 {
-		t.Errorf("the mailbox made after a publish holds %d event(s) (%v); a publish "+
-			"with no subscription must be dropped", len(held), err)
-	}
-
-	got := make(chan int, 2)
-	if err := q.Subscribe(ctx, topic, group, func(_ context.Context, e *events.Event) queue.Result {
-		p, _ := events.DataAs[*probe](e)
-		got <- p.N
-		return queue.Ack()
-	}); err != nil {
-		t.Fatalf("Subscribe: %v", err)
-	}
-	if err := q.Publish(ctx, topic, ev(2)); err != nil {
-		t.Fatalf("Publish the sentinel: %v", err)
-	}
-	select {
-	case n := <-got:
-		if n != 2 {
-			t.Errorf("received %d before the sentinel; a publish with no "+
-				"subscription must be dropped", n)
-		}
-	case <-time.After(10 * time.Second): //fixedwait:liveness
-		t.Fatal("the sentinel published to an existing subscription never arrived")
-	}
-}
-
 // TestDeferReturnsWorkAndQuiesces is the seat-handoff path: a node that has
 // lost the right to do the work must neither claim it (ack) nor condemn it
 // (an ordinary failure), and must stop taking more.

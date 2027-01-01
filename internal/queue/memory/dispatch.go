@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -325,19 +326,32 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 	if len(chunk) == 0 {
 		return
 	}
-	// The bytes of each event this drain holds, its own so that no lock is needed.
-	bytes := make(map[*events.Event]int, len(chunk))
-	b.mu.Lock()
-	for _, ev := range chunk {
-		bytes[ev] = sub.bytesOf(ev)
+	// Each event this drain holds as it arrived, its own so that no lock is needed.
+	arrived := make(map[*events.Event]arrival, len(chunk))
+	arrivedLocked := func(evs []*events.Event) {
+		for _, ev := range evs {
+			arrived[ev] = sub.arrived[ev]
+		}
 	}
+	b.mu.Lock()
+	arrivedLocked(chunk)
 	b.mu.Unlock()
 	// WHICH MESSAGES SHARE A TURN is the contract's to decide ([queue.Dispatch]).
-	left := queue.NewDispatch(chunk, m.batchKey, sameEvent, func(ev *events.Event) queue.Attempt {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return queue.Attempt{Nth: sub.redeliveries[ev.ID] + 1, Budget: m.client.maxRedeliveries + 1}
-	}, func(ev *events.Event) int { return bytes[ev] }, &m.tried)
+	left := queue.NewDispatch(chunk, m.batchKey, queue.Mail[*events.Event]{
+		EventOf: sameEvent,
+		Attempt: func(ev *events.Event) queue.Attempt {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			return queue.Attempt{Nth: sub.redeliveries[ev.ID] + 1, Budget: m.client.maxRedeliveries + 1}
+		},
+		Size: func(ev *events.Event) int { return arrived[ev].bytes },
+		FailedWith: func(ev *events.Event) string {
+			if arrived[ev].failed == 0 {
+				return ""
+			}
+			return strconv.FormatUint(arrived[ev].failed, 10)
+		},
+	}, m.options.TurnHolds(), &m.tried)
 
 	// The identities of this chunk's events, so a mid-batch quiesce can
 	// tell what a deferral pushed back to the FRONT from what was already
@@ -372,21 +386,28 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 				lane = takeLaneLocked(sub, &taking{room: left.LaneRoom(m.options.EffectiveMaxBatch())}, left.Holds)
 				hold(lane)
 			}
-			for _, ev := range lane {
-				bytes[ev] = sub.bytesOf(ev)
+			arrivedLocked(lane)
+			var kept []*events.Event
+			if gathered {
+				kept = sub.keptLocked()
+				arrivedLocked(kept)
 			}
 			b.mu.Unlock()
 			left.Join(lane)
 
-			b.mu.Lock()
+			// ASKED WITH THE LOCK LET GO, for the consumer has a say in it; what the
+			// mailbox lost meanwhile joins nothing, and a gate that shut leaves the
+			// drain what it held.
 			var joins, later []*events.Event
-			gathered = gathered && deliverableLocked(m)
 			if gathered {
-				kept := sub.keptLocked()
-				for _, ev := range kept {
-					bytes[ev] = sub.bytesOf(ev)
-				}
 				joins, later = left.Gather(kept, m.options.EffectiveMaxBatch())
+			}
+			b.mu.Lock()
+			if gathered && !deliverableLocked(m) {
+				gathered, joins, later = false, later, nil
+			}
+			if gathered {
+				joins = slices.DeleteFunc(joins, func(ev *events.Event) bool { return !slices.Contains(sub.mail, ev) })
 				sub.mail = slices.DeleteFunc(sub.mail, func(ev *events.Event) bool { return slices.Contains(joins, ev) })
 				hold(joins)
 				sub.putOffLocked(m, later)
@@ -751,15 +772,20 @@ func (b *Broker) retryLaterLocked(sub *subscription, evs []*events.Event, budget
 
 	keep, dead := b.chargeLocked(sub, evs, budget, spent, reason)
 	sub.mail = append(sub.mail, keep...)
-	if spent == queue.OutcomeNak && len(keep) > 1 {
-		// ONE TURN AGAIN: what is taken with one of them leaves the others room.
+	if spent != queue.OutcomeNak {
+		return dead
+	}
+	// ONE TURN AGAIN: what is taken with one of them leaves the others room.
+	sub.lastBatch++
+	for _, ev := range keep {
+		sub.sentBackLocked(ev, sub.lastBatch)
+		if len(keep) == 1 {
+			continue
+		}
 		if sub.together == nil {
 			sub.together = map[*events.Event]uint64{}
 		}
-		sub.lastBatch++
-		for _, ev := range keep {
-			sub.together[ev] = sub.lastBatch
-		}
+		sub.together[ev] = sub.lastBatch
 	}
 	return dead
 }
@@ -807,6 +833,7 @@ func (b *Broker) chargeLocked(sub *subscription, evs []*events.Event, budget int
 			continue
 		}
 		sub.redeliveries[ev.ID] = count
+		sub.sentBackLocked(ev, 0)
 		keep = append(keep, ev)
 	}
 	return keep, dead

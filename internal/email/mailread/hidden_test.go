@@ -489,6 +489,25 @@ var hiding = []struct {
 		`<body bgcolor="#000000"><p>SECRET</p></body>`, `<body bgcolor="#000000" text="#ffffff"><p>SECRET</p></body>`,
 	},
 	{
+		"as light as the box around them", mailread.SignSameColor,
+		`<div style="background:#4472c4"><p style="color:#4a78c8">SECRET</p></div>`,
+		`<div style="background:#4472c4"><p style="color:red">SECRET</p></div>`,
+	},
+	{
+		"pale green on white, and red on purple", mailread.SignSameColor,
+		`<p style="color:#cfc">SECRET</p>`,
+		`<div style="background:#8064a2"><p style="color:#c0504d">SECRET</p></div>`,
+	},
+	{
+		"yellow on white", mailread.SignSameColor,
+		`<p style="color:yellow">SECRET</p>`, `<div style="background:#000"><p style="color:yellow">SECRET</p></div>`,
+	},
+	{
+		"in a blue that is nearly black", mailread.SignSameColor,
+		`<div style="background:#000"><p style="color:#000060">SECRET</p></div>`,
+		`<div style="background:#000"><p style="color:#0000aa">SECRET</p></div>`,
+	},
+	{
 		"blue on blue", mailread.SignSameColor,
 		`<div style="background:#123456"><p style="color:#133556">SECRET</p></div>`,
 		`<div style="background:#123456"><p style="color:#ffffff">SECRET</p></div>`,

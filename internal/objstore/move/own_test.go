@@ -455,7 +455,8 @@ type left struct {
 	to    objstore.Backend
 	rows  *claims
 	says  func(*whereabouts.State)
-	has   func(*objstore.Kept)
+	has   func(*objstore.Kept) (goes bool)
+	ended uint64 // how many of its watches did
 	*move.Mover
 }
 
@@ -500,9 +501,7 @@ func (l *left) with(change func(*move.Config)) {
 func (l *left) config() move.Config {
 	return move.Config{Records: l.fleet, Rows: l.rows, Name: nameOf, Now: time.Now, Own: l.own, Stays: 24 * time.Hour, Ends: 24 * time.Hour,
 		Clock: func() fleettime.Clock { return fleettime.New(time.Now, nil) },
-		Kept: func() objstore.Kept {
-			record := l.record()
-			kept := objstore.Kept{Version: record.Version}
+		Kept: func(record coord.ObjectBackends) (kept objstore.Kept, since uint64, goes bool) {
 			for i, b := range record.Named()[:1+len(record.Also)] {
 				name, _ := nameOf(b)
 				place := objstore.Place{Name: name, Backend: l.to}
@@ -515,10 +514,11 @@ func (l *left) config() move.Config {
 					kept.Also = append(kept.Also, place)
 				}
 			}
+			goes = reflect.DeepEqual(record, l.record())
 			if l.has != nil {
-				l.has(&kept)
+				goes = l.has(&kept)
 			}
-			return kept
+			return kept, record.Version + l.ended, goes // Another number with each of the two, since neither goes down here.
 		},
 		Nodes: func(_ context.Context, record coord.ObjectBackends) ([]move.Node, error) {
 			is := &whereabouts.State{Version: record.Version}
@@ -589,6 +589,33 @@ func (l *left) in(b objstore.Backend) (names []string) {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// WHAT A SECOND LOOK FOUND SAYS NOTHING ONCE THE BROKER'S STORE WENT BACK: a file that somebody has deleted since may be there again, and the collector has
+// taken it away where the files are. Only the store that is to be emptied still has it, so another look brings it along first.
+//
+// Mutation: go by the last second look of that record.
+func TestWhatASecondLookFoundIsForgottenWhereTheStoreWentBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := newLeft(t, "b")
+		name := l.file("ENG/a.md", "one", l.own)
+		named := l.rows.files
+		l.rows.files = map[objstore.Key]objstore.Reference{}
+		l.looks("b", "b ~")
+		time.Sleep(24 * time.Hour)
+		if at := l.looks("b", "b ~"); !at.Own.Look || len(l.in(l.to)) != 0 {
+			t.Fatalf("the premise: %+v, and the other one holds %q", at.Own, l.in(l.to))
+		}
+		l.rows.files = named
+		l.ended++
+		if at := l.looks("b", "b ~"); !at.Own.Look || at.Looked != nil {
+			t.Errorf("once the store went back: %+v, and somebody has found %+v", at.Own, at.Looked)
+		}
+		if at := l.looks("b", "b ~2"); at.Looked == nil || at.Looked.Report.Copied.Objects != 1 || !slices.Equal(l.in(l.to), []string{name}) {
+			t.Errorf("the look that began since came to %+v, and the other one holds %q", at.Looked, l.in(l.to))
+		}
+	})
 }
 
 // WHAT THE FILES LEFT IN THE STORE THAT THE FLEET KEEPS ITSELF IS TAKEN AWAY A DAY LATER, and it keeps no room for them from then on. A file that the store
@@ -896,6 +923,54 @@ func TestASecondLookEndsWithTheRecordItBeganAt(t *testing.T) {
 	})
 }
 
+// NOR DOES A SECOND LOOK CALL A FILE LOST THAT WENT ELSEWHERE SINCE IT BEGAN, whoever asks for what it found: the rows that it goes by are as they are by then.
+//
+// Mutation: leave it unasked whether the record still stands.
+func TestASecondLookCallsNoFileLostThatWentElsewhere(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		since string // what the record says by the time it asks the rows, "" for what it did
+		lost  bool
+	}{
+		"while they are where they were":    {lost: true},
+		"once somebody has them go further": {since: "c, b ~"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				l := newLeft(t, "b")
+				l.file("", "old", l.own)
+				l.looks("b", "b ~")
+				time.Sleep(24 * time.Hour)
+				goesOn := make(chan struct{})
+				l.asks(2, func() error { <-goesOn; return nil })
+				if at := l.looks("b", "b ~"); !at.Own.Look {
+					t.Fatalf("the premise: %+v", at.Own)
+				}
+				l.says = func(*whereabouts.State) { // The next look has read the record, and the second one ends before that goes on.
+					if tc.since != "" {
+						record := recordOf(tc.since)
+						record.Version = l.record().Version
+						if _, ok, err := l.fleet.SetObjectBackends(t.Context(), record); err != nil || !ok {
+							t.Fatalf("SetObjectBackends = %v, %v", ok, err)
+						}
+					}
+					l.file("ENG/a.md", "one", memobj.New())
+					close(goesOn)
+					synctest.Wait()
+				}
+				at, err := l.Look(t.Context(), toB)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if lost := at.Looked != nil && at.Looked.Report.Lost.Count > 0; lost != tc.lost {
+					t.Errorf("it came to %+v, want one said to be lost: %v", at.Looked, tc.lost)
+				}
+			})
+		})
+	}
+}
+
 // WHAT IS WRONG WITH THE STORE THAT IS EMPTIED KEEPS NO FILE FROM GOING ELSEWHERE, and is said beside it. Where they are to be in it, or are, it is what
 // they wait for, unless they wait for something else that nobody is about to change. What failed is said besides, also where nobody waits for it. Once
 // nothing is there it is said to be emptied, whether it rests or not, and while they only leave it nobody minds that it has no room.
@@ -1035,9 +1110,9 @@ func TestNothingIsDoneToTheStoreByAnotherRecord(t *testing.T) {
 		if at := l.looks("c", "c, b ~"); at.Looked != nil || l.own.did != nil {
 			t.Errorf("somebody has found %+v by the record of before, and asked the store to %q", at.Looked, l.own.did)
 		}
-		for name, has := range map[string]func(*objstore.Kept){
-			"goes by the one before":    func(k *objstore.Kept) { k.Version-- },
-			"can't open where they are": func(k *objstore.Kept) { k.In.Backend, k.In.Shut = nil, errDenied },
+		for name, has := range map[string]func(*objstore.Kept) bool{
+			"goes by another":           func(*objstore.Kept) bool { return false },
+			"can't open where they are": func(k *objstore.Kept) bool { k.In.Backend, k.In.Shut = nil, errDenied; return true },
 		} {
 			l = newLeft(t, "b")
 			l.has = has
@@ -1075,7 +1150,7 @@ func TestNothingIsTakenAwayUnderAStoreThatCannotBeRead(t *testing.T) {
 			t.Fatalf("SetObjectBackends = %v, %v", ok, err)
 		}
 		l.with(func(c *move.Config) {
-			c.Name, c.Kept = readable, func() objstore.Kept { return objstore.Kept{} }
+			c.Name, c.Kept = readable, func(coord.ObjectBackends) (none objstore.Kept, since uint64, goes bool) { return none, 0, false }
 			c.Hinders = func(context.Context, coord.ObjectBackend, bool) (string, error) { return "not yet", nil }
 		})
 		at, err := l.Look(t.Context(), new(entry("b")))

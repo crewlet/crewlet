@@ -39,7 +39,9 @@ const callsDrainTick = 2 * time.Second
 // wait makes again after one broke: from a tenth of a second, doubling to five,
 // jittered by a fifth ([callsRewatchJitter]) — the note watch's spacing
 // (internal/engine's steerRewatchBase and steerRewatchCeiling), for the same
-// case of a watch that stopped hearing. None before.
+// case of a watch that stopped hearing. A watch that lasted the ceiling starts
+// it over, as there, never the view each watch begins with: a store whose
+// watches end as they begin would be asked for the log ten times a second.
 const (
 	callsRewatchBase    = 100 * time.Millisecond
 	callsRewatchCeiling = 5 * time.Second
@@ -193,7 +195,8 @@ func (c *Coordinator) awaitCalls(ctx context.Context, run PendingRun) ([]unfinis
 		seen    = map[string]bool{}
 		read    = map[string]bool{}
 		gone    = map[string]bool{}
-		rewatch int
+		// attempt counts the watches lost in a row, and began is when this one was made.
+		attempt, began = 1, time.Now()
 	)
 	for {
 		if known {
@@ -210,13 +213,15 @@ func (c *Coordinator) awaitCalls(ctx context.Context, run PendingRun) ([]unfinis
 		case view, ok := <-views:
 			timer.Stop()
 			if !ok {
-				if views, err = c.watchAgain(ctx, run.TurnID, rewatch); err != nil {
+				if time.Since(began) >= callsRewatchCeiling {
+					attempt = 1
+				}
+				if views, err = c.watchAgain(ctx, run.TurnID, attempt); err != nil {
 					return nil, len(seen), err
 				}
-				rewatch++
+				attempt, began = attempt+1, time.Now()
 				continue
 			}
-			rewatch = 0
 			current, known = callsOf(view, run), true
 			for _, call := range current {
 				seen[entryKey(call)] = true

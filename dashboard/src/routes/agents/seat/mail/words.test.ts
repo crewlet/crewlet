@@ -1,7 +1,7 @@
 /** An agent's emails in words: each case names what a reader would be told wrongly without it. */
 
 import { describe, expect, test } from "vitest";
-import type { EmailRow, EmailRowState } from "~/contract/email.ts";
+import type { EmailEncryption, EmailRow, EmailRowState } from "~/contract/email.ts";
 import { fmtAt } from "~/lib/format.ts";
 import { awayReply, bounce, email, id, LIST, NOON, refused, sent, TALK } from "./fixtures.ts";
 import {
@@ -13,6 +13,7 @@ import {
   hasWords,
   headlineOf,
   isAddress,
+  leftOf,
   MAIL_FILTERS,
   mayHaveTurn,
   noteOf,
@@ -142,6 +143,23 @@ describe("how far an email got", () => {
     // The first try has the time of a second one while it still runs.
     expect(said({ tries: 1, due })).toEqual({ word: "On its way", tone: "neutral" });
     expect(said({ tries: 3, due: over, reason: "451" }).word).toBe("On its way");
+  });
+
+  // THAT AN EMAIL WENT IN THE CLEAR IS SAID, and of one that went to a relay nobody claims to know more
+  // than the way there. Mutation: say of every one that left that it was encrypted, or of a relay what
+  // is said of the receiver's own server.
+  test("an email that left says whether it was encrypted, as far as anybody knows", () => {
+    const said = (encryption?: string) =>
+      leftOf(sent({ encryption: encryption as EmailEncryption | undefined }));
+    expect(said("to_server")).toBe("It was encrypted on its way to the other mail server.");
+    expect(said("to_relay")).toBe(
+      "It was encrypted on its way to your relay. Nobody here sees how it went on.",
+    );
+    expect(said("none")).toBe(
+      "It went in the clear: the other mail server offered no encryption that worked.",
+    );
+    expect(said()).toBe("");
+    expect(said("a word of a newer engine")).toBe("");
   });
 
   // THE ENGINE SAYS WHY: a rule that a newer one adds is told in its words.

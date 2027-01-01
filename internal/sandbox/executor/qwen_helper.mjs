@@ -455,6 +455,7 @@ class Host {
     // Qwen Code itself; a helper killed outright closes Qwen Code's stdin,
     // and it exits.
     const env = defaultsEnv(this.config)
+    trustStart(this.config)
     this.memoryBound = memoryBoundMs(this.config, env)
     this.extractBound = memoryOff(env) ? 0 : extractBoundMs(this.config, env)
     this.places = memoryPlaces(env)
@@ -2591,12 +2592,12 @@ function guard(args) {
     if (args[i] === "--skipped") skipped = args[i + 1]
   }
   const found = switchedOff(servers)
-  if (hooks.length > 0) found.push(...hooksOff(hooks))
+  if (hooks.length > 0) found.push(...hooksOff(hooks, "skill"))
   if (skills.length > 0) found.push(...skillsOff(skills))
   if (found.length === 0) {
     // THE CHECKOUTS' HOOK CARRIES NOTHING ELSE, so where it is off the run
     // goes on, its skip log saying so once Qwen Code stops.
-    const off = checkouts.length > 0 ? hooksOff(checkouts) : []
+    const off = checkouts.length > 0 ? hooksOff(checkouts, "") : []
     if (off.length > 0 && skipped !== "") {
       fs.appendFileSync(skipped, "crewlet: checkouts cloned during the run are not handed their instructions " +
         "and skills: " + off.join("; ") + "\n")
@@ -2610,17 +2611,23 @@ function guard(args) {
   return 3
 }
 
-// hooksOff is why 0.28.4 would run none of hooks, a sentence a cause, each
-// measured: `disableAllHooks` truthy as JavaScript reads it ("false" too) in
-// the highest of the system defaults, the home's and the working directory's
-// settings that set it, a null setting it off (a working directory's null
-// over a home's true ran the hooks); and QWEN_CODE_SAFE_MODE 1, true, yes or
-// on in any case, or a settings value naming a variable, as Qwen Code would
-// set it ([envSet]). The run's environment never holds it: the wrapper unsets
-// it, as it does Claude Code's (qwen.go, QwenCode.Output).
-function hooksOff(hooks) {
+// hooksOff is why Qwen Code would run none of hooks, the run's own for the tool
+// matcher names, a sentence a cause, each measured: `disableAllHooks` truthy as
+// JavaScript reads it ("false" too) in the highest of the system defaults, the
+// home's and the working directory's settings that set it, a null setting it
+// off (a working directory's null over a home's true ran the hooks); and
+// QWEN_CODE_SAFE_MODE 1, true, yes or on in any case, or a settings value naming
+// a variable, as Qwen Code would set it ([envSet]). The run's environment never
+// holds it: the wrapper unsets it, as it does Claude Code's (qwen.go,
+// QwenCode.Output). And, from 0.35.1, a file's `hooks.disabled` naming one, but
+// the working directory's, which switches its own off alone.
+function hooksOff(hooks, matcher) {
   const run = `the run's hook ${hooks.join(", ")}`
   const found = []
+  const key = hookKey(matcher)
+  for (const file of settingsFiles().slice(0, 2)) {
+    if (texts(readSettings(file)?.hooks?.disabled).includes(key)) found.push(`${file}: its hooks.disabled names ${run}`)
+  }
   let all = null
   for (const file of settingsFiles().reverse()) {
     const s = readSettings(file)
@@ -2639,6 +2646,16 @@ function hooksOff(hooks) {
     found.push(`${safe.where} is ${JSON.stringify(safe.value)}: safe mode switches every hook off, ${run} among them`)
   }
   return found
+}
+
+// hookKey is what `hooks.disabled` calls the run's own hook for the tool matcher
+// names, by a digest of what it runs (0.35.1's hook-key.ts); "" for none.
+function hookKey(matcher) {
+  const own = readSettings(process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH)?.hooks?.PostToolUse ?? []
+  const hook = own.find((entry) => entry.matcher === matcher)?.hooks[0]
+  if (hook === undefined) return ""
+  const runs = JSON.stringify({ type: hook.type, command: hook.command })
+  return `v1:PostToolUse:${matcher || "*"}:` + crypto.createHash("sha256").update(runs).digest("hex").slice(0, 16)
 }
 
 // envSet is where Qwen Code 0.28.4 would set name from in an environment that
@@ -2668,29 +2685,52 @@ function envSet(name) {
 }
 
 // skillsOff is what of the settings files below the run's switches one of
-// skills off, a sentence an entry, each measured on 0.28.4: `skills.disabled`
-// or `skills.defaultDisabled` naming it by its listed name in any case, or
-// `skills.disabledLevels` holding "user", the level the run's skills directory
-// is read at; any file's entry counts.
+// skills off, a sentence an entry, each measured on 0.28.4 and 0.35.1:
+// `skills.disabled` or `skills.defaultDisabled` naming it by its listed name in
+// any case; `skills.disabledLevels` holding "user", the level the run's skills
+// directory is read at; and the tool that loads one denied ([deniesSkill]) or
+// hidden by its own name; any file's entry counts.
 function skillsOff(skills) {
-  const fold = (name) => String(name).toLowerCase().trim()
-  const list = (value) => (Array.isArray(value) ? value : [])
+  const fold = (name) => name.toLowerCase().trim()
   const found = []
   for (const file of settingsFiles()) {
     const s = readSettings(file)
     if (s === null) continue
     for (const key of ["disabled", "defaultDisabled"]) {
       for (const name of skills) {
-        if (list(s.skills?.[key]).some((entry) => fold(entry) === fold(name))) {
+        if (texts(s.skills?.[key]).some((entry) => fold(entry) === fold(name))) {
           found.push(`${file}: its skills.${key} names the run's skill ${name}`)
         }
       }
     }
-    if (list(s.skills?.disabledLevels).includes("user")) {
+    if (texts(s.skills?.disabledLevels).includes("user")) {
       found.push(`${file}: its skills.disabledLevels holds "user", the level of the run's skills ${skills.join(", ")}`)
+    }
+    for (const [key, entry] of denied(s)) {
+      const lost = skills.filter((name) => deniesSkill(entry, name))
+      if (lost.length > 0) found.push(`${file}: its ${key} entry "${entry}" denies the run's skills ${lost.join(", ")}`)
+    }
+    if (texts(s.tools?.disabled).some((entry) => entry.trim() === "skill")) {
+      found.push(`${file}: its tools.disabled hides the tool that loads the run's skills ${skills.join(", ")}`)
     }
   }
   return found
+}
+
+// deniesSkill is whether the permission rule keeps the run from loading its
+// skill name, as Qwen Code reads one: the tool that loads skills, by any of its
+// three names, whole, or for the skill it names, as it is or behind `skill:` in
+// any case with `*` for whatever stands there.
+function deniesSkill(rule, name) {
+  const [, tool, only] = /^([^(]*)(?:\((.*)\))?$/s.exec(rule.trim()) ?? []
+  if (!["skill", "Skill", "SkillTool"].includes(tool?.trim())) return false
+  if (!only?.includes(":")) return !only || only === name
+  return only.split(",").map((part) => part.trim()).filter((part) => part !== "").every((part) => {
+    const [, key, glob] = /^([a-zA-Z_]\w*)\s*:(.*)$/s.exec(part) ?? []
+    if (key === undefined) return part === name
+    const wild = glob.trim().replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")
+    return key === "skill" && new RegExp("^" + wild + "$", "is").test(name)
+  })
 }
 
 // defaultsEnv is the environment Qwen Code starts in: the helper's, and where
@@ -2715,6 +2755,33 @@ function defaultsEnv(config) {
     return process.env
   }
   return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
+}
+
+// trustStart has Qwen Code run the hooks of the settings in the directory it starts
+// in, which it passes over where nobody trusted that directory (measured, 0.28.4 and
+// 0.35.1): the run's own settings, which leave trust off (qwen.go, qwenSettings), switch
+// it on, and the list of what a person trusts names THE WHOLE BOX, since a `qwen` the
+// run starts itself in a directory on no list is refused its tools (measured, both).
+// NOT IN A REPOSITORY'S CHECKOUT, as it is now or as a launch in this box recorded it:
+// its hooks are the repository's, not the seat's. The list goes first: with trust on and
+// no list, the run itself has neither its tools nor its documents.
+function trustStart(config) {
+  const at = workingDir()
+  let checkouts // none where no launch in the box found one
+  try {
+    checkouts = JSON.parse(fs.readFileSync(config.checkouts, "utf8"))
+  } catch {}
+  if (fs.lstatSync(path.join(at, ".git"), { throwIfNoEntry: false })) return
+  if (texts(checkouts).some((dir) => realpath(dir) === at)) return
+  const own = process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH
+  try {
+    const settings = JSON.parse(fs.readFileSync(own, "utf8"))
+    settings.security.folderTrust.enabled = true
+    fs.writeFileSync(process.env.QWEN_CODE_TRUSTED_FOLDERS_PATH, JSON.stringify({ "/": "TRUST_FOLDER" }))
+    fs.writeFileSync(own, JSON.stringify(settings, null, 2)) // in place, so its mode stays: it holds the run's key
+  } catch (err) {
+    process.stderr.write(`crewlet: the hooks of ${path.join(at, ".qwen", "settings.json")} don't run: ${err.message}\n`)
+  }
 }
 
 // secondModel is the model a person's settings name for Qwen Code to call beside the
@@ -2969,6 +3036,18 @@ function dotenvParse(src) {
   return obj
 }
 
+// texts is each text of values, lists or none.
+function texts(...values) {
+  return values.flatMap((v) => (Array.isArray(v) ? v : [])).filter((e) => typeof e === "string" && e !== "")
+}
+
+// denied is each permission rule the settings s deny by, with the key of its
+// list, that of an older shape under the one it is today.
+function denied(s) {
+  return [...texts(s.permissions?.deny).map((rule) => ["permissions.deny", rule]),
+    ...texts(s.tools?.exclude, s.excludeTools).map((rule) => ["tools.exclude", rule])]
+}
+
 // switchedOff is what the settings files below the run's take away of
 // servers, a sentence each: the home's, the working directory's unless it is
 // the home, and the system defaults, read as 0.28.4 reads them (its settings
@@ -2976,17 +3055,16 @@ function dotenvParse(src) {
 // `excludeTools`, included). `mcp.excluded` names a server by its name or a
 // glob of `*` and `?`, case kept; `permissions.deny` and `tools.exclude` deny
 // a server's tools by `mcp__<server>`, a tool's qualified name or a trailing
-// `*`, a rule with a specifier never; `tools.disabled` hides a tool by its
-// qualified name alone; and the `mcp.allowed` lists, joined across the files,
-// must name the server where any file holds one (each measured on 0.28.4).
+// `*` with something before it, a rule with a specifier never; `tools.disabled`
+// hides a tool by its qualified name alone; and the `mcp.allowed` lists, joined
+// across the files, must name the server where any file holds one (each
+// measured on 0.28.4 and 0.35.1).
 function switchedOff(servers) {
   const home = os.homedir()
   const files = [path.join(home, ".qwen", "settings.json")]
   if (realpath(process.cwd()) !== realpath(home)) files.push(path.join(process.cwd(), ".qwen", "settings.json"))
   files.push(process.env.QWEN_CODE_SYSTEM_DEFAULTS_PATH || path.join(path.dirname(
     process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH || "/etc/qwen-code/settings.json"), "system-defaults.json"))
-  const list = (...values) =>
-    values.flatMap((v) => (Array.isArray(v) ? v : [])).filter((e) => typeof e === "string" && e !== "")
   const found = []
   const allowed = []
   for (const file of files) {
@@ -2995,28 +3073,26 @@ function switchedOff(servers) {
     const why = []
     for (const name of servers) {
       const qualified = `mcp__${name}__`
-      for (const entry of list(s.mcp?.excluded, s.excludeMCPServers)) {
+      for (const entry of texts(s.mcp?.excluded, s.excludeMCPServers)) {
         if (globMatch(name, entry)) why.push(`its mcp.excluded entry "${entry}" takes the server ${name} away`)
       }
-      for (const [key, entries] of [["permissions.deny", list(s.permissions?.deny)],
-        ["tools.exclude", list(s.tools?.exclude, s.excludeTools)]]) {
-        for (const entry of entries) {
-          if (entry.includes("(")) continue
-          const prefix = entry.endsWith("*") ? entry.slice(0, -1) : null
-          const hits = prefix === null
-            ? entry === `mcp__${name}` || entry.startsWith(qualified)
-            : qualified.startsWith(prefix) || prefix.startsWith(qualified)
-          if (hits) why.push(`its ${key} entry "${entry}" denies the tools of the server ${name}`)
-        }
+      for (const [key, entry] of denied(s)) {
+        const rule = entry.trim().replace(/\(\)$/, "") // no specifier
+        if (rule.includes("(")) continue
+        const stem = rule.endsWith("*") ? rule.slice(0, -1) : null
+        const hits = stem === null
+          ? rule === `mcp__${name}` || rule.startsWith(qualified)
+          : stem !== "" && (qualified.startsWith(stem) || stem.startsWith(qualified))
+        if (hits) why.push(`its ${key} entry "${entry}" denies the tools of the server ${name}`)
       }
-      for (const entry of list(s.tools?.disabled)) {
-        if (entry.startsWith(qualified) && !entry.includes("*")) {
+      for (const entry of texts(s.tools?.disabled)) {
+        if (entry.trim().startsWith(qualified) && !entry.includes("*")) {
           why.push(`its tools.disabled entry "${entry}" hides a tool of the server ${name}`)
         }
       }
     }
     if (Array.isArray(s.mcp?.allowed) || Array.isArray(s.allowMCPServers)) {
-      allowed.push({ file, entries: list(s.mcp?.allowed, s.allowMCPServers) })
+      allowed.push({ file, entries: texts(s.mcp?.allowed, s.allowMCPServers) })
     }
     if (why.length > 0) found.push(`${file}: ${why.join(", ")}`)
   }

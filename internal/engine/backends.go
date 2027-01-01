@@ -306,6 +306,9 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorde
 	if err != nil {
 		return nil, err
 	}
+	if err = restoredIsRun(b); err != nil {
+		return nil, out.abandon(ctx, err)
+	}
 
 	// The node's own observability, registered once both halves exist and
 	// BEFORE anything can publish: a listener attached later races the first
@@ -914,7 +917,7 @@ func brokerLimit(ctx context.Context, b *config.Bootstrap) int64 {
 	if backups+kept == 0 {
 		return 0
 	}
-	stored, err := machine.TreeBytes(dir) // And with it what is kept of whole copies.
+	stored, err := jetstream.StoreBytes(dir) // And with it what is kept of whole copies.
 	if err == nil {
 		var free int64
 		if free, err = machine.FreeBytes(dir); err == nil {

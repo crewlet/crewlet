@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -194,6 +195,7 @@ func lineageAt(t *testing.T, at time.Time) uuid.UUID {
 }
 
 type fakeDirectory struct {
+	mu       sync.Mutex // of what follows, since two requests may be resolved at once
 	identity session.Identity
 	err      error
 
@@ -211,6 +213,8 @@ type fakeDirectory struct {
 // position, and never otherwise: a node that does not catch up answers as a
 // wait that ran out.
 func (d *fakeDirectory) AwaitApplied(_ context.Context, position uint64) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.waitedFor = append(d.waitedFor, position)
 	if d.caughtUp == nil || d.caughtUp.Applied < position {
 		return context.DeadlineExceeded
@@ -222,6 +226,8 @@ func (d *fakeDirectory) AwaitApplied(_ context.Context, position uint64) error {
 func (d *fakeDirectory) Resolve(ctx context.Context, _, _ string) (
 	session.Identity, error) {
 
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	_, open := iam.OpenConnection(ctx)
 	d.shares = append(d.shares, open)
 	if err := cmp.Or(d.err, ctx.Err()); err != nil {

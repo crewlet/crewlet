@@ -383,18 +383,8 @@ func (f *FleetStore) watchRunKey(ctx context.Context, turnID, key, what string,
 			return
 		}
 		for {
-			select {
-			case <-ctx.Done():
+			if kve, ok := on.next(ctx); !ok || !send(sandboxRunState(turnID, kve)) {
 				return
-			case kve, ok := <-on.w.Updates():
-				if !ok {
-					// Closing means "stopped hearing": the consumer watches
-					// again, never reading it as a delete.
-					return
-				}
-				if on.news(kve) && !send(sandboxRunState(turnID, kve)) {
-					return
-				}
 			}
 		}
 	}()

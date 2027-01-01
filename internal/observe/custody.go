@@ -310,9 +310,7 @@ func (c *Custody) next() *cutBatch {
 // send publishes one batch and, once the broker has it, lets it go and reports
 // what was dropped since the last report.
 //
-// THE SUBSCRIPTION FIRST: the custody stream keeps a message only while a
-// group that has not taken it exists, so a batch published before the group
-// does is kept by nobody. The group is the data nodes', and created here too
+// THE SUBSCRIPTION FIRST, once: the group is the data nodes', and created here too
 // because this node cannot know whether any of them has attached yet.
 func (c *Custody) send(ctx context.Context, batch *cutBatch) error {
 	c.mu.Lock()

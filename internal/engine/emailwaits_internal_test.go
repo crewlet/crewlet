@@ -1069,7 +1069,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 	dial, talks := receiver(t)
 	b := newSharedBook()
 	r.e.email.world = &emailWorld{names: oneServer{}}
-	way, _ := r.e.emailRoad().(emailWayOut)
+	way := r.e.emailRoad()
 	road, real := way.straight.(*mailout.Road)
 	if !real || road.Carrier != mailout.Carrier(r.e.emailProcesses()) || road.Dial != nil {
 		t.Fatalf("a node's emails leave by %+v, want its own mail server's processes and port 25", road)
@@ -1099,6 +1099,9 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 		}
 		if want == email.StateWaiting {
 			continue
+		}
+		if m[0].Encryption != email.EncryptionNone {
+			t.Errorf("the other server offers no encryption, and the email says that it left with %q", m[0].Encryption)
 		}
 		head, text, _ := strings.Cut(<-talks, "DATA\r\n")
 		text, _, _ = strings.Cut(text, "\r\n.\r\n")

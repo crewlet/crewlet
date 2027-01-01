@@ -56,16 +56,21 @@ func (k FileKind) Valid() bool { return slices.Contains(FileKinds, k) }
 const SkillFile = "SKILL.md"
 
 // SkillsFolder is the name of the folder every harness keeps its skills in, each a
-// directory of it.
-const SkillsFolder = "skills"
+// directory of it, and archivedSkills that of the one Qwen Code moves a skill to that
+// no run used for long.
+const (
+	SkillsFolder   = "skills"
+	archivedSkills = "archived-skills"
+)
 
 // IsSkillFile reports whether a file at p makes its directory a skill. A SKILL.md
-// straight in the outermost [SkillsFolder] does not: no skill is the folder all of
+// straight in the outermost folder of skills does not: no skill is the folder all of
 // them stand in, or deleting that one would delete every skill the seat has.
 func IsSkillFile(p string) bool {
+	ofSkills := func(name string) bool { return name == SkillsFolder || name == archivedSkills }
 	dir := path.Dir(p)
 	return path.Base(p) == SkillFile &&
-		(path.Base(dir) != SkillsFolder || strings.Contains("/"+path.Dir(dir)+"/", "/"+SkillsFolder+"/"))
+		(!ofSkills(path.Base(dir)) || slices.ContainsFunc(strings.Split(path.Dir(dir), "/"), ofSkills))
 }
 
 // SkillDir is the skill directory a skill file at p belongs to: the nearest

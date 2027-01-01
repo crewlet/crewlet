@@ -2,8 +2,6 @@
 
 How to give your agents an email address each, in the order you do it. [Agents' Email](../concepts/email.md) says how all of it works, and why.
 
-**This version of Crewlet can't run email yet**, so [step 7](#7-turn-it-on) is refused. You can take every step before it.
-
 ## What you need
 
 | | |
@@ -14,7 +12,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 | Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
 | DNS servers | those that the server is set up with answer Crewlet, which [asks them itself](../concepts/email.md#the-dns-entries) at port 53 |
-| Two models | one that reads every email, and one that has to agree before an email is refused, best from two makers |
+| Two models | one that reads every email, and one that has to agree before an email is refused, best from two makers. Claude Code or Pi has to run them, since only those two [leave a model no tool](../concepts/llm-backends.md#turning-the-web-off) |
 | Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`) |
 
 ## In the dashboard or on the command line
@@ -56,7 +54,7 @@ email:
 - `contact` is where somebody turns when their email went wrong, so it can't be an agent's address.
 - `footer` stands below every email: your company's details and a link to your privacy notice. That notice should say that an AI reads and answers, and [who else sees the emails](#what-the-makers-of-the-models-see).
 - `postmaster` is the agent who reads what is written to `postmaster@` and `abuse@`.
-- `checks` names the two models, each an entry of `providers.llm` or a `fleet:`. The first reads every email. The second has to agree before one is refused.
+- `checks` names the two models, each an entry of `providers.llm` whose `harness` is `claude-code` or `pi`, or a `fleet:` of such entries. The first reads every email. The second has to agree before one is refused.
 - `never_send` is what no email to somebody outside may say, in your own words.
 
 [The reference](../getting-started/configuration.md#agents-email) has the bounds of each. Leave `enabled` out for now, and write the file into the settings with `crewlet config import company.yaml`.
@@ -117,6 +115,8 @@ In a turn that an email starts, the agent has [every tool it always has](../conc
 - **Needs approval** for what must never happen because a stranger wrote, such as paying, deleting or publishing.
 
 **Whoever writes can also ask the agent to open a web address**, which no level holds back, since the agent has a shell. The shell's request leaves from the agent's container, and no check of emails sees it. What a container reaches is yours to say, and Crewlet itself shuts nothing there: `providers.sandbox.local.network` names the network it joins, and your server's firewall says [where that leads](../concepts/code-sandbox.md#security-model). On Kubernetes a network policy does. Shut first your cloud's metadata address (`169.254.169.254` at most clouds) and your company's own network, but for what the agents need there, such as the engine itself.
+
+**A schedule that says to write to whomever the open items name does so for a stranger's address too**, where one stands on an item. Say in it [which items count](../concepts/email.md#whose-words-came-with-the-work).
 
 ## 7. Turn it on
 

@@ -1,39 +1,35 @@
 package email
 
 import (
-	"maps"
 	"net/netip"
 	"testing"
 )
 
-// A NETWORK IS WHAT ONE OWNER HAS: whoever has one address of a block has the others too, so
-// they count as one. Of IPv6 that is the 2^64 addresses that each customer of a hoster gets, and
-// beside that the /48 that a customer with a line of his own has.
-func TestANetworkIsWhatOneOwnerHas(t *testing.T) {
+// A NETWORK IS WHAT ONE OWNER CAN HAVE: whoever has one address of a block can have the others too. Of IPv6
+// that is the 2^64 addresses that each customer of a hoster gets, beside that the /48 of a customer with a
+// line of his own, and the /32 of a hoster. An address by itself is a network with nobody else in it.
+func TestANetworkIsWhatOneOwnerCanHave(t *testing.T) {
 	of := func(address string) Network { return NetworkOf(netip.MustParseAddr(address)) }
-	for _, same := range [][2]string{
-		{"93.184.215.14", "93.184.215.255"},
-		{"93.184.215.14", "::ffff:93.184.215.14"}, // as a listener for both kinds names it
-		{"2606:4700::1", "2606:4700::ffff:ffff:ffff:ffff"},
-	} {
-		if of(same[0]) != of(same[1]) {
-			t.Errorf("%s and %s are two networks", same[0], same[1])
+	is := func(blocks ...string) (n Network) {
+		for i, block := range blocks {
+			if block != "" {
+				n[i] = netip.MustParsePrefix(block)
+			}
 		}
+		return n
 	}
-	for _, other := range [][2]string{{"93.184.215.14", "93.184.214.14"}, {"2606:4700::1", "2606:4700:0:1::1"}} {
-		if of(other[0]).Near == of(other[1]).Near {
-			t.Errorf("%s and %s are one network", other[0], other[1])
-		}
-	}
-	if of("2606:4700::1").Wide != of("2606:4700:0:ffff::1").Wide || of("2606:4700::1").Wide == of("2606:4700:1::1").Wide {
-		t.Error("what one customer may have of IPv6 is not a /48")
-	}
-	for address, want := range map[string]map[netip.Prefix]int{
-		"93.184.215.14": {netip.MustParsePrefix("93.184.215.0/24"): 1},
-		"2606:4700::1":  {netip.MustParsePrefix("2606:4700::/64"): 1, netip.MustParsePrefix("2606:4700::/48"): 2},
+	for address, want := range map[string]struct{ in, alone Network }{
+		"93.184.215.14":        {is("93.184.215.14/32", "93.184.215.0/24"), is("", "93.184.215.14/32")},
+		"::ffff:93.184.215.14": {is("93.184.215.14/32", "93.184.215.0/24"), is("", "93.184.215.14/32")}, // as a listener for both kinds names it
+		"2606:4700:1:2::3": {is("2606:4700:1:2::3/128", "2606:4700:1:2::/64", "2606:4700:1::/48", "2606:4700::/32"),
+			is("", "2606:4700:1:2::3/128")},
 	} {
-		if got := of(address).Parts(); !maps.Equal(got, want) {
-			t.Errorf("%s counts in %v, want %v", address, got, want)
+		got := of(address)
+		if got != want.in || got.Alone() != want.alone {
+			t.Errorf("%s is in %v, and by itself %v; want %v and %v", address, got, got.Alone(), want.in, want.alone)
+		}
+		if again := got.Alone().Alone(); again != want.alone {
+			t.Errorf("%s by itself is another network once it is one: %v", address, again)
 		}
 	}
 }

@@ -281,7 +281,7 @@ func (p *pdfPage) ground(run *pdfRun) SignKind {
 			}
 		}
 	}
-	if contrast(run.color.over(below), below) < noContrast {
+	if !run.color.isSeenOn(below) {
 		return SignSameColor
 	}
 	return ""

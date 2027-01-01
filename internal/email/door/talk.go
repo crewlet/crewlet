@@ -1,6 +1,7 @@
 package door
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -147,7 +148,7 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 	t.client, t.network, t.hidden = client.Unmap(), email.NetworkOf(client), !httpx.Public(client)
 	// The pace is for strangers. Whoever comes from inside brings nothing anyway, and is mostly a
 	// load balancer that looks every few seconds whether this server is well.
-	if !t.hidden && d.pace.Take(t.network.Wide.String(), t.network.Near.String(), 1) != nil {
+	if !t.hidden && !d.mayConnect(t.network) {
 		return verdict{Outcome: NetworkBusy}
 	}
 	var full bool
@@ -160,6 +161,16 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 		return verdict{Outcome: Busy}
 	}
 	return verdict{Outcome: NetworkBusy}
+}
+
+// mayConnect is whether one from n may once more, after all that have lately. HIS ADDRESS IS ASKED FIRST: once
+// that has had what it may, what his network may stays for the others in it.
+func (d *Door) mayConnect(n email.Network) bool {
+	n = d.connections.countsAs(n)
+	if host := n[email.Host]; host.IsValid() && d.hosts.Take(host.String(), "", 1) != nil {
+		return false
+	}
+	return d.pace.Take(cmp.Or(n[email.Wide], n[email.Near]).String(), n[email.Near].String(), 1) == nil
 }
 
 // Mail is asked at MAIL FROM, which begins a message. THE FIRST ONE SAYS THAT A MAIL SERVER HAS COME,

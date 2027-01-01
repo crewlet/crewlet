@@ -495,29 +495,23 @@ func (s QuietSays) Valid() bool {
 // ahead of it, beyond the lookup ceiling ([jsprovision.Timing.Trailing]):
 // it crosses the same link and a message arrives whole only once its last byte
 // is in, so a smaller allowance failed a read whose message was on its way.
-func (p *Pulls) Quiet(ctx context.Context, arrival time.Duration) (QuietSays, *jetstream.ConsumerInfo, error) {
+func (p *Pulls) Quiet(ctx context.Context, arrival time.Duration) (QuietSays, error) {
 	info, err := jsprovision.ReadWith(ctx, p.timing.Trailing(arrival),
 		func(ctx context.Context) (*jetstream.ConsumerInfo, error) { return p.cons.Info(ctx) }, nil)
 	switch {
 	case err != nil:
-		return "", nil, err
+		return "", err
 	case info.Delivered.Consumer > p.arrived:
-		return StillCrossing, info, nil
+		return StillCrossing, nil
 	case info.Delivered.Consumer < p.arrived:
-		return "", nil, fmt.Errorf("the consumer counts %d deliveries, and its reader took %d",
+		return "", fmt.Errorf("the consumer counts %d deliveries, and its reader took %d",
 			info.Delivered.Consumer, p.arrived)
 	case info.NumPending == 0:
-		return Drained, info, nil
+		return Drained, nil
 	case info.NumWaiting > 0:
-		return StillCrossing, info, nil
+		return StillCrossing, nil
 	}
-	return Unpulled, info, nil
-}
-
-// Owed is how many deliveries the consumer info describes still owes its
-// reader: what it holds, and what it delivered that has not arrived.
-func (p *Pulls) Owed(info *jetstream.ConsumerInfo) uint64 {
-	return info.NumPending + (info.Delivered.Consumer - p.arrived)
+	return Unpulled, nil
 }
 
 // FirstPullRemakes is how many times a reader makes its consumer again after

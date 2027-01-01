@@ -1215,7 +1215,8 @@ const formed = "run lost, at /mcp/crewlet_rt1.lost\n"
 // run still holds: that one's own stands there. Where it can't be taken out, that is said.
 //
 // Mutations, each red: copy the file for the hold as it stands; give the file back and look no more; look though
-// another run holds it; say nothing where the box has no helper.
+// another run holds it; say nothing where the box has no helper; write over the file with no look at what stands there;
+// take a half for a save; say it is taken out before it is.
 func TestWhatARunLeftUnrecordedGoesAsAnotherStartsOrEnds(t *testing.T) {
 	t.Parallel()
 	const took, stays = " held what a run that is over had written there", " still holds what looks like a run's, and it stays there: it could not be taken out"
@@ -1253,6 +1254,75 @@ func TestWhatARunLeftUnrecordedGoesAsAnotherStartsOrEnds(t *testing.T) {
 			}
 		})
 	})
+	for name, always := range map[string]bool{"saved as it is taken out": false, "saved each time it is": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newLinkedRuns(t, argv, [3]string{"one", "two"})
+				h.starts(0)
+				putAt(t, h.end, readAt(h.end)+formed+"mine\n")
+				helper, armed := h.root+"/helper", h.root+"/armed"
+				h.do(os.Rename(helper, helper+".real"))
+				putAt(t, armed, "")
+				disarm := map[bool]string{false: "rm -f " + armed + "; "}[always]
+				writeHostProgram(t, helper, []byte("#!/bin/sh\n"+helper+".real \"$@\"; is=$?\ncase \"$*\" in *\"-say "+h.end+" \"*) if [ -e "+armed+
+					" ]; then "+disarm+"echo late >> "+h.end+"; fi;; esac\nexit $is\n"), 0o700)
+				want, says := "own\nmine\nlate\n", h.end+took
+				if always {
+					want, says = "own\n"+formed+"mine\n"+strings.Repeat("late\n", 5), h.end+" still holds what looks like a run's, and it stays there: it kept changing\n"
+				}
+				said := h.must(h.run(0).putBack())
+				if got := readAt(h.end); got != want || !strings.Contains(said, says) || always == strings.Contains(said, h.end+took) {
+					t.Errorf("the file reads %q, want %q and that said; said %q", got, want, said)
+				}
+				if _, records := h.beside(); len(records) != 0 {
+					t.Errorf("still there: %q", records)
+				}
+			})
+		})
+	}
+	for name, stopped := range map[string]string{
+		"stopped once it is cut": ": > AT; kill -9 $$", "stopped within the text": "printf 'own\\nmi' > AT; kill -9 $$", "stopped, answering what nobody knows": ": > AT; exit 99",
+		"saved from the half":         "printf 'own\\nmi' > AT; { cat AT; echo later; } > AT.mine; mv -f AT.mine AT; exit 17",
+		"saved whole right behind it": "printf 'own\\nmine\\nlater\\n' > AT.mine; mv -f AT.mine AT; exit 17",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newLinkedRuns(t, argv, [3]string{"one", "two"})
+				h.starts(0)
+				putAt(t, h.end, readAt(h.end)+formed+"mine\n")
+				// The first write is the put-back's own, the second takes out what no record names.
+				h.savesWithin("never", ":", false)
+				helper, met := h.root+"/helper", h.root+"/met"
+				h.do(os.Rename(helper, helper+".whole"))
+				writeHostProgram(t, helper, []byte("#!/bin/sh\ncase $2 in settings-put) echo >> "+met+"; if [ \"$(wc -l < "+met+")\" -eq 2 ]; then "+
+					strings.ReplaceAll(stopped, "AT", h.end)+"; fi;; esac\nexec "+helper+".whole \"$@\"\n"), 0o700)
+				code, said := h.runs(h.run(0).putBack())
+				if code == 0 || strings.Count(readAt(met), "\n") != 2 {
+					t.Errorf("with the second of %d writes stopped it exited %d saying %q, want it failed", strings.Count(readAt(met), "\n"), code, said)
+				}
+				again := h.must(h.run(0).putBack())
+				if got := readAt(h.end); got != "own\nmine\n" {
+					t.Errorf("the file reads %q past the next end, want the person's whole; the first said %q, that one %q", got, said, again)
+				}
+				files, records := h.beside()
+				if len(records) != 0 {
+					t.Errorf("still there: %q", records)
+				}
+				delete(files, h.end)
+				kept := ""
+				for at, text := range files {
+					if kept += text; !strings.Contains(said+again, at) {
+						t.Errorf("%s is kept unsaid; said %q, then %q", at, said, again)
+					}
+				}
+				if saved := strings.HasPrefix(name, "saved "); saved != strings.Contains(kept, "later\n") {
+					t.Errorf("beside the file is %q, a save among it: %t", files, saved)
+				}
+			})
+		})
+	}
 	t.Run("with no helper", func(t *testing.T) {
 		t.Parallel()
 		underEveryShell(t, func(t *testing.T, argv []string) {

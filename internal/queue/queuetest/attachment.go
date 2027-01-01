@@ -20,13 +20,11 @@ func (s *suite) runAttachment(t *testing.T) {
 	t.Run("detach_stops_delivery_for_group", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
-		mine, other := newJournal(), newJournal()
+		mine := newJournal()
 		subscribe(ctx, t, q, "topic.a", "grp", recordingHandler(mine))
-		subscribe(ctx, t, q, "topic.a", "other-grp", recordingHandler(other))
 
 		publish(ctx, t, q, "topic.a", newEvent("e1"))
 		mine.awaitLabels(t, "the first delivery", "e1")
-		other.awaitLabels(t, "the other group's copy", "e1")
 
 		detached, err := q.Detach(ctx, "topic.a", "grp")
 		if err != nil || !detached {
@@ -34,7 +32,6 @@ func (s *suite) runAttachment(t *testing.T) {
 		}
 
 		publish(ctx, t, q, "topic.a", newEvent("e2"))
-		other.awaitLabels(t, "an untouched group to keep receiving", "e1", "e2")
 		mine.staysAt(ctx, t, 1, "a detached pair kept receiving")
 
 		backlog := s.backlog(ctx, t)
@@ -58,6 +55,28 @@ func (s *suite) runAttachment(t *testing.T) {
 		if detached, err = q.Detach(ctx, "nope", "grp"); err != nil || detached {
 			t.Fatalf("Detach of an unknown pair = (%v, %v), want (false, nil)", detached, err)
 		}
+	})
+
+	t.Run("detach_leaves_a_topics_other_group_receiving", func(t *testing.T) {
+		t.Parallel()
+		// A LOG'S TOPIC: a mailbox has one group.
+		const topic = "crewlet.events.detached"
+		q := s.start(ctx, t)
+		mine, other := newJournal(), newJournal()
+		subscribe(ctx, t, q, topic, "grp", recordingHandler(mine))
+		subscribe(ctx, t, q, topic, "other-grp", recordingHandler(other))
+
+		publish(ctx, t, q, topic, newEvent("e1"))
+		mine.awaitLabels(t, "the first delivery", "e1")
+		other.awaitLabels(t, "the other group's copy", "e1")
+
+		if detached, err := q.Detach(ctx, topic, "grp"); err != nil || !detached {
+			t.Fatalf("Detach = (%v, %v), want (true, nil)", detached, err)
+		}
+
+		publish(ctx, t, q, topic, newEvent("e2"))
+		other.awaitLabels(t, "an untouched group to keep receiving", "e1", "e2")
+		mine.staysAt(ctx, t, 1, "a detached pair kept receiving")
 	})
 
 	t.Run("a_detach_inside_a_handler_stops_the_next_delivery", func(t *testing.T) {

@@ -27,7 +27,7 @@ import (
 // Mutations: send the first chunk once; send every chunk again.
 func TestTheFirstChunkWaitsForWhoeverTakesIt(t *testing.T) {
 	t.Parallel()
-	snapshot := bytes.Repeat([]byte("snapshot"), 40<<10) // three chunks
+	snapshot := snapshotOf(t, 320<<10, nil) // three chunks
 	sum := sha256.Sum256(snapshot)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "log.snapshot"), snapshot, 0o600); err != nil {
@@ -81,7 +81,7 @@ func TestTheFirstChunkWaitsForWhoeverTakesIt(t *testing.T) {
 			if err := takes.Flush(); err != nil {
 				t.Fatal(err)
 			}
-			err := backup.Unverified(dir, manifest).RestoreStreams(t.Context(), asks, jsapi.Embedded(), nil)
+			_, err := backup.Unverified(dir, manifest).RestoreStreams(t.Context(), asks, jsapi.Embedded(), 1, backup.Onto{Servers: 1}, nil)
 			listens.Wait()
 			switch {
 			case c.restored && (err != nil || !bytes.Equal(got, snapshot)):

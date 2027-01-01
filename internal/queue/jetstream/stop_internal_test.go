@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // stopWaitingFor stops q beside the case: waiting is closed as the stop begins to
@@ -184,7 +185,7 @@ func TestAPullAStopEndedHandsBackWhatWasOnItsWay(t *testing.T) {
 	link, own := linktest.Lagging(t, srv.HostPort()), linktest.Client("crewlet")
 	q := newQueueWith(t, Config{URL: "nats://" + link.Addr(), Token: externaltest.Token})
 	next := newQueueWith(t, Config{URL: srv.URL(), Token: externaltest.Token})
-	topic, group, behind := "ended.pull", "grp", "behind"
+	topic, group, behind := topics.Event("ended_pull"), "grp", "behind" // A log's topic, for its two groups.
 	for _, g := range []string{group, behind} {
 		if _, err := next.EnsureSubscription(ctx, topic, g); err != nil {
 			t.Fatalf("EnsureSubscription: %v", err)

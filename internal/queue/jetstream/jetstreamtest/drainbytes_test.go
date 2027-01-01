@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // ON A REPLICATED MAILBOX TOO, what does not fit a drain keeps its place, on its first
@@ -24,7 +25,7 @@ func TestAFleetsMailKeepsItsOrderPastADrainsBytes(t *testing.T) {
 	t.Parallel()
 	c := StartCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
-	const topic, group = "crewlet.agent.bob.inbox", "agent-bob"
+	const topic, group = topics.CustodyRecords, "keepers" // The mailbox whose letters may be this large.
 	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
 		t.Fatalf("EnsureSubscription: %v", err)
 	}
@@ -45,7 +46,7 @@ func TestAFleetsMailKeepsItsOrderPastADrainsBytes(t *testing.T) {
 		t.Fatalf("conn: %v", err)
 	}
 	t.Cleanup(nc.Close)
-	held := awaitMailbox(t, nc, func(i *jetstream.ConsumerInfo) bool { return i.NumPending == 6 })
+	held := awaitMailbox(t, nc, topic, func(i *jetstream.ConsumerInfo) bool { return i.NumPending == 6 })
 	api, err := jetstream.New(nc)
 	if err != nil {
 		t.Fatalf("jetstream: %v", err)

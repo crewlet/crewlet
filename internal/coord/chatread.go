@@ -143,11 +143,12 @@ type ChatReadState struct {
 	// written at; zero for a person with no record.
 	//
 	// It orders two states of one person: answers and live pushes travel
-	// separately, so a screen can get an older state after a newer one and
-	// must keep the newer, and UpdatedAt is each node's own instant, not the
-	// store's order. Strictly increasing for the life of the store, so a
-	// record forgotten and written again moves past every state the old one
-	// reported. Never stored: a record cannot know the revision it will be
+	// separately, so a screen must keep the newer, and UpdatedAt is each
+	// node's own instant. A record forgotten and written again moves past
+	// every state the old one reported. ONLY WHILE THE STORE RUNS ON: put
+	// back from an older copy it goes on below, so a watch's first answer
+	// ([ChatReadUpdate.Current]) replaces what is held, whatever the
+	// revisions. Never stored: a record cannot know the revision it will be
 	// written at, so a backend stamps it on every state it answers.
 	Revision uint64 `json:"revision,omitempty"`
 
@@ -159,7 +160,8 @@ type ChatReadState struct {
 }
 
 // PersonChatRead is one person's read state NAMED BY ITS SEAT, as a client is
-// sent it: the live channel's `chat_cursor_moved` push and the rail's `read`.
+// sent it: as the rail's `read` and in the live channel's `chat_cursor_moved`
+// push, which also says where it replaces whatever is held.
 //
 // The name makes the revision usable: [ChatReadState.Revision] orders states
 // of ONE record (on the coordination KV it is the bucket's sequence, shared by
@@ -284,8 +286,8 @@ type ChatReads interface {
 	// and pushes a changed record to that seat's sockets on it, so a push
 	// comes from the durable record, never on a peer's word. The channel
 	// closes when ctx ends or the watch fails, and a CLOSED CHANNEL IS NOT A
-	// FORGET: watch again, and every record is redelivered at its revision
-	// before the next marker.
+	// FORGET: watch again, and every record the store holds then is delivered
+	// before the next marker, to replace what the last watch said.
 	WatchChatReads(ctx context.Context) (<-chan ChatReadUpdate, error)
 }
 

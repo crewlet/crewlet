@@ -2,6 +2,7 @@ package kv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -178,14 +179,14 @@ func TestALeaseReplacedWhileTheViewWalksTowardItIsInTheGate(t *testing.T) {
 		answered <- floorAnswer{floor, found, err}
 	}()
 	<-reads
-	target, _, err := s.streamPoint(ctx, s.leases)
+	end, err := s.streamEnd(ctx, s.leases)
 	if err != nil {
 		t.Fatalf("read the bucket's last write: %v", err)
 	}
 	if ok, err := s.Renew(ctx, older.Resource, older.Owner, older.Epoch, coordtest.LongTTL); err != nil || !ok {
 		t.Fatalf("renew the older build's lease: (%v, %v)", ok, err)
 	}
-	walk.upTo = target
+	walk.upTo = end.last
 	close(walk.begin)
 
 	var got floorAnswer
@@ -284,12 +285,13 @@ func TestTheViewStopsWhenIdleAndStartsAgainWhenAsked(t *testing.T) {
 		t.Fatal("a gated claim judged no view")
 	}
 
-	s.gate.stopIfIdle()
-	select {
-	case <-started.exited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("an idle view's watch did not stop")
+	over := func(run *gateRun) bool {
+		s.gate.mu.Lock()
+		defer s.gate.mu.Unlock()
+		return run.failed != nil
 	}
+	s.gate.stopIfIdle()
+	pollUntil(t, "an idle view's watch to stop", func() bool { return over(started) })
 	s.gate.mu.Lock()
 	stopped := s.gate.run == nil
 	s.gate.mu.Unlock()
@@ -312,12 +314,13 @@ func TestTheViewStopsWhenIdleAndStartsAgainWhenAsked(t *testing.T) {
 		t.Fatal("a gate judged after the view stopped did not start a new one")
 	}
 
-	// AND CLOSE WAITS FOR IT.
+	// AND CLOSE WAITS FOR IT, after which none begins any more.
 	s.Close()
-	select {
-	case <-restarted.exited:
-	default:
+	if !over(restarted) {
 		t.Fatal("Close returned with the view's watch still running")
+	}
+	if _, _, err := s.FleetProtocolFloor(t.Context()); !errors.Is(err, coord.ErrUnavailable) || s.gate.run != nil {
+		t.Errorf("a gate of a closed store = %v, with a view begun = %v; want that it can't be told, and none", err, s.gate.run != nil)
 	}
 }
 

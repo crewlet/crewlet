@@ -50,7 +50,7 @@ func copiedApart(t *testing.T, dir, from string, take func(stream string) bool) 
 // A RESTORE ASKS WHAT WAS OPEN AS THE BACKUP BEGAN, AND NOTHING ELSE. The register is copied after the logs, so on a
 // fleet that writes, its copy names records that the copied logs don't hold: this node would be told that its
 // database had been replaced, and by a peer's row that the log had lost records, which stops its writes. A register
-// from before a trim asks nothing either.
+// from before a trim asks nothing either. ON AN EXTERNAL BROKER, where the peers' rows stay ([restoredNodes]).
 //
 // Mutations: put back no row, or this node's alone.
 func TestARestoreOfABusyFleetsBackupAsksOnlyWhatWasOpen(t *testing.T) {
@@ -120,7 +120,7 @@ func TestARestoreOfABusyFleetsBackupAsksOnlyWhatWasOpen(t *testing.T) {
 			boot := *e.boot
 			e.Stop(context.Background())
 
-			target := restoreTarget(t, boot)
+			target := externalTarget(t, boot)
 			if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 				t.Fatal(err)
 			}

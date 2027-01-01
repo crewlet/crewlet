@@ -40,6 +40,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -195,6 +196,20 @@ func Middle(text string, budget int, where string) string {
 	}
 	note += ")"
 	return head + sep(head) + note + sepAfter(text, tail) + tail
+}
+
+// MiddleBy is [Middle] held to most of what weigh says a text comes to, its note among
+// it, for a record that a byte takes more than a byte of (kept.Len): text within most as
+// it is. SEARCHED FOR, since what a byte takes there differs from one part of a text to
+// the next: a budget that fits, one byte below one that does not.
+func MiddleBy(text string, most int, where string, weigh func(string) int) string {
+	if weigh(text) <= most {
+		return text
+	}
+	past := sort.Search(min(len(text), max(most, 0))+1, func(budget int) bool {
+		return weigh(Middle(text, budget, where)) > most
+	})
+	return Middle(text, max(past-1, 0), where)
 }
 
 // keepStart is the longest start of text within n bytes ending on a line's

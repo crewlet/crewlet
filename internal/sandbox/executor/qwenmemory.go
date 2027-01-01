@@ -78,13 +78,6 @@ const (
 // (read, each bundle's scheduleDream).
 const qwenUserMeta = qwenMemoryDir + "/user-memory-meta.json"
 
-// qwenSkillsDir is where Qwen 0.28.4's and 0.30.9's skill review writes the
-// skills it makes, each `auto-skill-<name>/SKILL.md`: the project skills
-// directory of the directory it started in, the box's workspace, which it
-// lists at the project level beside the home's own (measured,
-// testdata/qwen/<release>/dream).
-const qwenSkillsDir = sandbox.WorkspaceSubdir + "/.qwen/skills"
-
 // qwenListedName is the name Qwen 0.28.4 lists a skill under: its SKILL.md
 // frontmatter's `name:`, which it requires (read, its bundle's
 // parseSkillContent), the directory's name standing in where there is none.

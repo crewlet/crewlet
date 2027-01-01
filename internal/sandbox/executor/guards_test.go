@@ -2,7 +2,9 @@ package executor_test
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -291,18 +293,17 @@ func checkSwitchOff(t *testing.T, box sandbox.Sandbox, res sandbox.Result, c swi
 	}
 }
 
-// A HOME OR A REPOSITORY CANNOT SWITCH QWEN CODE'S BRIDGE OR HOOK OFF UNSEEN.
-// Qwen Code 0.28.4 adds its server and tool lists up across its settings
-// files, and `disableAllHooks` or safe mode switch every hook off (measured),
-// so such a run is refused before it starts, naming the file, the key and the
-// entry, a home's `.env` behind the working directory's, a quoted value
-// followed by a comment and a settings value naming a variable too, each `.env`
-// read as dotenv reads it; another name, a case or specifier Qwen Code misses, an
-// `mcp.allowed` another file completes, a higher file's false or number, safe mode
-// off or a switch on a run with no hook start it.
-// Mutations, each red: drop the guard or its hook or skills check; fold a
-// case; skip the working directory; read each `mcp.allowed` alone or only the
-// first `.env`; let a lower file or a settings env win; read "false" as false.
+// A HOME OR A REPOSITORY CANNOT SWITCH QWEN CODE'S BRIDGE OR HOOK OFF UNSEEN. Qwen Code 0.28.4 adds its server and
+// tool lists up across its settings files, and `disableAllHooks` or safe mode switch every hook off (measured), so
+// such a run is refused before it starts, naming the file, the key and the entry, a home's `.env` behind the working
+// directory's, a quoted value followed by a comment and a settings value naming a variable too, each `.env` read as
+// dotenv reads it; another name, a case or specifier Qwen Code misses, an `mcp.allowed` another file completes, a
+// higher file's false or number, safe mode off or a switch on a run with no hook start it.
+//
+// Mutations, each red: drop the guard or its hook or skills check; fold a case; skip the working directory; read each
+// `mcp.allowed` alone or only the first `.env`; let a lower file or a settings env win; read "false" as false; take a
+// rule of `*` alone, or one whose bracket isn't closed, for the bridge's or a skill's; look for the hook's name in the
+// working directory's settings.
 func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const reason = "Qwen Code would start without what the run's tools or skill loads go through"
@@ -316,15 +317,41 @@ func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 			plant: map[string]string{
 				".qwen/settings.json": "// the home's own\n{\"mcp\": {\"excluded\": [\"other\", \"Crewlet\"], " +
 					"\"allowed\": [\"other\"]}, /* kept */ \"permissions\": {\"deny\": [\"mcp__other\", " +
-					"\"mcp__crewlet__x(y)\"]}, \"tools\": {\"exclude\": [\"submit_work\"], \"disabled\": " +
-					"[\"mcp__crewlet__*\"]}, \"disableAllHooks\": true, \"env\": {\"QWEN_CODE_SAFE_MODE\": \"1\"}}",
-				"workspace/.qwen/settings.json": `{"mcp": {"allowed": ["crew*"]}, "disableAllHooks": 0}`,
-				"workspace/.env":                "QWEN_CODE_SAFE_MODE=2\n"}}},
+					"\"mcp__crewlet__x(y)\", \"*\", \"Skill(deploy)\", \"Skill(skill:deploy-*)\", \"Skill(crewlet-deploy\"]}, " +
+					"\"tools\": {\"exclude\": [\"submit_work\", \"Skill(CREWLET-DEPLOY)\"], \"disabled\": " +
+					"[\"mcp__crewlet__*\", \"Skill\"]}, \"hooks\": {\"disabled\": [\"*\", " +
+					"\"v1:PostToolUse:skill:0123456789abcdef\"]}, \"disableAllHooks\": true, " +
+					"\"env\": {\"QWEN_CODE_SAFE_MODE\": \"1\"}}",
+				"workspace/.qwen/settings.json": `{"mcp": {"allowed": ["crew*"]}, "disableAllHooks": 0, ` +
+					`"hooks": {"disabled": ["SKILLHOOK"]}}`,
+				"workspace/.env": "QWEN_CODE_SAFE_MODE=2\n"}}},
 		"hooks switched off on a run with no hook but its checkouts'": {noSkills: true, switchOffCase: switchOffCase{
 			plant: map[string]string{".qwen/settings.json": `{"disableAllHooks": true}`},
 			says: []string{"crewlet: checkouts cloned during the run are not handed their instructions and skills: ",
 				"/.qwen/settings.json: its disableAllHooks is true, which switches every hook off, the run's hook " +
 					"PostToolUse(checkouts) among them"}}},
+		"its checkouts' hook switched off by its name": {noSkills: true, switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"hooks": {"disabled": ["CHECKOUTSHOOK"]}}`},
+			says: []string{"crewlet: checkouts cloned during the run are not handed their instructions and skills: ",
+				"/.qwen/settings.json: its hooks.disabled names the run's hook PostToolUse(checkouts)"}}},
+		"the home switches the skills' hook off by its name": {switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"hooks": {"disabled": ["lint", "SKILLHOOK"]}}`},
+			fails: []string{reason, `/.qwen/settings.json: its hooks.disabled names the run's hook PostToolUse(skill)`}}},
+		"the home denies the tool that loads skills": {switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"permissions": {"deny": [" SkillTool "]}}`},
+			fails: []string{reason, `/.qwen/settings.json: its permissions.deny entry " SkillTool " denies the run's skills crewlet-deploy`}}},
+		"the repository denies the run's skills by a pattern in another case": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.qwen/settings.json": `{"permissions": {"deny": ["Skill(skill: CREWLET-*)"]}}`},
+			fails: []string{reason, `/workspace/.qwen/settings.json: its permissions.deny entry "Skill(skill: CREWLET-*)" denies`}}},
+		"the home excludes one of them by its name": {switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"excludeTools": ["skill(crewlet-deploy)"]}`},
+			fails: []string{reason, `its tools.exclude entry "skill(crewlet-deploy)" denies the run's skills crewlet-deploy`}}},
+		"the home hides the tool that loads them": {switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"tools": {"disabled": [" skill "]}}`},
+			fails: []string{reason, `its tools.disabled hides the tool that loads the run's skills crewlet-deploy`}}},
+		"the home denies the bridge's tools with nothing in the rule's brackets": {switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"permissions": {"deny": ["mcp__crewlet()"]}}`},
+			fails: []string{reason, `its permissions.deny entry "mcp__crewlet()" denies the tools of the server crewlet`}}},
 		"the home excludes the bridge by a glob": {switchOffCase: switchOffCase{
 			plant: map[string]string{".qwen/settings.json": `{"mcp":{"excluded":["crew*"]}}`},
 			fails: []string{reason, `/.qwen/settings.json: its mcp.excluded entry "crew*" takes the server crewlet away`}}},
@@ -413,7 +440,15 @@ func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 			// THE REAL HELPER FOR ITS GUARD AND ITS CONTEXT FILES; the stand-in plays the rest.
 			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/node", "#!/bin/sh\ncase \"$2\" in guard|checkouts) exec "+
 				shellword.Quote(nodeForQwen(t))+" \"$@\";; esac\n"+finished)
-			plant(t, box, tc.plant)
+			paths, q := executor.PathsFor(box), shellword.Quote
+			skills := "node " + q(paths.QwenHelper()) + " skill " + q(paths.QwenHelperConfig())
+			checkouts := q(paths.QwenNoteHelper()) + " -adapter qwen-nested -config " + q(paths.QwenCheckouts()+"/nested.json")
+			named := strings.NewReplacer("SKILLHOOK", qwenHookNamed(t, "skill", skills), "CHECKOUTSHOOK", qwenHookNamed(t, "*", checkouts))
+			planted := map[string]string{}
+			for rel, text := range tc.plant {
+				planted[rel] = named.Replace(text)
+			}
+			plant(t, box, planted)
 			env := map[string]string{"OPENAI_API_KEY": "key-placeholder"}
 			maps.Copy(env, tc.env)
 			req := sandbox.RunRequest{Brief: "go", Model: "qwen3-coder-plus", MCPServers: loadsBridge,
@@ -442,6 +477,18 @@ func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 			}
 		})
 	}
+}
+
+// qwenHookNamed is what Qwen Code 0.35.1's `hooks.disabled` calls the hook that runs command after each call
+// of tool (measured: its `qwen hooks disable` wrote v1:PostToolUse:x:93a7a10d8916832d for the command `true`).
+func qwenHookNamed(t *testing.T, tool, command string) string {
+	t.Helper()
+	text, err := json.Marshal(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(`{"type":"command","command":` + string(text) + `}`))
+	return fmt.Sprintf("v1:PostToolUse:%s:%x", tool, digest[:8])
 }
 
 // THE MEMORY A SEAT TURNS ON OR OFF IS QWEN CODE'S TO SWITCH, the run neither
