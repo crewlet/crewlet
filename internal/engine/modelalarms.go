@@ -1,13 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -19,7 +19,7 @@ import (
 
 // THE MODEL ALARMS' INPUTS (M15 of the Models design): each entry's condition
 // across the fleet, judged at the owner's fixed thresholds
-// ([statelog.KindLLMCredentialExpiring] and the four beside it), read off the
+// ([statelog.KindLLMCredentialExpiring] and the five beside it), read off the
 // live nodes' status records, save its harness's token lifetime and when its
 // token was written, which are this node's own (the last its secret snapshot,
 // [Engine.storedAt]). A read that fails carries the last good one, so a blip
@@ -42,6 +42,9 @@ type entryInputs struct {
 	// runs is the fleet's active runs, read for the calls they hold for a
 	// person's approval ([heldConditions]).
 	runs []sandbox.PendingRun
+	// unserved is since when agents that use an entry have waited for a node
+	// that can run it, by its key, as far back as this node has judged it.
+	unserved map[string]time.Time
 }
 
 // entriesReading fills the per-entry half of an alarm reading: each model
@@ -132,23 +135,34 @@ func (e *Engine) modelsReading(c *Company, statuses map[string]coord.NodeStatusR
 	profiles map[string]placement.NodeProfile, statusNow coord.StoreNow[coord.InNodeStatus],
 	heard, now time.Time, out *statelog.Reading) {
 
-	jobs := entryJobs(c)
+	all := maps.Clone(profiles)
+	if all == nil {
+		all = map[string]placement.NodeProfile{}
+	}
+	all[e.selfNode()] = e.itself()
+	for id, n := range all {
+		// WHERE AN AGENT MAY RUN, never where it runs now: a node that is
+		// draining its seats takes them again, and what it lacks would come
+		// and go with them.
+		n.ID, n.Withdrawn = id, false
+		all[id] = n
+	}
+	plan := placement.Over(c.Seats(), slices.Collect(maps.Values(all)))
+	runs := entriesRun(c, all, plan)
 	nodes := make(map[string]nodeModels, len(statuses))
 	for node, status := range statuses {
-		profile := profiles[node]
-		if node == e.selfNode() {
-			// THIS NODE AS IT IS, whether or not its presence has landed.
-			profile = e.profile
-		}
-		profile.ID = node
-		nodes[node] = nodeModels{rows: status.Models, runs: entriesOn(jobs, profile)}
+		nodes[node] = nodeModels{rows: status.Models, runs: runs[node]}
 	}
 	out.Models = modelConditions(c, nodes, e.storedAt(), e.tokenLifetimes(c), statusNow, heard)
+	unserved := e.modelsUnserved(c, plan, now)
+	for i := range out.Models {
+		out.Models[i].Unserved = unserved[out.Models[i].Key]
+	}
 	out.ModelsAt = now
 }
 
 // nodeModels is one live node as the model alarms read it: its model rows, and
-// the entries something would run there ([entriesOn]).
+// the entries something would run there ([entriesRun]).
 type nodeModels struct {
 	rows []coord.ModelStatus
 	runs map[string]bool
@@ -281,48 +295,114 @@ func (e *Engine) tokenLifetimes(c *Company) map[string]time.Duration {
 	return out
 }
 
-// entryJob is one of the company's uses of a model: the entries it may run on,
-// and whether a node would run it.
-type entryJob struct {
-	entries []string
-	runs    func(placement.NodeProfile) bool
-}
-
-// entryJobs is every use the company makes of a model: each agent seat's phases,
-// by their chains, wherever the seat may be placed; and each helper
-// ([config.Company.HelperModels]), by the entry or the fleet it names, where that
-// helper runs ([helperRuns]).
-func entryJobs(c *Company) []entryJob {
-	var out []entryJob
-	if c.Models != nil && c.Org != nil {
-		for role := range c.Org.AllRoles() {
-			if !role.IsAgent() {
-				continue
-			}
-			// WHERE IT MAY RUN, never where it runs now: a node that is
-			// draining its seats takes them again, and a sign-in it lacks
-			// would come and go with them.
-			job := entryJob{runs: func(n placement.NodeProfile) bool {
-				return n.RunsSeats() && role.Placement.Matches(n.ID, n.Labels)
-			}}
-			for _, ph := range phase.All {
-				members, err := c.Models.Chain(role, ph)
-				if err != nil {
-					continue
-				}
-				for _, m := range members {
-					job.entries = append(job.entries, m.Key)
+// entriesRun is, by node, every entry that something would run there: one that
+// nothing would is no alarm when nothing signs it in there. An agent's phases run
+// on each node that may take its seat, which is none that it passes over for a
+// sign-in ([placement.Plan.Homes]), on the entries they reach there
+// ([workPart.reaches]), and a helper on the entry or the fleet it names
+// ([config.Company.HelperModels]) where it runs ([helperRuns]).
+func entriesRun(c *Company, nodes map[string]placement.NodeProfile, plan placement.Plan) map[string]map[string]bool {
+	out := make(map[string]map[string]bool, len(nodes))
+	for id := range nodes {
+		out[id] = map[string]bool{}
+	}
+	for handle, parts := range c.work {
+		for _, id := range plan.Homes(handle) {
+			for _, part := range parts {
+				for _, key := range part.reaches(nodes[id].Lacks) {
+					out[id][key] = true
 				}
 			}
-			out = append(out, job)
 		}
 	}
 	for _, h := range c.Config.HelperModels() {
-		if ref, err := c.Config.HelperModel(h.Job); err == nil {
-			out = append(out, entryJob{entries: c.Config.FleetMembers(ref), runs: helperRuns(h.Job)})
+		ref, err := c.Config.HelperModel(h.Job)
+		if err != nil {
+			continue
+		}
+		runs := helperRuns(h.Job)
+		for id, n := range nodes {
+			if !runs(n) {
+				continue
+			}
+			for _, key := range c.Config.FleetMembers(ref) {
+				out[id][key] = true
+			}
 		}
 	}
 	return out
+}
+
+// modelsUnserved is what keeps agents from every node, by the entry whose harness
+// runs in it, and since when this node has found it so.
+//
+// NOT AN AGENT WHOSE PLACEMENT NAMES NO LIVE NODE: nothing is missing on a machine
+// then, and a laptop that an agent is bound to goes off every night.
+func (e *Engine) modelsUnserved(c *Company, plan placement.Plan, now time.Time) map[string]*statelog.ModelUnserved {
+	type lack struct {
+		thing placement.Thing
+		node  string
+	}
+	waits, lacks := map[string][]string{}, map[string][]lack{} // by entry
+	for _, seat := range c.Seats() {
+		if plan.Best(seat.Handle) != placement.Unfit {
+			continue
+		}
+		missing := plan.KeptFrom(seat)
+		for key, thing := range c.runsOn(seat.Handle) {
+			for node, things := range missing {
+				if slices.Contains(things, thing) {
+					waits[key] = append(waits[key], seat.Handle)
+					lacks[key] = append(lacks[key], lack{thing, node})
+				}
+			}
+		}
+	}
+	in := &e.entryInputs
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	out, since := make(map[string]*statelog.ModelUnserved, len(waits)), make(map[string]time.Time, len(waits))
+	for key, seats := range waits {
+		at, known := in.unserved[key]
+		if !known {
+			at = now
+		}
+		since[key] = at
+		slices.Sort(seats)
+		u := &statelog.ModelUnserved{Seats: slices.Compact(seats), For: now.Sub(at)}
+		found := lacks[key]
+		slices.SortFunc(found, func(a, b lack) int {
+			return cmp.Or(cmp.Compare(a.thing, b.thing), cmp.Compare(a.node, b.node))
+		})
+		found = slices.Compact(found)
+		for i, l := range found {
+			if i == 0 || l.thing != found[i-1].thing {
+				u.Lacks = append(u.Lacks, statelog.ModelLack{Said: lackSaid(l.thing)})
+			}
+			last := &u.Lacks[len(u.Lacks)-1]
+			last.Nodes = append(last.Nodes, l.node)
+		}
+		out[key] = u
+	}
+	in.unserved = since
+	return out
+}
+
+// lackSaid says that a machine is without t, up to where its node's name follows
+// ([statelog.ModelLack.Said]).
+func lackSaid(t placement.Thing) string {
+	switch t {
+	case placement.CellThing.Named(string(config.PlacementDirect)):
+		return "no run starts beside the engine on"
+	case placement.CellThing.Named(string(config.PlacementContainer)):
+		return "no container starts on"
+	case placement.CellThing.Named(string(config.PlacementKubernetes)):
+		return "no pod starts from"
+	}
+	if t.Kind() == placement.BoxProgramThing {
+		return "a run doesn't find `" + t.Name() + "` on"
+	}
+	return "the engine doesn't find `" + t.Name() + "` on"
 }
 
 // helperRuns is which nodes ask a helper's model: a mail server each check of an email,
@@ -335,20 +415,6 @@ func helperRuns(job config.ProviderJob) func(placement.NodeProfile) bool {
 	default:
 		return placement.NodeProfile.RunsIngress
 	}
-}
-
-// entriesOn is every entry one of jobs would run on node: one that nothing would
-// run there is no alarm when nothing signs it in there.
-func entriesOn(jobs []entryJob, node placement.NodeProfile) map[string]bool {
-	out := map[string]bool{}
-	for _, job := range jobs {
-		if job.runs(node) {
-			for _, key := range job.entries {
-				out[key] = true
-			}
-		}
-	}
-	return out
 }
 
 // LatestAlarms is this node's latest alarm evaluation, every kind it found

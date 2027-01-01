@@ -56,6 +56,7 @@ describe("an alarm kind is read as words", () => {
     ["llm_sign_in_refused", "LLM sign in refused"],
     ["llm_limit", "LLM limit"],
     ["llm_limit_waiting", "LLM limit waiting"],
+    ["llm_no_server", "LLM no server"],
     ["mcp_server_failing", "MCP server failing"],
     ["mcp_server_partial", "MCP server partial"],
     ["mcp_server_waiting_long", "MCP server waiting long"],

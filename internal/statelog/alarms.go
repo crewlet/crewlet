@@ -426,6 +426,7 @@ const (
 	KindLLMSignInRefused         Kind = "llm_sign_in_refused"
 	KindLLMLimit                 Kind = "llm_limit"
 	KindLLMLimitWaiting          Kind = "llm_limit_waiting"
+	KindLLMNoServer              Kind = "llm_no_server"
 	KindCodeMirrorFailing        Kind = "code_mirror_failing"
 
 	// The executor's: a seat's run whose finished job waits for an operator.
@@ -1155,6 +1156,9 @@ type ModelCondition struct {
 	// or a helper (Ask Crewlet, the Advisor, a check of email) would run it there,
 	// sorted. A node nobody runs it on is no alarm.
 	NoSignInOn []string
+
+	// Unserved is what keeps agents that use it from every node, nil where nothing of it does.
+	Unserved *ModelUnserved
 
 	// SittingOut is the window with the most left across live nodes, nil if
 	// none, and WaitingSince when the longest wait began; zero when none
@@ -3162,6 +3166,23 @@ var table = []rule{
 		remedy: modelRemedy("Seats are not working. Add a fallback entry to their chain " +
 			"(a model on another sign-in), raise the plan, or wait for the reset the " +
 			"vendor named; " + words.ModelsPage + " › the entry › Retry reads the plan now."),
+	},
+	{
+		kind:  KindLLMNoServer,
+		title: "No server can run a model",
+		person: "Agents wait: no server they may run on has all that their model needs. " +
+			"Install what is missing on one, or give them another model.",
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+			if m.Unserved == nil {
+				return AlarmEntry{}, false
+			}
+			return AlarmEntry{Detail: m.Unserved.said(m.Key), Since: now.Add(-m.Unserved.For)}, true
+		}).unless(func(m ModelCondition) bool { return m.Unserved.fresh() }),
+		remedy: modelRemedy("Give one node that the alarm names what it is without: install the program " +
+			"there, for the user the engine runs as, or Docker or Podman for a model that runs in " +
+			"containers. The node sees it within a minute and takes the agents, with no restart. " +
+			"Or have the model run elsewhere (its `run_in`), give the agents another model, or let " +
+			"their placement reach a node that has it."),
 	},
 	{
 		// A mirror not brought level for longer than its own refresh promise (the
