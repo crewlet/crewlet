@@ -235,16 +235,16 @@ func TestAMarketplaceIsOneSettingByEitherName(t *testing.T) {
 // not take, or has no room for, is there by its digest.
 //
 // Mutations, each red: leave a dot in the name of a key kept whole; write a plugin's `@` as nothing; cut a
-// long name short instead of digesting it.
+// long name short instead of digesting it, or leave a long list's no room for its items.
 func TestNoTwoSettingsShareAKey(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("LONG_", 20)
 	keys, entries := settingsKeys(t, `{"env.A": 1, "~": 2, "hooks": 3, "": 4, "a b": 5, "permissions.allow": 6,
 		"env": {"A": "7", "a": "8", "A/B": "9", "": "10", "é": "11", "`+long+`1": "12", "`+long+`2": "13"},
-		"permissions": {"allow": ["14"], "`+long+`": ["15", "16"], "allow/x": 17},
-		"enabledPlugins": {"p@m": 18, "p:m": 19, "pm": 20}}`)
-	if len(entries) != 20 {
-		t.Errorf("20 settings split into %d: %q", len(entries), keys)
+		"permissions": {"allow": ["14"], "`+long+`": ["15", "16"], "allow/x": 17, "`+long[:48]+`": ["18"]},
+		"enabledPlugins": {"p@m": 19, "p:m": 20, "pm": 21}}`)
+	if len(entries) != 21 {
+		t.Errorf("21 settings split into %d: %q", len(entries), keys)
 	}
 	if _, again := settingsKeys(t, ClaudeSettings.Join(entries)); !slices.Equal(again, entries) {
 		t.Errorf("the settings joined split into\n%q\nwant\n%q", again, entries)
