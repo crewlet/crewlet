@@ -207,8 +207,9 @@
 //     the ground of a slide where things come and go
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
 //   - in every office file: the looks of letters by the style of their table and of a cell by a
-//     condition, shades of a color of the theme and the shadows that it has for a shape, and the
-//     styles of drawings in the form of before 2010
+//     condition, shades of a color and those that are given by their hue or by parts of light,
+//     the shadows that the theme has for a shape, and the styles of drawings in the form of
+//     before 2010
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //
