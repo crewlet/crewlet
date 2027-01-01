@@ -425,7 +425,7 @@ func TestAnAskedWakeRendersTheOptionsAndTheAnsweringCall(t *testing.T) {
 		"- `ship` — \"Ship Friday\" *(recommended)*",
 		"- `hold` — \"Hold for the audit\": \"about a week\"",
 		`**Why the asker recommends it:** "The audit reviews last quarter's code."`,
-		`{"item":"ENG-1","answers":"c-ask","choice":"ship","body":`,
+		`{"item":"ENG-1","answers":"c-ask","choice":"ship","body":"<why, in a sentence or two>"}`,
 		`in ` + "`choice`" + ` ("ship" or "hold")`,
 		"leave `choice` out and say in `body` what you would do instead",
 	} {

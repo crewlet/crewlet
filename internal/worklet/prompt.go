@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -397,9 +398,10 @@ func promptAskedDecision(b *strings.Builder, n notify.Inbound, d decision.Decisi
 		Item: metaAddress(meta), Answers: meta[MetaCommentID],
 		Choice: choice, Body: "<why, in a sentence or two>",
 	}
+	shown, _ := plainjson.Marshal(call, "") // four strings, which always encode
 	b.WriteString("\nAnswer with ONE call to `" + CommentOnWorkTool + "`, which wakes the asker, with the option " +
 		"you choose in `choice` (" + words.Or(d.OptionIDs()) + "):\n\n" +
-		"```json\n" + jsonText(call) + "\n```\n\n" +
+		"```json\n" + string(shown) + "\n```\n\n" +
 		"If none is right, leave `choice` out and say in `body` what you would do instead.\n")
 }
 
