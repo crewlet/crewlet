@@ -540,8 +540,14 @@ func TestAnEvictedNodeIsReadmittedOnceItsDamagedRowIsReplaced(t *testing.T) {
 	evicted := evictedAt(t, a, p.nodeB, "evict-b", pages)
 	_, read := n.saysEarlier(t, pages, 0)
 	n.saysEarlier(t, pages, read.Sub(evicted.Add(time.Millisecond-statelog.EvictionRoom))) //fixedwait:stated instants of the model's clock
+	offersItsRows(t, a)
 
-	b, back := bootPresent(t, &n.node, n.cfg)
+	holds := &refusingHolds{} // or B takes these rows as it starts
+	b, back := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) {
+		claimPresences(t, back.Coord, map[string][]string{p.nodeB: {"data"}})
+		holds.fleetRegister, back.Fleet = back.Fleet, holds
+	})
+	b.startDataView(t.Context())
 	quietRetention(t, b)
 	s := b.core.Load().log
 	beats := func() {
@@ -551,10 +557,13 @@ func TestAnEvictedNodeIsReadmittedOnceItsDamagedRowIsReplaced(t *testing.T) {
 		a.core.Load().log.publishPositions(t.Context())
 		s.publishPositions(t.Context())
 	}
+	waitUntil(t, 60*time.Second, "B to try to take A's snapshot", func() bool {
+		beats()
+		return holds.asked.Load() > 0
+	})
 	if adoptions(t, back) > 0 {
-		t.Fatal("B took a snapshot before A had one to give")
+		t.Fatal("B took A's snapshot without its hold")
 	}
-	beats()
 	readmit := func(op string, force bool) (GateResult, error) {
 		return a.core.Load().gate.Readmit(t.Context(), GateRequest{Node: p.nodeB, OpID: statelog.NewOpID(time.Now(), op), By: gateOperator, Force: force})
 	}
@@ -564,7 +573,7 @@ func TestAnEvictedNodeIsReadmittedOnceItsDamagedRowIsReplaced(t *testing.T) {
 			t.Fatalf("beside its damaged row, forced %v, the readmission of B is answered %v, want it refused over that row", force, err)
 		}
 	}
-	offersItsRows(t, a)
+	holds.lifted.Store(true)
 	waitUntil(t, 60*time.Second, "B to take A's snapshot", func() bool {
 		beats()
 		return adoptions(t, back) > 0 && joinIsOver(s)

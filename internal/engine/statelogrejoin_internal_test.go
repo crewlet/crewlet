@@ -303,13 +303,17 @@ func (n *rejoinNode) start(t testing.TB) *Engine {
 // refusingHolds is a register refusing every trim hold, as a coordination
 // store refusing this node's write does: a fault of the joiner's own, which
 // every offer would meet. asked counts the refusals, telling a join that met
-// the fault from one that never asked.
+// the fault from one that never asked. Once lifted, each hold is put.
 type refusingHolds struct {
 	fleetRegister
-	asked atomic.Int64
+	asked  atomic.Int64
+	lifted atomic.Bool
 }
 
-func (r *refusingHolds) PutHold(context.Context, coord.TrimHold) error {
+func (r *refusingHolds) PutHold(ctx context.Context, h coord.TrimHold) error {
+	if r.lifted.Load() {
+		return r.fleetRegister.PutHold(ctx, h)
+	}
 	r.asked.Add(1)
 	return errHoldRefused
 }
