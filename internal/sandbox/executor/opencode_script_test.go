@@ -84,6 +84,7 @@ auth)
 serve)
   printf '%s|%s' "${OPENCODE_PASSWORD:-}" "${OPENCODE_SERVER_PASSWORD:-}" > "$d/serve-env"
   printf '%s' "${OPENCODE_CONFIG_CONTENT-}" > "$d/serve-config"
+  printf '%s|%s' "${npm_config_fetch_retries-}" "${npm_config_fetch_timeout-}" > "$d/serve-npm"
   if [ -n "${FAKE_VALUES:-}" ]; then
     cat "$FAKE_VALUES/v1" > "$d/served-value" 2> /dev/null
     if [ -e "$FAKE_VALUES-fresh" ]; then echo yes; else echo no; fi > "$d/served-beside-other"
@@ -1666,6 +1667,29 @@ func TestTheScriptReportsTheSessionsUsageAndKeepsTheRunsExit(t *testing.T) {
 			res.SessionID != ran || ran != session.ID {
 			t.Errorf("result = %+v, want the run's session and the two under it read: in 1151 out 225 "+
 				"cost 0.875 session %s", res, ran)
+		}
+	})
+}
+
+// WHAT A RUN GOES WITHOUT OPENS ITS TRANSCRIPT: the line its launch left of the plugins OpenCode
+// did not load comes first in its stream. ITS OWN SERVER KEEPS NPM'S BOUNDS, whose environment the
+// commands its model runs and its local servers take.
+//
+// Mutations, each red: leave the line out, or put it after the run; bound the run's own npm.
+func TestAnOpenCodeRunsTranscriptOpensWithThePluginsItGoesWithout(t *testing.T) {
+	t.Parallel()
+	const line = `{"type":"crewlet.plugins","notes":["the plugin a@1, which /h/opencode.json switches on, did not load: 404"]}`
+	p := executor.Paths{Home: "/h"}
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		run := runScript(t, scriptOpts{shell: sh, inWorkDir: map[string]string{strings.TrimPrefix(p.OpenCodePlugins(), p.WorkDir()+"/"): line + "\n"}})
+		if first, _, _ := strings.Cut(run.stdout, "\n"); first != line {
+			t.Errorf("the stream begins %q, want the line of the plugins", first)
+		}
+		if got := (executor.OpenCode{}).Parse([]byte(run.stdout)).Transcript; !strings.HasPrefix(got, "[note] the plugin a@1, which") {
+			t.Errorf("the transcript is %q, want it to open with the plugin the run goes without", got)
+		}
+		if npm := readIn(t, run.dir, "serve-npm"); npm != "|" {
+			t.Errorf("the run's own server has npm's retries and timeout %q, want the box's", npm)
 		}
 	})
 }

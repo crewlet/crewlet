@@ -714,6 +714,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		line(`if [ "$k" = yes ]; then if bounded before %d e opencode api --server "$url" session.get --param sessionID="$sid" > %s 2> /dev/null && before=$(cat %s) && case "$before" in '{'*) :;; *) false;; esac; then printf '{"type":"%s","report":%%s}\n' "$before"; else printf '{"type":"%s"}\n'; fi; fi; rm -f %s`,
 			secs(times.call), ans, ans, openCodeUsageBefore, openCodeUsageBeforeUnread, ans)
 	}
+	line(`[ ! -f %[1]s ] || cat %[1]s`, shellword.Quote(paths.OpenCodePlugins()))
 	line(`[ -n "$endasked" ] || printf '%%s\n' '{"type":"%s"}'`, openCodeBeganEvent)
 	over, endClient, ifOver := openCodeOver(paths, secs(times.call))
 	watch, unwatch := overWatch(paths, over, endClient)
@@ -1632,6 +1633,14 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 		"package": paths.OpenCodeToolEnvPlugin(),
 		"options": map[string]any{"names": openCodeHarnessEnv, "restores": openCodeRestores},
 	})
+	// AND NOT A PACKAGE THAT DID NOT COME, which would hold the run's first request while
+	// OpenCode asks for it again (opencodeplugins.go).
+	if len(home.denied) > 0 {
+		cfg["policies"] = openCodeRuleList(openCodeDenied(home.denied, home.plugins))
+	}
+	if err := writeOpenCodeMissing(ctx, box, paths, home.missing); err != nil {
+		return "", err
+	}
 	for _, v := range values.files {
 		if err := box.WriteFile(ctx, v.path, []byte(v.value)); err != nil {
 			return "", fmt.Errorf("executor: writing a value of OpenCode's configuration: %w", err)
@@ -1951,6 +1960,9 @@ type openCodeEvent struct {
 		ID   string `json:"id"`
 		Kind string `json:"kind"`
 	} `json:"jobs"`
+	// Notes are what the engine has to say of the run before OpenCode starts
+	// ([openCodePluginsEvent]).
+	Notes []string `json:"notes"`
 	// Answer is the jobs the server listed as the script ended the client
 	// ([openCodeJobsEvent]).
 	Answer struct {
@@ -2222,6 +2234,12 @@ func (d *openCodeEvents) Line(line []byte) {
 	if ok && ev.Type == openCodeBeganEvent {
 		// The script's, and no output of the harness's.
 		d.began = true
+		return
+	}
+	if ok && ev.Type == openCodePluginsEvent { // the engine's
+		for _, note := range ev.Notes {
+			d.transcript.add(activityline.Words(activityline.TagNote, note))
+		}
 		return
 	}
 	d.sawLine = true
@@ -2857,7 +2875,7 @@ func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeDatabase() + ".next", p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
 		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeWebUsed(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
 		p.OpenCodeOver() + ".jobs", p.OpenCodeOver() + ".shells", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
-		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
+		p.OpenCodeContext(), p.OpenCodePlugins(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its
