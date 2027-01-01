@@ -17,7 +17,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
@@ -1810,7 +1809,6 @@ func TestEveryProcessAsksInAHomeOfItsOwn(t *testing.T) {
 // Mutation: build the checks' among the helpers', or leave a job out of both.
 func TestTheChecksHaveRunsOfTheirOwn(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	dir := t.TempDir()
 	doc := strings.NewReplacer("big: {model: sonnet}", "big: {model: sonnet, state_dir: "+dir+"/big, overrides: {web_tools: allowed}}",
 		"model: maker/large}", "model: maker/large, state_dir: "+dir+"/other}").Replace(emailDoc) +

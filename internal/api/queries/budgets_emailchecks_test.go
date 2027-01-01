@@ -7,7 +7,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/queries"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -25,7 +24,6 @@ import (
 // the switch unasked.
 func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	doc := func(budget string) string {
 		return "name: Acme\nproviders:\n  llm:\n    p: {model: m}\n  sandbox: {fake: true}\n" +
 			"roles:\n  - {name: CEO, handle: ceo, llm: p}\nemail:\n  checks: {token_budget: " + budget + "}\n"

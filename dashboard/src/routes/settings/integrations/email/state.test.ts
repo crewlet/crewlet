@@ -72,9 +72,9 @@ describe("the one state", () => {
 
   it("can be turned on only where the switch is what keeps it off", () => {
     expect(canTurnOn(OFF)).toBe(true);
-    expect(canTurnOn({ ...OFF, off: [{ why: "version", said: "It can't run email yet." }] })).toBe(
-      false,
-    );
+    expect(
+      canTurnOn({ ...OFF, off: [{ why: "no_company", said: "This node runs no company yet." }] }),
+    ).toBe(false);
   });
 });
 
