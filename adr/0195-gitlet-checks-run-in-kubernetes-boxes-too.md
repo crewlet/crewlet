@@ -47,12 +47,12 @@ Its environment rides each command's stdin, never the pod's spec, and its
 check's token file is written over the pod's exec, never on a command line. The
 engine's rights in the namespace do not change.
 
-**A pod reaches Gitlet where a run's box does.** A check's bases are the node's
-`CREWLET_BOX_GIT_URL` and its `/box/gitlet` sibling, written as a pod dials
-them, since a pod has no name for the engine host: the same address a run's
-kubernetes box is given, never a second one. A node whose address names its
-loopback, or whose catalogue lacks the checks' cell, claims no check and says
-so once (`code_checks_cell_unconfigured`), leaving them to nodes that can, as
+**A pod reaches Gitlet where a run's box does.** A check's bases are the address
+that the node's boxes reach Gitlet at (ADR-0056) and its `/box/gitlet` sibling,
+written as a pod dials them, since a pod has no name for the engine host: the
+same address a run's kubernetes box is given, never a second one. A node that
+knows none, or only its loopback, or whose catalogue lacks the checks' cell,
+claims no check and says so once (`code_checks_cell_unconfigured`), leaving them to nodes that can, as
 a run's launch is refused where such an address cannot reach its box.
 
 **A full cell leaves its checks queued.** Before each claim in the

@@ -3486,9 +3486,10 @@ runner — only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `gro
 launch and serves those seats' phases on this host only, which is a line and
 not a problem; and the tool bridge its box dials — for a `direct` cell this
 node's own listener on loopback where the node binds `api.port`, whatever its
-roles, and for any other cell `CREWLET_MCP_BRIDGE_URL`, whose absence there is
-a problem, since
-every launch on that entry would be refused
+roles, and for any other cell what `CREWLET_MCP_BRIDGE_URL` names, else the
+fleet's own address as the file at `-config` has it (`api.public.external_url`
+with a public listener, else `api.external_url`). Neither, or a loopback one of
+the fleet's, is a problem, since every launch on that entry would be refused
 ([The executor's run in a box](../concepts/llm-backends.md#the-executors-run-in-a-box)).
 Where its runner names a release floor (Codex's 0.171.0), a `direct` cell's
 harness, this host's own, below it, naming no release (a pre-release, which a

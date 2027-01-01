@@ -259,10 +259,9 @@ crewlet run
 - **The sandbox is this machine.** A `direct` box runs the harness as your user
   on the node's own host and calls the seat's tools back through the node's own
   listener on loopback, so only the node's `api.port` is needed, whatever its
-  roles. A `container` cell, or a seats node started with
-  `api.port: 0`, instead needs `CREWLET_MCP_BRIDGE_URL`, the fleet's address as
-  that box reaches it (see [Code
-  Sandbox](../concepts/code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)).
+  roles. A `container` box, or one on a seats node started with
+  `api.port: 0`, dials the fleet's address instead (see [Code
+  Sandbox](../concepts/code-sandbox.md#local-sandboxes)).
   The harness runs fully permissioned there, so `direct` is for a first run on
   your own machine while its seats take work from you alone, a dedicated host
   you will hand to an autonomous agent, or the entry that needs the host itself;
