@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -436,4 +437,96 @@ func TestRowsWithoutAPlaceAreNotOfferedAReanchor(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuses(pages, "its database didn't answer", true)
+}
+
+// WHAT A NODE THAT CAN'T SAY WHERE ITS ROWS ARE HAD READ STILL COUNTS FOR THE OTHERS: a peer refuses a log over the later generation
+// that it stood in, and its damage takes that back as little as it takes back the usage days sent again for one. This node's own damaged
+// row is no peer that went past it.
+//
+// Mutations: go by the zeros on the row; go by what it had read for this node too.
+func TestWhereADamagedPeerLastStoodStillCounts(t *testing.T) {
+	t.Parallel()
+	e, _, _ := engineWithRecords(t)
+	s := e.core.Load().log
+	holdHeartbeat(t, s)
+	quietHeartbeat(s)
+	tracker, days := s.Domain(worklet.Domain{}.Name()), s.Domain(usage.Domain{}.Name())
+	newest := func(node string) uint32 {
+		t.Helper()
+		damaged := func(running *runningLog) coord.DomainPosition {
+			stance := running.runner.Stance()
+			return coord.DomainPosition{Unplaced: true, Stood: coord.StoodIn{StreamCreatedAt: stance.KeyedTo,
+				Generation: stance.At.Generation + 1, Seq: stance.At.Seq + 1, StoredAt: time.Now().UTC()}}
+		}
+		rows := []coord.NodePositions{{NodeID: node, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{
+			tracker.domain.Name(): damaged(tracker), days.domain.Name(): damaged(days)}}}
+		s.observeUsageGenerations(rows)
+		of := s.fleetGenerations(t.Context(), registerRows{read: rows}, s.readFloors(t.Context()), s.openLogs(), s.statsNow(),
+			map[string]uint32{tracker.domain.Name(): tracker.runner.Committed().Generation})[tracker.domain.Name()]
+		if of.err != nil {
+			t.Fatal(of.err)
+		}
+		return of.newest
+	}
+	own := tracker.runner.Committed().Generation
+	if at := newest("node-x"); at != own+1 {
+		t.Errorf("beside a damaged peer that stood in generation %d the fleet is on %d", own+1, at)
+	}
+	if seen, want := (*s.usageSeen.Load())["node-x"], days.runner.Committed().Generation+1; seen != want {
+		t.Errorf("its usage is seen at generation %d, want the one it stood in, %d", seen, want)
+	}
+	if at := newest(s.nodeID); at != own {
+		t.Errorf("by its own damaged row the node is passed by generation %d, want its own, %d", at, own)
+	}
+}
+
+// AN EVICTED NODE WITH A DAMAGED ROW IS REFUSED UNTIL IT HAS ANOTHER NODE'S ROWS, with the flag too, and readmitted as they are there: the
+// way that its refusal names, walked to its end.
+//
+// Mutations: publish the zeros alone; judge them.
+func TestAnEvictedNodeIsReadmittedOnceItsDamagedRowIsReplaced(t *testing.T) {
+	t.Parallel()
+	p, pages := stageUnplacedPair(t, true), doclet.Domain{}
+	n := &lostRead{node: p.b, aged: p.a, cfg: p.cfg}
+	n.node.Node.ID = p.nodeB // which the node took from its host, and a presence has to name
+	n.together(t)
+	a, _ := bootPresent(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	waitUntil(t, 30*time.Second, "A to admit seats", hydrated(t, a))
+	evicted := evictedAt(t, a, p.nodeB, "evict-b", pages)
+	_, read := n.saysEarlier(t, pages, 0)
+	n.saysEarlier(t, pages, read.Sub(evicted.Add(time.Millisecond-statelog.EvictionRoom))) //fixedwait:stated instants of the model's clock
+
+	b, back := bootPresent(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	s := b.core.Load().log
+	beats := func() {
+		s.rejoinMu.Lock()
+		s.rejoinAfter = time.Time{} // it asks the fleet at each beat
+		s.rejoinMu.Unlock()
+		a.core.Load().log.publishPositions(t.Context())
+		s.publishPositions(t.Context())
+	}
+	if adoptions(t, back) > 0 {
+		t.Fatal("B took a snapshot before A had one to give")
+	}
+	beats()
+	readmit := func(op string, force bool) (GateResult, error) {
+		return a.core.Load().gate.Readmit(t.Context(), GateRequest{Node: p.nodeB, OpID: statelog.NewOpID(time.Now(), op), By: gateOperator, Force: force})
+	}
+	for _, force := range []bool{false, true} {
+		_, err := readmit("early", force)
+		if refusal, refused := errors.AsType[*statelog.ReadmissionRefusal](err); !refused || !refusal.Unplaced || refusal.Domain != pages.Name() {
+			t.Fatalf("beside its damaged row, forced %v, the readmission of B is answered %v, want it refused over that row", force, err)
+		}
+	}
+	offersItsRows(t, a)
+	waitUntil(t, 60*time.Second, "B to take A's snapshot", func() bool {
+		beats()
+		return adoptions(t, back) > 0 && joinIsOver(s)
+	})
+	beats()
+	if res, err := readmit("after", false); err != nil || !res.Complete() {
+		t.Fatalf("with A's rows the readmission of B is answered %v, %+v", err, res)
+	}
 }

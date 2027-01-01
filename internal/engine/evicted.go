@@ -109,6 +109,16 @@ func standingIn(row coord.NodePositions, domain statelog.Domain) statelog.PeerSt
 		OpenerStoredAt: at.OpenerStoredAt}
 }
 
+// lastPlace is at, and where a node that can't say where its rows are had read to ([coord.DomainPosition.Unplaced]): a damaged
+// database takes back neither the generation that they stood in nor what a peer refuses over it.
+func lastPlace(at coord.DomainPosition) coord.DomainPosition {
+	if !at.Unplaced {
+		return at
+	}
+	return coord.DomainPosition{Generation: at.Stood.Generation, Seq: at.Stood.Seq, StreamCreatedAt: at.Stood.StreamCreatedAt,
+		CheckpointStoredAt: at.Stood.StoredAt, Stood: at.Stood}
+}
+
 // evictedOn reports which of nodes are evicted from one domain's log, by its order alone:
 // what a status shows, and what this node asks about itself.
 //
@@ -311,6 +321,9 @@ func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain
 	}
 	for _, row := range register.read {
 		if at, runs := row.Domains[name]; runs {
+			if row.NodeID != s.nodeID { // whose damaged rows are no peer that went past them
+				at = lastPlace(at)
+			}
 			stands(row.NodeID, at, byItsRow)
 		}
 	}

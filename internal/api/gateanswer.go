@@ -274,6 +274,9 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 			"first_seq":        readmission.Bound.First,
 			"floor_generation": readmission.Bound.Generation,
 		}
+		if readmission.Unplaced { // it has none to give, and a zero would be the log's beginning
+			fields["position"], fields["generation"] = nil, nil
+		}
 		// THE NUMBERS ARE ONE LOG'S, and the flag goes past these too.
 		if also := readmission.AlsoOver(); len(also) > 0 {
 			fields["also"] = also

@@ -30,6 +30,10 @@ type DomainPosition struct {
 	Generation     uint32 `json:"generation"`
 	AppliedThrough uint64 `json:"applied_through"`
 
+	// Unplaced reports that this node can't say how far its rows have the log, as its database's own word of that is
+	// damaged. THE PLACE ON THIS ROW IS THEN NONE, never the log's beginning; Stood still says what the node had read.
+	Unplaced bool `json:"unplaced,omitempty"` //wiregate:absent-is-false a node that knows where its rows are
+
 	// StreamCreatedAt is the creation instant of the stream this node's
 	// checkpoint is KEYED TO, which is not the one the broker serves while
 	// this node knows its log was rebuilt under it. A generation cannot stand

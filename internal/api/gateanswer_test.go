@@ -143,6 +143,11 @@ func gateRefusalScenarios() map[string]error {
 				ReportedAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC),
 				Bound: statelog.ReadmissionBound{Domain: "tracker", Generation: 1,
 					Floor: 9000, First: 8800}}),
+		"readmission_refused_unplaced": fmt.Errorf("engine: readmit node node-4: %w",
+			&statelog.ReadmissionRefusal{NodeID: "node-4", Domain: "tracker", Published: true, Unplaced: true,
+				ReportedAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC),
+				Bound: statelog.ReadmissionBound{Domain: "tracker", Generation: 1,
+					Floor: 9000, First: 8800}}),
 	}
 }
 
@@ -315,6 +320,8 @@ func TestEveryGateRefusalCarriesItsActions(t *testing.T) {
 		"eviction_refused_away": {statelog.GateWait, statelog.GateForce},
 		"eviction_unjudged":     {statelog.GateRetrySameOp, statelog.GateForce},
 		"readmission_refused":   {statelog.GateWait},
+		// NOR DOES A FLAG GO PAST ONE THAT CAN'T SAY WHERE ITS ROWS ARE.
+		"readmission_refused_unplaced": {statelog.GateWait},
 		// WHATEVER A JUDGEMENT COULD NOT READ — a log's bound or the
 		// fleet's register — is asked again, here or through another node.
 		"readmission_unjudged":          {statelog.GateRetrySameOp, statelog.GateOtherNode},

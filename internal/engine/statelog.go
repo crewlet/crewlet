@@ -5130,7 +5130,7 @@ func (s *stateLog) publish(ctx context.Context) {
 		// by any other node would contradict this node's history
 		// ([coord.DomainPosition.LogDiverged]).
 		of.pos.LogDiverged = running.runner.Diverged()
-		if !running.unjudged.Load() { // until then the row doesn't say
+		if !running.unjudged.Load() && !of.pos.Unplaced { // until then the row doesn't say
 			of.pos.Asks = new(running.runner.LostRead() != nil)
 		}
 		of.pos.Stood = s.standsIn(ctx, running, looks[i].stats.CreatedAt, looks[i].err, read)

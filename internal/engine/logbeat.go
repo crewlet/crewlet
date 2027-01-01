@@ -202,7 +202,7 @@ func (s *stateLog) observePassed(ctx context.Context, running *runningLog, at st
 // the log from one whose history the log lost ([coord.DomainPosition.CheckpointStoredAt]).
 func positionOf(running *runningLog, stance statelog.Stance) coord.DomainPosition {
 	pos := coord.DomainPosition{
-		Seq: stance.At.Seq, Generation: stance.At.Generation, AppliedThrough: stance.At.Seq,
+		Seq: stance.At.Seq, Generation: stance.At.Generation, AppliedThrough: stance.At.Seq, Unplaced: stance.Unread != nil,
 		StreamCreatedAt: stance.KeyedTo, CheckpointStoredAt: stance.StoredAt,
 		OpenerSeq: stance.Opener.Seq, OpenerStoredAt: stance.Opener.StoredAt,
 	}
