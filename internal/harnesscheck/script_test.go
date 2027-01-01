@@ -55,6 +55,9 @@ const (
 	workSkill    = "crossbill-the-workspaces-skill"
 	workHookWord = "hawfinch-from-the-workspaces-hook"
 	workServer   = "bullfinch-the-workspaces-server"
+
+	extensionWord = "wryneck-in-its-own-extension"
+
 	besideEntry  = ".claude-plugin"
 	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's

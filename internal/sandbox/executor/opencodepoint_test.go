@@ -114,12 +114,13 @@ func TestThePointIsReadInTheContinuationsBox(t *testing.T) {
 // THE READ SEES THE BOX'S DOCUMENTS, NOT THE IMAGE'S. The run's script hands
 // its server the engine's configuration in place of whatever
 // OPENCODE_CONFIG_CONTENT the box's environment carries, so the read runs
-// without it, under the run's own environment otherwise (a provider's key the
-// run signs in by among it), and in the run's working directory, the box's
-// own, where the run's server discovers its documents.
+// without it, its own server handed [quietOpenCode], under the run's own
+// environment otherwise (a provider's key the run signs in by among it), and in
+// the run's working directory, the box's own, where the run's server discovers
+// its documents.
 //
 // Mutation: keep the environment's OPENCODE_CONFIG_CONTENT or its server
-// password, or drop the run's environment, and this goes red.
+// password, hand the server none, or drop the run's environment, and this goes red.
 func TestTheReadSeesTheBoxsDocumentsNotTheImages(t *testing.T) {
 	t.Parallel()
 	runner, box := pointBox(t)
@@ -133,8 +134,8 @@ func TestTheReadSeesTheBoxsDocumentsNotTheImages(t *testing.T) {
 		t.Errorf("the box's point reads %+v, want one whatever password the environment names", point)
 	}
 	env := boxFile(t, box, box.Home()+"/opencode-env")
-	if strings.Contains(env, "OPENCODE_CONFIG_CONTENT=") || !strings.Contains(env, "STUB_API_KEY=the run's key") {
-		t.Errorf("the read's server was started under %q, want the run's key and no OPENCODE_CONFIG_CONTENT", env)
+	if !strings.Contains(env, "OPENCODE_CONFIG_CONTENT="+quietOpenCode+"\n") || !strings.Contains(env, "STUB_API_KEY=the run's key") {
+		t.Errorf("the read's server was started under %q, want the run's key and the configuration %s", env, quietOpenCode)
 	}
 	run, err := box.Exec(t.Context(), "pwd", sandbox.ExecOptions{})
 	if err != nil {

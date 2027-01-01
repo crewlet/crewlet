@@ -303,7 +303,7 @@ func checkSwitchOff(t *testing.T, box sandbox.Sandbox, res sandbox.Result, c swi
 // Mutations, each red: drop the guard or its hook or skills check; fold a case; skip the working directory; read each
 // `mcp.allowed` alone or only the first `.env`; let a lower file or a settings env win; read "false" as false; take a
 // rule of `*` alone, or one whose bracket isn't closed, for the bridge's or a skill's; look for the hook's name in the
-// working directory's settings.
+// working directory's settings, or for the first of the run's hooks whichever is meant.
 func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const reason = "Qwen Code would start without what the run's tools or skill loads go through"
@@ -331,6 +331,10 @@ func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 				"/.qwen/settings.json: its disableAllHooks is true, which switches every hook off, the run's hook " +
 					"PostToolUse(checkouts) among them"}}},
 		"its checkouts' hook switched off by its name": {noSkills: true, switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"hooks": {"disabled": ["CHECKOUTSHOOK"]}}`},
+			says: []string{"crewlet: checkouts cloned during the run are not handed their instructions and skills: ",
+				"/.qwen/settings.json: its hooks.disabled names the run's hook PostToolUse(checkouts)"}}},
+		"its checkouts' hook switched off beside its skills'": {switchOffCase: switchOffCase{
 			plant: map[string]string{".qwen/settings.json": `{"hooks": {"disabled": ["CHECKOUTSHOOK"]}}`},
 			says: []string{"crewlet: checkouts cloned during the run are not handed their instructions and skills: ",
 				"/.qwen/settings.json: its hooks.disabled names the run's hook PostToolUse(checkouts)"}}},

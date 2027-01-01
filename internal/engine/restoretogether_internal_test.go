@@ -58,15 +58,19 @@ type restoreWaiter struct {
 	ended chan struct{}
 
 	// Once it has ended:
-	opened []string // its brokers, in order
-	said   []string
-	is     string // the restore that is over
-	err    error
+	opened  []string // its brokers, in order
+	answers []int    // how much of its answering was left as each was closed
+	said    []string
+	is      string // the restore that is over
+	err     error
 }
 
 type waiterBroker struct {
 	conn   *nats.Conn
 	stores uint64
+
+	// answers is how many subscriptions were left over conn as each broker was closed, nil where nobody asks.
+	answers *[]int
 }
 
 func (b waiterBroker) Conn() *nats.Conn       { return b.conn }
@@ -76,8 +80,14 @@ func (b waiterBroker) JetStream() natsjs.JetStream {
 	js, _ := jsapi.Account().Client(b.conn)
 	return js
 }
-func (b waiterBroker) Seal(time.Duration) error        { return nil }
-func (b waiterBroker) CloseWithin(time.Duration) error { b.conn.Close(); return nil }
+func (b waiterBroker) Seal(time.Duration) error { return nil }
+func (b waiterBroker) CloseWithin(time.Duration) error {
+	if b.answers != nil {
+		*b.answers = append(*b.answers, b.conn.NumSubscriptions())
+	}
+	b.conn.Close()
+	return nil
+}
 
 func serverWaits(t *testing.T, dial func() *nats.Conn, is restoreServer) *restoreWaiter {
 	t.Helper()
@@ -92,7 +102,7 @@ func serverWaitsUntil(t *testing.T, dial func() *nats.Conn, is restoreServer, ov
 	open := func(what string) func(context.Context) (servingBroker, error) {
 		return func(context.Context) (servingBroker, error) {
 			w.opened = append(w.opened, what)
-			return waiterBroker{dial(), uint64(len(is.Node))}, nil // Each stores a number of its own.
+			return waiterBroker{dial(), uint64(len(is.Node)), &w.answers}, nil // Each stores a number of its own.
 		}
 	}
 	go func() {
@@ -108,10 +118,10 @@ func serverWaitsUntil(t *testing.T, dial func() *nats.Conn, is restoreServer, ov
 	return w
 }
 
-// restoreBegins has a restore called id begin on two servers that wait, as far as it does without a broker.
-func restoreBegins(t *testing.T, conn *nats.Conn, id string) *restoreCluster {
+// restoreBegins has a restore called id begin on so many servers that wait, as far as it does without a broker.
+func restoreBegins(t *testing.T, conn *nats.Conn, id string, others int) *restoreCluster {
 	t.Helper()
-	r := &restoreCluster{others: 2, self: "node-0", copies: 3, id: id}
+	r := &restoreCluster{others: others, self: "node-0", copies: 3, id: id}
 	if _, err := r.gather(t.Context(), conn, func(string) {}); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +187,7 @@ func TestAServerThatWasStartedAgainIsNoneOfTheRestores(t *testing.T) {
 	stays := serverWaits(t, dial, restoreServer{Node: "node-1", Copies: 3})
 	goes := serverWaits(t, dial, restoreServer{Node: "node-2", Copies: 3})
 	conn := dial()
-	r := restoreBegins(t, conn, "this")
+	r := restoreBegins(t, conn, "this", 2)
 	silent := errors.New("nobody answered")
 	if err := r.over(t.Context(), conn, silent); !errors.Is(err, silent) || errors.Is(err, ErrRestoreServer) {
 		t.Errorf("with both there a step that failed ends the restore over %v", err)
@@ -238,8 +248,8 @@ func TestAServerThatWaitsStartsAnewForEachRestore(t *testing.T) {
 	one := serverWaits(t, dial, restoreServer{Node: "node-1", Copies: 3})
 	two := serverWaits(t, dial, restoreServer{Node: "node-2", Copies: 3})
 	conn := dial()
-	restoreBegins(t, conn, "broken off")
-	r := restoreBegins(t, conn, "again")
+	restoreBegins(t, conn, "broken off", 2)
+	r := restoreBegins(t, conn, "again", 2)
 	if have, err := r.ask(t.Context(), conn, wantDone, func(have map[string]restoreServer) bool { return len(r.lacks(have, r.done)) == 0 }); err != nil {
 		t.Fatalf("the end is told to %+v: %v", have, err)
 	}
@@ -256,6 +266,79 @@ func TestAServerThatWaitsStartsAnewForEachRestore(t *testing.T) {
 	}
 }
 
+// A SERVER ANSWERS OVER NO BROKER THAT IS CLOSED, which its answer reads: not as it starts anew for a restore, nor as its command ends, by
+// that one's end, by hand, or by the cluster's word.
+//
+// Mutations: start anew, or end, and leave the answering to the broker's close.
+func TestAServerHasAnsweredBeforeItsBrokerIsClosed(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		is     restoreServer
+		over   bool // as the cluster says
+		ends   func(t *testing.T, conn *nats.Conn, w *restoreWaiter)
+		closes int // how many brokers
+	}{
+		"its restore ends": {closes: 4, ends: func(t *testing.T, conn *nats.Conn, _ *restoreWaiter) {
+			restoreBegins(t, conn, "broken off", 1)
+			r := restoreBegins(t, conn, "again", 1)
+			if _, err := r.ask(t.Context(), conn, wantDone, func(have map[string]restoreServer) bool { return len(r.lacks(have, r.done)) == 0 }); err != nil {
+				t.Error(err)
+			}
+		}},
+		"ended by hand":                {closes: 1, ends: func(_ *testing.T, _ *nats.Conn, w *restoreWaiter) { w.goes() }},
+		"the one it was in is over":    {closes: 1, is: restoreServer{Began: "this"}, over: true},
+		"its own is over, as it reads": {closes: 1, is: restoreServer{Restore: "this"}, over: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dial := restoreTalk(t)
+			tc.is.Node, tc.is.Copies = "node-1", 3
+			w := serverWaitsUntil(t, dial, tc.is, func(string) bool { return tc.over })
+			conn := dial()
+			if tc.ends != nil {
+				one := &restoreCluster{others: 1, self: "node-0", copies: 3, id: "here"}
+				if _, err := one.gather(t.Context(), conn, func(string) {}); err != nil { // It answers.
+					t.Fatal(err)
+				}
+				tc.ends(t, conn, w)
+			}
+			<-w.ended
+			if len(w.answers) != tc.closes || slices.Max(w.answers) > 0 {
+				t.Errorf("as its brokers were closed, %v answerings were left over them, want none over each of %d", w.answers, tc.closes)
+			}
+		})
+	}
+}
+
+// THE END OF THE ANSWERING WAITS FOR WHOEVER IS BEING ANSWERED, and nobody is after it, however often it is ended.
+//
+// Mutations: end it and wait for nobody; answer one that comes later.
+func TestTheEndOfAnsweringWaitsForAnAnswer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		a := &restoreAnswering{turn: make(chan struct{}, 1)}
+		a.turn <- struct{}{}
+		asked, ended, said := make(chan struct{}), make(chan struct{}), 0
+		go a.one(func() { <-asked; said++ })
+		synctest.Wait()
+		go func() { defer close(ended); a.end() }()
+		synctest.Wait()
+		select {
+		case <-ended:
+			t.Error("it is over while somebody is being answered")
+		default:
+		}
+		close(asked)
+		<-ended
+		a.one(func() { said++ })
+		a.end()
+		if said != 1 {
+			t.Errorf("%d were answered, want the one that asked before the end", said)
+		}
+		(*restoreAnswering)(nil).end()
+	})
+}
+
 // THE NEXT RESTORE BEGINS FROM WHEREVER THE ONE BEFORE ENDED, as the server with the backup goes down between the two words: one that is
 // ready for that one and one that has started for it begin again alike.
 //
@@ -265,7 +348,7 @@ func TestARestoreBeginsAgainFromBetweenTheTwoWords(t *testing.T) {
 	dial := restoreTalk(t)
 	ready := serverWaits(t, dial, restoreServer{Node: "node-1", Copies: 3, Ready: "went down"})
 	runs := serverWaits(t, dial, restoreServer{Node: "node-2", Copies: 3, Restore: "went down"})
-	restoreBegins(t, dial(), "again")
+	restoreBegins(t, dial(), "again", 2)
 	for w, want := range map[*restoreWaiter][]string{ready: {"waits", "runs"}, runs: {"waits", "waits", "runs"}} {
 		w.goes()
 		if <-w.ended; !slices.Equal(w.opened, want) {
@@ -640,7 +723,7 @@ func TestARestoreCountsWhatEveryServerStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]uint64{"node-0": 100, "one": 3, "three": 5}
-	if all := r.stored(t.Context(), waiterBroker{conn, 100}); !maps.Equal(all, want) {
+	if all := r.stored(t.Context(), waiterBroker{conn: conn, stores: 100}); !maps.Equal(all, want) {
 		t.Errorf("they hold %v, want %v", all, want)
 	}
 }
@@ -673,7 +756,7 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 	const inUse = "If this cluster is in use and none was, end `crewlet restore -serve` on node-1"
 	for _, is := range []restoreServer{{Ready: "this"}, {Restore: "this"}, {}} { // Between the two words, after both, and before any.
 		is.Node, is.Copies = "node-1", 3
-		sub, err := answerRestore(waiterBroker{conn: waits}, is, make(chan restoreAsk, 1))
+		answers, err := answerRestore(waiterBroker{conn: waits}, is, make(chan restoreAsk, 1))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -686,9 +769,7 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 			t.Errorf("it stays with one that is as %+v: %v, want ErrRestoreIncomplete", is, err)
 		}
 		if is.Ready+is.Restore != "" {
-			if err := sub.Unsubscribe(); err != nil {
-				t.Fatal(err)
-			}
+			answers.end()
 		}
 	}
 	if err := refuseWhileRestored(t.Context(), &member, conn); !errors.Is(err, ErrRestoreIncomplete) || !strings.Contains(err.Error(), "on node-1") {

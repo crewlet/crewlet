@@ -65,6 +65,15 @@ var ErrDraining = errors.New("node: this node is draining")
 // beside it.
 const HoldSeatTurn = "seat_turn"
 
+// HoldSeatStarting is the reason a seat's inbox is held under from its attach
+// ([Node.OnAcquire]) until the seat may run turns ([Node.OnEstablished]).
+//
+// The attach is the last step of taking a seat, and mail that waits is handed over
+// as it is made, before [seat.Host.MayStart] says yes. Refusing it there would
+// defer it, which spends a delivery and stops the inbox until the lease is next
+// renewed: a seat ready and idle, its mail lying for up to 15 seconds.
+const HoldSeatStarting = "seat_starting"
+
 // admission is one turn's hold on its seat's admission, carried on the turn's
 // context so a nested ask for the same seat reuses it: a recorded answer is
 // usually resumed INLINE on a delivery that already holds the admission, and a
@@ -362,7 +371,7 @@ func (n *Node) holdInbox(ctx context.Context, held *admission, hold bool) {
 	if hold {
 		for id, h := range n.attached {
 			if h == held.handle {
-				held.seat, held.inbox = id, n.inboxes[id]
+				held.seat, held.inbox = id, n.inboxes[id].at
 				break
 			}
 		}

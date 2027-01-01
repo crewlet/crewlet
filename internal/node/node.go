@@ -315,8 +315,8 @@ type Node struct {
 	// inboxes is the attachment of each seat's mailbox this node is taking
 	// or holds, from the start of its acquisition to its release's detach:
 	// what this node's own holds on the mailbox are taken for
-	// ([Node.holdInbox]). Under mu.
-	inboxes map[uuid.UUID]queue.Attachment
+	// ([Node.holdInbox], [HoldSeatStarting]). Under mu.
+	inboxes map[uuid.UUID]seatInbox
 
 	// mail is what this node knows about the company's mailboxes, and the
 	// convergence loop's own lifetime. See mailboxes.go.
@@ -324,6 +324,14 @@ type Node struct {
 	loopMu sync.Mutex
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+}
+
+// seatInbox is a seat's mailbox as one acquisition of the seat attaches it.
+type seatInbox struct {
+	at queue.Attachment
+	// reached is closed by the attachment's first delivery, which nothing holds
+	// back any more.
+	reached chan struct{}
 }
 
 // New builds a node.
@@ -343,7 +351,7 @@ func New(cfg Config) (*Node, error) {
 		cfg:      cfg,
 		log:      logging.Get("node").With("node_id", cfg.NodeID),
 		attached: map[uuid.UUID]string{},
-		inboxes:  map[uuid.UUID]queue.Attachment{},
+		inboxes:  map[uuid.UUID]seatInbox{},
 		running:  map[string]*seatTurns{},
 		mail:     newMailboxes(),
 		turns:    newGate(cfg.MaxConcurrent),
@@ -665,8 +673,9 @@ func (n *Node) OnAcquire(ctx context.Context, s placement.Seat, lease coord.Leas
 	if err != nil {
 		return fmt.Errorf("node: read the attachment seat %q's mailbox is taken under: %w", handle, err)
 	}
+	reached := make(chan struct{})
 	n.mu.Lock()
-	n.inboxes[s.ID] = at
+	n.inboxes[s.ID] = seatInbox{at: at, reached: reached}
 	n.mu.Unlock()
 
 	if n.cfg.SeatReady != nil {
@@ -685,8 +694,16 @@ func (n *Node) OnAcquire(ctx context.Context, s placement.Seat, lease coord.Leas
 	if n.cfg.TurnHolds != nil {
 		opts = opts.Holding(n.cfg.TurnHolds(handle))
 	}
+	// NOTHING IS HANDED OVER BEFORE THE SEAT MAY RUN IT ([HoldSeatStarting]). A
+	// seat given back before then drops the hold with its attachment
+	// ([Node.OnRelease]).
+	if err = n.cfg.Queue.PauseTopic(ctx, inbox, group, at, HoldSeatStarting); err != nil {
+		return fmt.Errorf("node: hold seat %q's mailbox while the seat starts: %w", handle, err)
+	}
+	reach := sync.OnceFunc(func() { close(reached) })
 	err = n.cfg.Queue.SubscribeBatch(ctx, inbox, group,
 		func(ctx context.Context, evs []*events.Event) queue.Result {
+			reach()
 			return n.runTurn(ctx, handle, evs)
 		},
 		partitionKey,
@@ -703,14 +720,49 @@ func (n *Node) OnAcquire(ctx context.Context, s placement.Seat, lease coord.Leas
 	return nil
 }
 
-// OnEstablished passes on that an acquired seat now admits turns — see
-// [Config.SeatAdmitted].
+// OnEstablished opens the seat's mailbox, now that the seat admits turns, and
+// passes that on ([Config.SeatPlaced], [Config.SeatAdmitted]).
+//
+// THE MAIL FIRST: each of the two may wait for the broker, the engine's SeatPlaced
+// for a publish's whole bound, and no turn needs either. A recorded answer whose
+// resume SeatAdmitted starts holds the mailbox itself.
 func (n *Node) OnEstablished(ctx context.Context, s placement.Seat, lease coord.Lease) {
+	n.openInbox(ctx, s)
 	if n.cfg.SeatPlaced != nil {
 		n.cfg.SeatPlaced(ctx, s, lease)
 	}
 	if n.cfg.SeatAdmitted != nil {
 		n.cfg.SeatAdmitted(ctx, s)
+	}
+}
+
+// openInbox lifts [HoldSeatStarting] from the attachment the seat was taken with,
+// and no other reason's hold. A seat released since has lost that attachment and
+// the hold with it, and the lift lifts nothing of the next one.
+//
+// IT RETURNS ONCE THE MAILBOX IS OPEN, not once the mail that waited has been
+// worked. A queue may run that on the caller, as the in-memory one does, and a turn
+// there would hold up the claims behind it and keep the seat's lock. So the lift has
+// a goroutine of its own, which outlasts this call only as that turn's.
+func (n *Node) openInbox(ctx context.Context, s placement.Seat) {
+	n.mu.Lock()
+	box, taken := n.inboxes[s.ID]
+	n.mu.Unlock()
+	if !taken {
+		return
+	}
+	lifted := make(chan struct{})
+	go func() {
+		defer close(lifted)
+		err := n.cfg.Queue.ResumeTopic(context.WithoutCancel(ctx), topics.AgentInbox(s.ID),
+			topics.AgentInboxGroup(s.ID), box.at, HoldSeatStarting)
+		if err != nil && !errors.Is(err, queue.ErrNotLive) {
+			n.log.Warn("seat_start_hold_not_lifted", "handle", s.Handle, "error", err)
+		}
+	}()
+	select {
+	case <-lifted:
+	case <-box.reached:
 	}
 }
 

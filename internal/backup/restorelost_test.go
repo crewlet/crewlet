@@ -24,6 +24,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
@@ -106,7 +107,7 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 			}
 			config := server.StreamConfig{Name: logStream, Storage: server.FileStorage}
 			chunks := broker.NewInbox()
-			subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamRestoreT, logStream)), func(m *nats.Msg) {
+			jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamRestoreT, logStream)), func(m *nats.Msg) {
 				restores.Add(1)
 				if c.refuses {
 					answer(t, m, server.JSApiStreamRestoreResponse{ApiResponse: server.ApiResponse{Error: server.NewJSStreamNameExistRestoreFailedError()}})
@@ -114,14 +115,14 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 				}
 				answer(t, m, server.JSApiStreamRestoreResponse{DeliverSubject: chunks})
 			})
-			subscribe(t, broker, chunks, func(m *nats.Msg) {
+			jsapitest.Handle(t, broker, chunks, func(m *nats.Msg) {
 				if len(m.Data) > 0 {
 					_ = m.Respond(nil)
 					return
 				}
 				answer(t, m, server.JSApiStreamCreateResponse{StreamInfo: &server.StreamInfo{Config: config, State: state()}})
 			})
-			subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiConsumerInfoT, logStream, "*")), func(m *nats.Msg) {
+			jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiConsumerInfoT, logStream, "*")), func(m *nats.Msg) {
 				if asked.Add(1) <= c.silent {
 					return
 				}
@@ -137,7 +138,7 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 				}
 				answer(t, m, server.JSApiConsumerInfoResponse{ApiResponse: server.ApiResponse{Error: server.NewJSConsumerNotFoundError()}})
 			})
-			subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamInfoT, logStream)), func(m *nats.Msg) {
+			jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamInfoT, logStream)), func(m *nats.Msg) {
 				if deleted.Load() == restores.Load() && looked.Add(1) > c.known {
 					answer(t, m, server.JSApiStreamInfoResponse{ApiResponse: server.ApiResponse{Error: server.NewJSStreamNotFoundError()}})
 					return
@@ -146,7 +147,7 @@ func TestAStreamIsRestoredUntilItsReadersAreWhereTheyWere(t *testing.T) {
 				is.FirstSeq = max(is.FirstSeq, c.since)
 				answer(t, m, server.JSApiStreamInfoResponse{StreamInfo: &server.StreamInfo{Config: config, State: is}})
 			})
-			subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamDeleteT, logStream)), func(m *nats.Msg) {
+			jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamDeleteT, logStream)), func(m *nats.Msg) {
 				deleted.Add(1)
 				if c.stuck != "" {
 					answer(t, m, server.JSApiStreamDeleteResponse{ApiResponse: server.ApiResponse{Error: &server.ApiError{Code: 500, ErrCode: 10067, Description: c.stuck}}})
@@ -238,10 +239,10 @@ func TestASnapshotWithReadersGoesInSmallBlocks(t *testing.T) {
 			into := broker.NewInbox()
 			var sent []byte
 			var ends []int
-			subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamRestoreT, logStream)), func(m *nats.Msg) {
+			jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamRestoreT, logStream)), func(m *nats.Msg) {
 				answer(t, m, server.JSApiStreamRestoreResponse{DeliverSubject: into})
 			})
-			subscribe(t, broker, into, func(m *nats.Msg) {
+			jsapitest.Handle(t, broker, into, func(m *nats.Msg) {
 				if len(m.Data) == 0 { // All that was sent is what this is about.
 					answer(t, m, server.JSApiStreamCreateResponse{ApiResponse: server.ApiResponse{Error: server.NewJSStreamNotFoundError()}})
 					return
@@ -346,23 +347,23 @@ func TestARestoreThatEndsBeforeItsSecondTryIsNone(t *testing.T) {
 	defer end()
 	config, state := server.StreamConfig{Name: logStream, Storage: server.FileStorage}, server.StreamState{Msgs: 1, FirstSeq: 1, LastSeq: 9, Consumers: 1}
 	chunks := broker.NewInbox()
-	subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamRestoreT, logStream)), func(m *nats.Msg) {
+	jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamRestoreT, logStream)), func(m *nats.Msg) {
 		answer(t, m, server.JSApiStreamRestoreResponse{DeliverSubject: chunks})
 	})
-	subscribe(t, broker, chunks, func(m *nats.Msg) {
+	jsapitest.Handle(t, broker, chunks, func(m *nats.Msg) {
 		if len(m.Data) > 0 {
 			_ = m.Respond(nil)
 			return
 		}
 		answer(t, m, server.JSApiStreamCreateResponse{StreamInfo: &server.StreamInfo{Config: config, State: state}})
 	})
-	subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiConsumerInfoT, logStream, "mail")), func(m *nats.Msg) {
+	jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiConsumerInfoT, logStream, "mail")), func(m *nats.Msg) {
 		answer(t, m, server.JSApiConsumerInfoResponse{ConsumerInfo: &server.ConsumerInfo{Stream: logStream, Name: "mail", Config: was["mail"].ConsumerConfig}})
 	})
-	subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamInfoT, logStream)), func(m *nats.Msg) {
+	jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamInfoT, logStream)), func(m *nats.Msg) {
 		answer(t, m, server.JSApiStreamInfoResponse{StreamInfo: &server.StreamInfo{Config: config, State: state}})
 	})
-	subscribe(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamDeleteT, logStream)), func(m *nats.Msg) {
+	jsapitest.Handle(t, broker, subjectOf(t, fmt.Sprintf(server.JSApiStreamDeleteT, logStream)), func(m *nats.Msg) {
 		end()
 		answer(t, m, server.JSApiStreamDeleteResponse{Success: true})
 	})

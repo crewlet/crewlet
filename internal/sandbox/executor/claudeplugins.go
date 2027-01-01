@@ -127,7 +127,7 @@ func (p *claudePlugins) notes(ev claudeEventWire) (notes []string) {
 			continue
 		}
 		market := claudeMarketOf(plugin.id)
-		c := pluginCause{by: plugin.by}
+		c := pluginCause{which: switchedOnBy(plugin.by)}
 		switch failed := p.failed[market]; {
 		case !stated:
 		case failed != "":
@@ -140,7 +140,7 @@ func (p *claudePlugins) notes(ev claudeEventWire) (notes []string) {
 		}
 		missing.add(plugin.id, c)
 	}
-	return fewPluginNotes(append(notes, missing.notes(func(_ int, why string) string {
+	return fewPluginNotes(append(notes, missing.notes("plugin", func(_ int, why string) string {
 		if !stated {
 			return "may not have loaded: Claude Code does not say which it started with"
 		}
