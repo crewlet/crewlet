@@ -158,7 +158,6 @@ func TestATestsNodeOnAnExternalBrokerIsSizedByItsAccount(t *testing.T) {
 				b.Stream.Type = config.StreamNATS
 				b.Stream.URL = url
 				b.Stream.Token = externaltest.Token
-				b.Coordination.Type = config.CoordinationEmbeddedKV
 			})
 			ctx := t.Context()
 			if tc.machine {

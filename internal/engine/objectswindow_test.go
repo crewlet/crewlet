@@ -37,7 +37,6 @@ func TestANodesTransfersShareOneWindowAcrossItsLink(t *testing.T) {
 			b.Stream.Type = config.StreamNATS
 			b.Stream.URL = externalBroker(t)
 			b.Stream.Token = externaltest.Token
-			b.Coordination.Type = config.CoordinationEmbeddedKV
 		})
 		link, objects := engine.TransferWindows(newEngine(t, engine.Options{Bootstrap: b}))
 		if link == nil || link.Size() != jsapi.LinkWindow {

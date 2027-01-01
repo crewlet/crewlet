@@ -41,8 +41,7 @@ over its own connection, the path the work takes, and refuses:
 The KV lease store (`internal/coord/kv`'s `Config.Carrier`) asks it before a
 claim or a renewal, refusing as unknown before anything is sent; a release and
 every read are never refused, since giving a hold up is always right. The
-engine (`internal/engine`) wires it into the KV store alone: in-process leases
-have no link to fail apart on.
+engine (`internal/engine`) wires it into that store on every topology.
 
 **An acknowledged write proves the link it crossed, as an answered probe does, where
 no minority of the members can hold most of its stream's copies.** The "not

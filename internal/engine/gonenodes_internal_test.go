@@ -47,7 +47,7 @@ func TestAGoneNodeIsToldWithTheLogsThatStillCountIt(t *testing.T) {
 	}
 	runs := placement.NodeProfile{ID: moved, Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}
 	if lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource(moved),
-		coord.AcquireOptions{Owner: moved + ":1", TTL: time.Hour, Meta: runs.Meta()}); err != nil || lease == nil {
+		coord.AcquireOptions{Owner: moved + ":1", TTL: standInLease, Meta: runs.Meta()}); err != nil || lease == nil {
 		t.Fatalf("hold %s's presence: %v, %v", moved, lease, err)
 	}
 	gone := func(when string, logs int) {

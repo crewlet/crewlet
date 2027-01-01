@@ -111,7 +111,7 @@ func TestValidateReportsWhatTheConfigDescribes(t *testing.T) {
 	}
 	got := out.String()
 	for _, want := range []string{
-		"Acme", "2 agent seats", "1 LLM providers", "embedded", "local",
+		"Acme", "2 agent seats", "1 LLM providers", "embedded",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("summary %q does not mention %q", got, want)
@@ -1910,8 +1910,7 @@ func TestValidatingBothFilesPrintsTheCrossTierWarnings(t *testing.T) {
 	fleet := "node:\n  roles: [data, gitlet, ingress, seats, workers]\n" +
 		"store:\n  path: " + filepath.Join(dir, "crewlet.db") + "\n" +
 		"stream:\n  store_dir: " + filepath.Join(dir, "stream") + "\n  replicas: 3\n" +
-		"  cluster:\n    name: acme\n    peers: [nats://b.example.com:6222, nats://c.example.com:6222]\n" +
-		"coordination:\n  type: embedded-kv\n" + fixtureKeyring
+		"  cluster:\n    name: acme\n    peers: [nats://b.example.com:6222, nats://c.example.com:6222]\n" + fixtureKeyring
 	var out, errOut bytes.Buffer
 	args := append([]string{"validate", "-json"},
 		configPair(t, fleet, companyYAML+"code:\n  backend: gitlet\n")...)

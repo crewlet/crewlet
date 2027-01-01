@@ -987,6 +987,7 @@ func (f *orderFleet) PutFloor(ctx context.Context, row coord.TrimFloor) (bool, e
 func trimmedTracker(t *testing.T) (*Engine, *Backends, *runningLog) {
 	t.Helper()
 	b := testBootstrap(t)
+	keepsStandIns(&b)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)
@@ -2800,7 +2801,7 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 	e.stopRetention()
 	lister := &countingLister{Backend: e.backends.Coord}
 	if _, _, err := lister.TryAcquire(t.Context(), coord.NodeResource("node-joiner"), coord.AcquireOptions{
-		Owner: "node-joiner:1", TTL: time.Hour, Meta: map[string]any{"roles": []string{"data"}},
+		Owner: "node-joiner:1", TTL: standInLease, Meta: map[string]any{"roles": []string{"data"}},
 	}); err != nil {
 		t.Fatal(err)
 	}

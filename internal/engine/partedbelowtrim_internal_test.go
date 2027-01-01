@@ -175,6 +175,7 @@ func TestAnEvictedNodeReadsOnBesideADamagedTrimRow(t *testing.T) {
 	base := brokertest.TempDir(t)
 	fleet := testBootstrap(t) // one keyring
 	brokertest.StoreIn(&fleet.Stream, filepath.Join(base, "stream"))
+	keepsStandIns(&fleet)
 	node := func(id string) *config.Bootstrap {
 		b := fleet
 		b.Node.ID, b.Store.Path = id, filepath.Join(base, id, "crewlet.db")
@@ -227,7 +228,7 @@ func TestAnEvictedNodeReadsOnBesideADamagedTrimRow(t *testing.T) {
 		// ANOTHER NODE HAS THE TRIM'S DUTY, or this one's own trim could write the row anew before it is looked at. Refused,
 		// the claim of node A still stands, which does as well.
 		if _, _, err := back.Coord.TryAcquire(t.Context(), coord.WorkerResource(retentionDutyName),
-			coord.AcquireOptions{Owner: "node-c:1", TTL: time.Hour}); err != nil {
+			coord.AcquireOptions{Owner: "node-c:1", TTL: standInLease}); err != nil {
 			t.Fatalf("another node claims the trim's duty: %v", err)
 		}
 	})
