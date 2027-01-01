@@ -69,9 +69,9 @@ func TestACappedRunIsWatchedFromTheMomentItsTurnParks(t *testing.T) {
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
+	if resumable, _, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: &turnctx.Written{}, ask: "the ask",
-	}, segmentCharge{}); err != nil || !resumable {
+	}, segmentCharge{}, nil); err != nil || !resumable {
 		t.Fatalf("persistSuspension = %v, %v; want the run recorded", resumable, err)
 	}
 

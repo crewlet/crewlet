@@ -284,7 +284,7 @@ func (e *Engine) wakeDelegates(ctx context.Context, run sandbox.PendingRun) {
 		ev.Source = delegatedSource
 		conversation := delegated.Kind(held.Act).Conversation(held.ID)
 		notify.Stamp(ev, conversation, conversation)
-		if err := e.wakes().Publish(ctx, topics.AgentInbox(id), ev); err != nil {
+		if err := e.backends.Queue.Publish(ctx, topics.AgentInbox(id), ev); err != nil {
 			log.WarnContext(ctx, "delegated_review_unpublished", "delegate_seat", handle, "request", held.ID,
 				"error", err.Error(), "detail", "the request goes to people at its deadline")
 		}

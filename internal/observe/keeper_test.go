@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -313,6 +314,46 @@ func TestAStatelessNodesEventsReachExactlyOneDataNode(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	exactlyOne(t, ids, nodes...)
+}
+
+// WHAT A STATELESS NODE CARRIES BEFORE ANY DATA NODE IS THERE WAITS for the first one:
+// the node asks for no group, and the data nodes' is made as one of them attaches.
+//
+// Mutation: let go of a letter whose topic has no group, and no log has the events.
+func TestWhatIsCarriedBeforeAnyDataNodeWaitsForTheFirst(t *testing.T) {
+	t.Parallel()
+	broker := memory.NewBroker()
+	start := func(node string) *memory.Queue {
+		q := broker.Client(memory.Contract(queue.WithNode(node)))
+		if err := q.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = q.Stop(context.Background()) })
+		return q
+	}
+	seats := start("seats-1")
+	custody := observe.NewCustody(seats)
+	seats.AddPublishListener(custody.Listen())
+	custody.Start(t.Context())
+	var ids []string
+	for range 3 {
+		ev := events.New(types.AgentPhaseStarted{RoleName: "Engineer"}, events.TraceContext{})
+		if err := seats.Publish(t.Context(), "crewlet.events.agent_phase_started", ev); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, ev.ID.String())
+	}
+	custody.Stop(context.Background())
+	if mail, err := seats.ListMail(t.Context(), topics.CustodyRecords); err != nil || len(mail) != 1 {
+		t.Fatalf("ListMail = %v, %v once the node had sent its batch, want the custody topic", mail, err)
+	}
+
+	n := newDataNode(t, "data-a", &claims{inner: coordmem.NewFleet()})
+	if err := n.keeper.Start(t.Context(), start("data-a")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.keeper.Stop(context.Background()) })
+	exactlyOne(t, ids, n) // The twin hands over what waits within the attach.
 }
 
 // A KEEPER THAT STOPS HAS LEFT THE GROUP: what is published afterwards is kept

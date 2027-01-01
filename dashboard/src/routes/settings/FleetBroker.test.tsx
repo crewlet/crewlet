@@ -107,6 +107,8 @@ describe("broker membership", () => {
     const gone = rows.find((r) => r.node === "node-c")!;
     expect(gone.kind).toBeUndefined();
     expect(voterState(gone.voter)).toBe("offline, last heard 1h 30m ago");
+    // Only the group's leader knows when.
+    expect(voterState({ ...gone.voter!, active: null })).toBe("offline");
     expect(voterState(rows.find((r) => r.node === "sat-eu-1")!.voter)).toBe("not a voter");
     expect(voterState(rows.find((r) => r.node === "node-a")!.voter)).toBe("leader");
   });
@@ -293,7 +295,7 @@ describe("broker membership", () => {
   test("a voter whose node now runs as a leaf leaves the group alone", async () => {
     const a = answer();
     const peer = peerOf("sat-eu-1");
-    a.group!.peers.push({ name: "sat-eu-1", peer, current: false, offline: true, active: 0 });
+    a.group!.peers.push({ name: "sat-eu-1", peer, current: false, offline: true, active: null });
     a.findings = [
       { kind: "dead_member", node: "sat-eu-1", peer, detail: "its node now runs as a leaf" },
     ];

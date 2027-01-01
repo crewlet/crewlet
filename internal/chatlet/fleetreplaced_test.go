@@ -496,7 +496,7 @@ func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 			w.deleted()
 			b.takes("a", false)
 			b.goesOn(false)
-			b.takes("a", true)
+			b.takesAnyhow("a")
 			w.quiet["a"] = tc.quiet != "never"
 			a.adopts(b)
 			op := b.opensRoom(3)
@@ -1411,9 +1411,10 @@ func TestAPeerThatComesBackAfterALossTakesTheRowsThatWentOn(t *testing.T) {
 	if at := a.stands(); at.gen != 2 || !slices.Equal(a.rooms(), []string{"room-1", "room-3"}) {
 		w.fails("a stands in generation %d with %q, want the next one and all that the log holds", at.gen, a.rooms())
 	}
-	a.takes("b", true)
 	b.sync()
 	b.adoptsFrom("a")
+	a.takes("b", true)
+	b.sync()
 	w.agrees()
 	if !slices.Equal(a.rooms(), b.rooms()) {
 		w.fails("a holds %q and b holds %q", a.rooms(), b.rooms())

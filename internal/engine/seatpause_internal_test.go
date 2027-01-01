@@ -425,13 +425,13 @@ roles:
     handle: ceo
 `)
 	next.ActivatedAt = earlier.At
-	e.clearRemovedSeatPauses(t.Context(), next)
+	e.clearRemovedSeatPauses(t.Context(), e.clearing(next))
 	if all, err := fleet.ListSeatPauses(t.Context()); err != nil || len(all) != 2 {
 		t.Fatalf("a company the fleet has moved past cleared pauses: %+v (%v)", all, err)
 	}
 
 	next.ActivatedAt = current.At
-	e.clearRemovedSeatPauses(t.Context(), next)
+	e.clearRemovedSeatPauses(t.Context(), e.clearing(next))
 	all, err := fleet.ListSeatPauses(t.Context())
 	if err != nil {
 		t.Fatalf("ListSeatPauses: %v", err)

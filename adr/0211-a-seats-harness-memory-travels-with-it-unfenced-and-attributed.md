@@ -224,6 +224,11 @@
   - `internal/sandbox/executor.TestEachExtensionQwenCodeFetchedIsThereAsARunStarts`
   - `internal/sandbox/executor.TestEachExtensionItsDirectoryDeclaresIsThereAsARunStarts`
   - `internal/sandbox/executor.TestNoRunStartsWithTwoExtensionsOfOneName`
+  - `internal/sandbox/executor.TestWhatAnOpenCodeRunWritesForItselfIsInItsNextBox`
+  - `internal/sandbox/executor.TestTheNamesOpenCodeKeepsForItselfAreItsPrograms`
+  - `internal/sandbox/executor.TestWhatOpenCodeReadsInARepositoryIsTheRepositorys`
+  - `internal/sandbox/executor.TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept`
+  - `internal/sandbox/executor.TestAnOpenCodeLaunchIsJudgedWithTheSeatsFilesInItsBox`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -875,6 +880,15 @@ skills its review makes where a run starts are the seat's in a repository's chec
 the review writes them nowhere else, and they keep their curator: without its record of when
 each was last used, or with files that look new in every box, a skill no run uses would be
 offered for good, where a person's machine has it archived after 90 days.
+
+**OpenCode's `~/.config/opencode` is the fourth**, with `~/.opencode` and the `.opencode` a
+run starts beside, its program's own names read in its source. A plugin there is code that
+OpenCode runs as it starts, and OpenCode answers nothing before every plugin is ready. So
+one that never is, or that takes the place of something the launch gives, would cost the seat
+every later run, where any other bad file costs itself. Only the OpenCode in the box can say
+that of a plugin. So a take has it load what the run left and judges the answer as a launch
+would, and a launch lays the seat's files before it asks the same: a stored one that stands in
+a run's way is refused by name, never met as a run that says nothing.
 
 **A skill's name is one across the folders its harness reads.** A harness that reads
 several starts the first skill it lists by a name, so a seat's in one could stand in for

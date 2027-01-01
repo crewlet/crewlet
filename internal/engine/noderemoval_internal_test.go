@@ -38,9 +38,13 @@ type copiesQueue struct {
 	queue.EventQueue
 	streams []jetstream.FleetStream
 	unread  error
+	given   time.Duration // how long the last look had, as it began
 }
 
-func (q *copiesQueue) FleetStreams(context.Context) ([]jetstream.FleetStream, error) {
+func (q *copiesQueue) FleetStreams(ctx context.Context) ([]jetstream.FleetStream, error) {
+	if until, is := ctx.Deadline(); is {
+		q.given = time.Until(until) //fixedwait:measure how long the look may take, never how long it took
+	}
 	return q.streams, q.unread
 }
 func (q *copiesQueue) MoveCopy(context.Context, string, string) error {
@@ -384,11 +388,12 @@ func TestARequestAboutARemovalSaysWhatKeptItFromItsAnswer(t *testing.T) {
 	for name, tc := range map[string]struct {
 		store removalStore
 		want  error
+		back  error // of a readmission, nil for want
 	}{
 		"nothing":                       {},
 		"it is written meanwhile":       {store: removalStore{moves: removalTries - 1}},
 		"it is written again and again": {store: removalStore{moves: removalTries}, want: ErrRemovalMoved},
-		"it can't be read":              {store: removalStore{unread: down}, want: ErrRemovalUnjudged},
+		"it can't be read":              {store: removalStore{unread: down}, want: ErrRemovalUnjudged, back: ErrRemovalUnread},
 		"nobody answers":                {store: removalStore{unanswered: down}, want: ErrRemovalUnanswered},
 	} {
 		for what, asks := range map[string]func(*NodeRemovals) error{
@@ -405,9 +410,12 @@ func TestARequestAboutARemovalSaysWhatKeptItFromItsAnswer(t *testing.T) {
 					asksFor(t, records, nil, goes)
 				}
 				records.moves, records.unread, records.unanswered = tc.store.moves, tc.store.unread, tc.store.unanswered
-				err := asks(e.NodeRemovals())
-				if !errors.Is(err, tc.want) {
-					t.Errorf("it ends with %v, want %v", err, tc.want)
+				err, want := asks(e.NodeRemovals()), tc.want
+				if what == "readmit" && tc.back != nil {
+					want = tc.back
+				}
+				if !errors.Is(err, want) {
+					t.Errorf("it ends with %v, want %v", err, want)
 				}
 				if fault := errors.Join(tc.store.unread, tc.store.unanswered); fault != nil && !errors.Is(err, down) {
 					t.Errorf("%v doesn't say why", err)
@@ -490,6 +498,101 @@ func TestARemovalThatWentGivesNothingUpThatWasOnlyToBeMadeSureOf(t *testing.T) {
 				t.Errorf("without its copies it is %+v (%v), want one given up: %v", said, err, lost)
 			}
 		})
+	}
+}
+
+// A STREAM THAT NOBODY LEADS IS NAMED, AND HOLDS UP NO MORE THAN ITSELF: the look at the streams has all the time that it takes for such a one,
+// so a node that is down goes past it by the word for that, and the removal is on record. What a request for it takes in all is more.
+//
+// Mutations: bound the look by what one question to the servers takes; take the unread one for none.
+func TestARemovalNamesAStreamThatNobodyLeads(t *testing.T) {
+	t.Parallel()
+	const goes, unled = "node-c", "no server that leads it answered"
+	e, records := askedFleetBut(t, goes, keptOn("A", 10, "node-a", "node-b"),
+		jetstream.FleetStream{Name: "CREWLET_AGENT", Unread: errors.New(unled)})
+	_, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, By: ada})
+	if refused, is := errors.AsType[*RemovalRefused](err); !is || refused.Unless != coord.LosesCopies ||
+		!strings.Contains(strings.Join(refused.Whys, " "), "CREWLET_AGENT") {
+		t.Errorf("with a stream that nobody leads it ends with %v", err)
+	}
+	if given := e.backends.Queue.(*copiesQueue).given; given <= jetstream.FleetLook {
+		t.Errorf("the look at the streams has %v, and takes up to %v", given, jetstream.FleetLook)
+	}
+	if _, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, WithoutCopies: true, By: ada}); err != nil {
+		t.Errorf("without its copies it ends with %v", err)
+	}
+	if _, found, err := records.NodeRemoval(t.Context(), goes); !found || err != nil {
+		t.Errorf("and it is on record: %v, %v", found, err)
+	}
+	if takes := copiesWait + 2*brokerReadWait + time.Second; NodeRemovalWait() <= takes {
+		t.Errorf("a request has %v, and its looks alone take up to %v", NodeRemovalWait(), takes)
+	}
+}
+
+// WHETHER THE OTHERS COULD GO ON IS JUDGED BY WHOM THE BROKER'S LEADER HEARS, whatever the member that is asked thinks of them: that one calls a
+// server that was killed offline only minutes later. Without the leader's word nobody can judge it, and nothing is on record.
+//
+// Where the store can't be read either, it says which of the two it is, since something else helps then.
+//
+// Mutations: go by that member's own view; go on without the leader's word; say nothing of the leader where the store is unread; say it
+// always, or where the servers only gave no answer; say of any node that the broker counts it.
+func TestARemovalGoesByWhomTheLeaderHears(t *testing.T) {
+	t.Parallel()
+	const goes = "node-c"
+	e, records := askedFleet(t)
+	seen := e.backends.broker.(*fakeMember)
+	led := ledBy(seen.group)
+	led.Peers[1].Offline, led.Peers[1].Active = true, new(time.Hour)
+	seen.ledAs(func() (jetstream.MetaGroup, error) { return led, nil })
+	_, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, By: ada})
+	if refused, is := errors.AsType[*RemovalRefused](err); !is || !strings.Contains(strings.Join(refused.Whys, " "), "without node-c while node-b is down") {
+		t.Errorf("while only its leader knows that node-b is down it ends with %v", err)
+	}
+	for _, streams := range []error{nil, context.DeadlineExceeded} { // Nobody can list them either then.
+		// unled is a wait for a leader which ends once anybody has been asked for one.
+		unled := func() context.Context {
+			ctx, cancel := context.WithCancel(t.Context())
+			seen.ledAs(func() (jetstream.MetaGroup, error) {
+				cancel()
+				return jetstream.MetaGroup{}, jetstream.ErrNoMetaLeader
+			})
+			return ctx
+		}
+		fleet, err := e.fleetSight(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.backends.Queue.(*copiesQueue).unread = streams
+		if err := e.copiesOn(unled(), fleet, goes); !errors.Is(err, jetstream.ErrNoMetaLeader) {
+			t.Errorf("while nobody leads, and the streams are listed with %v, a look ends with %v", streams, err)
+		}
+		if _, err := e.NodeRemovals().Remove(unled(), NodeRemovalAsk{Node: goes, By: ada}); !errors.Is(err, ErrRemovalUnjudged) {
+			t.Errorf("while nobody leads, and the streams are listed with %v, it ends with %v", streams, err)
+		}
+	}
+	e.backends.Queue.(*copiesQueue).unread = nil
+	ctx, cancel := context.WithCancel(t.Context())
+	seen.ledAs(func() (jetstream.MetaGroup, error) {
+		cancel()
+		return jetstream.MetaGroup{}, errors.New("no such question")
+	})
+	if _, err := e.FleetBroker().heard(ctx, jetstream.MetaGroup.Settled); err == nil || errors.Is(err, jetstream.ErrNoMetaLeader) {
+		t.Errorf("where no server can say who runs, it is taken for one that nobody leads: %v", err)
+	}
+	if _, found, err := records.NodeRemoval(t.Context(), goes); found || err != nil {
+		t.Errorf("and it is on record: %v, %v", found, err)
+	}
+	records.unread = fmt.Errorf("read the removals: %w", coord.ErrUnavailable)
+	for _, nobody := range []error{jetstream.ErrNoMetaLeader, nil} {
+		seen.ledAs(func() (jetstream.MetaGroup, error) { return led, nobody })
+		_, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, By: ada})
+		if !errors.Is(err, coord.ErrUnavailable) || errors.Is(err, jetstream.ErrNoMetaLeader) != (nobody != nil) ||
+			errors.Is(err, ErrStillVotes) != (nobody == nil) {
+			t.Errorf("while the store can't be read, and the broker's leader answers with %v, it ends with %v", nobody, err)
+		}
+	}
+	if _, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: "node-z", By: ada}); errors.Is(err, ErrStillVotes) {
+		t.Errorf("of a node that the broker doesn't count it says that its vote is in the way: %v", err)
 	}
 }
 

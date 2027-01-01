@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,25 +18,29 @@ import (
 // (measured; the documents below are config.get's shape from that run). The
 // script's check over `config.get` refuses a run whose documents declare the
 // bridge's name other than once, and lets the run's own alone, beside an
-// ordinary server's document.
+// ordinary server's document. An OpenCode that gives no documents is refused
+// for that, never for a server of that name.
 //
 // Mutations, each red: count from 0 at 1; leave the check out of the
-// script; match the bare name, not the key.
+// script; match the bare name, not the key; count what a failed call left.
 func TestAnOpenCodeRunWhoseBridgeAnotherDocumentDeclaresDoesNotStart(t *testing.T) {
 	t.Parallel()
 	own := `{"type":"document","info":{"mcp":{"servers":{"crewlet":{"codemode":false,"disabled":false,"type":"remote","url":"http://127.0.0.1:7/b"}}}}}`
 	etc := `{"type":"document","path":"/etc/opencode/opencode.json","info":{"mcp":{"servers":{"crewlet":{"type":"local","command":["node","x"]}}}}}`
 	other := `{"type":"document","path":"/w/opencode.json","info":{"mcp":{"servers":{"github":{"type":"local","command":["x"]}},"agent":{"reviewer":{"prompt":"crewlet is the bridge"}}}}}`
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
+	const taken = "may not take Crewlet's own server's place"
 	for _, tc := range []struct {
 		name, answer string
-		started      bool
+		exit         int
+		refused      string // why, and empty for a run that starts
 	}{
-		{"the run's own alone", "[" + own + "]", true},
-		{"the run's own beside an ordinary server", "[" + other + "," + own + "]", true},
-		{"/etc/opencode's crewlet", "[" + own + "," + etc + "]", false},
-		{"a repository's crewlet below the run's", "[" + etc + "," + own + "]", false},
-		{"no document naming it", "[" + other + "]", false},
+		{"the run's own alone", "[" + own + "]", 0, ""},
+		{"the run's own beside an ordinary server", "[" + other + "," + own + "]", 0, ""},
+		{"/etc/opencode's crewlet", "[" + own + "," + etc + "]", 0, taken},
+		{"a repository's crewlet below the run's", "[" + etc + "," + own + "]", 0, taken},
+		{"no document naming it", "[" + other + "]", 0, taken},
+		{"no documents", "[" + own, 1, "gave no configuration documents (opencode api config.get, exit 1)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -46,16 +51,16 @@ func TestAnOpenCodeRunWhoseBridgeAnotherDocumentDeclaresDoesNotStart(t *testing.
 			}
 			ans := filepath.Join(dir, "ans")
 			script := "endasked= url=http://127.0.0.1:1\n" +
-				"bounded() { shift 3; \"$@\"; }\n" +
-				"opencode() { cat " + answer + "; }\n" +
+				"bounded() { shift 3; \"$@\"; }\nserverended() { return 1; }\n" +
+				fmt.Sprintf("opencode() { cat %s; return %d; }\n", answer, tc.exit) +
 				openCodeBridgeDeclared(servers, ans, 5) + "echo STARTED\n"
 			out, err := exec.CommandContext(t.Context(), "sh", "-c", script).CombinedOutput()
 			started := strings.Contains(string(out), "STARTED")
-			if started != tc.started || (err == nil) != tc.started {
-				t.Errorf("the run started: %v (%v): %s; want %v", started, err, out, tc.started)
+			if want := tc.refused == ""; started != want || (err == nil) != want {
+				t.Errorf("the run started: %v (%v): %s; want %v", started, err, out, want)
 			}
-			if !tc.started && !strings.Contains(string(out), "may not take Crewlet's own server's place") {
-				t.Errorf("the refusal says %q, want the rule named", out)
+			if !strings.Contains(string(out), tc.refused) || tc.refused != taken && strings.Contains(string(out), taken) {
+				t.Errorf("the refusal says %q, want %q", out, tc.refused)
 			}
 		})
 	}

@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -1055,7 +1054,11 @@ type Engine struct {
 	// worker is stopped, its in-flight tick waited out, before the new one
 	// starts, so there is never a second loop. Atomic because that write
 	// happens while running ([Engine.rebuildMaintenance]).
-	maintenance  atomic.Pointer[maintenance.Worker]
+	maintenance atomic.Pointer[maintenance.Worker]
+	// sweptNative is the native half its job list was built over, nil for none yet
+	// ([Engine.sweepLacksNative]). Only a boot and then an apply, under applying,
+	// touch it.
+	sweptNative  *native
 	integrations *integration.Worker
 	connections  connections
 
@@ -2457,22 +2460,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	e.limitLastWholeCopies()
 
-	// Every mailbox a wake travels through, before anything below can send one:
-	// each seat's inbox and priority lane, and the inbound edge's durable. The
-	// scheduler, change feeds and notification router publish the moment they
-	// start, and each wake to a seat without one would make it on the way. The
-	// wake queue ([Engine.wakes]) backstops a
-	// seat whose create the broker refused, not the boot path. Best effort per
-	// seat as everywhere; the inbound edge's is fatal, like the router's own
-	// subscribe ([Engine.ensureInboundMailbox]).
-	if e.node != nil {
-		e.node.EnsureMailboxes(ctx)
-	}
-	if e.Company() != nil {
-		if err := e.ensureInboundMailbox(ctx); err != nil {
-			return nil, fmt.Errorf("engine: %w", err)
-		}
-	}
 	// Which seats a person paused, read before the seat host claims anything
 	// ([Engine.Start] runs it), so the first mail this node is handed meets a
 	// node that knows. Bounded: past its budget the watch keeps trying and the
@@ -3691,32 +3678,6 @@ func (e *Engine) seatFence(handle string) func() error {
 	}
 }
 
-// wakes is the queue every producer of a seat's wake publishes through: the
-// node's ([node.Node.Wakes]), which confirms the seat's mailbox, its inbox and
-// its priority lane, before a wake is sent to it, so a wake published while
-// boot or an apply has not made the mailbox yet is retried rather than
-// discarded by the stream. An engine built with no node (`crewlet validate`)
-// has no mailboxes to confirm and publishes on its queue as it is.
-func (e *Engine) wakes() queue.EventQueue {
-	if e.node == nil {
-		return e.backends.Queue
-	}
-	return e.node.Wakes()
-}
-
-// mailboxConfirmer is what a producer that spends something before it
-// publishes (the scheduler's claim of a fire) asks first:
-// the node's [node.Node.ConfirmMailbox], so a refusal leaves nothing half
-// done. Nil on an engine with no node, which confirms nothing.
-func (e *Engine) mailboxConfirmer() interface {
-	ConfirmMailbox(context.Context, uuid.UUID) error
-} {
-	if e.node == nil {
-		return nil
-	}
-	return e.node
-}
-
 // park requeues a partition onto the seat's own inbox, republished one at a
 // time. A failure part way is reported: the dispatcher acks only on success, so
 // a partial requeue is a NAK and the whole partition is redelivered. Same-id
@@ -3733,7 +3694,7 @@ func (e *Engine) park(ctx context.Context, handle string, evs []*events.Event) (
 	// whole, siblings with it, not the marked event alone with the rest on the
 	// inbox's tail ([queue.Together]).
 	for _, ev := range queue.Together(evs) {
-		if err := e.wakes().Publish(ctx, subject, ev); err != nil {
+		if err := e.backends.Queue.Publish(ctx, subject, ev); err != nil {
 			// The seat by name: the subject is a uuid, which tells a reader nothing
 			// of which colleague lost their mail.
 			return fmt.Errorf("engine: requeue %s onto seat %q (%s): %w",
@@ -3979,7 +3940,15 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 		// Its answer is what the indicator follows, not `res.Suspended`: intent
 		// to park and a run that can be resumed differ, and this call establishes
 		// the second ([stillWorking]).
-		parked, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge)
+		var settle func(context.Context, error) error
+		if req.HandsBack && e.dispatch != nil {
+			settled := res
+			settle = func(ctx context.Context, ended error) error {
+				return e.dispatch.settleOwed(ctx, req.Handle, req, settled, ended)
+			}
+		}
+		parked, owed, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge, settle)
+		res.ParkOwed = owed && settle != nil
 		switch {
 		case turn.Stopped(parkErr):
 			// A person stopped the run between its launch and its park: the run is

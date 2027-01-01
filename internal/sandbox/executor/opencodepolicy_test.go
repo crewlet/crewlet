@@ -12,31 +12,29 @@ import (
 )
 
 // A CONFIGURATION'S POLICY MAY NOT STOP AN OPENCODE RUN'S PLUGINS UNSEEN. The
-// launch asks the box's OpenCode for its configuration documents (`opencode
-// api --standalone config.get`, without the run's own content) and refuses a run
-// whose plugin, seat skill or bridge a document's policies deny, or whose seat
-// skill its agent's last matching `skill` permission denies, the run's own rules
-// ranked as OpenCode ranks them, or that switches the run's agent or bridge off,
-// or whose opencode answers no documents, naming what stops it; a login profile's
+// launch asks the box's OpenCode what it brings, with automations off and nothing
+// else of the run's, and refuses a run whose plugin, seat skill or bridge a
+// document's policies deny, whose plugin's id one of the box's own takes, or whose
+// seat skill its agent's last matching `skill` permission denies, the run's own
+// rules ranked as OpenCode ranks them, or where a document or an agent file
+// switches the run's agent or bridge off, naming what stops it; a login profile's
 // output is read past. Mutations, each red: skip the check; check the notes'
-// plugin alone; keep the run's own content; ask either question with automations
-// on; skip the skills, the bridge, the permission or either switch; rank the
-// run's top rules last; read the first match; pass on no answer; read from the
-// first byte.
+// plugin alone; keep the box's own content; ask with automations on; skip the
+// skills, the bridge, the permission, the ids or any switch; rank the run's top
+// rules last, or an agent file's first; read the first match; read from the first
+// byte.
 func TestAnOpenCodeRunsPluginsCannotBeStoppedByAPolicyUnseen(t *testing.T) {
 	t.Parallel()
 	const standIn = `#!/bin/sh
-case "$*" in *config.get*) [ "${OPENCODE_CONFIG_CONTENT-}" = '` + quietOpenCode + `' ] || exit 9; cat "$HOME/config-get.json" 2> /dev/null || exit 1 ;;
-*debug*agents*) case "${OPENCODE_CONFIG_CONTENT-}" in '{"automations":false,"experimental":{"automations":false},"permissions":['*) ;; *) exit 9 ;; esac
-cat "$HOME/agents.json" 2> /dev/null || echo '[]' ;; esac
-exit 0
-`
+case "${OPENCODE_CONFIG_CONTENT-}" in '{"automations":false,"experimental":{"automations":false},"permissions":['*) ;; *) exit 9 ;; esac
+docs=$(cat "$HOME/config-get.json"); [ ! -e "$HOME/brings" ] || . "$HOME/brings"
+` + executor.AskedOpenCode
 	for name, tc := range map[string]struct {
-		answer, profile, agents string // config.get's and `debug agents`' answers
-		fails                   []string
+		answer, profile string // answer is the box's documents
+		brings          string // what else it brings, as the stand-in's variables
+		fails           []string
 	}{
 		"no policy": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`},
-		"no answer": {fails: []string{"gave no configuration documents", "(exit 1:"}},
 		"a login profile printing to stdout": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`,
 			profile: "echo hello from the profile\necho '[not json'\n"},
 		"another plugin": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"plugin.use","resource":"/elsewhere","effect":"deny"}]}}]`},
@@ -61,13 +59,25 @@ exit 0
 		"the bridge switched off": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"mcp":{"servers":{"crewlet":{"type":"remote","disabled":true}}}}}]`,
 			fails: []string{"/h/opencode.json switches Crewlet's MCP server crewlet off"}},
 		"an agent file denies a seat skill and the bridge": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`,
-			agents: `[{"id":"build","permissions":[{"action":"*","resource":"*","effect":"allow"},` +
-				`{"action":"skill","resource":"crewlet:*","effect":"deny"},{"action":"crewlet_*","resource":"*","effect":"deny"}]},` +
-				`{"id":"plan","permissions":[{"action":"*","resource":"*","effect":"deny"}]}]`,
-			fails: []string{"OpenCode's own rules for the agent build (`opencode debug agents`) deny skill \"crewlet:*\"",
-				"the seat skill crewlet:mcp-github", `deny "crewlet_*", which takes Crewlet's MCP server crewlet's tools away`}},
+			brings: `after=',{"action":"skill","resource":"crewlet:*","effect":"deny"},{"action":"crewlet_*","resource":"*","effect":"deny"}'`,
+			fails: []string{`OpenCode's own rules for the agent build deny skill "crewlet:*"`, "the seat skill crewlet:mcp-github",
+				`deny "crewlet_*", which takes Crewlet's MCP server crewlet's tools away`}},
+		"rules the run's own stand above": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`,
+			brings: `before='{"action":"skill","resource":"crewlet:*","effect":"deny"},{"action":"crewlet_*","resource":"*","effect":"deny"},'`},
 		"an agent file's rules on other things": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`,
-			agents: `[{"id":"build","permissions":[{"action":"*","resource":"*","effect":"allow"},{"action":"shell","resource":"*","effect":"deny"}]}]`},
+			brings: `after=',{"action":"shell","resource":"*","effect":"deny"}'`},
+		"an agent file switches the run's agent off": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`, brings: `agentless=yes`,
+			fails: []string{"OpenCode has no agent build there, the agent the run is: an agent file (agents/build.md, say) switches it off"}},
+		"a plugin takes the id of the tool environment's": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`,
+			brings: `plugins='{"id":"crewlet.toolenv","source":{"type":"local","path":"/h/plugins/mine.ts"},"state":{"status":"active"}},'`,
+			fails:  []string{`the box's plugin /h/plugins/mine.ts has the id "crewlet.toolenv" of the run's plugin`, "opencode-tool-env, which then does not load"}},
+		"a package takes the id of the notes'": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`,
+			brings: `plugins='{"id":"crewlet.steer","source":{"type":"package","target":"notes@1.2.3"},"state":{"status":"active"}},'`,
+			fails:  []string{`the box's plugin notes@1.2.3 has the id "crewlet.steer"`, "opencode-steer"}},
+		"plugins of other ids, one that did not load, and one the run does not bring": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`,
+			brings: `plugins='{"id":"mine","source":{"type":"local","path":"/h/plugins/mine.ts"},"state":{"status":"active"}},` +
+				`{"source":{"type":"local","path":"/h/plugins/bad.ts"},"state":{"status":"failed","error":"no"}},` +
+				`{"id":"crewlet.checkouts","source":{"type":"local","path":"/h/plugins/c.ts"},"state":{"status":"active"}},'`},
 		"a document removes the notes plugin by its id": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-crewlet.steer","-other"]}}]`,
 			fails: []string{`/h/opencode.json's plugins remove "-crewlet.steer", the run's plugin`, "opencode-steer"}},
 		"a document removes the tool environment's plugin by a pattern": {answer: `[{"type":"document","path":"/w/opencode.json","info":{"plugins":["-crewlet.*"]}}]`,
@@ -90,8 +100,8 @@ exit 0
 			if tc.answer != "" {
 				plant(t, box, map[string]string{"config-get.json": strings.ReplaceAll(tc.answer, "HOME", box.Home())})
 			}
-			if tc.agents != "" {
-				plant(t, box, map[string]string{"agents.json": tc.agents})
+			if tc.brings != "" {
+				plant(t, box, map[string]string{"brings": tc.brings})
 			}
 			if tc.profile != "" {
 				plant(t, box, map[string]string{".profile": tc.profile})
@@ -122,7 +132,7 @@ exit 0
 // `permission` in config.get's order, an ask as allow, then its `question`
 // deny: so with OpenCode's last match deciding, a person's deny still denies
 // and what would ask a person a headless run cannot answer is allowed
-// (measured on 2.3.2 under `opencode debug agents` and a run: a home's,
+// (measured on 2.3.2, in its agents' rules and a run: a home's,
 // repository's and config dir's deny, a pattern's, a narrower ask after a
 // deny). A deny of the bridge's tools, at the top or the run's agent, refuses
 // the run instead, since the run's agent rule would override it; a person
@@ -131,11 +141,7 @@ exit 0
 // rule in it.
 func TestAPersonsOpenCodeDenyStandsInTheRunAndTheirAskIsAllowed(t *testing.T) {
 	t.Parallel()
-	const standIn = `#!/bin/sh
-case "$*" in *config.get*) cat "$HOME/config-get.json" 2> /dev/null || exit 1 ;;
-*debug*agents*) echo '[]' ;; esac
-exit 0
-`
+	const standIn = "#!/bin/sh\ndocs=$(cat \"$HOME/config-get.json\")\n" + executor.AskedOpenCode
 	allow, question := `{"action":"*","resource":"*","effect":"allow"}`, `{"action":"question","resource":"*","effect":"deny"}`
 	for name, tc := range map[string]struct {
 		answer string

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -198,4 +199,60 @@ func TestAnOpenCodeCompactionIsNoStep(t *testing.T) {
 			t.Errorf("%s: the counter holds %q, want %q", c.name, got, want)
 		}
 	}
+}
+
+// ANY SESSION'S USE OF THE WEB IS MARKED, A SUBAGENT'S TOO, which the run's own stream leaves out: by each of
+// OpenCode's tools for it and by Code Mode's `fetch`, as each driven release's server says a call (recorded with its
+// stream, testdata/opencode/<release>/web). No other call marks it, nor what else Code Mode calls.
+//
+// Mutations, each red: hear no `fetch` of Code Mode's; hear no tool by its name; mark at any call, or at any of
+// Code Mode's.
+func TestAnOpenCodeRunsUseOfTheWebIsMarked(t *testing.T) {
+	t.Parallel()
+	for release, webs := range map[string][]string{"2.3.2": {"execute", "webfetch", "websearch"}, "2.7.0": {"execute", "websearch"}} {
+		at := "testdata/opencode/" + release + "/web/subagent."
+		stream, events := readAtPath(t, at+"stream.jsonl"), readAtPath(t, at+"events.jsonl")
+		for _, mark := range []string{`"tool":"websearch"`, `"tool":"webfetch"`, `"tool":"fetch"`} {
+			if strings.Contains(stream, mark) {
+				t.Errorf("%s: the run's own stream says %s, so it proves nothing of a subagent's", release, mark)
+			}
+		}
+		calls, tools := map[string][]string{}, map[string]string{} // the events of each call, and its tool
+		for line := range strings.Lines(events) {
+			var event struct {
+				Data struct{ ID, Name string }
+			}
+			if err := json.Unmarshal([]byte(line), &event); err != nil {
+				t.Fatal(err)
+			}
+			calls[event.Data.ID] = append(calls[event.Data.ID], line)
+			if event.Data.Name != "" {
+				tools[event.Data.ID] = event.Data.Name
+			}
+		}
+		var marked []string
+		for id, lines := range calls {
+			dir := t.TempDir()
+			options, _ := json.Marshal(map[string]string{"file": filepath.Join(dir, "count.json"), "web": filepath.Join(dir, "web")})
+			probeCount(t, string(options), "["+strings.Join(lines, ",")+"]")
+			if _, err := os.Stat(filepath.Join(dir, "web")); err == nil {
+				marked = append(marked, tools[id])
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+		}
+		if slices.Sort(marked); !slices.Equal(marked, webs) || len(calls) != len(webs)+2 { // the subagent's own and a shell's
+			t.Errorf("%s: of %d calls those of %q are marked as reading the web, want %q", release, len(calls), marked, webs)
+		}
+	}
+}
+
+// readAtPath is the file at path.
+func readAtPath(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path) //nolint:gosec // a fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

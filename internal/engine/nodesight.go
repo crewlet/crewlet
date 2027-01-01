@@ -46,6 +46,8 @@ type fleetSight struct {
 	// each state log, once anybody asked for what one of the nodes has ([Engine.copiesOn]).
 	servers *brokerMembers
 	streams []jetstream.FleetStream
+	// heardBy is the servers as the one that leads them sees them, read with the streams.
+	heardBy jetstream.MetaGroup
 	data    []logHolders
 	// more is what those nodes had read that the logs don't hold, by id, read with data.
 	more map[string]readMore
@@ -110,13 +112,19 @@ type copyMover interface {
 	MoveCopy(ctx context.Context, name, peer string) error
 }
 
+// copiesWait is the longest that [Engine.copiesOn] takes: a look at every stream, which ends however many of them have no leader, and then
+// the servers' word. EACH HAS A WAIT OF ITS OWN: in one for both, a single stream that nobody leads leaves none for the other.
+const copiesWait = jetstream.FleetLook + brokerReadWait
+
 // copiesOn has fleet hold what turns on what the nodes with the ids have: who else has all of the company's data, what they had read that the
 // logs don't hold, and the broker's streams as
 // they are now, with what each server says of them until it is told whether what those nodes keep is anywhere else. A STATE LOG THAT NOBODY
 // CAN READ keeps nothing else from being known, so that is asked for at the same time.
 func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, brokerReadWait)
+	ctx, cancel := context.WithTimeout(ctx, copiesWait)
 	defer cancel()
+	logs, enough := context.WithTimeout(ctx, brokerReadWait) // One without a leader would be waited for to the end.
+	defer enough()
 	var data sync.WaitGroup
 	defer data.Wait()
 	var peers []string // of those that the broker counts
@@ -129,16 +137,32 @@ func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string)
 		keep = keep || n.keepsData()
 	}
 	if keep {
-		data.Go(func() { fleet.data = e.holdersOfData(ctx, fleet.readable()) })
-		data.Go(func() { fleet.more = e.readMoreOf(ctx, fleet.said(), ids) })
+		data.Go(func() { fleet.data = e.holdersOfData(logs, fleet.readable()) })
+		data.Go(func() { fleet.more = e.readMoreOf(logs, fleet.said(), ids) })
 	}
 	broker, is := e.backends.Queue.(copyMover)
 	if !is || len(peers) == 0 {
 		return nil
 	}
-	streams, err := broker.FleetStreams(ctx)
+	all, err := removalsInOrder(ctx, e.backends.Fleet)
 	if err != nil {
 		return err
+	}
+	var heard sync.WaitGroup // Beside the look at the streams, which takes as long where it takes any time.
+	var unheard error
+	heard.Go(func() {
+		fleet.heardBy, unheard = e.FleetBroker().heard(ctx, func(group jetstream.MetaGroup) bool {
+			by := &fleetSight{heardBy: group}
+			return !slices.ContainsFunc(ids, func(id string) bool { return !by.of(id, nil).left(goesWith(all, id)).Decides() })
+		})
+	})
+	streams, err := broker.FleetStreams(ctx)
+	heard.Wait()
+	if err != nil && !errors.Is(unheard, jetstream.ErrNoMetaLeader) { // Which has the streams unread as well.
+		return err
+	}
+	if unheard != nil {
+		return fmt.Errorf("engine: ask which of the broker's servers run: %w", unheard)
 	}
 	servers, err := e.FleetBroker().membersUntil(ctx, streams, func(b *brokerMembers) bool {
 		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool {
@@ -476,7 +500,11 @@ func (n *nodeSight) dataAlone(went map[string]bool) (why string, known bool) {
 		switch {
 		case slices.ContainsFunc(slices.Sorted(maps.Keys(on.nodes)), func(id string) bool { return on.nodes[id] && stays(id) }):
 		case on.unread != nil:
-			why = cmp.Or(why, "whether another node has all of the company's data can't be told: "+removalSays(on.unread))
+			says := removalSays(on.unread)
+			if log, is := errors.AsType[*logUnread](on.unread); is && log.unled() {
+				says = "no server that leads the log of " + log.log + " answered"
+			}
+			why = cmp.Or(why, "whether another node has all of the company's data can't be told: "+says)
 		case len(untold) > 0 && (on.nodes[n.id] || n.unread[n.id]):
 			why = cmp.Or(why, "whether another node has all of the company's data can't be told: "+n.rowsUnread(untold))
 		case on.nodes[n.id]:

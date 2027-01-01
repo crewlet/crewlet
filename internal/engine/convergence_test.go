@@ -47,8 +47,8 @@ var withCFO = strings.Replace(orgCompanyDoc, "units:\n",
 	"  - name: CFO\n    handle: cfo\n    llm: zulu\nunits:\n", 1)
 
 // AN APPLIED REVISION IS THE RUNNING ORG, in one apply: a seat it adds is
-// addressable, has a mailbox (until one exists every event to the seat is
-// DROPPED), and reaches every open dashboard through the published hook.
+// addressable, has a mailbox (until one exists no turn takes an event to the
+// seat), and reaches every open dashboard through the published hook.
 //
 // Mutation: drop the mailbox step from the list the apply runs and the
 // mailbox half fails; drop the parties step and the registry half does.

@@ -593,16 +593,17 @@ func (r *Reconciler) Tick(ctx context.Context) error {
 	// tick's own work ([Engine.retryFollowSteps]). None after an apply
 	// attempt: a pass that ran has just run every step, and one refused
 	// before its pass leaves them to the next tick.
-	attempted := false
+	attempted, pointerRead := false, false
 	defer func() {
 		if !attempted {
-			r.engine.retryFollowSteps(ctx)
+			r.engine.retryFollowSteps(ctx, pointerRead)
 		}
 	}()
 	target, found, err := r.plane.Target(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: reconcile: %w", err)
 	}
+	pointerRead = true
 	if !found {
 		// Nothing activated: not an error, and not a state to report.
 		return nil

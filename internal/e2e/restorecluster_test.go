@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -22,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -115,7 +117,8 @@ type restoreRig struct {
 	hook    []string
 }
 
-func newRestoreRig(t *testing.T, mesh func(context.Context, *testing.T, int) *jetstreamtest.Relays) *restoreRig {
+// newRestoreRig is one whose company is as also leaves it before its backup, where that is given.
+func newRestoreRig(t *testing.T, mesh func(context.Context, *testing.T, int) *jetstreamtest.Relays, also ...func(*node)) *restoreRig {
 	t.Helper()
 	ring, at := fleetRing(t), brokertest.TempDir(t)
 	r := &restoreRig{dir: filepath.Join(t.TempDir(), "backup"), boots: make([]config.Bootstrap, fleetSize), hook: gitlettest.HookCommand(t)}
@@ -135,6 +138,9 @@ func newRestoreRig(t *testing.T, mesh func(context.Context, *testing.T, int) *je
 	if _, err := lone.engine.FleetSettings().Change(t.Context(), engine.FleetSettingsChange{Patch: json.RawMessage(`{"stream":{"replicas":1}}`),
 		By: iam.Actor{Kind: iam.ActorHuman, Name: "ada"}, Trusted: true}); err != nil {
 		t.Fatal(err)
+	}
+	for _, does := range also {
+		does(lone)
 	}
 	takeBackup(t, lone, r.dir)
 	lone.stop()
@@ -544,13 +550,35 @@ func cutOffAsItEnds(t *testing.T) bool {
 	return true
 }
 
+// readersOfMail is how many more readers [moreReaders] gives the seats' mail: enough that no one server is drawn to lead all of them. nats-server
+// draws for each reader by itself (v2.15.4, jetstream_cluster.go setPreferredMember), and the one drawn answers for it before there was a vote: one
+// of three servers is drawn for all of 32 once in 3^32 restores.
+const readersOfMail = 32
+
+// moreReaders gives the seats' mail readers of seats that there aren't, each with a part of it of its own, as its one reader has.
+func moreReaders(t *testing.T, n *node) {
+	t.Helper()
+	js, err := jsapi.Embedded().Client(connOf(t, n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range readersOfMail {
+		seat := uuid.New()
+		if _, err := js.CreateConsumer(t.Context(), "CREWLET_AGENT", jetstream.ConsumerConfig{Durable: topics.AgentInboxGroup(seat),
+			FilterSubject: topics.AgentInbox(seat), AckPolicy: jetstream.AckExplicitPolicy}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A RESTORE THAT HEARS NOTHING OF ITS READERS ENDS, AND WHAT IT SAYS THEN IS ENOUGH TO DO IT AGAIN. Here the questions for them get lost and
-// all else gets through, as nobody answers them on servers that are too busy.
+// all else gets through, as nobody answers them on servers that are too busy. THE OTHERS ARE DRAWN FOR SOME OF THEM: the server with the
+// backup answers itself for those that it is to lead, and is right to end well where that is all of them.
 //
 // Mutations: end without saying what to do; take silence for a reader that is there; start an engine beside the mark; go on with what the first try left.
 func TestARestoreThatHearsNothingOfItsReadersIsDoneAgain(t *testing.T) {
 	noParallel(t)
-	r := newRestoreRig(t, jetstreamtest.StartRelays)
+	r := newRestoreRig(t, jetstreamtest.StartRelays, func(n *node) { moreReaders(t, n) })
 	const question = "$JS.API.CONSUMER.INFO.CREWLET_AGENT."
 	toSecond, toThird := r.relays.Misdirect(t, 0, 1, question), r.relays.Misdirect(t, 0, 2, question)
 	second, third := serves(t, r.boots[1], nil), serves(t, r.boots[2], nil)

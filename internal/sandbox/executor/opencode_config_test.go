@@ -242,9 +242,11 @@ func TestTheRunsConfigurationIsWrittenUnderItsWorkDirectory(t *testing.T) {
 }
 
 // EVERY OPENCODE RUN COUNTS ITS REQUESTS, capped or not: its stream shows no
-// sub-agent's, so the count plugin is loaded on both, told which it is.
+// sub-agent's, so the count plugin is loaded on both, told which it is, and told
+// to mark what else the stream leaves out in the files the engine looks for.
 //
-// Mutation: load the plugin under a cap alone, and the uncapped run loads none.
+// Mutations, each red: load the plugin under a cap alone; name no file for a lost
+// request, or for a use of the web.
 func TestEveryOpenCodeRunLoadsTheCountPlugin(t *testing.T) {
 	t.Parallel()
 	for _, turns := range []int{0, 40} {
@@ -271,13 +273,16 @@ func TestEveryOpenCodeRunLoadsTheCountPlugin(t *testing.T) {
 				Package string `json:"package"`
 				Options struct {
 					File   string `json:"file"`
+					Lost   string `json:"lost"`
+					Web    string `json:"web"`
 					Capped *bool  `json:"capped"`
 				} `json:"options"`
 			}
 			if json.Unmarshal(entry, &plugin) != nil || plugin.Package != p.OpenCodeCountPlugin() {
 				continue
 			}
-			loaded = plugin.Options.File == p.OpenCodeCount() && plugin.Options.Capped != nil &&
+			loaded = plugin.Options.File == p.OpenCodeCount() && plugin.Options.Lost == p.OpenCodeRequestLost() &&
+				plugin.Options.Web == p.OpenCodeWebUsed() && plugin.Options.Capped != nil &&
 				*plugin.Options.Capped == (turns > 0)
 		}
 		if !loaded {
@@ -427,13 +432,8 @@ func TestAPersonsExperimentalOpenCodeSettingsCountInTheirRun(t *testing.T) {
 			t.Parallel()
 			_, box := openCodeBox(t, t.TempDir())
 			p := executor.PathsFor(box)
-			writeBoxStandIn(t, box, p.BinDir()+"/opencode", `#!/bin/sh
-case "$*" in
-*config.get*) printf '[%s,{"type":"document","info":%s}]' "$(cat "$HOME/documents")" "$OPENCODE_CONFIG_CONTENT" ;;
-*) echo '[]' ;;
-esac
-`)
-			plant(t, box, map[string]string{"documents": tc.docs})
+			writeBoxStandIn(t, box, p.BinDir()+"/opencode", "#!/bin/sh\ndocs=$(cat \"$HOME/documents\")\n"+executor.AskedOpenCode)
+			plant(t, box, map[string]string{"documents": "[" + tc.docs + "]"})
 			at, err := (executor.OpenCode{}).WriteConfig(t.Context(), box, sandbox.RunRequest{Brief: "go"}, executor.Session{}, p)
 			if err != nil {
 				t.Fatal(err)

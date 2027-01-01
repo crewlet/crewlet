@@ -794,14 +794,12 @@ func (e *Engine) sweepDeviceSignIns(ctx context.Context) {
 // clearRemovedDeviceSignIns ends this node's device sign-ins for every model the
 // next revision removed, each deleting its own record, and deletes every such
 // record whose session is over, as [Engine.clearRemovedModelChecks] does.
-func (e *Engine) clearRemovedDeviceSignIns(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedDeviceSignIns(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Config == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
-		log.DebugContext(ctx, "device_sign_ins_not_swept", "reason", err.Error(),
-			"detail", "a removed model's sign-in is ended by the company the fleet is pointed "+
-				"at; this one is not it yet")
+	if !pass.current(ctx) {
 		return
 	}
 	d := &e.signIns
@@ -814,12 +812,18 @@ func (e *Engine) clearRemovedDeviceSignIns(ctx context.Context, next *Company) {
 	d.mu.Unlock()
 	fleet := e.backends.Fleet
 	all, err := fleet.ListDeviceSignIns(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "device_sign_ins_not_swept", "error", err,
 			"detail", "a removed model's sign-in record stays until it lapses")
 		return
 	}
 	live, err := e.liveNodeSet(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "device_sign_ins_not_swept", "error", err,
 			"detail", "the live nodes could not be listed; each node ends its own sessions")
@@ -829,7 +833,9 @@ func (e *Engine) clearRemovedDeviceSignIns(ctx context.Context, next *Company) {
 		if declaresModel(next.Config, s.Entry) || !e.sessionOver(s, live) {
 			continue
 		}
-		if _, err := fleet.DeleteDeviceSignIn(ctx, s.Entry, s.Version); err != nil {
+		if _, err := fleet.DeleteDeviceSignIn(ctx, s.Entry, s.Version); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "device_sign_in_not_cleared", "provider", s.Entry, "error", err)
 		}
 	}

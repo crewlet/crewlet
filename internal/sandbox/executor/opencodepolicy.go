@@ -1,10 +1,8 @@
 package executor
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -12,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A CONFIGURATION'S POLICY MAY NOT STOP THE RUN'S PLUGINS, SKILLS OR SERVER
@@ -24,9 +21,9 @@ import (
 // to write) /etc/opencode's (measured). Its rule, read from its code: the
 // documents reversed, their policies flattened, the last matching rule
 // deciding, so an earlier document's beats a later one's (measured both
-// ways). The launch asks the box's OpenCode for those documents and refuses a
-// run whose own they deny, or whose seat skill they deny its agent the
-// `skill` permission for ([openCodePolicy]).
+// ways). The launch asks the box's OpenCode for those documents ([openCodeAsked])
+// and refuses a run whose own they deny, or whose seat skill they deny its agent
+// the `skill` permission for ([openCodePolicy]).
 
 // openCodePolicyDoc is one entry of `opencode api config.get`'s answer. A
 // document's `permission` and `agent.<name>.permission` come as
@@ -62,8 +59,8 @@ type openCodePolicyRule struct {
 
 // openCodePermissionDenies is the rule that decides the run's agent's
 // permission for action on target where it denies it; false where none does.
-// The order is OpenCode's own, as `opencode debug agents` lists the agent's
-// rules (measured on 2.3.2): every document's `permission`, then the run's
+// The order is OpenCode's own, as it lists the agent's rules (measured on
+// 2.3.2): every document's `permission`, then the run's
 // (top), then every document's `agent.build.permission`, then the run's
 // agent's, the last rule whose action and resource glob match deciding.
 func openCodePermissionDenies(docs []openCodePolicyDoc, top, agent []openCodePolicyRule, action,
@@ -113,6 +110,21 @@ func openCodePersonsRules(docs []openCodePolicyDoc) []openCodePolicyRule {
 		}
 	}
 	return rules
+}
+
+// openCodeRulesOver is what a run states for every agent over docs.
+//
+// ALLOW, STATED RATHER THAN INHERITED, in 2.0's ordered rule list: `opencode run` is
+// headless, so a gate left at `ask` refuses the call and the run carries on without it. The
+// box is the boundary, as for claude-code's bypassPermissions ([ClaudeCode.Script]), and a
+// vendor default moves between releases. The person's own top-level rules follow it, an ask
+// as allow, so their deny still decides ([openCodePersonsRules]). `question` alone is
+// denied: it asks a PERSON through a form a headless run cancels, where the bridge's
+// `ask_and_wait` parks the run on an answer. An agent's own rules are read after these (2.3.2).
+func openCodeRulesOver(docs []openCodePolicyDoc) []openCodePolicyRule {
+	return slices.Concat(openCodeRunRules("permissions", map[string]string{"action": "*", "resource": "*", "effect": "allow"}),
+		openCodePersonsRules(docs),
+		openCodeRunRules("permissions", map[string]string{"action": "question", "resource": "*", "effect": "deny"}))
 }
 
 // openCodeRunRules is rules as the run's own, under key, and
@@ -228,137 +240,6 @@ func openCodeGlob(pattern string) *regexp.Regexp {
 	return regexp.MustCompile("(?s)^" + s + "$")
 }
 
-// openCodeDocMark opens config.get's answer in [openCodeDocs]' output, past
-// the line of a database it leaves, and openCodeDocEnd closes it with its exit.
-const (
-	openCodeDocMark = "crewlet-config-get"
-	openCodeDocEnd  = "crewlet-config-get-exit "
-	// openCodeDBLeft opens the line naming an OPENCODE_DB the run does not get
-	// ([openCodeOwnData]).
-	openCodeDBLeft = "crewlet-database-left "
-)
-
-// openCodeSaidMax is how much of a failed question's error stream is read, from its
-// start ([saidShell]).
-const openCodeSaidMax = 400
-
-// openCodeDocs is the configuration documents the box's OpenCode, asked in
-// the run's environment without the run's own content, answers config.get
-// with; none for a box with no opencode, whose script refuses it. An opencode
-// that answers no JSON (an error, a timeout, a release without the call)
-// refuses the run, naming its exit and its error stream: without the
-// documents, the run would override every deny of a person's.
-func openCodeDocs(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
-	paths Paths) ([]openCodePolicyDoc, error) {
-	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: openCodePointWait.Seconds()}
-	res, err := box.Exec(ctx, shellword.Login(saidShell+`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
-		openCodeQuiet()+`command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
-		openCodeOwnData(paths)+`[ -z "$croleft" ] || printf '\n%s%s\n' '`+openCodeDBLeft+`' "$croleft"; `+
-		`echo `+openCodeDocMark+`; opencode api --standalone config.get < /dev/null 2> "$e"; c=$?; `+
-		`echo; echo "`+openCodeDocEnd+`$c"; `+saidStart(openCodeSaidMax)+` < "$e"; rm -f "$e"`),
-		opts)
-	if err != nil {
-		return nil, fmt.Errorf("executor: asking the box's OpenCode for its configuration's policies: %w", err)
-	}
-	said, ready := shellword.LoginSaid(res.Stdout)
-	if !ready {
-		return nil, fmt.Errorf("executor: asking the box's OpenCode for its configuration's policies: %s",
-			loginShellEnded(ctx, box, paths, res, opts))
-	}
-	before, out, marked := strings.Cut(said, openCodeDocMark+"\n")
-	if _, left, named := strings.Cut(before, "\n"+openCodeDBLeft); named {
-		log.WarnContext(ctx, "opencode_database_left_alone", "sandbox_id", box.ID(),
-			"opencode_db", firstLine(left, transcriptDetailLimit), "why", "OPENCODE_DB leads out of the box's home, "+
-				"or through a link the box cannot follow, so the run does not use it")
-	}
-	if !marked {
-		if res.ExitCode == 0 { // no opencode, whatever a login profile printed
-			return nil, nil
-		}
-		return nil, fmt.Errorf("executor: the box's OpenCode was not asked for its configuration (exit %d: %s), so "+
-			"the run cannot keep a person's own permission rules", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
-	}
-	body, tail, ended := strings.Cut(out, "\n"+openCodeDocEnd)
-	code, stderr, _ := strings.Cut(tail, "\n")
-	var docs []openCodePolicyDoc
-	if answered := ended && code == "0" && json.Unmarshal([]byte(body), &docs) == nil; !answered {
-		if !ended {
-			code = fmt.Sprintf("none, the shell's %d", res.ExitCode)
-		}
-		return nil, fmt.Errorf("executor: the box's OpenCode gave no configuration documents for `opencode api "+
-			"--standalone config.get` (exit %s: %q), so the run cannot keep a person's own permission rules and "+
-			"policies; fix that opencode or its configuration", code, firstLine(stderr, transcriptDetailLimit))
-	}
-	return docs, nil
-}
-
-// openCodeAgentRules is the run's agent's rules as the box's OpenCode itself
-// resolves them (`opencode debug agents --standalone`, in the run's
-// environment with only the run's own top rules, top, as its content), so
-// the rules of an agent file config.get does not list (`.opencode/agent/` or
-// `agents/build.md`, measured on 2.3.2: its deny applied, config.get named
-// none of it) are judged too; none for a box with no opencode. One that
-// answers no list refuses the run, as config.get's absence does.
-func openCodeAgentRules(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	top []openCodePolicyRule) ([]openCodePolicyRule, error) {
-	content, err := json.Marshal(openCodeAutomationsOff(map[string]any{"permissions": openCodeRuleList(top)}, nil))
-	if err != nil {
-		return nil, fmt.Errorf("executor: encoding the run's rules for OpenCode: %w", err)
-	}
-	env := maps.Clone(req.Env)
-	if env == nil {
-		env = map[string]string{}
-	}
-	env["OPENCODE_CONFIG_CONTENT"] = string(content)
-	opts := sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()}
-	res, err := box.Exec(ctx, shellword.Login(saidShell+`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
-		`command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
-		openCodeOwnData(paths)+
-		`echo `+openCodeDocMark+`; opencode debug agents --standalone < /dev/null 2> "$e"; c=$?; `+
-		`echo; echo "`+openCodeDocEnd+`$c"; `+saidStart(openCodeSaidMax)+` < "$e"; rm -f "$e"`),
-		opts)
-	if err != nil {
-		return nil, fmt.Errorf("executor: asking the box's OpenCode for its agent's rules: %w", err)
-	}
-	said, ready := shellword.LoginSaid(res.Stdout)
-	if !ready {
-		return nil, fmt.Errorf("executor: asking the box's OpenCode for its agent's rules: %s",
-			loginShellEnded(ctx, box, paths, res, opts))
-	}
-	_, out, marked := strings.Cut(said, openCodeDocMark+"\n")
-	if !marked {
-		if res.ExitCode == 0 { // no opencode, whatever a login profile printed
-			return nil, nil
-		}
-		return nil, fmt.Errorf("executor: the box's OpenCode was not asked for its agent's rules (exit %d: %s)",
-			res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
-	}
-	body, tail, ended := strings.Cut(out, "\n"+openCodeDocEnd)
-	code, stderr, _ := strings.Cut(tail, "\n")
-	var agents []struct {
-		ID          string               `json:"id"`
-		Permissions []openCodePolicyRule `json:"permissions"`
-	}
-	if answered := ended && code == "0" && json.Unmarshal([]byte(body), &agents) == nil; !answered {
-		if !ended {
-			code = fmt.Sprintf("none, the shell's %d", res.ExitCode)
-		}
-		return nil, fmt.Errorf("executor: the box's OpenCode gave no agent rules for `opencode debug agents "+
-			"--standalone` (exit %s: %q), so the run cannot keep a person's own permission rules; fix that "+
-			"opencode or its configuration", code, firstLine(stderr, transcriptDetailLimit))
-	}
-	for _, a := range agents {
-		if a.ID != openCodeAgent {
-			continue
-		}
-		for i := range a.Permissions {
-			a.Permissions[i].doc = "OpenCode's own rules for the agent " + openCodeAgent + " (`opencode debug agents`)"
-		}
-		return a.Permissions, nil
-	}
-	return nil, nil
-}
-
 // openCodeRulesDeny is the last of rules whose action and resource match,
 // where it denies.
 func openCodeRulesDeny(rules []openCodePolicyRule, action, target string) (openCodePolicyRule, bool) {
@@ -376,22 +257,30 @@ func openCodeDenial(r openCodePolicyRule, what string) string {
 	return fmt.Sprintf("%s's policies deny %s %q (effect deny), which stops %s", r.doc, r.Action, r.Resource, what)
 }
 
-// openCodePluginStopped is what in docs keeps the run's plugin p from
-// loading: a policy denying plugin.use on it, or a document's removal of it by
+// openCodePluginStopped is what of home's keeps the run's plugin p from
+// loading: a policy denying plugin.use on it, a document's removal of it by
 // a pattern naming its id ([openCodeIDMatches]), which the run's own entries
-// after it would undo (2.3.2 keeps the removal as written in config.get).
-func openCodePluginStopped(docs []openCodePolicyDoc, p string) []string {
+// after it would undo (2.3.2 keeps the removal as written in config.get), or a
+// plugin of the box's with its id, without a word in the run (under the tool
+// environment's, the model's shell saw what that takes out; measured).
+func openCodePluginStopped(home openCodeHome, p string) []string {
 	var said []string
-	if r, denied := openCodePolicyDenies(docs, "plugin.use", p); denied {
+	if r, denied := openCodePolicyDenies(home.docs, "plugin.use", p); denied {
 		said = append(said, openCodeDenial(r, "the run's plugin "+p))
 	}
-	for _, d := range docs {
+	id := openCodePluginIDs()[path.Base(p)]
+	for _, other := range home.plugins {
+		if other.ID == id {
+			said = append(said, other.inPlaceOf("the run's plugin "+p))
+		}
+	}
+	for _, d := range home.docs {
 		for _, raw := range d.Info.Plugins {
 			var entry string
 			if json.Unmarshal(raw, &entry) != nil {
 				continue
 			}
-			if removed, ok := strings.CutPrefix(entry, "-"); ok && openCodeIDMatches(removed, openCodePluginIDs()[path.Base(p)]) {
+			if removed, ok := strings.CutPrefix(entry, "-"); ok && openCodeIDMatches(removed, id) {
 				said = append(said, fmt.Sprintf("%s's plugins remove %q, the run's plugin %s, which the run never "+
 					"loads back", d.Path, entry, p))
 			}
@@ -400,39 +289,50 @@ func openCodePluginStopped(docs []openCodePolicyDoc, p string) []string {
 	return said
 }
 
-// openCodePolicy refuses req's run where docs ([openCodeDocs]) would deny
-// one of the run's plugins, its seat skills (skill.use) or its own MCP server
+// openCodeGiven is what a launch gives its run of its own that what the box brings could take
+// away: its MCP servers, its seat skills by the names they are listed under, its plugins by
+// their directories, and the rules it states for every agent (top) and for its own (agent).
+type openCodeGiven struct {
+	servers    map[string]sandbox.MCPServer
+	skills     []string
+	plugins    []string
+	top, agent []openCodePolicyRule
+}
+
+// openCodePolicy refuses a run where home ([openCodeAsked]) would deny
+// one of given's plugins, its seat skills (skill.use) or its own MCP server
 // (mcp.use), or, under the run's own rules (top and agent), its agent the
 // `skill` permission for a seat skill, which hides it, or a tool of the
 // bridge, ranked without the run's agent rules, which would otherwise
 // override it (each measured on 2.3.2): naming the document and the rule.
-func openCodePolicy(docs []openCodePolicyDoc, req sandbox.RunRequest, plugins []string, top,
-	agent, resolved []openCodePolicyRule) error {
+func openCodePolicy(home openCodeHome, given openCodeGiven) error {
+	docs, resolved, top, agent := home.docs, home.rules(given.top), given.top, given.agent
 	var said []string
 	deny := func(action, target, what string) {
 		if r, denied := openCodePolicyDenies(docs, action, target); denied {
 			said = append(said, openCodeDenial(r, what))
 		}
 	}
-	for _, p := range plugins {
-		said = append(said, openCodePluginStopped(docs, p)...)
+	for _, p := range given.plugins {
+		said = append(said, openCodePluginStopped(home, p)...)
 	}
-	for _, s := range req.Skills {
-		deny("skill.use", s.Listed(), "the seat skill "+s.Listed())
-		if r, denied := openCodePermissionDenies(docs, top, agent, "skill", s.Listed()); denied {
+	for _, skill := range given.skills {
+		deny("skill.use", skill, "the seat skill "+skill)
+		if r, denied := openCodePermissionDenies(docs, top, agent, "skill", skill); denied {
 			said = append(said, fmt.Sprintf("%s's %s denies skill %q, which hides the seat skill %s from the "+
-				"run's agent %s", r.doc, r.key, r.Resource, s.Listed(), openCodeAgent))
-		} else if r, denied := openCodeRulesDeny(resolved, "skill", s.Listed()); denied {
+				"run's agent %s", r.doc, r.key, r.Resource, skill, openCodeAgent))
+		} else if r, denied := openCodeRulesDeny(resolved, "skill", skill); denied {
 			said = append(said, fmt.Sprintf("%s deny skill %q, which hides the seat skill %s: an agent file "+
 				"config.get does not list (.opencode/agent/%s.md or agents/%s.md) holds that rule", r.doc,
-				r.Resource, s.Listed(), openCodeAgent, openCodeAgent))
+				r.Resource, skill, openCodeAgent, openCodeAgent))
 		}
 	}
 	// A DOCUMENT'S SWITCH OF THE RUN'S AGENT OR SERVER, which the run's own
 	// entry of that name replaces whole (measured on 2.3.2: the bridge and the
 	// agent ran under the home's `enabled: false` and `disable: true`), so the
 	// run would switch back on what a person switched off. The last document
-	// that sets it decides, as OpenCode merges them in config.get's order.
+	// that sets it decides, as OpenCode merges them in config.get's order. What no
+	// document says, an agent file's switch among it, OpenCode's own answer does.
 	agentOff := ""
 	serverOff := map[string]string{}
 	for _, d := range docs {
@@ -442,7 +342,7 @@ func openCodePolicy(docs []openCodePolicyDoc, req sandbox.RunRequest, plugins []
 		if v := d.Info.Agents[openCodeAgent].Disabled; v != nil {
 			agentOff = map[bool]string{true: d.Path, false: ""}[*v]
 		}
-		for _, name := range crewletServers(req.MCPServers) {
+		for _, name := range crewletServers(given.servers) {
 			if v := d.Info.MCP.Servers[name].Disabled; v != nil {
 				serverOff[name] = map[bool]string{true: d.Path, false: ""}[*v]
 			}
@@ -451,18 +351,21 @@ func openCodePolicy(docs []openCodePolicyDoc, req sandbox.RunRequest, plugins []
 	if agentOff != "" {
 		said = append(said, fmt.Sprintf("%s switches the agent %s off (agent.%s.disable), the agent the run is",
 			agentOff, openCodeAgent, openCodeAgent))
+	} else if home.agentless {
+		said = append(said, fmt.Sprintf("OpenCode has no agent %s there, the agent the run is: an agent file (agents/%s.md, "+
+			"say) switches it off, or a plugins entry removes what brings OpenCode's own", openCodeAgent, openCodeAgent))
 	}
-	for _, name := range crewletServers(req.MCPServers) {
+	for _, name := range crewletServers(given.servers) {
 		if serverOff[name] != "" {
 			said = append(said, fmt.Sprintf("%s switches Crewlet's MCP server %s off (mcp.%s.enabled false)",
 				serverOff[name], name, name))
 		}
 	}
-	for _, name := range crewletServers(req.MCPServers) {
+	for _, name := range crewletServers(given.servers) {
 		deny("mcp.use", name, "Crewlet's MCP server "+name+", which the run's tools go through")
 		// A tool the bridge has not listed yet is held to by a name no rule
 		// spells, which only a pattern covering every tool of the server matches.
-		for _, tool := range append(slices.Clone(req.MCPServers[name].Tools), "\x00") {
+		for _, tool := range append(slices.Clone(given.servers[name].Tools), "\x00") {
 			action := openCodeToolPrefix(name) + "_" + tool
 			if r, denied := openCodePermissionDenies(docs, top, nil, action, "*"); denied {
 				said = append(said, fmt.Sprintf("%s's %s denies %q, which takes Crewlet's MCP server %s's tools away",
@@ -480,6 +383,6 @@ func openCodePolicy(docs []openCodePolicyDoc, req sandbox.RunRequest, plugins []
 		return nil
 	}
 	return fmt.Errorf("executor: OpenCode would start without what the run brings of its own (its plugins, "+
-		"skills or MCP server), and with no word: %s; remove that policy or permission rule, or allow it "+
-		"after the deny", strings.Join(said, "; "))
+		"skills or MCP server), and with no word: %s; remove that policy, permission rule or plugin, or "+
+		"allow after the deny what it denies", strings.Join(said, "; "))
 }

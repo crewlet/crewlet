@@ -105,7 +105,9 @@ type GateRequest struct {
 
 	// Force evicts a node that still runs or comes back — see
 	// [statelog.PermitEviction] — and one of which that could not be read.
-	// A readmission ignores it.
+	// It readmits a node whose rows are of a generation that a log left, or
+	// of a deleted log ([statelog.ReadmissionRefusal.Forceable]), so that it
+	// can re-anchor them: evicted before the others went on, it can't.
 	Force bool
 }
 
@@ -275,7 +277,9 @@ func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
 				"yet, and finds no record of it on the log. So it can't judge the "+
 				"readmission of %s there and wrote nothing: ask a node that has applied "+
 				"it, or ask here again once this node has. Where no such node is left, "+
-				"evict those that are gone for good and re-anchor the log here first", e.Log, e.Node),
+				"evict those that are gone for good and re-anchor the log here first. The log then goes on without what "+
+				"only %[2]s's rows hold of that generation, and no readmission takes %[2]s back with them while this node counts: keep a copy of its "+
+				"replicated database before", e.Log, e.Node),
 		}
 	}
 	return statelog.GateRemedy{
@@ -298,6 +302,9 @@ type GateResult struct {
 	// ReadKnown is what is known of how far an evicted node had read, which its eviction gives up beyond what the logs
 	// hold ([DomainGate.GivesUp]). Nil on a readmission, and where no log took the eviction.
 	ReadKnown *ReadKnown
+
+	// WentPast is the refusal that a forced readmission went past, every log in it, nil where the flag had nothing to go past.
+	WentPast *statelog.ReadmissionRefusal
 }
 
 // ReadKnown is when a node last reported how far it had read, zero where the register has no row of it, and whether that
@@ -619,7 +626,7 @@ type NodeGate struct {
 	// judged on ([Engine.nodeSeen]), and readmissible is the state log's own
 	// judgement of a readmission.
 	seen         func(ctx context.Context, nodeID string) (statelog.NodeSeen, error)
-	readmissible func(ctx context.Context, nodeID string) error
+	readmissible func(ctx context.Context, nodeID string, force bool) ([]*statelog.ReadmissionRefusal, error)
 
 	// staysOut is whether somebody removed a node ([Engine.staysOut]), which then takes having it back, and not only
 	// being counted again.
@@ -853,7 +860,9 @@ func (g *NodeGate) givesUp(ctx context.Context, node string) (map[string]statelo
 // JUDGED BEFORE ANYTHING IS WRITTEN, against every log at once: a node below a
 // trim floor it would be counted against is refused with a
 // [*statelog.ReadmissionRefusal] naming the log, its position and the floor,
-// and nothing is appended anywhere — see [stateLog.Readmissible].
+// and nothing is appended anywhere — see [stateLog.Readmissible]. One forced
+// past a generation that the node's rows are behind is logged, as an eviction
+// is that no evidence cleared.
 func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, error) {
 	if err := req.valid(); err != nil {
 		return GateResult{}, err
@@ -863,10 +872,28 @@ func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, er
 	if err := g.staysOut(judge, req.Node); err != nil {
 		return GateResult{}, fmt.Errorf("engine: readmit node %s: %w", req.Node, err)
 	}
-	if err := g.readmissible(judge, req.Node); err != nil {
+	past, err := g.readmissible(judge, req.Node, req.Force)
+	if err != nil {
 		return GateResult{}, fmt.Errorf("engine: readmit node %s: %w", req.Node, err)
 	}
-	return g.write(judge, req, true), nil
+	if len(past) > 0 {
+		by, credential := req.operator()
+		behind := make([]string, len(past))
+		for i, on := range past {
+			behind[i] = on.Domain
+		}
+		log.WarnContext(ctx, "retention_readmission_forced",
+			"node", req.Node, "by", by, "operator", credential, "op_id", req.OpID, "domains", behind,
+			"detail", "the node's rows are of an earlier generation of these logs, of one that a restore took from them, or of "+
+				"logs that were deleted, and the operator forced its readmission past that: until it has re-anchored them, "+
+				"taken another node's snapshot, or is evicted again, these logs aren't trimmed, and where a restore took its "+
+				"generation the other nodes stop on them")
+	}
+	out := g.write(judge, req, true)
+	if len(past) > 0 {
+		out.WentPast = past[0]
+	}
+	return out, nil
 }
 
 // write publishes the gate record to every identity-claiming log at once (a

@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -99,9 +100,7 @@ func (g *groupOfThree) watch(t *testing.T) *Watch {
 	} {
 		// A connection each: one of them waits for another.
 		c := dial()
-		if _, err := c.Subscribe(subject, handle); err != nil {
-			t.Fatal(err)
-		}
+		jsapitest.Handle(t, c, subject, handle)
 		if err := c.Flush(); err != nil {
 			t.Fatal(err)
 		}

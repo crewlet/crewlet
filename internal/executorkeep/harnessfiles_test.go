@@ -92,13 +92,14 @@ func TestALedgerHoldsOnlyWhatATakeIsNotRefusedFor(t *testing.T) {
 // it, inside it, is.
 //
 // Mutation: take the farthest such directory, or start at the file's own path; let the
-// folder be a skill, or the archive's; let no directory of its name be one.
+// folder be a skill, or OpenCode's other one, or the archive's; let no directory of its name be one.
 func TestASkillFileBelongsToTheNearestSkillAboveIt(t *testing.T) {
 	t.Parallel()
 	kept := map[string]bool{"skills/deploy/SKILL.md": true, "skills/ops/SKILL.md": true,
 		"skills/ops/release/SKILL.md": true, "SKILL.md": true, "skills/SKILL.md": true,
 		"workspace/.qwen/skills/SKILL.md": true, "skills/skills/SKILL.md": true, ".qwen/archived-skills/SKILL.md": true,
-		".qwen/archived-skills/old/SKILL.md": true, ".qwen/archived-skills/skills/SKILL.md": true}
+		".qwen/archived-skills/old/SKILL.md": true, ".qwen/archived-skills/skills/SKILL.md": true,
+		".opencode/skill/SKILL.md": true, ".opencode/skill/deploy/SKILL.md": true, ".opencode/skill/skill/SKILL.md": true}
 	for _, c := range []struct{ path, dir string }{
 		{"skills/deploy/scripts/go.sh", "skills/deploy"},
 		{"skills/deploy/SKILL.md", "skills/deploy"},
@@ -112,6 +113,9 @@ func TestASkillFileBelongsToTheNearestSkillAboveIt(t *testing.T) {
 		{".qwen/archived-skills/orphan/a.md", ""},
 		{".qwen/archived-skills/old/a.md", ".qwen/archived-skills/old"},
 		{".qwen/archived-skills/skills/a.md", ".qwen/archived-skills/skills"},
+		{".opencode/skill/orphan/a.md", ""},
+		{".opencode/skill/deploy/a.md", ".opencode/skill/deploy"},
+		{".opencode/skill/skill/a.md", ".opencode/skill/skill"},
 		{"notes.md", ""},
 	} {
 		dir, ok := SkillDir(c.path, func(p string) bool { return kept[p] })
