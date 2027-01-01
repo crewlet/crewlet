@@ -18,9 +18,9 @@ import (
 // rule that marks where the run's stand: a server of its own, asked for its plugins, its
 // documents and the run's agent. What the box brings is in the stand-in's variables: docs,
 // a JSON array; plugins and before, a comma after each entry, and after, one before each;
-// agentless, where no agent build is left; looks, the empty answers before the plugins have
-// started, one by default; ends, the exit its server ends with once it was asked for them,
-// which then never start, said what it says.
+// agentless, where no agent build is left; steps, the most requests an agent file gives it;
+// looks, the empty answers before the plugins have started, one by default; ends, the exit
+// its server ends with once it was asked for them, which then never start, said what it says.
 const AskedOpenCode = `case "${OPENCODE_CONFIG_CONTENT-}" in *'"crewlet:the-rules-of-the-run"'*)
   asked="$HOME/.crewlet/opencode-point/asked"; echo "$*" >> "$asked"
   case "$*" in
@@ -39,7 +39,8 @@ const AskedOpenCode = `case "${OPENCODE_CONFIG_CONTENT-}" in *'"crewlet:the-rule
     case "${docs:-[]}" in '[]') printf '[%s]' "$own" ;; *) printf '%s,%s]' "${docs%]}" "$own" ;; esac ;;
   'api --server http://127.0.0.1:4243 agent.get --param agentID=build')
     [ -z "${agentless-}" ] || { printf '{"_tag":"AgentNotFoundError","agentID":"build","message":"Agent not found: build"}'; exit 1; }
-    printf '{"data":{"id":"build","permissions":[%s{"action":"*","resource":"crewlet:the-rules-of-the-run","effect":"allow"}%s]}}' "${before-}" "${after-}" ;;
+    most=; [ -z "${steps-}" ] || most='"steps":'"$steps,"
+    printf '{"data":{"id":"build",%s"permissions":[%s{"action":"*","resource":"crewlet:the-rules-of-the-run","effect":"allow"}%s]}}' "$most" "${before-}" "${after-}" ;;
   *) exit 3 ;;
   esac
   exit 0 ;;
@@ -199,7 +200,7 @@ plugins='{"id":"opencode.browser","source":{"type":"local","path":"/c/browser.ts
 			if name == "the server never listens" { // it is asked nothing
 				times.clock = `echo >> "$HOME/calls"; ` + times.clock
 			}
-			_, err := openCodeAskedWithin(t.Context(), box, sandbox.RunRequest{Env: c.env}, PathsFor(box), times, openCodeAskedWait)
+			_, err := openCodeQuestion{env: c.env, times: times}.ask(t.Context(), box, PathsFor(box))
 			if len(c.wants) == 0 {
 				if err != nil {
 					t.Fatalf("the run is refused: %v", err)
