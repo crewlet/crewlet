@@ -1783,13 +1783,14 @@ test("a checklist tick is sent without a version", async () => {
   ]);
 });
 
-// "+" FILES A SUB-TASK UNDER THIS TASK, in its project.
+// "+" FILES A SUB-TASK UNDER THIS TASK, in its project, its title on one line: a tab it was
+// pasted with is a space.
 test("a sub-task is filed under the task it was added from", async () => {
   mount(<WorkItemPage id="ENG-42" />);
   await settle();
   fireEvent.click(screen.getByRole("button", { name: "Add a sub-task" }));
   fireEvent.change(screen.getByRole("textbox", { name: "New sub-task of ENG-42" }), {
-    target: { value: "e2e: a slow switch port" },
+    target: { value: "e2e:\ta slow switch port" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await settle();
@@ -2531,7 +2532,8 @@ test("a draft does not follow the peek to another task", async () => {
 });
 
 // A LONG TITLE COLLAPSED TO A SLIVER in a one-line box. It is now the kit's
-// one-line textarea, whose Enter still saves as the form's did.
+// one-line textarea, whose Enter still saves as the form's did, and a pasted tab
+// saves as a space: a title is one line.
 test("the title's editor wraps its words, and Enter saves it", async () => {
   mount(<WorkItemPage id="ENG-42" />);
   await settle();
@@ -2540,7 +2542,7 @@ test("the title's editor wraps its words, and Enter saves it", async () => {
   const title = screen.getByRole("textbox", { name: "Title of ENG-42" });
   expect(title.tagName).toBe("TEXTAREA");
   expect(title.getAttribute("aria-multiline")).toBe("false");
-  fireEvent.change(title, { target: { value: "A title that reads whole" } });
+  fireEvent.change(title, { target: { value: "A title\tthat reads whole" } });
   fireEvent.keyDown(title, { key: "Enter" });
   await settle();
   expect(posted).toEqual([

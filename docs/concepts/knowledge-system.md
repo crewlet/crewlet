@@ -218,7 +218,9 @@ Properties that differ from the vendor path:
   first-writer-wins on the fleet, and a page is fetched by `CONTAINER/Title`
   as readily as by id. The address is the title NORMALISED (lowercased, runs of
   whitespace collapsed), so `ENG/deploy runbook` reaches "Deploy  Runbook" and
-  titles differing only in spacing or case cannot coexist.
+  titles differing only in spacing or case cannot coexist. It is kept as one
+  line, each run of white space one space, and a control character in it is
+  refused.
 - **The address and the displayed title are two things, and a rename can move
   either.** The page stores the address it is claimed at and the title as its
   author capitalised it; a link is resolved by the first and rendered by the

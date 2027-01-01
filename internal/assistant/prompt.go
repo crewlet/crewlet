@@ -322,7 +322,7 @@ func attachmentsBlock(files []wire.FileRef, readsImages bool) string {
 	}
 	names := make([]string, 0, len(files))
 	for _, f := range files {
-		names = append(names, fmt.Sprintf("%s (%s, file id %s)", oneLine(f.Name), f.MediaType, f.FileID))
+		names = append(names, fmt.Sprintf("%s (%s, file id %s)", quoted(f.Name), f.MediaType, f.FileID))
 	}
 	line := "The person attached: " + strings.Join(names, "; ") + "."
 	if readsImages {
@@ -516,20 +516,20 @@ func admitPage(p *wire.PageContext) (*wire.PageContext, error) {
 }
 
 // cardSummary is one card as one line of the conversation the model re-reads:
-// what it was and how big, never its rows.
+// what it was and how big, never its rows, its title in quotes.
 func cardSummary(c wire.Card) string {
 	switch c.Type {
 	case wire.CardTable:
-		return fmt.Sprintf("[table: %s, %d rows]", oneLine(c.Table.Title), c.Table.RowCount)
+		return fmt.Sprintf("[table: %s, %d rows]", quoted(c.Table.Title), c.Table.RowCount)
 	case wire.CardEntity:
-		return fmt.Sprintf("[%s: %s]", c.Entity.Kind, oneLine(c.Entity.Title))
+		return fmt.Sprintf("[%s: %s]", c.Entity.Kind, quoted(c.Entity.Title))
 	case wire.CardProposal:
-		return fmt.Sprintf("[proposed change: %s, %s]", oneLine(c.Proposal.Title), c.Proposal.State)
+		return fmt.Sprintf("[proposed change: %s, %s]", quoted(c.Proposal.Title), c.Proposal.State)
 	case wire.CardOpenInApp:
-		return fmt.Sprintf("[link: %s]", oneLine(c.OpenInApp.Link.Label))
+		return fmt.Sprintf("[link: %s]", quoted(c.OpenInApp.Link.Label))
 	case wire.CardOpenOutside:
 		return fmt.Sprintf("[vendor page: %s (%s)]",
-			oneLine(strings.Join(c.OpenOutside.Label, " › ")), c.OpenOutside.Host)
+			quoted(strings.Join(c.OpenOutside.Label, " › ")), c.OpenOutside.Host)
 	case wire.CardPlan:
 		return planSummary(c.Plan)
 	case wire.CardError:
@@ -537,7 +537,7 @@ func cardSummary(c wire.Card) string {
 	case wire.CardNotice:
 		return fmt.Sprintf("[notice: %s]", oneLine(c.Notice.Text))
 	case wire.CardOversize:
-		return fmt.Sprintf("[too large to show: %s]", oneLine(c.Oversize.Title))
+		return fmt.Sprintf("[too large to show: %s]", quoted(c.Oversize.Title))
 	case wire.CardBrief:
 		return briefSummary(c.Brief)
 	}
@@ -550,6 +550,13 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// quoted is a title or a name somebody chose as a line of the engine's own holds
+// it, whole: nothing in it ends the line or the quotes, and a sign that hides
+// something shows ([provenance.OneLine], [provenance.InQuotes]).
+func quoted(s string) string {
+	return provenance.InQuotes(provenance.OneLine("", oneLine(s), len(s)))
+}
+
 // planSummary is a plan card as the next turn reads it: the plan, its
 // revision and each step's state as last drawn.
 func planSummary(p *wire.PlanCard) string {
@@ -558,12 +565,12 @@ func planSummary(p *wire.PlanCard) string {
 		what = "setup plan"
 	}
 	if p.Stopped {
-		return fmt.Sprintf("[%s: %s, stopped by the person; propose none of its steps]", what, oneLine(p.Title))
+		return fmt.Sprintf("[%s: %s, stopped by the person; propose none of its steps]", what, quoted(p.Title))
 	}
 	states := make([]string, 0, len(p.Steps))
 	for _, s := range p.Steps {
 		states = append(states, s.ID+" "+string(s.State))
 	}
-	return fmt.Sprintf("[%s %s: %s, revision %d; steps: %s]", what, p.PlanID, oneLine(p.Title), p.Revision,
+	return fmt.Sprintf("[%s %s: %s, revision %d; steps: %s]", what, p.PlanID, quoted(p.Title), p.Revision,
 		strings.Join(states, ", "))
 }

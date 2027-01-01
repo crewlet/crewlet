@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -495,19 +496,11 @@ func askedAgain(a sandbox.LeadAnswer, b provenance.Boundary) string {
 // answererAgain is who answered, as a lead told again names them: never "the
 // person you asked", which a session that never asked would be told.
 func answererAgain(by string, b provenance.Boundary) string {
-	if by != "" {
-		return provenance.Neutralise(b, by)
-	}
-	return "The person it asked"
+	return cmp.Or(actorName(b, by), "The person it asked")
 }
 
-// heldBy is who answered a held call, as a lead told again names them.
-func heldBy(by string, b provenance.Boundary) string {
-	if by != "" {
-		return provenance.Neutralise(b, by)
-	}
-	return "A person"
-}
+// heldBy is who answered a held call, as the prompts and a lead told again name them.
+func heldBy(by string, b provenance.Boundary) string { return cmp.Or(actorName(b, by), "A person") }
 
 // keptWords is an answer's words as its lead keeps them, cut to
 // [sandbox.MaxLeadWordsBytes] with the cut marked, and how many bytes of them

@@ -29,7 +29,7 @@ import { useFolderTree } from "~/lib/artifacts/folders.ts";
 import { noPagesWords } from "~/lib/artifacts/words.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ARTIFACT_TITLE_MAX_BYTES } from "~/contract/artifactsworkspace.ts";
-import { overWords, plural, utf8Bytes } from "~/lib/format.ts";
+import { oneLine, overWords, plural, utf8Bytes } from "~/lib/format.ts";
 import { keyedWrite, useKeyedGesture, type KeyedAnswer } from "~/lib/keyedWrite.ts";
 import { configureSchema, createFromStarter, createSheet, writeData } from "~/lib/artifacts/api.ts";
 import { resultOf, rowID, type WriteResult } from "~/lib/artifacts/datastore.ts";
@@ -105,11 +105,12 @@ export function useNoPagesHold(): string | undefined {
 
 /**
  * What is wrong with a title, in the sentence the field says under it, or
- * undefined when the engine will take it. An empty title is not wrong while
- * it is being typed: the create action says "Give it a title." instead.
+ * undefined when the engine will take it, sent as it is on one line
+ * ([oneLine]). An empty title is not wrong while it is being typed: the create
+ * action says "Give it a title." instead.
  */
 export function titleProblem(title: string): string | undefined {
-  const text = title.trim();
+  const text = oneLine(title);
   return utf8Bytes(text) > ARTIFACT_TITLE_MAX_BYTES
     ? `That title is ${overWords(text, ARTIFACT_TITLE_MAX_BYTES)}.`
     : undefined;
@@ -117,7 +118,7 @@ export function titleProblem(title: string): string | undefined {
 
 /** Why the create action is held for a title, or undefined when it may go. */
 export function titleHold(title: string): string | undefined {
-  return title.trim() === "" ? "Give it a title." : titleProblem(title);
+  return oneLine(title) === "" ? "Give it a title." : titleProblem(title);
 }
 
 /** What a starter create carries beyond the kind and the title. */

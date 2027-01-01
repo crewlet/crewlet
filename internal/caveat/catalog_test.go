@@ -68,6 +68,7 @@ var refusalSamples = map[string]caveat.Refusal{
 	"AtlasSourceUnread":          caveat.AtlasSourceUnread("Gitlet's repositories"),
 	"ValueInWrongForm":           caveat.ValueInWrongForm(),
 	"TitleTooLong":               caveat.TitleTooLong(),
+	"TitleNotOneLine":            caveat.TitleNotOneLine(),
 	"DescriptionTooLong":         caveat.DescriptionTooLong(),
 	"CommentTooLong":             caveat.CommentTooLong(),
 	"NotAQuestion":               caveat.NotAQuestion(),

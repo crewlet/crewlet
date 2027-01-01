@@ -95,7 +95,7 @@ import { useViewer } from "~/lib/viewer.ts";
 import { handleLabel, indexOrg, type Seat } from "~/lib/seats.ts";
 import { projectOptions, startingProject } from "~/lib/startingProject.ts";
 import { DEFAULT_TYPE, PRIORITIES, STATUSES, statusLabel, typeName } from "~/lib/work.ts";
-import { humanize, textBudget } from "~/lib/format.ts";
+import { humanize, oneLine, textBudget } from "~/lib/format.ts";
 import { PROJECT_PAGE, TASK_BODY_MAX_BYTES, TASK_TITLE_MAX_BYTES } from "~/contract/work.ts";
 import type { WorkProjectDetail } from "~/protocol/index.ts";
 import { forgetDraft, keepDraft, keptDraft } from "./newTaskDraft.ts";
@@ -201,7 +201,7 @@ export interface NewTaskDraft {
  */
 export function createArgs(draft: NewTaskDraft): Record<string, unknown> {
   const args: Record<string, unknown> = {
-    title: draft.title.trim(),
+    title: oneLine(draft.title),
     project: draft.project,
   };
   const body = draft.body.trim();

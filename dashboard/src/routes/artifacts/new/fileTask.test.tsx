@@ -240,11 +240,12 @@ test("the text a page measures is the text the task is filed with", () => {
 });
 
 // A REAL TASK, as the person: the tracker's own create, filed to the seat in
-// the project, and nothing linked when no artifact was named.
+// the project under a title of one line, and nothing linked when no artifact was
+// named.
 test("files one task to the agent in the project, and returns its address and key", async () => {
   const filed = await file({
     kind: "design",
-    title: " Onboarding screens ",
+    title: " Onboarding\tscreens ",
     brief: "Three screens.",
     seat: "designer",
     project: "DES",

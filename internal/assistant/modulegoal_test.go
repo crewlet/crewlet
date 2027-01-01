@@ -264,7 +264,7 @@ func TestALevelAtAModuleNobodyConnectedYet(t *testing.T) {
 		}
 		// As it is drawn first, and as it is read again.
 		drawn, _ := lastToolAnswer(f, "ok")
-		if !strings.Contains(drawn.Content, want) || !slices.Contains(steps, want) {
+		if !strings.Contains(drawn.Content, provenance.InQuotes(want)) || !slices.Contains(steps, want) {
 			t.Errorf("a goal at the level %q is told as %q and has the steps %q, and not %q", access, drawn.Content, steps, want)
 		}
 	}
@@ -560,7 +560,7 @@ func TestAModulesWordsReachTheModelOnlyAsItsAuthors(t *testing.T) {
 	}
 	told := requestsText(f.Model.Requests()[asked])
 	_, todo, _ := strings.Cut(told, "in their order, and nothing else they say:\n")
-	if todo, _, _ = strings.Cut(todo, "[/untrusted:"); !strings.Contains(told, "The person started the plan step “Prepare the connection” in their browser") ||
+	if todo, _, _ = strings.Cut(todo, "[/untrusted:"); !strings.Contains(told, `The person started the plan step "Prepare the connection" in their browser`) ||
 		!strings.HasPrefix(todo, "[untrusted:") || !strings.Contains(todo, says) {
 		t.Errorf("the run was told\n%s", told)
 	}

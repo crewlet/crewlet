@@ -564,8 +564,11 @@ func happenedTo(record MutationRecord, in notify.Inbound) *types.NotificationEve
 	facts := []types.NotificationFact{{Label: "Task", Value: in.Subject},
 		{Label: "What happened", Value: changeLead(meta, "")}, {Label: "Status", Value: meta[MetaStatus]},
 		{Label: "Assignee", Value: meta[MetaAssignee]}}
-	for line := range strings.Lines(meta[MetaDeltas]) {
-		facts = append(facts, types.NotificationFact{Label: "Changed", Value: strings.TrimPrefix(line, "- ")})
+	// UNQUOTED HERE, since whoever reads a fact quotes the whole of it
+	// ([types.NotificationFact.Said]).
+	for _, line := range changedLines(record.Notify.Fields, record.Notify.FieldsOmitted,
+		func(_, value string) string { return value }) {
+		facts = append(facts, types.NotificationFact{Label: "Changed", Value: line})
 	}
 	return notify.Happening(did, facts...)
 }

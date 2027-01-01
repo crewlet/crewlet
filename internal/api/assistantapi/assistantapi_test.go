@@ -654,6 +654,8 @@ func TestAConversationIsRenamedAndSearchedByItsOwner(t *testing.T) {
 		"a long title": {rename(strings.Repeat("a", wire.TitleMaxRunes+1),
 			"0192f1a4-9b2d-7c03-a4e1-5f3b9d0c7a23")},
 		"a title on two lines": {rename("Plans\nfor May", "0192f1a4-9b2d-7c03-a4e1-5f3b9d0c7a24")},
+		"a title with a line separator": {rename("Plans\u2028for May",
+			"0192f1a4-9b2d-7c03-a4e1-5f3b9d0c7a25")},
 		"a long search": {s.do(s.rig.Person, http.MethodGet, "/assistant/conversations?q="+
 			strings.Repeat("x", wire.SearchMaxRunes+1), nil, nil)},
 	} {
