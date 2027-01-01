@@ -197,6 +197,7 @@ func mountAll(mux *http.ServeMux, b *mcpbridge.Bridge) {
 	mux.Handle(mcpbridge.BrowserPattern, b.BrowserHandler())
 	mux.Handle(mcpbridge.HoldPattern, b.HoldHandler())
 	mux.Handle(mcpbridge.MemoryPattern, b.MemoryHandler())
+	mux.Handle(mcpbridge.ReachPattern, b.ReachHandler())
 }
 
 // frameShot is an 8 by 8 JPEG, the size frameHead names.
