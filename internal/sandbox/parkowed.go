@@ -94,8 +94,7 @@ func (c *Coordinator) Park(ctx context.Context, p Park) (end ParkEnd, cause erro
 		c.mu.Unlock()
 		return ParkLeft, cause
 	}
-	c.dropParkLocked(p.Turn)
-	c.parks[p.Turn] = owed
+	c.parks[p.Suspension.Launch] = owed
 	delay := c.armParkLocked(owed)
 	c.mu.Unlock()
 	log.WarnContext(ctx, "sandbox_park_owed", "turn_id", p.Turn, "agent", p.Handle,
@@ -176,7 +175,7 @@ func (c *Coordinator) unarmParkLocked(p *owedPark) {
 // wait says so, and left to it otherwise.
 func (c *Coordinator) retryPark(ctx context.Context, p *owedPark, wait bool) {
 	c.mu.Lock()
-	for p.trying != nil && c.parks[p.Turn] == p {
+	for p.trying != nil && c.owedLocked(p) {
 		under := p.trying
 		c.mu.Unlock()
 		if !wait {
@@ -189,7 +188,7 @@ func (c *Coordinator) retryPark(ctx context.Context, p *owedPark, wait bool) {
 		}
 		c.mu.Lock()
 	}
-	if c.parks[p.Turn] != p || ctx.Err() != nil {
+	if !c.owedLocked(p) || ctx.Err() != nil {
 		c.mu.Unlock()
 		return
 	}
@@ -206,9 +205,9 @@ func (c *Coordinator) retryPark(ctx context.Context, p *owedPark, wait bool) {
 	close(under)
 	p.tries++
 	switch {
-	case c.parks[p.Turn] != p:
+	case !c.owedLocked(p):
 	case settled:
-		delete(c.parks, p.Turn)
+		delete(c.parks, p.Suspension.Launch)
 	default:
 		c.armParkLocked(p)
 	}
@@ -228,7 +227,7 @@ func (c *Coordinator) makePark(ctx context.Context, p *owedPark) (settled bool) 
 		}
 		c.mu.Lock()
 		p.end, p.cause = end, cause
-		owed, tries := c.parks[p.Turn] == p, p.tries+1
+		owed, tries := c.owedLocked(p), p.tries+1
 		c.mu.Unlock()
 		if !owed {
 			return true
@@ -253,13 +252,18 @@ func (c *Coordinator) makePark(ctx context.Context, p *owedPark) (settled bool) 
 	return true
 }
 
-// parkNow has turn's owed park, if any, made again at once: its run's stop was
+// owedLocked reports whether p is still owed. The caller holds c.mu.
+func (c *Coordinator) owedLocked(p *owedPark) bool { return c.parks[p.Suspension.Launch] == p }
+
+// parkNow has what turn still owes of its parks made again at once: its run's stop was
 // decided, and only the park's own frame closes the turn it stopped.
 func (c *Coordinator) parkNow(turn string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if p := c.parks[turn]; p != nil && p.trying == nil {
-		c.armParkAfterLocked(p, 0)
+	for _, p := range c.parks {
+		if p.Turn == turn && p.trying == nil {
+			c.armParkAfterLocked(p, 0)
+		}
 	}
 }
 
@@ -285,7 +289,7 @@ func (c *Coordinator) LastParks(ctx context.Context, handle string) {
 	tries.Wait()
 	for _, p := range owed {
 		c.mu.Lock()
-		lost := c.parks[p.Turn] == p && p.end == ""
+		lost := c.owedLocked(p) && p.end == ""
 		c.mu.Unlock()
 		if lost {
 			log.WarnContext(ctx, "sandbox_park_left", "turn_id", p.Turn, "agent", handle,
@@ -301,14 +305,17 @@ func (c *Coordinator) LastParks(ctx context.Context, handle string) {
 // record would leave the seat's next holder nothing to mark them from
 // ([Coordinator.markWakes]), and they would be worked again. Of a park that landed, or a
 // turn a person stopped; any other end leaves them to be worked. Where this node has not
-// heard what the park came to, THE ROW SAYS: it landed where the row holds the state.
+// heard what the park came to, THE ROW SAYS: it landed where the row holds the state, or
+// another job than the park's, since a turn launches again only from a park that landed.
 func (c *Coordinator) markSettling(ctx context.Context, run PendingRun) error {
 	c.mu.Lock()
-	p := c.parks[run.TurnID]
-	owes := p != nil && c.wakesWorked != nil && (p.end == ParkLanded || run.Stop != nil ||
-		p.end == "" && len(run.ExecuteState) > 0)
+	owes := false
+	for _, p := range c.parks {
+		owes = owes || p.Turn == run.TurnID && (p.end == ParkLanded || run.Stop != nil ||
+			p.Suspension.Launch != run.LaunchID || p.end == "" && len(run.ExecuteState) > 0)
+	}
 	c.mu.Unlock()
-	if !owes {
+	if !owes || c.wakesWorked == nil {
 		return nil
 	}
 	markCtx, done := c.endingCall(ctx)
@@ -316,21 +323,13 @@ func (c *Coordinator) markSettling(ctx context.Context, run PendingRun) error {
 	return c.wakesWorked(markCtx, run)
 }
 
-// dropParkLocked forgets turn's owed park, its armed try cancelled. The caller
-// holds c.mu.
-func (c *Coordinator) dropParkLocked(turn string) {
-	if p := c.parks[turn]; p != nil {
-		c.unarmParkLocked(p)
-		delete(c.parks, turn)
-	}
-}
-
-// dropParksLocked is [Coordinator.dropParkLocked] for every park of a seat, or,
-// naming none, of this node.
+// dropParksLocked forgets the owed parks of a seat, or, naming none, of this node, their
+// armed tries cancelled. The caller holds c.mu.
 func (c *Coordinator) dropParksLocked(handle string) {
-	for turn, p := range c.parks {
+	for launch, p := range c.parks {
 		if handle == "" || p.Handle == handle {
-			c.dropParkLocked(turn)
+			c.unarmParkLocked(p)
+			delete(c.parks, launch)
 		}
 	}
 }

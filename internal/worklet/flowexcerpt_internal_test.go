@@ -29,6 +29,11 @@ func TestAFlowNoticeReadsAsOneSentenceToWhomeverItTells(t *testing.T) {
 			"agent-swe", 8 * time.Hour, "Nothing changed on it for 8 hours, its project's stuck window."},
 		{"held, paused", FlowNotice{State: FlowHeld, Cause: FlowCausePaused, Role: FlowToldLead},
 			"agent-swe", 8 * time.Hour, "agent-swe is paused, so nobody is moving it."},
+		{"held, a run to be closed", FlowNotice{State: FlowHeld, Cause: FlowCauseEnding, Role: FlowToldLead},
+			"agent-swe", 8 * time.Hour, "agent-swe's last run can't be closed yet, so nobody is moving it."},
+		{"held, a run to be closed, to its person", FlowNotice{State: FlowHeld, Cause: FlowCauseEnding,
+			Role: FlowToldAssignee}, "riley-ops", 8 * time.Hour,
+			"Your last run can't be closed yet, so nobody is moving it."},
 		{"held, nobody", FlowNotice{State: FlowHeld, Cause: FlowCauseNobody, Role: FlowToldLead},
 			"", 8 * time.Hour, "Nobody is assigned to it."},
 	} {

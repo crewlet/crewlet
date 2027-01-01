@@ -871,6 +871,16 @@ export interface BudgetMeter {
   windows: BudgetWindow[];
 }
 
+/** A run that is over and not closed yet, when its ending was decided, "" where nobody
+ *  knows, whether it can't be closed, and whether all its messages wait for it then,
+ *  whatever the seat reads. */
+export interface SeatEnding {
+  turn_id: string;
+  at: string;
+  stuck: boolean;
+  holds_inbox: boolean;
+}
+
 /** The live half of a seat row, merged onto its static config row. */
 export interface Overlay {
   /**
@@ -881,6 +891,9 @@ export interface Overlay {
   /** Why a `stopped` seat cannot take work; null on a seat that is not
    *  stopped. Always present, so a seat that started again sheds its reason. */
   stopped_reason?: StoppedReason | null;
+  /** A run of the seat's that is over and not closed yet: what a `working` seat
+   *  finishes, or what can't be closed (`stuck`). Null for none. */
+  ending?: SeatEnding | null;
   /** The phase a turn of the seat last started, cleared when that turn ends. A
    *  screen reads a turn's own phase off its call (`lib/seatturn.ts`). */
   current_phase?: string | null;
@@ -3042,11 +3055,13 @@ export interface RetentionNodeAway {
 }
 
 export interface RetentionNodeDomain {
-  generation: number;
-  seq: number;
+  /** NULL, as `seq` and `applied_through` are, where the node can't say how
+   *  far its rows have the log: its database is damaged there. */
+  generation: number | null;
+  seq: number | null;
   /** BESIDE seq, never instead of it: a node applying nothing while its
    *  position advances looks identical to a caught-up one from either alone. */
-  applied_through: number;
+  applied_through: number | null;
   /** Whether `seq` compares with the log's at all. */
   generation_state: RetentionGenerationState;
   /** ABSENT rather than zero when the stream could not be read — and for a
@@ -3522,6 +3537,7 @@ export type WorkFlowCause =
   | "unplaced"
   | "budget"
   | "limit"
+  | "ending"
   | "parked_elsewhere"
   | "departed"
   | "nobody"

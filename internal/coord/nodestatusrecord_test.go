@@ -64,7 +64,7 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 			obj["key"] = row.Key.Name
 			models = append(models, obj)
 		case coord.NodeStatusMachine, coord.NodeStatusBoxPods, coord.NodeStatusErrors, coord.NodeStatusAlarms,
-			coord.NodeStatusMail, coord.NodeStatusFiles, coord.NodeStatusRefusedClock:
+			coord.NodeStatusMail, coord.NodeStatusFiles, coord.NodeStatusRefusedClock, coord.NodeStatusEndings:
 			delete(obj, "epoch")
 			maps.Copy(out, obj)
 		}
@@ -125,6 +125,8 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 			row(coord.NodeStatusFiles, "", map[string]any{key: value})
 		case "clock":
 			row(coord.NodeStatusRefusedClock, "", map[string]any{key: value})
+		case "endings":
+			row(coord.NodeStatusEndings, "", map[string]any{key: value})
 		default:
 			own[key] = value
 		}

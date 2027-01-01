@@ -286,10 +286,15 @@ type fleetStands struct {
 	left    time.Time       // on a trim's row, the record after it
 	opened  statelog.Opener // and what opened the trimming node's generation
 	silent  bool            // it says that it asks nothing of what it had read
+
+	unplaced bool // it can't say where its rows are, so the place is the last it says it had read to
 }
 
 // row is s as the register says it.
 func (s fleetStands) row() coord.DomainPosition {
+	if s.unplaced {
+		return coord.DomainPosition{Unplaced: true, Stood: s.stood}
+	}
 	return coord.DomainPosition{Generation: s.gen, Seq: s.seq, StreamCreatedAt: s.created, CheckpointStoredAt: s.stored,
 		OpenerSeq: s.opener.Seq, OpenerStoredAt: s.opener.StoredAt, Stood: s.stood}
 }
@@ -888,7 +893,7 @@ func (n *fleetNode) registerRows(ctx context.Context, register map[string]fleetS
 	}
 	for _, id := range nodes {
 		if at := register[id]; id != n.id {
-			out = append(out, statelog.RegisterRow{Node: id, Opener: at.opener, Stood: at.stood, Runs: w.runs[id], Evicted: evicted[id],
+			out = append(out, statelog.RegisterRow{Node: id, Opener: at.opener, Stood: at.stood, Unplaced: at.unplaced, Runs: w.runs[id], Evicted: evicted[id],
 				Held: statelog.HeldRecord{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
@@ -924,7 +929,7 @@ func (w *fleetWorld) standsOn(_ context.Context, node string) (statelog.PeerStan
 		return statelog.PeerStands{}, nil
 	}
 	return statelog.PeerStands{StreamCreatedAt: at.created, Generation: at.gen, Seq: at.seq, StoredAt: at.stored,
-		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt}, nil
+		OpenerSeq: at.opener.Seq, OpenerStoredAt: at.opener.StoredAt, LastRead: at.unplaced}, nil
 }
 
 // rows is who the node's rows alone hold evicted.
@@ -1413,7 +1418,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(register)) {
-		if id == n.id || evicted[id] {
+		if id == n.id || evicted[id] ||
+			register[id].unplaced && slices.ContainsFunc(in.Ahead, func(p statelog.AheadPeer) bool { return p.Node == id }) {
 			continue
 		}
 		lost, err := statelog.PeerReadBefore(ctx, d, spec, db, w.log, in, id, register[id].row())
@@ -1512,7 +1518,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		if at := w.register[id]; id != n.id && !evicted[id] {
 			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created), Created: created, Stood: at.stood,
-				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent, Evicted: stands[id],
+				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent, Unplaced: at.unplaced, Evicted: stands[id],
 				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
@@ -1540,7 +1546,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, n.standing(), in); err != nil {
 		return in, err
 	}
-	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, n.standing(), in); err != nil {
+	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, db, n.standing(), in); err != nil {
 		return in, err
 	}
 	which, _, _ := in.Case()

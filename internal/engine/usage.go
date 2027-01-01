@@ -116,12 +116,15 @@ func (s *stateLog) usageSaver() usage.Saver {
 }
 
 // before is what one domain's applier runs before it changes a row
-// (statelog.RunnerDeps.Before): the usage log's keeps what only its rows still hold.
-func (s *stateLog) before(domain statelog.Domain) func(context.Context, statelog.Position) error {
-	if domain.Name() != (usage.Domain{}).Name() {
-		return nil
+// (statelog.RunnerDeps.Before): it waits until the rows were held against the log
+// ([runningLog.unverified]), and the usage log's keeps what only its rows still hold.
+func (s *stateLog) before(domain statelog.Domain, held func(context.Context) error) func(context.Context, statelog.Position) error {
+	return func(ctx context.Context, at statelog.Position) error {
+		if err := held(ctx); err != nil || domain.Name() != (usage.Domain{}).Name() {
+			return err
+		}
+		return s.usageSaver().Lost(ctx, at)
 	}
-	return func(ctx context.Context, at statelog.Position) error { return s.usageSaver().Lost(ctx, at) }
 }
 
 // Open implements [usage.Records].

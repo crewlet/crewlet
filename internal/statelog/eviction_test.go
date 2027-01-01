@@ -585,10 +585,10 @@ func TestARefusalNamesWhatTheFlagCostsOnEveryLog(t *testing.T) {
 
 // WHO COUNTS PAST A GENERATION IS EVERYBODY WHO ISN'T EVICTED, running or not: the asking node by its own rows, who opened a
 // generation by its record, since it can have stopped before it reported, and the others by the register. One whose row can't be
-// read may. Nobody is asked where the log went past no generation, and lost none that somebody reports.
+// read may, and one that can't say where its rows are counts where it last stood. Nobody is asked where the log went past no generation, and lost none that somebody reports.
 //
 // Mutations: go by the register alone; count an evicted one, one on a deleted log, or who opened a generation that applies nowhere;
-// leave out who can't be read; ask at every log, or not where a generation was lost.
+// leave out who can't be read; take a damaged row's 0 for its generation; ask at every log, or not where a generation was lost.
 func TestWhoCountsPastAGeneration(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
@@ -596,7 +596,8 @@ func TestWhoCountsPastAGeneration(t *testing.T) {
 		return coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{"pages": {Generation: gen, StreamCreatedAt: stream}}}
 	}
 	register := []coord.NodePositions{row("asks", 0, created), row("behind", 0, created), row("on", 2, created), row("gone", 3, created),
-		row("deleted", 5, created.Add(-time.Hour)), {NodeID: "elsewhere"}}
+		row("deleted", 5, created.Add(-time.Hour)), {NodeID: "elsewhere"}, {NodeID: "damaged", Domains: map[string]coord.DomainPosition{
+			"pages": {Unplaced: true, Stood: coord.StoodIn{StreamCreatedAt: created, Generation: 3, Seq: 7, StoredAt: created}}}}}
 	b := statelog.ReadmissionBound{Domain: "pages", StreamCreatedAt: created}
 	b.StandsAt(1, map[uint32]statelog.OpenedBy{2: {Node: "opened"}, 3: {Node: "gone"}, 4: {Node: "dropped"}}, []uint32{4}, statelog.TrimSaid{First: 1})
 	asked := 0
@@ -629,7 +630,7 @@ func TestWhoCountsPastAGeneration(t *testing.T) {
 	if err := b.Counts("asks", register, []string{"hidden", "hidden-out"}, evicted); err != nil {
 		t.Fatalf("count who stands on the log: %v", err)
 	}
-	if want := map[string]uint32{"asks": 1, "behind": 0, "opened": 2, "on": 2}; !maps.Equal(b.Counting, want) || !slices.Equal(b.Hidden, []string{"hidden"}) {
+	if want := map[string]uint32{"asks": 1, "behind": 0, "opened": 2, "on": 2, "damaged": 3}; !maps.Equal(b.Counting, want) || !slices.Equal(b.Hidden, []string{"hidden"}) {
 		t.Errorf("who counts is %v, hidden %q, want %v and hidden alone", b.Counting, b.Hidden, want)
 	}
 	if err := b.Counts("asks", register, nil, func([]string) (map[string]bool, error) { return nil, errors.New("no answer") }); err == nil {
@@ -754,6 +755,48 @@ func TestAReadmissionIsJudgedByTheGenerationTheNodeOpened(t *testing.T) {
 	}
 }
 
+// A NODE THAT CAN'T SAY HOW FAR ITS ROWS HAVE A LOG IS REFUSED, AND NO FLAG GOES PAST IT: the zeros on its row are no place, so they
+// are neither the log's beginning, from which it could read on, nor a generation that the log left. What it's told is how it comes to
+// rows that say.
+//
+// Mutations: judge the zeros; judge it by the last generation it opened; offer the flag; name a position; ask whether it's caught up.
+func TestANodeThatCantSayWhereItIsIsNotReadmitted(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+	stood := coord.StoodIn{StreamCreatedAt: created, Generation: 1, Seq: 40, StoredAt: created}
+	row := coord.NodePositions{NodeID: "node-4", At: created, Domains: map[string]coord.DomainPosition{"pages": {Unplaced: true, Stood: stood}}}
+	opened := statelog.ReadmissionBound{Domain: "pages", First: 1, StreamCreatedAt: created}
+	opened.StandsAt(0, map[uint32]statelog.OpenedBy{1: {Node: "node-4", Seq: 50, StoredAt: created.Add(time.Hour)}}, nil, statelog.TrimSaid{First: 1})
+	for name, b := range map[string]statelog.ReadmissionBound{
+		"a log that lost nothing":     {Domain: "pages", First: 1, StreamCreatedAt: created},
+		"one in a later generation":   {Domain: "pages", Generation: 2, First: 1, StreamCreatedAt: created},
+		"one that it re-anchored":     opened,
+		"one that was trimmed":        {Domain: "pages", Floor: 30, First: 20, StreamCreatedAt: created},
+		"one that lost what it stood": {Domain: "pages", First: 1, StreamCreatedAt: created, Lost: true},
+	} {
+		for _, force := range []bool{false, true} {
+			past, err := statelog.PermitReadmission("node-4", []coord.NodePositions{row}, []statelog.ReadmissionBound{b}, force)
+			refusal, refused := errors.AsType[*statelog.ReadmissionRefusal](err)
+			if !refused || len(past) > 0 || !refusal.Unplaced || refusal.Forceable() || refusal.Left() {
+				t.Errorf("on %s, forced %v, it's answered %v past %v, want a refusal that no flag goes past", name, force, err, past)
+				continue
+			}
+			remedy := refusal.Remedy()
+			if said := refusal.Tell(); !strings.Contains(said, "can't say itself") || strings.Contains(said, "position") || strings.Contains(said, "generation") {
+				t.Errorf("on %s it's told %q, want that it can't say, and no place", name, said)
+			}
+			if remedy.Offers(statelog.GateForce) || strings.Contains(remedy.Detail, "force") || !remedy.Offers(statelog.GateWait) {
+				t.Errorf("on %s it's advised %v: %q, want no flag", name, remedy.Actions, remedy.Detail)
+			}
+			for _, way := range []string{"snapshot by itself", "`statelog_adoption_undecided`", "`statelog_join_unable`", statelog.MoveAside, statelog.AsksOnce} {
+				if !strings.Contains(remedy.Detail, way) {
+					t.Errorf("on %s the remedy is %q, want it to say %q", name, remedy.Detail, way)
+				}
+			}
+		}
+	}
+}
+
 // A NODE HAS ALL OF A LOG WHERE IT CAN STILL READ WHAT IT LACKS, which is what the others need of one of them at least: up to
 // the record just before the higher of the published floor and the log's first, on the stream and in the generation
 // that the log is in. One whose row doesn't name the log has it only while the log lost nothing, and one whose rows are another
@@ -797,6 +840,8 @@ func TestANodeHasAllOfALogThatItCanStillReadOnFrom(t *testing.T) {
 		"it had read what its rows hold":                  {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(2, 9_500, made)}, bound: bound, has: true},
 		"it had read the record that opened its rows": {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(2, 9_600, made),
 			OpenerSeq: 9_600, OpenerStoredAt: made}, bound: bound, has: true},
+		"it can't say what it has, of a log that lost nothing": {at: &coord.DomainPosition{Unplaced: true},
+			bound: statelog.ReadmissionBound{Domain: "tracker", First: 1, StreamCreatedAt: made}},
 		"it doesn't run the log":            {bound: bound},
 		"nor one that has everything still": {bound: whole, has: true},
 	} {

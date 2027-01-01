@@ -33,6 +33,9 @@ type Standings struct {
 	held      bool
 	rebuilt   bool
 
+	// unplaced is that the rows can't say where they stand ([StandingsByLog]).
+	unplaced bool
+
 	// fold is the log's gates in its order, nil until they are read. over is whether they are
 	// taken over the rows ([Standings.folded]), and asked whether that is known.
 	fold  *foldedGates
@@ -61,16 +64,9 @@ type evictionLister interface {
 func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLog,
 	db store.ReplicatedReader) (*Standings, error) {
 
-	s := &Standings{}
-	if s.gates, s.gated = gateReaderOf(d, spec, log); !s.gated || db.IsZero() {
+	s := standingsOver(d, spec, log, db)
+	if !s.gated || db.IsZero() {
 		return s, nil
-	}
-	s.rows = func(ctx context.Context) ([]EvictionRow, error) {
-		lister, lists := d.(evictionLister)
-		if !lists {
-			return nil, fmt.Errorf("statelog: %s keeps an eviction gate and lists no evictions", d.Name())
-		}
-		return lister.Evictions(ctx, db)
 	}
 	var err error
 	if s.cp, s.reanchors, s.held, err = reanchoredCheckpoint(ctx, db, spec.Name); err != nil || !s.held {
@@ -84,6 +80,31 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 	s.db, s.tables = db, tables{stream: spec.Name}
 	s.holds = func(ctx context.Context, at GivenUp) (Held, error) { return RowsHold(ctx, d, spec, db, at) }
 	return s, nil
+}
+
+// StandingsByLog is [NewStandings] over rows that can't say where they stand ([RowsPlace.Unread]): BY THE LOG'S WORD, in
+// its order, as where there are no rows. An eviction that they alone hold counts for nobody, since nothing says that it is
+// of this log: whoever asks counts a node too many at worst. A readmission that they hold still ends one.
+func StandingsByLog(d Domain, spec StreamSpec, log StandingLog, db store.ReplicatedReader) *Standings {
+	s := standingsOver(d, spec, log, db)
+	s.unplaced = true
+	return s
+}
+
+// standingsOver is d's gates on log, and the evictions that db's rows hold, with nothing read yet.
+func standingsOver(d Domain, spec StreamSpec, log StandingLog, db store.ReplicatedReader) *Standings {
+	s := &Standings{}
+	if s.gates, s.gated = gateReaderOf(d, spec, log); !s.gated || db.IsZero() {
+		return s
+	}
+	s.rows = func(ctx context.Context) ([]EvictionRow, error) {
+		lister, lists := d.(evictionLister)
+		if !lists {
+			return nil, fmt.Errorf("statelog: %s keeps an eviction gate and lists no evictions", d.Name())
+		}
+		return lister.Evictions(ctx, db)
+	}
+	return s
 }
 
 // Evicted is node's standing on the log: true for an eviction and false for a readmission,

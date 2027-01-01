@@ -28,6 +28,7 @@ var stopCauses = map[StoppedReason]worklet.FlowCause{
 	StoppedUnplaced: worklet.FlowCauseUnplaced,
 	StoppedBudget:   worklet.FlowCauseBudget,
 	StoppedProvider: worklet.FlowCauseLimit,
+	StoppedEnding:   worklet.FlowCauseEnding,
 }
 
 // PostureSeat is one agent seat as [LiveState.Posture] reads it: the handle an
@@ -83,8 +84,15 @@ func (s *LiveState) postureOf(agentID string, runs int) (worklet.SeatPosture, bo
 	// EVERY RUN WAITING ON A PERSON, oldest first. It holds the seat's other
 	// items only while the seat's runs fill its cap: a seat with a run's
 	// slot free takes other work beside it, and one no number limits always has.
-	held := s.runsHeldBy(agentID)
-	out.Full = runs > 0 && len(held) >= runs
+	// A RUN STILL TO BE CLOSED COUNTS AS ONE, and its item is worked on until it can't be.
+	held, closing := s.runsHeldBy(agentID), s.endingsHeldBy(agentID)
+	out.Full = runs > 0 && len(held)+len(closing) >= runs
+	for _, run := range closing {
+		if item := worklistItem(run.Entry.WorkItem); item != "" && !run.Ending.Stuck {
+			out.On = append(out.On, worklet.PostureItem{Item: item,
+				Cause: worklet.FlowCauseRun, Since: instant(run.Entry.StartedAt)})
+		}
+	}
 	for _, run := range held {
 		item := worklistItem(run.WorkItem)
 		if item == "" {
@@ -109,7 +117,9 @@ func (s *LiveState) postureOf(agentID string, runs int) (worklet.SeatPosture, bo
 // stopBounds is when a stop began and when it lifts, where the projection
 // knows: a pause from its instant and until a person resumes it, a model
 // limit from its report until the vendor's reset, a budget until its last
-// refusing window turns over. A seat no node holds says neither.
+// refusing window turns over. A seat no node holds says neither, nor does one
+// whose last run can't be closed: the row says when that was decided, not since
+// when it fails.
 //
 // Called under s.mu.
 func (s *LiveState) stopBounds(reason StoppedReason, agent *agentLive) (since, until time.Time) {
@@ -163,6 +173,23 @@ func (s *LiveState) runsHeldBy(agentID string) []ExecutorEntry {
 	slices.SortFunc(out, func(a, b ExecutorEntry) int {
 		return cmp.Or(newStamp(a.StartedAt).chronological(newStamp(b.StartedAt)),
 			cmp.Compare(a.TurnID, b.TurnID))
+	})
+	return out
+}
+
+// endingsHeldBy is the seat's runs still to be closed, the oldest first.
+//
+// Called under s.mu.
+func (s *LiveState) endingsHeldBy(agentID string) []ExecutorRecord {
+	var out []ExecutorRecord
+	for _, rec := range s.endings {
+		if rec.Entry.AgentID == agentID {
+			out = append(out, rec)
+		}
+	}
+	slices.SortFunc(out, func(a, b ExecutorRecord) int {
+		return cmp.Or(newStamp(a.Entry.StartedAt).chronological(newStamp(b.Entry.StartedAt)),
+			cmp.Compare(a.Entry.TurnID, b.Entry.TurnID))
 	})
 	return out
 }

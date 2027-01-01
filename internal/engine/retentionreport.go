@@ -182,6 +182,10 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		} else {
 			d.NotReady = health.NotReady(now, d.Stream, !running.domain.ClaimsIdentity())
 		}
+		if said := running.runner.LostSaid(now); said != "" && d.NotReady != nil {
+			// The alarm's words, so that the report names the way on as well.
+			d.NotReady.Detail = said
+		}
 		d.WritesRefused = r.state.writesRefused(running)
 		// THE EVICTIONS ARE NOT GATED ON A PUBLISHED FLOOR: they are applied
 		// rows, and gating them on the duty having ticked would hide a
