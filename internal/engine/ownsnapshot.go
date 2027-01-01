@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -565,6 +566,13 @@ func (s *stateLog) ownLogs(ctx context.Context) (map[string]statelog.OwnLog, map
 		if own.EachOwn {
 			logs[name] = own
 			continue
+		}
+		rows, err := s.rowsOf(ctx, running.domain, running.log, func(context.Context) (jetstream.LogStats, error) { return stats, nil })
+		if err != nil {
+			return nil, nil, fmt.Errorf("engine: read where this node's rows have %s: %w", running.spec.Name, err)
+		}
+		if rows.unread != nil && rows.untold == nil {
+			own.Rows = &rows.cp
 		}
 		if own.Generation, err = s.openGeneration(ctx, running, created[name]); err != nil {
 			return nil, nil, fmt.Errorf("engine: read which generation %s is in: %w", running.spec.Name, err)

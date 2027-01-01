@@ -28,10 +28,17 @@ type LostRows struct {
 	// Count is how many are lost where the log still holds others between From and To,
 	// zero where all of them are.
 	Count uint64
+
+	// Untold is that nothing says how far the rows go, which leaves the rest zero: they may hold
+	// records that the log lost, and nobody can tell.
+	Untold bool
 }
 
 // String names the records as an operator reads them.
 func (l LostRows) String() string {
+	if l.Untold {
+		return "records of " + l.Stream + ", nobody can tell up to which"
+	}
 	switch l.From {
 	case 0:
 		return fmt.Sprintf("records of %s up to %d", l.Stream, l.To)

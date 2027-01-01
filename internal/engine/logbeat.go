@@ -75,6 +75,7 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 		// keeps the trim from what these rows may lack ([statelog.Stance.Unread]). WORK IS OWED,
 		// so the lag grows as over a frozen checkpoint: the last one read would say caught up.
 		of.pos, of.behind = positionOf(running, look.stance), true
+		of.below = running.runner.StaysUnplaced() // the join weighs what a snapshot may replace ([stateLog.rowsOf])
 		return of
 	}
 	if by.rowsErr == nil {

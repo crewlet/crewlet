@@ -350,6 +350,24 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 		halt, stands := pages.runner.Halted(time.Now())
 		return stands && halt.Cause == statelog.StopUnplaced && strings.Contains(halt.Why, pages.spec.Name)
 	})
+	// WHAT `crewlet retention status` AND A NODE'S PAGE SHOW: the log, what it costs the agents and the way on.
+	report, _ := e.RetentionReport(t.Context())
+	for _, on := range report.Domains {
+		switch unready := on.NotReady; {
+		case on.Domain != pages.domain.Name():
+			if unready != nil && unready.Code == string(statelog.RefuseStoreUnreadable) {
+				t.Errorf("the report says %s of %s too: %s", unready.Code, on.Domain, unready.Detail)
+			}
+		case unready == nil || unready.Code != string(statelog.RefuseStoreUnreadable):
+			t.Errorf("the report says %+v of the damaged log, want %s", unready, statelog.RefuseStoreUnreadable)
+		default:
+			for _, want := range []string{pages.spec.Name, "takes on no more agents", "put the database"} {
+				if !strings.Contains(unready.Detail, want) {
+					t.Errorf("the report says %q of the damaged log, want %q in it", unready.Detail, want)
+				}
+			}
+		}
+	}
 	var unwritten *statelog.Unavailable
 	if _, err := e.PagesStore().Create(t.Context(), jane, doclet.NewPage{Container: "HOME", Title: "Refused", Body: "a"}); !errors.As(err, &unwritten) || unwritten.Reason != statelog.ReasonStoreUnreadable {
 		t.Errorf("a write to the damaged log = %v, want %s", err, statelog.ReasonStoreUnreadable)
@@ -592,10 +610,10 @@ func seedCheckpoint(t *testing.T, back *Backends, on *runningLog) {
 	}
 }
 
-// NO NODE STARTS OVER SUCH A ROW, which is why `log_stopped` says not to restart one: what it says
-// to do instead does start.
+// A RESTART DOESN'T REPAIR SUCH A ROW, as `log_stopped` says. What it says to do instead does: the database is put aside,
+// and the node reads its logs again.
 //
-// Mutation: put the database back rather than aside, and the start fails.
+// Mutation: put the database back rather than aside, and the page is never read.
 func TestANodeStartsWithoutTheDamagedDatabase(t *testing.T) {
 	n := openRejoinNode(t)
 	e := n.start(t)
@@ -610,14 +628,12 @@ func TestANodeStartsWithoutTheDamagedDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	setGenerations(t, file, unreadablePlace, []*runningLog{pages})
-	again, err := New(t.Context(), Options{Bootstrap: &n.boot, Company: n.company, Backends: n.back})
-	if err == nil {
-		again.Stop(context.Background())
-		t.Fatal("the node started over the damaged row")
+	e = n.start(t)
+	if why := e.core.Load().log.Domain(pages.domain.Name()).runner.Lost(); why == nil {
+		t.Fatal("the node started as if its row could be read")
 	}
-	if !strings.Contains(err.Error(), pages.spec.Name) {
-		t.Errorf("the start = %v, want it to name the log", err)
-	}
+	e.StopInstead()
+	e.Stop(context.Background())
 	if err := n.back.Store.CloseReplicated(); err != nil && !errors.Is(err, store.ErrNoEstate) {
 		t.Fatal(err)
 	}

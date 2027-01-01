@@ -27,9 +27,10 @@ import (
 // these rows applied ([stateLog.lostInside]): there a position does tell.
 
 // undecided adds to need what of this node's rows a peer's snapshot might lose, on the logs
-// that claim identity: kept is what a log lost and no peer re-anchored past, which only an
-// operator can give up; lost what one lost from inside it, which the copy has to cover; and
-// want.Holding the newest record on each log a peer did pass, for the donors to answer for.
+// that claim identity: kept is what a log lost and no peer re-anchored past, or may have lost,
+// where nothing tells how far the rows go ([placedRows.untold]), which only an operator can give
+// up; lost what one lost from inside it, which the copy has to cover; and want.Holding the
+// newest record on each log a peer did pass, for the donors to answer for.
 // An unread log or estate is an error: unread is not "nothing is lost".
 //
 // The usage log keeps nothing waiting: the days only these rows hold are kept beside them
@@ -45,7 +46,12 @@ func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[strin
 	asks := make([]*statelog.AskedRecord, len(domains))
 	unanswered, err := askEveryLog(ctx, domains, func(ctx context.Context, i int, domain statelog.Domain) (bool, error) {
 		name := domain.Name()
-		cp, found, askErr := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
+		rows, askErr := s.rowsOf(ctx, domain, logs[name], func(context.Context) (jetstream.LogStats, error) { return stats[name], nil })
+		if askErr == nil && rows.untold != nil {
+			lost[i], askErr = s.untoldRows(ctx, domain, logs[name])
+			return lost[i] != nil, askErr
+		}
+		cp, found := rows.cp, rows.found
 		if askErr != nil || !found {
 			return false, askErr
 		}
@@ -55,6 +61,10 @@ func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[strin
 			return untold != nil, askErr
 		}
 		if passedByAReanchor(domain, cp.At, found, fleet[name].newest) {
+			if rows.unread != nil {
+				asks[i], askErr = s.asksUnplaced(ctx, domain, logs[name], rows, fleet[name].newest)
+				return false, askErr
+			}
 			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name].newest)
 			return false, askErr
 		}
@@ -224,13 +234,7 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 	if err != nil || decided.Made() {
 		return nil, err
 	}
-	asked := statelog.AskedRecord{ConsumedRecord: newest}
-	if newest.Generation > 0 {
-		if asked.Through, err = statelog.SaidThrough(ctx, domain, spec, enc, standing, fleet, newest.Generation); err != nil {
-			return nil, err
-		}
-	}
-	return &asked, nil
+	return s.askedOf(ctx, domain, log, newest, fleet)
 }
 
 // evictedForGood is [statelog.Standings.EvictedForGood] of this node.
@@ -240,7 +244,7 @@ func (s *stateLog) evictedForGood(ctx context.Context, domain statelog.Domain, s
 	if !domain.ClaimsIdentity() {
 		return false, nil
 	}
-	standings, err := statelog.NewStandings(ctx, domain, spec, standing, s.estate().Reader())
+	standings, err := s.standingsOf(ctx, domain, spec, standing)
 	if err != nil {
 		return false, err
 	}

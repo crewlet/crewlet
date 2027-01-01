@@ -1946,11 +1946,12 @@ recovery can wait before the kubelet sees it.
 **Measure your own.** `api_bound` is the moment the port began answering. A
 recovery longer than ten seconds logs `embedded_broker_starting` every ten
 seconds with its `elapsed_seconds`. A boot that joins logs
-`statelog_below_the_floor` (or `statelog_behind_a_reanchor`) when it decides
-to, `statelog_join_fetching` when it starts the transfer (naming the donor,
-the artefact's size and the projected join), then `statelog_join_progress`
-every ten seconds with the bytes received, the total, the elapsed seconds and
-the rate, and `statelog_adopted` once the snapshot is installed. The time from
+`statelog_below_the_floor` (or `statelog_behind_a_reanchor`, or
+`statelog_unplaced_needs_snapshot`) when it decides to, `statelog_join_fetching`
+when it starts the transfer (naming the donor, the artefact's size and the
+projected join), then `statelog_join_progress` every ten seconds with the bytes
+received, the total, the elapsed seconds and the rate, and `statelog_adopted`
+once the snapshot is installed. The time from
 the process's first log line to `engine_recovered` is the recovery the startup
 probe must cover, a join included; from there to `api_listening`
 (`api_probes_listening` on a node without `ingress`) is the company's part,

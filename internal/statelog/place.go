@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // filePlace is what one replicated file says of a log: the checkpoint its rows stand at, and
@@ -67,14 +70,70 @@ func TakePlaces(ctx context.Context, db ReadEstate, runners []*Runner) error {
 	for i, r := range runners {
 		r.takePlace(places[i])
 		if why := places[i].unread; why != nil {
-			r.logger.ErrorContext(ctx, "statelog_place_unread",
-				"domain", r.domain.Name(), "stream", r.spec.Name, "error", why.Error(),
-				"detail", "this node's replicated database can't say how far its rows have this log, so it takes its "+
-					"copy of this domain out of service and its operations go to the other data nodes; the "+
-					"other logs go on, and the applier goes on trying to read it")
+			r.sayUnplaced(ctx, why)
 		}
 	}
 	return nil
+}
+
+// RowsPlace is what the replicated file says of where its rows have one log.
+type RowsPlace struct {
+	Checkpoint Checkpoint
+	Found      bool
+
+	// Unread is why the checkpoint's row can't say, which leaves both above zero and says NOTHING
+	// of the rows: they are neither empty nor at the log's beginning.
+	Unread error
+
+	// Newest is then the newest record the rows name ([NewestConsumed]), and Named whether they
+	// name one that can be read. NO PLACE ON ITS OWN: it is kept in the same damaged file, whose
+	// later names may be gone, so whoever judges by it weighs what other places say beside it.
+	Newest ConsumedRecord
+	Named  bool
+
+	// Unnamed is why those names can't be read, nil where they were: rows that name none consumed no record.
+	Unnamed error
+}
+
+// PlaceOf reads where db's rows have d's log. ONE ROW THAT CAN'T BE READ IS AN ANSWER
+// ([RowsPlace.Unread]), and an error that nothing could be asked: no file is open, or ctx ended.
+func PlaceOf(ctx context.Context, db ReadEstate, d Domain) (RowsPlace, error) {
+	var out RowsPlace
+	var err error
+	if out.Checkpoint, out.Found, err = CheckpointOf(ctx, db, d.Stream().Name); err == nil {
+		return out, nil
+	}
+	if ctx.Err() != nil || errors.Is(err, store.ErrNoEstate) {
+		return RowsPlace{}, err
+	}
+	out = RowsPlace{Unread: err}
+	if !d.ClaimsIdentity() {
+		return out, nil // its rows name no record
+	}
+	if out.Newest, out.Named, err = NewestConsumed(ctx, db, d); err != nil {
+		if ctx.Err() != nil {
+			return RowsPlace{}, err
+		}
+		out.Newest, out.Named, out.Unnamed = ConsumedRecord{}, false, err
+		out.Unread = errors.Join(out.Unread, err)
+	}
+	return out, nil
+}
+
+// Unplaced has a runner that is being started stand nowhere, since the file can't say where its
+// rows do, for why. Its loop goes on asking the file ([Runner.loadCursor]).
+func (r *Runner) Unplaced(ctx context.Context, why error) {
+	r.takePlace(filePlace{unread: why})
+	r.sayUnplaced(ctx, why)
+}
+
+// sayUnplaced is the line of a log that the file can't place.
+func (r *Runner) sayUnplaced(ctx context.Context, why error) {
+	r.logger.ErrorContext(ctx, "statelog_place_unread",
+		"domain", r.domain.Name(), "stream", r.spec.Name, "error", why.Error(),
+		"detail", "this node's replicated database can't say how far its rows have this log, so it takes its "+
+			"copy of this domain out of service and its operations go to the other data nodes; the "+
+			"other logs go on, and the applier goes on trying to read it")
 }
 
 // takePlace is [Runner.loadCursor] ahead of the loop, over a file that may be another one: a log

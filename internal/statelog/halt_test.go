@@ -714,3 +714,38 @@ func (h *applyHarness) dropRetained() {
 		h.t.Fatalf("drop the retained records: %v", err)
 	}
 }
+
+// WHAT A LOG WITHOUT A PLACE COSTS THE AGENTS is said of the logs a seat needs, and of no other: this
+// node takes on no more, while over any other log its agents go on.
+//
+// Mutation: say it of every log, or of none.
+func TestALogWithoutAPlaceSaysWhetherAgentsWaitForIt(t *testing.T) {
+	t.Parallel()
+	for _, gates := range []bool{true, false} {
+		halt := statelog.Halt{Cause: statelog.StopUnplaced, At: statelog.Position{Stream: probeStream}, Why: "damaged", Gates: gates}
+		fired := statelog.Evaluate(statelog.Reading{Stopped: &halt})
+		if len(fired) != 1 || strings.Contains(fired[0].Detail, "takes on no more agents") != gates ||
+			!strings.Contains(fired[0].Detail, probeStream) || !strings.Contains(fired[0].Detail, "`crewlet restore` would replace them too") {
+			t.Errorf("over a log that gates seats (%v) the alarm says %+v", gates, fired)
+		}
+	}
+}
+
+// THE REPORT SAYS IT FROM THE FIRST MOMENT, though the alarm waits for a second try, and nothing once the
+// row reads.
+//
+// Mutation: say it only once the alarm stands.
+func TestALostLogIsSaidBeforeItsAlarm(t *testing.T) {
+	t.Parallel()
+	h := appliedThrough(t, 1)
+	if said := h.runner.LostSaid(time.Now()); said != "" {
+		t.Errorf("a log that lost nothing says %q", said)
+	}
+	h.runner.Unplaced(t.Context(), errors.New("damaged"))
+	if _, stands := h.runner.Halted(time.Now()); stands {
+		t.Error("the alarm stands over the first try")
+	}
+	if said := h.runner.LostSaid(time.Now()); !strings.Contains(said, "damaged") || !strings.Contains(said, probeStream) {
+		t.Errorf("it says %q, want the log and why", said)
+	}
+}
