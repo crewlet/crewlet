@@ -778,7 +778,7 @@ func (s *stateLog) othersOn(ctx context.Context, running *runningLog, register r
 		out = append(out, statelog.RegisterRow{Node: row.NodeID, Runs: runs(row),
 			Held: statelog.HeldRecord{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq,
 				StoredAt: at.CheckpointStoredAt},
-			Opener: statelog.Opener{Generation: at.Generation, Seq: at.OpenerSeq, StoredAt: at.OpenerStoredAt}, Stood: at.Stood})
+			Opener: statelog.Opener{Generation: at.Generation, Seq: at.OpenerSeq, StoredAt: at.OpenerStoredAt}, Stood: at.Stood, Unplaced: at.Unplaced})
 	}
 	for _, node := range unread {
 		out = append(out, statelog.RegisterRow{Node: node, Unread: true})
