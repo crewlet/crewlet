@@ -6371,11 +6371,11 @@ const (
 // otherwise is this seat's own, which no later try changes and no other seat waits out.
 func (c *Coordinator) untilMarked(ctx context.Context, handle string, mark func(context.Context) error) error {
 	c.mu.Lock()
-	left := c.marksQuietUntil.Sub(c.now())
+	quiet := c.now().Before(c.marksQuietUntil)
 	c.mu.Unlock()
-	if left > 0 {
+	if quiet {
 		return fmt.Errorf("sandbox: recovering %s: the completion ledger did not answer another seat's "+
-			"takeover, and is asked again in %s: %w", handle, left.Round(time.Second), seat.ErrPutOff)
+			"takeover a moment ago, and is not asked again yet: %w", handle, seat.ErrPutOff)
 	}
 	within, done := context.WithTimeout(ctx, wakeMarksBudget)
 	defer done()
