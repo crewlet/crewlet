@@ -136,10 +136,16 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
 			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9},
-				{Stream: "CREWLET_THIRD", To: 2}}, []string{"CREWLET_FOURTH", "CREWLET_FIFTH"})
+				{Stream: "CREWLET_THIRD", To: 2}}, []string{"CREWLET_FOURTH", "CREWLET_FIFTH"}, false)
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "with the records 4 to 9 of CREWLET_OTHER and records of CREWLET_THIRD up to 2, which no other node is known to hold and nobody has given up. " +
 			"Whether this node's rows also hold records that CREWLET_FOURTH and CREWLET_FIFTH lost couldn't be read yet. Decide whose"},
+		{statelog.StopUndecided, func(t *testing.T) *applyHarness {
+			h := appliedThrough(t, 1)
+			passByPeer(t, h)
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil, true)
+			return halted(t, h, statelog.ErrGenerationPassed)
+		}, statelog.KeepsNoRows},
 		{statelog.StopUndecidedRebuilt, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
@@ -147,7 +153,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				t.Fatal("a stream created an hour later established no rebuild")
 			}
 			passByPeer(t, h)
-			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil)
+			h.runner.SnapshotKeptOut([]statelog.LostRows{{Stream: "CREWLET_OTHER", From: 4, To: 9}}, nil, false)
 			return h
 		}, "with the records 4 to 9 of CREWLET_OTHER, which no other node is known to hold and nobody has given up"},
 		// NO DATABASE AT ALL, whatever the log's rows were found to be before.
@@ -164,7 +170,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			losesItsPlace(t, h)
 			failsToLoad(t, h)
 			return h
-		}, "can't say how far this node's rows have the log"},
+		}, "can't say what this node's rows have of the log"},
 	} {
 		t.Run(string(tc.cause), func(t *testing.T) {
 			t.Parallel()
@@ -711,5 +717,46 @@ func (h *applyHarness) dropRetained() {
 		return err
 	}); err != nil {
 		h.t.Fatalf("drop the retained records: %v", err)
+	}
+}
+
+// WHAT A LOG WITHOUT A PLACE COSTS THE AGENTS is said of the logs a seat needs, and of no other: this
+// node takes on no more, while over any other log its agents go on.
+//
+// Mutation: say it of every log, or of none.
+func TestALogWithoutAPlaceSaysWhetherAgentsWaitForIt(t *testing.T) {
+	t.Parallel()
+	for _, gates := range []bool{true, false} {
+		halt := statelog.Halt{Cause: statelog.StopUnplaced, At: statelog.Position{Stream: probeStream}, Why: "damaged", Gates: gates}
+		fired := statelog.Evaluate(statelog.Reading{Stopped: &halt})
+		if len(fired) != 1 || strings.Contains(fired[0].Detail, "takes on no more agents") != gates ||
+			!strings.Contains(fired[0].Detail, probeStream) || !strings.Contains(fired[0].Detail, "`crewlet restore` would replace them too") {
+			t.Errorf("over a log that gates seats (%v) the alarm says %+v", gates, fired)
+		}
+		// Two things keep a snapshot out that it waits for otherwise, and only the log lines say which.
+		for _, line := range []string{"`statelog_adoption_undecided`", "`statelog_join_unable`"} {
+			if !strings.Contains(fired[0].Detail, line) {
+				t.Errorf("the alarm doesn't name %s, where the reason stands: %s", line, fired[0].Detail)
+			}
+		}
+	}
+}
+
+// THE REPORT SAYS IT FROM THE FIRST MOMENT, though the alarm waits for a second try, and nothing once the
+// row reads.
+//
+// Mutation: say it only once the alarm stands.
+func TestALostLogIsSaidBeforeItsAlarm(t *testing.T) {
+	t.Parallel()
+	h := appliedThrough(t, 1)
+	if said := h.runner.LostSaid(time.Now()); said != "" {
+		t.Errorf("a log that lost nothing says %q", said)
+	}
+	h.runner.Unplaced(t.Context(), errors.New("damaged"))
+	if _, stands := h.runner.Halted(time.Now()); stands {
+		t.Error("the alarm stands over the first try")
+	}
+	if said := h.runner.LostSaid(time.Now()); !strings.Contains(said, "damaged") || !strings.Contains(said, probeStream) {
+		t.Errorf("it says %q, want the log and why", said)
 	}
 }

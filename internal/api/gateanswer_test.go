@@ -143,6 +143,11 @@ func gateRefusalScenarios() map[string]error {
 				ReportedAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC),
 				Bound: statelog.ReadmissionBound{Domain: "tracker", Generation: 1,
 					Floor: 9000, First: 8800}}),
+		"readmission_refused_unplaced": fmt.Errorf("engine: readmit node node-4: %w",
+			&statelog.ReadmissionRefusal{NodeID: "node-4", Domain: "tracker", Published: true, Unplaced: true,
+				ReportedAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC),
+				Bound: statelog.ReadmissionBound{Domain: "tracker", Generation: 1,
+					Floor: 9000, First: 8800}}),
 	}
 }
 
@@ -225,6 +230,32 @@ func TestTheGateAnswerMatchesItsGoldenFile(t *testing.T) {
 		t.Fatalf("the gate answer no longer matches %s. Run `make gate-answer`, read "+
 			"the diff, and follow it in the dashboard's gate dialog — its suite "+
 			"loads this file.\n--- rendered now ---\n%s", gateAnswerGolden, got)
+	}
+}
+
+// A NODE WHOSE DATABASE CAN'T SAY WHERE ITS ROWS ARE WENT ON WHERE IT LAST STOOD, and the answer names that generation, never a 0.
+//
+// Mutation: name the generation of the row's own place.
+func TestTheGateAnswerNamesWhereADamagedNodeWentOn(t *testing.T) {
+	t.Parallel()
+	said := func(at coord.DomainPosition) (out []string) {
+		result := gateAnswerScenarios()["gives_up_went_on"]
+		for i := range result.Domains {
+			if on := result.Domains[i].WentOn; on != nil {
+				on.At = at
+			}
+		}
+		for _, d := range api.RenderGate(true, result).Domains {
+			if d.GivesUp != "" {
+				out = append(out, d.GivesUp)
+			}
+		}
+		return out
+	}
+	reads := said(coord.DomainPosition{Generation: 3})
+	damaged := said(coord.DomainPosition{Unplaced: true, Stood: coord.StoodIn{Generation: 3}})
+	if len(reads) != 1 || !strings.Contains(reads[0], "generation 3") || !slices.Equal(damaged, reads) {
+		t.Errorf("of a damaged node the answer says %q, want what it says of one whose row reads: %q", damaged, reads)
 	}
 }
 
@@ -315,6 +346,8 @@ func TestEveryGateRefusalCarriesItsActions(t *testing.T) {
 		"eviction_refused_away": {statelog.GateWait, statelog.GateForce},
 		"eviction_unjudged":     {statelog.GateRetrySameOp, statelog.GateForce},
 		"readmission_refused":   {statelog.GateWait},
+		// NOR DOES A FLAG GO PAST ONE THAT CAN'T SAY WHERE ITS ROWS ARE.
+		"readmission_refused_unplaced": {statelog.GateWait},
 		// WHATEVER A JUDGEMENT COULD NOT READ — a log's bound or the
 		// fleet's register — is asked again, here or through another node.
 		"readmission_unjudged":          {statelog.GateRetrySameOp, statelog.GateOtherNode},

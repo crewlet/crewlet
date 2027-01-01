@@ -304,13 +304,17 @@ func (n *rejoinNode) start(t testing.TB) *Engine {
 // refusingHolds is a register refusing every trim hold, as a coordination
 // store refusing this node's write does: a fault of the joiner's own, which
 // every offer would meet. asked counts the refusals, telling a join that met
-// the fault from one that never asked.
+// the fault from one that never asked. Once lifted, each hold is put.
 type refusingHolds struct {
 	fleetRegister
-	asked atomic.Int64
+	asked  atomic.Int64
+	lifted atomic.Bool
 }
 
-func (r *refusingHolds) PutHold(context.Context, coord.TrimHold) error {
+func (r *refusingHolds) PutHold(ctx context.Context, h coord.TrimHold) error {
+	if r.lifted.Load() {
+		return r.fleetRegister.PutHold(ctx, h)
+	}
 	r.asked.Add(1)
 	return errHoldRefused
 }
@@ -878,7 +882,10 @@ func TestAnInstalledArtefactMovesTheConsumersWhicheverStepOpensIt(t *testing.T) 
 			if _, err := back.Store.OpenReplicated(t.Context(), estateLogs()); err != nil {
 				t.Fatalf("open the installed artefact: %v", err)
 			}
-			return e.rejoin(s.run, s)
+			if err := e.rejoin(s.run, s); !errors.Is(err, errNothingTaken) {
+				return fmt.Errorf("it ends with %w, want nothing taken", err)
+			}
+			return nil
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1307,6 +1314,54 @@ func TestARejoinNobodyWasAskedForIsSaidOnce(t *testing.T) {
 		}
 		if said != beat.want {
 			t.Errorf("after heartbeat %d, over %v, it was said %d times, want %d", i+1, beat.says, said, beat.want)
+		}
+	}
+}
+
+// AN ASK THAT FOUND NOTHING TO TAKE WAITS LONGER BEFORE THE NEXT, AND IS SAID ONCE while beats go on asking: a beat and the
+// join that answer differently would else go through it at every beat, for ever. Once a beat asks for nothing, or an ask came to
+// something else, the next is news.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: end it without an error, as an adoption; or say it each time.
+func TestAnAskThatFoundNothingToTakeIsSaidOnceAndWaits(t *testing.T) {
+	logs := captureLogs(t)
+	db, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, estateLogs())
+	t.Cleanup(func() { _ = db.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	var says error
+	s := &stateLog{nodeID: "node-0", db: db, run: ctx, stop: cancel, rejoin: func(context.Context) error { return says }}
+	t.Cleanup(s.Stop)
+	for i, ask := range []struct {
+		says  error
+		pause time.Duration
+		said  int
+	}{
+		{errNothingTaken, statelog.PositionHeartbeat, 1}, {errNothingTaken, 2 * statelog.PositionHeartbeat, 1},
+		{errNoDonor, 4 * statelog.PositionHeartbeat, 1}, {errNothingTaken, 8 * statelog.PositionHeartbeat, 2},
+		{nil, 0, 2}, {errNothingTaken, statelog.PositionHeartbeat, 3},
+	} {
+		s.rejoinMu.Lock()
+		says, s.rejoinAfter = ask.says, time.Time{}
+		s.rejoinMu.Unlock()
+		s.requestRejoin(time.Now())
+		waitUntil(t, 10*time.Second, "the heartbeat's request to finish", func() bool {
+			s.rejoinMu.Lock()
+			defer s.rejoinMu.Unlock()
+			return !s.rejoining
+		})
+		said := 0
+		for _, record := range logs.records(t) {
+			if record["msg"] == "statelog_rejoin_adopted_nothing" {
+				said++
+			}
+		}
+		s.rejoinMu.Lock()
+		pause := s.rejoinPause
+		s.rejoinMu.Unlock()
+		if said != ask.said || pause != ask.pause {
+			t.Errorf("after ask %d, which ended with %v, it was said %d times and the next waits %s; want %d and %s", i+1, ask.says, said, pause, ask.said, ask.pause)
 		}
 	}
 }

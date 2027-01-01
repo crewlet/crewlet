@@ -92,7 +92,12 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 	first, read := -1, uint64(0)
 	for _, row := range in.Register {
 		at, runs := row.Domains[d.Domain]
-		at = at.Judged()
+		if s := at.Stood; at.Unplaced && s.Generation == d.Generation && SameRecord(s.StreamCreatedAt, own.StreamCreatedAt) {
+			read = max(read, s.Seq) // its rows are nobody's choice, and a snapshot of its own may hold that much
+		}
+		if at = at.Judged(); at.Unplaced {
+			continue
+		}
 		if !runs || at.Generation != d.Generation || slices.ContainsFunc(d.Tombstones,
 			func(t Tombstone) bool { return t.NodeID == row.NodeID }) {
 			continue

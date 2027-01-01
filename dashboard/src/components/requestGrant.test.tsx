@@ -146,6 +146,8 @@ function mount() {
           comment="c-1"
           asker="SRE"
           askedBy="sre"
+          act={undefined}
+          body=""
           question="Grant SRE Builds: Edit on web at Acme Robots?"
           options={[
             { id: "grant-rabcdefghij-t", label: "Grant for this change (expires in 4 hours)" },

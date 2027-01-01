@@ -34,6 +34,9 @@ func RankOffersForTest(offers []Offer, seed uint64) []Offer {
 // machine has free is no condition a case can state.
 func MeasureVolumesWith(s *Snapshotter, fn func(dir string) (int64, error)) { s.volumeFree = fn }
 
+// MeasureJoinVolumeWith is [MeasureVolumesWith] for a join.
+func MeasureJoinVolumeWith(a *Adopter, fn func(dir string) (int64, error)) { a.volumeFree = fn }
+
 // WaitsThrough is what a linearizable read resting on the read index at waits
 // for ([waitsThrough]), exported so the wired node's read, which the
 // benchmarks measure, waits by the same derivation rather than a copy.

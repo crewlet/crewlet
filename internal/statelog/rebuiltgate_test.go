@@ -368,11 +368,12 @@ func TestAnotherNodesCopyOfAGateOnALogBuiltAgain(t *testing.T) {
 // THE SAME EVICTION ASKED AGAIN ANSWERS WHAT IT DID beside a row that can't be read, which shows nothing against it, whether or not the
 // record names where the node stood. A register that doesn't answer is still an error where there is a place to hold the row to.
 //
-// Mutations: fail the repeat over that row; read the row though the record names no place; pass over a register that doesn't answer.
+// Mutations: fail the repeat over that row; read the row though the record names no place; pass over a register that doesn't
+// answer; hold what a damaged node last read to the very place named.
 func TestAnEvictionIsAnsweredAgainBesideARowThatCantBeRead(t *testing.T) {
 	t.Parallel()
 	h := leftBehind(t)
-	at := statelog.PeerStands{Generation: 7, Seq: 9}
+	at := statelog.PeerStands{Generation: 7, Seq: 9, StoredAt: reanchorCreated.Add(9 * time.Second)}
 	reads := func(err error) {
 		h.peers = func(context.Context, string) (statelog.PeerStands, error) { return at, err }
 	}
@@ -385,6 +386,10 @@ func TestAnEvictionIsAnsweredAgainBesideARowThatCantBeRead(t *testing.T) {
 	reads(unread)
 	res, err = h.evicts("node-b", named)
 	stands(t, "the same one, its row gone bad", res, err, 1)
+	at = statelog.PeerStands{Generation: 7, Seq: 8, StoredAt: reanchorCreated.Add(8 * time.Second), LastRead: true}
+	reads(nil)
+	res, err = h.evicts("node-b", named)
+	stands(t, "the same one, its node damaged since, which had read no further", res, err, 1)
 	reads(silent)
 	if _, err = h.evicts("node-b", named); !errors.Is(err, silent) {
 		t.Errorf("beside a register that doesn't answer the same one = %v, want that it says so", err)
@@ -397,4 +402,12 @@ func TestAnEvictionIsAnsweredAgainBesideARowThatCantBeRead(t *testing.T) {
 	reads(silent)
 	res, err = h.evicts("node-c", unnamed)
 	stands(t, "the same one, which has no place to hold a row to", res, err, 2)
+
+	// Its damage hides that it read on, and the log doesn't.
+	h.theirs(newOp(0, "evict-d"), evictsNode("node-b", "node-d"))
+	reads(nil)
+	_, err = h.evicts("node-b", named)
+	if refusal, refused := errors.AsType[*statelog.Unavailable](err); !refused || refusal.Reason != statelog.ReasonSuperseded {
+		t.Errorf("once the damaged node wrote after it, the same one = %v, want %s", err, statelog.ReasonSuperseded)
+	}
 }

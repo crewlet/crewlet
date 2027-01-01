@@ -32,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleetlink"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -659,6 +660,11 @@ type Options struct {
 	// serves it beside its probes, to its own host's boxes alone
 	// ([Probes]).
 	Bridge *mcpbridge.Bridge
+
+	// FleetLinks takes the links that other nodes of the company ask this
+	// node's broker for over its API. Nil where the company's nodes share an
+	// external NATS, which the route then says.
+	FleetLinks *fleetlink.Server
 
 	// Operator is Worklet and Doclet as ONE tool
 	// catalogue, served to the people who run it — over MCP for an
@@ -1328,6 +1334,7 @@ func New(opts Options) (*App, error) {
 	// Gitlet's routes above, its run's token its Basic password.
 	mountOTLP(mux, opts.OtelReceiver)
 	mountBridge(mux, opts.Bridge)
+	mountFleetLink(mux, opts.FleetLinks)
 	// The config surface, every route on a grant, reads included:
 	// reading it exposes the whole company document and writing it
 	// changes the company.

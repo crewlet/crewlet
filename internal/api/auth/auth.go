@@ -122,6 +122,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/fleetlink"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -145,6 +146,8 @@ var unguardedExact = map[string]struct{}{
 	"/": {}, PathDashboard: {}, PathDashboardSlash: {}, "/favicon.ico": {}, "/health": {}, "/ready": {},
 	PathAuthConfig: {}, PathAuthLogin: {}, PathAuthLogout: {},
 	PathAuthOIDCStart: {}, PathAuthOIDCCallback: {}, PathAuthOIDCFactor: {}, PathAuthOIDCKeys: {},
+	// Another node of the company, which proves on the link that it has the keys.
+	fleetlink.Path: {},
 }
 
 // unguardedPrefixes is DERIVED from [publicPrefixes] rather than listed beside

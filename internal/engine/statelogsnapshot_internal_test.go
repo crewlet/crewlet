@@ -619,7 +619,7 @@ func TestTheHeartbeatPublishesOnEveryTickAndNudge(t *testing.T) {
 	})
 	t.Run("soon after one that left a log's rows held against nothing", func(t *testing.T) {
 		t.Parallel()
-		unread := &runningLog{domain: worklet.Domain{}}
+		unread := &runningLog{domain: worklet.Domain{}, runner: &statelog.Runner{}}
 		unread.unverified.Store(true)
 		s := &stateLog{logs: newLogSet([]*runningLog{unread})}
 		published := beating(t, s, time.Hour)

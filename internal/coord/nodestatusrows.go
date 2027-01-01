@@ -67,11 +67,16 @@ const (
 	// `clock_status.<node>`: a row of its own, since a node's own row is near its bound,
 	// and there while it is refused alone.
 	NodeStatusRefusedClock NodeStatusClass = "clock_status"
+	// NodeStatusEndings keys the runs whose ending a node can't finish ([EndingsStuck]),
+	// `ending_status.<node>`: a row of its own, since [MaxEndingsStuck] of them take most of
+	// [MaxNodeStatusRowBytes] alone, and there while there are any alone.
+	NodeStatusEndings NodeStatusClass = "ending_status"
 )
 
 // NodeStatusClasses is every class, the node's own first.
 var NodeStatusClasses = []NodeStatusClass{NodeStatusOwn, NodeStatusMCP, NodeStatusModel, NodeStatusMachine,
-	NodeStatusBoxPods, NodeStatusErrors, NodeStatusAlarms, NodeStatusMail, NodeStatusFiles, NodeStatusRefusedClock}
+	NodeStatusBoxPods, NodeStatusErrors, NodeStatusAlarms, NodeStatusMail, NodeStatusFiles, NodeStatusRefusedClock,
+	NodeStatusEndings}
 
 // Valid reports whether c is a class this build names.
 func (c NodeStatusClass) Valid() bool { return slices.Contains(NodeStatusClasses, c) }
@@ -172,7 +177,7 @@ func NodeStatusRowEpoch(value []byte) (int64, bool) {
 // NodeStatusRead is which classes a listing reads beside every node's own row,
 // which it always reads: a reader of one part pays for that part alone.
 type NodeStatusRead struct {
-	MCP, Models, Machine, BoxPods, Errors, Alarms, Mail, Files, Clock bool
+	MCP, Models, Machine, BoxPods, Errors, Alarms, Mail, Files, Clock, Endings bool
 }
 
 // Classes is the classes the listing reads, the node's own first: read
@@ -206,15 +211,19 @@ func (r NodeStatusRead) Classes() []NodeStatusClass {
 	if r.Clock {
 		out = append(out, NodeStatusRefusedClock)
 	}
+	if r.Endings {
+		out = append(out, NodeStatusEndings)
+	}
 	return out
 }
 
 // Rows is the record as its rows, in the order a writer writes them: every MCP, model,
-// machine, box-pods, error, alarm, mail, files and clock row, then the node's own LAST. A row
+// machine, box-pods, error, alarm, mail, files, clock and endings row, then the node's own LAST. A row
 // naming no server or entry is left out, as a reader would drop it, and so are the machine
 // row of a node that has read none, the box-pods row of one that does not count them, the
-// error row of one that logged none, the alarm row of one that has judged none and the
-// clock row of one whose clock no app refuses. Each row is within [MaxNodeStatusRowBytes].
+// error row of one that logged none, the alarm row of one that has judged none, the
+// clock row of one whose clock no app refuses and the endings row of one that can finish
+// each. Each row is within [MaxNodeStatusRowBytes].
 func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 	if err := r.Check(); err != nil {
 		return nil, err
@@ -285,6 +294,11 @@ func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 			"ahead_seconds": int(c.Ahead / time.Second),
 			"since":         stamp(c.Since),
 		}}); err != nil {
+			return nil, err
+		}
+	}
+	if s := r.Endings; s != nil && s.Runs > 0 {
+		if err := add(NodeStatusEndings, "", map[string]any{"endings": s.fit()}); err != nil {
 			return nil, err
 		}
 	}
@@ -385,6 +399,8 @@ func AssembleNodeStatusRecords(rows []NodeStatusRow) []NodeStatusRecord {
 			r.Files = partOf[FilesStatus](row.Value, "files")
 		case NodeStatusRefusedClock:
 			r.Clock = refusedClockFromMeta(meta["clock"])
+		case NodeStatusEndings:
+			r.Endings = endingsStuckOf(row.Value)
 		}
 	}
 	out := make([]NodeStatusRecord, 0, len(byNode))

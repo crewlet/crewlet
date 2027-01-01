@@ -600,6 +600,10 @@ type answerRetry struct {
 	// of the box's cell or its records, by this node's clock; zero until then ([Coordinator.notKept]).
 	unlooked time.Time
 
+	// stuck is the unbroken series of failed tries at this series' ending, zero while none has
+	// failed ([Coordinator.endingTried], endingstuck.go).
+	stuck endingSeries
+
 	// stop cancels the pending attempt, reporting whether it had not yet
 	// started.
 	stop func() bool
@@ -1469,6 +1473,9 @@ func (c *Coordinator) retryOwed(turnID string) {
 			// release put back in running ([answerRetry.unread]), however
 			// many reads after it the store leaves unanswered: the row is
 			// read again on the hand-back's own spacing.
+			if kept != nil {
+				c.endingTried(turnID, fmt.Errorf("sandbox: reading run %s to finish its ending: %w", turnID, err))
+			}
 			c.scheduleOwed(turnID, answerRetryCeiling)
 			return
 		}

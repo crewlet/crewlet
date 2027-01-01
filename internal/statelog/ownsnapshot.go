@@ -36,6 +36,9 @@ type OwnLog struct {
 	// EachOwn is a log that each data node follows from its own rows ([Domain.ClaimsIdentity]).
 	EachOwn bool
 
+	// Rows is where the rows stand by all that names their last record, where their own row can't be read.
+	Rows *Checkpoint
+
 	// Trim is what the trim says it removed. RIGHT AT ITS EDGE only that says whether the record below First, which the
 	// log holds no more, is the one the snapshot read there.
 	Trim Removed
@@ -87,7 +90,10 @@ func OwnSnapshotFits(ctx context.Context, db ReadEstate, m Manifest, logs map[st
 func ownFits(ctx context.Context, db ReadEstate, at DomainPosition, log OwnLog) (place *Placement, why string, err error) {
 	now, held, err := CheckpointOf(ctx, db, at.Stream)
 	if err != nil {
-		return nil, "", err
+		if log.Rows == nil {
+			return nil, "", err
+		}
+		now, held = *log.Rows, true
 	}
 	held = held && now.At.Seq > 0
 	rebuilt := at.Seq > 0 && !SameRecord(at.StreamCreatedAt, log.Created)
@@ -165,7 +171,7 @@ func lastHeld(ctx context.Context, at DomainPosition, log OwnLog, rebuilt bool) 
 
 // AdoptOwn installs this node's own snapshot of m, whose bytes are at artefact, by the steps of [Adopter.Join] but for
 // the transfer: the file is copied, so the snapshot stays. The caller weighed it, which said places ([OwnSnapshotFits]),
-// and halted every applier. What it answers is as [Adopter.Join]'s, a fault of this node's own among it ([ErrJoinerFault]).
+// and halted every applier, or [AdoptDeps.Still] does. What it answers is as [Adopter.Join]'s, a fault of this node's own among it ([ErrJoinerFault]).
 func (a *Adopter) AdoptOwn(ctx context.Context, m Manifest, places map[string]Placement, artefact string) (Adoption, error) {
 	known, err := store.KnownMigrations(store.EstateReplicated)
 	if err != nil {

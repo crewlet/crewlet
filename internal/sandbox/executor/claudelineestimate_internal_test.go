@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/alloctest"
 	"github.com/crewlet/crewlet/internal/jsonscan"
 )
 
@@ -1061,7 +1062,7 @@ func TestALineReadUnaskedAnswersNoEstimate(t *testing.T) {
 // elements, a document of a content source of a text block each, read
 // estimating, allocates at four thousand elements within 16 KiB of what it
 // does at one thousand (the fewest of five readings each, its own allocations
-// alone, [ownAllocations]), so no charge, fault or walk of an element is held
+// alone, [alloctest.Of]), so no charge, fault or walk of an element is held
 // past it.
 //
 // Mutation: hold an element's charge in a growing list, or make a fault an
@@ -1090,7 +1091,7 @@ func TestAnEstimatingReaderAllocatesNothingAnElement(t *testing.T) {
 				l   threadLine
 				err error
 			)
-			_, bytes := ownAllocations(func() { l, err = r.Next(t.Context()) })
+			_, bytes := alloctest.Of(func() { l, err = r.Next(t.Context()) })
 			if got, estErr := l.Estimate(); err != nil || estErr != nil || got == 0 {
 				t.Fatalf("the line reads as %v, estimated at %+v (%v); want a record and its figure", err, got, estErr)
 			}

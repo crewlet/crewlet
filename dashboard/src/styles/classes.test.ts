@@ -1061,8 +1061,10 @@ describe("every class the dashboard names", () => {
 // panel (a run's page, a parked turn's Executor card and an open launch span)
 // and who held the browser on a turn's trace, which
 // `routes/live/browser/BrowserPanel.tsx` and `routes/live/trace/BrowserHolds.tsx`
-// import; and `browser-control.css`, the controls a person takes that browser
-// by, which `routes/live/browser/control/ControlLayer.tsx` imports. Each stays
+// import; `browser-control.css`, the controls a person takes that browser
+// by, which `routes/live/browser/control/ControlLayer.tsx` imports; and
+// `exact.css`, a text that somebody approves by reading it, which
+// `components/ExactText.tsx` imports. Each stays
 // once it has come, so each of its rules must select a class of the screen it
 // arrives with, or other screens would change from the moment a reader first
 // opened that one. Beside an app class it loses every tie (`ties.test.ts`).
@@ -1146,6 +1148,10 @@ const LAZY_SHEETS: Readonly<Record<string, { importer: string; owns: RegExp }>> 
   "browser-control.css": {
     importer: "routes/live/browser/control/ControlLayer.tsx",
     owns: /\.browser-control-[a-z-]+\b/,
+  },
+  "exact.css": {
+    importer: "components/ExactText.tsx",
+    owns: /\.exact-text(?:__[a-z-]+)?\b/,
   },
 };
 

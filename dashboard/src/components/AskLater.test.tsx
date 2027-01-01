@@ -104,6 +104,8 @@ function mount(onAnswered: (a: AskAnswer) => void) {
           comment="c-31"
           asker="Release"
           askedBy="release"
+          act={undefined}
+          body=""
           options={[
             { id: "verified", label: "Verified, upload the build" },
             { id: "review", label: "Still under review" },
