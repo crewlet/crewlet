@@ -33,24 +33,11 @@ import (
 func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 	t.Parallel()
 	const all = 3
-	delivery := func(nth int) *nats.Msg {
-		return &nats.Msg{Subject: fmt.Sprintf("log.%d", nth), Sub: &nats.Subscription{}, Data: []byte("held"),
-			Reply: fmt.Sprintf("$JS.ACK.LOG.pass.1.%d.%d.1700000000000000000.%d", nth*10, nth, all-nth)}
-	}
-	status := func(code string, header ...string) *nats.Msg {
-		h := nats.Header{"Status": {code}}
-		for i := 0; i < len(header); i += 2 {
-			h[header[i]] = []string{header[i+1]}
-		}
-		return &nats.Msg{Header: h}
-	}
+	delivery := func(nth int) *nats.Msg { return deliveryOf(nth, all) }
 	// The same from a copy that ends before, so with more left at each.
 	older := func(nth int) *nats.Msg {
 		return &nats.Msg{Subject: fmt.Sprintf("log.old.%d", nth), Sub: &nats.Subscription{}, Data: []byte("held"),
 			Reply: fmt.Sprintf("$JS.ACK.LOG.pass.1.%d.%d.1700000000000000000.%d", nth, nth, all-nth)}
-	}
-	beatAt := func(last, end string) *nats.Msg {
-		return status("100", server.JSLastConsumerSeq, last, server.JSLastStreamSeq, end)
 	}
 	stalled := status("100", server.JSLastConsumerSeq, "1", server.JSConsumerStalled, "$JS.FC.LOG.pass.stalled")
 	flow := status("100")
@@ -136,6 +123,74 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 					t.Errorf("told of %d it read %q and had the leader go on by %q, want %d and %q", counted, read, resumed,
 						tc.read, tc.resumed)
 				}
+			}
+		})
+	}
+}
+
+// deliveryOf is the nth of a pass's all messages, at ten times its number in the stream.
+func deliveryOf(nth, all int) *nats.Msg {
+	return &nats.Msg{Subject: fmt.Sprintf("log.%d", nth), Sub: &nats.Subscription{}, Data: []byte("held"),
+		Reply: fmt.Sprintf("$JS.ACK.LOG.pass.1.%d.%d.1700000000000000000.%d", nth*10, nth, all-nth)}
+}
+
+// status is what a server sends in place of a message, its headers a name and a value each.
+func status(code string, header ...string) *nats.Msg {
+	h := nats.Header{"Status": {code}}
+	for i := 0; i < len(header); i += 2 {
+		h[header[i]] = []string{header[i+1]}
+	}
+	return &nats.Msg{Header: h}
+}
+
+// beatAt is a beat of a consumer that delivered last messages and looked as far as end.
+func beatAt(last, end string) *nats.Msg {
+	return status("100", server.JSLastConsumerSeq, last, server.JSLastStreamSeq, end)
+}
+
+// A PASS THAT WAS TOLD NO END HAS DELIVERED ALL THAT IT COUNTED AND IS STILL THERE: a beat is no end,
+// since one of a consumer that was held back can come before what it goes on with, once each time it is
+// let go. Where the rest was removed before its turn, the pass is over with the second beat from one
+// place, and waits for nothing more.
+//
+// Mutations: in deliveries end a pass without UpTo at its first beat; at its second wherever that
+// stands; or at none.
+func TestAPassToldNoEndIsOverOnceItsConsumerStandsStill(t *testing.T) {
+	t.Parallel()
+	const all = 24
+	from := func(first, last int) (sent []*nats.Msg) {
+		for nth := first; nth <= last; nth++ {
+			sent = append(sent, deliveryOf(nth, all))
+		}
+		return sent
+	}
+	for name, tc := range map[string]struct {
+		sent []*nats.Msg
+		read int
+	}{
+		"a beat after three, and then the rest": {slices.Concat(from(1, 3), []*nats.Msg{beatAt("3", "30")}, from(4, all)), all},
+		"a beat each time it is let go": {slices.Concat(from(1, 3), []*nats.Msg{beatAt("3", "30")}, from(4, 9),
+			[]*nats.Msg{beatAt("9", "90")}, from(10, all)), all},
+		"a beat before its first": {slices.Concat([]*nats.Msg{beatAt("0", "0")}, from(1, all)), all},
+		"the rest removed":        {slices.Concat(from(1, 3), []*nats.Msg{beatAt("3", "30"), beatAt("3", "30")}), 3},
+		"the rest removed, and the consumer past it by its second": {slices.Concat(from(1, 3),
+			[]*nats.Msg{beatAt("3", "30"), beatAt("3", "240"), beatAt("3", "240")}), 3},
+		"all of it removed": {[]*nats.Msg{beatAt("0", "240"), beatAt("0", "240")}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sent, read := tc.sent, 0
+			err := deliveries(t.Context(), all, Pass{}, func(context.Context) (*nats.Msg, error) {
+				if len(sent) == 0 {
+					return nil, context.DeadlineExceeded
+				}
+				msg := sent[0]
+				sent = sent[1:]
+				return msg, nil
+			}, func(string) error { return nil }, func(Delivery) { read++ })
+			if err != nil || read != tc.read || len(sent) != 0 {
+				t.Errorf("the pass read %d of %d, %v, and left %d unheard; want %d read, and nothing waited for or left",
+					read, all, err, len(sent), tc.read)
 			}
 		})
 	}
