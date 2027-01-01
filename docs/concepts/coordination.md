@@ -1071,17 +1071,17 @@ Connections can fail independently, leaving a node renewing leases on one while 
 
 The twin is held to the **same certified suite** as the real backends (`internal/coord/coordtest`), because a twin that agrees only with itself proves nothing.
 
-### The leases follow `coordination.type`. The shared state does not.
+### One node has the same store
 
-`coordination.type: local` selects only the **leases**: a single node has no peer to fence against and re-claims every seat at boot, so an in-process lease table suffices.
+A single node opens every bucket a fleet does, its leases' among them, on the broker inside its own process. So a node that joins it finds its leases there, and nothing about them is set for a fleet.
 
-**The fencing counter is not a lease.** Its tokens are written into records that outlive the process (above all an executor record's owner and epoch) and compared later, so the counter must outlive it too. A single node's in-process lease table therefore mints every token from the same `epochs` bucket a fleet's lease store does, which also keeps tokens monotone across a move from `local` to `embedded-kv`.
+**The fencing counter is not a lease.** Its tokens are written into records that outlive the process (above all an executor record's owner and epoch) and compared later, so the counter must outlive it too, and has a bucket without an age.
 
 **A token is the time in milliseconds, or one above the last where that is not later.** So a lost record does not reset a lease's number. Where the record is lost and the clock reads earlier than the last number (the clocks had run ahead, or one is behind now), the next number can be below the last until that time has come. For a seat's runs the start raises it above them: at every boot, before claiming a seat, a node raises each seat's counter to the highest epoch any of its executor records carries.
 
 The time is the fleet's once the node has measured it, from its third heartbeat on. Until then it is the earlier of the node's own clock and the coordination store's, because the token of a clock that is years ahead would stay in the records it was written into. A renewal keeps the token; only a new hold gets a new one.
 
-Everything else above is a **record** and must outlive the *process*, on one node as on four. The shared slots always live in the KV whatever `coordination.type` says, and their persistence is the event log's choice: `stream.store_dir`. Without it an embedded stream keeps everything in memory: the last token given out is forgotten on restart, a turn completion stops suppressing the redelivery it exists to suppress, an executor's launch (a **held box**) is forgotten by the engine that launched it, and so are the state logs (the org chart and identity estate every node keeps on the stream from boot). Configuration therefore refuses such a stream by name.
+Everything but the leases is a **record** and must outlive the *process*, on one node as on four, and whether it does is the event log's choice: `stream.store_dir`. Without it an embedded stream keeps everything in memory: the last token given out is forgotten on restart, a turn completion stops suppressing the redelivery it exists to suppress, an executor's launch (a **held box**) is forgotten by the engine that launched it, and so are the state logs (the org chart and identity estate every node keeps on the stream from boot). Configuration therefore refuses such a stream by name.
 
 > **On the embedded backend the coordination store is served by a broker inside the engine's own process.** Its files are on `stream.store_dir`, and an operator's command is given no address to dial: while the engine runs the way in is the engine, and while it is stopped nothing serves those files until something starts a broker on them. That suits a single node (nothing else to install) but has two consequences.
 >

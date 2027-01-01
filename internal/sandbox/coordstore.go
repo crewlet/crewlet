@@ -32,8 +32,7 @@ import (
 //
 // A node's own database is no option: a detached run OUTLIVES its turn and
 // sometimes its node, and the next seat owner's recovery must find it (a
-// per-node store would leave a box running for nobody). A
-// single-node company runs the in-memory twin of the same certified contract.
+// per-node store would leave a box running for nobody).
 //
 // Every mutation is a CONDITIONAL FLIP on the run's own fields, a DECISION handed
 // to the store's read-decide-write ([coord.SandboxRuns.MutateSandboxRun]) so the

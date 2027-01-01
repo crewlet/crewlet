@@ -131,7 +131,6 @@ var procedureSettings = map[string][]string{
 	"docs/guides/deployment.md#every-node-embeds-a-member-of-one-cluster":        {"stream.cluster"},
 	"docs/guides/fleet.md#nodes-that-hold-no-data":                               {"store.scratch", dataRole},
 	"docs/guides/fleet.md#the-broker-members-and-leaves":                         {"stream.leaf"},
-	"docs/guides/fleet.md#what-a-fleet-needs":                                    {"coordination.type"},
 	"docs/guides/node-settings.md#moving-a-nodes-files":                          {"store.path", "store.replicated_path", "stream.store_dir"},
 	"docs/guides/node-settings.md#giving-a-node-another-id":                      {"node.id"},
 }
@@ -227,9 +226,9 @@ func ruleBetween(path string, was, is map[string]any, r *Resolver) SettingRule {
 	switch {
 	case path == "node.roles" && givesData(was, r) != givesData(is, r):
 		return RuleOf(dataRole)
-	case path == "coordination.lease_ttl_seconds" && coordinatesAlone(is, r):
-		// One node's leases are a table in its process, which a restart makes anew. A fleet's are the
-		// records of a bucket, whose age was settled when it was made.
+	case path == "coordination.lease_ttl_seconds" && ownBroker(is, r):
+		// A node gives the leases their time at each start where the broker that keeps them is its own.
+		// In a fleet it was settled when their bucket was made (internal/coord/kv's Open).
 		return SettingRule{Class: SettingOpen}
 	}
 	return RuleOf(path)
@@ -244,11 +243,14 @@ func givesData(given map[string]any, r *Resolver) bool {
 	})
 }
 
-// coordinatesAlone is whether given leaves a node to coordinate with itself.
-func coordinatesAlone(given map[string]any, r *Resolver) bool {
-	coordination, _ := given["coordination"].(map[string]any)
-	kind := CoordinationType(textFrom(coordination["type"], r))
-	return cmp.Or(kind, DefaultBootstrap().Coordination.Type) == CoordinationLocal
+// ownBroker is whether given has a node embed its broker, as a member of no cluster.
+func ownBroker(given map[string]any, r *Resolver) bool {
+	stream, _ := given["stream"].(map[string]any)
+	cluster, _ := stream["cluster"].(map[string]any)
+	leaf, _ := stream["leaf"].(map[string]any)
+	joins, _ := leaf["urls"].([]any)
+	kind := cmp.Or(StreamType(textFrom(stream["type"], r)), DefaultBootstrap().Stream.Type)
+	return kind == StreamEmbedded && textFrom(cluster["name"], r) == "" && len(joins) == 0
 }
 
 // textFrom is a text a file gives as [ParseBootstrap] reads it.

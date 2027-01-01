@@ -178,7 +178,6 @@ func statelessBootstrap(dir string, data *config.Bootstrap, ring keyring) config
 	boot.Store.Path = filepath.Join(dir, "crewlet.db")
 	boot.Store.Scratch = true
 	boot.Stream.Leaf.URLs = []string{fmt.Sprintf("nats-leaf://127.0.0.1:%d", data.Stream.Leaf.Port)}
-	boot.Coordination.Type = config.CoordinationEmbeddedKV
 	ring.hold(&boot)
 	return boot
 }
@@ -197,7 +196,6 @@ func dataMemberBootstrap(t *testing.T, port int, ring keyring) *config.Bootstrap
 	brokertest.StoreIn(&boot.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	brokertest.GitletCacheIn(&boot.Gitlet)
 	boot.Stream.Leaf.Host, boot.Stream.Leaf.Port = "127.0.0.1", port
-	boot.Coordination.Type = config.CoordinationEmbeddedKV
 	return &boot
 }
 
@@ -849,7 +847,6 @@ func TestANodeAdmissionDoesNotApplyToIsReadyOnItsPresence(t *testing.T) {
 	boot.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&boot.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	brokertest.GitletCacheIn(&boot.Gitlet)
-	boot.Coordination.Type = config.CoordinationEmbeddedKV
 	withKeyring(t, &boot)
 	n := bootNodeWith(t, engine.Options{
 		Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation, Environment: nodeEnvironment(nil),

@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
-	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetkeys"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -280,9 +279,8 @@ type backgroundCloser interface {
 
 // OpenBackends builds everything a node runs on.
 //
-// It does NOT re-validate the topology (config.Bootstrap.Validate does), but
-// embedded-KV coordination rides the stream's broker, so the slots are not
-// independent at runtime. No company: a node boots its backends before any
+// It does NOT re-validate the topology (config.Bootstrap.Validate does).
+// No company: a node boots its backends before any
 // revision is read, and `-import-company` before the one it replaces. rec
 // counts a backend's requests from the first (nil, none); opts set its queue
 // client beside its node id ([New]'s event mint).
@@ -1080,17 +1078,14 @@ func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
 	}
 }
 
-// attachCoordination builds the fleet store and the lease slot for both
-// branches (a store forgotten on one is a later panic): buckets and fleet
-// reads over js, every hold over leases (ADR-0174), each KV hold gated on the
+// attachCoordination builds the fleet store and the lease store: buckets and
+// fleet reads over js, every hold over leases (ADR-0174) and gated on the
 // node's data path (ADR-0173).
 //
-// THE FLEET STORE IS ALWAYS THE KV, whatever the coordination slot says; only
-// the LEASE store follows it, as one node has nobody to fence against. Its
-// RECORDS must outlive the PROCESS on one node as on four (stream.store_dir),
-// the fencing counter among them: a seat's epoch is written into fleet records
-// (an executor row's owner_epoch), so a single node mints from the persistent
-// counter a fleet does (coord/kv.Epochs).
+// THE SAME ON ONE NODE AS ON FOUR. Another node can join a company of one
+// while that one works, so its leases are where the other will look for them;
+// and what either store holds has to outlive the process (stream.store_dir),
+// the fencing counter above all: a seat's epoch is written into records that do.
 func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 	js jetstream.DataWriter, leases jetstream.LeaseWriter) error {
 	// ONE CEILING OVER THE WHOLE BRING-UP, because this is where the
@@ -1113,31 +1108,19 @@ func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 	out.Fleet = shared
 
 	// THE CLOCK THE ENGINE'S HEARTBEAT MEASURES, which it does from its third on: until
-	// then a token is held to the broker's ([kv.EpochsConfig.Clock]).
+	// then a token is held to the broker's ([kv.Config.Clock]).
 	measured := &atomic.Pointer[fleetClock]{}
 	out.measured = measured
-	clock := fleettime.New(time.Now, func() (d, within time.Duration, ok bool) { return measured.Load().Offset() })
-	stores.epochs.Clock, stores.leases.Clock = clock, clock
-	var epochs *kv.Epochs
-	if b.Coordination.Type != config.CoordinationEmbeddedKV {
-		epochs, err = kv.OpenEpochs(ctx, leases, js, stores.epochs)
-		if err != nil {
-			return fmt.Errorf("engine: coordination: %w", err)
-		}
-		out.Coord = &coordmem.Backend{Epochs: epochs}
-	} else {
-		// In process (local coordination) there is no link for the two paths
-		// to fail apart on, so only the KV's holds are gated.
-		if out.carrier != nil {
-			stores.leases.Carrier = out.carrier()
-		}
-		held, err := kv.Open(ctx, leases, js, stores.leases)
-		if err != nil {
-			return fmt.Errorf("engine: coordination: %w", err)
-		}
-		out.Coord, epochs = held, held.Epochs()
+	stores.leases.Clock = fleettime.New(time.Now, func() (d, within time.Duration, ok bool) { return measured.Load().Offset() })
+	if out.carrier != nil {
+		stores.leases.Carrier = out.carrier()
 	}
-	return floorSeatEpochs(ctx, epochs, shared, runsBucketHome(b))
+	held, err := kv.Open(ctx, leases, js, stores.leases)
+	if err != nil {
+		return fmt.Errorf("engine: coordination: %w", err)
+	}
+	out.Coord = held
+	return floorSeatEpochs(ctx, held.Epochs(), shared, runsBucketHome(b))
 }
 
 // harnessPendingKeeper is a fleet store that makes the queue for harness memory
@@ -1282,11 +1265,9 @@ func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, 
 }
 
 // coordinationStores is every configuration a node opens a coordination
-// store with: the fleet store's beside the leases, the epochs counter's where
-// the leases are local, and the lease store's where they are the KV's.
+// store with: the fleet store's and the lease store's.
 type coordinationStores struct {
 	fleet  kv.FleetConfig
-	epochs kv.EpochsConfig
 	leases kv.Config
 }
 
@@ -1319,7 +1300,6 @@ func coordinationStoresOf(b *config.Bootstrap) coordinationStores {
 			Clustered:         clustered,
 			Reach:             reach,
 		},
-		epochs: kv.EpochsConfig{Replicas: replicas, Clustered: clustered, Reach: reach},
 		leases: kv.Config{TTL: leaseTTL(b), Replicas: replicas, Clustered: clustered, Reach: reach},
 	}
 }
@@ -1356,12 +1336,11 @@ func streamTLS(t config.NATSTLS) jetstream.TLS {
 	return jetstream.TLS{CA: t.CA, Cert: t.Cert, Key: t.Key}
 }
 
-// leaseTTL is the lease TTL both slots must agree on.
+// leaseTTL is the lease TTL this node asks its lease store for.
 //
-// Not free to choose independently of the coordination backend: the KV
-// store's expiry is bucket-wide, so it can honour only one, and the store
-// REQUIRES the value rather than defaulting it (a bucket created with the
-// wrong expiry is wrong for its lifetime).
+// The store's expiry is bucket-wide, so it can honour only one, and it
+// REQUIRES the value rather than defaulting it (a fleet keeps the one its
+// bucket was made with for that bucket's lifetime).
 //
 // The default is supplied HERE from the seat layer's constant: 45 s, three
 // heartbeat intervals, tolerating two missed renewals with a full interval to
@@ -1381,16 +1360,15 @@ func leaseTTL(b *config.Bootstrap) time.Duration {
 // ACTUALLY held at, which is not always the one this node's Tier A asks for.
 //
 // Declared here, in the package that calls it, and kept to the one method:
-// [coord.Backend] says nothing about a TTL because the in-process backend has
-// no ceiling to report, and widening the contract for one implementation would
-// make every other one answer a question it has no basis for.
+// [coord.Backend] says nothing about a TTL, which a store in memory, a case's,
+// has no ceiling of its own to answer.
 type leaseTTLInForce interface {
 	TTL() time.Duration
 }
 
 // effectiveLeaseTTL resolves what this node must acquire and renew with.
 //
-// Not simply the configured value: the KV backend ADOPTS the lease bucket
+// Not simply the configured value: a fleet's node ADOPTS the lease bucket
 // ([kv.Open]), so the TTL in force is whichever member created it first, and
 // [kv.Store.validateTTL] refuses a longer claim. The node's own value is wrong
 // both ways: SHORTER and leases lapse early; LONGER and every acquire is
@@ -1399,17 +1377,12 @@ type leaseTTLInForce interface {
 //
 // A mismatch is logged by [kv.Open], not fatal.
 func effectiveLeaseTTL(b *config.Bootstrap, backend coord.Backend) time.Duration {
-	configured := leaseTTL(b)
-	live, ok := backend.(leaseTTLInForce)
-	if !ok {
-		// The in-process backend: this node is the only holder, so its
-		// own configuration is the whole truth.
-		return configured
+	if live, ok := backend.(leaseTTLInForce); ok {
+		if got := live.TTL(); got > 0 {
+			return got
+		}
 	}
-	if got := live.TTL(); got > 0 {
-		return got
-	}
-	return configured
+	return leaseTTL(b)
 }
 
 // runsBucketHome says where the sandbox runs bucket this node reads lives,

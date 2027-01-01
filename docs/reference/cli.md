@@ -1189,7 +1189,7 @@ A Tier A document's prose summary names what it resolved to, and a checks
 file's names its checks:
 
 ```
-crewlet.yaml: stream "nats", coordination "embedded-kv", store "…", roles [seats]
+crewlet.yaml: stream "nats", store "…", roles [seats]
 .crewlet/checks.yaml: 2 checks (unit, lint)
 ```
 
@@ -1203,9 +1203,9 @@ holds: a check's secrets are named, never resolved.
 With `-json`, the payload is `{"valid": bool, "tier": str, "file": str,
 "problems": [...], "warnings": [...], "summary": {...}}`. `summary` is what the
 document resolved to: a Tier B file's `company`, `seats` and `llm_providers`; a
-Tier A file's `stream`, `coordination`, `store` and `roles`; a checks file's
+Tier A file's `stream`, `store` and `roles`; a checks file's
 `checks` (how many it defines) and `names` (theirs, in order); for the
-two-tier form the company's three beside `stream` and `coordination`. Each
+two-tier form the company's three beside `stream`. Each
 problem is located and classified, so an editor, CI job, or [AI authoring
 loop](../getting-started/ai-authoring.md) can fix everything in one pass:
 

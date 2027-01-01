@@ -1,9 +1,9 @@
-// Package kv is the coord.Backend a fleet runs on: TTL leases with a fencing
-// epoch, on NATS JetStream KV.
+// Package kv is the coord.Backend every node runs on, one server as a fleet of
+// one: TTL leases with a fencing epoch, on NATS JetStream KV.
 //
-// The single-node company uses the in-memory twin: the same contract,
-// certified by the same suite (internal/coord/coordtest), with the mutual
-// exclusion moved from a mutex to the broker's compare-and-swap.
+// Tests run on the in-memory twin (internal/coord/memory): the same contract,
+// certified by the same suite (internal/coord/coordtest), with a mutex where
+// this has the broker's compare-and-swap.
 //
 // # Three buckets, and why the epoch needs its own
 //
@@ -31,8 +31,6 @@
 //     class (coord.CounterResource): one per process start or launch would
 //     never be removed. It survives the lease key's expiry. A token is the
 //     time, or one above the last ([Epochs.advance]); gaps are harmless.
-//     A single node's in-process leases mint from it too, because their
-//     tokens outlive that process ([Epochs], epochs.go).
 //
 // # Per-key TTL cannot be used for this
 //
@@ -445,7 +443,9 @@ type Config struct {
 	// gates nothing.
 	Carrier func() error
 
-	// Clock is what the leases' tokens are made of ([EpochsConfig.Clock]).
+	// Clock is the fleet's time as this node has it, which a lease's token is
+	// made of ([Epochs.advance]). Zero is a process that measures none: its own
+	// clock, held to the broker's.
 	Clock fleettime.Clock
 }
 
@@ -453,27 +453,28 @@ func (c *Config) normalize() error {
 	if err := checkReach("Config", c.Reach); err != nil {
 		return err
 	}
+	if c.Clock.IsZero() {
+		c.Clock = fleettime.New(nil, nil)
+	}
+	if c.BucketPrefix == "" {
+		c.BucketPrefix = defaultBucketPrefix
+	}
+	if c.Replicas == 0 {
+		c.Replicas = 1
+	}
 	switch {
 	case c.TTL <= 0:
 		return fmt.Errorf("coord/kv: Config.TTL is required")
 	case c.TTL < minBucketTTL:
 		return fmt.Errorf("coord/kv: Config.TTL %v is below the broker's %v floor on a bucket TTL",
 			c.TTL, minBucketTTL)
+	case c.Replicas < 0 || c.Replicas > maxReplicas:
+		return fmt.Errorf("coord/kv: Config.Replicas %d is outside 1..%d", c.Replicas, maxReplicas)
+	case !validBucketName.MatchString(c.BucketPrefix + leasesSuffix):
+		return fmt.Errorf("coord/kv: Config.BucketPrefix %q is not a valid bucket name "+
+			"(letters, digits, '-' and '_' only)", c.BucketPrefix)
 	}
-	buckets := c.buckets()
-	if err := buckets.normalize(); err != nil {
-		return err
-	}
-	c.BucketPrefix, c.Replicas, c.Clock = buckets.BucketPrefix, buckets.Replicas, buckets.Clock
 	return nil
-}
-
-// buckets is the part of the configuration the epochs bucket shares with the
-// lease buckets: ONE prefix and one replica count, so a store and a counter
-// opened from the same deployment name the same bucket (see [OpenEpochs]).
-func (c *Config) buckets() EpochsConfig {
-	return EpochsConfig{Clustered: c.Clustered, Replicas: c.Replicas, BucketPrefix: c.BucketPrefix,
-		Reach: c.Reach, Clock: c.Clock}
 }
 
 // lane is one lease bucket and the rule its records expire by, over both
@@ -596,7 +597,7 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 		return nil, err
 	}
 
-	counter, err := openEpochs(ctx, hold, js, cfg.buckets())
+	counter, err := openEpochs(ctx, hold, js, cfg)
 	if err != nil {
 		return nil, err
 	}
