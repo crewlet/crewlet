@@ -195,7 +195,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	return !wrote && err == nil, err
 }
 
-// unchanged is whether row is exactly the one that r, an eviction, names, which shows what a restore
+// unchanged is whether row is exactly the one that w, an eviction, names, which shows what a restore
 // took off the log. A ROW THAT IS GONE ISN'T, and one that is there and can't be read is taken for it:
 // the missing one shows that the register itself came from a copy, the other shows nothing, and then a
 // person's eviction stands while nothing speaks against it: the log, or that row as it last read
@@ -206,20 +206,20 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 // the eviction's own where it names none: a restored log gives the same sequences out again. A row that
 // names none shows nothing, and an eviction beside it names that very row. What the node wrote since,
 // a generation included, the log says ([foldedGates.cameBack]).
-func (r standingRecord) unchanged(row PeerStands) bool {
+func (w standingRecord) unchanged(row PeerStands) bool {
 	switch {
-	case r.names == nil:
+	case w.names == nil:
 		return false
-	case r.names.Same(row):
+	case w.names.Same(row):
 		return true
-	case !row.LastRead || row.Seq == 0 || row.StoredAt.IsZero() || !sameInstant(r.names.StreamCreatedAt, row.StreamCreatedAt):
+	case !row.LastRead || row.Seq == 0 || row.StoredAt.IsZero() || !sameInstant(w.names.StreamCreatedAt, row.StreamCreatedAt):
 		return false
 	}
-	until := r.names.StoredAt
+	until := w.names.StoredAt
 	if until.IsZero() {
-		until = r.at
+		until = w.at
 	}
-	return (row.Generation < r.names.Generation || row.Generation == r.names.Generation && row.Seq <= r.names.Seq) &&
+	return (row.Generation < w.names.Generation || row.Generation == w.names.Generation && row.Seq <= w.names.Seq) &&
 		!row.StoredAt.Truncate(identityResolution).After(until.Truncate(identityResolution))
 }
 
