@@ -482,6 +482,29 @@ func TestTheOneLeaderInDoubtNeedntBeMetAgain(t *testing.T) {
 	}
 }
 
+// A LEADER THAT NEVER ANSWERS IS TO BE MET AFTER A LONG SILENCE. This member's log named no leader and it heard nobody for longer than two looks
+// are apart. Then it hears c, and b leads without a word. b's copy may have been filled meanwhile, so it may hold what the others lost.
+//
+// Mutations: spare it however long nobody was heard; or go by the last silence alone.
+func TestALeaderThatNeverAnswersIsToBeMetAfterALongSilence(t *testing.T) {
+	t.Parallel()
+	for silent, want := range map[time.Duration]bool{relookEvery: true, 2*lookEvery + relookEvery: false} {
+		r, began := ledFleet(), noon.Add(time.Second)
+		for after := time.Duration(0); after < silent; after += relookEvery {
+			r.newLeads(copies(with(mail("a", 990), func(c *streamCopy) { c.term = 2 }), false), began.Add(after))
+		}
+		mine := with(mail("a", 990), func(c *streamCopy) { c.term = 2 })
+		hearsFrom(r, mine, "c", "1", began.Add(silent))
+		mine = underLead(mine, 3, "b")
+		for after := relookEvery; after <= 4*relookEvery; after += relookEvery {
+			hearsFrom(r, mine, "c", "1", began.Add(silent+after))
+		}
+		if spared := r.needsNot("S", r.self, idOf("b")); spared != want {
+			t.Errorf("after %s without a word b's copy needn't be met: %t, want %t", silent, spared, want)
+		}
+	}
+}
+
 // A MEMBER SAYS WHICH COPIES IT HAD MADE ANEW, AND WHEN, at each start, however long before that: a start that nobody heard of is told
 // of by the next. By this member's clock, as its start is. Past a hundred it names the newest and speaks for the rest at once.
 //
@@ -752,7 +775,7 @@ func TestALeaderHeardLateIsJudgedByItsAnswer(t *testing.T) {
 			if tc.unmet {
 				delete(r.met, "S")
 			}
-			mine := underLead(mail("a", 990), 1, "c")
+			mine, heard, met := underLead(mail("a", 990), 1, "c"), false, false
 			look := func(m, server string) {
 				own := mine
 				if stands {
@@ -766,6 +789,9 @@ func TestALeaderHeardLateIsJudgedByItsAnswer(t *testing.T) {
 				r.standsStill(r.before, false, at)
 				r.newLeads(r.before, at)
 				r.hears(idOf(m), server, copies(theirs, false), at)
+				if m == "b" && !heard {
+					heard, met = true, r.met["S"]
+				}
 				r.look(copies(own, false), copies(theirs, false), at)
 			}
 			if tc.before != nil {
@@ -814,6 +840,9 @@ func TestALeaderHeardLateIsJudgedByItsAnswer(t *testing.T) {
 			}
 			if tc.but != "" && !r.needsNot("S", r.self, idOf(tc.but)) {
 				t.Errorf("%s: %s, which needn't be met before, has to be now", name, tc.but)
+			}
+			if tc.whole && !met {
+				t.Errorf("%s, this one's copy is stopped: %t; a stop as b is heard says that this copy hadn't met the others", name, stands)
 			}
 			if got != tc.whole {
 				t.Errorf("%s, this one's copy is stopped: %t; once b is heard again all is as before: %t, want %t", name, stands, got, tc.whole)

@@ -951,6 +951,38 @@ func TestACopyVouchesForNoneUntilItMetEveryOtherSinceItsStart(t *testing.T) {
 	}
 }
 
+// WHAT A COPY IN DOUBT MET BEFORE THIS MEMBER WAS CUT OFF COUNTS NO MORE, beside a third one's either: that copy may have been cut down
+// meanwhile. b runs on all the while, so no start ends it.
+//
+// Mutation: leave another one's proofs as they are once this member hears it again.
+func TestAMeetingBeforeACutOffCountsNoMore(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		heard bool // Whether b was heard each minute.
+		left  int
+	}{
+		"heard all the while": {heard: true, left: 1},
+		"cut off":             {},
+	} {
+		r, b := recordOf("a"), pair{"S", idOf("b")}
+		r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b", "c")
+		r.runs[b.member] = run{crashed: true, began: noon.Add(-time.Second)}
+		for _, m := range []string{"b", "c"} {
+			r.hears(idOf(m), "1", copies(mail(m, 990), false), noon)
+		}
+		r.weighed(b, copyUnseen, lack{})
+		r.notes(versus{b, idOf("c")}, proof{since: noon, last: noon})
+		for after := lookEvery; after <= 3*lookEvery; after += lookEvery {
+			if tc.heard || after == 3*lookEvery {
+				r.hears(b.member, "1", copies(mail("b", 990), false), noon.Add(after))
+			}
+		}
+		if left := len(r.proofs[b]); left != tc.left {
+			t.Errorf("%s: %d meetings of b's copy beside c's count, want %d", name, left, tc.left)
+		}
+	}
+}
+
 // THIS MEMBER WAS CUT OFF WHERE IT HEARD NOBODY, not where one member was silent, however long that took. And its copy was cut down
 // meanwhile only by a leader in doubt. Or each step of a rolling upgrade, and each pause of the network, would have all copies meet anew.
 //

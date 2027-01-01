@@ -410,22 +410,30 @@ func TestAProvenCopyIsProvenAfterALookThatShowsLess(t *testing.T) {
 }
 
 // WHAT STARTED WHILE A MEMBER THAT CRASHED WASN'T HEARD MAY HAVE BEEN CUT DOWN BY IT, and the one look that it had been found whole at
-// before says nothing of that: no stop goes by it any more.
+// before says nothing of that: no stop goes by it any more. Nor does one where that look was all that spoke for the copy by then.
 //
-// Mutation: leave a copy that one look found whole as it is then.
+// Mutations: leave a copy that one look found whole as it is then, or one that only such a look vouched for.
 func TestOneLookSaysNothingOnceACrashedMemberMayHaveLed(t *testing.T) {
 	t.Parallel()
-	r, b, c, mine := recordOf("a"), idOf("b"), pair{"S", idOf("c")}, underLead(mail("a", 990), 1, "c")
-	r.groups["S"] = ids("a", "b", "c")
-	hearsFrom(r, mine, "b", "1", noon)
-	hearsFrom(r, mine, "c", "1", noon)
-	hearsFrom(r, mine, "c", "2", noon.Add(relookEvery))
-	if !r.countsWhole(c) {
-		t.Fatal("c just started beside nobody in doubt, was found alike at one look, and doesn't count as whole")
-	}
-	r.runs[b] = run{crashed: true, began: noon.Add(2 * relookEvery)}
-	hearsFrom(r, mine, "b", "2", noon.Add(2*relookEvery))
-	if r.seemsWhole(c) {
-		t.Error("b crashed, wasn't heard while c started, and a stop still goes by the one look at c's copy from before")
+	for _, once := range []bool{false, true} {
+		r, b, c, mine := recordOf("a"), idOf("b"), pair{"S", idOf("c")}, underLead(mail("a", 990), 1, "c")
+		r.groups["S"] = ids("a", "b", "c")
+		hearsFrom(r, mine, "b", "1", noon)
+		hearsFrom(r, mine, "c", "1", noon)
+		hearsFrom(r, mine, "c", "2", noon.Add(relookEvery))
+		if !r.countsWhole(c) {
+			t.Fatal("c just started beside nobody in doubt, was found alike at one look, and doesn't count as whole")
+		}
+		if once {
+			r.cut[c] = cut{held: mail("c", 990), once: true}
+		}
+		if !r.seemsWhole(c) {
+			t.Fatalf("only one look vouches for c's copy: %t, and no stop goes by it", once)
+		}
+		r.runs[b] = run{crashed: true, began: noon.Add(2 * relookEvery)}
+		hearsFrom(r, mine, "b", "2", noon.Add(2*relookEvery))
+		if r.seemsWhole(c) {
+			t.Errorf("b crashed, wasn't heard while c started, and a stop still goes by the one look at c's copy from before; that alone vouched for it: %t", once)
+		}
 	}
 }

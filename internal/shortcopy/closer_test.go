@@ -926,10 +926,11 @@ func TestALookEndsWhereNothingIsInDoubtAnyMore(t *testing.T) {
 func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
 	t.Parallel()
 	for doubt, begins := range map[string]func() *record{
-		"after a clean start": func() *record { return startedRecord("a") },
+		"after a clean start": func() *record { return besideDoubt("a") },
 		"once it was cut off": func() *record {
 			r := recordOf("a")
 			r.own, r.groups["S"] = copies(mail("a", 990), false), ids("a", "b", "c")
+			r.runs[idOf("b")] = run{crashed: true, began: noon}
 			r.apart(idOf("b"))
 			return r
 		},
@@ -944,6 +945,9 @@ func TestALookAtTwoThatDifferEndsWhileTheOwnCopyIsInDoubt(t *testing.T) {
 				p, of := pair{"S", b}, versus{pair{"S", r.self}, b}
 				r.own = copies(mine, false)
 				r.hears(b, "b1", copies(mail("b", 987), false), noon)
+				if !r.hasToMeet("S") {
+					t.Fatalf("%s: this member's own copy is in no doubt", name)
+				}
 				wait(r, of)
 				own := maps.Clone(r.own)
 				r.before = own

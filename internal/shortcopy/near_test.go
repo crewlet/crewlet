@@ -69,6 +69,7 @@ func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
 		"one of them":                           {closer: []looks{{short: 41}}},
 		"one, and a single one a minute later":  {closer: []looks{{short: 41}}, single: at(15, 65)},
 		"one, and every third single one":       {closer: []looks{{short: 41}}, single: at(15, 30, 45, 60, 75)},
+		"one, and every other single one":       {closer: []looks{{short: 41}}, single: at(15, 25, 35, 45, 55, 65, 75, 85, 95)},
 		"one between them finds the two alike":  {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 5, level: 30}, {at: 140 * time.Second, short: 41}}},
 		"the two meet between them":             {closer: []looks{{short: 41}, {at: 70 * time.Second, short: 20, meeting: true}, {at: 140 * time.Second, short: 41}}},
 		"one between them can't tell":           {closer: []looks{{short: 41}, {at: 70 * time.Second}, {at: 140 * time.Second, short: 41}}, want: true},
@@ -81,6 +82,11 @@ func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
 		mine := copies(two("a", 990), false)
 		r.own, r.before, r.groups["S"] = mine, mine, ids("a", "b")
 		r.hears(b.member, "b1", copies(two("b", 990), false), began)
+		counted := func(member string, msgs uint64) map[string]streamCopy { // As a single look needs it: where the log stood at each count.
+			return copies(with(two(member, msgs), func(c *streamCopy) { c.least, c.most = 2000, 2000 }), false)
+		}
+		own := counted("a", 990)
+		r.before = own
 		for i, l := range tc.closer {
 			at := began.Add(l.at)
 			nearLook(r, cmp.Or(l.asks, 41), l.short, l.level, l.meeting, at)
@@ -89,12 +95,12 @@ func TestAMemberFindsItsOwnCopyShortByCloserLooks(t *testing.T) {
 				end = began.Add(tc.closer[i+1].at)
 			}
 			for single := at.Add(closeFor + relookEvery); single.Before(end); single = single.Add(relookEvery) { //fixedwait:stated the instants of the looks this test takes
-				theirs := two("b", 990)
+				theirs := counted("b", 990)
 				if tc.single[single.Sub(began)] { //fixedwait:stated the instants of the looks this test takes
-					theirs = two("b", 993)
+					theirs = counted("b", 993)
 				}
 				r.rest[versus{pair{"S", r.self}, b.member}] = end // The closer looks are this test's.
-				r.look(mine, copies(theirs, false), single)
+				r.look(own, theirs, single)
 			}
 		}
 		since, got := r.differs[b].told()
