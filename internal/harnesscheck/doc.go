@@ -48,10 +48,11 @@
 // does not know.
 // What one harness alone does is its runner's suite's, but for this: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
-// run's directory; that the folder of Claude Code, of Codex and of Qwen Code, which is the
-// seat's, holds nothing after a run but what the run wrote there, that the next run loads
-// that in another box, an MCP server the harness's own command added among it, and that the
-// harness says itself which setting of it it can't read; that a hook which refuses a Codex
+// run's directory; that the folder of Claude Code, of Codex, of Qwen Code and of OpenCode,
+// which is the seat's, holds nothing after a run but what the run wrote there, that the next
+// run loads that in another box, an MCP server the harness's own command added among it, and
+// that the harness says itself which setting of it it can't read, or which plugin or agent file
+// would stop a run; that a hook which refuses a Codex
 // run its brief is named; that a plugin a run of Claude Code or of Codex installed is there from
 // the first request of the seat's next run, in another box, by its settings alone, an extension one of
 // Qwen Code installed by its install record or its declaration, and one the
@@ -68,7 +69,8 @@
 // a session begun with a key since replaced, told from a provider that refuses the request,
 // and that a run whose model takes no connection says it waits for it and goes on once it does;
 // and, of OpenCode, that it takes each setting a run configures it by, and makes and fires no
-// automation under them though a person turned them on.
+// automation under them though a person turned them on, and that a launch reads what a box
+// brings past a person's slow plugin.
 // What a runner reads of its harness's own code is held by a run that says it went without
 // nothing: each says what it did without on its error stream, a name gone from that code
 // among it.

@@ -38,7 +38,7 @@ func TestAPurgeAskedAgainTakesNoLaterLetter(t *testing.T) {
 		}
 	}
 	publish(1)
-	if _, err := q.DeleteSubscription(ctx, topic, group); err != nil {
+	if _, err := q.DeleteSubscription(ctx, topic, group, 0); err != nil {
 		t.Fatalf("DeleteSubscription: %v", err)
 	}
 	publish(3)

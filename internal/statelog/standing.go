@@ -122,6 +122,9 @@ type standingRecord struct {
 	// listed is one a generation record says stood, whose own gate the log doesn't hold, and
 	// lost one that counts from that record on alone ([CarriedEviction.Lost]).
 	listed, lost bool
+
+	// unread is [CarriedEviction.Unread], for the generation record that is being written.
+	unread bool
 }
 
 // gateReader reads one domain's gate records off its log.
@@ -218,15 +221,35 @@ func (g gateReader) at(ctx context.Context, seq uint64) (rec standingRecord, sub
 func GenerationOpeners(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder,
 	log StandingLog, above uint32) (map[uint32]string, error) {
 
-	records, err := openersOn(ctx, d, spec, enc, log, 0)
+	opened, err := OpenedGenerations(ctx, d, spec, enc, log)
 	if err != nil {
 		return nil, err
 	}
 	out := map[uint32]string{}
-	for _, rec := range records {
-		if rec.gen > above {
-			out[rec.gen] = rec.writer
+	for gen, by := range opened {
+		if gen > above {
+			out[gen] = by.Node
 		}
+	}
+	return out, nil
+}
+
+// OpenedBy is the record that opened a generation: who wrote it, and where it stands on the log.
+type OpenedBy struct {
+	Node     string
+	Seq      uint64
+	StoredAt time.Time
+}
+
+// OpenedGenerations is [GenerationOpeners] of every generation that log holds the record of, with the record's place.
+func OpenedGenerations(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog) (map[uint32]OpenedBy, error) {
+	records, err := openersOn(ctx, d, spec, enc, log, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uint32]OpenedBy, len(records))
+	for _, rec := range records {
+		out[rec.gen] = OpenedBy{Node: rec.writer, Seq: rec.seq, StoredAt: rec.stored}
 	}
 	return out, nil
 }

@@ -104,14 +104,18 @@ func (e *Engine) seatsRoom() placement.Load {
 
 // clearRemovedBoxUses drops the box uses of every seat next no longer has;
 // only the fleet's company clears.
-func (e *Engine) clearRemovedBoxUses(ctx context.Context, next *Company) {
+func (e *Engine) clearRemovedBoxUses(ctx context.Context, pass *clearing) {
+	next := pass.next
 	if next == nil || next.Org == nil || e.backends == nil || e.backends.Fleet == nil {
 		return
 	}
-	if err := e.fleetCompany(ctx, next); err != nil {
+	if !pass.current(ctx) {
 		return
 	}
 	all, err := e.backends.Fleet.ListSeatBoxUses(ctx)
+	if pass.unanswered(err) {
+		return
+	}
 	if err != nil {
 		log.WarnContext(ctx, "box_uses_not_swept", "error", err.Error(),
 			"detail", "a removed seat's box uses are dropped by the next apply")
@@ -121,7 +125,9 @@ func (e *Engine) clearRemovedBoxUses(ctx context.Context, next *Company) {
 		if next.Org.AgentSeatByID(u.Seat) != nil {
 			continue
 		}
-		if err := e.backends.Fleet.DeleteSeatBoxUse(ctx, u.Seat); err != nil {
+		if err := e.backends.Fleet.DeleteSeatBoxUse(ctx, u.Seat); pass.unanswered(err) {
+			return
+		} else if err != nil {
 			log.WarnContext(ctx, "box_use_not_dropped", "seat", u.Seat.String(), "error", err.Error())
 		}
 	}

@@ -1,0 +1,52 @@
+{
+ "release": "2.7.0",
+ "how": "opencodes: a path for each name OpenCode keeps in ~/.config/opencode for itself, read: each path OpenCode's program joins to this folder at v2.3.2 and v2.7.0, and the temporary file it moves into the place of each. service*.json holds its server's password; the copies are what a killed run of 2.7.0 leaves of a write. settings: its documents, a person's too. persons: what it only reads there, or writes as the settings of its screen (cli.json, and the older tui.json it moves there; read); of those a new box gave its next run the agents, commands, skills, plugins and AGENTS.md (measured, both).",
+ "opencodes": [
+  ".env",
+  ".opencode-copy-0a1b2c3d-4e5f.tmp",
+  "agents/.opencode-copy-0a1b2c3d-4e5f.tmp", "skills/mine/.opencode-copy-0a1b2c3d-4e5f.tmp",
+  "cli.json.4242.0a1b2c3d-4e5f.tmp",
+  "cli.json.tmp",
+  "service-0a1b2c3d.json",
+  "service-local.json",
+  "service-local.json.4242.tmp",
+  "service.json",
+  "service.json.4242.tmp"
+ ],
+ "settings": [
+  "opencode.json",
+  "opencode.json.tmp",
+  "opencode.jsonc",
+  "opencode.jsonc.tmp",
+  "project/0a1b/opencode.json",
+  "project/0a1b/opencode.jsonc"
+ ],
+ "persons": [
+  "AGENTS.md",
+  "agent/one.md",
+  "agents/deep/checker.md",
+  "agents/reviewer.md",
+  "cli.json",
+  "command/ship.md",
+  "commands/deep/notes.md",
+  "commands/ship.md",
+  "config.json",
+  "lib/clock.ts",
+  "mode/fast.md",
+  "modes/slow.md",
+  "notes.txt",
+  "package.json",
+  "plugin/one.js",
+  "plugins/mine/index.ts",
+  "plugins/mine/package.json",
+  "plugins/two.ts",
+  "project/0a1b/agents/there.md",
+  "skill/one/SKILL.md",
+  "skills/loose.md",
+  "skills/mine/SKILL.md",
+  "skills/mine/scripts/run.sh",
+  "theme/dusk.json",
+  "themes/dark.json",
+  "tui.json"
+ ]
+}

@@ -60,7 +60,7 @@ func (s *suite) runListing(t *testing.T) {
 		if _, err := q.EnsureSubscription(ctx, "gone.doomed.inbox", "grp"); err != nil {
 			t.Fatalf("EnsureSubscription: %v", err)
 		}
-		if deleted, err := q.DeleteSubscription(ctx, "gone.doomed.inbox", "grp"); err != nil || !deleted {
+		if deleted, err := q.DeleteSubscription(ctx, "gone.doomed.inbox", "grp", 0); err != nil || !deleted {
 			t.Fatalf("DeleteSubscription = (%v, %v), want (true, nil)", deleted, err)
 		}
 		requireListed(ctx, t, q, "gone.>", queue.Subscription{Topic: "gone.kept.inbox", Group: "grp"})

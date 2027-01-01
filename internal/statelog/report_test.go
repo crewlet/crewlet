@@ -551,6 +551,27 @@ func TestAnEvictionIsEffectiveOnlyOnceEveryLogHoldingItHasPassed(t *testing.T) {
 	}
 }
 
+// A NODE EVICTED ON SOME LOGS SAYS WHICH: a reanchor's new generation counts it again on that log alone, and "not evicted" about one
+// whose writes the others refuse would be false. One evicted on all of them says that instead.
+//
+// Mutations: name none; name them beside the whole eviction; name a log that holds none.
+func TestANodeEvictedOnSomeLogsSaysWhich(t *testing.T) {
+	t.Parallel()
+	tomb := statelog.Tombstone{NodeID: "node-9", At: reportAt.Add(-time.Hour), By: "ops-3"}
+	tracker, pages := healthyDomain("tracker", true), healthyDomain("pages", true)
+	pages.Tombstones = []statelog.Tombstone{tomb}
+	in := statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true, Domains: []statelog.DomainInputs{tracker, pages},
+		Register: []coord.NodePositions{{NodeID: "node-9", At: reportAt,
+			Domains: map[string]coord.DomainPosition{"tracker": {Seq: 3}, "pages": {Seq: 3}}}}}
+	if row := statelog.NewReport(in).Nodes[0]; row.Evicted != nil || !slices.Equal(row.EvictedOn, []string{"pages"}) {
+		t.Errorf("evicted on the pages log alone, the row reads %+v", row)
+	}
+	in.Domains[0].Tombstones, in.Tombstones = []statelog.Tombstone{tomb}, []statelog.Tombstone{tomb}
+	if row := statelog.NewReport(in).Nodes[0]; row.Evicted == nil || row.EvictedOn != nil {
+		t.Errorf("evicted on both, the row reads %+v", row)
+	}
+}
+
 // A LIVE NODE WITH NO POSITION YET IS COUNTED, AND VISIBLE.
 //
 // A live data node whose row has not landed (its heartbeat's write refused)

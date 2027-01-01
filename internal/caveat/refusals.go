@@ -432,12 +432,11 @@ func CompanyHeld() Refusal {
 		"once the hold is lifted."}
 }
 
-// ScheduleSeatsNotReady is a run asked for now whose seats could not be
-// readied to take it, by their handles. Nothing was claimed or sent, so the
-// same run asked for again a moment later is the remedy.
+// ScheduleSeatsNotReady is a run asked for now whose seats the company's chart
+// does not hold as agents, by their handles. Nothing was claimed or sent.
 func ScheduleSeatsNotReady(handles []string) Refusal {
-	return Refusal{person: fmt.Sprintf("%s could not take the run just now, so nothing was "+
-		"sent. Run the schedule again in a moment.", words.And(atHandles(handles)))}
+	return Refusal{person: fmt.Sprintf("The company's chart has no agent %s, so nothing was "+
+		"sent. Run the schedule again once it does.", words.Or(atHandles(handles)))}
 }
 
 // atHandles is each handle as a person reads it, `@handle`.

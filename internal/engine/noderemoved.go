@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -49,8 +50,8 @@ func removedFrom(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, 
 //
 // WHERE NOBODY CAN SAY, IT JOINS: the others may be down with it, and nothing starts then but by starting. It reads the record itself after
 // that, and what it was removed from takes it out once more if it was too late to ask ([nodeRemovalsDuty]). IT STAYS WHERE THEY COULDN'T DO
-// WITHOUT IT by then: they count it again, and with too few others up they could decide nothing, its removal least of all. That duty has it
-// go once they can.
+// WITHOUT IT by then, or nobody leads them who could say: they count it again, and with too few others up they could decide nothing, its
+// removal least of all. That duty has it go once they can.
 func asksToJoin(b *config.Bootstrap, cfg *jetstream.Config) {
 	id := cfg.ServerName
 	cfg.MayJoin = func(ctx context.Context, js natsjs.JetStream) error {
@@ -70,7 +71,7 @@ func asksToJoin(b *config.Bootstrap, cfg *jetstream.Config) {
 		}
 		return nil // What couldn't be asked is, once it has joined.
 	}
-	cfg.MayStay = func(ctx context.Context, js natsjs.JetStream, group jetstream.MetaGroup) error {
+	cfg.MayStay = func(ctx context.Context, js natsjs.JetStream, heard func(context.Context) (jetstream.MetaGroup, error)) error {
 		if err := refuseWhileRestored(ctx, b, js.Conn()); err != nil {
 			return err
 		}
@@ -78,24 +79,38 @@ func asksToJoin(b *config.Bootstrap, cfg *jetstream.Config) {
 		if _, is := errors.AsType[*NodeRemoved](removed); !is {
 			return removed
 		}
-		// OF TWO THAT ARE TO STAY OUT NEITHER GOES BY THE OTHER, which it finds up: both would be gone.
-		var out []string
-		for _, p := range group.Peers {
-			if p.Offline {
-				continue
+		decides := func(group jetstream.MetaGroup) (bool, error) {
+			// OF TWO THAT ARE TO STAY OUT NEITHER GOES BY THE OTHER, which it finds up: both would be gone.
+			var out []string
+			for _, p := range group.Peers {
+				if !p.Runs() {
+					continue
+				}
+				err := removedFrom(ctx, b, js, p.Name)
+				if _, is := errors.AsType[*NodeRemoved](err); is {
+					out = append(out, p.Peer)
+				} else if err != nil {
+					return false, err
+				}
 			}
-			err := removedFrom(ctx, b, js, p.Name)
-			if _, is := errors.AsType[*NodeRemoved](err); is {
-				out = append(out, p.Peer)
-			} else if err != nil {
-				return err
-			}
+			return group.DecidesWithout(raftpeer.IDOf(id), out...), nil
 		}
-		if group.DecidesWithout(raftpeer.IDOf(id), out...) {
-			return removed
+		group, err := heardUntil(ctx, heard, func(group jetstream.MetaGroup) bool {
+			does, err := decides(group)
+			return does || err != nil
+		})
+		if errors.Is(err, jetstream.ErrNoMetaGroup) {
+			return removed // Nobody's vote hangs on it.
 		}
-		log.WarnContext(ctx, "node_removal_held", "node", id, "error", removed.Error(),
-			"detail", "this node stays up until more of the others run: without it their broker could decide nothing")
+		held := "this node stays up until more of the others run: without it their broker could decide nothing"
+		if errors.Is(err, jetstream.ErrNoMetaLeader) {
+			held = "this node stays up for now: no server answered as the one that leads the broker's others, so nobody can tell whether they can do without it"
+		} else if err != nil {
+			return err
+		} else if does, err := decides(group); does || err != nil {
+			return cmp.Or(err, removed)
+		}
+		log.WarnContext(ctx, "node_removal_held", "node", id, "error", removed.Error(), "detail", held)
 		return nil
 	}
 }

@@ -124,7 +124,8 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAnOpenCodeRun(t *testing.T) {
 		".agents/skills/ag/SKILL.md":                  skill("ag", "Agents'"),
 		".codex/skills/x/SKILL.md":                    skill("x", "REPO-CODEX"),
 	}))
-	plant(t, box, map[string]string{".config/opencode/skills/mine/SKILL.md": skill("repo:cl", "HOME-CL")})
+	plant(t, box, map[string]string{".config/opencode/skills/repo:cl/SKILL.md": skill("mine", "HOME-CL"),
+		".config/opencode/skills/named/SKILL.md": skill("repo:check", "HOME-CHECK")}) // its directory alone names it
 	late := t.TempDir()
 	for rel, body := range piCheckout("late", map[string]string{"AGENTS.md": "LATE-INSTRUCTIONS\n",
 		".agents/skills/fix/SKILL.md": skill("fix", "Fixes")}) {
@@ -200,7 +201,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsAnOpenCodeRun(t *testing.T) {
 		t.Errorf("the checkouts' skills directory holds %v after the run (%v), want the copies removed", left, err)
 	}
 	if errs := boxFile(t, box, p.Err()); !strings.Contains(errs, "the skill "+work+"/repo/.claude/skills/cl is left out: "+
-		"the home's "+box.Home()+"/.config/opencode/skills/mine, which OpenCode lists as repo:cl") {
+		"the home's "+box.Home()+"/.config/opencode/skills/repo:cl, which OpenCode lists as repo:cl") {
 		t.Errorf("skills: the run does not say its copy repo:cl is left out for the home's skill of that name:\n%s", errs)
 	}
 	if nested := boxFile(t, box, p.OpenCodeCheckoutState()+"/nested.json"); !strings.Contains(nested, `"firingLimit":196608`) {

@@ -299,7 +299,7 @@ takes the duty over begins there. Of the fires since:
 An hourly schedule nobody ran from 08:30 to 12:10 fires for 12:00, and its history
 shows 09:00, 10:00 and 11:00 as skipped.
 
-`catchup_max_seconds` is also how late **any** fire goes out: one that
+`catchup_max_seconds` is also how late **any** fire is sent: one that
 [had to wait](#fires-that-wait-to-be-sent) longer is recorded as missed.
 
 **A fire is missed only by a runner that holds no claim on its minute** in the `fires`
@@ -466,11 +466,8 @@ doing, as a failing or timed-out run never blocks its next tick
 
 A due fire that cannot be sent yet waits on the node that found it, and every
 later tick tries it again, as its schedule then stands in the organization. It
-waits for one of three things:
+waits for one of two things:
 
-- **Its runner seat's mailbox** (inbox and priority lane). A fire is claimed only
-  once that is confirmed, because the claim is spent when written and no turn
-  takes a wake from an inbox without a mailbox.
 - **The coordination store**, when a claim gets no answer. That claim may have
   landed all the same, so its record names it: asked again, the node that made it
   finds its own claim and sends the fire.
@@ -479,18 +476,20 @@ waits for one of three things:
   once, and one trace. The history says `fired` once a publish is answered.
 
 One tick waits at most ten seconds in all for its schedules' fires, and ten more
-for the seats' follow-ups, then leaves the rest waiting. It asks each seat's
-mailbox once, and takes the seats whose fires had to wait after the others, so a
-seat whose check hangs holds the others up for that one tick only.
+for the seats' follow-ups, then leaves the rest waiting. It takes the seats whose
+fires had to wait after the others, so a seat whose claim or publish hangs holds
+the others up for that one tick only.
 
 Fires of one schedule that waited reach the seat together and run once, as above.
 A fire waits at most `catchup_max_seconds` (two hours by default; never less than
 a [handover](#missed-tick-catchup)). Older, it is recorded `skipped_catchup` under
 its runner once the store can record it, so a fire missed in an outage is sent or
-shown as missed. The same bound holds for a schedule with `catchup: false`, which
-switches off the run after a gap, not the wait: its fire can go out up to two hours
-late. A skipped fire whose publish got no answer may have run all the same, so its
-row keeps the trace of that turn (`trace_id`).
+shown as missed. The bound ends once the fire is sent: it then waits in the seat's
+inbox for as long as nobody reads it, as while no node runs the seat, and its turn
+runs however late that is. The same bound holds for a schedule with `catchup: false`,
+which switches off the run after a gap, not the wait: its fire can go out up to two
+hours late. A skipped fire whose publish got no answer may have run all the same, so
+its row keeps the trace of that turn (`trace_id`).
 
 The wait is in one node's memory, and the mark stays before the oldest fire that
 waits. So the node that takes the duty over or starts next finds every one of them,
@@ -687,16 +686,15 @@ outlives the node and the turn that set it
   follow-ups due across every seat and sends each through the dispatcher a
   schedule's fire takes: claimed in the `fires` slot (scope `followup`, the
   follow-up's id as its scope id and name, the fire's minute as its label,
-  `once` for a one-shot), held while the seat's
-  [mailbox](#fires-that-wait-to-be-sent) is unconfirmed, and run under
-  the default [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
+  `once` for a one-shot), and run under the default
+  [wall-clock cap](#hard-wall-clock-timeout). Only a confirmed publish
   ends a fire, recorded on the log: a one-shot is done, a recurrence moves to its
   next fire. Until then it stays due: while its seat is
   [paused](#a-paused-seats-fires-are-skipped) or the company is on hold (no claim
-  is spent), after a failed publish, or when the node that claimed it was lost
-  before sending, and the next tick sends it again. Every send of one fire carries
-  one event id, derived from its fire's key, so the seat runs its turn once
-  however often it was sent. A recurrence missed for days, by a pause or a loop
+  is spent), after [a claim or a publish without an answer](#fires-that-wait-to-be-sent),
+  or when the node that claimed it was lost before sending, and the next tick sends it
+  again. Every send of one fire carries one event id, derived from its fire's key, so
+  the seat runs its turn once however often it was sent. A recurrence missed for days, by a pause or a loop
   that was down, fires its latest tick once. A seat's fires show in the history
   like a schedule's, scope `followup`.
 - **Bounded.** At most ten pending per seat; nothing more than 90 days out (later

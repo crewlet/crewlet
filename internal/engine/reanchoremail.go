@@ -27,6 +27,43 @@ type Reanchored struct {
 
 	// EmailStoppedAlready is that a stop stood before it. Whoever looked for that one has to look anew.
 	EmailStoppedAlready bool
+
+	// StillEvicted is which logs this node is still evicted from, nil for none.
+	StillEvicted *StillEvicted
+}
+
+// StillEvicted is the logs that refuse what a node writes though it just re-anchored one: it was evicted after the others went on
+// in that one, whose new generation counts it again, and that alone.
+type StillEvicted struct {
+	// Logs is each of them, and Unread those of which it couldn't be read.
+	Logs   []string `json:"logs,omitempty"`
+	Unread []string `json:"unread,omitempty"`
+
+	// Back is what ends it, as the readmission is judged now ([statelog.ReadmissionSaid]).
+	Back string `json:"back,omitempty"`
+}
+
+// stillEvicted is that of this node, asked once its new place is published. BEFORE THAT its readmission is judged by where it stood.
+func (s *stateLog) stillEvicted(ctx context.Context) *StillEvicted {
+	var out StillEvicted
+	for _, on := range s.running() {
+		evicted, err := s.evictedOn(ctx, on.domain, on.spec, on.standing(), []string{s.nodeID})
+		if err != nil {
+			log.WarnContext(ctx, "retention_still_evicted_unread", "node", s.nodeID, "domain", on.domain.Name(), "error", err.Error())
+			out.Unread = append(out.Unread, on.domain.Name())
+		} else if evicted[s.nodeID] {
+			out.Logs = append(out.Logs, on.domain.Name())
+		}
+	}
+	if len(out.Logs)+len(out.Unread) == 0 {
+		return nil
+	}
+	var judged map[string]error
+	if rows, unread, err := s.fleet.ReadablePositions(ctx); err == nil {
+		judged = s.readmitsOf(ctx, []string{s.nodeID}, rows, unread)
+	}
+	out.Back = statelog.ReadmissionSaid(s.nodeID, judged)
+	return &out
 }
 
 // reanchoredEmailReason is why a reanchor at at stops email, and what to do.

@@ -26,6 +26,11 @@ type CarriedEviction struct {
 	// Older is whether it is of a log deleted before the one restored, which no later
 	// reanchor makes void.
 	Older bool `json:"older,omitempty"`
+
+	// Unread is whether the rows that a RESTORED log's reanchor goes on with never read it. The copy held only what they had read, so
+	// it was written once the log had lost their last record ([Standings.evictedAfter]). Of any other reanchor that says nothing of when,
+	// so none sets it.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // EvictionTable is the table a domain keeps the nodes evicted from its log in: node_id, at,

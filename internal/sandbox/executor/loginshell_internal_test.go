@@ -150,12 +150,8 @@ func TestAGuardNamesTheLoginProfileThatEndsTheShell(t *testing.T) {
 			_, err := copilotGuard(ctx, box, sandbox.RunRequest{}, PathsFor(box), copilotPolicy{})
 			return err
 		},
-		"OpenCode's documents": func(ctx context.Context, box sandbox.Sandbox) error {
-			_, err := openCodeDocs(ctx, box, sandbox.RunRequest{}, PathsFor(box))
-			return err
-		},
-		"OpenCode's rules": func(ctx context.Context, box sandbox.Sandbox) error {
-			_, err := openCodeAgentRules(ctx, box, sandbox.RunRequest{}, PathsFor(box), nil)
+		"OpenCode": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := openCodeAsked(ctx, box, sandbox.RunRequest{}, PathsFor(box))
 			return err
 		},
 	} {
@@ -270,16 +266,18 @@ func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {
 				return of(startRules{dir: box.Home(), asked: PathsFor(box).MuseStartAsked()}.look(ctx, box, []string{"."}, false))
 			}, want: "true"},
-		"OpenCode's documents, in a box with no opencode": {
+		"what an OpenCode brings, in a box with none": {
 			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {
-				return of(openCodeDocs(ctx, box, sandbox.RunRequest{}, PathsFor(box)))
-			}, want: "[]"},
-		"OpenCode's rules, in a box with no opencode": {
-			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
+				return of(openCodeAsked(ctx, box, sandbox.RunRequest{}, PathsFor(box)))
+			}, want: "{docs:[] plugins:[] before:[] after:[] agentless:false steps:0}"},
+		"what an OpenCode brings": {
+			box: func(t *testing.T) sandbox.Sandbox {
+				return stand(t, "opencode", `docs='[{"type":"document","path":"/c/o.json","info":{"share":"manual"}}]'`+"\n"+AskedOpenCode)
+			},
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {
-				return of(openCodeAgentRules(ctx, box, sandbox.RunRequest{}, PathsFor(box), nil))
-			}, want: "[]"},
+				return of(openCodeAsked(ctx, box, sandbox.RunRequest{}, PathsFor(box)))
+			}, want: "/c/o.json"},
 		"Hermes Agent's count": {
 			box: func(t *testing.T) sandbox.Sandbox {
 				box := stand(t, "hermes", "echo 'crewlet-carry ok 4'\n")

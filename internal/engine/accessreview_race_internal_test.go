@@ -234,12 +234,12 @@ roles:
 		return sortedHandles(revisions)
 	}
 	next.ActivatedAt = earlier.At
-	e.clearRemovedSeatReviews(t.Context(), next)
+	e.clearRemovedSeatReviews(t.Context(), e.clearing(next))
 	if got := kept(); len(got) != 2 {
 		t.Fatalf("a company the fleet has moved past cleared reviews: %v", got)
 	}
 	next.ActivatedAt = current.At
-	e.clearRemovedSeatReviews(t.Context(), next)
+	e.clearRemovedSeatReviews(t.Context(), e.clearing(next))
 	if got := kept(); len(got) != 1 || got[0] != "ceo" {
 		t.Errorf("reviews kept for %v, want only the seat the company still has", got)
 	}

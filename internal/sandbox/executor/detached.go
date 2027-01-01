@@ -1005,7 +1005,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// ([memorySetup]), for the clear to keep and the record to carry.
 	//
 	// RESTORED BEFORE IT where the config is made of a file the seat has a part
-	// of, which it could not hold otherwise ([memoryStore.Composes]): such a
+	// of, which it could not hold otherwise ([memoryStore.Composes]), or of what
+	// the harness says the seat's files bring ([memoryStore.LaidFirst]): such a
 	// harness's config writes into the scopes what its row names by itself alone
 	// ([memoryStore.Installs]).
 	setup, err := r.clearMemory(ctx, box, paths, req, stated)
@@ -1023,7 +1024,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}()
 	var memoryLaunch string
 	row, _ := memoryOf(r.harness.Name())
-	if row.Composes != nil {
+	laidFirst := row.Composes != nil || row.LaidFirst
+	if laidFirst {
 		if memoryLaunch, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
 			return sandbox.RunHandle{}, err
 		}
@@ -1035,7 +1037,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	if row.Composes == nil {
+	if !laidFirst {
 		if memoryLaunch, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
 			return sandbox.RunHandle{}, err
 		}

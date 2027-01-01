@@ -28,8 +28,12 @@ type PeerStanding struct {
 	Live    bool
 	Created time.Time
 
-	// Serves is whether it follows the log, so that it has a snapshot to give, and Evicts whether an
-	// eviction from its rows counts there. Reads is whether that log holds the next record they would read.
+	// Evicted is whether it stands evicted there. ONE THAT READ ON SINCE STILL COUNTS, so it's among these, and gives
+	// a snapshot as any other, but no gate of its own lands.
+	Evicted bool
+
+	// Serves is whether it follows the log, so that it has a snapshot to give, and Evicts whether an eviction or a
+	// readmission that it writes counts there. Reads is whether that log holds the next record its rows would read.
 	Serves, Evicts, Reads bool
 
 	// Runs is whether it runs as this is asked, and Asks and AsksNothing whether its row says that it asks what it had
@@ -252,14 +256,14 @@ func (p PeerStanding) waits(opened uint32) bool {
 	return p.Live && p.Reads && !p.Evicts && p.Generation < opened
 }
 
-// Weigh fills in peers' standing on log, where openers opened its generations past these rows and evicted of
+// Weigh fills in peers' standing on log, where openers opened its generations past these rows and gone of
 // them don't count.
 //
 // A NODE FOLLOWS THE LOG where it stands in the newest generation anybody opened, on a record the log holds
 // or right below its first one, and asks nothing: a node that asks takes no snapshot of its rows until it is answered
 // ([SkipReadBefore]). Any other stopped there as this one did, though it runs.
 func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []PeerStanding, openers map[uint32]string,
-	evicted map[string]bool) error {
+	gone map[string]bool) error {
 
 	newest := max(in.OwnOpened, in.over())
 	if IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) == StreamSame {
@@ -269,7 +273,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 		newest = max(newest, in.Trim.Generation)
 	}
 	for gen, writer := range openers {
-		if !evicted[writer] {
+		if !gone[writer] {
 			newest = max(newest, gen)
 		}
 	}
@@ -281,7 +285,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 	for i := range peers {
 		peer := &peers[i]
 		if !peer.Live {
-			peer.Evicts = in.FirstSeq <= 1
+			peer.Evicts = !peer.Evicted && in.FirstSeq <= 1
 			continue
 		}
 		if err := peer.reads(ctx, log, in.ends()); err != nil {
@@ -296,7 +300,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 				in.waitsOn = append(in.waitsOn, peer.Node)
 			}
 		}
-		peer.Evicts = peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
+		peer.Evicts = !peer.Evicted && peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
 		peer.Serves = peer.Reads && peer.Generation >= newest && !peer.Asks
 	}
 	in.Peers = peers
@@ -345,6 +349,9 @@ func (in ReanchorInputs) apart() error {
 	if keep := cmp.Or(in.furthest(others), in.besideAnotherLog(others)); keep != "" {
 		own, sure := in.tailLostTo(keep)
 		another := in.onAnotherLog(keep)
+		if another { // which says it of all that these rows hold
+			own = nil
+		}
 		if gives, some := in.EachWay[keep]; some || another { // THE OPERATOR CHOOSES, and hears what each way costs before taking one
 			takes := "takes"
 			if len(others) > 1 {
@@ -410,24 +417,37 @@ func (in ReanchorInputs) apart() error {
 			instead, stale)
 	}
 	return refuseReanchor("%s. %s: evict %s %s (`crewlet "+
-		"retention evict %s -confirm %s -force`%s), re-run here, and readmit %s here (`crewlet retention readmit %s "+
-		"-confirm %s`%s). %s this node's snapshot, which gives up what only the replaced rows hold.%s %s", none, keeps,
-		words.And(others), where, named, named, each, words.And(others), named, named, each, it, instead, stale)
+		"retention evict %s -confirm %s -force`%s) and re-run here. %s this node's snapshot, which gives up what only "+
+		"the replaced rows hold. Then readmit %s here (`crewlet retention readmit %s -confirm %s`%s).%s %s", none, keeps,
+		words.And(others), where, named, named, each, it, words.And(others), named, named, each, instead, stale)
 }
 
 // tailLostTo is this node's own tail where the log lost it and going on with node's rows gives it up, nil where they hold it.
 // NOT sure where nobody can tell: whether they do, or whether the log lost it or a trim took it. ONLY BESIDE A LATER GENERATION:
 // within one, whose rows reach further went through it, or that node's own answer says that they parted ([ReanchorInputs.parted]).
+// THE NUMBERS OF A DELETED LOG compare with none of the live one's, so any node that stands on that is beside a later one.
 func (in ReanchorInputs) tailLostTo(node string) (own *LostRecord, sure bool) {
 	t := in.OwnTail
-	if at := in.standing(node); t == nil || at == nil || at.Generation <= in.Generation {
+	at := in.standing(node)
+	if t == nil {
 		return nil, false
 	}
-	at := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
-	if at >= 0 && t.Holders[at].Proven {
+	deleted := !SameRecord(t.Held.StreamCreatedAt, in.StreamCreatedAt)
+	if at != nil && (deleted && !at.Live || !deleted && at.Generation <= in.Generation) {
 		return nil, false
 	}
-	return t, at < 0 && t.Held.Seq >= in.FirstSeq
+	holds := slices.IndexFunc(t.Holders, func(h LostHolder) bool { return h.Node == node })
+	if holds >= 0 && t.Holders[holds].Proven {
+		return nil, false
+	}
+	return t, holds < 0 && at != nil && in.tailLost()
+}
+
+// tailLost is whether the log lost this node's own tail, not a trim that removed it: every record of a deleted log is lost, and its
+// number says nothing about where the live one begins.
+func (in ReanchorInputs) tailLost() bool {
+	held := in.OwnTail.Held
+	return held.Seq >= in.FirstSeq || !SameRecord(held.StreamCreatedAt, in.StreamCreatedAt)
 }
 
 // apartFrom is [ReanchorInputs.apart] where one of the two opened the generation the other is stopped at, and no eviction

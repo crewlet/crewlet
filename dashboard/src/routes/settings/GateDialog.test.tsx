@@ -384,9 +384,8 @@ test("an eviction nobody could judge offers force", async () => {
   expect(screen.getByRole("checkbox", { name: "Force the eviction" })).toBeTruthy();
 });
 
-// A REFUSED READMISSION SAYS WHAT TO DO, NOT ONLY WHY, offers no force — a
-// readmission has nothing to force — and renders no outcome: nothing was
-// written.
+// A REFUSED READMISSION SAYS WHAT TO DO, NOT ONLY WHY, offers no force where
+// the engine names none, and renders no outcome: nothing was written.
 test("a refused readmission renders its reason and its remedy, and no outcome", async () => {
   const refusal = golden.refusals["readmission_refused"]!;
   engine(refusal);
@@ -394,9 +393,33 @@ test("a refused readmission renders its reason and its remedy, and no outcome", 
   confirmAndPress("node-4", "Readmit");
   await waitFor(() => expect(screen.getByText(/may not be readmitted/)).toBeTruthy());
   expect(screen.getByText(String(refusal.body.hint))).toBeTruthy();
-  expect(screen.getByText(/Wait for it to catch up/)).toBeTruthy();
+  expect(screen.getByText(/Wait until it has caught up or taken a snapshot/)).toBeTruthy();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(screen.queryByText(/is readmitted/)).toBeNull();
+});
+
+// ONE OF A NODE A GENERATION BACK CAN BE FORCED, in a readmission's words and under the same id. Mutations: offer it for an eviction
+// alone; say the eviction's words; send it without the flag.
+test("a readmission refused over an earlier generation offers force", async () => {
+  const refusal = golden.refusals["readmission_refused"]!;
+  const sent = engine(
+    { ...refusal, body: { ...refusal.body, actions: ["wait", "force"] } },
+    { status: 200, body: answer("applied") },
+  );
+  render(<GateDialog node="node-4" evict={false} onHeld={() => {}} onClose={() => {}} />);
+  confirmAndPress("node-4", "Readmit");
+  const tick = await screen.findByRole("checkbox", { name: "Force the readmission" });
+  expect(screen.getByText(/Re-anchor the log on node-4 afterwards/)).toBeTruthy();
+  expect(screen.queryByText(/eviction/i)).toBeNull();
+  fireEvent.click(tick);
+  fireEvent.change(screen.getByLabelText("Type node-4 again to force it"), {
+    target: { value: "node-4" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Force readmission" }));
+  await waitFor(() => expect(sent.length).toBe(2));
+  expect(sent[0]!.query.get("force")).toBeNull();
+  expect(sent[1]!.query.get("force")).toBe("true");
+  expect(sent[1]!.query.get("op_id")).toBe(sent[0]!.query.get("op_id"));
 });
 
 // A READMISSION NOBODY COULD JUDGE renders the engine's sentence and its way

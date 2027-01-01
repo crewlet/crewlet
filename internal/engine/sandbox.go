@@ -4294,14 +4294,14 @@ func (e *Engine) prepareSeatSandbox(ctx context.Context, rt *sandboxRuntime,
 		return nil
 	}
 	// The subscription is attached BEFORE the recovery reads the seat's
-	// runs, so a completion published in the window between the two is held
-	// rather than dropped. A detached run outlives its node, so that window
-	// is not hypothetical. And INSIDE the recovery's gate, which the pass
-	// closes before it attaches: a delivery from here is refused its claim,
-	// and handed back, until the pass is done, so none is claimed and
-	// resumed while the pass reads the runs, which on a seat already held
-	// (an apply bringing the runtime up) this node's admission alone did not
-	// keep from happening (internal/sandbox's recoverygate.go).
+	// runs, so the pass hears a completion published while it works: it serves
+	// a run's box its calls again, and must not leave one open whose job is
+	// over (internal/sandbox's recoverygate.go). And INSIDE the recovery's
+	// gate, which the pass closes before it attaches: a delivery from here is
+	// refused its claim, and handed back, until the pass is done, so none is
+	// claimed and resumed while the pass reads the runs, which on a seat
+	// already held (an apply bringing the runtime up) this node's admission
+	// alone did not keep from happening.
 	handler := queue.Handler(func(ctx context.Context, ev *events.Event) queue.Result {
 		// A MEET'S START rides the control topic too, never held, and is the
 		// engine's to take: it starts a turn (meetstart.go).

@@ -155,6 +155,11 @@ type memoryStore struct {
 	// home's own is back ([Runner.homesOwn]).
 	Composes func(Paths) homeSettings
 
+	// LaidFirst is a harness whose launch asks it, in the box, what it brings before it writes the
+	// run's configuration over that: the seat's files are laid ahead of it, as they are for one that
+	// Composes ([Runner.Start]).
+	LaidFirst bool
+
 	// Never are globs over a path under the box's home that are never carried,
 	// though a scope holds them ([memoryStore.neverCarried]): a lock, a
 	// harness's own state, a place the harness loads code or configuration
@@ -225,9 +230,11 @@ type memoryStore struct {
 	SkillsByPlace bool
 
 	// Faults, where set, is each of files, those a run changed that a take would keep whole, by
-	// stored path, that the harness in box can't read and that costs a run more than itself. None
-	// is kept ([executorkeep.LeftInvalid]). An error leaves those it does not name unchecked.
-	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) ([]string, error)
+	// stored path, that costs a run in box more than itself, and why it is not kept: the harness
+	// can't read it or would not start with it ([executorkeep.LeftInvalid]), or it takes from a run
+	// what its launch gives it ([executorkeep.LeftOverrules]). An error leaves those it does not name
+	// unchecked.
+	Faults func(ctx context.Context, box sandbox.Sandbox, paths Paths, files []string) (map[string]executorkeep.LeftOutReason, error)
 
 	// Rivals, where set, is which of files, a text by its stored path, no run may have beside the rest, since each
 	// gives a thing the name of another and the harness starts with no two ([executorkeep.LeftSameName]). None is
@@ -336,6 +343,10 @@ type memoryStore struct {
 	// which a take flags as words read from outside the company that no
 	// fence names ([executorkeep.TurnProvenance.Web]). Every on row has some.
 	WebMarks []string
+
+	// WebSeen, where set, is a file of the run's that stands once any of its sessions called such a
+	// tool, for a harness whose stream leaves out a subagent's calls.
+	WebSeen func(Paths) string
 
 	// OffWhen names, for a memoryVendor row, the variables any one of which,
 	// set in the run's env (its entry's, with the seat's own layers over it),
@@ -977,9 +988,31 @@ var harnessMemory = map[string]memoryStore{
 			"MEMORY.md (a hand delete keeps its line) beside .md notes and a .muse-memory.lock; the " +
 			"snapshot's bounds; no background call; and its web tools' names (testdata/muse/1.4.25/" +
 			"tools.stream.jsonl's shape, req tools web_fetch and web_search)"},
-	OpenCodeName: {State: memoryNone,
+	OpenCodeName: {State: memoryOn, Name: "OpenCode", Root: func(p Paths) string { return p.Home },
+		Scopes:    openCodeScopes,
+		LaidFirst: true, // its launch asks it what rules and plugins it brings ([openCodeAsked])
+		SkillName: openCodeSkillName, Reserved: openCodeReserved, SkillsByPlace: true,
+		Faults: openCodeFaults,
+		Unswitched: "2.3.2 and 2.7.0 offer no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt), but behind " +
+			"2.7.0's flag `home_memory`, which nothing but a person's own document sets",
 		Background: backgroundNone,
-		Why:        "2.3.2 offers no memory tool (measured, testdata/opencode/2.3.2/plans/measured.txt)"},
+		Loader: "AGENTS.md of the global folder, or ~/.claude/CLAUDE.md where there is none, and of the directory a run " +
+			"starts in and of the home above it, or CLAUDE.md where one has none, whole at the start; each skill by its " +
+			"name, its body on demand; agents/*.md as the subagents it may start, build.md over the agent a run is; " +
+			"commands and themes by name; every plugin of plugins/, whose code runs in OpenCode's server from its start; " +
+			"and all of it but the instructions of each of the three folders alike (measured, 2.3.2 and 2.7.0)",
+		WebMarks: []string{`"tool":"websearch"`, `"tool":"webfetch"`, `"tool":"fetch"`},
+		WebSeen:  Paths.OpenCodeWebUsed, // a subagent's calls are in no line of the stream (measured, both)
+		Told: "What an OpenCode run writes in `~/.config/opencode` or `~/.opencode` is in the seat's later runs too: " +
+			"`AGENTS.md` (the first's), loaded whole into every run, `skills/<name>/SKILL.md` (`~/.agents/skills` and " +
+			"`~/.claude/skills` alike), `agents/*.md`, `commands/*.md` and `plugins/*.ts`. So are, where `~/workspace` is " +
+			"no checkout, its `AGENTS.md` and the same in its `.opencode`. Not an `opencode.json`, or a plugin or an " +
+			"agent file that would stop a run or take its own tools.",
+		Why: "the folders: every name OpenCode's program keeps there for itself is left out (read, each path joined to its " +
+			"configuration directories at v2.3.2 and v2.7.0, and what a home held after runs: " +
+			"testdata/opencode/2.7.0/folder), and a new home holding the rest gives the next run each (measured, both). " +
+			"Its skills: a directory with a SKILL.md, at most six deep, by the directory's name, one of a folder read " +
+			"later over an earlier one's. A plugin is loaded by where it lies, its packages not fetched"},
 	PiName: {State: memoryNone,
 		Background: backgroundNone,
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},

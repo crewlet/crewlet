@@ -13,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
 // A NODE REMOVED FOR GOOD, AND ONE HAD BACK, through whichever node takes the request ([engine.NodeRemovals]); `crewlet fleet
@@ -121,6 +123,15 @@ func answerRemoval(w http.ResponseWriter, r *http.Request, by iam.Actor, order t
 	writeJSON(w, status, said)
 }
 
+// brokerUnled is [jetstream.ErrNoMetaLeader] for a person, and brokerLedAgain what helps. NO BACKUP CAN BE TAKEN IN THAT STATE, which asks
+// the leader for the streams there are: it has to be one from before, and one server that is left holds more.
+const (
+	brokerUnled    = "none of the broker's servers that answered leads the others right now"
+	brokerLedAgain = "start those of the broker's servers that are down: one leads the others again once more than half of them run. Then ask " +
+		"again. If half of them or more are gone for good, the guide on running a fleet says how to go on with a " +
+		"single one of the others, or from a backup"
+)
+
 // RenderRemovalRefusal renders err, for which node was neither removed nor had back. EXPORTED so that the command's tests are served
 // what a node answers.
 func RenderRemovalRefusal(node string, err error) FleetRefusal {
@@ -148,9 +159,22 @@ func RenderRemovalRefusal(node string, err error) FleetRefusal {
 	case errors.Is(err, engine.ErrRemovalMoved):
 		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "how far the removal of "+node+" is changed each time "+
 			"it was to be kept, so nothing was done", "ask again in a moment")
+	case errors.Is(err, engine.ErrRemovalUnread):
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "couldn't read whether "+node+" was removed, so nothing was "+
+			"done: "+unreached(err), "ask again in a moment")
+	case errors.Is(err, engine.ErrRemovalUnjudged) && errors.Is(err, jetstream.ErrNoMetaLeader):
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeNoLeader, "couldn't tell whether the others can do without "+node+
+			", so nothing was done: "+brokerUnled, brokerLedAgain)
 	case errors.Is(err, engine.ErrRemovalUnjudged):
-		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "whether the others can do without "+node+
-			" couldn't be told, so nothing was done: "+unreached(err), "ask again in a moment")
+		hint := "ask again in a moment"
+		if errors.Is(err, engine.ErrStillVotes) {
+			// THE REMOVAL'S OWN RECORD IS IN THAT STORE, which may have no leader for want of a member that is gone: its vote can go without.
+			peer := raftpeer.IDOf(node)
+			hint += ". If it stays so and " + node + " is gone for good, take it out of the broker first: `crewlet fleet broker remove -peer " +
+				peer + " -confirm " + peer + " -force`"
+		}
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "couldn't tell whether the others can do without "+node+
+			", so nothing was done: "+unreached(err), hint)
 	}
 	return refusedFor(http.StatusInternalServerError, httpjson.CodeNodeOrderFailed, err.Error(), "look at this node's log")
 }

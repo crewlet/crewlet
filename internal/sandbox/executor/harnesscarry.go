@@ -3570,9 +3570,12 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 		take.Changes = append(take.Changes, change)
 	}
-	for _, p := range r.faulty(ctx, box, paths, row, take.Changes) {
-		take.Changes = slices.DeleteFunc(take.Changes, func(c executorkeep.FileChange) bool { return c.Path == p })
-		leave(p, executorkeep.LeftInvalid)
+	if room != nil || ended { // a job that still runs keeps none of them, and its harness is at work there
+		faults := r.faulty(ctx, box, paths, row, take.Changes)
+		take.Changes = slices.DeleteFunc(take.Changes, func(c executorkeep.FileChange) bool { return faults[c.Path] != "" })
+		for _, p := range slices.Sorted(maps.Keys(faults)) {
+			leave(p, faults[p])
+		}
 	}
 	if len(take.Changes) > 0 {
 		take.Changes = append(take.Changes, unchanged...)
@@ -3692,11 +3695,11 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	return take, nil
 }
 
-// faulty is each file of changes, a take's so far, that box's harness can't read
-// ([memoryStore.Faults]). ONE IT DID NOT ANSWER FOR IS KEPT: a word lost is worse than a word
-// that has to be put right.
+// faulty is each file of changes, a take's so far, that no run is to be given, with why
+// ([memoryStore.Faults]). ONE THE HARNESS DID NOT ANSWER FOR IS KEPT: a word lost is worse than a
+// word that has to be put right.
 func (r *Runner) faulty(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	changes []executorkeep.FileChange) []string {
+	changes []executorkeep.FileChange) map[string]executorkeep.LeftOutReason {
 	if row.Faults == nil || len(changes) == 0 {
 		return nil
 	}
@@ -3927,7 +3930,8 @@ func (row memoryStore) overlapping(rel, dir string, places map[string]string,
 }
 
 // readWeb reports whether the run called a web tool of its harness's own: whether its stream,
-// the file its harness's stdout goes to ([Output]), holds any of row's WebMarks.
+// the file its harness's stdout goes to ([Output]), holds any of row's WebMarks, or the file
+// that says so for every session stands ([memoryStore.WebSeen]).
 func (r *Runner) readWeb(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (bool, error) {
 	if len(row.WebMarks) == 0 {
 		return false, nil
@@ -3937,6 +3941,9 @@ func (r *Runner) readWeb(ctx context.Context, box sandbox.Sandbox, paths Paths, 
 	// failure is 2.
 	q, stream := shellword.Quote, shellword.Quote(r.harness.Output(paths).Stdout)
 	cmd := "[ -f " + stream + " ] || exit 1; [ -r " + stream + " ] || exit 0; grep -q -F"
+	if row.WebSeen != nil {
+		cmd = "[ ! -e " + q(row.WebSeen(paths)) + " ] || exit 0; " + cmd
+	}
 	for _, m := range row.WebMarks {
 		cmd += " -e " + q(m)
 	}

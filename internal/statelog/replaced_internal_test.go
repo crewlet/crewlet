@@ -71,6 +71,30 @@ func TestTwoCopiesWentApartWhereOneAloneWentThroughAReanchor(t *testing.T) {
 	}
 }
 
+// ROWS OF A DELETED LOG WENT THROUGH NO REANCHOR OF THIS ONE: a generation opened over them has an older number beside it that is
+// another log's, or a loser's here, and what that was opened over isn't theirs. Of this log's own rows each is followed down.
+//
+// Mutation: go on below a deleted log's rows.
+func TestRowsOfADeletedLogWentThroughNoneOfThisOnes(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	held := func(created time.Time, gen uint32) HeldRecord {
+		return HeldRecord{StreamCreatedAt: created, Generation: gen, Seq: 7, StoredAt: created.Add(time.Hour)}
+	}
+	first := ReanchoredRows{Opened: 1, Held: held(live, 0)}
+	for name, tc := range map[string]struct {
+		over HeldRecord
+		want []uint32
+	}{
+		"over this log's":    {over: held(live, 1), want: []uint32{2, 1}},
+		"over a deleted one": {over: held(live.Add(-time.Hour*48), 1), want: []uint32{2}},
+	} {
+		if went := wentThrough([]ReanchoredRows{{Opened: 2, From: 1, Held: tc.over}, first}, 2, live); !slices.Equal(went, tc.want) {
+			t.Errorf("%s: rows at generation 2 went through %d, want %d", name, went, tc.want)
+		}
+	}
+}
+
 // A NODE THAT HOLDS WHAT THE LOG LOST ISN'T PASSED, in whatever generation it stands: no reanchor goes past it while it
 // runs. One that is evicted, or whose row nobody read, isn't counted among those: the question names it.
 //
@@ -103,23 +127,31 @@ func TestWhoHoldsWhatTheLogLostIsNotPassed(t *testing.T) {
 // WHOEVER MAY HOLD IT IS NAMED WITH THE STEP THAT BRINGS IT BACK, by whether it runs and whether it's evicted: nobody is told to
 // start a node that runs, nor to go on with rows that the fleet evicted.
 //
-// Mutation: take an evicted node that runs for one that doesn't, or for one that isn't evicted.
+// Mutations: take an evicted node that runs for one that doesn't, or for one that isn't evicted; say of any that runs, or of one that
+// doesn't, that the log shows more than its row; don't say it.
 func TestAHolderIsNamedWithTheStepThatFitsIt(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	record := HeldRecord{StreamCreatedAt: live, Seq: 4, StoredAt: live.Add(4 * time.Second)}
-	const start, readmit = "start it FIRST", "readmit b"
+	const start, readmit, later = "start it FIRST", "readmit b", "it may hold more than its row in the positions register says. Re-run in a minute, before you give a " +
+		"flag: its row is newer then. If the answer is still this one, its row won't say more"
 	for name, tc := range map[string]struct {
-		evicted, runs bool
-		says, never   []string
+		evicted, runs, seen bool
+		says, never         []string
 	}{
-		"it runs":           {runs: true, never: []string{start, readmit}},
+		"it runs": {runs: true, never: []string{start, readmit, later}},
+		"it runs, and the log shows more than its row": {runs: true, seen: true, says: []string{`"b" runs`, later},
+			never: []string{start, readmit}},
+		"it doesn't run, and the log shows more than its row": {seen: true, says: []string{start}, never: []string{readmit, later}},
 		"it doesn't run":    {says: []string{start}, never: []string{readmit}},
 		"evicted, and runs": {evicted: true, runs: true, says: []string{"Evicted and running", readmit}, never: []string{start}},
 		"evicted, and doesn't run": {evicted: true, says: []string{"is evicted", start, readmit},
 			never: []string{"Evicted and running"}},
 	} {
 		row := RegisterRow{Node: "b", Held: HeldRecord{StreamCreatedAt: live, Generation: 1, Seq: 4}, Evicted: tc.evicted, Runs: tc.runs}
+		if tc.seen {
+			row.Seen = HeldRecord{StreamCreatedAt: live, Generation: 2, Seq: 5, StoredAt: live.Add(5 * time.Second)}
+		}
 		f := &Followed{Opener: Opener{Generation: 2, Seq: 5},
 			Held: []LostRecord{{Held: record, Records: 1, Holders: []LostHolder{{RegisterRow: row, Proven: true}}}}}
 		said := f.held(ReanchorInputs{Node: "a", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5,
