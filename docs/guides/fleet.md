@@ -231,9 +231,9 @@ naming more than four other members, and so does every start of such a member, a
 `config_advisory`. **Beyond five, grow by adding leaves, not members.**
 
 **A node can start while a stream has no leader, except for a few.** Beside a log
-without one it serves nothing of that log until it has one again, unless it has to
-ask that log's leader something (below the table). Of the other streams, these
-matter to a start once nobody leads them any more:
+without one it starts too, and serves nothing of that log until it has one again.
+Where it has to ask that log's leader something, the start ends (below the table).
+Of the other streams, these matter to a start once nobody leads them any more:
 
 | Without a leader | A node that starts |
 |---|---|
@@ -243,7 +243,9 @@ matter to a start once nobody leads them any more:
 | `crewlet_leases` | starts, and takes no seats |
 
 **A log without a leader ends a start that has to ask it what only a leader
-answers.** The error names the log. That is so where:
+answers.** The error names the log. That is so for any log where no member that
+keeps it runs, as where `stream.replicas` is 1 and that member is down. For every
+log but the usage one it is also so where:
 
 - the node needs a peer's snapshot for any of its logs, as after a trim passed it,
   and has rows of the log without a leader: it first asks whether that log lost
@@ -252,8 +254,6 @@ answers.** The error names the log. That is so where:
   generation of the log than any rows this node has
 - the trim's row for the log is [damaged](retention.md#an-unreadable-trim-floor)
 - this node's own checkpoint row for the log can't be read
-- no member that keeps the log runs, as where `stream.replicas` is 1 and that
-  member is down
 
 **A member of a fleet persists.** A member that names a cluster, lists peers or
 opens a leaf listener holds the fleet's streams for every node reaching it
