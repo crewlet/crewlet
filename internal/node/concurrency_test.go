@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 	qmem "github.com/crewlet/crewlet/internal/queue/memory"
+	seathost "github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
@@ -117,7 +118,9 @@ func gatedFleetWith(t *testing.T, ceiling int, wrap func(queue.EventQueue) queue
 			}
 			return out
 		},
-		LeaseTTL: fleetTTL, HeartbeatInterval: fleetTTL / 4, SweepInterval: fleetTTL / 8,
+		// THE SHIPPED LEASE: no case here waits for one to end, and with the suite's a
+		// renewal half a second late refuses a turn ([seathost.Host.MayStart]).
+		LeaseTTL: seathost.SeatLeaseTTL, SweepInterval: fleetTTL / 8,
 		MaxConcurrent: ceiling,
 		Turn:          turn,
 	}

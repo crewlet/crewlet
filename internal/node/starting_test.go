@@ -63,19 +63,17 @@ func sendTo(t *testing.T, q queue.EventQueue, handle, work string) {
 // agent sat idle beside its mail for up to 15 seconds. As many deliveries are left of
 // it as of mail sent to the seat once it runs.
 //
-// On the twin, which hands waiting mail over inside the attach, no renew comes at all.
+// THE LEASE IS THE SHIPPED ONE, not the suite's: a turn starts only within one heartbeat
+// of the last renewal ([seathost.Host.MayStart]), and the suite's is half a second. A
+// renewal that a busy machine holds up for longer defers mail too, the later as well.
 //
 // Mutation: attach without the hold, or never lift it.
 func TestTheMailThatWaitedForASeatIsWorkedOnItsFirstDelivery(t *testing.T) {
 	t.Parallel()
-	for _, sub := range substrates() {
+	for _, sub := range substratesLeasing(seathost.SeatLeaseTTL) {
 		t.Run(sub.name, func(t *testing.T) {
 			t.Parallel()
 			mk, backend := sub.build(t)
-			ttl, beat := fleetTTL, fleetTTL/4
-			if sub.name == "twin" {
-				ttl, beat = 4*time.Hour, time.Hour
-			}
 			company := func() []placement.Seat { return seats("ceo", "cto", "pm") }
 			sender := mk(t)
 			for _, s := range company() {
@@ -87,7 +85,7 @@ func TestTheMailThatWaitedForASeatIsWorkedOnItsFirstDelivery(t *testing.T) {
 			var turns firstTurns
 			n, err := node.New(node.Config{
 				Queue: mk(t), Coord: backend, NodeID: "node-a", Owner: "node-a:1", Seats: company,
-				LeaseTTL: ttl, HeartbeatInterval: beat, SweepInterval: fleetTTL / 8, Turn: turns.run,
+				LeaseTTL: seathost.SeatLeaseTTL, SweepInterval: fleetTTL / 8, Turn: turns.run,
 			})
 			if err != nil {
 				t.Fatalf("node.New: %v", err)

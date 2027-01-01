@@ -59,7 +59,11 @@ type substrate struct {
 	build func(t *testing.T) (mkQueue func(t *testing.T) queue.EventQueue, backend coord.Backend)
 }
 
-func substrates() []substrate {
+func substrates() []substrate { return substratesLeasing(fleetTTL) }
+
+// substratesLeasing is the substrates for a case whose leases last ttl: a store forgets
+// a lease that long after its last renewal, whatever the node that holds it asked for.
+func substratesLeasing(ttl time.Duration) []substrate {
 	return []substrate{
 		{
 			name: "twin",
@@ -101,7 +105,7 @@ func substrates() []substrate {
 				// provisions a single node (clusteredStream is false there).
 				// The cluster substrate below is the one that says Clustered.
 				backend, err := coordkv.Open(t.Context(), admin.JetStream(), admin.JetStream(),
-					coordkv.Config{TTL: fleetTTL, Reach: coordkv.InProcess})
+					coordkv.Config{TTL: ttl, Reach: coordkv.InProcess})
 				if err != nil {
 					t.Fatalf("coord kv: %v", err)
 				}
@@ -140,7 +144,7 @@ func substrates() []substrate {
 				// without it the buckets are provisioned on the SOLO budget
 				// against a three-member metadata group.
 				backend, err := coordkv.Open(t.Context(), admin.JetStream(), admin.JetStream(), coordkv.Config{
-					TTL: fleetTTL, Replicas: len(c.Servers), Clustered: true, Reach: coordkv.InProcess,
+					TTL: ttl, Replicas: len(c.Servers), Clustered: true, Reach: coordkv.InProcess,
 				})
 				if err != nil {
 					t.Fatalf("coord kv: %v", err)
