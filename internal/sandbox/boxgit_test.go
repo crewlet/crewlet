@@ -99,8 +99,8 @@ func TestABoxsGitletCredentialRidesGitConfigParameters(t *testing.T) {
 		t.Errorf("a count entry still names the helper: %q", helpers)
 	}
 	if _, err := (BoxGit{Base: "https://git.example.com/box=git", User: "run", Token: "t"}).Env(nil); err == nil ||
-		!strings.Contains(err.Error(), BoxGitURLVar) {
-		t.Errorf("a base holding '=' answered %v, want it refused naming %s", err, BoxGitURLVar)
+		!strings.Contains(err.Error(), "https://git.example.com/box=git") {
+		t.Errorf("a base holding '=' answered %v, want it refused, naming it", err)
 	}
 }
 

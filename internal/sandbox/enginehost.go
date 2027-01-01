@@ -9,10 +9,10 @@ import (
 )
 
 // How a box dials a service on the engine host. The engine hands a box
-// addresses in the ENGINE HOST'S network, one value per node: the tool bridge
-// (CREWLET_MCP_BRIDGE_URL), the telemetry receiver
-// (CREWLET_SANDBOX_OTEL_RECEIVER_URL), every HTTP MCP server a seat scopes in,
-// Gitlet's base ([BoxGitURLVar]) and a check's reads (CREWLET_CHECK_API). A
+// addresses in the ENGINE HOST'S network, one value per node: the tool
+// bridge's, the telemetry receiver's (CREWLET_SANDBOX_OTEL_RECEIVER_URL), every
+// HTTP MCP server's a seat scopes in, Gitlet's ([BoxGit.Base]) and the one a
+// check reads its commit at (CREWLET_CHECK_API). A
 // container's 127.0.0.1 is itself, while a `direct` box shares the host's
 // network, where the runtime's host alias does not resolve, so no one value
 // serves both: only where it crosses into a box whose network is not the

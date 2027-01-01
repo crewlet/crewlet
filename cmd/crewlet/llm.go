@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -150,7 +151,12 @@ func runLLM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 			value, _ := environ.Lookup(name)
 			return value
 		})
-		return doctorLLM(ctx, doctorEntries(company, keys, resolver, boxURLs.Bridge),
+		// AND THE FLEET'S OWN ADDRESS, where this node has a settings file.
+		fleet := ""
+		if companySecrets.boot != nil {
+			fleet = engine.FleetBoxURL(companySecrets.boot.API)
+		}
+		return doctorLLM(ctx, doctorEntries(company, keys, resolver, boxURLs.Bridge, fleet),
 			!*noSmoke, boxURLs, stdout)
 	}
 	providers, err := harnessProviders(company, keys, resolver)
@@ -443,9 +449,10 @@ type doctorEntry struct {
 // than instead of it.
 //
 // bridge is the tool bridge's URL as the engine reads it, which an entry an
-// executor launches on reports on.
+// executor launches on reports on, and fleet the fleet's own address
+// ([engine.FleetBoxURL]), which stands in where bridge names none.
 func doctorEntries(company *config.Company, keys []string, resolver *config.Resolver,
-	bridge engine.BoxURL) []doctorEntry {
+	bridge engine.BoxURL, fleet string) []doctorEntry {
 	out := make([]doctorEntry, 0, len(keys))
 	for _, key := range keys {
 		entry := doctorEntry{key: key}
@@ -480,7 +487,8 @@ func doctorEntries(company *config.Company, keys []string, resolver *config.Reso
 				// printed as a working bridge.
 				ExecutorHarnesses: executor.Names(),
 				Cell:              string(company.EntryCell(key)),
-				BridgeURL:         bridge.URL,
+				BridgeURL:         cmp.Or(bridge.URL, fleet),
+				BridgeOwn:         bridge.URL == "" && fleet != "",
 			}
 			if bridge.Refused != nil {
 				opts.BridgeRefused = bridge.Refused.Error()

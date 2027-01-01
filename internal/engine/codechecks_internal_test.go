@@ -21,7 +21,7 @@ import (
 // answer (host.PatternBoxGitletTree, Blob and Diff, routed here by a mux of
 // those patterns), on the listener the box clones from under
 // auth.BoxGitPrefix, whatever path that listener sits at behind a balancer. A
-// base that does not end in the box git route gives none, which checkrun.New
+// base that does not end in the box git route gives none, which ReadBoxURLs
 // refuses.
 func TestACheckBoxReadsItsCommitWhereTheAPIServesIt(t *testing.T) {
 	t.Parallel()

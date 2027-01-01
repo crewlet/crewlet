@@ -49,10 +49,9 @@ type API struct {
 	//
 	// On a node that runs seats, its direct boxes dial the tool bridge and
 	// telemetry receiver here, on loopback alone; a box off that loopback (a
-	// container box) dials CREWLET_MCP_BRIDGE_URL instead
-	// (internal/api/mcpbridge). A port does not
-	// make a node SERVE the API; the port and the ingress role together do
-	// ([Bootstrap.ServesAPI]).
+	// container box) dials the fleet's address (internal/api/mcpbridge). A port
+	// does not make a node SERVE the API; the port and the ingress role together
+	// do ([Bootstrap.ServesAPI]).
 	Port int `yaml:"port,omitempty" json:"port,omitempty" js:"min=0;max=65535" desc:"Bind port of this node's HTTP listener: the whole API with the ingress role (less the routes api.public moves to its own listener); without it, /health and /ready, and on a node with the seats role the tool bridge and telemetry receiver its own direct boxes dial, to this host's loopback alone. 0 binds nothing."`
 
 	// ExternalURL is where a BROWSER reaches this deployment and, while no
@@ -118,9 +117,9 @@ func (a API) ExternalBase() string {
 }
 
 // WebhookBase is where a VENDOR reaches this deployment: the base every
-// webhook, app manifest and app redirect URL is built on. A box's per-run
-// sandbox endpoints are not: they come from CREWLET_MCP_BRIDGE_URL and
-// CREWLET_SANDBOX_OTEL_RECEIVER_URL.
+// webhook, app manifest and app redirect URL is built on. A box reaches its
+// run's endpoints there too, where no variable of its node names another
+// address for them (the engine's FleetBoxURL).
 //
 // It is the public listener's address when api.public is set
 // ([APIPublic.ExternalURL]), else [API.ExternalBase], with no fallback: those
@@ -176,8 +175,8 @@ type APIPublic struct {
 	// ExternalURL is where a VENDOR and a sandbox box reach this listener:
 	// the base of every webhook, app manifest and app redirect once the
 	// listener is set ([API.WebhookBase]), and the address a box off its
-	// node's loopback dials (its CREWLET_MCP_BRIDGE_URL and
-	// CREWLET_SANDBOX_OTEL_RECEIVER_URL, its per-run endpoints' base).
+	// node's loopback dials, where no variable of its node names another
+	// (CREWLET_MCP_BRIDGE_URL, CREWLET_BOX_GIT_URL).
 	// REQUIRED once the listener is set on an ingress node, because that
 	// node is the one building those addresses and handing them to vendors.
 	//
