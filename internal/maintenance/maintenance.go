@@ -105,7 +105,7 @@ var log = logging.Get("maintenance")
 const Interval = 15 * time.Minute
 
 // DutyFunc claims the single-owner sweep duty for one tick. Nil means "no
-// fleet", which is the single-node case: there is nobody to be a singleton
+// fleet", as in an engine that a case builds: there is nobody to be a singleton
 // among.
 type DutyFunc func(ctx context.Context) (bool, error)
 

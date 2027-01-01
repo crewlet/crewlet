@@ -26,16 +26,9 @@ labelled partial rather than silently short. See [Search](search.md).
 
 ## What a fleet needs
 
-**Shared coordination.** Seat leases live in the `coordination` slot.
-`coordination.type: local` holds them in this process, so every node would
-believe it owns the whole company. It covers *only* the leases: the fleet's
-shared records (token counter, completion ledger, delivery dedupe,
-meets, scheduled-fire claims, executors' records) are on the
-KV whatever this says, because each must outlive the process. A fleet needs
-`coordination.type: embedded-kv`; Tier A refuses `local` beside a clustered or
-external stream by name.
-
-Nothing else to deploy: the KV lives on the **stream's own NATS broker**, on
+**No coordination service.** The seat leases and the fleet's shared records
+(token counter, completion ledger, delivery dedupe, meets, scheduled-fire
+claims, executors' records) are in a KV on the **stream's own NATS broker**, on
 every topology, over the queue's own connection on an external cluster and over
 a second connection to the same server on an embedded one; the node's holds
 ride a lease connection of their own on both. Every one of them is watched: the
@@ -174,7 +167,7 @@ answers on, the same on every node: it names the cookie and is the only
 `Origin` a write or live-socket handshake carrying that cookie is accepted
 from.
 
-**One node or three, never two.** Two embedded-KV members have no quorum
+**One node or three, never two.** Two embedded members have no quorum
 without each other, so the fleet stops serving when either restarts, and a
 rolling upgrade restarts them one at a time. Tier A refuses a two-member config
 by name, counting the **stream's** members: the KV lives on the stream's
@@ -304,9 +297,9 @@ Never run both: they are the same company twice.
 **Onto an external NATS server** instead, once the backup is made:
 
 1. Set up [the server or cluster](deployment.md#an-external-nats-server).
-2. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out,
-   set `coordination.type: embedded-kv`, and give the node a new `store.path`. For a
-   cluster, set `stream.replicas: 3` too: each stream has its copies from the start.
+2. In the node's Tier A, point `stream` at the server, take `stream.store_dir` out and
+   give the node a new `store.path`. For a cluster, set `stream.replicas: 3` too: each
+   stream has its copies from the start.
 3. [Restore the backup](backup.md#restoring) on that node and start it.
 4. Start the other nodes, each with an id of its own, an empty database and the
    same `secrets.keys` and `stream.replicas`. They take the company from the first.
@@ -529,9 +522,8 @@ live node holds it.
 
 The members that stateless nodes join open a leaf listener
 (`stream.leaf.port`) and must persist (`stream.store_dir`), as every member of a
-fleet must. Every node of such a fleet runs `coordination.type:
-embedded-kv`: the leases a stateless node holds are the fleet's, reached over
-the same link.
+fleet must. The leases a stateless node holds are the fleet's, reached over the
+same link.
 
 ### How `workers` is enforced
 

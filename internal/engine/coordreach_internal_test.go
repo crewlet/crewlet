@@ -32,10 +32,9 @@ func TestEveryCoordinationStoreIsOpenedKnowingWhetherItsConnectionCrossesALink(t
 	} {
 		stores := coordinationStoresOf(c.b)
 		for store, got := range map[string]kv.Reach{
-			"fleet store":    stores.fleet.Reach,
-			"epochs counter": stores.epochs.Reach,
-			"lease store":    stores.leases.Reach,
-			"one reading":    coordinationReach(c.b),
+			"fleet store": stores.fleet.Reach,
+			"lease store": stores.leases.Reach,
+			"one reading": coordinationReach(c.b),
 		} {
 			if got != c.want {
 				t.Errorf("%s's %s is opened as reaching its buckets %q, want %q",

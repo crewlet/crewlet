@@ -228,8 +228,7 @@ or goes on as before.
 | `stream.type`, `stream.url` | [An external NATS server](deployment.md#an-external-nats-server), and [From one node to several](fleet.md#from-one-node-to-several) for a company on the embedded one |
 | `stream.cluster` | [Every node embeds a member of one cluster](deployment.md#every-node-embeds-a-member-of-one-cluster). A node that ran alone [refuses to start with it](fleet.md#from-one-node-to-several) |
 | `stream.leaf` | [The broker: members and leaves](fleet.md#the-broker-members-and-leaves) |
-| `coordination.type` | [What a fleet needs](fleet.md#what-a-fleet-needs) |
-| `coordination.lease_ttl_seconds`, except on a node with `coordination.type: local` | [The lease TTL](../concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only) |
+| `coordination.lease_ttl_seconds`, except on a node whose broker is its own | [The lease TTL](../concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only) |
 | `secrets.keys`, `secrets.active_key_id` | [Changing the key in the file](../concepts/secret-store.md#changing-the-key-in-the-file) |
 | `secrets.vault` | [Keeping the keyring in Vault](../concepts/secret-store.md#keeping-the-keyring-in-vault) |
 

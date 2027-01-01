@@ -196,11 +196,10 @@ func TestNoBootstrapIsRefusedByNew(t *testing.T) {
 // — not only by the loader, which is the one caller that validates and the one
 // path a bootstrap built in code, or edited after loading, never takes.
 //
-// A clustered stream on local coordination has every member claim every seat
-// and duty for itself; two embedded members have no coordination quorum
-// without each other. Each refusal names the field an operator changes and
-// leaves no store file: opening first would migrate a database for a config
-// that was always going to be refused.
+// Two embedded members have no coordination quorum without each other, and one
+// has nobody to keep a second copy. Each refusal names the field an operator
+// changes and leaves no store file: opening first would migrate a database for a
+// config that was always going to be refused.
 func TestAnInvalidBootstrapIsRefusedBeforeAnythingIsOpened(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -209,21 +208,19 @@ func TestAnInvalidBootstrapIsRefusedBeforeAnythingIsOpened(t *testing.T) {
 		field  string
 	}{
 		{
-			name: "a clustered stream on local coordination",
+			name: "more copies than members",
 			mutate: func(b *config.Bootstrap) {
-				b.Stream.Cluster.Name = "acme"
-				b.Coordination.Type = config.CoordinationLocal
+				b.Stream.Replicas = 3
 			},
-			field: "coordination.type",
+			field: "stream.replicas",
 		},
 		{
-			name: "two embedded members on the embedded KV",
+			name: "two embedded members",
 			mutate: func(b *config.Bootstrap) {
 				b.Stream.Cluster.Name = "acme"
 				b.Stream.Cluster.Port = 6222
 				b.Stream.Cluster.Peers = []string{"nats://10.0.0.2:6222"}
 				b.Stream.Replicas = 2
-				b.Coordination.Type = config.CoordinationEmbeddedKV
 			},
 			field: "stream.cluster.peers",
 		},
@@ -558,7 +555,7 @@ func TestStartAndStopAreSurvivable(t *testing.T) {
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	// With local coordination and no peers the host claims every seat.
+	// With no peers the host claims every seat.
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if len(e.Node().Host().Held()) == 2 {
