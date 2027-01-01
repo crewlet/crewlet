@@ -296,6 +296,13 @@ func TestACopyFilledBesideOneInDoubtHasToMeet(t *testing.T) {
 			if got := r.surely("S", idOf(last)); got != want || asked == want {
 				t.Errorf("%s, restarted %q: %s's copy is called whole: %t, and closer looks are asked for: %t; want %t and %t", name, restart, last, got, asked, want, !want)
 			}
+			asked = false
+			for range 12 { // That the two others meet again is no word on this one.
+				look("c", 3, "ac", "c", last)
+			}
+			if got := r.surely("S", idOf(last)); got != want || asked == want {
+				t.Errorf("%s, restarted %q: this copy and c's met, and %s's is called whole: %t, and closer looks are asked for: %t; want %t and %t", name, restart, last, got, asked, want, !want)
+			}
 			for range 12 {
 				look("c", 3, "ac"+last, "c", last)
 			}
