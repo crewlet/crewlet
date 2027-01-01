@@ -512,6 +512,16 @@ func emailAt(t *testing.T, base string) (email func(args ...string) string,
 	}
 }
 
+// THE COMMAND WAITS PAST THE NODE'S OWN END OF A QUESTION ABOUT EMAIL: a node ends one after
+// [queries.EmailAnsweredWithin] and says what it waited for, and a command that gave up first would say no more than
+// that the node is busy.
+func TestTheCommandWaitsPastANodesEndOfAQuestionAboutEmail(t *testing.T) {
+	t.Parallel()
+	if nodeRequestTimeout <= queries.EmailAnsweredWithin {
+		t.Errorf("the command waits %s, and a node may look for the answer for %s", nodeRequestTimeout, queries.EmailAnsweredWithin)
+	}
+}
+
 // THE STOP OF EMAIL ON A REAL NODE, as `crewlet run` wires it, each command against the node
 // itself: a stop made through its API is one the node hears by its own watch and holds
 // email back for, until it is lifted. The node says on its record that it can take on the work an

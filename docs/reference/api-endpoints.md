@@ -10324,6 +10324,8 @@ POST   /email/erase?dry_run=true   {"address": "tom@customer.example"}
 POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 ```
 
+**A node gives up after eight seconds** on `GET /email/status`, a list of emails and one email, so that whoever waits ten for an answer hears why there is none: `503 unavailable`, whose `detail` names what it waited for, with a `Retry-After`. Downloading the original has as long as the file needs.
+
 **`GET /email/status`** answers `{enabled, on, leaves, off, stop, domain, entries, systems, way_in, budgets, no_server, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
 
 ```json
