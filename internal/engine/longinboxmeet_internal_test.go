@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -63,29 +65,120 @@ func TestARunParkedInAMeetHearsItPastALongInbox(t *testing.T) {
 	}
 }
 
-// pagedReads is a queue that hides letters from its reads, and counts those read from a place on.
-type pagedReads struct {
-	queue.EventQueue
-	mu     sync.Mutex
-	hidden map[uuid.UUID]bool
-	read   int
+// A LETTER THAT DOESN'T DECODE HIDES NOTHING BEHIND IT EITHER: the inbox drops such a one as it
+// fetches it, and with the list full it fetches none until the run is over, which waits for a
+// message behind that letter. Once the list has room the letter is gone.
+//
+// Mutations, each red: fail the read as a whole, of the oldest letters or of those past them; go by
+// the letters that decoded for whether there is more.
+func TestARunParkedInAMeetHearsItPastALetterThatDoesNotDecode(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ ahead, behind int }{
+		"among the oldest":                     {ahead: 2, behind: 2},
+		"among the oldest, the message beyond": {ahead: 2, behind: lettersAhead},
+		"past the oldest":                      {ahead: lettersAhead, behind: 2},
+		"past the oldest, the message beyond":  {ahead: lettersAhead, behind: lettersAhead},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			broker := unreadQueues["jetstream"](t)
+			r, _ := inboxMeetRigOf(t, newRouterRigOn(t, broker, "lead", "chat:C1"), 2)
+			m := r.meetOf(t, "run-1")
+			var aside atomic.Int64
+			ran := subscribeBeside(t, r, countsAside(&aside))
+			for i := range queue.MaxAside + 1 {
+				r.postFor(t, "lead", bob, "chat:C1", "and this", uint64(100+i))
+			}
+			waitFor(t, "the list to be full", func() bool { return aside.Load() > queue.MaxAside })
+			r.parksIn(t, "run-1", m)
+			for i := range tc.ahead + tc.behind {
+				if i == tc.ahead {
+					if _, err := broker.(*jetstream.Queue).JetStream().Publish(t.Context(), r.subject, []byte("no event")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
+			}
+			r.says(t, m, 2, "lead", "The API is ready.", "")
+			waitFor(t, "the meet's message to carry the run on", func() bool { return r.carried(t, "run-1") })
+			var undecoded *queue.UndecodedError
+			if _, err := r.q.Backlog(t.Context(), r.subject, r.group, 2*lettersAhead+8); !errors.As(err, &undecoded) {
+				t.Errorf("the inbox reads with %v, want the letter that doesn't decode still on it", err)
+			}
+			r.runEnds(t, "run-1")
+			waitFor(t, "what waited on the run to run", func() bool { return len(ran()) > 0 })
+			waitFor(t, "the letter that doesn't decode to be gone", func() bool {
+				_, err := r.q.Backlog(t.Context(), r.subject, r.group, 2*lettersAhead+8)
+				return err == nil
+			})
+		})
+	}
 }
 
-func (q *pagedReads) seen(evs []*events.Event) []*events.Event {
+// A LETTER THAT DOESN'T DECODE IS LOGGED ONCE by a router, however often it reads the inbox, and
+// the next of its mailbox is too.
+//
+// Not parallel: it reads the process's log.
+//
+// Mutation: log each at every read.
+func TestALetterThatDoesNotDecodeIsLoggedOnce(t *testing.T) {
+	logs, memo := captureLogs(t), newRouteMemo()
+	read := func(places ...uint64) error {
+		err := &queue.UndecodedError{}
+		for _, at := range places {
+			err.Letters = append(err.Letters, queue.UndecodedLetter{Subject: "inbox", Place: at, Err: errSilent})
+		}
+		return err
+	}
+	for _, err := range []error{read(7), read(7), read(7, 9), read(7, 9)} {
+		if _, ok := memo.undecoded(t.Context(), "swe", err); !ok {
+			t.Errorf("a read beside %v counts as none", err)
+		}
+	}
+	var at []any
+	for _, line := range logs.records(t) {
+		if line["msg"] == "seat_mail_undecoded" {
+			at = append(at, line["sequence"])
+		}
+	}
+	if !slices.Equal(at, []any{7.0, 9.0}) {
+		t.Errorf("logged at %v, want 7 and 9, once each", at)
+	}
+}
+
+// pagedReads is a queue that hides letters from its reads, or reads them as garbled, and counts
+// those read from a place on.
+type pagedReads struct {
+	queue.EventQueue
+	mu              sync.Mutex
+	hidden, garbled map[uuid.UUID]bool
+	read            int
+}
+
+func (q *pagedReads) seen(evs []*events.Event, err error) ([]*events.Event, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return slices.DeleteFunc(evs, func(ev *events.Event) bool { return q.hidden[ev.ID] })
+	var undecoded queue.UndecodedError
+	evs = slices.DeleteFunc(evs, func(ev *events.Event) bool {
+		if q.garbled[ev.ID] {
+			undecoded.Letters = append(undecoded.Letters, queue.UndecodedLetter{Subject: "inbox", Place: 1, Err: errSilent})
+		}
+		return q.hidden[ev.ID] || q.garbled[ev.ID]
+	})
+	if err == nil && len(undecoded.Letters) > 0 {
+		err = &undecoded
+	}
+	return evs, err
 }
 
 func (q *pagedReads) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
-	evs, err := q.EventQueue.Backlog(ctx, topic, group, limit)
-	return q.seen(evs), err
+	return q.seen(q.EventQueue.Backlog(ctx, topic, group, limit))
 }
 
 func (q *pagedReads) BacklogFrom(ctx context.Context, topic, group string, from queue.MailPlace, limit int) (
 	[]*events.Event, queue.MailPlace, error) {
 	evs, next, err := q.EventQueue.BacklogFrom(ctx, topic, group, from, limit)
-	evs = q.seen(evs)
+	evs, err = q.seen(evs, err)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.read += len(evs)
@@ -106,7 +199,8 @@ const lettersAhead = routeReadLimit + 6
 func newLongInboxRig(t *testing.T, r *routerRig, limit, letters int) *longInboxRig {
 	t.Helper()
 	l := &longInboxRig{routerRig: r, route: newSeatRoute(), now: time.Now(),
-		mail: &pagedReads{EventQueue: r.q, hidden: map[uuid.UUID]bool{}}}
+		mail: &pagedReads{EventQueue: r.q, hidden: map[uuid.UUID]bool{},
+			garbled: map[uuid.UUID]bool{}}}
 	inboxMeetRigOf(t, r, limit)
 	r.e.clock = func() time.Time { return l.now }
 	r.e.stopRouters()
@@ -286,6 +380,46 @@ func TestALetterNotDecidedHidesNothingBehindIt(t *testing.T) {
 	}
 }
 
+// A LETTER THAT DOESN'T DECODE IS NOT TRIED AGAIN: there is nothing in it to decide, so the pass
+// over it has answered, and the next one reads none of its page. Beside one that couldn't be
+// decided, that one's page is read again all the same.
+//
+// Mutations, each red: count it as undecided, among the oldest or on the page read on; take its
+// page for decided whatever else is on it.
+func TestALetterThatDoesNotDecodeIsNotTriedAgain(t *testing.T) {
+	t.Parallel()
+	for name, undecided := range map[string]bool{"alone": false, "beside one not decided": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLongInboxRig(t, newRouterRig(t), 2, 0)
+			meets := &unreadMeet{Meets: coordmem.NewFleet()}
+			l.e.meets = meet.NewStore(meets)
+			m := l.meetOf(t, "run-1")
+			l.parksIn(t, "run-1", m)
+			const all = 2*routeReadLimit + 8
+			for i := range all {
+				if undecided && i == 5 {
+					l.says(t, m, 2, "lead", "The API is ready.", "")
+					continue
+				}
+				ev := l.postFor(t, "lead", bob, "chat:C7", "something else", uint64(3000+i))
+				l.mail.garbled[ev.ID] = i == 3
+			}
+			again := 0
+			if undecided {
+				meets.silent.Store(&m.ID)
+				again = all - 1
+			}
+			if read, failed := l.pass(t); read != all-1 || failed != undecided {
+				t.Errorf("the pass read %d letters, failed %t; want the %d that decode, failed %t", read, failed, all-1, undecided)
+			}
+			if read, failed := l.pass(t); read != again || failed != undecided {
+				t.Errorf("the next pass read %d letters, failed %t; want %d, failed %t", read, failed, again, undecided)
+			}
+		})
+	}
+}
+
 // unmarkedRuns is a store that carries no run on while it is down, and counts what it refused.
 type unmarkedRuns struct {
 	sandbox.PendingStore
@@ -327,6 +461,64 @@ func TestALetterUndecidedBeforeALongInboxIsTriedAgainSoon(t *testing.T) {
 		synctest.Wait()
 		if !r.carried(t, "run-1") {
 			t.Error("the meet's message was not tried again by the first retry")
+		}
+	})
+}
+
+// cutPass is a store that carries no run on while it is down. Once cut, it refuses one such write
+// more and, after it, one listing of the seat's runs.
+type cutPass struct {
+	sandbox.PendingStore
+	down, cut, unlisted atomic.Bool
+}
+
+func (s *cutPass) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
+	if !s.down.Load() {
+		return s.PendingStore.HearInMeet(ctx, turn, h)
+	}
+	if s.cut.Load() {
+		s.down.Store(false)
+		s.unlisted.Store(true)
+	}
+	return "", errSilent
+}
+
+func (s *cutPass) ListActiveForSeat(ctx context.Context, seat string) ([]sandbox.PendingRun, error) {
+	if s.unlisted.Swap(false) {
+		return nil, errSilent
+	}
+	return s.PendingStore.ListActiveForSeat(ctx, seat)
+}
+
+// A PASS CUT SHORT AFTER A LETTER IT COULDN'T DECIDE HAS NOT ANSWERED IT: the next read goes on
+// behind that letter and finds nothing amiss there, and the letter is tried again soon all the same.
+//
+// Mutation: go by the last page read alone, and it waits for the backstop.
+func TestALetterUndecidedInAPassCutShortIsTriedAgainSoon(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRouterRig(t)
+		store := &cutPass{PendingStore: r.runs.store}
+		r.runs.store = store // Before the seat's router reads it.
+		inboxMeetRigOf(t, r, 2)
+		m := r.meetOf(t, "run-1")
+		r.parksIn(t, "run-1", m)
+		store.down.Store(true)
+		for i := range 2 * lettersAhead { // A page and more on either side of the meet's message.
+			if i == lettersAhead {
+				r.says(t, m, 2, "lead", "The API is ready.", "")
+			}
+			r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
+		}
+		synctest.Wait()
+		store.cut.Store(true)
+		time.Sleep(routeBackstop / 2) // Three retries, and no backstop.
+		synctest.Wait()
+		if store.down.Load() || store.unlisted.Load() {
+			t.Fatal("no pass was cut short after the meet's message")
+		}
+		if !r.carried(t, "run-1") {
+			t.Error("the meet's message was not tried again before the backstop")
 		}
 	})
 }

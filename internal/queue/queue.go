@@ -608,6 +608,26 @@ var ErrAttachmentGone = errors.New("queue: the attachment the hold was taken for
 // place is before all of it; any other is the backend's word, for that subscription alone.
 type MailPlace struct{ Lane, Own uint64 }
 
+// UndecodedError is the letters a read of a subscription's mail ([EventQueue.Backlog]) came to
+// that hold no event this build can read, beside the events it answers: "can't be read" and "isn't
+// there" are two facts. Each stays in its mailbox until its subscription takes it.
+type UndecodedError struct{ Letters []UndecodedLetter }
+
+// UndecodedLetter is one of them: the mailbox's subject, its place there, and why.
+type UndecodedLetter struct {
+	Subject string
+	Place   uint64
+	Err     error
+}
+
+func (e *UndecodedError) Error() string {
+	said := make([]string, 0, len(e.Letters))
+	for _, l := range e.Letters {
+		said = append(said, fmt.Sprintf("read the mail on %s at %d: %v", l.Subject, l.Place, l.Err))
+	}
+	return strings.Join(said, "; ")
+}
+
 // CheckBacklogLimit refuses an [EventQueue.Backlog] limit below one: a read of
 // nothing is a caller's bug, never an empty mailbox.
 func CheckBacklogLimit(limit int) error {
@@ -1197,14 +1217,15 @@ type EventQueue interface {
 	// mail THIS client holds aside ([OutcomeAside]) is never in it, decided
 	// already. READ-YOUR-OWN-WRITE: a publish that has returned is in it.
 	// What a seat's router reads a held inbox by (internal/engine); a
-	// subscription that does not exist holds nothing.
+	// subscription that does not exist holds nothing. Letters that don't decode
+	// are an [UndecodedError] BESIDE the events, each counting towards limit.
 	Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error)
 
 	// BacklogFrom is Backlog read on from a place, in the order the mail arrived, and the place
 	// behind what it answers: from the zero place on, read after read, each letter that waits is
 	// answered once, one published since the last read included. So a caller that has decided what
 	// it read reads no more than what it hasn't, however much waits before that. Fewer than limit
-	// is all there is for now.
+	// is all there is for now. The place is behind the letters of an [UndecodedError] too.
 	BacklogFrom(ctx context.Context, topic, group string, from MailPlace, limit int) ([]*events.Event, MailPlace, error)
 
 	// SubscribeStream creates an ephemeral per-caller broadcast

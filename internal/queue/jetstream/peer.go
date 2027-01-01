@@ -75,17 +75,23 @@ func (q *Queue) backlogFrom(ctx context.Context, topic, group string, from queue
 		return nil, from, err
 	}
 	var out []*events.Event
+	var undecoded []queue.UndecodedLetter
 	next := from
 	read := func(mailbox string, place *uint64, inHand int) error {
-		if len(out) >= limit {
+		room := limit - len(out) - len(undecoded)
+		if room <= 0 {
 			return nil
 		}
-		held, err := q.backlogOf(ctx, stream, mailbox, consumerName(mailbox, group), *place, limit-len(out), aside, inHand)
+		held, err := q.backlogOf(ctx, stream, mailbox, consumerName(mailbox, group), *place, room, aside, inHand)
 		if err != nil {
 			return q.brokerFailed(ctx, err)
 		}
 		for _, l := range held {
-			out, *place = append(out, l.ev), l.seq
+			if *place = l.seq; l.undecoded != nil {
+				undecoded = append(undecoded, queue.UndecodedLetter{Subject: mailbox, Place: l.seq, Err: l.undecoded})
+				continue
+			}
+			out = append(out, l.ev)
 		}
 		return nil
 	}
@@ -96,6 +102,9 @@ func (q *Queue) backlogFrom(ctx context.Context, topic, group string, from queue
 	}
 	if err := read(topic, &next.Own, aside.background); err != nil {
 		return nil, from, err
+	}
+	if len(undecoded) > 0 {
+		return out, next, &queue.UndecodedError{Letters: undecoded}
 	}
 	return out, next, nil
 }
@@ -180,10 +189,11 @@ func (q *Queue) runningOn(key attachKey) (priority, background int) {
 	return priority, background
 }
 
-// letter is an event as its mailbox's stream holds it, at seq.
+// letter is an event as its mailbox's stream holds it, at seq, or why what it holds there is none.
 type letter struct {
-	ev  *events.Event
-	seq uint64
+	ev        *events.Event
+	seq       uint64
+	undecoded error
 }
 
 // backlogOf is [Queue.Backlog] for one durable consumer reading one subject,
@@ -229,6 +239,9 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, after
 		return nil, err
 	}
 	mail = slices.DeleteFunc(mail, func(l letter) bool {
+		if l.undecoded != nil {
+			return false
+		}
 		_, held := aside.ids[l.ev.ID]
 		return held
 	})
@@ -242,7 +255,8 @@ func (q *Queue) backlogOf(ctx context.Context, stream, topic, name string, after
 // less mail than was accepted, and says nothing of it. Nor does this leave
 // anything behind: no write to the metadata group, and nobody who wants the mail
 // that its seat is done with, and a work queue refuses such a consumer. Across a
-// leaf's link too: no letter is too large for it ([queue.LargestMessage]).
+// leaf's link too: no letter is too large for it ([queue.LargestMessage]). One
+// that doesn't decode is in it, as that: it hides none behind it.
 func (q *Queue) mailFrom(ctx context.Context, stream, subject string, from uint64, most int) ([]letter, error) {
 	leader, err := q.mailLeader(stream, queue.LargestMessage(subject))
 	if err != nil {
@@ -258,10 +272,7 @@ func (q *Queue) mailFrom(ctx context.Context, stream, subject string, from uint6
 			return nil, fmt.Errorf("read the mail on %s: %w", subject, readErr)
 		}
 		ev, decodeErr := decoded(msg.Data)
-		if decodeErr != nil {
-			return nil, fmt.Errorf("read the mail on %s at %d: %w", subject, msg.Sequence, decodeErr)
-		}
-		out, from = append(out, letter{ev, msg.Sequence}), msg.Sequence+1
+		out, from = append(out, letter{ev, msg.Sequence, decodeErr}), msg.Sequence+1
 	}
 	return out, nil
 }

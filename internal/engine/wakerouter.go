@@ -1261,7 +1261,7 @@ type furtherRead struct {
 // its page. FROM THE FRONT AGAIN where the runs in meets or the room for their jobs changed, and
 // every [routeBackstop] whatever did not, but never in the middle of a pass, which might then not
 // end: a letter handed back after its page was read lies behind the place, and nobody fetches it.
-// further is that there is more, failed that something didn't answer.
+// further is that there is more, failed that something didn't answer, on a page before it too.
 func (e *Engine) readFurther(ctx context.Context, handle, subject, group string, memo *routeMemo,
 	listed []sandbox.PendingRun, inboxRead func()) (further, failed bool) {
 
@@ -1291,8 +1291,8 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 	}
 	mail, next, err := e.backends.Queue.BacklogFrom(ctx, subject, group, at.on, routeReadLimit)
 	inboxRead()
-	if err != nil {
-		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
+	undecoded, read := memo.undecoded(ctx, handle, err)
+	if !read {
 		return false, true
 	}
 	_, ok := e.routeForMeets(ctx, handle, listed, mail, memo)
@@ -1302,8 +1302,9 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 	if ok && at.place == at.on {
 		at.place = next
 	}
-	at.on, at.more = next, len(mail) == routeReadLimit
-	return at.more, !ok
+	at.on, at.more = next, len(mail)+undecoded == routeReadLimit
+	// Not this page's word alone: what cuts a pass short forgets what its pages came to.
+	return at.more, !ok || at.place != at.on
 }
 
 // routeForMeets decides what of mail is for the runs of listed in a meet: its messages, and below
@@ -1356,11 +1357,11 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	}
 	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 	inboxRead()
-	if err != nil {
-		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
+	undecoded, read := memo.undecoded(ctx, handle, err)
+	if !read {
 		return nil, false, false
 	}
-	full = len(mail) == routeReadLimit
+	full = len(mail)+undecoded == routeReadLimit
 	mail, ok = e.routeForMeets(ctx, handle, listed, mail, memo)
 	if !held {
 		return nil, full, ok
@@ -1840,12 +1841,41 @@ type routeMemo struct {
 	again map[string]bool
 	// further is how far past the inbox's oldest letters was read ([Engine.readFurther]).
 	further furtherRead
+	// garbled is the last letter logged as one that doesn't decode, by mailbox.
+	garbled map[string]uint64
 }
 
 func newRouteMemo() *routeMemo {
 	return &routeMemo{decided: map[string]map[string]bool{}, filed: map[string]map[string]bool{},
 		refused: map[string]map[string]bool{}, held: map[string]map[string]bool{},
-		boxes: map[string]map[string]boxAnswer{}, given: map[string][]string{}, again: map[string]bool{}}
+		boxes: map[string]map[string]boxAnswer{}, given: map[string][]string{}, again: map[string]bool{},
+		garbled: map[string]uint64{}}
+}
+
+// undecoded is how many letters a read of the inbox that answered err came to that don't decode,
+// and ok false where it read nothing. THE INBOX TAKES SUCH A LETTER OUT AS IT FETCHES IT, which it
+// does not while more waits aside than it keeps, so what lies behind is read past it. NOT TRIED
+// AGAIN: this build reads the same bytes each time, so there is nothing in it to decide. m's router
+// logs each once: a mailbox is read in its order, so one further on is new.
+func (m *routeMemo) undecoded(ctx context.Context, handle string, err error) (n int, ok bool) {
+	if err == nil {
+		return 0, true
+	}
+	var garbled *queue.UndecodedError
+	if !errors.As(err, &garbled) {
+		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
+		return 0, false
+	}
+	for _, l := range garbled.Letters {
+		if l.Place <= m.garbled[l.Subject] {
+			continue
+		}
+		m.garbled[l.Subject] = l.Place
+		log.WarnContext(ctx, "seat_mail_undecoded", "seat", handle, "subject", l.Subject, "sequence", l.Place,
+			"error", l.Err.Error(), "detail", "a message on the seat's inbox holds no event this build can read; "+
+				"what lies behind it is read, and the inbox drops it once it takes new mail")
+	}
+	return len(garbled.Letters), true
 }
 
 // done reports whether wake id is decided for job, which the router reads by to
