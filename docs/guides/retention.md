@@ -1033,6 +1033,13 @@ from its own would void what the others wrote there. The refusal names two ways:
 log shows neither, and the nodes that follow it are at an older one. Re-anchor the log on
 the node that is further on, or evict it if it's gone for good.
 
+**The generation that node-4 itself opened counts, also where its row in the positions
+register is from before that, or gone**, as in a register restored from a copy: the log
+holds the record it opened that one with. A row that says node-4 had read that far counts
+as it stands: its database was put back since. Where a restore took that record as well,
+nothing shows that node-4 ever stood there, and it's judged by the older row, or as a node
+that holds nothing.
+
 **Two kinds of node further on aren't seen by whoever you ask**, and the flag goes through
 beside them: one that went past node-4's generation, or took a snapshot from one that did,
 within the last heartbeat, and one that is missing from a register restored from a copy,

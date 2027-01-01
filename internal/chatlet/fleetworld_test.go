@@ -1042,7 +1042,7 @@ func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) (
 	if sameLog(cp.KeyedTo, created) {
 		at = cp.At.Generation
 	}
-	openers, err := statelog.GenerationOpeners(ctx, d, spec, chatlet.GenerationRecord{}, n.standing(), 0)
+	openers, err := statelog.OpenedGenerations(ctx, d, spec, chatlet.GenerationRecord{}, n.standing())
 	if err != nil {
 		return nil, err
 	}
@@ -1076,7 +1076,7 @@ func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) (
 			continue
 		}
 		register = append(register, coord.NodePositions{NodeID: id, Domains: map[string]coord.DomainPosition{
-			d.Name(): {Generation: at.gen, Seq: at.seq, StreamCreatedAt: at.created}}})
+			d.Name(): {Generation: at.gen, Seq: at.seq, StreamCreatedAt: at.created, Stood: at.stood}}})
 	}
 	if err := bound.Counts(n.id, register, w.damaged, func(nodes []string) (map[string]bool, error) {
 		return n.evictedOn(ctx, nodes...)
@@ -1525,7 +1525,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		return in, err
 	}
 	if err = statelog.WhoHolds(ctx, d, spec, enc, db, n.standing(),
-		statelog.LogPlaces{Log: w.log, Trim: w.trimWord()}, &in, said, facts.Gone); err != nil {
+		statelog.LogPlaces{Log: w.log, Trim: w.trimWord(), Wrote: stamps}, &in, said, facts.Gone); err != nil {
 		return in, err
 	}
 	if in.Readmits, err = n.readmits(ctx, in.Others); err != nil {

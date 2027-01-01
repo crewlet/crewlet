@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // A NODE IS LEFT OUT OF THOSE WHO MAY HOLD A LOST RECORD ONLY WHERE THE LOG PROVES THAT IT LACKS IT, and each record has
@@ -64,6 +66,8 @@ func TestWhoMayHoldALostRecord(t *testing.T) {
 		"below where the loss begins":                  {RegisterRow{Held: at(live, 0, 4)}, lost, lines, keepsNot},
 		"past it, at a record that the log holds":      {RegisterRow{Held: at(live, 0, 8)}, lost, lines, keepsNot},
 		"at nothing":                                        {RegisterRow{Held: HeldRecord{StreamCreatedAt: live}}, lost, lines, keepsNot},
+		"where it's seen after an older row":                {RegisterRow{Held: at(live, 0, 4), Seen: at(live, 1, 7)}, lost, lines, keepsIt},
+		"where it stopped behind its record":                {RegisterRow{Held: at(live, 0, 6), Seen: at(live, 2, 9)}, lost, lines, keepsIt},
 		"with a row that can't be read":                     {RegisterRow{Unread: true}, lost, lines, mayKeep},
 		"with a row that names no log":                      {RegisterRow{Held: HeldRecord{Generation: 1, Seq: 7}}, lost, lines, mayKeep},
 		"in an earlier generation than the record's":        {RegisterRow{Held: at(live, 0, 9)}, ReanchoredRows{Opened: 2, From: 1, Held: at(live, 1, 7)}, lines, keepsNot},
@@ -319,4 +323,103 @@ func (kindsDomain) Envelope(body []byte) (env Envelope, err error) {
 		env.Subject.Kind = BarrierKind
 	}
 	return env, nil
+}
+
+// SOME OF WHAT GOES WITH A RECORD MAY BE AMONG WHAT THESE ROWS HAD READ only where a run of theirs reaches the first that goes, in its
+// generation or in one that the loss goes back to. Where nobody knows the first, nobody can rule it out.
+//
+// Mutations: go by the place alone; by the generation alone; take a first that isn't known for one that is.
+func TestWhatGoesIsJudgedByHowFarTheseRowsHadRead(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	at := func(created time.Time, gen uint32, seq uint64) HeldRecord {
+		return HeldRecord{StreamCreatedAt: created, Generation: gen, Seq: seq, StoredAt: live.Add(time.Minute)}
+	}
+	line := []ReanchoredRows{{Opened: 2, From: 1, Seq: 11}, {Opened: 1, Seq: 6}}
+	for name, tc := range map[string]struct {
+		records uint64 // that go with record 10 of generation 1
+		atLeast bool
+		last    HeldRecord
+		want    bool
+	}{
+		"it reaches the first":                      {records: 3, last: at(live, 1, 8), want: true},
+		"it ends before the first":                  {records: 3, last: at(live, 1, 7)},
+		"an earlier generation's, which reaches it": {records: 3, last: at(live, 0, 9)},
+		"and the loss goes back to that":            {records: 5, last: at(live, 0, 9), want: true},
+		"an earlier one's, which ends before":       {records: 5, last: at(live, 0, 5)},
+		"a later one's":                             {records: 5, last: at(live, 2, 9)},
+		"that record alone goes":                    {records: 1, last: at(live, 1, 10)},
+		"at least that one goes":                    {records: 1, atLeast: true, last: at(live, 1, 7), want: true},
+		"nobody knows how many":                     {last: at(live, 0, 3), want: true},
+		"nor of which log theirs is":                {records: 3, last: at(time.Time{}, 1, 9), want: true},
+		"theirs is another log's":                   {records: 3, atLeast: true, last: at(live.Add(-time.Hour), 1, 9)},
+	} {
+		r := LostRecord{Held: at(live, 1, 10), Records: tc.records, AtLeast: tc.atLeast}
+		if got := r.among(tc.last, line); got != tc.want {
+			t.Errorf("%s: some of it may be among what these rows had read: %v, want %v", name, got, tc.want)
+		}
+	}
+	if r := (LostRecord{Held: at(live, 1, 10), Records: 3}); !r.among(at(live, 0, 9), line[:1]) {
+		t.Error("nothing says where generation 1 began, and its records are told from the earlier ones")
+	}
+}
+
+// A ROW FROM BEFORE THE NEWEST GENERATION THAT ITS NODE OPENED OR WROTE IN SAYS THAT ONE TOO, also where its record is gone, and a younger
+// one stands alone. So does one that says it had read that far, whatever it has now. One that nobody can read stays unread.
+//
+// Mutations: take every row as that generation has it; go by what its rows end at alone, or by the
+// number of what it had read; take one of a node that counts and runs, or none of an evicted one that does; leave a row of a deleted log; go by the openers alone, or by the lowest.
+func TestARowFromBeforeItsNodesGenerationIsCaughtUp(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	opener := Opener{Generation: 2, Seq: 9, StoredAt: live.Add(time.Hour)}
+	lines := openedLines{live: live, of: map[uint32]openedLine{
+		1: {opener: Opener{Generation: 1, Seq: 4, StoredAt: live.Add(time.Minute)}, writer: "node-b"},
+		2: {opener: opener, writer: "node-b"},
+	}, wrote: Stamps{1: {"node-d"}, 2: {"node-b", "node-d"}, 3: {"node-e"}}}
+	row := func(created time.Time, gen uint32, seq uint64) RegisterRow {
+		return RegisterRow{Node: "node-b", Evicted: true, Held: HeldRecord{StreamCreatedAt: created, Generation: gen, Seq: seq}}
+	}
+	putBack := row(live, 0, 3)
+	putBack.Stood = coord.StoodIn{StreamCreatedAt: live, Generation: 2, Seq: 12, StoredAt: live.Add(2 * time.Hour)}
+	again := putBack // it read the generation that had the number before a restore
+	again.Stood.StoredAt = live.Add(time.Minute)
+	opens := putBack // and nothing past the record yet
+	opens.Stood.StoredAt = opener.StoredAt
+	runs := row(live, 1, 30)
+	runs.Runs, runs.Evicted = true, false
+	leased := row(live, 1, 30)
+	leased.Runs = true
+	elsewhere := putBack
+	elsewhere.Stood.StreamCreatedAt = live.Add(-time.Hour)
+	for name, tc := range map[string]struct {
+		row  RegisterRow
+		want Position // that it's seen at besides, zero for nowhere
+	}{
+		"of the generation before":                            {row(live, 1, 30), Position{Generation: 2, Seq: 9}},
+		"of a deleted log":                                    {row(live.Add(-time.Hour), 3, 30), Position{Generation: 2, Seq: 9}},
+		"from before it read a log":                           {RegisterRow{Node: "node-b", Evicted: true}, Position{Generation: 2, Seq: 9}},
+		"where it read on since":                              {row(live, 2, 12), Position{}},
+		"where an older copy of its database was put back":    {putBack, Position{}},
+		"where it had read another generation of that number": {again, Position{Generation: 2, Seq: 9}},
+		"where it had read the record that opened it":         {opens, Position{}},
+		"of one that runs":                                    {runs, Position{}},
+		"of an evicted one that runs":                         {leased, Position{Generation: 2, Seq: 9}},
+		"where it had read that far on a deleted log":         {elsewhere, Position{Generation: 2, Seq: 9}},
+		"where it opened it":                                  {row(live, 2, 8), Position{}},
+		"unread":                                              {RegisterRow{Node: "node-b", Evicted: true, Unread: true}, Position{}},
+	} {
+		other := RegisterRow{Node: "node-c", Held: HeldRecord{StreamCreatedAt: live, Seq: 3}}
+		got := lines.caughtUp([]RegisterRow{other, tc.row})
+		at := Position{Generation: got[1].Seen.Generation, Seq: got[1].Seen.Seq}
+		if got[1].Seen, got[1].SeenBy = (HeldRecord{}), (Opener{}); at != tc.want || got[1] != tc.row || got[0] != other {
+			t.Errorf("%s: it's seen at %+v, want %+v, and the rows are %+v, want them as they were", name, at, tc.want, got)
+		}
+	}
+	for node, want := range map[string]Position{"node-d": {Generation: 2, Seq: 9}, "node-e": {Generation: 3}} {
+		got := lines.caughtUp([]RegisterRow{{Node: node, Held: HeldRecord{StreamCreatedAt: live, Seq: 3}}})[0].Seen
+		if at := (Position{Generation: got.Generation, Seq: got.Seq}); at != want {
+			t.Errorf("%s wrote in generation %d, and the register has it at %+v, want %+v", node, want.Generation, at, want)
+		}
+	}
 }

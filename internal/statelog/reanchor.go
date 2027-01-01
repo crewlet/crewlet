@@ -1752,7 +1752,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
 		if in.goesOn() {
-			refusal = in.Followed.besides(in, in.besideUnread(refusal, in.surpassed()))
+			refusal = in.alsoVoids(in.Followed.besides(in, in.besideUnread(refusal, in.surpassed())), guard)
 		}
 		return ReanchorPlan{}, refusal
 	}

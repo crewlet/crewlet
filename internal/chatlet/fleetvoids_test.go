@@ -3,6 +3,7 @@ package chatlet_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -300,14 +301,20 @@ func TestALostRecordIsAskedAboutWhereTheRegisterCannotBeRead(t *testing.T) {
 	}
 }
 
-// WHO OPENED A GENERATION HAD WHAT IT WAS OPENED OVER, as its record shows, also where a register restored from a copy has no row of it,
-// and so had who opened a later one over those rows. Evicted, it's no question.
+// WHO OPENED A GENERATION HAD WHAT IT WAS OPENED OVER, as its record shows, also where a register restored from a copy has no row of it
+// or one from before, and so had who opened a later one over those rows. Evicted, it's no question.
 //
-// Mutations: go by the register alone; ask whoever it was; go by who opened that very generation.
+// Mutations: go by the register alone; go by a row whatever its node opened since; ask whoever it was; go by who opened that very
+// generation.
 func TestWhoOpenedAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 	t.Parallel()
-	for _, evicted := range []bool{false, true} {
-		t.Run(fmt.Sprintf("evicted %v", evicted), func(t *testing.T) {
+	for name, tc := range map[string]struct{ evicted, older bool }{
+		"no row":                         {},
+		"no row, and it's evicted":       {evicted: true},
+		"an older row":                   {older: true},
+		"an older row, and it's evicted": {evicted: true, older: true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w, a, b, c := fleetOf(t, "d")
 			d := w.nodes[3]
@@ -316,9 +323,9 @@ func TestWhoOpenedAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 			for _, n := range w.nodes {
 				n.sync()
 			}
-			keep := len(w.log.recs)
+			keep, before := len(w.log.recs), w.register["b"]
 			w.goesAway(d)
-			if !evicted {
+			if !tc.evicted {
 				a.opensRoom(5) // a tail of its own, so that it may go past b
 				a.sync()
 				w.restored(keep)
@@ -335,24 +342,36 @@ func TestWhoOpenedAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 			}
 			w.onlyRuns("a")
 			a.build()
-			delete(w.register, "b")
-			if evicted {
+			if delete(w.register, "b"); tc.older {
+				w.register["b"] = before
+			}
+			if tc.evicted {
 				a.takes("b", false)
 			}
 			said, plan, done := a.goesOnAnyhow()
-			if !done || len(plan.Lost) != 1 || !holdsRecord(plan.Lost, lost) || plan.Lost[0].Asked == evicted {
-				w.fails("a goes on %v without %+v, want %s, asked about %v: %s", done, plan.Lost, lost, !evicted, said)
+			if !done || len(plan.Lost) != 1 || !holdsRecord(plan.Lost, lost) || plan.Lost[0].Asked == tc.evicted {
+				w.fails("a goes on %v without %+v, want %s, asked about %v: %s", done, plan.Lost, lost, !tc.evicted, said)
 			}
-			if names := strings.Contains(said, lost.String()+`, which "b" may still hold`); names == evicted {
-				w.fails("a is told that b may still hold %s: %v, want %v: %s", lost, names, !evicted, said)
+			if names := strings.Contains(said, lost.String()+`, which "b" may still hold`); names == tc.evicted {
+				w.fails("a is told that b may still hold %s: %v, want %v: %s", lost, names, !tc.evicted, said)
 			}
 		})
 	}
 }
 
-// The later one: b opened generation 1, d took its rows and opened generation 2, and the register has neither.
+// The later one: b opened generation 1, d took its rows and opened generation 2, and the register has neither, or both from before.
 func TestWhoOpenedALaterGenerationMayHoldItToo(t *testing.T) {
 	t.Parallel()
+	for name, older := range map[string]bool{"no rows": false, "older rows": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			openedALaterOne(t, older)
+		})
+	}
+}
+
+func openedALaterOne(t *testing.T, older bool) {
+	t.Helper()
 	w, a, b, c := fleetOf(t, "d")
 	d := w.nodes[3]
 	w.goesAway(c)
@@ -360,7 +379,7 @@ func TestWhoOpenedALaterGenerationMayHoldItToo(t *testing.T) {
 	for _, n := range w.nodes {
 		n.sync()
 	}
-	keep := len(w.log.recs)
+	keep, before := len(w.log.recs), maps.Clone(w.register)
 	a.opensRoom(5) // a tail of its own, so that it may go past the others
 	a.sync()
 	w.restored(keep)
@@ -386,13 +405,106 @@ func TestWhoOpenedALaterGenerationMayHoldItToo(t *testing.T) {
 	}
 	w.onlyRuns("a")
 	a.build()
-	delete(w.register, "b")
-	delete(w.register, "d")
+	for _, opener := range []string{"b", "d"} {
+		if delete(w.register, opener); older {
+			w.register[opener] = before[opener]
+		}
+	}
 	said, plan, done := a.goesOnAnyhow()
 	_, holders, _ := strings.Cut(said, lost.String()+", which ")
 	holders, _, _ = strings.Cut(holders, " may still hold")
 	if !done || !holdsRecord(plan.Lost, lost) || !strings.Contains(holders, `"b"`) || !strings.Contains(holders, `"d"`) {
 		w.fails("a goes on %v without %+v, want it told that b and d may still hold %s: %s", done, plan.Lost, lost, said)
+	}
+}
+
+// WHILE THE LEASE STANDS OF A NODE THAT DIED BEHIND THE RECORD IT OPENED A GENERATION WITH, no flag goes past it, though its row is from
+// before that and it isn't asked about by the record yet: it counts as one that runs. Once the lease has ended it's asked about.
+//
+// Mutation: let the flags past a node that runs.
+func TestNothingGoesVoidBesideAnOpenerWhoseLeaseStillStands(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.goesAway(c)
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	keep, before := len(w.log.recs), w.register["b"]
+	a.opensRoom(5) // a tail of its own, so that it may go past b
+	a.sync()
+	w.restored(keep)
+	b.build()
+	b.opensRoom(2)
+	b.sync()
+	cp, _ := b.checkpoint(t.Context())
+	lost := statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+	w.restored(keep)
+	w.onlyRuns("b")
+	b.build()
+	if err := b.reanchorsUntil(true, true); !errors.Is(err, errDied) {
+		w.fails("b's re-anchor didn't stop behind its record: %v", err)
+	}
+	a.build()
+	w.register["b"] = before
+	w.onlyRuns("a", "b")
+	for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+		plan, err := a.reanchorsAs(flags[0], false, flags[1])
+		if err == nil {
+			w.fails("a goes past b, whose lease stands, with force %v and discard %v, and gives up %+v", flags[0], flags[1], plan.Lost)
+		}
+		w.say("beside b, whose lease stands, force %v, discard %v: %v", flags[0], flags[1], err)
+	}
+	w.onlyRuns("a")
+	said, plan, done := a.goesOnAnyhow()
+	if !done || !holdsRecord(plan.Lost, lost) || !strings.Contains(said, lost.String()+`, which "b" may still hold`) {
+		w.fails("a goes on %v without %+v, want it asked about %s, which b may still hold: %s", done, plan.Lost, lost, said)
+	}
+}
+
+// WHO ONLY WROTE THERE STOOD THERE TOO: d took the rows of b, which opened generation 1, and wrote in it, and the register has d from before
+// or not at all. With b evicted d alone may still hold what that was opened over.
+//
+// Mutation: go by who opened a generation alone.
+func TestWhoWroteInAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
+	t.Parallel()
+	for name, older := range map[string]bool{"no row": false, "an older row": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			w.goesAway(c)
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			keep, before := len(w.log.recs), w.register["d"]
+			b.opensRoom(2)
+			b.sync()
+			cp, _ := b.checkpoint(t.Context())
+			lost := statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+			w.restored(keep)
+			w.onlyRuns("b", "d")
+			b.build()
+			d.build()
+			if said, _, done := b.goesOnAnyhow(); !done {
+				w.fails("b doesn't open generation 1: %s", said)
+			}
+			d.adoptsFrom("b")
+			d.opensRoom(6)
+			d.sync()
+			w.onlyRuns("a")
+			a.build()
+			if delete(w.register, "d"); older {
+				w.register["d"] = before
+			}
+			a.takes("b", false)
+			said, plan, done := a.goesOnAnyhow()
+			_, holders, _ := strings.Cut(said, lost.String()+", which ")
+			holders, _, _ = strings.Cut(holders, " may still hold")
+			if !done || !holdsRecord(plan.Lost, lost) || !plan.Lost[0].Asked || !strings.Contains(holders, `"d"`) {
+				w.fails("a goes on %v without %+v, want it asked about %s, which d may still hold: %s", done, plan.Lost, lost, said)
+			}
+		})
 	}
 }
 
@@ -562,6 +674,120 @@ func TestRowsThatCameThroughALossMayHaveSomeOfWhatGoes(t *testing.T) {
 	if !done || len(plan.Lost) != 2 || plan.Lost[0].Opened != 3 || !strings.Contains(lacks, " of generation 2") ||
 		!strings.Contains(lacks, "though these rows may have some of it") {
 		w.fails("a goes on %v without %+v, want what generation 3 was opened over, with which goes some that it has: %s", done, plan.Lost, said)
+	}
+}
+
+// WHO HAS TO STOP IS NAMED WITH ALL THAT GOES BY GOING PAST THEM. a took b's generation and wrote in it, d opened the next one over room-7,
+// which the log lost, and b took that. An older copy of a's database with a tail of its own is put back, so the force flag takes it on
+// in b's generation: the answer that says so names room-7's record too, and the discard flag that it takes.
+//
+// Mutation: say there only who has to stop.
+func TestWhoHasToStopIsNamedWithWhatGoesVoid(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	w.goesAway(c)
+	a.opensRoom(1)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	keep := len(w.log.recs)
+	a.opensRoom(5)
+	a.sync()
+	older := a.copied()
+	goesOn := func(n *fleetNode, still int) {
+		w.restored(still)
+		w.onlyRuns(n.id)
+		n.build()
+		if said, _, done := n.goesOnAnyhow(); !done {
+			w.fails("%s doesn't go on over %d records: %s", n.id, still, said)
+		}
+	}
+	w.restored(keep)
+	b.build()
+	d.build()
+	b.opensRoom(2)
+	b.sync()
+	goesOn(b, keep)
+	w.onlyRuns("a", "b", "d")
+	a.build()
+	d.adoptsFrom("b")
+	a.adoptsFrom("b")
+	a.opensRoom(6)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	still := len(w.log.recs)
+	d.opensRoom(7)
+	d.sync()
+	cp, _ := d.checkpoint(t.Context())
+	lost := statelog.HeldRecord{Generation: cp.At.Generation, Seq: cp.At.Seq, StoredAt: cp.StoredAt, StreamCreatedAt: cp.KeyedTo}
+	goesOn(d, still)
+	w.onlyRuns("b", "d")
+	b.build()
+	b.adoptsFrom("d")
+	d.opensRoom(8)
+	d.sync()
+	b.sync()
+	b.opensRoom(3)
+	b.sync()
+	w.onlyRuns("a")
+	a.replaced(older)
+	a.build()
+	a.sync()
+	a.says(a.asksUnflagged(), `stop "b" and "d" and re-run with the force flag`, lost.String(), "Otherwise give the discard flag as well")
+	said, plan, done := a.goesOnAnyhow()
+	if !done || !holdsRecord(plan.Lost, lost) {
+		w.fails("a goes on %v without %+v, want %s among it: %s", done, plan.Lost, lost, said)
+	}
+}
+
+// NOR IS IT SOME OF WHAT GOES WHERE THESE ROWS HAD READ NONE OF THAT. a took b's rows of generation 1 and so came through the loss that
+// this was opened over, all of generation 0. The next one was opened over two records that b wrote after that, and a read neither.
+//
+// Mutation: say it of each record once these rows came through any loss.
+func TestAnEarlierLossIsNoneOfWhatGoesWithALaterRecord(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	a.opensRoom(1)
+	for _, n := range w.nodes {
+		n.sync()
+	}
+	keep := len(w.log.recs)
+	for i := 2; i <= 4; i++ {
+		c.opensRoom(i)
+		c.sync()
+	}
+	b.sync()
+	w.goesAway(c)
+	goesOn := func(still int) {
+		w.restored(still)
+		w.onlyRuns("b")
+		b.build()
+		if said, _, done := b.goesOnAnyhow(); !done {
+			w.fails("b doesn't go on over %d records: %s", still, said)
+		}
+	}
+	goesOn(keep)
+	opened := len(w.log.recs)
+	w.onlyRuns("a", "b")
+	a.build()
+	a.adoptsFrom("b")
+	a.sync()
+	b.opensRoom(5)
+	b.opensRoom(6)
+	b.sync()
+	goesOn(opened)
+	w.onlyRuns("a")
+	a.build()
+	a.takes("b", false)
+	w.damaged = []string{"d"}
+	said, plan, done := a.goesOnAnyhow()
+	_, lacks, _ := strings.Cut(said, voidSaid)
+	lacks, _, _ = strings.Cut(lacks, ". Whoever takes")
+	if !done || len(plan.Lost) != 1 || plan.Lost[0].Opened != 2 || !strings.Contains(lacks, "2 records up to ") ||
+		strings.Contains(lacks, "these rows may have some of it") {
+		w.fails("a goes on %v without %+v, want it told that it lacks both records of generation 1: %s", done, plan.Lost, said)
 	}
 }
 

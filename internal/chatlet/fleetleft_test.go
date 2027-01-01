@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -399,6 +400,131 @@ func TestNothingTakesBackANodeWhoseGenerationTheLogWentOnWithout(t *testing.T) {
 			w.holdsRooms(a, 1, 4, 5)
 		})
 	}
+}
+
+// olderThanItsOpening is b, evicted, whose row in the register is from before the generation that it opened, or is none, and a, which went on
+// past that one from the rows before it and has written since.
+func olderThanItsOpening(t *testing.T, row bool) (w *fleetWorld, a, b *fleetNode) {
+	w, a, b, c := fleetOf(t)
+	w.goesAway(c)
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	keep, before := len(w.log.recs), w.register["b"]
+	b.opensRoom(2)
+	b.sync()
+	w.restored(keep)
+	w.onlyRuns("b")
+	b.build()
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b doesn't open generation 1: %s", said)
+	}
+	b.opensRoom(3)
+	b.sync()
+	w.onlyRuns("a")
+	a.build()
+	a.takes("b", false)
+	if said, _, done := a.goesOnAnyhow(); !done || a.stands().gen != 2 {
+		w.fails("a stands at %+v, want it in generation 2: %s", a.stands(), said)
+	}
+	a.opensRoom(4)
+	a.sync()
+	if delete(w.register, "b"); row {
+		w.register["b"] = before
+	}
+	return w, a, b
+}
+
+// NOR WHERE ITS ROW IS FROM BEFORE ITS OWN GENERATION, or is gone: what b opened stands on the log, and by the older row it would go through
+// with the flag, by none without it. With a evicted, which went past it, the flag takes it back and says what that gives up.
+//
+// Mutations: judge it by its row alone; leave out a node with no row.
+func TestANodeIsntTakenBackByARowFromBeforeItsGeneration(t *testing.T) {
+	t.Parallel()
+	for name, row := range map[string]bool{"an older row": true, "no row": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, _ := olderThanItsOpening(t, row)
+			for _, force := range []bool{false, true} {
+				_, err := a.readmissible(t.Context(), "b", force)
+				refused, is := errors.AsType[*statelog.ReadmissionRefusal](err)
+				if !is || !refused.Left() {
+					w.fails("a's readmission of b, force %v, answers %v, want it refused for good", force, err)
+				}
+				a.says(refused.Tell(), "by the record it opened generation 1 with", "the log went on without that one", `"a" counts and stands past it`)
+			}
+			d := w.join("d")
+			d.sync()
+			d.takes("a", false)
+			_, err := d.readmissible(t.Context(), "b", false)
+			refused, is := errors.AsType[*statelog.ReadmissionRefusal](err)
+			if !is || !refused.Alone() {
+				w.fails("d's readmission of b answers %v, want the flag asked for", err)
+			}
+			d.says(refused.Remedy().Detail, "THAT GIVES UP FOR GOOD what was written in the generations after 1")
+			d.takesAnyhow("b")
+		})
+	}
+}
+
+// ONE THAT RUNS WITH AN EMPTY DATABASE SINCE, where no row says any more what it had read, is refused by what it opened too, which it has
+// nothing of. It's no dead end: evicted or not it takes a's snapshot by itself, and then it's taken back without the flag.
+//
+// Mutation: go by the opening whatever its row says.
+func TestANodeThatLostWhatItOpenedIsTakenBackOnceItHasTheSnapshot(t *testing.T) {
+	t.Parallel()
+	w, a, b := olderThanItsOpening(t, false)
+	w.onlyRuns("a", "b")
+	b.replaced(nil)
+	b.publish()
+	if at := w.register["b"]; at.stood != (coord.StoodIn{}) || at.gen != 0 {
+		w.fails("b's row is %+v, want an empty database's, which says nothing of what it had read", at)
+	}
+	_, err := a.readmissible(t.Context(), "b", true)
+	if refused, is := errors.AsType[*statelog.ReadmissionRefusal](err); !is || !refused.Left() {
+		w.fails("a's readmission of b answers %v, want it refused by the generation that b opened", err)
+	}
+	b.adoptsFrom("a")
+	a.takes("b", true)
+	b.opensRoom(5)
+	b.sync()
+	a.sync()
+	b.runs()
+	w.holdsRooms(a, 1, 4, 5)
+}
+
+// WHO OPENED THE GENERATION THAT STANDS OPEN IS IN IT, whatever its row says: no flag takes b back.
+//
+// Mutation: judge it by its row alone.
+func TestWhoOpenedTheOpenGenerationIsTakenBackWithoutTheFlag(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.goesAway(c)
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	keep, before := len(w.log.recs), w.register["b"]
+	b.opensRoom(2)
+	b.sync()
+	w.restored(keep)
+	w.onlyRuns("b")
+	b.build()
+	if said, _, done := b.goesOnAnyhow(); !done {
+		w.fails("b doesn't open generation 1: %s", said)
+	}
+	a.build()
+	a.adoptsFrom("b")
+	a.sync()
+	w.onlyRuns("a")
+	a.takes("b", false)
+	w.register["b"] = before
+	a.takes("b", true)
+	b.build()
+	b.sync()
+	b.opensRoom(3)
+	b.sync()
+	a.sync()
+	w.holdsRooms(a, 1, 2, 3)
 }
 
 // ONE THAT THE LOG WENT THROUGH IS TAKEN BACK: a's generation is the one that b's was opened over, whether or not another lies between
