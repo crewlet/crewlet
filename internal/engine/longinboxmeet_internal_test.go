@@ -12,8 +12,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -89,7 +92,7 @@ func (q *pagedReads) BacklogFrom(ctx context.Context, topic, group string, from 
 	return evs, next, err
 }
 
-// longInboxRig is swe's run-1, parked in a meet, and 70 letters of another conversation on the
+// longInboxRig is swe's run-1, parked in a meet, and letters of another conversation on the
 // seat's inbox, which nothing reads but a pass of the case's.
 type longInboxRig struct {
 	*routerRig
@@ -100,7 +103,7 @@ type longInboxRig struct {
 
 const lettersAhead = routeReadLimit + 6
 
-func newLongInboxRig(t *testing.T, r *routerRig, limit int) *longInboxRig {
+func newLongInboxRig(t *testing.T, r *routerRig, limit, letters int) *longInboxRig {
 	t.Helper()
 	l := &longInboxRig{routerRig: r, route: newSeatRoute(), now: time.Now(),
 		mail: &pagedReads{EventQueue: r.q, hidden: map[uuid.UUID]bool{}}}
@@ -108,7 +111,7 @@ func newLongInboxRig(t *testing.T, r *routerRig, limit int) *longInboxRig {
 	r.e.clock = func() time.Time { return l.now }
 	r.e.stopRouters()
 	r.e.backends.Queue = l.mail
-	for i := range lettersAhead {
+	for i := range letters {
 		r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
 	}
 	return l
@@ -135,7 +138,7 @@ func (l *longInboxRig) pass(t *testing.T) (read int, failed bool) {
 // Mutations, each red: keep the place for good; begin every pass at the front.
 func TestALetterHandedBackBehindARoutersPlaceIsReadAtTheNextBackstop(t *testing.T) {
 	t.Parallel()
-	l := newLongInboxRig(t, newRouterRig(t), 2)
+	l := newLongInboxRig(t, newRouterRig(t), 2, lettersAhead)
 	m := l.meetOf(t, "run-1")
 	l.parksIn(t, "run-1", m)
 	l.says(t, m, 2, "lead", "The API is ready.", "")
@@ -161,7 +164,7 @@ func TestARoutersPlaceStaysBeforeALetterNotDecided(t *testing.T) {
 	t.Parallel()
 	r := newRouterRig(t)
 	r.runs.store = &lostMark{PendingStore: r.runs.store}
-	l := newLongInboxRig(t, r, 2)
+	l := newLongInboxRig(t, r, 2, lettersAhead)
 	m := l.meetOf(t, "run-1")
 	l.parksIn(t, "run-1", m)
 	l.says(t, m, 2, "lead", "The API is ready.", "")
@@ -180,7 +183,7 @@ func TestARoutersPlaceStaysBeforeALetterNotDecided(t *testing.T) {
 // Mutation: begin again only where the runs in meets changed.
 func TestAnInboxPassedAtTheSeatsCapIsReadAgainOnceItHasRoom(t *testing.T) {
 	t.Parallel()
-	l := newLongInboxRig(t, newChartRig(t), 1)
+	l := newLongInboxRig(t, newChartRig(t), 1, lettersAhead)
 	l.parksIn(t, "run-1", l.meetOf(t, "run-1"))
 	l.startRun(t, "run-2", "chat:C2")
 	l.recount(t, "run-2")
@@ -200,7 +203,7 @@ func TestAnInboxPassedAtTheSeatsCapIsReadAgainOnceItHasRoom(t *testing.T) {
 // Mutation: begin at the front whenever the last beginning is a backstop ago.
 func TestALongPassOverAnInboxComesToItsEnd(t *testing.T) {
 	t.Parallel()
-	l := newLongInboxRig(t, newRouterRig(t), 2)
+	l := newLongInboxRig(t, newRouterRig(t), 2, lettersAhead)
 	m := l.meetOf(t, "run-1")
 	l.parksIn(t, "run-1", m)
 	l.says(t, m, 2, "lead", "The API is ready.", "")
@@ -216,6 +219,70 @@ func TestALongPassOverAnInboxComesToItsEnd(t *testing.T) {
 	}
 	if at.further || !l.carried(t, "run-1") {
 		t.Error("three pages on, a pass of two has not come to the meet's message")
+	}
+}
+
+// unreadMeet is a fleet's meets, of which the record silent names is not read.
+type unreadMeet struct {
+	coord.Meets
+	silent atomic.Pointer[uuid.UUID]
+}
+
+func (s *unreadMeet) Meet(ctx context.Context, id uuid.UUID) (coord.Meet, bool, error) {
+	if silent := s.silent.Load(); silent != nil && *silent == id {
+		return coord.Meet{}, false, errSilent
+	}
+	return s.Meets.Meet(ctx, id)
+}
+
+// A LETTER THAT CAN'T BE DECIDED HIDES NOTHING BEHIND IT: the run hears its meet pages on, though
+// the record of another meet, whose message lies before it, does not read, be it for good. Each
+// pass begins at that letter's page, so it is decided once its record reads.
+//
+// Mutations, each red: end the pass at the page; move the place past it, or past a later page.
+func TestALetterNotDecidedHidesNothingBehindIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		before int // letters before the one not decided
+		again  int // pages before it, read once
+	}{
+		"on the first page":  {},
+		"on the second page": {before: lettersAhead, again: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLongInboxRig(t, newRouterRig(t), 2, 0)
+			meets := &unreadMeet{Meets: coordmem.NewFleet()}
+			l.e.meets = meet.NewStore(meets)
+			l.startRun(t, "run-2", "chat:C2")
+			l.recount(t, "run-2")
+			m, other := l.meetOf(t, "run-1"), l.meetOf(t, "run-2")
+			l.parksIn(t, "run-1", m)
+			l.parksIn(t, "run-2", other)
+			meets.silent.Store(&other.ID)
+			const all = 2*routeReadLimit + 8 // The run's own is the last, on the third page.
+			for i := range all - 1 {
+				if i == tc.before {
+					l.says(t, other, 2, "lead", "The date is set.", "")
+				} else {
+					l.postFor(t, "lead", bob, "chat:C7", "something else", uint64(3000+i))
+				}
+			}
+			l.says(t, m, 2, "lead", "The API is ready.", "")
+			if read, failed := l.pass(t); read != all || !failed || !l.carried(t, "run-1") || l.carried(t, "run-2") {
+				t.Fatalf("the pass read %d letters, failed %t; want %d, the one not decided, and run-1 alone carried on",
+					read, failed, all)
+			}
+			left := all - tc.again*routeReadLimit
+			if read, failed := l.pass(t); read != left || !failed {
+				t.Errorf("the next pass read %d letters, failed %t; want the %d from the page not decided on", read, failed, left)
+			}
+			meets.silent.Store(nil)
+			if read, failed := l.pass(t); read != left || failed || !l.carried(t, "run-2") {
+				t.Errorf("the record read again, the pass read %d letters, failed %t; want the %d, and run-2 carried on",
+					read, failed, left)
+			}
+		})
 	}
 }
 

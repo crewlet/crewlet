@@ -1234,20 +1234,23 @@ func inAMeet(run sandbox.PendingRun) bool { return len(run.Meets) > 0 || waitsIn
 // seat's runs in meets have there ([Engine.readFurther]).
 type furtherRead struct {
 	// runs is the runs in meets, and whether their jobs have room, that it was decided for.
-	runs  string
-	place queue.MailPlace
-	// since is when it last began at the front, and more that a pass is not at the end yet.
+	runs string
+	// place is where the next pass begins, and on where this one reads next: further, once it has
+	// gone past a page with a letter that couldn't be decided.
+	place, on queue.MailPlace
+	// since is when a pass last began at the front, and more that this one is not at the end yet.
 	since time.Time
 	more  bool
 }
 
 // readFurther reads the next [routeReadLimit] letters from the place kept for it, for the runs of
 // listed in a meet alone: its messages, and mail for one parked there. That run may be what all
-// mail aside waits for, so nothing else would bring them nearer. The place never moves past a page
-// with a letter that couldn't be decided. FROM THE FRONT AGAIN where the runs in meets or the room
-// for their jobs changed, and every [routeBackstop] whatever did not, but never in the middle of a
-// pass, which might then not end: a letter handed back after its page was read lies behind the
-// place, and nobody fetches it. further is that there is more, failed that something didn't answer.
+// mail aside waits for, so nothing else would bring them nearer. A letter that couldn't be decided
+// ends no pass, or one damaged for good would hide what lies behind it, but the place stays before
+// its page. FROM THE FRONT AGAIN where the runs in meets or the room for their jobs changed, and
+// every [routeBackstop] whatever did not, but never in the middle of a pass, which might then not
+// end: a letter handed back after its page was read lies behind the place, and nobody fetches it.
+// further is that there is more, failed that something didn't answer.
 func (e *Engine) readFurther(ctx context.Context, handle, subject, group string, memo *routeMemo,
 	listed []sandbox.PendingRun, inboxRead func()) (further, failed bool) {
 
@@ -1270,19 +1273,26 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 		return false, false
 	}
 	if now := e.now(); at.runs != runs || !passing && now.Sub(at.since) >= routeBackstop {
-		*at = furtherRead{runs: runs, since: now}
+		*at, passing = furtherRead{runs: runs, since: now}, false
 	}
-	mail, next, err := e.backends.Queue.BacklogFrom(ctx, subject, group, at.place, routeReadLimit)
+	if !passing {
+		at.on = at.place
+	}
+	mail, next, err := e.backends.Queue.BacklogFrom(ctx, subject, group, at.on, routeReadLimit)
 	inboxRead()
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
 		return false, true
 	}
-	if _, ok := e.routeForMeets(ctx, handle, listed, mail, memo); !ok || held() {
+	_, ok := e.routeForMeets(ctx, handle, listed, mail, memo)
+	if held() {
 		return false, !ok
 	}
-	at.place, at.more = next, len(mail) == routeReadLimit
-	return at.more, false
+	if ok && at.place == at.on {
+		at.place = next
+	}
+	at.on, at.more = next, len(mail) == routeReadLimit
+	return at.more, !ok
 }
 
 // routeForMeets decides what of mail is for the runs of listed in a meet: its messages, and below
