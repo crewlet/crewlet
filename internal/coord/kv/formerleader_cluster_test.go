@@ -100,14 +100,14 @@ func TestWhoWatchesGoesOnPastACopyThatIsWrittenNoMore(t *testing.T) {
 	pausing(t, fleets[(leading(t, c, fleets[0].positions)+1)%3], 1)
 	for i := range fleets {
 		takes(t, "a claim", func() error { return claims(i, "second") })
-		t.Logf("node %d claimed %v after", i, time.Since(stopped)) //fixedwait:measure
+		t.Logf("node %d claimed %v after", i, time.Since(stopped)) //fixedwait:measure logged for the run's report
 	}
 	for i := range fleets {
 		pauses[i].hears(t, "the pause", pausedAs(1))
 		if n := pauses[i].opened.Load(); n != 1 {
 			t.Errorf("node %d opened its watch %d times", i, n)
 		}
-		t.Logf("node %d heard %v after", i, time.Since(stopped)) //fixedwait:measure
+		t.Logf("node %d heard %v after", i, time.Since(stopped)) //fixedwait:measure logged for the run's report
 	}
 }
 

@@ -759,7 +759,7 @@ func (g *gateOver) view() *gateRun {
 // another's is that of a bucket that went back, and what the view holds need not be there. The leader is asked
 // again meanwhile, and not as fast as it answers.
 //
-// Mutations: hold the revisions alone against each other in [gateView.reach]; ask again without a rest.
+// Mutations: hold the revisions alone against each other in [gateView.look]; ask again without a rest.
 func TestTheGateIsNotJudgedByAnotherMessageAtItsLastRevision(t *testing.T) {
 	t.Parallel()
 	g := newGateOver(t)
@@ -781,45 +781,156 @@ func TestTheGateIsNotJudgedByAnotherMessageAtItsLastRevision(t *testing.T) {
 // Mutations: in [gateView.settle] answer unknown once the view is over; in [gateView.reach] leave out who leads.
 func TestAGateGoesOnWithAnotherViewWhereItsOwnIsOver(t *testing.T) {
 	t.Parallel()
-	for name, over := range map[string]func(*gateOver, *gateRun){
-		"its watch ended": func(g *gateOver, first *gateRun) {
-			g.says(func(info *server.StreamInfo) { info.State.LastSeq-- })
+	since := time.Now()
+	for name, over := range map[string]struct {
+		says      func(*server.StreamInfo)
+		meanwhile func(*testing.T, *gateOver, *gateRun)
+	}{
+		"its watch ended": {func(info *server.StreamInfo) { info.State.LastSeq-- }, func(t *testing.T, g *gateOver, first *gateRun) {
 			pollUntil(t, "the gate to ask again", func() bool { return g.asked.Load() > 1 })
-			g.change.Store(nil)
 			g.gate.mu.Lock()
-			defer g.gate.mu.Unlock()
 			g.gate.fail(first, errors.New("its watch ended"))
-		},
-		"another leads": func(g *gateOver, _ *gateRun) {
-			since := time.Now()
-			g.says(func(info *server.StreamInfo) {
-				info.Cluster = &server.ClusterInfo{Leader: "another", LeaderSince: &since}
-			})
-		},
+			g.gate.mu.Unlock()
+			g.change.Store(nil) // Only now, or the gate could still be judged by that view.
+		}},
+		"another leads": {func(info *server.StreamInfo) {
+			info.Cluster = &server.ClusterInfo{Leader: "another", LeaderSince: &since}
+		}, func(*testing.T, *gateOver, *gateRun) {}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			g := newGateOver(t)
 			first := g.view()
-			ended := make(chan struct{})
-			go func() { defer close(ended); over(g, first) }()
-			if name == "another leads" {
-				<-ended
-			}
-			_, err := g.gate.blocked(t.Context(), newerProtocol)
-			<-ended
-			if err != nil {
+			g.says(over.says)
+			judged := make(chan error, 1)
+			go func() {
+				_, err := g.gate.blocked(t.Context(), newerProtocol)
+				judged <- err
+			}()
+			over.meanwhile(t, g, first)
+			if err := <-judged; err != nil {
 				t.Errorf("the gate = %v", err)
 			}
-			if now := g.view(); now == first {
+			if g.view() == first {
 				t.Error("the gate was judged by the view that is over")
 			}
 		})
 	}
 }
 
+// A WORD OF THE FORMER LEADER ENDS NO VIEW THAT BEGAN SINCE IT WAS ASKED FOR: the view may read the copy of the one
+// that leads now, and every gate that waits for it would have another begin, one after another at each such word.
+// The leader is asked again.
+//
+// Mutation: in [gateView.look] end a run of another lead whether it had begun or not.
+func TestAWordOfTheFormerLeaderEndsNoNewerView(t *testing.T) {
+	t.Parallel()
+	ns, nc := embeddedServer(t)
+	s := openStore(t, nc, coordtest.LongTTL)
+	t.Cleanup(s.Close)
+	infos := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(s.leases.kv)))
+	creates := jsapitest.Hold(t, ns, jsapitest.ConsumerCreate(bucketStream(s.leases.kv)))
+	since := time.Now()
+	led := func(by string) error {
+		read, err := infos.Next(t.Context())
+		if err != nil {
+			return err
+		}
+		return read.Changed(func(info *server.StreamInfo) { info.Cluster = &server.ClusterInfo{Leader: by, LeaderSince: &since} })
+	}
+	began := s.gate.ensure(t.Context())
+	if err := led("now"); err != nil {
+		t.Fatal(err)
+	}
+	create, err := creates.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	judged := make(chan error, 1)
+	go func() {
+		_, err := s.gate.blocked(t.Context(), newerProtocol)
+		judged <- err
+	}()
+	if err := led("before"); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for led("now") == nil {
+		}
+	}()
+	if err := create.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-judged; err != nil {
+		t.Errorf("the gate = %v", err)
+	}
+	s.gate.mu.Lock()
+	defer s.gate.mu.Unlock()
+	if s.gate.run != began || began.failed != nil {
+		t.Errorf("the view that read the copy of the leader ended: %v", began.failed)
+	}
+}
+
+// WHAT IS JUDGED IS WHAT WAS FOUND EXACT: the view takes in nothing between the two. Its next message may be the
+// release of one lease, past the taking of another that was renewed before the view came to it, and for that moment
+// it shows neither, though one of the two was held all along.
+//
+// Mutation: in [gateView.look] judge once the lock is given back.
+func TestTheViewTakesNothingInWhileItIsJudged(t *testing.T) {
+	t.Parallel()
+	_, nc := embeddedServer(t)
+	s := openStore(t, nc, coordtest.LongTTL)
+	t.Cleanup(s.Close)
+	judged := 0
+	if err := s.gate.settle(t.Context(), func(*gateRun, gateClock) {
+		judged++
+		if s.gate.mu.TryLock() {
+			s.gate.mu.Unlock()
+			t.Error("the view could go on while it was judged")
+		}
+	}); err != nil || judged != 1 {
+		t.Errorf("the view was judged %d times, and %v", judged, err)
+	}
+}
+
+// WHERE THE BROKER REFUSES THE VIEW ITS WATCH THE GATE SAYS SO AT ONCE, and whoever asked comes again at their own
+// pace: a gate that went on would ask a broker that is out of room for a consumer ten times a second.
+//
+// Mutation: in [gateView.settle] begin another view after one that could not begin.
+func TestAGateWhoseViewIsRefusedItsWatchIsUnknownAtOnce(t *testing.T) {
+	t.Parallel()
+	ns, nc := embeddedServer(t)
+	s := openStore(t, nc, coordtest.LongTTL)
+	t.Cleanup(s.Close)
+	creates := jsapitest.Hold(t, ns, jsapitest.ConsumerCreate(bucketStream(s.leases.kv)))
+	judged := make(chan error, 1)
+	go func() {
+		_, err := s.gate.blocked(t.Context(), newerProtocol)
+		judged <- err
+	}()
+	create, err := creates.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := create.Refuse(&server.ApiError{Code: 503, ErrCode: uint16(server.JSInsufficientResourcesErr),
+		Description: "insufficient resources"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-judged; !errors.Is(err, coord.ErrUnavailable) || !strings.Contains(err.Error(), "insufficient resources") {
+		t.Errorf("the gate = %v, want that it can't be told, and the broker's word", err)
+	}
+	if asked := creates.Count(); asked != 1 {
+		t.Errorf("the gate asked for %d watches, want one", asked)
+	}
+	creates.Release()
+	if _, err := s.gate.blocked(t.Context(), newerProtocol); err != nil {
+		t.Errorf("the next gate, whose view can begin = %v", err)
+	}
+}
+
 // NO GATE WAITS PAST ITS OWN TIME FOR A VIEW TO BEGIN, or holds up another: where nobody leads the bucket its
-// watch is asked for as long as a metadata write is. The view that one gave up on is the next one's.
+// watch is asked for as long as a metadata write is. Three gates whose time is over leave while that is still
+// asked for, and the view that they gave up on is the next one's.
 //
 // Mutation: in [gateView.ensure] ask for the watch under the lock.
 func TestAGateDoesNotWaitPastItsTimeForItsViewToBegin(t *testing.T) {
@@ -828,13 +939,12 @@ func TestAGateDoesNotWaitPastItsTimeForItsViewToBegin(t *testing.T) {
 	s := openStore(t, nc, coordtest.LongTTL)
 	t.Cleanup(s.Close)
 	creates := jsapitest.Hold(t, ns, jsapitest.ConsumerCreate(bucketStream(s.leases.kv)))
-	began := time.Now()
+	ctx, over := context.WithCancel(t.Context())
+	defer over()
 	var gates sync.WaitGroup
 	for range 3 {
 		gates.Go(func() {
-			bounded, enough := context.WithTimeout(t.Context(), time.Second)
-			defer enough()
-			if _, err := s.gate.blocked(bounded, newerProtocol); !errors.Is(err, coord.ErrUnavailable) {
+			if _, err := s.gate.blocked(ctx, newerProtocol); !errors.Is(err, coord.ErrUnavailable) {
 				t.Errorf("a gate without a view = %v, want that it can't be told", err)
 			}
 		})
@@ -843,13 +953,14 @@ func TestAGateDoesNotWaitPastItsTimeForItsViewToBegin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	over()
 	gates.Wait()
-	if took := time.Since(began); took > 15*time.Second { //fixedwait:liveness half of what one create may take here
-		t.Errorf("three gates of a second each took %v together", took)
-	}
 	s.gate.mu.Lock()
 	beginning := s.gate.run
 	s.gate.mu.Unlock()
+	if beginning == nil || beginning.failed != nil {
+		t.Fatal("three gates whose time was over waited until their view could not begin")
+	}
 	if err := create.Pass(); err != nil {
 		t.Fatal(err)
 	}

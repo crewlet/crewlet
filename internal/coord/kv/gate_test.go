@@ -285,12 +285,13 @@ func TestTheViewStopsWhenIdleAndStartsAgainWhenAsked(t *testing.T) {
 		t.Fatal("a gated claim judged no view")
 	}
 
-	s.gate.stopIfIdle()
-	select {
-	case <-started.exited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("an idle view's watch did not stop")
+	over := func(run *gateRun) bool {
+		s.gate.mu.Lock()
+		defer s.gate.mu.Unlock()
+		return run.failed != nil
 	}
+	s.gate.stopIfIdle()
+	pollUntil(t, "an idle view's watch to stop", func() bool { return over(started) })
 	s.gate.mu.Lock()
 	stopped := s.gate.run == nil
 	s.gate.mu.Unlock()
@@ -315,9 +316,7 @@ func TestTheViewStopsWhenIdleAndStartsAgainWhenAsked(t *testing.T) {
 
 	// AND CLOSE WAITS FOR IT, after which none begins any more.
 	s.Close()
-	select {
-	case <-restarted.exited:
-	default:
+	if !over(restarted) {
 		t.Fatal("Close returned with the view's watch still running")
 	}
 	if _, _, err := s.FleetProtocolFloor(t.Context()); !errors.Is(err, coord.ErrUnavailable) || s.gate.run != nil {
