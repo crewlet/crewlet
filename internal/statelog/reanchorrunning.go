@@ -257,7 +257,7 @@ func (in ReanchorInputs) mayServeFirst() string {
 
 // saidOfDamaged is refusal, which may be nil, with what comes first on each node it goes past or asks to start whose database can't say
 // where its rows are: no reanchor goes on from those, and it has no snapshot to give. ONE THAT RUNS IS STOPPED to go on without it, which
-// a refusal that sends the operator there ([ReanchorInputs.apart]) doesn't say.
+// a refusal that sends the operator there ([ReanchorInputs.apart]) doesn't always say.
 func (in ReanchorInputs) saidOfDamaged(refusal error) error {
 	told, tells := Tell(refusal)
 	if refusal == nil || !tells {
@@ -280,7 +280,8 @@ func (in ReanchorInputs) saidOfDamaged(refusal error) error {
 	slices.Sort(nodes)
 	slices.Sort(run)
 	stop := ""
-	if len(run) > 0 && !strings.Contains(told, "stop it first") && !strings.Contains(told, "stop them first") {
+	if len(run) > 0 && !strings.Contains(told, "stop it first") && !strings.Contains(told, "stop them first") &&
+		!strings.Contains(told, "stop "+words.And(run)) {
 		stop = fmt.Sprintf(". To go on without them instead, stop %s first and re-run", words.And(run))
 	}
 	return joined(refusal, fmt.Sprintf("the database of %s can't say where its rows are, so nothing goes on from them until that is put "+

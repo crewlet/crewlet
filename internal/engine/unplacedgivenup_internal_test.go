@@ -134,8 +134,11 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 			_, said, running := asks(damaged, true)
 			if passes {
 				stops++
-				if !running || !strings.Contains(said, "stop it first") && !strings.Contains(said, "stop other-node first") {
+				if !running || !strings.Contains(said, "stop it first") && !strings.Contains(said, "stop other-node") {
 					t.Errorf("these rows %s, its record %s: while it runs, forced, it says %q (refused: %v), want it stopped first", at, where, said, running)
+				}
+				if strings.Contains(said, "To go on without them instead") && strings.Count(said, "stop other-node") > 1 {
+					t.Errorf("these rows %s, its record %s: it says twice to stop the node: %q", at, where, said)
 				}
 			}
 			lease, err := e.backends.Coord.Get(t.Context(), coord.NodeResource("other-node"))
