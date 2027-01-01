@@ -43,14 +43,14 @@ import (
 const MailboxRetirementGrace = 24 * time.Hour
 
 // mailboxRetireBudget bounds the work of one retirement, from before its mark
-// to the delete of its record. Thirty seconds: a lease claim, two deletes and
-// two conditional writes (each bounded by the client's five-second API
-// timeout), plus a box kill and record delete per left-behind run, the session
-// removal's publish and a tracker write per open item. A retirement that
-// outruns it is undone and resumes next tick, where the items it re-homed are
-// no longer the seat's, so a long backlog is re-homed over several ticks. A
-// registering node that finds a retirement in flight waits twice this long
-// before taking the record over, so the retiring sweep can no longer delete a
+// to the delete of its record. Thirty seconds: a lease claim, a read of the
+// roster, two deletes and two conditional writes (each bounded by the client's
+// five-second API timeout), plus a box kill and record delete per left-behind
+// run, the session removal's publish and a tracker write per open item. A
+// retirement that outruns it is undone and resumes next tick, where the items it
+// re-homed are no longer the seat's, so a long backlog is re-homed over several
+// ticks. A registering node that finds a retirement in flight waits twice this
+// long before taking the record over, so the retiring sweep can no longer delete a
 // subscription the node is about to create. Capped at half the seat lease TTL
 // when shorter; see [Mailboxes.workLimit].
 const mailboxRetireBudget = 30 * time.Second
@@ -608,6 +608,12 @@ func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat plac
 		// interfering would race its deletes.
 		return nil
 	}
+	return m.takeBack(ctx, rec, seat, "sweep")
+}
+
+// takeBack writes rec as its seat, back in the active revision, makes it, and
+// restores the inbox a retirement may have deleted. by is who found the seat.
+func (m *Mailboxes) takeBack(ctx context.Context, rec coord.MailboxRecord, seat placement.Seat, by string) error {
 	cleared, ok, err := m.records.UpdateMailbox(ctx, presentRecord(rec, seat))
 	if err != nil {
 		return fmt.Errorf("clear the absence of seat %q: %w", seat.Handle, err)
@@ -619,12 +625,12 @@ func (m *Mailboxes) keep(ctx context.Context, rec coord.MailboxRecord, seat plac
 	}
 	if !rec.Present() {
 		log.InfoContext(ctx, "seat_mailbox_returned", "handle", cleared.Handle,
-			"absent_since", rec.AbsentSince, "by", "sweep")
+			"absent_since", rec.AbsentSince, "by", by)
 	}
 	if rec.Retiring {
-		// AN ABANDONED RETIREMENT of a seat that is back. It may have
-		// deleted the inbox before it died, and no node takes the seat's
-		// mail until something creates it again.
+		// A RETIREMENT of a seat that is back, abandoned or ended here. It or
+		// an attempt before it may have deleted the inbox, and no node takes
+		// the seat's mail until something creates it again.
 		return m.restoreInbox(ctx, seat)
 	}
 	return nil
@@ -783,6 +789,9 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, 
 		m.unmark(ctx, marked)
 		return false, fmt.Errorf("delete the emails of retired seat %q: %w", handle, emailsErr)
 	}
+	if gone, goneErr := m.stillGone(ctx, work, marked); goneErr != nil || !gone {
+		return false, goneErr
+	}
 	if deleteErr := m.deleteSubscriptions(work, rec.Seat, handle); deleteErr != nil {
 		m.unmark(ctx, marked)
 		return false, deleteErr
@@ -820,6 +829,34 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, 
 		}
 	}
 	return true, nil
+}
+
+// stillGone reads the active revision again, last before a retirement deletes the
+// seat's mail, and reports whether the seat is still absent from it.
+//
+// THE TICK'S ROSTER IS AS OLD AS THE TICK, and no wake looks at the mark: one is
+// sent to a seat as soon as a node has applied a revision that has it. The fleet's
+// pointer names that revision before any node applies it, so where this read finds
+// the seat absent, no letter sent before it was for the seat's return.
+//
+// A seat that is back keeps its mailbox, and so does one this read can't answer
+// for: the retirement is undone, and the next tick judges the seat.
+func (m *Mailboxes) stillGone(ctx, work context.Context, marked coord.MailboxRecord) (bool, error) {
+	roster, err := m.roster(work)
+	if err != nil {
+		m.unmark(ctx, marked)
+		if errors.Is(err, ErrNoActiveRevision) || errors.Is(err, ErrRevisionPropagating) {
+			log.DebugContext(ctx, "seat_mailboxes_not_judged", "handle", recordLabel(marked), "reason", err.Error())
+			return false, nil
+		}
+		return false, fmt.Errorf("the active revision's seats could not be read again, so the mail of "+
+			"retired seat %q is kept: %w", recordLabel(marked), err)
+	}
+	seat, back := seatIn(roster, marked.Seat)
+	if !back {
+		return true, nil
+	}
+	return false, m.takeBack(ctx, marked, seat, "retirement")
 }
 
 // workLimit is how long one retirement may act, from before its lease claim to

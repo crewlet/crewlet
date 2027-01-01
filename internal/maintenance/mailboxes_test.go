@@ -1275,6 +1275,100 @@ func TestASeatAddedBackDuringItsRetirementIsRestored(t *testing.T) {
 	}
 }
 
+// A SEAT THAT IS BACK BEFORE ITS MAIL IS DELETED KEEPS IT. A wake is sent to it as
+// soon as a node has applied the revision that has it, and waits for no mark: a
+// retirement that went by its tick's roster deleted the letter. So it asks for the
+// active revision again once all else is done, with the seat's mailbox there or only
+// its letters, and leaves a record that starts a new grace if the seat goes again.
+//
+// Mutation: delete without the second read, or undo the mark and leave the absence.
+func TestASeatHiredAgainDuringItsRetirementKeepsItsMail(t *testing.T) {
+	for _, before := range []struct {
+		name  string
+		leave func(h *mailboxHarness)
+	}{
+		{"it still has its mailbox", (*mailboxHarness).removed},
+		{"only its letter was left", func(h *mailboxHarness) {
+			h.seat("ceo")
+			h.roster.set("ceo")
+			h.send("swe", "sent while it was gone")
+			h.mustTick(base)
+		}},
+	} {
+		t.Run(before.name, func(t *testing.T) {
+			h := newMailboxHarness(t, nil)
+			before.leave(h)
+			h.work.observe = func(uuid.UUID) runRetirement {
+				if rec, _ := h.record("swe"); !rec.Retiring {
+					t.Errorf("premise: the seat comes back outside its retirement: %+v", rec)
+				}
+				h.roster.set("ceo", "swe")
+				h.send("swe", "welcome back")
+				return runRetirement{}
+			}
+
+			if n := h.mustTick(base.Add(grace + time.Minute)); n != 0 {
+				t.Errorf("the sweep retired %d mailboxes, want none: the seat is back", n)
+			}
+			if len(h.work.recorded()) != 1 {
+				t.Fatalf("premise: the retirement ran %d times, want once", len(h.work.recorded()))
+			}
+			if !h.inboxExists("swe") {
+				t.Fatal("the seat that is back has no inbox")
+			}
+			if got := h.held("swe"); got != 2 {
+				t.Errorf("the inbox holds %d letters, want the one from before and the one sent on the seat's return", got)
+			}
+			if rec, found := h.record("swe"); !found || !rec.Present() {
+				t.Errorf("the seat's record is %+v (found %v), want it present, so that a later removal starts a new grace", rec, found)
+			}
+		})
+	}
+}
+
+// UNKNOWN IS NEVER ABSENT, AT THE DELETE EITHER: where the active revision can no
+// longer be read, the seat may be back. Its mail is kept, the mark is undone, and the
+// next tick that can read it retires the mailbox. A node that is only applying a newer
+// revision fails no tick.
+//
+// Mutation: take the failed read for a seat that is still gone.
+func TestARetirementThatCannotReadTheRevisionAgainKeepsTheMail(t *testing.T) {
+	away := errors.New("the activation pointer could not be read")
+	for _, unread := range []struct {
+		name        string
+		answer, err error
+	}{
+		{"the store is away", away, away},
+		{"this node is applying a newer one", maintenance.ErrRevisionPropagating, nil},
+	} {
+		t.Run(unread.name, func(t *testing.T) {
+			h := newMailboxHarness(t, nil)
+			h.removed()
+			h.work.observe = func(uuid.UUID) runRetirement {
+				h.roster.fail(unread.answer)
+				return runRetirement{}
+			}
+
+			n, err := h.tick(h.m, base.Add(grace+time.Minute))
+			if n != 0 || !errors.Is(err, unread.err) {
+				t.Errorf("tick = %d, %v, want nothing retired and %v", n, err, unread.err)
+			}
+			if !h.inboxExists("swe") || !h.controlExists("swe") || h.held("swe") != 1 {
+				t.Fatal("the mailbox was deleted although nobody could say that its seat is still gone")
+			}
+			if rec, found := h.record("swe"); !found || rec.Retiring || !rec.AbsentSince.Equal(stamped(base)) {
+				t.Errorf("the record is %+v (found %v), want the absence it had and no mark", rec, found)
+			}
+
+			h.work.observe = nil
+			h.roster.set("ceo")
+			if n := h.mustTick(base.Add(grace + time.Hour)); n != 1 || h.inboxExists("swe") {
+				t.Errorf("the tick that could read the revision retired %d mailboxes, want 1", n)
+			}
+		})
+	}
+}
+
 // A retirement that cannot delete the subscriptions is undone to an ordinary
 // absence, so the next tick retries it and a returning seat does not wait out a
 // mark nothing is acting on.
