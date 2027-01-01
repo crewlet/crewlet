@@ -26,13 +26,16 @@ type officeFile struct {
 	uses  *officeUses // and what that one uses
 	theme *officeTheme
 	err   error // why no more of it is read
+
+	names  map[string]string // what a letter calls the colors of its theme, where it says that itself
+	shades [][]colorStep     // the steps to the shades that the slides of a presentation have, behind one without any
 }
 
 // officeTheme is what the parts of a file can name instead of saying it: colors, and fills.
 type officeTheme struct {
 	colors map[string]color
-	plain  map[int]bool // the numbers of the fills that are nothing but the color which they are given
-	texts  bool         // whether it says itself how the letters in shapes look
+	fills  map[int]color // by their numbers, those that are nothing but one color
+	texts  bool          // whether it says itself how the letters in shapes look
 }
 
 // showOffice writes what stands in such a file, and says how much of it that is. Which program
@@ -102,7 +105,7 @@ func (r *reader) openOffice(data []byte) (*officeFile, error) {
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		return nil, unreadBroken
 	}
-	o := &officeFile{r: r, parts: map[string]*zip.File{}}
+	o := &officeFile{r: r, parts: map[string]*zip.File{}, theme: &officeTheme{}}
 	for _, f := range z.File {
 		name := partName("", "/"+f.Name)
 		if o.parts[name] != nil {
@@ -178,7 +181,7 @@ func (o *officeFile) usesOf(part string) *officeUses {
 
 // readTheme reads a theme. One that is not there has white for light and black for dark.
 func (o *officeFile) readTheme(part string) *officeTheme {
-	t := &officeTheme{colors: map[string]color{"lt1": white, "dk1": black}, plain: map[int]bool{}}
+	t := &officeTheme{colors: map[string]color{"lt1": white, "dk1": black}, fills: map[int]color{}}
 	o.read(part, func(x *officeXML) {
 		var look func(e *officeTag)
 		look = func(e *officeTag) {
@@ -187,15 +190,15 @@ func (o *officeFile) readTheme(part string) *officeTheme {
 				x.each(look)
 			case "a:clrScheme":
 				x.each(func(e *officeTag) {
-					c := pattern
+					c, name := pattern, strings.TrimPrefix(e.name, "a:")
 					x.each(func(e *officeTag) {
-						if own, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok && (e.name == "a:srgbClr" || e.name == "a:sysClr") {
-							c = own
+						if e.name != "a:schemeClr" { // which would name another one of these
+							c = o.changed(o.readColor(x, e))
 						}
-						x.each(func(*officeTag) { c = pattern }) // a shade of it
 					})
-					o.r.spend(workKept)
-					t.colors[strings.TrimPrefix(e.name, "a:")] = c
+					if slices.Contains(themeColors, name) {
+						t.colors[name] = c
+					}
 				})
 			case "a:fillStyleLst", "a:bgFillStyleLst":
 				number := 0
@@ -205,10 +208,15 @@ func (o *officeFile) readTheme(part string) *officeTheme {
 				x.each(func(fill *officeTag) {
 					number++
 					x.each(func(e *officeTag) {
-						isPlain := fill.name == "a:solidFill" && e.name == "a:schemeClr" && e.attr("val") == "phClr"
-						if x.each(func(*officeTag) { isPlain = false }); isPlain {
-							t.plain[number] = true
+						if fill.name != "a:solidFill" {
+							return
 						}
+						c, by := o.readColor(x, e)
+						if e.name == "a:schemeClr" && e.attr("val") == "phClr" {
+							c.name = shapeColor
+						}
+						o.r.spend(workKept)
+						t.fills[number] = o.shaded(c, by)
 					})
 				})
 			case "a:objectDefaults":
@@ -538,41 +546,6 @@ func numberOr(text string, usual float64) float64 {
 		return n
 	}
 	return usual
-}
-
-// themeNames are the names of a theme's colors for the ones that texts use beside them.
-var themeNames = map[string]string{
-	"background1": "lt1", "bg1": "lt1", "light1": "lt1", "text1": "dk1", "tx1": "dk1", "dark1": "dk1",
-	"background2": "lt2", "bg2": "lt2", "light2": "lt2", "text2": "dk2", "tx2": "dk2", "dark2": "dk2",
-	"hyperlink": "hlink", "followedHyperlink": "folHlink",
-}
-
-// themed is the color of the theme with a name. One that the file does not say is not known.
-func (o *officeFile) themed(name string) *color {
-	c, ok := o.theme.colors[cmp.Or(themeNames[name], name)]
-	if !ok {
-		c = pattern
-	}
-	c.name = colorName(name)
-	return &c
-}
-
-// inked is the color that a tag says: in digits, or by its name in the theme. Where it is a
-// shade of that one, the digits are what the program had worked out. It is nil where the tag
-// leaves the color to the program.
-func (o *officeFile) inked(e *officeTag, digits, theme string) *color {
-	name, own := e.attr(theme), e.attr(digits)
-	isNamed := name != "" && name != "none"
-	if isNamed && e.attr(theme+"Tint")+e.attr(theme+"Shade") == "" {
-		return o.themed(name)
-	}
-	if c, ok := hexColor(own); ok {
-		return &c
-	}
-	if !isNamed && (own == "" || own == "auto") {
-		return nil
-	}
-	return &pattern
 }
 
 // officeLook is how a text looks, as far as that can hide it, and what it is. What is nil, or

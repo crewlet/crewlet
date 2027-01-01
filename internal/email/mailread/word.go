@@ -52,15 +52,9 @@ const farAway = 16_838
 func (o *officeFile) showWord(s *sheet) (whole string) {
 	w := &officeText{sheet: s, o: o, styles: map[string]officeLook{}, lists: map[string]*wordList{}, notes: map[string]int{}}
 	page := officeLook{behind: &white}
+	w.readSettings(o.uses.first("settings"))
 	w.readStyles(o.uses.first("styles"), &page)
 	w.readLists(o.uses.first("numbering"))
-	o.read(o.uses.first("settings"), func(x *officeXML) {
-		x.each(func(*officeTag) {
-			x.each(func(e *officeTag) {
-				w.colored = w.colored || e.name == "w:displayBackgroundShape" && isOn(e.attr("val"))
-			})
-		})
-	})
 	w.comments = o.texts(o.uses.first("comments"), "w:comment", "id")
 	w.show(o.main, page)
 	page.behind = cmp.Or(w.paper, page.behind) // for what its other parts put on them
@@ -367,6 +361,35 @@ func (w *officeText) row(l *officeLook) {
 	}
 }
 
+// readSettings reads what a letter says of itself as a whole.
+func (w *officeText) readSettings(part string) {
+	w.o.read(part, func(x *officeXML) {
+		x.each(func(*officeTag) {
+			x.each(func(e *officeTag) {
+				switch e.name {
+				case "w:displayBackgroundShape":
+					w.colored = isOn(e.attr("val"))
+				case "w:clrSchemeMapping":
+					w.o.names = map[string]string{}
+					for own, names := range wordColors {
+						for name := range strings.FieldsSeq(names) {
+							w.o.names[name] = cmp.Or(themeNames[e.attr(own)], e.attr(own))
+						}
+					}
+				}
+			})
+		})
+	})
+}
+
+// wordColors are the names of colors of which a letter can say what its theme calls them, by the
+// attributes that do (ECMA-376, part 1, section 17.15.1.20): those of Word, and of its drawings.
+var wordColors = map[string]string{
+	"bg1": "background1 bg1", "t1": "text1 tx1", "bg2": "background2 bg2", "t2": "text2 tx2",
+	"accent1": "accent1", "accent2": "accent2", "accent3": "accent3", "accent4": "accent4", "accent5": "accent5", "accent6": "accent6",
+	"hyperlink": "hyperlink hlink", "followedHyperlink": "followedHyperlink folHlink",
+}
+
 // readStyles reads the looks that a letter has names for, and puts into page the one that all
 // of it has.
 func (w *officeText) readStyles(part string, page *officeLook) {
@@ -450,7 +473,7 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 			// An automatic one is what can be read on what is behind it.
 			l.ink = cmp.Or(w.o.inked(e, "val", "themeColor"), &pattern)
 		case "w:highlight":
-			if c, ok := hexColor(namedColors()[strings.ToLower(value)]); ok {
+			if c, ok := hexColor(wordHighlights()[value]); ok {
 				l.behind = &c
 			}
 		case "w:shd":
@@ -526,6 +549,12 @@ func (w *officeText) wordFill() (fill *color) {
 	})
 	return fill
 }
+
+// wordHighlights are the colors that Word can lay behind a text, by their names in a file (ECMA-376,
+// part 1, section 17.18.40), some of which are others in CSS. LibreOffice shows them as Word does
+// (writerfilter/source/dmapper/DomainMapper.cxx).
+var wordHighlights = colorTable("black 000000 blue 0000ff cyan 00ffff darkBlue 000080 darkCyan 008080 darkGray 808080 darkGreen 008000 " +
+	"darkMagenta 800080 darkRed 800000 darkYellow 808000 green 00ff00 lightGray c0c0c0 magenta ff00ff red ff0000 white ffffff yellow ffff00")
 
 // wordPlaces are the attributes that move a paragraph, a frame or a table.
 var wordPlaces = map[string]string{"w:ind": "left start firstLine hanging", "w:framePr": "x y", "w:tblInd": "w", "w:tblpPr": "tblpX tblpY"}
@@ -640,32 +669,9 @@ func (w *officeText) linkInk(own *color) *color {
 
 // filled is the color in the element begun last.
 func (w *officeText) filled() *color {
-	c := pattern
-	w.x.each(func(e *officeTag) {
-		switch e.name {
-		case "a:srgbClr", "a:sysClr", "w14:srgbClr":
-			if own, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok {
-				c = own
-			}
-		case "a:prstClr": // whose names CSS has as well
-			if own, ok := hexColor(namedColors()[strings.ToLower(e.attr("val"))]); ok {
-				c = own
-			}
-		case "a:schemeClr", "w14:schemeClr":
-			c = *w.o.themed(e.attr("val"))
-		}
-		w.x.each(func(e *officeTag) {
-			switch e.name {
-			case "a:alpha":
-				c.a = e.share("val", 100_000, 1)
-			case "w14:alpha": // how much is seen of what is behind it: a shadow has 60,000 here and 40,000 there
-				c.a = 1 - e.share("val", 100_000, 0)
-			default: // lighter, darker, and more like that
-				c.any, c.name = true, 0
-			}
-		})
-	})
-	return w.slide.named(&c)
+	c, by := pattern, []colorStep(nil)
+	w.x.each(func(e *officeTag) { c, by = w.o.readColor(w.x, e) })
+	return new(w.o.shaded(*w.slide.named(&c), by))
 }
 
 // named reads what a drawing says about one of its things.

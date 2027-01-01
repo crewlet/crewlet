@@ -191,6 +191,10 @@
 // white letters there are what everybody reads. A model is told of each mark, so one that is wrong
 // costs more than one that is missing.
 //
+// A color is known however an office file says it: in digits, by its light or its hue, or by its name
+// in the theme, in the format or in Windows, with every step that makes another one of it, such as
+// lighter by a fifth. A step that is not known here leaves it unknown, and no mark goes by it.
+//
 // The title of a chart in a letter or a book stands on what fills it or the chart, unless somebody
 // moved it. Any other word of a chart can be a label on a bar as well as beside it, so its color
 // says nothing. Nor does that of a diagram's words, unless their shape says what fills it.
@@ -211,9 +215,8 @@
 //     the ground of a slide where things come and go
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
 //   - in every office file: the looks of letters by the style of their table and of a cell by a
-//     condition, shades of a color and those that are given by their hue or by parts of light,
-//     a theme that a slide or a chart brings with it, the shadows that the theme has for a
-//     shape, and the styles of drawings in the form of before 2010
+//     condition, a theme that a slide or a chart brings with it, the shadows that the theme has
+//     for a shape, and the styles of drawings in the form of before 2010
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //
@@ -262,10 +265,10 @@
 // style, the text of a cell. Every loop over what stands in one asks for its share, which was
 // measured, and ends where nothing is left. All of it is about a second.
 //
-// Of 164 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3
+// Of 170 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3.3
 // seconds (files with eleven thousand names each), and none needs a process of more than 290 MB,
-// the message in it (a page of nothing but short lines). Of the 83 with a document these are 2.1
+// the message in it (a page of nothing but short lines). Of the 87 with a document these are 2.7
 // seconds (formats of numbers with a million letters each) and 220 MB (a PDF of texts that do
-// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 31 December
-// 2026, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
+// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 1 January
+// 2027, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
 package mailread

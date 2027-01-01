@@ -127,12 +127,14 @@ func FuzzWord(f *testing.F) {
 }
 
 func FuzzExcel(f *testing.F) {
-	f.Add(`<row hidden="1"><c r="B2" s="7" t="s"><v>1</v></c><c><v>-1.5</v></c></row>`, `<hyperlinks><hyperlink ref="A1:B2" r:id="rId1"/></hyperlinks>`, `#,##0.00;[Red]"x"`)
-	f.Add(`<row r="9"><c t="b"><v>1</v></c><c r="C9"><f>HYPERLINK("x","y")</f><v>y</v></c></row>`, `<drawing r:id="rId3"/>`, `yyyy\-mm\-dd hh:mm;@`)
-	f.Fuzz(func(t *testing.T, rows, behind, format string) {
+	f.Add(`<row hidden="1"><c r="B2" s="7" t="s"><v>1</v></c><c><v>-1.5</v></c></row>`, `<hyperlinks><hyperlink ref="A1:B2" r:id="rId1"/></hyperlinks>`, `#,##0.00;[Red]"x"`, "")
+	f.Add(`<row r="9"><c t="b"><v>1</v></c><c r="C9"><f>HYPERLINK("x","y")</f><v>y</v></c></row>`, `<drawing r:id="rId3"/>`, `yyyy\-mm\-dd hh:mm;@`, "")
+	f.Add(`<row><c s="1"><v>-1</v></c><c s="2"><v>1</v></c></row>`, "", `0;[Color 12]0;;[Yellow]@`, `<fonts><font><color theme="1" tint="0.95"/></font><font><color indexed="12"/></font></fonts>`+
+		`<cellXfs><xf/><xf fontId="1" numFmtId="164"/><xf fontId="0"/></cellXfs><colors><indexedColors><rgbColor rgb="00FFFFFF"/></indexedColors></colors>`)
+	f.Fuzz(func(t *testing.T, rows, behind, format, looks string) {
 		const first = "the first words"
 		fileHolds(t, "a.xlsx", excelOf(t, `<sheetData><row><c t="str"><v>`+first+`</v></c><c s="1"><v>46023.5</v></c></row>`+rows+`</sheetData>`+behind, map[string]string{
-			"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="` + format + `"/></numFmts><cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
+			"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="` + format + `"/></numFmts>` + looks + `<cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
 		}), first)
 	})
 }
@@ -144,6 +146,11 @@ func FuzzSlides(f *testing.F) {
 	turned := `<p:grpSp><p:grpSpPr>` + strings.Replace(at(0, 0, 9, 9), `<a:xfrm>`, `<a:xfrm rot="60000">`, 1) + `</p:grpSpPr>` + strings.Replace(held, `<p:sp>`, `<p:sp useBgFill="1">`, 1) + `</p:grpSp>`
 	f.Add(held+turned, turned+held, held+usualNames+`<p:txStyles>`+lists("p:titleStyle", 1, inks("tx1"))+`</p:txStyles>`, usualTheme)
 	f.Add(held, `<p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:clrMapOvr>`+strings.Replace(darkNames, "p:clrMap", "a:overrideClrMapping", 1)+`</p:clrMapOvr>`, ground(inks("accent2")), usualTheme)
+	changed := func(color string) string {
+		return shade(color, `<a:tint val="50%"/><a:hueOff val="-9"/><a:gamma/><a:redMod val="1e9"/><a:comp/><a:gray/><a:alphaMod val="5000"/>`)
+	}
+	f.Add(box("", at(1, 1, 4, 2)+changed(`hslClr hue="14400000" sat="100%" lum="50000"`), `<a:p><a:r><a:rPr>`+changed(`scrgbClr r="1" g="NaN" b="100000"`)+`</a:rPr><a:t>a</a:t></a:r></a:p>`),
+		ground(changed(`schemeClr val="bg1"`)), usualNames+`<p:txStyles>`+lists("p:otherStyle", 1, changed(`schemeClr val="tx1"`))+`</p:txStyles>`, strings.Replace(usualTheme, `<a:blipFill/>`, changed(`schemeClr val="phClr"`), 1))
 	f.Fuzz(func(t *testing.T, shapes, layout, master, theme string) {
 		const first = "the first words"
 		fileHolds(t, "a.pptx", deck{shapes: shape("", "", first) + shapes, layout: layout, master: master, theme: theme}.file(t), first)

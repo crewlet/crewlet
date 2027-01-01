@@ -38,6 +38,7 @@ type slidePart struct {
 // slideLook is what the letters of a slide have behind them, and how they look themselves where
 // they don't say it.
 type slideLook struct {
+	o                   *officeFile
 	own, layout, master *slidePart
 	theme               *officeTheme
 	usual               []officeLook
@@ -51,15 +52,16 @@ var slideColors = []string{
 	"", "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink", "lt1", "dk1", "lt2", "dk2",
 }
 
-// slideGround stands for such a name in a shape that is filled as its slide is, whichever that is.
-const slideGround = math.MaxUint8
+// These stand for such a name: slideGround in a shape that is filled as its slide is, whichever that
+// is, and shapeColor in a fill of the theme, for the color that it has where a shape names it.
+const slideGround, shapeColor = math.MaxUint8, math.MaxUint8 - 1
 
 // colorName is the number of a name in slideColors, or 0 where it is none of them.
 func colorName(name string) uint8 { return uint8(max(0, slices.Index(slideColors, name))) }
 
 // open reads a slide, with what it follows where no other slide did before.
 func (d *slideDeck) open(part string) *slideLook {
-	s := &slideLook{own: d.part(part, "slideLayout", true), usual: d.usual}
+	s := &slideLook{o: d.o, own: d.part(part, "slideLayout", true), usual: d.usual}
 	s.layout = d.shared(s.own.follows, "slideMaster")
 	s.master = d.shared(s.layout.follows, "theme")
 	theme := cmp.Or(s.master.follows, d.theme)
@@ -209,19 +211,26 @@ func (s *slideLook) named(c *color) *color {
 	if !ok || s.isApart() || !isSame && s.own.names == nil {
 		return &pattern
 	}
-	found.a = c.a
-	return &found
+	return new(s.o.changed(found, s.o.shades[c.shade]))
 }
 
 // isApart is whether the slide has a theme of its own, which is not read, or its layout has.
 func (s *slideLook) isApart() bool { return s.own.apart || s.layout.apart }
 
-// painted is what a fill looks like on the slide. One of the theme can have shades and pictures.
+// painted is what a fill looks like on the slide. One of the theme can have steps of its own from
+// the color that it is given, a color that it has whichever that is, or a picture.
 func (s *slideLook) painted(fill *color, style int) *color {
-	if fill != nil && style != 0 && (s.isApart() || !s.theme.plain[style]) {
-		return &pattern
+	if fill == nil || style == 0 {
+		return s.named(fill)
 	}
-	return s.named(fill)
+	own, ok := s.theme.fills[style]
+	switch {
+	case !ok || s.isApart():
+		return &pattern
+	case own.name == shapeColor:
+		return new(s.o.changed(*s.named(fill), s.o.shades[own.shade]))
+	}
+	return s.named(&own)
 }
 
 // background is what the slide is filled with: what it says itself, or else its layout, or else

@@ -111,11 +111,27 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	themed := func(color string) string {
 		return wordOf(t, run(`<w:color w:val="112233" w:themeColor="`+color+`"/>`), map[string]string{"word/theme/theme1.xml": theme})
 	}
+	tinted := func(look string) string { // a word with that look, and one of which the color is said by it
+		return wordOf(t, run(look), map[string]string{"word/theme/theme1.xml": theme})
+	}
+	mapped := func(names string) string { // a word in the color that the letter calls its text
+		return wordOf(t, run(`<w:color w:themeColor="text1"/>`), settings(`<w:clrSchemeMapping `+names+`/>`))
+	}
 	headed := func(ground, color string) string { // on a page with a color, by what stands above its text
 		return wordOf(t, ground, map[string]string{
 			"word/settings.xml": `<w:settings` + officeNames + `><w:displayBackgroundShape/></w:settings>`,
 			"word/header1.xml":  `<w:hdr` + officeNames + `>` + run(`<w:color w:val="`+color+`"/>`) + `</w:hdr>`,
 		})
+	}
+	// dyed is a cell, or a number with a format, whose letters have the color that is said so.
+	dyed := func(table, color, format, palette string) string {
+		return excelOf(t, table, map[string]string{"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="` + format + `"/></numFmts><fonts><font/><font>` + color + `</font></fonts>` +
+			`<cellXfs><xf/><xf fontId="1"/><xf fontId="1" numFmtId="164"/></cellXfs>` + palette + `</styleSheet>`})
+	}
+	in := func(color string) string { return dyed(secret("1"), color, "0", "") }
+	debt := cells(`<c r="A1" s="2"><v>-1</v></c>`)
+	palette := func(number int, argb string) string { // that of the book, with one color that is not black
+		return `<colors><indexedColors>` + strings.Repeat(`<rgbColor rgb="00000000"/>`, number) + `<rgbColor rgb="` + argb + `"/></indexedColors></colors>`
 	}
 	// charted is a letter with a chart, by the parts of that in their order. more is what it uses.
 	chart := func(before, title, plot, about string) string {
@@ -143,6 +159,16 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 			"word/diagrams/data1.xml": `<dgm:dataModel` + officeNames + ` xmlns:dgm="` + officeOpen + `drawingml/2006/diagram"><dgm:ptLst><dgm:pt>` + own +
 				`<dgm:t><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="` + color + `"/></a:solidFill></a:rPr><a:t>SECRET</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>`,
 		})
+	}
+	// turned is a letter whose drawings have the theme's light color for their text, and its dark one
+	// for what is behind that.
+	turned := func(body, chart string) string {
+		parts := settings(`<w:clrSchemeMapping w:bg1="dark1" w:t1="light1"/>`)
+		parts["word/charts/chart1.xml"] = chart
+		return wordOf(t, body, parts)
+	}
+	styled := func(number string) string { // one that says no fill, with a white title
+		return turned(`<w:p/>`, chart(`<c:style val="`+number+`"/>`, titled("FFFFFF", ""), "", ""))
 	}
 
 	for name, c := range map[string]struct {
@@ -224,6 +250,15 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one of a dull stuff":                    {"a.docx", word(run(`<w14:props3d w14:prstMaterial="matte"/><w:color w:val="FFFFFF"/>`), ""), word(run(`<w14:props3d w14:prstMaterial="metal"/><w:color w:val="FFFFFF"/>`), ""), same},
 		"one that is raised":                     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:emboss w:val="0"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:emboss/>`), ""), same},
 		"a white word on a color nobody sees":    {"a.docx", wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape w:val="0"/>`)), wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), same},
+		"one in a tint of black":                 {"a.docx", tinted(`<w:color w:val="112233" w:themeColor="text1" w:themeTint="0D"/>`), tinted(`<w:color w:val="112233" w:themeColor="text1" w:themeTint="80"/>`), same},
+		"one in a shade of white":                {"a.docx", tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeShade="F2"/>`), tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeShade="80"/>`), same},
+		"one on a tint of black":                 {"a.docx", tinted(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="112233" w:themeFill="text1" w:themeFillTint="0D"/>`), tinted(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="FFFFFF" w:themeFill="text1" w:themeFillTint="D9"/>`), same},
+		"one on a shade of white":                {"a.docx", tinted(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="112233" w:themeFill="background1" w:themeFillShade="F2"/>`), tinted(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="FFFFFF" w:themeFill="background1" w:themeFillShade="80"/>`), same},
+		"one whose tint is no number":            {"a.docx", tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeTint="FF"/>`), tinted(`<w:color w:val="112233" w:themeColor="background1" w:themeTint="x"/>`), same},
+		"one in what the letter calls its text":  {"a.docx", mapped(`w:bg1="dark1" w:t1="light1"`), mapped(`w:bg1="light1" w:t1="dark1"`), same},
+		"one in the green of a marker":           {"a.docx", word(run(`<w:color w:val="00FF00"/><w:highlight w:val="green"/>`), ""), word(run(`<w:color w:val="008000"/><w:highlight w:val="green"/>`), ""), same},
+		"one in a yellow that no page knows":     {"a.docx", word(run(`<w:color w:val="808000"/><w:highlight w:val="darkYellow"/>`), ""), word(run(`<w:color w:val="FFFF00"/><w:highlight w:val="darkYellow"/>`), ""), same},
+		"one filled with black that is lighter":  {"a.docx", filled(`srgbClr w14:val="000000"`, `<w14:lumMod w14:val="5000"/><w14:lumOff w14:val="95000"/>`), filled(`srgbClr w14:val="000000"`, `<w14:lumMod w14:val="50000"/><w14:lumOff w14:val="50000"/>`), same},
 		"one on a fill that is left to Word":     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:color="auto" w:fill="auto"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="solid" w:color="auto" w:fill="auto"/>`), ""), same},
 		"one on a page that is left to Word":     {"a.docx", wordOf(t, `<w:background w:color="auto"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), wordOf(t, `<w:background w:color="auto"/>`+run(`<w:color w:val="000000"/>`), settings(`<w:displayBackgroundShape/>`)), same},
 		"one above the text of a dark page":      {"a.docx", headed(`<w:background w:color="000080"/>`, "000080"), headed(`<w:background w:color="000080"/>`, "FFFFFF"), same},
@@ -257,7 +292,9 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one that lies over the bars":            {"a.docx", charted("", titled("FFFFFF", `<c:overlay val="0"/>`), "", ""), charted("", titled("FFFFFF", `<c:overlay/>`), "", ""), same},
 		"one of a chart with a theme":            {"a.docx", charted("", titled("FFFFFF", ""), "", "", "rId1", "image", "x"), charted("", titled("FFFFFF", ""), "", "", "rId1", "themeOverride", "x"), same},
 		"one, and not the label of a bar":        {"a.docx", charted("", titled("000080", area(blue)), "", ""), charted("", "", `<c:ser>`+area(blue)+`<c:dLbls><c:dLbl>`+said("000080")+`</c:dLbl></c:dLbls></c:ser>`, ""), same},
+		"one of a chart in the theme's light":    {"a.docx", styled("34"), styled("2"), same}, // whatever the letter calls that
 		"a word of a diagram":                    {"a.docx", diagram(`<dgm:spPr>`+blue+`</dgm:spPr>`, "000080"), diagram("", "FFFFFF"), same},
+		"one in a box in the color of a text":    {"a.docx", turned(boxed(`<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>`), chart("", "", "", "")), word(boxed(`<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>`), ""), same},
 		"a box that is not shown":                {"a.docx", word(drawing("0", `hidden="1"`), ""), word(drawing("0", `hidden="0"`), ""), none},
 
 		"a table that is not shown":        {"a.xlsx", state(`state="hidden"`), state(`state="visible"`), none},
@@ -277,6 +314,16 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a cell in black on black":      {"a.xlsx", book(secret("18")), book(secret("16")), same},
 		"a white cell on a pattern":     {"a.xlsx", book(secret("15")), book(secret("19")), same},
 		"a cell in a shade of white":    {"a.xlsx", book(secret("2")), book(secret("17")), same},
+		"a cell in a tint of white":     {"a.xlsx", in(`<color theme="0" tint="-0.0499893185216834"/>`), in(`<color theme="0" tint="-0.499984740745262"/>`), same},
+		"a cell in a tint of black":     {"a.xlsx", in(`<color theme="1" tint="0.95"/>`), in(`<color theme="1" tint="0.5"/>`), same},
+		"one in six digits":             {"a.xlsx", in(`<color rgb="FFFFFF"/>`), in(`<color rgb="000080"/>`), same},
+		"one in a color of the palette": {"a.xlsx", in(`<color indexed="26"/>`), in(`<color indexed="12"/>`), same},
+		"one in that of its own":        {"a.xlsx", dyed(secret("1"), `<color indexed="12"/>`, "0", palette(12, "00FFFFFF")), dyed(secret("1"), `<color indexed="9"/>`, "0", palette(12, "00FFFFFF")), same},
+		"one that says two colors":      {"a.xlsx", in(`<color indexed="8" rgb="FF000000" theme="0"/>`), in(`<color indexed="9" rgb="FFFFFFFF" theme="1"/>`), same},
+		"one whose format is yellow":    {"a.xlsx", dyed(secret("2"), `<color rgb="FF000000"/>`, "[Yellow]@", ""), dyed(secret("2"), `<color rgb="FFFFFFFF"/>`, "[Red]@", ""), same},
+		"a number in yellow words":      {"a.xlsx", dyed(debt, `<color rgb="FF000000"/>`, "0;[Yellow]&quot;SECRET&quot;", ""), dyed(debt, `<color rgb="FFFFFFFF"/>`, "0;[Red]&quot;SECRET&quot;", ""), same},
+		"one whose format has a number": {"a.xlsx", dyed(secret("2"), `<color rgb="FF000000"/>`, "[Color 19]@", ""), dyed(secret("2"), `<color rgb="FFFFFFFF"/>`, "[Color10]@", ""), same},
+		"one whose format has another":  {"a.xlsx", dyed(secret("2"), `<color rgb="FFFFFFFF"/>`, "[Color 57]@", ""), dyed(secret("2"), `<color rgb="FF000000"/>`, "[Color 57]@", ""), same},
 		"a white title over the cells":  {"a.xlsx", covered(titled("FFFFFF", ""), ""), covered(titled("FFFFFF", ""), area(blue)), same},
 		"a cell in small letters":       {"a.xlsx", book(secret("3")), book(secret("0")), tiny},
 		"a text that its format hides":  {"a.xlsx", book(secret("4")), book(secret("8")), none},
@@ -301,6 +348,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"letters that shine":             {"a.pptx", slides(shape(white, ">"+white+`<a:effectLst><a:blur/><a:reflection/><a:softEdge/></a:effectLst>`, "SECRET")), slides(shape(white, ">"+white+with(light("glow", around, "000000", "40000")), "SECRET")), same},
 		"hollow letters":                 {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", `><a:ln>`+blue+`</a:ln><a:noFill/>`, "SECRET")), clear},
 		"hollow letters with a shadow":   {"a.pptx", slides(shape("", `><a:grpFill/>`, "SECRET")), slides(shape("", `><a:noFill/>`+with(light("outerShdw", beside, "000000", "40000")), "SECRET")), clear},
+		"letters that do so by steps":    {"a.pptx", slides(shape("", ">"+strings.Replace(glass("000000", "50000"), `</a:srgbClr>`, `<a:alphaMod val="10000"/></a:srgbClr>`, 1), "SECRET")), slides(shape("", ">"+strings.Replace(glass("000000", "50000"), `</a:srgbClr>`, `<a:alphaOff val="10000"/></a:srgbClr>`, 1), "SECRET")), clear},
 		"letters in a shade of white":    {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(white, ">"+strings.Replace(white, `"/>`, `"><a:lumMod val="50000"/></a:srgbClr>`, 1), "SECRET")), same},
 		"letters without ink on a slide": {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", ">"+blue, "SECRET")), clear},
 		"letters that do so in percent":  {"a.pptx", slides(shape("", ">"+glass("000000", "0%"), "SECRET")), slides(shape("", ">"+glass("000000", "90%"), "SECRET")), clear},
