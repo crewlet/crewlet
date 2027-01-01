@@ -177,7 +177,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "w:noBreakHyphen":
 		w.say("-", l.hides())
 	case "w:sym":
-		if code, err := strconv.ParseUint(e.attr("char"), 16, 16); err == nil {
+		if code, err := strconv.ParseUint(strings.TrimSpace(e.attr("char")), 16, 16); err == nil {
 			w.say(string(symbolOf(rune(code))), l.hides())
 		}
 	case "w:footnoteReference", "w:endnoteReference":
@@ -266,7 +266,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 			l.way = SignOffPage
 		}
 		w.x.each(func(e *officeTag) {
-			if n, err := strconv.ParseFloat(strings.TrimSpace(w.x.text()), 64); err == nil && math.Abs(n) >= far {
+			if math.Abs(numberOr(w.x.text(), 0)) >= far {
 				l.way = SignOffPage
 			}
 		})

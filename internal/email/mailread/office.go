@@ -520,8 +520,12 @@ func (e *officeTag) used() string {
 }
 
 // isOn is whether a value switches something on. One that is left out does, too, where the
-// element that has it is there.
-func isOn(value string) bool { return value != "0" && value != "false" && value != "off" }
+// element that has it is there. Blanks around a value say nothing, as in every switch, number and color
+// of the format (XML Schema, part 2, section 4.3.6, which has their types).
+func isOn(value string) bool {
+	value = strings.TrimSpace(value)
+	return value != "0" && value != "false" && value != "off"
+}
 
 // has is whether an attribute is there that switches something on.
 func (e *officeTag) has(name string) bool { return e.attr(name) != "" && isOn(e.attr(name)) }
@@ -558,7 +562,7 @@ func (e *officeTag) length(name string, parts, usual float64) float64 {
 // numberOr is a text as a number, or usual where it is none. What Go reads besides, NaN and the
 // infinite, no office file has.
 func numberOr(text string, usual float64) float64 {
-	if text == "" {
+	if text = strings.TrimSpace(text); text == "" {
 		return usual
 	}
 	if n, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {

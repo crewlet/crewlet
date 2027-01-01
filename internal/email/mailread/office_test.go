@@ -206,6 +206,7 @@ func TestOfficeFilesAreRead(t *testing.T) {
 			"xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `><xdr:twoCellAnchor><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="x"/></xdr:nvSpPr><xdr:spPr/><xdr:txBody><a:p><a:r><a:t>on the table</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor></xdr:wsDr>`,
 		}), "\u27e6sheet 1: Prices\u27e7\nItem | In stock \u27e6link 1: https://example.com/pay\u27e7 | | Price & tax\nLamp | TRUE | | 1234.50 \u20ac \u27e6comment: ask Kim\u27e7\nin stock | | | | #REF!\n\u27e6comment: far off\u27e7\non the table"},
 		"a letter with a tab": {"a.docx", wordOf(t, `<w:p><w:r><w:t>Total</w:t><w:tab/><w:t>100</w:t></w:r></w:p>`, nil), "Total 100"},
+		"signs in a letter":   {"a.docx", wordOf(t, `<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FC"/><w:sym w:font="Arial" w:char=" 0041 "/></w:r></w:p>`, nil), "\u2713A"},
 		"days that are counted from 1904": {"a.xlsx", excelOf(t, `<sheetData><row><c s="7"><v>1</v></c></row></sheetData>`, map[string]string{
 			"xl/workbook.xml": `<workbook` + excelNames + `><workbookPr date1904="1"/><sheets><sheet name="Prices" sheetId="1" r:id="rId1"/></sheets></workbook>`,
 		}), "\u27e6sheet 1: Prices\u27e7\n1904-01-02"},

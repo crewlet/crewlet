@@ -219,6 +219,7 @@ func (o *officeFile) themed(name string) *color {
 // sixDigits is the color that an office file says in digits, of which it has six. The three of a page
 // say none here.
 func sixDigits(digits string) color {
+	digits = strings.TrimSpace(digits)
 	if c, ok := hexColor(digits); ok && len(digits) == 6 {
 		return c
 	}
@@ -242,7 +243,7 @@ func (o *officeFile) inked(e *officeTag, digits, theme string) *color {
 	tint, shade := e.attr(strings.TrimSuffix(theme, "Color")+"Tint"), e.attr(strings.TrimSuffix(theme, "Color")+"Shade")
 	by, kept := 0.0, cmp.Or(tint, shade)
 	if kept != "" {
-		share, err := strconv.ParseUint(kept, 16, 8)
+		share, err := strconv.ParseUint(strings.TrimSpace(kept), 16, 8)
 		if err != nil {
 			return &pattern
 		}

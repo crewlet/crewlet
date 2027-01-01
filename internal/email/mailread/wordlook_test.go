@@ -122,6 +122,8 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one that is moved by picas":               {of(in(`<w:ind w:start="-120pc"/>`, word("")), ""), of(in(`<w:ind w:start="3pi"/>`, word("")), ""), off},
 		"one that is moved by two words for one":   {of(in(`<w:ind w:left="-20000" w:start="9"/>`, word("")), ""), of(in(`<w:ind w:left="9" w:start="9"/>`, word("")), ""), off},
 		"one that is moved by letters":             {of(in(`<w:ind w:left="0" w:leftChars="-20000"/>`, word("")), ""), of(in(`<w:ind w:left="480" w:leftChars="200"/>`, word("")), ""), off},
+		"a size with blanks around it":             {of(in("", word(`<w:sz w:val=" 2 "/>`)), ""), of(in("", word(`<w:sz w:val=" 24 "/>`)), ""), tiny},
+		"a switch with blanks around it":           {of(in("", word(`<w:vanish w:val=" 1 "/>`)), ""), of(in("", word(`<w:vanish w:val=" 0 "/>`)), ""), none},
 
 		// A frame can cut off what is higher, and of what is said of a place or a height the nearest counts.
 		"a frame without height":                   {of(in(`<w:framePr w:h="20" w:hRule="exact"/>`, word("")), ""), of(in(`<w:framePr w:h="0" w:hRule="exact"/>`, word("")), ""), noRoom},
