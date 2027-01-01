@@ -389,6 +389,8 @@ var classified = map[string]struct {
 	"emaildomain.Options.Reader":    {seamNone, "the email log's read authority"},
 	"emaildomain.Options.Keys": {seamNone, "the two keys of the company's emails, from its secrets, " +
 		"which never change while it runs"},
+	"emaildomain.Options.MakeKeys": {seamNone, "the same two keys, made where the company has none"},
+	"emaildomain.Options.Clock":    {seamNone, "the email log's own clock"},
 	"emaildomain.Options.Limits": {seamValue, "the budgets, the domain, the time zone and the agents' " +
 		"handles of the epoch: an email that a stale one lets in or out is one that, decided a " +
 		"moment before the revision, would have been too"},
