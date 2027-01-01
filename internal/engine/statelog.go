@@ -909,8 +909,8 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	}
 	if len(later) > 0 {
 		log.InfoContext(ctx, "statelog_readers_later", "domains", later, "detail", "nobody led these logs, or this "+
-			"node's readers of them, as it started; each is opened once somebody does, and until then the node "+
-			"serves nothing of its log")
+			"node's readers of them, as it started; each is opened once somebody does. Until then the node applies "+
+			"nothing of its log, and serves nothing of one that nobody leads")
 	}
 	// The set, once and before any loop that reads it ([stateLog.logs]).
 	s.logs = newLogSet(started)

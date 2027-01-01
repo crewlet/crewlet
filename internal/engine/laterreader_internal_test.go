@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -48,11 +49,15 @@ func onBrokerOf(t *testing.T, srv *externaltest.Server, change func(natsjs.JetSt
 // whole start and warns of nothing, and serves the log once its reader has a leader. NOT PARALLEL: it reads the
 // process's log.
 //
+// UNTIL THEN IT SERVES ITS ROWS, which were held against the log's leader, and no read that needs a record they lack:
+// as a running node does that lost its reader's leader.
+//
 // Mutations: end the start on a reader without a leader, as before; never place a reader that was left to the
-// loop, and the node admits no seat; begin its loop's failures at a warning.
+// loop, and the record is never read; begin its loop's failures at a warning.
 func TestANodeStartsBesideAReaderWithoutALeader(t *testing.T) { //nolint:paralleltest // it reads the process's log
-	_, srv, again := engineWithRecords(t)
+	e, srv, again := engineWithRecords(t)
 	tracker := worklet.Domain{}
+	waitApplied(t, e.core.Load().log.Domain(tracker.Name())) // its rows lack nothing of the log
 	var held *jsapitest.Held
 	logs := captureLogs(t)
 	began := time.Now()
@@ -68,11 +73,25 @@ func TestANodeStartsBesideAReaderWithoutALeader(t *testing.T) { //nolint:paralle
 		_, failing := running.runner.Fault(time.Now().Add(statelog.ApplyRetryBudget))
 		return failing
 	})
-	held.Release()
-	waitUntil(t, 60*time.Second, "the node to admit seats once its reader has a leader", hydrated(t, next))
-	if !running.consumer.Placed() {
-		t.Error("the node admits seats with a reader that isn't placed")
+	latest := func() error {
+		_, err := running.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadLinearizable}, func(*sql.Tx) error { return nil })
+		return err
 	}
+	waitUntil(t, 60*time.Second, "the node to admit seats by the rows it has", hydrated(t, next))
+	if err := latest(); err != nil {
+		t.Errorf("rows that lack nothing of the log are refused: %v", err)
+	}
+	wrote := writesOne(t, running)
+	if err := latest(); err == nil {
+		t.Error("a log is read as it is now from rows that lack its last record")
+	}
+	if running.consumer.Placed() {
+		t.Error("premise: a reader that nobody leads is placed")
+	}
+	held.Release()
+	waitUntil(t, 60*time.Second, "the record to be read once the reader has a leader", func() bool {
+		return running.runner.Committed().Seq >= wrote && latest() == nil
+	})
 	var later [][]any
 	for _, line := range logs.records(t) {
 		msg, _ := line["msg"].(string)

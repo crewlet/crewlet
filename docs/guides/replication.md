@@ -485,8 +485,11 @@ keep its log, so while a majority of them is away, or still elects after a whole
 restarted, it can be neither read nor made. The node waits three seconds for one whose log
 is led and none for the others, names those logs in one line
 (`statelog_readers_later`), and each log's applier asks on until it has its reader. Until
-then the node serves nothing of that log. A reader that the broker refuses for
-another reason, such as an account's limit, is said on the node's status with what to change.
+then it applies nothing new of that log. The node serves nothing of a log that nobody leads.
+Where only the reader has no leader, it goes on as a running node does that lost its reader's:
+it serves its rows, and refuses a read that needs a record they lack. A reader that the broker
+refuses for another reason, such as an account's limit, is said on the node's status with what
+to change.
 
 **A running node holds its reader to the checkpoint too**, on every log: each time a
 fetch fails, each time the applier starts again, and when the log's end is read below
