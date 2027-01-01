@@ -23,6 +23,11 @@ import (
 var noLeaderAnswer = &jetstream.APIError{Code: 503, ErrorCode: 10008,
 	Description: "JetStream system temporarily unavailable"}
 
+// tooFewKeepersAnswer is what the metadata leader says of a reader that it can't make, as too few of the members that
+// keep its log run.
+var tooFewKeepersAnswer = &jetstream.APIError{Code: 503, ErrorCode: jetstream.ErrorCode(server.JSInsufficientResourcesErr),
+	Description: "insufficient resources"}
+
 // A READER LEFT TO THE LOOP IS PLACED WHERE AN OPEN WOULD HAVE PLACED IT, whatever an earlier
 // process left on the broker, and refuses a fetch until then.
 //
@@ -120,11 +125,20 @@ func fakedQueue(js jetstream.JetStream, logged *bytes.Buffer) *Queue {
 }
 
 // electingJS answers a lookup and a create by how long the case has run: nil leaves the
-// create to silentJS, which carries it out.
+// create and a delete to silentJS, which carries them out.
 type electingJS struct {
 	silentJS
-	since          func() time.Duration
-	lookup, create func(since time.Duration) error
+	since                  func() time.Duration
+	lookup, create, remove func(since time.Duration) error
+}
+
+func (f *electingJS) DeleteConsumer(ctx context.Context, stream, name string) error {
+	if f.remove != nil {
+		if err := f.remove(f.since()); err != nil {
+			return err
+		}
+	}
+	return f.silentJS.DeleteConsumer(ctx, stream, name)
 }
 
 func (f *electingJS) Consumer(ctx context.Context, stream, name string) (jetstream.Consumer, error) {
@@ -146,14 +160,19 @@ func (f *electingJS) CreateConsumer(ctx context.Context, stream string,
 }
 
 // AN OPEN GOES ON WITHOUT A READER THAT HAS NO LEADER, after [resumeBound] of that answer and no
-// other: silence keeps the read's own ceiling, any other answer begins the count anew, a refusal
-// fails the open, and so does the caller's own end.
+// other: silence keeps the read's own ceiling and the count, any other answer begins it anew, a
+// refusal fails the open, however late, and so does the caller's own end. A reader that too few
+// members are left to keep is one without a leader, also where its delete had landed.
 //
 // Mutations: count from the open's beginning, and the reader made at four seconds is left to the
-// loop; count silence, and an unanswered lookup is given up at three; hand over the unplaced
-// reader for any error, and the refusal is lost.
+// loop; count silence, and an unanswered lookup is given up at three; end the count by silence, and
+// the open takes longer; hand over the unplaced reader for any error, or for any once the count is
+// over, and the refusal is lost; leave a rebuild's create unheard, or too few keepers, and the open
+// waits for the provisioning's two minutes.
 func TestAnOpenGoesOnWithoutAReaderThatHasNoLeader(t *testing.T) {
 	t.Parallel()
+	const write = 150 * time.Millisecond // silentJS's own
+	ahead := &jetstream.ConsumerInfo{Delivered: jetstream.SequenceInfo{Stream: 5}, AckFloor: jetstream.SequenceInfo{Stream: 5}}
 	refusal := &jetstream.APIError{Code: 500, ErrorCode: jetstream.ErrorCode(server.JSStreamGeneralErrorF), Description: "failed"}
 	always := func(err error) func(time.Duration) error { return func(time.Duration) error { return err } }
 	until := func(led time.Duration, before, then error) func(time.Duration) error {
@@ -165,6 +184,7 @@ func TestAnOpenGoesOnWithoutAReaderThatHasNoLeader(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct {
+		held           *jetstream.ConsumerInfo // what the lookup finds, where it answers
 		lookup, create func(time.Duration) error
 		within         time.Duration // the caller's own deadline, where it has one
 		placed, fails  bool
@@ -173,6 +193,26 @@ func TestAnOpenGoesOnWithoutAReaderThatHasNoLeader(t *testing.T) {
 		"its lookup is answered so": {lookup: always(noLeaderAnswer), least: resumeBound, most: resumeBound},
 		"its create is answered so": {lookup: always(jetstream.ErrConsumerNotFound), create: always(noLeaderAnswer),
 			least: resumeBound, most: resumeBound},
+		"too few keep its log for a create": {lookup: always(jetstream.ErrConsumerNotFound), create: always(tooFewKeepersAnswer),
+			least: resumeBound, most: resumeBound},
+		"its rebuild's create is answered so": {held: ahead, lookup: always(nil), create: always(noLeaderAnswer),
+			least: write + resumeBound, most: write + resumeBound},
+		"too few keep its log for a rebuild's create": {held: ahead, lookup: always(nil), create: always(tooFewKeepersAnswer),
+			least: write + resumeBound, most: write + resumeBound},
+		"nobody answers for a second of it": {lookup: func(since time.Duration) error {
+			if since >= time.Second && since < 2*time.Second {
+				return nats.ErrTimeout
+			}
+			return noLeaderAnswer
+		}, least: resumeBound, most: resumeBound},
+		"its create is refused once the count is over": {lookup: always(jetstream.ErrConsumerNotFound),
+			create: func(since time.Duration) error {
+				if since < 2*time.Second {
+					return noLeaderAnswer
+				}
+				time.Sleep(resumeBound) //fixedwait:simulated a broker that refuses once the count is over
+				return refusal
+			}, fails: true, least: resumeBound, most: 3 * resumeBound},
 		"it has a leader after two seconds": {lookup: until(2*time.Second, noLeaderAnswer, jetstream.ErrConsumerNotFound),
 			placed: true, least: 2 * time.Second, most: resumeBound},
 		"another answer lies between two elections": {
@@ -190,7 +230,7 @@ func TestAnOpenGoesOnWithoutAReaderThatHasNoLeader(t *testing.T) {
 				var logged bytes.Buffer
 				began := time.Now()
 				since := func() time.Duration { return time.Since(began) }
-				js := &electingJS{since: since, lookup: tc.lookup, create: tc.create}
+				js := &electingJS{silentJS: silentJS{held: tc.held}, since: since, lookup: tc.lookup, create: tc.create}
 				ctx := t.Context()
 				if tc.within > 0 {
 					var cancel context.CancelFunc
@@ -211,6 +251,98 @@ func TestAnOpenGoesOnWithoutAReaderThatHasNoLeader(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A READER WHOSE REBUILD DELETED IT AND COULD NOT MAKE IT AGAIN IS MADE BY THE LOOP, once enough of the members that keep
+// its log are back, and till then the loop says what to change.
+//
+// Mutation: leave too few keepers out of what an open goes on without, and the open fails.
+func TestAReaderDeletedBesideTooFewKeepersIsMadeByTheLoop(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		var logged bytes.Buffer
+		const stream = "CREWLET_PAGES_LOG"
+		began, away := time.Now(), true
+		js := &electingJS{silentJS: silentJS{held: &jetstream.ConsumerInfo{Delivered: jetstream.SequenceInfo{Stream: 5},
+			AckFloor: jetstream.SequenceInfo{Stream: 5}}}, since: func() time.Duration { return time.Since(began) }}
+		js.lookup = func(time.Duration) error {
+			if js.deletes > js.creates {
+				return jetstream.ErrConsumerNotFound
+			}
+			return nil
+		}
+		js.create = func(time.Duration) error {
+			if away {
+				return tooFewKeepersAnswer
+			}
+			return nil
+		}
+		cons, err := fakedQueue(js, &logged).DomainConsumer(t.Context(), stream, "node-a", 3)
+		if err != nil || cons.Placed() {
+			t.Fatalf("the open answered %v, want a reader that isn't placed", err)
+		}
+		words := jsprovision.ConsumerRefusal(stream, tooFewKeepersAnswer)
+		if err := cons.ResumeAt(t.Context(), 3); err == nil || words == "" || !strings.Contains(err.Error(), words) {
+			t.Errorf("the loop's own attempt answers %v, want it to say: %s", err, words)
+		}
+		away = false
+		if err := cons.ResumeAt(t.Context(), 3); err != nil || !cons.Placed() || js.creates != 1 {
+			t.Errorf("with the members back the loop's attempt answers %v, and the reader was made %d time(s), want once", err, js.creates)
+		}
+	})
+}
+
+// A READER LEFT TO THE LOOP AND KEPT WHERE IT STANDS, since the broker wouldn't have it deleted, is no placed one: its loop
+// is told so, and puts it at the checkpoint the next time, before it fetches.
+//
+// Mutation: take a kept reader for one at the checkpoint, and the loop fetches what the rows hold.
+func TestAReaderLeftToTheLoopAndKeptBehindIsPlacedNext(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		var logged bytes.Buffer
+		js := &electingJS{silentJS: silentJS{held: &jetstream.ConsumerInfo{Delivered: jetstream.SequenceInfo{Stream: 1},
+			AckFloor: jetstream.SequenceInfo{Stream: 1}}}, since: func() time.Duration { return 0 },
+			lookup: func(time.Duration) error { return nil },
+			remove: func(time.Duration) error {
+				return &jetstream.APIError{Code: 500, ErrorCode: jetstream.ErrorCode(server.JSStreamGeneralErrorF), Description: "failed"}
+			}}
+		cons, err := fakedQueue(js, &logged).UnplacedDomainConsumer("CREWLET_PAGES_LOG", "node-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cons.ResumeAt(t.Context(), 3); err == nil || js.deletes+js.creates+js.moves != 0 {
+			t.Errorf("a reader kept behind the checkpoint is placed (%v) after %d deletes, %d creates and %d moves, want it not to be, and none",
+				err, js.deletes, js.creates, js.moves)
+		}
+		if err := cons.ResumeAt(t.Context(), 3); err != nil || js.moves != 1 {
+			t.Errorf("the next attempt answers %v after %d move(s), want it placed by one", err, js.moves)
+		}
+	})
+}
+
+// WHAT WAS ACKNOWLEDGED BEFORE THE LOOP OPENED ITS READER COUNTS AS ACKNOWLEDGED: a reader that stood at the checkpoint and
+// has to go back before it, as rows that were replaced do, is named by that and not by what it was handed.
+//
+// Mutation: note nothing as acknowledged at the loop's open, and the reader is moved, by what it was handed.
+func TestAReaderTheLoopOpenedKnowsWhatWasAcknowledged(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		var logged bytes.Buffer
+		js := &silentJS{held: &jetstream.ConsumerInfo{Delivered: jetstream.SequenceInfo{Stream: 3},
+			AckFloor: jetstream.SequenceInfo{Stream: 3}}}
+		cons, err := fakedQueue(js, &logged).UnplacedDomainConsumer("CREWLET_PAGES_LOG", "node-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, at := range []uint64{3, 2} {
+			if err := cons.ResumeAt(t.Context(), at); err != nil {
+				t.Fatalf("ResumeAt(%d): %v", at, err)
+			}
+		}
+		if line := logLine(t, &logged, "jetstream_domain_consumer_rebuilt"); !strings.Contains(line, string(driftAcknowledged)) {
+			t.Errorf("the line doesn't name %s: %s", driftAcknowledged, line)
+		}
+	})
 }
 
 // A HANDLE THAT NAMES NO CONSUMER YET TAKES WHAT A STOP, AN ADOPTION AND A REANCHOR DO TO IT: a

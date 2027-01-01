@@ -147,7 +147,7 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 	handle.opening = watch
 	err = handle.open(watched, after)
 	handle.opening = nil
-	unled := jsprovision.Leaderless(err) || watch.over() && unsaid(watched, err)
+	unled := leaderless(err) || watch.over() && unsaid(watched, err)
 	if err != nil && (!unled || ctx.Err() != nil) {
 		return nil, fmt.Errorf("jetstream: open the domain consumer %s on %s: %w",
 			handle.name, stream, handle.refusal(err))

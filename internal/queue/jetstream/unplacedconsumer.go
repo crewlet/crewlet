@@ -38,7 +38,8 @@ func (c *DomainConsumer) Placed() bool {
 //
 // BY THE BROKER'S OWN ACCOUNT of a consumer that an earlier process left, never by what this
 // handle acknowledged ([DomainConsumer.standsAt]), which is nothing: one that was told of
-// records past the checkpoint would be moved, and they would count as applied.
+// records past the checkpoint would be moved, and an acknowledgement still on its way would
+// count for a record handed over again.
 func (c *DomainConsumer) openAt(ctx context.Context, cons jetstream.Consumer, err error, after uint64) error {
 	switch {
 	case errors.Is(err, jetstream.ErrConsumerNotFound):
@@ -75,7 +76,7 @@ func (c *DomainConsumer) refusal(err error) error {
 }
 
 // noLeaderWatch ends an open once the broker has answered for [resumeBound] that its reader's
-// group, or the metadata group, has no leader. The log is led then, and a start goes on
+// group, or the metadata group, has no leader, or that one made now would have none. The log is led then, and a start goes on
 // without the reader: the loop asks for it again, each time for as long. SILENCE DOESN'T
 // COUNT, nor does it end the count: it says nothing about who leads.
 type noLeaderWatch struct {
@@ -100,7 +101,7 @@ func (w *noLeaderWatch) heard(ctx context.Context, err error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch {
-	case jsprovision.Leaderless(err):
+	case leaderless(err):
 		if w.timer == nil {
 			w.timer = time.AfterFunc(resumeBound, w.end)
 		}
@@ -135,6 +136,12 @@ func (w *noLeaderWatch) close() {
 	}
 	w.mu.Unlock()
 	w.stop()
+}
+
+// leaderless is whether err says that a reader has no leader, or would have none: one is made only where a majority of the
+// members that keep its log run, and the log's old leader answers on for some seconds once they don't.
+func leaderless(err error) bool {
+	return jsprovision.Leaderless(err) || jsprovision.Unplaceable(err)
 }
 
 // unsaid is whether err is a request's that nobody answered, one called off or out of its caller's time among them.
