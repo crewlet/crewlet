@@ -526,8 +526,9 @@ func (b *Bootstrap) checkRolesAndBroker(p *problems, roles placement.RoleSet) {
 		p.add(field("stream.leaf.urls"), ErrMissing,
 			"a node without %q runs its embedded broker as a MEMBER here, and a "+
 				"node without %q joins the fleet as a LEAF of the members' (no "+
-				"JetStream, no replica, no vote). Name the members' leaf listeners "+
-				"here, or add %q to node.roles", placement.RoleData,
+				"JetStream, no replica, no vote). Name the address that their "+
+				"dashboard is opened at here, or their leaf listeners, or add %q to "+
+				"node.roles", placement.RoleData,
 			placement.RoleData, placement.RoleData)
 	}
 	if data {
@@ -1236,8 +1237,8 @@ func (s *Store) BusyTimeout() time.Duration {
 type StreamType string
 
 const (
-	// StreamEmbedded runs a NATS JetStream server inside this process; solo, it
-	// has no socket at all.
+	// StreamEmbedded runs a NATS JetStream server inside this process, which is
+	// its only client.
 	StreamEmbedded StreamType = "embedded"
 	// StreamNATS dials an external NATS cluster.
 	StreamNATS StreamType = "nats"
@@ -1620,19 +1621,21 @@ type StreamCluster struct {
 // one. A leaf runs no JetStream, holds no replica and is in no quorum. Only a node
 // without `data` may be a leaf ([Bootstrap.ValidateRoles]).
 type StreamLeaf struct {
-	// URLs are the leaf listeners of the members this node may join, any one
-	// of which will do. Setting them makes this node's broker a leaf.
-	URLs []string `yaml:"urls,omitempty" json:"urls,omitempty" desc:"Leaf listeners of the members this node joins as a LEAF - no JetStream, no replica, no vote - e.g. nats-leaf://member-a.internal:7422. Any one that answers will do. Only a node without the data role may be a leaf, and an embedded node without it must be one."`
+	// URLs are where the members this node may join are reached, any one of
+	// which will do: the address of a member's API, which takes the link
+	// (internal/fleetlink), or its leaf listener. Setting them makes this
+	// node's broker a leaf.
+	URLs []string `yaml:"urls,omitempty" json:"urls,omitempty" desc:"Where this node reaches the members it joins as a LEAF - no JetStream, no replica, no vote: the address their dashboard is opened at, e.g. https://crewlet.example.com, or a member's leaf listener, e.g. nats-leaf://member-a.internal:7422. Any one that answers will do. Only a node without the data role may be a leaf, and an embedded node without it must be one."`
 
 	// Port is the leaf listener a MEMBER opens for the fleet's leaves. Zero
-	// opens none.
+	// opens none, and a leaf joins over the member's API all the same.
 	//
 	// It admits only a leaf whose link presents the nkey derived from a key of
 	// secrets.keys and signs this member's nonce with it (ADR-0094), so no secret
 	// crosses the network. What crosses after, everything the leaf's clients ask of
 	// the fleet, is in clear, as the route port's is: both belong on the operator's
 	// own network.
-	Port int `yaml:"port,omitempty" json:"port,omitempty" js:"min=0;max=65535" desc:"A member's leaf listener, where the fleet's leaves join. Admits only a leaf whose key is derived from secrets.keys. A member with one is in a fleet, so it needs stream.store_dir."`
+	Port int `yaml:"port,omitempty" json:"port,omitempty" js:"min=0;max=65535" desc:"A member's leaf listener, for leaves that reach this port; those that reach its dashboard need none. Admits only a leaf whose key is derived from secrets.keys. A member with one is in a fleet, so it needs stream.store_dir."`
 
 	// Host is the interface the leaf listener binds, empty for every one: the
 	// exposure [StreamCluster.Host] names. A link is authenticated, never encrypted.
@@ -1681,20 +1684,27 @@ func (l *StreamLeaf) validate(path Path, s *Stream, external bool) error {
 				"a leaf runs no JetStream, so it has no stream store to keep")
 		}
 		for i, raw := range l.URLs {
+			entry := at(path, fmt.Sprintf("urls[%d]", i))
 			if carriesCredential(raw) {
 				// NAMING NO PART OF IT: the sentence would print the credential.
-				p.add(at(path, fmt.Sprintf("urls[%d]", i)), ErrConflict,
+				p.add(entry, ErrConflict,
 					"carries a credential, and a fleet's credentials are derived "+
 						"from secrets.keys: remove the user:pass@, because the link presents "+
 						"this node's own key, and a userinfo would be sent beside it "+
 						"in clear")
 				continue
 			}
-			u, err := url.Parse(strings.TrimSpace(raw))
-			if err != nil || u.Host == "" || !slices.Contains(leafSchemes, u.Scheme) {
-				p.add(at(path, fmt.Sprintf("urls[%d]", i)), ErrUnknownValue,
-					"%q is not a member's leaf listener: want %s://host:port",
-					withoutUserinfo(raw), leafSchemes[0])
+			raw = strings.TrimSpace(raw)
+			u, err := url.Parse(raw)
+			switch {
+			case err == nil && (u.Scheme == "https" || u.Scheme == "http"):
+				p.wrap(checkExternalURL(entry, raw, "a member is reached by either",
+					"that a member's dashboard is opened at"))
+			case err != nil || u.Host == "" || !slices.Contains(leafSchemes, u.Scheme):
+				p.add(entry, ErrUnknownValue,
+					"%q is no member's: want the address that its dashboard is "+
+						"opened at, https://host, or its leaf listener, %s://host:port",
+					raw, leafSchemes[0])
 			}
 		}
 		return p.err()
@@ -1712,7 +1722,7 @@ func (l *StreamLeaf) validate(path Path, s *Stream, external bool) error {
 	return p.err()
 }
 
-// leafSchemes are the URL schemes a leaf link may be dialled with.
+// leafSchemes are the URL schemes a member's leaf listener may be dialled with.
 var leafSchemes = []string{"nats-leaf", "nats", "tls"}
 
 // IsZero lets an unset leaf block drop out of a JSON round trip.
