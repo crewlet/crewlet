@@ -57,6 +57,17 @@ func (l *looks) take(a *look) bool {
 	return i >= 0
 }
 
+// pass runs every alarm armed by now, waiting for none.
+func (l *looks) pass() {
+	l.mu.Lock()
+	due := l.armed
+	l.armed = nil
+	l.mu.Unlock()
+	for _, a := range due {
+		a.run()
+	}
+}
+
 // fire waits for an alarm, runs every one armed by then, and answers the longest wait of them.
 func (l *looks) fire(t *testing.T) time.Duration {
 	t.Helper()

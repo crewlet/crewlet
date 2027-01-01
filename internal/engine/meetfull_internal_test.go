@@ -35,6 +35,13 @@ type silentMeets struct {
 	silent bool
 	// unread is silent for reads too.
 	unread bool
+	// looks are the alarms of the rig's coordinator, which the case fires.
+	looks *looks
+}
+
+// meetWaitsUnread reports whether got has swe's message of m wait for the store to answer.
+func meetWaitsUnread(got queue.Result, m meet.Meet) bool {
+	return got.Outcome == queue.OutcomeAside && got.Key == sandbox.UnreadMeetKey(m.ID)
 }
 
 func (s *silentMeets) Meet(ctx context.Context, id uuid.UUID) (coord.Meet, bool, error) {
@@ -57,12 +64,13 @@ func (s *silentMeets) UpdateMeet(ctx context.Context, id uuid.UUID, apply func(c
 func fullMeetRig(t *testing.T, full bool) (*routerRig, meet.Meet, *silentMeets) {
 	t.Helper()
 	ctx := t.Context()
-	r, _ := besideRig(t)
+	alarms := &looks{}
+	r, _ := besideRigCapped(t, 2, func(_ *routerRig, o *sandbox.CoordinatorOptions) { o.After = alarms.after })
 	chart := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE"}, {Name: "Ops"},
 		{Name: "Lead", Kind: org.KindHuman}}}
 	r.e.epoch.current.Store(&Company{Org: chart})
 	r.e.notify.registry = notify.NewRegistry(chart)
-	meets := &silentMeets{Meets: r.e.backends.Fleet}
+	meets := &silentMeets{Meets: r.e.backends.Fleet, looks: alarms}
 	r.e.meets = meet.NewStore(meets)
 	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "ops", TurnID: "ops-turn"},
 		Summary: "the canary"}, []meet.Participant{{Seat: "swe", State: meet.StateCalled}}, time.Now())
@@ -187,8 +195,8 @@ func TestTheEnginesWordInAMeetWaitsForAFullRun(t *testing.T) {
 
 // A WRITER WHOSE MESSAGE A RUN HAD NO ROOM FOR IS TOLD SO, THOUGH THE MEET'S RECORD
 // DID NOT ANSWER AT FIRST: the message is not settled until they are, and is
-// decided again. It holds up nothing meanwhile: it comes back behind the waiting
-// mail, and the seat's inbox goes on.
+// decided again. It holds up nothing meanwhile: it waits aside, and the seat's inbox
+// goes on.
 //
 // Mutation: settle it whatever the record answered, or defer it, and this goes
 // red.
@@ -200,15 +208,17 @@ func TestAWriterIsToldOnceTheMeetsRecordAnswers(t *testing.T) {
 		events.TraceContext{})
 
 	meets.silent = true
-	if got := r.decide(t, ev); got.Outcome != queue.OutcomeNak || !got.NodeFault || r.e.meetSettled(ctx, "swe", ev) {
-		t.Fatalf("with the writer untold the message came to %+v, settled %v; want it offered again, behind the waiting mail", got,
+	if got := r.decide(t, ev); !meetWaitsUnread(got, m) || r.e.meetSettled(ctx, "swe", ev) {
+		t.Fatalf("with the writer untold the message came to %+v, settled %v; want it waiting for the record", got,
 			r.e.meetSettled(ctx, "swe", ev))
 	}
+	meets.looks.fire(t) // The record is read, and a write still refused.
 	meets.unread = true
-	if got := r.decide(t, ev); got.Outcome != queue.OutcomeNak || !got.NodeFault {
-		t.Fatalf("with the meet unread the message came to %+v, want it offered again, behind the waiting mail", got)
+	if got := r.decide(t, ev); !meetWaitsUnread(got, m) {
+		t.Fatalf("with the meet unread the message came to %+v, want it waiting for the record", got)
 	}
 	meets.silent, meets.unread = false, false
+	meets.looks.fire(t)
 	if got := r.decide(t, ev); got.Outcome != queue.OutcomeAck || !r.e.meetSettled(ctx, "swe", ev) {
 		t.Fatalf("with the writer told the message came to %+v, want it settled", got)
 	}
@@ -325,10 +335,11 @@ func TestAMembersLastMessageReachesTheRunThoughTheMeetIsOver(t *testing.T) {
 			word := closes(t, r, m)
 			if !c.full {
 				meets.unread = true
-				if got := r.decide(t, last); got.Outcome != queue.OutcomeNak || !got.NodeFault {
-					t.Fatalf("with the meet unread the message came to %+v, want it offered again", got)
+				if got := r.decide(t, last); !meetWaitsUnread(got, m) {
+					t.Fatalf("with the meet unread the message came to %+v, want it waiting for the record", got)
 				}
 				meets.unread = false
+				meets.looks.fire(t)
 				r.decide(t, word)
 				if row := mustRow(t, r.store, "run-1"); len(row.Meets) != 0 {
 					t.Fatalf("the close left the run in %d meets", len(row.Meets))
@@ -611,8 +622,8 @@ func (r *routerRig) joinsAsRun(t *testing.T, turn, caller string) meet.Meet {
 	return m
 }
 
-// A SEAT WHOSE LEAVE IS NOT RECORDED YET HOLDS UP NOTHING: the message comes back
-// behind the waiting mail, and the seat has left once the record answers.
+// A SEAT WHOSE LEAVE IS NOT RECORDED YET HOLDS UP NOTHING: the message waits aside, and
+// the seat has left once the record answers.
 //
 // Mutation: defer the message, or settle it, while the leave did not land, and this
 // goes red.
@@ -623,10 +634,11 @@ func TestALeaveTheMeetsRecordDidNotTakeIsTriedAgainBehindTheMail(t *testing.T) {
 	ev := events.New(meetFor("swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "is it green?", true, "")),
 		events.TraceContext{})
 	meets.silent = true
-	if got := r.decide(t, ev); got.Outcome != queue.OutcomeNak || !got.NodeFault || r.e.meetSettled(t.Context(), "swe", ev) {
-		t.Fatalf("with the leave unrecorded the message came to %+v, want it offered again behind the waiting mail", got)
+	if got := r.decide(t, ev); !meetWaitsUnread(got, m) || r.e.meetSettled(t.Context(), "swe", ev) {
+		t.Fatalf("with the leave unrecorded the message came to %+v, want it waiting for the record", got)
 	}
 	meets.silent = false
+	meets.looks.fire(t)
 	if got := r.decide(t, ev); got.Outcome != queue.OutcomeAck {
 		t.Fatalf("with the record answering the message came to %+v, want it settled", got)
 	}
@@ -687,7 +699,7 @@ func TestAMessageTheRunsRowDidNotAnswerForArrivesOnce(t *testing.T) {
 			t.Run(fmt.Sprintf("waits %v, lands %v", waits, lands), func(t *testing.T) {
 				t.Parallel()
 				ctx := t.Context()
-				r, m, _ := fullMeetRig(t, false)
+				r, m, meets := fullMeetRig(t, false)
 				if waits {
 					if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe", time.Minute); err != nil {
 						t.Fatal(err)
@@ -702,8 +714,10 @@ func TestAMessageTheRunsRowDidNotAnswerForArrivesOnce(t *testing.T) {
 				said := r.tells(t, "swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "yes, 17:00 is fine", false,
 					""))
 				other := r.post(t, "ceo", "chat:C9", "what is the build status", 7)
-				eventually(t, "the unrelated message to run, and the meet's to be settled", func() bool {
-					return len(ran()) > 0 && r.e.meetSettled(ctx, "swe", said)
+				eventually(t, "the unrelated message to run", func() bool { return len(ran()) > 0 })
+				eventually(t, "the meet's message to be settled", func() bool {
+					meets.looks.pass()
+					return r.e.meetSettled(ctx, "swe", said)
 				})
 				if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{other.ID.String()}) {
 					t.Errorf("turns ran on %v, want the unrelated message alone", got)
@@ -727,9 +741,8 @@ func TestAMessageTheRunsRowDidNotAnswerForArrivesOnce(t *testing.T) {
 	}
 }
 
-// A MEMBER'S LAST MESSAGE THAT COMES BEHIND THE CLOSE IS STILL READ: the row did not
-// answer for it, so the close was decided first. The close ends the run's wait and
-// takes it out of the meet, and the message is on its next job.
+// A MEMBER'S LAST MESSAGE THAT COMES BEHIND THE CLOSE IS STILL READ: the close ends the
+// run's wait and takes it out of the meet, and the message is on its next job.
 //
 // Mutation: find the run of a meet that is over by its own row alone, or settle what
 // it cannot take yet, and this goes red.
@@ -743,11 +756,10 @@ func TestALastMessageBehindTheCloseReachesTheNextJob(t *testing.T) {
 	r.collects(t, "run-1")
 	r.parked(t, "run-1")
 	r.recount(t, "run-1")
-	r.runs.store = &silentRuns{PendingStore: r.runs.store}
 
-	// BOTH WAIT ON THE INBOX before it is read, in the order they were written.
-	last := r.tells(t, "swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "yes, 17:00 is fine", false, ""))
+	// BOTH WAIT ON THE INBOX before it is read, the close first.
 	closing := r.tells(t, "swe", r.closes(t, m))
+	last := r.tells(t, "swe", m.Message(2, "ops", "ops-turn", []string{"swe"}, "yes, 17:00 is fine", false, ""))
 	ran := subscribeBeside(t, r, routesMeets)
 	eventually(t, "the close to end the run's wait", func() bool { return r.e.meetSettled(t.Context(), "swe", closing) })
 	row := mustRow(t, r.store, "run-1")
