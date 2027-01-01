@@ -406,7 +406,7 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 		"down with one whose other copy may lack something": {fleet: seenFleet{silent: []string{goes}, streams: []jetstream.FleetStream{keptOn("TWO", 10, "node-a", goes)},
 			copies: map[string]map[string]shortcopy.Copy{"TWO": {"node-a": {Last: 100}}}}, step: coord.RemovalStops,
 			want: removalNext{step: coord.RemovalMoves, unless: coord.LosesCopies, waits: "node-c is down, and whether what it had of TWO is anywhere else can't be told: " +
-				"node-a's copy isn't known to hold all that the others do, and could be the one that stays (if that goes on, let the work pause for a minute)" + start}},
+				"node-a's copy isn't known to hold all that the others do, and could be the one that stays (which may not be known while node-c is away)" + start}},
 		"down by itself, with the same": {fleet: seenFleet{stopped: []string{goes}, streams: []jetstream.FleetStream{keptOn("TWO", 10, "node-a", goes)},
 			copies: map[string]map[string]shortcopy.Copy{"TWO": {"node-a": {Last: 100}}}}, step: coord.RemovalLeaves,
 			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},

@@ -485,11 +485,15 @@ func (b *brokerMembers) unsure(s jetstream.FleetStream, goes string) string {
 		short      bool // Known to lack messages, which no pause changes.
 	}
 	of := map[string][]server{} // By what each one's copy lacks.
+	away := ""                  // One with a copy that is, the one that goes too.
 	for i, id := range s.On {
+		node, has, lacks := b.copyOn(s, id)
+		if lacks == copyAway {
+			away = node
+		}
 		if id == goes {
 			continue
 		}
-		node, has, lacks := b.copyOn(s, id)
 		if leads := i == 0 || lacks == ""; !has.Whole && (leads || !whole) {
 			of[lacks] = append(of[lacks], server{node: node, help: b.help(id, node, lacks), short: has.Short})
 		}
@@ -506,7 +510,11 @@ func (b *brokerMembers) unsure(s jetstream.FleetStream, goes string) string {
 			return first.node + " " + strings.TrimSuffix(lacks, " of") + ", which may hold what the others lack: " + first.help
 		}
 		why := first.node + "'s copy isn't known to hold all that the others do, and could be the one that stays"
-		if !first.short { // It is told once two copies are alike at rest, which they may never be while messages come without a pause.
+		switch {
+		case first.short:
+		case away != "": // One that started since holds its copy against that one's first, so no pause tells.
+			why += " (which may not be known while " + away + " is away)"
+		default: // It is told once two copies are alike at rest, which they may never be while messages come without a pause.
 			why += " (if that goes on, let the work pause for a minute)"
 		}
 		return why
