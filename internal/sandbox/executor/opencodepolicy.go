@@ -33,6 +33,7 @@ type openCodePolicyDoc struct {
 	Info struct {
 		Policies    []openCodePolicyRule `json:"policies"`
 		Plugins     []json.RawMessage    `json:"plugins"`
+		Skills      []string             `json:"skills"`
 		Permissions []openCodePolicyRule `json:"permissions"`
 		Agents      map[string]struct {
 			Disabled    *bool                `json:"disabled"`
