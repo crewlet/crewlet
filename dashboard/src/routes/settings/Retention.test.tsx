@@ -549,6 +549,10 @@ test("a node with an unfinished gesture offers to finish it rather than start af
       {},
     ),
   ).toEqual({ evict: false, label: "Readmit…", fresh: true });
+  // ONE THAT RUNS, evicted on some logs, is readmitted; one that is gone has its eviction finished. Mutation: go by the first alone.
+  const some = { evicted_on: ["pages"] };
+  expect(gateAction(node({ ...some, live: true }), {}).label).toBe("Readmit…");
+  expect(gateAction(node({ ...some, live: false }), {}).label).toBe("Evict…");
 });
 
 // NOT THE NODE ANSWERING YOU, AND NOT THE ONLY ONE. A fleet of one offered
