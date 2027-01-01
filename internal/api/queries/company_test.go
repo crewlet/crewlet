@@ -412,7 +412,7 @@ func TestFleetNamesTheSeatsNoNodeCanRun(t *testing.T) {
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
-		Company: companySource(t, cfg),
+		Company: companySource(t, cfg), PlacementSeats: seatSource(t, cfg, nil),
 	}, "fleet", nil))
 
 	unplaceable, _ := body["unplaceable"].([]any)
@@ -429,6 +429,95 @@ func TestFleetNamesTheSeatsNoNodeCanRun(t *testing.T) {
 	want := map[string]any{"labels": map[string]any{"zone": "us"}}
 	if !reflect.DeepEqual(entry["placement"], want) {
 		t.Errorf("unplaceable placement = %#v, want %#v", entry["placement"], want)
+	}
+}
+
+// AN AGENT THAT NO NODE TAKES IS NAMED WITH WHAT EACH NODE IT MAY RUN ON IS WITHOUT, and a node with what it
+// is without and who needs that of it. One that no node is signed in for waits for the node it was on, which
+// the answer names; where none is known, or that node is there, one of those there takes it, and it is named
+// by nobody.
+//
+// Mutations, each red: judge a seat by its placement alone; say of a node what nobody needs of it, or who
+// needs it although its placement leaves the node out; leave out what the seat waits for, or wait for a node
+// that is there; say of a seat that somebody holds that it runs nowhere, or that a tool keeps one away.
+func TestTheFleetSaysWhatKeepsAnAgentFromEveryNode(t *testing.T) {
+	t.Parallel()
+	const noContainer, noClaude, noCodex = "cell:container", "sign-in:claude", "sign-in:codex"
+	works := placement.Needs{Runs: []placement.Thing{noContainer}, Tools: []placement.Thing{"program:npx"}}
+	thinks := placement.Needs{SignIns: [][]placement.Thing{{noClaude, noCodex}}}
+	for _, tc := range []struct {
+		name  string
+		lacks map[string][]any // by node: every one that runs
+		held  string           // the agent that node-a holds
+		was   string           // the node that the ceo's lease last named
+		nodes map[string]any   // what each is without
+		out   []any
+	}{
+		{"all of it is there", map[string][]any{"node-a": nil}, "", "node-b", nil, []any{}},
+		{"one node has it", map[string][]any{"node-a": {noContainer}, "node-b": {"program:npx"}}, "", "", map[string]any{
+			"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}},
+			"node-b": []any{map[string]any{"kind": "program", "name": "npx", "seats": []any{"cto"}}}}, []any{}},
+		{"no node has it", map[string][]any{"node-a": {noContainer}, "node-b": {noContainer, noClaude, "program:npx"}}, "", "", map[string]any{
+			"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}},
+			"node-b": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}},
+				map[string]any{"kind": "program", "name": "npx", "seats": []any{"cto"}}}}, []any{
+			map[string]any{"handle": "cto", "placement": map[string]any{}, "missing": []any{
+				map[string]any{"node": "node-a", "lacks": []any{map[string]any{"kind": "cell", "name": "container"}}},
+				map[string]any{"node": "node-b", "lacks": []any{map[string]any{"kind": "cell", "name": "container"}}}}}}},
+		{"no node has it, and one holds the agent", map[string][]any{"node-a": {noContainer}}, "cto", "", map[string]any{
+			"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}}}, []any{}},
+		{"no node is signed in, and the one it was on is away", map[string][]any{"node-a": {noClaude, noCodex}}, "", "node-b",
+			map[string]any{"node-a": []any{map[string]any{"kind": "sign-in", "name": "claude", "seats": []any{"ceo"}},
+				map[string]any{"kind": "sign-in", "name": "codex", "seats": []any{"ceo"}}}}, []any{
+				map[string]any{"handle": "ceo", "placement": map[string]any{}, "waits_for": "node-b", "missing": []any{
+					map[string]any{"node": "node-a", "lacks": []any{map[string]any{"kind": "sign-in", "name": "claude"},
+						map[string]any{"kind": "sign-in", "name": "codex"}}}}}}},
+		{"no node is signed in, and the one it was on is there", map[string][]any{"node-a": {noClaude, noCodex}}, "", "node-a",
+			map[string]any{"node-a": []any{map[string]any{"kind": "sign-in", "name": "claude", "seats": []any{"ceo"}},
+				map[string]any{"kind": "sign-in", "name": "codex", "seats": []any{"ceo"}}}}, []any{}},
+		{"no node is signed in, and it was on none", map[string][]any{"node-a": {noClaude, noCodex}}, "", "",
+			map[string]any{"node-a": []any{map[string]any{"kind": "sign-in", "name": "claude", "seats": []any{"ceo"}},
+				map[string]any{"kind": "sign-in", "name": "codex", "seats": []any{"ceo"}}}}, []any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := queries.StillLeases()
+			claim := func(resource, node string, o coord.AcquireOptions) *coord.Lease {
+				t.Helper()
+				o.Owner, o.TTL = node+":1", time.Minute
+				lease, _, err := backend.TryAcquire(t.Context(), resource, o)
+				if err != nil || lease == nil {
+					t.Fatalf("claim %s for %s: %v", resource, node, err)
+				}
+				return lease
+			}
+			for node, lacks := range tc.lacks {
+				claim(coord.NodeResource(node), node, coord.AcquireOptions{Meta: map[string]any{
+					"roles": []any{"seats"}, placement.LacksKey: lacks}})
+			}
+			cfg := company(t)
+			if tc.held != "" {
+				claim(seatLease(t, cfg, tc.held), "node-a", coord.AcquireOptions{})
+			}
+			if tc.was != "" {
+				lease := claim(seatLease(t, cfg, "ceo"), tc.was, coord.AcquireOptions{Preferred: tc.was})
+				if _, err := backend.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeID: "node-a",
+				Company: companySource(t, cfg), PlacementSeats: seatSource(t, cfg, map[string]placement.Needs{"cto": works, "ceo": thinks}),
+			}, "fleet", nil))
+			if got := body["unplaceable"]; !reflect.DeepEqual(got, tc.out) {
+				t.Errorf("run nowhere\n%v\nwant\n%v", got, tc.out)
+			}
+			for _, node := range body["nodes"].([]any) {
+				row := node.(map[string]any)
+				if got := row["lacks"]; !reflect.DeepEqual(got, tc.nodes[row["id"].(string)]) {
+					t.Errorf("%v is without %v, want %v", row["id"], got, tc.nodes[row["id"].(string)])
+				}
+			}
+		})
 	}
 }
 
@@ -731,7 +820,7 @@ func TestASeatOnAnIngressOnlyNodeIsStillUnplaceable(t *testing.T) {
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "edge",
-		Company: companySource(t, cfg),
+		Company: companySource(t, cfg), PlacementSeats: seatSource(t, cfg, nil),
 	}, "fleet", nil))
 
 	unplaceable, _ := body["unplaceable"].([]any)
@@ -760,7 +849,7 @@ func TestASeatOnlyAWithdrawnNodeMatchesIsUnplaceable(t *testing.T) {
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
-		Company: companySource(t, cfg),
+		Company: companySource(t, cfg), PlacementSeats: seatSource(t, cfg, nil),
 	}, "fleet", nil))
 
 	unplaceable, _ := body["unplaceable"].([]any)
@@ -793,7 +882,7 @@ func TestASeatThatIsHeldIsNotReportedUnplaceable(t *testing.T) {
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, NodeID: "node-a",
-		Company: companySource(t, cfg),
+		Company: companySource(t, cfg), PlacementSeats: seatSource(t, cfg, nil),
 	}, "fleet", nil))
 
 	for _, entry := range body["unplaceable"].([]any) {

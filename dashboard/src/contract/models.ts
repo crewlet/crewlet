@@ -88,8 +88,8 @@ export type ModelHealth =
   "sitting_out" | "no_sign_in" | "rejected" | "expiring" | "untested" | "ready";
 
 /**
- * The five model alarms (statelog) `llm_entries` carries. Held against the
- * engine's own five by the same gate, so an alarm the engine raises is never
+ * The model alarms (statelog) `llm_entries` carries. Held against the
+ * engine's own by the same gate, so an alarm the engine raises is never
  * one the page has no words for.
  */
 export type ModelAlarmKind =
@@ -97,7 +97,8 @@ export type ModelAlarmKind =
   | "llm_credential_expires_soon"
   | "llm_sign_in_refused"
   | "llm_limit"
-  | "llm_limit_waiting";
+  | "llm_limit_waiting"
+  | "llm_no_server";
 
 /**
  * Where a device sign-in is (`coord.DeviceSignInStatus`): the dialog's status

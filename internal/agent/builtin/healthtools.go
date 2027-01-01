@@ -230,7 +230,8 @@ var _ tools.SeatCallable = (*fleetHealth)(nil)
 func (t *fleetHealth) Name() string { return FleetHealthTool }
 
 func (t *fleetHealth) Description() string {
-	return "Each live node as it states itself: its work, seats, config, firing alarms and machine. " +
+	return "Each live node as it states itself: its work, seats, config, firing alarms and machine, and what it " +
+		"`lacks` of what agents need. " +
 		"`alarms_evaluated: false` means it has judged none, not that none fires. On no node: `alarms`, each " +
 		"about the model, tool server or node it names; `away`, the nodes that take no work, and why; `box_pods`, " +
 		"the boxes of runs on Kubernetes. `node` reads one node whole. What is left out is unknown, never zero."
@@ -331,6 +332,8 @@ type nodeHealth struct {
 	ExpiresIn *int `json:"expires_in,omitempty"`
 	// Seats is how many seats it says it holds, as of its last renewal.
 	Seats int `json:"seats"`
+	// Lacks is what its machine is without of what agents need, each `kind:name`.
+	Lacks []placement.Thing `json:"lacks,omitempty"`
 	// Status is what its heartbeat carried, absent where it carried none:
 	// a node that is not saying, never an idle one.
 	Status *nodeStatus `json:"status,omitempty"`
@@ -734,7 +737,7 @@ func nodeHealthOf(profile placement.NodeProfile, lease coord.Lease,
 
 	n := nodeHealth{
 		ID: profile.ID, Roles: profile.Roles.Names(), Broker: profile.Broker.String(),
-		Labels: profile.Labels, Seats: profile.Held,
+		Labels: profile.Labels, Seats: profile.Held, Lacks: profile.Lacks,
 	}
 	if left != nil {
 		seconds := int(left(lease) / time.Second)

@@ -7,16 +7,17 @@ import (
 )
 
 // THE SEAT-CLAIM GATE'S OPENING IS AN EVENT, and the seat host is told of it.
-// The host learns whether the gate ([Engine.StateLogHydrated]) admits only by
+// The host learns whether the gate ([Engine.admitsSeats]) admits only by
 // asking on a pass, so a gate that opens just after a refused pass (appliers
 // still catching up at boot, or with the records an apply just wrote) would
 // leave the node's seats unclaimed until the sweep's next tick
 // ([seat.SweepInterval]). The engine owns what the gate reads, so it asks for a
-// pass ([seat.Host.Resweep]) on the two openings it can see: a log whose health
-// gates admission coming level ([statelog.RunnerDeps.OnLevel]), and the fleet's
+// pass ([seat.Host.Resweep]) on the three openings it can see: a log whose health
+// gates admission coming level ([statelog.RunnerDeps.OnLevel]), the fleet's
 // view listing for the first time ([coord.LeaseView.Listed]), without which a
-// node running a native half refuses every claim. A peer's copy starting to
-// admit it cannot see; the tick covers that.
+// node running a native half refuses every claim, and what the company's seats
+// need having been looked up on this machine ([Engine.readLacks]). A peer's copy
+// starting to admit it cannot see; the tick covers that.
 
 // gateWatch is the seat-claim gate as the host asks it, and the watch that
 // asks the host for a pass when the gate opens after refusing one.
@@ -31,7 +32,7 @@ import (
 // cannot serve at all; the host honours an ask at once after a withheld pass,
 // so that would make every write burst a full pass.
 type gateWatch struct {
-	// admits is the gate itself ([Engine.StateLogHydrated]).
+	// admits is the gate itself ([Engine.admitsSeats]).
 	admits func(ctx context.Context) bool
 
 	// refused records that the gate refused the last pass that asked it

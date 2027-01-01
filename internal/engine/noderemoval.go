@@ -455,12 +455,12 @@ func (n *nodeSight) never(goes map[string]bool) (whys []string) {
 }
 
 // bound are the agents of seats that nothing runs any more once the nodes of goes are gone, and that this one may run: by its id, or by
-// labels that no other has. Of one that holds no presence now nothing says the labels.
+// labels or something of its machine's that no other has. Of one that holds no presence now nothing says the latter two.
 func (n *nodeSight) bound(goes map[string]bool, seats []placement.Seat) (agents []words.Said) {
 	others := n.besides(goes)
 	profile, there := n.profile()
 	for _, seat := range seats {
-		may := func(p placement.NodeProfile) bool { return p.PlacesSeats() && seat.Placement.Matches(p.ID, p.Labels) }
+		may := func(p placement.NodeProfile) bool { return p.PlacesSeats() && p.Fit(seat) < placement.Unfit }
 		if (seat.Placement.Node == n.id || there && may(profile)) && !slices.ContainsFunc(others, may) {
 			agents = append(agents, words.Said(seat.Handle))
 		}
@@ -504,8 +504,9 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 		}
 	}
 	if bound := n.bound(goes, seats); len(bound) > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work may run %s: give %s another placement first, or %s with "+
-			"this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"), oneOf(len(bound), "it stops", "they stop")))
+		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work can run %s: give %s another placement first, or another "+
+			"node what %s, or %s with this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"),
+			oneOf(len(bound), "it needs", "they need"), oneOf(len(bound), "it stops", "they stop")))
 	}
 	if !n.there() {
 		said := n.said()

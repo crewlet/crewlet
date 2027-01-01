@@ -1446,6 +1446,12 @@ var _ Provider = (*Local)(nil)
 
 // NewLocal validates the options and resolves the container runtime once,
 // rather than on every Create.
+//
+// A HOST WITHOUT A RUNTIME HOLDS THE CONTAINER CELL ALL THE SAME, and every box of it
+// is refused there until one is installed ([lateRuntime]). The cell of one machine is
+// no fault of the company's: refused here, it would keep the node from every agent
+// that runs in another, and no agent that needs this one is given to the node
+// (internal/engine's seatlacks.go).
 func NewLocal(opts LocalOptions) (*Local, error) {
 	if opts.Placement == "" {
 		opts.Placement = Direct
@@ -1473,13 +1479,11 @@ func NewLocal(opts LocalOptions) (*Local, error) {
 				"that has the harness installed — there is no sensible default, and a "+
 				"box without the harness fails only once an agent tries to use it", Container)
 		}
-		var path string
-		if path, err = ResolveContainerRuntime(opts.Runtime); err != nil {
-			return nil, err
-		}
 		// CLONED, so the options map a caller built — and may reuse for the
 		// next apply — is never the one every runtime call reads.
-		local.cli = containerCLI{path: path, declared: maps.Clone(opts.RuntimeEnv)}
+		if local.cli, err = newContainerCLI(opts.Runtime, maps.Clone(opts.RuntimeEnv)); err != nil {
+			return nil, err
+		}
 	}
 	return local, nil
 }
@@ -1599,7 +1603,11 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 				"already holds a box there", l.opts.Home)
 		}
 	}
-	// BEFORE ANYTHING IS MADE: a box that does not say whose it is stays for good.
+	// BEFORE ANYTHING IS MADE, as is what follows: a box that does not say whose it is
+	// stays for good.
+	if err := l.cli.missing(); err != nil {
+		return nil, err
+	}
 	maker, err := l.maker()
 	if err != nil {
 		return nil, localErrorf("could not make a local sandbox: %v", err)
