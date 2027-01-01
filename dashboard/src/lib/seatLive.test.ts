@@ -237,3 +237,13 @@ test("a seat this tab just added has no state until it is placed", () => {
   expect(seen.problems).toEqual([]);
   expect(live(unplaced).problems.map((p) => p.tag)).toEqual(["No node"]);
 });
+
+// A RUN THE ENGINE CAN'T CLOSE IS A PROBLEM of its seat's, since its messages wait for it.
+// Mutation: say nothing of it.
+test("a seat whose last run can't be closed names that problem", () => {
+  const stuck = live(row({ activity: "stopped", stopped_reason: "ending" }));
+  expect(stuck.word).toBe("Stopped");
+  expect(stuck.problems.map((p) => [p.tag, p.sentence])).toEqual([
+    ["Run not closed", "Its last run can't be closed yet, so its messages wait."],
+  ]);
+});

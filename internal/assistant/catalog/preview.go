@@ -469,6 +469,7 @@ var stoppedWaits = map[string]stoppedWait{
 	"budget":   {" has used its token budget", "the budget resets or is raised"},
 	"unplaced": {" is not running on any node right now", "it is"},
 	"provider": {"'s model is unavailable right now", "the model is back"},
+	"ending":   {"'s last run can't be closed yet", "it is"},
 }
 
 // resolveDue resolves a call's due date on the company's clock as of now,

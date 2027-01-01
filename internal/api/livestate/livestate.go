@@ -320,6 +320,12 @@ type LiveState struct {
 	// executors are in-flight detached jobs, keyed by kick-off turn id.
 	executors map[string]*heldExecutor
 
+	// endings are the runs that are over and not closed yet, by turn id, as the last
+	// reconcile read them, and endingsLeft when the end of one was announced since
+	// (ending.go).
+	endings     map[string]ExecutorRecord
+	endingsLeft map[string]time.Time
+
 	// endedRuns holds each run the events ended, by its turn and launch
 	// ([runKey]) and by its ending ([endingKey]), for [endedRunHorizon]: a
 	// reconcile that read the durable record before it caught up does not put
@@ -429,6 +435,7 @@ func New(opts ...Option) *LiveState {
 	s := &LiveState{
 		agents:        map[string]*agentLive{},
 		executors:     map[string]*heldExecutor{},
+		endingsLeft:   map[string]time.Time{},
 		endedRuns:     newExpiringSet(endedRunHorizon(0)),
 		endedTurns:    newBoundedSet(dedupeLimit),
 		feedLimit:     EventFeedLimit,
@@ -573,6 +580,7 @@ func (s *LiveState) overlayOf(agentID string) Overlay {
 	st := s.stateOf(agentID, agent)
 	o.Activity = st.activity
 	o.StoppedReason = st.stoppedReason()
+	o.Ending = st.seatEnding()
 	return o
 }
 

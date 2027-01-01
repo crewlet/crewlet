@@ -15,6 +15,10 @@ type RunLister interface {
 	ListActive(ctx context.Context) ([]sandbox.PendingRun, error)
 }
 
+// StuckEndings says which runs, by turn id, are over and can't be closed, as the nodes
+// holding their seats say it. Satisfied by *engine.Engine's EndingsStuck.
+type StuckEndings func(ctx context.Context) (map[string]bool, error)
+
 // SandboxSink is where a reconcile lands. Satisfied by api/stream.Service,
 // which pushes the sandbox set when the reconcile moved it.
 type SandboxSink interface {
@@ -32,20 +36,21 @@ type SandboxSink interface {
 // — and this is what puts the panel back in step with it. See
 // [livestate.LiveState.ReconcileExecutors] for which of the two wins when.
 type SandboxReconciler struct {
-	runs RunLister
-	sink SandboxSink
-	now  func() time.Time
-	loop periodic
+	runs  RunLister
+	stuck StuckEndings
+	sink  SandboxSink
+	now   func() time.Time
+	loop  periodic
 }
 
 // NewSandboxReconciler builds a reconciler, or nil for a node with no run record
 // or no projection — which a nil reconciler's methods treat as nothing to do.
-func NewSandboxReconciler(runs RunLister, sink SandboxSink) *SandboxReconciler {
-	if runs == nil || sink == nil {
+func NewSandboxReconciler(runs RunLister, stuck StuckEndings, sink SandboxSink) *SandboxReconciler {
+	if runs == nil || stuck == nil || sink == nil {
 		return nil
 	}
 	return &SandboxReconciler{
-		runs: runs, sink: sink, loop: periodic{interval: livestate.ReconcileInterval},
+		runs: runs, stuck: stuck, sink: sink, loop: periodic{interval: livestate.ReconcileInterval},
 		now: func() time.Time { return time.Now().UTC() },
 	}
 }
@@ -59,16 +64,23 @@ func NewSandboxReconciler(runs RunLister, sink SandboxSink) *SandboxReconciler {
 // A record that could not be read changes nothing and is returned: an empty
 // listing would read as "no run is in flight" and clear the panel over a
 // store blip.
+//
+// WHICH ENDINGS ARE STUCK IS READ FIRST: a run closed between the two reads is
+// then off the listing, and nothing is said of it.
 func (r *SandboxReconciler) Reconcile(ctx context.Context) error {
 	if r == nil {
 		return nil
 	}
 	asOf := r.now()
+	stuck, err := r.stuck(ctx)
+	if err != nil {
+		return err
+	}
 	runs, err := r.runs.ListActive(ctx)
 	if err != nil {
 		return err
 	}
-	r.sink.ReconcileExecutors(SandboxRecords(runs), asOf)
+	r.sink.ReconcileExecutors(SandboxRecords(runs, stuck), asOf)
 	return nil
 }
 
@@ -102,15 +114,24 @@ func (r *SandboxReconciler) Stop() {
 // A run whose status is not one a live entry carries is left out: `resumed` is a
 // run whose turn has already taken its result back, so it is over rather than
 // in flight. BUT ONE BETWEEN TWO JOBS WITH ITS QUESTION STILL PUT waits, as the
-// person it asked sees it.
-func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
+// person it asked sees it. AND ONE WHOSE ENDING IS DECIDED is said whatever its
+// status, as a run to be closed ([livestate.RunEnding]), as is one in stuck; not
+// one whose harness is at its passes, which leave the seat free.
+func SandboxRecords(runs []sandbox.PendingRun, stuck map[string]bool) []livestate.ExecutorRecord {
 	out := make([]livestate.ExecutorRecord, 0, len(runs))
 	for _, run := range runs {
 		status := livestate.ExecutorStatus(run.Status)
 		if run.Status == sandbox.StatusResumed && run.QuestionWaits() {
 			status = livestate.ExecutorAwaiting
 		}
-		if !status.Valid() {
+		var ending *livestate.RunEnding
+		if stuck[run.TurnID] || (run.Ending != nil && run.Status != sandbox.StatusFinishing) {
+			ending = &livestate.RunEnding{Stuck: stuck[run.TurnID]}
+			if run.Ending != nil {
+				ending.At = isoOrEmpty(run.Ending.At)
+			}
+		}
+		if ending == nil && !status.Valid() {
 			continue
 		}
 		started := run.Launch.StartedAt
@@ -154,7 +175,7 @@ func SandboxRecords(runs []sandbox.PendingRun) []livestate.ExecutorRecord {
 		if held, ok := run.HeldSince(); ok {
 			entry.PausedAt = isoOrEmpty(held)
 		}
-		out = append(out, livestate.ExecutorRecord{Entry: entry, LaunchID: run.LaunchID})
+		out = append(out, livestate.ExecutorRecord{Entry: entry, LaunchID: run.LaunchID, Ending: ending})
 	}
 	return out
 }

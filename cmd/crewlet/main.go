@@ -2453,7 +2453,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	// read until it lands ([observe.Seeding]): in sequence a slow history seed
 	// starved the others. Read again whenever the feed below may have missed
 	// events.
-	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), app.Stream())
+	runs := observe.NewSandboxReconciler(sandbox.NewCoordStore(e.Backends().Fleet, e.FleetTime), e.EndingsStuck,
+		app.Stream())
 	composedOrg := func() *org.Organization {
 		_, composed := companyConfig(e)
 		return composed

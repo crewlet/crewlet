@@ -1555,6 +1555,8 @@ export function stoppedLine(row: AgentRow | null | undefined, nameOf: NameOf = A
       return "its token budget is spent until the window resets or the ceiling is raised";
     case "provider":
       return "its models are at their usage limit";
+    case "ending":
+      return "its last run can't be closed yet, so its messages wait";
     default:
       return "stopped";
   }
@@ -1703,6 +1705,11 @@ export function stateLine(
   const item = turnItemKey(row);
   switch (state) {
     case "working": {
+      // NO TURN BUT THE ONE THAT IS OVER: the engine closes its run.
+      const over = row?.ending?.turn_id;
+      if (over && turnsOf(row).every((t) => t.stage === "parked" && t.turn_id === over)) {
+        return "Finishing its last run";
+      }
       // A PARKED TURN IS ITS EXECUTOR, running in its box: the seat is
       // working and no model call is in flight, so the phase the call would
       // name says nothing, and the line is Execute's own.

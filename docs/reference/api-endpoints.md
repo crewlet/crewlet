@@ -3511,7 +3511,7 @@ One frame, `kind: "snapshot"`, with every section a screen needs on first paint.
 | `tools` | The catalogue this node serves, each entry tagged with the `source` that registered it: `builtin` or the MCP server's name. Empty on a node that runs no company yet, which has no catalogue |
 | `events`, `executors`, `tokens`, `budget`, `health` | The live projection: what has happened |
 
-Every seat carries **one seat-state vocabulary**, computed by the engine and never by a client: `activity` is `working`, `needs`, `stopped` or `idle`, and `stopped_reason` is `paused`, `unplaced`, `budget` or `provider` on a stopped seat and `null` otherwise. Both keys are on every row, a seat no event has mentioned included. What each word means, which inputs it is read from and in what order they win is [Agent States](../concepts/agent-runtime.md#agent-states). Placement is the **fleet's** lease table, read on every snapshot and on the five-second tick, so a seat a peer runs reads `idle` or `working` here, and a seat no node holds reads `stopped`/`unplaced`. A token meter report names every capped seat whether or not anything runs it, and moves a seat's state only when one of its windows is refusing.
+Every seat carries **one seat-state vocabulary**, computed by the engine and never by a client: `activity` is `working`, `needs`, `stopped` or `idle`, and `stopped_reason` is `paused`, `unplaced`, `budget`, `provider` or `ending` on a stopped seat and `null` otherwise. Both keys are on every row, a seat no event has mentioned included. What each word means, which inputs it is read from and in what order they win is [Agent States](../concepts/agent-runtime.md#agent-states). Placement is the **fleet's** lease table, read on every snapshot and on the five-second tick, so a seat a peer runs reads `idle` or `working` here, and a seat no node holds reads `stopped`/`unplaced`. A token meter report names every capped seat whether or not anything runs it, and moves a seat's state only when one of its windows is refusing.
 
 The three company-derived sections are **re-sent on every published company**, as `seats`, `org` and `tools` pushes (with `schedules`), since a seat change produces no event a projection could learn from.
 
@@ -3577,12 +3577,14 @@ Single-shot bundle equal to the WebSocket handshake's first envelope: every sect
   "health":    { /* the whole health envelope described below */ },
   "agents":    [ { /* /agents row: activity (working | needs | stopped |
                       idle) + stopped_reason (paused | unplaced | budget |
-                      provider, or null) + budget meter + live_calls (the
+                      provider | ending, or null) + budget meter + live_calls (the
                       in-flight LLM calls, one per turn, [] between turns) +
                       last_error (the phase failure that stopped this
                       seat, or null) + turns (the turns the seat is on,
                       or []) + last_turn (the newest turn it ended,
-                      or null) + paused ({by, at, reason, stop_running}
+                      or null) + ending (a run that is over and not
+                      closed yet, {turn_id, at}, or null) +
+                      paused ({by, at, reason, stop_running}
                       while a person has the seat paused, or null) */ }, ... ],
   "events":    [ { /* recent event row, newest first — payload-free, plus
                       a `failed` boolean */ }, ... ],

@@ -3,6 +3,7 @@ package observe_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -73,7 +74,7 @@ func TestARecordRendersAsTheEntryItsRunWouldHaveAnnounced(t *testing.T) {
 		},
 		{TurnID: "tn-over", Role: "Coder", Status: sandbox.StatusResumed},
 	}
-	records := observe.SandboxRecords(runs)
+	records := observe.SandboxRecords(runs, nil)
 	if len(records) != 1 {
 		t.Fatalf("records = %+v, want only the run still in flight", records)
 	}
@@ -122,7 +123,7 @@ func TestARecordIsNamedByTheLabelItsLaunchAnnounced(t *testing.T) {
 		TurnID: "tn-1", Status: sandbox.StatusRunning,
 		Label: "Ship the login fix", TaskDescription: "## Task\n\nthe turn's task\nand more",
 	}
-	records := observe.SandboxRecords([]sandbox.PendingRun{run})
+	records := observe.SandboxRecords([]sandbox.PendingRun{run}, nil)
 	if len(records) != 1 {
 		t.Fatalf("records = %+v, want the run in flight", records)
 	}
@@ -140,7 +141,7 @@ func TestARecordNamesTheMemberItsRunWasLaunchedOn(t *testing.T) {
 		TurnID: "tn-1", Status: sandbox.StatusRunning,
 		Launch: sandbox.LaunchRecord{ProviderKey: "spare", Model: "claude-haiku"},
 	}
-	records := observe.SandboxRecords([]sandbox.PendingRun{run})
+	records := observe.SandboxRecords([]sandbox.PendingRun{run}, nil)
 	if len(records) != 1 {
 		t.Fatalf("records = %+v, want the run in flight", records)
 	}
@@ -156,7 +157,7 @@ func TestAReconcileLandsTheRecordAndAFailedReadLandsNothing(t *testing.T) {
 	runs := &fakeRuns{runs: []sandbox.PendingRun{
 		{TurnID: "tn-1", Role: "Coder", Status: sandbox.StatusRunning},
 	}}
-	r := observe.NewSandboxReconciler(runs, sink)
+	r := observe.NewSandboxReconciler(runs, noneStuck, sink)
 	before := time.Now().UTC()
 	if err := r.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
@@ -178,10 +179,15 @@ func TestAReconcileLandsTheRecordAndAFailedReadLandsNothing(t *testing.T) {
 	if len(sink.calls) != 1 {
 		t.Errorf("a failed read landed %d reconciles, want none", len(sink.calls)-1)
 	}
-	if observe.NewSandboxReconciler(nil, sink) != nil || observe.NewSandboxReconciler(runs, nil) != nil {
+	if observe.NewSandboxReconciler(nil, noneStuck, sink) != nil ||
+		observe.NewSandboxReconciler(runs, nil, sink) != nil ||
+		observe.NewSandboxReconciler(runs, noneStuck, nil) != nil {
 		t.Error("a reconciler was built with nothing to read or nowhere to land it")
 	}
 }
+
+// noneStuck is a fleet whose nodes can close every run.
+func noneStuck(context.Context) (map[string]bool, error) { return nil, nil }
 
 type fakeRuns struct {
 	runs   []sandbox.PendingRun
@@ -226,7 +232,7 @@ func TestARunningRunShowsItsQuestionOnlyOncePut(t *testing.T) {
 			Hold:      &sandbox.RunHold{Launch: "l-" + turn, Put: put},
 		}
 	}
-	records := observe.SandboxRecords([]sandbox.PendingRun{running("tn-put", true), running("tn-asking", false)})
+	records := observe.SandboxRecords([]sandbox.PendingRun{running("tn-put", true), running("tn-asking", false)}, nil)
 	byTurn := map[string]livestate.ExecutorEntry{}
 	for _, rec := range records {
 		byTurn[rec.Entry.TurnID] = rec.Entry
@@ -257,7 +263,7 @@ func TestAQuestionStaysPutWhileItsRunGoesOnInAMeet(t *testing.T) {
 	}
 	records := observe.SandboxRecords([]sandbox.PendingRun{beside("tn-meet", sandbox.StatusRunning),
 		beside("tn-between", sandbox.StatusResumed),
-		{TurnID: "tn-over", AgentHandle: "coder", Status: sandbox.StatusResumed, LaunchID: "l-9"}})
+		{TurnID: "tn-over", AgentHandle: "coder", Status: sandbox.StatusResumed, LaunchID: "l-9"}}, nil)
 	got := map[string]livestate.ExecutorEntry{}
 	for _, rec := range records {
 		got[rec.Entry.TurnID] = rec.Entry
@@ -271,5 +277,60 @@ func TestAQuestionStaysPutWhileItsRunGoesOnInAMeet(t *testing.T) {
 	}
 	if e, listed := got["tn-over"]; listed {
 		t.Errorf("a run that is over is listed as %+v", e)
+	}
+}
+
+// A RUN THAT IS OVER AND NOT CLOSED YET IS SAID AS ONE, whatever its row's status, and one its node
+// can't close as that, its ending on the row or not; a run at its harness's passes is neither, since
+// those leave its seat free.
+//
+// Mutations: say nothing of an ending on a resumed run; take a finishing run for one; drop what the
+// nodes say of the stuck ones.
+func TestARunToBeClosedIsSaidWhateverItsStatus(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	run := func(turn, status string, over bool) sandbox.PendingRun {
+		out := sandbox.PendingRun{TurnID: turn, AgentHandle: "coder", Status: status, LaunchID: "l-" + turn}
+		if over {
+			out.Ending = &sandbox.RecordedEnding{ID: "e-" + turn, At: at}
+		}
+		return out
+	}
+	sink := &recordingSink{}
+	r := observe.NewSandboxReconciler(&fakeRuns{runs: []sandbox.PendingRun{
+		run("running", sandbox.StatusRunning, false), run("over", sandbox.StatusRunning, true),
+		run("resumed", sandbox.StatusResumed, true), run("back", sandbox.StatusResumed, false),
+		run("passes", sandbox.StatusFinishing, true), run("stuck", sandbox.StatusResumed, true),
+		run("unread", sandbox.StatusLaunching, false),
+	}}, func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"stuck": true, "unread": true, "closed since": true}, nil
+	}, sink)
+	if err := r.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	over := at.Format(time.RFC3339Nano)
+	want := map[string]*livestate.RunEnding{"running": nil, "over": {At: over}, "resumed": {At: over},
+		"passes": nil, "stuck": {At: over, Stuck: true}, "unread": {Stuck: true}}
+	got := map[string]*livestate.RunEnding{}
+	for _, rec := range sink.calls[0].records {
+		got[rec.Entry.TurnID] = rec.Ending
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the reconcile said %+v, want %+v", got, want)
+	}
+}
+
+// WHAT THE NODES SAY COULD NOT BE READ LANDS NOTHING, as a failed listing does: a seat would read as
+// at work again over a store blip.
+//
+// Mutation: go on with none stuck.
+func TestAFailedReadOfTheStuckEndingsLandsNothing(t *testing.T) {
+	t.Parallel()
+	sink := &recordingSink{}
+	r := observe.NewSandboxReconciler(&fakeRuns{}, func(context.Context) (map[string]bool, error) {
+		return nil, errors.New("the coordination store could not be reached")
+	}, sink)
+	if err := r.Reconcile(t.Context()); err == nil || len(sink.calls) != 0 {
+		t.Errorf("the reconcile answered %v and landed %d reads, want the error and none", err, len(sink.calls))
 	}
 }

@@ -132,7 +132,7 @@ check or a conflict in danger, with the count beside it and the next sentence as
 A seat's badge takes one of three **status glyphs**, or none, from what it is DOING,
 and that is the ENGINE'S word, never the dashboard's. Every seat row carries
 `activity` (`working`, `needs`, `stopped` or `idle`) and, when stopped, a
-`stopped_reason` (`paused`, `unplaced`, `budget` or `provider`), computed once
+`stopped_reason` (`paused`, `unplaced`, `budget`, `provider` or `ending`), computed once
 by the live projection from the seat's turn, its executor's durable record,
 its pause, its placement across the fleet and its budget windows (see
 [Agent States](../concepts/agent-runtime.md#agent-states)). `lib/seats.ts`
