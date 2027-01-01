@@ -156,6 +156,13 @@ type Dispatcher struct {
 	SealedBehind func(handle, conversation string, evs []*events.Event) besideAnswer
 	SealedOver   func(handle, conversation string)
 
+	// LedgerWaits answers what a delivery that was handed over before waits aside under
+	// where the completion ledger does not say whether it was worked, an empty key where
+	// nothing would hand it back; LedgerAnswers is told of every read such a delivery's
+	// dispatch got (ledgerwait.go). Nil runs it as one not worked.
+	LedgerWaits   func(handle string) besideAnswer
+	LedgerAnswers func(handle string)
+
 	// Intake is asked last, of a delivery about to start a turn: whether a
 	// seat that decides what it takes on starts it now, an answer naming no
 	// key, gives it to a run of its (Given), or lets it wait aside for its running
@@ -671,7 +678,14 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 
 	surviving, skipped, earlier, undecided := d.dropWorkedTelling(ctx, handle, screening.Events)
 	held.earlier = earlier
-	if undecided {
+	if errors.Is(undecided, errLedgerUnread) {
+		if at := d.LedgerWaits(handle); at.Key != "" {
+			log.WarnContext(ctx, "seat_ledger_wait", "seat", handle, "deliveries", len(screening.Events),
+				"error", undecided.Error(), "detail", "the messages were handed over before, so a turn may have "+
+					"worked them; they wait aside until the completion ledger says")
+			return nil, d.waitAside(ctx, handle, screening.Events, at, errLedgerUnread.Error()), true
+		}
+	} else if undecided != nil {
 		// ITS PLACE KEPT until the ending says which runs, soon: the run is over
 		// but for that write.
 		return nil, queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether a run's ending "+
@@ -1171,10 +1185,13 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 		}
 		return d.abandon(ctx, handle, req, emails, err, reason)
 	}
-	d.recordWorked(ctx, handle, req, result)
 	if d.FailureCleared != nil {
 		d.FailureCleared(handle)
 	}
+	if result.ParkOwed {
+		return d.waitForPark(ctx, handle, req)
+	}
+	d.recordWorked(ctx, handle, req, result)
 	return queue.Ack()
 }
 
@@ -1761,12 +1778,14 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 
 // dropWorkedTelling is [Dispatcher.dropWorked], and the runs that read each event
 // it keeps and ended without answering it ([givenBackBy]), for the turn it runs;
-// and whether one it keeps is UNDECIDED ([deliveryUndecided]), so that none may
-// run yet.
+// and why one it keeps is undecided, so that none may run yet: [errFateUndecided], or
+// [errLedgerUnread] of a delivery that waits for the ledger's answer
+// ([Dispatcher.mayWaitForLedger]).
 func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
-	evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause, map[uuid.UUID][]steer.EarlierRun, bool) {
+	evs []*events.Event) ([]*events.Event, map[uuid.UUID]skipCause, map[uuid.UUID][]steer.EarlierRun, error) {
 
 	var worked map[string]bool
+	waits := d.mayWaitForLedger(ctx)
 	if d.Completions != nil {
 		keys := make([]string, 0, len(evs))
 		for _, ev := range evs {
@@ -1774,12 +1793,26 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 				keys = append(append(keys, deliveryKeys(ev)...), givenBackKey(ev.ID.String(), ""))
 			}
 		}
-		if len(keys) > 0 {
+		switch {
+		case len(keys) == 0:
+		case waits:
+			by, err := d.Completions.WorkedBy(ctx, handle, keys)
+			if err != nil {
+				return evs, nil, nil, fmt.Errorf("%w: %w", errLedgerUnread, err)
+			}
+			if d.LedgerAnswers != nil {
+				d.LedgerAnswers(handle)
+			}
+			worked = make(map[string]bool, len(by))
+			for key := range by {
+				worked[key] = true
+			}
+		default:
 			worked = d.Completions.Worked(ctx, handle, keys)
 		}
 	}
 	if len(worked) == 0 && d.SeenThrough == nil {
-		return evs, nil, nil, false
+		return evs, nil, nil, nil
 	}
 	// WHY EACH WOULD BE DROPPED, before the marks that may keep it: a dispatch
 	// that drops nothing reads no mark.
@@ -1810,9 +1843,12 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 		}
 	}
 	if len(drops) == 0 && len(given) == 0 {
-		return evs, nil, nil, false
+		return evs, nil, nil, nil
 	}
 	marked, err := d.markedOf(ctx, handle, drops, given)
+	if err != nil && waits {
+		return evs, nil, nil, fmt.Errorf("%w: %w", errLedgerUnread, err)
+	}
 	if err != nil {
 		// NONE IS DROPPED ON AN UNREAD MARK: one a run handed back, or may yet,
 		// has no other turn to answer it.
@@ -1820,12 +1856,12 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 			"given_back", len(given), "error", err,
 			"detail", "whether a running run handed them back is not known, so each runs, a second time at worst, "+
 				"and none is told of a run that read it before")
-		return evs, nil, nil, false
+		return evs, nil, nil, nil
 	}
 	isMarked := func(key string) bool { _, ok := marked[key]; return ok }
 	out := make([]*events.Event, 0, len(evs))
 	skipped, earlier := map[uuid.UUID]skipCause{}, map[uuid.UUID][]steer.EarlierRun{}
-	undecided := false
+	var undecided error
 	for _, ev := range evs {
 		cause, dropped := drops[ev.ID]
 		id := ev.ID.String()
@@ -1841,7 +1877,9 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 		case dropped && !handedBack && isMarked(joinedKey(id)):
 			fate = d.dropJoined(ctx, handle, ev, marked)
 		}
-		undecided = undecided || fate == deliveryUndecided
+		if fate == deliveryUndecided {
+			undecided = errFateUndecided
+		}
 		switch {
 		case !dropped:
 			out = append(out, ev)
@@ -1866,6 +1904,9 @@ func (d *Dispatcher) dropWorkedTelling(ctx context.Context, handle string,
 	}
 	return out, skipped, earlier, undecided
 }
+
+// errFateUndecided is a delivery nobody can say the fate of yet ([deliveryUndecided]).
+var errFateUndecided = errors.New("whether a run's ending publishes the message is not decided yet")
 
 // deliveryFate is what a dispatch makes of a delivery a run read.
 type deliveryFate uint8
@@ -2061,35 +2102,52 @@ func (d *Dispatcher) markedOf(ctx context.Context, handle string, drops map[uuid
 // on the executor log ([Engine.runTurn], or [Engine.recordResume] for a
 // detached turn).
 func (d *Dispatcher) recordWorked(ctx context.Context, handle string, req Request, res turn.Result) {
-	now := d.now()
-	if d.Completions != nil {
-		keys := make([]string, 0, len(req.Events)+len(res.WorkedThrough))
-		for _, ev := range req.Events {
-			if d.ledgered(ev.Type) {
-				keys = append(keys, workkey.Derive([]string{ev.ID.String()}))
-			}
-		}
-		// AND THE MESSAGES IT ANSWERED WITHOUT BEING WOKEN FOR THEM — the
-		// waiting messages its thread block showed it. See
-		// workedthrough.go.
-		keys = append(append(keys, res.WorkedThrough...), res.ShownThrough...)
-		for _, key := range keys {
-			if err := d.Completions.Record(ctx, handle, key, "", now); err != nil {
-				log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err)
-				break
-			}
-		}
-		d.handedBackWorked(ctx, handle, req.Events, now)
+	if err := d.markWorked(ctx, handle, req.Events, append(slices.Clone(res.WorkedThrough),
+		res.ShownThrough...)); err != nil {
+		log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err)
 	}
 	d.advanceSeen(ctx, handle, req.Events)
 }
 
-// handedBackWorked records each of evs a running run handed back
+// markWorked records each of evs worked, and also's keys with them: the messages a turn
+// answered without being woken for them, which its thread block showed it
+// (workedthrough.go). It answers what could not be recorded.
+func (d *Dispatcher) markWorked(ctx context.Context, handle string, evs []*events.Event, also []string) error {
+	if d.Completions == nil {
+		return nil
+	}
+	now := d.now()
+	keys := make([]string, 0, len(evs)+len(also))
+	for _, ev := range evs {
+		if ev != nil && d.ledgered(ev.Type) {
+			keys = append(keys, workkey.Derive([]string{ev.ID.String()}))
+		}
+	}
+	var failed error
+	for _, key := range append(keys, also...) {
+		if failed = d.Completions.Record(ctx, handle, key, "", now); failed != nil {
+			break
+		}
+	}
+	return errors.Join(failed, d.markHandedBackWorked(ctx, handle, evs, now))
+}
+
+// handedBackWorked is [Dispatcher.markHandedBackWorked], failing open like every
+// completion write.
+func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []*events.Event, now time.Time) {
+	if err := d.markHandedBackWorked(ctx, handle, evs, now); err != nil {
+		log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err)
+	}
+}
+
+// markHandedBackWorked records each of evs a running run handed back
 // ([handedBackKey]) worked by the turn that settles it, its own
 // ([handedBackWorkedKey]): its own key was recorded by the run's read, so
 // without this a redelivery would run it again. One ledger read, and a write
-// only for those handed back. FAILS OPEN, like every completion write.
-func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []*events.Event, now time.Time) {
+// only for those handed back.
+func (d *Dispatcher) markHandedBackWorked(ctx context.Context, handle string, evs []*events.Event,
+	now time.Time) error {
+
 	var keys []string
 	for _, ev := range evs {
 		if ev != nil && d.ledgered(ev.Type) {
@@ -2097,25 +2155,45 @@ func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []
 		}
 	}
 	if len(keys) == 0 {
-		return
+		return nil
 	}
 	by, err := d.Completions.WorkedBy(ctx, handle, keys)
 	if err != nil {
-		log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
-			"detail", "which of the turn's messages a running run handed back could not be read, so one that "+
-				"was may run its own turn again if redelivered")
-		return
+		return fmt.Errorf("which of the turn's messages a running run handed back could not be read, so one "+
+			"that was may run its own turn again if redelivered: %w", err)
 	}
 	for _, ev := range evs {
 		if ev == nil || !wasHandedBack(by, ev.ID.String()) {
 			continue
 		}
 		if err := d.Completions.Record(ctx, handle, handedBackWorkedKey(ev.ID.String()), "", now); err != nil {
-			log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
-				"detail", "a message a running run handed back may run its own turn again if redelivered")
-			return
+			return fmt.Errorf("a message a running run handed back may run its own turn again if "+
+				"redelivered: %w", err)
 		}
 	}
+	return nil
+}
+
+// settleOwed settles the messages of req, whose turn's park the store answered only now
+// ([sandbox.Park.Late]), as its frame would have: worked where the turn comes back, was
+// stopped or is over, and left to the seat's next holder where that has the run. It is
+// tried again until it answers nil, so a message is never let go of unmarked.
+func (d *Dispatcher) settleOwed(ctx context.Context, handle string, req Request, res turn.Result,
+	ended error) error {
+
+	switch _, stopped := stopOf(ended); {
+	case stopped:
+		return d.markWorked(ctx, handle, req.Events, nil)
+	case ended != nil:
+		//nolint:nilerr // The run is its next holder's, and the messages with it: none is owed here.
+		return nil
+	}
+	if err := d.markWorked(ctx, handle, req.Events, append(slices.Clone(res.WorkedThrough),
+		res.ShownThrough...)); err != nil {
+		return err
+	}
+	d.advanceSeen(ctx, handle, req.Events)
+	return nil
 }
 
 func (d *Dispatcher) conditions(handle string) inbox.Conditions {

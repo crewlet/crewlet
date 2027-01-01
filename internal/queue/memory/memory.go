@@ -336,6 +336,8 @@ type arrival struct {
 	// failed is the failed turn that sent it back last, by lastBatch's count, and zero
 	// for one that something else did or nothing.
 	failed uint64
+	// aside is whether it was set aside once, so handed to a handler.
+	aside bool
 }
 
 // bytesOf is what ev, which s holds, encodes to. Read under the broker's lock.

@@ -18,6 +18,10 @@ type Headroom struct {
 	// Left is how many FURTHER deliveries remain before the backend
 	// dead-letters it: 0 means the next hand-back dead-letters it.
 	Left int
+
+	// Again is whether it may have been handed to a handler before: redelivered, or
+	// handed back from aside ([EventQueue.Readmit]).
+	Again bool
 }
 
 // headroom is one handler invocation's per-message and partition counts, both
@@ -25,6 +29,7 @@ type Headroom struct {
 type headroom struct {
 	least      int
 	leastKnown bool
+	again      bool
 	perMessage map[uuid.UUID]int
 }
 
@@ -50,6 +55,7 @@ func WithHeadroom(ctx context.Context, perMessage []Headroom) context.Context {
 			left = prior
 		}
 		h.perMessage[m.ID] = left
+		h.again = h.again || m.Again
 		if !h.leastKnown || left < h.least {
 			h.least, h.leastKnown = left, true
 		}
@@ -94,4 +100,12 @@ func DeliveriesLeftFor(ctx context.Context, id uuid.UUID) (int, bool) {
 	}
 	left, stated := h.perMessage[id]
 	return left, stated
+}
+
+// HandedOverBefore reports whether any message of the delivery in hand may have been
+// handed to a handler before, one whose settlement may be lost with it. False too where no
+// backend said.
+func HandedOverBefore(ctx context.Context) bool {
+	h, _ := ctx.Value(headroomKey{}).(headroom)
+	return h.again
 }

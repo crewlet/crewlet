@@ -794,7 +794,7 @@ func TestAHandedBackMessagesCopyIsLeftToItsDelivery(t *testing.T) {
 		t.Fatalf("ended: %v", err)
 	}
 	kept, _, _, undecided := r.dispatcher().dropWorkedTelling(ctx, "swe", []*events.Event{handed})
-	if len(kept) != 1 || undecided || len(r.republished()) != 0 {
+	if len(kept) != 1 || undecided != nil || len(r.republished()) != 0 {
 		t.Errorf("%d deliveries kept (undecided %v) and %d copies published, want the delivery alone, decided",
 			len(kept), undecided, len(r.republished()))
 	}
@@ -1060,7 +1060,7 @@ func TestADropWhoseMarkMayStandKeepsItsCopy(t *testing.T) {
 			r.readWakes(t, 1)
 			d := r.dispatcher()
 			d.Completions = &answerLost{Completions: r.ledger, key: handedBackKey(asked.ID.String())}
-			if _, _, _, undecided := d.dropWorkedTelling(ctx, "swe", []*events.Event{asked}); !undecided {
+			if _, _, _, undecided := d.dropWorkedTelling(ctx, "swe", []*events.Event{asked}); undecided == nil {
 				t.Fatal("a drop whose mark may have landed was decided")
 			}
 			if again {

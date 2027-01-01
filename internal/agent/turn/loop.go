@@ -428,6 +428,11 @@ type Result struct {
 	// Suspended marks a turn parked on its executor's run.
 	Suspended bool
 
+	// ParkOwed marks a suspended turn whose park the coordination store has not
+	// answered: the messages it was started for are not worked yet. Filled by the
+	// engine, which writes the park.
+	ParkOwed bool
+
 	// Acted reports that this attempt's own record shows it already reached
 	// outside the engine (see [Acted]): what a retry of THIS attempt would
 	// repeat, never the calls its executor's run made before the segment

@@ -25,9 +25,11 @@ type Park struct {
 	Turn, Handle string
 	Suspension   Suspension
 
-	// Late is told, once, what a park answered [ParkOwed] came to, on the
-	// coordinator's own goroutine; never where the seat was released first.
-	Late func(ctx context.Context, end ParkEnd, cause error)
+	// Late is told what a park answered [ParkOwed] came to, on the coordinator's
+	// own goroutine, and again on the hand-back's spacing until it answers nil: an
+	// error is a turn whose messages could not be settled yet. Never told where
+	// the seat was released first, whose inbox hands those messages back.
+	Late func(ctx context.Context, end ParkEnd, cause error) error
 }
 
 // ParkEnd is what a park came to.
@@ -65,6 +67,10 @@ type owedPark struct {
 	Park
 	since time.Time
 	tries int
+	// end and cause are what the park came to, "" while the store has not said:
+	// known, only its frame is still to settle it ([Park.Late]).
+	end   ParkEnd
+	cause error
 	// stop cancels the armed try ([CoordinatorOptions.After]'s contract), nil
 	// where none is; trying is closed as the one under way ends, nil between.
 	stop   func() bool
@@ -73,8 +79,9 @@ type owedPark struct {
 
 // Park writes a turn's parked state onto its run ([PendingStore.MarkSuspended]),
 // and keeps the write where the store did not answer it. cause is why, of an end
-// that is [ParkOwed] or [ParkRefused], and [ErrSeatNotHeld] of one [ParkLeft] to a newer
-// lease.
+// that is [ParkOwed] or [ParkRefused]; of one [ParkLeft] it is [ErrSeatNotHeld] where a
+// newer lease has the seat, the store's own error where this coordinator has stopped
+// and makes no try again, and nil where another launch has the run.
 func (c *Coordinator) Park(ctx context.Context, p Park) (end ParkEnd, cause error) {
 	end, cause = c.tryPark(ctx, p)
 	if end != ParkOwed {
@@ -162,9 +169,10 @@ func (c *Coordinator) unarmParkLocked(p *owedPark) {
 	p.stop = nil
 }
 
-// retryPark makes an owed park again, where it is still owed, and tells its frame
-// what it came to. One try at a time: another under way is waited out within ctx,
-// where wait says so, and left to it otherwise.
+// retryPark makes an owed park again, where it is still owed, and has its frame
+// settle what it came to, which is kept and tried again as the write is until the
+// frame has. One try at a time: another under way is waited out within ctx, where
+// wait says so, and left to it otherwise.
 func (c *Coordinator) retryPark(ctx context.Context, p *owedPark, wait bool) {
 	c.mu.Lock()
 	for p.trying != nil && c.parks[p.Turn] == p {
@@ -189,34 +197,60 @@ func (c *Coordinator) retryPark(ctx context.Context, p *owedPark, wait bool) {
 	p.trying = under
 	c.mu.Unlock()
 
-	end, cause := c.tryPark(ctx, p.Park)
+	settled := c.makePark(ctx, p)
 
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	p.trying = nil
 	close(under)
 	p.tries++
-	owed := c.parks[p.Turn] == p
 	switch {
-	case !owed:
-	case end == ParkOwed:
-		c.armParkLocked(p)
-	default:
+	case c.parks[p.Turn] != p:
+	case settled:
 		delete(c.parks, p.Turn)
+	default:
+		c.armParkLocked(p)
 	}
+}
+
+// makePark is one try of an owed park: its write, until the store says what it came
+// to, then its frame's settling of that. It reports whether nothing of it is owed any
+// more. A park the seat's release dropped meanwhile is told to nobody.
+func (c *Coordinator) makePark(ctx context.Context, p *owedPark) (settled bool) {
+	c.mu.Lock()
+	end, cause := p.end, p.cause
 	c.mu.Unlock()
-	if !owed || end == ParkOwed {
-		return
+	if end == "" {
+		end, cause = c.tryPark(ctx, p.Park)
+		if end == ParkOwed {
+			return false
+		}
+		c.mu.Lock()
+		p.end, p.cause = end, cause
+		owed, tries := c.parks[p.Turn] == p, p.tries+1
+		c.mu.Unlock()
+		if !owed {
+			return true
+		}
+		args := []any{"turn_id", p.Turn, "agent", p.Handle, "launch_id", p.Suspension.Launch,
+			"end", string(end), "tries", tries, "owed_s", c.now().Sub(p.since).Seconds()}
+		if cause != nil {
+			args = append(args, "error", cause.Error())
+		}
+		log.InfoContext(ctx, "sandbox_park_settled", args...)
 	}
-	args := []any{"turn_id", p.Turn, "agent", p.Handle, "launch_id", p.Suspension.Launch,
-		"end", string(end), "tries", p.tries, "owed_s", c.now().Sub(p.since).Seconds()}
-	if cause != nil {
-		args = append(args, "error", cause.Error())
+	if p.Late == nil {
+		return true
 	}
-	log.InfoContext(ctx, "sandbox_park_settled", args...)
-	if p.Late != nil {
-		// WHAT THE FRAME OWES NOW is not the try's to cut short.
-		p.Late(context.WithoutCancel(ctx), end, cause)
+	// WHAT THE FRAME OWES NOW is not the try's to cut short.
+	if err := p.Late(context.WithoutCancel(ctx), end, cause); err != nil {
+		log.WarnContext(ctx, "sandbox_park_messages_owed", "turn_id", p.Turn, "agent", p.Handle,
+			"end", string(end), "error", err.Error(),
+			"detail", "the turn's park is answered, and the messages it was started for could not be settled; "+
+				"they wait aside and this node tries again")
+		return false
 	}
+	return true
 }
 
 // parkNow has turn's owed park, if any, made again at once: its run's stop was
@@ -251,7 +285,7 @@ func (c *Coordinator) LastParks(ctx context.Context, handle string) {
 	tries.Wait()
 	for _, p := range owed {
 		c.mu.Lock()
-		lost := c.parks[p.Turn] == p
+		lost := c.parks[p.Turn] == p && p.end == ""
 		c.mu.Unlock()
 		if lost {
 			log.WarnContext(ctx, "sandbox_park_left", "turn_id", p.Turn, "agent", handle,

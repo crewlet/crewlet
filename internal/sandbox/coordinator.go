@@ -529,6 +529,13 @@ type CoordinatorOptions struct {
 	// error keeps the ending for retry. Nil closes nothing.
 	CloseStopped func(ctx context.Context, run PendingRun, calls RunCalls) (executorkeep.Ending, error)
 
+	// WakesWorked records the messages that started run's turn
+	// ([PendingRun.WakeIDs]) as worked, where they are not yet: asked by
+	// [Coordinator.RecoverSeat] of every run with a parked turn, whose park may have
+	// landed with nobody left to say so. An error keeps the seat from being taken.
+	// Nil records nothing.
+	WakesWorked func(ctx context.Context, run PendingRun) error
+
 	// TurnLost is handed every run whose decided ending is a LOSS
 	// ([PendingRun.lost]), to record how the parked turn ended
 	// ([Coordinator.publishEnd], [RunCalls]). THE ONE TERMINAL OF A PARKED TURN
@@ -918,6 +925,8 @@ type Coordinator struct {
 	waitedFor func(ctx context.Context, run PendingRun) (types.RunWaited, bool)
 	// unresumable is [CoordinatorOptions.Unresumable].
 	unresumable func(ctx context.Context, run PendingRun) (*Unresumable, error)
+	// wakesWorked is [CoordinatorOptions.WakesWorked].
+	wakesWorked func(ctx context.Context, run PendingRun) error
 	// closeStopped is [CoordinatorOptions.CloseStopped].
 	closeStopped func(ctx context.Context, run PendingRun, calls RunCalls) (executorkeep.Ending, error)
 	// turnLost is [CoordinatorOptions.TurnLost].
@@ -1343,6 +1352,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		stopped:            opts.Stopped,
 		parked:             opts.Parked,
 		waitedFor:          opts.WaitedFor,
+		wakesWorked:        opts.WakesWorked,
 		closeStopped:       opts.CloseStopped,
 		turnLost:           opts.TurnLost,
 		steersEnded:        opts.SteersEnded,
@@ -6292,6 +6302,9 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 	if err != nil {
 		return fmt.Errorf("sandbox: recovering %s: %w", handle, err)
 	}
+	if err := c.markWakes(ctx, handle, active); err != nil {
+		return err
+	}
 	takeovers = c.takingOver(ctx, handle, active)
 	if len(active) == 0 {
 		return nil
@@ -6303,6 +6316,28 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 		"seat", handle, "epoch", epoch, "running", tally.running,
 		"parked", tally.parked, "abandoned", tally.abandoned, "finished", tally.finished,
 		"finishing", tally.finishing, "keeping", tally.keeping, "revived", tally.revived, "owed", len(tally.owed), "held", len(tally.held), "active", len(active))
+	return nil
+}
+
+// markWakes has the messages that started each parked turn among runs marked worked
+// ([CoordinatorOptions.WakesWorked]), BEFORE the seat's inbox opens or any run of it is
+// resumed: one comes back to this holder where its last went before acknowledging it, and
+// by then the run may be over and its row gone. A run still launching is ended as lost and
+// its messages are to be worked, so it marks none. WITHOUT ITS MARKS THE SEAT IS NOT
+// TAKEN: opened, its inbox would have the turn's work done a second time beside its run.
+func (c *Coordinator) markWakes(ctx context.Context, handle string, runs []PendingRun) error {
+	if c.wakesWorked == nil {
+		return nil
+	}
+	for _, run := range runs {
+		if len(run.ExecuteState) == 0 || len(run.WakeIDs) == 0 {
+			continue
+		}
+		if err := c.wakesWorked(ctx, run); err != nil {
+			return fmt.Errorf("sandbox: recovering %s: the messages that started the parked run %s could "+
+				"not be marked as worked, so its inbox stays shut: %w", handle, run.TurnID, err)
+		}
+	}
 	return nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,8 +64,9 @@ func parkOf(t *testing.T, rig *coordRig, late *[]parkedLate) Park {
 	return Park{Turn: "t1", Handle: "swe",
 		Suspension: Suspension{Launch: heldJob(t.Context(), t, rig.pending, "t1"), Fence: rigLease,
 			State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1},
-		Late: func(_ context.Context, end ParkEnd, cause error) {
+		Late: func(_ context.Context, end ParkEnd, cause error) error {
 			*late = append(*late, parkedLate{end: end, cause: cause})
+			return nil
 		}}
 }
 
@@ -130,6 +132,105 @@ func TestAParkWhoseAnswerWasLostIsReadBackAsLanded(t *testing.T) {
 	}
 	if run := rig.get("t1"); run.Status != StatusRunning || len(rig.failures()) != 0 {
 		t.Errorf("the run is %s, lost %v; want it running", run.Status, rig.failures())
+	}
+}
+
+// A PARK IS KEPT UNTIL ITS FRAME HAS SETTLED IT: where the frame could not settle the turn's
+// messages, it is told the same end again on the tries' spacing, the landed park written no
+// second time, until it says they are settled. A seat let go in between tells it no more.
+//
+// Mutations, each red: forget the park once it landed; write it again at each telling.
+func TestAParkIsToldAgainUntilItsFrameHasSettledIt(t *testing.T) {
+	t.Parallel()
+	for name, released := range map[string]bool{"settled at the third telling": false, "the seat let go": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &parkAnswers{silent: true}
+			rig := newCoordRig(t)
+			rig.launching("t1")
+			rig.coordinator.countRun("swe", StatusLaunching)
+			store.PendingStore = rig.pending
+			rig.coordinator.pending = store
+			var told []ParkEnd
+			unsettled := errors.New("the ledger did not answer")
+			park := parkOf(t, rig, nil)
+			park.Late = func(_ context.Context, end ParkEnd, _ error) error {
+				if told = append(told, end); len(told) < 3 {
+					return unsettled
+				}
+				return nil
+			}
+			if end, _ := rig.coordinator.Park(t.Context(), park); end != ParkOwed {
+				t.Fatalf("a park the store did not answer = %q, want it owed", end)
+			}
+			store.silent = false
+			rig.fireRetries()
+			tries := store.tries
+			if released {
+				rig.coordinator.ReleaseSeat("swe")
+				if ran := rig.fireRetries(); ran != 0 || len(told) != 1 {
+					t.Fatalf("with the seat let go %d tries ran and the frame was told %v, want it told once", ran, told)
+				}
+				return
+			}
+			for range 4 {
+				rig.fireRetries()
+			}
+			if want := []ParkEnd{ParkLanded, ParkLanded, ParkLanded}; !slices.Equal(told, want) || store.tries != tries {
+				t.Fatalf("the frame was told %v over %d more writes, want %v over none", told, store.tries-tries, want)
+			}
+		})
+	}
+}
+
+// A SEAT IS NOT TAKEN WITHOUT THE MARKS OF ITS PARKED RUNS' MESSAGES, whose turns its inbox
+// would start a second time. A run still launching marks none, ended as lost, and a seat
+// that has nothing to mark is taken beside a ledger that takes nothing.
+//
+// Mutations, each red: take the seat all the same; ask for the messages of a launching run.
+func TestASeatIsNotTakenWithoutTheMarksOfItsParkedRuns(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("the ledger did not answer")
+	for name, tc := range map[string]struct {
+		parked, unmarked bool
+		wakes            []string
+		asked            int
+		taken            bool
+	}{
+		"a parked run, its marks written":     {parked: true, wakes: []string{"w-1"}, asked: 1, taken: true},
+		"a parked run, its marks not written": {parked: true, unmarked: true, wakes: []string{"w-1"}, asked: 1},
+		"a parked run no message started":     {parked: true, unmarked: true, taken: true},
+		"a run still launching":               {unmarked: true, wakes: []string{"w-1"}, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			opened, err := rig.pending.BeginLaunch(t.Context(), PendingRun{TurnID: "t1", AgentHandle: "swe", Role: "SWE",
+				SandboxID: "box-1", WakeIDs: tc.wakes}, rigLease)
+			if err != nil {
+				t.Fatalf("BeginLaunch: %v", err)
+			}
+			if tc.parked {
+				if ok, err := rig.pending.MarkSuspended(t.Context(), "t1", Suspension{Launch: opened.LaunchID,
+					Fence: rigLease, State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+					t.Fatalf("MarkSuspended = %v, %v", ok, err)
+				}
+			}
+			asked := 0
+			rig.coordinator.wakesWorked = func(_ context.Context, run PendingRun) error {
+				if asked++; tc.unmarked {
+					return silent
+				}
+				return nil
+			}
+			err = rig.recoverSeat(t.Context(), "node-b:1", 9)
+			if (err == nil) != tc.taken || !tc.taken && (!errors.Is(err, silent) || !strings.Contains(err.Error(), "t1")) {
+				t.Errorf("the recovery answered %v, want the seat taken %v, or the run and the cause named", err, tc.taken)
+			}
+			if asked != tc.asked {
+				t.Errorf("asked for the marks of %d runs, want %d", asked, tc.asked)
+			}
+		})
 	}
 }
 

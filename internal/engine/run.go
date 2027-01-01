@@ -352,6 +352,10 @@ type Engine struct {
 	// (sealedwait.go).
 	sealedWaits sealedWaits
 
+	// ledgerWaits is what this node's seats wait for the completion ledger with
+	// (ledgerwait.go).
+	ledgerWaits ledgerWaits
+
 	// providerParks is every seat inbox held because every model of the
 	// seat's chain is limited, each with the alarm that lifts it for a probe
 	// when the first is tried again. See providerpark.go.
@@ -2662,6 +2666,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.SealedWaits == nil {
 		d.SealedWaits, d.SealedBehind, d.SealedOver = e.waitForSealed, e.behindSealed, e.sealedOver
 	}
+	if d.LedgerWaits == nil {
+		d.LedgerWaits, d.LedgerAnswers = e.waitForLedger, e.ledgerAnswers
+	}
 	if d.Intake == nil {
 		d.Intake = e.intake
 	}
@@ -3339,6 +3346,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopBudgetParks()
 	e.stopProviderParks()
 	e.stopSealedWaits()
+	e.stopLedgerWaits()
 	// And the pause watch, for the same reason: a resume landing on a
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()
@@ -3979,7 +3987,15 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 		// Its answer is what the indicator follows, not `res.Suspended`: intent
 		// to park and a run that can be resumed differ, and this call establishes
 		// the second ([stillWorking]).
-		parked, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge)
+		var settle func(context.Context, error) error
+		if req.HandsBack && e.dispatch != nil {
+			settled := res
+			settle = func(ctx context.Context, ended error) error {
+				return e.dispatch.settleOwed(ctx, req.Handle, req, settled, ended)
+			}
+		}
+		parked, owed, parkErr := e.persistSuspension(ctx, r, req.RunID, tel, charge, settle)
+		res.ParkOwed = owed && settle != nil
 		switch {
 		case turn.Stopped(parkErr):
 			// A person stopped the run between its launch and its park: the run is
