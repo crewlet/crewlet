@@ -57,8 +57,8 @@
 //
 // # An agent goes where what it works with is
 //
-// No two machines need be alike: one has Docker and the other a model's harness, or only one
-// is signed in to a vendor. So a node's row says what its machine LACKS of what the company's
+// No two machines need be alike (ADR-4657): one has Docker and the other a model's harness, or only
+// one is signed in to a vendor. So a node's row says what its machine LACKS of what the company's
 // seats need ([NodeProfile.Lacks]), and a company says what each needs ([Needs]), the same to
 // every node. From the two comes how well a node serves a seat ([Fit]), which goes before how
 // full it is: a node that cannot run the seat's work holds it no longer, and a seat that
