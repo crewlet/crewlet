@@ -1597,6 +1597,49 @@ func TestWhatAnEvictedNodeReadAGenerationBackIsNamed(t *testing.T) {
 	})
 }
 
+// WHAT A TRIM TOOK, EVERY NODE THAT COUNTS HAD READ: an evicted node that read on and comes back behind the trim isn't told that its rows
+// keep it from a snapshot, and takes one by itself as soon as somebody gives it.
+//
+// Mutation: say it wherever the log doesn't hold the newest record of its rows.
+func TestAnEvictedNodeBehindATrimIsntToldThatItsRowsKeepItOut(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b", "c")
+	a, b := w.nodes[0], w.nodes[1]
+	synced := func(nodes ...*fleetNode) {
+		for _, n := range nodes {
+			n.sync()
+		}
+	}
+	b.opensRoom(1)
+	synced(w.nodes...)
+	b.takes("a", false)
+	b.opensRoom(2)
+	synced(w.nodes...)
+	w.onlyRuns("b", "c")
+	for room := 3; room <= 9; room++ {
+		b.opensRoom(room)
+	}
+	synced(w.nodes[1:]...)
+	w.trimmedTo(a.stands().seq + 3)
+	w.onlyRuns("a")
+	a.build()
+	in, err := a.inputs(t.Context())
+	w.must(err)
+	if in.OwnTail == nil || !in.TailGivenUp.Since {
+		t.Fatalf("the premise: its own tail %v, given up %+v, want one that it read after its eviction and that the log doesn't hold", in.OwnTail, in.TailGivenUp)
+	}
+	for where, said := range map[string]string{"the status": in.OutFirst(), "the verb": a.asksUnflagged()} {
+		if said == "" || strings.Contains(said, "adopts no snapshot by itself") || strings.Contains(said, "To give that up, evict it once more") {
+			t.Errorf("%s says that its rows keep it out, or nothing at all: %q", where, said)
+		}
+	}
+	w.onlyRuns("a", "b", "c")
+	a.beat(true, w.runs)
+	if !a.up() || len(a.rooms()) != 9 {
+		t.Errorf("once another one gives a snapshot it's up: %v, with %v, want all nine rooms", a.up(), a.rooms())
+	}
+}
+
 // ONE THAT READ FURTHER AND HOLDS NOTHING THE LOG LOST IS NOT ASKED ABOUT. b's rows went another way than the log, and a was evicted
 // before that. It reads on what c writes there and gets past b's place, or a trim took the log since where it ends, which shows no
 // loss. It runs, and c is gone. What else [statelog.Standings.Gone] goes by has its table there.

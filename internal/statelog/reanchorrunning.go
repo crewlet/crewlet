@@ -509,6 +509,12 @@ func (in ReanchorInputs) tailLost() bool {
 	return held.Seq >= in.FirstSeq || !SameRecord(held.StreamCreatedAt, in.StreamCreatedAt)
 }
 
+// tailAsked is whether this node's own tail keeps it from a snapshot where no peer past it is named: the log lost it, or went on in a
+// later generation, whose nodes are asked for that very record. NOT WHERE ONLY A TRIM TOOK IT: whoever serves the log went through it.
+func (in ReanchorInputs) tailAsked() bool {
+	return in.OwnTail != nil && (in.tailLost() || in.Diverged || in.Followed != nil)
+}
+
 // apartFrom is [ReanchorInputs.apart] where one of the two opened the generation the other is stopped at, and no eviction
 // counts from either: only the one that opened it goes on, HOWEVER MUCH THE OTHER HOLDS. Nil elsewhere.
 func (in ReanchorInputs) apartFrom(others []string, themselves bool, none, stale string) error {

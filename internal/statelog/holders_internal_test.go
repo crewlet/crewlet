@@ -398,6 +398,36 @@ func TestAnEvictedNodeIsToldWhatItKeepsBeforeEveryAnswer(t *testing.T) {
 	}
 }
 
+// A TAIL THAT ONLY A TRIM TOOK KEEPS NO NODE FROM A SNAPSHOT, since whoever serves the log went through it: an evicted node isn't told to be
+// evicted once more there, nor any that its rows keep it out. Where the log went on in a later generation its nodes are asked for it.
+//
+// Mutations: go by the tail alone; leave out a later generation; leave out what the log holds in its place.
+func TestATailThatATrimTookKeepsNobodyOut(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		first uint64
+		is    func(*ReanchorInputs)
+		keeps bool
+	}{
+		"the log lost it":                                 {1, func(*ReanchorInputs) {}, true},
+		"a trim took it":                                  {20, func(*ReanchorInputs) {}, false},
+		"a trim took what stood in its place":             {20, func(in *ReanchorInputs) { in.Diverged = true }, true},
+		"a trim took it, in a generation before this one": {20, func(in *ReanchorInputs) { in.Followed = &Followed{} }, true},
+	} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Position: 9, FirstSeq: tc.first,
+			LastSeq: 30, RegisterReadable: true, OwnEvicted: true, TailGivenUp: RowsGivenUp{Since: true}, Readmits: map[string]error{"node-a": nil},
+			OwnTail: &LostRecord{Held: HeldRecord{StreamCreatedAt: live, Seq: 9, StoredAt: live.Add(time.Minute)}}}
+		tc.is(&in)
+		if said := in.OutFirst("its rows go on"); strings.Contains(said, "adopts no snapshot by itself") != tc.keeps {
+			t.Errorf("where %s an evicted node is told %q first, want it to say that its rows keep it out: %v", name, said, tc.keeps)
+		}
+		if said := in.takesOver(); strings.Contains(said, "by itself only where") != tc.keeps {
+			t.Errorf("where %s it's told %q of another's snapshot, want it to say that its rows keep it out: %v", name, said, tc.keeps)
+		}
+	}
+}
+
 // NO GATE OF AN EVICTED NODE LANDS, though it runs, follows the log and has a snapshot to give. So nobody is told to evict another there.
 // Nor on one that can't say where its rows are, which writes none.
 //

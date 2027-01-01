@@ -1828,6 +1828,8 @@ func (in ReanchorInputs) OutFirst(shown ...string) string {
 	first, own := in.outSaid(all), in.OwnTail
 	if len(in.ReanchoredPeers) > 0 {
 		own, _ = in.tailBeside(in.ReanchoredPeers)
+	} else if !in.tailAsked() {
+		own = nil
 	}
 	if !in.OwnEvicted || own == nil || in.TailGivenUp.evictedAlready() == "" || strings.Contains(all, "evict it once more") ||
 		first == "" && len(in.ReanchoredPeers) == 0 {

@@ -383,6 +383,8 @@ func (in ReanchorInputs) takesOver() string {
 		return takes
 	case in.TailGivenUp.Made():
 		return takes + ". That " + in.givesTailUp(own, sure)
+	case !in.tailAsked():
+		return takes
 	}
 	return fmt.Sprintf("%s. It does so by itself only where that node's rows hold %s too: nobody gave that up%s", takes, own,
 		in.TailGivenUp.evictedAlready())
