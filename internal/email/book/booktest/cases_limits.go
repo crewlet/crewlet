@@ -951,6 +951,9 @@ func everyLimitHolds(w *world) {
 			more: func() email.Room { return w.another(in).Room }, may: email.MayLater, opens: true},
 		{limit: book.LimitFirst, one: func(int) { w.written(w.unasked("maya", some())) }, most: 5, more: write("maya", some),
 			may: email.MayLater, opens: true},
+		// One who wrote before and has an answer counts as well: to begin is what is counted.
+		{limit: book.LimitFirst, one: func(int) { to := some(); w.answered(w.taken(to, "maya")); w.written(w.unasked("maya", to)) },
+			most: 5, more: write("maya", some), may: email.MayLater, opens: true},
 		{limit: book.LimitFirst, one: func(i int) { w.written(w.unasked(fmt.Sprintf("agent%d", i%7), some())) }, most: 20,
 			more: write("ben", some), may: email.MayLater, opens: true},
 		{limit: book.LimitUnanswered, one: func(int) { w.written(w.unasked("maya", eve)) }, most: 1,

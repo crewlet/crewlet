@@ -227,6 +227,9 @@ func brokerVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbResul
 		{"DeleteSubscription", func() error { return second(q.DeleteSubscription(ctx, topic, "delete", 0)) }},
 		{"MailEnd", func() error { return endErr(q.MailEnd(ctx, topic)) }},
 		{"ListSubscriptions", func() error { return listErr(q.ListSubscriptions(ctx, ns+".>")) }},
+		{"MissingSubscriptions", func() error {
+			return listErr(q.MissingSubscriptions(ctx, []queue.Subscription{{Topic: topic, Group: "g"}}))
+		}},
 		{"ListMail", func() error { return topicsErr(q.ListMail(ctx, ns+".>")) }},
 		{"Backlog", func() error { return mailErr(q.Backlog(ctx, topic, "g", backlogRead)) }},
 		{"Waiting", func() error { return waitingErr(q.Waiting(ctx, topic, "g")) }},

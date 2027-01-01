@@ -11,9 +11,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -161,15 +159,12 @@ type worker struct {
 	runs map[uint64]*input
 }
 
-// fail tells the engine why there is no program to run, where there is none. The program's folder
-// has the engine's name for it there, also where this process was told another ([walled.Here]).
+// fail tells the engine why there is no program to run, where there is none.
 func (w *worker) fail(err error) error {
 	if err == nil {
 		return nil
 	}
-	if dir, no := os.Readlink(walled.Here); no == nil {
-		err = errors.New(strings.ReplaceAll(err.Error(), walled.Here, dir))
-	}
+	err = walled.NameFolder(err)
 	_ = w.out.write(frameFailed, 0, []byte(err.Error())[:min(len(err.Error()), maxFrame)])
 	return err
 }
@@ -182,11 +177,10 @@ func (w *worker) load(s settings) (err error) {
 		return err
 	}
 	debug.FreeOSMemory() // what loading took and the program does not hold
-	filter, err := walled.GiveUp()
+	walls, err := walled.GiveUp(s.wall)
 	if err != nil {
 		return err
 	}
-	walls := slices.DeleteFunc([]string{filter, s.wall}, func(name string) bool { return name == "" })
 	body, err := json.Marshal(loaded{Walls: walls})
 	if err != nil {
 		return err

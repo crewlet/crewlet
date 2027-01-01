@@ -26,7 +26,7 @@ const (
 	// JobEmailCheck is `email.checks.model`, the model that reads every email.
 	JobEmailCheck ProviderJob = "email_check"
 	// JobEmailSecondCheck is `email.checks.second_model`, the model that has to
-	// agree before an email is refused.
+	// agree before an email that comes in is refused.
 	JobEmailSecondCheck ProviderJob = "email_second_check"
 )
 

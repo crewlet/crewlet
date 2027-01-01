@@ -222,7 +222,7 @@ func newRoundTripOn(t *testing.T, q *js.Queue, log *js.DomainLog, node *store.DB
 func (r *roundTrip) writerClaiming(claims coord.Backend) *worklet.Writer {
 	r.t.Helper()
 	writer, err := worklet.NewWriter(worklet.WriterDeps{
-		Publisher: r.publisher, DB: r.db.Reader(), NodeID: r.nodeID,
+		Publisher: r.publisher, DB: r.db.Reader(), Process: r.nodeID,
 		Claims: claims, Leads: r.leads,
 		Actor: "ana", ActorKind: worklet.AuthorHuman,
 		Now:   func() time.Time { return r.at },

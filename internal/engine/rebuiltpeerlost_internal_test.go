@@ -88,7 +88,7 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 			}
 			ask.Discard = true
 			lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource("node-x"), coord.AcquireOptions{
-				Owner: "node-x:1", TTL: time.Hour, Meta: map[string]any{"roles": []string{"data"}}})
+				Owner: "node-x:1", TTL: standInLease, Meta: map[string]any{"roles": []string{"data"}}})
 			if err != nil || lease == nil {
 				t.Fatalf("node-x's presence: %v, %v", lease, err)
 			}

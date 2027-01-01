@@ -198,9 +198,9 @@ func standIn(ctx context.Context, flags *nodeFlags, down engineparent.Waiting, b
 	if err != nil {
 		return c, err
 	}
-	switch release, unkept := nodestart.Beside(boot.Store.Path).Keep(); {
+	switch kept, unkept := nodestart.Beside(boot.Store.Path).Keep(); {
 	case unkept == nil:
-		c.ends = append(c.ends, release)
+		c.ends = append(c.ends, kept.Release)
 	case errors.Is(unkept, nodestart.ErrKept):
 		return c, unkept
 	default:

@@ -271,10 +271,12 @@ func TestALoneNodeGoesBackOnlyWhereThatHelps(t *testing.T) {
 				endsInABarrier(t, running)
 			}
 		}
-		for _, way := range []string{"crewlet retention evict", "crewlet retention reanchor -stream " + tracker.Stream().Name} {
-			if said := refusalOf(t, e, tracker); !strings.Contains(said, way) {
-				t.Errorf("the status says %s, want %q in it", said, way)
-			}
+		if said := refusalOf(t, e, tracker); !strings.Contains(said, "crewlet retention reanchor -stream "+tracker.Stream().Name) {
+			t.Errorf("the status says %s, want it to send to the reanchor", said)
+		}
+		asked, err := e.ReanchorStatus(t.Context(), tracker.Stream().Name)
+		if says := asked.Barred + asked.Refusal; err != nil || !strings.Contains(says, "crewlet retention evict node-x") {
+			t.Errorf("the reanchor says %q (%v), want who has to go first", says, err)
 		}
 		for _, gone := range []string{"node-x", "node-a"} {
 			res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: gone, OpID: statelog.NewOpID(time.Now(), "gone-"+gone),

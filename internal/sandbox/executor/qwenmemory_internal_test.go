@@ -1215,8 +1215,13 @@ func TestEveryDirectoryBesideAQwenScopeLeftOutIsNamed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if left := leftByPath(take); len(take.Changes) != 0 || !maps.Equal(left, want) {
-			t.Errorf("%s: the take changes %v and leaves out %v, want nothing and %v", name, takenPaths(take), left, want)
+		// A take names so many and counts the rest.
+		left, more := leftByPath(take), max(0, len(want)-executorkeep.LeftOutNamedMax)
+		named := maps.Clone(want)
+		maps.DeleteFunc(named, func(p string, why executorkeep.LeftOutReason) bool { return left[p] != why })
+		if len(take.Changes) != 0 || !maps.Equal(left, named) || len(left) != len(want)-more || take.LeftOut.More != more {
+			t.Errorf("%s: the take changes %v and leaves out %v and %d more, want nothing and %v", name, takenPaths(take),
+				left, take.LeftOut.More, want)
 		}
 	}
 	qwenLaunch(t, r, box, paths, req)

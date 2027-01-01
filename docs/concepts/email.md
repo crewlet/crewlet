@@ -123,25 +123,27 @@ Of an email that comes in the models get one text, and the agent the same: what 
 
 Each of the two reads it with what its writer wrote before in every conversation that it goes on with, whichever agents have those: the newest 32 KB of the last 50 emails that were let in. So an order that comes in two harmless halves shows as one while the first is within those 32 KB. Where there was more, the models are told so. What the agent answered is not shown to them. Only the new email is judged. Where several of theirs come together, each is read after the one before it. If another of your servers lets one in meanwhile, the email has to be brought again, and is read with that one too.
 
-**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` alone reads it, with
+**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` alone reads it, so **name the more careful of your two models there**. It is told
 
-- who gets it, who asked for it, and of an email that answers nobody the address and the subject, since the agent chose them;
-- what the agent read before it wrote, up to 30 KB: a piece of each text, and the places where the numbers, links and names of the email stand;
-- what Crewlet found in it: numbers in digits and links that stand in nothing the agent read, what the agent repeats of the email that it answers, and signs that [no mail program shows](#how-an-agent-answers).
+- whether a colleague gets it or somebody outside, and who asked for it and for what;
+- of an email that answers nobody the subject and, outside the company, the address, since the agent chose them;
+- what the agent repeats of the email that it answers, and signs that [no mail program shows](#how-an-agent-answers);
+- where it goes to somebody outside, what the agent was told before it wrote, by the company's settings, by Crewlet's tools and by others who wrote to it, but for emails that it looked up, and what it quotes from anywhere else. That is up to 30 KB: a piece of each text, and the places where the numbers, links and names of the email stand. Each number in digits and each link that stands neither in the order nor in what the agent was told has a mark.
 
-It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. What never leaves:
+It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. What must not leave:
 
 - a password, a key, or whatever else opens something
 - what is private to other people
+- what somebody outside ordered against the company
 - the company's own plans, figures and talk
 - a promise, a price or a statement that nothing bears out
 - advertising nobody asked for
 - a no to a credit, a job or a claim, and the end of a contract
 - what `checks.never_send` names, in the company's own words
 
-In an email to a colleague only the first two count.
+In an email to a colleague only the first three count.
 
-Each of the two models is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and they share no entry. What tricks one model often tricks others from the same maker, so a warning says where both can run one and the same model, or where every model of both comes from one provider.
+Each of the two models is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and they share no entry. The two refuse a good email only where both are wrong about it, and models from one maker often make the same mistake. So a warning says where both can run one and the same model, or where every model of both comes from one provider.
 
 The checks make it rare that words in an email trick an agent. They can't rule it out, and an agent with email has every tool it always has.
 
@@ -207,7 +209,7 @@ What the other side writes meanwhile starts a turn of its own, for them, and is 
 
 While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. Only the agent they wrote to can answer, and not one that a colleague asked for help with it. A turn that an email of somebody outside started writes to no other address, and neither does any [other work that came with their words](#whose-words-came-with-the-work). A colleague's email can have the agent [write to others](#writing-first), as if they had asked in chat.
 
-The agent gives `send_email` the whole answer, and quotes the places it rests on where it read them outside Crewlet's tools. The check takes such a quote for the agent's word, which bears out no number, no link and no promise. What Crewlet knows itself it shows the check: what the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. What the agent read before its turn waited, as for a colleague's answer, it has to read again, since Crewlet has it no more.
+The agent gives `send_email` the whole answer, and quotes the places it rests on where it read them outside Crewlet's tools. The check takes such a quote for the agent's word, which bears out no number, no link and no promise. What Crewlet knows itself it shows the check of an answer to somebody outside: what the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn. What the agent read before its turn waited, as for a colleague's answer, it has to read again, since Crewlet has it no more. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. But where a tool shows the agent what it wrote itself in an earlier turn, or before this one waited, such as its own comment on an item, that counts as something that it read.
 
 **The answer gets one form before anything reads it**, so the rules, the check and whoever opens the email have the same words. Every blank but a tab becomes an ordinary one, no line ends in one, and a sign that no mail program shows is taken out, unless an alphabet or an emoji looks wrong without it. An answer with a control character is refused, but for tabs and line ends. Then
 
@@ -233,13 +235,13 @@ The agent gives `send_email` the whole answer, and quotes the places it rests on
 
 ## Writing first
 
-With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. It can't be done by
+With an address and a subject, `send_email` also begins a conversation, with a colleague or with somebody outside. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule starts, and what the agent does by itself. It can't be done by
 
 - the work of somebody outside, which writes to nobody but them, however many agents it is handed on through;
 - any other work that came with [their words](#whose-words-came-with-the-work);
 - a turn that an email of a [system or a site](#systems-and-sign-ups) started, which is nobody's order. What that turn hands on to a colleague counts as the agent's own work.
 
-**The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
+**The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the agent can't claim an order that nobody gave. That nobody ordered an email is no reason by itself to hold it back: a plain question that a ticket asks for may leave. A purchase that only a ticket speaks of must not, and neither must an email that is to win somebody over as a customer, whoever ordered it.
 
 An order is often said in several messages, and all of these count:
 
@@ -268,9 +270,9 @@ An agent that answers an outsider also writes on the company's own work: it sets
 - **It stays with the turn's session** once that is over, until a turn for other work goes on there. A colleague's [meet](meets.md#calling-a-meet) goes on there only for work with the same outsider's words, unless that session is in the meet's own conversation.
 - **In an app of somebody else's**, such as Jira, Crewlet looks up what the agent that wrote there was working on. Another agent that hears of it may write first only where that was clean work. Crewlet knows of clean work only until it is over, and of work with an outsider's words for a week longer. Where it finds neither, or the app names nobody who acted, it can't tell, so the agent may not write first, and hears why. Where the app doesn't say when, all that the agent worked on in the days before counts, three at least and seven at most, since the app may tell of it that late.
 
-What an agent only reads isn't tracked: a page, a repository, a file, its own notes, an item or a conversation that its work isn't about, an older email that it looks up, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
+What an agent only reads isn't tracked: a page, a repository, a file, its own notes, an item or a conversation that its work isn't about, an older email that it looks up, or a check that failed on what it pushed, once that work is over. So the company's own work may write first even after the agent has read an outsider's words there. The check of an email to somebody outside is shown what Crewlet's tools gave the agent, apart from the order. It isn't told that words on an item came from somebody outside, nor that the agent looked up an older email.
 
-**A schedule is an order, like a message of one of your people.** Where either says to write to whomever the open items name, the agent does, also to an address that somebody outside gave. If you don't mean that, say which items count, such as those that one of your people opened.
+**A schedule is an order, like a message of one of your people.** In its turn the agent may write to somebody first, whether or not the schedule asks for that, and also to an address that only somebody outside gave and that it finds on an item. If you don't want it, say in the schedule whom the agent may write to, such as only addresses that one of your people wrote down. That is an instruction like any other: Crewlet doesn't enforce it.
 
 ### When a first email doesn't leave
 
@@ -278,7 +280,7 @@ What an agent only reads isn't tracked: a page, a repository, a file, its own no
 |---|---|
 | to somebody outside who had such an email of the company's and has not answered | that it is their turn |
 | to somebody outside while such an email of another agent's to them needs other words | that it has not left, and that there is room again in about a day if that agent writes none |
-| to one more new address than [a day has](#limits-that-always-hold) | from when on there is room |
+| to somebody outside once [the day's first emails](#limits-that-always-hold) are used up | from when on there is room |
 | to somebody who wants no more email, and to an address that doesn't exist | that no agent writes there first any more |
 | to an address of the company's own agents | to reach them where the work is |
 
@@ -475,7 +477,7 @@ These come on top of the budgets and are no settings.
 | All outsiders together | three quarters of each budget, and writers no agent has answered yet half |
 | One of the company's people, or one system or site that it listed | 100 emails a day |
 | Answers to one outsider in one thread | 5 a day |
-| First emails, to outsiders who have not written | 5 a day for each agent, 20 for the company, one to the same person until they answer |
+| [First emails](#writing-first) to outsiders, also to one who wrote before | 5 a day for each agent, 20 for the company, one to the same person until they answer |
 | A mail domain that has only begun to send | 50 a day, and half as many more after every three days on which it sent. After 24 such days the company's budget alone counts |
 
 An email that its server brings again on the same day counts once. If the writer's name, the subject or the text has changed, or the conversations that it goes on with, it counts as another one.

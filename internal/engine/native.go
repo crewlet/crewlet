@@ -490,7 +490,7 @@ func (n *native) openWorklet(e *Engine, core *core) (err error) {
 		Publisher: running.publisher,
 		DB:        core.log.estate().Reader(),
 		Claims:    e.backends.Coord,
-		NodeID:    core.nodeID,
+		Process:   e.incarnation,
 		// THE CHART, read PER CALL: a wake's fallback recipient is the project's
 		// lead, which no row carries (the applier may not read an org).
 		Leads: liveLeads{engine: e},

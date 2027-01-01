@@ -48,7 +48,7 @@ type finalizeLease struct {
 func (s *Service) holdFinalize(ctx context.Context, record string, busy error) (*finalizeLease, int64, error) {
 	l := &finalizeLease{
 		leases: s.leases, mono: s.mono, resource: coord.UploadFinalizeResource(record),
-		owner: s.holder + "/" + uuid.NewString(), ttl: s.ttl, every: s.ttl / coord.KeptRenewals,
+		owner: coord.HoldOf(s.holder), ttl: s.ttl, every: s.ttl / coord.KeptRenewals,
 		done: make(chan struct{}),
 	}
 	asked := l.mono()

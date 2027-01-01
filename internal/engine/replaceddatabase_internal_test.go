@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +141,10 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 			}
 			getsRows(t, left, rows[tc.rows])
 			e, _ := bootNode(t, left, d.cfg)
+			if there, err := livePresences(t.Context(), e.backends.Coord); err != nil ||
+				slices.Contains(there, statelog.Presence{NodeID: gone}) {
+				t.Fatalf("the premise: %v are there (%v), want %s gone", there, err, gone)
+			}
 			running := e.core.Load().log.Domain(worklet.Domain{}.Name())
 			waitUntil(t, 20*time.Second, "the replaced rows to stop at the reanchor", func() bool {
 				return tc.rows != before && running.runner.Stopped() != nil || tc.rows == before && knowsItWasPassed(t, e, gone)

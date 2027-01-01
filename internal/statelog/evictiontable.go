@@ -29,7 +29,8 @@ type CarriedEviction struct {
 
 	// Unread is whether the rows that a RESTORED log's reanchor goes on with never read it. The copy held only what they had read, so
 	// it was written once the log had lost their last record ([Standings.evictedAfter]). Of any other reanchor that says nothing of when,
-	// so none sets it.
+	// so none sets it. NOT SHOWN where a longer copy of the log was restored after a shorter one: that can bring back one from before
+	// the loss.
 	Unread bool `json:"unread,omitempty"`
 }
 
