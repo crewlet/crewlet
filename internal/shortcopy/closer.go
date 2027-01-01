@@ -75,6 +75,7 @@ func (c streamCopy) lacks(before, after streamCopy) span {
 
 // trails is how much c, this member's own copy, lacks of what other held just after, and after is c counted again after that. What other
 // holds beyond all that c had and all that was written since is lost here, AT LEAST, and with all that c dropped until after, AT MOST.
+// Where other and after stood behind one entry, whatever after has fewer is.
 func (c streamCopy) trails(other, after streamCopy) span {
 	if c.group != other.group || c.most == 0 || other.least < c.most || other.last < c.last ||
 		c.readers == "" || c.readers != other.readers || c.ends == 0 || c.ends != other.ends {
@@ -84,6 +85,9 @@ func (c streamCopy) trails(other, after streamCopy) span {
 	out := span{least: other.msgs - min(other.msgs, held), most: other.msgs, at: other.most, ends: other.ends, tells: true}
 	if wrote := c.msgs + after.last - c.last; after.group == c.group && after.ends == c.ends && after.least >= other.most && after.last >= other.last && after.msgs <= wrote {
 		out.most = other.msgs + wrote - after.msgs - min(other.msgs+wrote-after.msgs, held)
+		if other.least == after.most && other.last == after.last {
+			out.least = out.most
+		}
 	}
 	return out
 }

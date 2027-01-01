@@ -388,6 +388,45 @@ func TestAMailboxesLeadGoesByTheLog(t *testing.T) {
 	}
 }
 
+// WHERE BOTH COPIES STOOD BEHIND ONE ENTRY WHATEVER THIS MEMBER'S HAS FEWER IS LOST, though as many were read since the question: once a
+// second asking shows it too its consumers go, and the lead with them. To a copy in doubt neither goes, for that one may hold letters
+// that nobody waits for.
+//
+// Mutation: leave the later count out; give the consumers up at the first asking, or beside a copy in doubt; or keep them.
+func TestACountBehindOneEntryShowsALossToo(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		lost    uint64
+		crashed bool
+		// want is the asking that gives the consumers up, -1 for none of the forty.
+		want int
+	}{
+		"one lost":                      {lost: 1, want: 1},
+		"one lost, beside one in doubt": {lost: 1, crashed: true, want: -1},
+		"nothing lost":                  {want: -1},
+	} {
+		r, mailbox, p, began, got := recordOf("a"), steadyMail(40), pair{"S", idOf("b")}, time.Now(), -1
+		var last time.Time
+		r.runs[p.member] = run{crashed: tc.crashed, began: began}
+		for n := 0; n < 40 && got < 0; n++ {
+			at := time.Second + time.Duration(n)*closeEvery
+			later := at + 100*time.Millisecond
+			last = began.Add(later)
+			mine := with(mailbox.at("a", later, tc.lost), func(c *streamCopy) { c.leads = true })
+			hand, lacks := r.lacksCloser(p, mine, mailbox.at("a", at, tc.lost), mailbox.at("b", later, 0), last)
+			if lacks != (len(hand) > 0) {
+				t.Errorf("%s: at asking %d the consumers go: %v, and the lead: %+v, want both or neither", name, n, lacks, hand)
+			}
+			if lacks {
+				got = n
+			}
+		}
+		if got != tc.want || (len(r.giveUp(last)) > 0) != (tc.want >= 0) {
+			t.Errorf("%s: the consumers go at asking %d, want %d", name, got, tc.want)
+		}
+	}
+}
+
 // WHERE EVERY COPY IS IN DOUBT, as after a crash of all, THE READERS GO ALL THE SAME, to one not found short: this member's own stands
 // still and meets none, so the doubt may never end, and their mail would wait for good. So too where the one in no doubt is away, or
 // stands still itself.
@@ -537,6 +576,9 @@ func TestWhatTheOwnCopyLacksByTheLog(t *testing.T) {
 		"the later count goes less far":         {before, other, in(after, func(c *streamCopy) { c.last = 1002 }), least},
 		"the later count is of another group":   {before, other, in(after, func(c *streamCopy) { c.group = "S-2" }), least},
 		"the later count's log is another":      {before, other, in(after, func(c *streamCopy) { c.ends = 2 }), least},
+		"behind one entry":                      {before, at("b", 103, 1, 1005, 58, 58), after, span{2, 2, 58, 1, true, false}},
+		"the other may be behind":               {before, at("b", 103, 1, 1005, 57, 58), after, span{0, 2, 58, 1, true, false}},
+		"the later count goes further":          {before, at("b", 103, 1, 1004, 58, 58), after, span{0, 3, 58, 1, true, false}},
 		"filled meanwhile":                      {before, other, in(after, func(c *streamCopy) { c.msgs = 106 }), least},
 		"the other is behind":                   {before, in(other, func(c *streamCopy) { c.least = 49 }), after, span{}},
 		"the other goes less far":               {before, in(other, func(c *streamCopy) { c.last = 999 }), after, span{}},
