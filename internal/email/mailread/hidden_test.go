@@ -1001,6 +1001,21 @@ var hiding = []struct {
 		`<div style="font-size:0"><font size=x>SECRET</font></div>`, `<div style="font-size:0"><font size="+1">SECRET</font></div>`,
 	},
 	{
+		"a ground of old in a cell", mailread.SignSameColor,
+		`<table><tr><td bgcolor=white><font color=white>SECRET</font></table>`,
+		`<table><tr><td bgcolor=navy><font color=white>SECRET</font></table>`,
+	},
+	{
+		"a ground of old that an element can't have", mailread.SignSameColor,
+		`<div bgcolor=navy><font color=white>SECRET</font></div>`,
+		`<table bgcolor=navy><tr><td><font color=white>SECRET</font></table>`,
+	},
+	{
+		"a ground of old that a paragraph can't have", mailread.SignSameColor,
+		`<p bgcolor=black style="color:white">SECRET</p>`,
+		`<p style="background:black;color:white">SECRET</p>`,
+	},
+	{
 		"a variable with a color behind its name", mailread.SignSameColor,
 		`<p style="color:white;color:var(--a,white)">SECRET</p>`,
 		`<p style="color:white;color:var(--a,)">SECRET</p>`,

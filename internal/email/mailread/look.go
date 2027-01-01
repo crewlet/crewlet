@@ -266,7 +266,9 @@ func oldStyle(tag, name, text string) []declaration {
 	case "hidden":
 		return one(cssDisplay, value{word: "none"})
 	case "bgcolor":
-		return paint(cssGround)
+		if isAmong(tag, " body marquee table tbody td tfoot th thead tr ") {
+			return paint(cssGround)
+		}
 	case "text":
 		if tag == "body" {
 			return paint(cssColor)
