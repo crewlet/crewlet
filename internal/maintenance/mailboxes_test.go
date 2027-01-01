@@ -1160,7 +1160,7 @@ func TestAnAbandonedRetirementOfAReturningSeatRestoresItsInbox(t *testing.T) {
 		t.Fatalf("the returning seat's record is %+v, want it present", rec)
 	}
 	if !h.inboxExists("swe") {
-		t.Fatal("the returning seat's inbox was left deleted, so its mail is dropped")
+		t.Fatal("the returning seat's inbox was left deleted, so nobody takes its mail")
 	}
 }
 
@@ -1857,42 +1857,67 @@ func TestAMailboxTheRegistryMissedIsFoundAndRetired(t *testing.T) {
 	}
 }
 
-// A LETTER SENT TO A SEAT AFTER ITS MAILBOX WAS RETIRED GOES TOO: nobody makes a
-// reader for it, so it would stay for the life of the deployment. It is found,
-// kept through a grace period of its own and then deleted.
+// A LETTER TO A SEAT THAT GETS NO READER GOES TOO: one sent after the seat's mailbox
+// was retired, or to a seat whose mailbox no node ever made, as by a node still on an
+// older revision. Nobody makes a reader for it, so it would stay for the life of the
+// deployment. It is found, kept through a grace period of its own and then deleted,
+// from the priority lane too.
 //
-// Mutation: ask the broker for its subscriptions alone, and the letter stays.
-func TestALetterToARetiredSeatIsFoundAndDeleted(t *testing.T) {
-	h := newMailboxHarness(t, nil)
-	h.removed()
-	if n := h.mustTick(base.Add(grace + time.Minute)); n != 1 {
-		t.Fatalf("premise: the sweep retired %d mailboxes, want 1", n)
-	}
-	waits := func() bool {
-		t.Helper()
-		mail, err := h.queue.ListMail(t.Context(), inbox("swe"))
-		if err != nil {
-			t.Fatalf("ListMail: %v", err)
-		}
-		return len(mail) > 0
-	}
-	h.send("swe", "late")
-	if !waits() {
-		t.Fatal("premise: the letter was not kept")
-	}
+// Mutation: ask the broker for its subscriptions alone, and the letters stay.
+func TestALetterToASeatWithoutAReaderIsFoundAndDeleted(t *testing.T) {
+	for _, seat := range []struct {
+		name, handle string
+		first        func(h *mailboxHarness)
+	}{
+		{"its mailbox was retired", "swe", func(h *mailboxHarness) {
+			h.removed()
+			if n := h.mustTick(base.Add(grace + time.Minute)); n != 1 {
+				h.t.Fatalf("premise: the sweep retired %d mailboxes, want 1", n)
+			}
+		}},
+		{"it never had a mailbox", "ghost", func(h *mailboxHarness) {
+			h.seat("ceo")
+			h.roster.set("ceo")
+		}},
+	} {
+		for _, box := range []string{"inbox", "lane"} {
+			t.Run(seat.name+", a letter in the "+box, func(t *testing.T) {
+				h := newMailboxHarness(t, nil)
+				seat.first(h)
+				waits := func() bool {
+					t.Helper()
+					mail, err := h.queue.ListMail(t.Context(), inbox(seat.handle))
+					if err != nil {
+						t.Fatalf("ListMail: %v", err)
+					}
+					return len(mail) > 0
+				}
+				late := events.New(letter{Body: "late"}, events.TraceContext{})
+				if box == "lane" {
+					queue.Prioritize(late)
+				}
+				if err := h.queue.Publish(t.Context(), inbox(seat.handle), late); err != nil {
+					t.Fatalf("publish: %v", err)
+				}
+				if !waits() {
+					t.Fatal("premise: the letter was not kept")
+				}
 
-	found := base.Add(2 * grace)
-	if n := h.mustTick(found); n != 0 || !waits() {
-		t.Fatalf("the tick that found the letter retired %d mailboxes (letter kept: %t), want it kept through the grace", n, waits())
-	}
-	if rec, registered := h.record("swe"); !registered || !rec.AbsentSince.Equal(stamped(found)) {
-		t.Fatalf("the letter's seat is registered as %+v (found %t), want it absent since %s", rec, registered, found)
-	}
-	if n := h.mustTick(found.Add(grace + time.Minute)); n != 1 || waits() {
-		t.Fatalf("the sweep after the grace retired %d mailboxes (letter kept: %t), want the letter gone", n, waits())
-	}
-	if got := h.held("ceo"); got != 1 {
-		t.Fatalf("the seat in the company lost mail: ceo holds %d letters, want 1", got)
+				found := base.Add(2 * grace)
+				if n := h.mustTick(found); n != 0 || !waits() {
+					t.Fatalf("the tick that found the letter retired %d mailboxes (letter kept: %t), want it kept through the grace", n, waits())
+				}
+				if rec, registered := h.record(seat.handle); !registered || !rec.AbsentSince.Equal(stamped(found)) {
+					t.Fatalf("the letter's seat is registered as %+v (found %t), want it absent since %s", rec, registered, found)
+				}
+				if n := h.mustTick(found.Add(grace + time.Minute)); n != 1 || waits() {
+					t.Fatalf("the sweep after the grace retired %d mailboxes (letter kept: %t), want the letter gone", n, waits())
+				}
+				if got := h.held("ceo"); got != 1 {
+					t.Fatalf("the seat in the company lost mail: ceo holds %d letters, want 1", got)
+				}
+			})
+		}
 	}
 }
 
