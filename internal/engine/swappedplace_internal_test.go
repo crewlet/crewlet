@@ -312,7 +312,18 @@ const (
 // one look at [statelog.Stance.Unread], and its case names the log's beginning for the rows; go by
 // the verdict held alone, and that copy serves.
 func TestADamagedRowTakesOneLogAlone(t *testing.T) {
-	e, back, _ := bootRejoinNode(t)
+	node := openRejoinNode(t)
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(t.Context(), Options{Bootstrap: &node.boot, Company: node.company, Backends: node.back, Metrics: rec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Stop(context.Background()) })
+	presentAsDataNode(t, e, e.id)
+	back := node.back
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	n := &swapRig{e: e, back: back, s: e.core.Load().log, older: filepath.Join(t.TempDir(), "crewlet-replicated.db")}
 	quietHeartbeat(n.s)
@@ -394,12 +405,12 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	gauges := []string{metrics.StatelogAppliedThrough, metrics.StatelogDeferredCount}
 	for _, on := range []*runningLog{pages, identity} {
 		for _, name := range gauges {
-			n.s.metrics.Unset(name, metrics.Attrs{"domain": on.domain.Name()})
+			rec.Unset(name, metrics.Attrs{"domain": on.domain.Name()})
 		}
 	}
 	n.s.publishPositions(t.Context())
 	gauged := map[string]int{}
-	for _, g := range n.s.metrics.Read() {
+	for _, g := range rec.Read() {
 		if slices.Contains(gauges, g.Name) {
 			gauged[g.Attrs["domain"]]++
 		}
