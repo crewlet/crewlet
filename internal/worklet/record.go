@@ -297,7 +297,7 @@ type DeadWait struct {
 	Head string `json:"head"`
 	// Author is who opened it: a seat's handle where a seat's app did, else
 	// the host's login.
-	Author string    `json:"author,omitempty"`
+	Author string    `json:"author,omitempty" untrusted:"name"`
 	Draft  bool      `json:"draft,omitempty"`
 	At     time.Time `json:"at"`
 }
