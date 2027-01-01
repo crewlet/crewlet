@@ -147,7 +147,7 @@ func (q *Queue) DomainConsumer(ctx context.Context, stream, nodeID string,
 	handle.opening = watch
 	err = handle.open(watched, after)
 	handle.opening = nil
-	unled := jsprovision.Leaderless(err) || watch.over() && unsaid(err)
+	unled := jsprovision.Leaderless(err) || watch.over() && unsaid(watched, err)
 	if err != nil && (!unled || ctx.Err() != nil) {
 		return nil, fmt.Errorf("jetstream: open the domain consumer %s on %s: %w",
 			handle.name, stream, handle.refusal(err))
@@ -216,7 +216,7 @@ func (c *DomainConsumer) open(ctx context.Context, after uint64) error {
 			q.noteConsumerProposal()
 			var e error
 			cons, e = q.js.CreateConsumer(ctx, stream, config)
-			return watch.heard(e)
+			return watch.heard(ctx, e)
 		}, func() {
 			q.log.Info("jetstream_consumer_awaiting_peers", "stream", stream,
 				"consumer", name,
@@ -333,7 +333,7 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 		defer cancel()
 		// As [Queue.deleteConsumer] asks, with each answer heard rather than the last alone.
 		err := c.q.provisioning().Write(ctx, func(ctx context.Context) error {
-			return watch.heard(c.q.js.DeleteConsumer(ctx, c.stream, c.name))
+			return watch.heard(ctx, c.q.js.DeleteConsumer(ctx, c.stream, c.name))
 		}, nil)
 		if errors.Is(err, jetstream.ErrConsumerNotFound) {
 			return nil
@@ -363,7 +363,7 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 			c.q.noteConsumerProposal()
 			var e error
 			cons, e = c.q.js.CreateConsumer(ctx, c.stream, config)
-			if e = watch.heard(e); e != nil {
+			if e = watch.heard(ctx, e); e != nil {
 				return e
 			}
 			// Within the create's budget, not the one request's term it was asked in.
@@ -1023,7 +1023,7 @@ func (c *DomainConsumer) lookup(ctx context.Context) (jetstream.Consumer, error)
 	watch := c.opening // before the asking: a request given up on can end after the open has
 	return askRead(ctx, c.q, func(ctx context.Context) (jetstream.Consumer, error) {
 		cons, err := c.q.js.Consumer(ctx, c.stream, c.name)
-		return cons, watch.heard(err)
+		return cons, watch.heard(ctx, err)
 	})
 }
 

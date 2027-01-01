@@ -93,7 +93,7 @@ func watchNoLeader(ctx context.Context) (context.Context, *noLeaderWatch) {
 }
 
 // heard is told how each request of the open ended, and hands that on. Nil watches nothing.
-func (w *noLeaderWatch) heard(err error) error {
+func (w *noLeaderWatch) heard(ctx context.Context, err error) error {
 	if w == nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (w *noLeaderWatch) heard(err error) error {
 		if w.timer == nil {
 			w.timer = time.AfterFunc(resumeBound, w.end)
 		}
-	case !unsaid(err) && w.timer != nil && w.timer.Stop():
+	case !unsaid(ctx, err) && w.timer != nil && w.timer.Stop():
 		w.timer = nil
 	}
 	return err
@@ -137,7 +137,7 @@ func (w *noLeaderWatch) close() {
 	w.stop()
 }
 
-// unsaid is whether err is a request's that nobody answered, one called off among them.
-func unsaid(err error) bool {
-	return errors.Is(err, context.Canceled) || jsprovision.Unanswered(context.Background(), err)
+// unsaid is whether err is a request's that nobody answered, one called off or out of its caller's time among them.
+func unsaid(ctx context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || jsprovision.Unanswered(ctx, err)
 }
