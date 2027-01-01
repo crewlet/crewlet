@@ -254,7 +254,7 @@ func TestAFleetsWorkGoesToTheMembersThatTheNodeCanRun(t *testing.T) {
 		t.Errorf("without containers a review walks %v, want the whole fleet", got)
 	}
 	job := fleet.Job{Fleet: "apart", Subject: "dev", Job: "execute"}
-	if said, want := c.elsewhere(job, "boxed"), "No container starts on node-a"; said != want {
+	if said, want := c.elsewhere(job, "boxed"), "No run starts in a container on node-a"; said != want {
 		t.Errorf("what keeps boxed away is said as %q, want %q", said, want)
 	}
 	if said := c.elsewhere(job, "claude"); said != "" {

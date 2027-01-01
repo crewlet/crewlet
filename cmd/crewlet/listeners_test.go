@@ -504,6 +504,29 @@ func TestASeatsNodeWithNoAPIPortBindsNothing(t *testing.T) {
 	}
 }
 
+// A NODE ASKS FOR THE FLEET'S OWN ADDRESS ONCE ITS API SERVES, and not before,
+// since the address may lead to itself: until one of the fleet's has answered
+// there no box is sent there.
+//
+// Mutation: leave the engine untold that the API serves (serveAPI), and it never
+// asks.
+func TestServingTheAPIHasTheNodeAskForTheFleetsAddress(t *testing.T) {
+	t.Parallel()
+	boot := bootstrapFor(t, reservePort(t))
+	boot.API.ExternalURL = "https://crewlet.invalid" // A name that nobody ever has (RFC 6761).
+	e := testEngineWith(t, engine.Options{Bootstrap: boot})
+	asked := func() bool { return !errors.Is(e.Bridge().Unanswered(), mcpbridge.ErrNotAsked) }
+	if asked() {
+		t.Fatal("the node asked for an address that may be its own before its API served")
+	}
+	surface, err := serveNode(t, boot, e)
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	t.Cleanup(func() { surface.stop(context.WithoutCancel(t.Context()), logging.Get("test")) })
+	eventually(t, "the node to ask for the fleet's own address", func() bool { return true }, asked)
+}
+
 // EVERY LISTENER ANSWERS THE REQUEST ID ITS LINES CARRY, whatever handler it
 // serves: the one path every listener opens through binds it. Mutation: drop
 // httpjson.RequestIDs from listenAPI, and neither half holds.

@@ -376,7 +376,7 @@ func TestANodeWhoseGitBaseIsLoopbackClaimsNoCheckForAPod(t *testing.T) {
 	key := k.queue(oidOf("1"), kdef("unit", time.Minute))
 	reads := &queueReads{Estate: estate{k.d}}
 	o := k.options("git-a", 1, &order{nodes: []string{"git-a"}})
-	o.Estate, o.GitBase = reads, "http://127.0.0.1:8080/box/git"
+	o.Estate, o.Bases = reads, basesOf("http://127.0.0.1:8080/box/git", "http://127.0.0.1:8080/box/gitlet")
 	o.Timing.Backstop = time.Hour
 	logged := logging(&o)
 	var w walks
