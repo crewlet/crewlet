@@ -1,0 +1,202 @@
+package sandbox
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
+)
+
+// askedMeet is a meet's record a case has silent or answer, counting what it is asked.
+type askedMeet struct {
+	id     uuid.UUID
+	silent bool
+	asked  int
+	// meanwhile runs as it is asked.
+	meanwhile func()
+}
+
+func (m *askedMeet) ask(context.Context) error {
+	m.asked++
+	if m.meanwhile != nil {
+		m.meanwhile()
+	}
+	if m.silent {
+		return coord.ErrUnavailable
+	}
+	return nil
+}
+
+// waitsFor has one message of each of meets to swe wait.
+func waitsFor(t *testing.T, rig *coordRig, holds *holdSpy, meets ...*askedMeet) {
+	t.Helper()
+	for _, m := range meets {
+		if !rig.coordinator.AwaitMeet(t.Context(), "swe", m.id, m.ask, coord.ErrUnavailable) {
+			t.Fatal("the meet's message was not taken to wait")
+		}
+		holds.setAside("swe", UnreadMeetKey(m.id), 1)
+	}
+}
+
+// meetSeat is swe with one of its two slots at work and a message of each of n silent meets
+// waiting.
+func meetSeat(t *testing.T, n int) (*coordRig, *holdSpy, []*askedMeet) {
+	t.Helper()
+	rig := newCoordRigWith(t, func(o *CoordinatorOptions) { o.SeatCap = func(string) int { return 2 } })
+	holds := rig.withHold()
+	rig.launching("t1")
+	rig.coordinator.countRun("swe", StatusLaunching)
+	meets := make([]*askedMeet, n)
+	for i := range meets {
+		meets[i] = &askedMeet{id: uuid.New(), silent: true}
+	}
+	waitsFor(t, rig, holds, meets...)
+	return rig, holds, meets
+}
+
+// A LOOK ASKS ONE SILENT RECORD AND NO MORE, each look another, whatever the seat has waiting,
+// and its inbox flows: a store that says nothing is not asked once a meet, and one silent meet
+// hides none that answers.
+//
+// Mutations, each red: ask past a silence; begin each look with the same meet; arm a look a
+// meet; hold the inbox.
+func TestASilentStoreIsAskedForOneMeetALook(t *testing.T) {
+	t.Parallel()
+	rig, holds, meets := meetSeat(t, 3)
+	if holds.holding("swe") {
+		t.Fatal("a silent meet holds the seat's inbox")
+	}
+	for look := 1; look <= 6; look++ {
+		if got := rig.fireRetries(); got != 1 {
+			t.Fatalf("look %d is %d alarms, want one", look, got)
+		}
+		asked := 0
+		for _, m := range meets {
+			asked += m.asked
+		}
+		if asked != look {
+			t.Fatalf("%d looks asked %d records", look, asked)
+		}
+	}
+	for i, m := range meets {
+		if m.asked != 2 {
+			t.Errorf("meet %d was asked for %d times in six looks at three, want twice", i, m.asked)
+		}
+	}
+
+	meets[1].silent = false
+	meets[2].silent = false
+	rig.fireRetries() // Begins with the first, silent.
+	rig.fireRetries()
+	want := []string{"swe/" + UnreadMeetKey(meets[1].id), "swe/" + UnreadMeetKey(meets[2].id)}
+	if got := holds.readmitted(); !slices.Equal(got, want) {
+		t.Errorf("%v was handed back, want the two that answered, %v", got, want)
+	}
+	if !rig.coordinator.AwaitsMeet("swe", meets[0].id) || rig.coordinator.AwaitsMeet("swe", meets[1].id) {
+		t.Error("the silent meet's messages wait no longer, or the others' still do")
+	}
+	if got := rig.retries.delays(); len(got) != 1 {
+		t.Errorf("looks armed for the silent one: %v, want one", got)
+	}
+}
+
+// THE WAIT FOR A MEET AND THE WAIT FOR THE SEAT'S RUNS ARE APART: neither's answer, nor a
+// delivery decided on it, ends or puts off the other, and the seat's release ends both.
+//
+// Mutations, each red: one wait a seat; drop the runs' wait alone at the release.
+func TestAMeetsWaitAndTheRunsWaitAreApart(t *testing.T) {
+	t.Parallel()
+	rig, holds, meets := meetSeat(t, 1)
+	ctx, c := t.Context(), rig.coordinator
+	store := &seatUnlisted{PendingStore: rig.pending, silent: true}
+	c.pending = store
+	for range 4 {
+		rig.fireRetries()
+	}
+	rig.retries.delays()
+	c.AwaitRuns(ctx, "swe", coord.ErrUnavailable)
+	if got := rig.retries.delays(); len(got) != 2 || !slices.ContainsFunc(got, func(d time.Duration) bool {
+		return about([]time.Duration{d}, 1)
+	}) {
+		t.Errorf("the looks armed are %v, want the meet's, and the runs' in a second", got)
+	}
+	meets[0].silent = false
+	rig.fireRetries()
+	c.MeetRead(ctx, "swe", meets[0].id)
+	if !c.AwaitsRuns(ctx, "swe") || !holds.holding("swe") || c.AwaitsMeet("swe", meets[0].id) {
+		t.Errorf("once the meet answered the runs' wait is on %v, the inbox held %v, the meet's on %v; want only it over",
+			c.AwaitsRuns(ctx, "swe"), holds.holding("swe"), c.AwaitsMeet("swe", meets[0].id))
+	}
+	meets[0].silent = true
+	waitsFor(t, rig, holds, meets[0])
+	c.ReleaseSeat("swe")
+	if c.AwaitsMeet("swe", meets[0].id) || len(c.unread) != 0 {
+		t.Errorf("%d waits outlive the seat's release", len(c.unread))
+	}
+	asked := meets[0].asked
+	rig.fireRetries()
+	if meets[0].asked != asked {
+		t.Error("a released seat's meet was asked for")
+	}
+}
+
+// A MESSAGE THAT BEGINS TO WAIT WHILE A LOOK IS OUT HAS A LOOK OF ITS OWN TO COME, and one look
+// alone is ever out: the other's answer would else leave it waiting for good.
+//
+// Mutations, each red: leave its look to the one that is out, which never arms it; arm it beside.
+func TestAMessageThatWaitsDuringALookIsAskedForNext(t *testing.T) {
+	t.Parallel()
+	rig, holds, meets := meetSeat(t, 1)
+	later := &askedMeet{id: uuid.New(), silent: true}
+	meets[0].silent = false
+	meets[0].meanwhile = func() {
+		meets[0].meanwhile = nil
+		waitsFor(t, rig, holds, later)
+		if got := rig.retries.delays(); len(got) != 0 {
+			t.Errorf("looks armed beside the one that is out: %v", got)
+		}
+	}
+	rig.fireRetries()
+	if got := holds.readmitted(); len(got) != 1 {
+		t.Fatalf("%v was handed back, want the one that answered", got)
+	}
+	later.silent = false
+	if n := rig.fireRetries(); n != 1 || later.asked != 1 {
+		t.Fatalf("%d looks followed, asking %d times; want one, for the later message's meet", n, later.asked)
+	}
+	if got := holds.readmitted(); !slices.Equal(got, []string{"swe/" + UnreadMeetKey(later.id)}) {
+		t.Errorf("%v was handed back, want the later message", got)
+	}
+}
+
+// A HAND-BACK THE QUEUE REFUSED IS TRIED AGAIN AT THE NEXT LOOK, and the wait's log and tries
+// go on until a message of the meet was decided.
+//
+// Mutation: count a refused hand-back as done, and the message waits for good.
+func TestAMeetsMessageTheQueueKeptIsHandedBackNext(t *testing.T) {
+	t.Parallel()
+	rig, holds, meets := meetSeat(t, 1)
+	refusing := &failingReadmit{holdSpy: holds, fails: true}
+	rig.coordinator.hold = refusing
+	meets[0].silent = false
+	rig.fireRetries()
+	if !rig.coordinator.AwaitsMeet("swe", meets[0].id) {
+		t.Fatal("the message the queue kept waits for nothing")
+	}
+	if got := rig.retries.delays(); !about(got, 2) {
+		t.Errorf("the next look is %v, want it after two seconds", got)
+	}
+	refusing.fails = false
+	rig.fireRetries()
+	if got := holds.readmitted(); len(got) != 1 {
+		t.Errorf("%v was handed back, want the message", got)
+	}
+	rig.coordinator.MeetRead(t.Context(), "swe", meets[0].id)
+	if len(rig.coordinator.unread) != 0 {
+		t.Error("a wait outlives its last message's decision")
+	}
+}
