@@ -1050,8 +1050,8 @@ before its harness starts
 - **to push, where the seat may**, else to read. The run's credential pushes
   only what the run was given and its seat may push, and ends with the run.
 
-The box reaches Gitlet nodes at `/box/git/`, through the address every node
-that runs seats is given in `CREWLET_BOX_GIT_URL`
+The box reaches Gitlet nodes at `/box/git/` of the fleet's own address, or of the
+one that a node is given in `CREWLET_BOX_GIT_URL`
 ([Deployment](deployment.md#exposing-webhooks-without-the-admin-api)); every
 request is admitted by its run's record, never by its token alone
 ([Coding boxes](../concepts/gitlet.md#coding-boxes)). Its commits carry the
