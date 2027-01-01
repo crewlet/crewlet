@@ -34,8 +34,8 @@ import (
 // `crewlet iam`: the company's identity directory from a terminal.
 //
 // It goes through a running node, never at the database: the directory is a
-// state-log domain whose records the embedded broker, with no listener,
-// arbitrates, so a second process cannot publish one. This speaks to `/iam` as
+// state-log domain whose records the embedded broker, which only the engine is a
+// client of, arbitrates, so a second process cannot publish one. This speaks to `/iam` as
 // `crewlet secrets` speaks to `/secrets`.
 //
 // Every write answers three ways: `applied` (this node has it; the next read

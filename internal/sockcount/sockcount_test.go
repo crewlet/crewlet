@@ -170,6 +170,40 @@ func TestTheBytesTheFarEndAcknowledgedAreReadOnThisPlatform(t *testing.T) {
 	})
 }
 
+// over is a layer on another connection, as TLS is.
+type over struct{ net.Conn }
+
+func (c over) NetConn() net.Conn { return c.Conn }
+
+// told is one whose far end says what it has taken.
+type told struct {
+	over
+	taken uint64
+}
+
+func (c told) Taken() uint64 { return c.taken }
+
+// WHAT THE FAR END SAYS THAT IT HAS TAKEN IS THE COUNT, whatever lies over that layer or under it: the socket's is
+// what the next hop holds, which may be a proxy.
+//
+// Mutants: the socket asked first; the outermost layer asked alone.
+func TestWhatTheFarEndSaysItHasTakenIsTheCount(t *testing.T) {
+	t.Parallel()
+	sender, peer := pair(t)
+	if _, err := sender.Write([]byte("written")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(peer, make([]byte, len("written"))); err != nil {
+		t.Fatal(err)
+	}
+	says := told{over{sender}, 3}
+	for name, c := range map[string]net.Conn{"the layer that is told": says, "one over it": over{says}} {
+		if n, err := sockcount.Acked(c, uint64(len("written"))); err != nil || n != 3 {
+			t.Errorf("%s: %d, %v; want the 3 that the far end says", name, n, err)
+		}
+	}
+}
+
 // A CONNECTION WITH NO SOCKET UNDER IT IS UNCOUNTABLE, never read as zero: a
 // reader that took zero for a count would read an in-memory pipe as a link
 // that carries nothing.

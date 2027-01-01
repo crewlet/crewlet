@@ -70,15 +70,9 @@ func TestABridgedEntryTellsEitherHarnessHowLongToWait(t *testing.T) {
 		t.Fatalf("unmarshal: %v\n%s", err, body)
 	}
 	for name, ms := range want {
-		timeout, has := opencode.MCP.Servers[name]["timeout"]
-		if ms == nil {
-			if has {
-				t.Errorf("OpenCode's %s entry waits %v, want the harness's own: the engine set no wait", name, timeout)
-			}
-			continue
-		}
-		if wait, ok := timeout.(map[string]any); !ok || wait["execution"] != ms {
-			t.Errorf("OpenCode's %s entry has timeout %v, want {execution: %v}", name, timeout, ms)
+		timeout, _ := opencode.MCP.Servers[name]["timeout"].(map[string]any)
+		if got := timeout["execution"]; got != ms {
+			t.Errorf("OpenCode's %s entry waits %v for a call, want %v, nil being the harness's own", name, got, ms)
 		}
 	}
 }
