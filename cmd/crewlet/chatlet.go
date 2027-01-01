@@ -22,8 +22,8 @@ import (
 // `crewlet chatlet`: the company's own chat, from a shell.
 //
 // Every verb talks to a running node: the rooms and messages are the state
-// log's, whose broker is inside the engine's process with no listener on the
-// default topology, so a command opening the store would find it locked or
+// log's, whose broker on the default topology is inside the engine's process
+// and has no other client, so a command opening the store would find it locked or
 // write rows the log never carried, the direction estates may not flow in.
 //
 // No verb names an author: WHO SPEAKS IS THE CREDENTIAL'S. The node resolves
