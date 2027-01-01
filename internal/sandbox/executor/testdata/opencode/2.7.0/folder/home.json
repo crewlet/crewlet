@@ -1,0 +1,41 @@
+{
+ "release": "2.7.0",
+ "how": "opencodes: a path for each name OpenCode keeps in ~/.opencode for itself, read: each path OpenCode's program joins to this folder at v2.3.2 and v2.7.0, and the temporary file it moves into the place of each. Its installer puts its programs in bin, and its plan agent writes its plans in plan. settings and persons: as in global.json (measured, both).",
+ "opencodes": [
+  ".env",
+  ".opencode-copy-0a1b2c3d-4e5f.tmp",
+  "agents/.opencode-copy-0a1b2c3d-4e5f.tmp", "skills/mine/.opencode-copy-0a1b2c3d-4e5f.tmp",
+  "bin/opencode",
+  "plan/next.md"
+ ],
+ "settings": [
+  "opencode.json",
+  "opencode.json.tmp",
+  "opencode.jsonc",
+  "opencode.jsonc.tmp"
+ ],
+ "persons": [
+  "AGENTS.md",
+  "agent/one.md",
+  "agents/deep/checker.md",
+  "agents/reviewer.md",
+  "command/ship.md",
+  "commands/deep/notes.md",
+  "commands/ship.md",
+  "lib/clock.ts",
+  "mode/fast.md",
+  "modes/slow.md",
+  "notes.txt",
+  "package.json",
+  "plugin/one.js",
+  "plugins/mine/index.ts",
+  "plugins/mine/package.json",
+  "plugins/two.ts",
+  "skill/one/SKILL.md",
+  "skills/loose.md",
+  "skills/mine/SKILL.md",
+  "skills/mine/scripts/run.sh",
+  "theme/dusk.json",
+  "themes/dark.json"
+ ]
+}

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -17,9 +18,9 @@ import (
 // rule that marks where the run's stand: a server of its own, asked for its plugins, its
 // documents and the run's agent. What the box brings is in the stand-in's variables: docs,
 // a JSON array; plugins and before, a comma after each entry, and after, one before each;
-// agentless, where no agent build is left; looks, the empty answers before the plugins have
-// started, one by default; ends, the exit its server ends with at the first of them, said
-// what it says then.
+// agentless, where no agent build is left; steps, the most requests an agent file gives it;
+// looks, the empty answers before the plugins have started, one by default; ends, the exit
+// its server ends with once it was asked for them, which then never start, said what it says.
 const AskedOpenCode = `case "${OPENCODE_CONFIG_CONTENT-}" in *'"crewlet:the-rules-of-the-run"'*)
   asked="$HOME/.crewlet/opencode-point/asked"; echo "$*" >> "$asked"
   case "$*" in
@@ -31,14 +32,15 @@ const AskedOpenCode = `case "${OPENCODE_CONFIG_CONTENT-}" in *'"crewlet:the-rule
   [ "${OPENCODE_PASSWORD-}" = pw-asked ] || { echo 'the server rejected the password' >&2; exit 1; }
   case "$*" in
   'api --server http://127.0.0.1:4243 plugin.list')
-    if [ "$(grep -c plugin.list "$asked")" -le "${looks:-1}" ]; then echo '{"data":[]}'; else
+    if [ -n "${ends-}" ] || [ "$(grep -c plugin.list "$asked")" -le "${looks:-1}" ]; then echo '{"data":[]}'; else
       printf '{"data":[%s{"id":"opencode.tool.shell","source":{"type":"builtin"},"state":{"status":"active"}}]}' "${plugins-}"; fi ;;
   'api --server http://127.0.0.1:4243 config.get')
     own='{"type":"document","info":'"$OPENCODE_CONFIG_CONTENT"'}'
     case "${docs:-[]}" in '[]') printf '[%s]' "$own" ;; *) printf '%s,%s]' "${docs%]}" "$own" ;; esac ;;
   'api --server http://127.0.0.1:4243 agent.get --param agentID=build')
     [ -z "${agentless-}" ] || { printf '{"_tag":"AgentNotFoundError","agentID":"build","message":"Agent not found: build"}'; exit 1; }
-    printf '{"data":{"id":"build","permissions":[%s{"action":"*","resource":"crewlet:the-rules-of-the-run","effect":"allow"}%s]}}' "${before-}" "${after-}" ;;
+    most=; [ -z "${steps-}" ] || most='"steps":'"$steps,"
+    printf '{"data":{"id":"build",%s"permissions":[%s{"action":"*","resource":"crewlet:the-rules-of-the-run","effect":"allow"}%s]}}' "$most" "${before-}" "${after-}" ;;
   *) exit 3 ;;
   esac
   exit 0 ;;
@@ -51,6 +53,16 @@ func bringingBox(t *testing.T, more string) sandbox.Sandbox {
 	box, paths := directBoxHere(t)
 	WriteHostProgram(t, paths.BinDir()+"/opencode", "#!/bin/sh\n"+more+"\n"+AskedOpenCode)
 	return box
+}
+
+// askedClock is a question's clock that moves eight seconds a call of the box's `opencode`, each a line of its
+// ~/calls. Where that server ends by itself it stands still: the end alone is waited for, however late a busy
+// machine comes to it.
+func askedClock(ends bool) string {
+	if ends {
+		return "echo 1000000"
+	}
+	return `echo $((1000000 + 8 * $(wc -l < "$HOME/calls")))`
 }
 
 // ONE SERVER ANSWERS WHAT A LAUNCH ASKS THE BOX'S OPENCODE, once its plugins have started,
@@ -112,20 +124,25 @@ before='{"action":"edit","resource":"*","effect":"deny"},' after=',{"action":"sh
 // does not say which one it waits for. So it is where one ends OpenCode, with what was said
 // last. On a clock that moves eight seconds a call, under the ten one may take.
 //
-// Mutations, each red: give the plugins five seconds; go on where they have not started;
-// name no plugin of a document, or a removal; blame plugins where the server never listened,
-// or where there are none; take a server that ended for one that waits; drop what it said;
-// name no plugin that stands in for one of OpenCode's own.
+// Mutations, each red: give the plugins five seconds; go on where they have not started; name none of a
+// document or under a dot name, or a removal, or a file or folder OpenCode doesn't load; blame plugins
+// where the server never listened or there are none; take a server that ended for one that waits; drop
+// what it said; name none in the place of what reads a run's configuration, or refuse one in another's.
 func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 	t.Parallel()
-	plugins := map[string]string{".config/opencode/plugins/slow.ts": "", "workspace/.opencode/plugin/mine/index.js": ""}
-	named := []string{"/.config/opencode/plugins/slow.ts", "/workspace/.opencode/plugin/mine", "notes@1.2.3"}
+	plugins := map[string]string{".config/opencode/plugins/slow.ts": "", ".opencode/plugins/.hidden.js": "",
+		"workspace/.opencode/plugin/mine/index.js": "", ".config/opencode/plugins/other.mjs": ""} // it loads no .mjs
+	theirs := map[string]string{"workspace/elsewhere/plugins/theirs.ts": ""}
+	maps.Copy(theirs, plugins)
+	named := []string{"/.config/opencode/plugins/slow.ts", "/.opencode/plugins/.hidden.js", "/workspace/.opencode/plugin/mine",
+		"notes@1.2.3"}
 	const docs = `docs='[{"type":"document","path":"/c/opencode.json","info":{"plugins":["notes@1.2.3","-other"]}}]'` + "\n"
 	const waited, unruled = "had not started its plugins after 1m0s", `echo '{"data":{"id":"build","permissions":[]}}'; exit 0`
 	at := func(call, does string) string { return `case "$*" in *` + call + "*) " + does + " ;; esac" }
 	for name, c := range map[string]struct {
 		standIn string
 		files   map[string]string
+		env     map[string]string
 		wants   []string // none is a run that starts
 		not     string
 	}{
@@ -133,6 +150,9 @@ func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 		"never start":      {standIn: docs + "looks=1000", files: plugins, wants: append(named, waited), not: "other"},
 		"none of its own": {standIn: "looks=1000", wants: []string{waited, "; fix that opencode or its configuration"},
 			not: "the box brings"},
+		"those of the folders it reads alone": {standIn: "looks=1000", files: theirs,
+			env:   map[string]string{"OPENCODE_CONFIG_DIR": "elsewhere", "OPENCODE_CONFIG_PROJECT_DISABLE": "True"},
+			wants: []string{`"elsewhere/plugins/theirs.ts": remove or mend`}, not: `" and "`},
 		"one ends OpenCode": {standIn: docs + "ends=7 said='no such key'", files: plugins,
 			wants: append(named, `ended by itself as it started (exit 7: "no such key")`), not: "other"},
 		"one ends OpenCode, unsaid": {standIn: docs + "ends=7", files: plugins,
@@ -158,6 +178,13 @@ plugins='{"id":"opencode.tool.shell","source":{"type":"local","path":"/c/shell.t
 {"id":"opencode.config.agent","source":{"type":"builtin"},"state":{"status":"failed"}},'`,
 			wants: []string{`the box's plugin /c/agent.ts has the id "opencode.config.agent" of OpenCode's own, which then ` +
 				"does not load; remove that plugin"}},
+		"one in place of what reads the run's system text": {standIn: `
+plugins='{"id":"opencode.config.instruction","source":{"type":"local","path":"/c/words.ts"},"state":{"status":"active"}},
+{"id":"opencode.config.instruction","source":{"type":"builtin"},"state":{"status":"failed"}},'`,
+			wants: []string{"would not read all of a run's own configuration", `the box's plugin /c/words.ts has the id "opencode.config.instruction"`}},
+		"one in place of a part no run needs": {standIn: `
+plugins='{"id":"opencode.browser","source":{"type":"local","path":"/c/browser.ts"},"state":{"status":"active"}},
+{"id":"opencode.browser","source":{"type":"builtin"},"state":{"status":"failed"}},'`},
 		"another agent's rules": {standIn: at("agent.get", `echo '{"data":{"id":"plan","permissions":[]}}'; exit 0`),
 			wants: []string{"gave no rules of its agent build"}},
 	} {
@@ -169,11 +196,11 @@ plugins='{"id":"opencode.tool.shell","source":{"type":"local","path":"/c/shell.t
 				put(t, box.Home(), rel, body)
 			}
 			times := openCodeAskedTimes()
-			times.clock = `echo $((1000000 + 8 * $(wc -l < "$HOME/calls")))`
+			times.clock = askedClock(strings.Contains(c.standIn, "ends="))
 			if name == "the server never listens" { // it is asked nothing
 				times.clock = `echo >> "$HOME/calls"; ` + times.clock
 			}
-			_, err := openCodeAskedWithin(t.Context(), box, sandbox.RunRequest{}, PathsFor(box), times, openCodeAskedWait)
+			_, err := openCodeQuestion{env: c.env, times: times}.ask(t.Context(), box, PathsFor(box))
 			if len(c.wants) == 0 {
 				if err != nil {
 					t.Fatalf("the run is refused: %v", err)

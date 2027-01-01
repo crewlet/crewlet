@@ -230,9 +230,11 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 
 // A RUN'S OWN WEB TOOL MARKS ITS TAKE, ON EVERY HARNESS THAT KEEPS MEMORY: a stream holding a call
 // to one flags the take as having read words from outside, one holding none does not, and the
-// stream is the file that harness's own stdout goes to.
+// stream is the file that harness's own stdout goes to. WHERE THE STREAM LEAVES OUT A SUBAGENT'S
+// CALLS, the file that says any session made one flags it too.
 //
-// Mutations, each red: drop a row's WebMarks; read one harness's stream where another's lands.
+// Mutations, each red: drop a row's WebMarks; read one harness's stream where another's lands; ask
+// the stream alone.
 func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	t.Parallel()
 	for _, h := range Registered() {
@@ -251,6 +253,17 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 				if take, err := r.TakeMemory(t.Context(), box, nil, nil, true); err != nil || take.Launch == "" || take.Web != web {
 					t.Errorf("a run whose stream holds %s is flagged web %v (%v), want %v", line, take.Web, err, web)
 				}
+			}
+			if row.WebSeen == nil {
+				return
+			}
+			for file, text := range map[string]string{h.Output(PathsFor(box)).Stdout: "{}\n", row.WebSeen(PathsFor(box)): ""} {
+				if err := box.WriteFile(t.Context(), file, []byte(text)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if take, err := r.TakeMemory(t.Context(), box, nil, nil, true); err != nil || !take.Web {
+				t.Errorf("a run one of whose subagents read the web is flagged web %v (%v)", take.Web, err)
 			}
 		})
 	}
@@ -275,7 +288,7 @@ func webLines(row memoryStore) map[string]bool {
 func TestAWebMarkIsSpelledAsItsHarnessSpellsATool(t *testing.T) {
 	t.Parallel()
 	recorded := map[string]string{AntigravityCLIName: "agy", ClaudeCodeName: "claude", CodexName: "codex", GrokName: "grok",
-		HermesName: "hermes", MuseName: "muse", QwenCodeName: "qwen"}
+		HermesName: "hermes", MuseName: "muse", OpenCodeName: "opencode", QwenCodeName: "qwen"}
 	for _, h := range Registered() {
 		row, on := memoryOf(h.Name())
 		if !on {

@@ -378,14 +378,16 @@ removed (a member cannot see itself dropped). It is refused while the voter's
 node still holds a live presence lease **as a member**, or is away: a running
 member taken out of the group stores and answers nothing until its next start.
 `-force` overrides that for a member wedged in a way that still renews its
-lease. A node that came back as a **leaf** or **client** under the voter's name
+lease, but never takes out one that the others need: of three with one down,
+the one that is down goes first. A node that came back as a **leaf** or **client** under the voter's name
 is removed without `-force`: its broker never rejoins. The dead member is often
 the group's **leader**, and only a leader answers a membership change, so the
-removal asks again every second while the survivors elect another, and returns
+removal asks again while the survivors elect another, and returns
 once the member carrying it no longer counts the dead one. The whole removal is
-bounded by one wait (two minutes and five seconds): nobody answering as leader
-for all of it is a group without quorum, which cannot change its own
-membership, so bring enough members back first; a carrying member that goes
+bounded by one wait (two minutes and eleven seconds). Where nobody answers as
+leader for ten seconds before it is asked for, nothing is removed: ask again,
+and where it stays so the group is without quorum and cannot change its own
+membership, so bring enough members back first. A carrying member that goes
 silent ends it as an outcome nobody knows, so read `list` before asking again.
 A member carries each signed removal once: it takes each request's id once,
 and the removal names the member as it runs now, so a copy replayed later
@@ -398,7 +400,10 @@ no node can be named for.
 
 **Where too few are left for a majority and none comes back**, the company goes on
 [on the last one alone](#from-one-node-to-several), or from its backup, for which [one
-server is enough](backup.md#restoring-a-fleet-onto-one-server).
+server is enough](backup.md#restoring-a-fleet-onto-one-server). It has to be a backup
+from before the loss: none can be taken while no server leads the others, and what was
+written since is only on the servers that are left. Where several are, one goes on and the
+others stay stopped: they would be the same company twice.
 
 ## Node roles
 
@@ -1072,6 +1077,21 @@ you accept, and the check names each thing that is lost:
 while a node that stays has all of the company's data. Else nobody can tell what is lost with it, and it
 takes `-without-copies` once it is down. The check says by which earlier report it is known what
 the node had read, or that nobody knows.
+
+**A stream that no server leads can't be read**, as when too many of the servers with a copy of
+it are down, and then nobody can tell whether the node has the only one. The check names each
+such stream, and a node that is down goes `-without-copies`. Where that is so of the fleet's own
+store, which a removal is kept in, every removal is refused. Take the node's server out of
+the broker first, through a node that is a member, whose refusal names the command:
+
+```sh
+crewlet fleet broker remove -peer 9iReXzcw -confirm 9iReXzcw -force
+```
+
+While none of the broker's servers leads the others, none can be taken out of it, and the refusal
+says so: start those that are down until more than half of them run, and ask again. Where they
+[are gone for good](#a-member-that-is-gone-for-good), the company goes on on the last one
+alone, or from a backup.
 
 A role is given up by its name: another that only this node has later is asked for again.
 Copies and records are given up only for as long as the node is down. Of one that runs none

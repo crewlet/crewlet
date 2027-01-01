@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -57,8 +58,12 @@ type fakeMember struct {
 	mu      sync.Mutex
 	group   jetstream.MetaGroup
 	groupOK error
+	// leads is what the group's leader answers now, and nil has it be [ledBy] of group. Once a node has it, [fakeMember.ledAs] sets it.
+	leads   func() (jetstream.MetaGroup, error)
 	removed []string
 	refuse  error
+	// asksAgain has a removal asked for a second time, as where nobody answered the first ask.
+	asksAgain bool
 	// client is the loopback client listener this member names, "" for none.
 	client string
 	// stores is what it says that each member stores, and storesOK why it can't.
@@ -74,9 +79,52 @@ func (f *fakeMember) MetaGroup() (jetstream.MetaGroup, error) {
 	return f.group, f.groupOK
 }
 
+func (f *fakeMember) Heard(context.Context) (jetstream.MetaGroup, error) {
+	f.mu.Lock()
+	leads := f.leads
+	f.mu.Unlock()
+	if leads != nil {
+		return leads()
+	}
+	group, err := f.MetaGroup()
+	return ledBy(group), err
+}
+
+// ledAs has the group's leader answer as leads from here on: an ask that was given up may be answered still.
+func (f *fakeMember) ledAs(leads func() (jetstream.MetaGroup, error)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.leads = leads
+}
+
+// ledBy is group as the server that leads it answers: the first that runs, which hears each other that does about once a second. Of one
+// called silent it has heard nothing for a minute, and the broker doesn't count it as offline yet.
+func ledBy(group jetstream.MetaGroup, silent ...string) jetstream.MetaGroup {
+	group.Leader, group.Peers = "", slices.Clone(group.Peers)
+	for i := range group.Peers {
+		p := &group.Peers[i]
+		p.Self, p.Leader = false, false
+		switch {
+		case slices.Contains(silent, p.Name):
+			p.Active = new(time.Minute)
+		case p.Offline:
+		case group.Leader == "":
+			group.Leader, p.Self, p.Leader, p.Active = p.Name, true, true, nil
+		case p.Active == nil:
+			p.Active = new(300 * time.Millisecond)
+		}
+	}
+	return group
+}
+
 func (f *fakeMember) Stores(context.Context) ([]shortcopy.Member, error) { return f.stores, f.storesOK }
 
-func (f *fakeMember) RemovePeer(_ context.Context, peer string) error {
+func (f *fakeMember) RemovePeer(ctx context.Context, peer string, again func(context.Context) error) error {
+	if f.asksAgain {
+		if err := again(ctx); err != nil {
+			return fmt.Errorf("%w: %w", jetstream.ErrRemovalUnconfirmed, err)
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.refuse != nil {
@@ -116,12 +164,14 @@ func (w *wedgedMember) MetaGroup() (jetstream.MetaGroup, error) {
 	return jetstream.MetaGroup{}, jetstream.ErrNoMetaGroup
 }
 
+func (w *wedgedMember) Heard(context.Context) (jetstream.MetaGroup, error) { return w.MetaGroup() }
+
 func (w *wedgedMember) Stores(context.Context) ([]shortcopy.Member, error) {
 	<-w.release
 	return nil, jetstream.ErrNoMetaGroup
 }
 
-func (w *wedgedMember) RemovePeer(context.Context, string) error {
+func (w *wedgedMember) RemovePeer(context.Context, string, func(context.Context) error) error {
 	<-w.release
 	return jetstream.ErrNoMetaGroup
 }
@@ -446,8 +496,10 @@ func TestAMemberIsRemovedOnlyOnceItIsGoneAndThroughAnotherMember(t *testing.T) {
 func TestAMemberThatIsAwayIsNotOneThatIsGone(t *testing.T) {
 	t.Parallel()
 	fleet := newBrokerFleet(t)
-	a := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
+	// A fourth, since of three neither of the two left after node-c could do without the other.
+	a := &fakeMember{group: groupOf("node-a", "node-b", "node-c", "node-d")}
 	e := fleet.node(t, member("node-a", placement.RoleData), a)
+	fleet.node(t, member("node-d", placement.RoleData), a)
 	away, gone := ordered("node-b", "1", coord.AwayDrain), ordered("node-c", "1", coord.AwayRestart)
 	away.Until, gone.Until = clockHere().DeadlineIn(time.Hour), clockHere().DeadlineIn(-time.Hour)
 	if _, landed, err := fleet.record.SetNodesAway(t.Context(),
@@ -518,7 +570,9 @@ func TestAMemberThatIsAwayIsNotOneThatIsGone(t *testing.T) {
 func TestAStoppedNodesMemberIsNamedAndRemoved(t *testing.T) {
 	t.Parallel()
 	fleet := newBrokerFleet(t)
-	e := fleet.node(t, member("node-a", placement.RoleData), &fakeMember{group: groupOf("node-a", "node-b", "node-c")})
+	group := groupOf("node-a", "node-b", "node-c")
+	group.Peers[1].Offline, group.Peers[2].Offline = true, true
+	e := fleet.node(t, member("node-a", placement.RoleData), &fakeMember{group: group})
 	unanswered := isStopped("node-c")
 	unanswered.Until = clockHere().DeadlineIn(-time.Hour)
 	writesAway(t.Context(), t, fleet.record, isStopped("node-b"), unanswered)
@@ -607,6 +661,196 @@ type unreadAway struct{ sharedFleet }
 
 func (unreadAway) NodesAway(context.Context) (coord.NodesAway, error) {
 	return coord.NodesAway{}, errStoreDown
+}
+
+// A STORE THAT CAN'T BE READ STOPS NO FORCED REMOVAL, since it may be without a leader for want of that very one. It is carried by the node that is
+// asked, which can address no other then, and the answer and the refusal say what the broker itself knows of the voter. A node that can't carry
+// it says to ask a member, and a voter that the others need stays all the same.
+//
+// Mutations: refuse it forced too; go on unforced; say nothing of it in the answer; say a voter was heard that isn't, or that it runs while
+// only the broker's count says so; ask nobody and say so as if there were no member.
+func TestAForcedRemovalNeedsNoStore(t *testing.T) {
+	t.Parallel()
+	const goes = "node-c"
+	rig := func(t *testing.T, as jetstream.MetaPeer) (asked, leaf *Engine, a *fakeMember) {
+		fleet := newBrokerFleet(t)
+		a = &fakeMember{group: groupOf("node-a", "node-b", goes)}
+		a.group.Peers[2].Offline = as.Offline
+		led := ledBy(a.group)
+		led.Peers[2].Active = as.Active
+		if as.Leader {
+			for i := range led.Peers {
+				p := &led.Peers[i]
+				p.Self, p.Leader, p.Active = p.Name == goes, p.Name == goes, new(time.Second)
+			}
+		}
+		a.leads = func() (jetstream.MetaGroup, error) { return led, nil }
+		asked = fleet.node(t, member("node-a", placement.RoleData), a)
+		leaf = fleet.node(t, placement.NodeProfile{ID: "leaf-1", Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+		for _, e := range []*Engine{asked, leaf} {
+			e.backends.Fleet = unreadAway{fleet.record}
+		}
+		return asked, leaf, a
+	}
+	const unread = "couldn't be read from the fleet's store. "
+	for name, tc := range map[string]struct {
+		as   jetstream.MetaPeer
+		says string
+	}{
+		"heard a while ago":  {jetstream.MetaPeer{Offline: true, Active: new(9 * time.Minute)}, unread + "The broker last heard it 9m ago."},
+		"killed just now":    {jetstream.MetaPeer{Active: new(40 * time.Second)}, unread + "The broker last heard it 40s ago."},
+		"nobody knows when":  {jetstream.MetaPeer{Offline: true}, unread + "The broker's server that leads the others hasn't heard it since it took the lead."},
+		"heard all the time": {jetstream.MetaPeer{Active: new(time.Second)}, unread + "The broker last heard it 1s ago: taken out, it stores and answers nothing until its next start."},
+		"it is the leader":   {jetstream.MetaPeer{Leader: true}, unread + "It leads the broker's servers now: taken out, it stores and answers nothing until its next start."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked, _, a := rig(t, tc.as)
+			_, err := asked.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: goes})
+			said, is := errors.AsType[*PresenceUnread](err)
+			if !is || !errors.Is(err, errStoreDown) || !strings.HasSuffix(said.Says(), tc.says) || len(a.removed) > 0 {
+				t.Fatalf("unforced it ends with %v and has taken out %q, want it refused with %q", err, a.removed, tc.says)
+			}
+			done, err := asked.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: goes, Force: true})
+			if err != nil || done.By != "node-a" || !strings.HasSuffix(done.Unread, tc.says) || !slices.Equal(a.removed, []string{goes}) {
+				t.Errorf("forced it answers %+v (%v) and has taken out %q, want it to say %q", done, err, a.removed, tc.says)
+			}
+		})
+	}
+	_, leaf, a := rig(t, jetstream.MetaPeer{Offline: true})
+	_, err := leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: goes})
+	if said, is := errors.AsType[*PresenceUnread](err); !is ||
+		!strings.HasSuffix(said.Says(), unread+"If it does and is taken out, it stores and answers nothing until its next start.") {
+		t.Errorf("a node that is no member ends it unforced with %v", err)
+	}
+	_, err = leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: goes, Force: true})
+	if !errors.Is(err, ErrNoBrokerMember) || !strings.Contains(err.Error(), "leaf-1 can't, and which other nodes are members couldn't be read") ||
+		len(a.removed) > 0 {
+		t.Errorf("a node that is no member answers it forced with %v, having taken out %q", err, a.removed)
+	}
+	asked, _, a := rig(t, jetstream.MetaPeer{Offline: true})
+	if _, err = asked.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-b", Force: true}); len(a.removed) > 0 {
+		t.Errorf("a voter that the others need is taken out: %v", err)
+	}
+	if _, is := errors.AsType[*VoterNeeded](err); !is {
+		t.Errorf("a voter that the others need ends it with %v", err)
+	}
+}
+
+// A VOTER THAT RUNS STAYS WHERE THE OTHERS CAN'T DO WITHOUT IT, forced or not, and it says who is down: of three with one gone the two that
+// run would take the wrong one out, and then the one left could take out nothing more. The one that is gone goes at any time, and the running
+// one is refused after that too, since one alone decides nothing. The member that carries it judges, so whoever asks hears the same.
+//
+// Mutations: let force past it; count one that is down as running; judge one that is gone too; have the code not cross the wire.
+func TestAVoterThatTheOthersNeedStays(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		voters, down []string
+		unnamed      string
+		goes         string
+		why          string // in the refusal, "" where it goes
+	}{
+		"all run":                       {voters: []string{"node-b", "node-c"}, goes: "node-b"},
+		"another one is down":           {voters: []string{"node-b", "node-c"}, down: []string{"node-c"}, goes: "node-b", why: "without node-b while node-c is down: start it, or remove it first"},
+		"nobody can name what is down":  {voters: []string{"node-b", "node-c"}, down: []string{"node-c"}, unnamed: "node-c", goes: "node-b", why: "while the server " + raftpeer.IDOf("node-c") + " is down"},
+		"it is the one that is down":    {voters: []string{"node-b", "node-c"}, down: []string{"node-c"}, goes: "node-c"},
+		"one would be left":             {voters: []string{"node-b"}, goes: "node-b", why: "one node would be left to keep the company's data, and it takes two at least: add another one first"},
+		"it is down, and one is left":   {voters: []string{"node-b"}, down: []string{"node-b"}, goes: "node-b"},
+		"one of four others is down":    {voters: []string{"node-b", "node-c", "node-d", "node-e"}, down: []string{"node-e"}, goes: "node-b"},
+		"two of the four others are":    {voters: []string{"node-b", "node-c", "node-d", "node-e"}, down: []string{"node-d", "node-e"}, goes: "node-b", why: "while node-d and node-e are down: start them, or remove them first"},
+		"it is one of two that is down": {voters: []string{"node-b", "node-c", "node-d", "node-e"}, down: []string{"node-d", "node-e"}, goes: "node-d"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, a := newBrokerFleet(t), &fakeMember{group: groupOf(append([]string{"node-a"}, tc.voters...)...)}
+			for i, p := range a.group.Peers {
+				a.group.Peers[i].Offline, a.group.Peers[i].Self = slices.Contains(tc.down, p.Name), p.Name == "node-a"
+			}
+			a.group = nameless(a.group, tc.unnamed)
+			carries := fleet.node(t, member("node-a", placement.RoleData), a)
+			asks := fleet.node(t, placement.NodeProfile{ID: "leaf-1", Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+			for _, e := range []*Engine{asks, carries} {
+				if tc.why == "" && e == carries {
+					continue // It is gone by then.
+				}
+				_, err := e.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: tc.goes, Force: true})
+				needed, is := errors.AsType[*VoterNeeded](err)
+				if tc.why == "" && err != nil || tc.why != "" && (!is || !strings.Contains(needed.Why, tc.why)) {
+					t.Errorf("asked of %s, taking %s out answers %v, want %q in a refusal", e.id, tc.goes, err, tc.why)
+				}
+			}
+			if goes := tc.why == ""; goes != slices.Equal(a.removed, []string{tc.goes}) || !goes && len(a.removed) > 0 {
+				t.Errorf("the group took out %q", a.removed)
+			}
+		})
+	}
+}
+
+// WHO RUNS IS WHAT THE GROUP'S LEADER HEARD, AND IT IS ASKED UNTIL IT KNOWS. One that was killed the broker calls offline only minutes later, and
+// until then the last two that run must not take each other out. A leader that has just taken the lead has heard nobody yet, and while one is
+// elected nobody answers: each gets as long as a voter that runs may go unheard, and no longer. Nobody is taken out that can't be judged.
+//
+// Mutations: go by offline alone; go by the first answer; take one not heard yet for one that runs; go on asking once it is enough; take
+// no answer for a yes.
+func TestWhoRunsIsAskedUntilTheLeaderKnows(t *testing.T) {
+	t.Parallel()
+	const here, goes, other = "node-a", "node-b", "node-c"
+	type answer = func() (jetstream.MetaGroup, error)
+	heard := func(goes, other *time.Duration) answer {
+		group := groupOf(here, "node-b", "node-c")
+		group.Peers[0].Self, group.Peers[1].Active, group.Peers[2].Active = true, goes, other
+		return func() (jetstream.MetaGroup, error) { return group, nil }
+	}
+	nobody := func() (jetstream.MetaGroup, error) { return jetstream.MetaGroup{}, jetstream.ErrNoMetaLeader }
+	stopped := func(at int) answer {
+		group := groupOf(here, "node-b", "node-c")
+		group.Peers[0].Self, group.Peers[1].Active, group.Peers[2].Active = true, new(time.Second), new(time.Second)
+		group.Peers[at].Offline = true
+		return func() (jetstream.MetaGroup, error) { return group, nil }
+	}
+	now, long := new(200*time.Millisecond), new(40*time.Second)
+	for name, tc := range map[string]struct {
+		goes  string
+		says  []answer // one after another, and the last from there on
+		asks  int
+		needs bool
+		err   error
+	}{
+		"both run":                                {goes: goes, says: []answer{heard(now, now)}, asks: 1},
+		"the other was killed":                    {goes: goes, says: []answer{heard(now, long)}, asks: 10, needs: true},
+		"the other was killed, and led":           {goes: goes, says: []answer{nobody, nobody, heard(nil, nil), heard(now, nil)}, asks: 10, needs: true},
+		"the other was stopped just now":          {goes: goes, says: []answer{stopped(2)}, asks: 1, needs: true},
+		"it was stopped itself just now":          {goes: goes, says: []answer{stopped(1)}, asks: 1},
+		"whoever led is gone by now":              {goes: goes, says: []answer{heard(nil, now), nobody}, asks: 10, err: jetstream.ErrNoMetaLeader},
+		"it was killed itself":                    {goes: goes, says: []answer{heard(long, now)}, asks: 10},
+		"it was killed itself, and led":           {goes: goes, says: []answer{nobody, heard(nil, now)}, asks: 10},
+		"the leader has just taken the lead":      {goes: goes, says: []answer{heard(nil, nil), heard(nil, now), heard(now, now)}, asks: 3},
+		"it led once, and has heard nobody since": {goes: goes, says: []answer{heard(long, long), heard(now, now)}, asks: 2},
+		"one is being elected":                    {goes: goes, says: []answer{nobody, nobody, heard(now, now)}, asks: 3},
+		"nobody leads":                            {goes: goes, says: []answer{nobody}, asks: 10, err: jetstream.ErrNoMetaLeader},
+		"it is the one that would carry it":       {goes: here, says: []answer{nobody}},
+		"the broker doesn't count it":             {goes: "node-d", says: []answer{nobody}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				asks := 0
+				e := &Engine{id: here, backends: &Backends{broker: &fakeMember{group: groupOf(here, goes, other), leads: func() (jetstream.MetaGroup, error) {
+					asks++
+					return tc.says[min(asks, len(tc.says))-1]()
+				}}}}
+				began := time.Now()
+				err := e.spares(t.Context(), raftpeer.IDOf(tc.goes))
+				if _, needed := errors.AsType[*VoterNeeded](err); needed != tc.needs || tc.err != nil && !errors.Is(err, tc.err) || (err != nil) != (tc.needs || tc.err != nil) {
+					t.Errorf("taking it out is answered with %v, want it refused: %v, or %v", err, tc.needs, tc.err)
+				}
+				// The last of the ten may fall together with the end of the wait.
+				if took := time.Since(began); took > jetstream.HeardWithin || asks < tc.asks || asks > tc.asks+1 || tc.asks < 10 && asks != tc.asks {
+					t.Errorf("it asked %d times in %v, want %d times", asks, took, tc.asks)
+				}
+			})
+		})
+	}
 }
 
 // A VOTER NOBODY CAN NAME IS REMOVED BY ITS PEER ID — the one the listing
@@ -722,6 +966,61 @@ func TestACarrierThatProposedAndCouldntConfirmEndsTheRemoval(t *testing.T) {
 	}
 	if len(b.removed) != 0 {
 		t.Fatalf("a second member proposed the removal again: %v", b.removed)
+	}
+}
+
+// THE LEADER'S WORD COUNTS WHOEVER HAS IT: this member doesn't hear the leader, and another one does. What the last ask found stands where the
+// end of the wait cuts the next one short.
+//
+// Mutations: take one member without a leader for all of them; go by the ask that was cut short.
+func TestTheLeadersWordCountsFromWhicheverMemberHasIt(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	group := groupOf("node-a", "node-b", "node-c")
+	deaf := &fakeMember{group: group, leads: func() (jetstream.MetaGroup, error) { return jetstream.MetaGroup{}, jetstream.ErrNoMetaLeader }}
+	local := fleet.node(t, member("node-a", placement.RoleData), deaf)
+	fleet.node(t, member("node-b", placement.RoleData), &fakeMember{group: group})
+	got, err := local.FleetBroker().heard(t.Context(), jetstream.MetaGroup.Settled)
+	if err != nil || len(got.Peers) != 3 || !got.Peers[1].Runs() {
+		t.Errorf("where another member hears the leader it is %+v (%v)", got, err)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		asks := 0
+		_, err := heardUntil(ctx, func(context.Context) (jetstream.MetaGroup, error) {
+			if asks++; asks == 1 {
+				return jetstream.MetaGroup{}, jetstream.ErrNoMetaLeader
+			}
+			cancel()
+			return jetstream.MetaGroup{}, errors.New("cut short")
+		}, jetstream.MetaGroup.Settled)
+		if !errors.Is(err, jetstream.ErrNoMetaLeader) {
+			t.Errorf("once the last ask was cut short it ends with %v, want what the one before found", err)
+		}
+	})
+}
+
+// A REMOVAL IS JUDGED AGAIN BEFORE IT IS ASKED FOR AGAIN: whoever led took the first ask with it as it went, and by then the others need the one
+// that was to go. Whether the first ask was heard nobody knows, so it isn't said that nothing was done.
+//
+// Mutations: ask again without a word; answer with the refusal alone.
+func TestARemovalIsJudgedAgainBeforeItIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	group, asks := groupOf("node-a", "node-b", "node-c"), 0
+	here := &fakeMember{group: group, asksAgain: true}
+	here.leads = func() (jetstream.MetaGroup, error) {
+		led := ledBy(group)
+		if asks++; asks > 1 {
+			led.Peers[1].Offline = true
+		}
+		return led, nil
+	}
+	local := fleet.node(t, member("node-a", placement.RoleData), here)
+	_, err := local.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-c"})
+	if _, needed := errors.AsType[*VoterNeeded](err); needed || !errors.Is(err, ErrRemovalOutcomeUnknown) || len(here.removed) != 0 {
+		t.Errorf("asked for again once the others need it, it ends with %v, and %v is taken out", err, here.removed)
 	}
 }
 

@@ -136,9 +136,10 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 				t.Errorf("%s's scope %q is a part of no shared file, or without a format: a part is what of one file is the "+
 					"seat's, by its entries", name, s.Dir)
 			}
-			if s.File && s.Shared && s.Part == nil && !within(s.Dir, sandbox.WorkspaceSubdir) {
+			if s.File && s.Shared && s.Part == nil && s.Kind != executorkeep.FileInstructions &&
+				!within(s.Dir, sandbox.WorkspaceSubdir) {
 				t.Errorf("%s's scope %q is a file shared whole outside the workspace: what its harness keeps in one beside "+
-					"the seat's is told apart by a part alone", name, s.Dir)
+					"the seat's is told apart by a part alone, and only in instructions it keeps nothing", name, s.Dir)
 			}
 		}
 	}
@@ -155,7 +156,7 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 // travels with one session (its record, its plans) or what the engine writes for a run or
 // keeps apart (its hooks and configs, the instructions it holds, a profile's login). A
 // launch's own is kept out by its manifest; a harness's instructions and hook scripts are in a
-// folder around the others or beside the workspace's, its settings are the seat's one at a
+// folder around the others or a file by themselves, its settings are the seat's one at a
 // time ([layeredFile]), and of its state, which holds an account, a part ([memoryScope.Part]).
 //
 // Mutations, each red: carry Claude's whole projects/crewlet/, its tasks/ or, as a memory, its
@@ -209,7 +210,7 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 			t.Errorf("%s would be kept as one of %s's files, and travels with a session or is the engine's", k, folder)
 		}
 	}
-	apart = append(apart, claude+"/hooks", claude+"/CLAUDE.md")
+	apart = append(apart, claude+"/hooks")
 	scopes := memoryScopePaths(paths)
 	if len(scopes) == 0 {
 		t.Fatal("no runner carries a memory scope; the sweep reads nothing")
@@ -219,6 +220,13 @@ func TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin(t *testing.T) {
 			if pathsOverlap(scope, k) {
 				t.Errorf("memory scope %s lies in or around %s, which travels with a session or is the "+
 					"engine's", scope, k)
+			}
+		}
+	}
+	for name, row := range harnessMemory {
+		for _, s := range row.Scopes {
+			if s.Kind == executorkeep.FileMemory && pathsOverlap(path.Join(row.Root(paths), s.Dir), claude+"/CLAUDE.md") {
+				t.Errorf("%s's memory %s holds Claude Code's instructions, which are no memory", name, s.Dir)
 			}
 		}
 	}

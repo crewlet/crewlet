@@ -33,6 +33,7 @@ type storeSays struct {
 	silent  bool
 	stands  *sandbox.PendingRun
 	refuses error
+	unheard bool // it takes the park it refuses, its answer alone lost
 }
 
 // silencedRuns is a run store that answers as says has it. Swapped whole, since a retry of the
@@ -59,8 +60,13 @@ func (s *silencedRuns) Get(ctx context.Context, turnID string) (sandbox.PendingR
 }
 
 func (s *silencedRuns) MarkSuspended(ctx context.Context, turnID string, sus sandbox.Suspension) (bool, error) {
-	if refuses := s.says.Load().refuses; refuses != nil {
-		return false, refuses
+	if says := s.says.Load(); says.refuses != nil {
+		if says.unheard {
+			if landed, err := s.PendingStore.MarkSuspended(ctx, turnID, sus); err != nil || !landed {
+				return landed, err
+			}
+		}
+		return false, says.refuses
 	}
 	return s.PendingStore.MarkSuspended(ctx, turnID, sus)
 }
@@ -99,9 +105,10 @@ func claimed(at seatClaim) *seatStands {
 }
 
 // coordinatorOf is a coordinator of e's over pending, on a node whose seat stands as at says.
-func coordinatorOf(t *testing.T, e *Engine, pending sandbox.PendingStore, node string, at *seatStands) *sandbox.Coordinator {
+func coordinatorOf(t *testing.T, e *Engine, pending sandbox.PendingStore, node string, at *seatStands,
+	with ...func(*sandbox.CoordinatorOptions)) *sandbox.Coordinator {
 	t.Helper()
-	c, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+	opts := sandbox.CoordinatorOptions{
 		Fleet: sandboxtest.Fleet(nil), Answers: testAnswers(), Audience: noAudience{}, Queue: e.backends.Queue,
 		Pending: pending, Manager: e.Company().catalogue, Resume: &resumer{engine: e}, Node: node, Pushes: noPushes{},
 		Lease: func(string) (sandbox.Fence, bool) {
@@ -109,7 +116,11 @@ func coordinatorOf(t *testing.T, e *Engine, pending sandbox.PendingStore, node s
 			return sandbox.Fence{Owner: node + ":1", Epoch: epoch}, epoch != 0
 		},
 		Provable: func(string) bool { return at.Load().proven },
-	})
+	}
+	for _, set := range with {
+		set(&opts)
+	}
+	c, err := sandbox.NewCoordinator(opts)
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
 	}
@@ -354,7 +365,7 @@ func TestAParkWithNothingToWriteIsHandedOnToo(t *testing.T) {
 			}
 			at.Store(&seatClaim{})
 			store.says.Store(&storeSays{silent: true})
-			resumable, err := e.persistSuspension(t.Context(), r, "run-code", tel, segmentCharge{})
+			resumable, _, err := e.persistSuspension(t.Context(), r, "run-code", tel, segmentCharge{}, nil)
 			if resumable || !errors.Is(err, seatpkg.ErrSeatMoved) || errors.Is(err, turn.ErrPermanent) {
 				t.Errorf("persistSuspension = %v, %v; want the turn handed on", resumable, err)
 			}
