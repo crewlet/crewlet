@@ -546,7 +546,8 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 // goes by it alone ends too. A token bound to no seat goes on, since a node is mended through one.
 // All of it is over once the row reads.
 //
-// Mutations: refuse that token too; read them as they are; ask a peer from the log's beginning; keep the last lag read.
+// Mutations: refuse that token too; read them as they are; ask a peer from the log's beginning; keep the last lag read;
+// say of a log without a place that it asks nothing.
 func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
 	e, back, _ := bootRejoinNode(t)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
@@ -590,6 +591,10 @@ func TestAnIdentityLogOfNoKnownPlaceAnswersForNobody(t *testing.T) {
 		t.Errorf("this node's usage is seen at %v, want the generation it had, 3", seen)
 	}
 	n.s.publishPositions(t.Context())
+	row, _, err := n.s.fleet.PositionsOf(t.Context(), n.s.nodeID)
+	if at := row.Domains[days.domain.Name()]; err != nil || !at.Unplaced || at.Asks != nil {
+		t.Errorf("the register's row has the usage log at %+v (%v), want no place, and not whether it asks", at, err)
+	}
 	if lag := identity.lagAt(time.Now().Add(2 * statelog.StallGrace)); lag <= statelog.StallGrace {
 		t.Errorf("its lag two graces after a beat is %s, want it past one", lag)
 	}
