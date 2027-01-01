@@ -147,7 +147,7 @@ func (in truncationReading) found(node string) bool {
 
 // judgePeer is what the log lost of one peer's rows ([statelog.RowsPast]), nil for no finding, settled where asking again
 // about the same row would answer the same. A PEER FOUND BEFORE STAYS FOUND while the log holds no record at the same
-// place: that shows neither.
+// place, or at the one before it that a damaged peer last read ([coord.DomainPosition.LastPlace]): that shows neither.
 func judgePeer(ctx context.Context, running *runningLog, node string, pos coord.DomainPosition,
 	in truncationReading) (t *statelog.Truncation, settled bool, err error) {
 
@@ -158,7 +158,7 @@ func judgePeer(ctx context.Context, running *runningLog, node string, pos coord.
 		return nil, false, fmt.Errorf("engine: compare %s's log with its peers: %w", running.domain.Name(), err)
 	case past != nil || on:
 		return past, on, nil
-	case in.found(node) && in.standing.Seq == pos.Seq:
+	case in.found(node) && (in.standing.Seq == pos.Seq || pos.Unplaced && pos.Seq < in.standing.Seq):
 		return in.standing, false, nil
 	}
 	return nil, pos.Seq < in.first, nil
