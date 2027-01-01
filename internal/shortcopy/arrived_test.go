@@ -1,0 +1,288 @@
+package shortcopy
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// NOBODY STOPS BESIDE A COPY THAT IS BEING FILLED: from the moment it came into the group until a look finds it whole it is named to whoever
+// asks, a refilled one, a further one, or the two that a lone one gets, also while mail or records come all the time and where this
+// member restarted in between. So it is where this member's own came at the same moment, though two empty ones are alike. Then it is
+// named no more. One that gives no answer isn't either, which holds up a stop by itself.
+//
+// Mutations: take a copy that came for one that nothing is known of; or only one that was short before; find it whole while this
+// member's own goes less far than another's; name one that is silent; leave it out of the stop's list; or never find one whole.
+func TestACopyThatCameIsNamedUntilItIsWhole(t *testing.T) {
+	t.Parallel()
+	const left, back, part, full, over = 10 * time.Second, 15 * time.Second, 30 * time.Second, 45 * time.Second, 3 * time.Minute
+	log := func(member string, msgs uint64) streamCopy { return held(member, msgs, 1, 1000) }
+	gaps := func(member string, msgs uint64) streamCopy { return held(member, msgs-100, 1, 1000) }
+	for name, tc := range map[string]struct {
+		is      func(member string, msgs uint64) streamCopy
+		short   bool          // Whether c's copy was found short before.
+		before  []string      // Who was in the group until then, a and b where none is named.
+		mine    time.Duration // When this member's own copy is full, which came with c's: zero where it was there before.
+		writes  bool
+		silent  bool
+		restart bool // Whether this member restarts cleanly while c's is empty.
+		down    bool // Whether c gives no answer for a while, half filled at most.
+		none    bool // Whether c's copy was there all the time.
+	}{
+		"a mailbox's, refilled":                  {is: mail, short: true},
+		"a mailbox's that was whole":             {is: mail},
+		"a log's, refilled":                      {is: log, short: true},
+		"a log's, a further one":                 {is: log},
+		"a log's while records come":             {is: log, writes: true},
+		"a bucket's while keys are written":      {is: gaps, writes: true},
+		"the ones that a lone one gets":          {is: log, before: []string{"a"}},
+		"one that came with this member's own":   {is: log, mine: 35 * time.Second},
+		"one that is silent":                     {is: log, silent: true},
+		"one whose member goes down meanwhile":   {is: log, short: true, down: true},
+		"a log's, and this member restarted":     {is: log, restart: true},
+		"a mailbox's, and this member restarted": {is: mail, short: true, restart: true},
+		"one that was there, and a restart":      {is: log, restart: true, none: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				// at is member's copy then, with how much of it there is.
+				at := func(member string, after time.Duration) streamCopy {
+					c := tc.is(member, 1000)
+					if tc.writes { // Twenty a second: no two answers end at the same one.
+						more := uint64(after / (50 * time.Millisecond)) //nolint:gosec // never below zero
+						c.msgs, c.last, c.least, c.most = c.msgs+more, c.last+more, c.least+more, c.most+more
+					}
+					whole := c
+					fills := time.Duration(0)
+					if member == "c" && !tc.none {
+						fills = full
+					} else if member == "a" {
+						fills = tc.mine
+					}
+					switch {
+					case after >= fills:
+					case after < part:
+						c.msgs, c.first, c.last = 0, 0, 0
+					default:
+						c.msgs, c.last = whole.msgs/2, whole.last/2
+					}
+					c.least, c.most = c.last, c.last
+					switch {
+					case tc.none || after >= back:
+						c.members = ids("a", "b", "c")
+					case after < left && tc.short:
+						c.members = ids("a", "b", "c")
+					case tc.before != nil:
+						c.members = ids(tc.before...)
+					default:
+						c.members = ids("a", "b")
+					}
+					if c.copies = len(c.members); tc.before != nil && after < back {
+						c.copies = 1
+					}
+					return c
+				}
+				away := func(after time.Duration) bool {
+					return tc.silent && after >= back || tc.down && after >= 20*time.Second && after < part
+				}
+				says := func(after time.Duration) map[string]report {
+					out := map[string]report{"b": {copies: copies(at("b", after), true)}}
+					if !away(after) {
+						out["c"] = report{copies: map[string]streamCopy{}}
+						if slices.Contains(at("a", after).members, idOf("c")) {
+							out["c"] = report{copies: copies(at("c", after), false)}
+						}
+					}
+					return out
+				}
+				w := answering(t, func(after time.Duration) streamCopy { return at("a", after) }, says)
+				if tc.short {
+					w.record.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: 5, Messages: 1000, Last: 1000})
+				}
+				if tc.mine > 0 { // It looked before, and held none.
+					w.record.looked = true
+					time.Sleep(back)
+				}
+				restarted := false
+				for time.Since(began) < over {
+					asked := time.Since(began)
+					got, err := w.OthersLack(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					answered := time.Since(began)
+					if names := slices.Contains(got.Filling["S"], "c"); tc.silent && asked >= back || tc.none {
+						if names || tc.none && len(got.Lacking) > 0 {
+							t.Errorf("asked after %s: %+v; want c's copy named as none that is filled", asked, got)
+						}
+					} else if said := !away(asked) && !away(answered); !said && names {
+						t.Errorf("asked after %s: %+v; want c's copy not named while it gives no answer", asked, got)
+					} else if named := names || slices.Contains(got.Lacking["S"], "c"); said && !named && asked >= back && answered < full || names && asked > full+lookEvery {
+						t.Errorf("asked after %s, answered after %s: %+v; want c's copy named until it is whole after %s", asked, answered, got, full)
+					}
+					if tc.restart && !restarted && asked >= back { // As [Watch.LeaveList] leaves it to the next start.
+						restarted = true
+						w.mu.Lock()
+						old, mine := w.record, at("a", time.Since(began))
+						old.comes("S", mine)
+						then := rosterThen{Group: mine.group, Members: mine.members, Arrived: old.arriving("S", mine.members)}
+						w.mu.Unlock()
+						w = answering(t, func(time.Duration) streamCopy { return at("a", time.Since(began)) }, func(time.Duration) map[string]report { return says(time.Since(began)) })
+						w.record.stopped = map[string]rosterThen{"S": then}
+					}
+					time.Sleep(3 * time.Second)
+				}
+			})
+		})
+	}
+}
+
+// AN ORDINARY START TAKES NO COPY FOR NEW, also where its log opens only after a look or two, or every restart would hold up the next one.
+// What comes while the server runs is: all copies of a stream that this member got itself, and one that came between the last look and a
+// stop's question.
+//
+// Mutations: take every copy for new after a start; or only after one whose log was closed; none of a stream that comes later; or let
+// the stop's question go by the last look.
+func TestACopyIsNewOnlyWhereItCameMeanwhile(t *testing.T) {
+	t.Parallel()
+	in := func(stream, member string, members ...string) map[string]streamCopy {
+		c := held(member, 1000, 1, 1000)
+		if c.members = ids(members...); len(members) == 1 {
+			c.copies = 3 // Its log is closed, so that its server names itself alone.
+		}
+		return map[string]streamCopy{stream: c}
+	}
+	r, at := startedRecord("a"), noon
+	look := func(mine, theirs map[string]streamCopy) {
+		at = at.Add(relookEvery)
+		r.before = mine
+		r.hears(idOf("b"), "1", theirs, at)
+		r.look(mine, theirs, at)
+	}
+	arrived := func(after string, want ...pair) {
+		t.Helper()
+		got := slices.Collect(maps.Keys(r.arrived))
+		slices.SortFunc(got, func(x, y pair) int { return strings.Compare(string(x.member), string(y.member)) })
+		slices.SortFunc(want, func(x, y pair) int { return strings.Compare(string(x.member), string(y.member)) })
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v came, want %v", after, got, want)
+		}
+	}
+	if look(in("S", "a", "a"), nil); !r.own["S"].unnamed() {
+		t.Fatal("premise: the log is closed")
+	}
+	look(in("S", "a", "a", "b"), nil)
+	arrived("a start whose log opened after a look")
+	r = startedRecord("a")
+	look(in("S", "a", "a", "b"), nil)
+	arrived("an ordinary start")
+	mine := in("S", "a", "a", "b", "c")
+	r.lookAtOthers(&comparison{found: map[pair]difference{}, whole: map[pair]bool{}}, mine, at, at)
+	arrived("a stop's question after c came", pair{"S", idOf("c")})
+	delete(r.arrived, pair{"S", idOf("c")})
+	maps.Copy(mine, in("T", "a", "a", "b", "c"))
+	look(mine, nil)
+	arrived("a stream that this member got", pair{"T", idOf("b")}, pair{"T", idOf("c")})
+}
+
+// WHERE KEYS ARE WRITTEN ALL THE TIME NO LOOK FINDS A COPY WHOLE that has gaps, for no two answers end at the same one. A new one has come
+// there once it goes as far as the fullest did when it was asked, and lacks nothing that shows. A mailbox's hasn't by that: what it
+// should hold, nobody can tell by where it ends.
+//
+// Mutations: wait for a whole look; take one for filled that doesn't go as far, lacks some, or is a mailbox's; or go by no copy at all.
+func TestANewCopyOfAStreamAlwaysWrittenHasComeOnceItWentAsFar(t *testing.T) {
+	t.Parallel()
+	c := pair{"S", idOf("c")}
+	for name, tc := range map[string]struct {
+		msgs, last uint64
+		change     func(c *streamCopy)
+		none       bool
+		come       bool
+	}{
+		"as far":                     {msgs: 900, last: 1000, come: true},
+		"further":                    {msgs: 903, last: 1003, come: true},
+		"not as far":                 {msgs: 899, last: 999},
+		"as far, and lacks some":     {msgs: 800, last: 1000},
+		"as far, and is a mailbox's": {msgs: 900, last: 1000, change: func(c *streamCopy) { c.dropsOnAcks = true }},
+		"this member held none then": {msgs: 900, last: 1000, none: true},
+	} {
+		r := startedRecord("a")
+		r.arrived[c] = true
+		theirs, before, mine := held("c", tc.msgs, 1, tc.last), held("a", 900, 1, 1000), held("a", 905, 1, 1005)
+		if tc.change != nil {
+			tc.change(&theirs)
+		}
+		if tc.none {
+			before = streamCopy{}
+		}
+		r.said[c.member] = report{at: noon, copies: copies(theirs, false)}
+		v := beside(theirs, mine, before)
+		if v.whole() {
+			t.Errorf("premise, %s: one look finds it whole", name)
+		}
+		if r.hasCome(c, theirs, before, mine, v, v.whole()); r.arrived[c] == tc.come {
+			t.Errorf("%s: it is still new: %t, want %t", name, r.arrived[c], !tc.come)
+		}
+	}
+}
+
+// A MAILBOX'S NEW COPY HAS CLOSER LOOKS until one finds it whole, though nobody is in doubt: under steady mail a look every few seconds may
+// find no two alike, and a stop would wait for the mail to let up. ONE THAT DECIDES ENDS IT. A log's needs none.
+//
+// Mutations: ask for none, or before a regular look was there; go on once one found it whole; end it by one that found nothing; or ask for a log's.
+func TestAMailboxesNewCopyHasCloserLooks(t *testing.T) {
+	t.Parallel()
+	c := pair{"S", idOf("c")}
+	for name, tc := range map[string]struct {
+		is   func(member string) streamCopy
+		want bool
+	}{
+		"a mailbox's": {is: func(m string) streamCopy { return atWork(mail(m, 990)) }, want: true},
+		"a log's":     {is: func(m string) streamCopy { return held(m, 990, 11, 1000) }},
+	} {
+		r := just()
+		in := func(member string, members ...string) streamCopy {
+			return with(underLead(tc.is(member), 1, "b"), func(c *streamCopy) { c.members = ids(members...) })
+		}
+		at := noon
+		for range 3 {
+			at = at.Add(relookEvery)
+			shows(r, in("a", "a", "b"), in("b", "a", "b"), "1", at)
+		}
+		r.comes("S", in("a", "a", "b", "c"))
+		r.groups["S"] = ids("a", "b", "c")
+		r.hears(c.member, "1", copies(in("c", "a", "b", "c"), false), at)
+		if theirs, _ := r.open("S", c.member, at); theirs {
+			t.Errorf("%s: closer looks are asked for before a regular one was there", name)
+		}
+		shows(r, in("a", "a", "b", "c"), with(in("c", "a", "b", "c"), func(c *streamCopy) { c.msgs, c.last = c.msgs-5, c.last-5 }), "1", at)
+		if !r.arrived[c] {
+			t.Errorf("premise, %s: c's copy isn't noted as new", name)
+		}
+		if got, _ := r.open("S", c.member, at); got != tc.want {
+			t.Errorf("%s: closer looks are asked for: %t, want %t", name, got, tc.want)
+		}
+		if !tc.want {
+			continue
+		}
+		r.meetsCloser(c, in("c", "a", "b", "c"), in("a", "a", "b", "c"), streamCopy{}, at)
+		if !r.arrived[c] {
+			t.Errorf("%s: one asking that decided nothing ended it", name)
+		}
+		rests := func(member string) streamCopy {
+			return with(mail(member, 990), func(c *streamCopy) { c.members = ids("a", "b", "c") })
+		}
+		r.meetsCloser(c, rests("c"), rests("a"), rests("a"), at.Add(closeEvery))
+		if r.arrived[c] {
+			t.Errorf("%s: it is still new after a closer look found it whole", name)
+		}
+		if theirs, _ := r.open("S", c.member, at.Add(lookEvery)); theirs {
+			t.Errorf("%s: it is looked at more closely still, once found whole", name)
+		}
+	}
+}

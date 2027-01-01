@@ -95,7 +95,7 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (last En
 	}
 	then := map[string]rosterThen{}
 	for stream, was := range stopped.Copies {
-		then[stream] = rosterThen{Group: was.Group, Members: slices.Sorted(maps.Keys(was.Members)), Owed: was.Owed}
+		then[stream] = rosterThen{Group: was.Group, Members: slices.Sorted(maps.Keys(was.Members)), Owed: was.Owed, Arrived: was.Arrived}
 	}
 	unread(writeState(storeDir, thenFile, then))
 	for stream, was := range stopped.Copies {

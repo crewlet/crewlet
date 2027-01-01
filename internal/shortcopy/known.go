@@ -73,6 +73,8 @@ type rosterThen struct {
 	Members []peerID `json:"members"`
 	// Owed is [stoppedCopy.Owed].
 	Owed bool `json:"owed,omitempty"`
+	// Arrived is [stoppedCopy.Arrived].
+	Arrived []peerID `json:"arrived,omitempty"`
 }
 
 // stopList is what a clean stop leaves for the start after it.
@@ -105,6 +107,8 @@ type stoppedCopy struct {
 	// Owed is whether another member's copy had still to meet this one, whose own had met all that were there before ([record.owes]). Only
 	// this member's next start goes by it, and it tells nobody: this copy is as good as it was.
 	Owed bool `json:"owed,omitempty"`
+	// Arrived is whose copies had come and weren't found whole since ([record.arrives]), for this member's next start as well.
+	Arrived []peerID `json:"arrived,omitempty"`
 
 	// lost is whether one of them is gone since, or shorter.
 	lost bool
@@ -149,7 +153,7 @@ func (w *Watch) LeaveList() (stopped func() error) {
 			list.Copies[stream] = stoppedCopy{Group: c.group, Created: c.created, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
 				Unwritten: c.writes == writingStopped, Unproven: (run.crashed || short) && !w.record.proven(stream, c.members),
 				Differs: strayed || w.record.looksOn(stream), Unmet: w.record.mustMeet[stream] && !w.record.met[stream],
-				Owed: w.record.owes(stream, c.members)}
+				Owed: w.record.owes(stream, c.members), Arrived: w.record.arriving(stream, c.members)}
 		}
 	}
 	w.mu.Unlock()

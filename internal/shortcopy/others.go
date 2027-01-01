@@ -47,6 +47,9 @@ type Others struct {
 	// Uncompared is the members, by stream, that hold a copy of one this one writes and of which it
 	// couldn't be told whether that lacks messages: they gave no answer, or none that decides it.
 	Uncompared map[string][]string
+	// Filling is the members, by stream, whose copies came into its group and weren't found whole since: they are being filled, or may
+	// be ([record.arrives]). Who gave no answer, and one that is in Lacking, aren't.
+	Filling map[string][]string
 	// Settling is those of Uncompared whose servers started a moment ago after a stop that wasn't clean,
 	// so that nobody can tell yet whether their copies stay whole ([record.proves]). It passes with the proof,
 	// or within [settledFor] of the start.
@@ -148,6 +151,7 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	out.Lacking, out.Stopped = r.names.byStream(lacks), r.names.byStream(c.still)
 	uncompared := r.uncompared(c, lacks, own, asked)
 	out.Uncompared, out.Untold = r.names.byStream(uncompared), r.names.list(membersOf(c.unsure))
+	out.Filling = r.names.byStream(r.comingIn(c, lacks, own, asked))
 	for _, member := range membersOf(uncompared) {
 		said := r.said[member]
 		proven := !slices.ContainsFunc(uncompared, func(p pair) bool { return p.member == member && r.doubted(versus{p, r.self}) })
@@ -311,6 +315,22 @@ func (r *record) uncompared(c comparison, lacks []pair, own map[string]streamCop
 	return of
 }
 
+// comingIn is [Others.Filling] of c. Not of a stream whose copy here is short or no longer written: what fills that one is its own stop.
+func (r *record) comingIn(c comparison, lacks []pair, own map[string]streamCopy, asked time.Time) (of []pair) {
+	for stream, mine := range own {
+		if _, short := r.fullest(stream); short || mine.writes == writingStopped {
+			continue
+		}
+		for _, member := range r.arriving(stream, mine.members) {
+			said, p := r.said[member], pair{stream, member}
+			if !said.at.Before(asked) && !said.off && !slices.Contains(lacks, p) && !slices.Contains(c.still, p) {
+				of = append(of, p)
+			}
+		}
+	}
+	return of
+}
+
 // lookAtOthers compares what the others said since asked with this member's copies, read after that, for
 // c. One that said nothing changes nothing. Of a stream that this member no longer writes it finds only
 // who else doesn't: what its own copy holds more, the others may have dropped, and only a stop mends it.
@@ -324,6 +344,7 @@ func (r *record) uncompared(c comparison, lacks []pair, own map[string]streamCop
 func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, now time.Time) {
 	c.unsure, c.still, c.lacking = nil, nil, nil
 	for stream, mine := range own {
+		r.comes(stream, mine) // One may have come since the last look.
 		if mine.writes == writingStopped {
 			maps.DeleteFunc(c.found, func(p pair, _ difference) bool { return p.stream == stream })
 			for _, member := range mine.members {
@@ -337,7 +358,11 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 		for _, member := range mine.members {
 			said, p := r.said[member], pair{stream, member}
 			d, doubt := c.found[p], r.inDoubt(versus{p, r.self}, said.copies[stream])
-			switch v := beside(said.copies[stream], mine, said.asked[stream]); {
+			v := beside(said.copies[stream], mine, said.asked[stream])
+			if member != r.self && !said.at.Before(asked) && !doubt {
+				r.hasCome(p, said.copies[stream], said.asked[stream], mine, v, v.whole())
+			}
+			switch {
 			case member == r.self:
 			case said.at.Before(asked):
 				delete(c.whole, p)

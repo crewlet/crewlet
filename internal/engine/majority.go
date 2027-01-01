@@ -69,6 +69,10 @@ type BrokerNeedsNode struct {
 	Short        []string
 	ShortStreams int
 	ShortLikely  bool
+	// Filling are the members whose copies came into their streams' groups and weren't found whole since, and FillingStreams how
+	// many streams those are of ([shortcopy.Others.Filling]).
+	Filling        []string
+	FillingStreams int
 	// Untold are the members that hold a copy of one of those streams too and don't say whether that has
 	// them, where the node would go if it did.
 	Untold []string
@@ -104,7 +108,7 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short)+len(b.Settling) == 0 &&
+	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short)+len(b.Filling)+len(b.Settling) == 0 &&
 		b.Moving == 0 && b.Unanswered == 0 && !b.TooFew()
 }
 
@@ -175,6 +179,14 @@ func (b *BrokerNeedsNode) Why() string {
 		}
 		why = append(why, words.Said(copies+words.Count(b.ShortStreams, "stream", "streams")+" on "+
 			words.AndMore(b.Short, namesSaid)+lack))
+	}
+	if len(b.Filling) > 0 {
+		copies, are, found := "the copies of ", " are still being filled", ", or weren't found whole since"
+		if len(b.Filling) == 1 && b.FillingStreams == 1 {
+			copies, are, found = "the copy of ", " is still being filled", ", or wasn't found whole since"
+		}
+		why = append(why, words.Said(copies+words.Count(b.FillingStreams, "stream", "streams")+" on "+
+			words.AndMore(b.Filling, namesSaid)+are+found))
 	}
 	if b.Unanswered > 0 {
 		why = append(why, words.Said(words.Count(b.Unanswered, "stream", "streams")+
@@ -458,6 +470,7 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 	if needs.Short, needs.ShortStreams = short, len(streams); fills {
 		needs.Untold, needs.Unproven = whoseOf(copies.Uncompared, streams), whoseOf(copies.Unproven, streams)
 	}
+	needs.Filling, needs.FillingStreams = whoseOf(copies.Filling, slices.Collect(maps.Keys(copies.Filling))), len(copies.Filling)
 	needs.Settling = copies.Settling
 	if !needs.nothing() {
 		return spare{}, needs

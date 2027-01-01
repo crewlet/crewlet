@@ -295,10 +295,15 @@ func (r *record) trustsNone() {
 // nothing that another copy holds ([record.spare]). Lowering the count waits until every copy that may lead is known to be whole. A server
 // that was removed comes back by a start of its own. And one that crashes meanwhile has this member look as it starts ([Watch.announced]).
 func (r *record) comes(stream string, mine streamCopy) {
+	was, known := r.counts[stream]
 	if mine.unnamed() { // Its log doesn't run, so it can't name the others, who go on as they were.
+		if !known && !r.looked {
+			r.counts[stream] = nil // It was there at the start.
+		}
 		return
 	}
-	was, members := r.counts[stream], mine.members
+	members := mine.members
+	r.arrives(stream, mine, was, !known && r.looked)
 	r.counts[stream] = members
 	beside := slices.ContainsFunc(slices.Concat(was, members), func(m peerID) bool {
 		return r.doubtOf(stream, m) != doubtNone || r.shorter[pair{stream, m}].stands()
@@ -318,6 +323,51 @@ func (r *record) comes(stream string, mine streamCopy) {
 		if _, looked := r.full[stream][m]; beside && !looked {
 			r.besideDoubt[p] = true
 		}
+	}
+}
+
+// arrives notes whose copies came since the last look: of mine's group, which had the members was. COMES NEW, LACKS ALL OF IT, until a look
+// finds it whole ([record.hasCome]), and nobody stops beside it meanwhile: the two others confirm every write together, and the server
+// calls it level while it is still empty. All of them did where this member's own copy came while it ran (new), and after a clean
+// stop those that the list names. IT IS KEPT APART FROM WHAT A LOOK FOUND: no copy is short for being new, which would be an alarm.
+func (r *record) arrives(stream string, mine streamCopy, was []peerID, isNew bool) {
+	then := r.stopped[stream]
+	for _, m := range mine.members {
+		listed := len(was) == 0 && then.Group == mine.group && slices.Contains(then.Arrived, m)
+		if m != r.self && (isNew || listed || len(was) > 0 && !slices.Contains(was, m)) {
+			r.arrived[pair{stream, m}] = true
+		}
+	}
+}
+
+// arriving is whose copies of stream, among members, came and weren't found whole since.
+func (r *record) arriving(stream string, members []peerID) (of []peerID) {
+	for _, m := range members {
+		if r.arrived[pair{stream, m}] {
+			of = append(of, m)
+		}
+	}
+	return of
+}
+
+// undecidedNew is whether the copy p names is new, and a regular look was there since and didn't find it whole: a silent one is asked nothing.
+func (r *record) undecidedNew(p pair) bool {
+	_, looked := r.full[p.stream][p.member]
+	return looked && r.arrived[p]
+}
+
+// hasCome ends that the copy p names is new, once it is found whole beside this member's, mine, by v, what a look says of c, its
+// counts. WHERE MESSAGES ARE ALWAYS WRITTEN NO LOOK MAY FIND THAT of a stream with gaps: there it has come once it goes as far as the
+// fullest one did when it was asked, before, and lacks nothing that shows. A mailbox's has closer looks for that. NOT WHILE MINE IS BEHIND
+// ANOTHER'S: it may be as new, and two empty ones are alike.
+func (r *record) hasCome(p pair, c, before, mine streamCopy, v verdict, whole bool) {
+	far := v.compared && !v.unsure && v.missing == 0 && !r.mailbox(p) && before.group == c.group && c.last >= before.last
+	behind := slices.ContainsFunc(mine.members, func(m peerID) bool {
+		other, holds := r.said[m].copies[p.stream]
+		return m != r.self && holds && other.group == mine.group && other.writes != writingStopped && other.last > mine.last
+	})
+	if (whole || far) && !behind {
+		delete(r.arrived, p)
 	}
 }
 
@@ -350,13 +400,15 @@ func (r *record) meets(of versus, now time.Time) {
 	r.meetsAt(of, !r.vouches(of), now)
 }
 
-// meetsCloser takes a closer look at c, the copy p names, beside mine for the same. Whatever else it shows says nothing: under
-// mail one count beside another tells neither that c is short nor that it isn't.
+// meetsCloser takes a closer look at c, the copy p names, beside mine for the same, or because it is new ([record.arrives]). Whatever else
+// it shows says nothing: under mail one count beside another tells neither that c is short nor that it isn't.
 func (r *record) meetsCloser(p pair, c, mine, before streamCopy, now time.Time) {
 	of := versus{p, r.self}
 	if v, _, over := r.looksCloser(of, beside(c, mine, before), now); over && v.sure() {
-		r.meets(of, now)
-		r.vouched(p.stream)
+		if r.hasCome(p, c, before, mine, v, true); r.mayBeCut(p) {
+			r.meets(of, now)
+			r.vouched(p.stream)
+		}
 	}
 }
 

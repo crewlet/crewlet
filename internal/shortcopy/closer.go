@@ -314,7 +314,7 @@ func (r *record) open(stream string, member peerID, now time.Time) (theirs, mine
 		return goesOn || unproven && !r.rests(of, now)
 	}
 	p, own := pair{stream, member}, versus{pair{stream, r.self}, member}
-	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && r.told(p) == copyLacking || r.mayBeCut(p) && (r.met[stream] || r.mustMeet[stream]) && !r.awaitsWord(stream) && !r.proofs[p][r.self].twice())
+	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && (r.told(p) == copyLacking || r.undecidedNew(p)) || r.mayBeCut(p) && (r.met[stream] || r.mustMeet[stream]) && !r.awaitsWord(stream) && !r.proofs[p][r.self].twice())
 	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own) || r.hasToMeet(stream)) && !r.proofs[own.pair][own.against].stands())
 }
 
@@ -704,7 +704,7 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			}
 		}
 		other, mine := r.open(stream, member, now)
-		if other && !r.inDoubt(versus{p, r.self}, c) && r.mayBeCut(p) {
+		if other && !r.inDoubt(versus{p, r.self}, c) && (r.mayBeCut(p) || r.arrived[p]) {
 			r.meetsCloser(p, c, own[stream], before[stream], now)
 			other = false
 		}
