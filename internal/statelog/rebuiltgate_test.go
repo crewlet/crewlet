@@ -373,7 +373,7 @@ func TestAnotherNodesCopyOfAGateOnALogBuiltAgain(t *testing.T) {
 func TestAnEvictionIsAnsweredAgainBesideARowThatCantBeRead(t *testing.T) {
 	t.Parallel()
 	h := leftBehind(t)
-	at := statelog.PeerStands{Generation: 7, Seq: 9}
+	at := statelog.PeerStands{Generation: 7, Seq: 9, StoredAt: reanchorCreated.Add(9 * time.Second)}
 	reads := func(err error) {
 		h.peers = func(context.Context, string) (statelog.PeerStands, error) { return at, err }
 	}
@@ -386,7 +386,7 @@ func TestAnEvictionIsAnsweredAgainBesideARowThatCantBeRead(t *testing.T) {
 	reads(unread)
 	res, err = h.evicts("node-b", named)
 	stands(t, "the same one, its row gone bad", res, err, 1)
-	at = statelog.PeerStands{Generation: 7, Seq: 8, LastRead: true}
+	at = statelog.PeerStands{Generation: 7, Seq: 8, StoredAt: reanchorCreated.Add(8 * time.Second), LastRead: true}
 	reads(nil)
 	res, err = h.evicts("node-b", named)
 	stands(t, "the same one, its node damaged since, which had read no further", res, err, 1)
