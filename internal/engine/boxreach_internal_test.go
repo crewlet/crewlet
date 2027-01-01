@@ -459,7 +459,7 @@ func tryingNode(t *testing.T) *Engine {
 // stands, and nothing is asked for it.
 //
 // Mutations, each red: go by this node's own role; take one Gitlet node for enough; count a node that serves no
-// API; go on once the live nodes could not be read; prefer the fleet's own address to the variable's.
+// API; prefer the fleet's own address to the variable's.
 func TestABoxReachesGitletAtTheFleetsAddressWhereEveryNodeBehindItServesIt(t *testing.T) {
 	t.Parallel()
 	const data, ingress, code, seats = placement.RoleData, placement.RoleIngress, placement.RoleGitlet, placement.RoleSeats
@@ -530,7 +530,7 @@ func (unreadLeases) ListLive(context.Context, coord.Class) ([]coord.Lease, error
 // WHAT A FAILED READ OF THE LIVE NODES LEFT UNKNOWN STAYS AS IT WAS: a store that is away for a moment takes no
 // repository from the runs of this node, and it gives none either.
 //
-// Mutation: keep what a failed read answered → red.
+// Mutations, each red: keep what a failed read answered; answer a failed read with no.
 func TestAnUnreadListOfNodesTakesNoRepositoryFromARun(t *testing.T) {
 	t.Parallel()
 	e := besideNodeA(t, placement.Roles(placement.RoleData, placement.RoleIngress, placement.RoleGitlet), nil)

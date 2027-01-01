@@ -259,6 +259,7 @@ func bootCompanyIn(t *testing.T, doc string, model *scriptedModel, dbPath, strea
 	// the run's box from again.
 	boot.API.Port = ln.Addr().(*net.TCPAddr).Port
 	boot.API.ExternalURL = listenerURL(ln)
+	boot.API.Auth.AcceptInsecure = true // Off loopback, where a case has its own address serve.
 	e, chatLive := bootEngine(t, engine.Options{
 		Bootstrap: &boot, Company: cfg, ActivatedAt: harnessActivation,
 		Environment: nodeEnvironment(env), SandboxPollInterval: runPollInterval,
