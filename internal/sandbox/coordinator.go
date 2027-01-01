@@ -1146,6 +1146,9 @@ type Coordinator struct {
 	// parks is each turn's park the store has not answered, by turn id, made
 	// again until it does (parkowed.go). Under mu.
 	parks map[string]*owedPark
+	// recounts is each seat's recount the store has not answered, made again
+	// until it does (recount.go). Under mu.
+	recounts map[string]*owedRecount
 	// refused are the completions the node's gate refused on a condition, by turn
 	// id, kept so the condition clearing re-fires each at once
 	// ([Coordinator.Readmit]), not a poll later. Under mu.
@@ -1413,6 +1416,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		unsettled:    map[string]hostUnsettled{},
 		republish:    map[string]*refirePublish{},
 		parks:        map[string]*owedPark{},
+		recounts:     map[string]*owedRecount{},
 		refused:      map[string]refusedCompletion{},
 		refiring:     map[string]int{},
 		liftedDuring: map[string]rowHold{},
@@ -1520,6 +1524,9 @@ func (c *Coordinator) Stop() {
 		c.dropRepublishLocked(turnID)
 	}
 	c.dropParksLocked("")
+	for handle := range c.recounts {
+		c.dropRecountLocked(handle)
+	}
 	// Kept completions' re-fires too: nothing waits for them
 	// ([Coordinator.keepLocked]) and the next holder owes the announcement.
 	for turnID := range c.refused {
@@ -1877,19 +1884,19 @@ func (c *Coordinator) OnStarted(ctx context.Context, ev types.ExecutorLaunched) 
 
 // syncSeat sets both of a seat's counts from one listing of the store, the
 // arbiter, so redeliveries, restarts and takeovers converge; an unreadable store
-// leaves them alone. A recount during which this node moved the seat, or
-// another recount was written, reads again, up to [seatRecountRounds]; a run
-// with a write of this node's out is counted where those writes leave it
-// ([Coordinator.countedLocked]), so a write's answer moves the count once. See
-// the package doc, "Recounting a seat".
+// leaves them alone and the recount owed (recount.go). A recount during which
+// this node moved the seat, or another recount was written, reads again, up to
+// [seatRecountRounds]; a run with a write of this node's out is counted where
+// those writes leave it ([Coordinator.countedLocked]), so a write's answer moves
+// the count once. See the package doc, "Recounting a seat".
 func (c *Coordinator) syncSeat(ctx context.Context, handle string) {
 	for range seatRecountRounds {
 		c.mu.Lock()
-		moved := c.moves[handle]
+		moved, owed := c.moves[handle], c.recounts[handle]
 		c.mu.Unlock()
 		runs, err := c.pending.ListActiveForSeat(ctx, handle)
 		if err != nil {
-			log.WarnContext(ctx, "sandbox_busy_sync_failed", "agent", handle, "error", err.Error())
+			c.oweRecount(ctx, handle, "sandbox_busy_sync_failed", "error", err.Error())
 			return
 		}
 		served := c.servedOf(ctx, runs)
@@ -1905,6 +1912,7 @@ func (c *Coordinator) syncSeat(ctx context.Context, handle string) {
 		c.heldFromListingLocked(handle, runs, served)
 		// THIS RECOUNT MOVES THE SEAT TOO, for an older recount still on its way.
 		c.moves[handle]++
+		c.recountedLocked(handle, owed)
 		was := c.runs[handle]
 		if counts == (seatRuns{}) {
 			delete(c.runs, handle)
@@ -1917,9 +1925,8 @@ func (c *Coordinator) syncSeat(ctx context.Context, handle string) {
 		c.reconcileHold(ctx, handle)
 		return
 	}
-	log.WarnContext(ctx, "sandbox_busy_sync_unsettled", "agent", handle,
-		"detail", "the seat's runs kept moving under the recount, so the counts this node "+
-			"already kept stand")
+	c.oweRecount(ctx, handle, "sandbox_busy_sync_unsettled", "error",
+		"the seat's runs kept moving under the recount")
 }
 
 // countedLocked is handle's seat's counts from a listing of its runs: each run
@@ -1954,8 +1961,8 @@ func (c *Coordinator) countedLocked(handle string, runs []PendingRun) seatRuns {
 // longer than an answered question's: answer recorded, run claimed, claim given
 // back, next launch, four store writes at a listing's pace. Eight rounds is that
 // burst twice over, so a recount starting at a burst's head still settles; a
-// recount giving up may leave counts uncorrected a while (a park and a recorded
-// answer trigger no recount). A bound rather than more, because every round
+// recount giving up is owed (recount.go), as nothing else may ask for one (a park
+// and a recorded answer don't). A bound rather than more, because every round
 // lists every run the fleet holds.
 const seatRecountRounds = 8
 
@@ -7062,6 +7069,8 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	c.mu.Lock()
 	// AND ANY PARK STILL OWED, whose run the successor finds launching.
 	c.dropParksLocked(handle)
+	// AND A RECOUNT STILL OWED: the successor counts the seat afresh.
+	c.dropRecountLocked(handle)
 	delete(c.runs, handle)
 	// AND THE WRITES OUT ON THE SEAT'S RUNS, same step: a later answer moves
 	// nothing and a recovery here counts each run afresh (countwrite.go).
