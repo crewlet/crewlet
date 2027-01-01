@@ -164,7 +164,7 @@ A person in chat is somebody in the identity directory acting as their human sea
 
 **Read state** (how far each seat has read in each room, what it muted, whether its person is in do-not-disturb) lives in [coordination](coordination.md), not on the log: a cursor is one reader's attention that nobody replays, and at a realistic flush rate it would be the highest-volume thing the company writes. It has no expiry (an expired cursor would mark a finished room unread); a seat's read state is forgotten [24 hours after the seat leaves the org chart](seat-ownership.md#the-removed-seat), the grace a removed seat's mailbox gets, and kept if the seat is restored before then.
 
-It is written through the operator surface's `mark_chat_read`, like every dashboard gesture, and every node that serves sockets **watches** those records, so a flush that lands is pushed to the seat's open screens wherever attached. It is derived from the record itself (no message for a peer to forge), and a second tab on another ingress node clears its badge with the first. Each pushed state carries the revision the record stands at and a screen keeps the highest, so out-of-order pushes cannot restore an older state. A flush whose answer was lost may have landed: it answers `unknown`, safe to repeat because a cursor only moves forward, and the watch pushes the record as it stands. A mute is per room, not a list: a flush mutes or unmutes the rooms it names and every other keeps its state, so a screen mutes its room without reading what else is muted, and two tabs muting two rooms both land.
+It is written through the operator surface's `mark_chat_read`, like every dashboard gesture, and every node that serves sockets **watches** those records, so a flush that lands is pushed to the seat's open screens wherever attached. It is derived from the record itself (no message for a peer to forge), and a second tab on another ingress node clears its badge with the first. Each pushed state carries the revision the record stands at and a screen keeps the highest, so out-of-order pushes cannot restore an older state. What a node finds as it begins to watch, and the first state a screen gets after it reconnected, take the place of what the screen holds instead: a broker put back from an older copy of its store goes on below the revisions it gave before. How far that person had read in an open chat screen is then written again, where the copy holds less. A flush whose answer was lost may have landed: it answers `unknown`, safe to repeat because a cursor only moves forward, and the watch pushes the record as it stands. A mute is per room, not a list: a flush mutes or unmutes the rooms it names and every other keeps its state, so a screen mutes its room without reading what else is muted, and two tabs muting two rooms both land.
 
 The same surface's `list_channels` counts each room's unread room posts (a reply is read in its thread, so does not count there), and marks the seat's muted rooms and a do-not-disturb its person is in. A read state that cannot be read is said, not counted from zero, which would call every room unread.
 ## What a reader keeps
@@ -192,7 +192,10 @@ None is on the chat log or affects anybody else.
   new to them while it is above both the room's place and the thread's own.
 - **Mark unread.** A place only moves forward, so two tabs flushing at once never
   move it back; setting a room's place back before a message is the one
-  exception, made where asked.
+  exception, made where asked. It stands until they read further in the room:
+  their screen writes nothing over it that they had read before. Another open tab
+  still can, in the 15 seconds its own reading waits to be written: a place set
+  past the one the record held looks like reading to it.
 
 Each mark is named on its own, never as the whole list, so two tabs marking two
 things at once both land. A person may star 256 rooms, set 256 rooms to every

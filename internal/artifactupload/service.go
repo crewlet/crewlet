@@ -162,9 +162,10 @@ type Deps struct {
 	// engine's FleetTime(): every node reads the one ledger ([holdClock]).
 	Clock fleettime.Clock
 
-	// Monotonic is the clock a finalize's exclusive window is held on, never
-	// compared with another machine's; nil is the wall clock with its
-	// monotonic reading.
+	// Monotonic is the clock a finalize's exclusive window is held on, and
+	// the one Objects' room is told on when the ledger was asked for
+	// ([objstore.Room.Reserved]), never compared with another machine's; nil
+	// is the wall clock with its monotonic reading.
 	Monotonic func() time.Time
 }
 

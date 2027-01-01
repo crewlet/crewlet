@@ -16,7 +16,7 @@ import type { ReactNode } from "react";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import type { ChatChannelsAnswer } from "~/protocol/index.ts";
+import type { ChatChannelsAnswer, ChatReadState } from "~/protocol/index.ts";
 import { ADA, mountChat, NATIVE_SERVICES } from "~/test/chat.tsx";
 import { settled } from "~/test/settle.ts";
 import { LIVE_REFETCH_MS } from "./chatLive.ts";
@@ -147,7 +147,11 @@ function Rooms() {
 
 function mount(
   children: ReactNode,
-  { viewer = ADA, rows = [row("ada-bo", "dm", { unread: 2 })] } = {},
+  {
+    viewer = ADA,
+    rows = [row("ada-bo", "dm", { unread: 2 })],
+    read,
+  }: { viewer?: Record<string, unknown>; rows?: Row[]; read?: ChatReadState } = {},
 ) {
   const mounted = mountChat(<ChatRoomsProvider>{children}</ChatRoomsProvider>, {
     viewer,
@@ -156,6 +160,7 @@ function mount(
       what === "chat_channels"
         ? answer(rows, {
             waiting: [{ channel_id: "ada-bo", root_id: "", count: 2, capped: false }],
+            read,
           })
         : {},
   });
@@ -302,10 +307,18 @@ describe("the frame's one reading", () => {
     }
   });
 
-  test("re-reads when this person's own read state moves past what it drew", async () => {
-    const { asked, store } = mount(<Badge />);
-    await waitFor(() => expect(asked()).toHaveLength(1));
-    act(() => store.applyChatRead({ handle: "ada", revision: 7, cursors: { "ada-bo": 3 } }));
+  // THE COUNTS IT DREW WERE COUNTED AGAINST ANOTHER STATE, whichever revision
+  // is the higher: a broker put back from an older copy of its store hands the
+  // tab a lower one, and rooms read since that copy are unread again.
+  // Mutation: read again only for a revision above the one drawn.
+  test.each([
+    ["moves on", 47],
+    ["is an older one that replaces it", 7],
+  ])("re-reads when this person's own read state %s", async (_, revision) => {
+    const { asked, store } = mount(<Badge />, { read: { handle: "ada", revision: 40 } });
+    await waitFor(() => expect(store.state.chatRead?.revision).toBe(40));
+    expect(asked()).toHaveLength(1);
+    act(() => store.applyChatRead({ handle: "ada", revision, replaces: true }));
     await waitFor(() => expect(asked()).toHaveLength(2));
   });
 });

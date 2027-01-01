@@ -101,11 +101,11 @@
 // ([record.spare]).
 //
 // ITS MEMBER GIVES UP WHAT IS READ THROUGH IT ([record.leaves]). The server moves the stream's
-// lead alone. Measured: a mailbox's consumer led there was handed none of 263 letters in 270 s,
-// and none of 28 watches kept there heard the next write. So a consumer goes to a member that
-// writes its copy, and one that this member alone holds, which keeps nothing, is removed: its
-// reader opens another. Not to a copy that was seen to lack messages: a consumer steps over
-// those for good, and what waits is lost to nobody.
+// lead alone. Measured: a mailbox's consumer led there got none of 263 letters in 270 s, and
+// none of 28 readers there heard the next write. So a consumer goes to a member that writes its
+// copy, and one this member alone holds, which keeps nothing, is removed: its reader opens
+// another. Not to a copy seen to lack messages: a consumer steps over those for good, and what
+// waits is lost to nobody. A watch leaves by itself (jsapi.Follow).
 //
 // # Who acts, and what ends it
 //

@@ -14,17 +14,16 @@
 //   - THAT AN OBJECT IS NOWHERE ([Whereabouts.Moved]). One that is late would take each file for lost that is only in a
 //     store it hasn't heard of.
 //
-// Both go by the record itself, which is asked by a write that most of the members take
+// Both go by the record itself: it is read, and most of the members say by a write that they take that it stands
 // ([coord.ObjectStores.ObjectBackendsStand]). So a node that is cut off from the others gets no answer and says so,
 // rather than one that was right when it last heard.
 //
 // # A node goes by a newer record at once, and opens each store by itself
 //
 // It hears of one from the watch, or from one of the two answers above, which may find that the files moved before the
-// watch says so. It goes by that one from then on, and never again by an older. What the record names and the node hasn't
-// open is opened meanwhile, each store by a goroutine of its own that tries until it opens ([Whereabouts.Run]): ONE THAT
-// DOESN'T ANSWER TAKES A MINUTE AND MORE TO GIVE UP, and holds up neither another store nor the next record, which may be
-// the one that takes it back.
+// watch says so. What the record names and the node hasn't open is opened meanwhile, each store by a goroutine of its own
+// that tries until it opens ([Whereabouts.Run]): ONE THAT DOESN'T ANSWER TAKES A MINUTE AND MORE TO GIVE UP, and holds up
+// neither another store nor the next record, which may be the one that takes it back.
 //
 // A STORE THAT ISN'T OPEN HOLDS UP NOTHING THAT ANOTHER HAS: what is in the others is found, and new objects are put if
 // theirs is open. Of an object that none of the others has nobody is told that it is nowhere, for the one that isn't open
@@ -41,12 +40,34 @@
 // A STORE IS REACHED AS IT WAS UNTIL IT OPENS ANEW. How it is reached changes with what the record says of it, or with what
 // this only names, as a credential in the company's secret store, which is asked for each minute ([Opened.Renewed]). So one
 // that is mistyped, or of which only the half was changed yet, takes no file from anybody, and [State] says why it doesn't open.
+//
+// # Which of two records is the newer
+//
+// A VERSION ORDERS WHAT ONE WATCH SAYS, AND NOTHING BEYOND THAT. The broker may be put back from an older copy of its store while
+// the nodes run on. Each watch ends then (internal/coord/kv), and the record goes on from the version that the copy has. It may
+// come to the very one that the node goes by and say something else, so two records are the same by all that they say. And what
+// counts is when one was asked for:
+//
+//   - IT TAKES THE PLACE OF THE ONE THAT THE NODE WENT BY WHEN IT ASKED, whatever the two versions.
+//   - OF ONE THAT THE NODE CAME TO GO BY SINCE ONLY IF ITS VERSION IS HIGHER: a put may have found that one while a watch was
+//     yet to say what came before it, and the node doesn't go back.
+//
+// What a watch says first is the record as the leader had it once the watch was asked for, and what it says after that came
+// later. WHAT WAS ONLY READ IS NOTHING TO GO BY: a member that is behind gives an older one, at a lower version too. The node
+// asks whether it stands first, which such a member can't say.
+//
+// THE FLEET IS ASKED ABOUT WHAT WAS JUST READ, each time, and not about what the node goes by: it compares versions alone, and
+// would say of a record that is gone that it stands, for another that came to its version.
+//
+// WHAT SOMEBODY FOUND OUT WHERE THE FILES ARE COUNTS UNDER ONE WATCH ([Whereabouts.KeptBy]): once that ended the store may have
+// gone back with the record as it was, and without what the broker's own bucket got since.
 package whereabouts
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -120,6 +141,8 @@ type Whereabouts struct {
 
 	mu      sync.Mutex
 	at      view
+	words   uint64                // how often the node came to go by a record, and a watch of it ended
+	hears   bool                  // whether a watch is on that has said what it says first
 	opening []coord.ObjectBackend // the stores that somebody opens ([Whereabouts.opens])
 	puts    map[string]int        // those under way, by the store that each goes into
 	signed  map[string]time.Time  // until when a client may put into a store by itself
@@ -130,6 +153,7 @@ type Whereabouts struct {
 // and what the node had open besides, as long as it is asked on. It is never changed.
 type view struct {
 	record coord.ObjectBackends
+	word   uint64 // [Whereabouts.words] as the node came to go by it
 	stores []store
 	left   []store
 	kept   objstore.Kept
@@ -372,16 +396,19 @@ func (w *Whereabouts) tried(entry coord.ObjectBackend, opened Opened, why error)
 // watch hears of each record, and again once a watch has ended.
 func (w *Whereabouts) watch(ctx context.Context) {
 	for tries := 1; ; tries++ {
+		asked := w.Kept().Word
 		updates, err := w.cfg.Records.WatchObjectBackends(ctx)
 		if err == nil {
 			for u := range updates {
+				if u.Backends != nil {
+					asked = w.hear(ctx, *u.Backends, asked) // What it says next takes the place of this one.
+				}
 				if u.Current {
 					tries = 1
-				}
-				if u.Backends != nil {
-					w.hear(ctx, *u.Backends)
+					w.watched(true)
 				}
 			}
+			w.watched(false)
 		}
 		if ctx.Err() == nil {
 			log.WarnContext(ctx, "object_stores_watch_ended", "error", err, "detail", "this node goes by what it last heard, and watches again")
@@ -394,19 +421,35 @@ func (w *Whereabouts) watch(ctx context.Context) {
 	}
 }
 
-// hear has the node go by record, unless it goes by a newer one.
-func (w *Whereabouts) hear(ctx context.Context, record coord.ObjectBackends) {
+// watched is that a watch has said what it says first, or has ended.
+func (w *Whereabouts) watched(on bool) {
 	w.mu.Lock()
-	if record.Version <= w.at.record.Version {
-		w.mu.Unlock()
-		return
+	defer w.mu.Unlock()
+	if w.hears = on; !on {
+		w.words++
 	}
-	was, at := w.at, w.follows(w.at, record)
+}
+
+// hear has the node go by record, which was asked for while it went by the word asked, unless it goes by another by now whose
+// version is no lower. It answers the word that record is to the node, and asked where it doesn't go by that.
+func (w *Whereabouts) hear(ctx context.Context, record coord.ObjectBackends, asked uint64) (word uint64) {
+	w.mu.Lock()
+	was := w.at
+	switch {
+	case reflect.DeepEqual(record, was.record):
+		w.mu.Unlock()
+		return was.word
+	case was.word != asked && record.Version <= was.record.Version:
+		w.mu.Unlock()
+		return asked
+	}
+	at := w.follows(was, record)
 	w.at = at
 	w.mu.Unlock()
 	close(was.over)
 	at.say(ctx)
 	w.another()
+	return at.word
 }
 
 // another is that the node goes by something else from now on, so that a store may be there to open.
@@ -418,9 +461,10 @@ func (w *Whereabouts) another() {
 	}
 }
 
-// follows is what a node goes by once it hears of record, and went by v before.
+// follows is what the node goes by from now on, which hears of record and went by v before.
 func (w *Whereabouts) follows(v view, record coord.ObjectBackends) view {
-	next, had := view{record: record, over: make(chan struct{})}, slices.Concat(v.stores, v.left)
+	w.words++
+	next, had := view{record: record, word: w.words, over: make(chan struct{})}, slices.Concat(v.stores, v.left)
 	for _, entry := range record.Named() {
 		next.stores = append(next.stores, w.carried(had, entry))
 	}
@@ -459,7 +503,7 @@ func (v view) settled() view {
 	} else {
 		v.left = nil
 	}
-	v.kept = objstore.Kept{In: asked[0].Place, Version: v.record.Version}
+	v.kept = objstore.Kept{In: asked[0].Place, Word: v.word}
 	for _, s := range asked[1:] {
 		v.kept.Also = append(v.kept.Also, s.Place)
 	}
@@ -504,6 +548,16 @@ func (w *Whereabouts) Kept() objstore.Kept {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.at.kept
+}
+
+// KeptBy is where they are by record, for whoever goes by what it finds there for longer, and false while the node goes by
+// another: one that it is yet to hear of, or that a store which went back has lost, at the same version too. So it is with no
+// watch on, since ONLY THE END OF ONE TELLS OF SUCH A STORE. since is another number, never one of before, with each record and
+// each watch.
+func (w *Whereabouts) KeptBy(record coord.ObjectBackends) (kept objstore.Kept, since uint64, ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.at.kept, w.words, w.hears && reflect.DeepEqual(record, w.at.record)
 }
 
 // Reached is the store called name as the node has it open, whatever the record says of what goes there, and false where it doesn't, or the
@@ -597,18 +651,9 @@ func (w *Whereabouts) changed() {
 
 // Landed goes by the record as it stands once the object is in the store called at, whichever one the node goes by.
 func (w *Whereabouts) Landed(ctx context.Context, at string) error {
-	record := w.Record()
-	for {
-		stands, err := w.cfg.Records.ObjectBackendsStand(ctx, record.Version)
-		if err != nil {
-			return fmt.Errorf("ask whether the company's files are still looked for where this one is: %w", err)
-		}
-		if stands {
-			break
-		}
-		if record, err = w.next(ctx, record.Version); err != nil {
-			return err
-		}
+	record, err := w.standing(ctx)
+	if err != nil {
+		return fmt.Errorf("ask whether the company's files are still looked for where this one is: %w", err)
 	}
 	is := func(entry coord.ObjectBackend) bool { name, _ := w.name(entry); return name == at }
 	if is(record.In) || !record.Closed && slices.ContainsFunc(record.Also, is) {
@@ -620,34 +665,37 @@ func (w *Whereabouts) Landed(ctx context.Context, at string) error {
 // Moved goes by the record as it stands once every store of kept was asked. Where it is another one by now, so does the node
 // before this answers.
 func (w *Whereabouts) Moved(ctx context.Context, kept objstore.Kept) (bool, error) {
-	version := w.Record().Version
-	if version != kept.Version {
+	if w.Kept().Word != kept.Word {
 		return true, nil
 	}
-	stands, err := w.cfg.Records.ObjectBackendsStand(ctx, version)
-	switch {
-	case err != nil:
+	if _, err := w.standing(ctx); err != nil {
 		return false, fmt.Errorf("ask whether the company's files are still where this node looks for them: %w", err)
-	case stands:
-		return false, nil
 	}
-	if _, err = w.next(ctx, version); err != nil {
-		return false, err
-	}
-	return true, nil
+	return w.Kept().Word != kept.Word, nil
 }
 
-// next reads the record, which isn't at version any more, and has the node go by it.
-func (w *Whereabouts) next(ctx context.Context, version uint64) (coord.ObjectBackends, error) {
-	record, found, err := w.cfg.Records.ObjectBackends(ctx)
-	switch {
-	case err != nil:
-		return record, fmt.Errorf("read where the company's files are: %w", err)
-	case !found:
-		return record, errors.New("the fleet has no record of where the company's files are any more")
-	case record.Version <= version:
-		return record, errors.New("the fleet's record of where the company's files are was changed just now, and can't be read yet: try again")
+// standing is the record as it stands, READ AND THEN ASKED ABOUT: the one that the node goes by may be gone and another be at its
+// version. The node goes by what this answers before it does, or by one that it heard of since.
+func (w *Whereabouts) standing(ctx context.Context) (coord.ObjectBackends, error) {
+	for refused := uint64(0); ; {
+		record, found, err := w.cfg.Records.ObjectBackends(ctx)
+		switch {
+		case err != nil:
+			return record, fmt.Errorf("read where they are: %w", err)
+		case !found:
+			return record, errors.New("the fleet has no record of where they are any more")
+		}
+		asked := w.Kept().Word
+		stands, err := w.cfg.Records.ObjectBackendsStand(ctx, record.Version)
+		switch {
+		case err != nil:
+			return record, err
+		case stands:
+			w.hear(ctx, record, asked)
+			return record, nil
+		case record.Version <= refused:
+			return record, errors.New("the fleet's record of that was changed just now, and can't be read yet: try again")
+		}
+		refused = record.Version
 	}
-	w.hear(ctx, record)
-	return record, nil
 }

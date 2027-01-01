@@ -156,13 +156,13 @@
 // So [gateView] WATCHES the seat lease bucket, which holds only `seat:` and
 // `node:` leases, and keeps only the classes ProtocolGateCounts counts rather
 // than trusting which bucket a record was written to. A BARRIER makes it exact:
-// [Store.streamPoint] reads the bucket's last sequence and clock from the
+// [Store.streamEnd] reads the bucket's last sequence and clock from the
 // stream LEADER, never from a member's own copy, and the gate waits until
 // the view has consumed through that sequence, skipping no record above
 // where it stood when the read began ([gateView.settle]). The view then
-// holds the newest record of every key written before the read, whichever
-// member the watch reads. It stops [gateViewIdle] after the last gate. A claim
-// refused [coord.RefusedHeld] and a duty claim run no gate.
+// holds the newest record of every key written before the read. It stops
+// [gateViewIdle] after the last gate. A claim refused [coord.RefusedHeld] and
+// a duty claim run no gate.
 //
 // # Every listing is ONE CERTIFIED PASS, and never the client's ListKeys
 //
@@ -185,7 +185,7 @@
 // The broker puts an ordinary consumer, and so the client's watch, on any member's
 // copy. One whose volume failed goes on delivering what held then, as live: a seat
 // reads as held by a node long gone. So a pass has a consumer that only the stream's
-// LEADER makes, over its own copy ([jsapi.Leader.Newest]). One that did not come to its
+// LEADER makes, over its own copy ([jsapi.Leader.Newest]), as a watch has. One that did not come to its
 // end is thrown away for another, and after [jsapi.PassesMost] every key the index names is
 // read by itself ([answerUnder]).
 //

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner/steersourcetest"
@@ -910,41 +912,100 @@ func TestANotesInboxIDIsItsJobs(t *testing.T) {
 	}
 }
 
-// droppingWatch is a run store whose first watch of a run's notes stops
-// hearing after its first view — the close the coordination contract says
-// means "watch again" (a broker that went away, a watch the store gave up on).
-type droppingWatch struct {
-	sandbox.PendingStore
-	once    sync.Once
+// watchBreaks breaks the first watches a store is asked for, and keeps when each was begun
+// and how many are open. The first refuses of them can't begin; each of the next drops stops
+// hearing after its first state, the close the coordination contract says means "watch again"
+// (a broker that went away, a store put back from an older copy). The zero value breaks none.
+type watchBreaks struct {
+	refuses, drops int
+	// why is what a watch that can't begin is answered, [coord.ErrUnavailable] for nil.
+	why error
+	// dropped is closed once the first watch to be dropped has ended, nil where no case asks.
 	dropped chan struct{}
+
+	mu    sync.Mutex
+	begun []time.Time
+	open  int
 }
 
-func (w *droppingWatch) WatchNotes(ctx context.Context, turnID string) (<-chan sandbox.NotesView, error) {
-	first := false
-	w.once.Do(func() { first = true })
-	if !first {
-		return w.PendingStore.WatchNotes(ctx, turnID)
+// everyWatch is more watches than any case begins that keeps the pauses, and few enough that
+// one that keeps none is soon through them and says so.
+const everyWatch = 1 << 12
+
+// times is when each watch was begun, in order.
+func (b *watchBreaks) times() []time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.begun)
+}
+
+// openNow is how many of the watches have begun and not ended.
+func (b *watchBreaks) openNow() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.open
+}
+
+// opened counts one more watch open, until ctx, which it was begun with, ends.
+func (b *watchBreaks) opened(ctx context.Context) {
+	count := func(by int) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.open += by
+	}
+	count(1)
+	context.AfterFunc(ctx, func() { count(-1) })
+}
+
+// breakingWatch is watch, broken as b says.
+func breakingWatch[T any](ctx context.Context, b *watchBreaks,
+	watch func(context.Context) (<-chan T, error)) (<-chan T, error) {
+
+	b.mu.Lock()
+	b.begun = append(b.begun, time.Now())
+	n := len(b.begun) - b.refuses
+	b.mu.Unlock()
+	switch {
+	case n <= 0:
+		return nil, cmp.Or(b.why, coord.ErrUnavailable)
+	case n > b.drops:
+		states, err := watch(ctx)
+		if err == nil {
+			b.opened(ctx)
+		}
+		return states, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	views, err := w.PendingStore.WatchNotes(ctx, turnID)
+	states, err := watch(ctx)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	out := make(chan sandbox.NotesView, 1)
+	b.opened(ctx)
+	out := make(chan T, 1)
 	go func() {
-		defer close(w.dropped)
+		if n == 1 && b.dropped != nil {
+			defer close(b.dropped)
+		}
 		defer close(out)
 		defer cancel()
-		select {
-		case view, ok := <-views:
-			if ok {
-				out <- view
-			}
-		case <-ctx.Done():
+		if state, ok := <-states; ok {
+			out <- state
 		}
 	}()
 	return out, nil
+}
+
+// droppingWatch is a run store whose watches of a run's notes break as a case says.
+type droppingWatch struct {
+	sandbox.PendingStore
+	*watchBreaks
+}
+
+func (w droppingWatch) WatchNotes(ctx context.Context, turnID string) (<-chan sandbox.NotesView, error) {
+	return breakingWatch(ctx, w.watchBreaks, func(ctx context.Context) (<-chan sandbox.NotesView, error) {
+		return w.PendingStore.WatchNotes(ctx, turnID)
+	})
 }
 
 // A RUN'S VIEW OF ITS NOTES WATCHES AGAIN WHEN ITS WATCH STOPS HEARING. A hook
@@ -958,8 +1019,8 @@ func (w *droppingWatch) WatchNotes(ctx context.Context, turnID string) (<-chan s
 // reaches the view.
 func TestARunsViewOfItsNotesWatchesAgainWhenItsWatchCloses(t *testing.T) {
 	t.Parallel()
-	store := &droppingWatch{PendingStore: sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet),
-		dropped: make(chan struct{})}
+	store := droppingWatch{sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet),
+		&watchBreaks{drops: 1, dropped: make(chan struct{})}}
 	runs, _ := steersOver(t, steerRing, store)
 	launch := workingRun(t, store, runs, "run-1")
 	inbox := boundInbox(t, runs, store, "run-1", launch)
@@ -985,6 +1046,98 @@ func TestARunsViewOfItsNotesWatchesAgainWhenItsWatchCloses(t *testing.T) {
 		t.Fatalf("the hook after a batch was answered %q, want the note filed after the watch closed", answer)
 	}
 	servedNotRead(t, store, "run-1", "req-1", launch, takeOf(t, answer))
+}
+
+// pausesDouble fails the case unless begun, every watch of one record over four minutes
+// in which each ended at once, keeps the pace of [rewatch]: pauses that double from a tenth
+// of a second to five, each give or take a fifth, and never two alike, since a store that
+// was put back from an older copy ends all its watches at the same moment.
+//
+//fixedwait:bubble
+func pausesDouble(t *testing.T, begun []time.Time) {
+	t.Helper()
+	if len(begun) < 40 {
+		t.Fatalf("%d watches were begun in four minutes, want one at least every six seconds", len(begun))
+	}
+	var last time.Duration
+	for i := 1; i < len(begun); i++ {
+		pause, want := begun[i].Sub(begun[i-1]), min(100*time.Millisecond<<min(i-1, 10), 5*time.Second)
+		if pause < want*8/10 || pause > want*12/10 || pause == last {
+			t.Fatalf("the pause before watch %d is %s, after one of %s; want %s give or take a fifth", i+1, pause,
+				last, want)
+		}
+		last = pause
+	}
+}
+
+// A RUN'S VIEW WHOSE WATCH ENDS AGAIN AND AGAIN DOESN'T SPIN, though each watch brings a
+// state first ([pausesDouble]). It stops at once in such a pause too: the bridge waits for
+// it as it closes a job's inbox.
+//
+// Mutation: start the pace over at each state, watch again with no pause, or sit a pause
+// out though the view stopped.
+func TestARunsViewOfItsNotesWatchesAgainEverLater(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := droppingWatch{sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet),
+			&watchBreaks{drops: everyWatch}}
+		runs, _ := steersOver(t, steerRing, store)
+		workingRun(t, store, runs, "run-1")
+		view := runs.watch(t.Context(), "run-1")
+		time.Sleep(4 * time.Minute)
+		synctest.Wait()
+		pausesDouble(t, store.times())
+		at := time.Now()
+		view.stop()
+		if took := time.Since(at); took != 0 {
+			t.Errorf("the view took %s to stop in a pause, want none", took)
+		}
+	})
+}
+
+// A WATCH THAT LASTED STARTS THE PACE OVER, so news is hardly late for one lost now and
+// then in the hours a run may take. Lasting is as long as the longest pause: one that ended
+// sooner is begun again no oftener than a store that stays away is asked.
+//
+// Mutation: never start the pace over, or for a watch that lasted less.
+func TestAWatchThatLastedStartsThePaceOver(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		watches := []struct{ lasts, pause time.Duration }{
+			{0, 100 * time.Millisecond},
+			{0, 200 * time.Millisecond},
+			{5*time.Second - 1, 400 * time.Millisecond},
+			{5 * time.Second, 100 * time.Millisecond},
+			{0, 200 * time.Millisecond},
+			{time.Hour, 100 * time.Millisecond},
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		var begun, ended []time.Time
+		rewatch(ctx, func(context.Context) (<-chan int, error) {
+			begun = append(begun, time.Now())
+			if len(begun) > len(watches) {
+				stop()
+				return nil, ctx.Err()
+			}
+			states := make(chan int)
+			go func() {
+				defer close(states)
+				time.Sleep(watches[len(ended)].lasts)
+				ended = append(ended, time.Now())
+			}()
+			return states, nil
+		}, nil, nil)
+		if len(begun) != len(watches)+1 {
+			t.Fatalf("%d watches were begun, want one after each of the %d that ended", len(begun), len(watches))
+		}
+		for i, w := range watches {
+			if pause := begun[i+1].Sub(ended[i]); pause < w.pause*8/10 || pause > w.pause*12/10 {
+				t.Errorf("after a watch that lasted %s the pause is %s, want %s give or take a fifth", w.lasts,
+					pause, w.pause)
+			}
+		}
+	})
 }
 
 // stallingStore is a run store whose note reads — the record's read and a take

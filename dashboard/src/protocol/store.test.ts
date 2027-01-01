@@ -16,6 +16,7 @@ import { nodeCountLabel } from "../lib/format.ts";
 import type {
   ChatChange,
   ChatPresencePush,
+  ChatReadPush,
   EventEnvelope,
   FeedRow,
   OverlayRow,
@@ -1514,6 +1515,50 @@ describe("chat", () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  // A BROKER PUT BACK FROM AN OLDER COPY of its store goes on below the
+  // revision this tab holds. What its record held as the engine began to watch
+  // it says that it `replaces`; ordered by the revision instead, that state and
+  // every one after it would be late, the answers to this tab's own writes
+  // included, until the store had passed what the tab holds.
+  // Mutation: drop `replaces` from the test in `applyChatRead`.
+  test("a pushed read state that replaces is taken over a higher revision, and orders what follows", () => {
+    const store = new Store();
+    const socket = new LiveSocket(store);
+    const push = (data: ChatReadPush) =>
+      socket.onMessage(JSON.stringify({ kind: "chat_cursor_moved", data }));
+    push({ handle: "ada", cursors: { "room-1": 9 }, muted: ["m"], revision: 500, replaces: false });
+    push({ handle: "ada", cursors: { "room-1": 4 }, revision: 50, replaces: true });
+    expect(store.state.chatRead).toEqual({ handle: "ada", cursors: { "room-1": 4 }, revision: 50 });
+    push({ handle: "ada", cursors: { "room-1": 3 }, revision: 49, replaces: false });
+    expect(store.state.chatRead?.revision).toBe(50);
+    push({ handle: "ada", cursors: { "room-1": 5 }, revision: 51, replaces: false });
+    expect(store.state.chatRead?.revision).toBe(51);
+    // AN OLDER COPY WITH NO RECORD OF THE SEAT'S is an empty state, at no revision.
+    push({ handle: "ada", replaces: true });
+    expect(store.state.chatRead).toEqual({ handle: "ada" });
+  });
+
+  // A TAB THAT WAS AWAY WHILE THE STORE WENT BACK, as every tab is whose node
+  // restarted with its own broker, is told by nobody: the rail's answer over
+  // the new socket is what it hears first.
+  // Mutation: drop the flag that `setConnected` sets, or never lower it.
+  test("the first read state over a new socket is taken over a higher revision, and only that one", () => {
+    const store = new Store();
+    store.setConnected(true);
+    store.applyChatRead({ handle: "ada", cursors: { "room-1": 9 }, revision: 500 });
+    // A HEALTH FRAME IS NO NEW SOCKET: over the one it has, a lower one is late.
+    store.applyHealth(healthFrame({ nodes: 1 }));
+    store.applyChatRead({ handle: "ada", cursors: { "room-1": 4 }, revision: 50 });
+    expect(store.state.chatRead?.revision).toBe(500);
+
+    store.setConnected(false);
+    store.setConnected(true);
+    store.applyChatRead({ handle: "ada", cursors: { "room-1": 4 }, revision: 50 });
+    expect(store.state.chatRead).toEqual({ handle: "ada", cursors: { "room-1": 4 }, revision: 50 });
+    store.applyChatRead({ handle: "ada", cursors: { "room-1": 3 }, revision: 49 });
+    expect(store.state.chatRead?.revision).toBe(50);
+  });
+
   // THE REVISION ORDERS ONE SEAT'S STATES AND NOTHING ELSE. On the
   // coordination KV it is the bucket's own sequence, so the last seat's
   // latest flush can carry a higher number than the next seat's whole record:
@@ -1641,7 +1686,11 @@ describe("chat", () => {
 // answers once its revision is active, before this node applies it, so the
 // read it fired drew the state from before it, and a screen with no poll kept
 // that until a reload.
-test("a newer revision applied on this node is said once, by a push or a snapshot, and nothing else is", () => {
+//
+// AT A LOWER EPOCH TOO: a broker put back from an older copy of its store names
+// an older revision, and every one after it, at epochs below the last. A node
+// at epoch 0 has applied none since it started.
+test("another revision applied on this node is said once, by a push or a snapshot, and nothing else is", () => {
   const heard: (readonly string[])[] = [];
   const stop = session.onWritten((_, refreshes) => heard.push(refreshes));
   const store = new Store();
@@ -1655,5 +1704,11 @@ test("a newer revision applied on this node is said once, by a push or a snapsho
   store.applySnapshot({ health: healthFrame({ applied_epoch: 6 }) } as never);
   store.applySnapshot({ health: healthFrame({ applied_epoch: 6 }) } as never);
   expect(heard).toEqual([[APPLIED_REVISION], [APPLIED_REVISION]]);
+  store.applyHealth(healthFrame({ applied_epoch: 2 }));
+  expect(heard).toHaveLength(3);
+  store.applyHealth(healthFrame({ applied_epoch: 0 }));
+  expect(heard).toHaveLength(3);
+  store.applyHealth(healthFrame({ applied_epoch: 2 }));
+  expect(heard).toHaveLength(4);
   stop();
 });

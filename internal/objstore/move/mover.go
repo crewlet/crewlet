@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 type Records interface {
 	ObjectBackends(ctx context.Context) (coord.ObjectBackends, bool, error)
 	SetObjectBackends(ctx context.Context, b coord.ObjectBackends) (coord.ObjectBackends, bool, error)
+	ObjectBackendsStand(ctx context.Context, version uint64) (bool, error)
 }
 
 // Config is what a mover works with. Every field is needed but Hinders, Spares, Own and Changed.
@@ -27,9 +29,10 @@ type Config struct {
 	// Name says which store an entry of the record is, as [whereabouts.Config] has it.
 	Name func(coord.ObjectBackend) (string, error)
 
-	// Kept is where this node looks for the files, through the clients that a pass copies with
-	// ([whereabouts.Whereabouts.Kept]).
-	Kept func() objstore.Kept
+	// Kept is where this node looks for the files by record, through the clients that a pass copies with, and false while it goes
+	// by another, or nothing would tell it that the broker's store went back. since is another number once what was found there may
+	// not hold any more ([whereabouts.Whereabouts.KeptBy]).
+	Kept func(record coord.ObjectBackends) (kept objstore.Kept, since uint64, ok bool)
 
 	// Nodes is each node that runs, this one among them, and what it last said of itself, the stores named as record has
 	// them. One that runs and is left out has its files put again, or can't reach where they went.
@@ -61,7 +64,12 @@ type Config struct {
 type Mover struct {
 	cfg   Config
 	under sync.WaitGroup // of what is under way
-	holds int64          // how much [Config.Own] did when that was last known, of the goroutine that looks
+
+	// Of the goroutine that looks: how much [Config.Own] held when that was last known, the version of the record as it was last
+	// read, and the number that [Config.Kept] said then, 0 once the record was written since. Everything below was found under that.
+	holds   int64
+	version uint64
+	since   uint64
 
 	mu     sync.Mutex
 	passes *passes
@@ -69,12 +77,12 @@ type Mover struct {
 	looked *Looked
 }
 
-// passes is a pass that is under way, or a second look at [Config.Own], which reports only once it has ended.
+// passes is a pass that is under way, or a second look at [Config.Own], which reports only once it has ended. It goes by record.
 type passes struct {
-	version uint64
-	second  bool
-	end     context.CancelFunc
-	report  Report
+	record coord.ObjectBackends
+	second bool
+	end    context.CancelFunc
+	report Report
 }
 
 // Progress is how far the files are.
@@ -113,10 +121,13 @@ func NewMover(cfg Config) (*Mover, error) {
 // Look does what comes next for the files to be in wish, or with nil for all of them to be where new ones go, and says how
 // far they are. Beside an error it says where they are, if it could read that.
 //
-// A PASS GOES ON WHEN THIS RETURNS, until it is over, ctx ends, or a later look finds that the record is another one by then.
-// No step waits for it: what it copied stays, and the next one goes on from there. One goroutine looks, and ends it with
-// [Mover.End] once it looks no more.
+// A PASS GOES ON WHEN THIS RETURNS, until it is over, ctx ends, or a later look finds that the record is another one by then, or
+// that the broker's store may have gone back. No step waits for it: what it copied stays, and the next one goes on from there. One
+// goroutine looks, and ends it with [Mover.End] once it looks no more.
 func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend) (Progress, error) {
+	if err := m.asks(ctx); err != nil {
+		return Progress{}, fmt.Errorf("objstore/move: ask whether the company's files are still where they were: %w", err)
+	}
 	record, found, err := m.cfg.Records.ObjectBackends(ctx)
 	switch {
 	case err != nil:
@@ -124,7 +135,7 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend) (Progress, 
 	case !found:
 		return Progress{}, errors.New("objstore/move: the fleet has no record of where the company's files are")
 	}
-	m.leave(record.Version)
+	m.leave(record)
 	at := Progress{Record: record}
 	nodes, err := m.cfg.Nodes(ctx, record)
 	if err != nil {
@@ -156,14 +167,12 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend) (Progress, 
 		return at, err
 	}
 	at.Step = step
-	at.Report, at.Ended = m.report(record.Version)
-	at.Looked = m.lookedAt(record.Version)
+	at.Report, at.Ended, at.Looked = m.found()
 	if m.cfg.Own != nil {
 		m.empties(ctx, look, own, &at)
 	}
 	if step.Write != nil {
-		// ANOTHER'S WRITE THAT CAME FIRST is no failure: the next look goes by it.
-		if _, _, err = m.cfg.Records.SetObjectBackends(ctx, *step.Write); err != nil {
+		if err = m.writes(ctx, *step.Write); err != nil {
 			return at, fmt.Errorf("objstore/move: write where the company's files are: %w", err)
 		}
 		return at, nil
@@ -182,10 +191,10 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend) (Progress, 
 // NONE BEGINS WHILE THIS NODE DOESN'T REACH EACH STORE: it would fail, and the next one come [Again] later, where the store
 // may be open in a second. One that was given up is waited for only until this node has tried to open it.
 func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends, last bool) (waits, silent string) {
-	kept, version := m.cfg.Kept(), record.Version
+	kept, since, ok := m.cfg.Kept(record)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.passes != nil || kept.Version != version {
+	if m.passes != nil || !ok || since != m.since {
 		return "", ""
 	}
 	opts := Options{To: kept.In.Backend, Rows: m.cfg.Rows, Proves: record.Closed, Spares: m.cfg.Spares != nil && m.cfg.Spares(record.In), Last: last}
@@ -206,7 +215,8 @@ func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends, last boo
 		}
 	}
 	from = append(from, givenUp...)
-	one := &passes{version: version}
+	one := &passes{record: record}
+	opts.Stands = func(ctx context.Context) error { return m.stands(ctx, one) }
 	opts.Seen = func(r Report) {
 		m.mu.Lock()
 		one.report = r
@@ -214,7 +224,7 @@ func (m *Mover) begin(ctx context.Context, record coord.ObjectBackends, last boo
 	}
 	m.goes(ctx, one, func(ctx context.Context) (keep func()) {
 		report, err := Run(ctx, opts)
-		passed := Passed{Version: version, Report: report, Err: err, Ended: m.cfg.Now()}
+		passed := Passed{Version: record.Version, Report: report, Err: err, Ended: m.cfg.Now()}
 		return func() { m.passed = m.passed.then(passed, from) }
 	})
 	return "", ""
@@ -241,6 +251,24 @@ func (m *Mover) goes(ctx context.Context, one *passes, run func(ctx context.Cont
 	})
 }
 
+// stands answers nil while the record is the one that one goes by, and ends one where it is another by now, as the next look would
+// ([Mover.leave]). IT IS READ FIRST: in a store that went back another may have come to its version.
+func (m *Mover) stands(ctx context.Context, one *passes) error {
+	is, _, err := m.cfg.Records.ObjectBackends(ctx)
+	stands := reflect.DeepEqual(is, one.record)
+	if err == nil && stands {
+		stands, err = m.cfg.Records.ObjectBackendsStand(ctx, is.Version)
+	}
+	switch {
+	case err != nil:
+		return fmt.Errorf("objstore/move: ask whether the files are still where they were: %w", err)
+	case !stands:
+		one.end()
+		return context.Canceled
+	}
+	return nil
+}
+
 // cantYet is that p, which this node doesn't reach, keeps a pass from beginning.
 func cantYet(p objstore.Place) string {
 	return fmt.Sprintf("the files can't be copied yet (%s): %v", p.Name, p.Shut)
@@ -248,7 +276,7 @@ func cantYet(p objstore.Place) string {
 
 // then is the pass that ended after p, with what p has to say to it, and from is what the stores that it copied from are called.
 func (p *Passed) then(next Passed, from []string) *Passed {
-	if p != nil && p.Version == next.Version {
+	if p != nil {
 		next.Asked = p.Asked
 	}
 	why := next.Err
@@ -269,38 +297,57 @@ func (p *Passed) then(next Passed, from []string) *Passed {
 	return &next
 }
 
-// report is what the pass at version found, and when it was over ([Progress]).
-func (m *Mover) report(version uint64) (*Report, time.Time) {
+// found is what the pass that is under way or the last one found, and when it was over, and the last second look ([Progress]).
+func (m *Mover) found() (*Report, time.Time, *Looked) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
-	case m.passes != nil && m.passes.version == version && !m.passes.second:
+	case m.passes != nil && !m.passes.second:
 		r := m.passes.report
-		return &r, time.Time{}
-	case m.passed != nil && m.passed.Version == version:
-		return &m.passed.Report, m.passed.Ended
+		return &r, time.Time{}, m.looked
+	case m.passed != nil:
+		return &m.passed.Report, m.passed.Ended, m.looked
 	}
-	return nil, time.Time{}
+	return nil, time.Time{}, m.looked
 }
 
-// lookedAt is the last second look at version, nil for none.
-func (m *Mover) lookedAt(version uint64) *Looked {
+// writes writes the record, by which nothing holds any more that was found by the one before. ANOTHER'S WRITE THAT CAME FIRST is no
+// failure: the next look goes by it.
+func (m *Mover) writes(ctx context.Context, record coord.ObjectBackends) error {
+	_, ok, err := m.cfg.Records.SetObjectBackends(ctx, record)
+	if err == nil && ok {
+		m.since = 0
+	}
+	return err
+}
+
+// asks has this node write before a look goes by what was found: BY THE ANSWER TO A WRITE IT HEARS THAT THE BROKER'S STORE WENT BACK,
+// and its watch of the record ends then (internal/coord/kv), which [Mover.leave] goes by. What the record is by now is read next.
+func (m *Mover) asks(ctx context.Context) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.looked == nil || m.looked.Version != version {
+	found := m.passes != nil || m.passed != nil || m.looked != nil
+	m.mu.Unlock()
+	if !found {
 		return nil
 	}
-	return m.looked
+	_, err := m.cfg.Records.ObjectBackendsStand(ctx, m.version)
+	return err
 }
 
-// leave ends what is under way since another version than the record's.
-func (m *Mover) leave(version uint64) {
-	m.mu.Lock()
-	other := m.passes != nil && m.passes.version != version
-	m.mu.Unlock()
-	if other {
-		m.End()
+// leave ends what is under way and FORGETS WHAT WAS FOUND, unless this node still goes by the record that it was found by, under the
+// watch that it was found under. Where the broker was put back from an older copy of its store the record may be as it was, and what
+// was copied into its own bucket since is gone.
+func (m *Mover) leave(record coord.ObjectBackends) {
+	_, since, ok := m.cfg.Kept(record)
+	m.version = record.Version
+	if ok && since == m.since {
+		return
 	}
+	m.since = since
+	m.End()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.passed, m.looked = nil, nil
 }
 
 // End ends what is under way, and returns once it has.

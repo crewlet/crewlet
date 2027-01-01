@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -408,6 +409,74 @@ func TestAWaitWhoseWatchStopsHearingWatchesAgainAndMissesNothing(t *testing.T) {
 		t.Errorf("as the wait ended the log held %+v in flight and %+v (%v), want the call finished",
 			logged.InFlight, logged.Calls, err)
 	}
+}
+
+// watchedLogs is a run store whose logs are watched as a case says.
+type watchedLogs struct {
+	PendingStore
+	watch func(ctx context.Context, turnID string) (<-chan LogView, error)
+}
+
+func (s watchedLogs) WatchLog(ctx context.Context, turnID string) (<-chan LogView, error) {
+	return s.watch(ctx, turnID)
+}
+
+// A WAIT WHOSE WATCHES END AGAIN AND AGAIN ASKS THE STORE EVER LATER, though each brought
+// the log as it stands: that is a run's largest value, and a call may hold a wait for as
+// long as its own bound. A watch that lasted the longest pause starts the pauses over.
+//
+// Mutation: start them over at each view, or never.
+func TestAWaitWhoseWatchesEndAgainAndAgainAsksEverLater(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newCoordRig(t)
+		rig.launch("t1")
+		run := beginInFlight(t, rig, "t1", BridgeCall{Name: "post_message", Seq: 1, StartedAt: rig.now,
+			Until: rig.now.Add(time.Hour)})
+		watches := []struct{ lasts, pause time.Duration }{
+			{0, 100 * time.Millisecond},
+			{0, 200 * time.Millisecond},
+			{0, 400 * time.Millisecond},
+			{5*time.Second - 1, 800 * time.Millisecond},
+			{5 * time.Second, 100 * time.Millisecond},
+			{0, 200 * time.Millisecond},
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		var begun, ended []time.Time
+		under := rig.coordinator.pending
+		rig.coordinator.pending = watchedLogs{under, func(ctx context.Context, turnID string) (<-chan LogView, error) {
+			n := len(begun)
+			begun = append(begun, time.Now())
+			if n == len(watches) {
+				stop()
+				return nil, ctx.Err()
+			}
+			views, err := under.WatchLog(ctx, turnID)
+			if err != nil {
+				return nil, err
+			}
+			out := make(chan LogView, 1)
+			out <- <-views
+			go func() {
+				defer close(out)
+				time.Sleep(watches[n].lasts)
+				ended = append(ended, time.Now())
+			}()
+			return out, nil
+		}}
+		if _, held, err := rig.coordinator.awaitCalls(ctx, run); !errors.Is(err, context.Canceled) || held != 1 ||
+			len(begun) != len(watches)+1 {
+			t.Fatalf("the wait saw %d calls in flight over %d watches and ended %v; want one call, a watch after each "+
+				"of the %d that ended, and the wait's own end", held, len(begun), err, len(watches))
+		}
+		for i, w := range watches {
+			if pause := begun[i+1].Sub(ended[i]); pause < w.pause*8/10 || pause > w.pause*12/10 {
+				t.Errorf("after a watch that lasted %s the pause is %s, want %s give or take a fifth", w.lasts,
+					pause, w.pause)
+			}
+		}
+	})
 }
 
 // A PARKED JOB'S SESSION IS ENDED AT ITS COLLECTION. A run that asked a person

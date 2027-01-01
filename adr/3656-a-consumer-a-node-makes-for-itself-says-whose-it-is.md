@@ -22,8 +22,8 @@
 
 ## The decision
 
-What a node reads from the broker for itself alone (a listing, a watch, a live feed, a
-download) goes through a consumer nobody else reads. The broker keeps it until somebody
+What a node reads from the broker for itself alone (a live feed, a download, a listing of
+the files) goes through a consumer nobody else reads. The broker keeps it until somebody
 removes it or it has stood idle for its time.
 
 So its name says what it is for, which node made it, and which process of that node. That is
@@ -75,7 +75,6 @@ consumer that no process gave up and no start has found yet.
 **The consumers that outlast a process**, a mailbox's or a state log's. They are durable, and
 no start removes one.
 
-**A consumer the client library makes by itself**, where it begins a coordination watch again
-after ten seconds of silence. It has a name of the library's own, so no start knows it. The
-broker removes it five seconds after its reader is gone, so a node that lives long enough to
-have one lives long enough to lose it.
+**A consumer that a stream's leader keeps in its memory**, a coordination watch's or one pass's.
+It is on no list, so no start finds it, and none has to: its server drops it seconds after
+nobody listens, and forgets it when it stops.

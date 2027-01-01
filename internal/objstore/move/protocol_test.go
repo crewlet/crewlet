@@ -1235,7 +1235,7 @@ func (w *world) moves() (stop context.CancelFunc) {
 	}
 	ctx, stop := context.WithCancel(w.as(n.ctx, "mover"))
 	over := make(chan struct{}, 1) // a pass is
-	m, err := move.NewMover(move.Config{Records: n.way, Rows: w, Name: nameOf, Kept: n.at.Kept, Nodes: w.runs, Now: time.Now,
+	m, err := move.NewMover(move.Config{Records: n.way, Rows: w, Name: nameOf, Kept: n.at.KeptBy, Nodes: w.runs, Now: time.Now,
 		Own: own{w.own, w, n}, Stays: stays, Ends: ends, Clock: func() fleettime.Clock { return fleettime.New(time.Now, nil) },
 		Changed: func() {
 			select {

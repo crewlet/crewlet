@@ -1,7 +1,6 @@
 // How a listing reads a settled bucket: each key's newest message in ONE PASS over the
-// stream leader's own copy ([jsapi.Leader.Newest]), never through a watch, whose consumer the
-// broker puts on any member's copy, one that stopped being written among them (package doc,
-// "A pass is read from the leader's own copy").
+// stream leader's own copy ([jsapi.Leader.Newest]), which shows that it came to its end, and
+// that the copy reaches the index's (package doc, "A pass is read from the leader's own copy").
 
 package kv
 
@@ -46,7 +45,7 @@ func (b settledBucket) passUnder(ctx context.Context, keys []string, headers boo
 // asked for, to spare a tenth of a second. A beat shows the end instead.
 func (b settledBucket) passOf(keys []string, headers bool, index jsapi.Index) jsapi.Pass {
 	mark := index.Newest
-	if !headers && b.quiet(strings.TrimPrefix(mark, bucketSubjects(b))) > jsapi.PassIdle {
+	if !headers && b.pace > 0 && b.holding.most(strings.TrimPrefix(mark, bucketSubjects(b))).sized() > 0 {
 		mark = ""
 	}
 	filters := make([]string, len(keys))

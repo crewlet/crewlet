@@ -267,6 +267,7 @@ func (s *Service) changeLedger(ctx context.Context, change func(l *ledger, fleet
 	read, released := map[string]bool{}, map[string]hold{}
 	var refusal error
 	for range ledgerAttempts {
+		asked := s.mono()
 		raw, rev, err := s.res.UploadLedger(ctx)
 		if err != nil {
 			return s.decided(ctx, refusal, fmt.Errorf("artifactupload: read the reservation ledger: %w", err))
@@ -294,7 +295,7 @@ func (s *Service) changeLedger(ctx context.Context, change func(l *ledger, fleet
 		// THE ROOM COUNTS THE LEDGER THIS ROUND READ, so the change's room
 		// check sees every hold another node wrote before it ([roomFor]).
 		held, until := l.reserved(fleet)
-		s.objects.Reserved(rev, held, standing(until, s.fleet))
+		s.objects.Reserved(asked, rev, held, standing(until, s.fleet))
 		kept := slices.Clone(l.Holds)
 		refusal = change(&l, fleet)
 		if refusal != nil {
@@ -316,13 +317,14 @@ func (s *Service) changeLedger(ctx context.Context, change func(l *ledger, fleet
 		if err != nil {
 			return fmt.Errorf("artifactupload: encode the reservation ledger: %w", err)
 		}
+		asked = s.mono()
 		wrote, err := s.res.SwapUploadLedger(ctx, encoded, rev)
 		if err != nil {
 			return s.decided(ctx, refusal, fmt.Errorf("artifactupload: write the reservation ledger: %w", err))
 		}
 		if wrote != 0 {
 			reserved, until := l.reserved(fleet)
-			s.objects.Reserved(wrote, reserved, standing(until, s.fleet))
+			s.objects.Reserved(asked, wrote, reserved, standing(until, s.fleet))
 			s.gauge(metrics.ArtifactsUploadReservedBytes, float64(reserved))
 			return refusal
 		}

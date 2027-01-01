@@ -227,7 +227,8 @@ const skillChanged = ".changed-"
 // change of the run's skill, SET ASIDE beside it as a copied skill's is ([copyAside]), by eight
 // digits of its SHA-256, or all of them where another text has that name, and said. Prose holds
 // nothing to merge. Where no program here tells a checksum the file goes, said as any other
-// home file's edit is ([heldEdited]).
+// home file's edit is ([heldEdited]). The file is written by its path ([writeByPath]): the name is the
+// engine's own, so a put-back writes there only where the home had a skill of its own under it.
 func skillSettle() string {
 	return settling(strings.NewReplacer("NOW", heldLook, "STAGE", heldShared+".lockn.", "CHANGED", skillChanged).Replace(
 		// The program named in a subshell: a put-back has a variable of that name.
