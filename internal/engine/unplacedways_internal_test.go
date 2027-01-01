@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -344,7 +345,8 @@ func TestANodeAloneReadsItsWholeLogsAgain(t *testing.T) {
 // A NODE OVER A DAMAGED ROW OFFERS NO REANCHOR, of any log that claims identity, since each needs the place of all: the line and
 // both answers name the log without one and what gives it one. The broker is fine, and nobody is sent to it.
 //
-// Mutations: say the line as over readable rows; ask only the log that is to be re-anchored; read the row some other way.
+// Mutations: say the line as over readable rows; ask only the log that is to be re-anchored, which stops its loop before the
+// others' places are asked; read the row some other way.
 func TestRowsWithoutAPlaceAreNotOfferedAReanchor(t *testing.T) {
 	logs := captureLogs(t)
 	p := stageUnplacedPair(t, false)
@@ -380,8 +382,12 @@ func TestRowsWithoutAPlaceAreNotOfferedAReanchor(t *testing.T) {
 			}
 		}
 	}
+	loops := applyLoops(s)
 	refuses(pages, pages, false)
 	refuses(tracker, pages, false)
+	if now := applyLoops(s); len(loops) == 0 || !maps.Equal(now, loops) {
+		t.Errorf("a refused reanchor stopped a log: %d loops, %d before, want the same ones", len(now), len(loops))
+	}
 	if _, err := e.ReanchorStatus(t.Context(), usage.Domain{}.Stream().Name); err != nil {
 		t.Errorf("the log of the usage, whose reanchor looks at no other: %v", err)
 	}

@@ -643,8 +643,9 @@ func TestASnapshotIsNotInstalledOverRowsThatReadAgain(t *testing.T) {
 
 // A COPY THAT THE TRIM PASSED WHILE IT CAME IS NOT INSTALLED: its pin is asked for, and what it needs is read again once the
 // loops have stopped, or the node would stand below the log's beginning again, with every log's rows replaced. Its loops run on.
+// TWO READS REFUSE IT, each by itself: of what the copy has to cover, and of the copy's own places ([stateLog.stillUsable]).
 //
-// Mutation: install the copy by what the log held before the fetch.
+// Mutation: install the copy by what the log held before the fetch, in both.
 func TestACopyThatTheTrimPassedIsNotInstalled(t *testing.T) {
 	t.Parallel()
 	n := openRejoinNode(t)
