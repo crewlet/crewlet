@@ -331,6 +331,64 @@ func TestALetterUndecidedBeforeALongInboxIsTriedAgainSoon(t *testing.T) {
 	})
 }
 
+// cutShort is a store that carries no run on while it is down. Once cut, it refuses one such write
+// more and, after it, one listing of the seat's runs.
+type cutShort struct {
+	sandbox.PendingStore
+	down, cut, unlisted atomic.Bool
+}
+
+func (s *cutShort) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
+	if !s.down.Load() {
+		return s.PendingStore.HearInMeet(ctx, turn, h)
+	}
+	if s.cut.Load() {
+		s.down.Store(false)
+		s.unlisted.Store(true)
+	}
+	return "", errSilent
+}
+
+func (s *cutShort) ListActiveForSeat(ctx context.Context, seat string) ([]sandbox.PendingRun, error) {
+	if s.unlisted.Swap(false) {
+		return nil, errSilent
+	}
+	return s.PendingStore.ListActiveForSeat(ctx, seat)
+}
+
+// A PASS CUT SHORT AFTER A LETTER IT COULDN'T DECIDE HAS NOT ANSWERED IT: the next read goes on
+// behind that letter and finds nothing amiss there, and the letter is tried again soon all the same.
+//
+// Mutation: go by the last page read alone, and it waits for the backstop.
+func TestALetterUndecidedInAPassCutShortIsTriedAgainSoon(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRouterRig(t)
+		store := &cutShort{PendingStore: r.runs.store}
+		r.runs.store = store // Before the seat's router reads it.
+		inboxMeetRigOf(t, r, 2)
+		m := r.meetOf(t, "run-1")
+		r.parksIn(t, "run-1", m)
+		store.down.Store(true)
+		for i := range 2 * lettersAhead { // A page and more on either side of the meet's message.
+			if i == lettersAhead {
+				r.says(t, m, 2, "lead", "The API is ready.", "")
+			}
+			r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
+		}
+		synctest.Wait()
+		store.cut.Store(true)
+		time.Sleep(routeBackstop / 2) // Three retries, and no backstop.
+		synctest.Wait()
+		if store.down.Load() || store.unlisted.Load() {
+			t.Fatal("no pass was cut short after the meet's message")
+		}
+		if !r.carried(t, "run-1") {
+			t.Error("the meet's message was not tried again before the backstop")
+		}
+	})
+}
+
 // A LETTER PAST THE OLDEST IS TRIED LESS AND LESS OFTEN while the store takes no write for it,
 // as one among them is: the oldest being decided is no answer to it.
 //

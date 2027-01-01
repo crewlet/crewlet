@@ -1261,7 +1261,7 @@ type furtherRead struct {
 // its page. FROM THE FRONT AGAIN where the runs in meets or the room for their jobs changed, and
 // every [routeBackstop] whatever did not, but never in the middle of a pass, which might then not
 // end: a letter handed back after its page was read lies behind the place, and nobody fetches it.
-// further is that there is more, failed that something didn't answer.
+// further is that there is more, failed that something didn't answer, on a page before it too.
 func (e *Engine) readFurther(ctx context.Context, handle, subject, group string, memo *routeMemo,
 	listed []sandbox.PendingRun, inboxRead func()) (further, failed bool) {
 
@@ -1303,7 +1303,8 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 		at.place = next
 	}
 	at.on, at.more = next, len(mail) == routeReadLimit
-	return at.more, !ok
+	// Not this page's word alone: what cuts a pass short forgets what its pages came to.
+	return at.more, !ok || at.place != at.on
 }
 
 // routeForMeets decides what of mail is for the runs of listed in a meet: its messages, and below
