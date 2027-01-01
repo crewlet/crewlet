@@ -1201,7 +1201,7 @@ type ReanchorPlan struct {
 	// read ([Followed.Lost]). BY WHAT THE LOG HOLDS WHEN IT RUNS: more can be gone by then than
 	// the refusal named that the operator answers with [ReanchorGuard.Force].
 	Gone *GoneRecords
-	Lost HeldRecords
+	Lost LostReadings
 
 	// Then is, for the REPLACED case, a later generation that only evicted nodes held, 0 for
 	// none: the applier stops at it, and a second reanchor goes past it.
@@ -1882,11 +1882,11 @@ func (in ReanchorInputs) weigh(guard ReanchorGuard) (ReanchorPlan, error) {
 	asks := discards != nil && !guard.Discard
 	if asks && in.Skipped.Newest == nil && in.BroughtBack().Newest == nil && in.Behind.Newest() == nil &&
 		!in.unsure() {
-		return ReanchorPlan{}, in.Followed.besides(in, in.losing(discards))
+		return ReanchorPlan{}, in.alsoUnlisted(in.Followed.besides(in, in.losing(discards)), guard)
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
 		if in.goesOn() {
-			refusal = in.Followed.besides(in, in.besideUnread(refusal, in.surpassed()))
+			refusal = in.alsoVoids(in.Followed.besides(in, in.besideUnread(refusal, in.surpassed())), guard)
 		}
 		return ReanchorPlan{}, refusal
 	}
@@ -1895,10 +1895,10 @@ func (in ReanchorInputs) weigh(guard ReanchorGuard) (ReanchorPlan, error) {
 	}
 	if asks {
 		// WHAT IT SKIPS comes after the peers: a live one's rows hold that, and lose none of it.
-		return ReanchorPlan{}, in.losing(discards)
+		return ReanchorPlan{}, in.alsoUnlisted(in.losing(discards), guard)
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal), in.surpassed())
+		return ReanchorPlan{}, in.alsoVoids(in.besideUnread(in.withReadElsewhere(refusal), in.surpassed()), guard)
 	}
 	if in.ClaimsIdentity && !guard.Force {
 		if len(in.UnreadRows) > 0 {
@@ -1906,19 +1906,19 @@ func (in ReanchorInputs) weigh(guard ReanchorGuard) (ReanchorPlan, error) {
 			if in.FloorUnread != nil {
 				floor = in.unnumbered()
 			}
-			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(in.surpassed()), floor)
+			return ReanchorPlan{}, in.alsoVoids(in.besideUnread(in.withReadElsewhere(in.surpassed()), floor), guard)
 		}
 		if !in.RegisterReadable {
-			return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, " +
-				"so whether this is the most caught-up node is unknown, and " +
-				"whatever it didn't apply is what the fleet loses. " + unasked + ". Re-run with " +
-				"the force flag if that's accepted")
+			return ReanchorPlan{}, in.alsoVoids(refuseReanchor("the positions register couldn't be read, "+
+				"so whether this is the most caught-up node is unknown, and "+
+				"whatever it didn't apply is what the fleet loses. "+unasked+". Re-run with "+
+				"the force flag if that's accepted"), guard)
 		}
 		if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil {
-			return ReanchorPlan{}, refusal
+			return ReanchorPlan{}, in.alsoVoids(refusal, guard)
 		}
 		if in.FloorUnread != nil {
-			return ReanchorPlan{}, in.unnumbered()
+			return ReanchorPlan{}, in.alsoVoids(in.unnumbered(), guard)
 		}
 	}
 	if (in.lostRead() || len(in.voidsAsked()) > 0) && !guard.Discard {
@@ -1957,7 +1957,7 @@ func (in ReanchorInputs) weigh(guard ReanchorGuard) (ReanchorPlan, error) {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
 	plan.NewestVoid, plan.VoidWriters = in.Skipped.NewestEvicted, in.Skipped.EvictedWriters
-	plan.Lost = recordsOf(in.Voids)
+	plan.Lost = in.voidsLost()
 	if guard.Force {
 		plan.GivenUp, plan.Unread = in.givenUp(), in.UnreadRows
 	}
@@ -2107,22 +2107,22 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	if (in.Followed.Unseen || in.Followed.Asks()) && !guard.Force {
 		// WHAT IT ASKS ABOUT may be in the rows of a peer that counts.
 		if refusal := in.heldFurther(); refusal != nil {
-			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(in.Followed.besides(in, refusal)))
+			return ReanchorPlan{}, in.alsoVoids(in.besideUnread(in.withReadElsewhere(in.Followed.besides(in, refusal))), guard)
 		}
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal))
+		return ReanchorPlan{}, in.alsoVoids(in.besideUnread(in.withReadElsewhere(refusal)), guard)
 	}
 	if len(in.UnreadRows) > 0 && !guard.Force {
-		return ReanchorPlan{}, in.besideUnread(in.ReadElsewhere())
+		return ReanchorPlan{}, in.alsoVoids(in.besideUnread(in.ReadElsewhere()), guard)
 	}
 	if !in.RegisterReadable && !guard.Force {
-		return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, so whether another node " +
-			"stands in that generation is unknown, whose rows this node would take. " + unasked + ". Re-run in a " +
-			"minute, or with the force flag if none does")
+		return ReanchorPlan{}, in.alsoVoids(refuseReanchor("the positions register couldn't be read, so whether another node "+
+			"stands in that generation is unknown, whose rows this node would take. "+unasked+". Re-run in a "+
+			"minute, or with the force flag if none does"), guard)
 	}
 	if refusal := in.ReadElsewhere(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, refusal
+		return ReanchorPlan{}, in.alsoVoids(refusal, guard)
 	}
 	if discards := in.Discarding(); discards != nil && !guard.Discard {
 		return ReanchorPlan{}, discards
@@ -2130,7 +2130,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	plan := ReanchorPlan{Generation: in.Followed.Generation, Case: ReanchorReplaced, Cursor: in.Followed.Cursor,
 		From: in.Followed.From, Discarded: newerOf(in.Skipped.Newest, in.BroughtBack().Newest),
 		OpenerGone: in.Skipped.OpenerGone, ReadBefore: in.ReadBefore}
-	plan.Lost = recordsOf(in.Voids)
+	plan.Lost = in.voidsLost()
 	if in.Followed.Trimmed {
 		plan.OpenerGone = max(plan.OpenerGone, in.Followed.Generation)
 	}
@@ -2190,7 +2190,7 @@ type GenerationFacts struct {
 
 	// Gone is [ReanchorPlan.Gone], and Lost [ReanchorPlan.Lost].
 	Gone *GoneRecords
-	Lost HeldRecords
+	Lost LostReadings
 
 	// GivenUp is [ReanchorPlan.GivenUp].
 	GivenUp []GivenUp

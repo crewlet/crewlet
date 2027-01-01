@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -346,7 +347,7 @@ type ReadmissionBound struct {
 
 	// at is the generation of the asking node's rows, and openers who opened each one that applies.
 	at      uint32
-	openers map[uint32]string
+	openers map[uint32]OpenedBy
 }
 
 // TrimSaid is what the trim's row says of a log that begins at First, asked with it.
@@ -361,9 +362,9 @@ type TrimSaid struct {
 // nowhere. AND WHETHER A LATER ONE THAT A NODE REPORTS IS LOST: the log holds no record of it and no trim took one, since the
 // trimmer would have stood there or further. That node's row has to be read BEFORE the log, or it can report a reanchor written in
 // between. So with at itself, whose own record a restore may have taken: the others go by what the log holds.
-func (b *ReadmissionBound) StandsAt(at uint32, openers map[uint32]string, dropped []uint32, trim TrimSaid) {
+func (b *ReadmissionBound) StandsAt(at uint32, openers map[uint32]OpenedBy, dropped []uint32, trim TrimSaid) {
 	told := trim.Told || trim.First <= 1
-	b.at, b.openers = at, map[uint32]string{}
+	b.at, b.openers = at, map[uint32]OpenedBy{}
 	if _, held := openers[at]; !held && at > 0 && told && trim.Generation < at {
 		at = trim.Generation // the last that somebody is known to have stood in
 	}
@@ -394,8 +395,8 @@ func (b *ReadmissionBound) Counts(asks string, register []coord.NodePositions, u
 		return nil
 	}
 	stands := map[string]uint32{asks: b.at}
-	for gen, node := range b.openers {
-		stands[node] = max(stands[node], gen)
+	for gen, by := range b.openers {
+		stands[by.Node] = max(stands[by.Node], gen)
 	}
 	for _, row := range register {
 		if at, runs := reports(row); runs {
@@ -424,6 +425,29 @@ func (b ReadmissionBound) stoodAt(gen uint32) (left, known bool) {
 	return false, known
 }
 
+// openedLast is the newest generation of b's log that node opened, of those that apply, and false where it opened none.
+func (b ReadmissionBound) openedLast(node string) (gen uint32, by OpenedBy, opened bool) {
+	for at, from := range b.openers {
+		if from.Node == node && (!opened || at > gen) {
+			gen, by, opened = at, from, true
+		}
+	}
+	return gen, by, opened
+}
+
+// wentPast is whether a node that was seen in generation seen of the log built at live went there after what its row says: generation
+// at of the log built at on, and that it had read to stood. IT STANDS AT THE FURTHER OF BOTH, for a reanchor ([openedLines.caughtUp])
+// and a readmission alike: a row can be from before, out of a restored register or of a node that died right after the record. ONE THAT
+// SAYS IT HAD READ THAT FAR ISN'T, whatever rows it has now: its database was put back since, and it holds no more than it says. Within
+// one generation by when that was stored, never before its record at opened: a restore lets a number be given out again ([StoodSince]).
+func wentPast(on time.Time, at uint32, stood coord.StoodIn, live time.Time, seen uint32, opened time.Time) bool {
+	if SameRecord(stood.StreamCreatedAt, live) && (stood.Generation > seen ||
+		stood.Generation == seen && !AppliedInstant(stood.StoredAt).Before(AppliedInstant(opened))) {
+		return false
+	}
+	return IdentityOf(on, live, true) == StreamRecreated || at < seen
+}
+
 // Held is the higher of the two: every record below it may already be gone
 // from the log, so a node has to have applied every record up to the one just
 // before it — [Replayable]'s boundary.
@@ -439,19 +463,21 @@ type ReadmissionRefusal struct {
 	NodeID string
 	Domain string
 
-	// Published reports whether the node has a row in the positions
-	// register at all. One that has never published is judged as holding
-	// nothing — the reading [CountedSet] gives a node with a live lease and
-	// no row — and the refusal says so rather than printing a zero that
-	// reads as a position it reported.
+	// Published reports whether anything says where the node stands: its row in
+	// the positions register, or a generation it opened on the log. One of which
+	// nothing does is judged as holding nothing (the reading [CountedSet] gives
+	// a node with a live lease and no row), and the refusal says so rather than
+	// printing a zero that reads as a position it reported.
 	Published bool
 
-	// Generation and Seq are the node's own last published position in
-	// Domain, and ReportedAt the heartbeat that carried it. Zero when
-	// Published is false.
+	// Generation and Seq are the node's last known position in Domain, and
+	// ReportedAt the heartbeat that carried it. OpenedAt is set instead where it
+	// opened that generation after what its row says, or has none: the position is
+	// then that record's, stored at this. All zero when Published is false.
 	Generation uint32
 	Seq        uint64
 	ReportedAt time.Time
+	OpenedAt   time.Time
 
 	// OtherStream is whether that position was counted on a stream the log had before
 	// it was built again.
@@ -527,9 +553,13 @@ func (e *ReadmissionRefusal) why() string {
 	if !e.ReportedAt.IsZero() {
 		reported = " (reported " + e.ReportedAt.UTC().Format(time.RFC3339) + ")"
 	}
+	if !e.OpenedAt.IsZero() {
+		reported = fmt.Sprintf(" (by the record it opened generation %d with, stored %s; no row of it says that it had read that far)",
+			e.Generation, e.OpenedAt.UTC().Format(time.RFC3339))
+	}
 	switch {
 	case !e.Published:
-		return "it has never published a position, so as far as the fleet knows it holds nothing, and " + gone
+		return "the register has no position of it, so as far as the fleet knows it holds nothing, and " + gone
 	case e.passed():
 		return fmt.Sprintf("its last position in %s%s is %d at generation %d, and the log went on without that one: it is at "+
 			"generation %d, opened over rows that never stood in %d, and %s",
@@ -856,12 +886,12 @@ func (e *ReanchorNotApplied) Unwrap() error { return ErrUnavailable }
 // (floor theorem clause (ii)), its readiness ([FloorReplaying], [FloorBelow]) and the trim already hold a node below the floor safe.
 //
 // Every bound is judged, in the register's order: one snapshot holds every log. A domain the node's row omits is skipped, a node
-// with no row judged at zero ([CountedSet]'s rules). A row at a HIGHER generation than this node runs is a re-anchor not yet applied
-// here: [ErrUnavailable], not a refusal.
+// with no row judged at zero ([CountedSet]'s rules), but for a log that it opened a generation of after that ([wentPast]): there it's
+// judged by the newest of them. One it only WROTE in isn't seen, which would take a pass over the log. A row at a HIGHER generation
+// than this node runs is a re-anchor not yet applied here: [ErrUnavailable], not a refusal.
 //
-// FORCE GOES PAST WHAT IS [ReadmissionRefusal.Forceable] and is answered with what it went past, whose first is the refusal it
-// would have been without. A refusal that is, is told only
-// where no other log refuses for good or can't be judged: it names a way that would be refused there.
+// FORCE GOES PAST WHAT IS [ReadmissionRefusal.Forceable] and is answered with what it went past, whose first is the refusal it would have
+// been without. Such a one is told only where no other log refuses for good or can't be judged: it names a way that would be refused there.
 func PermitReadmission(nodeID string, register []coord.NodePositions,
 	bounds []ReadmissionBound, force bool) (past []*ReadmissionRefusal, err error) {
 
@@ -877,18 +907,23 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 	}
 	for _, b := range bounds {
 		refusal := &ReadmissionRefusal{NodeID: nodeID, Domain: b.Domain, Bound: b}
-		if row == nil {
-			if !Replayable(0, b.Held()) {
+		var at coord.DomainPosition
+		if row != nil {
+			at, refusal.Published = row.Domains[b.Domain]
+			refusal.ReportedAt = row.At
+		}
+		if gen, by, opened := b.openedLast(nodeID); opened &&
+			(!refusal.Published || wentPast(at.StreamCreatedAt, at.Generation, at.Stood, b.StreamCreatedAt, gen, by.StoredAt)) {
+			at = coord.DomainPosition{Generation: gen, Seq: by.Seq, StreamCreatedAt: b.StreamCreatedAt}
+			refusal.Published, refusal.ReportedAt, refusal.OpenedAt = true, time.Time{}, by.StoredAt
+		}
+		if !refusal.Published {
+			if row == nil && !Replayable(0, b.Held()) {
 				return nil, refusal
 			}
 			continue
 		}
-		at, runs := row.Domains[b.Domain]
-		if !runs {
-			continue
-		}
-		refusal.Published = true
-		refusal.Generation, refusal.Seq, refusal.ReportedAt = at.Generation, at.Seq, row.At
+		refusal.Generation, refusal.Seq = at.Generation, at.Seq
 		refusal.OtherStream = IdentityOf(at.StreamCreatedAt, b.StreamCreatedAt, true) == StreamRecreated
 		switch {
 		case refusal.Forceable():
@@ -921,11 +956,13 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 // that one whose rows are another history than the log's has no part of it to give, nor has one that had read more than
 // its rows and the log hold: it serves nothing of the log until somebody answers it ([LostRead]). An error is a position
 // that this node can't compare ([ReanchorNotApplied]), one in a generation that the log lost too: it may hold what nobody else does.
+// BY ITS ROW ALONE: that it opened a later generation doesn't say that it has the rows of it.
 func HoldsAll(row coord.NodePositions, b ReadmissionBound) (bool, error) {
 	at, runs := row.Domains[b.Domain]
 	if !runs || at.LogDiverged || mayAsk(at) {
 		return !runs && Replayable(0, b.Held()), nil
 	}
+	b.openers = nil
 	_, err := PermitReadmission(row.NodeID, []coord.NodePositions{row}, []ReadmissionBound{b}, false)
 	if refusal, lacks := errors.AsType[*ReadmissionRefusal](err); lacks && refusal.Lost() {
 		return false, &ReanchorNotApplied{Node: row.NodeID, Domain: b.Domain, Reported: at.Generation, Runs: b.Generation}

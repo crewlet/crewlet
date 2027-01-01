@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -607,9 +608,9 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 			says: []string{"through every record of generation 2",
 				"If node-b or node-c comes back now, it takes this node's rows"}, not: "open already"},
 		"in the next one, with nobody seen there": {over: 2,
-			more: map[string]any{"gone": map[string]any{"from": 3, "to": 9}, "lost": statelog.HeldRecords{
-				{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}}},
-			says: []string{"had read up to record 40 of generation 1. Neither the log nor this node's rows hold that",
+			more: map[string]any{"gone": map[string]any{"from": 3, "to": 9}, "lost": statelog.LostReadings{{Opened: 2,
+				Asked: true, HeldRecord: statelog.HeldRecord{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}}}},
+			says: []string{"generation 2 was opened over had read up to record 40 of generation 1. Neither the log nor this node's rows hold that",
 				"Its records from 3 to 9 were gone from it", "If another node comes back from generation 2 now"}, not: "open already"},
 		"in the next one, with nothing lost": {over: 2, more: map[string]any{"holds_more": true},
 			says: []string{"hold records that the ones of generation 2 never had"}, not: "A trim had removed"},
@@ -648,6 +649,62 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// WHAT A GENERATION WAS OPENED OVER IS SAID AS IT WAS, in each case and from the answer that the node itself renders: which generation
+// that was, whether this node's rows have it, and "you accepted" only of what somebody was asked about.
+//
+// Mutations: name the generation that is gone on over for each; say that it was accepted whoever had it.
+func TestWhatAGenerationWasOpenedOverIsSaidAsItWas(t *testing.T) {
+	t.Parallel()
+	reading := func(seq uint64, opened uint32, asked, untold bool) statelog.LostReading {
+		return statelog.LostReading{HeldRecord: statelog.HeldRecord{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Seq: seq},
+			Opened: opened, Asked: asked, Untold: untold}
+	}
+	const accepted, unasked = "You accepted going on without it", "so nobody was asked"
+	for name, tc := range map[string]struct {
+		lost []statelog.LostReading
+		says []string
+		not  []string
+	}{
+		"asked about": {lost: []statelog.LostReading{reading(7, 1, true, false)}, says: []string{
+			"The rows that generation 1 was opened over had read up to record 7 of generation 0. Neither the log nor this node's rows hold that. " +
+				accepted}, not: []string{unasked}},
+		"with evicted nodes alone": {lost: []statelog.LostReading{reading(7, 1, false, false)}, says: []string{
+			"The rows that generation 1 was opened over had read up to record 7", unasked}, not: []string{accepted}},
+		"where nobody can tell": {lost: []statelog.LostReading{reading(7, 1, true, true)}, says: []string{
+			"nobody can tell any more whether this node's rows do. " + accepted}, not: []string{"Neither the log"}},
+		"of two generations": {lost: []statelog.LostReading{reading(7, 1, true, false), reading(4, 3, false, false)}, says: []string{
+			"generation 1 was opened over had read up to record 7", "generation 3 was opened over had read up to record 4", accepted, unasked},
+			not: []string{"generation 2 was opened over"}},
+		"with nothing lost": {not: []string{"was opened over had read", accepted, unasked}},
+	} {
+		for _, which := range []statelog.ReanchorCase{statelog.ReanchorAbandoned, statelog.ReanchorRestored, statelog.ReanchorPassed,
+			statelog.ReanchorReplaced} {
+			t.Run(name+", "+string(which), func(t *testing.T) {
+				t.Parallel()
+				node := newFakeReanchorNode(t)
+				node.reanchorCase, node.reanchorCursor = string(which), 30
+				node.reanchorMore = api.RenderReanchor("CREWLET_TRACKER_LOG", engine.Reanchored{ReanchorPlan: statelog.ReanchorPlan{
+					Generation: 4, From: 2, Case: which, Cursor: 30, Opens: which == statelog.ReanchorReplaced, Lost: tc.lost}})
+				stdout, _, err := cli(t, "retention", "reanchor", bootstrapForURL(t, node.server.URL),
+					"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z")
+				if err != nil {
+					t.Fatalf("the reanchor answered %v:\n%s", err, stdout)
+				}
+				for _, says := range tc.says {
+					if !strings.Contains(stdout, says) {
+						t.Errorf("the answer doesn't say %q:\n%s", says, stdout)
+					}
+				}
+				for _, not := range tc.not {
+					if strings.Contains(stdout, not) {
+						t.Errorf("the answer says %q:\n%s", not, stdout)
+					}
+				}
+			})
+		}
 	}
 }
 

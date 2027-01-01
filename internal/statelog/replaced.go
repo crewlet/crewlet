@@ -25,11 +25,23 @@ type HeldRecord struct {
 	StoredAt        time.Time `json:"stored_at,omitzero"`
 }
 
-// HeldRecords is what more than one reanchor's rows had read up to.
-type HeldRecords []HeldRecord
+// LostReading is how far the rows had read that generation Opened was opened over, where the log lost that and the rows that go on
+// aren't shown to hold it.
+type LostReading struct {
+	HeldRecord
+	Opened uint32 `json:"opened"`
 
-// String names each of them, empty for none.
-func (hs HeldRecords) String() string {
+	// Asked is whether the operator was asked about it, and so passed the flag, and Untold that nobody can tell any more whether the
+	// rows that go on hold it.
+	Asked  bool `json:"asked"`
+	Untold bool `json:"untold"`
+}
+
+// LostReadings is that of more than one generation.
+type LostReadings []LostReading
+
+// String names the record of each, empty for none.
+func (hs LostReadings) String() string {
 	if len(hs) == 0 {
 		return ""
 	}
@@ -1059,9 +1071,9 @@ func (f *Followed) asks(in ReanchorInputs) error {
 	if f.Unread {
 		return refuseReanchor("the positions register couldn't be read, so whether this node stood in generation %d of "+
 			"%s, which %s opened, isn't known. If it did, its database was replaced since, and going past that "+
-			"generation drops what it had read there. Re-run in a minute. If the register stays unreadable, re-run "+
+			"generation drops what it had read there.%s Re-run in a minute. If the register stays unreadable, re-run "+
 			"with the force flag: that opens the next generation over that one, and keeps what the log holds of it",
-			f.Generation, in.Stream, f.Writer)
+			f.Generation, in.Stream, f.Writer, f.readUpTo())
 	}
 	if !f.Asks() {
 		return nil
@@ -1135,7 +1147,7 @@ func (f *Followed) missing(in ReanchorInputs) string {
 			"among the removed records.", f.Gone.From, f.Gone.To, f.Generation)
 	}
 	if len(f.Lost) > 0 {
-		missing = fmt.Sprintf(" The rows it was opened over had read up to %s, which this log doesn't hold.", f.lost())
+		missing = f.readUpTo()
 	}
 	if f.Gone != nil {
 		missing += fmt.Sprintf(" The log begins at %d now, so what stood between them and that is gone from it.",
@@ -1154,13 +1166,22 @@ func (f *Followed) missing(in ReanchorInputs) string {
 	return missing
 }
 
-// lost is how far the rows of each reanchor in Lost had read.
-func (f *Followed) lost() HeldRecords {
-	held := make(HeldRecords, len(f.Lost))
-	for i, r := range f.Lost {
-		held[i] = r.Held
+// readUpTo is the sentence of what f's rows had read and the log lost, "" for nothing.
+func (f *Followed) readUpTo() string {
+	if len(f.Lost) == 0 {
+		return ""
 	}
-	return held
+	return fmt.Sprintf(" The rows it was opened over had read up to %s, which this log doesn't hold.", f.lost())
+}
+
+// lost is how far the rows of each reanchor in Lost had read, which nobody goes on without unasked ([Followed.asks]).
+func (f *Followed) lost() LostReadings {
+	lost := make(LostReadings, len(f.Lost))
+	for i, r := range f.Lost {
+		untold := slices.ContainsFunc(f.Held, func(h LostRecord) bool { return h.Untold && h.Opened == r.Opened })
+		lost[i] = LostReading{HeldRecord: r.Held, Opened: r.Opened, Asked: true, Untold: untold}
+	}
+	return lost
 }
 
 // stands is f's reanchors as rows keep them, the newest first.

@@ -2103,7 +2103,7 @@ func (s *stateLog) openGeneration(ctx context.Context, running *runningLog, trim
 	if err != nil {
 		return err
 	}
-	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(), 0)
+	openers, err := statelog.OpenedGenerations(ctx, running.domain, running.spec, enc, running.standing())
 	if err != nil {
 		return err
 	}

@@ -260,7 +260,7 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 		"a node that has never published, against a log that has lost records": {
 			register: []coord.NodePositions{peer},
 			refused:  "tracker",
-			mentions: []string{"never published", "below 9000"},
+			mentions: []string{"the register has no position of it", "below 9000"},
 		},
 		"a node that has never published, against logs that have lost nothing": {
 			register: []coord.NodePositions{peer},
@@ -598,7 +598,7 @@ func TestWhoCountsPastAGeneration(t *testing.T) {
 	register := []coord.NodePositions{row("asks", 0, created), row("behind", 0, created), row("on", 2, created), row("gone", 3, created),
 		row("deleted", 5, created.Add(-time.Hour)), {NodeID: "elsewhere"}}
 	b := statelog.ReadmissionBound{Domain: "pages", StreamCreatedAt: created}
-	b.StandsAt(1, map[uint32]string{2: "opened", 3: "gone", 4: "dropped"}, []uint32{4}, statelog.TrimSaid{First: 1})
+	b.StandsAt(1, map[uint32]statelog.OpenedBy{2: {Node: "opened"}, 3: {Node: "gone"}, 4: {Node: "dropped"}}, []uint32{4}, statelog.TrimSaid{First: 1})
 	asked := 0
 	evicted := func(nodes []string) (map[string]bool, error) {
 		asked++
@@ -666,15 +666,91 @@ func TestAGenerationIsLostOnlyWhereARestoreTookItsRecord(t *testing.T) {
 		"records are gone, and no row says of it": {at: 1, trim: statelog.TrimSaid{First: 50}, stands: 1},
 		"the later one's record applies nowhere":  {holds: []uint32{1}, dropped: []uint32{1}, trim: whole},
 	} {
-		openers := map[uint32]string{}
+		openers := map[uint32]statelog.OpenedBy{}
 		for _, gen := range tc.holds {
-			openers[gen] = "node-b"
+			openers[gen] = statelog.OpenedBy{Node: "node-b"}
 		}
 		var b statelog.ReadmissionBound
 		b.StandsAt(tc.at, openers, tc.dropped, tc.trim)
 		if b.Generation != tc.stands || b.Lost != tc.lost {
 			t.Errorf("%s: the log stands at %d and a later one is lost %v, want %d and %v", name, b.Generation, b.Lost, tc.stands, tc.lost)
 		}
+	}
+}
+
+// A NODE IS JUDGED BY THE NEWEST GENERATION IT OPENED where its row is from before that, or is none, as out of a restored register. By
+// an older row the log seems to have gone on from its generation, and the flag would void what the others wrote.
+//
+// Mutations: go by the row alone; by the openings alone; by the lowest; leave out a node with no row, or a log that its row doesn't
+// name; take a deleted log's numbers for this one's; take a row that says it had read that far for one from before; say that the position was reported. And count an opening for what a node has.
+func TestAReadmissionIsJudgedByTheGenerationTheNodeOpened(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+	stored := created.Add(time.Hour)
+	on := func(stream time.Time, gen uint32, seq uint64) map[string]coord.DomainPosition {
+		return map[string]coord.DomainPosition{"pages": {Generation: gen, Seq: seq, StreamCreatedAt: stream}}
+	}
+	replaced := on(created, 0, 3)
+	replaced["pages"] = coord.DomainPosition{Seq: 3, StreamCreatedAt: created,
+		Stood: coord.StoodIn{StreamCreatedAt: created, Generation: 1, Seq: 15, StoredAt: stored}}
+	another := maps.Clone(replaced)
+	another["pages"] = coord.DomainPosition{Seq: 3, StreamCreatedAt: created,
+		Stood: coord.StoodIn{StreamCreatedAt: created, Generation: 1, Seq: 15, StoredAt: stored.Add(-time.Minute)}}
+	for name, tc := range map[string]struct {
+		rows    map[string]coord.DomainPosition // nil for no row
+		opened  []uint32                        // by node-4, the others by node-2
+		left    bool                            // refused with the flag too
+		flagged bool                            // the flag goes through
+		at      uint32                          // the generation that the refusal has it in
+		byRow   bool                            // as its row says
+	}{
+		"its row is from before":                 {rows: on(created, 0, 3), opened: []uint32{1}, left: true, at: 1},
+		"it has none":                            {opened: []uint32{1}, left: true, at: 1},
+		"its row doesn't name the log":           {rows: map[string]coord.DomainPosition{}, opened: []uint32{1}, left: true, at: 1},
+		"its row is of a deleted log":            {rows: on(created.Add(-time.Hour), 4, 90), opened: []uint32{1}, left: true, at: 1},
+		"its database was replaced since":        {rows: replaced, opened: []uint32{1}, flagged: true, byRow: true, at: 0},
+		"and it had read another of that number": {rows: another, opened: []uint32{1}, left: true, at: 1},
+		"its row is from after":                  {rows: on(created, 1, 15), opened: []uint32{1}, left: true, at: 1, byRow: true},
+		"it took another's rows since":           {rows: on(created, 2, 25), opened: []uint32{1}},
+		"it opened the one that stands":          {rows: on(created, 0, 3), opened: []uint32{1, 2}},
+		"it opened that one and has no row":      {opened: []uint32{2}},
+		"it opened none, and its row is back":    {rows: on(created, 0, 3), flagged: true, byRow: true},
+	} {
+		openers := map[uint32]statelog.OpenedBy{1: {Node: "node-2", Seq: 10, StoredAt: stored}, 2: {Node: "node-2", Seq: 20, StoredAt: stored}}
+		for _, gen := range tc.opened {
+			openers[gen] = statelog.OpenedBy{Node: "node-4", Seq: openers[gen].Seq, StoredAt: stored}
+		}
+		b := statelog.ReadmissionBound{Domain: "pages", First: 1, StreamCreatedAt: created,
+			Openings: []statelog.Opening{{Generation: 2, From: 0}}}
+		b.StandsAt(0, openers, nil, statelog.TrimSaid{First: 1})
+		register := []coord.NodePositions{{NodeID: "node-2", Domains: on(created, 2, 20)}}
+		if tc.rows != nil {
+			register = append(register, coord.NodePositions{NodeID: "node-4", At: stored, Domains: tc.rows})
+		}
+		if err := b.Counts("node-1", register, nil, func([]string) (map[string]bool, error) { return map[string]bool{"node-4": true}, nil }); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, force := range []bool{false, true} {
+			past, err := statelog.PermitReadmission("node-4", register, []statelog.ReadmissionBound{b}, force)
+			refusal, refused := errors.AsType[*statelog.ReadmissionRefusal](err)
+			if want := tc.left || tc.flagged && !force; refused != want || err != nil && !refused || (len(past) > 0) != (tc.flagged && force) {
+				t.Errorf("%s: with the flag %v it's refused %v (%v) and goes past %v, want %v", name, force, refused, err, past, want)
+				continue
+			}
+			if !refused {
+				continue
+			}
+			by := strings.Contains(refusal.Tell(), "by the record it opened generation 1 with")
+			if refusal.Left() != tc.left || refusal.Generation != tc.at || !refusal.Published || by == tc.byRow {
+				t.Errorf("%s: %q (left %v), want it in generation %d, by its row %v", name, refusal.Tell(), refusal.Left(), tc.at, tc.byRow)
+			}
+		}
+	}
+
+	b := statelog.ReadmissionBound{Domain: "pages", First: 15, StreamCreatedAt: created}
+	b.StandsAt(0, map[uint32]statelog.OpenedBy{1: {Node: "node-4", Seq: 20, StoredAt: stored}}, nil, statelog.TrimSaid{First: 15})
+	if all, err := statelog.HoldsAll(coord.NodePositions{NodeID: "node-4", Domains: on(created, 0, 3)}, b); all || err != nil {
+		t.Errorf("a node whose rows are from before the generation it opened has everything: %v (%v)", all, err)
 	}
 }
 

@@ -718,7 +718,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			"and only one that does has a snapshot to give", stream)
 	}
 	if err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
-		statelog.LogPlaces{Log: running.log, Trim: trim}, &in, others, facts.Gone); err != nil {
+		statelog.LogPlaces{Log: running.log, Trim: trim, Wrote: stamps}, &in, others, facts.Gone); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
 			"read, and a reanchor would give it up without naming them", stream)
 	}
