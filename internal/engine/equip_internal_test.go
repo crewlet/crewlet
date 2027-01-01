@@ -114,7 +114,7 @@ func TestSearchKnowledgeIsGatedOnConfigAndResolvedPerCall(t *testing.T) {
 // colleague to meet: no code host, no tool server, every setting at its
 // default. Its chain's head is swapped for a model that answers every host
 // phase ([swapModel]), and its run launches on a Claude Code entry whose
-// binary does not exist.
+// program never starts ([sandboxtest.WithHost]).
 const minimalSeatCompany = `
 name: Acme
 providers:
@@ -124,13 +124,11 @@ providers:
       harness: claude-code
       model: sonnet
       auth: {mode: api-key, api_key: "${MINIMAL_SEAT_KEY}"}
-      overrides: {binary: /nonexistent/claude}
     cli:
       harness: claude-code
       model: sonnet
       run_in: container
       auth: {mode: api-key, api_key: "${MINIMAL_SEAT_KEY}"}
-      overrides: {binary: /nonexistent/claude}
 roles:
   - name: SWE
     handle: swe
