@@ -549,6 +549,32 @@ func TestARejoinWithNothingToTakeStartsNoLogAgain(t *testing.T) {
 	}
 }
 
+// ONCE A BEAT ASKS FOR NOTHING, A PAUSE THAT ASKS FOR NOTHING HAD WIDENED IS OVER: a log that loses its place a minute later is
+// asked for at the next beat, not minutes on. One that failed asks widened stays, since no donor came of them.
+//
+// Mutations: take back only that it was said; or end every pause.
+func TestANeedAfterAnAskForNothingWaitsForNoPause(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	stopsAsking(t, s)
+	for _, nothing := range []bool{false, true} {
+		until := time.Now().Add(RejoinRetryCeiling)
+		s.rejoinMu.Lock()
+		s.tookNothing, s.rejoinPause, s.rejoinAfter = nothing, RejoinRetryCeiling, until
+		s.rejoinMu.Unlock()
+		s.publishPositions(t.Context())
+		s.rejoinMu.Lock()
+		said, pause, after := s.tookNothing, s.rejoinPause, s.rejoinAfter
+		s.rejoinMu.Unlock()
+		if over := pause == 0 && after.IsZero(); said || over != nothing || !nothing && (pause != RejoinRetryCeiling || !after.Equal(until)) {
+			t.Errorf("the last ask found nothing to take: %v; after a beat that asks for nothing the pause is %s until %s, said %v; want it over: %v",
+				nothing, pause, after, said, nothing)
+		}
+	}
+}
+
 // applyLoops is each log's apply loop that s runs now.
 func applyLoops(s *stateLog) map[string]*applierRun {
 	s.applyMu.Lock()

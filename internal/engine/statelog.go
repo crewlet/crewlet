@@ -467,7 +467,7 @@ type stateLog struct {
 	unaskedOver string
 	unaskedSaid time.Time
 	// tookNothing is whether the last ask found every log current, which is said once ([errNothingTaken]),
-	// until a beat asks for nothing any more.
+	// until a beat asks for nothing any more. That beat ends the pause too, or the next need waits it out.
 	tookNothing bool
 
 	// tailHoldEvery is how often the join's pin on the replay tail is
@@ -5082,7 +5082,9 @@ func (s *stateLog) publish(ctx context.Context) {
 		s.requestRejoin(row.At)
 	} else {
 		s.rejoinMu.Lock()
-		s.tookNothing = false
+		if s.tookNothing { // what asked is over, so the next need asks at its first beat, as after a snapshot
+			s.tookNothing, s.rejoinPause, s.rejoinAfter = false, 0, time.Time{}
+		}
 		s.rejoinMu.Unlock()
 	}
 	stampSnapshot(&row, s.snapshot.Load())
