@@ -75,7 +75,8 @@ func (c streamCopy) lacks(before, after streamCopy) span {
 
 // trails is how much c, this member's own copy, lacks of what other held just after, and after is c counted again after that. What other
 // holds beyond all that c had and all that was written since is lost here, AT LEAST, and with all that c dropped until after, AT MOST.
-// Where other and after stood behind one entry, whatever after has fewer is.
+// Where other and after stood behind one entry, whatever after has fewer is, BUT FOR LETTERS READ LONG AGO that other may still hold: a
+// member that came back from a crash drops them some seconds later.
 func (c streamCopy) trails(other, after streamCopy) span {
 	if c.group != other.group || c.most == 0 || other.least < c.most || other.last < c.last ||
 		c.readers == "" || c.readers != other.readers || c.ends == 0 || c.ends != other.ends {

@@ -540,11 +540,11 @@ func TestReadersStayWhereTheyWentOnceAnotherIsProven(t *testing.T) {
 	}
 }
 
-// A MEMBER WHOSE OWN LIST OF STREAMS STOPPED TOO KEEPS ITS READERS WHILE ANY COPY IS IN DOUBT, for then its server chooses who gets them.
-// Its restart ends that, the remedy its alarm names: with the list written again it names who gets them, the one in no doubt, also where
-// the stream itself isn't written yet.
+// A MEMBER WHOSE OWN LIST OF STREAMS STOPPED TOO KEEPS ITS READERS WHILE ONE COPY IS IN DOUBT BESIDE ONE IN NONE, for its server chooses
+// who gets them. Its restart, the remedy its alarm names, ends that before the doubt or settledFor does: with the list written again it
+// names who gets them, the one in no doubt, also where the stream itself isn't written yet.
 //
-// Mutation: let the server choose while a copy is in doubt; or take every stop for one of the list.
+// Mutation: let the server choose while a copy is in doubt beside one in none; or take every stop for one of the list.
 func TestARestartFreesTheReadersThatADoubtKept(t *testing.T) {
 	t.Parallel()
 	b := besideC(40)
