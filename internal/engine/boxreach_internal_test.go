@@ -272,12 +272,12 @@ func TestACellIsReadyOnceItsBoxesReachTheFleet(t *testing.T) {
 
 // A CONTAINER'S OWN WORD COUNTS WHERE THIS HOST'S ISN'T ENOUGH. One that doesn't get to the fleet keeps every run
 // and every check of a change from being given an address where none gets through, with how it failed and what
-// to set, each short enough for the page that shows it, and another is made each minute, so that what was mended
-// shows; one that got there is made no more. What was never tried says nothing: no image yet, one without git, a
-// container that couldn't be made.
+// to set, each short enough for the page that shows it, and another is made with each full probe of the cells, so
+// that what was mended shows, though not with those between; one that got there is made no more. What was never
+// tried says nothing: no image yet, one without git, a container that couldn't be made.
 //
 // Mutations, each red: go by this host alone; try with each probe; try once and no more; take one that couldn't be
-// made for one that didn't get through, or for one that did after another didn't.
+// made for one that didn't get through.
 func TestAContainersOwnWordCountsAtTheFleetsAddress(t *testing.T) {
 	t.Parallel()
 	unmade := errors.New("sandbox: a box that was to try an address ended with exit status 125: no such network")
@@ -285,7 +285,7 @@ func TestAContainersOwnWordCountsAtTheFleetsAddress(t *testing.T) {
 		got   sandbox.Reach
 		err   error
 		says  string // "" where containers are sent there
-		again bool   // whether another is made a minute later
+		again bool   // whether another is made with the next full probe
 	}{
 		"gets there":              {got: sandbox.Reached},
 		"is turned away":          {got: sandbox.TurnedAway, says: "its connection is refused", again: true},
@@ -330,16 +330,16 @@ func TestAContainersOwnWordCountsAtTheFleetsAddress(t *testing.T) {
 					}
 				}
 
-				time.Sleep(runnerProbeInterval - time.Second)
+				time.Sleep(lacksInterval)
 				e.tryFromContainer(t.Context(), c)
 				soon := len(*went)
-				if want := 1; soon != want && !errors.Is(tc.err, sandbox.ErrImageAbsent) {
-					t.Errorf("within the minute %d containers were made, want %d", soon, want)
+				if soon != 1 && !errors.Is(tc.err, sandbox.ErrImageAbsent) {
+					t.Errorf("with a probe between two full ones another was made, %d in all", soon)
 				}
-				time.Sleep(time.Second)
+				time.Sleep(runnerProbeInterval - lacksInterval)
 				e.tryFromContainer(t.Context(), c)
 				if again := len(*went) > soon; again != tc.again {
-					t.Errorf("a minute later another was made: %v, want %v", again, tc.again)
+					t.Errorf("with the next full probe another was made: %v, want %v", again, tc.again)
 				}
 			})
 		})
@@ -350,7 +350,8 @@ func TestAContainersOwnWordCountsAtTheFleetsAddress(t *testing.T) {
 // one that got there after another didn't opens the way again, one that couldn't be made meanwhile changes
 // nothing, and other settings are tried at once, whatever those before came to.
 //
-// Mutations, each red: forget what the last one came to where none could be made; keep it for other settings.
+// Mutations, each red: forget what the last one came to where none could be made; keep it for other settings, or
+// for an image that has nothing to try with.
 func TestWhatAContainerCameToStandsUntilAnotherSaysOtherwise(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -368,6 +369,10 @@ func TestWhatAContainerCameToStandsUntilAnotherSaysOtherwise(t *testing.T) {
 		time.Sleep(runnerProbeInterval)
 		if made, why := tries(c, "", errors.New("the daemon is busy")); made != 1 || why == nil {
 			t.Errorf("after one that couldn't be made (%d) a run's tools are within reach, want what the last one said", made)
+		}
+		time.Sleep(runnerProbeInterval)
+		if made, why := tries(c, "", sandbox.ErrNoGit); made != 1 || why != nil {
+			t.Errorf("after one with nothing to try with (%d) a run's tools are out of reach (%v), want this host's word to count", made, why)
 		}
 		other := aContainersCompany(t)
 		if made, why := tries(other, sandbox.Reached, nil); made != 1 || why != nil {

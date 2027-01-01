@@ -88,9 +88,9 @@ func (e *Engine) askFleet(ctx context.Context) {
 // containerTry is what a container of this node came to at the fleet's own address.
 type containerTry struct {
 	of   *config.LocalSandbox // the settings it was made by
-	at   time.Time
-	over bool  // whether another would say no more while those stay
-	why  error // why it doesn't get there, nil where it does and where that isn't known
+	at   time.Time            // when it began
+	over bool                 // whether another would say no more while those stay
+	why  error                // why it doesn't get there, nil where it does and where that isn't known
 
 	unmade string // what last kept one from being made ([sayFailing])
 }
@@ -101,8 +101,8 @@ type containerTry struct {
 // a stranger's; and a name may be known to the host alone.
 //
 // One that got there is made no more, as what answered is asked no more ([mcpbridge.Bridge.TryFleet]), and after
-// one that didn't another each minute, so that what was mended shows. NONE WAITS FOR ITS IMAGE, which the first
-// run fetches: until then the host's word counts, as where an image has nothing to try with.
+// one that didn't another with each full probe of the cells, so that what was mended shows. NONE WAITS FOR ITS
+// IMAGE, which the first run fetches: until then the host's word counts, as where an image has nothing to try with.
 func (e *Engine) tryFromContainer(ctx context.Context, c *Company) {
 	fleet, local := e.bridge.Fleet(), c.Config.Providers.Sandbox.Local
 	if fleet == "" || e.bridge.Reaches(false) != fleet && e.boxGitURL != "" || !e.startsContainers() {
@@ -112,28 +112,26 @@ func (e *Engine) tryFromContainer(ctx context.Context, c *Company) {
 	if was := e.reach.tried.Load(); was != nil && reflect.DeepEqual(was.of, local) {
 		last = *was
 	}
-	if last.over || time.Since(last.at) < runnerProbeInterval {
-		return
+	now := containerTry{of: local, at: time.Now(), why: last.why}
+	if last.over || now.at.Sub(last.at) < runnerProbeInterval-lacksInterval {
+		return // Not with the probes between two full ones, which ask what a seat still lacks.
 	}
 	try := e.reach.try
 	if try == nil {
 		try = fromContainer
 	}
 	got, err := try(ctx, c, hostPorts(fleet)[0], sandbox.CellProbeBudget)
-	now := containerTry{of: local, at: time.Now(), why: last.why}
 	switch {
 	case ctx.Err() != nil, errors.Is(err, sandbox.ErrImageAbsent):
 		return
-	case errors.Is(err, sandbox.ErrNoGit):
-		now.over, err = true, nil
-	case err == nil && got == sandbox.Reached:
-		now.over, now.why = true, nil
+	case errors.Is(err, sandbox.ErrNoGit), err == nil && got == sandbox.Reached:
+		now.over, now.why, err = true, nil, nil
 	case err == nil:
 		now.why = fmt.Errorf("a container on this node doesn't get through to the fleet at %s: %s", fleet, notThrough[got])
 	}
 	now.unmade = sayFailing(ctx, last.unmade, err, "fleet_address_not_tried", "fleet_address_tried",
-		"whether a container on this node gets through to the fleet at its own address isn't known, so agents are "+
-			"sent here as if it did; it is tried again every minute")
+		"no container could be made to try the fleet's own address, so what the last one found stands, or where "+
+			"there was none what this host found; it is tried again every minute")
 	e.reach.tried.Store(&now)
 }
 
