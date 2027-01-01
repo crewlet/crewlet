@@ -100,6 +100,86 @@ func TestAMessageReadAgainWhileItsRunIsCarriedOnStartsNoTurn(t *testing.T) {
 	}
 }
 
+// afterListing is a store that has then run once, right after the seat's runs were next listed.
+// A silent one does not answer for a run.
+type afterListing struct {
+	sandbox.PendingStore
+	then   atomic.Pointer[func()]
+	silent atomic.Bool
+}
+
+func (s *afterListing) Get(ctx context.Context, turn string) (sandbox.PendingRun, bool, error) {
+	if s.silent.Load() {
+		return sandbox.PendingRun{}, false, errSilent
+	}
+	return s.PendingStore.Get(ctx, turn)
+}
+
+func (s *afterListing) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
+	listed, err := s.PendingStore.ListActiveForSeat(ctx, handle)
+	if then := s.then.Swap(nil); then != nil {
+		(*then)()
+	}
+	return listed, err
+}
+
+// A MESSAGE READ BESIDE A LISTING OLDER THAN WHAT IT DID STARTS NO TURN EITHER: the dispatcher lists
+// the seat's runs, the router then carries the run on with the same message, and the dispatcher goes
+// on with a run that, as it was listed, still waits for nothing it has. So it is once the run's next
+// job has opened too, and where the record does not say, the message waits to be read again.
+//
+// Mutations, each red: go by the listing alone for a run that the same mail carried on before; take
+// only a run whose next job has not opened for one that went on; take no answer for no; start a turn
+// where the run is found parked no more.
+func TestAMessageReadBesideAnOlderListingWaitsForTheRunItCarriedOn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// other has another message carry the run on, opens its next job open by then.
+		other, opens, silent bool
+		want                 string
+	}{
+		"carried on":           {want: sandbox.RunKey("run-1")},
+		"its next job open":    {opens: true, want: sandbox.RunKey("run-1")},
+		"on by another, open":  {other: true, opens: true, want: sandbox.RunKey("run-1")},
+		"its record not there": {silent: true, want: sandbox.UnreadKey},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newChartRig(t)
+			store := &afterListing{PendingStore: r.runs.store} // Before the seat's router reads it.
+			r.runs.store = store
+			inboxMeetRigOf(t, r, 2)
+			r.parksIn(t, "run-1", r.meetOf(t, "run-1"))
+			r.e.stopRouters()
+			said := []*events.Event{messageIn("boss", "chat:C9", "stop the release", 7, true)}
+			listed, err := r.store.ListActiveForSeat(t.Context(), "swe")
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := said
+			if tc.other {
+				first = []*events.Event{messageIn("boss", "chat:C9", "hold the release", 6, true)}
+			}
+			between := false
+			router := func() {
+				between = r.e.carryParked(t.Context(), "swe", listed, first, newRouteMemo()) && r.carried(t, "run-1")
+				if tc.opens {
+					r.carriedOn(t, "run-1")
+				}
+				store.silent.Store(tc.silent)
+			}
+			store.then.Store(&router)
+			at, err := r.e.beside(t.Context(), "swe", said)
+			if err != nil || at.Key != tc.want {
+				t.Errorf("the message waits under %q (%v), want %q", at.Key, err, tc.want)
+			}
+			if !between {
+				t.Error("the router didn't carry the run on between the dispatcher's listing and its answer")
+			}
+		})
+	}
+}
+
 // opensJobs counts the jobs r's engine opens for run-1 as its wait is over, from before any is.
 func opensJobs(r *routerRig) *atomic.Int64 {
 	n := &atomic.Int64{}
@@ -112,24 +192,74 @@ func opensJobs(r *routerRig) *atomic.Int64 {
 	return n
 }
 
-// A RUN WHOSE MARK LANDED, ITS ANSWER LOST, IS CARRIED ON ALL THE SAME: the next read of the
-// message behind it has the seat's watch open its job.
+// jobsOf has r's engine open the next job of a run as its wait is over, and counts them.
+func jobsOf(t *testing.T, r *routerRig) *atomic.Int64 {
+	n := &atomic.Int64{}
+	r.e.runWaits.deliver = func(ctx context.Context, run sandbox.PendingRun) error {
+		if _, ok, err := r.store.ClaimWaitOver(ctx, run.TurnID, run.LaunchID, sandbox.Fence{}); err != nil || !ok {
+			return err
+		}
+		next := mustRow(t, r.store, run.TurnID)
+		next.LaunchID = ""
+		if _, err := r.store.BeginLaunch(ctx, next, sandbox.Fence{}); err != nil {
+			return err
+		}
+		n.Add(1)
+		r.recount(t, run.TurnID)
+		return nil
+	}
+	return n
+}
+
+// A MESSAGE WHOSE RUN IS CARRIED ON WITHOUT AN ANSWER IS NOT LEFT BEHIND IT, whether the write landed
+// or not: the run's next job opens, once, and the message is that job's. It is published once, and
+// nobody reads again what waits aside for a run that is never carried on. The meet's next message is
+// that job's too, and opens no other.
 //
-// Mutation: ask for no watch where the run is found carried on.
-func TestAMessageBehindARunCarriedOnIsNotLeftWithoutAJob(t *testing.T) {
+// Mutations, each red: have the message wait behind the run as if it had been carried on; ask for no
+// watch of a run whose write has no answer, and the row that landed waits for the message's next read.
+func TestAMessageWhoseRunIsCarriedOnWithoutAnAnswerIsReadByItsNextJob(t *testing.T) {
+	t.Parallel()
+	for name, lands := range map[string]bool{"the write landed": true, "it did not": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newChartRig(t)
+			r.runs.store = &lostMark{PendingStore: r.runs.store, lands: lands} // Before the seat's router reads it.
+			inboxMeetRigOf(t, r, 2)
+			jobs := jobsOf(t, r)
+			m := r.meetOf(t, "run-1")
+			r.parksIn(t, "run-1", m)
+			var aside atomic.Int64
+			ran := subscribeBeside(t, r, countsAside(&aside))
+			said := r.post(t, "boss", "chat:C9", "stop the release", 7)
+			reads := func(id string) func() bool {
+				return func() bool { return mustRow(t, r.store, "run-1").HoldsWake(id) }
+			}
+			waitFor(t, "the run's next job to have the message", reads(said.ID.String()))
+			r.says(t, m, 2, "lead", "The API is ready.", "")
+			waitFor(t, "that job to have the meet's message", reads(meetWakeID(m, 2, "swe")))
+			if got := jobs.Load(); got != 1 || len(ran()) != 0 {
+				t.Errorf("%d jobs opened and %d turns ran beside, want the one job alone", got, len(ran()))
+			}
+		})
+	}
+}
+
+// A RUN WHOSE WRITE LANDED WITHOUT AN ANSWER OPENS ITS JOB AT ONCE, not as the message is read next.
+//
+// Mutation: ask for no watch where the write has no answer.
+func TestARunCarriedOnWithoutAnAnswerOpensItsJobAtOnce(t *testing.T) {
 	t.Parallel()
 	r := newChartRig(t)
-	r.runs.store = &lostMark{PendingStore: r.runs.store} // Before the seat's router reads it.
+	r.runs.store = &lostMark{PendingStore: r.runs.store, lands: true} // Before the seat's router reads it.
 	inboxMeetRigOf(t, r, 2)
-	jobs := opensJobs(r)
+	jobs := jobsOf(t, r)
 	r.parksIn(t, "run-1", r.meetOf(t, "run-1"))
-	said := messageIn("boss", "chat:C9", "stop the release", 7, true)
-	for _, read := range []string{"first", "next"} {
-		if at, err := r.e.beside(t.Context(), "swe", []*events.Event{said}); err != nil || at.Key == "" {
-			t.Fatalf("the %s read has the message wait under %q (%v), want behind the run", read, at.Key, err)
-		}
+	said := []*events.Event{messageIn("boss", "chat:C9", "stop the release", 7, true)}
+	if at, err := r.e.beside(t.Context(), "swe", said); err != nil || at.Key != sandbox.UnreadKey {
+		t.Fatalf("the message waits under %q (%v), want to be read again", at.Key, err)
 	}
-	waitFor(t, "the run's job to open", func() bool { return jobs.Load() > 0 })
+	waitFor(t, "the run's job to open", func() bool { return jobs.Load() == 1 })
 }
 
 // A RUN CARRIED ON BY A NODE GONE BEFORE ITS JOB OPENED GOES ON WITH ITS SEAT'S NEXT HOLDER,
@@ -189,16 +319,21 @@ func TestARunCarriedOnGoesOnWhereItsNodeIsGone(t *testing.T) {
 	}
 }
 
-// lostMark is a store whose first mark of a run carried on lands, its answer lost.
+// lostMark is a store whose first mark of a run carried on has no answer, landed or not.
 type lostMark struct {
 	sandbox.PendingStore
-	lost atomic.Bool
+	lands bool
+	lost  atomic.Bool
 }
 
 func (s *lostMark) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
-	outcome, err := s.PendingStore.HearInMeet(ctx, turn, h)
-	if err == nil && !s.lost.Swap(true) {
-		return "", errors.New("no answer")
+	if s.lost.Swap(true) {
+		return s.PendingStore.HearInMeet(ctx, turn, h)
 	}
-	return outcome, err
+	if s.lands {
+		if _, err := s.PendingStore.HearInMeet(ctx, turn, h); err != nil {
+			return "", err
+		}
+	}
+	return "", errors.New("no answer")
 }

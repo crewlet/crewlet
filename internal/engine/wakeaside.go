@@ -273,8 +273,11 @@ func (e *Engine) besideRuns(ctx context.Context, rt *sandboxRuntime, handle stri
 	if len(listed) > 0 {
 		route := e.seatRoute(handle)
 		route.mu.Lock()
-		run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs, work)
+		run, carried, err := e.mailCarriesOn(ctx, handle, listed, conversation, evs, work)
 		route.mu.Unlock()
+		if err != nil {
+			return besideAnswer{}, fmt.Errorf("engine: carrying %s's run on with its mail: %w", handle, err)
+		}
 		if carried {
 			behind = append(behind, run)
 		}

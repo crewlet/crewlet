@@ -1312,11 +1312,13 @@ func (e *Engine) carryParked(ctx context.Context, handle string, listed []sandbo
 		return false
 	}
 	memo.addGiven(work)
+	answered := true
 	for _, ev := range mail {
 		evs := []*events.Event{ev}
-		e.mailCarriesOn(ctx, handle, listed, conversationIdentityOf(evs), evs, work)
+		_, _, err := e.mailCarriesOn(ctx, handle, listed, conversationIdentityOf(evs), evs, work)
+		answered = answered && err == nil
 	}
-	return true
+	return answered
 }
 
 // workedOn reports whether worked, the completion ledger's answer, has a key of

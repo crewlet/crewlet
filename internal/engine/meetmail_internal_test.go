@@ -69,8 +69,11 @@ func TestAMessageTheRunHandedBackDoesNotCarryItOn(t *testing.T) {
 	ev := messageIn("lead", "chat:C1", "not for this run", 7, true)
 	row := mustRow(t, r.store, "run-1")
 	carry := func(run sandbox.PendingRun) bool {
-		_, carried := r.e.mailCarriesOn(t.Context(), "swe", []sandbox.PendingRun{run}, "chat:C1",
+		_, carried, err := r.e.mailCarriesOn(t.Context(), "swe", []sandbox.PendingRun{run}, "chat:C1",
 			[]*events.Event{ev}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		return carried
 	}
 	if carry(holdingWake(row, ev.ID.String(), true)) || r.carried(t, "run-1") {
