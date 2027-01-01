@@ -60,7 +60,7 @@ func TestALookEndsWithStreamsThatNobodyLeads(t *testing.T) {
 	streams := awaitStreams(t, q, "every stream has a leader", func(all []js.FleetStream) bool {
 		return len(all) > made && !slices.ContainsFunc(all, func(s js.FleetStream) bool { return s.Unread != nil })
 	})
-	const unled, away = "no server that leads it answered within 5 seconds", "no server that has a copy of it runs"
+	const unled, away = "no server that leads it answered within 5s", "no server that has a copy of it runs"
 	var gone map[string]string // why each can't be read
 	stops := slices.IndexFunc(others, func(i int) bool {
 		gone = map[string]string{}

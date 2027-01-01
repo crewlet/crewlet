@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // What the whole fleet has one value of (coord.FleetSettings) is carried out on the streams that are
@@ -121,7 +122,7 @@ func (q *Queue) FleetStreams(ctx context.Context) ([]FleetStream, error) {
 }
 
 // errUnled is a stream whose leader was asked for all of a look and gave no answer: a person reads it after the stream's name.
-var errUnled = fmt.Errorf("no server that leads it answered within %d seconds", lookTerm/time.Second)
+var errUnled = fmt.Errorf("no server that leads it answered within %s", statelog.Spoken(lookTerm))
 
 // errAllAway is one of which the metadata group's leader answered at once that no server with a copy of it runs.
 var errAllAway = errors.New("no server that has a copy of it runs")
