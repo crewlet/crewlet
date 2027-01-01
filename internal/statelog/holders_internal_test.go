@@ -410,17 +410,17 @@ func TestATailThatATrimTookKeepsNobodyOut(t *testing.T) {
 		is    func(*ReanchorInputs)
 		keeps bool
 	}{
-		"the log lost it":                                 {1, func(*ReanchorInputs) {}, true},
+		"the log lost it":                                 {1, func(in *ReanchorInputs) { in.LastSeq = 5 }, true},
 		"a trim took it":                                  {20, func(*ReanchorInputs) {}, false},
 		"a trim took what stood in its place":             {20, func(in *ReanchorInputs) { in.Diverged = true }, true},
-		"a trim took it, in a generation before this one": {20, func(in *ReanchorInputs) { in.Followed = &Followed{} }, true},
+		"a trim took it, in a generation before this one": {20, func(in *ReanchorInputs) { in.Followed = &Followed{Opener: Opener{Generation: 1, Seq: 22}, More: true} }, true},
 	} {
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, Position: 9, FirstSeq: tc.first,
 			LastSeq: 30, RegisterReadable: true, OwnEvicted: true, TailGivenUp: RowsGivenUp{Since: true}, Readmits: map[string]error{"node-a": nil},
 			OwnTail: &LostRecord{Held: HeldRecord{StreamCreatedAt: live, Seq: 9, StoredAt: live.Add(time.Minute)}}}
 		tc.is(&in)
-		if said := in.OutFirst("its rows go on"); strings.Contains(said, "adopts no snapshot by itself") != tc.keeps {
-			t.Errorf("where %s an evicted node is told %q first, want it to say that its rows keep it out: %v", name, said, tc.keeps)
+		if said := in.OutFirst("its rows go on"); said == "" || strings.Contains(said, "adopts no snapshot by itself") != tc.keeps {
+			t.Errorf("where %s an evicted node is told %q first, want its readmission, and that its rows keep it out: %v", name, said, tc.keeps)
 		}
 		if said := in.takesOver(); strings.Contains(said, "by itself only where") != tc.keeps {
 			t.Errorf("where %s it's told %q of another's snapshot, want it to say that its rows keep it out: %v", name, said, tc.keeps)
