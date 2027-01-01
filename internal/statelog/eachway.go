@@ -314,18 +314,19 @@ func (in ReanchorInputs) instead(others []string) string {
 	if own != nil && sure {
 		lacks = append(lacks, *own)
 	}
-	var costs []string
-	if len(lacks) > 0 {
-		costs = append(costs, "gives up "+lostSaid(lacks))
-	}
-	if own != nil && !sure {
-		costs = append(costs, "may give up "+own.String())
-	}
-	if len(costs) == 0 {
+	var costs string
+	switch may := own != nil && !sure; {
+	case len(lacks) > 0 && may:
+		costs = fmt.Sprintf("gives up %s. It may give up %s too", lostSaid(lacks), own)
+	case len(lacks) > 0:
+		costs = "gives up " + lostSaid(lacks)
+	case may:
+		costs = "may give up " + own.String()
+	default:
 		return gives
 	}
 	return gives + fmt.Sprintf(" To keep them, stop this node and re-anchor on %s instead, which then %s.",
-		words.And(others[at:at+1]), strings.Join(costs, ", and "))
+		words.And(others[at:at+1]), costs)
 }
 
 // evictedRuns is refusal, which may be nil, and what a reanchor makes void of evicted nodes that may still run. WHERE ONE IS GONE
