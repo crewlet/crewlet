@@ -136,6 +136,20 @@ var readCases = []testCase{
 		h.requireResources(`ListOwned("node-a")`, h.listOwned("node-a"), "seat:cto")
 	}},
 
+	{"list_owned_has_an_owners_single_holds_and_nobody_elses", func(h *harness) {
+		// What a process that crashed still holds is given back by the one
+		// after it: a hold left out stands for its whole time, and another
+		// process's in it would be taken from under its work.
+		hold := coord.HoldOf("node-a:1")
+		h.claim("seat:ceo", coord.AcquireOptions{Owner: "node-a:1", TTL: LongTTL})
+		h.claim("move:t-1", coord.AcquireOptions{Owner: hold, TTL: LongTTL})
+		h.claim("seat:cto", coord.AcquireOptions{Owner: "node-a:10", TTL: LongTTL})
+		h.claim("move:t-2", coord.AcquireOptions{Owner: coord.HoldOf("node-a:10"), TTL: LongTTL})
+		h.claim("seat:pm", coord.AcquireOptions{Owner: "node-a", TTL: LongTTL})
+		h.requireResources(`ListOwned("node-a:1")`, h.listOwned("node-a:1"), "move:t-1", "seat:ceo")
+		h.requireResources("ListOwned of the hold", h.listOwned(hold), "move:t-1")
+	}},
+
 	{"resources_that_need_encoding_round_trip_and_stay_distinct", func(h *harness) {
 		// A STIMULUS gap: every other case names a resource like "seat:ceo",
 		// so none reaches a backend's key encoding, and no mutation can reveal

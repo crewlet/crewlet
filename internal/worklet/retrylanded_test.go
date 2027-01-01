@@ -237,7 +237,7 @@ func (r *roundTrip) writerOver(t *testing.T, lossy *lossyLog) *worklet.Writer {
 		t.Fatalf("build the publisher: %v", err)
 	}
 	writer, err := worklet.NewWriter(worklet.WriterDeps{
-		Publisher: publisher, DB: r.db.Reader(), NodeID: r.nodeID, Claims: memory.New(),
+		Publisher: publisher, DB: r.db.Reader(), Process: r.nodeID, Claims: memory.New(),
 		Actor: "ana", ActorKind: worklet.AuthorHuman,
 		Now:   func() time.Time { return r.at },
 		Fleet: fleettime.New(func() time.Time { return r.at }, nil),
