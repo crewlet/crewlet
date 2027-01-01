@@ -14,6 +14,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/node"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 	qmem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -377,6 +378,98 @@ func (q *failingQueue) EnsureSubscription(ctx context.Context, topic, group stri
 		return false, errors.New("the broker did not answer")
 	}
 	return q.recordingQueue.EnsureSubscription(ctx, topic, group)
+}
+
+// holdsMailbox is whether the broker has a reader for the mailbox.
+func holdsMailbox(ctx context.Context, q queue.EventQueue, topic, group string) (bool, error) {
+	subs, err := q.ListSubscriptions(ctx, topic)
+	return slices.Contains(subs, queue.Subscription{Topic: topic, Group: group}), err
+}
+
+// EACH PASS MAKES A MAILBOX ALONE, for a seat that its node cannot run: the one at the
+// node's start, and the one on the sweep's cadence where the broker refused the first.
+// The seat's own node comes up only once the mailbox is there, and works the letter
+// sent before it. No apply and no second wake helps, and the record it is retired by
+// comes with it.
+//
+// Mutation: leave out the pass of [node.Node.Start], or the loop's.
+func TestEachPassMakesTheMailboxOfASeatItsNodeCannotRun(t *testing.T) {
+	for _, pass := range []struct {
+		name    string
+		refused int
+		every   time.Duration
+	}{
+		{"at the node's start", 0, time.Hour},
+		{"on the sweep's cadence", 1, fleetTTL / 8},
+	} {
+		t.Run(pass.name, func(t *testing.T) {
+			t.Parallel()
+			broker, backend := qmem.NewBroker(), &coordmem.Backend{}
+			company := func() []placement.Seat {
+				far := seat("far")
+				far.Placement = placement.SeatPlacement{Node: "node-b"}
+				return []placement.Seat{seat("ceo"), far}
+			}
+			worked := make(chan string, 8)
+			start := func(id string, q queue.EventQueue, every time.Duration, registry node.MailboxRegistry) {
+				t.Helper()
+				n, err := node.New(node.Config{
+					Queue: q, Coord: backend, Mailboxes: registry, NodeID: id, Owner: id + ":1", Seats: company,
+					LeaseTTL: fleetTTL, HeartbeatInterval: fleetTTL / 4, SweepInterval: every,
+					Turn: func(_ context.Context, handle string, evs []*events.Event) queue.Result {
+						for _, ev := range evs {
+							work, _ := events.DataAs[*trigger](ev)
+							worked <- id + " " + handle + " " + work.Work
+						}
+						return queue.Ack()
+					},
+				})
+				if err != nil {
+					t.Fatalf("node.New(%s): %v", id, err)
+				}
+				if err := n.Start(t.Context()); err != nil {
+					t.Fatalf("node.Start(%s): %v", id, err)
+				}
+				t.Cleanup(func() { n.Stop(context.WithoutCancel(t.Context())) })
+			}
+
+			log := &callLog{}
+			a := &failingQueue{
+				recordingQueue: &recordingQueue{Queue: broker.Client(), log: log},
+				refuse:         map[string]int{inbox("far"): pass.refused},
+			}
+			b := broker.Client()
+			for _, q := range []queue.EventQueue{a, b} {
+				if err := q.Start(t.Context()); err != nil {
+					t.Fatalf("queue.Start: %v", err)
+				}
+				t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+			}
+			letter := events.New(trigger{Work: "early"}, events.TraceContext{})
+			letter.Payload = map[string]any{notify.PartitionField: "c/far"}
+			if err := b.Publish(t.Context(), inbox("far"), letter); err != nil {
+				t.Fatalf("Publish: %v", err)
+			}
+
+			start("node-a", a, pass.every, &recordingRegistry{log: log})
+			eventually(t, "the mailbox of the seat that node-a cannot run", func() bool {
+				there, err := holdsMailbox(t.Context(), b, inbox("far"), inboxGroup("far"))
+				return err == nil && there
+			})
+			if calls := log.snapshot(); !slices.Contains(calls, "register far") {
+				t.Errorf("the mailbox was made without its record: %v", calls)
+			}
+			start("node-b", b, fleetTTL/8, nil)
+			select {
+			case got := <-worked:
+				if got != "node-b far early" {
+					t.Errorf("worked %q, want node-b to work the letter sent before the mailbox", got)
+				}
+			case <-time.After(30 * time.Second): //fixedwait:liveness
+				t.Fatal("the letter was never worked")
+			}
+		})
+	}
 }
 
 // partialQueue lists one seat's mailbox as missing its priority lane, which is how a

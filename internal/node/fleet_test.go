@@ -294,8 +294,8 @@ func (f *fleet) start(id string) *node.Node {
 //
 // It used to say the engine did this behind a singleton duty. Nothing did —
 // EnsureSubscription had no caller anywhere outside this file — and the suite
-// doing it by hand is exactly why nobody noticed. [node.Node.Start] does it
-// now, for every seat in the company, which is what
+// doing it by hand is exactly why nobody noticed. [node.Node.EnsureMailboxes]
+// does it now, for every seat in the company, which is what
 // an_unplaceable_seat_still_retains_its_mail below certifies.
 func (f *fleet) ensureMailboxes() {
 	f.t.Helper()
@@ -424,8 +424,8 @@ func TestFleet(t *testing.T) {
 			//
 			// A pinned seat (to a node that is down, or a label nobody has) is
 			// attached by nobody for good. The sweep reports it unplaceable; its
-			// mailbox must also keep the work. The harness does NOT pre-create
-			// mailboxes: the node's own start has to.
+			// mailbox must also keep the work, with a reader that any node made:
+			// the harness does NOT pre-create mailboxes.
 			t.Run("an_unplaceable_seat_still_retains_its_mail", func(t *testing.T) {
 				t.Parallel()
 				f := newFleet(t, sub, "ceo", "ghost")
@@ -438,6 +438,11 @@ func TestFleet(t *testing.T) {
 				if held := a.Attached(); held[0] != "ceo" {
 					t.Fatalf("attached %v, want only the placeable seat", held)
 				}
+				broker := f.mkQueue(t)
+				eventually(t, "the unplaceable seat's mailbox", func() bool {
+					there, err := holdsMailbox(t.Context(), broker, inbox("ghost"), inboxGroup("ghost"))
+					return err == nil && there
+				})
 
 				f.send("ghost", "w1", "w2")
 
