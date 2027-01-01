@@ -99,6 +99,8 @@ func TestAFleetLivesWhatOnceStrandedANode(t *testing.T) {
 		"a node readmitted where it wrote nothing, then its database replaced": 2000073,
 		"a trimmed log, on which replaced rows can evict nobody":               2000249,
 		"an eviction nobody can place, by a node told of its readmission":      2000028,
+		"rows of a generation that the log left, put aside for a readmission":  2000023,
+		"the same, by the record that opened it and no row of the node's":      2000034,
 		"the same after a second reanchor":                                     3000117,
 		"the same where the reanchor was forced":                               3000065,
 		"an older copy that holds more than the open generation":               4000239,
