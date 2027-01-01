@@ -1127,7 +1127,11 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 		// A PASS OVER A LONG INBOX IS ONE READ TO THE BACKSTOP: what a page of it left
 		// undecided is tried again as soon as if it had been the last.
 		last := read
-		read = e.routePage(ctx, handle, subject, group, route, last.further)
+		if last.further {
+			read = e.routeFurther(ctx, handle, subject, group, route)
+		} else {
+			read = e.routeSeat(ctx, handle, subject, group, route)
+		}
 		read.failed = read.failed || last.further && last.failed
 		if read.next > 0 {
 			wait = read.next // an unread listing keeps what the last read decided
@@ -1178,8 +1182,13 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, r
 	return e.routePage(ctx, handle, subject, group, route, false)
 }
 
-// routePage is [Engine.routeSeat], or where further the read of what lies past it
+// routeFurther is [Engine.routeSeat] for the next of what lies past the oldest letters
 // ([Engine.readFurther]).
+func (e *Engine) routeFurther(ctx context.Context, handle, subject, group string, route *seatRoute) routeRead {
+	return e.routePage(ctx, handle, subject, group, route, true)
+}
+
+// routePage is [Engine.routeSeat], or where further [Engine.routeFurther].
 func (e *Engine) routePage(ctx context.Context, handle, subject, group string, route *seatRoute,
 	further bool) routeRead {
 

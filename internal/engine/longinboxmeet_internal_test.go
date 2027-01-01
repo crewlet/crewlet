@@ -125,7 +125,7 @@ func (l *longInboxRig) pass(t *testing.T) (read int, failed bool) {
 	at := l.e.routeSeat(t.Context(), "swe", l.subject, l.group, l.route)
 	failed = at.failed
 	for at.further {
-		at = l.e.routePage(t.Context(), "swe", l.subject, l.group, l.route, true)
+		at = l.e.routeFurther(t.Context(), "swe", l.subject, l.group, l.route)
 		failed = failed || at.failed
 	}
 	return l.mail.read, failed
@@ -214,7 +214,7 @@ func TestALongPassOverAnInboxComesToItsEnd(t *testing.T) {
 	at := l.e.routeSeat(t.Context(), "swe", l.subject, l.group, l.route)
 	for range 3 {
 		if at.further {
-			at = l.e.routePage(t.Context(), "swe", l.subject, l.group, l.route, true)
+			at = l.e.routeFurther(t.Context(), "swe", l.subject, l.group, l.route)
 		}
 	}
 	if at.further || !l.carried(t, "run-1") {
