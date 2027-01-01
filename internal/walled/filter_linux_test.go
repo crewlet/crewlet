@@ -73,8 +73,8 @@ func TestTheCallsOfAProcessThatTalks(t *testing.T) {
 		}
 	}
 	// Of clone3 it only says that there is none.
-	if n := len(free) + len(asked) - 1; n != 37 {
-		t.Errorf("there are %d calls, and the package doc says 37", n)
+	if n := len(free) + len(asked) - 1; n != 38 {
+		t.Errorf("there are %d calls, and the package doc says 38", n)
 	}
 
 	const high = 1 << 32 // what the kernel does not look at in an argument that is an int

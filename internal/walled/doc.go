@@ -22,7 +22,7 @@
 //     it also takes TCP, and from 6.12 signals to a process outside.
 //   - SYSTEM CALL FILTERS, on every Linux. The first ([RefuseStarts]) takes sockets, of
 //     which Landlock knows one kind, starting programs, and getting into another namespace,
-//     since whoever makes one of users is root in it. The second ([GiveUp]) leaves the 32 calls
+//     since whoever makes one of users is root in it. The second ([GiveUp]) leaves the 33 calls
 //     a Go program computes with: nothing is opened, connected, started or signalled, and no
 //     memory is made code. What gets past is a fault in how the kernel answers those. One that
 //     talks has a single filter, those and five more. None of the three lets by the two advices
@@ -71,7 +71,7 @@
 //
 // # What its filter allows
 //
-// 37 calls. Five are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
+// 38 calls. Five are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
 // here and no other, and getsockname and shutdown. With the first it takes in what it is
 // handed, without MSG_PEEK and MSG_OOB: on a Unix socket each has been a way from inside a
 // browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). With the next three Go
@@ -137,7 +137,7 @@
 //     engine's wanted too. A process without [Command.CPU] does so until it is ended.
 //   - Hold its memory, and as many threads as the engine's user or its container has left,
 //     until it is ended.
-//   - Look for a fault in how the kernel answers those 37 calls, and measure what a
+//   - Look for a fault in how the kernel answers those 38 calls, and measure what a
 //     processor gives away of the work beside his.
 //
 // # What it takes

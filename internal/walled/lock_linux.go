@@ -310,12 +310,16 @@ func seccomp(prog []unix.SockFilter) error {
 // often and seldom are the calls such a process makes whatever their arguments. The most
 // frequent come first, since the kernel goes down the list for each call, and madvise
 // ([advises]) between the two.
+//
+// BRK CANNOT BE REFUSED, by which a C library gets memory for its heap. The kernel answers one
+// that it does not grant with the heap's end as it is, and glibc takes an error's number for an
+// end further on: it then writes where there is no memory.
 var often = []uintptr{
 	unix.SYS_FUTEX, unix.SYS_READ, unix.SYS_WRITE, unix.SYS_EPOLL_PWAIT, unix.SYS_NANOSLEEP, unix.SYS_SCHED_YIELD,
 }
 
 var seldom = []uintptr{
-	unix.SYS_MUNMAP, unix.SYS_GETPID, unix.SYS_GETTID, unix.SYS_CLOCK_GETTIME, unix.SYS_GETRANDOM,
+	unix.SYS_MUNMAP, unix.SYS_BRK, unix.SYS_GETPID, unix.SYS_GETTID, unix.SYS_CLOCK_GETTIME, unix.SYS_GETRANDOM,
 	unix.SYS_CLOCK_NANOSLEEP, unix.SYS_RESTART_SYSCALL, unix.SYS_MINCORE,
 	unix.SYS_CLOSE, unix.SYS_EPOLL_CREATE1, unix.SYS_EPOLL_CTL, unix.SYS_EVENTFD2,
 	unix.SYS_RT_SIGRETURN, unix.SYS_RT_SIGPROCMASK, unix.SYS_RT_SIGACTION, unix.SYS_SIGALTSTACK,
