@@ -128,10 +128,25 @@ func subjectOf(t *testing.T, subject string) string {
 	return out
 }
 
+// subscribe has takes answer what comes on subject until the test is over. NONE OUTLIVES THE TEST, which its failure to answer would take
+// the whole binary down with: the cleanup waits for the one that runs, before those of [connected] close what it answers over.
 func subscribe(t *testing.T, conn *nats.Conn, subject string, takes nats.MsgHandler) {
-	if _, err := conn.Subscribe(subject, takes); err != nil {
+	var runs sync.Mutex // A subscription's handler runs once at a time, so this holds up none.
+	over := false
+	if _, err := conn.Subscribe(subject, func(m *nats.Msg) {
+		runs.Lock()
+		defer runs.Unlock()
+		if !over {
+			takes(m)
+		}
+	}); err != nil {
 		t.Errorf("subscribe to %s: %v", subject, err)
 	}
+	t.Cleanup(func() {
+		runs.Lock()
+		defer runs.Unlock()
+		over = true
+	})
 }
 
 func answer(t *testing.T, m *nats.Msg, with any) {
