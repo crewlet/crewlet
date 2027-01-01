@@ -286,14 +286,16 @@ func TestALetterNotDecidedHidesNothingBehindIt(t *testing.T) {
 	}
 }
 
-// unmarkedRuns is a store that carries no run on while it is down.
+// unmarkedRuns is a store that carries no run on while it is down, and counts what it refused.
 type unmarkedRuns struct {
 	sandbox.PendingStore
-	down atomic.Bool
+	down    atomic.Bool
+	refused atomic.Int64
 }
 
 func (s *unmarkedRuns) HearInMeet(ctx context.Context, turn string, h sandbox.Hearing) (sandbox.HeardOutcome, error) {
 	if s.down.Load() {
+		s.refused.Add(1)
 		return "", errSilent
 	}
 	return s.PendingStore.HearInMeet(ctx, turn, h)
@@ -325,6 +327,34 @@ func TestALetterUndecidedBeforeALongInboxIsTriedAgainSoon(t *testing.T) {
 		synctest.Wait()
 		if !r.carried(t, "run-1") {
 			t.Error("the meet's message was not tried again by the first retry")
+		}
+	})
+}
+
+// A LETTER PAST THE OLDEST IS TRIED LESS AND LESS OFTEN while the store takes no write for it,
+// as one among them is: the oldest being decided is no answer to it.
+//
+// Mutation: begin the retries anew at every page that is decided.
+func TestALetterPastALongInboxIsTriedLessAndLessOften(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRouterRig(t)
+		store := &unmarkedRuns{PendingStore: r.runs.store}
+		r.runs.store = store // Before the seat's router reads it.
+		inboxMeetRigOf(t, r, 2)
+		m := r.meetOf(t, "run-1")
+		r.parksIn(t, "run-1", m)
+		store.down.Store(true)
+		for i := range lettersAhead {
+			r.postFor(t, "lead", bob, "chat:C7", "something else", uint64(1000+i))
+		}
+		r.says(t, m, 2, "lead", "The API is ready.", "")
+		synctest.Wait()
+		store.refused.Store(0)
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if got := store.refused.Load(); got < 3 || got > 10 {
+			t.Errorf("the meet's message was tried %d times in ten minutes, want it tried on, further and further apart", got)
 		}
 	})
 }

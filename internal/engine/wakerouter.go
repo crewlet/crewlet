@@ -1138,7 +1138,9 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 			}
 			backstop.Reset(routeRetryIn(failing, wait))
 		} else {
-			failing = 0
+			if !read.further {
+				failing = 0 // A whole pass answered, not its first page alone.
+			}
 			backstop.Reset(wait)
 		}
 		if read.further && ctx.Err() == nil {
