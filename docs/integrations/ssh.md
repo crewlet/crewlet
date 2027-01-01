@@ -110,7 +110,7 @@ Whatever a delegate answers, Crewlet puts a command to people when its command o
 | `data_deletion` | `rm -r`, `find -delete`, `shred`, `dd of=/dev/…`, `mkfs`, `wipefs`, `DROP DATABASE`, `TRUNCATE`, `docker volume rm`, `docker system prune`, `kubectl delete` |
 | `crewlet_company` | `crewlet config`, `crewlet secrets`, `crewlet iam`, `crewlet budgets` |
 | `download_into_shell` | `curl … \| sh`, `wget … \| bash`, `base64 -d … \| sh`, `$(curl …)`, `source <(…)` |
-| `hidden_text` | `eval`, `\x41` escapes, `$'…'`, `base64 -d`, `xxd -r`, a glob in `/etc`, `/root`, `/boot`, `/usr` or `/var/log` |
+| `hidden_text` | `eval`, `\x41` escapes, `$'…'`, `base64 -d`, `xxd -r`, a glob in `/etc`, `/root`, `/boot`, `/usr` or `/var/log`, a character that nobody sees, such as a zero-width one or a carriage return, a blank that is no space |
 | `auditing_and_logging` | `auditctl`, `auditd`, `rsyslog`, `journald`, `journalctl --vacuum`, removing or truncating `/var/log`, `history -c`, `HISTFILE`, `setenforce` |
 
 A shell can spell any of these another way, so the list also escalates spellings that hide what runs, and the delegate is told to escalate whatever it cannot read. `integrations.ssh.always_escalate` adds the company's own patterns; nothing removes a class. Delegates also allow at most 10 commands per server per clock hour.
