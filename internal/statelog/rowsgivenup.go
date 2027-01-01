@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -149,7 +148,7 @@ func (s *Standings) EvictedPast(ctx context.Context, node string, named, latest 
 //
 // WHAT STAYS SILENT is a record that came after a long pause and after the eviction, where the node stopped before its next heartbeat
 // and what its rows name of it went too.
-const UnplacedRoom = coord.ReconcileInterval + EvictionRoom
+const UnplacedRoom = PositionHeartbeat + EvictionRoom
 
 // EvictedAfterAll is whether an eviction written at evicted came after all that such a node had read, by latest ([UnplacedRoom]).
 func EvictedAfterAll(evicted, latest time.Time) bool { return evicted.After(latest.Add(UnplacedRoom)) }
