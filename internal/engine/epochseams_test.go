@@ -106,7 +106,7 @@ var classified = map[string]struct {
 	"worklet.WriterDeps.Publisher": {seamNone, "the tracker log's write authority"},
 	"worklet.WriterDeps.DB":        {seamNone, "the replicated rows a write decides from"},
 	"worklet.WriterDeps.Claims":    {seamNone, "the fleet's leases, for the key counters"},
-	"worklet.WriterDeps.NodeID":    {seamNone, "the deciding node"},
+	"worklet.WriterDeps.Process":   {seamNone, "the process that takes the claims"},
 	"worklet.WriterDeps.World": {seamValue, "a people field resolved to a handle, and a " +
 		"project's default assignee checked, against the epoch's roster"},
 	"worklet.WriterDeps.Actor":     {seamNone, "who writes, which the asker's credential states"},

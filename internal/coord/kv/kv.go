@@ -1523,11 +1523,12 @@ func (s *Store) leaderTenure(ctx context.Context, l *lane, resource string, clk 
 	return e, nil
 }
 
-// ListOwned returns the live leases this owner holds; a drain watches it reach
-// empty. Not narrowed at the broker: the owner is in the record, not the key.
+// ListOwned returns the live leases this owner holds ([coord.HeldBy]); a drain
+// watches it reach empty. Not narrowed at the broker: the owner is in the
+// record, not the key.
 func (s *Store) ListOwned(ctx context.Context, owner string) ([]coord.Lease, error) {
 	return s.listLive(ctx, []*lane{s.duties, s.leases}, s.scan,
-		func(e entry) bool { return e.value.Owner == owner })
+		func(e entry) bool { return coord.HeldBy(e.value.Owner, owner) })
 }
 
 // ListLive returns the live leases of one class. ListLive(coord.ClassNode) is

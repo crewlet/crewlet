@@ -17,10 +17,10 @@ import (
 // HOLDS, at its widest: each writer's resource (a seat, a node's presence, a
 // taker, a browser control, every duty claimed and hold taken, a surface's
 // provisioning, an OAuth renewal, a module's, a growth act), owner (an
-// incarnation, a node's hold, a person's control)
+// incarnation, a hold of one, a person's control)
 // and preferred node, each within coord.MaxLeaseNameBytes; worklet's claims
 // are held by its own TestAWalksClaimNamesItselfWithinALeasesRecord. The
-// widest are an OAuth renewal's resource, 90 bytes, and a person's control.
+// widest are an OAuth renewal's resource, 90 bytes, and a process's hold.
 //
 // Mutation: name the growth act's lease by its account, or lower
 // coord.MaxLeaseNameBytes to 100, and this is red.
@@ -37,7 +37,7 @@ func TestEveryLeaseThisBuildTakesNamesItselfWithinItsRecord(t *testing.T) {
 		"a growth act":       growthActResource("write/ads/" + strings.Repeat("p", 10<<10)),
 		"a module's renewal": moduleRenewalResource(widestRenewed()),
 		"an incarnation":     process,
-		"a node's hold":      node + "/" + widest.String(),
+		"a process's hold":   coord.HoldOf(process),
 		"a person's control": coord.BrowserControlOwner{Person: widest, Credential: iam.SessionPrefix + widest.String(), Take: widest}.Key(),
 		"a preferred node":   node,
 	}
