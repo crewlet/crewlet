@@ -640,7 +640,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	// its notes plugin admits notes to and its checkouts plugin hands
 	// checkouts in. The client and the `api` calls, the login's import among
 	// them, are answered by it.
-	line(`OPENCODE_CONFIG_CONTENT="$config" CREWLET_RUN_SESSION="$sid" opencode serve --hostname 127.0.0.1 --port 0 < /dev/null > %s 2>&1 &`,
+	line(`OPENCODE_FLAGS="$crflags" OPENCODE_CONFIG_CONTENT="$config" CREWLET_RUN_SESSION="$sid" opencode serve --hostname 127.0.0.1 --port 0 < /dev/null > %s 2>&1 &`,
 		srv)
 	line(`spid=$!`)
 	line(`wfrom=$(%s)`, times.clock)
@@ -1466,7 +1466,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	}
 	// NO AUTOMATIONS, whatever a home's or a repository's document beneath this
 	// one says: OpenCode offers the run no scheduling tool and fires no schedule.
-	openCodeAutomationsOff(cfg, home.docs)
+	openCodeAutomationsOff(cfg)
 	// THE RUN'S AGENT STATED ON, for the reason its servers are; a home's or a
 	// repository's switching it off refuses the run instead ([openCodePolicy]).
 	agent := map[string]any{"disabled": false}

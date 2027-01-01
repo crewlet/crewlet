@@ -40,7 +40,7 @@ d="$FAKE_DIR"
 docs=${FAKE_DOCUMENTS-} # a launch's own question is answered before anything is recorded
 ` + executor.AskedOpenCode + `echo "$*" >> "$d/calls"
 printf '%s|%s|%s %s\n' "${OPENCODE_DISABLE_MODELS_FETCH-}" "${OPENCODE_DISABLE_AUTOUPDATE-}" "$1" "$2" >> "$d/pinned"
-[ "$1" = serve ] || printf '%s|%s %s\n' "${OPENCODE_CONFIG_CONTENT-}" "$1" "$2" >> "$d/configured"
+[ "$1" = serve ] || printf '%s|%s|%s %s\n' "${OPENCODE_CONFIG_CONTENT-}" "${OPENCODE_FLAGS-}" "$1" "$2" >> "$d/configured"
 printf '%s|%s %s\n' "${CREWLET_RUN_SESSION-}" "$1" "$2" >> "$d/session-handed"
 # FAKE_SERVE_ENDS is the call, run or an operation, at which the server ends by itself, its exit 3: that call
 # and every later one reach none.
@@ -84,6 +84,7 @@ auth)
 serve)
   printf '%s|%s' "${OPENCODE_PASSWORD:-}" "${OPENCODE_SERVER_PASSWORD:-}" > "$d/serve-env"
   printf '%s' "${OPENCODE_CONFIG_CONTENT-}" > "$d/serve-config"
+  printf '%s|%s' "${OPENCODE_FLAGS-}" "${CREWLET_OPENCODE_FLAGS-}" > "$d/serve-flags"
   printf '%s|%s' "${npm_config_fetch_retries-}" "${npm_config_fetch_timeout-}" > "$d/serve-npm"
   if [ -n "${FAKE_VALUES:-}" ]; then
     cat "$FAKE_VALUES/v1" > "$d/served-value" 2> /dev/null
@@ -893,9 +894,12 @@ func TestTheBriefWaitsForTheSeatsTools(t *testing.T) {
 }
 
 // quietOpenCode is the configuration an OpenCode server of ours is handed where the
-// script that starts it has none of its own for it: automations off, under both
-// names, and nothing else.
-const quietOpenCode = `{"automations":false,"experimental":{"automations":false}}`
+// script that starts it has none of its own for it, automations off and nothing else,
+// and quietFlags the flags each but the run's own starts with after the box's.
+const (
+	quietOpenCode = `{"automations":false}`
+	quietFlags    = "-automations,-home_memory"
+)
 
 // ONLY THE RUN'S SERVER IS HANDED ITS CONFIGURATION: WriteConfig's file, as
 // OPENCODE_CONFIG_CONTENT, verbatim with `$` and backquotes unexpanded. Every other
@@ -931,7 +935,8 @@ func TestOnlyTheServerIsHandedTheConfiguration(t *testing.T) {
 				}
 				seen := map[string]bool{}
 				for line := range strings.Lines(readIn(t, run.dir, "configured")) {
-					handed, call, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "|")
+					handed, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "|")
+					_, call, _ := strings.Cut(rest, "|")
 					seen[call] = true
 					if !strings.HasPrefix(call, "--version") && handed != quietOpenCode {
 						t.Errorf("%q was handed the configuration %q, want %q", call, handed, quietOpenCode)
@@ -941,6 +946,56 @@ func TestOnlyTheServerIsHandedTheConfiguration(t *testing.T) {
 					if !seen[call] {
 						t.Errorf("the script never ran %q, so what it was handed went unasked: %v", call, seen)
 					}
+				}
+			})
+		})
+	}
+}
+
+// EVERY SERVER OF OURS STARTS WITH THE FLAGS OF ITS PART, after those the box's environment
+// has, so OpenCode goes by ours: each fires no automation of 2.3.2's, which has them as a
+// flag alone, and each but the run's own, a second or two of life, starts no tidy-up of
+// OpenCode's home memory, which it would cut and OpenCode count as done for the day. The
+// run's own starts one that is due, and holds what the box had for the commands its model
+// runs.
+//
+// Mutations, each red: start either kind without its flags; put the box's after them; hand
+// every server the run's, or the run's the others'; keep nothing of what the box had.
+func TestEveryServerOfOursStartsWithTheFlagsOfItsPart(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ env, quiet, own string }{
+		"a box with none":         {"", quietFlags, "-automations|"},
+		"a box with an empty one": {"OPENCODE_FLAGS=", quietFlags, "-automations|="},
+		"a box with both on":      {"OPENCODE_FLAGS=all,home_memory", "all,home_memory," + quietFlags, "all,home_memory,-automations|=all,home_memory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				opts := scriptOpts{shell: sh, session: &continuingOpenCode, held: []string{carriedOpenCode},
+					req: sandbox.RunRequest{Resume: carriedOpenCode, MCPServers: bridgeOnly}}
+				if c.env != "" {
+					opts.env = []string{c.env}
+				}
+				run := runScript(t, opts)
+				if run.code != 0 {
+					t.Fatalf("exit %d:\n%s", run.code, run.stderr)
+				}
+				if got := readIn(t, run.dir, "serve-flags"); got != c.own {
+					t.Errorf("the run's server started with the flags %q, want %q", got, c.own)
+				}
+				asked := 0
+				for line := range strings.Lines(readIn(t, run.dir, "configured")) {
+					parts := strings.SplitN(strings.TrimSuffix(line, "\n"), "|", 3)
+					if strings.HasPrefix(parts[2], "--version") {
+						continue
+					}
+					asked++
+					if parts[1] != c.quiet {
+						t.Errorf("%q started with the flags %q, want %q", parts[2], parts[1], c.quiet)
+					}
+				}
+				if asked == 0 {
+					t.Error("the script ran no command of its own, so what one starts with went unasked")
 				}
 			})
 		})

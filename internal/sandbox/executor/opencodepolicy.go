@@ -31,13 +31,12 @@ type openCodePolicyDoc struct {
 	Type string `json:"type"`
 	Path string `json:"path"`
 	Info struct {
-		Policies     []openCodePolicyRule           `json:"policies"`
-		Plugins      []json.RawMessage              `json:"plugins"`
-		Skills       []string                       `json:"skills"`
-		Permissions  []openCodePolicyRule           `json:"permissions"`
-		Agents       map[string]openCodePolicyAgent `json:"agents"`
-		Experimental map[string]any                 `json:"experimental"`
-		MCP          struct {
+		Policies    []openCodePolicyRule           `json:"policies"`
+		Plugins     []json.RawMessage              `json:"plugins"`
+		Skills      []string                       `json:"skills"`
+		Permissions []openCodePolicyRule           `json:"permissions"`
+		Agents      map[string]openCodePolicyAgent `json:"agents"`
+		MCP         struct {
 			Servers map[string]struct {
 				Disabled *bool `json:"disabled"`
 			} `json:"servers"`
