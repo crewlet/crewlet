@@ -83,19 +83,28 @@ func writable(dir string) error {
 	return os.Remove(name)
 }
 
-// ProbeContainer probes the container cell: the runtime the backend would
-// drive, with the variables declared for it ([LocalOptions.RuntimeEnv]), and
-// its daemon's answer to a version read.
-func ProbeContainer(ctx context.Context, runtime string, declared map[string]string, engine EngineID) CellProbe {
+// ProbeContainer probes the container cell: the runtime that boxes of cell, the
+// node's own, are made through, and its daemon's answer to a version read. Where
+// cell is nil, none being built for a cell that no seat's runs reach, it is the
+// runtime one would be built with now, with the variables declared for it
+// ([LocalOptions.RuntimeEnv]).
+func ProbeContainer(ctx context.Context, cell Provider, runtime string, declared map[string]string,
+	engine EngineID) CellProbe {
 	if _, err := engine.id(); err != nil {
 		return unknownEngine(err)
 	}
-	path, err := ResolveContainerRuntime(runtime)
+	cli, err := newContainerCLI(runtime, declared)
+	if built, ok := cell.(*Local); ok {
+		cli, err = built.cli, nil
+	}
+	if err == nil {
+		err = cli.missing()
+	}
 	if err != nil {
 		return CellProbe{Detail: err.Error(),
-			Fix: "Install Docker or Podman on this node and restart the engine: PATH is read at start"}
+			Fix: "Install Docker or Podman on this node, in a directory on the engine's PATH"}
 	}
-	return probeRuntime(ctx, containerCLI{path: path, declared: declared}, CellProbeBudget)
+	return probeRuntime(ctx, cli, CellProbeBudget)
 }
 
 // kubeCell is the kubernetes cell, its homes kept ([KubeHomes]) or not.
@@ -109,7 +118,11 @@ func (k *KubeBoxes) kubeBoxes() *KubeBoxes { return k }
 func ProbeKubernetes(ctx context.Context, p Provider) CellProbe {
 	cell, ok := p.(kubeCell)
 	if !ok {
-		return CellProbe{Detail: "no kubernetes cell is built on this node",
+		why := "no kubernetes cell is built on this node"
+		if none, outside := p.(noCell); outside {
+			why = none.why.Error()
+		}
+		return CellProbe{Detail: why,
 			Fix: "Set providers.sandbox.kubernetes, and run the engine in the cluster it names"}
 	}
 	boxes := cell.kubeBoxes()
@@ -136,9 +149,9 @@ func probeRuntime(ctx context.Context, cli containerCLI, budget time.Duration) C
 	answer := strings.TrimSpace(got.Stdout)
 	switch {
 	case got.ExitCode == exitTimedOut:
-		return CellProbe{Detail: fmt.Sprintf("%s did not answer a version read within %s", cli.path, budget), Fix: fix}
+		return CellProbe{Detail: fmt.Sprintf("%s did not answer a version read within %s", cli.binary(), budget), Fix: fix}
 	case err != nil || got.ExitCode != 0 || answer == "":
-		return CellProbe{Detail: fmt.Sprintf("%s version: %s", cli.path, whyNoAnswer(got, err)), Fix: fix}
+		return CellProbe{Detail: fmt.Sprintf("%s version: %s", cli.binary(), whyNoAnswer(got, err)), Fix: fix}
 	}
 	name := "Docker"
 	if cli.podman() {

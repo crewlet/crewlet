@@ -255,7 +255,7 @@ func (l *Local) containers(ctx context.Context, boxes []string) (map[string]cont
 	}
 	res, err := runHost(ctx, l.cli.command(0, args...))
 	if err != nil {
-		return nil, fmt.Errorf("sandbox: asking %s for its containers: %w", path.Base(l.cli.path), err)
+		return nil, fmt.Errorf("sandbox: asking %s for its containers: %w", path.Base(l.cli.binary()), err)
 	}
 	out := map[string]container{}
 	for line := range strings.Lines(res.Stdout) {

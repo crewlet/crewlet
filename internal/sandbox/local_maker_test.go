@@ -5,6 +5,7 @@ package sandbox
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -156,7 +157,7 @@ func TestAnEngineThatCannotTellWhichItIsTouchesNoBox(t *testing.T) {
 		t.Errorf("Create = %v; want it refused, and why", err)
 	}
 	for cell, probe := range map[string]CellProbe{"direct": ProbeDirect(root, lost),
-		"container": ProbeContainer(t.Context(), "docker", nil, lost)} {
+		"container": ProbeContainer(t.Context(), nil, "docker", nil, lost)} {
 		if probe.Ready || probe.Fix == "" || !strings.Contains(probe.Detail, unread.Error()) {
 			t.Errorf("the %s cell reads %+v; want it not ready, and why", cell, probe)
 		}
@@ -322,6 +323,55 @@ func TestARuntimeThatDoesNotAnswerLosesNoBox(t *testing.T) {
 			if asked := held.listings(t) - before; asked != 1 {
 				t.Errorf("the runtime was asked %d times for one pass, want once", asked)
 			}
+		})
+	}
+}
+
+// A RUNTIME THAT THE ENGINE DOESN'T FIND MAKES NO BOX ANOTHER'S, whichever holds it: the box is handed
+// back, whatever is asked of it fails by what is missing and what to do, and it goes on once that is there
+// again. A run whose box can't be had is given up after a minute, and its container would work on. Whether a
+// box of the other runtime is a cell's can't be told until that cell's own is found.
+//
+// Mutations, each red: take the runtime that isn't there for docker, or for any; start its command all
+// the same.
+func TestABoxWaitsForARuntimeThatIsNotFound(t *testing.T) {
+	for name, other := range map[string]string{"docker": "podman", "podman": "docker"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			held := newBuildRuntime(t, name, root)
+			box := mustCreate(t, held.cell(root, nil), Spec{TurnID: "t-1", Placement: Container})
+			layout := layoutOf(t, box)
+			lateCell := func(wanted string) *Local {
+				return &Local{opts: LocalOptions{Placement: Container, Image: "img"}, root: root,
+					cli: containerCLI{late: &lateRuntime{wanted: wanted}}}
+			}
+			again := lateCell("")
+			asked := func(when string, want error) {
+				t.Helper()
+				reached, err := again.Connect(t.Context(), box.ID())
+				if err != nil {
+					t.Fatalf("%s, Connect = %v; want the box", when, err)
+				}
+				_, err = reached.Exec(t.Context(), "true", ExecOptions{})
+				if !errors.Is(err, want) || want != nil && !errors.As(err, new(*LocalError)) {
+					t.Errorf("%s, Exec = %v; want %v, and what to do about it", when, err, want)
+				}
+			}
+
+			t.Setenv("PATH", t.TempDir())
+			asked("with its runtime not found", exec.ErrNotFound)
+			_, err := lateCell(other).Connect(t.Context(), box.ID())
+			if err == nil || errors.Is(err, errRuntimeElsewhere) || errors.Is(err, ErrBoxGone) {
+				t.Errorf("for a cell of %s, which isn't found either, Connect = %v; want that it can't be told", other, err)
+			}
+			if err := again.Kill(t.Context(), box.ID()); !errors.Is(err, exec.ErrNotFound) {
+				t.Errorf("Kill = %v; want what is missing", err)
+			}
+			if gone(layout) || !held.holds(layout) {
+				t.Errorf("the box is gone: %v, its container kept: %v; want both kept", gone(layout), held.holds(layout))
+			}
+			t.Setenv("PATH", held.dir)
+			asked("found again", nil)
 		})
 	}
 }

@@ -65,7 +65,7 @@ func runtimeIsRootless(ctx context.Context, cli containerCLI) bool {
 		// and "the daemon answered nothing" have different fixes, and a
 		// refusing runtime says why only on stderr.
 		localLog.Debug("local_sandbox_rootless_probe_unanswered",
-			"runtime", cli.path, "exit", result.ExitCode,
+			"runtime", cli.binary(), "exit", result.ExitCode,
 			"error", err, "stderr", strings.TrimSpace(result.Stderr))
 		return false
 	}

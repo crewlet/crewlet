@@ -105,16 +105,26 @@ func TestABoxGoneFromWhereItRanIsALoss(t *testing.T) {
 }
 
 // A BOX IN A RUNTIME ITS NODE DOES NOT RUN NOW IS LOST TO ITS RUN, whose round is
-// carried on, once the give-up window has passed. Where it lies is said, once.
+// carried on, once the give-up window has passed. Where it lies is said, once. So is
+// one of a cell that the node cannot have any more.
 //
-// Mutations, each red: give it up as unreachable; say nothing; say it at every poll.
+// Mutations, each red: give it up as unreachable; say nothing; say it at every poll;
+// answer for a cell that the node cannot have with why alone.
 func TestABoxInARuntimeOutOfReachIsALossThatIsSaid(t *testing.T) {
+	_, noCluster := NoCell(errors.New("no cluster around this machine")).Connect(t.Context(), "b1")
+	for where, refused := range map[string]error{
+		"its files stay in /srv/boxes/b1": fmt.Errorf("%w: its files stay in /srv/boxes/b1", errRuntimeElsewhere),
+		"no cluster around this machine":  noCluster,
+	} {
+		t.Run(where, func(t *testing.T) { aBoxOutOfReachIsALossThatIsSaid(t, refused, where) })
+	}
+}
+
+func aBoxOutOfReachIsALossThatIsSaid(t *testing.T, refused error, where string) {
 	logs := captureLogs(t)
 	rig := newWaiterRig(t)
 	rig.launch("t1")
-	rig.provider.AttachFunc = func(context.Context, string) error {
-		return fmt.Errorf("%w: its files stay in /srv/boxes/b1", errRuntimeElsewhere)
-	}
+	rig.provider.AttachFunc = func(context.Context, string) error { return refused }
 	for range MinConnectFailures {
 		rig.tick()
 	}
@@ -134,8 +144,8 @@ func TestABoxInARuntimeOutOfReachIsALossThatIsSaid(t *testing.T) {
 			said = append(said, line)
 		}
 	}
-	if len(said) != 1 || !strings.Contains(said[0], "/srv/boxes/b1") || !strings.Contains(said[0], "goes on in a new box") {
-		t.Errorf("it is said as %q, want one line that names the box's files and the new box", said)
+	if len(said) != 1 || !strings.Contains(said[0], where) || !strings.Contains(said[0], "goes on in a new box") {
+		t.Errorf("it is said as %q, want one line with %q and the new box", said, where)
 	}
 }
 
