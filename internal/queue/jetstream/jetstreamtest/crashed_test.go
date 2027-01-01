@@ -94,7 +94,7 @@ func TestAShortMailboxInUseIsNeverTakenForWhole(t *testing.T) {
 	const lost = 2 // One between others, so the copy that lost it begins and ends as a whole one.
 	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	_, api := memberAPI(t, c, 0)
-	made, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream + ".>"}, Replicas: 3, Retention: jetstream.InterestPolicy})
+	made, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream + ".>"}, Replicas: 3, Retention: jetstream.WorkQueuePolicy})
 	if err != nil {
 		t.Fatal(err)
 	}

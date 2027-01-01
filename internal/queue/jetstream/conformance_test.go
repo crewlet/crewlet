@@ -565,8 +565,8 @@ func capabilitiesFor(open func(*testing.T, Config) *Queue) queuetest.Capabilitie
 		//     publish returns before anything is dispatched.
 		//   - StrictRoundRobin: JetStream serves whichever member asks first;
 		//     each event still reaches exactly one member, all a broker owes.
-		//   - History: no ledger of everything published; interest retention
-		//     drops what no subscription covers, the mailbox semantic itself.
+		//   - History: no ledger of everything published; a mailbox drops
+		//     what its group acknowledged.
 		//   - RequiresStart: Open establishes the connection and streams, so a
 		//     publish before Start is legitimate here.
 	}

@@ -405,6 +405,9 @@ type Queue struct {
 	feedRestarts atomic.Pointer[func(FeedRestart)]
 	feedTiming   watchTiming
 
+	// hearings is what this client hears of its mailboxes' letters ([Queue.Hear]).
+	hearings hearings
+
 	// answering is the gate of each [Queue.Serve] registration of this
 	// client still standing, by its subject, for [Queue.Answering]. Made by
 	// the first registration, so a Queue built without one reads empty.
@@ -867,6 +870,11 @@ func provisionedConfig(spec streamSpec, storage jetstream.StorageType, replicas 
 	if spec.maxMsgSize == 0 {
 		config.MaxMsgSize = -1
 	}
+	if spec.heard {
+		// The headers alone: a listener asks what is there, and a letter's
+		// bytes would cross every link that has one.
+		config.RePublish = &jetstream.RePublish{Source: ">", Destination: topics.HeardPrefix + ">", HeadersOnly: true}
+	}
 	return config
 }
 
@@ -1059,9 +1067,8 @@ func (q *Queue) observeStream(
 				"applied to a stream that already exists — one node writing "+
 				"a shared stream's configuration at boot is how a ceiling an "+
 				"operator raised gets silently lowered — so this is an "+
-				"operator gesture: align the Tier A of every node, or resize "+
-				"the stream deliberately",
-			spec.name, len(unsafe), strings.Join(unsafe, "; "))
+				"operator gesture: %s",
+			spec.name, len(unsafe), strings.Join(unsafe, "; "), remedyFor(want, got))
 	}
 
 	// CAPACITY: reported, never applied.
@@ -1073,6 +1080,16 @@ func (q *Queue) observeStream(
 				"last")
 	}
 	return nil
+}
+
+// remedyFor is what makes a running stream match. The broker fixes at the create
+// whether a stream is a work queue, so there no setting helps.
+func remedyFor(want, got jetstream.StreamConfig) string {
+	if (got.Retention == jetstream.WorkQueuePolicy) != (want.Retention == jetstream.WorkQueuePolicy) {
+		return "the broker changes no stream to or from a work queue, so delete this one, " +
+			"with every message it still holds, and let a node make it anew"
+	}
+	return "align the Tier A of every node, or change the stream's own configuration deliberately"
 }
 
 // safetyDifferences lists the safety-class fields on which a running stream
@@ -1094,7 +1111,20 @@ func safetyDifferences(want, got jetstream.StreamConfig) []string {
 	add("allow_direct", got.AllowDirect, want.AllowDirect)
 	add("mirror_direct", got.MirrorDirect, want.MirrorDirect)
 	add("storage", got.Storage, want.Storage)
+	add("republish", republished(got), republished(want))
 	return out
+}
+
+// republished is what a stream says of what it stores, for a person to compare.
+func republished(config jetstream.StreamConfig) string {
+	if config.RePublish == nil {
+		return "nothing"
+	}
+	what := "whole messages"
+	if config.RePublish.HeadersOnly {
+		what = "headers"
+	}
+	return fmt.Sprintf("%s from %s to %s", what, config.RePublish.Source, config.RePublish.Destination)
 }
 
 // capacityDifferences lists the capacity-class fields, which are reported.
@@ -1537,10 +1567,8 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 	// The contract's ceiling, before the transport's: the twin refuses exactly
 	// these, so the two agree on an event the message id's header would take
 	// past the transport ([queue.EventFits]).
-	if !queue.EventFits(data) {
-		return fmt.Errorf("publish %s: %d bytes exceed the %d-byte limit less the %d an event "+
-			"is framed in: %w", topic, len(data), queue.MaxPayloadBytes, queue.EventFraming,
-			queue.ErrTooLarge)
+	if err := queue.EventFits(topic, data); err != nil {
+		return fmt.Errorf("publish %s: %w", ev.Type, err)
 	}
 	// THE LANE A MARKED EVENT TRAVELS, on the topic's own stream; every
 	// listener below still hears the topic it was published to, because
@@ -1625,8 +1653,7 @@ func (q *Queue) AddPublishListener(l queue.PublishListener) {
 //
 // This is the operation a seat's mailbox is built on: an ordinary API call
 // of about a millisecond, with no admin endpoint and no risk of stealing a
-// live peer's traffic. It must run before anything publishes to the
-// subject: interest retention drops what no consumer covers.
+// live peer's traffic. What was published before it waits in the stream.
 //
 // A MAILBOX THAT EXISTS COSTS A LOOKUP AND NOTHING ELSE. A create is a
 // metadata-Raft proposal whatever it finds, so N seats already provisioned
@@ -1642,17 +1669,29 @@ func (q *Queue) EnsureSubscription(ctx context.Context, topic, group string) (bo
 	}
 	made, err := q.ensureMailbox(ctx, stream, topic, consumerName(topic, group),
 		subscriptionMetadata(topic, group))
-	if err != nil || !queue.HasLane(topic) {
-		return made, err
+	if err != nil {
+		return made, otherGroups(err, topic, group)
 	}
-	// THE LANE WITH IT, on the same stream and under the same rule: a
-	// priority event published before its lane's consumer exists is dropped
-	// by interest retention exactly as a topic's would be. A lane the broker
-	// already holds costs a lookup, as the topic's does.
+	if !queue.HasLane(topic) {
+		return made, nil
+	}
+	// THE LANE WITH IT, on the same stream, so whoever attaches finds both. A
+	// lane the broker already holds costs a lookup, as the topic's does.
 	lane := queue.LaneOf(topic)
 	laneMade, err := q.ensureMailbox(ctx, stream, lane, consumerName(lane, group),
 		laneMetadata(topic, group))
-	return made || laneMade, err
+	return made || laneMade, otherGroups(err, topic, group)
+}
+
+// otherGroups names the reason of a create that a mailbox's stream refused because
+// its topic has a group already: the server only says a consumer is not unique.
+func otherGroups(err error, topic, group string) error {
+	var refused *jetstream.APIError
+	if !errors.As(err, &refused) ||
+		refused.ErrorCode != jetstream.ErrorCode(server.JSConsumerWQConsumerNotUniqueErr) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", queue.SecondGroup(topic, group), err)
 }
 
 // ensureMailbox looks up one durable consumer and creates it if the broker
@@ -1864,10 +1903,14 @@ func (q *Queue) deleteConsumer(ctx context.Context, stream, name string) error {
 	}, nil)
 }
 
-// DeleteSubscription destroys the durable consumer and the mail it retains.
+// DeleteSubscription destroys the durable consumer and the mail its topic holds.
 //
 // Deliberately does not require a local attachment: decommissioning a role
 // must not depend on which node happened to be running the seat.
+//
+// THE MAIL AFTER BOTH CONSUMERS, and where it finds none too: a delete that
+// stopped half way is finished by its retry, and one of a topic that never had
+// a reader takes the mail that waits there for one ([Queue.discardMail]).
 func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bool, error) {
 	if _, err := q.Detach(ctx, topic, group); err != nil {
 		return false, err
@@ -1890,17 +1933,66 @@ func (q *Queue) DeleteSubscription(ctx context.Context, topic, group string) (bo
 	if err == nil || errors.Is(err, jetstream.ErrConsumerNotFound) {
 		q.dropPulls(stream, consumerName(topic, group), consumerName(queue.LaneOf(topic), group))
 	}
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, jetstream.ErrConsumerNotFound):
-		// Deleting an absent subscription is success, not an error: the
-		// caller's intent is "this must not exist", and it does not.
-		return false, nil
-	default:
+	if err != nil && !errors.Is(err, jetstream.ErrConsumerNotFound) {
 		return false, fmt.Errorf("delete consumer for %s/%s: %w", topic, group,
 			q.brokerFailed(ctx, err))
 	}
+	// Deleting an absent subscription is success, not an error: the caller's
+	// intent is "this must not exist", and it does not.
+	was := err == nil
+	if !topics.IsMailbox(topic) {
+		return was, nil
+	}
+	if !was {
+		// ONLY WHERE THE NAMED GROUP WASN'T THERE: a mailbox has one group, so
+		// beside one that was, there is no other to ask for.
+		if err := q.readByNoOther(ctx, topic, group); err != nil {
+			return false, err
+		}
+	}
+	if err := q.discardMail(ctx, stream, topic); err != nil {
+		return was, fmt.Errorf("discard the mail on %s: %w", topic, q.brokerFailed(ctx, err))
+	}
+	return was, nil
+}
+
+// readByNoOther refuses where a group other than the one named reads the mailbox topic
+// ([queue.AnothersMailbox]).
+func (q *Queue) readByNoOther(ctx context.Context, topic, group string) error {
+	subs, err := q.ListSubscriptions(ctx, topic)
+	if err != nil {
+		return fmt.Errorf("ask who reads %s before its mail is discarded: %w", topic, err)
+	}
+	for _, sub := range subs {
+		if sub.Group != group {
+			return queue.AnothersMailbox(topic, group, sub.Group)
+		}
+	}
+	return nil
+}
+
+// discardMail removes what stream holds on topic and its lane, up to the last
+// letter it held when asked: a purge that is asked again, its answer lost, takes
+// none that came since.
+func (q *Queue) discardMail(ctx context.Context, stream, topic string) error {
+	leader, err := jsapi.NewLeader(q.js, stream)
+	if err != nil {
+		return err
+	}
+	_, last, err := leader.SubjectCount(ctx, topic)
+	if err != nil {
+		return err
+	}
+	boxes := []string{topic}
+	if queue.HasLane(topic) {
+		boxes = append(boxes, queue.LaneOf(topic))
+	}
+	for _, box := range boxes {
+		if _, err := leader.Purge(ctx, q.provisioning(), box, last+1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Consumer metadata keys recording the pair a durable consumer was created for.
@@ -1953,6 +2045,63 @@ func carriesSubscriptions(stream string) bool {
 	}
 	_, ok := subscriptionStreams()[stream]
 	return ok
+}
+
+// ListMail reports every mailbox topic that holds a letter
+// ([queue.EventQueue.ListMail]), from each mailboxes' stream's leader.
+func (q *Queue) ListMail(ctx context.Context, topicPattern string) ([]string, error) {
+	if q.isClosed() {
+		return nil, ErrClosed
+	}
+	if topicPattern == "" {
+		return nil, fmt.Errorf("%w: a listing of the mail needs a topic pattern; pass \">\" for "+
+			"every mailbox", ErrSubject)
+	}
+	meta, err := jsapi.NewMeta(q.js)
+	if err != nil {
+		return nil, err
+	}
+	var streams []string
+	if err := meta.StreamNames(ctx, func(name string) error {
+		if carriesMail(name) {
+			streams = append(streams, name)
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("list streams: %w", q.brokerFailed(ctx, err))
+	}
+	holding := map[string]bool{}
+	for _, name := range streams {
+		leader, err := q.mailLeader(name, queue.MaxInboundBytes)
+		if err != nil {
+			return nil, err
+		}
+		// EVERY SUBJECT OF THE STREAM, matched here: a pattern that names an
+		// inbox alone would not have the broker name its lane.
+		err = leader.Subjects(ctx, ">", func(page map[string]uint64) error {
+			for subject := range page {
+				if topic := queue.TopicOf(subject); topics.Match(topicPattern, topic) {
+					holding[topic] = true
+				}
+			}
+			return nil
+		})
+		if errors.Is(err, jsapi.ErrNoStream) {
+			// Deleted between the two listings; it holds nothing now.
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("list the mail of stream %s: %w", name, q.brokerFailed(ctx, err))
+		}
+	}
+	return slices.Sorted(maps.Keys(holding)), nil
+}
+
+// carriesMail reports whether a stream by this name holds mailboxes: the engine's
+// own three, and every one made on demand ([specForSubject]).
+func carriesMail(name string) bool {
+	return name == streamAgent || name == streamNotifications || name == streamCustody ||
+		strings.HasPrefix(name, derivedPrefix)
 }
 
 // ListSubscriptions reports every durable consumer on this backend's streams
@@ -2078,7 +2227,7 @@ const (
 	// pairListed is a durable subscription whose pair is proven.
 	pairListed pairVerdict = iota
 	// pairNotSubscription is a consumer that is no subscription at all: an
-	// ephemeral stream subscription, a peek or a replay. Skipped silently,
+	// ephemeral stream subscription, a copy's read or a replay. Skipped silently,
 	// because every dashboard socket holds one and each is working as
 	// designed.
 	pairNotSubscription
@@ -2238,6 +2387,7 @@ func (q *Queue) Stop(ctx context.Context) error {
 
 	if q.nc != nil {
 		q.endFeeds(ctx)
+		q.endHearings(ctx)
 		// LAST before the close: what a loop hands back as it ends is an
 		// answer too, and so is what goes back from an ended pull.
 		q.awaitAnswers(ctx)

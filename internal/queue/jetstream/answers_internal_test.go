@@ -213,11 +213,15 @@ func TestAStopWaitsForAllItsConsumersUnderOneBound(t *testing.T) {
 
 	seats := []string{"ada", "bob", "cy"}
 	deliveries := deliveriesTo(t, q)
+	// EACH MAILBOX BEFORE THE FIRST ANSWER: the broker makes none on a work queue while
+	// one of its consumers is held.
 	for _, seat := range seats {
-		topic, group := seatInbox(seat), seatGroup(seat)
-		if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
+		if _, err := q.EnsureSubscription(ctx, seatInbox(seat), seatGroup(seat)); err != nil {
 			t.Fatalf("EnsureSubscription: %v", err)
 		}
+	}
+	for _, seat := range seats {
+		topic, group := seatInbox(seat), seatGroup(seat)
 		if err := q.Publish(ctx, topic, ev(1)); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}

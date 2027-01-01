@@ -78,8 +78,8 @@ const (
 	// node whose estate closed before or under the copy, as an adoption does.
 	SkipUnhydrated SkipReason = "unhydrated"
 
-	// SkipSoleNode — the fleet counts no other node on the estate's logs,
-	// so there is nobody to donate to. A single node's recovery artefact is
+	// SkipSoleNode — no other data node runs, and the fleet counts none on the
+	// estate's logs, so there is nobody to donate to. A single node's recovery artefact is
 	// a backup, which the trim's backup term gates, so the snapshot term
 	// does not deadlock a solo fleet.
 	SkipSoleNode SkipReason = "sole_node"
@@ -307,9 +307,9 @@ type SnapshotDeps struct {
 	NodeID        string
 	EngineVersion string
 
-	// Recipients is how many nodes OTHER THAN THIS ONE the fleet counts on
-	// the estate's logs (the live data nodes and every node whose row names
-	// one), which decides whether anybody can be donated to. Others, not a
+	// Recipients is how many nodes OTHER THAN THIS ONE could be donated to:
+	// every live data node, evicted or not, and every node the fleet counts
+	// on the estate's logs, whose row names one. Others, not a
 	// head count, because this node need not be counted: an evicted machine
 	// back with its files stops being counted once the fence window passes,
 	// yet its copy may be the only one a joiner beside it can adopt.
@@ -653,8 +653,8 @@ func (s *Snapshotter) gate(ctx context.Context) (map[string]Health, error) {
 		return nil, fmt.Errorf("statelog: count the fleet: %w", err)
 	}
 	if recipients < 1 {
-		return nil, &ErrSkipped{Reason: SkipSoleNode, Detail: "the fleet counts no node " +
-			"on the estate's logs but this one, so there is nobody to donate to: a " +
+		return nil, &ErrSkipped{Reason: SkipSoleNode, Detail: "no other data node runs, and " +
+			"the fleet counts none on the estate's logs, so there is nobody to donate to: a " +
 			"single node is recovered from a backup, which the trim's own " +
 			"backup term gates"}
 	}

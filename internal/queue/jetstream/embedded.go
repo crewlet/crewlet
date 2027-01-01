@@ -854,10 +854,11 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		// either as [BudgetServerStore] for [Queue.StreamBudget].
 		JetStreamMaxStore: cfg.StoreMaxBytes,
 
-		// AS MANY CONSUMERS ON A STREAM AS THE COMPANY NEEDS: one stream holds two
-		// for every agent, and two more while it works. Unset, nats-server stops at
-		// 1,000 (v2.15.0 on), a company of 500 agents, and no stream or account can
-		// lift that (server/consumer.go). The agents are the operator's to count.
+		// AS MANY CONSUMERS ON A STREAM AS THE COMPANY NEEDS: one stream holds three
+		// for every agent (its inbox, the lane, its runs' control topic). Unset,
+		// nats-server stops at 1,000 (v2.15.0 on), some 330 agents, and no stream or
+		// account can lift that (server/consumer.go). The agents are the operator's
+		// to count.
 		JetStreamLimits: server.JSLimitOpts{DefaultMaxConsumers: -1},
 
 		// Every connection presents a key (package doc, "Every connection
@@ -2140,6 +2141,9 @@ const ephemeralInactive = time.Minute
 // gap reported ([feed]).
 func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.StreamHandler,
 	opts ...queue.StreamOption) (queue.Unsubscribe, error) {
+	if err := queue.StreamPattern(pattern); err != nil {
+		return nil, err
+	}
 	// Not through streamFor, so it carries its own copy of the check.
 	if q.isClosed() {
 		return nil, ErrClosed

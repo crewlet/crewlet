@@ -70,9 +70,10 @@ func (r *recorder) Publish(ctx context.Context, topic string, ev *events.Event) 
 		return r.err
 	}
 	ev = queue.Options{}.Stamp(ev)
-	if wire, err := json.Marshal(ev); err != nil || len(wire) > queue.MaxPayloadBytes {
+	wire, err := json.Marshal(ev)
+	if err = errors.Join(err, queue.EventFits(topic, wire)); err != nil { // As every backend refuses it.
 		r.mu.Unlock()
-		return errors.Join(err, queue.ErrTooLarge) // As every backend refuses it.
+		return err
 	}
 	switch topic {
 	case topics.NotificationsInbound:

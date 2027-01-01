@@ -405,6 +405,42 @@ func TestAnEmailIsShownWithWhoWroteItAndWhy(t *testing.T) {
 	}
 }
 
+// WHOEVER READS AN EMAIL OF THE AGENT'S SEES HOW IT LEFT, by itself and in a list, and that it went in the clear
+// is said too. Of one that no mail server has taken yet nothing is, and of one that came in nothing ever.
+//
+// Mutation: leave out that there was none; or answer for one that still waits.
+func TestAnEmailThatLeftSaysWhetherItWasEncrypted(t *testing.T) {
+	t.Parallel()
+	shelf := booktest.NewShelf(t)
+	r := registryOver(t, emailSources(shelf))
+	type row struct{ Encryption any }
+	read := func(question string, params map[string]any, answer any) {
+		t.Helper()
+		if err := json.Unmarshal(mustJSON(t, askRaw(t, r, question, params)), answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says := func(m email.Message, want any) { // nil for nothing
+		t.Helper()
+		var one struct{ Email row }
+		var list struct{ Emails []row }
+		read("email_message", map[string]any{"id": m.ID.String()}, &one)
+		read("email_messages", map[string]any{"thread": m.Thread.String(), "state": string(m.State)}, &list)
+		if got := append([]row{one.Email}, list.Emails...); !slices.Equal(got, []row{{want}, {want}}) {
+			t.Errorf("an email that is %s is said to have left with %v, by itself and in a list, want %v", m.State, got, want)
+		}
+	}
+	for _, how := range email.Encryptions {
+		came := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
+		sent := shelf.Checked(shelf.Reply(came, "It left on Monday."), email.WordSend)
+		sent = shelf.Tried(sent, email.Outcome{Reason: "451 4.7.1 come again later", Encryption: how})
+		says(sent, nil)
+		shelf.Pass(time.Hour)
+		says(shelf.Tried(sent, email.Outcome{State: email.StateDelivered, Encryption: how}), string(how))
+		says(shelf.Find(came.ID), nil)
+	}
+}
+
 // EVERY REASON AN EMAIL CAN HAVE IS SAID IN A SENTENCE, since a person reads it: each rule of the
 // door that says no for good, each word of the checks, and what the book and the mail servers did.
 // What another mail server said is marked as its own words, and nothing else is. A reason of a newer
@@ -483,10 +519,10 @@ func TestARowOfAListIsTheEmailItself(t *testing.T) {
 	at := func(hours int) time.Time { return time.Date(2026, 12, 7, hours, 0, 0, 0, time.UTC) }
 	m := email.Message{ID: uuid.UUID{1}, Thread: uuid.UUID{2}, Answers: uuid.UUID{3}, Agent: "maya", Out: true, Kind: email.KindColleague,
 		State: email.StateRewrite, Reason: "rewrite_secret", Subject: "The bill", At: at(1), Due: at(2), AnswerBy: at(3), Late: true, Tries: 4,
-		Rewrites: 5, Size: 6, Party: email.Party{Who: email.WhoPerson, Address: tom.Address, Name: "Tom", Seat: "sales", Proof: "SPF"}}
+		Rewrites: 5, Encryption: email.EncryptionToRelay, Size: 6, Party: email.Party{Who: email.WhoPerson, Address: tom.Address, Name: "Tom", Seat: "sales", Proof: "SPF"}}
 	want := queries.EmailRow{ID: uuid.UUID{1}, Thread: uuid.UUID{2}, Answers: uuid.UUID{3}, Agent: "maya", Out: true, Kind: email.KindColleague,
 		State: email.StateRewrite, Reason: "rewrite_secret", Said: "The check wants something taken out that opens a door, such as a password or a key.",
-		Subject: "The bill", At: at(1), Due: at(2), AnswerBy: at(3), Late: true, Tries: 4, Rewrites: 5, Size: 6,
+		Subject: "The bill", At: at(1), Due: at(2), AnswerBy: at(3), Late: true, Tries: 4, Rewrites: 5, Encryption: "to_relay", Size: 6,
 		Party: queries.EmailParty{Who: email.WhoPerson, Address: "tom@customer.example", Name: "Tom", Seat: "sales", Proof: "SPF"}}
 	if got := queries.NewEmailRow(m); got != want {
 		t.Errorf("an email is shown as\n%+v\nwant\n%+v", got, want)

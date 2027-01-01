@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -152,30 +153,42 @@ func (n *unconfiguredNode) health(ctx context.Context) (healthSample, error) {
 }
 
 // put writes doc as the company through PUT /config, as the operator, and
-// returns the epoch the write activated.
+// returns the epoch the write activated. A 503 is asked again; one that can't say
+// whether its revision was activated isn't, where the fleet's pointer names that
+// revision.
 func (n *unconfiguredNode) put(doc string) int64 {
 	n.t.Helper()
-	req, err := http.NewRequestWithContext(n.t.Context(), http.MethodPut, n.base+"/config",
-		strings.NewReader(doc))
-	if err != nil {
-		n.t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+n.token)
-	req.Header.Set("X-Summary", "a company applied after boot")
-	res, err := n.client.Do(req)
-	if err != nil {
-		n.t.Fatalf("PUT /config: %v", err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
-		said, _ := io.ReadAll(res.Body)
-		n.t.Fatalf("PUT /config = %d: %s", res.StatusCode, said)
+	var stands int64
+	said, _ := asksAgainUntil(n.t, n.timeout, "PUT /config", func(ctx context.Context) nodeSaid {
+		said := sendAs(ctx, n.t, n.client, http.MethodPut, n.base+"/config", []byte(doc), http.Header{
+			"Authorization": {"Bearer " + n.token}, "X-Summary": {"a company applied after boot"}})
+		var lost struct {
+			Outcome string `json:"outcome"`
+			Stored  string `json:"stored_revision_id"`
+		}
+		_ = json.Unmarshal([]byte(said.body), &lost)
+		if said.status != http.StatusServiceUnavailable || lost.Outcome != httpjson.OutcomeUnknown {
+			return said
+		}
+		target, _, err := n.e.Backends().Fleet.Target(ctx)
+		if err != nil {
+			said.status, said.body = http.StatusServiceUnavailable, fmt.Sprintf("%s; and read which stands: %v", said.body, err)
+			return said
+		}
+		if target.RevisionID == lost.Stored {
+			stands, said.wait = target.Epoch, 0
+		}
+		return said
+	})
+	if stands > 0 {
+		return stands
 	}
 	var applied struct {
 		Epoch int64 `json:"epoch"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&applied); err != nil || applied.Epoch <= 0 {
-		n.t.Fatalf("PUT /config answered no epoch (%d): %v", applied.Epoch, err)
+	err := json.Unmarshal([]byte(said.body), &applied)
+	if (said.status != http.StatusOK && said.status != http.StatusCreated) || err != nil || applied.Epoch <= 0 {
+		n.t.Fatalf("PUT /config = %d (%v): %s", said.status, err, said.body)
 	}
 	return applied.Epoch
 }
@@ -203,13 +216,18 @@ func (n *unconfiguredNode) settle(epoch int64) error {
 // there last saw and what the node's reconcile loop last said, which tell a
 // node that is stuck from one that is slow.
 func (n *unconfiguredNode) await(never string, there func(context.Context) (bool, string)) error {
-	ctx := n.t.Context()
-	if at, set := n.timeout(); set {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, at.Add(-lastWords))
-		defer cancel()
-	}
+	ctx, cancel := untilLastWords(n.t.Context(), n.timeout)
+	defer cancel()
 	return awaitUntil(ctx, never, there, n.lastAttempt)
+}
+
+// untilLastWords is ctx, ended [lastWords] before timeout says that the test binary is
+// timed out.
+func untilLastWords(ctx context.Context, timeout func() (time.Time, bool)) (context.Context, context.CancelFunc) {
+	if at, set := timeout(); set {
+		return context.WithDeadline(ctx, at.Add(-lastWords))
+	}
+	return context.WithCancel(ctx)
 }
 
 // lastWords is how long before the test binary's -timeout a wait gives up, so

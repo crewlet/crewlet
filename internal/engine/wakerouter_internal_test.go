@@ -635,6 +635,27 @@ func TestARouterLivesWhileItsSeatIsBusyAndEndsWithTheEngine(t *testing.T) {
 	}
 }
 
+// A LETTER WAKES THE ROUTER THAT WAITS, rather than lying on the inbox until its
+// backstop: one that has read what was there is woken by what is stored next.
+//
+// Mutation: hear of another topic than the inbox, and the second message waits out
+// the backstop, past the test's own deadline.
+func TestALetterWakesTheRouterThatWaits(t *testing.T) {
+	t.Parallel()
+	r := newChartRig(t)
+	// BEFORE THE ROUTER, which its first read finds without a word.
+	first := r.post(t, "lead", "chat:C1", "and fix the logo", 7)
+	r.e.followSeat("swe", true)
+	t.Cleanup(r.e.stopRouters)
+	waitFor(t, "the router's first read", func() bool {
+		return slices.Equal(r.filed(t), []string{first.ID.String()})
+	})
+	second := r.post(t, "lead", "chat:C1", "and mind the EU region", 8)
+	waitFor(t, "the message stored while the router waits", func() bool {
+		return slices.Equal(r.filed(t), []string{first.ID.String(), second.ID.String()})
+	})
+}
+
 // parkedReply is what run's turn answers when it resumes ([runSteers.turnReply]),
 // had it parked owing nothing of its own.
 func parkedReply(t *testing.T, runs *runSteers, run sandbox.PendingRun) turn.Reply {
@@ -765,7 +786,7 @@ func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
-	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()); got != routeBackstop {
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()).next; got != routeBackstop {
 		t.Fatalf("no run in a meet: the next read in %v, want %v", got, routeBackstop)
 	}
 
@@ -783,18 +804,18 @@ func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
 	if err := r.store.MarkAwaiting(ctx, "run-2", sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
-	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()); got != routeMeetBackstop {
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()).next; got != routeMeetBackstop {
 		t.Fatalf("a parked run in a meet: the next read in %v, want %v", got, routeMeetBackstop)
 	}
 
 	r.e.runSteers.store = unlistedRuns{r.store}
-	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()); got != 0 {
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()).next; got != 0 {
 		t.Fatalf("a listing that failed answers %v, want 0 (the router keeps its last)", got)
 	}
 	r.e.runSteers.store = r.store
 	r.e.dispatch = &Dispatcher{}
 	r.e.dispatch.enter("swe") // a turn of the seat dispatching: nothing is read
-	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()); got != 0 {
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newSeatRoute()).next; got != 0 {
 		t.Fatalf("an unread listing answers %v, want 0 (the router keeps its last)", got)
 	}
 }

@@ -445,6 +445,12 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 		"ui":          map[string]any{"enableFollowupSuggestions": false},
 		"privacy":     map[string]any{"usageStatisticsEnabled": false},
 		"permissions": map[string]any{"deny": qwenDenied},
+		// NO TIMER OF ITS OWN ON A CALL, which gives up one that has said nothing
+		// for five minutes, or for as long as the home's settings have it, however
+		// long the server may take (measured on 0.35.1, read on 0.28.4): each
+		// server's `timeout` holds its calls ([qwenMCP]), and ten minutes those of
+		// one that states none (read).
+		"mcp": map[string]any{"toolIdleTimeoutMs": 0},
 		// A SUBAGENT ANSWERS INLINE UNLESS ITS CALL ASKS FOR THE BACKGROUND,
 		// where the run waits for it to report (qwen_helper.mjs, settle).
 		"agents": map[string]any{"defaultBackground": false},

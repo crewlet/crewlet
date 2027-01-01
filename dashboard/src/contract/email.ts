@@ -232,6 +232,12 @@ export type EmailRowState =
   | "unsure"
   | "dropped";
 
+/**
+ * How an email of the agent's went to the mail server that took it (`email.Encryptions`): encrypted to
+ * the receiver's own or to the company's relay, or in the clear.
+ */
+export type EmailEncryption = "to_server" | "to_relay" | "none";
+
 /** The other side of an email: whom Crewlet takes it for, and why. */
 export interface EmailParty {
   /** Absent where a rule refused an email before anybody could tell. */
@@ -277,6 +283,8 @@ export interface EmailRow {
   late: boolean;
   tries: number;
   rewrites: number;
+  /** Absent until a mail server took it, and where nobody can tell. */
+  encryption?: EmailEncryption;
   size: number;
 }
 

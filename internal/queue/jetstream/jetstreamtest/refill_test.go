@@ -116,7 +116,7 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 				t.Errorf("write %d while the copies are refilled: %v", n, err)
 			}
 			record(100)
-			if _, err := api.Publish(t.Context(), mail+".letter", []byte(fmt.Sprint(n))); err != nil {
+			if _, err := api.Publish(t.Context(), mail+".one", []byte(fmt.Sprint(n))); err != nil {
 				t.Errorf("letter %d while the copies are refilled: %v", n, err)
 				continue
 			}

@@ -296,6 +296,20 @@ const AgentInboxLaneSuffix = ".lane"
 // it as one.
 func AgentInboxLane(inbox string) string { return inbox + AgentInboxLaneSuffix }
 
+// IsMailbox reports whether topic is a mailbox, whose letters wait for its one
+// group and go as that group takes them; the event, config and dead-letter
+// topics are logs, read by any number of groups and kept by age. Every
+// namespace the engine doesn't define is one, an extension's included.
+func IsMailbox(topic string) bool {
+	return !strings.HasPrefix(topic, EventsPrefix) && !strings.HasPrefix(topic, ConfigPrefix) &&
+		!strings.HasPrefix(topic, DeadLetterPrefix)
+}
+
+// HeardPrefix is where a mailbox's broker says that it stored a letter: one on
+// crewlet.agent.a.inbox is heard on crewlet.heard.crewlet.agent.a.inbox, with
+// none of what it holds. Nothing keeps these.
+const HeardPrefix = "crewlet.heard."
+
 // AgentControl returns the seat's sandbox-control subject.
 //
 // Separate from the inbox because a seat a detached run holds fetches nothing
@@ -366,8 +380,24 @@ func parseSeat(token string) (uuid.UUID, bool) {
 // [AgentControlGroup], so it reports true only for a pair those could have
 // produced.
 func MailboxSeat(topic, group string) (uuid.UUID, bool) {
-	if id, ok := SeatFromInbox(topic); ok {
+	id, ok := SeatOfTopic(topic)
+	switch {
+	case !ok:
+		return uuid.Nil, false
+	case topic == AgentInbox(id):
 		return id, group == AgentInboxGroup(id)
+	default:
+		return id, group == AgentControlGroup(id)
+	}
+}
+
+// SeatOfTopic reports the seat one of whose two mailboxes topic is: the inverse of
+// [AgentInbox] and of [AgentControl], true only for a topic those could have
+// produced. For mail that has no reader yet; a reader is judged with its group
+// ([MailboxSeat]).
+func SeatOfTopic(topic string) (uuid.UUID, bool) {
+	if id, ok := SeatFromInbox(topic); ok {
+		return id, true
 	}
 	rest, ok := strings.CutPrefix(topic, AgentInboxPrefix)
 	if !ok {
@@ -377,10 +407,7 @@ func MailboxSeat(topic, group string) (uuid.UUID, bool) {
 	if !ok {
 		return uuid.Nil, false
 	}
-	if id, ok := parseSeat(token); ok && group == AgentControlGroup(id) {
-		return id, true
-	}
-	return uuid.Nil, false
+	return parseSeat(token)
 }
 
 // Event returns the fleet-wide routing subject for an event type. Each of

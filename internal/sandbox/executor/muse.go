@@ -1024,7 +1024,8 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	} else if noHelper != nil {
 		return "", noHelper
 	}
-	served, err := runServers(ctx, box, paths, paths.MuseNoteHelper(), noHelper, true, req.MCPServers)
+	served, err := runServers(ctx, box, paths,
+		serversTaken{helper: paths.MuseNoteHelper(), noHelper: noHelper, ahead: true}, req.MCPServers)
 	if err != nil {
 		return "", err
 	}

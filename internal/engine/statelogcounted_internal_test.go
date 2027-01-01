@@ -88,6 +88,54 @@ func TestTheSnapshotLoopCountsWhatTheTrimCounts(t *testing.T) {
 	}
 }
 
+// A LIVE DATA NODE IS SOMEBODY TO TAKE A SNAPSHOT FOR, EVICTED OR NOT: after a reanchor this node may be the only one to have the
+// rows that it needs. The trim goes on without it as before, and beside an evicted node that doesn't run this one is alone.
+//
+// Mutations: take one only for whom the trim counts; count a live node for the trim though it is evicted; take one for every
+// node with a row.
+func TestALiveNodeIsSomebodyToTakeASnapshotForThoughItIsEvicted(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s, ctx := e.core.Load().log, t.Context()
+	row := coord.NodePositions{NodeID: "node-back", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{}}
+	for _, running := range s.running() {
+		row.Domains[running.domain.Name()] = coord.DomainPosition{StreamCreatedAt: running.runner.KeyedTo()}
+	}
+	if err := s.fleet.PutPositions(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	is := func(when string, want int) {
+		t.Helper()
+		waitUntil(t, 20*time.Second, when, func() bool {
+			others, err := e.recipients(ctx, s)
+			return err == nil && others == want
+		})
+	}
+	is("a node with a row to be somebody to take one for", 1)
+	res, err := e.NodeGate().Evict(ctx, GateRequest{Node: row.NodeID, Force: true,
+		OpID: statelog.NewOpID(time.Now(), "evict-back"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
+	}
+	waitUntil(t, 20*time.Second, "every log's rows to hold the eviction", func() bool { return len(unevictedOn(t, e, row.NodeID)) == 0 })
+	agesEvictions(t, e, statelog.EvictionFenceWindow+time.Minute)
+	is("nobody to be there once the eviction has taken effect", 0)
+
+	claimPresences(t, e.backends.Coord, map[string][]string{row.NodeID: {"data"}, "node-seats": {"seats"}})
+	e.dataView.Invalidate()
+	is("the evicted node to be somebody again as it runs, and the one that keeps no data not", 1)
+	counted, err := e.counted(ctx, s, e.domainLogReading)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(counted, row.NodeID) {
+		t.Errorf("the trim counts %v, want it to go on without the evicted node though it runs", counted)
+	}
+	leaves(t, e.backends, row.NodeID)
+	e.dataView.Invalidate()
+	is("nobody to be there once it has stopped", 0)
+}
+
 // A DOMAIN'S LOG CLOCK IS READ ONLY WHERE THIS NODE RUNS ITS LOG: the clock
 // that stamped the tombstones this node's copy holds. A domain it runs no log
 // of, or an engine with no state log, reads unread, which ages no tombstone
@@ -151,6 +199,9 @@ func TestAnUnansweredPresenceViewCountsTheRegisterAlone(t *testing.T) {
 	}
 	if len(n) != 2 {
 		t.Errorf("counted %v, want the register's two rows", n)
+	}
+	if others, err := e.recipients(t.Context(), s); err != nil || others != 2 {
+		t.Errorf("there are %d node(s) to take a snapshot for (%v), want the register's two", others, err)
 	}
 }
 

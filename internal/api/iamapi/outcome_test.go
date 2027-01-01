@@ -1,6 +1,7 @@
 package iamapi_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -13,12 +14,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/api/opkey"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A WRITE NOBODY CAN CONFIRM IS NEITHER ANSWERED NOR ANNOUNCED AS LANDED.
@@ -319,6 +324,39 @@ func TestARefusedWriteSaysWhenAndWhatToRetry(t *testing.T) {
 				op == "" || !strings.HasPrefix(r.writer.ops["revoke"][0], op+".") {
 				t.Errorf("op id %q, want the key this route published under a "+
 					"step of %v", op, r.writer.ops["revoke"])
+			}
+		})
+	}
+}
+
+// A WRITE THAT MET A CONDITION OF THE NODE IS NO FAULT: `503` with when to ask
+// again, the key to ask under, and a sentence for a person that quotes nothing of
+// the error. [TestADirectoryWriteThatFaultedKeepsItsWordsInTheLog] is the control.
+func TestAWriteThatMetAConditionOfTheNodeIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	for name, met := range map[string]error{
+		"the coordination store didn't answer": fmt.Errorf("engine: read the key: %w: get: %w",
+			coord.ErrUnavailable, context.DeadlineExceeded),
+		"the store was busy":              fmt.Errorf("iamdomain: read: %w", store.ErrBusy),
+		"the request ran out of its time": fmt.Errorf("iamdomain: publish: %w", context.DeadlineExceeded),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.writer.err = met
+			got := r.as(administrator(), http.MethodDelete, "/iam/people/"+bob.String()+"/sessions", nil)
+			if got.status != http.StatusServiceUnavailable || got.header.Get("Retry-After") != "2" ||
+				got.body["error"] != string(httpjson.CodeUnavailable) {
+				t.Fatalf("answered %d (%v) with Retry-After %q, want 503 unavailable with 2",
+					got.status, got.body, got.header.Get("Retry-After"))
+			}
+			said, _ := builtin.ConditionSentence(met)
+			if got.body["detail"] != said || said == "" {
+				t.Errorf("detail %q, want %q", got.body["detail"], said)
+			}
+			if op, _ := got.body["op_id"].(string); op == "" || len(r.writer.ops["revoke"]) != 1 ||
+				!strings.HasPrefix(r.writer.ops["revoke"][0], op+".") {
+				t.Errorf("op id %q, want the key of %v", op, r.writer.ops["revoke"])
 			}
 		})
 	}

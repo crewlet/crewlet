@@ -83,7 +83,7 @@ func TestAWriteAcrossALinkIsWaitedForAsLongAsItsBytesTakeToCross(t *testing.T) {
 		t.Parallel()
 		q := leafAcrossSlowLink(t, slowLinkRate)
 		topic := topics.Event("slowlink_probe")
-		if err := q.Publish(t.Context(), topic, eventAtTheCeiling(t, q)); err != nil {
+		if err := q.Publish(t.Context(), topic, eventAtTheCeiling(t, q, topic)); err != nil {
 			t.Fatalf("an event at the transport's ceiling, across a link carrying a "+
 				"mebibyte a second, was not published: %v", err)
 		}
@@ -171,11 +171,9 @@ func leafAcrossSlowLink(t *testing.T, rate int64) *Queue {
 }
 
 // eventAtTheCeiling is an event whose encoding as q publishes it is exactly the
-// largest an event publishes: the transport's ceiling (no engine stream states a
-// smaller largest message) less the framing its message id travels in
-// (queue.EventFraming), so its message, header included, is exactly the
-// ceiling. Its bulk is random text.
-func eventAtTheCeiling(t *testing.T, q *Queue) *events.Event {
+// largest topic takes: what its stream stores less the framing its message id
+// travels in (queue.LargestEvent). Its bulk is random text.
+func eventAtTheCeiling(t *testing.T, q *Queue, topic string) *events.Event {
 	t.Helper()
 	e := ev(1)
 	encoded := func(blob string) int {
@@ -186,7 +184,7 @@ func eventAtTheCeiling(t *testing.T, q *Queue) *events.Event {
 		}
 		return len(data)
 	}
-	largest := queue.MaxPayloadBytes - queue.EventFraming
+	largest := queue.LargestEvent(topic)
 	room := largest - encoded("")
 	blob := base64.StdEncoding.EncodeToString(incompressible(t, room))[:room]
 	if got := encoded(blob); got != largest {

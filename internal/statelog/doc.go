@@ -237,6 +237,11 @@
 // copy is judged by its checkpoint alone ([StandingOfCopy]; its manifest has no [Opener]): one past
 // the log's end is refused, the adopter of one whose opener the log lost stops at its start.
 //
+// WHAT A NODE HAD READ of a log that neither its rows nor the log hold is asked about ([JudgeRead]),
+// and so is what a witness it can't read may have said. Asked over a log that a leader spoke for, that
+// stays until somebody decides, whatever becomes of the log. Asked by a start that heard no leader, it
+// names no log ([KnownRead.UnreadOn]), and the first leader judges it as a start would.
+//
 // # A reanchor's generation record skips the publisher
 //
 // It goes straight to the broker ([opensNamed]): every fence of the write authority is about
