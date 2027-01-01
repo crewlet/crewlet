@@ -540,7 +540,7 @@ func (p *fleetCopies) counted(n *fleetNode) {
 		return
 	}
 	for _, of := range []statelog.SkippedRecords{in.BroughtBack(), in.Behind.Before, in.Behind.Since, in.Behind.Refused,
-		in.Behind.GivenUp, in.Behind.Evicted} {
+		in.Behind.GivenUp, in.Behind.Evicted, in.Behind.Lacked} {
 		if said += of.Records; of.AtLeast {
 			return
 		}
