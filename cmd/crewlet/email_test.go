@@ -568,6 +568,8 @@ func TestEmailIsStoppedAndResumedOnARealNode(t *testing.T) {
 // Mutation: have the settings say that email is off.
 func TestEmailIsSwitchedOnARealNode(t *testing.T) {
 	t.Parallel()
+	// Made before the node, so that it's removed after it: the two models' logins are written there until the node ends.
+	dir := t.TempDir()
 	n := bootUnconfigured(t, cliFixtureToken)
 	if err := n.e.Start(t.Context()); err != nil {
 		t.Fatalf("start the node: %v", err)
@@ -580,7 +582,7 @@ func TestEmailIsSwitchedOnARealNode(t *testing.T) {
 	if out, _, err := cli(t, "email", "on", "-api", n.base); err == nil || !strings.Contains(err.Error(), "email.domain") {
 		t.Errorf("turning email on without a mail domain printed %q (%v)", out, err)
 	}
-	dir, entries := t.TempDir(), "  llm:\n"
+	entries := "  llm:\n"
 	for _, name := range []string{"big", "other"} {
 		entries += fmt.Sprintf("    %s: {harness: claude-code, model: sonnet, state_dir: %s, overrides: {binary: %s}}\n",
 			name, filepath.Join(dir, name), filepath.Join(dir, "no-such-program"))
