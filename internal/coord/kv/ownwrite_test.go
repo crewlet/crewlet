@@ -174,7 +174,7 @@ func madeAnew(t *testing.T, client jetstream.JetStream, kv jetstream.KeyValue) {
 //
 // COUNTED IN MESSAGES, not in time: sixty and more go out in those three seconds.
 //
-// Mutations: [settledBucket.of] leaves the bucket the proof it had, which knows no stream; [raiseAge]
+// Mutations: [settledBucket.of] leaves the bucket the proof it had, which knows no stream; [retime]
 // answers facts without theirs; or [jsapi.Proof] holds a later stream to the end of the one before it.
 func TestABucketMadeAnewIsReadAtOnce(t *testing.T) {
 	t.Parallel()
