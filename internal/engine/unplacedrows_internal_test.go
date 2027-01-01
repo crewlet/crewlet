@@ -255,10 +255,13 @@ func TestANodeWithADamagedRowTakesAPeersSnapshot(t *testing.T) {
 				waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 				before := adoptions(t, back)
 				n := &swapRig{e: e, back: back, s: e.core.Load().log, older: filepath.Join(t.TempDir(), "crewlet-replicated.db")}
+				// NO BEAT MEANWHILE: one that meets the file closed opens the one that is about to go.
+				asks := stopsAsking(t, n.s)
 				damaged(t, n, pages)
 				if err := n.s.restoreEstate(n.s.run); err != nil {
 					t.Fatal(err)
 				}
+				asks()
 				adoptsAfter(t, e, before)
 			} else {
 				setGenerations(t, file, unreadablePlace, []*runningLog{pages})
@@ -296,6 +299,25 @@ type damagedLog struct {
 func (d *damagedLog) read(seq uint64, at time.Time) {
 	d.s.setOwnRead(d.pages.spec.Name, statelog.KnownRead{By: statelog.WitnessNode,
 		Stood: coord.StoodIn{StreamCreatedAt: d.created, Seq: seq, StoredAt: at}})
+}
+
+// stopsAsking is [quietHeartbeat] once what a beat had asked for is over, until what it answers is called.
+func stopsAsking(t *testing.T, s *stateLog) (again func()) {
+	t.Helper()
+	s.rejoinMu.Lock()
+	rejoin := s.rejoin
+	s.rejoinMu.Unlock()
+	quietHeartbeat(s)
+	waitUntil(t, 30*time.Second, "what a beat had asked for to be over", func() bool {
+		s.rejoinMu.Lock()
+		defer s.rejoinMu.Unlock()
+		return !s.rejoining
+	})
+	return func() {
+		s.rejoinMu.Lock()
+		defer s.rejoinMu.Unlock()
+		s.rejoin = rejoin
+	}
 }
 
 // whatWaits is what keeps e from admitting seats, log by log.
