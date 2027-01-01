@@ -1,6 +1,7 @@
 package mailread
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -354,6 +355,7 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 		return sets, false
 	}
 	low := lowered(name)
+	low = cmp.Or(oldNames[low], low)
 	known := len(properties[low]) > 0 || low == "all"
 	var value []token
 	for {

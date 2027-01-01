@@ -453,6 +453,8 @@ func isRead(tag, name string) bool {
 		return true
 	case "link":
 		return tag == "body"
+	case "align":
+		return tag == "table"
 	}
 	return false
 }

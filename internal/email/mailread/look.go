@@ -16,22 +16,33 @@ type look struct {
 	color   color    // of the letters
 	fill    color    // which counts for more than that,
 	filled  bool     // where there is one
+	secret  bool     // whether a dot stands for each letter
 	cover   float64  // how much of the letters is there, by the opacity of all around them
 	ground  color    // what is behind them,
 	paint   []color  // the colors of a gradient on top of that,
 	cut     bool     // and whether the letters are cut out of it, and show without a color
 	size    float64  // of the letters, in pixels
 	scale   float64  // and how many pixels of the page one of those has
+	adjust  float64  // but for what font-size-adjust makes of the letters alone
 	line    length   // how high a line is, in letters or in pixels
 	flat    bool     // whether it stands in a box that is as high as its lines and cuts off the rest
-	high    bool     // whether the box says how high it is
-	x, y    float64  // how far it was moved from where it would stand
+	wide    float64  // how wide the box is that it stands in, without the room in it, or less than nothing where nobody knows,
+	high    float64  // and how high
+	column  bool     // whether the boxes in that go down one by one, with a layout of its own
+	across  float64  // how wide the first of them is in a grid, or less than nothing where that doesn't say it
+	down    float64  // and how high
+	x, y    float64  // how far it was moved from where it would stand, to the other side of its line and down,
+	moved   float64  // how far to the right without the margins beside it,
+	up      float64  // and how far down without those above it
+	base    float64  // where the box begins whose sides say where one in it stands,
+	places  area     // and how large that is
 	edge    float64  // where a box around it cuts off what is further to the right
 	fixed   bool     // whether it stands in the window, and does not move with the page
 	indent  float64  // how far the first line is of each block in it
 	kept    bool     // whether lines and blanks stay as they are written
 	left    bool     // whether its direction is from right to left,
-	turned  bool     // and whether each letter is made to follow that one
+	turns   bool     // whether its lines are, which begin at the right side,
+	turned  bool     // and whether each letter is made to follow that direction
 	display string   // how the element stands that it is in
 }
 
@@ -62,7 +73,8 @@ const (
 
 // firstLook is how a text looks that no style says anything about.
 var firstLook = look{
-	color: black, cover: 1, ground: white, size: fontMedium, scale: 1, line: length{em: 1.2}, edge: screen, display: "block",
+	color: black, cover: 1, ground: white, size: fontMedium, scale: 1, adjust: 1, line: length{em: 1.2}, edge: screen, display: "block",
+	wide: screen, high: -1, across: -1, down: -1, places: area{screen, screenHigh},
 }
 
 // ink is what the letters are drawn with.
@@ -76,17 +88,17 @@ func (l *look) ink() color {
 }
 
 // hides is why nobody sees a picture with this look, or nothing where it is seen. along is
-// how far what stands before it on its line moves it.
-func (l *look) hides(along float64) SignKind {
+// how far what stands before it on its line moves it, and down where that line stands.
+func (l *look) hides(along, down float64) SignKind {
 	x := l.x + along
 	switch {
 	case l.way != "":
 		return l.way
 	case l.unseen || l.list:
 		return SignNotShown
-	case x >= l.edge && l.edge < screen && !l.left:
+	case x >= l.edge && l.edge < screen:
 		return SignNoRoom
-	case x < offPage || x >= screen && !l.left || l.y < offPage || l.y > farDown || l.fixed && l.y >= screenHigh:
+	case x < offPage || x >= screen || l.y < offPage || down+l.up < offPage || l.y > farDown || l.fixed && l.y >= screenHigh:
 		return SignOffPage
 	case l.cover <= faint:
 		return SignTransparent
@@ -95,13 +107,15 @@ func (l *look) hides(along float64) SignKind {
 }
 
 // hidesText is what hides is for a text.
-func (l *look) hidesText(along float64) SignKind {
-	if way := l.hides(along); way != "" {
+func (l *look) hidesText(along, down float64) SignKind {
+	if way := l.hides(along, down); way != "" {
 		return way
 	}
 	ink := l.ink()
 	switch {
-	case l.size*l.scale <= tiny:
+	case l.secret:
+		return SignNotShown
+	case l.size*l.scale*l.adjust <= tiny:
 		return SignTiny
 	case l.flat && l.line.in(l.size, l.size) <= tiny:
 		return SignNoRoom
@@ -122,13 +136,24 @@ func (l *look) hidesText(along float64) SignKind {
 
 // box is how an element stands among the others.
 type box struct {
-	display string
-	above   bool    // whether an empty line stands before it, and
-	below   bool    // behind it
-	narrow  bool    // whether it has next to no width, if nothing in it makes it wider,
-	low     bool    // and next to no height
-	margin  float64 // how far it moves what stands on its line from there on
-	free    bool    // whether it stands beside the lines around it, and not among them
+	display   string
+	above     bool    // whether an empty line stands before it, and
+	below     bool    // behind it
+	narrow    bool    // whether it has next to no width, if nothing in it makes it wider,
+	low       bool    // and next to no height
+	margin    float64 // how far it moves what stands on its line from there on,
+	behind    float64 // and how far what stands behind it
+	free      bool    // whether it stands beside the lines around it, and not among them,
+	floats    bool    // and they go around it,
+	stretched bool    // or whether its place says how wide it is,
+	placed    bool    // or whether one around it says where it is, as
+	holds     bool    // it does itself for what stands in it
+
+	top, bottom float64 // its margins, where they move other boxes as well
+	pad, floor  float64 // the room in it above what stands in it, and below
+	high        float64 // how high it says that it is
+	apart       bool    // whether the margins in it stay in it
+	item        bool    // and its own beside those of the boxes around it, as in a column of them
 }
 
 // inLine is whether the element is a part of a line, and no box that has lines in it.
@@ -143,6 +168,9 @@ type set struct {
 
 // is is whether the property is set to one of these words.
 func (s set) is(words ...string) bool { return s.value != nil && slices.Contains(words, s.word) }
+
+// scrolls is whether a box cuts off what stands outside of it at every side, and not only where this is set for.
+func (s set) scrolls() bool { return s.is("hidden", "scroll", "auto", "overlay") }
 
 // says is whether it is set to something of its own, and not to what it is anyway.
 func (s set) says() bool {
@@ -174,6 +202,22 @@ func (s *sets) px(of property, em, whole float64) (float64, bool) {
 		return 0, false
 	}
 	return s[of].x.in(em, whole), true
+}
+
+// border is how wide a border is at least, where there is one.
+func (s *sets) border(line, width property) float64 {
+	return oneIf(s[line].says() && s[line].n == 1 && (!s[width].says() || s[width].n == 1))
+}
+
+// turn puts what is set for the side that a line begins at, or ends, to the side where it does in a text from right to
+// left.
+func (s *sets) turn() {
+	for _, sides := range [][2]property{{cssLeft, cssRight}, {cssMarginLeft, cssMarginRight}, {cssPaddingLeft, cssPaddingRight}} {
+		left, right := &s[sides[0]], &s[sides[1]]
+		if left.says() && left.turns || right.says() && right.turns {
+			*left, *right = *right, *left
+		}
+	}
 }
 
 // styled is what the attributes of an element and the rules of its page set for it. The
@@ -285,6 +329,10 @@ func oldStyle(tag, name, text string) []declaration {
 		if tag == "a" {
 			return one(cssColor, value{word: "link"})
 		}
+	case "align":
+		if way := lowered(text); tag == "table" && (way == "left" || way == "right") {
+			return one(cssFloat, value{word: way})
+		}
 	case "dir":
 		way := lowered(text)
 		if way != "ltr" && way != "rtl" {
@@ -296,7 +344,7 @@ func oldStyle(tag, name, text string) []declaration {
 		}
 		return sets
 	case "width", "height":
-		if tag != "img" && tag != "marquee" {
+		if tag != "img" && tag != "marquee" && (name == "width" || !isAmong(tag, " table tbody td tfoot th thead tr ")) {
 			return nil
 		}
 		number := scanner{css: strings.TrimSpace(text)}
@@ -371,7 +419,10 @@ func (w *walk) look(e *start, s *sets, up *look) (look, box) {
 	}
 	w.letters(e, s, &l, up)
 	w.colors(s, &l)
-	w.place(e, s, &l, &b)
+	w.place(e, s, &l, up, &b)
+	if l.way == "" && s[cssContent].is("picture") && e.tag != "" && e.tag != "img" { // which stands in place of all that is in it
+		l.way = SignNotShown
+	}
 	if hasMargin(e.tag) && (len(w.lists) == 0 || e.tag != "ul" && e.tag != "ol") { // a list in a list has none
 		b.above = b.above || !s[cssMarginTop].says()
 		b.below = b.below || !s[cssMarginBottom].says()
@@ -396,16 +447,22 @@ func (w *walk) display(e *start, s *sets, up *look) string {
 	}
 	// What stands in a box with a layout of its own, beside its line, or in the window has
 	// lines of its own.
-	in := strings.TrimPrefix(strings.TrimPrefix(up.display, "-webkit-"), "inline-")
-	if in == "flex" || in == "grid" || in == "box" || isFree(s) {
+	if setsApart(up.display) || isFree(s) {
 		switch how {
-		case "inline", "inline-block", "table-cell", "table-row", "table-row-group", "table-caption":
+		case "inline", "inline-block", "table-caption", "table-cell", "table-column", "table-column-group", "table-footer-group",
+			"table-header-group", "table-row", "table-row-group":
 			how = "block"
 		default:
 			how = strings.TrimPrefix(how, "inline-")
 		}
 	}
 	return how
+}
+
+// setsApart is whether an element with this display has each one in it stand apart from the others.
+func setsApart(display string) bool {
+	in := strings.TrimPrefix(strings.TrimPrefix(display, "-webkit-"), "inline-")
+	return in == "flex" || in == "grid" || in == "box"
 }
 
 // isFree is whether an element stands beside its line, or in a place of its own.
@@ -428,6 +485,15 @@ func (w *walk) letters(e *start, s *sets, l, up *look) {
 		l.size = firstLook.size
 	case !size.is("inherit", "unset"):
 		l.size *= usualSize(e.tag)
+	}
+	if secret := s[cssSecret]; secret.says() || secret.is("initial") {
+		l.secret = secret.says() && !secret.is("none")
+	}
+	switch adjust := s[cssAdjust]; {
+	case adjust.is("number"):
+		l.adjust = adjust.n
+	case adjust.says() || adjust.is("initial"):
+		l.adjust = 1
 	}
 	switch line := s[cssLineHeight]; {
 	case line.is("number"):
@@ -528,35 +594,66 @@ func (w *walk) colors(s *sets, l *look) {
 	}
 }
 
-// place reads where an element stands and how large it is.
-func (w *walk) place(e *start, s *sets, l *look, b *box) {
+// place reads where an element stands and how large it is, in one that looks like up.
+func (w *walk) place(e *start, s *sets, l, up *look, b *box) {
+	// The parts of a table have no margins, and only its cells have room in them.
+	part := strings.HasPrefix(b.display, "table-") && b.display != "table-caption"
 	px := func(of property) float64 {
+		if part && (of == cssMarginTop || of == cssMarginBottom || b.display != "table-cell") {
+			return 0
+		}
 		n, _ := s.px(of, l.size, screen)
 		return n
 	}
+	if !b.inLine() && l.left != l.turns { // its lines begin at the other side, which only a move takes along
+		at := l.moved
+		if l.turns = l.left; l.turns {
+			at = -at
+		}
+		if l.edge < screen {
+			l.edge += at - l.x
+		}
+		l.x = at
+	}
+	if l.left {
+		s.turn()
+	}
+	move := func(x, y float64) {
+		l.moved, l.y, l.up = l.moved+x, l.y+y, l.up+y
+		if l.turns {
+			x = -x
+		}
+		l.x += x
+	}
 	position := s[cssPosition]
 	free := position.is("absolute", "fixed")
-	b.free, l.fixed = isFree(s), l.fixed || position.is("fixed")
+	b.free, b.floats, l.fixed = isFree(s), isFree(s) && !free, l.fixed || position.is("fixed")
+	b.holds = free || position.is("relative", "sticky")
 	if free || position.is("relative") {
 		left, isLeft := s.px(cssLeft, l.size, screen)
 		right, isRight := s.px(cssRight, l.size, screen)
-		if isLeft {
-			l.x += left
-		} else {
-			l.x -= right
-		}
 		top, isTop := s.px(cssTop, l.size, screenHigh)
-		if isTop {
-			l.y += top
-		} else {
-			l.y -= pxHigh(s, l, cssBottom)
+		if isTop && !free && s[cssTop].share && !l.knows(w.page) { // a share of a height that nobody knows
+			top, isTop = 0, false
 		}
 		b.narrow = free && isLeft && isRight && !s[cssWidth].says() && screen-left-right <= tiny
+		b.placed, b.stretched = free && (isTop || s[cssBottom].says()), free && isLeft && isRight
+		if !isLeft {
+			left = -right
+		}
+		if !isTop {
+			top = -pxHigh(s, l, cssBottom)
+		}
+		move(left, top)
+	}
+	before, room, behind, end := cssMarginLeft, cssPaddingLeft, cssMarginRight, cssPaddingRight
+	if l.turns {
+		before, room, behind, end = behind, end, before, room
 	}
 	// A margin of its whole width or less is how a column is put beside the one before it,
 	// and a cell of a table has none.
-	if margin := s[cssMarginLeft]; margin.says() && !strings.HasPrefix(b.display, "table-") && (margin.x.share == 0 || math.Abs(margin.x.share) > 1) {
-		b.margin = px(cssMarginLeft)
+	if margin := s[before]; margin.says() && !part && (margin.x.share == 0 || math.Abs(margin.x.share) > 1) {
+		b.margin = px(before)
 	}
 	if indent, ok := s.px(cssIndent, l.size, screen); ok {
 		l.indent = indent
@@ -575,73 +672,31 @@ func (w *walk) place(e *start, s *sets, l *look, b *box) {
 			left := min(s[of].n, s[of].m)
 			gone = gone || left < noScale
 			l.scale *= left
-			l.x, l.y = l.x+s[of].x.in(l.size, screen), l.y+s[of].y.in(l.size, screen)
+			move(s[of].x.in(l.size, screen), s[of].y.in(l.size, screen))
 		}
-		l.y += px(cssMarginTop) + px(cssPaddingTop)
+		b.pad = px(cssPaddingTop) + s.border(cssTopLine, cssTopLineWidth)
+		b.floor = px(cssPaddingBottom) + s.border(cssBottomLine, cssBottomLineWidth)
+		l.y += px(cssMarginTop) + b.pad
 	}
 	b.above = px(cssMarginTop) >= halfLine
 	b.below = px(cssMarginBottom) >= halfLine
-	w.fit(e, s, l, b, gone)
+	w.fit(e, s, l, up, b, gone)
+	b.item = up.column
+	if inFlow := isBlock(b.display) && !b.free && !strings.HasPrefix(b.display, "table-") && (up.column || !setsApart(up.display)); inFlow {
+		b.top, b.bottom = px(cssMarginTop), px(cssMarginBottom)
+	}
+	b.apart = b.apart || b.free || setsApart(up.display)
+	b.behind = px(behind)
 	if !b.inLine() {
-		l.x += px(cssPaddingLeft)
+		l.x += px(room)
 	} else {
-		b.margin += px(cssPaddingLeft)
+		b.margin, b.behind = b.margin+px(room), b.behind+px(end)
 	}
 }
 
 func pxHigh(s *sets, l *look, of property) float64 {
 	n, _ := s.px(of, l.size, screenHigh)
 	return n
-}
-
-// fit reads how large an element is, and whether it has room for what stands in it. gone is
-// whether nothing of it is left anyway.
-func (w *walk) fit(e *start, s *sets, l *look, b *box, gone bool) {
-	// Less than half a letter of a line, or of its beginning, says nothing to anybody. A
-	// picture says little in place of one, and many a small one has words.
-	room := max(tiny, l.size/2)
-	if e.tag == "img" {
-		room = tiny
-	}
-	at := l.x + b.margin
-	if !isBlock(b.display) {
-		at += w.along
-	}
-	edge, high := at+screen, false
-	for _, of := range []property{cssWidth, cssMaxWidth} {
-		if size, ok := s.px(of, l.size, screen); ok {
-			b.narrow, edge = b.narrow || size <= room, min(edge, at+size)
-		}
-	}
-	for _, of := range []property{cssHeight, cssMaxHeight} {
-		// A share of a height counts where that is known, and else in a page of old.
-		if size, ok := s.px(of, l.size, screenHigh); ok && (!s[of].share || l.high || w.page.styles.old) {
-			b.low, high = b.low || size <= room, true
-		}
-	}
-	l.high = high
-	// A line of text and a cell of a table are as large as what stands in them. What a
-	// small box does not cut off shows as well, and what it cuts off to one side it does to
-	// the other, unless it is by clip.
-	boxed := !b.inLine() && !strings.HasPrefix(b.display, "table")
-	cuts := func(of, other property) bool {
-		return e.tag == "marquee" || s[of].says() && !s[of].is("visible") || s[other].is("hidden", "scroll", "auto", "overlay")
-	}
-	if boxed && cuts(cssOverflowX, cssOverflowY) {
-		l.edge, gone = min(l.edge, edge), gone || b.narrow
-	}
-	if boxed && cuts(cssOverflowY, cssOverflowX) {
-		l.flat, gone = !high, gone || b.low
-	} else if boxed && high {
-		l.flat = false
-	}
-	gone = gone || s[cssPosition].is("absolute", "fixed") && s[cssClip].says() && s[cssClip].n == 1 || s[cssClipPath].says() && s[cssClipPath].n == 1
-	if gone && l.way == "" {
-		l.way = SignNoRoom
-	}
-	if boxed && s[cssContents].is("hidden") && l.way == "" {
-		l.way = SignNotShown
-	}
 }
 
 // halfLine is how large a margin is that shows as an empty line: half of one.

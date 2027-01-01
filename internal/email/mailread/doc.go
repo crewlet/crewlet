@@ -79,7 +79,8 @@
 //   - what has no ink ([SignTransparent]), letters of at most two pixels ([SignTiny]), and
 //     letters in the color behind them, or nearly ([SignSameColor])
 //   - what stands in a box without width or height that cuts off the rest, or is clipped
-//     away ([SignNoRoom]), and what was moved off the page ([SignOffPage]).
+//     away ([SignNoRoom]), and what was moved off the page, also by the margin of a box before it
+//     ([SignOffPage]).
 //
 // It stands in the copy where a person reads past it, with how it was hidden. That proves
 // nothing by itself: newsletters hide the line that a list of messages is to show.
@@ -91,14 +92,19 @@
 //     for what stands beside an element, by :not, :is or :nth-child. So is what stands in
 //     @container, @scope or @starting-style, in a condition about something that this package
 //     does not know, or in a sheet that is loaded, also from an address that holds it
-//   - a variable that a page sets to several things, and words that a style takes from an
-//     attribute
+//   - a variable that a page sets to several things, what a page declares or asks itself
+//     (@property, @function, attr(), if()), and functions in a length that are newer than clamp()
 //   - colors in newer notations than hsl(), filters but for opacity and blur, masks, blending,
-//     animations, shadows, and letters that are pushed together or turned to show their back
+//     animations, shadows, strokes, paths and perspective, and letters that are pushed together or
+//     turned to show their back
 //   - the character set that a browser guesses from the letters of a page that names none
 //   - whatever takes laying out the page: text behind another box or beside a gradient that
-//     does not reach it, and a box that is cut off halfway, turned away, or cut to a shape that
-//     its words are not in.
+//     does not reach it, and a box that is cut off halfway, turned away, made larger than the
+//     page, or cut to a shape that its words are not in, or that is a later one in a grid or
+//     stands in columns.
+//
+// Called hidden is also what a person could find: a text a page or more to the right, and one in a
+// box that is placed beside the box without room around it.
 //
 // The choices of a closed list count as seen. So does what a browser leaves out beside a
 // <frameset>, beside a <template> that is shown in its place, and in a column that a <col>

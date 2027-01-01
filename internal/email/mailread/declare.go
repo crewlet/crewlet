@@ -19,6 +19,8 @@ const (
 	cssIndent
 	cssWhiteSpace
 	cssDirection
+	cssAdjust
+	cssSecret
 
 	cssDisplay // and these only where it says so
 	cssContents
@@ -31,6 +33,14 @@ const (
 	cssHeight
 	cssMaxWidth
 	cssMaxHeight
+	cssMinWidth
+	cssMinHeight
+	cssEmptyWidth // where it is as large as if nothing stood in it
+	cssEmptyHeight
+	cssBoxSizing
+	cssRatio
+	cssContain
+	cssContainer
 	cssOverflowX
 	cssOverflowY
 	cssPosition
@@ -40,10 +50,24 @@ const (
 	cssTop
 	cssBottom
 	cssMarginLeft
+	cssMarginRight
 	cssMarginTop
 	cssMarginBottom
 	cssPaddingLeft
+	cssPaddingRight
 	cssPaddingTop
+	cssPaddingBottom
+	cssTopLine // the border above it, drawn or not,
+	cssBottomLine
+	cssTopLineWidth // and as wide as nothing or not
+	cssBottomLineWidth
+	cssItems // the way that those in it go
+	cssBasis // and how large one of them is that way,
+	cssGrow  // and whether it grows
+	cssRows
+	cssColumns
+	cssMoreRows
+	cssMoreColumns
 	cssTransform
 	cssTranslate
 	cssRotate
@@ -60,79 +84,161 @@ const (
 
 // properties are the names that a line of a style can have, and what each sets.
 var properties = map[string][]property{
-	"background":              {cssGround, cssPicture, cssGroundClip},
-	"background-clip":         {cssGroundClip},
-	"-webkit-background-clip": {cssGroundClip},
-	"background-color":        {cssGround},
-	"background-image":        {cssPicture},
-	"block-size":              {cssHeight},
-	"bottom":                  {cssBottom},
-	"clip":                    {cssClip},
-	"clip-path":               {cssClipPath},
-	"-webkit-clip-path":       {cssClipPath},
-	"color":                   {cssColor},
-	"content":                 {cssContent},
-	"content-visibility":      {cssContents},
-	"direction":               {cssDirection},
-	"display":                 {cssDisplay},
-	"filter":                  {cssFilter},
-	"-webkit-filter":          {cssFilter},
-	"float":                   {cssFloat},
-	"font":                    {cssFontSize, cssLineHeight},
-	"font-size":               {cssFontSize},
-	"height":                  {cssHeight},
-	"inline-size":             {cssWidth},
-	"inset":                   {cssTop, cssRight, cssBottom, cssLeft},
-	"inset-block":             {cssTop, cssBottom},
-	"inset-block-end":         {cssBottom},
-	"inset-block-start":       {cssTop},
-	"inset-inline":            {cssLeft, cssRight},
-	"inset-inline-end":        {cssRight},
-	"inset-inline-start":      {cssLeft},
-	"left":                    {cssLeft},
-	"line-height":             {cssLineHeight},
-	"margin":                  {cssMarginTop, cssProperties, cssMarginBottom, cssMarginLeft},
-	"margin-block":            {cssMarginTop, cssMarginBottom},
-	"margin-block-end":        {cssMarginBottom},
-	"margin-block-start":      {cssMarginTop},
-	"margin-bottom":           {cssMarginBottom},
-	"margin-inline":           {cssMarginLeft, cssProperties},
-	"margin-inline-start":     {cssMarginLeft},
-	"margin-left":             {cssMarginLeft},
-	"margin-top":              {cssMarginTop},
-	"max-block-size":          {cssMaxHeight},
-	"max-height":              {cssMaxHeight},
-	"max-inline-size":         {cssMaxWidth},
-	"max-width":               {cssMaxWidth},
-	"opacity":                 {cssOpacity},
-	"-webkit-opacity":         {cssOpacity},
-	"overflow":                {cssOverflowX, cssOverflowY},
-	"overflow-block":          {cssOverflowY},
-	"overflow-inline":         {cssOverflowX},
-	"overflow-x":              {cssOverflowX},
-	"overflow-y":              {cssOverflowY},
-	"padding":                 {cssPaddingTop, cssProperties, cssProperties, cssPaddingLeft},
-	"padding-block":           {cssPaddingTop, cssProperties},
-	"padding-block-start":     {cssPaddingTop},
-	"padding-inline":          {cssPaddingLeft, cssProperties},
-	"padding-inline-start":    {cssPaddingLeft},
-	"padding-left":            {cssPaddingLeft},
-	"padding-top":             {cssPaddingTop},
-	"position":                {cssPosition},
-	"right":                   {cssRight},
-	"rotate":                  {cssRotate},
-	"scale":                   {cssScale},
-	"text-indent":             {cssIndent},
-	"top":                     {cssTop},
-	"transform":               {cssTransform},
-	"-webkit-transform":       {cssTransform},
-	"translate":               {cssTranslate},
-	"unicode-bidi":            {cssBidi},
-	"visibility":              {cssVisibility},
-	"-webkit-text-fill-color": {cssFill},
-	"white-space":             {cssWhiteSpace},
-	"width":                   {cssWidth},
-	"zoom":                    {cssZoom},
+	"background":                    {cssGround, cssPicture, cssGroundClip},
+	"background-clip":               {cssGroundClip},
+	"background-color":              {cssGround},
+	"background-image":              {cssPicture},
+	"block-size":                    {cssHeight},
+	"aspect-ratio":                  {cssRatio},
+	"border":                        {cssTopLine, cssTopLineWidth, cssBottomLine, cssBottomLineWidth},
+	"border-block":                  {cssTopLine, cssTopLineWidth, cssBottomLine, cssBottomLineWidth},
+	"border-block-end":              {cssBottomLine, cssBottomLineWidth},
+	"border-block-end-style":        {cssBottomLine},
+	"border-block-end-width":        {cssBottomLineWidth},
+	"border-block-start":            {cssTopLine, cssTopLineWidth},
+	"border-block-start-style":      {cssTopLine},
+	"border-block-start-width":      {cssTopLineWidth},
+	"border-block-style":            {cssTopLine, cssBottomLine},
+	"border-block-width":            {cssTopLineWidth, cssBottomLineWidth},
+	"border-bottom":                 {cssBottomLine, cssBottomLineWidth},
+	"border-bottom-style":           {cssBottomLine},
+	"border-bottom-width":           {cssBottomLineWidth},
+	"border-style":                  {cssTopLine, cssProperties, cssBottomLine, cssProperties},
+	"border-top":                    {cssTopLine, cssTopLineWidth},
+	"border-top-style":              {cssTopLine},
+	"border-top-width":              {cssTopLineWidth},
+	"border-width":                  {cssTopLineWidth, cssProperties, cssBottomLineWidth, cssProperties},
+	"bottom":                        {cssBottom},
+	"box-sizing":                    {cssBoxSizing},
+	"-webkit-box-orient":            {cssItems},
+	"clip":                          {cssClip},
+	"clip-path":                     {cssClipPath},
+	"color":                         {cssColor},
+	"contain":                       {cssContain},
+	"contain-intrinsic-block-size":  {cssEmptyHeight},
+	"contain-intrinsic-height":      {cssEmptyHeight},
+	"contain-intrinsic-inline-size": {cssEmptyWidth},
+	"contain-intrinsic-size":        {cssEmptyWidth, cssEmptyHeight},
+	"contain-intrinsic-width":       {cssEmptyWidth},
+	"container":                     {cssContainer},
+	"container-type":                {cssContainer},
+	"content":                       {cssContent},
+	"content-visibility":            {cssContents},
+	"direction":                     {cssDirection},
+	"display":                       {cssDisplay},
+	"filter":                        {cssFilter},
+	"flex-direction":                {cssItems},
+	"flex-flow":                     {cssItems},
+	"flex":                          {cssGrow, cssBasis},
+	"flex-basis":                    {cssBasis},
+	"flex-grow":                     {cssGrow},
+	"font-size-adjust":              {cssAdjust},
+	"grid":                          {cssRows, cssColumns},
+	"grid-auto-columns":             {cssMoreColumns},
+	"grid-auto-rows":                {cssMoreRows},
+	"grid-template":                 {cssRows, cssColumns},
+	"grid-template-columns":         {cssColumns},
+	"grid-template-rows":            {cssRows},
+	"float":                         {cssFloat},
+	"font":                          {cssFontSize, cssLineHeight},
+	"font-size":                     {cssFontSize},
+	"height":                        {cssHeight},
+	"inline-size":                   {cssWidth},
+	"inset":                         {cssTop, cssRight, cssBottom, cssLeft},
+	"inset-block":                   {cssTop, cssBottom},
+	"inset-block-end":               {cssBottom},
+	"inset-block-start":             {cssTop},
+	"inset-inline":                  {cssLeft, cssRight},
+	"inset-inline-end":              {cssRight},
+	"inset-inline-start":            {cssLeft},
+	"left":                          {cssLeft},
+	"line-height":                   {cssLineHeight},
+	"margin":                        {cssMarginTop, cssMarginRight, cssMarginBottom, cssMarginLeft},
+	"margin-block":                  {cssMarginTop, cssMarginBottom},
+	"margin-block-end":              {cssMarginBottom},
+	"margin-block-start":            {cssMarginTop},
+	"margin-bottom":                 {cssMarginBottom},
+	"margin-inline":                 {cssMarginLeft, cssMarginRight},
+	"margin-inline-end":             {cssMarginRight},
+	"margin-inline-start":           {cssMarginLeft},
+	"margin-left":                   {cssMarginLeft},
+	"margin-right":                  {cssMarginRight},
+	"margin-top":                    {cssMarginTop},
+	"max-block-size":                {cssMaxHeight},
+	"max-height":                    {cssMaxHeight},
+	"max-inline-size":               {cssMaxWidth},
+	"max-width":                     {cssMaxWidth},
+	"min-block-size":                {cssMinHeight},
+	"min-height":                    {cssMinHeight},
+	"min-inline-size":               {cssMinWidth},
+	"min-width":                     {cssMinWidth},
+	"opacity":                       {cssOpacity},
+	"overflow":                      {cssOverflowX, cssOverflowY},
+	"overflow-block":                {cssOverflowY},
+	"overflow-inline":               {cssOverflowX},
+	"overflow-x":                    {cssOverflowX},
+	"overflow-y":                    {cssOverflowY},
+	"padding":                       {cssPaddingTop, cssPaddingRight, cssPaddingBottom, cssPaddingLeft},
+	"padding-block":                 {cssPaddingTop, cssPaddingBottom},
+	"padding-block-end":             {cssPaddingBottom},
+	"padding-block-start":           {cssPaddingTop},
+	"padding-bottom":                {cssPaddingBottom},
+	"padding-inline":                {cssPaddingLeft, cssPaddingRight},
+	"padding-inline-end":            {cssPaddingRight},
+	"padding-inline-start":          {cssPaddingLeft},
+	"padding-left":                  {cssPaddingLeft},
+	"padding-right":                 {cssPaddingRight},
+	"padding-top":                   {cssPaddingTop},
+	"position":                      {cssPosition},
+	"right":                         {cssRight},
+	"rotate":                        {cssRotate},
+	"scale":                         {cssScale},
+	"text-indent":                   {cssIndent},
+	"top":                           {cssTop},
+	"transform":                     {cssTransform},
+	"translate":                     {cssTranslate},
+	"unicode-bidi":                  {cssBidi},
+	"visibility":                    {cssVisibility},
+	"-webkit-text-fill-color":       {cssFill},
+	"-webkit-text-security":         {cssSecret},
+	"white-space":                   {cssWhiteSpace},
+	"width":                         {cssWidth},
+	"zoom":                          {cssZoom},
+}
+
+// oldNames are those that Chromium still takes for others. Before and after are above and below.
+var oldNames = map[string]string{
+	"-webkit-background-clip":     "background-clip",
+	"-webkit-border-after":        "border-block-end",
+	"-webkit-border-after-style":  "border-block-end-style",
+	"-webkit-border-after-width":  "border-block-end-width",
+	"-webkit-border-before":       "border-block-start",
+	"-webkit-border-before-style": "border-block-start-style",
+	"-webkit-border-before-width": "border-block-start-width",
+	"-webkit-box-sizing":          "box-sizing",
+	"-webkit-clip-path":           "clip-path",
+	"-webkit-filter":              "filter",
+	"-webkit-flex":                "flex",
+	"-webkit-flex-basis":          "flex-basis",
+	"-webkit-flex-direction":      "flex-direction",
+	"-webkit-flex-flow":           "flex-flow",
+	"-webkit-flex-grow":           "flex-grow",
+	"-webkit-logical-height":      "block-size",
+	"-webkit-logical-width":       "inline-size",
+	"-webkit-margin-after":        "margin-block-end",
+	"-webkit-margin-before":       "margin-block-start",
+	"-webkit-margin-end":          "margin-inline-end",
+	"-webkit-margin-start":        "margin-inline-start",
+	"-webkit-max-logical-height":  "max-block-size",
+	"-webkit-max-logical-width":   "max-inline-size",
+	"-webkit-min-logical-height":  "min-block-size",
+	"-webkit-min-logical-width":   "min-inline-size",
+	"-webkit-opacity":             "opacity",
+	"-webkit-padding-after":       "padding-block-end",
+	"-webkit-padding-before":      "padding-block-start",
+	"-webkit-padding-end":         "padding-inline-end",
+	"-webkit-padding-start":       "padding-inline-start",
+	"-webkit-transform":           "transform",
 }
 
 // value is what a property is set to, read once: a page may have the element that it is
@@ -142,6 +248,7 @@ type value struct {
 	x, y  length  // a length, or how far something is moved
 	n, m  float64 // a number, or what is left of a width and of a height
 	share bool    // whether the length is one of what is around it, as 0% is as well
+	turns bool    // whether it is that of another side in a text from right to left
 	paint []color // a color, or those of a gradient
 	text  string  // what stands in quotes
 }
@@ -228,16 +335,18 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 		return among(" left right none inline-start inline-end ")
 	case "white-space":
 		return among(" normal nowrap pre pre-wrap pre-line break-spaces ")
+	case "-webkit-text-security":
+		return among(" none circle disc square ")
 	case "direction":
 		return among(" ltr rtl ")
 	case "unicode-bidi":
 		return among(" normal embed isolate plaintext bidi-override isolate-override ")
-	case "background-clip", "-webkit-background-clip":
+	case "background-clip":
 		return among(" border-box padding-box content-box border-area text ")
-	case "opacity", "-webkit-opacity":
+	case "opacity":
 		n, ok := shareOf(ts)
 		return set(value{n: n}, ok)
-	case "filter", "-webkit-filter":
+	case "filter":
 		return set(filterOf(ts))
 	case "font-size":
 		l, ok := fontSizeOf(ts, s.old)
@@ -275,13 +384,28 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 		return sets
 	case "overflow-x", "overflow-y", "overflow-inline", "overflow-block":
 		return set(value{word: word}, isOverflow(word))
-	case "width", "height", "max-width", "max-height", "inline-size", "block-size", "max-inline-size", "max-block-size":
+	case "width", "height", "max-width", "max-height", "inline-size", "block-size", "max-inline-size", "max-block-size",
+		"min-width", "min-height", "min-inline-size", "min-block-size":
 		words := " auto min-content max-content fit-content stretch -webkit-fill-available "
 		if strings.HasPrefix(name, "max") {
 			words = " none min-content max-content fit-content stretch -webkit-fill-available "
 		}
 		v, ok := size(ts, words)
 		return set(v, ok && !isBelow(ts))
+	case "contain-intrinsic-width", "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-block-size", "contain-intrinsic-size":
+		return set(emptyOf(ts))
+	case "box-sizing":
+		return among(" content-box border-box ")
+	case "aspect-ratio":
+		return set(ratioOf(ts))
+	case "contain", "container-type":
+		return set(containOf(name, ts))
+	case "container":
+		_, kind, typed := cutAt(ts, '/')
+		if !typed {
+			return set(value{}, len(namesIn(ts)) > 0)
+		}
+		return set(containOf(name, kind))
 	case "text-indent":
 		var v value
 		found := false
@@ -296,24 +420,87 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 	case "clip":
 		gone, ok := clipOf(ts, s.old)
 		return set(value{word: word, n: gone}, ok || word == "auto")
-	case "clip-path", "-webkit-clip-path":
+	case "clip-path":
 		gone, ok := clipPathOf(ts)
 		return set(value{n: gone}, ok)
-	case "transform", "-webkit-transform":
+	case "transform":
 		return set(transformOf(ts))
 	case "translate", "rotate", "scale", "zoom":
 		return set(moveOf(name, ts))
 	case "content":
 		return set(contentOf(ts))
+	case "flex":
+		grow, basis, ok := flexOf(ts)
+		if ok {
+			put(cssGrow, grow)
+			put(cssBasis, basis)
+		}
+		return sets
+	case "flex-basis":
+		v, ok := size(ts, " auto content min-content max-content fit-content stretch -webkit-fill-available ")
+		return set(v, ok && !isBelow(ts))
+	case "flex-grow":
+		n, ok := numberOf(ts)
+		return set(value{n: n}, ok && n >= 0)
+	case "font-size-adjust":
+		return set(adjustOf(ts))
+	case "grid-auto-columns", "grid-auto-rows", "grid-template-columns", "grid-template-rows":
+		v, ok := trackOf(ts)
+		return set(v, ok)
+	case "grid", "grid-template":
+		rows, columns, _ := cutAt(ts, '/')
+		if slices.ContainsFunc(ts, func(t token) bool { return t.kind == tokenString || t.is("auto-flow") }) {
+			return set(value{word: "auto"}, true)
+		}
+		down, ok := trackOf(rows)
+		across, both := trackOf(columns)
+		if word == "none" {
+			across, both = down, true
+		}
+		if ok && both {
+			put(cssRows, down)
+			put(cssColumns, across)
+		}
+		return sets
+	case "flex-direction":
+		return among(" row row-reverse column column-reverse ")
+	case "flex-flow":
+		words, way := namesIn(ts), value{word: "row"}
+		for _, w := range words {
+			if isAmong(w, " row row-reverse column column-reverse ") {
+				way.word = w
+			} else if !isAmong(w, " nowrap wrap wrap-reverse balance ") {
+				return nil
+			}
+		}
+		return set(way, len(words) > 0)
+	case "-webkit-box-orient":
+		way := "row"
+		if word == "vertical" || word == "block-axis" {
+			way = "column"
+		}
+		return set(value{word: way}, isAmong(word, " horizontal inline-axis vertical block-axis "))
+	case "border", "border-block", "border-block-end", "border-block-start", "border-bottom", "border-top":
+		drawn, wide := borderOf(ts)
+		for i, p := range of {
+			put(p, value{n: []float64{drawn, wide}[i%2]})
+		}
+		return sets
 	}
 	// Lengths for one side or for several: margins, what is inside them, and places.
-	padding := strings.HasPrefix(name, "padding")
+	padding, border := strings.HasPrefix(name, "padding"), strings.HasPrefix(name, "border")
 	sides := inBlanks(ts)
 	if len(sides) > len(of) {
 		return nil
 	}
 	values := make([]value, len(sides))
 	for i, side := range sides {
+		if border {
+			if values[i].n, values[i].m = borderOf(side); !strings.HasSuffix(name, "style") {
+				values[i].n = values[i].m
+			}
+			continue
+		}
 		words := " auto "
 		if padding {
 			words = ""
@@ -322,6 +509,7 @@ func (s *styles) declare(name string, ts []token) (sets []declaration) {
 		if values[i], ok = size(side, words); !ok || padding && isBelow(side) {
 			return nil
 		}
+		values[i].turns = strings.Contains(name, "inline")
 	}
 	for i, p := range of {
 		put(p, values[sideOf(i, len(values))])
@@ -654,9 +842,173 @@ func cutAt(ts []token, kind tokenKind) (before, behind []token, found bool) {
 	return ts[:at], ts[at+1:], true
 }
 
+// containOf is whether a line cuts off what stands outside of a box, in n, and in m in how many directions the box is as
+// large as if nothing stood in it: 1 for its width alone.
+func containOf(name string, ts []token) (v value, ok bool) {
+	words := namesIn(ts)
+	if len(words) == 1 {
+		switch words[0] {
+		case "none":
+			return v, name == "contain"
+		case "normal":
+			return v, name != "contain"
+		case "strict":
+			return value{n: 1, m: 2}, name == "contain"
+		case "content":
+			return value{n: 1}, name == "contain"
+		}
+	}
+	known, seen := " size inline-size scroll-state anchored ", ""
+	if name == "contain" {
+		known = " size inline-size layout style paint "
+	}
+	for _, word := range words {
+		if !isAmong(word, known) || isAmong(word, seen) || v.m > 0 && strings.HasSuffix(word, "size") {
+			return v, false
+		}
+		switch word {
+		case "size":
+			v.m = 2
+		case "inline-size":
+			v.m = 1
+		case "paint":
+			v.n = 1
+		}
+		seen += " " + word + " "
+	}
+	return v, len(words) > 0
+}
+
+// ratioOf is how many times as wide as high a box is, or 0 where that goes by what stands in it.
+func ratioOf(ts []token) (v value, ok bool) {
+	var sides []float64
+	for _, t := range ts {
+		switch {
+		case t.kind == tokenNumber && t.text == "" && t.n >= 0 && len(sides) < 2:
+			sides = append(sides, t.n)
+		case t.kind == '/' && len(sides) == 1, t.kind == tokenBlank:
+		case t.kind == tokenName && lowered(t.text) == "auto":
+			ok = true
+		default:
+			return v, false
+		}
+	}
+	switch {
+	case len(sides) == 1:
+		v.n = sides[0]
+	case len(sides) == 2 && sides[1] > 0:
+		v.n = sides[0] / sides[1]
+	}
+	return v, ok || len(sides) > 0
+}
+
+// emptyOf is how large a box is that is as large as if nothing stood in it.
+func emptyOf(ts []token) (v value, ok bool) {
+	for _, part := range inBlanks(ts) {
+		if isAmong(wordIn(part), " auto none ") {
+			ok = true
+		} else if l, is := lengthOf(part, false); is && l.share == 0 {
+			v.x, ok = l, true // the last of two, which is the height
+		} else {
+			return v, false
+		}
+	}
+	return v, ok
+}
+
+// borderOf is whether a line draws a border, and whether that is wider than nothing, each as a number.
+func borderOf(ts []token) (drawn, wide float64) {
+	wide = 1
+	for _, part := range inBlanks(ts) {
+		if isAmong(wordIn(part), " dashed dotted double groove inset outset ridge solid ") {
+			drawn = 1
+		} else if l, is := lengthOf(part, false); is && l == (length{}) {
+			wide = 0
+		}
+	}
+	return drawn, wide
+}
+
+// flexOf is whether a box grows in a row of them, and how large it is there before.
+func flexOf(ts []token) (grow, basis value, ok bool) {
+	switch wordIn(ts) {
+	case "none", "initial":
+		return value{}, value{word: "auto"}, true
+	case "auto":
+		return value{n: 1}, value{word: "auto"}, true
+	}
+	grow.n, basis.share = 1, true // 0%
+	numbers, sizes := 0, 0
+	for _, part := range inBlanks(ts) {
+		if n, is := numberOf(part); is && numbers < 2 {
+			if numbers++; numbers == 1 {
+				grow.n = n
+			}
+			ok = true
+			continue
+		}
+		l, is := lengthOf(part, false)
+		basis = value{x: l, share: l.share != 0 || part[0].text == "%"}
+		if word := wordIn(part); isAmong(word, " auto content min-content max-content fit-content ") {
+			basis, is = value{word: word}, true
+		}
+		if sizes++; !is || sizes > 1 || isBelow(part) {
+			return grow, basis, false
+		}
+		ok = true
+	}
+	return grow, basis, ok && grow.n >= 0
+}
+
+// trackOf is how large the first row or column of a grid is, or a word where that goes by what stands in it.
+func trackOf(ts []token) (v value, ok bool) {
+	for _, part := range inBlanks(ts) {
+		t := part[0]
+		switch {
+		case t.kind == '[': // names of a line
+			continue
+		case t.kind == tokenFunction && t.text == "repeat":
+			if _, tracks, ok := cutAt(part[1:len(part)-1], ','); ok {
+				return trackOf(trimmed(tracks))
+			}
+			return v, false
+		case t.kind == tokenFunction && t.text == "minmax":
+			if _, most, ok := cutAt(part[1:len(part)-1], ','); ok {
+				return trackOf(trimmed(most))
+			}
+			return v, false
+		case t.kind == tokenNumber && lowered(t.text) == "fr":
+			if t.n > 0 {
+				return value{word: "auto"}, true
+			}
+			return value{}, t.n == 0
+		}
+		if l, is := lengthOf(part, false); is {
+			return value{x: l, share: l.share != 0 || t.text == "%"}, !isBelow(part)
+		}
+		word := wordIn(part)
+		return value{word: cmp.Or(word, "auto")}, word != "" || t.kind == tokenFunction
+	}
+	return v, false
+}
+
+// adjustOf is how much larger or smaller the letters of a font are made, for those whose small ones have half the height of
+// the font, as most have.
+func adjustOf(ts []token) (v value, ok bool) {
+	parts := inBlanks(ts)
+	last := parts[len(parts)-1]
+	if n, ok := numberOf(last); ok {
+		return value{word: "number", n: n * 2}, n >= 0 && len(parts) <= 2
+	}
+	return value{word: "none"}, isAmong(wordIn(last), " none from-font ")
+}
+
 // contentOf is the text that a style writes. What it writes from elsewhere, such as from an
 // attribute, is not known.
 func contentOf(ts []token) (v value, ok bool) {
+	if word := wordIn(ts); word == "none" || word == "normal" {
+		return value{word: "none"}, true
+	}
 	v.word = "text"
 	var text strings.Builder
 	ts, _, _ = cutAt(ts, '/') // behind which stands what is read aloud
@@ -665,8 +1017,14 @@ func contentOf(ts []token) (v value, ok bool) {
 		case t.kind == tokenString:
 			text.WriteString(t.text)
 		case t.kind == tokenAddress || t.kind == tokenFunction || t.kind == tokenName:
+			v.n = 1 // something stands there
 		default:
 			return v, false
+		}
+	}
+	if parts := inBlanks(ts); len(parts) == 1 {
+		if _, is := pictureOf(parts[0]); is {
+			v.word = "picture"
 		}
 	}
 	v.text = text.String()
@@ -1027,10 +1385,13 @@ func (v *value) then(name string, args [][]token) bool {
 			v.n *= left
 		}
 		return true
-	case "rotate", "rotatez", "skewx", "skewy":
+	case "rotate", "rotatez":
 		return of(len(angles), 1, 1)
-	case "skew":
-		return of(len(angles), 1, 2)
+	case "skew", "skewx", "skewy":
+		for _, angle := range angles { // one side lies on the other where it goes all the way down
+			v.n *= oneIf(math.Abs(math.Cos(angle*math.Pi/180)) >= 0.001)
+		}
+		return of(len(angles), 1, 1) || name == "skew" && of(len(angles), 2, 2)
 	case "perspective":
 		return of(len(lengths), 1, 1) || all == 1 && wordIn(args[0]) == "none"
 	}

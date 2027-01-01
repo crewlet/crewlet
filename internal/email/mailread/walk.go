@@ -13,7 +13,8 @@ type walk struct {
 	page  *page
 	path  []step  // the elements around, the outermost first, with the one that is read
 	lists []int   // for each list around, the number of its next item, 0 where it has none
-	along float64 // how far an indent and the margins on the line move what comes next on it
+	along float64 // how far an indent and the margins on the line move what comes next on it,
+	flow  flow    // and where that line stands on the page
 	ink   color   // the color that the page gives to its text, and
 	links color   // the one that it gives to its links
 }
@@ -21,7 +22,8 @@ type walk struct {
 // step is an element of the path, with what is set for it.
 type step struct {
 	*element
-	sets sets
+	sets  sets
+	items int // how many elements in it were read so far
 }
 
 // showPage writes on s what a person sees of a page.
@@ -107,7 +109,11 @@ func (w *walk) child(n *html.Node, l *look) {
 
 // text writes a text that has a look.
 func (w *walk) text(text string, l *look) {
-	if way := l.hidesText(w.along); way != "" {
+	way := l.hidesText(w.along, w.flow.next())
+	if l.way == "" && (l.kept || strings.TrimSpace(text) != "") {
+		w.flow.fill(l.takes(len(text), strings.Count(text, "\n")))
+	}
+	if way != "" {
 		w.conceal(way, text)
 		return
 	}
@@ -145,31 +151,25 @@ func (s *sheet) conceal(way SignKind, text string) {
 // element writes what stands in n, which stands in an element with the look up.
 func (w *walk) element(n *html.Node, up *look) {
 	e := w.page.startOf(n)
+	if last := len(w.path) - 1; last >= 0 {
+		w.path[last].items++
+	}
 	w.path = append(w.path, step{element: &e.element})
 	defer func() { w.path = w.path[:len(w.path)-1] }()
 	l, b := w.look(e, w.styled(e), up)
-	if n.Namespace == "" && isDropped(e.tag) && l.hides(0) != "" {
+	down := w.flow.next()
+	if n.Namespace == "" && isDropped(e.tag) && l.hides(0, down) != "" {
 		return
 	}
-	own := l.hides(w.along) == "" && !b.narrow && !b.low // whether the element itself is seen, whatever is in it
+	own := l.hides(w.along, down) == "" && !b.narrow && !b.low // whether the element itself is seen, whatever is in it
 	if l.way == "" && isEmpty(e) {
 		l.way = SignNotShown
+		w.flow.fill(max(b.high, anyHigh))
 	}
 	if l.way != "" { // nothing in it takes room, whatever it says of itself
 		b = box{display: "inline", narrow: b.narrow, low: b.low}
 	}
-	block, along := isBlock(b.display), w.along
-	switch {
-	case block:
-		w.newline()
-		w.gap = w.gap || b.above
-		l.x, w.along = l.x+b.margin, l.indent
-	case b.inLine():
-		w.along = further(w.along, b.margin)
-	default: // a box in a line, which has lines of its own
-		along = further(along, b.margin)
-		l.x, w.along = l.x+along, l.indent
-	}
+	around := w.enter(&l, &b)
 	seen, line := w.seen, len(w.lines)
 	if own && isFrame(e) {
 		w.mark("a page in a frame, which was not read")
@@ -179,9 +179,13 @@ func (w *walk) element(n *html.Node, up *look) {
 		if l.way == "" {
 			w.lineEnd()
 			w.along = 0
+			w.flow.fill(l.takes(0, 1))
 		}
 	case "hr":
-		w.gap = w.gap || l.way == ""
+		if l.way == "" {
+			w.gap = true
+			w.flow.fill(halfLine)
+		}
 	case "img", "area":
 		w.picture(e, &l, &b)
 	case "input":
@@ -223,19 +227,70 @@ func (w *walk) element(n *html.Node, up *look) {
 	if _, ok := e.get("formaction"); ok && w.seen > seen { // a button that leads elsewhere than its form
 		w.leads(w.linkOf(e, "formaction"), "", line)
 	}
-	if block {
-		w.newline()
-		w.gap = w.gap || b.below
-	}
+	w.leave(&b, around)
 	if e.tag == "form" && w.seen > seen {
 		w.leads(w.linkOf(e, "action"), "", line)
 		w.newline()
 	}
+}
+
+// spot is where the next word of a page stands.
+type spot struct {
+	along float64
+	flow  flow
+}
+
+// enter has a box begin that looks like l, and returns the spot for what stands beside it.
+func (w *walk) enter(l *look, b *box) spot {
+	around := spot{w.along, w.flow}
 	switch {
+	case b.inLine():
+		w.along = further(w.along, b.margin)
+		return around
+	case isBlock(b.display):
+		w.newline()
+		w.gap = w.gap || b.above
+		l.x, w.along = l.x+b.margin, l.indent
+	default: // a box in a line, which has lines of its own
+		around.along = further(around.along, b.margin)
+		l.x, w.along = l.x+around.along, l.indent
+	}
+	if b.free {
+		w.flow = flow{at: w.flow.next()}
+		if b.placed {
+			w.flow.at = l.base
+		}
+	}
+	w.flow.begin(b)
+	if b.holds {
+		l.base = w.flow.next()
+	}
+	return around
+}
+
+// leave has the last box end, beside which the next word stands at around.
+func (w *walk) leave(b *box, around spot) {
+	if b.inLine() {
+		w.along = further(w.along, b.behind)
+		return
+	}
+	block := isBlock(b.display)
+	if block {
+		w.newline()
+		w.gap = w.gap || b.below
+	}
+	w.flow.end(b)
+	if b.free {
+		low := w.flow.at
+		if w.flow = around.flow; b.floats {
+			w.flow.at = max(w.flow.at, low)
+		}
+	}
+	switch w.along = around.along; {
 	case block && !b.free: // a new line begins
 		w.along = 0
-	case !b.inLine():
-		w.along = along
+	case !block:
+		w.along = further(w.along, b.behind)
 	}
 }
 
@@ -265,7 +320,7 @@ func (w *walk) written(all *rules, e *start, up *look) {
 		return
 	}
 	var s sets
-	if w.match(e, all, &s); !s[cssContent].says() || s[cssContent].text == "" {
+	if w.match(e, all, &s); !s[cssContent].says() || s[cssContent].is("none") {
 		return
 	}
 	// Here alone a few bytes of a page can write many, so each time counts.
@@ -274,11 +329,15 @@ func (w *walk) written(all *rules, e *start, up *look) {
 		return
 	}
 	l, b := w.look(&start{}, &s, up)
-	if isBlock(b.display) {
-		w.newline()
-		defer w.newline()
+	if s[cssContent].text == "" && (b.free || l.way != "") {
+		return
 	}
-	w.text(s[cssContent].text, &l)
+	around := w.enter(&l, &b) // one without a word moves what stands around it as well
+	if s[cssContent].text != "" || s[cssContent].n == 1 {
+		w.text(s[cssContent].text, &l)
+		w.flow.fill(0)
+	}
+	w.leave(&b, around)
 }
 
 // folded writes what stands in an element that shows only its heading until it is opened.
@@ -361,7 +420,10 @@ func (w *walk) picture(e *start, l *look, b *box) {
 	if !ok {
 		alt, _ = e.get("title")
 	}
-	way := l.hides(w.along)
+	way := l.hides(w.along, w.flow.next())
+	if l.way == "" && b.high == 0 {
+		w.flow.fill(anyHigh)
+	}
 	if way == "" && (b.narrow || b.low) {
 		way = SignNoRoom
 	}
@@ -442,15 +504,20 @@ func (w *walk) row(n *html.Node, l *look) {
 		return
 	}
 	from, gap := len(w.lines), w.gap
+	around, low := w.flow, 0.0 // the cells all begin there, and the lowest says how high the row is
 	var ends []int
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type != html.ElementNode {
 			continue
 		}
+		w.flow = flow{at: around.next()}
 		w.element(c, l)
 		w.newline()
+		low = max(low, w.flow.next()-around.next())
 		ends = append(ends, len(w.lines))
 	}
+	w.flow = around
+	w.flow.fill(low)
 	w.join(from, ends, gap)
 }
 
