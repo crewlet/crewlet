@@ -780,8 +780,7 @@ stream:
                                     #   even with no peers, so it must persist
                                     #   (`store_dir`, as above: the leaves that
                                     #   join it keep nothing, so it keeps
-                                    #   everything they do) and needs
-                                    #   `coordination.type: embedded-kv`
+                                    #   everything they do)
   #   host: 10.0.0.11               #   the interface the listener binds. It
                                     #   admits only a leaf whose link presents
                                     #   a key derived from `secrets.keys` (no
@@ -1420,18 +1419,16 @@ store:
                                     #   is refused before git runs; a proxy
                                     #   HTTPS_PROXY names is dialed either way
 
-coordination:
-  type: local                       # one node holding its own seat leases;
-                                    #   a fleet needs `embedded-kv`. There is no
-                                    #   address to give it: the coordination KV
-                                    #   lives on the stream's OWN broker. On the
-                                    #   embedded one it holds a second
-                                    #   connection, and holds ride a lease
-                                    #   connection of their own; each is
-                                    #   watched: any closing for good stops the
-                                    #   node, so it never holds live leases
-                                    #   while the one carrying its inbox is gone
-  # lease_ttl_seconds: 45           # 0 takes the seat layer's own measured
+# coordination:                     # the KV with the leases and what the nodes
+                                    #   share. It has no address: it lives on
+                                    #   the stream's OWN broker. On the embedded
+                                    #   one it holds a second connection, and
+                                    #   holds ride a lease connection of their
+                                    #   own; each is watched: any closing for
+                                    #   good stops the node, so it never holds
+                                    #   live leases while the one carrying its
+                                    #   inbox is gone
+#   lease_ttl_seconds: 45           # 0 takes the seat layer's own measured
                                     #   default of 45s — three heartbeat
                                     #   intervals, so two consecutive missed
                                     #   renewals still leave a full interval to
@@ -1446,6 +1443,8 @@ coordination:
                                     #   sizes its lease from its own tick and
                                     #   a tracker move or merge from its own
                                     #   work.
+                                    #   A node whose broker is its own takes a
+                                    #   new value at its next start. ON A FLEET
                                     #   IT IS THE BUCKET'S TTL, set by whichever
                                     #   node created the lease bucket first and
                                     #   ADOPTED by every node after it — a peer
@@ -2561,7 +2560,7 @@ String values support `${ENV_VAR}` syntax, keeping secrets out of config files. 
 
 - **Tier B (the company)** keeps every reference verbatim (in the store, a backup, `GET /config`) and resolves it where the provider, transport or integration using it is constructed: from the [secret store](../concepts/secret-store.md) first (an encrypted table the provisioning CLIs can write into directly; inert until you store something), then the environment. It validates what is **written**, not what a reference resolves to, so a field with a closed set or pattern (an enum, a seat handle, a unit id) takes a reference only where its own entry says so.
 - **Tier A (`crewlet.yaml`)** resolves from the **environment only** (it holds the keys to the secret store, so it can never read from it), at startup, **before** the file is decoded. The result depends on the field:
-  - **Text field**: the reference is substituted whole or embedded (`edge-${ZONE}`) and the result is that text exactly, so it works in any text field, one with a pattern or closed set included (`node.id: "${HOSTNAME}"`, `logging.level: "${LOG_LEVEL}"`), which is then judged on the resolved value. A reference nothing answers leaves the text empty, which reads as unset: the default where there is one (`stream.type` and `coordination.type` fall back to `embedded` and `local`), a refusal where a value is required. The exception is `logging.file.path`, where empty means "write no file", so an unanswered path variable stops the boot instead of silently running with no durable log.
+  - **Text field**: the reference is substituted whole or embedded (`edge-${ZONE}`) and the result is that text exactly, so it works in any text field, one with a pattern or closed set included (`node.id: "${HOSTNAME}"`, `logging.level: "${LOG_LEVEL}"`), which is then judged on the resolved value. A reference nothing answers leaves the text empty, which reads as unset: the default where there is one (`stream.type` falls back to `embedded`), a refusal where a value is required. The exception is `logging.file.path`, where empty means "write no file", so an unanswered path variable stops the boot instead of silently running with no durable log.
   - **Number or boolean field** (a port, replica count, anything `*_seconds`, `*_bytes` or `*_hours`, a count, a switch): the reference must be the **whole** value, read exactly as the same characters written there, trimmed of surrounding space as every Tier A string is. `api.port: "${API_PORT}"` with `API_PORT=8080` is `api.port: 8080` (also when `API_PORT` is read from a file ending in a newline), and `stream.debug: "${DEBUG}"` with `DEBUG=true` is `stream.debug: true` (a switch also takes `yes`, `no`, `on` and `off`). Two shapes are refused by name: a reference with other text around it (`"80${N}"`), and one resolving to nothing, since a number silently falling back to its default would run with a value nobody chose. `crewlet schema bootstrap` encodes exactly that.
 
 **A number is the number it spells, in both tiers, however it arrives.** A fraction in a field that counts whole units (a port, a replica count, a round cap) is refused naming the field rather than truncated (`api.port: 8080.9`), and so is a number that is not finite: YAML's `.nan` and `.inf`, written out or resolved from a Tier A reference.

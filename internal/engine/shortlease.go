@@ -5,8 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
@@ -38,7 +36,7 @@ type shortLease struct {
 
 // holdShortLease takes l for this node ([takeShortLease]).
 func (e *Engine) holdShortLease(ctx context.Context, l shortLease) (release func(), err error) {
-	return takeShortLease(ctx, e.backends.Coord, e.selfNode()+"/"+uuid.NewString(), l)
+	return takeShortLease(ctx, e.backends.Coord, coord.HoldOf(e.incarnation), l)
 }
 
 // takeShortLease takes l for owner, waiting for whoever holds it, and answers its release. The

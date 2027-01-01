@@ -121,8 +121,8 @@ func (r dutyRenewal) through(asked time.Time) time.Time {
 // held when asked at confirmed. Renewals are phased from confirmed (the first
 // one interval after it, at once when the claim took that long), never from
 // when the work began, so each falls where the window the last confirmation
-// bought counts on it. A nil claim is the single node with no fleet, which
-// always holds its duties: the work runs undisturbed and Stop answers held.
+// bought counts on it. With a nil claim the duty is always held: the work runs
+// undisturbed and Stop answers held.
 //
 // The work's context ends with ctx, at Stop, or when a renewal ends it with
 // cause [errDutyLost], [errDutyDeclined], or an error wrapping

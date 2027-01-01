@@ -84,7 +84,6 @@ func TestANodesBackendsCarryItsLinksMeter(t *testing.T) {
 	external.Stream.Type = config.StreamNATS
 	external.Stream.URL = srv.URL()
 	external.Stream.Token = externaltest.Token
-	external.Coordination.Type = config.CoordinationEmbeddedKV
 	of = &bootstrapOf{b: &external}
 	onExternal := open(of)
 	if onExternal == nil {
