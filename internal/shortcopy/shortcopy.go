@@ -586,11 +586,21 @@ func judge(own, other streamCopy) verdict {
 	return v
 }
 
+// agedBeside is how many messages that other holds c may have dropped for its age limit, at most: those before its own first one, once
+// other's first is that old. EACH SERVER DROPS THEM BY ITS OWN CLOCK, and no log says so, a mailbox's neither.
+func (c streamCopy) agedBeside(other streamCopy) uint64 {
+	if !c.agedOut(other.firstAt) || c.first <= other.first {
+		return 0
+	}
+	return c.first - other.first
+}
+
 // expired is whether c may lack so many of other's messages for its age limit alone, and whether it does. THEY MAY BE GONE FROM ITS START where
 // by its own server's clock other's first message has expired. They are where its own first one is no younger than that clock and the time
 // between the two reports account for.
 func (c streamCopy) expired(other streamCopy, missing uint64) (may, did bool) {
-	may = c.agedOut(other.firstAt) && c.first > other.first && missing <= c.first-other.first
+	aged := c.agedBeside(other)
+	may = aged > 0 && missing <= aged
 	return may, may && c.msgs > 0 && c.firstAt.Sub(other.firstAt) <= max(c.at.Sub(other.at), 0)+expiryMargin
 }
 

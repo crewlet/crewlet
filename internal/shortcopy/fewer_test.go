@@ -226,6 +226,7 @@ func TestWhatACopyLacksByTheLog(t *testing.T) {
 		return with(mail(member, msgs), func(c *streamCopy) { c.first, c.last, c.least, c.most = first, last, least, most })
 	}
 	before, after := at("a", 100, 1, 1000, 50, 50), at("a", 103, 3, 1005, 58, 58)
+	hourOld := with(before, func(c *streamCopy) { c.firstAt = noon.Add(-time.Hour) })
 	for name, tc := range map[string]struct {
 		c, before, after streamCopy
 		want             span
@@ -234,6 +235,8 @@ func TestWhatACopyLacksByTheLog(t *testing.T) {
 		"two gone, and as many dropped after":    {at("c", 101, 3, 1003, 55, 55), before, after, span{0, 2, 55, 1, true, false}},
 		"five gone, and two dropped after":       {at("c", 98, 3, 1003, 55, 55), before, after, span{3, 5, 55, 1, true, false}},
 		"five gone behind one entry":             {at("c", 95, 1, 1000, 50, 50), before, after, span{5, 5, 50, 1, true, false}},
+		"two of five may be too old":             {anHour(at("c", 98, 3, 1003, 55, 55)), hourOld, after, span{1, 5, 55, 1, true, false}},
+		"two of five behind one entry may be":    {anHour(at("c", 95, 3, 1000, 50, 50)), hourOld, after, span{3, 5, 50, 1, true, false}},
 		"the second count is behind":             {at("c", 98, 3, 1003, 55, 59), before, after, span{0, 5, 59, 1, true, false}},
 		"the second count is of more":            {at("c", 98, 3, 1003, 55, 55), before, with(after, func(c *streamCopy) { c.msgs = 106 }), span{0, 5, 55, 1, true, false}},
 		"the second count is of another group":   {at("c", 98, 3, 1003, 55, 55), before, with(after, func(c *streamCopy) { c.group = "S-2" }), span{0, 5, 55, 1, true, false}},
@@ -388,9 +391,9 @@ func TestAMailboxesLeadGoesByTheLog(t *testing.T) {
 	}
 }
 
-// WHERE BOTH COPIES STOOD BEHIND ONE ENTRY WHATEVER THIS MEMBER'S HAS FEWER IS LOST, though as many were read since the question: once a
-// second asking shows it too its consumers go, and the lead with them. To a copy in doubt neither goes, for that one may hold letters
-// that nobody waits for.
+// WHERE BOTH COPIES STOOD BEHIND ONE ENTRY WHATEVER THIS MEMBER'S HAS FEWER IS TAKEN FOR LOST, though as many were read since the
+// question: once a second asking shows it too its consumers go, and the lead with them. To a copy in doubt neither goes by that, for that
+// one may hold letters that nobody waits for.
 //
 // Mutation: leave the later count out; give the consumers up at the first asking, or beside a copy in doubt; or keep them.
 func TestACountBehindOneEntryShowsALossToo(t *testing.T) {
@@ -570,8 +573,8 @@ func TestARestartFreesTheReadersThatADoubtKept(t *testing.T) {
 	}
 }
 
-// WHAT THE OTHER HOLDS BEYOND ALL THAT THIS MEMBER'S COPY HAD AND ALL THAT CAME SINCE IS LOST HERE. What was dropped here meanwhile may be
-// lost too. Where the logs can't be held against each other nothing is said, and without a later count only the least.
+// WHAT THE OTHER HOLDS BEYOND ALL THAT THIS MEMBER'S COPY HAD AND ALL THAT CAME SINCE IS TAKEN FOR LOST HERE. What was dropped here
+// meanwhile may be lost too. Where the logs can't be held against each other nothing is said, and without a later count only the least.
 //
 // Mutation: leave out any of the conditions, or what was written or dropped meanwhile.
 func TestWhatTheOwnCopyLacksByTheLog(t *testing.T) {
@@ -581,6 +584,12 @@ func TestWhatTheOwnCopyLacksByTheLog(t *testing.T) {
 	}
 	before, other, after := at("a", 100, 1, 1000, 50, 50), at("b", 105, 1, 1003, 53, 54), at("a", 101, 3, 1005, 58, 58)
 	in := func(c streamCopy, change func(c *streamCopy)) streamCopy { return with(c, change) }
+	old := func(c streamCopy, age time.Duration) streamCopy {
+		return with(c, func(c *streamCopy) { c.firstAt = noon.Add(-age) })
+	}
+	from := func(c streamCopy, first uint64) streamCopy {
+		return anHour(with(c, func(c *streamCopy) { c.first = first }))
+	}
 	least := span{2, 105, 54, 1, true, false}
 	for name, tc := range map[string]struct {
 		before, other, after streamCopy
@@ -594,6 +603,10 @@ func TestWhatTheOwnCopyLacksByTheLog(t *testing.T) {
 		"the later count goes less far":         {before, other, in(after, func(c *streamCopy) { c.last = 1002 }), least},
 		"the later count is of another group":   {before, other, in(after, func(c *streamCopy) { c.group = "S-2" }), least},
 		"the later count's log is another":      {before, other, in(after, func(c *streamCopy) { c.ends = 2 }), least},
+		"two that may be too old":               {from(before, 3), old(other, time.Hour), after, span{0, 6, 54, 1, true, false}},
+		"one of them may be":                    {from(before, 2), old(other, time.Hour), after, span{1, 6, 54, 1, true, false}},
+		"neither is old enough":                 {from(before, 3), old(other, time.Hour-expiryMargin-time.Second), after, span{2, 6, 54, 1, true, false}},
+		"two behind one entry may be":           {before, old(at("b", 103, 1, 1005, 58, 58), time.Hour), anHour(after), span{0, 2, 58, 1, true, false}},
 		"behind one entry":                      {before, at("b", 103, 1, 1005, 58, 58), after, span{2, 2, 58, 1, true, false}},
 		"the other may be behind":               {before, at("b", 103, 1, 1005, 57, 58), after, span{0, 2, 58, 1, true, false}},
 		"the later count goes further":          {before, at("b", 103, 1, 1004, 58, 58), after, span{0, 3, 58, 1, true, false}},
@@ -609,6 +622,78 @@ func TestWhatTheOwnCopyLacksByTheLog(t *testing.T) {
 	} {
 		if got := tc.before.trails(tc.other, tc.after); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+// anHour is c, counted at noon, in a mailbox that drops its letters after an hour, read or not.
+func anHour(c streamCopy) streamCopy {
+	return with(c, func(c *streamCopy) { c.at, c.keepsFor = noon, time.Hour })
+}
+
+// unread is such a mailbox that nobody reads, with a letter every so often from noon on.
+type unread time.Duration
+
+// at is member's copy of it so long after noon, which drops what is too old so much late and lacks the letters lost.
+func (u unread) at(member string, at, late time.Duration, lost ...uint64) streamCopy {
+	c, every := anHour(mail(member, 0)), time.Duration(u)
+	c.at, c.last, c.first = noon.Add(at), uint64(at/every), 0
+	c.least, c.most = c.last+1000, c.last+1000
+	for n := uint64(1); n <= c.last; n++ {
+		stored := time.Duration(n) * every
+		if at-stored >= c.keepsFor+late || slices.Contains(lost, n) {
+			continue
+		}
+		if c.msgs++; c.first == 0 {
+			c.first, c.firstAt = n, noon.Add(stored)
+		}
+	}
+	return c
+}
+
+// EACH SERVER DROPS WHAT IS TOO OLD BY ITS OWN CLOCK, AND THE LOG DOESN'T SAY SO: of two whole copies one has fewer letters for a moment,
+// again and again while they grow too old one after the other. That is no loss, here or at another member. What is missing beyond those
+// is one, and so is the first letter while it is younger.
+//
+// Mutation: leave the age out of any of the three; or say nothing at all once the first letter is too old.
+func TestALetterThatGrewTooOldIsNotLost(t *testing.T) {
+	t.Parallel()
+	const late = 240 * time.Millisecond
+	for name, tc := range map[string]struct {
+		mailbox unread
+		from    time.Duration
+		lost    uint64
+		short   bool
+	}{
+		"one every second":                {mailbox: unread(time.Second), from: 2 * time.Hour},
+		"ten a second":                    {mailbox: unread(100 * time.Millisecond), from: 65 * time.Minute},
+		"and one in the middle is lost":   {mailbox: unread(time.Second), from: 2 * time.Hour, lost: 5400, short: true},
+		"the first is lost, and is young": {mailbox: unread(time.Second), from: time.Hour - time.Minute, lost: 1, short: true},
+		"the first is lost, and is old":   {mailbox: unread(time.Minute), from: time.Hour + 57*time.Second, lost: 1},
+	} {
+		r, p, found, lead, there := recordOf("a"), pair{"S", idOf("b")}, 0, 0, 0
+		var lost []uint64
+		if tc.lost > 0 {
+			lost = append(lost, tc.lost)
+		}
+		for n := range 40 {
+			at := tc.from + time.Duration(n)*closeEvery
+			here := func(after time.Duration) streamCopy {
+				return with(tc.mailbox.at("a", at+after, 0, lost...), func(c *streamCopy) { c.leads = true })
+			}
+			other := tc.mailbox.at("b", at+5*time.Millisecond, late)
+			hand, lacks := r.lacksCloser(p, here(10*time.Millisecond), here(0), other, noon.Add(at))
+			if lacks {
+				found++
+			}
+			lead += len(hand)
+			if here(10*time.Millisecond).lacks(other, tc.mailbox.at("b", at+15*time.Millisecond, late)).least > 0 {
+				there++
+			}
+		}
+		if (found > 0) != tc.short || (lead > 0) != tc.short || (there > 0) != tc.short {
+			t.Errorf("%s: of 40 askings %d give the readers up, %d the lead, and %d find the other member's copy short; want any: %t",
+				name, found, lead, there, tc.short)
 		}
 	}
 }

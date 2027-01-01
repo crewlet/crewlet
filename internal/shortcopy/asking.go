@@ -244,7 +244,8 @@ func (q asking) fills(id string, copies map[string]streamCopy) {
 // copy as it was before the question: what was read since looks the same, and moved the leads of whole copies' consumers by the thousand.
 //
 // A MAILBOX'S BY ITS LOG, since one member drops a letter a moment before the other. Where other had applied all that was in before
-// (least and most), every write and every drop in it was made there too, and other may hold what came since and no more.
+// (least and most), every write and every drop in it was made there too, and other may hold what came since and no more, but for letters
+// read long ago, just after a crash.
 // WHAT ELSE A LOOK SEES DECIDES NOTHING: letters dropped in between hide a lack as large, so a closer look follows ([record.wonders]).
 func (v verdict) asAsked(mine, before, other streamCopy) verdict {
 	if v.missing == 0 {
@@ -255,10 +256,10 @@ func (v verdict) asAsked(mine, before, other streamCopy) verdict {
 		return v.sinceAsked(mine, before, other, nothing)
 	}
 	if before.group != other.group || before.most == 0 || other.least < before.most || other.last < before.last ||
-		other.msgs <= before.msgs+other.last-before.last {
+		other.msgs <= before.msgs+other.last-before.last+before.agedBeside(other) {
 		return nothing
 	}
-	v.missing = other.msgs - before.msgs - (other.last - before.last)
+	v.missing = other.msgs - before.msgs - (other.last - before.last) - before.agedBeside(other)
 	return v
 }
 
