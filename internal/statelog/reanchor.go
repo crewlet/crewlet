@@ -791,10 +791,10 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 	}
 	said := strings.TrimSuffix(told.Say, ".")
 	for _, group := range in.byGate(nodes) {
-		is, it, its, all := "is evicted, but that eviction doesn't cover all it has read", "it", "its", "it"
+		is, it, its, all := "is evicted, but nothing shows that this covers all it has read", "it", "its", "it"
 		up := "stop it and evict it again here"
 		if len(group) > 1 {
-			is, it, its, all = "are evicted, but that doesn't cover all they have read", "one of them", "their", words.And(group)
+			is, it, its, all = "are evicted, but nothing shows that this covers all they have read", "one of them", "their", words.And(group)
 			up = "stop each of them and evict it again here"
 		}
 		here, where := " here", ""
@@ -816,7 +816,10 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 			}
 			way = strings.Join(ways, ". ")
 		}
-		said += fmt.Sprintf(". %s %s: an eviction gives up nothing of what came after it. %s. To give them up, %s", words.And(group), is, way, up)
+		if more := fmt.Sprintf(". %s %s: an eviction gives up nothing of what came after it. %s. To give them up, %s", words.And(group), is,
+			way, up); !strings.Contains(said, more) { // said already where both flags are asked for ([ReanchorInputs.alsoVoids])
+			said += more
+		}
 	}
 	return &Telling{Say: said, Err: told.Err}
 }

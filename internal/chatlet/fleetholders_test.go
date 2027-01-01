@@ -772,7 +772,7 @@ func TestOneEvictedBeforeTheLossIsNamed(t *testing.T) {
 			if tc.runs {
 				w.onlyRuns("a", "b")
 			}
-			b.says(b.asksUnflagged(), `"a" is evicted, but that eviction doesn't cover all it has read`, "retention readmit a -confirm a", "stop it and evict it again")
+			b.says(b.asksUnflagged(), `"a" is evicted, but nothing shows that this covers all it has read`, "retention readmit a -confirm a", "stop it and evict it again")
 			return w, a, b
 		}
 		t.Run(name+", and is given up", func(t *testing.T) {
@@ -858,7 +858,7 @@ func TestAnEvictedNodeIsNamedOnceTheLogIsDeleted(t *testing.T) {
 			}
 		})
 	}
-	const readOn = `"b" is evicted, but that eviction doesn't cover all it has read`
+	const readOn = `"b" is evicted, but nothing shows that this covers all it has read`
 	t.Run("it read on, and is given up", func(t *testing.T) {
 		t.Parallel()
 		w, a, _ := history(t, "on")
@@ -937,7 +937,7 @@ func TestNobodyIsSentToAnEvictedNode(t *testing.T) {
 				w.onlyRuns("a", "b")
 			}
 			said := a.asksUnflagged()
-			a.says(said, `"b" is evicted, but that eviction doesn't cover all it has read`, "readmit it here FIRST (`crewlet retention readmit b -confirm b`)")
+			a.says(said, `"b" is evicted, but nothing shows that this covers all it has read`, "readmit it here FIRST (`crewlet retention readmit b -confirm b`)")
 			if strings.Contains(said, evictsItself) {
 				w.fails("a is told %q, which leaves both evicted", said)
 			}
@@ -1008,7 +1008,7 @@ func TestAnEvictedNodeInALaterGenerationIsReadmittedFirst(t *testing.T) {
 	if at := b.stands(); at.gen != 1 || b.up() || a.up() {
 		w.fails("the premise: b stands at %+v, want it in generation 1, and neither to follow the log", at)
 	}
-	a.says(a.asksUnflagged(), `run the verb on "b"`, `"b" is evicted, but that eviction doesn't cover all it has read`, "retention readmit b -confirm b")
+	a.says(a.asksUnflagged(), `run the verb on "b"`, `"b" is evicted, but nothing shows that this covers all it has read`, "retention readmit b -confirm b")
 }
 
 // EACH WAY PAST AN EVICTED NODE LEADS ON FROM WHERE IT IS SAID, done as the answer says it and no further: its rows go on and a has
@@ -1091,7 +1091,7 @@ func TestEachWayPastAnEvictedNodeLeadsOn(t *testing.T) {
 			said = a.asksUnflagged()
 			a.says(said, ": an eviction gives up nothing of what came after it")
 			if tc.two {
-				a.says(said, "\"b\" and \"e\" are evicted, but that doesn't cover all they have read", " FIRST (`crewlet retention readmit <node> -confirm <node>`)")
+				a.says(said, "\"b\" and \"e\" are evicted, but nothing shows that this covers all they have read", " FIRST (`crewlet retention readmit <node> -confirm <node>`)")
 			}
 			if strings.Contains(said, " here FIRST (`crewlet retention readmit") == tc.past {
 				w.fails("a is told %q, want it to say whether a itself readmits: %v", said, !tc.past)
@@ -1485,7 +1485,7 @@ func TestWhatAnEvictedNodeReadAGenerationBackIsNamed(t *testing.T) {
 		w.onlyRuns("a")
 		return w, a, b
 	}
-	const readOn = `"b" is evicted, but that eviction doesn't cover all it has read`
+	const readOn = `"b" is evicted, but nothing shows that this covers all it has read`
 	t.Run("a holds it", func(t *testing.T) {
 		t.Parallel()
 		w, a, _ := history(t, false)
@@ -1628,7 +1628,7 @@ func TestAnEvictionGivesUpNothingThatCameAfterIt(t *testing.T) {
 			if tc.runs {
 				w.onlyRuns("a", "b")
 			}
-			a.says(a.asksUnflagged(), `"b" is evicted, but that eviction doesn't cover all it has read`, "retention readmit b -confirm b",
+			a.says(a.asksUnflagged(), `"b" is evicted, but nothing shows that this covers all it has read`, "retention readmit b -confirm b",
 				"start a data node under another id with an empty database for it", "stop it and re-run with the force flag")
 			return w, a, b
 		}
@@ -1696,7 +1696,7 @@ func TestAnEvictedNodeThatPartedIsNamed(t *testing.T) {
 	a.build()
 	a.sync()
 	w.onlyRuns("a")
-	a.says(a.asksUnflagged(), `"b" is evicted, but that eviction doesn't cover all it has read`)
+	a.says(a.asksUnflagged(), `"b" is evicted, but nothing shows that this covers all it has read`)
 	if said, plan, done := a.goesOnAnyhow(); !done || !slices.ContainsFunc(plan.GivenUp, func(g statelog.GivenUp) bool { return g.Node == "b" }) {
 		w.fails("a goes on: %v, and gives up %v, want b's among them: %s", done, plan.GivenUp, said)
 	}

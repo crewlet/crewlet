@@ -183,7 +183,7 @@ func TestAnEvictionOlderThanTheLossIsNoConsent(t *testing.T) {
 			continue
 		}
 		asked := func(a *fleetNode, lost statelog.HeldRecord) {
-			a.says(a.asksUnflagged(), voidSaid, lost.String(), `"b" is evicted, but that eviction doesn't cover all it has read`,
+			a.says(a.asksUnflagged(), voidSaid, lost.String(), `"b" is evicted, but nothing shows that this covers all it has read`,
 				"retention readmit b -confirm b", "stop it and evict it again")
 		}
 		t.Run(name+", and is given up", func(t *testing.T) {

@@ -162,7 +162,8 @@ func TestANodeSentToALaterGenerationNamesItsOwnTail(t *testing.T) {
 // OF TWO EVICTED NODES EACH IS NAMED WITH ITS OWN WAY: behind a trim's floor these rows readmit only the one of which the log still
 // holds a word. The same goes for two that read on after their evictions.
 //
-// Mutations: let one decide for all; send all to another node; name a new data node though the log lost its beginning.
+// Mutations: let one decide for all; send all to another node; name a new data node though the log lost its beginning; say it again
+// where it's said already.
 func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -202,8 +203,13 @@ func TestEachEvictedNodeIsReadmittedWhereThatLands(t *testing.T) {
 			Position: 6, FirstSeq: first, LastSeq: 20, RegisterReadable: true, Others: []RegisterRow{row("node-b", true), row("node-c", true)},
 			Ahead: ahead, ReanchoredPeers: []string{"node-d"}, Gated: []string{"node-b"}, Trim: TrimmedAt{Known: true, Generation: 1, Floor: 8},
 			Readmits: counted}
-		said := in.evictedBefore(refuseReanchor("node-b holds more")).Error()
-		for _, want := range []string{`"node-b" is evicted, but that eviction doesn't cover all it has read`, "stop it and evict it again", `"node-c" is evicted, but that eviction doesn't cover all it has read`,
+		once := in.evictedBefore(refuseReanchor("node-b holds more"))
+		said := once.Error()
+		// As where the same answer asks for the discard flag because of what the two hold.
+		if twice := in.evictedBefore(once, "node-b", "node-c").Error(); twice != said {
+			t.Errorf("where the log begins at %d what is said of the two is said again: %s", first, twice)
+		}
+		for _, want := range []string{`"node-b" is evicted, but nothing shows that this covers all it has read`, "stop it and evict it again", `"node-c" is evicted, but nothing shows that this covers all it has read`,
 			"follows the log, which this one doesn't. If there's none, " + none, "stop it and re-run with the force flag"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("where the log begins at %d: %s, want it to say %q", first, said, want)
@@ -315,10 +321,10 @@ func TestAnEvictedNodeIsToldFirstWhoReadmitsIt(t *testing.T) {
 		const rest = `Evict "node-b" here`
 		fault := errors.New("the broker is gone")
 		refused := in.told(refuseReanchor(rest))
-		if said, _ := Tell(refused); !errors.Is(refused, ErrReanchorRefused) || said != refused.Error() || !errors.Is(in.told(fault), fault) {
+		said, _ := Tell(refused)
+		if !errors.Is(refused, ErrReanchorRefused) || said == "" || !strings.HasPrefix(refused.Error(), said) || !errors.Is(in.told(fault), fault) {
 			t.Errorf("where %s it loses what the refusal stands on: %v", name, refused)
 		}
-		said := refused.Error()
 		if tc.says == "" {
 			if !strings.HasPrefix(said, rest) || in.OutFirst() != "" {
 				t.Errorf("where %s it says %q, want nothing of an eviction", name, said)
@@ -644,5 +650,24 @@ func TestARowFromBeforeItsNodesGenerationIsCaughtUp(t *testing.T) {
 		if at := (Position{Generation: got.Generation, Seq: got.Seq}); at != want {
 			t.Errorf("%s wrote in generation %d, and the register has it at %+v, want %+v", node, want.Generation, at, want)
 		}
+	}
+}
+
+// WHAT THE OPEN GENERATION NAMES ISN'T LISTED ONCE MORE where a later one was opened over that very record. Two nodes that had read the
+// same go on in one generation, so no history of the fleet comes to this. The rule stays, since nothing proves that none can.
+//
+// Mutations: list it among what goes void all the same; leave out each record of a later generation.
+func TestALaterGenerationOverTheSameRecordIsListedOnce(t *testing.T) {
+	t.Parallel()
+	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	over := func(opened uint32, seq uint64) LostRecord {
+		return LostRecord{Opened: opened, Records: 1, Held: HeldRecord{StreamCreatedAt: live, Seq: seq, StoredAt: live.Add(time.Duration(seq) * time.Second)}}
+	}
+	in := ReanchorInputs{Node: "a", ClaimsIdentity: true, RegisterReadable: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 9,
+		Followed: &Followed{Opener: Opener{Generation: 1, Seq: 3}, Held: []LostRecord{over(1, 4)}},
+		Kept:     []LostRecord{over(3, 7), over(2, 4), over(1, 4)}}
+	voids, err := in.voids(t.Context(), ownRows{}, nil, nil)
+	if err != nil || len(voids) != 1 || voids[0].Opened != 3 {
+		t.Errorf("%+v goes void (%v), want only what generation 3 was opened over: the open one names the other", voids, err)
 	}
 }
