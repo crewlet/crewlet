@@ -781,7 +781,7 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		switch {
 		case unread:
 			return nil, result, true
-		case at.Key == sandbox.UnreadKey:
+		case sandbox.IsUnreadKey(at.Key):
 			return nil, d.waitAside(ctx, handle, surviving, at, unreadReason), true
 		case at.Asked:
 			return d.gates(ctx, handle, surviving, held)

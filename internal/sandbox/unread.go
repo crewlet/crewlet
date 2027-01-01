@@ -265,7 +265,9 @@ func (c *Coordinator) look(at unreadWait, u *unread) {
 		return
 	}
 	u.stop = nil
-	due := slices.DeleteFunc(slices.Clone(u.about), func(q *question) bool { return !q.waiting })
+	// ONE ANSWERED BEFORE AND NOT ASKED AGAIN SINCE is over, whoever decided its mail.
+	u.about = slices.DeleteFunc(u.about, func(q *question) bool { return !q.waiting })
+	due := slices.Clone(u.about)
 	c.mu.Unlock()
 	if _, held := c.leaseOf(at.handle); !held {
 		c.mu.Lock()
