@@ -100,3 +100,43 @@ func TestACountOfWhatRowsLackBelowTheirPlaceStopsSomewhere(t *testing.T) {
 		})
 	}
 }
+
+// WHAT ROWS LACK AND WHOM THE REANCHOR GOES PAST ARE TWO QUESTIONS, and neither flag answers the other's: an operator is told of
+// both beforehand, and the refusal asks them one after the other, in the same words.
+//
+// Mutations: let the force flag go past what the rows lack; let the discard flag go past the peer; leave either out of what is
+// told beforehand.
+func TestWhatRowsLackTakesItsOwnFlagBesideTheForceFlag(t *testing.T) {
+	t.Parallel()
+	in := reanchorInputs()
+	in.KeyedTo, in.LastSeq = in.StreamCreatedAt, in.Position+500
+	in.Diverged, in.Repeats = true, &statelog.Repeat{From: 1}
+	in.Highest = in.Position + 900
+	in.Ahead = []statelog.AheadPeer{{GivenUp: statelog.GivenUp{Node: "node-b", Generation: in.Generation, Seq: in.Highest}}}
+	newest := &statelog.TailRecord{Seq: in.Position - 1, Kind: "task", Subject: "task.t-1", Writer: "node-c", StoredAt: in.StreamCreatedAt}
+	in.Behind.Lacked = statelog.SkippedRecords{Records: 4, Writers: []string{"node-c"}, Newest: newest}
+	if which, _, err := in.Case(); err != nil || which != statelog.ReanchorRepeated {
+		t.Fatalf("the case is %s (%v)", which, err)
+	}
+	discarding := in.Discarding()
+	forcing, barred := in.Asked()
+	if discarding == nil || forcing == nil || barred != nil {
+		t.Fatalf("beforehand the operator is told %v, %v and %v, want what each flag gives up", discarding, forcing, barred)
+	}
+	if !strings.Contains(discarding.Error(), `4 records by "node-c" that this node's rows lack`) || !strings.Contains(forcing.Error(), "node-b reached") {
+		t.Errorf("the discard flag is said to give up %v, the force flag %v", discarding, forcing)
+	}
+	for _, tc := range []struct {
+		discard, force bool
+		want           error
+	}{{want: discarding}, {force: true, want: discarding}, {discard: true, want: forcing}, {discard: true, force: true}} {
+		guard := confirmed()
+		guard.Discard, guard.Force = tc.discard, tc.force
+		plan, err := statelog.PermitReanchor(in, guard)
+		if tc.want == nil && (err != nil || plan.Discarded != newest) {
+			t.Errorf("with both flags the answer is %+v (%v)", plan, err)
+		} else if tc.want != nil && (err == nil || err.Error() != tc.want.Error()) {
+			t.Errorf("discard %v, force %v: refused over %v, want %v", tc.discard, tc.force, err, tc.want)
+		}
+	}
+}
