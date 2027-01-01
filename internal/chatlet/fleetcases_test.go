@@ -1264,7 +1264,7 @@ func TestAnEvictionNobodyCanPlaceReleasesNobody(t *testing.T) {
 		a.reads("b", "c")
 		d.reads()
 		d.sync()
-		d.staysOut(false, `the eviction of "a" there`, "takes the snapshot of a node", "force flag",
+		d.staysOut(false, `the eviction of "a" there`, "A snapshot can only come from a node at", "force flag",
 			"what they were told is applied")
 		d.refusedGate("z3", statelog.ReasonWrongStream, "at that log's newest generation", "-force")
 		w.agrees()
