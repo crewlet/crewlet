@@ -712,6 +712,9 @@ func openEstate(ctx context.Context, db *store.DB, logs []*runningLog) error {
 		}
 		return statelog.TakePlaces(ctx, opened, runners)
 	})
+	if store.Broken(err) && !errors.Is(err, statelog.ErrFileBroken) {
+		err = fmt.Errorf("%w: %w", statelog.ErrFileBroken, err) // met by a migration or as the file is named
+	}
 	return err
 }
 

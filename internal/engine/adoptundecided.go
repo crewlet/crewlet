@@ -36,8 +36,8 @@ import (
 // The usage log keeps nothing waiting: the days only these rows hold are kept beside them
 // before the snapshot replaces them, and put back on the log (internal/usage, owed.go).
 //
-// From what was just read of the rows and the log ([stateLog.readsRowsFirst]), every log at once ([askEveryLog]). Kept is what those that
-// answered in time say, enough to keep the node out; unread names the others.
+// Judged on read ([stateLog.readsRowsFirst]), every log at once ([askEveryLog]). Kept is what
+// those that answered in time say, enough to keep the node out; unread names the others.
 func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[string]*jetstream.DomainLog,
 	read map[string]logRead, fleet map[string]fleetGeneration) error {
 
