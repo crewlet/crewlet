@@ -397,7 +397,7 @@ func (e *Engine) mailStatus() *coord.MailStatus {
 
 // mailTested is the same by what this server's tests found, whoever is at its door.
 func (e *Engine) mailTested() *coord.MailStatus {
-	out := &coord.MailStatus{Carries: emailCarries(), State: coord.MailOff, Address: e.emailSendsFrom()}
+	out := &coord.MailStatus{Carries: emailCarries, State: coord.MailOff, Address: e.emailSendsFrom()}
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()

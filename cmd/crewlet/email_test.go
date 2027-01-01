@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -476,35 +478,20 @@ func TestEmailResumeLiftsTheStopItShowed(t *testing.T) {
 	}
 }
 
-// THE STOP OF EMAIL ON A REAL NODE, as `crewlet run` wires it, each command against the node
-// itself: a stop made through its API is one the node hears by its own watch and holds
-// email back for, until it is lifted. And this version says on its record that it can't
-// take on the work an email starts, since a newer server beside it opens its door by that.
-//
-// Mutation: start no watch of the stop, carry 1, or leave the question or the routes off the
-// node.
-func TestEmailIsStoppedAndResumedOnARealNode(t *testing.T) {
-	t.Parallel()
-	boot := bootstrapFor(t, reservePort(t))
-	e := testEngineWith(t, engine.Options{Bootstrap: boot})
-	surface, err := serveNode(t, boot, e)
-	if err != nil {
-		t.Fatalf("serve: %v", err)
-	}
-	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("start the node: %v", err)
-	}
-	email := func(args ...string) string {
+// emailAt is `crewlet email` against the node at base: email runs one that has to work, and once waits until
+// the node's status is as holds says, off being why it has no email.
+func emailAt(t *testing.T, base string) (email func(args ...string) string,
+	once func(what string, holds func(s queries.EmailStatus, off []engine.EmailOffWhy) bool),
+) {
+	email = func(args ...string) string {
 		t.Helper()
-		out, errs, err := cli(t, append(append([]string{"email"}, args...), "-api", boot.API.ExternalURL)...)
+		out, errs, err := cli(t, append(append([]string{"email"}, args...), "-api", base)...)
 		if err != nil {
 			t.Fatalf("crewlet email %s: %v\n%s", strings.Join(args, " "), err, errs)
 		}
 		return out
 	}
-	// once waits until the node's status is as holds says.
-	once := func(what string, holds func(s queries.EmailStatus, off []engine.EmailOffWhy) bool) {
+	return email, func(what string, holds func(s queries.EmailStatus, off []engine.EmailOffWhy) bool) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
@@ -523,19 +510,41 @@ func TestEmailIsStoppedAndResumedOnARealNode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	version := []engine.EmailOffWhy{engine.EmailOffVersion}
-	once("said that its version can't run email, and carries nothing of it", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
-		return slices.Equal(off, version) && s.Stop == nil && len(s.Nodes) == 1 && s.Nodes[0].Said &&
-			s.Nodes[0].Carries == 0 && s.Nodes[0].State == coord.MailOff
+}
+
+// THE STOP OF EMAIL ON A REAL NODE, as `crewlet run` wires it, each command against the node
+// itself: a stop made through its API is one the node hears by its own watch and holds
+// email back for, until it is lifted. The node says on its record that it can take on the work an
+// email starts, since another server opens its door by that.
+//
+// Mutation: start no watch of the stop, carry nothing, or leave the question or the routes off the
+// node.
+func TestEmailIsStoppedAndResumedOnARealNode(t *testing.T) {
+	t.Parallel()
+	boot := bootstrapFor(t, reservePort(t))
+	e := testEngineWith(t, engine.Options{Bootstrap: boot})
+	surface, err := serveNode(t, boot, e)
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
+	if err := e.Start(t.Context()); err != nil {
+		t.Fatalf("start the node: %v", err)
+	}
+	email, once := emailAt(t, boot.API.ExternalURL)
+	switched := []engine.EmailOffWhy{engine.EmailOffSwitch}
+	once("said that email is switched off, and what it carries of it", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
+		return slices.Equal(off, switched) && s.Stop == nil && len(s.Nodes) == 1 && s.Nodes[0].Said &&
+			s.Nodes[0].Carries > 0 && s.Nodes[0].State == coord.MailOff
 	})
 	if out := email("resume"); !strings.Contains(out, "isn't stopped") {
 		t.Errorf("a lift with no stop printed %q", out)
 	}
 	email("stop", "-reason", "a customer complained")
 	once("heard of the stop", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
-		return slices.Equal(off, append(version, engine.EmailOffStopped)) && s.Stop != nil && s.Stop.Reason == "a customer complained"
+		return slices.Equal(off, append(switched, engine.EmailOffStopped)) && s.Stop != nil && s.Stop.Reason == "a customer complained"
 	})
-	// ITS BOOK OF EMAILS ANSWERS, although this version takes none: an empty one, which an
+	// ITS BOOK OF EMAILS ANSWERS, although the company never had one: an empty one, which an
 	// administrator lists and erases from like any other.
 	if out := email("list"); !strings.Contains(out, "There is no such email.") {
 		t.Errorf("a list on a node without an email printed %q", out)
@@ -548,7 +557,50 @@ func TestEmailIsStoppedAndResumedOnARealNode(t *testing.T) {
 	}
 	email("resume", "-yes")
 	once("heard of the lift", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
-		return slices.Equal(off, version) && s.Stop == nil
+		return slices.Equal(off, switched) && s.Stop == nil
+	})
+}
+
+// THE SWITCH ON A REAL NODE, as `crewlet run` wires it: `on` is a change of the settings that the node runs.
+// They refuse it for what they lack, and with all of it there the node has email until it is off again.
+// Neither checking model has a program here, so none is asked.
+//
+// Mutation: have the settings say that email is off.
+func TestEmailIsSwitchedOnARealNode(t *testing.T) {
+	t.Parallel()
+	n := bootUnconfigured(t, cliFixtureToken)
+	if err := n.e.Start(t.Context()); err != nil {
+		t.Fatalf("start the node: %v", err)
+	}
+	n.reconcile()
+	email, once := emailAt(t, n.base)
+	if err := n.settle(n.put(companyYAML)); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := cli(t, "email", "on", "-api", n.base); err == nil || !strings.Contains(err.Error(), "email.domain") {
+		t.Errorf("turning email on without a mail domain printed %q (%v)", out, err)
+	}
+	dir, entries := t.TempDir(), "  llm:\n"
+	for _, name := range []string{"big", "other"} {
+		entries += fmt.Sprintf("    %s: {harness: claude-code, model: sonnet, state_dir: %s, overrides: {binary: %s}}\n",
+			name, filepath.Join(dir, name), filepath.Join(dir, "no-such-program"))
+	}
+	if err := n.settle(n.put(strings.Replace(companyYAML, "  llm:\n", entries, 1) + `email:
+  domain: agents.example.com
+  server_name: mx.agents.example.com
+  contact: https://example.com/contact
+  postmaster: ceo
+  checks: {model: big, second_model: other}
+`)); err != nil {
+		t.Fatal(err)
+	}
+	if out := email("on"); !strings.Contains(out, "Email is on in the company's settings.") {
+		t.Errorf("turning email on printed %q", out)
+	}
+	once("had email", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool { return s.Enabled && s.On && len(off) == 0 })
+	email("off")
+	once("heard that it is off", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
+		return !s.Enabled && slices.Equal(off, []engine.EmailOffWhy{engine.EmailOffSwitch})
 	})
 }
 

@@ -2,8 +2,6 @@
 
 How to give your agents an email address each, in the order you do it. [Agents' Email](../concepts/email.md) says how all of it works, and why.
 
-**This version of Crewlet can't run email yet**, so [step 7](#7-turn-it-on) is refused. You can take every step before it.
-
 ## What you need
 
 | | |

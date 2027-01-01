@@ -157,9 +157,9 @@ func TestAnOldServerNeverSaysNoSuchAddress(t *testing.T) {
 		nobody bool
 	}{
 		"the newest settings": {func(*Engine) {}, true},
-		"beside its like":     {func(e *Engine) { fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": carries(emailCarries())}) }, true},
+		"beside its like":     {func(e *Engine) { fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": carries(emailCarries)}) }, true},
 		"beside a newer Crewlet": {func(e *Engine) {
-			fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": carries(emailCarries() + 1)})
+			fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": carries(emailCarries + 1)})
 		}, false},
 		"settings that came since":         {func(e *Engine) { activate(t, e.backends.Fleet, "rev-2") }, false},
 		"settings nobody made the fleet's": {func(e *Engine) { e.backends.Fleet = coordmem.NewFleet() }, false},
@@ -196,7 +196,7 @@ func TestTheOtherServersAreAskedOnceInAWhile(t *testing.T) {
 		return errors.Is(err, email.ErrNobody)
 	}
 	first := saysNobody()
-	fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: emailCarries() + 1, State: coord.MailOpen}}})
+	fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: emailCarries + 1, State: coord.MailOpen}}})
 	now = now.Add(emailBuildsFor - time.Second)
 	if again, asked := saysNobody(), who.carried.reads.Load(); !first || !again || asked != 1 {
 		t.Errorf("two questions within %s are answered with nobody: %t and %t, and the servers were asked %d times, want once",

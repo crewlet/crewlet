@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/config"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/events"
@@ -65,7 +64,6 @@ type atApp struct {
 // ticket's whole text, by the label and by who acted; or leave that text out where a later event waits for the same turn.
 func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	company := parseCompany(t, appsCompanyDoc)
 	company.Email.Enabled = true
 	node := newSandboxNodeWith(t, company, func(*Options) {})
