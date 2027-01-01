@@ -5114,6 +5114,7 @@ func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch string
 			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
 		e.fence = fence
 		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
+		c.endingTried(turnID, err)
 		if !c.proves(handle) {
 			return false, notHeld(ctx, handle, turnID, "ending a run that never parked")
 		}
@@ -5922,6 +5923,7 @@ const endingRounds = 5
 // ([Coordinator.oweEnding]) and returns cause as the kept ending's error.
 func (c *Coordinator) keepEnding(ctx context.Context, run PendingRun, e ending, cause error) error {
 	c.oweEnding(ctx, run, e)
+	c.endingTried(run.TurnID, cause)
 	return fmt.Errorf("%w: %w", errEndingOwed, cause)
 }
 
