@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/unseen"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -191,11 +192,17 @@ func checkCreate(c Call, in CreateInput, at time.Time) error {
 }
 
 // checkHead refuses displayed fields outside their bounds. Title is required
-// where required is.
+// where required is, and is one line: a list, a wake and a prompt name the
+// artifact by it on a line of their own.
 func checkHead(title, description, icon *string, required bool) error {
 	if title != nil {
 		if err := checkText("the title", *title, artifacts.MaxTitleBytes, required); err != nil {
 			return err
+		}
+		if strings.ContainsFunc(*title, unseen.BreaksLine) {
+			return fmt.Errorf("%w: the title holds a line break or another control character "+
+				"(a tab is one): a title is one line, so take it out and put the detail in the "+
+				"description", ErrInvalid)
 		}
 	}
 	if description != nil {
