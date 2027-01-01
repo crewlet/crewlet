@@ -135,7 +135,8 @@ type aging struct {
 // How long c has begun later says nothing: while one letter after the other grows too old, a whole copy does all the time.
 //
 // THE LOSS THAT WAS SEEN SHRINKS MEANWHILE by what grows too old at other, and no entry of the log says so ([record.loses]). What is read
-// there takes nothing off it: that is an entry, and a loss of few would be forgotten between two askings.
+// there takes nothing off it while that first letter isn't too old: that is an entry, and a loss of few would be forgotten between two
+// askings.
 func (r *record) ages(of versus, c, other streamCopy) streamCopy {
 	if !c.dropsOnAcks || c.keepsFor == 0 || c.group != other.group {
 		return c

@@ -839,8 +839,8 @@ func TestALossThatGrewTooOldIsForgotten(t *testing.T) {
 	}
 }
 
-// WHAT IS READ AT THE OTHER MEMBER TAKES NOTHING OFF IT: a loss of a few letters in a mailbox in use would be forgotten between any two
-// askings. Nor does what that one held none of, where it was empty for a moment.
+// WHAT IS READ AT THE OTHER MEMBER TAKES NOTHING OFF IT while the letter it held first isn't too old: a loss of a few letters in a mailbox
+// in use would be forgotten between any two askings. Nor does what that one held none of, where it was empty for a moment.
 //
 // Mutation: take off all that the other's first letter moved by; take an empty copy's for one that is too old; or go by the time of the
 // first letter it held once, and not of the one it held last.
