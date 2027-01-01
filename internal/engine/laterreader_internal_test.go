@@ -112,7 +112,7 @@ func TestANodeStartsBesideAReaderWithoutALeader(t *testing.T) { //nolint:paralle
 // by itself. The loop reads the row first and asks for a reader only from there, and whichever comes back first, the log is
 // served once both have.
 //
-// Mutation: ask for the reader before the row is read, and the alarm names the leader.
+// Mutation: ask for the reader before the row is read, and the log has one that nobody told where to begin.
 func TestADamagedRowIsSaidBeforeAMissingLeader(t *testing.T) {
 	t.Parallel()
 	for name, rowFirst := range map[string]bool{"the row reads first": true, "a leader comes first": false} {
