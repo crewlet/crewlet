@@ -197,19 +197,19 @@ func TestTheCloneRecipesAreTheirShapes(t *testing.T) {
 	t.Parallel()
 	coding := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
-  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "${CREWLET_GIT_URL:?this run started with no access to Gitlet, and a new one has it}"/'web.git' 'web' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --filter=blob:none origin '` + cloneBase + `' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet -B 'seats/swe/ENG-7' '` + cloneBase + `'
 fi )`
 	empty := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
-  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "$CREWLET_GIT_URL"/'web.git' 'web' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false clone --quiet --single-branch --filter=blob:none --no-checkout -- "${CREWLET_GIT_URL:?this run started with no access to Gitlet, and a new one has it}"/'web.git' 'web' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' symbolic-ref HEAD 'refs/heads/seats/swe/ENG-7'
 fi )`
 	single := `( cd "${CREWLET_WORKSPACE:?}" || exit 1
 if [ ! -e 'web'/.git ]; then
-  git -c gc.autoDetach=false -c maintenance.autoDetach=false init --quiet 'web' && git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' remote add origin "$CREWLET_GIT_URL"/'web.git' &&
+  git -c gc.autoDetach=false -c maintenance.autoDetach=false init --quiet 'web' && git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' remote add origin "${CREWLET_GIT_URL:?this run started with no access to Gitlet, and a new one has it}"/'web.git' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' fetch --quiet --no-tags --depth=1 --filter=blob:none origin '` + cloneBase + `' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' sparse-checkout set --cone --skip-checks -- 'src' 'docs' &&
   git -c gc.autoDetach=false -c maintenance.autoDetach=false -C 'web' checkout --quiet --detach '` + cloneBase + `'
@@ -295,6 +295,40 @@ exit 0`)
 		}
 		if !slices.Equal(names, want) {
 			t.Errorf("%s holds %q, want %q", dir, names, want)
+		}
+	}
+}
+
+// A CLONE IN A RUN THAT WAS GIVEN NO GIT SAYS SO: its launch knew no address of
+// Gitlet's, which a later checkout may, so the shell ends the step with those
+// words rather than git with a URL that has no host.
+//
+// Mutation: expand the base unguarded → git is asked for "/web.git", red.
+func TestACloneInARunWithNoGitSaysSo(t *testing.T) {
+	t.Parallel()
+	stub := gittest.Fake(t, "git version 2.56.0", `echo "$@" >> "$CREWLET_WORKSPACE/asked"`)
+	for _, tc := range []struct {
+		r       sandbox.RunRepo
+		purpose sandbox.ClonePurpose
+	}{{cloned(), sandbox.CloneCoding}, {checked(), sandbox.CloneSingleSHA}} {
+		step, err := sandbox.CloneRecipe(tc.r, tc.purpose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := t.TempDir()
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", step.Commands[0])
+		cmd.Env = []string{"PATH=" + filepath.Dir(stub) + string(os.PathListSeparator) + os.Getenv("PATH"),
+			sandbox.WorkspaceVar + "=" + work}
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "this run started with no access to Gitlet") {
+			t.Errorf("%s: %v\n%s\nwant it failed, saying that the run has no access to Gitlet", step.Name, err, out)
+		}
+		asked, err := os.ReadFile(filepath.Join(work, "asked"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(asked), "web.git") {
+			t.Errorf("%s: git was asked for a URL all the same:\n%s", step.Name, asked)
 		}
 	}
 }
