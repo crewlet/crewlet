@@ -175,6 +175,8 @@ func TestADatabaseWithABrokenPageStaysClosed(t *testing.T) {
 	if err := n.back.Store.CloseReplicated(); err != nil {
 		t.Fatal(err)
 	}
+	// A file that nothing has named yet, as a new one is: an opening writes its name there.
+	execsOnFile(t, file, `UPDATE statelog_estate SET instance = '' WHERE id = 1`)
 	whole, roots, size := pagesOf(t, file)
 	files := map[string][]byte{}
 	for _, table := range []string{"statelog_cursor", "statelog_reanchored", "statelog_left_out", doclet.Domain{}.DeferredTable()} {
