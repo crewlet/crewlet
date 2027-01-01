@@ -297,6 +297,10 @@ func (s *suite) runAttachment(t *testing.T) {
 			if resumed, err := q.Unquiesce(ctx, "seat.inbox", "grp"); err != nil || resumed {
 				t.Fatalf("Unquiesce of a held inbox = (%v, %v), want (false, nil): nothing quiesced it", resumed, err)
 			}
+			// WITH MAIL SENT SINCE, which a backend that hands over inside its
+			// verbs is looked at through: there an Unquiesce that finds nothing
+			// quiesced hands over nothing, whatever became of the hold.
+			publish(ctx, t, q, "seat.inbox", newEvent("beside"))
 			j.staysAt(ctx, t, 0, "a renew lifted the hold")
 
 			if _, err := q.Quiesce(ctx, "seat.inbox", "grp"); err != nil {
@@ -310,9 +314,9 @@ func (s *suite) runAttachment(t *testing.T) {
 			if resumed, err := q.Unquiesce(ctx, "seat.inbox", "grp"); err != nil || !resumed {
 				t.Fatalf("Unquiesce = (%v, %v), want (true, nil)", resumed, err)
 			}
-			j.awaitLabels(t, "the mail that waited", "waited")
+			j.awaitLabels(t, "the mail that waited", "waited", "beside")
 			publish(ctx, t, q, "seat.inbox", newEvent("after"))
-			j.awaitLabels(t, "the mail after it", "waited", "after")
+			j.awaitLabels(t, "the mail after it", "waited", "beside", "after")
 			mu.Lock()
 			defer mu.Unlock()
 			if left["waited"] != left["after"] || left["waited"] < 0 {
