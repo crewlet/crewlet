@@ -24,7 +24,8 @@ type officeText struct {
 	usual    officeLook // of a paragraph that names no style
 	around   officeLook // what is said of the paragraph that began last from outside it
 	lists    map[string]*wordList
-	colored  bool // whether its pages are seen in their color, which Word shows only where it is told to
+	colored  bool   // whether its pages are seen in their color, which Word shows only where it is told to
+	paper    *color // and that color, or nil where they have none
 	fields   []wordField
 	notes    map[string]int // the footnotes that the text named so far, by what they are counted as
 	comments map[string]string
@@ -61,6 +62,7 @@ func (o *officeFile) showWord(s *sheet) (whole string) {
 	})
 	w.comments = o.texts(o.uses.first("comments"), "w:comment", "id")
 	w.show(o.main, page)
+	page.behind = cmp.Or(w.paper, page.behind) // for what its other parts put on them
 	w.apart("footnotes", func() {
 		w.show(o.uses.first("footnotes"), page)
 		w.show(o.uses.first("endnotes"), page)
@@ -227,7 +229,8 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		}
 	case "w:background":
 		if w.colored {
-			l.behind = w.o.inked(e, "color", "themeColor")
+			l.behind = cmp.Or(w.o.inked(e, "color", "themeColor"), l.behind)
+			w.paper = l.behind
 		}
 	case "a:rPr":
 		w.drawnLook(e, l)
@@ -430,19 +433,20 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 				l.way = SignDeleted
 			}
 		case "w:color":
-			l.ink = w.o.inked(e, "val", "themeColor")
+			// An automatic one is what can be read on what is behind it.
+			l.ink = cmp.Or(w.o.inked(e, "val", "themeColor"), &pattern)
 		case "w:highlight":
 			if c, ok := hexColor(namedColors()[strings.ToLower(value)]); ok {
 				l.behind = &c
 			}
 		case "w:shd":
-			switch fill := e.attr("fill"); {
-			case value == "solid":
-				l.behind = w.o.inked(e, "color", "themeColor")
-			case value != "clear" && value != "nil":
+			switch value {
+			case "clear", "nil":
+				l.behind = cmp.Or(w.o.inked(e, "fill", "themeFill"), l.behind)
+			case "solid":
+				l.behind = cmp.Or(w.o.inked(e, "color", "themeColor"), &pattern)
+			default:
 				l.behind = &pattern
-			case fill != "auto" && fill != "" || e.attr("themeFill") != "":
-				l.behind = w.o.inked(e, "fill", "themeFill")
 			}
 		case "w:sz":
 			l.size = new(e.number("val", 20) / 2)

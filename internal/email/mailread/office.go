@@ -558,15 +558,21 @@ func (o *officeFile) themed(name string) *color {
 }
 
 // inked is the color that a tag says: in digits, or by its name in the theme. Where it is a
-// shade of that one, the digits are what the program had worked out.
+// shade of that one, the digits are what the program had worked out. It is nil where the tag
+// leaves the color to the program.
 func (o *officeFile) inked(e *officeTag, digits, theme string) *color {
-	if name := e.attr(theme); name != "" && name != "none" && e.attr(theme+"Tint")+e.attr(theme+"Shade") == "" {
+	name, own := e.attr(theme), e.attr(digits)
+	isNamed := name != "" && name != "none"
+	if isNamed && e.attr(theme+"Tint")+e.attr(theme+"Shade") == "" {
 		return o.themed(name)
 	}
-	if c, ok := hexColor(e.attr(digits)); ok {
+	if c, ok := hexColor(own); ok {
 		return &c
 	}
-	return &pattern // an automatic one is what can be read on what is behind it
+	if !isNamed && (own == "" || own == "auto") {
+		return nil
+	}
+	return &pattern
 }
 
 // officeLook is how a text looks, as far as that can hide it, and what it is. What is nil, or

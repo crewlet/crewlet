@@ -111,6 +111,12 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	themed := func(color string) string {
 		return wordOf(t, run(`<w:color w:val="112233" w:themeColor="`+color+`"/>`), map[string]string{"word/theme/theme1.xml": theme})
 	}
+	headed := func(ground, color string) string { // on a page with a color, by what stands above its text
+		return wordOf(t, ground, map[string]string{
+			"word/settings.xml": `<w:settings` + officeNames + `><w:displayBackgroundShape/></w:settings>`,
+			"word/header1.xml":  `<w:hdr` + officeNames + `>` + run(`<w:color w:val="`+color+`"/>`) + `</w:hdr>`,
+		})
+	}
 
 	for name, c := range map[string]struct {
 		file         string
@@ -191,6 +197,9 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one of a dull stuff":                    {"a.docx", word(run(`<w14:props3d w14:prstMaterial="matte"/><w:color w:val="FFFFFF"/>`), ""), word(run(`<w14:props3d w14:prstMaterial="metal"/><w:color w:val="FFFFFF"/>`), ""), same},
 		"one that is raised":                     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:emboss w:val="0"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:emboss/>`), ""), same},
 		"a white word on a color nobody sees":    {"a.docx", wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape w:val="0"/>`)), wordOf(t, `<w:background w:color="000000"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), same},
+		"one on a fill that is left to Word":     {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:color="auto" w:fill="auto"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="solid" w:color="auto" w:fill="auto"/>`), ""), same},
+		"one on a page that is left to Word":     {"a.docx", wordOf(t, `<w:background w:color="auto"/>`+run(`<w:color w:val="FFFFFF"/>`), settings(`<w:displayBackgroundShape/>`)), wordOf(t, `<w:background w:color="auto"/>`+run(`<w:color w:val="000000"/>`), settings(`<w:displayBackgroundShape/>`)), same},
+		"one above the text of a dark page":      {"a.docx", headed(`<w:background w:color="000080"/>`, "000080"), headed(`<w:background w:color="000080"/>`, "FFFFFF"), same},
 		"a small word":                           {"a.docx", word(run(`<w:sz w:val="2"/>`), ""), word(run(`<w:sz w:val="12"/>`), ""), tiny},
 		"a small word as Arabic ones are":        {"a.docx", word(run(`<w:cs/><w:szCs w:val="2"/>`), ""), word(run(`<w:szCs w:val="2"/>`), ""), tiny},
 		"one that goes to the left":              {"a.docx", word(run(`<w:rtl/><w:sz w:val="24"/><w:szCs w:val="2"/>`), ""), word(run(`<w:rtl/><w:sz w:val="2"/><w:szCs w:val="24"/>`), ""), tiny},
