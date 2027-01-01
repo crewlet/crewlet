@@ -139,7 +139,7 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	run := w.record.runs[w.record.self]
 	list.Run = run.server
 	for stream, c := range own { // One in doubt may have left the group since the last look, and another come.
-		w.record.comes(stream, c.members)
+		w.record.comes(stream, c)
 	}
 	w.record.startsMet(own, time.Now())
 	for stream, c := range own {

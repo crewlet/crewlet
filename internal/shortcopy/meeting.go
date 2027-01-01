@@ -286,7 +286,7 @@ func (r *record) trustsNone() {
 	}
 }
 
-// comes notes who got a copy of stream since this member last knew its group, which counts members now. WHAT WAS KNOWN OF AN EARLIER COPY OF
+// comes notes who got a copy of stream since this member last knew its group, by mine, its own copy now. WHAT WAS KNOWN OF AN EARLIER COPY OF
 // THEIRS SAYS NOTHING OF THIS ONE. And it may lack something from the start where anybody was in doubt beside it, for that may be the one that
 // filled it, or beside one that came so itself and hasn't met this one yet. It is noted here, for by the first look at the new copy whoever that
 // was may be out of the group.
@@ -294,11 +294,11 @@ func (r *record) trustsNone() {
 // ONE THAT WAS OUT AND IS BACK BETWEEN TWO LOOKS ISN'T TOLD APART, and nobody in doubt filled it. Its refill waits until the leader lacks
 // nothing that another copy holds ([record.spare]). Lowering the count waits until every copy that may lead is known to be whole. A server
 // that was removed comes back by a start of its own. And one that crashes meanwhile has this member look as it starts ([Watch.announced]).
-func (r *record) comes(stream string, members []peerID) {
-	was := r.counts[stream]
-	if len(members) == 0 { // Its log doesn't run, so it can't name them.
+func (r *record) comes(stream string, mine streamCopy) {
+	if mine.unnamed() { // Its log doesn't run, so it can't name the others, who go on as they were.
 		return
 	}
+	was, members := r.counts[stream], mine.members
 	r.counts[stream] = members
 	beside := slices.ContainsFunc(slices.Concat(was, members), func(m peerID) bool {
 		return r.doubtOf(stream, m) != doubtNone || r.shorter[pair{stream, m}].stands()

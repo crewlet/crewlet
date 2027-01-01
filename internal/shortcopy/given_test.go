@@ -181,8 +181,8 @@ func TestANewCopyThatCantBeComparedIsSaid(t *testing.T) {
 // not by looks that tell nothing else, a clean restart in between or not.
 //
 // Mutations: forget the doubt once whoever was in it is out of the group; or that d had still to meet, once e has its place; take what was
-// known of an earlier copy of d's for a word on this one; have the stop's list not say who was in the group, that the copies had still to
-// meet, or that d's had; or keep d noted once the two have met.
+// known of an earlier copy of d's for a word on this one; go by a look in which this member's log is closed; have the stop's list not say
+// who was in the group, that the copies had still to meet, or that d's had; or keep d noted once the two have met.
 func TestACopyFilledBesideOneInDoubtHasToMeet(t *testing.T) {
 	t.Parallel()
 	b, c := idOf("b"), idOf("c")
@@ -203,12 +203,17 @@ func TestACopyFilledBesideOneInDoubtHasToMeet(t *testing.T) {
 		"b's copy was short":                {lacks: 10},
 		"and the two beside it had met":     {lacks: 10, rests: "ac"},
 	} {
-		for _, restart := range []string{"", "not, and d unseen until b was gone", "not, and d had a copy before", "not, and that one was proven", "not, and e took its place", "before d came", "after d came", "after e came"} {
+		for _, restart := range []string{"", "not, and d unseen until b was gone", "not, and d had a copy before", "not, and that one was proven", "not, and e took its place", "not, and this one's log closed for a look", "before d came", "after d came", "after e came"} {
 			r, at, asked, server, lacks, last := just(), noon, false, "1", uint64(0), "d"
+			closed := false // Whether this member's log is, so that its server names itself alone.
 			look := func(leader string, term uint64, rests string, others ...string) {
 				at = at.Add(relookEvery)
 				in := func(member string) streamCopy {
 					is := with(underLead(mail(member, 990), term, leader), func(c *streamCopy) { c.members = ids(append([]string{"a"}, others...)...) })
+					if closed && member == "a" {
+						is.members, is.copies, is.leader = ids("a"), 3, ""
+						return is
+					}
 					if is.leader = idOf(leader); member == "b" {
 						is.msgs -= lacks
 					}
@@ -231,7 +236,7 @@ func TestACopyFilledBesideOneInDoubtHasToMeet(t *testing.T) {
 			}
 			stops := func(others ...string) { // As [Watch.LeaveList] notes it, and the next start reads it.
 				members := ids(append([]string{"a"}, others...)...)
-				r.comes("S", members)
+				r.comes("S", with(mail("a", 990), func(c *streamCopy) { c.members = members }))
 				unmet, owed := r.mustMeet["S"] && !r.met["S"], r.owes("S", members)
 				if r = just(); unmet {
 					r.runs[r.self] = run{unmet: "S"}
@@ -279,6 +284,12 @@ func TestACopyFilledBesideOneInDoubtHasToMeet(t *testing.T) {
 			switch restart {
 			case "after d came":
 				stops("c", "d")
+			case "not, and this one's log closed for a look":
+				closed = true
+				if look("c", 3, "", "c", "d"); !r.own["S"].unnamed() {
+					t.Fatal("premise: this member's copy names its group")
+				}
+				closed = false
 			case "not, and e took its place", "after e came": // Before d's copy met anybody's.
 				last = "e"
 				for range 3 {
@@ -309,6 +320,40 @@ func TestACopyFilledBesideOneInDoubtHasToMeet(t *testing.T) {
 			if noted := r.besideDoubt[pair{"S", idOf(last)}]; !r.surely("S", idOf(last)) || noted {
 				t.Errorf("%s, restarted %q: %s's copy met this one twice, and isn't called whole, or still noted as filled beside one in doubt: %t", name, restart, last, noted)
 			}
+		}
+	}
+}
+
+// A LOSS THAT WAS FOUND STAYS FOUND WHILE THIS MEMBER'S LOG IS CLOSED for a look: its server names it alone then, as while it makes the log
+// anew, and that says nothing of who is in the group. Else the minute that a loss has to last would begin again, and its alarm end meanwhile.
+//
+// Mutation: drop what was found against each that such a look doesn't name.
+func TestALossStaysFoundWhileTheLogIsClosed(t *testing.T) {
+	t.Parallel()
+	for _, closed := range []bool{false, true} {
+		r, at := just(), noon
+		look := func(closed bool) {
+			at = at.Add(relookEvery)
+			mine := with(held("a", 980, 1, 1000), func(c *streamCopy) { c.copies = 3 })
+			if closed {
+				mine.members, mine.leader, mine.leads = ids("a"), "", false
+			}
+			shows(r, mine, with(held("b", 990, 1, 1000), func(c *streamCopy) { c.copies = 3 }), "1", at)
+		}
+		for range 2 * lookEvery / relookEvery {
+			look(false)
+		}
+		if !r.shortHere("S") {
+			t.Fatal("premise: this member's copy lacks ten for two minutes, and isn't found short")
+		}
+		if look(closed); r.own["S"].unnamed() != closed {
+			t.Fatalf("premise: this member's copy names its group: %t", closed)
+		}
+		if !r.shortHere("S") {
+			t.Errorf("log closed: %t: this member's copy is no longer found short in that look", closed)
+		}
+		if look(false); !r.shortHere("S") {
+			t.Errorf("log closed: %t: this member's copy is no longer found short by the next look", closed)
 		}
 	}
 }

@@ -1152,7 +1152,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	}()
 	for stream, mine := range own {
 		r.groups[stream] = mine.members
-		r.comes(stream, mine.members)
+		r.comes(stream, mine)
 		theirs := others[stream]
 		p := pair{stream, theirs.member}
 		v := compare(mine, r.before[stream], theirs).asAsked(mine, r.ages(versus{pair{stream, r.self}, p.member}, r.before[stream], theirs), theirs)
@@ -1542,8 +1542,8 @@ func (r *record) forget(own map[string]streamCopy) {
 	maps.DeleteFunc(r.aging, func(of versus, _ aging) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.untold, func(of versus, _ time.Time) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
-		members := own[p.stream].members
-		return len(members) > 0 && !slices.Contains(members, p.member)
+		mine := own[p.stream]
+		return !mine.unnamed() && !slices.Contains(mine.members, p.member) // While its log is closed this member can't name them.
 	})
 	maps.DeleteFunc(r.known, func(stream string, _ known) bool { return anew(stream) }) // Last: anew goes by it.
 }
