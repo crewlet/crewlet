@@ -600,9 +600,8 @@ type answerRetry struct {
 	// of the box's cell or its records, by this node's clock; zero until then ([Coordinator.notKept]).
 	unlooked time.Time
 
-	// stuck is the unbroken series of failed tries at this series' ending: when the first of
-	// them failed, by this node's clock, and why the last did; zero while none has
-	// ([Coordinator.endingTried], endingstuck.go).
+	// stuck is the unbroken series of failed tries at this series' ending, zero while none has
+	// failed ([Coordinator.endingTried], endingstuck.go).
 	stuck endingSeries
 
 	// stop cancels the pending attempt, reporting whether it had not yet
@@ -1513,8 +1512,6 @@ func (c *Coordinator) retryOwed(turnID string) {
 				"detail", "the run's ending is kept again; this node tries it on the hand-back's "+
 					"spacing, and the seat's next recovery pass reaps the run if the seat moves "+
 					"first")
-		} else {
-			c.endingGoesOn(turnID) // FINISHED, WAITING or not the ending's to end.
 		}
 		// RECOUNTED: the kept record was still a live row to every recount
 		// made while it waited, and the seat's counts are the store's answer.
@@ -1663,7 +1660,6 @@ func (c *Coordinator) keepBegins(ctx context.Context, run PendingRun) {
 	c.mu.Lock()
 	_, owed := c.owed[run.AgentHandle][run.TurnID]
 	c.unoweLocked(run.AgentHandle, run.TurnID)
-	c.endingGoesOnLocked(run.TurnID)
 	c.mu.Unlock()
 	if owed {
 		c.reconcileHold(ctx, run.AgentHandle)

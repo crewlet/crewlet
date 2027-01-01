@@ -4468,9 +4468,6 @@ func (c *Coordinator) awaitEndCaptures(ctx context.Context, run PendingRun) (Pen
 		within = time.Until(until)
 	}
 	for {
-		if captureInFlight(run, c.now()) {
-			c.endingGoesOn(run.TurnID) // A WAIT, which ends by itself, and no failure.
-		}
 		waited, found, err := c.awaitCapture(ctx, run, within, captureInFlight)
 		if err != nil || !found {
 			return waited, found, err

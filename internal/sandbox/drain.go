@@ -204,7 +204,6 @@ func (c *Coordinator) awaitCalls(ctx context.Context, run PendingRun) ([]unfinis
 			if len(waiting) == 0 {
 				return left, len(seen), nil
 			}
-			c.endingGoesOn(run.TurnID) // A WAIT FOR A CALL, no failure, where it is an ending's.
 		}
 		timer := time.NewTimer(c.nextDue(current, run))
 		select {

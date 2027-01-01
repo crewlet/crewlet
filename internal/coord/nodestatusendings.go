@@ -19,8 +19,8 @@ type EndingsStuck struct {
 	Turns []string `json:"turns"`
 
 	// Seat is the handle of the seat that waits longest, bounded to [iam.MaxLogin]; Since when
-	// its first failed try in a row was, on the node's own clock; and Error why the last one
-	// failed, bounded to [MaxEndingErrorBytes].
+	// it began to fail, on the node's own clock, what its tries waited left out; and Error why the
+	// last one failed, bounded to [MaxEndingErrorBytes].
 	Seat  string    `json:"seat"`
 	Since time.Time `json:"since"`
 	Error string    `json:"error"`
