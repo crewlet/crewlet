@@ -2622,10 +2622,10 @@
               "type": "string"
             }
           ],
-          "description": "A member's leaf listener, where the fleet's leaves join. Admits only a leaf whose key is derived from secrets.keys. A member with one is in a fleet, so it needs stream.store_dir."
+          "description": "A member's leaf listener, for leaves that reach this port; those that reach its dashboard need none. Admits only a leaf whose key is derived from secrets.keys. A member with one is in a fleet, so it needs stream.store_dir."
         },
         "urls": {
-          "description": "Leaf listeners of the members this node joins as a LEAF - no JetStream, no replica, no vote - e.g. nats-leaf://member-a.internal:7422. Any one that answers will do. Only a node without the data role may be a leaf, and an embedded node without it must be one.",
+          "description": "Where this node reaches the members it joins as a LEAF - no JetStream, no replica, no vote: the address their dashboard is opened at, e.g. https://crewlet.example.com, or a member's leaf listener, e.g. nats-leaf://member-a.internal:7422. Any one that answers will do. Only a node without the data role may be a leaf, and an embedded node without it must be one.",
           "items": {
             "type": [
               "string",

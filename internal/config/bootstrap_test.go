@@ -397,6 +397,8 @@ func TestAFleetURLCarriesNoCredential(t *testing.T) {
 		{"a leaf's user and password with no scheme", leaf(`"nats-leaf://member-b.internal:7422", ` +
 			`"ops:s3cret@member-a.internal:7422"`), "stream.leaf.urls[1]"},
 		{"a leaf's bare token with no scheme", leaf(`"s3cret@member-a.internal:7422"`), "stream.leaf.urls[0]"},
+		{"a dashboard's address with a user and password", leaf(`"https://ops:s3cret@crewlet.example.com"`),
+			"stream.leaf.urls[0]"},
 		{"a leaf's userinfo beside a port that does not parse",
 			leaf(`"nats-leaf://ops:s3cret@member-a.internal:74x22"`), "stream.leaf.urls[0]"},
 	} {

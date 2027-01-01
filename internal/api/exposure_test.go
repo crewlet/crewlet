@@ -24,6 +24,8 @@ var apiOwnUnguarded = []string{
 	"GET /health", "GET /ready", "GET /{$}", "GET /dashboard", "GET /dashboard/{$}", "GET /favicon.ico", "GET /static/",
 	// An artifact's link, which reads its path and opens the artifact's page (ADR-0200).
 	"GET /artifact/{ref}",
+	// A dispatcher to internal/fleetlink, which has the other node prove itself.
+	"GET /fleet/link",
 	"POST /otlp/{token}/v1/{signal}",
 	// Dispatchers to Gitlet, which checks the box's token itself.
 	host.PatternBoxInfoRefs, host.PatternBoxUploadPack, host.PatternBoxReceivePack,

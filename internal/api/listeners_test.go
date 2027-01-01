@@ -53,8 +53,8 @@ var publicRoutes = []struct{ method, path string }{
 }
 
 // adminRoutes are the routes that stay on api.port: the probes, the dashboard
-// shell and its assets, the REST and query reads, and a write. Each is mounted
-// on [listenerApp] as well.
+// shell and its assets, the REST and query reads, a write, and another node's
+// link. Each is mounted on [listenerApp] as well.
 var adminRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/health"},
 	{http.MethodGet, "/ready"},
@@ -64,6 +64,7 @@ var adminRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/agents"},
 	{http.MethodGet, "/query/viewer"},
 	{http.MethodPost, "/backup"},
+	{http.MethodGet, "/fleet/link"},
 }
 
 // listenerApp is a configured, authenticated node with every optional surface
