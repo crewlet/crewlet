@@ -251,7 +251,7 @@ func openCodeDocs(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 	paths Paths) ([]openCodePolicyDoc, error) {
 	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: openCodePointWait.Seconds()}
 	res, err := box.Exec(ctx, shellword.Login(saidShell+`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
-		`unset OPENCODE_CONFIG_CONTENT; command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
+		openCodeQuiet()+`command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
 		openCodeOwnData(paths)+`[ -z "$croleft" ] || printf '\n%s%s\n' '`+openCodeDBLeft+`' "$croleft"; `+
 		`echo `+openCodeDocMark+`; opencode api --standalone config.get < /dev/null 2> "$e"; c=$?; `+
 		`echo; echo "`+openCodeDocEnd+`$c"; `+saidStart(openCodeSaidMax)+` < "$e"; rm -f "$e"`),
@@ -300,7 +300,7 @@ func openCodeDocs(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 // answers no list refuses the run, as config.get's absence does.
 func openCodeAgentRules(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	top []openCodePolicyRule) ([]openCodePolicyRule, error) {
-	content, err := json.Marshal(map[string]any{"permissions": openCodeRuleList(top)})
+	content, err := json.Marshal(openCodeAutomationsOff(map[string]any{"permissions": openCodeRuleList(top)}))
 	if err != nil {
 		return nil, fmt.Errorf("executor: encoding the run's rules for OpenCode: %w", err)
 	}

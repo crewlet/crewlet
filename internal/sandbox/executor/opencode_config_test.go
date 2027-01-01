@@ -405,20 +405,19 @@ func TestTheEntriesTheRunOwnsStateDisabledFalse(t *testing.T) {
 	}
 }
 
-// A RUN FIRES NO OPENCODE AUTOMATION, its model's or a person's. OpenCode 2.3.2
-// keeps automations (a prompt, a script or a shell command on a timer) in the
-// box's database behind `experimental.automations`; a document beneath the
-// run's that turns it on (the box home's, a repository's) let the model's and
-// the person's schedules fire on the box's next server, with no turn behind
-// them. The run's document turns it off, and OpenCode ranks the run's above
-// both, so none fires (measured on 2.3.2, code-sandbox.md's OpenCode section).
+// A RUN FIRES NO OPENCODE AUTOMATION, its model's or a person's: a prompt, a
+// script or a shell command on a timer, kept in the box's database and fired by
+// its next server, with no turn behind it. The run's document turns them off
+// under both names, the one 2.4.0 and newer read and 2.3.2's, and OpenCode ranks
+// it above a document beneath that turns them on (the box home's, a
+// repository's), so none fires (measured, code-sandbox.md's OpenCode section).
 //
-// Mutation: drop the key, or write it true, and this goes red.
+// Mutations, each red: drop either setting; write either true.
 func TestARunFiresNoOpenCodeAutomation(t *testing.T) {
 	t.Parallel()
 	_, box := openCodeBox(t, t.TempDir())
 	p := executor.PathsFor(box)
-	optIn := []byte(`{"experimental":{"automations":true}}` + "\n")
+	optIn := []byte(`{"automations":true,"experimental":{"automations":true}}` + "\n")
 	for _, at := range []string{filepath.Join(p.Home, ".config", "opencode", "opencode.json"),
 		filepath.Join(p.Home, sandbox.WorkspaceSubdir, "opencode.json")} {
 		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil { //nolint:gosec // the box's own directory
@@ -443,10 +442,14 @@ func TestARunFiresNoOpenCodeAutomation(t *testing.T) {
 				t.Fatal(err)
 			}
 			var cfg struct {
+				Automations  json.RawMessage            `json:"automations"`
 				Experimental map[string]json.RawMessage `json:"experimental"`
 			}
 			if err := json.Unmarshal(raw, &cfg); err != nil {
 				t.Fatalf("unmarshal: %v\n%s", err, raw)
+			}
+			if string(cfg.Automations) != "false" {
+				t.Errorf("the configuration's automations is %q, want false:\n%s", cfg.Automations, raw)
 			}
 			if len(cfg.Experimental) != 1 || string(cfg.Experimental["automations"]) != "false" {
 				t.Errorf("the configuration's experimental is %s, want automations false alone:\n%s",
