@@ -256,25 +256,35 @@ func (in ReanchorInputs) mayServeFirst() string {
 }
 
 // saidOfDamaged is refusal, which may be nil, with what comes first on each node it goes past or asks to start whose database can't say
-// where its rows are: no reanchor goes on from those, and it has no snapshot to give.
+// where its rows are: no reanchor goes on from those, and it has no snapshot to give. ONE THAT RUNS IS STOPPED to go on without it, which
+// a refusal that sends the operator there ([ReanchorInputs.apart]) doesn't say.
 func (in ReanchorInputs) saidOfDamaged(refusal error) error {
-	if _, tells := Tell(refusal); refusal == nil || !tells {
+	told, tells := Tell(refusal)
+	if refusal == nil || !tells {
 		return refusal
 	}
 	may := in.mayServe()
 	named := slices.Concat(in.Passes(), may.away, may.parted, may.silent)
-	var nodes []string
+	var nodes, run []string
 	for _, peer := range in.Peers {
 		if peer.Unplaced && slices.Contains(named, peer.Node) {
 			nodes = append(nodes, peer.Node)
+			if slices.ContainsFunc(in.Running, func(p SeenPeer) bool { return p.Node == peer.Node }) {
+				run = append(run, peer.Node)
+			}
 		}
 	}
 	if len(nodes) == 0 {
 		return refusal
 	}
 	slices.Sort(nodes)
+	slices.Sort(run)
+	stop := ""
+	if len(run) > 0 && !strings.Contains(told, "stop it first") && !strings.Contains(told, "stop them first") {
+		stop = fmt.Sprintf(". To go on without them instead, stop %s first and re-run", words.And(run))
+	}
 	return joined(refusal, fmt.Sprintf("the database of %s can't say where its rows are, so nothing goes on from them until that is put "+
-		"right: `crewlet retention reanchor -stream %s` there says how", words.And(nodes), in.Stream))
+		"right: `crewlet retention reanchor -stream %s` there says how%s", words.And(nodes), in.Stream, stop))
 }
 
 // waits is whether its rows are stopped below generation opened with nothing to re-anchor: the log holds all that they

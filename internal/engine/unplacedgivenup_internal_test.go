@@ -19,7 +19,9 @@ import (
 // force flag, which then says what goes. It may ask more, never less. Where these rows are on the log, only what this node had read
 // itself brings a reanchor about, so that is what it asks over.
 //
-// Mutations: weigh the damaged one by its zeros where peers are held against these rows; leave out those whose record the log holds.
+// WHILE THAT PEER RUNS NO FLAG GOES PAST IT, and the answer says to stop it, since a reanchor there, or its snapshot, is no way on.
+//
+// Mutations: say nothing of stopping it; weigh the damaged one by its zeros where peers are held against these rows; leave out those whose record the log holds.
 func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 	t.Parallel()
 	e, _, _ := engineWithRecords(t)
@@ -70,7 +72,7 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 	here := map[string]rows{"on the log": {gen, last, stored[last]}, "past its end": {gen, last + 3, later}, "behind the trim": {gen, 2, stored[2]},
 		"a generation back": {gen - 1, last, stored[last]}, "nowhere": {}}
 	// Where the peer that reads is named, so that no cell is alike for being empty.
-	named := 0
+	named, stops := 0, 0
 	for at, own := range here {
 		if own.gen == 0 {
 			execsOnRows(t, e.backends, `DELETE FROM statelog_cursor WHERE stream = '`+running.spec.Name+`'`)
@@ -81,6 +83,7 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 				store.EncodeTime(own.at), store.EncodeTime(own.at)))
 		}
 		for where, stood := range peers {
+			passes := false
 			asks := func(pos coord.DomainPosition, force bool) (statelog.ReanchorPlan, string, bool) {
 				t.Helper()
 				if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "other-node", At: time.Now().UTC(),
@@ -94,6 +97,11 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 				if at == "on the log" {
 					in.ReadBefore = &statelog.HeldRecord{StreamCreatedAt: live, Generation: gen, Seq: last + 20, StoredAt: later}
 				}
+				e.runningPast(t.Context(), &in)
+				if in.RunningUnread != nil {
+					t.Fatal(in.RunningUnread)
+				}
+				passes = slices.Contains(in.Passes(), "other-node")
 				plan, err := statelog.PermitReanchor(in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(live), Discard: true, Force: force})
 				said, _ := statelog.Tell(err)
 				return plan, said, errors.Is(err, statelog.ErrReanchorRefused) && strings.Contains(said, "other-node")
@@ -121,9 +129,26 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 				t.Errorf("these rows %s, its record %s: forced it gives up %+v of the damaged peer (refused: %v), and %+v of the readable one (%v)", at, where,
 					over.GivenUp, refuses, plan.GivenUp, refused)
 			}
+
+			holdsPresence(t, e.backends.Coord, "other-node", "other-node:1")
+			_, said, running := asks(damaged, true)
+			if passes {
+				stops++
+				if !running || !strings.Contains(said, "stop it first") && !strings.Contains(said, "stop other-node first") {
+					t.Errorf("these rows %s, its record %s: while it runs, forced, it says %q (refused: %v), want it stopped first", at, where, said, running)
+				}
+			}
+			lease, err := e.backends.Coord.Get(t.Context(), coord.NodeResource("other-node"))
+			if err != nil || lease == nil {
+				t.Fatalf("its presence: %v (%v)", lease, err)
+			}
+			if _, err := e.backends.Coord.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	if named < 12 {
-		t.Errorf("the readable peer is named in %d of %d cells, so the table shows little", named, len(peers)*len(here))
+	if named < 12 || stops < 12 {
+		t.Errorf("the readable peer is named in %d of %d cells, and the damaged one is gone past in %d, so the table shows little", named,
+			len(peers)*len(here), stops)
 	}
 }
