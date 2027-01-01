@@ -3,6 +3,7 @@ package jetstreamtest
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -53,6 +54,65 @@ func TestEveryMemberReadsTheWholeMetadataGroup(t *testing.T) {
 	}
 }
 
+// WHO RUNS EVERY MEMBER HEARS FROM THE LEADER, a follower too, which has no word of the others itself. Once the leader is gone the one
+// elected after it says so of that one, and where none can be elected nobody says anything of anyone.
+//
+// Mutations: answer with this member's own view; take whoever answers for the leader; go by the last answer where nobody leads.
+func TestEveryMemberHearsFromTheLeaderWhoRuns(t *testing.T) {
+	t.Parallel()
+	c := StartCluster(t, 3, js.Config{})
+	hears := func(i, run int) js.MetaGroup {
+		t.Helper()
+		within, done := context.WithTimeout(t.Context(), time.Minute)
+		defer done()
+		for {
+			group, err := c.Servers[i].Heard(within)
+			up := 0
+			for _, p := range group.Peers {
+				if p.Runs() {
+					up++
+				}
+			}
+			if err == nil && len(group.Peers) == 3 && up == run {
+				return group
+			}
+			select {
+			case <-within.Done():
+				t.Fatalf("member %d never hears that %d run: %+v (%v)", i, run, group, err)
+			case <-time.After(50 * time.Millisecond): //fixedwait:liveness paces the poll
+			}
+		}
+	}
+	for i := range c.Servers {
+		hears(i, 3)
+	}
+	led := leaderOf(t, c)
+	c.StopMember(led)
+	var rest []int
+	for i := range c.Servers {
+		if i != led {
+			rest = append(rest, i)
+			group := hears(i, 2)
+			at := slices.IndexFunc(group.Peers, func(p js.MetaPeer) bool { return p.Name == c.Configs[led].ServerName })
+			if at < 0 || group.Peers[at].Runs() || group.LeftBy(raftpeer.IDOf(c.Configs[i].ServerName)).Decides() {
+				t.Errorf("member %d hears %+v, want the one that is gone not to run, and neither of the others to spare", i, group.Peers)
+			}
+		}
+	}
+	c.StopMember(rest[0])
+	within, done := context.WithTimeout(t.Context(), time.Minute)
+	defer done()
+	for {
+		group, err := c.Servers[rest[1]].Heard(within)
+		if within.Err() != nil {
+			t.Fatalf("the one left alone hears who runs still: %+v (%v)", group.Peers, err)
+		}
+		if errors.Is(err, js.ErrNoMetaLeader) {
+			return
+		}
+	}
+}
+
 // A MEMBER THAT IS GONE FOR GOOD IS REMOVED THROUGH ANY SURVIVOR'S SYSTEM
 // ACCOUNT, and stops being a voter every election and every create waits on.
 // The removal returns once the member that carried it has APPLIED it — carried
@@ -78,7 +138,7 @@ func TestAMemberGoneForGoodIsRemovedFromTheMetadataGroup(t *testing.T) {
 	peer := raftpeer.IDOf(name)
 	c.Servers[gone].Shutdown()
 
-	if err := c.Servers[carrier].RemovePeer(t.Context(), peer); err != nil {
+	if err := c.Servers[carrier].RemovePeer(t.Context(), peer, nil); err != nil {
 		t.Fatalf("remove %s through a survivor: %v", name, err)
 	}
 	if group, err := c.Servers[carrier].MetaGroup(); err != nil || group.Counts(peer) {
@@ -89,7 +149,7 @@ func TestAMemberGoneForGoodIsRemovedFromTheMetadataGroup(t *testing.T) {
 		return !g.Counts(peer) && len(g.Peers) == 2
 	})
 	for _, other := range []string{name, "never-a-member"} {
-		if err := c.Servers[carrier].RemovePeer(t.Context(), raftpeer.IDOf(other)); !errors.Is(err, js.ErrNotAMetaPeer) {
+		if err := c.Servers[carrier].RemovePeer(t.Context(), raftpeer.IDOf(other), nil); !errors.Is(err, js.ErrNotAMetaPeer) {
 			t.Errorf("removing %s answered %v, want the group to say it counts no such "+
 				"voter", other, err)
 		}
@@ -128,7 +188,7 @@ func TestAMemberGoneForGoodIsRemovedAfterEverySurvivorRestarted(t *testing.T) {
 				"so this case stages nothing: %+v", p.Name, group.Peers)
 		}
 	}
-	if err := c.Servers[0].RemovePeer(t.Context(), peer); err != nil {
+	if err := c.Servers[0].RemovePeer(t.Context(), peer, nil); err != nil {
 		t.Fatalf("remove the dead member by its peer id: %v", err)
 	}
 	awaitGroup(t, c.Servers[1], func(g js.MetaGroup) bool {
@@ -146,10 +206,10 @@ func TestAMemberRefusesToCarryItsOwnRemoval(t *testing.T) {
 	c := StartCluster(t, 3, js.Config{})
 	leaderOf(t, c)
 	self := raftpeer.IDOf(c.Configs[0].ServerName)
-	if err := c.Servers[0].RemovePeer(t.Context(), self); !errors.Is(err, js.ErrRemovingSelf) {
+	if err := c.Servers[0].RemovePeer(t.Context(), self, nil); !errors.Is(err, js.ErrRemovingSelf) {
 		t.Fatalf("a member asked to carry its own removal answered %v", err)
 	}
-	if err := c.Servers[0].RemovePeer(t.Context(), c.Configs[1].ServerName); err == nil ||
+	if err := c.Servers[0].RemovePeer(t.Context(), c.Configs[1].ServerName, nil); err == nil ||
 		errors.Is(err, js.ErrNotAMetaPeer) {
 		t.Fatalf("a server NAME offered as a peer id answered %v, want a refusal of "+
 			"its spelling before the group was asked", err)
@@ -179,7 +239,7 @@ func TestTheLeaderGoneForGoodIsRemovedOnceTheSurvivorsElectAnother(t *testing.T)
 
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	if err := c.Servers[carrier].RemovePeer(ctx, raftpeer.IDOf(name)); err != nil {
+	if err := c.Servers[carrier].RemovePeer(ctx, raftpeer.IDOf(name), nil); err != nil {
 		t.Fatalf("remove the leader %s through a survivor: %v", name, err)
 	}
 	group, err := c.Servers[carrier].MetaGroup()

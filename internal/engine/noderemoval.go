@@ -12,6 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/words"
@@ -104,6 +106,12 @@ var (
 
 	// ErrRemovalUnjudged is a removal of which nobody could tell whether the others can do with it.
 	ErrRemovalUnjudged = errors.New("engine: whether the node can be removed couldn't be told")
+
+	// ErrStillVotes is that where the fleet's store gives no answer and the broker counts the node: taking its vote out needs no store.
+	ErrStillVotes = errors.New("engine: the broker counts the node still")
+
+	// ErrRemovalUnread is a node to have back of which nobody could read whether it was removed.
+	ErrRemovalUnread = errors.New("engine: whether the node was removed couldn't be read")
 )
 
 // RemovalRefused is a removal that the others could not do with.
@@ -137,10 +145,11 @@ func removalsInOrder(ctx context.Context, records coord.NodeRemovals) ([]coord.N
 	return all, nil
 }
 
-// nodeRemovalWait is how long a request about a node's removal takes at most. The broker's servers are asked twice, each time within
-// [brokerReadWait], and the rest is the coordination store's: a few reads and a write, which take milliseconds unless its leader has just
-// gone and another one is elected.
-const nodeRemovalWait = 4 * brokerReadWait
+// nodeRemovalWait is how long a request about a node's removal takes at most. The broker's servers say who they are within
+// [brokerReadWait], and what there is of the copies within [copiesWait]. The rest is the coordination store's: a few reads and a write,
+// which take milliseconds unless its leader has just gone and another one is elected. Where it gives no answer, the broker's leader is asked
+// for one heartbeat more.
+const nodeRemovalWait = copiesWait + 3*brokerReadWait + jsprovision.ReAsk
 
 // NodeRemovalWait is it, for whoever waits for the answer.
 func NodeRemovalWait() time.Duration { return nodeRemovalWait }
@@ -161,9 +170,22 @@ func unlessMoved[T any](ask func() (T, error)) (out T, err error) {
 
 // Remove judges ask and has the fleet see to it. Refused it is a [*RemovalRefused] or one of the errors above.
 func (r *NodeRemovals) Remove(ctx context.Context, ask NodeRemovalAsk) (NodeRemovalSaid, error) {
-	ctx, cancel := context.WithTimeout(ctx, nodeRemovalWait)
+	most, done := context.WithTimeout(ctx, nodeRemovalWait)
+	defer done()
+	ctx, cancel := context.WithTimeout(most, nodeRemovalWait-jsprovision.ReAsk)
 	defer cancel()
-	return unlessMoved(func() (NodeRemovalSaid, error) { return r.remove(ctx, ask) })
+	said, err := unlessMoved(func() (NodeRemovalSaid, error) { return r.remove(ctx, ask) })
+	if broker := r.e.backends.broker; errors.Is(err, coord.ErrUnavailable) && broker != nil {
+		// THE STORE IS IN THE BROKER, so what helps is another thing where that has no leader either: no server can be taken out of it then.
+		group, unled := broker.Heard(most)
+		switch {
+		case errors.Is(unled, jetstream.ErrNoMetaLeader):
+			err = fmt.Errorf("%w: %w", err, unled)
+		case group.Counts(raftpeer.IDOf(ask.Node)):
+			err = fmt.Errorf("%w: %w", ErrStillVotes, err)
+		}
+	}
+	return said, err
 }
 
 func (r *NodeRemovals) remove(ctx context.Context, ask NodeRemovalAsk) (NodeRemovalSaid, error) {
@@ -252,7 +274,7 @@ func (r *NodeRemovals) readmit(ctx context.Context, node string, by iam.Actor) (
 	is, found, err := r.e.backends.Fleet.NodeRemoval(ctx, node)
 	switch {
 	case err != nil:
-		return NodeRemovalView{}, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
+		return NodeRemovalView{}, fmt.Errorf("%w: %w", ErrRemovalUnread, err)
 	case !found:
 		return NodeRemovalView{}, ErrNodeNotRemoved
 	case is.Step == coord.RemovalReturns:
@@ -374,24 +396,39 @@ func (n *nodeSight) givesUp(is coord.NodeRemoval, ask NodeRemovalAsk, goes map[s
 // sentence is clause, which begins with a word of our own, by itself.
 func sentence(clause string) string { return strings.ToUpper(clause[:1]) + clause[1:] + "." }
 
-// stay is the broker's servers without those of goes, and which of them run.
-func (n *nodeSight) stay(goes map[string]bool) (stay, up, down []words.Said) {
-	peers := map[string]bool{}
+// left is the broker's servers, by their leader's word, once the node is gone, and before it the others of goes.
+func (n *nodeSight) left(goes map[string]bool) jetstream.Left {
+	group := jetstream.MetaGroup{Peers: slices.Clone(n.heardBy.Peers)}
 	for node, is := range goes {
-		peers[raftpeer.IDOf(node)] = is
-	}
-	for _, p := range n.servers.peers {
-		if peers[p.Peer] {
-			continue
-		}
-		name := words.Said(n.servers.name(p))
-		if stay = append(stay, name); p.Offline {
-			down = append(down, name)
-		} else {
-			up = append(up, name)
+		if is && node != n.id {
+			group.Peers = slices.DeleteFunc(group.Peers, func(p jetstream.MetaPeer) bool { return p.Peer == raftpeer.IDOf(node) })
 		}
 	}
-	return stay, up, down
+	return group.LeftBy(n.peer)
+}
+
+// cantDecide is why the broker's servers could decide nothing without the one called goes, which leaves left, in a clause, "" where they
+// could. name is what each of them is called.
+func cantDecide(goes string, left jetstream.Left, name func(jetstream.MetaPeer) string) string {
+	down := peersNamed(left.Down, name)
+	switch {
+	case left.Decides():
+		return ""
+	case len(left.Stay) < 2:
+		return oneOf(len(left.Stay), "one node", "no node") + " would be left to keep the company's data, and it takes two at least: add " +
+			"another one first"
+	}
+	return fmt.Sprintf("too few of the broker's servers would run to decide anything without %s while %s %s down: start %s, or remove %s first",
+		goes, words.And(down), oneOf(len(down), "is", "are"), oneOf(len(down), "it", "them"), oneOf(len(down), "it", "them"))
+}
+
+// peersNamed is what each of peers is called.
+func peersNamed(peers []jetstream.MetaPeer, name func(jetstream.MetaPeer) string) []words.Said {
+	out := make([]words.Said, len(peers))
+	for i, p := range peers {
+		out[i] = words.Said(name(p))
+	}
+	return out
 }
 
 // never is what speaks against the node's removal however it is asked for, a clause on each: without the node nothing would go on that
@@ -399,21 +436,14 @@ func (n *nodeSight) stay(goes map[string]bool) (stay, up, down []words.Said) {
 func (n *nodeSight) never(goes map[string]bool) (whys []string) {
 	stays := n.besides(goes)
 	if _, member := n.voter(); member {
-		// MORE THAN HALF OF THE BROKER'S SERVERS HAVE TO RUN for it to decide anything, and it goes on counting this one until they have
-		// decided not to. One server that is to be one of several, and is left alone, decides nothing at all.
-		stay, up, down := n.stay(goes)
-		switch need := (len(stay)+1)/2 + 1; {
-		case len(stay) < 2:
-			whys = append(whys, fmt.Sprintf("%s would be left to keep the company's data, and it takes two at least: add another one first",
-				oneOf(len(stay), "one node", "no node")))
-		case len(up) < need:
-			whys = append(whys, fmt.Sprintf("too few of the broker's servers would run to decide anything without %s while %s %s down: start %s, "+
-				"or remove %s first", n.id, words.And(down), oneOf(len(down), "is", "are"), oneOf(len(down), "it", "them"), oneOf(len(down), "it", "them")))
+		left := n.left(goes)
+		if why := cantDecide(n.id, left, n.servers.name); why != "" {
+			whys = append(whys, why)
 		}
 		// THE STREAMS COME DOWN TO THE SERVERS THERE ARE ([fleetSettingsDuty.fits]), and a node that goes by more couldn't start again.
-		if rests, _ := n.needs.over(len(stay), goes); rests != nil {
+		if rests, _ := n.needs.over(len(left.Stay), goes); rests != nil {
 			whys = append(whys, fmt.Sprintf("each stream would be kept in %s, and %s: add another node first, or take `stream.sync` out of %s",
-				words.Count(len(stay), "copy", "copies"), rests.Why(), oneOr(rests.Nodes, "its file", "their files")))
+				words.Count(len(left.Stay), "copy", "copies"), rests.Why(), oneOr(rests.Nodes, "its file", "their files")))
 		}
 	} else if data := func(p placement.NodeProfile) bool { return p.HoldsData() }; n.keepsData() && !slices.ContainsFunc(stays, data) {
 		whys = append(whys, "no other node keeps the company's data")
@@ -464,7 +494,7 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 		out.Warnings = append(out.Warnings, unseen)
 	}
 	if _, member := n.voter(); member {
-		stay, _, _ := n.stay(goes)
+		stay := peersNamed(n.left(goes).Stay, n.servers.name)
 		if len(stay) == 2 {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("Only %s are left to keep the company's data then, and nothing can be changed while "+
 				"either is down.", words.And(stay)))

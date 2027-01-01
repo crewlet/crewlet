@@ -814,7 +814,7 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 		} else if said := err.Error(); !strings.Contains(said, "run the same `crewlet restore` again") || strings.Contains(said, inUse) != (is.Restore == "") {
 			t.Errorf("beside one that is as %+v it says %q, want how a restore goes on, and how to end one that nobody began only where none is known", is, said)
 		}
-		if err := cfg.MayStay(t.Context(), js, jetstream.MetaGroup{}); !errors.Is(err, ErrRestoreIncomplete) {
+		if err := cfg.MayStay(t.Context(), js, nil); !errors.Is(err, ErrRestoreIncomplete) {
 			t.Errorf("it stays with one that is as %+v: %v, want ErrRestoreIncomplete", is, err)
 		}
 		if is.Ready+is.Restore != "" {
@@ -835,7 +835,7 @@ func TestAnEngineStaysOutWhileAServerWaitsForARestore(t *testing.T) {
 	if err := silent.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.MayStay(t.Context(), js, jetstream.MetaGroup{}); err == nil {
+	if err := cfg.MayStay(t.Context(), js, nil); err == nil {
 		t.Error("one that doesn't answer is taken for one that doesn't wait")
 	}
 	silent.Close()

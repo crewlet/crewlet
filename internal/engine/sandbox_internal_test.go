@@ -1145,9 +1145,9 @@ func refusesAParkPastItsShare(t *testing.T, relaunched bool) {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
 	}
 	pending := e.sandbox.Load().pending
-	resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
+	resumable, _, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: &turnctx.Written{}, ask: strings.Repeat("a", 3<<20),
-	}, segmentCharge{})
+	}, segmentCharge{}, nil)
 	if tooLong := errors.Is(err, errTurnTooLong) && errors.Is(err, turn.ErrPermanent); resumable || tooLong == relaunched || err != nil && !tooLong {
 		t.Fatalf("persistSuspension = %v, %v; want the park refused, as too long for good only where the turn's own launch ends",
 			resumable, err)

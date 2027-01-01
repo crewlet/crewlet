@@ -9901,7 +9901,8 @@ POST /fleet/readmit/{node}?confirm={node}
 | `404` | `node_unknown` | The fleet has no such node, and knows of none that it had |
 | `404` | `node_not_removed` | A readmission of a node that nobody removed |
 | `409` | `node_needed` | The others could not go on without it, or would lose something with it: `detail` says each reason |
-| `503` | `unavailable` | Whether they can could not be told, or somebody else changed the removal each time it was to be kept: nothing was done. Or the store gave no answer, and `detail` says that it may have been kept: read `GET /fleet` first |
+| `503` | `no_leader` | None of the broker's servers leads the others right now, so nobody can tell whether they can go on without it. Nothing was done. Start those that are down, as more than half of them have to run, and ask again. Where that can't be had back, [the company goes on on one server alone, or from a backup](../guides/fleet.md#a-member-that-is-gone-for-good) |
+| `503` | `unavailable` | Whether they can, or for a readmission whether the node was removed, could not be told, or somebody else changed the removal each time it was to be kept: nothing was done. Or the store gave no answer, and `detail` says that it may have been kept: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
 ### The settings there are
@@ -10215,7 +10216,7 @@ The group counts each voter by its raft **peer id**, derived from the server's n
 }
 ```
 
-`active` is nanoseconds since the answering member last heard from the peer. The finding kinds:
+`active` is nanoseconds since the group's leader last heard from the peer, `null` where the member that answers can't know: only the group's leader hears the others, and only since it leads. The finding kinds:
 
 | `kind` | Means |
 |---|---|
@@ -10234,7 +10235,7 @@ unavailable` with a `Retry-After`, not a fleet with no nodes.
 
 **What the node asks a member is signed**, removal and group read alike, under the fleet keyring every state-log record is signed under, in a key domain of its own: the broker's admission vouches for a connection, never a request, so unsigned requests could otherwise change the quorum past every check this route makes. Each request is bound to an id and a deadline inside its signature, and a member refuses an id it has taken while that deadline could still admit it. A member restarted inside that window has forgotten its ids, so a request captured off the wire and replayed there asks again for the removal it named (of a voter already removed unless it rejoined meanwhile). The answer is believed only where the fleet signed it for that request. A member that does not hold the signing key runs nothing and says so, and the next member is asked; a request the fleet did not sign is refused and logged at error on the member (`fleet_broker_request_refused`). The carrying member's `fleet_broker_member_removed` line names who asked (author, kind and credential), read off the signed request ([ADR-0031](https://github.com/crewlet/crewlet/blob/main/adr/0031-every-state-log-record-is-signed.md)).
 
-A removal is **refused while the voter's node holds a live presence lease as a member**, or without saying what its broker is, or is in `away`, neither `stopped` nor `overdue`: a running member taken out of the group stores and answers nothing until its next start. `force=true` removes it anyway, for a member wedged in a way that still renews its lease. A node alive as a **leaf** or a **client** under the voter's name is removed without force: the member it was is gone and its broker never rejoins. The whole gesture is bounded by one wait (the carrying member's commit budget and one round trip); a member that does not answer within it ends the gesture as `outcome_unknown` rather than another member proposing it again. `crewlet fleet broker remove` is a client. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are), and is refused during a [drain](#during-a-drain). Every refusal carries `detail` and `hint`:
+A removal is **refused while the voter's node holds a live presence lease as a member**, or without saying what its broker is, or is in `away`, neither `stopped` nor `overdue`: a running member taken out of the group stores and answers nothing until its next start. `force=true` removes it anyway, for a member wedged in a way that still renews its lease. It also goes on **where the fleet's store can't be read**, which may be for want of this very removal: the node that is asked then carries it itself, so it has to be a member, and `unread` in the answer says what the broker knows of the voter. A node alive as a **leaf** or a **client** under the voter's name is removed without force: the member it was is gone and its broker never rejoins. The whole gesture is bounded by one wait (five seconds to read whether the node runs, the carrying member's commit budget and one round trip); a member that does not answer within it ends the gesture as `outcome_unknown` rather than another member proposing it again. `crewlet fleet broker remove` is a client. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are), and is refused during a [drain](#during-a-drain). Every refusal carries `detail` and `hint`:
 
 | Status | `error` | When |
 |---|---|---|
@@ -10242,11 +10243,13 @@ A removal is **refused while the voter's node holds a live presence lease as a m
 | `400` | `voter_invalid` | It is not a peer id |
 | `404` | `not_a_member` | The group counts no voter by that peer id: a typo, or a removal already made |
 | `409` | `member_live` | The voter's node holds a live presence lease as a member (or does not say), or is away; stop it first, or `force=true` |
+| `409` | `voter_needed` | The voter runs, and the others could decide nothing without it: too few of them run, or only one would be left. `detail` names those that are down, by the word of the one that leads the group, which was told that they stopped or hasn't heard them for ten seconds. Start them, or take them out first; `force=true` doesn't go past this |
 | `409` | `membership_changing` | Another membership change is still committing; ask again once it has |
 | `409` | `external_broker` | The fleet's broker is an external cluster, whose membership is its operator's |
-| `503` | `no_leader` | Nobody answered as leader for the whole wait. The request is retried every second, so an election alone does not end here: the group has lost quorum and can change nothing about itself. A removal whose answer was lost may still have committed, so read the group first |
+| `503` | `unavailable` | Whether the voter's node still runs couldn't be read within five seconds. `detail` says what the broker itself knows of it; `force=true` goes past this |
+| `503` | `no_leader` | Nobody answered as leader for ten seconds at least, asked again and again. An election may take longer than that, so ask again. Where it stays so, the group has lost quorum and can change nothing about itself. A removal whose answer was lost may still have committed, so read the group first |
 | `503` | `no_member` | No live member could carry the removal: including when the only live member is the one being removed (it never carries its own), when no process of a member asked is there to take the request, and when every member asked can't open the key that the request is signed under (its warning `fleet_key_shut` names what its `secrets.keys` needs) |
-| `504` | `outcome_unknown` | The carrying member did not answer, answered with nothing this node can believe (not signed by the fleet, or not the answer to this request), or proposed the removal and then couldn't read its own view of the group to confirm it (its JetStream went off); it may have committed first, so read the group before asking again, and no other member proposes it meanwhile |
+| `504` | `outcome_unknown` | The carrying member did not answer, answered with nothing this node can believe (not signed by the fleet, or not the answer to this request), proposed the removal and then couldn't read its own view of the group to confirm it (its JetStream went off), or had no answer to its request and found then that the others need the member by now; it may have committed first, so read the group before asking again, and no other member proposes it meanwhile |
 | `500` | `broker_remove_failed` | Anything else; read the group before asking again |
 
 ### The fleet's time

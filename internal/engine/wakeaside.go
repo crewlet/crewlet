@@ -178,7 +178,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		var asking []*events.Event
 		asks := boxAsks{}
 		for _, ev := range evs {
-			if e.findMaker(handle, listed, ev, false, false, route.memo, work, asks) {
+			if e.findMaker(handle, listed, ev, startedOne(listed, ev), false, route.memo, work, asks) {
 				asking = append(asking, ev)
 			}
 		}
@@ -187,6 +187,11 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 				continue
 			}
 			about := e.relatedRuns(ctx, handle, listed, ev, work)
+			if run, started := startedRun(listed, ev); started && (len(about) == 0 || about[0].rule != ruleHandedOver) {
+				// ITS OWN RUN'S, whatever conversation that works: behind it, and no other.
+				behind = append(behind, run)
+				continue
+			}
 			if len(about) == 0 {
 				continue
 			}

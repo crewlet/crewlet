@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -154,6 +155,8 @@ func TestABrokerRemovalConfirmsAndNamesEachRefusal(t *testing.T) {
 		code   string
 	}{
 		{&engine.BrokerMemberLive{Node: "node-c"}, http.StatusConflict, "member_live"},
+		{&engine.VoterNeeded{Why: "one node would be left"}, http.StatusConflict, "voter_needed"},
+		{&engine.PresenceUnread{Voter: "node-c", Err: errors.New("no answer")}, http.StatusServiceUnavailable, "unavailable"},
 		{engine.ErrExternalBroker, http.StatusConflict, "external_broker"},
 		{jetstream.ErrNotAMetaPeer, http.StatusNotFound, "not_a_member"},
 		{jetstream.ErrMembershipChanging, http.StatusConflict, "membership_changing"},
@@ -176,7 +179,7 @@ func TestABrokerRemovalConfirmsAndNamesEachRefusal(t *testing.T) {
 // marshalled as the route answers it — a dead member the group still counts,
 // with the peer id a removal of it names, one that is away and no dead member,
 // and a node that does not say what its broker is (`unknown`, never an empty
-// cell). The peer ids are the ones [raftpeer.IDOf] gives the names, as a
+// cell). NULL IS A TIME THAT THE MEMBER CAN'T KNOW, its own here. The peer ids are the ones [raftpeer.IDOf] gives the names, as a
 // real group's are, so a client that forgets a voter's name — as a member that
 // restarted after it died does — still holds the id its removal takes. What
 // each fleet ROW says about its broker is held by the fleet question's own suite.
@@ -195,9 +198,9 @@ func TestTheBrokerAnswerFixtureIsTheEnginesOwn(t *testing.T) {
 		},
 		Group: &jetstream.MetaGroup{Cluster: "acme", Leader: "node-a", Peers: []jetstream.MetaPeer{
 			{Name: "node-a", Peer: peer("node-a"), Self: true, Leader: true, Current: true},
-			{Name: "node-b", Peer: peer("node-b"), Current: true, Active: 412000000},
-			{Name: "node-c", Peer: peer("node-c"), Offline: true, Active: 5400000000000},
-			{Name: "node-d", Peer: peer("node-d"), Offline: true, Active: 42000000000},
+			{Name: "node-b", Peer: peer("node-b"), Current: true, Active: new(time.Duration(412000000))},
+			{Name: "node-c", Peer: peer("node-c"), Offline: true, Active: new(time.Duration(5400000000000))},
+			{Name: "node-d", Peer: peer("node-d"), Offline: true, Active: new(time.Duration(42000000000))},
 		}},
 		GroupFrom: "node-a",
 		Findings: []engine.BrokerFinding{

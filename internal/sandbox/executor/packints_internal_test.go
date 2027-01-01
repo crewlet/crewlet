@@ -38,7 +38,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot", map[string]string{"app": "https://github.com/acme/app.git"}), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"where OpenCode compacts":          openCodePointScript(p, p.OpenCodePoint(), "", openCodePointTimes()),
-		"what a box's OpenCode brings":     openCodeAskedScript(p, p.OpenCodePoint(), openCodeAskedTimes()),
+		"what a box's OpenCode brings":     openCodeAskedScript(p, p.OpenCodePoint(), openCodeAskedTimes(), ""),
 		"a harness memory listing's files": memoryListEach(memoryListBounds), "a memory clear's listing": memoryNameEach(),
 		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
 			[]memoryListScope{{dir: "a", stored: "a", enter: true, above: true}}, memoryListEach(memoryListBounds), memoryListBounds),

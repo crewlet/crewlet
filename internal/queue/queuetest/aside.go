@@ -483,6 +483,26 @@ func (s *suite) runAside(t *testing.T) {
 		}
 	})
 
+	t.Run("a_drain_waits_for_no_aside_mail", func(t *testing.T) {
+		t.Parallel()
+		// A leaving node waits for its handlers, and a handler that set its
+		// delivery aside has returned: what waits aside may wait for hours.
+		//
+		// Mutation: count an aside delivery's handler until its Readmit, and the
+		// drain is told that one still runs.
+		q := s.start(ctx, t)
+		j := newAsideJournal()
+		subscribeBatch(ctx, t, q, "aside.t", "g", j.handler(asideFirst("k")), nil)
+		publish(ctx, t, q, "aside.t", newConvEvent("a", "ca"))
+		j.awaitSizes(t, "a, set aside", 1)
+		if left, err := q.WaitForHandlers(ctx, quietFor); err != nil || left != 0 {
+			t.Fatalf("WaitForHandlers = %d, %v, want none running beside the aside", left, err)
+		}
+		if n, err := q.Readmit(ctx, "aside.t", "g", "k"); err != nil || n != 1 {
+			t.Fatalf("Readmit = %d, %v, want the delivery still aside", n, err)
+		}
+	})
+
 	t.Run("an_aside_past_the_bound_is_handed_back", func(t *testing.T) {
 		t.Parallel()
 		// The bound that keeps a handler that never readmits from pinning

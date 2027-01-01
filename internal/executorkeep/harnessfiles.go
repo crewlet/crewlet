@@ -56,10 +56,11 @@ func (k FileKind) Valid() bool { return slices.Contains(FileKinds, k) }
 const SkillFile = "SKILL.md"
 
 // SkillsFolder is the name of the folder every harness keeps its skills in, each a
-// directory of it, and archivedSkills that of the one Qwen Code moves a skill to that
-// no run used for long.
+// directory of it, skillFolder the other OpenCode gives its own, and archivedSkills that
+// of the one Qwen Code moves a skill to that no run used for long.
 const (
 	SkillsFolder   = "skills"
+	skillFolder    = "skill"
 	archivedSkills = "archived-skills"
 )
 
@@ -67,7 +68,7 @@ const (
 // straight in the outermost folder of skills does not: no skill is the folder all of
 // them stand in, or deleting that one would delete every skill the seat has.
 func IsSkillFile(p string) bool {
-	ofSkills := func(name string) bool { return name == SkillsFolder || name == archivedSkills }
+	ofSkills := func(name string) bool { return name == SkillsFolder || name == skillFolder || name == archivedSkills }
 	dir := path.Dir(p)
 	return path.Base(p) == SkillFile &&
 		(!ofSkills(path.Base(dir)) || slices.ContainsFunc(strings.Split(path.Dir(dir), "/"), ofSkills))
@@ -608,15 +609,16 @@ const (
 	// that fails in every later run, where a note only reads oddly.
 	LeftHoldsSecret LeftOutReason = "holds_secret"
 
-	// LeftOverrules is an entry of the harness's settings ([LeftOut.Entry]) that would take
-	// from a run what its launch gives it, or decide that in the launch's place: its model,
-	// its sign-in, its own tools. The turn's is not kept, and one the seat holds is given to
-	// no run whose launch it would overrule.
+	// LeftOverrules is an entry of the harness's settings ([LeftOut.Entry]), or a file the
+	// harness runs or reads rules in, that would take from a run what its launch gives it, or
+	// decide that in the launch's place: its model, its sign-in, its own tools. The turn's is
+	// not kept, and an entry the seat holds is given to no run whose launch it would overrule.
 	LeftOverrules LeftOutReason = "overrules_launch"
 
 	// LeftInvalid is an entry the harness itself reads no setting in ([LeftOut.Entry]), or a
-	// file it can't read: Claude Code drops a whole settings file for one value of a wrong
-	// type, and Codex every command rule for one file it can't parse, so kept it would cost
+	// file it can't read or would not start with: Claude Code drops a whole settings file for
+	// one value of a wrong type, Codex every command rule for one file it can't parse, and
+	// OpenCode answers nothing beside a plugin whose setup never ends, so kept it would cost
 	// the seat every other.
 	LeftInvalid LeftOutReason = "invalid"
 
