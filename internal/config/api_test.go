@@ -138,7 +138,7 @@ func TestASatelliteServingNoApiIsRefusedWithoutAKeyring(t *testing.T) {
 	t.Parallel()
 	const satellite = "node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
 		"stream:\n  leaf:\n    urls: [nats-leaf://data-a.internal:7422]\n" +
-		"coordination:\n  type: embedded-kv\napi:\n  port: 0\n"
+		"api:\n  port: 0\n"
 	_, err := ParseBootstrap([]byte(satellite), EnvOnly())
 	if err == nil {
 		t.Fatal("a seats-only node with no keyring validated, and the engine " +

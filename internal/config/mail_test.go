@@ -108,7 +108,7 @@ func TestOnlyANamedLoadBalancerIsBelieved(t *testing.T) {
 // without the role.
 func TestTheMailPortIsNoOtherListeners(t *testing.T) {
 	t.Parallel()
-	const at25 = "stream:\n  store_dir: /var/js\n  leaf:\n    port: 25\ncoordination:\n  type: embedded-kv\n"
+	const at25 = "stream:\n  store_dir: /var/js\n  leaf:\n    port: 25\n"
 	for name, tc := range map[string]struct {
 		doc   string
 		clash bool

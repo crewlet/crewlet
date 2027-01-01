@@ -178,11 +178,11 @@ func TestAnEngineThatDidNotFailTellsItsParentNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken := nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db"))
-	release, err := taken.Keep()
+	kept, err := taken.Keep()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(release)
+	t.Cleanup(kept.Release)
 	told := &interrupts{}
 	told.asked.Store(true)
 	broke := errors.New("address already in use")

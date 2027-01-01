@@ -43,7 +43,7 @@ func (n *lostRead) together(t *testing.T) *externaltest.Server {
 	for _, b := range []*config.Bootstrap{&n.node, &n.aged} {
 		b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
 		b.Stream.StoreDir, b.Stream.StoreMaxBytes = "", 0
-		b.Coordination.Type, b.Coordination.LeaseTTLSeconds = config.CoordinationEmbeddedKV, time.Hour.Seconds()
+		b.Coordination.LeaseTTLSeconds = time.Hour.Seconds()
 	}
 	return srv
 }

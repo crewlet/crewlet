@@ -75,7 +75,7 @@ func TestBootstrapValidatorRejections(t *testing.T) {
 			"stream:\n  cluster:\n    advertise: nat.example.com:6222\n",
 			"stream.cluster.name", ErrMissing,
 		},
-		{"external stream with no url", "stream:\n  type: nats\n  credentials: /etc/crewlet/engine.creds\ncoordination:\n  type: embedded-kv\n", "stream.url", ErrMissing},
+		{"external stream with no url", "stream:\n  type: nats\n  credentials: /etc/crewlet/engine.creds\n", "stream.url", ErrMissing},
 		{"embedded stream with a url", "stream:\n  url: nats://localhost:4222\n", "stream.url", ErrConflict},
 		// `debug` starts the EMBEDDED server verbose. Against an external
 		// cluster it reaches nothing, so it is refused for the reason
@@ -84,26 +84,21 @@ func TestBootstrapValidatorRejections(t *testing.T) {
 		// happened".
 		{
 			"external stream with the embedded broker's debug flag",
-			"stream:\n  type: nats\n  url: nats://x:4222\n  credentials: /etc/crewlet/engine.creds\n  debug: true\n" +
-				"coordination:\n  type: embedded-kv\n",
+			"stream:\n  type: nats\n  url: nats://x:4222\n  credentials: /etc/crewlet/engine.creds\n  debug: true\n",
 			"stream.debug", ErrConflict,
 		},
-
-		{"unknown coordination type", "coordination:\n  type: zookeeper\n", "coordination.type", ErrUnknownValue},
 
 		// HALF A KEYPAIR dials and is refused by the broker with an
 		// error naming neither file — which is the one shape of TLS
 		// misconfiguration a config can catch on a laptop.
 		{
 			"stream client cert with no key",
-			"stream:\n  type: nats\n  url: nats://x:4222\n  tls:\n    cert: /etc/c.pem\n" +
-				"coordination:\n  type: embedded-kv\n",
+			"stream:\n  type: nats\n  url: nats://x:4222\n  tls:\n    cert: /etc/c.pem\n",
 			"stream.tls.key", ErrMissing,
 		},
 		{
 			"stream client key with no cert",
-			"stream:\n  type: nats\n  url: nats://x:4222\n  credentials: /etc/crewlet/engine.creds\n  tls:\n    key: /etc/k.pem\n" +
-				"coordination:\n  type: embedded-kv\n",
+			"stream:\n  type: nats\n  url: nats://x:4222\n  credentials: /etc/crewlet/engine.creds\n  tls:\n    key: /etc/k.pem\n",
 			"stream.tls.cert", ErrMissing,
 		},
 		{"port out of range", "api:\n  port: 70000\n", "api.port", ErrOutOfRange},
@@ -200,14 +195,8 @@ func TestBootstrapTopologyRules(t *testing.T) {
 		want string
 	}{
 		{
-			name: "a fleet on local coordination",
-			yaml: "stream:\n  cluster:\n    name: acme\n    peers: [nats://a:6222, nats://b:6222, nats://c:6222]\n",
-			path: "coordination.type",
-			want: "every node in a fleet would claim every seat",
-		},
-		{
 			name: "a two-node fleet",
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  cluster:\n    name: acme\n    peers: [nats://b:6222]\n",
+			yaml: "stream:\n  cluster:\n    name: acme\n    peers: [nats://b:6222]\n",
 			path: "stream.cluster.peers",
 			want: "no coordination quorum",
 		},
@@ -216,16 +205,6 @@ func TestBootstrapTopologyRules(t *testing.T) {
 			yaml: "stream:\n  replicas: 3\n",
 			path: "stream.replicas",
 			want: "needs peers",
-		},
-		// AN EMPTY COORDINATION TYPE IS LOCAL, and so a fleet on it is
-		// refused: it used to escape this rule — neither "local" nor
-		// "embedded-kv" — while the engine ran it as local, every node of
-		// the fleet claiming every seat.
-		{
-			name: "a fleet on an empty coordination type",
-			yaml: "coordination:\n  type: \"\"\nstream:\n  cluster:\n    name: acme\n    peers: [nats://a:6222, nats://b:6222]\n",
-			path: "coordination.type",
-			want: "every node in a fleet would claim every seat",
 		},
 		// AN EMPTY STREAM TYPE IS EMBEDDED, including to the rule that
 		// needs members for copies.
@@ -254,7 +233,6 @@ func TestBootstrapTopologyRules(t *testing.T) {
 // is asked here, each with the count it gets wrong when the entry is counted.
 func TestAPeerListCountsOnlyTheOtherMembers(t *testing.T) {
 	t.Parallel()
-	const kv = "coordination:\n  type: embedded-kv\n"
 	cluster := func(extra, peers string) string {
 		return "stream:\n  store_dir: /var/lib/crewlet/stream\n" + extra +
 			"  cluster:\n    name: acme\n    port: 6222\n" +
@@ -266,7 +244,7 @@ func TestAPeerListCountsOnlyTheOtherMembers(t *testing.T) {
 		{
 			// THE QUORUM RULE, with this node matched by its bound listener.
 			name: "a two-node fleet that lists itself",
-			yaml: kv + cluster("", "nats://10.0.0.11:6222, nats://node-b.internal:6222"),
+			yaml: cluster("", "nats://10.0.0.11:6222, nats://node-b.internal:6222"),
 			path: "stream.cluster.peers",
 			says: "not counting peers[0]",
 		},
@@ -275,42 +253,42 @@ func TestAPeerListCountsOnlyTheOtherMembers(t *testing.T) {
 			// port — and with the scheme, the case and the port's leading
 			// zero all different from what this node wrote.
 			name: "a two-node fleet that lists itself by its advertised name",
-			yaml: kv + cluster("", "nats://node-b.internal:6222, NATS-ROUTE://Node-A.Internal:06222"),
+			yaml: cluster("", "nats://node-b.internal:6222, NATS-ROUTE://Node-A.Internal:06222"),
 			path: "stream.cluster.peers",
 			says: "which is this node's own route (cluster.advertise)",
 		},
 		{
 			// An IPv6 listener, written two ways.
 			name: "a two-node fleet that lists itself by an IPv6 literal",
-			yaml: kv + "stream:\n  cluster:\n    name: acme\n    port: 6222\n    host: \"fd00::11\"\n" +
+			yaml: "stream:\n  cluster:\n    name: acme\n    port: 6222\n    host: \"fd00::11\"\n" +
 				"    peers: [\"nats://[fd00:0:0::11]:6222\", nats://node-b.internal:6222]\n",
 			path: "stream.cluster.peers",
 			says: "(cluster.host and cluster.port)",
 		},
 		{
 			name: "a two-node fleet that lists its other member twice",
-			yaml: kv + cluster("", "nats://node-b.internal:6222, nats://NODE-B.internal:6222"),
+			yaml: cluster("", "nats://node-b.internal:6222, nats://NODE-B.internal:6222"),
 			path: "stream.cluster.peers",
 			says: "which repeats peers[0]",
 		},
 		{
 			// THE REPLICA RULE: three copies on two members.
 			name: "three copies on two members, one of them listed twice",
-			yaml: kv + cluster("  replicas: 3\n", "nats://node-b.internal:6222, nats://node-b.internal:6222"),
+			yaml: cluster("  replicas: 3\n", "nats://node-b.internal:6222, nats://node-b.internal:6222"),
 			path: "stream.replicas",
 			says: "this cluster names 2",
 		},
 		{
 			name: "three copies on two members, this one listed",
 			yaml: "stream:\n  replicas: 3\n  cluster:\n    name: acme\n    port: 6222\n    host: 10.0.0.11\n" +
-				"    peers: [nats://10.0.0.11:6222, nats://node-b.internal:6222]\n" + kv,
+				"    peers: [nats://10.0.0.11:6222, nats://node-b.internal:6222]\n",
 			path: "stream.replicas",
 			says: "this cluster names 2",
 		},
 		{
 			// A LIST OF NOBODY BUT THIS NODE.
 			name: "a peer list naming only this node",
-			yaml: kv + cluster("", "nats://node-a.internal:6222"),
+			yaml: cluster("", "nats://node-a.internal:6222"),
 			path: "stream.cluster.peers",
 			says: "names no member but this one",
 		},
@@ -319,7 +297,7 @@ func TestAPeerListCountsOnlyTheOtherMembers(t *testing.T) {
 			// this host, and this node's own entry, spelled with its
 			// private address, used to hide that.
 			name: "a declined fsync on a cluster whose other members are all local",
-			yaml: kv + "stream:\n  replicas: 3\n  sync: 30s\n  cluster:\n    name: acme\n    port: 6222\n" +
+			yaml: "stream:\n  replicas: 3\n  sync: 30s\n  cluster:\n    name: acme\n    port: 6222\n" +
 				"    host: 10.0.0.11\n    peers: [nats://10.0.0.11:6222, nats://localhost:6223, nats://127.0.0.1:6224]\n",
 			path: "stream.sync",
 			says: "every other member",
@@ -339,10 +317,10 @@ func TestAPeerListCountsOnlyTheOtherMembers(t *testing.T) {
 	// below is three members to every rule — and it loads, which is the
 	// documented limit rather than a case the discount covers.
 	for _, doc := range []string{
-		kv + cluster("  replicas: 3\n", "nats://10.0.0.11:6222, nats://node-b.internal:6222, nats://node-c.internal:6222"),
-		kv + cluster("", "nats://localhost:6222, nats://node-b.internal:6222"),
+		cluster("  replicas: 3\n", "nats://10.0.0.11:6222, nats://node-b.internal:6222, nats://node-c.internal:6222"),
+		cluster("", "nats://localhost:6222, nats://node-b.internal:6222"),
 		// A listener bound to every interface is no address to match.
-		kv + "stream:\n  store_dir: /var/lib/crewlet/stream\n  cluster:\n    name: acme\n" +
+		"stream:\n  store_dir: /var/lib/crewlet/stream\n  cluster:\n    name: acme\n" +
 			"    port: 6222\n    host: 0.0.0.0\n" +
 			"    peers: [nats://0.0.0.0:6222, nats://node-b.internal:6222]\n",
 	} {
@@ -368,7 +346,7 @@ func TestAPeerTheServerCannotDialIsRefused(t *testing.T) {
 	} {
 		t.Run(peer, func(t *testing.T) {
 			t.Parallel()
-			doc := "coordination:\n  type: embedded-kv\nstream:\n  cluster:\n    name: acme\n" +
+			doc := "stream:\n  cluster:\n    name: acme\n" +
 				"    peers: [\"nats://node-c.internal:6222\", \"" + peer + "\", \"nats://node-d.internal:6222\"]\n"
 			err := rejectsBootstrap(t, doc, "stream.cluster.peers[1]")
 			if !strings.Contains(err.Error(), "route URL") {
@@ -392,12 +370,11 @@ func TestAPeerTheServerCannotDialIsRefused(t *testing.T) {
 // entry → the schemeless, own-route and advisory rows go red.
 func TestAFleetURLCarriesNoCredential(t *testing.T) {
 	t.Parallel()
-	const kv = "coordination:\n  type: embedded-kv\n"
 	peers := func(list string) string {
-		return kv + "stream:\n  cluster:\n    name: acme\n    port: 6222\n    peers: [" + list + "]\n"
+		return "stream:\n  cluster:\n    name: acme\n    port: 6222\n    peers: [" + list + "]\n"
 	}
 	leaf := func(list string) string {
-		return "node:\n  roles: [seats]\n" + kv + "stream:\n  leaf:\n    urls: [" + list + "]\n"
+		return "node:\n  roles: [seats]\n" + "stream:\n  leaf:\n    urls: [" + list + "]\n"
 	}
 	for _, tc := range []struct{ name, doc, path string }{
 		{"a user and password", peers(`"nats://node-c.internal:6222", "nats://ops:s3cret@node-b.internal:6222", ` +
@@ -412,7 +389,7 @@ func TestAFleetURLCarriesNoCredential(t *testing.T) {
 			`"nats://ops:s3cret@node-b.internal:62x22"`), "stream.cluster.peers[1]"},
 		// THIS NODE'S OWN ROUTE is discounted from the count, and the
 		// quorum rule's sentence names every discounted entry.
-		{"this node's own route", kv + "stream:\n  cluster:\n    name: acme\n    port: 6222\n" +
+		{"this node's own route", "stream:\n  cluster:\n    name: acme\n    port: 6222\n" +
 			"    host: 10.0.0.11\n    peers: [\"nats://ops:s3cret@10.0.0.11:6222\", " +
 			"\"nats://node-b.internal:6222\"]\n", "stream.cluster.peers[0]"},
 		{"a leaf's user and password", leaf(`"nats-leaf://ops:s3cret@member-a.internal:7422"`),
@@ -443,7 +420,6 @@ func TestAFleetURLCarriesNoCredential(t *testing.T) {
 	t.Run("an advisory naming a discounted entry", func(t *testing.T) {
 		t.Parallel()
 		b := RunnableBootstrap()
-		b.Coordination = Coordination{Type: CoordinationEmbeddedKV}
 		b.Stream.StoreDir = "/var/lib/crewlet/stream"
 		b.Stream.Cluster = StreamCluster{
 			Name: "acme", Port: 6222, Host: "10.0.0.11",
@@ -497,12 +473,14 @@ func TestSupportedTopologiesLoad(t *testing.T) {
 	t.Parallel()
 	for _, doc := range []string{
 		"",
-		"coordination:\n  type: local\n",
+		// One member that other nodes join as leaves: what they hold is in
+		// its broker, as its own is.
+		"stream:\n  store_dir: /var/lib/crewlet/stream\n  leaf:\n    port: 7422\n",
 		// Three members, which is the fleet shape: a clustered embedded
 		// stream carrying its own coordination, and an external one.
-		"coordination:\n  type: embedded-kv\nstream:\n  replicas: 3\n  store_dir: /var/lib/crewlet/stream\n" +
+		"stream:\n  replicas: 3\n  store_dir: /var/lib/crewlet/stream\n" +
 			"  cluster:\n    name: acme\n    peers: [nats://b:6222, nats://c:6222]\n",
-		"stream:\n  type: nats\n  url: nats://localhost:4222\n  credentials: /etc/crewlet/engine.creds\ncoordination:\n  type: embedded-kv\n",
+		"stream:\n  type: nats\n  url: nats://localhost:4222\n  credentials: /etc/crewlet/engine.creds\n",
 		// An external cluster asking for replicas. Its membership is not
 		// in this file and cannot be — the url names an address, not a
 		// member list — so the peers rule must not reach it. It did, and
@@ -510,7 +488,7 @@ func TestSupportedTopologiesLoad(t *testing.T) {
 		// one copy of its streams AND of its lease and fleet KV buckets,
 		// so the seat mailboxes and every lease lived on whichever single
 		// server held them and died with it.
-		"stream:\n  type: nats\n  url: nats://localhost:4222\n  credentials: /etc/crewlet/engine.creds\n  replicas: 3\ncoordination:\n  type: embedded-kv\n",
+		"stream:\n  type: nats\n  url: nats://localhost:4222\n  credentials: /etc/crewlet/engine.creds\n  replicas: 3\n",
 	} {
 		if _, err := ParseRunnableBootstrap([]byte(doc), EnvOnly()); err != nil {
 			t.Fatalf("%q should load:\n%v", doc, err)
@@ -756,8 +734,7 @@ func TestNodeProfileCarriesRolesAndLabels(t *testing.T) {
 	t.Parallel()
 	cfg, err := ParseRunnableBootstrap([]byte("node:\n  roles: [seats]\n  labels:\n    zone: eu\n"+
 		"store:\n  path: /tmp/n.db\n  scratch: true\n"+
-		"stream:\n  leaf:\n    urls: [nats-leaf://data-a.internal:7422]\n"+
-		"coordination:\n  type: embedded-kv\n"), EnvOnly())
+		"stream:\n  leaf:\n    urls: [nats-leaf://data-a.internal:7422]\n"), EnvOnly())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -904,21 +881,15 @@ func TestAnEventRetentionBelowTheDeadLettersWindowIsRefused(t *testing.T) {
 // AN EMPTY TYPE IS THE DEFAULT ONE, decided once, before any rule reads it.
 //
 // `stream.type: ""` is how a file — or a ${VAR} that resolved to nothing —
-// says "unset", and the default is embedded. One rule read it as CLUSTERED
-// (anything that is not embedded) while every other reader, and the engine,
-// took it as embedded — so a single node saying it was refused as a fleet on
-// local coordination. Both types now carry their defaults out of the loader,
-// so nothing downstream reads an empty one at all.
+// says "unset", and the default is embedded. It carries that out of the
+// loader, so nothing downstream reads an empty one: a rule that took it as
+// another broker than the embedded one judged a single node as one of a fleet.
 func TestAnEmptyTypeIsTheDefaultOne(t *testing.T) {
 	t.Parallel()
-	cfg, err := ParseRunnableBootstrap([]byte("stream:\n  type: \"\"\n  store_dir: "+TestStoreDir+
-		"\ncoordination:\n  type: \"\"\n"), NewResolver(MapSource{}))
-	if err != nil {
-		t.Fatalf("a single node with empty types was refused: %v", err)
-	}
-	if cfg.Stream.Type != StreamEmbedded || cfg.Coordination.Type != CoordinationLocal {
-		t.Fatalf("types = (%q, %q), want (%q, %q)", cfg.Stream.Type, cfg.Coordination.Type,
-			StreamEmbedded, CoordinationLocal)
+	cfg, err := ParseRunnableBootstrap([]byte("stream:\n  type: \"\"\n  store_dir: "+TestStoreDir+"\n"),
+		NewResolver(MapSource{}))
+	if err != nil || cfg.Stream.Type != StreamEmbedded {
+		t.Fatalf("an empty stream type = (%v, %v), want the embedded default", cfg, err)
 	}
 	cfg, err = ParseRunnableBootstrap([]byte("stream:\n  type: \"${STREAM_TYPE}\"\n  store_dir: "+TestStoreDir+"\n"),
 		NewResolver(MapSource{"STREAM_TYPE": ""}))
