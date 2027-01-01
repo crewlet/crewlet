@@ -542,7 +542,7 @@ func (r *Reporter) tell(ctx context.Context, claim coord.IssueReport, report Rep
 const storeTimeout = 10 * time.Second
 
 func (r *Reporter) reportOf(ctx context.Context, p pending) (Report, error) {
-	topology := NewTopology(1, "", "", "")
+	topology := NewTopology(1, "", "")
 	if r.cfg.Topology != nil {
 		topology = r.cfg.Topology(ctx)
 	}

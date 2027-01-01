@@ -16,13 +16,12 @@ const productionSeatTTL = 45 * time.Second
 
 // THE WALKS RUN ON THE FLEET'S OWN COORDINATION STORE, at the seat lease TTL a
 // fleet really opens it with. Every other case uses the in-memory twin, which
-// keeps any deadline; the embedded KV store bounds a lease by its bucket's
-// age, and once held the walks' 60-second claim to the 45-second seat bucket,
-// failing every cross-project move and merge on an `embedded-kv` fleet, which
-// nothing single-node sees. The store is the engine's own construction (the
+// keeps any deadline; the KV store bounds a lease by its bucket's age, and once
+// held the walks' 60-second claim to the 45-second seat bucket, failing every
+// cross-project move and merge. The store is the engine's own construction (the
 // coordination KV over the broker's JetStream client), so a claim lands where
 // a fleet's does.
-func TestCrossProjectMoveAndMergeRunOnEmbeddedKVCoordination(t *testing.T) {
+func TestCrossProjectMoveAndMergeRunOnTheFleetsOwnCoordination(t *testing.T) {
 	t.Parallel()
 	r := moveFixture(t, "m-kid")
 	claims, err := kv.Open(t.Context(), r.broker.JetStream(), r.broker.JetStream(), kv.Config{TTL: productionSeatTTL, Reach: kv.InProcess})
@@ -35,7 +34,7 @@ func TestCrossProjectMoveAndMergeRunOnEmbeddedKVCoordination(t *testing.T) {
 	// and gave back.
 	if _, err := r.writer.MoveTaskToProject(t.Context(),
 		statelog.NewOpID(time.Now(), "move"), "m-root", "OPS", nil); err != nil {
-		t.Fatalf("a cross-project move on embedded-kv coordination: %v", err)
+		t.Fatalf("a cross-project move on the coordination KV: %v", err)
 	}
 	r.drain()
 	for _, id := range []string{"m-root", "m-kid"} {
@@ -64,7 +63,7 @@ func TestCrossProjectMoveAndMergeRunOnEmbeddedKVCoordination(t *testing.T) {
 	r.drain()
 	if _, err := r.writer.MergeDuplicates(t.Context(),
 		statelog.NewOpID(time.Now(), "merge"), "dup", "m-root", true, nil); err != nil {
-		t.Fatalf("a merge on embedded-kv coordination: %v", err)
+		t.Fatalf("a merge on the coordination KV: %v", err)
 	}
 	r.drain()
 	if got := oneTask(t, r, "dup").Status; got != worklet.StatusCancelled {

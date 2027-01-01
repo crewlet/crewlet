@@ -931,19 +931,19 @@ func TestAClassReadMovesOnlyItsOwnClass(t *testing.T) {
 	}
 }
 
-// A SECOND NODE ADOPTS THE LEASE BUCKET RATHER THAN REWRITING IT, and is
+// A FLEET'S NODE ADOPTS THE LEASE BUCKET RATHER THAN REWRITING IT, and is
 // honest about the TTL that is actually in force.
 //
 // Rewriting would let the node that booted LAST redefine every other node's
 // lease life; believing the configured TTL would let validateTTL accept claims
-// the bucket will not honour. See [Open], "What adopting costs".
+// the bucket will not honour. See [Open].
 func TestASecondOpenAdoptsTheLeaseTTLInForce(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
 	prefix := fmt.Sprintf("t%d", bucketSeq.Add(1))
 
 	const inForce = 90 * time.Second
-	first, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: inForce, BucketPrefix: prefix, Reach: InProcess})
+	first, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: inForce, BucketPrefix: prefix, Clustered: true, Reach: InProcess})
 	if err != nil {
 		t.Fatalf("the first Open: %v", err)
 	}
@@ -954,7 +954,7 @@ func TestASecondOpenAdoptsTheLeaseTTLInForce(t *testing.T) {
 
 	// THE SECOND NODE ASKS FOR SOMETHING ELSE, as nodes with differing
 	// Tier A files do.
-	second, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: 30 * time.Second, BucketPrefix: prefix, Reach: InProcess})
+	second, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: 30 * time.Second, BucketPrefix: prefix, Clustered: true, Reach: InProcess})
 	if err != nil {
 		t.Fatalf("a second Open against an existing bucket: %v", err)
 	}
@@ -972,6 +972,54 @@ func TestASecondOpenAdoptsTheLeaseTTLInForce(t *testing.T) {
 	if status.TTL() != inForce {
 		t.Errorf("the lease bucket's TTL is now %v: the second node rewrote a "+
 			"configuration it does not own", status.TTL())
+	}
+}
+
+// A NODE ON A BROKER OF ITS OWN HAS LEASES HELD FOR WHAT ITS FILE SAYS, whatever their bucket was made with, and so has
+// every node that joins that broker from then on. The bucket keeps its records for the longest it was ever asked to, so
+// a lease that another holds for longer isn't cut short, and what somebody else said of it stays said.
+//
+// Mutations: adopt what is in force, as a fleet's node does; lower the bucket's age; say nothing of a shorter TTL to who
+// joins; go on saying it once the TTL is the bucket's age again; write the metadata anew.
+func TestANodeOnABrokerOfItsOwnHasLeasesHeldForWhatItsFileSays(t *testing.T) {
+	t.Parallel()
+	js := jsOf(embeddedNATS(t))
+	prefix := fmt.Sprintf("t%d", bucketSeq.Add(1))
+	stream := "KV_" + prefix + leasesSuffix
+	said := map[string]string{"crewlet.said": "by somebody"}
+	if _, err := js.CreateKeyValue(t.Context(), jetstream.KeyValueConfig{Bucket: prefix + leasesSuffix, TTL: 90 * time.Second, Metadata: said}); err != nil {
+		t.Fatalf("make the lease bucket: %v", err)
+	}
+	open := func(ttl time.Duration, clustered bool) *Store {
+		t.Helper()
+		s, err := Open(t.Context(), js, js, Config{TTL: ttl, BucketPrefix: prefix, Clustered: clustered, Reach: InProcess})
+		if err != nil {
+			t.Fatalf("Open at %v: %v", ttl, err)
+		}
+		t.Cleanup(s.Close)
+		return s
+	}
+	for _, step := range []struct{ file, age time.Duration }{
+		{30 * time.Second, 90 * time.Second},
+		{time.Minute, 90 * time.Second},
+		{90 * time.Second, 90 * time.Second},
+		{2 * time.Minute, 2 * time.Minute},
+		{45 * time.Second, 2 * time.Minute},
+	} {
+		own, joined := open(step.file, false), open(time.Hour, true)
+		if own.TTL() != step.file || joined.TTL() != step.file {
+			t.Errorf("with %v in its file the node holds its leases for %v, and one that joins it for %v", step.file, own.TTL(), joined.TTL())
+		}
+		set, err := jsapi.LookupStream(t.Context(), js, stream)
+		if err != nil {
+			t.Fatalf("read the lease bucket: %v", err)
+		}
+		if set.Config.MaxAge != step.age {
+			t.Errorf("with %v in its file the bucket keeps its records for %v, want %v", step.file, set.Config.MaxAge, step.age)
+		}
+		if set.Config.Metadata["crewlet.said"] != said["crewlet.said"] {
+			t.Errorf("with %v in its file the bucket says %v, want what somebody else said of it too", step.file, set.Config.Metadata)
+		}
 	}
 }
 

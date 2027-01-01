@@ -356,7 +356,7 @@ func TestTheBrokersBucketIsEmptiedAndTakesFilesAgain(t *testing.T) {
 	t.Parallel()
 	ctx, srv := t.Context(), s3fake.Start(t, "files")
 	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
-		b.Node.ID, b.Coordination.Type = coverageNodeID, config.CoordinationEmbeddedKV
+		b.Node.ID = coverageNodeID
 	})
 	applyIdentityRecord(t, e)
 	acme := bucketOn(srv)

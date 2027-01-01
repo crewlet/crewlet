@@ -859,7 +859,6 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 	e := bootDirectoryNodeWith(t, nil, func(b *config.Bootstrap) {
 		b.Node.ID = coverageNodeID
 		b.Stream = config.Stream{Type: config.StreamNATS, URL: srv.URL(), Token: externaltest.Token}
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 		onBucket(b, bucketA.URL)
 	})
 	written, err := e.IAMWriter().InvalidateAll(ctx, statelog.NewOpID(time.Now(), "restore-record"),

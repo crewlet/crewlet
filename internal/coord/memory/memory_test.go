@@ -247,9 +247,8 @@ func TestUnencodableMetaIsRefusedNotDropped(t *testing.T) {
 }
 
 // The fleet-shared state is certified by the same suite as the KV, for the
-// same reason: this twin IS the coordination layer for a single-node company,
-// so a divergence between it and the store a fleet runs on would be a
-// behaviour that only appears on the second node. Every node of a case is
+// same reason: the engine's tests run on this twin, so a divergence between it
+// and the store a node runs on is a behaviour none of them sees. Every node of a case is
 // handed the one twin, because the twin is the store as well as the handle:
 // it serves the nodes of one process.
 func TestFleetContract(t *testing.T) {
@@ -259,9 +258,8 @@ func TestFleetContract(t *testing.T) {
 	})
 }
 
-// The nodes' status records, over the twin's lease store and its fleet store,
-// as a single-node company runs both: the twin refuses the same rows the KV
-// does, and keeps none of a removed node's.
+// The nodes' status records, over the twin's lease store and its fleet store:
+// the twin refuses the same rows the KV does, and keeps none of a removed node's.
 //
 // Mutation: drop the twin's HoldValue, read a row at any epoch, remove a
 // node's own row alone, write over a later epoch's row, or decode a row's
