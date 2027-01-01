@@ -401,6 +401,88 @@ func checkMarked(t *testing.T, file, hides, shows string, way mailread.SignKind)
 	}
 }
 
+// TestAWordStandsOnTheShadingThatWordShows holds what is behind a word of a letter: its own shading, or
+// that of its paragraph, of its cell or of the page. Each can come from a style, and where it is taken
+// away what is behind it shows. A word in that color is marked, and one in another is not.
+func TestAWordStandsOnTheShadingThatWordShows(t *testing.T) {
+	t.Parallel()
+	const (
+		page, fill, unknown = "FFFFFF", "1F497D", ""
+
+		dark   = `<w:shd w:val="clear" w:color="auto" w:fill="1F497D"/>`
+		none   = `<w:shd w:val="clear" w:color="auto" w:fill="auto"/>` // which Word calls "No color"
+		passed = `<w:shd w:val="nil" w:color="auto" w:fill="1F497D"/>` // and this one it passes over
+	)
+	style := func(kind, name, base, looks string) string {
+		return `<w:style w:type="` + kind + `" w:styleId="` + name + `"><w:basedOn w:val="` + base + `"/>` + looks + `</w:style>`
+	}
+	of := func(element, look string) string { return `<w:` + element + `Pr>` + look + `</w:` + element + `Pr>` }
+	looks := style("paragraph", "P", "", of("p", dark)) + style("paragraph", "P0", "P", of("p", none)) + style("paragraph", "plain", "", "") +
+		style("paragraph", "L", "", of("r", dark)) + style("paragraph", "PL0", "P", of("r", none)) +
+		style("character", "C", "", of("r", dark)) + style("character", "C0", "", of("r", none)) +
+		style("table", "T", "", of("tc", dark)) + style("table", "T0", "", of("tc", none))
+	all := func(letters, paragraph string) string { // what a letter says of all its paragraphs
+		return `<w:docDefaults><w:rPrDefault>` + of("r", letters) + `</w:rPrDefault><w:pPrDefault>` + of("p", paragraph) + `</w:pPrDefault></w:docDefaults>`
+	}
+	usual := func(look string) string {
+		return `<w:style w:type="paragraph" w:default="1" w:styleId="usual">` + look + `</w:style>`
+	}
+	as := func(kind, name string) string { return `<w:` + kind + `Style w:val="` + name + `"/>` }
+	word := func(look string) string {
+		return `<w:r>` + of("r", look+`<w:color w:val="INK"/>`) + `<w:t>SECRET</w:t></w:r>`
+	}
+	in := func(look, inside string) string { return `<w:p>` + of("p", look) + inside + `</w:p>` }
+	cell := func(table, look, inside string) string {
+		return `<w:tbl>` + of("tbl", table) + `<w:tr><w:tc>` + of("tc", look) + inside + `</w:tc></w:tr></w:tbl>`
+	}
+	glass := `<w:r><w:drawing><wp:inline><wps:wsp><wps:spPr><a:noFill/></wps:spPr><wps:txbx><w:txbxContent>` + in("", word("")) + `</w:txbxContent></wps:txbx></wps:wsp></wp:inline></w:drawing></w:r>`
+
+	for name, c := range map[string]struct{ body, more, on string }{
+		"a word":                              {in("", word(dark)), "", fill},
+		"one that says no fill":               {in(as("p", "L"), word(`<w:shd w:val="clear"/>`)), "", page},
+		"one that Word passes over":           {in("", word(passed)), "", page},
+		"its style":                           {in("", word(as("r", "C"))), "", fill},
+		"it says so before it names that":     {in("", word(none+as("r", "C"))), "", page},
+		"it takes that of its style away":     {in("", word(as("r", "C")+none)), "", page},
+		"its style takes one away":            {in(as("p", "L"), word(as("r", "C0"))), "", page},
+		"the letters of its paragraph":        {in(as("p", "L"), word("")), "", fill},
+		"it takes that of those away":         {in(as("p", "L"), word(none)), "", page},
+		"it takes its own away":               {in(as("p", "P"), word(none)), "", fill},
+		"a marker covers that":                {in(as("p", "L"), word(`<w:highlight w:val="white"/>`)), "", page},
+		"a paragraph":                         {in(dark, word("")), "", fill},
+		"one that is passed over too":         {in(passed, word("")), "", page},
+		"and leaves that of its style":        {in(as("p", "P")+strings.Replace(passed, fill, page, 1), word("")), "", fill},
+		"the style of it":                     {in(as("p", "P"), word("")), "", fill},
+		"the paragraph takes that away":       {in(as("p", "P")+none, word("")), "", page},
+		"a style that takes it away":          {in(as("p", "P0"), word("")), "", page},
+		"one that takes that of letters away": {in(as("p", "PL0"), word("")), "", fill},
+		"a box of glass on a paragraph":       {in(dark, glass), "", fill},
+		"all letters":                         {in("", word("")), all(dark, ""), fill},
+		"a word takes that away":              {in("", word(none)), all(dark, ""), page},
+		"all paragraphs":                      {in("", word("")), all("", dark), fill},
+		"a style takes that away":             {in(as("p", "P0"), word("")), all("", dark), page},
+		"the usual style":                     {in("", word("")), usual(of("p", dark)), fill},
+		"another one in its place":            {in(as("p", "plain"), word("")), usual(of("p", dark)), page},
+		"a cell":                              {cell("", dark, in("", word(""))), "", fill},
+		"one that is passed over as well":     {cell("", passed, in("", word(""))), "", page},
+		"a paragraph without one in it":       {cell("", dark, in(as("p", "P0"), word(""))), "", fill},
+		"the style of its table":              {cell(as("tbl", "T"), "", in("", word(""))), "", unknown}, // since that goes by where the cell stands
+		"a cell takes that away":              {cell(as("tbl", "T"), none, in("", word(""))), "", page},
+		"a style that fills nothing":          {cell(as("tbl", "T0"), "", in("", word(""))), "", page},
+		"a table, which fills no cell":        {cell(dark, "", in("", word(""))), "", page},
+		"a cell without one in another":       {cell("", dark, cell(as("tbl", "T"), none, in("", word("")))), "", fill},
+		"a table in a cell, and its style":    {cell("", dark, cell(as("tbl", "T"), "", in("", word("")))), "", unknown},
+	} {
+		for _, ink := range []string{page, fill} {
+			m := mailread.Read(withFile("a.docx", []byte(wordOf(t, strings.ReplaceAll(c.body, "INK", ink), styles(c.more+looks)))))
+			hidden := strings.Contains(m.Text, "\u27e6hidden, in the color behind it: SECRET\u27e7")
+			if hidden != (ink == c.on) || !strings.Contains(m.Text, "SECRET") {
+				t.Errorf("%s: a word in %s is read as %q", name, ink, m.Text[strings.Index(m.Text, "stands below"):])
+			}
+		}
+	}
+}
+
 // TestNoFileCanWriteAMark holds of files what TestNobodyElseCanWriteAMark does of messages:
 // wherever one can bring words, they are none of the copy's own.
 func TestNoFileCanWriteAMark(t *testing.T) {

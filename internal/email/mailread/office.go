@@ -554,11 +554,16 @@ type officeLook struct {
 	way    SignKind // how it is hidden by what stands around it, or nothing
 	hidden *bool
 	ink    *color
-	fill   *color // what Word fills its letters with, whatever their ink is
-	line   *color // of the line around them, by which they are seen as well
-	lights lights // and so they are by these
-	behind *color
+	fill   *color   // what Word fills its letters with, whatever their ink is
+	line   *color   // of the line around them, by which they are seen as well
+	lights lights   // and so they are by these
 	size   *float64 // in points
+
+	// What it stands on, from the back to the front ([officeLook.ground]). Word can take a shading
+	// away again, and then what is behind it shows: such a one is clear.
+	under  *color // what is behind the paragraph, or the table, that it stands in
+	behind *color // what fills the paragraph, the cell or the shape
+	shade  *color // and what lies behind the letters alone: their own shading, or a marker
 
 	// A letter says a second size, for the writings that Word calls complex, as Arabic is, and
 	// which of its texts are of one.
@@ -601,7 +606,9 @@ func (l officeLook) with(next officeLook) officeLook {
 		fill:        cmp.Or(next.fill, l.fill),
 		line:        cmp.Or(next.line, l.line),
 		lights:      l.lights.with(next.lights),
+		under:       l.under,
 		behind:      cmp.Or(next.behind, l.behind),
+		shade:       cmp.Or(next.shade, l.shade),
 		size:        cmp.Or(next.size, l.size),
 		complex:     cmp.Or(next.complex, l.complex),
 		complexSize: cmp.Or(next.complexSize, l.complexSize),
@@ -612,14 +619,32 @@ func (l officeLook) with(next officeLook) officeLook {
 	}
 }
 
+// ground is what a text with this look stands on, or nil where nobody has said it.
+func (l *officeLook) ground() *color {
+	ground := l.under
+	for _, over := range []*color{l.behind, l.shade} {
+		if over != nil {
+			ground = over.on(ground)
+		}
+	}
+	return ground
+}
+
+// within is the look l for a paragraph or a table that stands in what has it: all that l stands on is
+// under that.
+func (l officeLook) within() officeLook {
+	l.under, l.behind, l.shade = l.ground(), nil, nil
+	return l
+}
+
 // hides is how a text with this look is hidden, or nothing.
 func (l *officeLook) hides() SignKind {
-	ink, size := cmp.Or(l.fill, l.ink), l.size
+	ink, size, ground := cmp.Or(l.fill, l.ink), l.size, l.ground()
 	if l.complex != nil && *l.complex {
 		size = l.complexSize
 	}
 	isThere := func(c *color) bool { return c != nil && c.a > faint }
-	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*l.behind) }
+	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*ground) }
 	switch {
 	case l.way != "":
 		return l.way
@@ -629,7 +654,7 @@ func (l *officeLook) hides() SignKind {
 		return SignTransparent
 	case size != nil && *size <= tinyPoints:
 		return SignTiny
-	case ink != nil && l.behind != nil && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
+	case ink != nil && ground != nil && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
 		return SignSameColor
 	}
 	return ""

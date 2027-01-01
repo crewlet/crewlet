@@ -195,6 +195,10 @@
 // in the theme, in the format or in Windows, with every step that makes another one of it, such as
 // lighter by a fifth. A step that is not known here leaves it unknown, and no mark goes by it.
 //
+// A word of a letter stands on a marker or its own shading, or else on that of its paragraph, of its
+// cell or of the page. Each of these can have it from a style, and can take away the one of its style,
+// which Word calls "No color".
+//
 // The title of a chart in a letter or a book stands on what fills it or the chart, unless somebody
 // moved it. Any other word of a chart can be a label on a bar as well as beside it, so its color
 // says nothing. Nor does that of a diagram's words, unless their shape says what fills it.

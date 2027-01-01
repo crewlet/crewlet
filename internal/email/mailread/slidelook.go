@@ -375,7 +375,7 @@ func (s *slideLook) look(t *drawnThing, level int) (l officeLook) {
 		}
 	}
 	l = l.with(at(t.levels))
-	l.ink, l.line, l.behind = s.named(l.ink), s.named(l.line), s.named(l.behind)
+	l.ink, l.line, l.shade = s.named(l.ink), s.named(l.line), s.named(l.shade)
 	for i, light := range l.lights {
 		l.lights[i] = s.named(light)
 	}

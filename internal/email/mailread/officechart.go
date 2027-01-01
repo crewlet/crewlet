@@ -5,7 +5,7 @@ import "cmp"
 // showChart writes the words of a chart that lies on what is behind l. Only its titles stand on
 // something that is known: any other word can be a label on a bar as well as beside it.
 func (w *officeText) showChart(part string, l officeLook) {
-	w.titles = w.readTitles(part, l.behind)
+	w.titles = w.readTitles(part, l.ground())
 	l.behind = &pattern
 	w.show(part, l)
 	w.titles = nil

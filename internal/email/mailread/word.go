@@ -21,6 +21,7 @@ type officeText struct {
 
 	// Of a letter:
 	styles   map[string]officeLook
+	first    officeLook // of all its paragraphs, whatever their styles say besides
 	usual    officeLook // of a paragraph that names no style
 	around   officeLook // what is said of the paragraph that began last from outside it
 	lists    map[string]*wordList
@@ -53,7 +54,7 @@ func (o *officeFile) showWord(s *sheet) (whole string) {
 	w := &officeText{sheet: s, o: o, styles: map[string]officeLook{}, lists: map[string]*wordList{}, notes: map[string]int{}}
 	page := officeLook{behind: &white}
 	w.readSettings(o.uses.first("settings"))
-	w.readStyles(o.uses.first("styles"), &page)
+	w.readStyles(o.uses.first("styles"))
 	w.readLists(o.uses.first("numbering"))
 	w.comments = o.texts(o.uses.first("comments"), "w:comment", "id")
 	w.show(o.main, page)
@@ -150,8 +151,12 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.inside(&next)
 	case "w:p", "a:p":
 		w.newline()
-		w.around = next
-		next = next.with(w.usual).with(w.slide.look(w.drawn, 0))
+		if w.around = next.within(); e.name == "w:p" {
+			w.around = w.around.with(w.first)
+			next = w.around.with(w.usual)
+		} else { // to which the styles of a letter say nothing
+			next = w.around.with(w.slide.look(w.drawn, 0))
+		}
 		first := true
 		w.x.each(func(e *officeTag) {
 			if first && e.name != "w:pPr" { // which would say of which list it is
@@ -225,6 +230,9 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		}
 	case "w:fldChar":
 		w.field(e.attr("fldCharType"))
+	case "w:tbl":
+		next = next.within()
+		w.inside(&next)
 	case "w:tr", "a:tr":
 		w.row(&next)
 
@@ -390,9 +398,8 @@ var wordColors = map[string]string{
 	"hyperlink": "hyperlink hlink", "followedHyperlink": "followedHyperlink folHlink",
 }
 
-// readStyles reads the looks that a letter has names for, and puts into page the one that all
-// of it has.
-func (w *officeText) readStyles(part string, page *officeLook) {
+// readStyles reads the looks that a letter has names for, and the one that all of it has.
+func (w *officeText) readStyles(part string) {
 	type style struct { // which says only what is other than in the one it is based on
 		base string
 		look officeLook
@@ -420,14 +427,16 @@ func (w *officeText) readStyles(part string, page *officeLook) {
 			case table && now != nil:
 				// Which cells a table fills goes by where they stand in it, so what is behind
 				// them is not known.
-				if e.name == "w:shd" {
+				if e.name == "w:shd" && w.shading(e).isPaint() {
 					now.look.behind = &pattern
 				}
 				x.each(look)
-			case (e.name == "w:rPr" || e.name == "w:pPr") && now != nil:
-				w.wordLook(e, &now.look, notInStyles)
-			case e.name == "w:rPr":
-				w.wordLook(e, page, notInStyles)
+			case e.name == "w:rPr" || e.name == "w:pPr":
+				l := &w.first
+				if now != nil {
+					l = &now.look
+				}
+				w.wordLook(e, l, notInStyles)
 			default:
 				x.each(look)
 			}
@@ -459,7 +468,10 @@ const (
 )
 
 // wordLook reads what an element with properties says into l, but for what Word passes over there.
+// What it says itself holds before what its style does, whichever of the two comes first (section
+// 17.7.2 of the format).
 func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
+	var own officeLook
 	var marker *color // which covers a shading (section 17.3.2.15)
 	w.x.each(func(e *officeTag) {
 		if isAmong(e.name, passed) {
@@ -474,79 +486,93 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
 		case "w:tblStyle":
 			*l = l.with(officeLook{behind: w.styles[value].behind})
 		case "w:vanish":
-			l.hidden = new(isOn(value))
+			own.hidden = new(isOn(value))
 		case "w:hidden": // a row
 			if isOn(value) {
-				l.way = SignNotShown
+				own.way = SignNotShown
 			}
 		case "w:del": // a row, or otherwise only the end of a paragraph
 			if of.name == "w:trPr" {
-				l.way = SignDeleted
+				own.way = SignDeleted
 			}
 		case "w:color":
 			// An automatic one is what can be read on what is behind it.
-			l.ink = cmp.Or(w.o.inked(e, "val", "themeColor"), &pattern)
+			own.ink = cmp.Or(w.o.inked(e, "val", "themeColor"), &pattern)
 		case "w:highlight":
 			if c, ok := hexColor(wordHighlights()[value]); ok {
 				marker = &c
 			}
-		case "w:shd":
-			switch value {
-			case "clear", "nil":
-				l.behind = cmp.Or(w.o.inked(e, "fill", "themeFill"), l.behind)
-			case "solid":
-				l.behind = cmp.Or(w.o.inked(e, "color", "themeColor"), &pattern)
-			default:
-				l.behind = &pattern
+		case "w:shd": // but that of a table, which lies between its cells alone (Microsoft's notes on section 17.4.31)
+			switch of.name {
+			case "w:rPr":
+				own.shade = cmp.Or(w.shading(e), own.shade)
+			case "w:pPr", "w:tcPr":
+				own.behind = cmp.Or(w.shading(e), own.behind)
 			}
 		case "w:sz":
-			l.size = new(e.number("val", 20) / 2)
+			own.size = new(e.number("val", 20) / 2)
 		case "w:szCs":
-			l.complexSize = new(e.number("val", 20) / 2)
+			own.complexSize = new(e.number("val", 20) / 2)
 		case "w:cs", "w:rtl":
-			l.complex = new(isOn(value))
+			own.complex = new(isOn(value))
 		case "w14:textFill":
-			l.fill = cmp.Or(w.wordFill(), &pattern)
+			own.fill = cmp.Or(w.wordFill(), &pattern)
 		case "w14:textOutline":
-			l.line = cmp.Or(w.wordFill(), l.line)
+			own.line = cmp.Or(w.wordFill(), own.line)
 		case "w14:shadow":
-			l.lights[outerShadow] = w.cast(e)
+			own.lights[outerShadow] = w.cast(e)
 		case "w14:glow":
-			l.lights[glowAround] = w.cast(e)
+			own.lights[glowAround] = w.cast(e)
 		case "w:shadow", "w:emboss", "w:imprint":
 			if isOn(value) {
-				l.lights[otherLight] = &pattern
+				own.lights[otherLight] = &pattern
 			}
 		case "w14:props3d":
 			if w.isBody(e) {
-				l.lights[otherLight] = &pattern
+				own.lights[otherLight] = &pattern
 			}
 		case "w:w": // how wide its letters are
 			if e.share("val", 100, 1) <= 0.1 {
-				l.size = new(0.0)
+				own.size = new(0.0)
 			}
 		case "w:spacing", "w:trHeight": // lines and rows, which cut off what is higher where theirs is exact
 			if e.attr("lineRule")+e.attr("hRule") == "exact" && e.number("line", e.number("val", 240)) <= tinyPoints*20 {
-				l.way = SignNoRoom
+				own.way = SignNoRoom
 			}
 		case "w:ind", "w:framePr", "w:tblInd", "w:tblpPr":
 			for _, side := range strings.Fields(wordPlaces[e.name]) {
 				if math.Abs(e.number(side, 0)) >= farAway {
-					l.way = SignOffPage
+					own.way = SignOffPage
 				}
 			}
 		case "w:numPr":
 			w.x.each(func(e *officeTag) {
 				switch e.name {
 				case "w:numId":
-					l.list = e.attr("val")
+					own.list = e.attr("val")
 				case "w:ilvl":
-					l.level = new(levelOf(e, "val"))
+					own.level = new(levelOf(e, "val"))
 				}
 			})
 		}
 	})
-	l.behind = cmp.Or(marker, l.behind)
+	own.shade = cmp.Or(marker, own.shade)
+	*l = l.with(own)
+}
+
+// shading is what a shading of Word lays behind a text: a color, or a clear one where it takes away
+// what a style laid there. It is nil for the one that Word passes over, with its colors (Microsoft's
+// notes on section 17.18.78).
+func (w *officeText) shading(e *officeTag) *color {
+	switch e.attr("val") {
+	case "nil":
+		return nil
+	case "clear":
+		return cmp.Or(w.o.inked(e, "fill", "themeFill"), &color{})
+	case "solid":
+		return cmp.Or(w.o.inked(e, "color", "themeColor"), &pattern)
+	}
+	return &pattern
 }
 
 // wordFill is what the element begun last fills letters or the line around them with, or nil
@@ -607,7 +633,7 @@ func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
 		case "a:effectLst", "a:effectDag":
 			l.lights = w.effects()
 		case "a:highlight":
-			l.behind = w.filled().on(l.behind)
+			l.shade = w.filled()
 		case "a:hlinkClick":
 			l.link = w.r.linkOf(w.uses, e.used())
 			l.ink = w.linkInk(l.ink)
@@ -706,8 +732,8 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 // fills it has that from elsewhere, and through one that fills it with glass shows what is behind
 // all of it.
 func (w *officeText) shape(l *officeLook) {
-	was, hollow := l.behind, false
-	l.behind = &pattern
+	was, hollow := l.ground(), false
+	l.behind, l.shade = &pattern, nil
 	w.x.each(func(e *officeTag) {
 		hollow = hollow || isHollow(e)
 		if e.name == "a:custGeom" {
