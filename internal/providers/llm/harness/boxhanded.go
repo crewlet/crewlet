@@ -81,7 +81,7 @@ func credentialsOf(p *harnessprofile.Profile, env map[string]string) []string {
 	var out []string
 	for name, value := range env {
 		out = append(out, redact.URLSecrets(value)...)
-		if !p.IsSignIn(name) && !harnessprofile.IsCredentialName(name) {
+		if !p.IsSignIn(name) && !harnessprofile.CarriesCredential(name, value) {
 			continue
 		}
 		out = append(out, value)
