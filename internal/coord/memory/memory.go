@@ -594,11 +594,11 @@ func (b *Backend) Get(ctx context.Context, resource string) (*coord.Lease, error
 	return &lease, nil
 }
 
-// ListOwned returns the live leases this owner holds. A drain watches it
-// converge to empty, so a lapsed or released lease must not appear.
+// ListOwned returns the live leases this owner holds ([coord.HeldBy]). A drain
+// watches it converge to empty, so a lapsed or released lease must not appear.
 func (b *Backend) ListOwned(ctx context.Context, owner string) ([]coord.Lease, error) {
 	return b.list(ctx, func(r *record, now time.Time) bool {
-		return r.owner == owner && r.live(now)
+		return coord.HeldBy(r.owner, owner) && r.live(now)
 	})
 }
 

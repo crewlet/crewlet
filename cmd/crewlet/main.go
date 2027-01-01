@@ -1190,13 +1190,13 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	}
 	// ONE PROCESS IS THIS NODE. Before anything of the node's is touched: a second copy
 	// started by mistake would move the first one's crash output aside below.
-	release, err := start.node.Keep()
+	kept, err := start.node.Keep()
 	if err != nil {
 		return err
 	}
 	start.kept = true
 	nodeLog, endNodeLog := keepLog(boot)
-	ends = append(ends, release, endNodeLog)
+	ends = append(ends, kept.Release, endNodeLog)
 	// Tier A's advisories ([logBootstrapAdvisories]), said on every start only
 	// here: after every refusal Tier A can draw ([validateFolded]), where a
 	// warning is noise; after the log file attaches; and after every flag
@@ -1275,6 +1275,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.NextStart = recorder, nextStart
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
+			opts.Kept = kept
 			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file, installed, true)
 			opts.SettingsFile.Keep, opts.Log = start.keep, nodeLog
 			// When /health turns 200: [engine.Options.Recovered].
