@@ -1,9 +1,9 @@
-// Package kv is the coord.Backend a fleet runs on: TTL leases with a fencing
-// epoch, on NATS JetStream KV.
+// Package kv is the coord.Backend every node runs on, one server as a fleet of
+// one: TTL leases with a fencing epoch, on NATS JetStream KV.
 //
-// The single-node company uses the in-memory twin: the same contract,
-// certified by the same suite (internal/coord/coordtest), with the mutual
-// exclusion moved from a mutex to the broker's compare-and-swap.
+// Tests run on the in-memory twin (internal/coord/memory): the same contract,
+// certified by the same suite (internal/coord/coordtest), with a mutex where
+// this has the broker's compare-and-swap.
 //
 // # Three buckets, and why the epoch needs its own
 //
@@ -31,8 +31,6 @@
 //     class (coord.CounterResource): one per process start or launch would
 //     never be removed. It survives the lease key's expiry. A token is the
 //     time, or one above the last ([Epochs.advance]); gaps are harmless.
-//     A single node's in-process leases mint from it too, because their
-//     tokens outlive that process ([Epochs], epochs.go).
 //
 // # Per-key TTL cannot be used for this
 //
@@ -67,13 +65,13 @@
 // its own deadline against that bucket's clock, while in the seat bucket a
 // record that can still be read is live.
 //
-// THE DUTY BUCKET'S AGE IS ONLY EVER RAISED, and it is the ONE value this
-// store writes to a bucket that already exists; every other field, the replica
-// count included, is adopted (see openBucket). Open raises a younger duty
-// bucket to coord.MaxDutyTTL and never writes it lower: reasserting this
-// node's own ceiling downward lets a build with a shorter one shrink the age
-// under a peer that holds a longer duty, and the broker then reaps a live duty
-// early.
+// AN AGE IS ONLY EVER RAISED, and is all this store writes to a bucket that
+// already exists; every other field, the replica count included, is adopted
+// (see openBucket). Open raises a younger duty bucket to coord.MaxDutyTTL and,
+// on a broker that is this node's own, a younger seat bucket to the TTL its file
+// asks for, marking a shorter one on it ([ownLeaseTTL]). Neither is written
+// lower: reasserting this node's own ceiling downward shrinks the age under a
+// peer that holds a longer lease, and the broker then reaps a live one early.
 //
 // # A claim is three writes, and the order carries the invariant
 //
@@ -338,6 +336,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -411,13 +410,14 @@ type Config struct {
 	// It is the BUCKET's, not a call's (package doc, "One TTL per bucket"): a
 	// longer per-call seat or presence TTL is refused, a shorter one honoured
 	// against the store's clock. Every other class lives in the duty bucket,
-	// bounded by coord.MaxDutyTTL. A bucket a peer created first is ADOPTED, so
-	// [Store.TTL] reports the age actually in force; see [Open].
+	// bounded by coord.MaxDutyTTL. A fleet's node ADOPTS what a bucket that is
+	// there says, so [Store.TTL] reports the one in force; see [Open].
 	TTL time.Duration
 
 	// Clustered is whether this node's broker has PEERS — see the field of
 	// the same name on [FleetConfig], and [jsprovision.Clustered] for why
-	// it is not inferred from Replicas.
+	// it is not inferred from Replicas. One without is this node's own, and is
+	// told its TTL ([ownLeaseTTL]).
 	Clustered bool
 
 	// Replicas is the JetStream replica count for all three buckets; zero means
@@ -443,7 +443,9 @@ type Config struct {
 	// gates nothing.
 	Carrier func() error
 
-	// Clock is what the leases' tokens are made of ([EpochsConfig.Clock]).
+	// Clock is the fleet's time as this node has it, which a lease's token is
+	// made of ([Epochs.advance]). Zero is a process that measures none: its own
+	// clock, held to the broker's.
 	Clock fleettime.Clock
 }
 
@@ -451,27 +453,28 @@ func (c *Config) normalize() error {
 	if err := checkReach("Config", c.Reach); err != nil {
 		return err
 	}
+	if c.Clock.IsZero() {
+		c.Clock = fleettime.New(nil, nil)
+	}
+	if c.BucketPrefix == "" {
+		c.BucketPrefix = defaultBucketPrefix
+	}
+	if c.Replicas == 0 {
+		c.Replicas = 1
+	}
 	switch {
 	case c.TTL <= 0:
 		return fmt.Errorf("coord/kv: Config.TTL is required")
 	case c.TTL < minBucketTTL:
 		return fmt.Errorf("coord/kv: Config.TTL %v is below the broker's %v floor on a bucket TTL",
 			c.TTL, minBucketTTL)
+	case c.Replicas < 0 || c.Replicas > maxReplicas:
+		return fmt.Errorf("coord/kv: Config.Replicas %d is outside 1..%d", c.Replicas, maxReplicas)
+	case !validBucketName.MatchString(c.BucketPrefix + leasesSuffix):
+		return fmt.Errorf("coord/kv: Config.BucketPrefix %q is not a valid bucket name "+
+			"(letters, digits, '-' and '_' only)", c.BucketPrefix)
 	}
-	buckets := c.buckets()
-	if err := buckets.normalize(); err != nil {
-		return err
-	}
-	c.BucketPrefix, c.Replicas, c.Clock = buckets.BucketPrefix, buckets.Replicas, buckets.Clock
 	return nil
-}
-
-// buckets is the part of the configuration the epochs bucket shares with the
-// lease buckets: ONE prefix and one replica count, so a store and a counter
-// opened from the same deployment name the same bucket (see [OpenEpochs]).
-func (c *Config) buckets() EpochsConfig {
-	return EpochsConfig{Clustered: c.Clustered, Replicas: c.Replicas, BucketPrefix: c.BucketPrefix,
-		Reach: c.Reach, Clock: c.Clock}
 }
 
 // lane is one lease bucket and the rule its records expire by, over both
@@ -559,8 +562,9 @@ func (s *Store) Epochs() *Epochs { return s.counter }
 //
 // The leases bucket's TTL IS the arbiter ([Store.validateTTL]), so its live
 // value is carried and a difference logged, never resolved: a late node must
-// neither redefine every lease's life nor believe a number not in force. The
-// duty bucket's age is the exception ([openDuties]).
+// neither redefine every lease's life nor believe a number not in force. Two
+// exceptions: the duty bucket's age ([openDuties]), and a broker that is this
+// node's own, where no other file has a word in it ([ownLeaseTTL]).
 func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store, error) {
 	if hold == nil || js == nil {
 		return nil, errNoJetStream
@@ -571,31 +575,38 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 
 	// openBucket reads each bucket back, so the age and replicas in force come
 	// with it, resolved once here before anything is concurrent (lane.stream).
-	leases, leaseFacts, err := openBucket(ctx, js, cfg.Clustered, jetstream.KeyValueConfig{
+	want := jetstream.KeyValueConfig{
 		Bucket:      cfg.BucketPrefix + leasesSuffix,
 		Description: "Crewlet seat and presence leases; the bucket TTL is the lease TTL and its expiry is the arbiter",
 		TTL:         cfg.TTL,
 		Replicas:    cfg.Replicas,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("coord/kv: open %s: %w", cfg.BucketPrefix+leasesSuffix, err)
 	}
+	leases, leaseFacts, err := openBucket(ctx, js, cfg.Clustered, want)
+	if err != nil {
+		return nil, fmt.Errorf("coord/kv: open %s: %w", want.Bucket, err)
+	}
+	if !cfg.Clustered {
+		if leases, leaseFacts, err = ownLeaseTTL(ctx, js, leases, leaseFacts, want); err != nil {
+			return nil, err
+		}
+	}
+	inForce := leaseFacts.leaseTTL()
 
 	duties, dutyFacts, err := openDuties(ctx, js, cfg)
 	if err != nil {
 		return nil, err
 	}
 
-	counter, err := openEpochs(ctx, hold, js, cfg.buckets())
+	counter, err := openEpochs(ctx, hold, js, cfg)
 	if err != nil {
 		return nil, err
 	}
 
 	// THE TTL IN FORCE is the bucket's, not this node's config, when a peer
 	// created it. Warned, not reconciled: the remedy is an operator's.
-	if leaseFacts.age != cfg.TTL {
+	if inForce != cfg.TTL {
 		log.WarnContext(ctx, "coord_kv_lease_ttl_differs",
-			"bucket", leases.Bucket(), "in_force", leaseFacts.age, "this_node", cfg.TTL,
+			"bucket", leases.Bucket(), "in_force", inForce, "this_node", cfg.TTL,
 			"detail", "a peer created this bucket with a different lease TTL and "+
 				"a booting node does not rewrite one; every lease on this node is "+
 				"held to the TTL in force",
@@ -621,12 +632,12 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 	}
 
 	log.DebugContext(ctx, "coord_kv_open", "leases", leases.Bucket(), "duties", duties.Bucket(),
-		"epochs", counter.kv.Bucket(), "ttl", leaseFacts.age, "max_duty_ttl", coord.MaxDutyTTL)
+		"epochs", counter.kv.Bucket(), "ttl", inForce, "max_duty_ttl", coord.MaxDutyTTL)
 	s := &Store{
 		js:      hold,
 		view:    js,
 		carrier: cfg.Carrier,
-		// The ceiling is the age IN FORCE, never this node's TTL: validateTTL
+		// The ceiling is the bucket's AGE, never this node's TTL: validateTTL
 		// refuses against it and held() treats a claim AT it as reaped by the
 		// bucket, so any other number accepts deadlines the bucket won't honour.
 		leases: &lane{
@@ -649,7 +660,7 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 			reapsAtMax: false,
 		},
 		counter: counter,
-		ttl:     leaseFacts.age,
+		ttl:     inForce,
 	}
 	s.gate = newGateView(s)
 	return s, nil
@@ -706,31 +717,84 @@ func openDuties(ctx context.Context, js jetstream.JetStream, cfg Config) (jetstr
 }
 
 // raiseAge raises a bucket's age to want.TTL when it is younger and never
-// lowers it ([openDuties] says why). facts are what [openBucket] read back as
-// in force, and the facts returned are in force once this returns; holds names
-// what the bucket keeps, for the error and the log.
-//
-// WHAT IT WRITES BACK IS READ ANEW BEFORE EACH REQUEST ([jsapi.ChangeSettings]): facts may
-// be a member's word, older than what others have set since. A request on its way as they set
-// something can still take that back.
+// lowers it ([openDuties] says why). holds names what the bucket keeps, for the
+// error and the log.
 func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	bucket jetstream.KeyValue, facts bucketFacts, want jetstream.KeyValueConfig,
 	holds string) (jetstream.KeyValue, bucketFacts, error) {
 
-	// An age of zero is no age at all, which already outlives every record:
-	// raising it would SHORTEN it.
-	if facts.age == 0 || facts.age >= want.TTL {
-		return bucket, facts, nil
+	from := facts.age
+	bucket, facts, raised, err := retime(ctx, js, clustered, bucket, facts, want,
+		fmt.Sprintf("raise the age of %s from %v to %v so it can hold a %s for its full TTL", want.Bucket, from, want.TTL, holds),
+		func(in bucketFacts) (time.Duration, map[string]string, bool) {
+			// An age of zero is no age at all, which already outlives every record:
+			// raising it would SHORTEN it.
+			return want.TTL, in.metadata, in.age != 0 && in.age < want.TTL
+		})
+	if raised {
+		log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
+			"holds", holds, "from", from, "to", facts.age)
 	}
-	raise := fmt.Sprintf("raise the age of %s from %v to %v so it can hold a %s for its full TTL",
-		want.Bucket, facts.age, want.TTL, holds)
-	raised, from := bucket, time.Duration(0)
+	return bucket, facts, err
+}
+
+// leaseTTLMark is the metadata key of a seat lease bucket whose leases are held
+// for less than its age. Its value is for how long, as [time.Duration] writes it.
+const leaseTTLMark = "crewlet.lease_ttl"
+
+// ownLeaseTTL has the seat lease bucket of a broker that is this node's own say
+// the TTL this node asks for, also where it was made with another: no other
+// node's file has a word in it. A longer one raises the bucket's age. A shorter
+// one is marked on it ([leaseTTLMark]) and leaves the age, since a node that
+// joined this broker may hold a lease for longer, or come back with the TTL it
+// started with: each record says how long it is held, and the age only has to
+// cover it. Every node that opens the bucket from then on goes by what it says.
+func ownLeaseTTL(ctx context.Context, js jetstream.JetStream, bucket jetstream.KeyValue, facts bucketFacts,
+	want jetstream.KeyValueConfig) (jetstream.KeyValue, bucketFacts, error) {
+
+	from := facts.leaseTTL()
+	bucket, facts, changed, err := retime(ctx, js, false, bucket, facts, want,
+		fmt.Sprintf("have %s say that a lease is held for %v and no more for %v", want.Bucket, want.TTL, from),
+		func(in bucketFacts) (time.Duration, map[string]string, bool) {
+			marks := map[string]string{}
+			maps.Copy(marks, in.metadata)
+			delete(marks, leaseTTLMark)
+			if want.TTL < in.age {
+				marks[leaseTTLMark] = want.TTL.String()
+			}
+			return max(in.age, want.TTL), marks, in.leaseTTL() != want.TTL
+		})
+	if changed {
+		log.InfoContext(ctx, "coord_kv_lease_ttl_changed", "bucket", want.Bucket, "from", from, "to", want.TTL,
+			"bucket_age", facts.age)
+	}
+	return bucket, facts, err
+}
+
+// retime gives a bucket that is there the age and the metadata that to makes of what
+// is in force on it, where to says that they change anything, and reports whether it
+// asked for that. facts are what [openBucket] read back as in force, and the facts
+// returned are in force once this returns; doing says what it is for, in an error.
+//
+// WHAT IT WRITES BACK IS READ ANEW BEFORE EACH REQUEST ([jsapi.ChangeSettings]): facts may
+// be a member's word, older than what others have set since. A request on its way as they set
+// something can still take that back.
+func retime(ctx context.Context, js jetstream.JetStream, clustered bool, bucket jetstream.KeyValue, facts bucketFacts,
+	want jetstream.KeyValueConfig, doing string, to func(bucketFacts) (time.Duration, map[string]string, bool),
+) (jetstream.KeyValue, bucketFacts, bool, error) {
+
+	if _, _, changes := to(facts); !changes {
+		return bucket, facts, false, nil
+	}
+	asked := false
 	err := jsapi.ChangeSettings(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream,
 		func(ctx context.Context, held *jetstream.StreamInfo) error {
 			proof := facts.proof
 			facts = factsOf(held.Config)
-			if facts.proof = proof; facts.age == 0 || facts.age >= want.TTL {
-				return nil // a peer's start raised it since, or a request of this one's did
+			facts.proof = proof
+			age, metadata, changes := to(facts)
+			if !changes {
+				return nil // a peer's start did it since, or a request of this one's did
 			}
 			// ITS COPIES AS THEY STAND, with what the stream says of them, never this
 			// node's: they are the whole fleet's to change (coord.FleetSettings). ALSO
@@ -738,31 +802,27 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 			// mark a request on its way as they are lifted may bring back, for the
 			// leader to lift: nobody repeats this write, and nodes that start together
 			// lift a mark only later in their start.
-			want.Replicas, want.Metadata = facts.count, facts.metadata
-			from = facts.age
+			want.TTL, want.Replicas, want.Metadata = age, facts.count, metadata
+			asked = true
 			//metaterm:bound a metadata write's (jsapi.ChangeSettings)
 			updated, err := js.UpdateKeyValue(ctx, want)
 			if err != nil {
 				return err
 			}
-			// The age in force is now the one written; the update carried the stream
+			// What is in force is now what was written; the update carried the stream
 			// and replica count forward.
-			raised, facts.age = updated, want.TTL
+			bucket, facts.age, facts.metadata = updated, age, metadata
 			return nil
 		})
 	if jsprovision.Leaderless(err) {
-		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: the stream %s has no leader at the moment to say "+
+		return nil, bucketFacts{}, false, fmt.Errorf("coord/kv: %s: the stream %s has no leader at the moment to say "+
 			"what else it is set to, or nobody leads the brokers' metadata, so start this node again once more "+
-			"of its members are up: %w", raise, facts.stream, err)
+			"of its members are up: %w", doing, facts.stream, err)
 	}
 	if err != nil {
-		return nil, bucketFacts{}, fmt.Errorf("coord/kv: %s: %w", raise, err)
+		return nil, bucketFacts{}, false, fmt.Errorf("coord/kv: %s: %w", doing, err)
 	}
-	if from > 0 {
-		log.InfoContext(ctx, "coord_kv_bucket_age_raised", "bucket", want.Bucket,
-			"holds", holds, "from", from, "to", facts.age)
-	}
-	return raised, facts, nil
+	return bucket, facts, asked, nil
 }
 
 // bucketFacts is what one status read tells the boot path about a bucket:
@@ -778,6 +838,17 @@ type bucketFacts struct {
 	metadata map[string]string
 	// proof is one that knows which stream this is, for the bucket's reads.
 	proof *jsapi.Proof
+}
+
+// leaseTTL is how long a seat or presence lease is held by what the seat lease
+// bucket says: for its age, or for less where it is marked so ([leaseTTLMark]).
+// A mark that names no time below the age is none, which only holds a lease for
+// longer.
+func (f bucketFacts) leaseTTL() time.Duration {
+	if marked, err := time.ParseDuration(f.metadata[leaseTTLMark]); err == nil && minBucketTTL <= marked && marked < f.age {
+		return marked
+	}
+	return f.age
 }
 
 // readBucket reads them of what the stream is set to, re-asked while it isn't there
@@ -800,11 +871,11 @@ func factsOf(cfg jetstream.StreamConfig) bucketFacts {
 		count: cfg.Replicas, metadata: cfg.Metadata}
 }
 
-// TTL reports the seat lease TTL IN FORCE: the seat lease bucket's own age,
-// which expires a seat or presence lease and which [Store.validateTTL] holds
-// every such claim to. It may not be this node's configured value, since the
-// bucket is adopted ([Open]); [engine.effectiveLeaseTTL] says why a caller
-// acquires with this. Every other lease's ceiling is coord.MaxDutyTTL.
+// TTL reports the seat lease TTL IN FORCE, as the seat lease bucket says it
+// ([bucketFacts.leaseTTL]). On a fleet it may not be this node's configured
+// value, since the bucket is adopted ([Open]); [engine.effectiveLeaseTTL] says
+// why a caller acquires with this. What such a claim may ask for at most is the
+// bucket's age ([Store.validateTTL]), and any other lease coord.MaxDutyTTL.
 func (s *Store) TTL() time.Duration { return s.ttl }
 
 // each walks a whole bucket, over the read client, through [eachEntry], the
@@ -1523,11 +1594,12 @@ func (s *Store) leaderTenure(ctx context.Context, l *lane, resource string, clk 
 	return e, nil
 }
 
-// ListOwned returns the live leases this owner holds; a drain watches it reach
-// empty. Not narrowed at the broker: the owner is in the record, not the key.
+// ListOwned returns the live leases this owner holds ([coord.HeldBy]); a drain
+// watches it reach empty. Not narrowed at the broker: the owner is in the
+// record, not the key.
 func (s *Store) ListOwned(ctx context.Context, owner string) ([]coord.Lease, error) {
 	return s.listLive(ctx, []*lane{s.duties, s.leases}, s.scan,
-		func(e entry) bool { return e.value.Owner == owner })
+		func(e entry) bool { return coord.HeldBy(e.value.Owner, owner) })
 }
 
 // ListLive returns the live leases of one class. ListLive(coord.ClassNode) is

@@ -204,7 +204,7 @@ func register() []registration {
 				publisher *statelog.Publisher) (gateWrite, error) {
 
 				w, err := worklet.NewWriter(worklet.WriterDeps{
-					Publisher: publisher, DB: s.estate().Reader(), NodeID: s.nodeID,
+					Publisher: publisher, DB: s.estate().Reader(),
 					// The node's own identity, replaced per gesture by the
 					// operator who ran it ([worklet.Writer.As]).
 					Actor: s.nodeID, ActorKind: worklet.AuthorSystem,

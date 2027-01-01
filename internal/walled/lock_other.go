@@ -3,13 +3,15 @@
 package walled
 
 // StartAgain gives nothing up here, and starts nothing again: every wall is Linux's. It
-// yields the processors and returns nil, or [ErrNoLock] where there is to be no process
-// without Landlock.
+// yields the processors, unless a person waits, and returns nil, or [ErrNoLock] where there
+// is to be no process without Landlock.
 func StartAgain(keep Keep, _ func(wall, dir string) []string) error {
 	if keep.Must {
 		return ErrNoLock
 	}
-	yield()
+	if !keep.Prompt {
+		yield()
+	}
 	return nil
 }
 
@@ -17,4 +19,4 @@ func StartAgain(keep Keep, _ func(wall, dir string) []string) error {
 func RefuseStarts() error { return nil }
 
 // GiveUp gives nothing up here, and names no wall.
-func GiveUp() (string, error) { return "", nil }
+func GiveUp(string) ([]string, error) { return []string{}, nil }

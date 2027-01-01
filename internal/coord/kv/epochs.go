@@ -16,12 +16,8 @@ import (
 // Epochs is the fencing counter of every resource the deployment has ever
 // leased: the crewlet_epochs bucket, with NO TTL, and the placement hints on
 // its records (package doc, "Three buckets, and why the epoch needs its own").
-// It is a type of its own because the counter outlives the process even on one
-// node: a single node's leases are in-process (internal/coord/memory), but the
-// rows its tokens are compared with (an executor's owner_epoch) persist. So
-// [Store] opens it for its claims and the engine hands the same bucket to a
-// single node's leases, keeping tokens monotone across a move to a fleet. It
-// persists with the stream (stream.store_dir), as the rows do.
+// It persists with the stream (stream.store_dir), as the rows do that its
+// tokens are compared with (an executor's owner_epoch).
 type Epochs struct {
 	// js is the HOLD client every epoch write and read rides (package doc,
 	// "Two clients").
@@ -39,65 +35,9 @@ type Epochs struct {
 	clock fleettime.Clock
 }
 
-// EpochsConfig is what the counter's bucket needs, and the part of [Config]
-// the lease buckets share with it.
-type EpochsConfig struct {
-	// Clustered is whether this node's broker has PEERS; see [Config].
-	Clustered bool
-	// Replicas is the bucket's JetStream replica count. Zero means 1.
-	Replicas int
-	// BucketPrefix names the bucket "<prefix>_epochs". Empty means
-	// "crewlet". It must be the prefix the deployment's lease store uses,
-	// or the two count the same resource twice.
-	BucketPrefix string
-	// Reach is how this node's connection reaches the bucket ([Reach]).
-	// Required.
-	Reach Reach
-	// Clock is the fleet's time as this node has it, which a token is made of
-	// ([Epochs.advance]). Zero is a process that measures none: its own clock,
-	// held to the broker's.
-	Clock fleettime.Clock
-}
-
-func (c *EpochsConfig) normalize() error {
-	if c.Clock.IsZero() {
-		c.Clock = fleettime.New(nil, nil)
-	}
-	if err := checkReach("EpochsConfig", c.Reach); err != nil {
-		return err
-	}
-	if c.BucketPrefix == "" {
-		c.BucketPrefix = defaultBucketPrefix
-	}
-	if c.Replicas == 0 {
-		c.Replicas = 1
-	}
-	switch {
-	case c.Replicas < 0 || c.Replicas > maxReplicas:
-		return fmt.Errorf("coord/kv: Config.Replicas %d is outside 1..%d", c.Replicas, maxReplicas)
-	case !validBucketName.MatchString(c.BucketPrefix + leasesSuffix):
-		return fmt.Errorf("coord/kv: Config.BucketPrefix %q is not a valid bucket name "+
-			"(letters, digits, '-' and '_' only)", c.BucketPrefix)
-	}
-	return nil
-}
-
-// OpenEpochs creates or adopts the epochs bucket alone, for a node whose
-// leases are not on this broker (see [Epochs]): provisioned over read, its
-// counter written over hold ([Open]). Idempotent, and safe to call
-// concurrently with [Open] on the same prefix, which opens the same bucket.
-func OpenEpochs(ctx context.Context, hold, read jetstream.JetStream, cfg EpochsConfig) (*Epochs, error) {
-	if hold == nil || read == nil {
-		return nil, errNoJetStream
-	}
-	if err := cfg.normalize(); err != nil {
-		return nil, err
-	}
-	return openEpochs(ctx, hold, read, cfg)
-}
-
-// openEpochs opens the bucket on a configuration already normalized.
-func openEpochs(ctx context.Context, hold, js jetstream.JetStream, cfg EpochsConfig) (*Epochs, error) {
+// openEpochs creates or adopts the epochs bucket on a configuration already
+// normalized: provisioned over js, its counter written over hold ([Open]).
+func openEpochs(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Epochs, error) {
 	name := cfg.BucketPrefix + epochsSuffix
 	bucket, facts, err := openBucket(ctx, js, cfg.Clustered, jetstream.KeyValueConfig{
 		Bucket: name,
@@ -119,23 +59,6 @@ func openEpochs(ctx context.Context, hold, js jetstream.JetStream, cfg EpochsCon
 		return nil, err
 	}
 	return &Epochs{js: hold, kv: held, read: read, clock: cfg.Clock, list: list}, nil
-}
-
-// Next mints resource's next fencing token: strictly above every token the
-// counter has handed out for it, on this node or any other, before or after
-// any restart. An error is UNKNOWN and mints nothing a caller may use; a
-// value the counter took on the way is a gap, and gaps are harmless.
-//
-// It leaves the placement hint as it stands, which is what a claimant that
-// keeps its hints elsewhere (the in-process leases) needs. Such a claim writes no
-// record that the broker stamps, so the bucket's leader is asked for the time.
-func (e *Epochs) Next(ctx context.Context, resource string) (int64, error) {
-	stamped, err := streamClock(ctx, e.js, bucketStream(e.kv))
-	if err != nil {
-		return 0, err
-	}
-	epoch, _, err := e.advance(ctx, resource, "", stamped)
-	return epoch, err
 }
 
 // Floor raises resource's counter to at least floor, so the next token it

@@ -743,7 +743,7 @@ units:
 		{
 			name: "a three-node fleet",
 			tier: TierBootstrap,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  replicas: 3\n  store_dir: /var/lib/crewlet/stream\n" +
+			yaml: "stream:\n  replicas: 3\n  store_dir: /var/lib/crewlet/stream\n" +
 				"  cluster:\n    name: acme\n    peers: [nats://b:6222, nats://c:6222]\n",
 		},
 		// AN EMBEDDED STREAM HELD IN MEMORY, which the schema lets through
@@ -762,8 +762,7 @@ units:
 		{
 			name: "a leaf with no store directory", tier: TierBootstrap,
 			yaml: "node:\n  roles: [seats]\nstore:\n  path: /tmp/n.db\n  scratch: true\n" +
-				"stream:\n  leaf:\n    urls: [nats-leaf://data-a.internal:7422]\n" +
-				"coordination:\n  type: embedded-kv\n",
+				"stream:\n  leaf:\n    urls: [nats-leaf://data-a.internal:7422]\n",
 		},
 		{
 			name: "a company's files in an S3 bucket", tier: TierBootstrap,
@@ -772,7 +771,7 @@ units:
 		},
 		{
 			name: "a five-member fleet at the broker's ceiling", tier: TierBootstrap,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  replicas: 5\n  store_dir: /var/lib/crewlet/stream\n  cluster:\n" +
+			yaml: "stream:\n  replicas: 5\n  store_dir: /var/lib/crewlet/stream\n  cluster:\n" +
 				"    name: acme\n    peers: [nats://b:6222, nats://c:6222, nats://d:6222, nats://e:6222]\n",
 		},
 
@@ -815,16 +814,8 @@ units:
 			yaml: "secrets:\n  active_key_id: \"${KEY_ID}\"\n  keys:\n    - {id: \"${KEY_ID}\", material: \"${KEY}\"}\n",
 			env:  map[string]string{"KEY_ID": "k1", "KEY": "YS1maXh0dXJlLWtleS1vZi10aGlydHktdHdvLWJ5dGU="},
 		},
-		// A REFERENCE READ AS "NOT EMBEDDED-KV" made the fleet rule fire:
-		// the rule refuses a fleet on local coordination, and it took any
-		// type it could not see to be local.
-		{
-			name: "a fleet whose coordination is the environment's", tier: TierBootstrap,
-			yaml: "coordination:\n  type: \"${COORDINATION}\"\nstream:\n  store_dir: /var/lib/crewlet/stream\n  cluster:\n    name: acme\n" +
-				"    peers: [nats://b:6222, nats://c:6222]\n",
-			env: map[string]string{"COORDINATION": "embedded-kv"},
-		},
-		// And the same rule's stream half demanded a LITERAL embedded.
+		// A STREAM TYPE THE SCHEMA CAN'T READ IS JUDGED AS NONE: an empty one
+		// is the embedded default, and a reference may be either.
 		{
 			name: "an empty stream type on one node", tier: TierBootstrap,
 			yaml: "stream:\n  type: \"\"\n  store_dir: /var/lib/crewlet/stream\n",
@@ -836,7 +827,7 @@ units:
 		},
 		{
 			name: "an external stream named by the environment", tier: TierBootstrap,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  type: \"${STREAM_TYPE}\"\n  url: \"${NATS_URL}\"\n",
+			yaml: "stream:\n  type: \"${STREAM_TYPE}\"\n  url: \"${NATS_URL}\"\n",
 			env:  map[string]string{"STREAM_TYPE": "nats", "NATS_URL": "nats://fixture-token@nats.example.com:4222"},
 		},
 		// A NUMBER OR A SWITCH TAKES A WHOLE REFERENCE, whose value is read
@@ -874,12 +865,12 @@ units:
 		// under an external stream.
 		{
 			name: "an external fleet keeping three copies", tier: TierBootstrap,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  type: nats\n" +
+			yaml: "stream:\n  type: nats\n" +
 				"  url: nats://nats.example.com:4222\n  replicas: 3\n  credentials: /etc/crewlet/engine.creds\n",
 		},
 		{
 			name: "a leaf keeping the fleet's three copies", tier: TierBootstrap,
-			yaml: "coordination:\n  type: embedded-kv\nnode:\n  roles: [seats]\nstore:\n  scratch: true\n" +
+			yaml: "node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
 				"stream:\n  replicas: 3\n  leaf:\n    urls: [nats://member.example.com:7422]\n",
 		},
 
@@ -893,7 +884,7 @@ units:
 		{name: "a bootstrap that is YAML null", tier: TierBootstrap, yaml: "~\n", editorCatches: true},
 		{
 			name: "an empty stream block on a solo fleet member", tier: TierBootstrap,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  store_dir: /var/lib/crewlet/stream\n  cluster:\n",
+			yaml: "stream:\n  store_dir: /var/lib/crewlet/stream\n  cluster:\n",
 		},
 		{
 			name: "empty log settings", tier: TierBootstrap,
@@ -981,28 +972,24 @@ units:
 		// three members to the schema and as two to the engine.
 		{
 			name: "a two-node fleet that lists itself", tier: TierBootstrap, validatorOnly: true,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  cluster:\n    name: acme\n" +
+			yaml: "stream:\n  cluster:\n    name: acme\n" +
 				"    port: 6222\n    host: 10.0.0.11\n    peers: [nats://10.0.0.11:6222, nats://b:6222]\n",
 		},
 		// A PEER NO SERVER CAN DIAL — the schema says a string.
 		{
 			name: "a peer with no port", tier: TierBootstrap, validatorOnly: true,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  cluster:\n    name: acme\n" +
+			yaml: "stream:\n  cluster:\n    name: acme\n" +
 				"    peers: [nats://b, nats://c:6222]\n",
 		},
 		{
 			name: "four stream copies on three members", tier: TierBootstrap, validatorOnly: true,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  replicas: 4\n  cluster:\n" +
+			yaml: "stream:\n  replicas: 4\n  cluster:\n" +
 				"    name: acme\n    peers: [nats://b:6222, nats://c:6222]\n",
 		},
 		{name: "missing company name", tier: TierCompany, yaml: "mission: ship\n", editorCatches: true},
 		// AN EMPTY TYPE IS THE DEFAULT ONE to the loader, and so to the
-		// fleet rules here: an empty coordination type is local, and an
-		// empty stream type is embedded and names no members for copies.
-		{
-			name: "a fleet on an empty coordination type", tier: TierBootstrap, editorCatches: true,
-			yaml: "coordination:\n  type: \"\"\nstream:\n  cluster:\n    name: acme\n    peers: [nats://b:6222, nats://c:6222]\n",
-		},
+		// fleet rules here: an empty stream type is embedded and names no
+		// members for copies.
 		{
 			name: "copies on an empty stream type with no peers", tier: TierBootstrap, editorCatches: true,
 			yaml: "stream:\n  type: \"\"\n  replicas: 3\n",
@@ -1206,16 +1193,12 @@ units:
 			yaml: "api:\n  port: 70000\n",
 		},
 		{
-			name: "a fleet on local coordination", tier: TierBootstrap, editorCatches: true,
-			yaml: "stream:\n  cluster:\n    name: acme\n    peers: [nats://b:6222, nats://c:6222]\n",
-		},
-		{
 			name: "a two-node fleet", tier: TierBootstrap, editorCatches: true,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  cluster: {name: acme, peers: [nats://b:6222]}\n",
+			yaml: "stream:\n  cluster: {name: acme, peers: [nats://b:6222]}\n",
 		},
 		{
 			name: "replicas with nobody to replicate to", tier: TierBootstrap, editorCatches: true,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  replicas: 3\n",
+			yaml: "stream:\n  replicas: 3\n",
 		},
 		// A PEER LIST NAMING ONLY THIS NODE. The schema's two-node rule
 		// counts ENTRIES, since it cannot compare one with this node's
@@ -1223,12 +1206,12 @@ units:
 		// schema flags a file the engine runs.
 		{
 			name: "a peer list naming only this node", tier: TierBootstrap, editorCatches: true,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  cluster:\n    name: acme\n" +
+			yaml: "stream:\n  cluster:\n    name: acme\n" +
 				"    port: 6222\n    host: 10.0.0.11\n    peers: [nats://10.0.0.11:6222]\n",
 		},
 		{
 			name: "an external stream with no url", tier: TierBootstrap, editorCatches: true,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  type: nats\n  credentials: /etc/crewlet/engine.creds\n",
+			yaml: "stream:\n  type: nats\n  credentials: /etc/crewlet/engine.creds\n",
 		},
 
 		// Rules the schema cannot express. They belong here to prove the
@@ -1241,7 +1224,7 @@ units:
 		// value.
 		{
 			name: "an external stream presenting no credential", tier: TierBootstrap, validatorOnly: true,
-			yaml: "coordination:\n  type: embedded-kv\nstream:\n  type: nats\n  url: nats://nats.example.com:4222\n",
+			yaml: "stream:\n  type: nats\n  url: nats://nats.example.com:4222\n",
 		},
 		// WHAT A REFERENCE RESOLVES TO is the node's business, so the schema
 		// admits one wherever some value would do and the validator judges

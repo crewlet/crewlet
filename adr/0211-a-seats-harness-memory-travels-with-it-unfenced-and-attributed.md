@@ -806,7 +806,8 @@ the harness keeps there for itself is told by its own list, what it has git igno
 project. Where the workspace is itself a repository's checkout all of it is the
 repository's, kept by its commits, as in the vendor's own cloud: carried, a seat's
 configuration would go into a commit by `git add -A`, and a colleague's change to the
-repository's would be undone by the seat's older copy.
+repository's would be undone by the seat's older copy. A harness that looks above the
+directory it starts in reads the same files in the home, which are the seat's in any box.
 
 **It costs nothing but itself.** The harness works in the folder whether or not
 the seat's files are there. So one that is a link, or holds more than a launch

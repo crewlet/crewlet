@@ -2,19 +2,24 @@ name: speech
 
 # THE REAL DICTATION RECOGNIZER, end to end: internal/speech's known-answer
 # test (`make test-speech`) runs the pinned library and model, fetched as a
-# node fetches them, on a fixture WAV, on Linux and macOS. Only when what it
-# proves can change; both are cached under their pins.
+# node fetches them, on a fixture WAV, on Linux and macOS. On Linux once for
+# each architecture, and everywhere without cgo, as a release is built: the
+# worker's walls are lists of its system calls, and threads start another way
+# with cgo. Only when what it proves can change; the library and the model are
+# cached under their pins.
 on:
   push:
     branches: [main]
     paths:
       - "internal/speech/**"
+      - "internal/walled/**"
       - "internal/nativelib/**"
       - "go.mod"
       - ".github/workflows/speech.yml"
   pull_request:
     paths:
       - "internal/speech/**"
+      - "internal/walled/**"
       - "internal/nativelib/**"
       - "go.mod"
       - ".github/workflows/speech.yml"
@@ -32,9 +37,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15 # go test's -timeout 10 + slowest green 1.0 (ci.yml's THE TIMEOUTS)
+    timeout-minutes: 15 # go test's -timeout 10 + slowest green 2.1 (ci.yml's THE TIMEOUTS)
+    env:
+      CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

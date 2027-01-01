@@ -61,7 +61,7 @@ A report is a typed record. One in full:
   "site": "internal/sandbox.collectedRecord",
   "engine": {"version": "v0.1.1-0.20261106203610-4fa80e3baf3d", "commit": "4fa80e3baf3d1586ff633771c1961385363c30d8", "go": "go1.27.2", "os": "darwin", "arch": "arm64"},
   "harness": {"name": "claude-code", "version": "2.1.310"},
-  "topology": {"nodes": "1", "stream": "embedded", "coordination": "local", "sandbox": "direct"},
+  "topology": {"nodes": "1", "stream": "embedded", "sandbox": "direct"},
   "occurrence": {"count": 3, "first_seen": "2026-11-06T07:00:00Z", "last_seen": "2026-11-06T09:00:00Z"},
   "facts": {"context_window_tokens": 1000000, "session_continued": true, "session_size_bucket": "512KiB-1MiB"}
 }
@@ -74,7 +74,7 @@ A report is a typed record. One in full:
 | `fingerprint` | A digest of `class`, `component`, `site` and the class's identity values only, so one defect has one fingerprint on every engine and version. Identity is a short list of yes-or-no and closed-set values, never a number or version, at most 16 combinations per class, a coding CLI's name counting once for each coding CLI the engine runs a seat's executor on |
 | `engine` | The build: version, commit (absent on a `go install`), Go toolchain, operating system and architecture ([which builds report](#which-builds-report)) |
 | `harness` | The coding CLI and its release; present for a class that involves one, absent for any other |
-| `topology` | Roughly how many nodes (`1`, `2-3`, `4-8` or `9+`), and three closed choices: `stream`, `coordination` and where the executor `sandbox` runs |
+| `topology` | Roughly how many nodes (`1`, `2-3`, `4-8` or `9+`), and two closed choices: `stream` and where the executor `sandbox` runs |
 | `occurrence` | How many times (capped at 10000), and the first and last time, rounded down to the hour |
 | `facts` | Only the keys the class declares, each an integer, a boolean or a closed-set value. A size is a bucket |
 | `frames` | Only on the report of a panic, a crash or a hang: up to five of the engine's own frames, the one it stopped in first. Each is a function, its file (package and base name in the public source) and a line, so a maintainer can open it at the reported commit. Not part of the fingerprint, and never sent for a panic in code that reads input from outside your company before authentication ([what is reported](#what-is-reported)) |

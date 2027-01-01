@@ -26,7 +26,9 @@ import (
 func StartAgain(keep Keep, argv func(wall, dir string) []string) error {
 	// The thread that is held is the one that starts the binary again.
 	runtime.LockOSThread()
-	yield()
+	if !keep.Prompt {
+		yield()
+	}
 	if err := keepDescriptors(); err != nil {
 		return err
 	}
@@ -49,18 +51,18 @@ func StartAgain(keep Keep, argv func(wall, dir string) []string) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("giving up new privileges: %w", err)
 	}
-	dir, err := giveUpRights(keep.Dir)
-	if err != nil {
+	var err error
+	if keep.Dir, err = giveUpRights(keep.Dir); err != nil {
 		return err
 	}
-	wall, err := landlock(dir, keep.Writes)
+	wall, err := landlock(keep)
 	if err != nil {
 		return err
 	}
 	if wall == "" && keep.Must {
 		return ErrNoLock
 	}
-	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall, dir)...), os.Environ())
+	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall, keep.Dir)...), os.Environ())
 	if errors.Is(err, unix.EACCES) {
 		self, _ := os.Readlink(sandbox.SelfExe())
 		err = fmt.Errorf("%w: %s has to be root's own, or executable for everybody (chmod a+x)", err, self)
@@ -128,9 +130,9 @@ func landlockVersion() (int, error) {
 }
 
 // landlock leaves this thread, and what it starts, no file but this binary with what
-// it is linked to and dir, no TCP, and no signal to a process outside. It returns what
-// it is called where a person reads it, or nothing on a kernel that has none.
-func landlock(dir string, writes bool) (string, error) {
+// it is linked to and those of keep, no TCP, and no signal to a process outside. It returns
+// what it is called where a person reads it, or nothing on a kernel that has none.
+func landlock(keep Keep) (string, error) {
 	version, err := landlockVersion()
 	if err != nil {
 		return "", nil //nolint:nilerr // the filter still stands ([GiveUp]), and the caller says whether it is enough
@@ -162,7 +164,7 @@ func landlock(dir string, writes bool) (string, error) {
 	}
 	defer func() { _ = unix.Close(int(set)) }()
 
-	left, err := granted(dir, writes, rules.Handled_access_fs)
+	left, err := granted(keep, rules.Handled_access_fs)
 	if err != nil {
 		return "", err
 	}
@@ -185,8 +187,9 @@ type rule struct {
 }
 
 // granted are all the rules there are: for this binary with what it is linked to, for what a
-// dynamic loader reads to find that, and for dir. The kernel knows the rights in known.
-func granted(dir string, writes bool, known uint64) ([]rule, error) {
+// dynamic loader reads to find that, and for what keep names. The kernel knows the rights in
+// known.
+func granted(keep Keep, known uint64) ([]rule, error) {
 	linked, err := executable()
 	if err != nil {
 		return nil, err
@@ -198,14 +201,28 @@ func granted(dir string, writes bool, known uint64) ([]rule, error) {
 	for _, file := range []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"} {
 		rules = append(rules, rule{path: file, access: unix.LANDLOCK_ACCESS_FS_READ_FILE, maybe: true})
 	}
+	for _, path := range keep.Reads {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(keep.Dir, path)
+		}
+		is, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		access := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE)
+		if is.IsDir() { // the kernel refuses a rule that names this right for a file
+			access |= unix.LANDLOCK_ACCESS_FS_READ_DIR
+		}
+		rules = append(rules, rule{path: path, access: access})
+	}
 	folder := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)
-	if writes {
+	if keep.Writes {
 		folder |= unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
 			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
 			known&unix.LANDLOCK_ACCESS_FS_TRUNCATE
 	}
-	if dir != "" {
-		rules = append(rules, rule{path: dir, access: folder})
+	if keep.Dir != "" {
+		rules = append(rules, rule{path: keep.Dir, access: folder})
 	}
 	return rules, nil
 }
@@ -214,7 +231,7 @@ func granted(dir string, writes bool, known uint64) ([]rule, error) {
 func leave(set int, r rule) error {
 	fd, err := unix.Open(r.path, unix.O_PATH|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return fmt.Errorf("opening %s for a Landlock rule: %w", r.path, err)
+		return Closed(fmt.Errorf("opening %s for a Landlock rule: %w", r.path, err))
 	}
 	defer func() { _ = unix.Close(fd) }()
 	attr := unix.LandlockPathBeneathAttr{Allowed_access: r.access, Parent_fd: int32(fd)} //nolint:gosec // a descriptor
@@ -225,8 +242,8 @@ func leave(set int, r rule) error {
 	return nil
 }
 
-// executable is this binary and the files it is linked to: its loader and the
-// libraries that one mapped.
+// executable is this binary and the files it is linked to: its loader, the libraries that
+// one mapped, and each that this process has loaded since.
 func executable() ([]string, error) {
 	maps, err := os.Open("/proc/self/maps")
 	if err != nil {
@@ -273,23 +290,28 @@ func loading() []unix.SockFilter {
 
 // GiveUp leaves this process the system calls a Go program makes to run on what it
 // already has, and refuses every other: it opens nothing, connects nowhere, starts
-// nothing, and maps no memory it could write code to. It holds every thread, is never
-// undone, and returns what it is called where a person reads it.
+// nothing, and maps no memory it could write code to. It holds every thread and is never
+// undone. It returns the walls that hold the process, called what a person reads: this one, and
+// that which [StartAgain] named, if any.
 //
 // A LIST OF WHAT IS ALLOWED, since a list of what is not would let through each call
 // Linux has yet to grow.
-func GiveUp() (string, error) {
+func GiveUp(wall string) ([]string, error) {
 	if err := seccomp(computing(uint32(os.Getpid()))); err != nil { //nolint:gosec // a process id
-		return "", err
+		return nil, err
 	}
 	// Asked, not assumed: nothing is read but behind a filter seen to refuse.
 	if fd, err := unix.Open("/", unix.O_RDONLY|unix.O_CLOEXEC, 0); !errors.Is(err, unix.EPERM) {
-		return "", fmt.Errorf("the system call filter let it open a file (descriptor %d, %w)", fd, err)
+		return nil, fmt.Errorf("the system call filter let it open a file (descriptor %d, %w)", fd, err)
 	}
 	if fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0); !errors.Is(err, unix.EPERM) {
-		return "", fmt.Errorf("the system call filter let it open a socket (descriptor %d, %w)", fd, err)
+		return nil, fmt.Errorf("the system call filter let it open a socket (descriptor %d, %w)", fd, err)
 	}
-	return "seccomp", nil
+	walls := []string{"seccomp"}
+	if wall != "" {
+		walls = append(walls, wall)
+	}
+	return walls, nil
 }
 
 // seccomp has the kernel run prog for each system call of every thread of this process
@@ -299,7 +321,7 @@ func seccomp(prog []unix.SockFilter) error {
 	thread, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC,
 		uintptr(unsafe.Pointer(&arg)))
 	if errno != 0 {
-		return fmt.Errorf("setting a system call filter: %w", errno)
+		return fmt.Errorf("setting a system call filter, for which one around the engine has to let it call seccomp: %w", errno)
 	}
 	if thread != 0 {
 		return fmt.Errorf("setting a system call filter: thread %d is not held by it", thread)
@@ -310,12 +332,16 @@ func seccomp(prog []unix.SockFilter) error {
 // often and seldom are the calls such a process makes whatever their arguments. The most
 // frequent come first, since the kernel goes down the list for each call, and madvise
 // ([advises]) between the two.
+//
+// BRK CANNOT BE REFUSED, by which a C library gets memory for its heap. The kernel answers one
+// that it does not grant with the heap's end as it is, and glibc takes an error's number for an
+// end further on: it then writes where there is no memory.
 var often = []uintptr{
 	unix.SYS_FUTEX, unix.SYS_READ, unix.SYS_WRITE, unix.SYS_EPOLL_PWAIT, unix.SYS_NANOSLEEP, unix.SYS_SCHED_YIELD,
 }
 
 var seldom = []uintptr{
-	unix.SYS_MUNMAP, unix.SYS_GETPID, unix.SYS_GETTID, unix.SYS_CLOCK_GETTIME, unix.SYS_GETRANDOM,
+	unix.SYS_MUNMAP, unix.SYS_BRK, unix.SYS_GETPID, unix.SYS_GETTID, unix.SYS_CLOCK_GETTIME, unix.SYS_GETRANDOM,
 	unix.SYS_CLOCK_NANOSLEEP, unix.SYS_RESTART_SYSCALL, unix.SYS_MINCORE,
 	unix.SYS_CLOSE, unix.SYS_EPOLL_CREATE1, unix.SYS_EPOLL_CTL, unix.SYS_EVENTFD2,
 	unix.SYS_RT_SIGRETURN, unix.SYS_RT_SIGPROCMASK, unix.SYS_RT_SIGACTION, unix.SYS_SIGALTSTACK,

@@ -110,7 +110,7 @@ subcommand below is served by it.
 | `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run or was stopped; see [When the engine fails](#when-the-engine-fails) |
 | `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
-| `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
+| `crewlet speech-worker` | Not for people: the dictation recognizer, which the engine starts from its own binary ([Voice Dictation](../guides/dictation.md#how-it-works)). It is handed nothing secret and, on Linux, gives up files, sockets, starting programs and any right of root's before it takes in a sound |
 | `crewlet module-worker` | Not for people: the process the engine starts from its own binary to run one module's program in, compiled from WebAssembly. It is handed nothing secret and, on Linux, gives up files, sockets, starting programs and any right of root's before it runs any of a module's code |
 | `crewlet email-worker` | Not for people: the process the engine starts from its own binary to take emails in, to open one, or to take one to another mail server ([Agents' Email](../concepts/email.md#what-opens-an-email)). It is handed nothing secret, and starts on Linux alone, where it gives up files, new connections, starting programs and any right of root's before it reads a word |
 | `crewlet version` | Show the installed version (`--version` and `-v` too) |
@@ -1189,7 +1189,7 @@ A Tier A document's prose summary names what it resolved to, and a checks
 file's names its checks:
 
 ```
-crewlet.yaml: stream "nats", coordination "embedded-kv", store "…", roles [seats]
+crewlet.yaml: stream "nats", store "…", roles [seats]
 .crewlet/checks.yaml: 2 checks (unit, lint)
 ```
 
@@ -1203,9 +1203,9 @@ holds: a check's secrets are named, never resolved.
 With `-json`, the payload is `{"valid": bool, "tier": str, "file": str,
 "problems": [...], "warnings": [...], "summary": {...}}`. `summary` is what the
 document resolved to: a Tier B file's `company`, `seats` and `llm_providers`; a
-Tier A file's `stream`, `coordination`, `store` and `roles`; a checks file's
+Tier A file's `stream`, `store` and `roles`; a checks file's
 `checks` (how many it defines) and `names` (theirs, in order); for the
-two-tier form the company's three beside `stream` and `coordination`. Each
+two-tier form the company's three beside `stream`. Each
 problem is located and classified, so an editor, CI job, or [AI authoring
 loop](../getting-started/ai-authoring.md) can fix everything in one pass:
 

@@ -1119,7 +1119,7 @@ func (h *history) close(r *run, b int) {
 	}
 }
 
-// unasked has an agent write to somebody who did not write first.
+// unasked has an agent write an email that answers nobody.
 func (h *history) unasked(name string, b int) {
 	d := h.world.unasked(name, []email.Party{person("ada"), eve, outsider("new@fresh.example")}[b/8%3])
 	d.Body.Text = h.text(b)

@@ -716,13 +716,13 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 				missing += fmt.Sprintf(" What that took and only the rows of %s hold may be lost with them.",
 					words.And(in.ReanchoredPeers))
 			}
-			alone = fmt.Sprintf(" From these rows it can evict nobody. So where no other node is left, stop %s and re-run "+
+			alone = fmt.Sprintf(" From these rows it can evict nobody. So where no other node is left that can, stop %s and re-run "+
 				"with the force flag, which opens the next generation from what the log holds.%s%s A node that comes "+
 				"back afterwards takes this one's rows, whatever only its own held.", words.And(in.ReanchoredPeers),
 				missing, final)
 		case in.Followed.Off:
 			alone = " From these rows it can evict nobody. They're all that generation was opened over, so where no " +
-				"other node is left, re-run with the force flag, which gives up nothing."
+				"other node is left that can, re-run with the force flag, which gives up nothing."
 		}
 		adopt := fmt.Sprintf("Adopt %s, which holds all of it: this node does so by itself while one is there to give", snapshot)
 		if own := in.tailBeside(in.ReanchoredPeers); own != nil && !in.TailGivenUp.Made() {
@@ -799,7 +799,7 @@ func (in ReanchorInputs) evictedBefore(refusal error, among ...string) error {
 		}
 		here, where := " here", ""
 		if !in.evicts(group[0]) { // NOR DOES A READMISSION from here land, by the same rule
-			here, where = "", ". That takes a node that isn't evicted and follows the log, which this one doesn't. If there's none, "
+			here, where = "", ". The readmission takes a node that isn't evicted and follows the log, which this one doesn't. If there's none, "
 			if in.FirstSeq <= 1 {
 				where += "start a data node under another id with an empty database for it"
 			} else { // an empty one can't read on, and the log no longer says who counts ([ReanchorDeps.stood])
@@ -929,7 +929,8 @@ func (in ReanchorInputs) someRemedy() string {
 }
 
 // aloneRemedy is what to do about peers that re-anchored a log on which this node can evict nobody,
-// and since why: another node does, or [ReanchorGuard.Force] stands in where none is left.
+// and since why: another node does, or [ReanchorGuard.Force] stands in where none is left THAT CAN: one that runs may be left behind
+// by the same trim or restore, and two such nodes would be sent to one another.
 func (in ReanchorInputs) aloneRemedy(evict, since string) string {
 	peers, they, it := words.And(in.ReanchoredPeers), "it comes", "its"
 	if len(in.ReanchoredPeers) > 1 {
@@ -937,7 +938,7 @@ func (in ReanchorInputs) aloneRemedy(evict, since string) string {
 	}
 	return fmt.Sprintf("That gives up what only this node's rows hold, and an eviction among it has to be made "+
 		"again. This node can evict nobody here, since %s. So where %s is to go for "+
-		"good and another node that counts is up, evict it there (%s) and re-run. If no other node is left, stop %s "+
+		"good and another node that counts is up, evict it there (%s) and re-run. If there's none, or it refuses that as well, stop %s "+
 		"and re-run here with the force flag. That gives up what only %s rows hold, and what was answered from them "+
 		"as applied: when %s back, %s rows are replaced with this node's snapshot", since, peers, evict, peers, it, they, it)
 }

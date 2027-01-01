@@ -206,8 +206,8 @@ func standsThere(r Row) bool {
 	return r.Out && slices.Contains([]email.State{email.StateChecking, email.StateWaiting, email.StateDelivered, email.StateUnsure}, r.State)
 }
 
-// unasked writes to somebody who did not write first: an outsider, for which there are
-// limits of its own, or one of the company's people.
+// unasked writes an email that answers nobody: to an outsider, for which there are limits of
+// its own, also where they wrote before, or to one of the company's people.
 func (w *writing) unasked() (email.Standing, error) {
 	to := w.d.To
 	switch {

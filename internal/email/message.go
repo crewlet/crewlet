@@ -71,7 +71,7 @@ const (
 	KindAnswer Kind = "answer"
 	// KindSentence: the engine's own fixed sentence, where no answer came.
 	KindSentence Kind = "sentence"
-	// KindFirst: to an outsider who has not written before.
+	// KindFirst: to an outsider, unasked, who may have written before.
 	KindFirst Kind = "first"
 	// KindColleague: to one of the company's own people, unasked.
 	KindColleague Kind = "colleague"

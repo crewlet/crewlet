@@ -39,7 +39,7 @@ func qwenFolderNames(t *testing.T, name string) (qwens, persons []string) {
 }
 
 // WHAT A QWEN CODE RUN WRITES FOR ITSELF IS IN THE SEAT'S NEXT BOX: a file of any name in its folder, in
-// the home and where a run starts, the skills of `~/.agents`, and what it reads where a run starts, each by
+// the home and where a run starts, the skills of `~/.agents`, and what it reads in both directories, each by
 // its kind and with its executable bit; and one the run deletes is gone from it. NEVER WHAT QWEN CODE KEEPS
 // THERE FOR ITSELF, which no take names either, a closed directory of its among them; nor a repository's skill,
 // which the run's script copied there and a killed run left; nor the rest of the directory a run starts in, its
@@ -58,7 +58,7 @@ func TestWhatAQwenRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	seats := map[string]executorkeep.FileKind{}
 	for _, p := range slices.Concat(under(qwenFolder, persons), under(qwenWorkFolder, workPersons), []string{
 		".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md", "workspace/.agents/skills/there/SKILL.md",
-		"workspace/QWEN.md", "workspace/AGENTS.md"}) {
+		"workspace/QWEN.md", "workspace/AGENTS.md", "QWEN.md", "AGENTS.md"}) {
 		switch {
 		case path.Base(p) == "settings.json", p == qwenDeclaredStored:
 			continue
@@ -74,7 +74,7 @@ func TestWhatAQwenRunWritesForItselfIsInItsNextBox(t *testing.T) {
 	for _, p := range slices.Concat(under(qwenFolder, qwens), under(qwenWorkFolder, workQwens), []string{
 		".qwen/settings.json", "workspace/.qwen/settings.json", ".qwen/hooks/__pycache__/format.pyc",
 		".qwen/skills/mine/__pycache__/x.pyc", "workspace/.qwen/hooks/__pycache__/format.pyc", ".qwen/skills/repo-lint/SKILL.md",
-		".qwen/skills" + heldShared + ".lock", ".qwen/skills" + heldShared + ".d/0a1b", "workspace/notes.txt",
+		".qwen/skills" + heldShared + ".lock", ".qwen/skills" + heldShared + ".d/0a1b", "workspace/notes.txt", "notes.txt", "CLAUDE.md",
 		"workspace/repo/QWEN.md", "workspace/repo/.qwen/skills/lint/SKILL.md", "workspace/repo/.qwen/agents/a.md"}) {
 		put(t, home, p, "{}\n")
 	}
@@ -111,7 +111,7 @@ func TestWhatAQwenRunWritesForItselfIsInItsNextBox(t *testing.T) {
 		}
 	}
 	gone := []string{".agents/skills/alpha/SKILL.md", ".agents/skills/alpha/more.md", ".qwen/agents/reviewer.md",
-		".qwen/rules/go/tests.md", "workspace/QWEN.md", "workspace/.qwen/commands/ship.md"}
+		".qwen/rules/go/tests.md", "workspace/QWEN.md", "workspace/.qwen/commands/ship.md", "AGENTS.md"}
 	for _, p := range gone {
 		if err := os.Remove(filepath.Join(home, p)); err != nil {
 			t.Fatal(err)

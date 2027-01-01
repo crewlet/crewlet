@@ -15,12 +15,9 @@ import (
 // the member-in-a-fleet rule is not what any case below is about.
 var brokerStreams = map[placement.BrokerKind]string{
 	placement.BrokerMember: "stream:\n  store_dir: /var/lib/crewlet/stream\n  replicas: 3\n" +
-		"  cluster:\n    name: acme\n    peers: [nats://b.example.com:6222, nats://c.example.com:6222]\n" +
-		"coordination:\n  type: embedded-kv\n",
-	placement.BrokerLeaf: "stream:\n  leaf:\n    urls: [nats-leaf://data-a.example.com:7422]\n" +
-		"coordination:\n  type: embedded-kv\n",
-	placement.BrokerClient: "stream:\n  type: nats\n  url: nats://nats.example.com:4222\n  credentials: /etc/crewlet/engine.creds\n" +
-		"coordination:\n  type: embedded-kv\n",
+		"  cluster:\n    name: acme\n    peers: [nats://b.example.com:6222, nats://c.example.com:6222]\n",
+	placement.BrokerLeaf:   "stream:\n  leaf:\n    urls: [nats-leaf://data-a.example.com:7422]\n",
+	placement.BrokerClient: "stream:\n  type: nats\n  url: nats://nats.example.com:4222\n  credentials: /etc/crewlet/engine.creds\n",
 }
 
 // TestBrokerMembershipComesFromTheStreamBlock: a node's broker kind is DERIVED
@@ -241,12 +238,11 @@ func TestTheDiskRulesFollowTheDataRoleOnEveryBroker(t *testing.T) {
 // or a client holds no stream of its own to lose.
 func TestAMemberOfAFleetMustPersistItsStreams(t *testing.T) {
 	t.Parallel()
-	const kv = "coordination:\n  type: embedded-kv\n"
 	for name, doc := range map[string]string{
-		"a named cluster": kv + "stream:\n  cluster:\n    name: acme\n",
-		"a peer list": kv + "stream:\n  replicas: 3\n  cluster:\n    name: acme\n" +
+		"a named cluster": "stream:\n  cluster:\n    name: acme\n",
+		"a peer list": "stream:\n  replicas: 3\n  cluster:\n    name: acme\n" +
 			"    peers: [nats://b.example.com:6222, nats://c.example.com:6222]\n",
-		"a leaf listener": kv + "stream:\n  leaf:\n    port: 7422\n",
+		"a leaf listener": "stream:\n  leaf:\n    port: 7422\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -283,7 +279,7 @@ func TestTheBrokerWarnings(t *testing.T) {
 	}
 	member := func(others int, roles string) string {
 		return roles + "stream:\n  store_dir: /var/js\n  cluster:\n    name: acme\n" +
-			"    peers: " + peers(others) + "\ncoordination:\n  type: embedded-kv\n"
+			"    peers: " + peers(others) + "\n"
 	}
 	const declared = "node:\n  roles: [data, seats]\n"
 	for _, tc := range []struct {
@@ -336,7 +332,6 @@ func TestTheBrokerWarnings(t *testing.T) {
 func TestOnlyABrokerThatHoldsStreamsMustPersistThem(t *testing.T) {
 	t.Parallel()
 	const (
-		kv    = "coordination:\n  type: embedded-kv\n"
 		data  = "node:\n  roles: [data, seats]\n"
 		seats = "node:\n  roles: [seats]\nstore:\n  scratch: true\n"
 	)
@@ -355,7 +350,7 @@ func TestOnlyABrokerThatHoldsStreamsMustPersistThem(t *testing.T) {
 			data + "stream:\n  store_dir: /var/js\n  store_max_bytes: 6442450944\n", false},
 		{"a clustered member", data + brokerStreams[placement.BrokerMember], false},
 		{"a member opening a leaf listener",
-			data + kv + "stream:\n  store_dir: /var/js\n  leaf:\n    port: 7422\n", false},
+			data + "stream:\n  store_dir: /var/js\n  leaf:\n    port: 7422\n", false},
 		{"a stateless leaf", seats + brokerStreams[placement.BrokerLeaf], false},
 		{"a data node on an external cluster", data + brokerStreams[placement.BrokerClient], false},
 		{"a stateless node on an external cluster",
@@ -394,8 +389,7 @@ func TestOnlyABrokerThatHoldsStreamsMustPersistThem(t *testing.T) {
 // honour it still loads, so the refusal is about the leaf and not the value.
 func TestALeafDeclinesNoFsync(t *testing.T) {
 	t.Parallel()
-	const seats = "node:\n  roles: [seats]\nstore:\n  scratch: true\n" +
-		"coordination:\n  type: embedded-kv\n"
+	const seats = "node:\n  roles: [seats]\nstore:\n  scratch: true\n"
 	const leaf = "  leaf:\n    urls: [nats-leaf://data-a.example.com:7422]\n"
 
 	// THREE REPLICAS, the count that let it through: below three the
@@ -418,7 +412,7 @@ func TestALeafDeclinesNoFsync(t *testing.T) {
 	for name, doc := range map[string]string{
 		"a leaf saying the default out loud": seats + "stream:\n  sync: always\n" + leaf,
 		"the same window on a three-member fleet": "node:\n  roles: [data, seats]\n" +
-			"coordination:\n  type: embedded-kv\nstream:\n  store_dir: /var/js\n" +
+			"stream:\n  store_dir: /var/js\n" +
 			"  replicas: 3\n  sync: 30s\n  cluster:\n    name: acme\n" +
 			"    peers: [nats://b.example.com:6222, nats://c.example.com:6222]\n",
 	} {
