@@ -200,6 +200,9 @@ func (in ReanchorInputs) voidsSaid() string {
 	if in.unlisted() {
 		theirs = "every other one's"
 	}
+	if later := laterThanSaid(in.voidsAsked()); later != "" {
+		says += ". " + later
+	}
 	if len(lack) > 0 {
 		says += ". This node's rows lack " + strings.Join(lack, "; ") + ". Whoever takes this node's rows no longer has it. To keep it, " +
 			"go on with the rows of a node that holds it, not with these"

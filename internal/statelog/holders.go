@@ -126,7 +126,7 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			newest = max(newest, r.gen)
 		}
 	}
-	register = lines.caughtUp(register)
+	register = lines.caughtUp(register, in.ReanchoredPeers)
 	in.Others = register
 	if in.ReadOn, err = in.readOn(ctx, places); err != nil {
 		return err
@@ -278,14 +278,15 @@ func (lines openedLines) seen() (rows []RegisterRow) {
 }
 
 // caughtUp is register with the newest generation that each node is seen in ([openedLines.seen]) where its row is from before that, by the
-// rule that judges a readmission ([wentPast]). NOT OF A NODE THAT COUNTS AND RUNS: its row is its last heartbeat's, and the operator would
-// be sent to rows that it doesn't have, where its own answer sends them back. One that only its lease still shows is refused for by what it
-// opened ([ReanchorInputs.pastRunning]). An evicted one isn't, so it's named.
-func (lines openedLines) caughtUp(register []RegisterRow) []RegisterRow {
+// rule that judges a readmission ([wentPast]). NOT OF ONE THAT RUNS AMONG AHEAD, the peers that re-anchored the log past this node: its row
+// is its last heartbeat's, and the operator would be sent to rows that it doesn't have, where its own answer sends them back. No flag goes
+// past that one, also where only its lease still shows it ([ReanchorInputs.pastRunning]). WHOEVER ELSE RUNS IS NAMED, as one that is
+// evicted or that only wrote there: nothing else would say that it may hold a record.
+func (lines openedLines) caughtUp(register []RegisterRow, ahead []string) []RegisterRow {
 	rows := slices.Clone(register)
 	for _, seen := range lines.seen() {
 		i := slices.IndexFunc(rows, func(row RegisterRow) bool { return row.Node == seen.Node })
-		if i < 0 || rows[i].Unread || rows[i].Runs && !rows[i].Evicted ||
+		if i < 0 || rows[i].Unread || rows[i].Runs && slices.Contains(ahead, seen.Node) ||
 			!wentPast(rows[i].Held.StreamCreatedAt, rows[i].Held.Generation, rows[i].Stood, lines.live, seen.Held.Generation, seen.Held.StoredAt) {
 			continue
 		}
@@ -583,6 +584,32 @@ func (r LostRecord) heldBy(node string) bool {
 	return slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return h.Node == node })
 }
 
+// laterThanSaid names the nodes that count and run and may hold some of lost, of which the log shows more than their rows in the register
+// say ([RegisterRow.Seen]), "" for none. THEIR NEXT HEARTBEAT SETTLES IT, and no flag goes past one that it shows ahead.
+func laterThanSaid(lost []LostRecord) string {
+	var runs []string
+	for _, r := range lost {
+		for _, h := range r.Holders {
+			if h.Runs && !h.Evicted && !h.Seen.nothing() {
+				runs = eachOnce(runs, []string{h.Node})
+			}
+		}
+	}
+	if len(runs) == 0 {
+		return ""
+	}
+	said := make([]string, len(runs))
+	for i, node := range runs {
+		said[i] = words.And([]string{node}) + " runs"
+	}
+	more, newer := "it holds more than its row in the positions register says", "row"
+	if len(runs) > 1 {
+		more, newer = "they hold more than their rows in the positions register say", "rows"
+	}
+	return fmt.Sprintf("%s, and by the log %s. Re-run in a minute, before you give a flag: the answer then goes by the newer %s",
+		strings.Join(said, ", "), more, newer)
+}
+
 // holding is the rows that hold, or may hold, some of what f lacks, and that count: whoever goes on from f gives that up. NOT ONE
 // THAT IS EVICTED, whose eviction was the consent, nor one that can't be read ([ReanchorInputs.UnreadRows]).
 func (f *Followed) holding() []GivenUp {
@@ -673,6 +700,9 @@ func (f *Followed) held(in ReanchorInputs) string {
 	}
 	if len(unread) > 0 {
 		said = append(said, fmt.Sprintf("Whether %s may isn't known, since the register can't be read about it.", words.Or(unread)))
+	}
+	if later := laterThanSaid(f.Held); later != "" {
+		said = append(said, later+".")
 	}
 	if way := in.eachWaySaid(); way != "" {
 		said = append(said, way+".")

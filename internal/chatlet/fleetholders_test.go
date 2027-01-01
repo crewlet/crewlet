@@ -375,6 +375,17 @@ func questionOf(in statelog.ReanchorInputs, m *fleetNode, seq uint64) *statelog.
 	return nil
 }
 
+// voidOf is what goes void in of m's rows at seq, nil where the answer names none of that.
+func voidOf(in statelog.ReanchorInputs, m *fleetNode, seq uint64) *statelog.LostRecord {
+	for _, r := range in.Voids {
+		if seq <= r.Held.Seq && (r.Records == 0 || seq+r.Records > r.Held.Seq) &&
+			slices.ContainsFunc(r.Holders, func(h statelog.LostHolder) bool { return h.Node == m.id }) {
+			return &r
+		}
+	}
+	return nil
+}
+
 // flagsAreNamed fails where the flags would take n, from the very facts that refused answers without one, past a node that runs,
 // and that answer doesn't name the node and every record that its rows hold and neither n's nor the log do. ONE THAT IS EVICTED IS
 // PASSED OVER ONLY where that came after the restore that took the record: then it was the consent. WHO RUNS, WHO IS EVICTED
@@ -396,7 +407,11 @@ func (w *fleetWorld) flagsAreNamed(n *fleetNode, in statelog.ReanchorInputs, ref
 			if !slices.Contains(lacks, room.name) || evicted && (!room.lost || since >= room.answered) {
 				continue
 			}
-			if l := questionOf(in, m, room.seq); l == nil || !strings.Contains(said, l.Held.String()) || !strings.Contains(said, strconv.Quote(m.id)+" runs") {
+			l := questionOf(in, m, room.seq)
+			if l == nil {
+				l = voidOf(in, m, room.seq)
+			}
+			if l == nil || !strings.Contains(said, l.Held.String()) || !strings.Contains(said, strconv.Quote(m.id)+" runs") {
 				w.fails("the flags take %s past %s, which runs and holds %s at %d, and the answer without one doesn't say so: %s", n.id, m.id,
 					room.name, room.seq, said)
 			}
