@@ -31,8 +31,8 @@ import (
 // one question: what the log may delete.
 //
 // Every verb talks to a NODE, as `backup` and `budgets` do: the register is a
-// coordination bucket on a broker embedded in the engine, which binds NO SOCKET
-// on the default topology, so the answer comes from a process that holds it.
+// coordination bucket on a broker that, on the default topology, is embedded in
+// the engine and has NO OTHER CLIENT, so the answer comes from the engine.
 
 // ALL BUT ONE ARE NODE-CLIENT COMMANDS, for `backup`'s reason. `verify --restore`
 // reads a backup ARTEFACT off disk (retentionverify.go): the whole point is that

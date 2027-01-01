@@ -763,9 +763,14 @@ stream:
                                     #   and any other embedded broker is a
                                     #   member. `node.roles` is a separate
                                     #   question: what the node's DISK keeps.
-  #   urls:                         #   A LEAF dials the members' leaf
-  #     - "nats-leaf://node-1:7422" #   listeners here — any one that answers
-  #     - "nats-leaf://node-2:7422" #   will do — and its embedded broker runs
+  #   urls:                         #   A LEAF dials the members here, at the
+  #     - "https://crewlet.example.com"
+                                    #   address you open the dashboard at,
+                                    #   which asks nothing of their files and
+                                    #   is encrypted between the two nodes, or
+                                    #   at their leaf listeners (`port`,
+  #     - "nats-leaf://node-1:7422" #   below). Any one that answers will do.
+                                    #   Its embedded broker runs
                                     #   NO JetStream: no replica, no vote, no
                                     #   stream store (`store_dir`, `cluster` and
                                     #   a leaf `port` are refused beside it).
@@ -777,7 +782,9 @@ stream:
                                     #   The link presents a key derived from
                                     #   `secrets.keys`, so a URL carries no
                                     #   `user:pass@`
-  #   port: 7422                    #   A MEMBER's listener, where leaves join.
+  #   port: 7422                    #   A MEMBER's listener, for leaves that
+                                    #   reach it directly. Those that come to
+                                    #   the dashboard's address need none.
                                     #   A member that opens one is in a fleet
                                     #   even with no peers, so it must persist
                                     #   (`store_dir`, as above: the leaves that

@@ -144,8 +144,7 @@ func TestALeafRefusesEveryMemberSetting(t *testing.T) {
 			opts.JetStream, opts.DontListen, scratch, len(opts.LeafNode.Remotes))
 	}
 	// AND EACH LINK PRESENTS THE ACTIVE KEY'S LEAF NKEY, never a credential
-	// in a URL; the lease link, dialling past the tunnel, waits out its dial
-	// for the tunnel's term, not nats-server's one second.
+	// in a URL.
 	leaseLinks := 0
 	for _, link := range opts.LeafNode.Remotes {
 		if link.Nkey != testFleetAuth().leafSeed() {
@@ -153,9 +152,6 @@ func TestALeafRefusesEveryMemberSetting(t *testing.T) {
 		}
 		if link.LocalAccount == LeaseAccount {
 			leaseLinks++
-			if link.DialTimeout != tunnelDial {
-				t.Errorf("a leaf's lease link dials for %v, want the tunnel's %v", link.DialTimeout, tunnelDial)
-			}
 		}
 		for _, u := range link.URLs {
 			if u.User != nil {
@@ -294,7 +290,8 @@ func TestALeafWithNoMemberToReachNamesTheLink(t *testing.T) {
 		t.Fatal("a leaf with no member listening opened a queue")
 	}
 	for _, want := range []string{"stream.leaf.urls", "made no link to any member",
-		"secrets.keys id \"jetstream-test\"", "broker_peer_refused"} {
+		"secrets.keys id \"jetstream-test\"", "broker_peer_refused",
+		"When last asked: dial tcp " + strings.TrimPrefix(cfg.LeafURLs[0], "nats-leaf://")} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not say %q, so an operator is not told "+
 				"which setting reaches no member:\n%v", want, err)

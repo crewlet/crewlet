@@ -13,7 +13,7 @@
 //                       answering it)
 //   {"request": INPUT}  a request about to be made, INPUT its "context" hook's:
 //                       held where the hook has not returned
-//   {"spent": N}        the count of requests come to N, by a session of no other step
+//   {"spent": N}        the count of steps come to N, by those of a session of its own
 // After each it waits for nothing but the plugin's own promises to settle.
 import { mock } from "node:test"
 import childProcess from "node:child_process"
@@ -73,7 +73,7 @@ const emit = (events) => {
 }
 const spend = (requests) => {
   const made = JSON.parse(readFileSync(options.count, "utf8")).requests
-  const one = (_, i) => ({ id: `spent_${made + i}`, type: "session.usage.updated", data: { sessionID: "ses_spent" } })
+  const one = (_, i) => ({ id: `spent_${made + i}`, type: "session.step.ended", data: { sessionID: "ses_spent" } })
   emit(Array.from({ length: requests - made }, one))
 }
 const load = async (file) => (await import(pathToFileURL(resolve(file)).href)).default

@@ -2,16 +2,19 @@
  * A DECISION'S WORDS KEEP THE ROW, whatever its answers say: beside long
  * answers the words once wrapped every few words in a sliver of the row. The
  * answers sit beside the words only while both fit, under them otherwise; no
- * answer's label breaks; and the item a row quotes is held to two lines.
+ * answer's label breaks; the item a row quotes is held to two lines; and the
+ * question behind an approving choice is shown whole in its dialog.
  */
 import "~/test/layout.tsx";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { page } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { InertWebSocket, LayoutClient, actsApplied } from "~/test/layout.tsx";
+import { InertWebSocket, LayoutClient, actsApplied, overflowing } from "~/test/layout.tsx";
 import { laidOut } from "~/test/laidOut.ts";
 import type { DecisionSubject } from "~/lib/decisions.ts";
 import { eventually } from "~/test/settle.ts";
+import type { WorkAskRow } from "~/protocol/index.ts";
 import { DecisionList } from "./DecisionRow.tsx";
 
 const VIEWER = {
@@ -25,7 +28,7 @@ const VIEWER = {
 };
 
 /** An ask put to the reader by `by`, with a recommendation, so it offers Accept and Change. */
-function ask(n: number, by: string): DecisionSubject {
+function ask(n: number, by: string, over: Partial<WorkAskRow> = {}): DecisionSubject {
   const at = new Date(Date.now() - n * 60_000).toISOString();
   return {
     kind: "ask",
@@ -51,6 +54,7 @@ function ask(n: number, by: string): DecisionSubject {
         role: "approver",
       },
       answer_with: "",
+      ...over,
     },
   } as unknown as DecisionSubject;
 }
@@ -201,3 +205,54 @@ test("answering in a fitted list keeps the ask being answered in view, alone", a
   expect(getComputedStyle(groups[0]!).visibility).toBe("visible");
   expect(fits.at(-1)).toBe(1);
 });
+
+// WHAT A CHOICE APPROVES IS READ TO ITS END (ADR-0125): a command as long as one
+// may be is one word to a line breaker. Mutation: draw the fence unwrapped, or
+// hold the question to a height, and its end is past an edge of the dialog.
+test.each([390, 1280])(
+  "at %ipx the question behind an approving choice stands whole in its dialog",
+  async (width) => {
+    await page.viewport(width, 720);
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const command = `tar --create --file=${"/srv/releases/nightly-backup-volume".repeat(115)}.tar`;
+    const body = `app asks to run this.\n\n\`\`\`text\n${command}\n\`\`\`\n\nThe disk is full.`;
+    const asked = ask(1, "app", { body, act: { kind: "ssh_operate", approve: "ship" } });
+    flushSync(() =>
+      root!.render(
+        <LayoutClient answers={{ viewer: VIEWER }} org={ORG}>
+          <DecisionList subjects={[asked]} decider={{ handle: "jane" }} now={Date.now()} />
+        </LayoutClient>,
+      ),
+    );
+    await document.fonts.ready;
+    const dialog = await eventually(() => {
+      const review = [...host!.querySelectorAll("button")].find(
+        (b) => b.textContent === "Review and accept",
+      );
+      if (!document.querySelector('[role="dialog"]')) review?.click();
+      const opened = document.querySelector('[role="dialog"]');
+      if (!opened) throw new Error("the review is not open");
+      return opened;
+    });
+    await laidOut();
+    const code = dialog.querySelector(".exact-text")!;
+    expect(code.textContent).toBe(command);
+    expect(overflowing(dialog)).toEqual([]);
+    expect(code.scrollWidth).toBeLessThanOrEqual(code.clientWidth);
+    expect(code.scrollHeight).toBeLessThanOrEqual(code.clientHeight);
+    // READ ON TO ITS LAST WORDS, they stand above the button that sends the choice.
+    const last = [...dialog.querySelectorAll("p")].find(
+      (p) => p.textContent === "The disk is full.",
+    )!;
+    last.scrollIntoView();
+    await laidOut();
+    const send = [...dialog.querySelectorAll("button")].find(
+      (b) => b.textContent === "Ship it tonight",
+    )!;
+    const box = last.getBoundingClientRect();
+    expect(box.bottom).toBeLessThanOrEqual(send.getBoundingClientRect().top);
+    expect(document.elementFromPoint(box.left + 2, box.bottom - 2)).toBe(last);
+  },
+);

@@ -43,6 +43,7 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleetlink"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	gitletcompact "github.com/crewlet/crewlet/internal/gitlet/compact"
@@ -477,7 +478,7 @@ type Engine struct {
 	entryInputs entryInputs
 
 	// blockedSaid is the last word of each live node on its seats' runs
-	// waiting for an operator ([Engine.executorReading]).
+	// waiting for an operator or for their ending ([Engine.executorReading]).
 	blockedSaid blockedSaid
 
 	// applying serialises [Engine.Apply] against [Engine.Drain]; stopped,
@@ -1507,6 +1508,11 @@ type Options struct {
 	// the moment the node is alive.
 	Recovered func()
 
+	// TakesLinks is called once from New, long before Recovered, as soon as this node's broker takes the links that
+	// other nodes ask for at the address of its API ([Backends.FleetLinks]), on a node that takes any. Nil calls
+	// nothing.
+	TakesLinks func(*fleetlink.Server)
+
 	// NextStart is what this node keeps on its disk between processes for its
 	// issue reports, a crash's output and a migration that failed, opened once
 	// by the process before the engine ([issuereport.OpenNextStart]). Nil keeps
@@ -1808,6 +1814,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		if opts.wrapQueue != nil {
 			backends.Queue = opts.wrapQueue(backends.Queue)
 		}
+	}
+	if opts.TakesLinks != nil && backends.FleetLinks() != nil {
+		opts.TakesLinks(backends.FleetLinks())
 	}
 	// Before this process takes its first lease.
 	releaseLastHolder(ctx, opts.Kept, backends.Coord, process, !clusteredStream(opts.Bootstrap))
@@ -2648,6 +2657,12 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.Beside == nil {
 		d.Beside = e.beside
+	}
+	if d.AwaitRuns == nil {
+		d.AwaitRuns = e.awaitRuns
+	}
+	if d.RunsRead == nil {
+		d.RunsRead = e.runsRead
 	}
 	if d.Room == nil {
 		d.Room = e.takeRoom

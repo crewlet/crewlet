@@ -71,7 +71,7 @@ import { useQuery, withFloor } from "~/lib/useQuery.ts";
 import type { Seat } from "~/lib/seats.ts";
 import type { AgentRow, EventRecord, TurnRow, TurnsAnswer } from "~/protocol/index.ts";
 import { seatSectionId } from "./profile.ts";
-import { callsOf, turnById, turnsOf } from "~/lib/seatturn.ts";
+import { callsOf, turnById, workTurnsOf } from "~/lib/seatturn.ts";
 
 /** How many turns one page of the list holds — the read's own default. */
 export const TURN_PAGE = 50;
@@ -170,7 +170,7 @@ export function Turns({
   // the transcript the reader was following shut under them. A group that is
   // between phases is drawn as the running turn it is.
   const onTurns = useMemo(
-    () => new Set(turnsOf(agent).flatMap((t) => (t.stage ? [t.turn_id] : []))),
+    () => new Set(workTurnsOf(agent).flatMap((t) => (t.stage ? [t.turn_id] : []))),
     [agent],
   );
   const liveTurns = useMemo(

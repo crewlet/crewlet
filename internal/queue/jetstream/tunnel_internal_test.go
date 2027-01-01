@@ -14,11 +14,13 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/fleetlink"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
@@ -188,8 +190,8 @@ func TestTheTunnelRefusesAConnectWithoutItsCredential(t *testing.T) {
 	member, _ := echoMember(t, "")
 	for name, auth := range map[string]string{
 		"no credential":       "",
-		"another password":    basic(tun.user, tun.pass+"x"),
-		"another user":        basic(tun.user+"x", tun.pass),
+		"another password":    basic(dataLink, tun.pass+"x"),
+		"another user":        basic(dataLink+"x", tun.pass),
 		"not Basic":           "Bearer " + tun.pass,
 		"the password alone":  tun.pass,
 		"an empty credential": basic("", ""),
@@ -210,7 +212,7 @@ func TestTheTunnelRefusesAConnectWithoutItsCredential(t *testing.T) {
 	}
 	defer c.Close()
 	if _, err := io.WriteString(c, "GET http://"+member+"/ HTTP/1.1\r\nHost: "+member+
-		"\r\nProxy-Authorization: "+basic(tun.user, tun.pass)+"\r\n\r\n"); err != nil {
+		"\r\nProxy-Authorization: "+basic(dataLink, tun.pass)+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
@@ -244,7 +246,7 @@ func TestTheTunnelCarriesALinkEachWayAndMetersIt(t *testing.T) {
 	const links = 40
 	payload := strings.Repeat("x", 64<<10)
 	for i := range links {
-		c, br, status := connect(t, tun, member, basic(tun.user, tun.pass))
+		c, br, status := connect(t, tun, member, basic(dataLink, tun.pass))
 		if !strings.HasPrefix(status, "200") {
 			t.Fatalf("link %d: answered %q, want 200", i, status)
 		}
@@ -299,7 +301,7 @@ func TestATunnelledLinkClosesAtBothEndsWhenEitherCloses(t *testing.T) {
 	member, accepted := echoMember(t, "")
 
 	t.Run("the_member_closes", func(t *testing.T) {
-		_, br, status := connect(t, tun, member, basic(tun.user, tun.pass))
+		_, br, status := connect(t, tun, member, basic(dataLink, tun.pass))
 		if !strings.HasPrefix(status, "200") {
 			t.Fatalf("answered %q, want 200", status)
 		}
@@ -308,7 +310,7 @@ func TestATunnelledLinkClosesAtBothEndsWhenEitherCloses(t *testing.T) {
 		closedWithin(t, br, "the leaf's side of a link whose member closed")
 	})
 	t.Run("the_leaf_closes", func(t *testing.T) {
-		c, _, status := connect(t, tun, member, basic(tun.user, tun.pass))
+		c, _, status := connect(t, tun, member, basic(dataLink, tun.pass))
 		if !strings.HasPrefix(status, "200") {
 			t.Fatalf("answered %q, want 200", status)
 		}
@@ -338,7 +340,7 @@ func TestTheTunnelDialsAMemberAsTheExternalDialDoes(t *testing.T) {
 			func(string) ([]string, error) { return addrs, nil }, failed))
 		const attempts = 30
 		for range attempts {
-			_, _, status := connect(t, tun, "members.example.com:7422", basic(tun.user, tun.pass))
+			_, _, status := connect(t, tun, "members.example.com:7422", basic(dataLink, tun.pass))
 			if !strings.HasPrefix(status, "502") {
 				t.Fatalf("answered %q, want 502", status)
 			}
@@ -361,7 +363,7 @@ func TestTheTunnelDialsAMemberAsTheExternalDialDoes(t *testing.T) {
 		var rec dialRecord
 		cause := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 		tun, _ := openTunnel(t, recordingDialer(&rec, nil, cause))
-		_, _, status := connect(t, tun, "127.0.0.1:7422", basic(tun.user, tun.pass))
+		_, _, status := connect(t, tun, "127.0.0.1:7422", basic(dataLink, tun.pass))
 		if !strings.HasPrefix(status, "502") || !strings.Contains(status, cause.Error()) {
 			t.Errorf("a refused dial answered %q, want a 502 naming %q", status, cause.Error())
 		}
@@ -448,7 +450,7 @@ func TestTheTunnelHoldsNothingForACallerThatSendsNoConnect(t *testing.T) {
 		until(t, "the tunnel to take every idle caller", func() bool {
 			return tun.unprovenHeld() == tunnelHandshakes
 		})
-		c, br, status := connect(t, tun, member, basic(tun.user, tun.pass))
+		c, br, status := connect(t, tun, member, basic(dataLink, tun.pass))
 		if !strings.HasPrefix(status, "200") {
 			t.Fatalf("the leaf's CONNECT beside %d idle callers was answered %q, want 200",
 				tunnelHandshakes, status)
@@ -474,6 +476,22 @@ func (t *tunnel) unprovenHeld() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.unproven)
+}
+
+// A MEMBER THAT TAKES NOTHING ANY MORE IS GIVEN UP by whoever waits to write to it. Nobody reads the leaf's side meanwhile, so
+// its server's giving the link up goes unheard, and the two connections would stay for as long as TCP waits.
+//
+// Mutant: a write without an end.
+func TestAMemberThatTakesNothingIsGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up, member := net.Pipe()
+		defer member.Close()
+		began := time.Now()
+		pipe(up, strings.NewReader("what the leaf says"))
+		if took := time.Since(began); took < 4*time.Minute || took > 5*time.Minute {
+			t.Errorf("it was given up after %v, want about four minutes", took)
+		}
+	})
 }
 
 // fakeListener is a listener whose Accept answers what a case queues.
@@ -599,11 +617,11 @@ func until(t *testing.T, what string, cond func() bool) {
 // reaches it; the leaf waits a term for the member's INFO, the member a term
 // for the leaf's CONNECT ([leafHandshakeTerm]), and an external dial gets the
 // term too, where one- and two-second defaults strand a link dropped behind a
-// deep queue. The tunnel carries only the global account's (data) link.
+// deep queue. Both of a leaf's links go through the tunnel, each under its name.
 //
-// Mutant: the tunnel's connect term at one second, or no longer than its
-// dial. Mutant: the external handshake at two seconds. Mutant: every remote
-// proxied. Mutant: the leaf's wait for INFO, or the member's for CONNECT, unset.
+// Mutants: the tunnel's connect term at one second, or no longer than its
+// dials; the external handshake at two seconds; every remote the data link; the
+// leaf's wait for INFO, or the member's for CONNECT, unset.
 func TestALinksHandshakeIsGivenARequestsTerm(t *testing.T) {
 	t.Parallel()
 	var rec dialRecord
@@ -612,17 +630,20 @@ func TestALinksHandshakeIsGivenARequestsTerm(t *testing.T) {
 	global := &server.RemoteLeafOpts{LocalAccount: server.DEFAULT_GLOBAL_ACCOUNT}
 	other := &server.RemoteLeafOpts{LocalAccount: "leases"}
 	tun.proxy([]*server.RemoteLeafOpts{data, global, other})
-	want := jsapi.RequestTerm + jsprovision.ReadTerm
-	for name, r := range map[string]*server.RemoteLeafOpts{"the default account's": data,
-		"the global account's": global} {
+	want := fleetlink.DialTerm + jsprovision.ReadTerm
+	for name, c := range map[string]struct {
+		remote *server.RemoteLeafOpts
+		link   string
+	}{
+		"the default account's": {data, dataLink}, "the global account's": {global, dataLink},
+		"another account's": {other, leaseLink},
+	} {
+		r := c.remote
 		if r.Proxy.Timeout != want || r.Proxy.URL != "http://"+tun.ln.Addr().String() ||
-			r.Proxy.Username != tun.user || r.Proxy.Password != tun.pass {
-			t.Errorf("%s remote dials through %q as %q within %v, want the tunnel with its credential "+
-				"within %v", name, r.Proxy.URL, r.Proxy.Username, r.Proxy.Timeout, want)
+			r.Proxy.Username != c.link || r.Proxy.Password != tun.pass {
+			t.Errorf("%s remote dials through %q as %q within %v, want the tunnel as %q with its "+
+				"secret within %v", name, r.Proxy.URL, r.Proxy.Username, r.Proxy.Timeout, c.link, want)
 		}
-	}
-	if other.Proxy.URL != "" {
-		t.Errorf("a remote in another account dials through %q, want directly", other.Proxy.URL)
 	}
 	if tun.dialer.budget != jsapi.RequestTerm || tun.connectTerm <= tun.dialer.budget {
 		t.Errorf("the tunnel dials a member within %v and answers within %v, want the request term "+

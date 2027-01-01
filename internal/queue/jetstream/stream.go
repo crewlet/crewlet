@@ -93,9 +93,9 @@
 // loopback HTTP CONNECT tunnel whose upstream socket the meter reads (tunnel). A
 // member crosses no link and has no meter (Queue.LinkMeter).
 //
-// It cannot see past a proxy that terminates TCP (a mesh sidecar, a buffering
-// load balancer), which acknowledges what it buffered; the deployment guides
-// require the link to reach the broker's own sockets.
+// It cannot see past a proxy that terminates TCP (a mesh sidecar, a load
+// balancer), which acknowledges what it buffered: a leaf behind one links over a
+// member's API, which says what it took (internal/fleetlink).
 //
 // WHAT READS IT (ADR-0155): a wait across a link ends for silence only while
 // the link carries nothing at the floor. The object store's transfers
@@ -108,7 +108,7 @@
 //
 // A renewal queued behind a large write crosses after it, at the floor past
 // every lease (ADR-0174). Queue.DialLeases opens a watched connection nothing
-// else rides: on a leaf a second leaf link in LeaseAccount, past the tunnel and
+// else rides: on a leaf a second leaf link in LeaseAccount, unmetered and
 // ISOLATED from other leaves' interest; on an external broker a second dial
 // that gives a dead socket up within a heartbeat of the shortest lease; on a
 // member one in process. Each link is read by its account, never by a count.

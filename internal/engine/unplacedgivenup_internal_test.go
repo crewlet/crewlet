@@ -98,7 +98,7 @@ func TestAReanchorGivesUpNoMoreOfADamagedPeer(t *testing.T) {
 				if at == "on the log" {
 					in.ReadBefore = &statelog.HeldRecord{StreamCreatedAt: live, Generation: gen, Seq: last + 20, StoredAt: later}
 				}
-				e.runningPast(t.Context(), &in)
+				e.runningPast(t.Context(), &in, GateJudgeBudget)
 				if in.RunningUnread != nil {
 					t.Fatal(in.RunningUnread)
 				}

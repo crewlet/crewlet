@@ -277,6 +277,7 @@ func wireAPI(
 		// THE FLEET BROKER'S MEMBERSHIP, through the engine's own surface,
 		// as `crewlet run` wires it.
 		FleetBroker:   e.FleetBroker(),
+		FleetLinks:    backends.FleetLinks(),
 		FleetNodes:    e.FleetNodes(),
 		NodeRemovals:  e.NodeRemovals(),
 		FleetSettings: e.FleetSettings(),

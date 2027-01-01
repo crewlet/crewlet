@@ -519,6 +519,19 @@ var coordinatorEntries = map[string][]entryDrive{
 			call:    readsBlocked,
 		},
 	},
+	"EndingsStuck": {{
+		// IT ENDS NOTHING: it reads this node's memory of the tries at the endings it
+		// keeps, and asks the lease seam whether the node still holds each one's seat.
+		name: "the alarm's reading of a run whose ending failed for ten minutes",
+		arrange: func(_ *testing.T, rig *coordRig) {
+			rig.coordinator.mu.Lock()
+			defer rig.coordinator.mu.Unlock()
+			rig.coordinator.retries["t1"] = &answerRetry{handle: "swe",
+				stuck: endingSeries{since: rig.now.Add(-EndingStuckAfter), last: "refused", owed: true}}
+			rig.coordinator.oweLocked("swe", "t1")
+		},
+		call: func(t *testing.T, rig *coordRig) { t.Logf("EndingsStuck: %+v", rig.coordinator.EndingsStuck()) },
+	}},
 	"LaunchStopped": {{
 		// IT ENDS NOTHING: it hands the frame launching a run the stop
 		// decided on it — already ended by the stop's own ending — and
@@ -541,6 +554,24 @@ var coordinatorEntries = map[string][]entryDrive{
 		// and writes no run's row.
 		name: "the engine handing back what the seat put off",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.HandBack(t.Context(), "swe", AnyRunKey) },
+	}},
+	"AwaitRuns": {{
+		// IT ENDS NOTHING: it holds the inbox and lists the seat's runs until the store
+		// answers, then hands mail back, and writes no run's row.
+		name: "the seat's mail waiting until its runs can be read",
+		call: func(t *testing.T, rig *coordRig) {
+			rig.coordinator.AwaitRuns(t.Context(), "swe", coord.ErrUnavailable)
+			rig.fireRetries()
+		},
+	}},
+	"AwaitsRuns": {{
+		name: "whether the seat's mail waits for its runs to be read",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.AwaitsRuns(t.Context(), "swe") },
+	}},
+	"RunsRead": {{
+		// IT ENDS NOTHING: a wait in memory is forgotten.
+		name: "a delivery decided on the seat's runs",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.RunsRead(t.Context(), "swe") },
 	}},
 	"HandBackFrom": {{
 		// IT ENDS NOTHING: it recounts the seat from the store and hands mail back

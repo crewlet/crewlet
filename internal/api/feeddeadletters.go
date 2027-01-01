@@ -16,8 +16,8 @@ import (
 )
 
 // THE WAKE FEEDS' DEAD LETTERS, over HTTP because the broker's dead-letter
-// stream is, by default, the engine's embedded broker binding no socket, so
-// `crewlet feeds dead-letters` and `discard` are clients of these routes.
+// stream is, by default, in the engine's embedded broker, whose only client is
+// the engine, so `crewlet feeds dead-letters` and `discard` ask these routes.
 //
 //   - GET /feeds/dead-letters answers every feed's dead letters by id and what
 //     the feed recorded, never the frame. A feed whose listing failed is named

@@ -319,6 +319,12 @@ func heldWords(cause FlowCause, who string) string {
 		return capitalized(who) + " " + be + " out of its token budget, so nobody is moving it"
 	case FlowCauseLimit:
 		return capitalized(who) + " " + be + " out of its model limit, so nobody is moving it"
+	case FlowCauseEnding:
+		whose := who + "'s"
+		if who == "you" {
+			whose = "Your"
+		}
+		return whose + " last run can't be closed yet, so nobody is moving it"
 	case FlowCauseParkedElsewhere:
 		return capitalized(who) + " " + be + " waiting on a person's answer on another item"
 	case FlowCauseDeparted:

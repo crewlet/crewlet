@@ -147,7 +147,7 @@ func openCodePointScript(paths Paths, dir, version string, times openCodeTimes) 
 	if version != "" {
 		before += version + ` > "$d/version" 2> /dev/null; echo "status version $?"` + "\n"
 	}
-	b.WriteString(openCodeStarted(paths, dir, times, before, ""))
+	b.WriteString(openCodeStarted(paths, dir, times, openCodeFetchNone+before, openCodeAnyPlugin, ""))
 	line(`if [ "$settled" = 0 ]; then`)
 	for _, ask := range []struct{ operation, name string }{{"model.list", "models"}, {"config.get", "config"}} {
 		line(`  bounded point %d - opencode api --server "$url" %s > "$d/%s" 2> /dev/null; echo "status %s $?"`,
