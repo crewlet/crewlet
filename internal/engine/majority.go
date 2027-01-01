@@ -96,6 +96,8 @@ type BrokerNeedsNode struct {
 	lone   []string
 	mends  bool
 	copies *shortcopy.Others
+	// filling is [shortcopy.Others.Filling] but for those that nobody fills before this node's restart.
+	filling map[string][]string
 }
 
 // listOfStreams is what the metadata group keeps, among the streams a person is told of: without
@@ -470,7 +472,7 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 	if needs.Short, needs.ShortStreams = short, len(streams); fills {
 		needs.Untold, needs.Unproven = whoseOf(copies.Uncompared, streams), whoseOf(copies.Unproven, streams)
 	}
-	needs.Filling, needs.FillingStreams = whoseOf(copies.Filling, slices.Collect(maps.Keys(copies.Filling))), len(copies.Filling)
+	needs.Filling, needs.FillingStreams = whoseOf(needs.filling, slices.Collect(maps.Keys(needs.filling))), len(needs.filling)
 	needs.Settling = copies.Settling
 	if !needs.nothing() {
 		return spare{}, needs
@@ -665,7 +667,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 			by.engines[peer] = process
 		}
 	}
-	needs := &BrokerNeedsNode{Node: e.id}
+	needs := &BrokerNeedsNode{Node: e.id, filling: maps.Clone(copies.Filling)}
 	down, aside, behind := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	still, silent := map[string]bool{}, map[string]bool{}
 	missing := func(o others) {
@@ -740,6 +742,9 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 		}
 		o, said := othersOfStream(e.id, s, by, level)
 		if mends.metadata {
+			if s.Leader == "" {
+				delete(needs.filling, s.Name) // Nobody fills one of its copies.
+			}
 			if !said || s.Leader == "" {
 				continue // It takes no writes with this node either.
 			}
@@ -750,6 +755,14 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 			if s.Leader == e.id || slices.ContainsFunc(copies.Unlisted, func(member string) bool { return sameMember(member, s.Leader) }) {
 				o.down = append(o.down, o.pending...)
 				o.behind = slices.DeleteFunc(o.behind, func(member string) bool { return slices.Contains(o.pending, member) })
+				late := slices.DeleteFunc(slices.Clone(needs.filling[s.Name]), func(member string) bool {
+					return slices.ContainsFunc(o.pending, func(taken string) bool { return sameMember(member, taken) })
+				})
+				if len(late) == 0 {
+					delete(needs.filling, s.Name)
+				} else {
+					needs.filling[s.Name] = late
+				}
 			}
 		}
 		if !said {
