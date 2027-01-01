@@ -1257,8 +1257,8 @@ type furtherRead struct {
 // readFurther reads the next [routeReadLimit] letters from the place kept for it, for the runs of
 // listed in a meet alone: its messages, and mail for one parked there. That run may be what all
 // mail aside waits for, so nothing else would bring them nearer. A letter that couldn't be decided
-// or read ends no pass, or one damaged for good would hide what lies behind it, but the place stays
-// before its page. FROM THE FRONT AGAIN where the runs in meets or the room for their jobs changed, and
+// ends no pass, or one damaged for good would hide what lies behind it, but the place stays before
+// its page. FROM THE FRONT AGAIN where the runs in meets or the room for their jobs changed, and
 // every [routeBackstop] whatever did not, but never in the middle of a pass, which might then not
 // end: a letter handed back after its page was read lies behind the place, and nobody fetches it.
 // further is that there is more, failed that something didn't answer, on a page before it too.
@@ -1296,7 +1296,6 @@ func (e *Engine) readFurther(ctx context.Context, handle, subject, group string,
 		return false, true
 	}
 	_, ok := e.routeForMeets(ctx, handle, listed, mail, memo)
-	ok = ok && undecoded == 0
 	if held() {
 		return false, !ok
 	}
@@ -1364,7 +1363,6 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 	}
 	full = len(mail)+undecoded == routeReadLimit
 	mail, ok = e.routeForMeets(ctx, handle, listed, mail, memo)
-	ok = ok && undecoded == 0
 	if !held {
 		return nil, full, ok
 	}
@@ -1856,8 +1854,9 @@ func newRouteMemo() *routeMemo {
 
 // undecoded is how many letters a read of the inbox that answered err came to that don't decode,
 // and ok false where it read nothing. THE INBOX TAKES SUCH A LETTER OUT AS IT FETCHES IT, which it
-// does not while more waits aside than it keeps, so what lies behind is read past it. Each is
-// logged once: a mailbox is read in its order, so one further on is new.
+// does not while more waits aside than it keeps, so what lies behind is read past it. NOT TRIED
+// AGAIN: this build reads the same bytes each time, so there is nothing in it to decide. m's router
+// logs each once: a mailbox is read in its order, so one further on is new.
 func (m *routeMemo) undecoded(ctx context.Context, handle string, err error) (n int, ok bool) {
 	if err == nil {
 		return 0, true

@@ -115,8 +115,8 @@ func TestARunParkedInAMeetHearsItPastALetterThatDoesNotDecode(t *testing.T) {
 	}
 }
 
-// A LETTER THAT DOESN'T DECODE IS LOGGED ONCE, however often the inbox is read, and the next of its
-// mailbox is too.
+// A LETTER THAT DOESN'T DECODE IS LOGGED ONCE by a router, however often it reads the inbox, and
+// the next of its mailbox is too.
 //
 // Not parallel: it reads the process's log.
 //
@@ -146,29 +146,39 @@ func TestALetterThatDoesNotDecodeIsLoggedOnce(t *testing.T) {
 	}
 }
 
-// pagedReads is a queue that hides letters from its reads, and counts those read from a place on.
+// pagedReads is a queue that hides letters from its reads, or reads them as garbled, and counts
+// those read from a place on.
 type pagedReads struct {
 	queue.EventQueue
-	mu     sync.Mutex
-	hidden map[uuid.UUID]bool
-	read   int
+	mu              sync.Mutex
+	hidden, garbled map[uuid.UUID]bool
+	read            int
 }
 
-func (q *pagedReads) seen(evs []*events.Event) []*events.Event {
+func (q *pagedReads) seen(evs []*events.Event, err error) ([]*events.Event, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return slices.DeleteFunc(evs, func(ev *events.Event) bool { return q.hidden[ev.ID] })
+	var undecoded queue.UndecodedError
+	evs = slices.DeleteFunc(evs, func(ev *events.Event) bool {
+		if q.garbled[ev.ID] {
+			undecoded.Letters = append(undecoded.Letters, queue.UndecodedLetter{Subject: "inbox", Place: 1, Err: errSilent})
+		}
+		return q.hidden[ev.ID] || q.garbled[ev.ID]
+	})
+	if err == nil && len(undecoded.Letters) > 0 {
+		err = &undecoded
+	}
+	return evs, err
 }
 
 func (q *pagedReads) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
-	evs, err := q.EventQueue.Backlog(ctx, topic, group, limit)
-	return q.seen(evs), err
+	return q.seen(q.EventQueue.Backlog(ctx, topic, group, limit))
 }
 
 func (q *pagedReads) BacklogFrom(ctx context.Context, topic, group string, from queue.MailPlace, limit int) (
 	[]*events.Event, queue.MailPlace, error) {
 	evs, next, err := q.EventQueue.BacklogFrom(ctx, topic, group, from, limit)
-	evs = q.seen(evs)
+	evs, err = q.seen(evs, err)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.read += len(evs)
@@ -189,7 +199,8 @@ const lettersAhead = routeReadLimit + 6
 func newLongInboxRig(t *testing.T, r *routerRig, limit, letters int) *longInboxRig {
 	t.Helper()
 	l := &longInboxRig{routerRig: r, route: newSeatRoute(), now: time.Now(),
-		mail: &pagedReads{EventQueue: r.q, hidden: map[uuid.UUID]bool{}}}
+		mail: &pagedReads{EventQueue: r.q, hidden: map[uuid.UUID]bool{},
+			garbled: map[uuid.UUID]bool{}}}
 	inboxMeetRigOf(t, r, limit)
 	r.e.clock = func() time.Time { return l.now }
 	r.e.stopRouters()
@@ -364,6 +375,46 @@ func TestALetterNotDecidedHidesNothingBehindIt(t *testing.T) {
 			if read, failed := l.pass(t); read != left || failed || !l.carried(t, "run-2") {
 				t.Errorf("the record read again, the pass read %d letters, failed %t; want the %d, and run-2 carried on",
 					read, failed, left)
+			}
+		})
+	}
+}
+
+// A LETTER THAT DOESN'T DECODE IS NOT TRIED AGAIN: there is nothing in it to decide, so the pass
+// over it has answered, and the next one reads none of its page. Beside one that couldn't be
+// decided, that one's page is read again all the same.
+//
+// Mutations, each red: count it as undecided, among the oldest or on the page read on; take its
+// page for decided whatever else is on it.
+func TestALetterThatDoesNotDecodeIsNotTriedAgain(t *testing.T) {
+	t.Parallel()
+	for name, undecided := range map[string]bool{"alone": false, "beside one not decided": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLongInboxRig(t, newRouterRig(t), 2, 0)
+			meets := &unreadMeet{Meets: coordmem.NewFleet()}
+			l.e.meets = meet.NewStore(meets)
+			m := l.meetOf(t, "run-1")
+			l.parksIn(t, "run-1", m)
+			const all = 2*routeReadLimit + 8
+			for i := range all {
+				if undecided && i == 5 {
+					l.says(t, m, 2, "lead", "The API is ready.", "")
+					continue
+				}
+				ev := l.postFor(t, "lead", bob, "chat:C7", "something else", uint64(3000+i))
+				l.mail.garbled[ev.ID] = i == 3
+			}
+			again := 0
+			if undecided {
+				meets.silent.Store(&m.ID)
+				again = all - 1
+			}
+			if read, failed := l.pass(t); read != all-1 || failed != undecided {
+				t.Errorf("the pass read %d letters, failed %t; want the %d that decode, failed %t", read, failed, all-1, undecided)
+			}
+			if read, failed := l.pass(t); read != again || failed != undecided {
+				t.Errorf("the next pass read %d letters, failed %t; want %d, failed %t", read, failed, again, undecided)
 			}
 		})
 	}
