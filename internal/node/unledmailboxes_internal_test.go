@@ -148,10 +148,10 @@ func TestABrokerThatSaysNothingLeavesNoAgentWithoutAMailbox(t *testing.T) {
 	})
 }
 
-// A CREATE THAT FAILS FOR ALL ENDS THE PASS; ONE THAT RAN OUT OF TIME DOES NOT. No leader
-// and too few servers are the next agent's answer too, and each is waited out. The broker
-// said that those left are missing, so each counts as one without a mailbox. A create
-// nobody answered can be that mailbox's alone, and an agent after it may be made.
+// A CREATE THAT FAILS FOR ALL ENDS THE PASS; ONE THAT CAN BE A MAILBOX'S OWN DOES NOT. Too
+// few servers is the next agent's answer too, and each is waited out. The broker said that
+// those left are missing, so each counts as one without a mailbox. No leader and no answer
+// can be one mailbox's alone, and the agents after it are made.
 //
 // Mutation: end the pass at every failure or at none, or leave the rest uncounted.
 func TestACreateThatFailsForAllEndsThePass(t *testing.T) {
@@ -161,7 +161,7 @@ func TestACreateThatFailsForAllEndsThePass(t *testing.T) {
 		ensured []string
 		unmade  []string
 	}{
-		"no leader":                    {errNoLeader, []string{"ceo"}, []string{"ceo", "swe", "pm"}},
+		"no leader":                    {errNoLeader, []string{"ceo", "swe", "pm"}, []string{"ceo"}},
 		"too few servers for a stream": {tooFew(10005), []string{"ceo"}, []string{"ceo", "swe", "pm"}},
 		"too few for a mailbox":        {tooFew(10023), []string{"ceo"}, []string{"ceo", "swe", "pm"}},
 		"no answer in time":            {queue.ErrUnavailable, []string{"ceo", "swe", "pm"}, []string{"ceo"}},

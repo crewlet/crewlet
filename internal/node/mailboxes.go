@@ -184,11 +184,12 @@ func (n *Node) EnsureMailboxes(ctx context.Context) {
 				return
 			}
 			n.alarmMissingMailbox(s, err)
-			if jsprovision.Leaderless(err) || jsprovision.Unplaceable(err) {
-				// THE STREAM'S OR THE CLUSTER'S ANSWER, which the next
+			if jsprovision.Unplaceable(err) {
+				// TOO FEW SERVERS IS THE STREAM'S ANSWER, which the next
 				// create would wait out as long to hear again. The broker
 				// said that the rest are missing too, so they count as it.
-				// A create that only ran out of time is this seat's alone.
+				// "No leader" and silence end nothing: each can be this
+				// mailbox's alone, a group of its own.
 				for _, rest := range unmade[i+1:] {
 					n.alarmMissingMailbox(rest, err)
 				}
