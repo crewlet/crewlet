@@ -20,11 +20,11 @@ type officeText struct {
 	uses *officeUses // of the part
 
 	// Of a letter:
-	styles   map[string]officeLook
-	first    officeLook // of all its paragraphs, whatever their styles say besides
-	usual    officeLook // of a paragraph that names no style
-	around   officeLook // what is said of the paragraph that began last from outside it
-	ending   wordSaid   // and what it says of its end, which holds for its label as well
+	styles   map[string]*wordStyle // by their names
+	usual    map[string]*wordStyle // by their kinds, for what names none
+	first    officeLook            // of all its paragraphs, whatever their styles say besides
+	around   officeLook            // what is said of the paragraph that began last from outside it
+	ending   wordSaid              // and what it says of its end, which holds for its label as well
 	lists    map[string]*wordList
 	colored  bool   // whether its pages are seen in their color, which Word shows only where it is told to
 	paper    *color // and that color, or nil where they have none
@@ -52,7 +52,8 @@ const farAway = 16_838
 
 // showWord writes what stands in a letter.
 func (o *officeFile) showWord(s *sheet) (whole string) {
-	w := &officeText{sheet: s, o: o, styles: map[string]officeLook{}, lists: map[string]*wordList{}, notes: map[string]int{}}
+	w := &officeText{sheet: s, o: o, styles: map[string]*wordStyle{}, usual: map[string]*wordStyle{},
+		lists: map[string]*wordList{}, notes: map[string]int{}}
 	page := officeLook{behind: &white}
 	w.readSettings(o.uses.first("settings"))
 	w.readStyles(o.uses.first("styles"))
@@ -155,7 +156,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		w.ending = wordSaid{}
 		if w.around = next.within(); e.name == "w:p" {
 			w.around = w.around.with(w.first)
-			next = w.around.with(w.usual)
+			next = w.around.with(w.style("paragraph", ""))
 		} else { // to which the styles of a letter say nothing
 			next = w.around.with(w.slide.look(w.drawn, 0))
 		}
@@ -403,43 +404,75 @@ var wordColors = map[string]string{
 	"hyperlink": "hyperlink hlink", "followedHyperlink": "followedHyperlink folHlink",
 }
 
-// readStyles reads the looks that a letter has names for, and the one that all of it has.
-func (w *officeText) readStyles(part string) {
-	type style struct { // which says only what is other than in the one it is based on
-		base string
-		look officeLook
+// wordStyle is a look that a letter has a name for.
+type wordStyle struct {
+	kind string      // what it is for: a paragraph, letters, which it calls a character, a table or a numbering
+	base string      // the style that it is based on, or nothing
+	own  officeLook  // what is other in it than in that one,
+	look *officeLook // and all of it
+}
+
+// style is the look of a kind that a letter names, or the usual one of that kind where it names none,
+// or one that is not there (sections 17.3.1.27 and 17.4.62 of the format).
+func (w *officeText) style(kind, name string) officeLook {
+	s := w.styles[name]
+	if s == nil || s.kind != kind {
+		s = w.usual[kind]
 	}
-	styles, usual := map[string]style{}, ""
+	if s == nil {
+		return officeLook{}
+	}
+	return *s.look
+}
+
+// Word passes over what the styles with these names say (its notes on section 17.7.4.17 of the format).
+const emptyStyles = " DefaultParagraphFont TableNormal NoList "
+
+// readStyles reads the looks that a letter has names for, and the one that all of it has. One that
+// doesn't say its kind is for paragraphs, and of two with one name the first has it, whatever their
+// kinds are (section 17.7.4.17).
+func (w *officeText) readStyles(part string) {
 	w.o.read(part, func(x *officeXML) {
 		w.x = x
 		var look func(e *officeTag)
-		var now *style
-		table := false
+		var now *wordStyle
 		look = func(e *officeTag) {
 			switch {
 			case e.name == "w:style" && now != nil:
 				// None stands in another.
 			case e.name == "w:style":
-				now, table = &style{}, e.attr("type") == "table"
-				x.each(look)
-				styles[e.attr("styleId")] = *now
-				if e.attr("type") == "paragraph" && e.has("default") {
-					usual = e.attr("styleId")
+				name := e.attr("styleId")
+				now = &wordStyle{kind: e.attr("type")}
+				now.look = &now.own
+				if !isAmong(now.kind, " character table numbering ") {
+					now.kind = "paragraph"
+				}
+				if !isAmong(name, emptyStyles) {
+					x.each(look)
+				}
+				if name != "" && w.styles[name] == nil {
+					w.styles[name] = now
+				}
+				// What Word does with one that is usual for letters, and has another name than its own, no source says.
+				if e.has("default") && now.kind != "character" {
+					w.usual[now.kind] = now
 				}
 				now = nil
 			case e.name == "w:basedOn" && now != nil:
 				now.base = e.attr("val")
-			case table && now != nil:
+			case now != nil && now.kind == "table":
 				// Which cells a table fills goes by where they stand in it, so what is behind
 				// them is not known.
 				if e.name == "w:shd" && w.shading(e).isPaint() {
-					now.look.behind = &pattern
+					now.own.behind = &pattern
 				}
 				x.each(look)
+			case e.name == "w:pPr" && now != nil && now.kind == "character":
+				// Words have nothing of a paragraph (section 17.7.9).
 			case e.name == "w:rPr" || e.name == "w:pPr":
 				l := &w.first
 				if now != nil {
-					l = &now.look
+					l = &now.own
 				}
 				w.wordLook(e, l, notInStyles)
 			default:
@@ -448,28 +481,31 @@ func (w *officeText) readStyles(part string) {
 		}
 		x.each(look)
 	})
-	delete(styles, "")            // which nobody names, and is the base of those that have none
-	for name, s := range styles { // so that no paragraph has to go through what its style is based on
-		look := s.look
-		for range maxOfficeStyles {
-			if s.base == "" || !w.r.seek(s.base) {
-				break
+	for _, styles := range []map[string]*wordStyle{w.styles, w.usual} {
+		for _, s := range styles { // so that no paragraph has to go through what its style is based on
+			look := s.own
+			for on, n := s, 0; on.base != "" && n < maxOfficeStyles && w.r.seek(on.base); n++ {
+				if on = w.styles[on.base]; on == nil || on.kind != s.kind {
+					break
+				}
+				if on.own != (officeLook{}) {
+					look = on.own.with(look)
+				}
 			}
-			if s = styles[s.base]; s.look != (officeLook{}) {
-				look = s.look.with(look)
+			if look != s.own {
+				s.look = new(look)
 			}
 		}
-		w.styles[name] = look
 	}
-	w.usual = w.styles[usual]
 }
 
-// What Word does not allow in the look that the labels of a list have, and in those that a style or a
-// letter as a whole gives to its words, where it is passed over (Microsoft's notes on sections
-// 17.9.24, 17.7.5.4 and 17.7.9.1 of the format).
+// What Word passes over in the look that the labels of a list have, in what a list says of its paragraphs,
+// and in what a style or a letter as a whole says of its words and paragraphs (Microsoft's notes on
+// sections 17.9.24, 17.9.22, 17.7.5.2, 17.7.5.4, 17.7.8.2 and 17.7.9.1 of the format).
 const (
 	notInLabels = " w:highlight w:rStyle "
-	notInStyles = notInLabels + "w:cs w:rtl "
+	notInLists  = " w:spacing w:framePr "
+	notInStyles = notInLabels + "w:cs w:rtl w:pStyle "
 )
 
 // notOfEnds is what the end of a paragraph says of itself alone, and not of the label before it. An end
@@ -488,38 +524,36 @@ type wordSaid struct {
 // 17.7.2 of the format).
 func (w *officeText) wordLook(of *officeTag, l *officeLook, passed string) {
 	said := w.wordSays(of, l, passed)
-	*l = w.inStyle(*l, w.styles[said.style]).with(said.own)
+	*l = w.inStyle(*l, w.style("character", said.style)).with(said.own)
 }
 
 // wordSays is what an element with properties says, but for the style of a paragraph or a table, which
 // goes into l.
 func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said wordSaid) {
-	own := &said.own
+	own, properties := &said.own, wordProperties[of.name]
 	var marker *color // which covers a shading (section 17.3.2.15)
 	w.x.each(func(e *officeTag) {
-		if isAmong(e.name, passed) {
+		if !slices.Contains(properties, e.name) || passed != "" && isAmong(e.name, passed) {
 			return
 		}
 		value := e.attr("val")
 		switch e.name {
 		case "w:pStyle":
-			*l = w.around.with(w.styles[value])
+			*l = w.around.with(w.style("paragraph", value))
 		case "w:rStyle":
 			said.style = value
 		case "w:rPr": // of the end of a paragraph
 			w.ending = w.wordSays(e, &officeLook{}, notOfEnds)
 		case "w:tblStyle":
-			*l = l.with(officeLook{behind: w.styles[value].behind})
+			*l = l.with(officeLook{behind: w.style("table", value).behind})
 		case "w:vanish", "w:shadow", "w:emboss", "w:imprint":
 			own.switches[wordSwitches[e.name]] = new(isOn(value))
 		case "w:hidden": // a row
 			if isOn(value) {
 				own.way = SignNotShown
 			}
-		case "w:del": // a row, or otherwise only the end of a paragraph
-			if of.name == "w:trPr" {
-				own.way = SignDeleted
-			}
+		case "w:del":
+			own.way = SignDeleted
 		case "w:color":
 			// An automatic one is what can be read on what is behind it.
 			own.ink = cmp.Or(w.o.inked(e, "val", "themeColor"), &pattern)
@@ -527,13 +561,12 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			if c, ok := hexColor(wordHighlights()[value]); ok {
 				marker = &c
 			}
-		case "w:shd": // but that of a table, which lies between its cells alone (Microsoft's notes on section 17.4.31)
-			switch of.name {
-			case "w:rPr":
-				own.shade = cmp.Or(w.shading(e), own.shade)
-			case "w:pPr", "w:tcPr":
-				own.behind = cmp.Or(w.shading(e), own.behind)
+		case "w:shd":
+			over := &own.behind
+			if of.name == "w:rPr" {
+				over = &own.shade
 			}
+			*over = cmp.Or(w.shading(e), *over)
 		case "w:sz":
 			own.size = new(e.number("val", 20) / 2)
 		case "w:szCs":
@@ -578,6 +611,17 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 	})
 	own.shade = cmp.Or(marker, own.shade)
 	return said
+}
+
+// wordProperties are the elements that are read of each that has properties. One in another is none there.
+// The shading of a table is left out, since it lies between its cells alone (Microsoft's notes on section 17.4.31).
+var wordProperties = map[string][]string{
+	"w:pPr": strings.Fields("w:pStyle w:numPr w:framePr w:shd w:spacing w:ind w:rPr"),
+	"w:rPr": strings.Fields("w:rStyle w:vanish w:cs w:rtl w:shadow w:emboss w:imprint w:color w:highlight w:shd w:sz w:szCs w:w " +
+		"w14:textFill w14:textOutline w14:shadow w14:glow w14:props3d"),
+	"w:tblPr": strings.Fields("w:tblStyle w:tblInd w:tblpPr"),
+	"w:trPr":  strings.Fields("w:hidden w:del w:trHeight"),
+	"w:tcPr":  {"w:shd"},
 }
 
 // wordSwitches are the switches of Word by the elements that turn them.

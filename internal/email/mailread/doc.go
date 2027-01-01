@@ -214,7 +214,8 @@
 // A word of a letter stands on a marker or its own shading, or else on that of its paragraph, of its
 // cell or of the page. Each of these can have it from a style, and can take away the one of its style,
 // which Word calls "No color". A word can turn off a shadow of its style as well, and Word turns it off
-// where the style of the paragraph and that of the word both turn it on.
+// where the style of the paragraph and that of the word both turn it on. A style counts for what it is
+// made for alone: one of paragraphs says nothing of a word that names it.
 // The label of a list's item looks as the end of its paragraph does, but for a shading there, and has
 // over that what the list says.
 //

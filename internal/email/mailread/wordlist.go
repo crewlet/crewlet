@@ -108,7 +108,7 @@ func (w *officeText) levelAt(at int) *wordLevel {
 			w.wordLook(e, &v.look, notInLabels)
 		case "w:pPr":
 			around := officeLook{}
-			w.wordLook(e, &around, "")
+			w.wordLook(e, &around, notInLists)
 			v.way = around.way
 		}
 	})
@@ -163,7 +163,7 @@ func (w *officeText) label(l *officeLook) {
 	}
 	l.way = cmp.Or(l.way, how.way)
 	// It looks as the end of its paragraph does where the list says nothing else.
-	ends := w.styles[w.ending.style]
+	ends := w.style("character", w.ending.style)
 	ends.shade, ends.switches[vanished] = nil, nil // as notOfEnds has it
 	text, look := label.String(), w.inStyle(*l, ends).with(w.ending.own).with(how.look)
 	if how.format == "bullet" && utf8.RuneCountInString(text) == 1 {
