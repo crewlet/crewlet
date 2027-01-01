@@ -90,10 +90,9 @@ logging:
 
 # ── The durable event log ─────────────────────────────────────────────
 #
-# `embedded` runs a NATS JetStream server inside this process: no
-# listener, no port, no service to operate.  In the solo case there is no
-# socket at all, so the broker cannot be reached from outside the
-# process.
+# `embedded` runs a NATS JetStream server inside this process: no port
+# to open, no service to operate.  In the solo case this process is its
+# only client, so nobody else can read or write there.
 #
 # store_dir is NOT optional, and not merely inadvisable: leaving it empty
 # selects an in-memory server, and this company's own records live on that

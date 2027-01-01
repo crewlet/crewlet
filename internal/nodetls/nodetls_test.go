@@ -1,0 +1,220 @@
+package nodetls_test
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/nodetls"
+	"github.com/crewlet/crewlet/internal/runtoken"
+)
+
+// identity is node's, holding keys with the first of them active.
+func identity(t *testing.T, node string, keys ...string) *nodetls.Identity {
+	t.Helper()
+	ring := runtoken.Material{ActiveID: keys[0]}
+	for _, k := range keys {
+		ring.Keys = append(ring.Keys, runtoken.KeyMaterial{ID: k, Material: "material of " + k})
+	}
+	id, err := nodetls.New(ring, node)
+	if err != nil {
+		t.Fatalf("make %s's identity: %v", node, err)
+	}
+	return id
+}
+
+// met is what each end of a connection ended with: its error, and the name in the other's certificate.
+type met struct {
+	dialled, answered error
+	dialler, answerer string
+}
+
+// meet has a client and a server prove themselves to each other, and each then say a word: a client hears
+// only at its first read that the server refused its certificate.
+func meet(t *testing.T, client, server *tls.Config) met {
+	t.Helper()
+	near, far := net.Pipe()
+	var m met
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = far.Close() }()
+		m.dialler, m.answered = greet(tls.Server(far, server))
+	}()
+	m.answerer, m.dialled = greet(tls.Client(near, client))
+	_ = near.Close()
+	<-done
+	return m
+}
+
+// greet proves one end, says a word and hears the other's, and names who the other is.
+func greet(c *tls.Conn) (string, error) {
+	if err := c.Handshake(); err != nil {
+		return "", err
+	}
+	said := make(chan error, 1)
+	go func() {
+		_, err := c.Write([]byte("hello"))
+		said <- err
+	}()
+	if _, err := io.ReadFull(c, make([]byte, len("hello"))); err != nil {
+		return "", err
+	}
+	return c.ConnectionState().PeerCertificates[0].Subject.CommonName, <-said
+}
+
+const protocol = "crewlet-test/1"
+
+func TestTwoNodesWithTheSameKeysProveThemselvesToEachOther(t *testing.T) {
+	t.Parallel()
+	m := meet(t, identity(t, "agents-1", "k1").Client(protocol), identity(t, "node-0", "k1").Server(protocol))
+	if m.dialled != nil || m.answered != nil {
+		t.Fatalf("the dialling end %v, the other %v; want both proven", m.dialled, m.answered)
+	}
+	if m.answerer != "node-0" || m.dialler != "agents-1" {
+		t.Errorf("the ends name each other %q and %q, want node-0 and agents-1", m.answerer, m.dialler)
+	}
+}
+
+func TestANodeWithoutTheKeysProvesNothing(t *testing.T) {
+	t.Parallel()
+	ours, theirs := identity(t, "node-0", "k1"), identity(t, "stranger", "k2")
+	for name, c := range map[string]struct{ client, server *tls.Config }{
+		"a stranger that dials":    {knowing(theirs.Client(protocol), ours), ours.Server(protocol)},
+		"a stranger that answers":  {ours.Client(protocol), knowing(theirs.Server(protocol), ours)},
+		"a dialler that has none":  {bare(ours.Client(protocol)), ours.Server(protocol)},
+		"a key under another name": {identity(t, "node-1", "k1").Client(protocol), renamed(t).Server(protocol)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if m := meet(t, c.client, c.server); m.dialled == nil || m.answered == nil {
+				t.Errorf("the dialling end %v, the other %v; want both refused", m.dialled, m.answered)
+			}
+		})
+	}
+}
+
+// knowing is a stranger's configuration that takes other for who it is: an authority's certificate is no secret, and
+// its key is what a stranger lacks.
+func knowing(c *tls.Config, other *nodetls.Identity) *tls.Config {
+	trust := other.Client(protocol).RootCAs
+	c.RootCAs, c.ClientCAs = trust, trust
+	return c
+}
+
+// bare is a dialler's configuration without its certificate.
+func bare(c *tls.Config) *tls.Config {
+	c.Certificates = nil
+	return c
+}
+
+// renamed is a node whose only key has k1's material under another id.
+func renamed(t *testing.T) *nodetls.Identity {
+	t.Helper()
+	id, err := nodetls.New(runtoken.OneKey("k9", "material of k1"), "node-9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// The keyring's rotation runbook adds a key everywhere, makes it the active one node by node, and takes the
+// old one out: at no step may two nodes be apart.
+func TestARotationOfTheKeysKeepsEveryNodeProven(t *testing.T) {
+	t.Parallel()
+	steps := [][]string{{"old"}, {"old", "new"}, {"new", "old"}, {"new"}}
+	for i := range len(steps) - 1 {
+		before, after := identity(t, "node-0", steps[i]...), identity(t, "node-1", steps[i+1]...)
+		for _, ends := range [][2]*nodetls.Identity{{before, after}, {after, before}} {
+			if m := meet(t, ends[0].Client(protocol), ends[1].Server(protocol)); m.dialled != nil || m.answered != nil {
+				t.Errorf("%v beside %v: the dialling end %v, the other %v; want both proven",
+					steps[i], steps[i+1], m.dialled, m.answered)
+			}
+		}
+	}
+	first, last := identity(t, "node-0", "old"), identity(t, "node-1", "new")
+	if m := meet(t, first.Client(protocol), last.Server(protocol)); m.dialled == nil || m.answered == nil {
+		t.Errorf("a node with only the key taken out: %v and %v, want both refused", m.dialled, m.answered)
+	}
+}
+
+func TestAWrongClockKeepsNoNodeOut(t *testing.T) {
+	t.Parallel()
+	for _, year := range []int{1970, 2525} {
+		client, server := identity(t, "agents-1", "k1").Client(protocol), identity(t, "node-0", "k1").Server(protocol)
+		wrong := func() time.Time { return time.Date(year, time.January, 2, 0, 0, 0, 0, time.UTC) }
+		client.Time, server.Time = wrong, wrong
+		if m := meet(t, client, server); m.dialled != nil || m.answered != nil {
+			t.Errorf("in the year %d: the dialling end %v, the other %v; want both proven", year, m.dialled, m.answered)
+		}
+	}
+}
+
+func TestAConnectionForOneThingIsTakenForNoOther(t *testing.T) {
+	t.Parallel()
+	a, b := identity(t, "agents-1", "k1"), identity(t, "node-0", "k1")
+	if m := meet(t, a.Client("crewlet-other/1"), b.Server(protocol)); m.dialled == nil || m.answered == nil {
+		t.Errorf("two protocols: the dialling end %v, the other %v; want both refused", m.dialled, m.answered)
+	}
+	silent := a.Client(protocol)
+	silent.NextProtos, silent.VerifyConnection = nil, nil
+	if m := meet(t, silent, b.Server(protocol)); !errors.Is(m.answered, nodetls.ErrOtherProtocol) {
+		t.Errorf("a dialler that names no protocol: %v, want %v", m.answered, nodetls.ErrOtherProtocol)
+	}
+}
+
+// A resumed connection is taken on a ticket, and would outlive the key that it was proven by.
+func TestEachConnectionIsProvenAnew(t *testing.T) {
+	t.Parallel()
+	client, server := identity(t, "agents-1", "k1").Client(protocol), identity(t, "node-0", "k1").Server(protocol)
+	client.ClientSessionCache = tls.NewLRUClientSessionCache(1)
+	var resumed []bool
+	proven := client.VerifyConnection
+	client.VerifyConnection = func(s tls.ConnectionState) error {
+		resumed = append(resumed, s.DidResume)
+		return proven(s)
+	}
+	for range 2 {
+		if m := meet(t, client, server); m.dialled != nil || m.answered != nil {
+			t.Fatalf("the dialling end %v, the other %v; want both proven", m.dialled, m.answered)
+		}
+	}
+	if !slices.Equal(resumed, []bool{false, false}) {
+		t.Errorf("the two connections were resumed: %v, want neither", resumed)
+	}
+}
+
+// Every node derives an authority by itself, so two that held one key and disagreed on it would be apart.
+func TestEveryNodeDerivesTheSameAuthority(t *testing.T) {
+	t.Parallel()
+	one, two := identity(t, "node-0", "k1", "k2").Server(protocol), identity(t, "node-1", "k1", "k2").Server(protocol)
+	if !one.ClientCAs.Equal(two.ClientCAs) {
+		t.Error("two nodes with the same keys trust different authorities")
+	}
+	own, err := x509.ParseCertificate(one.Certificates[0].Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own.IsCA || own.KeyUsage&x509.KeyUsageCertSign != 0 {
+		t.Error("a node's own certificate may sign others")
+	}
+}
+
+func TestAKeyringThatCannotSignIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, ring := range map[string]runtoken.Material{
+		"none at all":             {},
+		"an active id it has not": {ActiveID: "k2", Keys: []runtoken.KeyMaterial{{ID: "k1", Material: "m"}}},
+	} {
+		_, err := nodetls.New(ring, "node-0")
+		if !errors.Is(err, runtoken.ErrNoKeyring) || !strings.Contains(err.Error(), "secrets.active_key_id") {
+			t.Errorf("%s: %v, want %v naming secrets.active_key_id", name, err, runtoken.ErrNoKeyring)
+		}
+	}
+}

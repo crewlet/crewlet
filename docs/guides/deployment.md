@@ -70,6 +70,9 @@ and the node stops reading the upload's body while it waits, so the silence
 runs both ways. nginx's `proxy_read_timeout` and `proxy_send_timeout`, both
 sixty seconds by default, each cut that answer to a `504`; the upload is not
 written either way, and the object the store may hold is collected a day later.
+A server that runs agents elsewhere joins at this address too, and keeps a
+WebSocket open there for as long as it runs: see
+[what its proxy has to let through](satellite-nodes.md#what-a-satellite-still-needs).
 A store that keeps throttling an upload holds it to the upload's own deadline (a
 throttle is never given up,
 [Object store](../concepts/object-store.md#an-s3-bucket--s3)), which a
@@ -630,8 +633,8 @@ use, and no company config mentions it.
 
 A single host needs neither shape below. A fleet needs exactly one of them,
 because two nodes each embedding a *solo* server are two companies that
-cannot see each other: the solo server binds no socket at all, which is a
-security property as much as a convenience. A node that already ran alone
+cannot see each other: each solo server has its own process as its only client,
+which is a security property as much as a convenience. A node that already ran alone
 [can't join a cluster with what it holds](fleet.md#from-one-node-to-several).
 ### Every node embeds a member of one cluster
 
@@ -748,15 +751,17 @@ The limit is measured once, at boot, on both paths: a resized volume does not mo
 Every connection to an embedded broker presents a key derived from `secrets.keys`, and the broker admits exactly four kinds ([ADR-0094](../../adr/0094-the-fleets-broker-admits-only-a-key-derived-from-secrets-keys.md)):
 
 - a **route** from another member, presenting the route credential derived from a key of its keyring;
-- a **leaf link** from a node without `data`, presenting the nkey derived from a key of its keyring and signing the member's challenge;
+- a **leaf link** from a node without `data`, presenting the nkey derived from a key of its keyring and signing the member's challenge, on the leaf port or [through the member's API](satellite-nodes.md#1-give-the-satellite-a-tier-a-config);
 - an **operator** on a member's own host, on the member's loopback client listener, presenting the operator key `crewlet fleet broker credential` writes ([below](#reaching-an-embedded-fleets-broker-with-the-nats-tool));
 - the node's **own connections**, in process.
 
-Every node accepts every key of its keyring and presents the active one, so [changing the key in the file](../concepts/secret-store.md#changing-the-key-in-the-file) moves the broker with no step of its own. A clustered member listens on two ports: the route port on the configured interface, and a client port on loopback that NATS opens before it routes; the engine's own connections never dial it and no client is told where it is.
+Every node accepts every key of its keyring and presents the active one, so [changing the key in the file](../concepts/secret-store.md#changing-the-key-in-the-file) moves the broker with no step of its own. A clustered member listens on two ports: the route port on the configured interface, and a client port on loopback that NATS opens before it routes; the engine's own connections never dial it and no client is told where it is. A member that serves the API has a leaf listener on loopback as well, at a port of the OS's choice, unless `stream.leaf.port` opens one: the links that come through the API go in there, and it admits nothing but a leaf link.
 
 A refused connection is counted in `crewlet.broker.peer.refusals`, by the listener it reached and what it presented (`none`, `unknown`: a key this node does not hold, or `invalid`: a key it holds with a proof its material does not produce), and logged as `broker_peer_refused`: a class's first refusal at once, then at most once a minute with the count since, naming the key presented and where it came from. `unknown` is a node whose keyring differs from this one's; `none` is a process that is not a node of this fleet. Every broker logs `broker_keys` at start: the key it presents, the keys it accepts and the listeners it opened.
 
-**What it does not do is encrypt.** `credentials`, `token` and `stream.tls` are **dial-side** options for an external cluster; an embedded broker's links carry no TLS. A route's credential crosses the network in clear once per connection, and so does every byte of fleet traffic after it. Neither end authenticates what answers at the address it dials, so a route's credential goes to whatever holds a peer's address. A private subnet, a security group or a WireGuard mesh between the nodes is what makes this shape safe, and no configuration substitutes; what an impostor on that network could forge is bounded by the signature every record and instruction carries ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)).
+**A link through a member's API is encrypted.** The two nodes speak TLS with each other inside it, each showing a certificate made from the fleet's keys, so neither a proxy on the way nor anybody who answers at that address in a member's place reads or learns anything.
+
+**The route port and the leaf port don't encrypt.** `credentials`, `token` and `stream.tls` are **dial-side** options for an external cluster; what crosses these two ports carries no TLS. A route's credential crosses the network in clear once per connection, and so does every byte of fleet traffic after it. Neither end authenticates what answers at the address it dials, so a route's credential goes to whatever holds a peer's address. A private subnet, a security group or a WireGuard mesh between the nodes is what makes this shape safe, and no configuration substitutes; what an impostor on that network could forge is bounded by the signature every record and instruction carries ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)).
 
 **A coding box on a member's host network can read that traffic.** A [container box](../concepts/code-sandbox.md#local-sandboxes) joins the Docker network `providers.sandbox.local.network` names (the runtime's default bridge when unset), from which it reaches the broker's ports like any outside process and is refused. Given the HOST's network (`providers.sandbox.local.network: host`, or a `--network host` run argument) it shares the member's network namespace: with Docker's default capabilities it can read the host's traffic, a route's credential at connect time included, and reach the loopback client listener, which admits only the operator's key. On a fleet node keep coding boxes off the host network. A `direct` box is outside every network rule: it runs as the engine's own user ([Code Sandbox → Security model](../concepts/code-sandbox.md#security-model)).
 
@@ -1258,7 +1263,7 @@ What to point where:
 
 Run ingress as its own node to keep the webhook receiver up across engine restarts, or to put the two on separate hosts.
 
-**Two processes need a stream they can both reach.** A solo embedded stream binds no socket, so each process would have its own. Use either shape from [the section above](#the-stream-beyond-one-host): a *clustered* embedded stream (`stream.cluster`), or an external NATS server (`stream.type: nats` plus `stream.url`).
+**Two processes need a stream they can both reach.** A solo embedded stream serves its own process alone, so each would have its own. Use either shape from [the section above](#the-stream-beyond-one-host): a *clustered* embedded stream (`stream.cluster`), or an external NATS server (`stream.type: nats` plus `stream.url`).
 
 Both nodes can read the same Tier A file. Against an external NATS server only two things are per-node:
 
@@ -2732,7 +2737,7 @@ Every record in the coordination store's custody bucket is written by a claim, w
 - **An external NATS cluster** (`stream.type: nats`): with the NATS CLI,
   connected as the engine's own account, `nats kv del crewlet_custody
   <batch-id>`, the id from the log line.
-- **The embedded broker:** there is no supported way to reach its buckets from outside the engine (a solo server binds no socket, and a clustered member's client port is picked by the server at each start, which no setting names) and no engine command removes a custody record. The batch waits out the event log's retention.
+- **The embedded broker:** there is no supported way to reach its buckets from outside the engine (a solo server takes no client but the engine, and a clustered member's client port is picked by the server at each start, which no setting names) and no engine command removes a custody record. The batch waits out the event log's retention.
 
 **Upgrade the data nodes first.** A data node writes each event in a batch by its own build's category map and leaves out a type its build does not place, so a node without `data` on a newer build can hand a data node still on this one events it cannot keep, and they reach no event log. With every data node upgraded before the nodes without `data`, nothing is left out.
 
