@@ -36,7 +36,7 @@ type wordLevel struct {
 	digits bool   // whether the numbers of all levels are written as 1, 2, 3
 	close  bool   // whether nothing stands between the label and the text
 	look   officeLook
-	way    SignKind // how it hides the whole paragraph, or nothing
+	isOff  bool // whether it puts the whole paragraph off the page
 }
 
 // readLists reads how the items of the lists are labeled.
@@ -109,7 +109,7 @@ func (w *officeText) levelAt(at int) *wordLevel {
 		case "w:pPr":
 			around := officeLook{}
 			w.wordLook(e, &around, notInLists)
-			v.way = around.says.way()
+			v.isOff = around.says.way() == SignOffPage
 		}
 	})
 	return v
@@ -161,7 +161,9 @@ func (w *officeText) label(l *officeLook) {
 		label.WriteString(numbered(number, format))
 		text = text[1:]
 	}
-	l.way = cmp.Or(l.way, how.way)
+	if how.isOff {
+		l.says.say(leftSide, true)
+	}
 	// It looks as the end of its paragraph does where the list says nothing else.
 	ends := w.style("character", w.ending.style)
 	ends.shade, ends.says = nil, ends.says.without(vanished) // as notOfEnds has it

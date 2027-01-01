@@ -34,10 +34,10 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 	of := func(body, looks string) string { return wordOf(t, body, styles(looks)) }
 	secret := in("", word(""))
 
-	// listed is an item of a list whose level says this of its paragraphs.
-	listed := func(level string) string {
-		return wordOf(t, in(`<w:numPr><w:numId w:val="1"/></w:numPr>`, word("")), map[string]string{"word/numbering.xml": `<w:numbering` + officeNames + `>` +
-			`<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="-"/><w:pPr>` + level + `</w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`})
+	// listed is an item of a list whose level says this of its paragraphs. It has no label.
+	listed := func(level, inside string) string {
+		return wordOf(t, in(`<w:numPr><w:numId w:val="1"/></w:numPr>`, inside), map[string]string{"word/numbering.xml": `<w:numbering` + officeNames + `>` +
+			`<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:pPr>` + level + `</w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`})
 	}
 	// guided is a word with a guide above it, by the look of the run around both and by those of theirs.
 	ruby := func(size, guide, base string) string {
@@ -103,8 +103,8 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"a style that a style names":               {of(in(by("p", "S"), word("")), style(paragraph, "H", letters(vanish))+style(paragraph, "S", `<w:basedOn w:val="H"/>`)), of(in(by("p", "S"), word("")), style(paragraph, "H", letters(vanish))+style(paragraph, "S", `<w:pPr>`+by("p", "H")+`</w:pPr>`)), none},
 		"what only a word can say of itself":       {of(in(by("p", "S")+white, word("")), style(paragraph, "S", letters(vanish))), of(in(vanish, word("")), ""), none},
 		"a style that a word can't name":           {of(in(by("p", "S"), word(by("p", "plain"))), style(paragraph, "S", letters(vanish))+style(paragraph, "plain", "")), of(in("", word(by("p", "S")+by("tbl", "S"))), style(paragraph, "S", letters(vanish))), none},
-		"what a list says of the height of a line": {of(in(flat, word("")), ""), listed(flat), noRoom},
-		"where a list puts a frame":                {of(in(`<w:framePr w:x="-20000"/>`, word("")), ""), listed(`<w:framePr w:x="-20000"/>`), off},
+		"what a list says of the height of a line": {of(in(flat, word("")), ""), listed(flat, word("")), noRoom},
+		"where a list puts a frame":                {of(in(`<w:framePr w:x="-20000"/>`, word("")), ""), listed(`<w:framePr w:x="-20000"/>`, word("")), off},
 
 		// A shading that leaves its colors to Word.
 		"a black word on all of an ink": {of(in("", word(`<w:color w:val="000000"/><w:shd w:val="solid" w:color="auto" w:fill="FFFFFF"/>`)), ""), of(in("", word(white+`<w:shd w:val="solid" w:color="auto" w:fill="FFFFFF"/>`)), ""), same},
@@ -155,6 +155,10 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"a box on a line off the page":           {of(in(left, run("", box("inline", ""))), ""), of(in(left, run("", box("anchor", ""))), ""), off},
 		"one that floats beside a letter there":  {of(in(left, run("", box("anchor", from("character", "0")))), ""), of(in(left, run("", box("anchor", from("column", "0")))), ""), off},
 		"one that floats by a hidden word":       {of(in("", run(vanish, box("anchor", ""))), ""), of(in("", run("", box("anchor", ""))), ""), none},
+		"one that floats by one on such a line":  {of(in(flat, run(vanish, box("anchor", ""))), ""), of(in(flat, run("", box("anchor", ""))), ""), none},
+		"and by one on a line off the page":      {of(in(left, run(vanish, box("anchor", ""))), ""), of(in(left, run("", box("anchor", ""))), ""), none},
+		"and by one that a list puts there":      {listed(left, run(vanish, box("anchor", ""))), listed(left, run("", box("anchor", ""))), none},
+		"one that floats beside such a letter":   {listed(left, run("", box("anchor", from("character", "0")))), listed("", run("", box("anchor", from("character", "0")))), off},
 		"one that floats in a table":             {of(table(`<w:tblInd w:w="-20000"/>`, "", in("", run("", box("anchor", "")))), ""), of(table(`<w:tblInd w:w="-108"/>`, "", in("", run("", box("anchor", "")))), ""), off},
 		"one that is placed in the simple way":   {of(in("", run("", box(`anchor simplePos="1"`, at("-20000000", "0")))), ""), of(in("", run("", box(`anchor simplePos="0"`, at("-20000000", "0")))), ""), off},
 		"one that is not, and in the other":      {of(in("", run("", box(`anchor simplePos="0"`, at("0", "0")+from("page", "-20000000")))), ""), of(in("", run("", box(`anchor simplePos="1"`, at("0", "0")+from("page", "-20000000")))), ""), off},

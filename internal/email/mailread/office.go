@@ -771,12 +771,14 @@ func (l *officeLook) ground() *color {
 }
 
 // within is what a paragraph or a table gets of the look l of what it stands in: how that is hidden, and
-// all that it stands on. The letters of a line say nothing of those in a box on it.
+// all that it stands on. The letters of a line say nothing of those in a box on it. Whether that is shown
+// comes before where the line stands and how high it is, of which a box that floats has nothing.
 func (l officeLook) within() officeLook {
-	in := officeLook{way: cmp.Or(l.way, l.says.way()), under: l.ground()}
+	in := officeLook{way: l.way, under: l.ground()}
 	if l.says.is(vanished) {
 		in.way = cmp.Or(in.way, SignNotShown)
 	}
+	in.way = cmp.Or(in.way, l.says.way())
 	return in
 }
 
