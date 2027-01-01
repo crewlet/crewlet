@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -19,9 +18,11 @@ import (
 
 // handBackRig is [besideRigCapped]'s engine at limit, boss leading swe's seat, which
 // hears of what its runs read and hand back, as a node's does.
-func handBackRig(t *testing.T, limit int) (*routerRig, *sandbox.Coordinator) {
+func handBackRig(t *testing.T, limit int,
+	with ...func(*routerRig, *sandbox.CoordinatorOptions)) (*routerRig, *sandbox.Coordinator) {
+
 	t.Helper()
-	r, coordinator := besideRigCapped(t, limit)
+	r, coordinator := besideRigCapped(t, limit, with...)
 	chartRigFor(t, r)
 	r.runs.telling(r.e.tookOver)
 	return r, coordinator
@@ -184,28 +185,35 @@ func TestAGivenBackMessageJoinsOnlyTheRunItIsAbout(t *testing.T) {
 }
 
 // A LEDGER THAT DOES NOT ANSWER SAYS NEITHER: whether a run gave the message back is not
-// known, so it joins no run and starts no turn, and is asked about again.
+// known, so it joins no run and starts no turn, and is asked about again at the
+// coordinator's next look.
 //
-// Mutation: take an unread mark for none, and the message joins run-1 at once.
+// Mutations, each red: take an unread mark for none, and the message joins run-1 at once;
+// have the look hand nothing back.
 func TestAMessageWhoseGivingBackIsUnreadIsAskedAboutAgain(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	r, _ := handBackRig(t, 2)
-	ev := r.post(t, "boss", "chat:C2", "please look at this", 7)
-	evs, route := []*events.Event{ev}, newSeatRoute()
+	ctx, alarms := t.Context(), &looks{}
+	r, coordinator := handBackRig(t, 2, func(_ *routerRig, o *sandbox.CoordinatorOptions) { o.After = alarms.after })
+	ran := subscribeBeside(t, r)
+	ev := messageIn("boss", "chat:C2", "please look at this", 7, true)
 	r.runs.claimingIn(keyUnread{r.ledger, handedBackKey(ev.ID.String())})
-	if at, err := r.e.beside(ctx, "swe", evs); !errors.Is(err, errUnread) {
-		t.Errorf("on an unread mark the message waits on %+v (%v), want it undecided", at, err)
+	if err := r.q.Publish(ctx, r.subject, ev); err != nil {
+		t.Fatal(err)
 	}
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
-	if held := r.heldBy(t, "run-1"); held != 0 {
-		t.Fatalf("run-1 was handed %d messages on an unread mark, want none", held)
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, r.e.seatRoute("swe"))
+	if held := r.heldBy(t, "run-1"); held != 0 || !coordinator.AwaitsRuns(ctx, "swe") {
+		t.Fatalf("on an unread mark run-1 was handed %d messages, and the seat's mail waits for a look: %v; "+
+			"want none, and that it does", held, coordinator.AwaitsRuns(ctx, "swe"))
 	}
+	startedOn(t, "on an unread mark", ran)
 	r.runs.claimingIn(r.ledger)
-	r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+	alarms.fire(t)
 	if held := r.heldBy(t, "run-1"); held != 1 {
-		t.Errorf("once the ledger answers run-1 holds %d messages, want the lead's", held)
+		t.Fatalf("once the ledger answers run-1 holds %d messages, want the lead's", held)
 	}
+	readByRun(t, r)
+	runLeaves(t, r, coordinator)
+	startedOn(t, "answered by run-1", ran)
 }
 
 // TWO MESSAGES HANDED BACK TOGETHER ARE TWO TURNS WHERE THEY ARE TWO PIECES OF WORK: the
