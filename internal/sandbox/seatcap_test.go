@@ -575,9 +575,27 @@ func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
 				}
 			}
 			next := rig.withResumer(t, &resumeSpy{})
+			takenOver := func(c *Coordinator, when string) {
+				t.Helper()
+				c.mu.Lock()
+				run, keeps := c.waitingRuns["t1"]
+				c.mu.Unlock()
+				if keeps != tc.keeps || run.inMeet != tc.inMeet || run.finishing != tc.finishing {
+					t.Errorf("%s the run keeps its keys %v, in a meet %v, finishing %v; want %v, %v, %v", when,
+						keeps, run.inMeet, run.finishing, tc.keeps, tc.inMeet, tc.finishing)
+				}
+			}
+			listing, err := rig.pending.ListActiveForSeat(ctx, "swe")
+			if err != nil || len(listing) != 1 {
+				t.Fatalf("the seat lists %d runs, %v; want the one", len(listing), err)
+			}
+			unanswered := rig.withResumer(t, &resumeSpy{})
+			unanswered.takingOver(ctx, "swe", listing)
+			takenOver(unanswered, "as listed,")
 			if err := next.RecoverSeat(ctx, "swe", "node-b:1", 2, rigInbox, nil); err != nil {
 				t.Fatalf("RecoverSeat: %v", err)
 			}
+			takenOver(next, "taken over,")
 			for _, key := range []string{RunKey("t1"), "a"} {
 				if busy, err := next.KeyBusy(ctx, "swe", key); err != nil || busy != tc.keeps {
 					t.Errorf("KeyBusy(%s) = %v, %v; want %v", key, busy, err, tc.keeps)
@@ -588,12 +606,6 @@ func TestARunThatWaitsKeepsItsKeysWithItsSeatsNextHolder(t *testing.T) {
 			}
 			if got := next.WaitsInMeet("swe"); got != tc.inMeet {
 				t.Errorf("WaitsInMeet = %v, want %v", got, tc.inMeet)
-			}
-			next.mu.Lock()
-			finishing := next.waitingRuns["t1"].finishing
-			next.mu.Unlock()
-			if finishing != tc.finishing {
-				t.Errorf("the run is taken over as finishing %v, want %v", finishing, tc.finishing)
 			}
 			leave(next, "t1", "a")
 			if got := next.SeatCount("swe"); got.Waiting != 0 || next.WaitsInMeet("swe") {

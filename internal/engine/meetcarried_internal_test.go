@@ -13,6 +13,7 @@ import (
 
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -199,20 +200,22 @@ func opensJobs(r *routerRig) *atomic.Int64 {
 }
 
 // jobsOf has r's engine open the next job of a run as its wait is over, and counts them.
-func jobsOf(t *testing.T, r *routerRig) *atomic.Int64 {
+func jobsOf(r *routerRig) *atomic.Int64 {
 	n := &atomic.Int64{}
 	r.e.runWaits.deliver = func(ctx context.Context, run sandbox.PendingRun) error {
 		if _, ok, err := r.store.ClaimWaitOver(ctx, run.TurnID, run.LaunchID, sandbox.Fence{}); err != nil || !ok {
 			return err
 		}
-		next := mustRow(t, r.store, run.TurnID)
+		next, _, err := r.store.Get(ctx, run.TurnID)
+		if err != nil {
+			return err
+		}
 		next.LaunchID = ""
 		if _, err := r.store.BeginLaunch(ctx, next, sandbox.Fence{}); err != nil {
 			return err
 		}
 		n.Add(1)
-		r.recount(t, run.TurnID)
-		return nil
+		return r.e.sandbox.Load().coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: run.TurnID})
 	}
 	return n
 }
@@ -232,7 +235,7 @@ func TestAMessageWhoseRunIsCarriedOnWithoutAnAnswerIsReadByItsNextJob(t *testing
 			r := newChartRig(t)
 			r.runs.store = &lostMark{PendingStore: r.runs.store, lands: lands} // Before the seat's router reads it.
 			inboxMeetRigOf(t, r, 2)
-			jobs := jobsOf(t, r)
+			jobs := jobsOf(r)
 			m := r.meetOf(t, "run-1")
 			r.parksIn(t, "run-1", m)
 			var aside atomic.Int64
@@ -259,7 +262,7 @@ func TestARunCarriedOnWithoutAnAnswerOpensItsJobAtOnce(t *testing.T) {
 	r := newChartRig(t)
 	r.runs.store = &lostMark{PendingStore: r.runs.store, lands: true} // Before the seat's router reads it.
 	inboxMeetRigOf(t, r, 2)
-	jobs := jobsOf(t, r)
+	jobs := jobsOf(r)
 	m := r.meetOf(t, "run-1")
 	r.parksIn(t, "run-1", m)
 	said := []*events.Event{messageIn("boss", "chat:C9", "stop the release", 7, true)}
