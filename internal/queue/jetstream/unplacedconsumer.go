@@ -45,7 +45,7 @@ func (c *DomainConsumer) openAt(ctx context.Context, cons jetstream.Consumer, er
 	case errors.Is(err, jetstream.ErrConsumerNotFound):
 		if err = c.Reset(ctx, after); err == nil {
 			c.q.log.InfoContext(ctx, "jetstream_domain_consumer_made", "stream", c.stream, "consumer", c.name,
-				"checkpoint", after, "detail", "nobody led this log or its readers as the node started, so its reader is made now")
+				"checkpoint", after, "detail", "the node started without its reader of this log, so it is made now")
 		}
 	case err == nil:
 		c.noteAcked(after)
