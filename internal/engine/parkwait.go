@@ -20,7 +20,8 @@ import (
 // landed, by seat. THE NODE KNOWS, and asks nobody: a completion ledger silent as one comes
 // back from aside reads as "not worked", and the message would be worked a second time
 // beside its own turn's run. Kept until it was acknowledged and [settledKept] is over, or
-// this node lets the seat go.
+// this node lets the seat go. It swallows nothing a run gives back: that is a copy, under an
+// id of its own ([givenBackID]).
 type settledWakes struct {
 	mu sync.Mutex
 	// by is when each was acknowledged, zero while it is on its way back.
@@ -81,9 +82,10 @@ func (s *settledWakes) without(handle string, evs []*events.Event, now time.Time
 
 // startedRun is the run of runs whose turn ev started: ev is that run's already, so none is
 // handed it nor takes it as its answer. IT SAYS NOT THAT EV WAS WORKED, which is so only once
-// the turn's park is on the record: ev stays where it waits, on a held inbox as it lies, and
-// below the seat's cap aside until the run leaves ([Engine.beside]), and its mark decides
-// then. Not of a run whose ending is decided, which may give ev back for a turn of its own.
+// the turn's park is on the record: ev waits while the run is at work, on a held inbox as it
+// lies and below the seat's cap aside ([Engine.beside]), and its mark decides then, at once
+// where the run waits for a person. Not of a run whose ending is decided, which may give ev
+// back for a turn of its own.
 func startedRun(runs []sandbox.PendingRun, ev *events.Event) (sandbox.PendingRun, bool) {
 	id := ev.ID.String()
 	i := slices.IndexFunc(runs, func(run sandbox.PendingRun) bool {
