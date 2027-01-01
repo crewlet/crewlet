@@ -96,32 +96,50 @@ func openCodeReserved(name string) bool { return strings.HasPrefix(name, sandbox
 // openCodeCode is how the name of a file ends that a plugin may be made of.
 var openCodeCode = []string{".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".tsx"}
 
+// openCodeProjects holds a folder of OpenCode's for each project a person keeps something of their own for, named by
+// the project's id. OpenCode loads it over the `.opencode` of a run that starts in that project's checkout, where an
+// experimental setting of theirs asks for it (read, 2.7.0's core/src/config.ts; 2.3.2 has none).
+const openCodeProjects = openCodeFolder + "/project"
+
+// openCodeFolderOf is the folder OpenCode loads from that the file at p, a path of the set's, is in, and p's path in
+// it; "" for one in none.
+func openCodeFolderOf(p string) (folder, rel string) {
+	if in, its := strings.CutPrefix(p, openCodeProjects+"/"); its {
+		if project, below, deeper := strings.Cut(in, "/"); deeper {
+			return path.Join(openCodeProjects, project), below
+		}
+	}
+	for _, folder = range []string{openCodeFolder, openCodeHomeFolder, openCodeWorkFolder} {
+		if in, its := strings.CutPrefix(p, folder+"/"); its {
+			return folder, in
+		}
+	}
+	return "", ""
+}
+
 // openCodePart is the plugin or the agent file of OpenCode's folders that the file at p, a path of the set's, is
 // or belongs to: a plugin is a directory of any name, or a file whose name ends in `.js` or `.ts`. aside says
 // that p is code beside them, which a plugin may import.
 func openCodePart(p string) (part string, aside bool) {
-	for _, folder := range []string{openCodeFolder, openCodeHomeFolder, openCodeWorkFolder} {
-		rel, in := strings.CutPrefix(p, folder+"/")
-		if !in {
-			continue
-		}
-		switch kind, rest, _ := strings.Cut(rel, "/"); kind {
-		case "plugin", "plugins":
-			name, _, within := strings.Cut(rest, "/")
-			if ext := path.Ext(name); within || ext == ".js" || ext == ".ts" {
-				return path.Join(folder, kind, name), false
-			}
-		case "agent", "agents", "mode", "modes":
-			if path.Ext(rest) == ".md" {
-				return p, false
-			}
-			return "", false
-		case "command", "commands", "skill", "skills", "theme", "themes":
-			return "", false
-		}
-		return "", slices.Contains(openCodeCode, path.Ext(p))
+	folder, rel := openCodeFolderOf(p)
+	if folder == "" {
+		return "", false
 	}
-	return "", false
+	switch kind, rest, _ := strings.Cut(rel, "/"); kind {
+	case "plugin", "plugins":
+		name, _, within := strings.Cut(rest, "/")
+		if ext := path.Ext(name); within || ext == ".js" || ext == ".ts" {
+			return path.Join(folder, kind, name), false
+		}
+	case "agent", "agents", "mode", "modes":
+		if path.Ext(rest) == ".md" {
+			return p, false
+		}
+		return "", false
+	case "command", "commands", "skill", "skills", "theme", "themes":
+		return "", false
+	}
+	return "", slices.Contains(openCodeCode, path.Ext(p))
 }
 
 // openCodeFaultsShare is the share of what is left of a take's time that its questions may have together: one half,
@@ -163,14 +181,18 @@ func openCodeFaultsAt(ctx context.Context, box sandbox.Sandbox, paths Paths, fil
 	ask := slices.Sorted(maps.Keys(parts))
 	if len(ask) > 1 || len(asides) > 0 {
 		left, plugins, err := openCodeWouldStop(ctx, box, paths, "", times)
-		if left == "" {
-			return nil, err
-		}
-		for _, at := range plugins {
-			rel, _ := strings.CutPrefix(at, paths.Home+"/")
-			if part, _ := openCodePart(rel); len(asides) > 0 && part != "" && !slices.Contains(ask, part) {
-				ask = append(ask, part)
+		switch {
+		case left != "":
+			for _, at := range plugins {
+				rel, _ := strings.CutPrefix(at, paths.Home+"/")
+				if part, _ := openCodePart(rel); len(asides) > 0 && part != "" && !slices.Contains(ask, part) {
+					ask = append(ask, part)
+				}
 			}
+		case err != nil:
+			return nil, err
+		default: // but for a project's own, which a start elsewhere loads none of
+			ask = slices.DeleteFunc(ask, func(part string) bool { return !strings.HasPrefix(part, openCodeProjects+"/") })
 		}
 	}
 	faults := map[string]executorkeep.LeftOutReason{}
@@ -230,12 +252,7 @@ func openCodeWouldStop(ctx context.Context, box sandbox.Sandbox, paths Paths, pa
 // link to it alone, by its own name there, and no project's, by the name OpenCode reads first of its two for that
 // switch. A plugin's imports resolve from its real place (measured, both).
 func openCodeAlone(paths Paths, part string) string {
-	rel := part
-	for _, folder := range []string{openCodeFolder, openCodeHomeFolder, openCodeWorkFolder} {
-		if in, ok := strings.CutPrefix(part, folder+"/"); ok {
-			rel = in
-		}
-	}
+	_, rel := openCodeFolderOf(part)
 	return fmt.Sprintf("part=%s its=%s\n", shellword.Quote(rel), shellword.Quote(paths.Home+"/"+part)) +
 		`mkdir -p "$d/alone/${part%/*}" && ln -s "$its" "$d/alone/$part" || exit 70
 OPENCODE_CONFIG_DIR="$d/alone" OPENCODE_CONFIG_PROJECT_DISABLE=1; export OPENCODE_CONFIG_DIR OPENCODE_CONFIG_PROJECT_DISABLE

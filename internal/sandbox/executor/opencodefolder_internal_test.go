@@ -275,13 +275,15 @@ func openCodeDeny(action, resource string) string {
 //
 // Mutations, each red: ask of a command; ask one by one though none is at fault, or for a document's rule; ask only of the
 // whole box; judge by less than a launch does (its policy, its steps, its plugins' ids, what it allows); leave out what a
-// plugin imports; say one reason for all; wait for a package the box lacks.
+// plugin imports; say one reason for all; wait for a package the box lacks; call a project's own sound by a start that
+// loads none of it.
 func TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept(t *testing.T) {
 	t.Parallel()
 	const global, home, work = openCodeFolder + "/", openCodeHomeFolder + "/", openCodeWorkFolder + "/"
 	const build, switched, count = global + "agents/build.md", global + "modes/build.md", home + "plugins/count.js"
 	const sound, waits = global + "plugins/sound.ts", global + "plugins/waits.ts"
 	const fine, other, clock = work + "plugin/fine/index.ts", home + "plugins/other.ts", global + "lib/clock.ts"
+	const projects = openCodeProjects + "/0a1b/"
 	const overrules, invalid = executorkeep.LeftOverrules, executorkeep.LeftInvalid
 	type files = map[string]string
 	type faults = map[string]executorkeep.LeftOutReason
@@ -297,6 +299,9 @@ func TestAPluginOrAgentFileThatWouldStopLaterRunsIsNotKept(t *testing.T) {
 		"one sound plugin":      {changed: files{sound: ""}, asked: []string{sound}},
 		"several sound ones":    {changed: several, asked: []string{sound + " " + fine}},
 		"one that never starts": {kept: several, changed: files{waits: "looks=1000"}, want: faults{waits: invalid}, asked: []string{waits}},
+		"a project's own, which no other start loads": {changed: files{sound: "", projects + "plugins/waits.ts": "looks=1000", projects + "notes.ts": ""},
+			want: faults{projects + "plugins/waits.ts": invalid}, asked: []string{sound, projects + "plugins/waits.ts"}},
+		"a project's own agent alone": {changed: files{projects + "agents/build.md": "agentless=1"}, want: faults{projects + "agents/build.md": overrules}},
 		"a package that ends OpenCode": {changed: files{work + "plugins/ends/index.ts": "ends=7", work + "plugins/ends/package.json": "{}"},
 			want: faults{work + "plugins/ends/index.ts": invalid, work + "plugins/ends/package.json": invalid}},
 		"each of several by its own": {changed: files{sound: "", waits: "looks=1000", count: "id=crewlet.count",
