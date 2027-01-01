@@ -1,0 +1,191 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/queue"
+	qmem "github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/seat/placement"
+)
+
+// errNoLeader is a broker saying that the group a request needs has no leader.
+var errNoLeader = fmt.Errorf("%w: %w", queue.ErrUnavailable,
+	&jetstream.APIError{Code: 503, ErrorCode: 10008, Description: "JetStream system temporarily unavailable"})
+
+// unledQueue is a broker whose answers a case takes away: silent is what the question
+// for the missing mailboxes ends in, refused what ensuring a seat's does.
+type unledQueue struct {
+	*qmem.Queue
+	silent  error
+	refused map[string]error
+	ensured []string
+}
+
+func (q *unledQueue) MissingSubscriptions(ctx context.Context, pairs []queue.Subscription) ([]queue.Subscription, error) {
+	if q.silent != nil {
+		time.Sleep(30 * time.Second) //fixedwait:simulated a broker that is asked again until the read gives up
+		return nil, q.silent
+	}
+	return q.Queue.MissingSubscriptions(ctx, pairs)
+}
+
+func (q *unledQueue) EnsureSubscription(ctx context.Context, topic, group string) (bool, error) {
+	for _, s := range testSeats("ceo", "swe", "pm") {
+		if topic == topics.AgentInbox(s.ID) {
+			q.ensured = append(q.ensured, s.Handle)
+			if err := q.refused[s.Handle]; err != nil {
+				time.Sleep(30 * time.Second) //fixedwait:simulated a create that is waited out
+				return false, err
+			}
+		}
+	}
+	return q.Queue.EnsureSubscription(ctx, topic, group)
+}
+
+// unledNode is a node of a company of three agents over a broker that holds the mailbox
+// of each of made, and what it logs at info and above.
+func unledNode(t *testing.T, made ...string) (*Node, *unledQueue, *bytes.Buffer) {
+	t.Helper()
+	q := &unledQueue{Queue: qmem.New(), refused: map[string]error{}}
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatalf("queue.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	for _, s := range testSeats(made...) {
+		if _, err := q.Queue.EnsureSubscription(t.Context(), topics.AgentInbox(s.ID), topics.AgentInboxGroup(s.ID)); err != nil {
+			t.Fatalf("%s's mailbox: %v", s.Handle, err)
+		}
+	}
+	n, err := New(Config{Queue: q, Coord: &coordmem.Backend{}, NodeID: "node-a", Owner: "node-a:1", LeaseTTL: time.Minute,
+		Seats: func() []placement.Seat { return testSeats("ceo", "swe", "pm") },
+		Turn:  func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() }})
+	if err != nil {
+		t.Fatalf("node.New: %v", err)
+	}
+	logged := &bytes.Buffer{}
+	n.log = slog.New(slog.NewTextHandler(logged, nil))
+	return n, q, logged
+}
+
+// A MAILBOX THAT EXISTS IS ASKED FOR NO MORE, whether anybody leads it now or not. Every
+// mailbox is a group of its own: with its stream's majority away none is led, and a
+// start that looked each up waited out an election for every agent of the company. The
+// one that is really missing is still made among them.
+//
+// Mutation: ensure every seat this node has not been told of.
+func TestOnlyAMissingMailboxIsAskedForWhileNoneIsLed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, q, logged := unledNode(t, "ceo", "pm")
+		q.refused = map[string]error{"ceo": errNoLeader, "pm": errNoLeader}
+		began := time.Now()
+		n.EnsureMailboxes(t.Context())
+		if !slices.Equal(q.ensured, []string{"swe"}) || time.Since(began) != 0 {
+			t.Errorf("ensured %v in %v, want swe's alone and no wait", q.ensured, time.Since(began))
+		}
+		if !strings.Contains(logged.String(), "seat_mailboxes_ready") || strings.Contains(logged.String(), "WARN") {
+			t.Errorf("logged %s, want the mailbox made and no warning", logged)
+		}
+	})
+}
+
+// NOT SAID IS NOT MISSING. While nobody answers which mailboxes exist, no agent is
+// looked up or called one without a mailbox: each pass ends there, and once the silence
+// has outlasted a seat lease it is said ONCE for the whole company, and again only a
+// lease later. An answer ends it.
+//
+// Mutation: count every agent as missing, say it at the first silence or at each, or
+// keep the clock over an answer.
+func TestABrokerThatSaysNothingLeavesNoAgentWithoutAMailbox(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, q, logged := unledNode(t, "ceo", "swe", "pm")
+		lines := func() int { return strings.Count(logged.String(), "\n") }
+		said := func(step string, want int) {
+			t.Helper()
+			n.EnsureMailboxes(t.Context())
+			if lines() != want || strings.Count(logged.String(), "seat_mailboxes_unlisted") != want {
+				t.Fatalf("%s: logged %s, want %d lines, each that the broker has not said", step, logged, want)
+			}
+		}
+		q.silent = errNoLeader
+		said("after 30s", 0)
+		said("after 60s", 0)
+		said("after 90s", 1)
+		said("after 120s", 1)
+		said("after 150s", 2)
+		if line := logged.String(); !strings.Contains(line, "outstanding=1m30s") || !strings.Contains(line, "seats=3 unknown=3") {
+			t.Errorf("logged %s, want for how long and for how many agents", line)
+		}
+		q.silent = nil
+		said("answered", 2)
+		if len(q.ensured) != 0 {
+			t.Errorf("ensured %v, want none: every mailbox exists", q.ensured)
+		}
+		time.Sleep(2 * time.Minute)
+		q.silent = errNoLeader
+		said("silent again", 2)
+
+		// A PASS CUT BY ITS OWN DEADLINE heard nothing either.
+		time.Sleep(time.Minute)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		n.EnsureMailboxes(ctx)
+		if lines() != 3 || strings.Contains(logged.String(), "interrupted") {
+			t.Errorf("logged %s, want the silence said again", logged)
+		}
+	})
+}
+
+// A CREATE THAT FAILS FOR ALL ENDS THE PASS; ONE THAT RAN OUT OF TIME DOES NOT. No leader
+// and too few servers are the next agent's answer too, and each is waited out. The broker
+// said that those left are missing, so each counts as one without a mailbox. A create
+// nobody answered can be that mailbox's alone, and an agent after it may be made.
+//
+// Mutation: end the pass at every failure or at none, or leave the rest uncounted.
+func TestACreateThatFailsForAllEndsThePass(t *testing.T) {
+	tooFew := func(code jetstream.ErrorCode) error { return &jetstream.APIError{Code: 400, ErrorCode: code} }
+	for name, tc := range map[string]struct {
+		refused error
+		ensured []string
+		unmade  []string
+	}{
+		"no leader":                    {errNoLeader, []string{"ceo"}, []string{"ceo", "swe", "pm"}},
+		"too few servers for a stream": {tooFew(10005), []string{"ceo"}, []string{"ceo", "swe", "pm"}},
+		"too few for a mailbox":        {tooFew(10023), []string{"ceo"}, []string{"ceo", "swe", "pm"}},
+		"no answer in time":            {queue.ErrUnavailable, []string{"ceo", "swe", "pm"}, []string{"ceo"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, q, logged := unledNode(t)
+				q.refused["ceo"] = tc.refused
+				n.EnsureMailboxes(t.Context())
+				if !slices.Equal(q.ensured, tc.ensured) {
+					t.Errorf("ensured %v, want %v", q.ensured, tc.ensured)
+				}
+				time.Sleep(time.Minute)
+				n.EnsureMailboxes(t.Context())
+				var unmade []string
+				for _, s := range testSeats("ceo", "swe", "pm") {
+					if strings.Contains(logged.String(), "msg=seat_mailbox_unavailable handle="+s.Handle+" ") {
+						unmade = append(unmade, s.Handle)
+					}
+				}
+				if !slices.Equal(unmade, tc.unmade) {
+					t.Errorf("a lease later %v are said to have no mailbox, want %v:\n%s", unmade, tc.unmade, logged)
+				}
+			})
+		})
+	}
+}

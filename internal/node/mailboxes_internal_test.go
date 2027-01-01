@@ -71,8 +71,7 @@ func TestASeatThatLeavesTheCompanyLeavesTheSet(t *testing.T) {
 	m := newMailboxes()
 	now := time.Now()
 
-	m.adopt(testSeats("ceo", "swe"),
-		map[uuid.UUID]struct{}{testSeat("ceo").ID: {}, testSeat("swe").ID: {}}, now)
+	m.adopt(testSeats("ceo", "swe"), nil, now)
 	m.missing(testSeat("swe").ID, ttl, now)
 
 	if missing, _ := m.diff(testSeats("ceo"), ttl, now); len(missing) != 0 {
@@ -82,7 +81,7 @@ func TestASeatThatLeavesTheCompanyLeavesTheSet(t *testing.T) {
 		t.Fatal("a seat the company no longer has is still in the ensured set, so if it " +
 			"returns after its mailbox was retired nothing will make it another one")
 	}
-	if _, held := m.missingSince[testSeat("swe").ID]; held {
+	if _, held := m.unmade[testSeat("swe").ID]; held {
 		t.Fatal("a removed seat still carries an outstanding-mailbox clock, which both grows " +
 			"for ever and alarms about a seat nobody has")
 	}
