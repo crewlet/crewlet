@@ -549,7 +549,7 @@ func (q openCodeQuestion) unstarted(listing openCodeListing, docs []openCodePoli
 			return slices.ContainsFunc(q.without, func(gone openCodeMissing) bool { return gone.plugin == p.plugin })
 		})
 		for i := range packages {
-			packages[i].why = its
+			packages[i].why, packages[i].stops = its, true
 		}
 	}
 	return openCodeStopped{left: executorkeep.LeftInvalid, plugins: listing.plugins, packages: packages,
@@ -582,7 +582,7 @@ func (q openCodeQuestion) uncome(loads map[string]openCodeLoad, starting string,
 		case load.failed:
 			p.why = load.why
 		case logged || ended:
-			p.why = starting
+			p.why, p.stops = starting, true
 			came = append(came, p)
 			continue
 		default:

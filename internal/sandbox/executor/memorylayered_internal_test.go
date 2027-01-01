@@ -44,6 +44,8 @@ func settingsOf(r *Runner) (string, executorkeep.Format) {
 		return codexConfigStored, executorkeep.CodexConfig
 	case QwenCodeName:
 		return qwenSettingsStored, executorkeep.QwenSettings
+	case OpenCodeName:
+		return openCodeSettingsStored[0], executorkeep.OpenCodeSettings
 	}
 	return claudeSettingsStored, executorkeep.ClaudeSettings
 }

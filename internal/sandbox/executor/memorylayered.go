@@ -70,18 +70,27 @@ type layeredAsk struct {
 
 // launchOwn is what a launch gives its run, BY NAME ALONE, the box holding the record of it: each
 // variable it sets or takes away, and whether its value turns a switch on; each MCP server of
-// Crewlet's own; each it was given, the company's among them; and its model.
+// Crewlet's own, and the tools it lists; each it was given, the company's among them; its seat's
+// skills, as a harness lists them; and its model.
 type launchOwn struct {
-	Env     map[string]bool `json:"env,omitempty"`
-	Servers []string        `json:"servers,omitempty"`
-	Given   []string        `json:"given,omitempty"`
-	Model   string          `json:"model,omitempty"`
+	Env     map[string]bool     `json:"env,omitempty"`
+	Servers []string            `json:"servers,omitempty"`
+	Tools   map[string][]string `json:"tools,omitempty"`
+	Given   []string            `json:"given,omitempty"`
+	Skills  []string            `json:"skills,omitempty"`
+	Model   string              `json:"model,omitempty"`
 }
 
 // launchOwn is what a launch by req gives its run.
 func (r *Runner) launchOwn(ctx context.Context, req sandbox.RunRequest, paths Paths, placing memoryPlacing) launchOwn {
-	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers),
+	own := launchOwn{Env: map[string]bool{}, Servers: crewletServers(req.MCPServers), Tools: map[string][]string{},
 		Given: slices.Sorted(maps.Keys(req.MCPServers)), Model: req.Model}
+	for _, name := range own.Servers {
+		own.Tools[name] = req.MCPServers[name].Tools
+	}
+	for _, s := range req.Skills {
+		own.Skills = append(own.Skills, s.Listed())
+	}
 	if !slices.Contains(own.Servers, config.ToolServerName) {
 		own.Servers = append(own.Servers, config.ToolServerName) // another launch of the seat's has it
 	}

@@ -42,8 +42,11 @@ export npm_config_fetch_timeout="${npm_config_fetch_timeout:-${NPM_CONFIG_FETCH_
 )
 
 // openCodeMissing is a plugin the box's documents or folders bring that a run goes without: the
-// document that names it, "" for one of a folder's, and why.
-type openCodeMissing struct{ plugin, by, why string }
+// document that names it, "" for one of a folder's, and why. stops says that OpenCode may not start with it.
+type openCodeMissing struct {
+	plugin, by, why string
+	stops           bool
+}
 
 // openCodePackages is every package the plugins of docs name. An entry that is a path names none, nor
 // does one that names plugins already there, as OpenCode tells them apart (read in 2.3.2 and 2.7.0):

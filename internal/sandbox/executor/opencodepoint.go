@@ -61,21 +61,22 @@ const (
 // the first request judged in its box says what it reads and why. Three
 // answers, as [Runner.CheckCarry]'s: a point, a mark, and an error where the
 // box could not be asked. A PLUGIN THE SEAT KEEPS IS A MARK THE BOX CANNOT GIVE:
-// the run's start alone lays it there.
+// the run's start alone lays it there, as it does come, the settings of the seat's
+// that the box does not have ([Runner.pointSettings]).
 func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
-	ask sandbox.PointAsk, _ []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
+	ask sandbox.PointAsk, come []sandbox.HarnessMemoryFile) (sandbox.BoxPoint, error) {
 
-	if kept, _ := openCodeKept(ask.Memory); len(kept) > 0 {
+	if kept, _, _ := openCodeKept(ask.Memory); len(kept) > 0 {
 		return pointMarked(sandbox.PointPlugin, "the seat keeps a plugin of its own, which can compact the session or add "+
 			"to it before the first request: "+words.And(kept)), nil
 	}
-	return openCodePointWithin(ctx, box, ask, openCodePointWait)
+	return openCodePointWithin(ctx, box, ask, come, openCodePointWait)
 }
 
 // openCodePointWithin is [OpenCode.readBoxPoint], the read ending in the box at
 // wait.
 func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
-	wait time.Duration) (sandbox.BoxPoint, error) {
+	come []sandbox.HarnessMemoryFile, wait time.Duration) (sandbox.BoxPoint, error) {
 
 	if provider, _ := sandbox.ModelProvider(ask.Model); provider == "" {
 		return pointMarked(sandbox.PointNoModel, fmt.Sprintf("the launch's model %q names no provider",
@@ -107,7 +108,7 @@ func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.P
 			res.ExitCode)), nil
 	}
 	listing, _ := shellword.LoginSaid(res.Stdout)
-	answers := openCodeAnswers{release: ask.Release, listing: listing}
+	answers := openCodeAnswers{release: ask.Release, listing: listing, paths: paths, come: come}
 	files := []struct {
 		name string
 		into *[]byte
@@ -199,12 +200,15 @@ func clearPointAnswers(ctx context.Context, box sandbox.Sandbox, dir string) {
 
 // openCodeAnswers is what the read brought back: the box's release (the
 // launch's, or the version answer), model.list's and config.get's answers,
-// and the lines the script printed.
+// and the lines the script printed; and what config.get could not say, the
+// settings that come with the run's start into the home of paths.
 type openCodeAnswers struct {
 	release        string
 	version        []byte
 	models, config []byte
 	listing        string
+	paths          Paths
+	come           []sandbox.HarnessMemoryFile
 }
 
 // pointMarked is no point, for mark, why redacted.
@@ -254,7 +258,7 @@ func openCodePointOf(ask sandbox.PointAsk, a openCodeAnswers) sandbox.BoxPoint {
 	if why := listing.failed(); why != "" {
 		return pointMarked(sandbox.PointUnread, why)
 	}
-	docs, err := readOpenCodeDocuments(a.config)
+	docs, err := readOpenCodeDocuments(a.config, a.paths, a.come)
 	if err != nil {
 		return pointMarked(sandbox.PointUnread, "the box's config.get answer did not read: "+err.Error())
 	}
@@ -457,19 +461,46 @@ type openCodeDocuments struct {
 // openCodeModelKey names a model as OpenCode lists it.
 type openCodeModelKey struct{ provider, model string }
 
-// readOpenCodeDocuments reads config.get's answer, lowest document first.
-func readOpenCodeDocuments(raw []byte) (openCodeDocuments, error) {
-	var entries []struct {
-		Type string                     `json:"type"`
-		Path string                     `json:"path"`
-		Info map[string]json.RawMessage `json:"info"`
+// openCodeDocument is one entry of config.get's answer.
+type openCodeDocument struct {
+	Type string                     `json:"type"`
+	Path string                     `json:"path"`
+	Info map[string]json.RawMessage `json:"info"`
+}
+
+// openCodeComing is docs, lowest first, and come among them: each file's settings over what the box has of that file, and
+// under every one OpenCode ranks over it ([openCodeSettingsStored]), a run's own configuration, which has no path, and a
+// managed file above that among them (measured, both).
+func openCodeComing(docs []openCodeDocument, paths Paths, come []sandbox.HarnessMemoryFile) []openCodeDocument {
+	for _, f := range come {
+		its, at := slices.Index(openCodeSettingsStored, f.Path), len(docs)
+		for i, d := range slices.Backward(docs) {
+			rank := slices.IndexFunc(openCodeSettingsStored, func(stored string) bool {
+				return paths.kept(d.Path) == paths.kept(paths.Home+"/"+stored)
+			})
+			if rank >= 0 && rank <= its {
+				at = i + 1
+				break
+			}
+			if rank > its || at == len(docs) && d.Type == "document" && d.Path == "" {
+				at = i
+			}
+		}
+		docs = slices.Insert(docs, at, openCodeDocument{Type: "document", Path: paths.Home + "/" + f.Path,
+			Info: openCodeMovesToday(f.Content)})
 	}
+	return docs
+}
+
+// readOpenCodeDocuments reads config.get's answer, lowest document first, as it will be once come is there.
+func readOpenCodeDocuments(raw []byte, paths Paths, come []sandbox.HarnessMemoryFile) (openCodeDocuments, error) {
+	var entries []openCodeDocument
 	if err := strictJSON(raw, &entries); err != nil {
 		return openCodeDocuments{}, err
 	}
 	d := openCodeDocuments{limits: map[openCodeModelKey]bool{}, releaseDates: map[openCodeModelKey]bool{},
 		contextManagement: map[string]bool{}}
-	for _, e := range entries {
+	for _, e := range openCodeComing(entries, paths, come) {
 		switch e.Type {
 		case "directory":
 			d.directories = append(d.directories, e.Path)

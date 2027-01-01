@@ -17,11 +17,11 @@ import (
 // whose seat skill its agent's last matching `skill` permission denies, the run's own rules ranked as
 // OpenCode ranks them, or where a document or an agent file switches the run's agent off, has a server of the
 // bridge's name, or takes out a plugin of OpenCode's own that it works by, naming what does; a login
-// profile's output is read past.
+// profile's output is read past. NO SEAT IS GIVEN WHAT ITS LAUNCH WOULD REFUSE, nor denied what it would not.
 //
-// Mutations, each red: skip any of them; check the notes' plugin alone; keep the box's own content; ask with
-// automations on; rank the run's top rules last, or an agent file's first; read the first match, or from the
-// first byte; take an agent of the bridge's name for a server.
+// Mutations, each red: skip any of them, or only as the seat's; check the notes' plugin alone; keep the box's
+// own content; ask with automations on; rank the run's top rules last, or an agent file's first; read the first
+// match, or from the first byte; take an agent of the bridge's name for a server.
 func TestWhatAnOpenCodeRunWorksByIsNotTakenAwayUnseen(t *testing.T) {
 	t.Parallel()
 	const standIn = `#!/bin/sh
@@ -164,6 +164,11 @@ docs=$(cat "$HOME/config-get.json"); [ ! -e "$HOME/brings" ] || . "$HOME/brings"
 			}
 			if !tc.unskilled {
 				req.Skills, req.SkillLoads = handedSkills(), skillWiring()
+				answer := strings.ReplaceAll(tc.answer, "HOME", box.Home())
+				if all, one := executor.LaysOpenCodeDocument(t, box, req, answer); one && all != (len(tc.fails) == 0) {
+					t.Errorf("a seat with that document of its own is given all of it: %v, and a launch in a box that has it refuses: %v",
+						all, len(tc.fails) > 0)
+				}
 			}
 			_, err := (executor.OpenCode{}).WriteConfig(t.Context(), box, req, executor.Session{}, p)
 			if len(tc.fails) == 0 {

@@ -2691,7 +2691,7 @@ func standingAt(ctx context.Context, box sandbox.Sandbox, places map[string]stri
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("executor: finding which of the seat's memory a repository keeps: %w", err)
+		return nil, fmt.Errorf("executor: finding which of the seat's files a box has: %w", err)
 	}
 	stand := map[string]bool{}
 	for name := range strings.SplitSeq(res.Stdout, "\x00") {

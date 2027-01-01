@@ -38,9 +38,20 @@ func (r *Runner) pointSettings(ctx context.Context, box sandbox.Sandbox,
 		return nil, "", nil
 	}
 	paths, formats := PathsFor(box), executorkeep.BuiltinFormats()
+	places := map[string]string{}
+	for _, p := range moving {
+		places[p] = path.Join(row.Root(paths), p)
+	}
+	there, err := standingAt(ctx, box, places) // in one question: OpenCode has ten such files, and a box few of them
+	if err != nil {
+		return nil, "", err
+	}
 	stands := map[string]string{}
 	for _, p := range moving {
-		raw, readErr := box.ReadFile(ctx, path.Join(row.Root(paths), p))
+		if !there[p] {
+			continue
+		}
+		raw, readErr := box.ReadFile(ctx, places[p])
 		if readErr != nil {
 			return nil, "", fmt.Errorf("executor: reading the settings a box has: %w", readErr)
 		}

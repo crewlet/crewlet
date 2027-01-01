@@ -31,21 +31,24 @@ type openCodePolicyDoc struct {
 	Type string `json:"type"`
 	Path string `json:"path"`
 	Info struct {
-		Policies    []openCodePolicyRule `json:"policies"`
-		Plugins     []json.RawMessage    `json:"plugins"`
-		Skills      []string             `json:"skills"`
-		Permissions []openCodePolicyRule `json:"permissions"`
-		Agents      map[string]struct {
-			Disabled    *bool                `json:"disabled"`
-			Permissions []openCodePolicyRule `json:"permissions"`
-		} `json:"agents"`
-		Experimental map[string]any `json:"experimental"`
+		Policies     []openCodePolicyRule           `json:"policies"`
+		Plugins      []json.RawMessage              `json:"plugins"`
+		Skills       []string                       `json:"skills"`
+		Permissions  []openCodePolicyRule           `json:"permissions"`
+		Agents       map[string]openCodePolicyAgent `json:"agents"`
+		Experimental map[string]any                 `json:"experimental"`
 		MCP          struct {
 			Servers map[string]struct {
 				Disabled *bool `json:"disabled"`
 			} `json:"servers"`
 		} `json:"mcp"`
 	} `json:"info"`
+}
+
+// openCodePolicyAgent is what such a document says of one agent.
+type openCodePolicyAgent struct {
+	Disabled    *bool                `json:"disabled"`
+	Permissions []openCodePolicyRule `json:"permissions"`
 }
 
 // openCodePolicyRule is one `policies` or permission entry, with the document
@@ -306,15 +309,26 @@ type openCodeGiven struct {
 // run refuses, whatever the other allows (2.7.0; 2.3.2 knows no such policy and drops it).
 var openCodeCallPolicies = []string{"tool.use", "experimental.tool.auto"}
 
-// openCodePolicy refuses a run where home ([openCodeAsked]) would deny
-// one of given's plugins, its seat skills (skill.use), its own MCP server
+// openCodePolicy refuses a run home ([openCodeAsked]) would take something of given's from, naming the
+// document and the rule of each ([openCodeTaken]).
+func openCodePolicy(home openCodeHome, given openCodeGiven) error {
+	said := openCodeTaken(home, given)
+	if len(said) == 0 {
+		return nil
+	}
+	return fmt.Errorf("executor: this box's OpenCode takes away what the run works by, and no run there would say "+
+		"what did: %s; remove that policy, permission rule, plugin or server, or allow after the deny what it denies",
+		strings.Join(said, "; "))
+}
+
+// openCodeTaken is what home would take from a run of what its launch gives it, a sentence each: where it
+// would deny one of given's plugins, its seat skills (skill.use), its own MCP server
 // (mcp.use), a call of either's or its model, or, under the run's own rules
 // (top and agent), its agent the `skill` permission for a seat skill, which
 // hides it, or a tool of the bridge, ranked without the run's agent rules,
 // which would otherwise override it (each measured on 2.3.2), or where it
-// switches that agent off or has a server of Crewlet's name: naming the
-// document and the rule.
-func openCodePolicy(home openCodeHome, given openCodeGiven) error {
+// switches that agent off or has a server of Crewlet's name.
+func openCodeTaken(home openCodeHome, given openCodeGiven) []string {
 	docs, resolved, top, agent := home.docs, home.rules(given.top), given.top, given.agent
 	var said []string
 	deny := func(action, target, what string) bool {
@@ -406,10 +420,5 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 			}
 		}
 	}
-	if len(said) == 0 {
-		return nil
-	}
-	return fmt.Errorf("executor: this box's OpenCode takes away what the run works by, and no run there would say "+
-		"what did: %s; remove that policy, permission rule, plugin or server, or allow after the deny what it denies",
-		strings.Join(said, "; "))
+	return said
 }
