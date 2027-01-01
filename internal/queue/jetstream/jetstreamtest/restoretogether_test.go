@@ -119,10 +119,10 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 		t.Errorf("of %d streams that are counted %s is at %d, want it with its one record", len(in), made, i)
 	}
 	eventually(t, 2*time.Minute, "every copy to be whole", func() bool {
-		short, err := brokers[1].Short(t.Context(), in, servers, servers)
+		short, err := shortOn(t, brokers[1], in, servers, servers)
 		return err == nil && len(short) == 0
 	})
-	if short, err := brokers[1].Short(t.Context(), in, servers+1, servers); err != nil || len(short) < streams {
+	if short, err := shortOn(t, brokers[1], in, servers+1, servers); err != nil || len(short) < streams {
 		t.Errorf("of a copy more than there are servers %d streams are short (%v), want every one", len(short), err)
 	}
 	var all sync.WaitGroup
@@ -187,7 +187,7 @@ func TestARestoredClusterMayStopOnceNothingIsShort(t *testing.T) {
 	}
 	t.Cleanup(back.Close)
 	eventually(t, 2*time.Minute, "the third to have what the others have", func() bool {
-		short, err := back.Short(t.Context(), in, servers, servers)
+		short, err := shortOn(t, back, in, servers, servers)
 		return err == nil && len(short) == 0
 	})
 }
@@ -197,6 +197,14 @@ func onto(broker *js.Coordination, servers int) backup.Onto {
 	return backup.Onto{Servers: servers, Gone: func(ctx context.Context, stream string) error {
 		return broker.AwaitGone(ctx, stream, servers, time.Minute)
 	}}
+}
+
+// shortOn is broker's Short for one look, which has the 30 seconds that a restore's command gives it: SHORT ASKS UNTIL ITS CONTEXT ENDS where a server
+// stays silent, as all others do for one that leads a stream while the ways to the leader are cut, and a test's own context ends with the package.
+func shortOn(t *testing.T, broker *js.Coordination, in []shortcopy.Restored, copies, servers int) ([]shortcopy.ShortRestored, error) {
+	look, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	return broker.Short(look, in, copies, servers)
 }
 
 // restoreMembers has each server of c start anew for a restore, on an empty store.
@@ -274,7 +282,7 @@ func TestARestoreDoesNotTakeTheLeadersWord(t *testing.T) {
 		}
 		return false
 	})
-	if short, err := brokers[1].Short(t.Context(), in, servers, servers); err != nil || len(short) != 1 {
+	if short, err := shortOn(t, brokers[1], in, servers, servers); err != nil || len(short) != 1 {
 		t.Errorf("short is %v (%v) while two servers have none of its messages, want the stream", short, err)
 	}
 	for from := range servers {
@@ -283,7 +291,7 @@ func TestARestoreDoesNotTakeTheLeadersWord(t *testing.T) {
 		}
 	}
 	eventually(t, 2*time.Minute, "every copy to be whole", func() bool {
-		short, err := brokers[1].Short(t.Context(), in, servers, servers)
+		short, err := shortOn(t, brokers[1], in, servers, servers)
 		return err == nil && len(short) == 0
 	})
 }
@@ -343,7 +351,7 @@ func TestAStreamThatLosesItsReadersOnTheWayGetsThemBack(t *testing.T) {
 		t.Errorf("the restore says %q, want that it lost the reader at least once: where no server deletes it any more, nothing has to be restored again", said)
 	}
 	eventually(t, 2*time.Minute, "every copy to be whole", func() bool {
-		short, err := brokers[1].Short(t.Context(), in, servers, servers)
+		short, err := shortOn(t, brokers[1], in, servers, servers)
 		return err == nil && len(short) == 0
 	})
 	reader, err := brokers[1].JetStream().Consumer(t.Context(), stream, "mail")
@@ -437,7 +445,7 @@ func TestAServerThatMissedADeletionHasTheSecondRestore(t *testing.T) {
 			t.Fatalf("restore into the cluster: %v", err)
 		}
 		eventually(t, 2*time.Minute, "every copy to be as it was restored", func() bool {
-			short, err := asks.Short(t.Context(), in, servers, servers)
+			short, err := shortOn(t, asks, in, servers, servers)
 			return err == nil && len(short) == 0
 		})
 		return in
@@ -454,7 +462,7 @@ func TestAServerThatMissedADeletionHasTheSecondRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, time.Minute, "the reader that got on to be held against the restore", func() bool {
-		short, err := asks.Short(t.Context(), in, servers, servers)
+		short, err := shortOn(t, asks, in, servers, servers)
 		return err == nil && len(short) == 1
 	})
 
