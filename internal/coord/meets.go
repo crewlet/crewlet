@@ -451,6 +451,11 @@ func holdSeq(record, field string, seq int) error {
 	return nil
 }
 
+// ErrMeetUnreadable marks a meet's record that IS THERE AND CANNOT BE READ by this build, as
+// its bytes or a value in them do not decode: a definite answer, which asking again does not
+// change, where any other error of a read is a store that said nothing.
+var ErrMeetUnreadable = errors.New("coord: the meet's record cannot be read")
+
 // Meets is the fleet's record of the meets between agent seats.
 //
 // RAISES rather than answering empty, everywhere: "no such meet" refuses a
@@ -467,7 +472,8 @@ type Meets interface {
 	// messages. A meet [Meet.Check] refuses is an error, nothing written.
 	CreateMeet(ctx context.Context, m Meet) (bool, error)
 
-	// Meet reads one record, reporting whether it exists.
+	// Meet reads one record, reporting whether it exists, [ErrMeetUnreadable] where it
+	// does and does not decode.
 	Meet(ctx context.Context, id uuid.UUID) (Meet, bool, error)
 
 	// UpdateMeet writes apply's answer to the stored meet under a

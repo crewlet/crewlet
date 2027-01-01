@@ -39,7 +39,8 @@ func (s *Store) Create(ctx context.Context, m Meet) error {
 	return nil
 }
 
-// Get reads one meet, [ErrNoMeet] where there is none.
+// Get reads one meet, [ErrNoMeet] where there is none and [coord.ErrMeetUnreadable] where its
+// record does not decode.
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (Meet, error) {
 	rec, found, err := s.meets.Meet(ctx, id)
 	if err != nil {
@@ -258,11 +259,12 @@ func fromRecord(rec coord.Meet) (Meet, error) {
 		ClosedBy: rec.ClosedBy, CloseReason: CloseReason(rec.CloseReason),
 		OpenedAt: rec.OpenedAt, LastAt: rec.LastAt, ClosedAt: rec.ClosedAt}
 	if err := decodeRaw(rec.WorkItem, &m.WorkItem); err != nil {
-		return Meet{}, fmt.Errorf("meet: meet %s holds a work item this build cannot read: %w", rec.ID, err)
+		return Meet{}, fmt.Errorf("meet: meet %s holds a work item this build cannot read: %w: %w", rec.ID,
+			coord.ErrMeetUnreadable, err)
 	}
 	if err := decodeRaw(rec.WorkingFor, &m.WorkingFor); err != nil {
-		return Meet{}, fmt.Errorf("meet: meet %s holds whom it works for as this build cannot read it: %w",
-			rec.ID, err)
+		return Meet{}, fmt.Errorf("meet: meet %s holds whom it works for as this build cannot read it: %w: %w",
+			rec.ID, coord.ErrMeetUnreadable, err)
 	}
 	if rec.OutcomePosted != nil {
 		posted := refOf(*rec.OutcomePosted)
@@ -289,8 +291,8 @@ func fromRecord(rec coord.Meet) (Meet, error) {
 	}
 	if o := rec.Outcome; o != nil {
 		if o.By < 0 || o.By >= len(m.Participants) {
-			return Meet{}, fmt.Errorf("meet: meet %s holds an outcome of its participant %d, of %d: %w", rec.ID, o.By,
-				len(m.Participants), ErrNotParticipant)
+			return Meet{}, fmt.Errorf("meet: meet %s holds an outcome of its participant %d, of %d: %w: %w", rec.ID, o.By,
+				len(m.Participants), coord.ErrMeetUnreadable, ErrNotParticipant)
 		}
 		m.Outcome = &Outcome{Seq: o.Seq, By: m.Participants[o.By].Key(), At: o.At}
 	}
