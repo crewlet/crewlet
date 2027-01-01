@@ -458,9 +458,11 @@ It restores, a line of progress for each step:
    same way.
 4. **Which data nodes there are**: each stands where it stood as the backup began. On
    the company's own broker the ones that the restore isn't onto are left out, since the
-   [trim](retention.md) would wait for them for good: the restore names them, and [they
-   must not start again](#restoring-a-fleet-onto-one-server) as they are. Beside an
-   external broker they stay, since they may. None is
+   [trim](retention.md) would wait for them for good, and so would an agent that was on
+   one and that [no node is signed in for](fleet.md#what-an-agent-needs-of-its-node): the
+   restore names them, and [they must not start
+   again](#restoring-a-fleet-onto-one-server) as they are. Beside an external broker they
+   stay, since they may. None is
    [away](fleet.md#restarting-or-draining-a-node), whatever it was doing as the backup
    was taken.
 5. **The object store's record**: a backup restored into another bucket than

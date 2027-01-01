@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -10,7 +12,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -62,10 +66,25 @@ func TestARestoredCompanyHasTheNodesThatCanBeThere(t *testing.T) {
 	}
 }
 
-// WHAT A LOST SERVER LEFT IN THE RECORDS ISN'T RESTORED ONTO A SERVER ALONE, whose trim would wait for it for good. NOBODY REMOVES THE SERVER
+// seatWasOn has node give up the agent called handle, so that its lease last names that node.
+func seatWasOn(t *testing.T, e *Engine, handle, node string) {
+	t.Helper()
+	at := coord.ClassSeat.Resource(handle)
+	was, _, err := e.backends.Coord.TryAcquire(t.Context(), at, coord.AcquireOptions{Owner: node + ":1", Preferred: node,
+		TTL: seat.SeatLeaseTTL, Ungated: true})
+	if err != nil || was == nil {
+		t.Fatalf("give %s to %s: %v", handle, node, err)
+	}
+	if _, err = e.backends.Coord.Release(t.Context(), at, was.Owner, was.Epoch); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WHAT A LOST SERVER LEFT IN THE RECORDS ISN'T RESTORED ONTO A SERVER ALONE, whose trim would wait for it for good, as would an agent that was
+// on it and that nobody is signed in for. One without data comes back as it is, and its agents wait for it. NOBODY REMOVES THE SERVER
 // THAT THE BACKUP IS RESTORED ONTO, though somebody had asked for that before.
 //
-// Mutations: restore every row; leave the removal.
+// Mutations: restore every row; leave the removal; leave the agents where they were, or take each from where it was.
 func TestARestoreOntoOneServerWaitsForNoOther(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -79,6 +98,8 @@ func TestARestoreOntoOneServerWaitsForNoOther(t *testing.T) {
 		At: time.Now().UTC(), OpID: "node-remove-1", Step: coord.RemovalMoves, Since: clockHere().Started()}); err != nil || !ok {
 		t.Fatalf("SetNodeRemoval = (%v, %v)", ok, err)
 	}
+	seatWasOn(t, e, "lost", "lost-node")
+	seatWasOn(t, e, "kept", "node-without-data")
 	dir, m := backUp(t, e)
 	if _, had := m.Positions[coord.PositionKey("lost-node")]; !had {
 		t.Fatalf("the premise: the backup has no row of the lost node in %+v", m.Positions)
@@ -99,15 +120,20 @@ func TestARestoreOntoOneServerWaitsForNoOther(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].NodeID != boot.Node.ID || len(unread) > 0 {
 		t.Errorf("the register has %+v, and %q can't be read (%v): want the restored node's row alone", rows, unread, err)
 	}
+	last, err := restored.backends.Coord.PreferredNodes(ctx, coord.ClassSeat)
+	if lost, on := last[coord.ClassSeat.Resource("lost")]; err != nil || on || last[coord.ClassSeat.Resource("kept")] != "node-without-data" {
+		t.Errorf("the agents were on %v (%v), want none on %s, and that of the node without data on it", last, err, cmp.Or(lost, "the lost one"))
+	}
 	if is, found, err := restored.backends.Fleet.NodeRemoval(ctx, boot.Node.ID); err != nil || found {
 		t.Errorf("the restored node is still being removed: %+v (%v)", is, err)
 	}
 }
 
 // BESIDE A BROKER THAT SOMEBODY ELSE RUNS THE OTHERS MAY START AGAIN, so their records are restored, and only what the restored node was called goes.
-// But none is away by what it said as the backup was taken, for which the next restore would wait.
+// But none is away by what it said as the backup was taken, for which the next restore would wait. And an agent waits for the one it was on, as long
+// as that isn't what the restored node was called.
 //
-// Mutations: leave the others out here too; restore who was away.
+// Mutations: leave the others out here too; restore who was away; leave the agents of the old name.
 func TestARestoreOntoAnExternalBrokerKeepsTheOthers(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -117,6 +143,8 @@ func TestARestoreOntoAnExternalBrokerKeepsTheOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	writesAway(ctx, t, e.backends.Fleet, isAway("other-node", coord.AwayDrained))
+	seatWasOn(t, e, "theirs", "other-node")
+	seatWasOn(t, e, "ours", e.Node().ID())
 	dir, _ := backUp(t, e)
 	target := externalTarget(t, *e.boot)
 	e.Stop(context.Background())
@@ -137,6 +165,13 @@ func TestARestoreOntoAnExternalBrokerKeepsTheOthers(t *testing.T) {
 	}
 	if rows, _, err := fleet.ReadablePositions(ctx); err != nil || len(rows) != 1 || rows[0].NodeID != "other-node" {
 		t.Errorf("the register has %+v (%v), want the other node's row, and none of what the restored one was called", rows, err)
+	}
+	of, on := coordinationStoresOf(target).fleet, map[string]bool{}
+	if err := kv.ForgetPlacements(ctx, broker.JetStream(), of.BucketPrefix, of.Clustered, func(node string) bool {
+		on[node] = true // It is only asked who there is.
+		return false
+	}); err != nil || !maps.Equal(on, map[string]bool{"other-node": true}) {
+		t.Errorf("the agents were on %v (%v), want the other node alone", on, err)
 	}
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir, RenameNode: true, DryRun: true}); !errors.Is(err, ErrNotEmpty) {
 		t.Errorf("another restore onto it: %v, want ErrNotEmpty", err)
