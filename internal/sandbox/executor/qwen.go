@@ -136,6 +136,9 @@ func qwenScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		`; printf 'searched %s\nrelease %s\n' "$srch" "$v"; } > ` + q(paths.SessionRecord()))
 	line(`printf '%s %s\n' "$s" "$n" > ` + q(paths.QwenRunStart()))
 	line(`if [ "$k" = yes ]; then m=load; else m=new; fi`)
+	// THE EXTENSIONS THE BOX LACKS, before Qwen Code starts ([qwenExtensionsBring]).
+	b.WriteString(endBefore(paths))
+	b.WriteString(qwenExtensionsBring(paths))
 	// ITS DEBUG LOG KEPT, for its memory recall ([qwenRecallStart]).
 	b.WriteString(qwenRecallStart(paths))
 	// THE FILE ITS REQUESTS ARE RECORDED IN, named for the count ([qwenPointer]).
@@ -304,9 +307,10 @@ func (QwenCode) artifactFiles(p Paths) []string {
 
 // artifactDirs is the directories a Qwen Code run leaves of its own
 // ([artifactDirHolder]), removed whole: its skills, its checkouts'
-// instructions and the home its kept settings were asked about in.
+// instructions, the home its kept settings were asked about in and those its
+// extensions were fetched in.
 func (QwenCode) artifactDirs(p Paths) []string {
-	return []string{p.QwenSkills(), p.QwenInstructions(), p.qwenAskedHome()}
+	return []string{p.QwenSkills(), p.QwenInstructions(), p.qwenAskedHome(), p.qwenExtensionsDir()}
 }
 
 // WriteConfig writes what a run's helper and harness read: the run's system
@@ -625,6 +629,9 @@ type qwenHelperConfig struct {
 	// to be a repository's checkout ([Paths.memoryCheckouts]): a run that starts in
 	// one trusts no directory's hooks (the helper's trustStart).
 	Checkouts string `json:"checkouts"`
+	// Extensions is how the helper has Qwen Code install the extensions the box lacks
+	// ([qwenExtensionsBring]).
+	Extensions qwenFetch `json:"extensions"`
 	// MemoryChainMs and MemoryAnswerMs make the helper's bound on its wait for
 	// memory's own agents past the turn, with Qwen Code's own limit on them
 	// ([qwenMemoryChain], [qwenMemoryAnswer]).
@@ -756,17 +763,19 @@ const qwenNoteRewrite = 2 * qwenMemoryAnswer
 // qwenHelperConfigOf is req's [qwenHelperConfig].
 func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	c := qwenHelperConfig{
-		AuthType:        qwenSignIn(req.Env),
-		Model:           req.Model,
-		QwenHome:        paths.QwenDir(),
-		Record:          paths.SessionRecord(),
-		FreshBrief:      paths.FreshBrief(),
-		Servers:         slices.Sorted(maps.Keys(req.MCPServers)),
-		MCPWaitMs:       qwenMCPWait.Milliseconds(),
-		Namespace:       sandbox.SkillNamespace,
-		Kept:            paths.QwenRunStart(),
-		Defaults:        paths.QwenSystemDefaults(),
-		Checkouts:       paths.memoryCheckouts(),
+		AuthType:   qwenSignIn(req.Env),
+		Model:      req.Model,
+		QwenHome:   paths.QwenDir(),
+		Record:     paths.SessionRecord(),
+		FreshBrief: paths.FreshBrief(),
+		Servers:    slices.Sorted(maps.Keys(req.MCPServers)),
+		MCPWaitMs:  qwenMCPWait.Milliseconds(),
+		Namespace:  sandbox.SkillNamespace,
+		Kept:       paths.QwenRunStart(),
+		Defaults:   paths.QwenSystemDefaults(),
+		Checkouts:  paths.memoryCheckouts(),
+		Extensions: qwenFetch{Dir: paths.qwenExtensionsDir(), AtOnce: qwenExtensionsAtOnce,
+			BoundMs: qwenExtensionsFetch.Milliseconds()},
 		MemoryChainMs:   qwenMemoryChain.Milliseconds(),
 		MemoryAnswerMs:  qwenMemoryAnswer.Milliseconds(),
 		MemoryExtractMs: qwenMemoryExtract.Milliseconds(),

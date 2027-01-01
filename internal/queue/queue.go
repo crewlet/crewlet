@@ -18,8 +18,8 @@
 //
 //   - A durable subscription IS a seat's mailbox. It exists without a
 //     consumer, retains what is published while nothing is attached, and
-//     replays in order when someone attaches. Publishing to a topic with no
-//     subscription drops the event silently — hence EnsureSubscription.
+//     replays in order when someone attaches. A letter published before it
+//     exists waits for it, so no publisher asks whether it does.
 //   - Handlers have five outcomes, not two. Ack, Nak (a failure), Defer
 //     (hand it back and stop consuming: a condition of the node), Pass
 //     (hand it back for a peer and go on consuming: this node will not
@@ -743,6 +743,10 @@ type BatchKeyFunc func(ev *events.Event) string
 // logged and never prevent the publish.
 type PublishListener func(ctx context.Context, topic string, ev *events.Event)
 
+// MailEnd is a place in the mail of the topic it was asked for
+// ([EventQueue.MailEnd]), and means nothing on another.
+type MailEnd uint64
+
 // Subscription names one durable subscription by the (topic, group) pair it
 // was created with, exactly as the caller spelled both.
 //
@@ -1108,17 +1112,24 @@ type EventQueue interface {
 	EnsureSubscription(ctx context.Context, topic, group string) (bool, error)
 
 	// DeleteSubscription destroys the subscription and its retained mail, its
-	// priority lane's included: every letter on a mailbox's topic, where no
-	// subscription is found too, so a retry finishes one that stopped half way.
-	// A letter published after it waits for a new group. Where ANOTHER group
-	// reads the mailbox it is refused ([AnothersMailbox]). Must not require a
-	// local consumer: decommissioning a role cannot depend on which node ran it.
+	// priority lane's included: every letter on a mailbox's topic before end
+	// ([EventQueue.MailEnd]), or all there are where end is zero. Where it finds
+	// no subscription too, so a retry finishes one that stopped half way. A later
+	// letter waits for a new group. Where ANOTHER group reads the mailbox it is
+	// refused ([AnothersMailbox]). It needs no local consumer: decommissioning a
+	// role cannot depend on which node ran it.
 	//
-	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not
-	// hear — ErrUnavailable — has still done that: what it leaves is a
-	// mailbox no node holds, which the retry finishes, never this node
-	// still consuming one its caller asked to destroy.
-	DeleteSubscription(ctx context.Context, topic, group string) (bool, error)
+	// It DETACHES THIS CLIENT FIRST, and a delete the broker does not hear
+	// (ErrUnavailable) has still done that: what it leaves is a mailbox no node
+	// holds, which the retry finishes, never this node still consuming it.
+	DeleteSubscription(ctx context.Context, topic, group string, end MailEnd) (bool, error)
+
+	// MailEnd reports where the mail on a mailbox's topic and its priority lane
+	// ends now, never zero: every letter stored so far is before it, every later
+	// one at or after it. For a caller that decides whether a mailbox goes: asked
+	// BEFORE what the decision rests on is read, it keeps
+	// [EventQueue.DeleteSubscription] from a letter the decision knew nothing of.
+	MailEnd(ctx context.Context, topic string) (MailEnd, error)
 
 	// ListSubscriptions reports every durable subscription whose topic matches
 	// topicPattern (SubscribeStream's grammar), as the pair it was created with,
@@ -1360,14 +1371,17 @@ type EventQueue interface {
 	// so lifting one subsystem's releases no other's and gates no other group. IT
 	// SPENDS NOTHING of what a drain had in hand, which waits with the consumer
 	// for its next drain, the turn that took the hold deferring or not; mail that
-	// comes in after it may go back for a peer, never to a dead letter. The engine
-	// holds a seat's inbox under four, each lifted only by the subsystem that took
-	// it: a company with no turn engine, a person's pause, a spent budget window,
-	// and a detached executor holding the seat (or an answer's resume it owes).
+	// comes in after it may go back for a peer, never to a dead letter. Who
+	// holds a seat's inbox lifts it again, and nobody else. The engine has four
+	// reasons: no turn engine, a person's pause, a spent budget window, and a
+	// detached executor holding the seat (or an answer's resume it owes). The node
+	// has two: the seat's start, and a turn that did not come from the inbox.
 	PauseTopic(ctx context.Context, topic, group string, at Attachment, reason string) error
 
 	// ResumeTopic releases one reason's hold on the attachment at names,
-	// flushing when none remain. Under an attachment that has ended it
+	// flushing when none remain: what waited is read at once, not at the
+	// consumer's next poll, and a backend may run its handler on the caller.
+	// Under an attachment that has ended it
 	// lifts nothing and answers nil: the Detach that ended it dropped every
 	// hold it carried, so the hold named is not in force, and a hold the
 	// next attachment took under the same reason is not this caller's.

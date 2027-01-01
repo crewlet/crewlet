@@ -319,7 +319,7 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 		for _, member := range mine.members {
 			said, p := r.said[member], pair{stream, member}
 			d, doubt := c.found[p], r.inDoubt(versus{p, r.self}, said.copies[stream])
-			switch v := beside(said.copies[stream], mine, r.before[stream]); {
+			switch v := beside(said.copies[stream], mine, said.asked[stream]); {
 			case member == r.self:
 			case said.at.Before(asked):
 				delete(c.whole, p)

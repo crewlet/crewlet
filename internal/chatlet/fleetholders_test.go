@@ -146,7 +146,7 @@ func (n *fleetNode) goesOnAnyhow() (said string, plan statelog.ReanchorPlan, don
 			n.w.flagsAreNamed(n, n.w.facts, err)
 			n.w.choiceLeadsOn(n, err)
 		}
-		if flags == [2]bool{true, false} && strings.Contains(err.Error(), voidSaid) && !strings.Contains(first, voidSaid) {
+		if flags == [2]bool{true, false} && strings.Contains(err.Error(), voidOver) && !strings.Contains(first, voidOver) {
 			n.w.fails("%s is asked for one flag, and told what goes by the other only once it's given: %s\n%v", n.id, first, err)
 		}
 		said += err.Error() + "\n"

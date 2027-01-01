@@ -14,7 +14,10 @@ import (
 )
 
 // voidSaid is how the verb says what a generation that goes void was opened over.
-const voidSaid = "were opened over more than the log still holds. This node's rows lack "
+const voidSaid = voidOver + ". This node's rows lack "
+
+// voidOver is its first sentence, which one of a node that runs can come after.
+const voidOver = "were opened over more than the log still holds"
 
 // WHAT A GENERATION WAS OPENED OVER GOES WITH IT, and only the rows of whoever took it still have it once the log lost it. So who goes
 // past that generation is asked about it by record where a node that isn't evicted may still hold it, stopped or with a row that can't
@@ -713,13 +716,14 @@ func TestNothingGoesVoidBesideAnOpenerWhoseLeaseStillStands(t *testing.T) {
 
 // WHO ONLY WROTE THERE STOOD THERE TOO: d took the rows of b, which opened generation 1, and wrote in it, and the register has d from before
 // or not at all. With b evicted d alone may still hold what that was opened over. It opened nothing, so nobody is refused for it where it
-// runs: it's asked about there too.
+// runs: it's asked about there too, AND NOT SAID TO HOLD IT FOR SURE, since its database can be a new one.
 //
-// Mutations: go by who opened a generation alone; leave out one that runs.
+// Mutations: go by who opened a generation alone; leave out one that runs; say for sure that it holds more.
 func TestWhoWroteInAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ older, runs bool }{
+	for name, tc := range map[string]struct{ older, runs, empty bool }{
 		"no row": {}, "an older row": {older: true}, "an older row, and it runs": {older: true, runs: true},
+		"no row, and it runs with a new database": {runs: true, empty: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -747,6 +751,9 @@ func TestWhoWroteInAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 			d.sync()
 			w.onlyRuns("a")
 			a.build()
+			if tc.empty {
+				d.replaced(nil)
+			}
 			if delete(w.register, "d"); tc.older {
 				w.register["d"] = before
 			}
@@ -754,11 +761,21 @@ func TestWhoWroteInAGenerationMayHoldWhatItWasOpenedOver(t *testing.T) {
 			if tc.runs {
 				w.onlyRuns("a", "d")
 			}
+			if tc.empty { // its heartbeats add nothing
+				d.build()
+				d.sync()
+				if d.publish(); len(d.rooms()) > 0 {
+					w.fails("d holds %q, want it to come up with nothing", d.rooms())
+				}
+			}
 			said, plan, done := a.goesOnAnyhow()
 			_, holders, _ := strings.Cut(said, lost.String()+", which ")
 			holders, _, _ = strings.Cut(holders, " may still hold")
 			if !done || !holdsRecord(plan.Lost, lost) || !plan.Lost[0].Asked || !strings.Contains(holders, `"d"`) {
 				w.fails("a goes on %v without %+v, want it asked about %s, which d may still hold: %s", done, plan.Lost, lost, said)
+			}
+			if tc.runs {
+				a.says(said, `"d" runs, and by the log it may hold more than its row`, "If the answer is still this one, its row won't say more")
 			}
 		})
 	}

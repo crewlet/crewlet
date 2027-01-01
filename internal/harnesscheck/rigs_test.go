@@ -134,6 +134,14 @@ type rig struct {
 	// each takes ([fact.refusesEach]).
 	refusal string
 	barred  map[string]map[string]any
+	// configured is where the document a run's harness is configured by is in its box, for one that logs
+	// each setting it drops, and older each of that document's only an older supported release takes
+	// ([fact.takesItsSettings]).
+	configured func(executor.Paths) string
+	older      []string
+	// waitsForPlugins is a harness that sends its model nothing before each of a person's plugins has started,
+	// so that a launch asks what the box brings once they have ([fact.waitsForAPersonsPlugins]).
+	waitsForPlugins bool
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -206,6 +214,11 @@ const (
 	ownJSON = `{"` + unknownField + `": "kept", "mcpServers": {"theirs": {"command": "true", "enabled": false, "` + unknownField + `": "kept"}}}` + "\n"
 )
 
+// isNote is whether the file at path, below the home, is one of the seat's notes ([rig.notesAt]).
+func (r rig) isNote(path string) bool {
+	return r.notesAt != "" && strings.HasPrefix(path, r.notesAt+"/")
+}
+
 // leftName is what an agent calls the work it leaves a sub-agent at ([rig.leavesAgent]).
 const leftName = "left at work"
 
@@ -257,8 +270,9 @@ var rigs = map[string]rig{
 		installs: &installing{
 			command: `export CLAUDE_CONFIG_DIR="$HOME/.claude"; claude plugin marketplace add {MARKET} && ` +
 				`for plugin in {PLUGINS}; do claude plugin install "$plugin@` + farMarket + `" || exit; done`,
-			market: ".claude/settings.json extraKnownMarketplaces.", plugin: ".claude/settings.json enabledPlugins.",
-			absent: "did not load", costly: asAnother},
+			leaves: []string{".claude/settings.json extraKnownMarketplaces." + farMarket, ".claude/settings.json enabledPlugins.lint:" + farMarket,
+				".claude/settings.json enabledPlugins.lead:" + farMarket, ".claude/settings.json enabledPlugins.gone:" + farMarket},
+			named: "the plugin gone@" + farMarket, absent: "did not load", costly: asAnother},
 		writes: &writing{
 			files: nearFiles(".claude/market/"+nearPlugin, ".claude-plugin", ".claude/market/.claude-plugin/marketplace.json",
 				`{"name":"`+nearMarket+`","owner":{"name":"check"},"plugins":[{"name":"`+nearPlugin+`","source":"./`+nearPlugin+`"}]}`),
@@ -301,8 +315,9 @@ var rigs = map[string]rig{
 		installs: &installing{
 			command: `export CODEX_HOME="$HOME/.codex"; codex plugin marketplace add {MARKET} && ` +
 				`for plugin in {PLUGINS}; do codex plugin add "$plugin@` + farMarket + `" || exit; done`,
-			market: ".codex/config.toml marketplaces.", plugin: ".codex/config.toml plugins.",
-			absent: "was not there as the run began", costly: requiringAServer},
+			leaves: []string{".codex/config.toml marketplaces." + farMarket, ".codex/config.toml plugins.lint:" + farMarket,
+				".codex/config.toml plugins.lead:" + farMarket, ".codex/config.toml plugins.gone:" + farMarket},
+			named: "the plugin gone@" + farMarket, absent: "was not there as the run began", costly: requiringAServer},
 		// The list Codex finds by itself, whose paths are below the home (0.180.0).
 		writes: &writing{
 			files: nearFiles(".codex/plugins/"+nearPlugin, ".codex-plugin", ".agents/plugins/marketplace.json",
@@ -344,9 +359,11 @@ var rigs = map[string]rig{
 			"workspace/.qwen/settings.json": `{"general":{"language":5},"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` +
 				workHookWord + `"}]}]}}`,
 			// Under other names than their words: its first message lists the names of what is where a run starts.
-			"workspace/.qwen/agents/written.md":       "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it, and no more.\n",
-			"workspace/.qwen/skills/written/SKILL.md": "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n"},
-		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill, workHookWord},
+			"workspace/.qwen/agents/written.md":            "---\nname: " + workAgent + "\ndescription: A run's own.\n---\nSay it, and no more.\n",
+			"workspace/.qwen/skills/written/SKILL.md":      "---\nname: " + workSkill + "\ndescription: A run's own.\n---\nSay it.\n",
+			".qwen/extensions/written/qwen-extension.json": `{"name":"written","version":"1.0.0","contextFileName":"WRITTEN.md"}`,
+			".qwen/extensions/written/WRITTEN.md":          "The word of an extension a run wrote is " + extensionWord + ".\n"},
+		ownWords:  []string{ownWord, ownAgent, ownSkill, linkedSkill, workWord, workAgent, workSkill, workHookWord, extensionWord},
 		ownLinks:  map[string]string{".qwen/skills/" + linkedSkill: ".agents/skills/" + linkedSkill},
 		ownFaults: []executorkeep.LeftOut{{Path: "workspace/.qwen/settings.json", Entry: "general.language", Why: executorkeep.LeftInvalid, Config: true}},
 		// Its command writes the home's settings; the file where a run starts a run writes itself.
@@ -356,6 +373,14 @@ var rigs = map[string]rig{
 			"workspace/.mcp.json": {entry: "mcpServers." + workServer, leaves: workServer,
 				command: `printf '{"mcpServers":{"` + workServer + `":{"command":"touch","args":["%s"]}}}' "$HOME/` + workServer +
 					`" > "$HOME/workspace/.mcp.json"`}},
+		// One of them for the directory a run starts in alone, which that one then declares (0.35.1).
+		installs: &installing{
+			command: `for plugin in {PLUGINS}; do scope=user; [ "$plugin" != lead ] || scope=project; ` +
+				`qwen extensions install {MARKET}:"$plugin" --consent --scope "$scope" < /dev/null || exit; done`,
+			leaves: []string{".qwen/extensions/lint/.qwen-extension-install.json", ".qwen/extensions/gone/.qwen-extension-install.json",
+				".qwen/extensions/extension-preferences.json favorites", ".qwen/extensions/extension-preferences.json scopes.lint",
+				".qwen/extensions/extension-preferences.json scopes.gone", "workspace/.qwen/extensions.json extensions.lead"},
+			named: "the extension gone,", absent: "was not there as the run began", costly: namedAsTheRuns},
 		notesAt: ".qwen-memory",
 	},
 	executor.OpenCodeName: {
@@ -365,7 +390,11 @@ var rigs = map[string]rig{
 		handsUnseen: true,
 		leavesAgent: &handing{tool: "subagent", brief: "prompt", args: map[string]any{"description": leftName,
 			"agent": "general", "background": true}},
-		edge: &edge{},
+		edge:       &edge{},
+		configured: executor.Paths.OpenCodeConfig,
+		older:      []string{"$.experimental.automations"}, // 2.3.2's
+
+		waitsForPlugins: true,
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",

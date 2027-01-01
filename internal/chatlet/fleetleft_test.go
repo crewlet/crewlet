@@ -452,7 +452,7 @@ func TestANodeIsntTakenBackByARowFromBeforeItsGeneration(t *testing.T) {
 				if !is || !refused.Left() {
 					w.fails("a's readmission of b, force %v, answers %v, want it refused for good", force, err)
 				}
-				a.says(refused.Tell(), "by the record it opened generation 1 with", "the log went on without that one", `"a" counts and stands past it`)
+				a.says(refused.Tell(), "by the record it opened generation 1 with", "the log went on without that one", `"a" counts and went past it`)
 			}
 			d := w.join("d")
 			d.sync()

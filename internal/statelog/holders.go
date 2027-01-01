@@ -586,7 +586,8 @@ func (r LostRecord) heldBy(node string) bool {
 }
 
 // laterThanSaid names the nodes that count and run and may hold some of lost, of which the log shows more than their rows in the register
-// say ([RegisterRow.Seen]), "" for none. THEIR NEXT HEARTBEAT SETTLES IT, and no flag goes past one that it shows ahead.
+// say ([RegisterRow.Seen]), "" for none. THEIR NEXT HEARTBEAT SAYS WHAT THEY HAVE, and no flag goes past one that it shows ahead. One whose
+// database is new keeps a row from before that, so the same answer once more is the last.
 func laterThanSaid(lost []LostRecord) string {
 	var runs []string
 	for _, r := range lost {
@@ -603,12 +604,12 @@ func laterThanSaid(lost []LostRecord) string {
 	for i, node := range runs {
 		said[i] = words.And([]string{node}) + " runs"
 	}
-	more, newer := "it holds more than its row in the positions register says", "row"
+	more, then := "it may hold more than its row in the positions register says", "its row is newer then. If the answer is still this one, its row"
 	if len(runs) > 1 {
-		more, newer = "they hold more than their rows in the positions register say", "rows"
+		more, then = "they may hold more than their rows in the positions register say", "their rows are newer then. If the answer is still this one, their rows"
 	}
-	return fmt.Sprintf("%s, and by the log %s. Re-run in a minute, before you give a flag: the answer then goes by the newer %s",
-		strings.Join(said, ", "), more, newer)
+	return fmt.Sprintf("%s, and by the log %s. Re-run in a minute, before you give a flag: %s won't say more",
+		strings.Join(said, ", "), more, then)
 }
 
 // holding is the rows that hold, or may hold, some of what f lacks, and that count: whoever goes on from f gives that up. NOT ONE

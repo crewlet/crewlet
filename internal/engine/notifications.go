@@ -375,24 +375,6 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 		"conflicts", len(rec.Conflicts))
 }
 
-// ensureInboundMailbox makes the inbound edge's mailbox, the router's fleet
-// group on [topics.NotificationsInbound], before anything on this node
-// publishes onto it.
-//
-// NOT FOR THE DELIVERIES' SAKE, which wait for their group, but for the node's:
-// one that cannot have the mailbox routes nothing while looking healthy, so an
-// error is the caller's to refuse on. The router's own attachment
-// ([notify.Service.Start]) starts last on the edge, after the change feeds, so
-// each path that starts a publisher asks here first: boot,
-// [Engine.startNativeFor] and [Engine.startNotifications].
-func (e *Engine) ensureInboundMailbox(ctx context.Context) error {
-	if _, err := e.backends.Queue.EnsureSubscription(ctx,
-		topics.NotificationsInbound, notify.InboundGroup); err != nil {
-		return fmt.Errorf("ensure the inbound edge's mailbox: %w", err)
-	}
-	return nil
-}
-
 // startNotifications brings up the inbound edge for the applied company. It
 // runs after the node: the service subscribes to a fleet-wide group and a
 // transport publishes onto this node's queue. The party registry was built
@@ -405,12 +387,6 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 	if c == nil {
 		return nil
 	}
-	// THE MAILBOX FIRST, as on every path that can start a publisher
-	// ([Engine.ensureInboundMailbox]).
-	if err := e.ensureInboundMailbox(ctx); err != nil {
-		return fmt.Errorf("engine: %w", err)
-	}
-
 	e.wireModuleCode(ctx, c)
 	e.wireModuleWiki(ctx, c)
 	parsers, prompts := e.moduleParsers(ctx, c)
@@ -458,9 +434,7 @@ func (e *Engine) inboundService(c *Company, parsers []notify.Parser,
 		letters = e.deadLetterLedger
 	}
 	return notify.New(notify.Options{
-		// The node's wake queue, so a delivery to a seat whose mailbox is not
-		// complete is NAKed and redelivered, not discarded ([Engine.wakes]).
-		Queue:     e.wakes(),
+		Queue:     e.backends.Queue,
 		Registry:  e.Registry,
 		Prompts:   notify.NewPrompts(prompts...),
 		Parsers:   parsers,

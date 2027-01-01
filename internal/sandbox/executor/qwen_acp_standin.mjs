@@ -109,8 +109,9 @@
 //                     that stops it, hook-stopped.updates.jsonl), recorded
 //                     it and ended its turn, blockSaysMs after the hook's end
 //                     before saying why, a sub-agent's request starting as
-//                     the hook runs and ending meanwhile, blockName the
-//                     hook's name in place of the one recorded;
+//                     the hook runs and ending meanwhile, blockName and
+//                     blockSource the hook's name and source in place of
+//                     those recorded;
 //                     usageSlowMs, how long context_usage takes to answer;
 //                     noDrain, a brief's turn that asks for no notes;
 //                     noRequest, a prompt's text answered with no request,
@@ -311,8 +312,12 @@ async function blocked(id, text, fold) {
 
 // blockSay tells of a hook's block as blocked does, its turn left to end.
 async function blockSay(fold) {
-  const named = (u) => !background?.blockName || !u._meta?.hookLifecycle ? u :
-    { ...u, _meta: { hookLifecycle: { ...u._meta.hookLifecycle, name: background.blockName } } }
+  const named = (u) => {
+    const life = u._meta?.hookLifecycle
+    if (!life) return u
+    const { blockName: name = life.name, blockSource: source = life.source } = background ?? {}
+    return { ...u, _meta: { hookLifecycle: { ...life, name, source } } }
+  }
   const [started, ...rest] = (background?.blockHow === "stop" ? hookStop : hookBlock).map(named)
   update(started)
   if (background?.blockSaysMs) update(subagentRequest[0])

@@ -91,7 +91,8 @@ func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
 
 // keptEarlier has the stopped node have read domain's log up to the same record, but by than it did, in what it keeps
 // itself: its own database, whose word it returns, and its snapshots' manifests. The log lacks that record, so nothing
-// there says when it was written.
+// there says when it was written. A MANIFEST MOVES ALSO WHERE IT NAMES AN EARLIER RECORD: left as it was, it would be the
+// later of the two, and the node would ask by that.
 func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Duration) statelog.KnownRead {
 	t.Helper()
 	ctx, stream := t.Context(), domain.Stream().Name
@@ -104,14 +105,13 @@ func (n *lostRead) keptEarlier(t *testing.T, domain statelog.Domain, by time.Dur
 	if err != nil || own.Stood.Seq == 0 {
 		t.Fatalf("the node's own database says %+v of %s (%v)", own, stream, err)
 	}
-	read := own.Stood.StoredAt
-	own.Stood.StoredAt = read.Add(-by)
+	own.Stood.StoredAt = own.Stood.StoredAt.Add(-by)
 	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
 		t.Fatal(err)
 	}
 	n.manifestsSay(t, domain, func(at *statelog.DomainPosition) {
-		if statelog.SameRecord(at.Holds.StoredAt, read) {
-			at.Holds.StoredAt = own.Stood.StoredAt
+		if !at.Holds.StoredAt.IsZero() {
+			at.Holds.StoredAt = at.Holds.StoredAt.Add(-by)
 		}
 	})
 	return own
@@ -1150,6 +1150,9 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 			}
 		}
 	}
+	// WITH NO BEAT MEANWHILE: one that read the row "in a later one" would believe it and stop the tracker there, as it
+	// should, and what was read in the generation before would be named to nobody.
+	letGo := holdHeartbeat(t, s)
 	for name, c := range map[string]struct {
 		created    time.Time
 		generation uint32
@@ -1181,6 +1184,11 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 			t.Errorf("what it had read %s, by a row gone bad since: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
 		}
 	}
+	// Its row says nothing of any log to the beats from here on.
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-gone"}); err != nil {
+		t.Fatal(err)
+	}
+	letGo()
 	// THE OTHER NODE RUNS ON ITS ROWS FROM BEFORE, which hold what no log does.
 	b, _ := bootPresent(t, &n.node, n.cfg)
 	bs := b.core.Load().log

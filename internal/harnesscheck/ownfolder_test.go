@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -61,8 +60,8 @@ func (f *fact) bringsWhatItWrote(t *testing.T) {
 		}
 	}
 	for _, change := range take.Changes {
-		if c.rig.notesAt != "" && strings.HasPrefix(change.Path, c.rig.notesAt+"/") {
-			continue // The seat's notes, of which a run starts the index: none of its folder's.
+		if c.rig.isNote(change.Path) {
+			continue // A run starts the index of them: none of its folder's.
 		}
 		_, wrote := kept[change.Path]
 		adds, added := c.rig.ownAdds[change.Path]

@@ -106,8 +106,9 @@ func (p Paths) OpenCodeCheckouts() string { return p.WorkDir() + "/opencode-chec
 // checkouts plugin the opencode-nested adapter.
 func (p Paths) OpenCodeNoteHelper() string { return p.OpenCodeCheckouts() + "/notehelper" }
 
-// OpenCodePoint is where a read of the box's compaction point answers
-// ([OpenCode.readBoxPoint]), removed as the read ends and by every clear.
+// OpenCodePoint is where a private server's answers to the engine stand while they are
+// read: the compaction point's ([OpenCode.readBoxPoint]) and a launch's
+// ([openCodeAsked]), one after the other. Removed as the read ends and by every clear.
 func (p Paths) OpenCodePoint() string { return p.WorkDir() + "/opencode-point" }
 
 // OpenCodeCheckoutState is the run's checkout state ([OpenCode.checkoutHome]):

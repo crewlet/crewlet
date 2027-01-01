@@ -3,6 +3,7 @@ package queuetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -78,7 +79,7 @@ func (s *suite) runMailbox(t *testing.T) {
 		topic := inbox()
 		publish(ctx, t, q, topic, newEvent("a"))
 		publish(ctx, t, q, topic, person())
-		if deleted, err := q.DeleteSubscription(ctx, topic, "g"); err != nil || deleted {
+		if deleted, err := q.DeleteSubscription(ctx, topic, "g", 0); err != nil || deleted {
 			t.Fatalf("DeleteSubscription = (%v, %v), want (false, nil): there was no subscription", deleted, err)
 		}
 		requireMail(ctx, t, q, topic)
@@ -86,6 +87,63 @@ func (s *suite) runMailbox(t *testing.T) {
 		seen := newJournal()
 		subscribe(ctx, t, q, topic, "g", recordingHandler(seen))
 		seen.awaitLabels(t, "the letter published after the delete, alone", "later")
+	})
+
+	t.Run("a_delete_takes_no_letter_past_the_end_it_is_given", func(t *testing.T) {
+		t.Parallel()
+		// A mailbox is given up on what was known when its end was asked for, and a
+		// letter that came since may be for whoever the topic is now. With a group
+		// that reads it or none, in both of its boxes.
+		//
+		// Mutations: take the end as the delete finds it, and the later letters are
+		// gone; take none at all, or the topic's alone, and an earlier one is read.
+		for _, read := range []bool{true, false} {
+			t.Run(fmt.Sprintf("read=%t", read), func(t *testing.T) {
+				t.Parallel()
+				q := s.start(ctx, t)
+				topic := inbox()
+				if read {
+					if _, err := q.EnsureSubscription(ctx, topic, "g"); err != nil {
+						t.Fatalf("EnsureSubscription: %v", err)
+					}
+				}
+				publish(ctx, t, q, topic, newEvent("a"))
+				publish(ctx, t, q, topic, person())
+				end, err := q.MailEnd(ctx, topic)
+				if err != nil || end == 0 {
+					t.Fatalf("MailEnd = (%d, %v), want a place", end, err)
+				}
+				publish(ctx, t, q, topic, newEvent("later"))
+				later := newEvent("later person")
+				queue.Prioritize(later)
+				publish(ctx, t, q, topic, later)
+
+				if deleted, err := q.DeleteSubscription(ctx, topic, "g", end); err != nil || deleted != read {
+					t.Fatalf("DeleteSubscription = (%v, %v), want (%t, nil)", deleted, err, read)
+				}
+				requireMail(ctx, t, q, topic, topic)
+				seen := newJournal()
+				subscribe(ctx, t, q, topic, "g", recordingHandler(seen))
+				seen.awaitLabelsInAnyOrder(t, "the letters past the end, alone", "later", "later person")
+			})
+		}
+	})
+
+	t.Run("a_mailbox_that_never_had_a_letter_has_an_end", func(t *testing.T) {
+		t.Parallel()
+		// Mutation: answer the last letter's place, none for a stream that never had
+		// one, and the delete takes what came since.
+		q := s.start(ctx, t)
+		topic := "never." + uuid.NewString()
+		end, err := q.MailEnd(ctx, topic)
+		if err != nil || end == 0 {
+			t.Fatalf("MailEnd = (%d, %v), want a place", end, err)
+		}
+		publish(ctx, t, q, topic, newEvent("first"))
+		if _, err := q.DeleteSubscription(ctx, topic, "g", end); err != nil {
+			t.Fatalf("DeleteSubscription: %v", err)
+		}
+		requireMail(ctx, t, q, topic, topic)
 	})
 
 	t.Run("a_delete_by_a_group_that_does_not_read_it_takes_nothing", func(t *testing.T) {
@@ -102,7 +160,7 @@ func (s *suite) runMailbox(t *testing.T) {
 		publish(ctx, t, q, topic, newEvent("a"))
 		publish(ctx, t, q, topic, person())
 		why := queue.AnothersMailbox(topic, "other", "g").Error()
-		if deleted, err := q.DeleteSubscription(ctx, topic, "other"); deleted || err == nil ||
+		if deleted, err := q.DeleteSubscription(ctx, topic, "other", 0); deleted || err == nil ||
 			!strings.Contains(err.Error(), why) {
 			t.Errorf("DeleteSubscription by another group = (%v, %v), want (false, %q)", deleted, err, why)
 		}

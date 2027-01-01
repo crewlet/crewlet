@@ -23,7 +23,7 @@ import {
 } from "~/test/settingsScreen.tsx";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { Schedules } from "./Schedules.tsx";
-import { emptyCapWords } from "./ScheduleControls.tsx";
+import { emptyCapWords, ranNow } from "./ScheduleControls.tsx";
 
 afterEach(() => {
   cleanup();
@@ -229,4 +229,23 @@ test("the form says what an empty time limit means from the engine's own default
   expect(emptyCapWords(1800)).toBe("Empty is the engine’s 30 minutes.");
   // NOT READ YET: no figure is guessed.
   expect(emptyCapWords(undefined)).toBe("Empty is the engine’s default.");
+});
+
+// A SEAT THE COMPANY DOES NOT HOLD HAS NO RUN TO LOOK AT. The engine answers
+// `not_ready` for it and claims nothing, where `unknown` is a send that nobody
+// confirmed. Mutation: say both in one sentence, and a person looks for a run
+// that was never started.
+test("a run by hand says apart who is no agent of the company and whose send is unconfirmed", () => {
+  const ran = (...runs: [string, string][]) =>
+    ranNow({ runs: runs.map(([handle, status]) => ({ handle, status })) });
+  expect(ran(["pm", "fired"], ["qa", "not_ready"], ["ops", "unknown"])).toBe(
+    "Sent to @pm. @qa is not an agent in the company, so nothing was sent. " +
+      "Not confirmed for @ops: its runs say whether it arrived.",
+  );
+  expect(ran(["qa", "not_ready"], ["ops", "not_ready"])).toBe(
+    "@qa and @ops are not agents in the company, so nothing was sent.",
+  );
+  expect(ran(["pm", "paused"], ["ops", "paused"])).toBe(
+    "@pm and @ops are paused and were not woken.",
+  );
 });
