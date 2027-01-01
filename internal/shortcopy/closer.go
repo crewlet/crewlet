@@ -18,7 +18,7 @@ const (
 	// ONE ASKING SHOWS NO LOSS WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
 	// after. Measured with three members, by looks of ten seconds: 2 of 292 at whole copies were below a quarter, and 1 of
 	// 421 at copies that lacked 4 letters above it. A second is too short: at 474 letters whole ones showed none for up to 3.
-	// SO THE SHARE ONLY EVER CALLS A COPY SHORT. Whole it is by one asking, where the two copies met ([streamCopy.meets]).
+	// SO THE SHARE ONLY EVER CALLS A COPY SHORT, and this member's own. Whole it is by one asking, where the two copies met ([streamCopy.meets]).
 	closeFor   = 10 * time.Second
 	closeEvery = 250 * time.Millisecond
 	levelIn    = 4
@@ -26,6 +26,11 @@ const (
 	// closeGap is after how long without an answer such a look is given up, and the question put again: twelve times
 	// what a member waits between two of them, and thirty times the longest round trip measured with, 100 ms.
 	closeGap = 3 * time.Second
+
+	// dropsWithin is how far apart two askings behind one entry of the log have to show a loss for it to be one ([record.loses]), since a
+	// member may be at the next drop meanwhile. Half a look, so that one is enough where no mail comes, and more than the longest synced
+	// write seen on a machine with thirty times as much to do as it has cores, 3.4 s.
+	dropsWithin = closeFor / 2
 )
 
 // closeLook is such a look: how many askings there were, and showed nothing missing, the copy short, and it with more.
@@ -34,6 +39,134 @@ type closeLook struct {
 	asked, level  int
 	short, more   int
 	missing       uint64
+}
+
+// span is how many messages a copy lacks, at least and at most, of what another held ([streamCopy.lacks]), at the entry of the log
+// past which nothing was in it, and ends the term of the log's last one. tells is whether anything can be said, and more whether it
+// holds more than that other did instead.
+type span struct {
+	least, most, at, ends uint64
+	tells, more           bool
+}
+
+// lacks is how much c lacks of what another member's copy held just before c was counted and just after, BY THE LOG: a drop is an
+// entry of it, as a write is. All that the first count had is settled in c too, so what was written since and isn't in c was dropped
+// by then or is lost. At most all of it is, and at least what is more than that other copy dropped between its two counts, which has
+// c's whole log behind it at the second. TWO COUNTS ALONE SAY NEITHER: the member that is further on has dropped more.
+func (c streamCopy) lacks(before, after streamCopy) span {
+	held := before.msgs + c.last - before.last
+	if c.group != before.group || before.most == 0 || c.least < before.most || c.last < before.last ||
+		c.readers == "" || c.readers != before.readers || c.ends == 0 || c.ends != before.ends || c.msgs == held && c.first != before.first {
+		return span{}
+	}
+	if c.msgs > held {
+		return span{more: true, at: c.most, ends: c.ends}
+	}
+	out := span{most: held - c.msgs, at: c.most, ends: c.ends, tells: true}
+	dropped := before.msgs + after.last - before.last - after.msgs
+	switch {
+	case before.least == c.most && before.last == c.last:
+		out.least = out.most // The two stood behind one entry.
+	case after.group == c.group && after.ends == c.ends && after.least >= c.most && after.last >= c.last && after.msgs <= before.msgs+after.last-before.last:
+		out.least = out.most - min(out.most, dropped)
+	}
+	out.least -= min(out.least, c.agedBeside(before))
+	return out
+}
+
+// trails is how much c, this member's own copy, lacks of what other held just after, and after is c counted again after that. What other
+// holds beyond all that c had and all that was written since is lacking here, AT LEAST, and with all that c dropped until after, AT MOST.
+// Where other and after stood behind one entry, whatever after has fewer is. LACKING IS LOST, BUT FOR LETTERS READ LONG AGO that other
+// may still hold: a member that came back from a crash drops them some seconds later. What c's age limit may have taken doesn't count.
+func (c streamCopy) trails(other, after streamCopy) span {
+	if c.group != other.group || c.most == 0 || other.least < c.most || other.last < c.last ||
+		c.readers == "" || c.readers != other.readers || c.ends == 0 || c.ends != other.ends {
+		return span{}
+	}
+	held := c.msgs + other.last - c.last
+	out := span{least: other.msgs - min(other.msgs, held+c.agedBeside(other)), most: other.msgs, at: other.most, ends: other.ends, tells: true}
+	if wrote := c.msgs + after.last - c.last; after.group == c.group && after.ends == c.ends && after.least >= other.most && after.last >= other.last && after.msgs <= wrote {
+		out.most = other.msgs + wrote - after.msgs - min(other.msgs+wrote-after.msgs, held)
+		if other.least == after.most && other.last == after.last {
+			out.least = out.most - min(out.most, after.agedBeside(other))
+		}
+	}
+	return out
+}
+
+// fewer is a loss that an asking showed of a copy, when that one was first seen, and whether it showed again.
+type fewer struct {
+	span
+	since time.Time
+	again bool
+}
+
+// loses takes what an asking said of a copy of a mailbox. ONE DECIDES NOTHING: a loss is one that the next asking that
+// can tell shows too, behind another entry of the log, or behind the same one dropsWithin later. IT MAY HAVE SHRUNK, by one letter for
+// each entry between the two at most: what is lost here is read and dropped at the others. It is kept from look to look, since few can
+// tell while mail comes, until the log ends in another term or the copy is seen to hold as many as the other did, or more. THAT DOESN'T
+// PROVE IT WHOLE, since letters read long ago may stand in for lost ones. But those only get fewer, so where one asking showed a loss
+// they hide it later only once it has shrunk to as many, and then none shows it until they are fewer than that, and two do after that.
+func (r *record) loses(of versus, by span, now time.Time) {
+	was, seen := r.fewer[of]
+	switch {
+	case by.more, by.tells && by.most == 0:
+		delete(r.fewer, of)
+	case !by.tells || by.least == 0:
+	case !seen || by.ends != was.ends || by.least > was.most || was.least > by.most+by.at-min(by.at, was.at):
+		r.fewer[of] = fewer{span: by, since: now}
+	case by.at != was.at || now.Sub(was.since) >= dropsWithin:
+		r.fewer[of] = fewer{span: by, since: was.since, again: true}
+	}
+}
+
+// aging is the first letter that a mailbox's copy held once others older than that were gone from it, and when the other copy was counted
+// that still had some, by its own server's clock: zero until one was counted after that. over is whether it was given expiryMargin to drop
+// them too, and didn't, and theirs the first letter it held last, stored at theirsAt.
+type aging struct {
+	first, theirs      uint64
+	seen, at, theirsAt time.Time
+	over               bool
+}
+
+// ages is c, the copy that of names, as it is to be held against other: without its age limit where that doesn't explain any more why it
+// begins later. WHAT GREW TOO OLD HERE HAS ALSO GROWN TOO OLD THERE expiryMargin later, so other has come to c's first letter by then, and
+// gets the same time for the one that is the first now. Where it hasn't, what it has before that one is lost in c, UNTIL IT COMES THERE.
+// How long c has begun later says nothing: while one letter after the other grows too old, a whole copy does all the time.
+//
+// THE LOSS THAT WAS SEEN SHRINKS MEANWHILE by what grows too old at other, and no entry of the log says so ([record.loses]). What is read
+// there takes nothing off it while that first letter isn't too old: that is an entry, and a loss of few would be forgotten between two
+// askings.
+func (r *record) ages(of versus, c, other streamCopy) streamCopy {
+	if !c.dropsOnAcks || c.keepsFor == 0 || c.group != other.group {
+		return c
+	}
+	is, known := r.aging[of]
+	old := !is.theirsAt.IsZero() && other.agedOut(is.theirsAt) // An empty copy has no first letter.
+	if was, seen := r.fewer[of]; known && seen && old && other.first > is.theirs {
+		if was.least <= other.first-is.theirs {
+			delete(r.fewer, of)
+		} else {
+			was.least -= other.first - is.theirs
+			r.fewer[of] = was
+		}
+	}
+	is.theirs, is.theirsAt = other.first, other.firstAt
+	switch {
+	case c.first <= other.first:
+		delete(r.aging, of)
+		return c
+	case !known || other.first >= is.first:
+		is = aging{first: c.first, theirs: other.first, theirsAt: other.firstAt, seen: other.at}
+	case is.at.IsZero() && other.at.After(is.seen):
+		is.at = other.at
+	case !is.at.IsZero() && other.at.Sub(is.at) >= expiryMargin:
+		is.over = true
+	}
+	if r.aging[of] = is; is.over {
+		c.keepsFor = 0
+	}
+	return c
 }
 
 // holdsAll is whether c, read after earlier, holds everything that one did, which only a copy does that dropped
@@ -49,7 +182,8 @@ func (r *record) inDoubt(of versus, c streamCopy) bool {
 
 // looksCloser takes v, what one asking said of a copy beside another, and answers what they all say: that it is whole as
 // soon as the two met, and else, once that has gone on for long enough, that it is short or can't be told. While it
-// [record.rests] none begins.
+// [record.rests] none begins. ANOTHER MEMBER'S IS CALLED SHORT BY THE LOG ALONE ([streamCopy.lacks]), which never tells that one is
+// whole: it may hold as many as it should by letters read long ago, in place of those it lost.
 func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, over bool) {
 	l, goesOn := r.closer[of]
 	if !goesOn || now.Sub(l.latest) > closeGap {
@@ -66,6 +200,7 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	switch {
 	case v.sure() && of.member != of.against:
 		delete(r.closer, of)
+		delete(r.fewer, of)
 		r.rest[of] = now.Add(staysFor) // The next one is so late that the two prove it.
 		return verdict{compared: true, readers: v.readers}, true
 	case v.level:
@@ -73,13 +208,17 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	case v.missing > 0:
 		l.short, l.missing = l.short+1, max(l.missing, v.missing)
 	}
+	r.loses(of, v.by, now)
 	if now.Sub(l.began) < closeFor {
 		r.closer[of] = l
 		return verdict{}, false
 	}
 	delete(r.closer, of)
 	r.rest[of] = now.Add(r.restsFor(of, now))
-	if l.level*levelIn < l.level+l.short {
+	if was := r.fewer[of]; was.again && of.member != r.self {
+		return verdict{compared: true, missing: was.least, settles: true}, true
+	}
+	if of.member == r.self && l.level*levelIn < l.level+l.short {
 		return verdict{compared: true, missing: l.missing, settles: true}, true
 	}
 	return verdict{compared: true, open: true, more: 2*l.more > l.asked}, true
@@ -223,8 +362,8 @@ type question struct {
 // what comes back is held against this member's copies as they were before it was asked, however slow the way is. WHO READS
 // A STREAM is asked once a look, for a server lists every consumer it has.
 //
-// THE ANSWERS COUNT FOR THAT ALONE. A lead, a reader and a refill go by the regular looks: each look finds some whole
-// copies of a mailbox in use short, and gives the leads of its consumers away, so more of them would do that more often.
+// THE ANSWERS COUNT FOR THAT, and where one shows that this member's own copy lacks messages its consumers go, and the
+// stream's lead unless it is a mailbox ([record.lacksCloser]). A refill goes by the regular looks.
 func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) bool) {
 	now, servers, questions, groups, anew := time.Now(), map[peerID]string{}, map[peerID]question{}, []string{}, false
 	w.mu.Lock()
@@ -323,20 +462,29 @@ func (w *Watch) judgesCloser(member peerID) {
 		return
 	}
 	w.mu.Lock()
+	now, short, hand, name := time.Now(), []string{}, []handOver{}, w.record.names.of(member)
 	if is, still := w.record.closerAsked[member]; still && is.at.Equal(q.at) {
 		places(q.theirs, q.from, q.to)
 		w.record.reads(member, q.theirs)
-		w.answeredCloser(member, own, q.theirs, time.Now())
+		short, hand = w.answeredCloser(member, own, q.theirs, now)
 	}
 	w.mu.Unlock()
 	w.remember()
+	if len(short) > 0 {
+		stops, _ := w.stopped()
+		_, unlisted := stoppedOf(stops)
+		for _, h := range hand {
+			w.handOver(h, unlisted)
+		}
+		w.handOverConsumers(short, nil, name, unlisted, now)
+	}
 }
 
 // answeredCloser takes member's answer to that, of the streams whose copies there or here are in question. THE REST IS
 // WHAT IT SAID AT THE LAST REGULAR LOOK: a stream's settings, which it wasn't asked for, and whether it still writes its
 // copy, for its word on that is good for one answer. A copy that stopped since gets nothing new, which no look takes
 // for whole.
-func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy, now time.Time) {
+func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy, now time.Time) (short []string, hand []handOver) {
 	r, looked := w.record, map[string]streamCopy{}
 	before := r.closerAsked[member].own
 	delete(r.closerAsked, member)
@@ -353,8 +501,12 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			r.counted[member][stream] = c
 		}
 		if was, is := before[stream], own[stream]; was.level(c) || is.level(c) {
-			lacks := func(mine streamCopy) bool { return mine.level(c) && !mine.readApart(c) }
-			r.levels(pair{stream, member}, was.alike(c) || is.alike(c), !lacks(was) && !lacks(is), now)
+			r.levels(pair{stream, member}, was.alike(c) || is.alike(c), c.place, now)
+		}
+		if is, held := own[stream]; held {
+			if leads, lacks := r.lacksCloser(pair{stream, member}, is, before[stream], c, now); lacks {
+				short, hand = append(short, stream), append(hand, leads...)
+			}
 		}
 		if other, mine := r.open(stream, member, now); other {
 			looked[stream] = c
@@ -367,4 +519,5 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 	r.weigh(looked, before, now)
 	r.own = regular
 	w.closely(now)
+	return short, hand
 }

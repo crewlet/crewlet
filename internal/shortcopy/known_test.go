@@ -210,7 +210,8 @@ func TestAKnownMailboxIsActedOnOnlyOnceItsDifferenceStands(t *testing.T) {
 			if c.wholeAt > 0 && at == c.wholeAt {
 				mine = whole
 			}
-			hand, _ := r.look(copies(mine, true), copies(full, false), noon.Add(at))
+			r.before = copies(mine, true)
+			hand, _ := r.look(r.before, copies(full, false), noon.Add(at))
 			if got := r.short(noon); len(got) != 1 || !got[0].Since.Equal(noon.Add(-time.Hour)) {
 				t.Fatalf("%s: after %s %+v is reported, want S since an hour ago", name, at, got)
 			}
