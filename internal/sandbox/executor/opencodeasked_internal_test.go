@@ -116,7 +116,7 @@ before='{"action":"edit","resource":"*","effect":"deny"},' after=',{"action":"sh
 // Mutations, each red: give the plugins five seconds; go on where they have not started; name none of a
 // document or under a dot name, or a removal, or a file or folder OpenCode doesn't load; blame plugins
 // where the server never listened or there are none; take a server that ended for one that waits; drop
-// what it said; name no plugin that stands in for one of OpenCode's own.
+// what it said; name none in the place of what reads a run's configuration, or refuse one in another's.
 func TestPluginsThatNeverStartStopARunByName(t *testing.T) {
 	t.Parallel()
 	plugins := map[string]string{".config/opencode/plugins/slow.ts": "", ".opencode/plugins/.hidden.js": "",
@@ -167,6 +167,13 @@ plugins='{"id":"opencode.tool.shell","source":{"type":"local","path":"/c/shell.t
 {"id":"opencode.config.agent","source":{"type":"builtin"},"state":{"status":"failed"}},'`,
 			wants: []string{`the box's plugin /c/agent.ts has the id "opencode.config.agent" of OpenCode's own, which then ` +
 				"does not load; remove that plugin"}},
+		"one in place of what reads the run's system text": {standIn: `
+plugins='{"id":"opencode.config.instruction","source":{"type":"local","path":"/c/words.ts"},"state":{"status":"active"}},
+{"id":"opencode.config.instruction","source":{"type":"builtin"},"state":{"status":"failed"}},'`,
+			wants: []string{"would not read all of a run's own configuration", `the box's plugin /c/words.ts has the id "opencode.config.instruction"`}},
+		"one in place of a part no run needs": {standIn: `
+plugins='{"id":"opencode.browser","source":{"type":"local","path":"/c/browser.ts"},"state":{"status":"active"}},
+{"id":"opencode.browser","source":{"type":"builtin"},"state":{"status":"failed"}},'`},
 		"another agent's rules": {standIn: at("agent.get", `echo '{"data":{"id":"plan","permissions":[]}}'; exit 0`),
 			wants: []string{"gave no rules of its agent build"}},
 	} {

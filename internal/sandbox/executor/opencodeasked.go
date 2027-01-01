@@ -44,18 +44,27 @@ func (h openCodeHome) rules(top []openCodePolicyRule) []openCodePolicyRule {
 	return slices.Concat(h.before, top, h.after)
 }
 
-// standsIn names the box's plugin that took the place of one of OpenCode's own, for the
-// end of what the box's OpenCode then does not do: without its `opencode.config.agent` no
-// rule of a configuration reaches an agent (measured on 2.3.2 and 2.7.0).
-func (h openCodeHome) standsIn() string {
+// openCodeReaders begins the id of each plugin OpenCode reads its configuration by, one a
+// setting: `opencode.config.instruction`, say.
+const openCodeReaders = "opencode.config."
+
+// standsIn is the box's plugin that took the place of one of those, which then does not load.
+// THE RUN WOULD GO ON WITHOUT WHAT THAT ONE READS, AND SAY NOTHING: its whole system text
+// (`.instruction`), its agent's rules (`.agent`), its skills (`.skill`, on 2.3.2 alone), while
+// without `.provider` each run ends (measured on 2.3.2 and 2.7.0). Any other plugin of
+// OpenCode's a person may replace so.
+func (h openCodeHome) standsIn() (openCodePlugin, bool) {
 	for _, p := range h.plugins {
-		if p.Source.Type != "builtin" && slices.ContainsFunc(h.plugins, func(own openCodePlugin) bool {
+		if p.Source.Type == "builtin" || !strings.HasPrefix(p.ID, openCodeReaders) {
+			continue
+		}
+		if slices.ContainsFunc(h.plugins, func(own openCodePlugin) bool {
 			return own.Source.Type == "builtin" && own.ID == p.ID && own.State.Status == "failed"
 		}) {
-			return ": " + p.inPlaceOf("OpenCode's own") + "; remove that plugin"
+			return p, true
 		}
 	}
-	return "; fix that opencode or its configuration"
+	return openCodePlugin{}, false
 }
 
 // openCodePlugin is one entry of plugin.list's answer. Of two with one id the first loads
@@ -276,6 +285,9 @@ func openCodeHomeOf(ctx context.Context, box sandbox.Sandbox, dir string, listin
 		return home, err
 	}
 	home.plugins = started.Data
+	if p, stands := home.standsIn(); stands {
+		return home, fmt.Errorf("would not read all of a run's own configuration: %s; remove that plugin", p.inPlaceOf("OpenCode's own"))
+	}
 	var agent struct {
 		Tag  string `json:"_tag"`
 		Data struct {
@@ -293,7 +305,8 @@ func openCodeHomeOf(ctx context.Context, box sandbox.Sandbox, dir string, listin
 	case code == 0 && err != nil:
 		return home, err
 	case code == 0 && agent.Data.ID == openCodeAgent && place < 0:
-		return home, fmt.Errorf("puts none of a run's own permission rules on its agent %s%s", openCodeAgent, home.standsIn())
+		return home, errors.New("puts none of a run's own permission rules on its agent " + openCodeAgent +
+			"; fix that opencode or its configuration")
 	case code != 0 || agent.Data.ID != openCodeAgent:
 		return home, fmt.Errorf("gave no rules of its agent %s for `opencode api agent.get` (exit %d%s), so the run cannot "+
 			"keep a person's own permission rules; fix that opencode or its configuration", openCodeAgent, code,
