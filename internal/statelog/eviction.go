@@ -728,7 +728,7 @@ func (e *ReadmissionRefusal) forced() string {
 			"was written in the generations after %[2]d: no node that counts is known to hold it. The re-anchor names the flags it takes. If one "+
 			"that was evicted still has it and is to go on instead, start that one and readmit it, not %[1]s", e.NodeID, e.Generation, on)
 	case e.Lost():
-		return fmt.Sprintf("to go on without what only %[1]s's rows hold, set them aside. %[2]s. To keep them instead, force the readmission and "+
+		return fmt.Sprintf("to go on without what only %[1]s's rows hold, set them aside. %[2]s. To keep those rows instead, force the readmission and "+
 			"re-anchor %[3]s on %[1]s. THAT HAS A PRICE. This node and every other that follows it stop on it and take no "+
 			"work until %[1]s has gone on. Whatever was written on it since the restore is given up: %[1]s asks about it, "+
 			"names it, and goes on only with `-discard`. The others take its snapshot then. If %[1]s doesn't come back, evict it "+
