@@ -1246,7 +1246,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 		v.more = judge(fullest, c).missing > 0
 		if first, then := before, fullest; p.member != fullest.member {
 			if closer, asked := r.counted[fullest.member][p.stream]; asked { // The regular looks ask for no places.
-				first, then = closer, closer
+				first, then = closer, closer // May be the one of the asking before: a copy behind one entry doesn't change.
 			}
 			if v.by = c.lacks(first, then); v.by.tells && v.by.most == 0 {
 				v.readers = c.readers
@@ -1472,6 +1472,7 @@ func (r *record) leaves(member peerID, own, theirs map[string]streamCopy, anywhe
 
 // lacksSome is whether member's copy of stream lacks messages, by the last look that could tell or
 // by what another one shows now: where this member's own stands still, nothing else compares them.
+// A MAILBOX'S IN DOUBT MAY, though no count shows it. Whoever holds it whole ends that, here too.
 func (r *record) lacksSome(stream string, member peerID, now time.Time) bool {
 	c := r.said[member].copies[stream]
 	for other, said := range r.said {
@@ -1479,7 +1480,7 @@ func (r *record) lacksSome(stream string, member peerID, now time.Time) bool {
 			return true
 		}
 	}
-	return r.told(pair{stream, member}) == copyLacking
+	return r.told(pair{stream, member}) == copyLacking || c.dropsOnAcks && r.doubtOf(stream, member) != doubtNone
 }
 
 // unlisted is the members whose servers no longer wrote their list of streams when last heard. One

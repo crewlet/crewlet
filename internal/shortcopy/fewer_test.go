@@ -290,3 +290,46 @@ func TestAThirdCopyIsHeldAgainstTheCloserCount(t *testing.T) {
 		t.Errorf("beside b's copy, which holds eight more behind the same entry, c's counts as %q, lacking %d; want it short of 8", got, r.lacked[c].Missing)
 	}
 }
+
+// WHILE NOBODY CAN TELL OF A COPY WHETHER IT LACKS LETTERS IT GETS NO READERS, who would step over them: neither from a member whose
+// own copy stands still nor where the server chooses. And no lead, and nobody who wants to stop takes it for one that holds them too.
+//
+// Mutation: give it the readers unless it is called short; refuse them to a bucket's copy too; or take a copy that nobody can tell of
+// as compared.
+func TestACopyInDoubtGetsNoLead(t *testing.T) {
+	t.Parallel()
+	b, p := besideC(40), pair{"S", idOf("c")}
+	r, whole := b.record, idOf("b")
+	if took, short := b.looks(3*time.Minute, time.Second, copyLacking, lacking(3)); short {
+		t.Fatalf("called short after %v, want it left open", took)
+	}
+	now, theirs := b.began.Add(b.after), copies(b.mailbox.at("c", b.after, 3), false)
+	r.hears(p.member, "C1", theirs, now)
+	if hand, _ := r.look(copies(b.mailbox.at("a", b.after, 0), true), theirs, now); len(hand)+len(r.giveUp(now)) > 0 {
+		t.Errorf("a whole copy's leads are given up: %+v", hand)
+	}
+	if got := r.uncompared(comparison{whole: map[pair]bool{}}, nil, r.own, b.began); !slices.Contains(got, p) {
+		t.Errorf("whoever wants to stop is told that %v aren't compared, want c's among them", got)
+	}
+	still := copies(stopped(b.mailbox.at("a", b.after, 0)), true)
+	for _, before := range []time.Duration{0, 100 * time.Millisecond, time.Second, 5 * time.Second} {
+		r.hears(whole, "B1", copies(b.mailbox.at("b", b.after-before, 0), false), now)
+		if got := r.leaves(p.member, still, theirs, false, now); len(got) > 0 {
+			t.Errorf("c gets the readers of %v, where b was counted %v before it", got, before)
+		}
+		if got := r.leaves(whole, still, r.said[whole].copies, true, now); len(got) > 0 {
+			t.Errorf("the server chooses who gets the readers of %v, where b was counted %v before c", got, before)
+		}
+		if got := r.leaves(whole, still, r.said[whole].copies, false, now); !slices.Equal(got, []string{"S"}) {
+			t.Errorf("b, whose copy is whole, gets the readers of %v, want S", got)
+		}
+	}
+	// A bucket's count says it all, so there is no such doubt about it.
+	bucket := func(member string) streamCopy { return held(member, 100, 1, 100) }
+	r = recordOf("a")
+	r.runs[p.member] = run{crashed: true, began: now}
+	r.hears(p.member, "C1", copies(bucket("c"), false), now)
+	if got := r.leaves(p.member, copies(stopped(bucket("a")), true), r.said[p.member].copies, false, now); !slices.Equal(got, []string{"S"}) {
+		t.Errorf("c gets the readers of %v where S is a bucket, want S", got)
+	}
+}
