@@ -87,10 +87,12 @@ test("a seat's line names how many turns it is on", () => {
 });
 
 // AT ONE TURN NOTHING CHANGES: the row is its own only row, and a call whose
-// turn ended (a failed phase's, kept on screen) is still the seat's call.
+// turn ended (a failed phase's, kept on screen) is still the seat's call, and so
+// is one of no turn.
 //
-// Mutation: narrow a one-turn seat to a copy, or drop a call whose turn the
-// seat no longer holds, and a seat at the default cap reads differently.
+// Mutation: narrow a one-turn seat to a copy, drop a call whose turn the seat no
+// longer holds, or one without a turn, and a seat at the default cap reads
+// differently.
 test("a seat on one turn, or none, reads as it always did", () => {
   const one = seat([turn("t-a", 1)], [call("t-a", "execute")]);
   expect(eachTurn(one)).toEqual([one]);
@@ -98,6 +100,8 @@ test("a seat on one turn, or none, reads as it always did", () => {
   const frozen = seat([], [call("t-old", "execute", { in_progress: false, failed: true })]);
   expect(callOf(frozen)?.turn_id).toBe("t-old");
   expect(turnOf(frozen)).toBeNull();
+  const loose = call("", "execute");
+  expect(callOf(seat([], [loose]))).toBe(loose);
 });
 
 // NO READER TAKES THE TURN OF A RUN THAT CAN'T BE CLOSED FOR WORK: its executor is done, so it is

@@ -65,7 +65,8 @@ export function callOf(row: AgentRow | null | undefined): LiveCall | null {
   const own = turn ? calls.find((c) => c.turn_id === turn.turn_id) : undefined;
   if (own) return own;
   const held = new Set(turnsOf(row).map((t) => t.turn_id));
-  held.add(stuckTurnOf(row));
+  const stuck = stuckTurnOf(row);
+  if (stuck) held.add(stuck);
   return calls.find((c) => !held.has(c.turn_id)) ?? null;
 }
 
