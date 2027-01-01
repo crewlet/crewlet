@@ -128,15 +128,19 @@ type Dispatcher struct {
 	// any seat.
 	HoldSandbox func(ctx context.Context, handle string)
 
+	// AwaitRuns has a seat's mail wait until the store can say what its runs work on
+	// ([sandbox.Coordinator.AwaitRuns]), false where nothing would hand it back. Nil defers.
+	AwaitRuns func(ctx context.Context, handle string, why error) bool
+
 	// Beside decides, below the seat's cap, whether a delivery waits on one of
 	// the seat's running executor runs (ADR-0169): the key it waits aside
 	// under, empty where it starts a turn of its own beside them; an error is a
-	// store that could not say, which defers it rather than run beside a run
-	// that may be doing its work. SetAside is told one set aside, an error
-	// deferring it instead, and
-	// HoldAside asks the coordinator to hold the inbox for one that would pass
-	// what the inbox keeps aside ([queue.AsideRoom]), unless full says there is
-	// room again, which it answers false to. Nil starts every one.
+	// store that could not say where nothing would hand it back, which defers it
+	// rather than run beside a run that may be doing its work. SetAside is told one
+	// set aside, an error having it wait as AwaitRuns does instead, and HoldAside asks
+	// the coordinator to hold the inbox for one that would pass what the inbox keeps
+	// aside ([queue.AsideRoom]), unless full says there is room again, which it
+	// answers false to. Nil starts every one.
 	Beside    func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error)
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error
 	HoldAside func(ctx context.Context, handle, key string, full func() bool) bool
@@ -686,7 +690,7 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 	if undecided {
 		// ITS PLACE KEPT until the ending says which runs, soon: the run is over
 		// but for that write.
-		return nil, queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether a run's ending "+
+		return nil, d.waitUnread(ctx, handle, screening.Events, fmt.Errorf("engine: %s: whether a run's ending "+
 			"publishes a message it read in its delivery's place is not decided yet", handle)), true
 	}
 	// WHAT THE LEDGER DROPPED, on the record.
@@ -756,6 +760,8 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		switch {
 		case unread:
 			return nil, result, true
+		case at.Key == sandbox.UnreadKey:
+			return nil, d.waitAside(ctx, handle, surviving, at, unreadReason), true
 		case at.Asked:
 			return d.gates(ctx, handle, surviving, held)
 		}

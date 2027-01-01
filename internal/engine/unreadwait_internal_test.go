@@ -1,0 +1,410 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// looks is a coordinator's alarms, each fired by the case.
+type looks struct {
+	mu    sync.Mutex
+	armed []*look
+}
+
+type look struct {
+	wait time.Duration
+	run  func()
+}
+
+func (l *looks) after(wait time.Duration, run func()) func() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a := &look{wait, run}
+	l.armed = append(l.armed, a)
+	return func() bool { return l.take(a) }
+}
+
+func (l *looks) take(a *look) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.Index(l.armed, a)
+	if i >= 0 {
+		l.armed = slices.Delete(l.armed, i, i+1)
+	}
+	return i >= 0
+}
+
+// fire waits for an alarm, runs every one armed by then, and answers the longest wait of them.
+func (l *looks) fire(t *testing.T) time.Duration {
+	t.Helper()
+	var due []*look
+	waitFor(t, "the seat's runs to be asked for again", func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		due, l.armed = l.armed, nil
+		return len(due) > 0
+	})
+	var waited time.Duration
+	for _, a := range due {
+		waited = max(waited, a.wait)
+		a.run()
+	}
+	return waited
+}
+
+// silentStoreRig is swe's seat with run-1 at work below its cap, over q, whose deliveries are
+// dispatched.
+type silentStoreRig struct {
+	*routerRig
+	seat  *sandbox.Coordinator
+	q     parkQueue
+	parts []*atomic.Value // what does not answer, one each ([silentStoreRig.silent])
+	looks *looks
+	asked *atomic.Int32 // listings of the seat's runs
+
+	mu    sync.Mutex
+	ran   []string
+	spent int // the most deliveries one message had spent as it was handed over
+}
+
+// countedListing counts the listings of a seat's runs.
+type countedListing struct {
+	sandbox.PendingStore
+	asked *atomic.Int32
+}
+
+func (s countedListing) ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error) {
+	s.asked.Add(1)
+	return s.PendingStore.ListActiveForSeat(ctx, handle)
+}
+
+// unreadParts is what a delivery beside a run reads of the store to be decided.
+var unreadParts = []string{partRuns, partLog, partLedger}
+
+// partDispatcher is the completion ledger as the dispatcher alone asks it.
+const partDispatcher = "the dispatcher's read of the ledger"
+
+// silent has parts not answer, and every other.
+func (u *silentStoreRig) silent(parts ...string) {
+	for i, part := range u.parts {
+		part.Store("")
+		if i < len(parts) {
+			part.Store(parts[i])
+		}
+	}
+}
+
+// unansweredWorked is the dispatcher's ledger, the router's own, so that one silent is silent
+// for both: asked what was worked, it then names nothing.
+type unansweredWorked struct {
+	ledgerstore.Completions
+	parts []*atomic.Value
+}
+
+func (l unansweredWorked) Worked(ctx context.Context, handle string, keys []string) map[string]bool {
+	if slices.ContainsFunc(l.parts, func(part *atomic.Value) bool {
+		return part.Load() == partLedger || part.Load() == partDispatcher
+	}) {
+		return nil
+	}
+	return l.Completions.Worked(ctx, handle, keys)
+}
+
+// unreadAttempts is how many deliveries a message has in these cases.
+const unreadAttempts = 4
+
+func newSilentStoreRig(t *testing.T, q parkQueue) *silentStoreRig {
+	t.Helper()
+	ctx := t.Context()
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
+	u := &silentStoreRig{q: q, looks: &looks{}, asked: new(atomic.Int32)}
+	u.routerRig, u.seat = besideRigCapped(t, 2, func(r *routerRig, o *sandbox.CoordinatorOptions) {
+		for range unreadParts {
+			u.parts = append(u.parts, r.silence())
+		}
+		r.runs.store = countedListing{r.runs.store, u.asked}
+		r.e.backends.Queue, o.Queue, o.Pending, o.After = q, q, r.runs.store, u.looks.after
+	})
+	if _, err := q.EnsureSubscription(ctx, u.subject, u.group); err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+// subscribe has the seat's mail dispatched.
+func (u *silentStoreRig) subscribe(t *testing.T) {
+	t.Helper()
+	d := &Dispatcher{Ledgered: inbox.Ledgered, Completions: unansweredWorked{u.runs.completions, u.parts}, Now: time.Now,
+		Turn: func(_ context.Context, req Request) (turn.Result, error) {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			u.ran = append(u.ran, wakeIDsOf(req.Events)...)
+			return turn.Result{Decision: phase.Done}, nil
+		},
+		Beside: u.e.beside, AwaitRuns: u.e.awaitRuns, Intake: u.e.intake, Started: u.e.noteStarted,
+		SetAside: u.e.setAside, HoldAside: u.e.holdAside, HoldSandbox: u.e.holdSandboxSeat,
+		Settled: u.e.settleWaiting, Gone: u.e.deliveryGone}
+	if err := u.q.SubscribeBatch(t.Context(), u.subject, u.group,
+		func(ctx context.Context, evs []*events.Event) queue.Result {
+			if left, known := queue.DeliveriesLeft(ctx); known {
+				u.mu.Lock()
+				u.spent = max(u.spent, unreadAttempts-1-left)
+				u.mu.Unlock()
+			}
+			return d.Dispatch(ctx, "swe", evs)
+		}, notify.KeyOf, nil); err != nil {
+		t.Fatalf("SubscribeBatch: %v", err)
+	}
+}
+
+func (u *silentStoreRig) send(t *testing.T, conversation, words string, seq uint64) string {
+	t.Helper()
+	ev := messageIn("ceo", conversation, words, seq, true)
+	if err := u.q.Publish(t.Context(), u.subject, ev); err != nil {
+		t.Fatal(err)
+	}
+	return ev.ID.String()
+}
+
+func (u *silentStoreRig) turns() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.ran)
+}
+
+// renewed is the seat's renewal, which starts an inbox a deferral stopped.
+func (u *silentStoreRig) renewed(t *testing.T) {
+	t.Helper()
+	if _, err := u.q.Unquiesce(t.Context(), u.subject, u.group); err != nil {
+		t.Fatalf("Unquiesce: %v", err)
+	}
+}
+
+// givenUp is how many of the seat's messages were retired.
+func (u *silentStoreRig) givenUp(t *testing.T) int {
+	t.Helper()
+	n := 0
+	for _, failed := range []bool{false, true} {
+		kept, err := u.q.DeadLettersOn(t.Context(), queue.RetiredTo(u.subject, u.group, failed))
+		if err != nil {
+			t.Fatalf("DeadLettersOn: %v", err)
+		}
+		n += len(kept)
+	}
+	return n
+}
+
+// unreadQueues opens each backend, a message given up after [unreadAttempts] deliveries.
+var unreadQueues = map[string]func(t *testing.T) parkQueue{
+	"memory": func(t *testing.T) parkQueue {
+		q := memory.New(memory.WithMaxRedeliveries(unreadAttempts - 1))
+		if err := q.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return q
+	},
+	"jetstream": func(t *testing.T) parkQueue {
+		srv, err := jetstream.StartServer(t.Context(), jetstream.Config{StoreDir: brokertest.TempDir(t),
+			StoreMaxBytes: brokertest.StoreMaxBytes, MaxDeliver: unreadAttempts, FetchWait: 25 * time.Millisecond})
+		if err != nil {
+			t.Fatalf("StartServer: %v", err)
+		}
+		t.Cleanup(srv.Shutdown)
+		q, err := srv.Client(t.Context())
+		if err != nil {
+			t.Fatalf("Client: %v", err)
+		}
+		return q
+	},
+}
+
+// NEW MAIL BESIDE A RUN AT WORK OUTLIVES AN HOUR IN WHICH THE STORE CANNOT SAY WHAT THE RUN
+// WORKS ON, whichever of the reads is silent, and all at once: no delivery is spent, none
+// given up, and once the store answers each message runs, a conversation's in order. However
+// much waits, the silent listing is asked once a wait.
+//
+// Mutations, each red: defer instead of setting aside; take no hold; hand back without asking
+// for the listing; leave the hold on once it answered.
+func TestMailOutlivesAStoreThatCannotSayWhatTheRunsWorkOn(t *testing.T) {
+	t.Parallel()
+	for backend, open := range unreadQueues {
+		for name, parts := range map[string][]string{partRuns: {partRuns}, partLog: {partLog},
+			partLedger: {partLedger}, "all of them": unreadParts} {
+
+			t.Run(backend+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				u := newSilentStoreRig(t, open(t))
+				u.silent(parts...)
+				first := u.send(t, "chat:C2", "what is the build status", 7)
+				other := u.send(t, "chat:C3", "and the release date", 8)
+				second := u.send(t, "chat:C2", "of main, I mean", 9)
+				u.subscribe(t)
+				waitFor(t, "the seat's mail to wait", func() bool { return u.seat.AwaitsRuns(t.Context(), "swe") })
+				asked := u.asked.Load()
+				waits := int32(0)
+				for silence := time.Duration(0); silence < time.Hour; waits++ {
+					u.renewed(t)
+					silence += u.looks.fire(t)
+				}
+				if got := u.asked.Load() - asked; parts[0] == partRuns && got != waits {
+					t.Errorf("the silent listing was asked for %d times in %d waits, want once each", got, waits)
+				}
+				if got := u.turns(); len(got) != 0 {
+					t.Fatalf("turns ran on %v while nothing said what the seat's run works on", got)
+				}
+				// WHAT THE LAST LOOK HANDED BACK WAITS AGAIN before the store answers: met by its
+				// answer, it would run with no look left to wait for.
+				waitFor(t, "the seat's mail to wait again", func() bool { return u.seat.AwaitsRuns(t.Context(), "swe") })
+				u.silent()
+				u.renewed(t)
+				u.looks.fire(t)
+				waitFor(t, "every waiting message to run", func() bool { return len(u.turns()) == 3 })
+				ran := u.turns()
+				if !slices.Contains(ran, other) || slices.Index(ran, first) < 0 ||
+					slices.Index(ran, first) > slices.Index(ran, second) {
+					t.Errorf("turns ran on %v, want %s before %s, and %s", ran, first, second, other)
+				}
+				if got := u.givenUp(t); got != 0 {
+					t.Errorf("%d messages were given up", got)
+				}
+				u.mu.Lock()
+				spent := u.spent
+				u.mu.Unlock()
+				if spent != 0 {
+					t.Errorf("a message had spent %d deliveries on the wait, want none", spent)
+				}
+				// THE INBOX FLOWS AGAIN, and the next silence waits anew.
+				next := u.send(t, "chat:C4", "hello", 10)
+				waitFor(t, "a message after the silence to run", func() bool { return slices.Contains(u.turns(), next) })
+			})
+		}
+	}
+}
+
+// THE LEDGER SILENT FOR THE DISPATCHER ALONE keeps no new message waiting: what decides that
+// it is no work of the seat's run answered, so it runs at once.
+//
+// Mutation: have mail wait whenever the ledger names nothing worked.
+func TestALedgerSilentForTheDispatcherAloneHoldsNothingUp(t *testing.T) {
+	t.Parallel()
+	u := newSilentStoreRig(t, unreadQueues["memory"](t))
+	u.silent(partDispatcher)
+	u.subscribe(t)
+	sent := u.send(t, "chat:C2", "what is the build status", 7)
+	waitFor(t, "the message to run", func() bool { return slices.Contains(u.turns(), sent) })
+	if u.seat.AwaitsRuns(t.Context(), "swe") {
+		t.Error("the seat's mail waits though its runs were read")
+	}
+}
+
+// WITH NO ROOM LEFT ASIDE THE WAIT STILL COSTS ONE DELIVERY AT MOST, however long the listing
+// is silent: the inbox stays held from one look to the next.
+//
+// Mutation: lift the hold at each look, and the message is given up.
+func TestAFullListCostsASilentWaitOneDelivery(t *testing.T) {
+	t.Parallel()
+	u := newSilentStoreRig(t, unreadQueues["memory"](t))
+	u.subscribe(t)
+	for i := range queue.MaxAside {
+		u.send(t, "chat:C1", fmt.Sprintf("more of run-1's conversation %d", i), uint64(10+i))
+	}
+	if got := u.turns(); len(got) != 0 {
+		t.Fatalf("turns ran on %v, want all of it waiting behind run-1", got)
+	}
+	u.silent(partRuns)
+	stranger := u.send(t, "chat:C2", "what is the build status", 9)
+	for range 3 * unreadAttempts {
+		u.renewed(t)
+		u.looks.fire(t)
+	}
+	if got := u.givenUp(t); got != 0 {
+		t.Fatalf("%d messages were given up while the listing was silent", got)
+	}
+	u.silent()
+	u.renewed(t)
+	u.looks.fire(t)
+	u.renewed(t)
+	waitFor(t, "the message to run", func() bool { return slices.Contains(u.turns(), stranger) })
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.spent > 1 {
+		t.Errorf("a message had spent %d deliveries, want one at most", u.spent)
+	}
+}
+
+// THE NOTICE OF AN END A RUN MADE waits like other mail while the runs it is offered to cannot
+// be read: it is acknowledged as soon as they were offered it, so none would hear of it after.
+//
+// Mutation: take no notice of the wait there, and the end is acknowledged untold.
+func TestAnEndNobodyCouldBeToldOfWaits(t *testing.T) {
+	t.Parallel()
+	end := events.New(types.ExternalNotification{NotificationSource: worklet.Source,
+		Metadata: map[string]string{worklet.MetaEndedIn: "run-2",
+			worklet.MetaSeatEnd: string(worklet.SeatEndTold)}}, events.TraceContext{})
+	d := &Dispatcher{Ledgered: inbox.Ledgered, Now: time.Now,
+		StaleWakes: func(_ context.Context, _ string, evs []*events.Event) (left, ends []*events.Event) {
+			return evs, evs
+		},
+		Beside: func(context.Context, string, []*events.Event) (besideAnswer, error) { return waitsUnread, nil },
+		Turn: func(context.Context, Request) (turn.Result, error) {
+			t.Error("a turn ran on the notice of an end")
+			return turn.Result{}, nil
+		}}
+	if got := d.Dispatch(t.Context(), "swe", []*events.Event{end}); got.Outcome != queue.OutcomeAside ||
+		got.Key != sandbox.UnreadKey {
+		t.Errorf("the notice was answered %+v, want it waiting for the runs to be read", got)
+	}
+}
+
+// A MESSAGE WHOSE RUN COULD NOT BE TOLD TO HURRY FOR IT waits for the store too, and is
+// deferred only where nothing would hand it back.
+//
+// Mutation: defer where the record took no hurry.
+func TestASilentRecordHasTheMessageWait(t *testing.T) {
+	t.Parallel()
+	evs := []*events.Event{personsMessage("chat:C1")}
+	for name, tc := range map[string]struct {
+		awaits func(context.Context, string, error) bool
+		want   queue.Outcome
+	}{
+		"handed back once the store answers": {want: queue.OutcomeAside,
+			awaits: func(context.Context, string, error) bool { return true }},
+		"nothing would hand it back": {want: queue.OutcomeDefer,
+			awaits: func(context.Context, string, error) bool { return false }},
+		"no coordinator": {want: queue.OutcomeDefer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := &Dispatcher{AwaitRuns: tc.awaits,
+				SetAside: func(_ context.Context, _ string, at besideAnswer, _ []*events.Event) error {
+					if at.Finishing != "" {
+						return errStoreDown
+					}
+					return nil
+				}}
+			got := d.waitAside(t.Context(), "swe", evs, besideAnswer{Key: "chat:C1", Run: "run-1", Finishing: "job-1"}, "")
+			if got.Outcome != tc.want || tc.want == queue.OutcomeAside && got.Key != sandbox.UnreadKey {
+				t.Errorf("the message was answered %+v, want %v", got, tc.want)
+			}
+		})
+	}
+}

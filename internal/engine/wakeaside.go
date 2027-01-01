@@ -18,8 +18,8 @@ import (
 // the conversation or the run's key ([sandbox.RunKey]), until the run's next job
 // opens or the run leaves and the coordinator readmits the key: it is then
 // routed to that job, dropped as worked where the run read it, or run as its own
-// turn. One its run's record or the ledger did not answer for is deferred, never
-// set aside where no read would find it. A delivery related to
+// turn. Where the runs, or what they work on, cannot be read, the seat's mail waits
+// until they can ([sandbox.UnreadKey]). A delivery related to
 // none starts a turn of its own beside them, with no model call, unless its
 // seat decides for itself what it takes on (intake.go). At the cap the inbox is
 // held, as before.
@@ -72,8 +72,11 @@ func (d *Dispatcher) waitBeside(ctx context.Context, handle string, evs []*event
 		return queue.Ack(), true, false
 	}
 	reason := "it waits for the seat's run it relates to"
-	if at.Key == makerKey {
+	switch at.Key {
+	case makerKey:
 		reason = "the seat's boxes are asked which of them made its commit"
+	case sandbox.UnreadKey:
+		reason = unreadReason
 	}
 	return d.waitAside(ctx, handle, evs, at, reason), true, false
 }
@@ -112,27 +115,69 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 	if d.SetAside != nil {
 		if err := d.SetAside(ctx, handle, at, evs); err != nil {
 			log.WarnContext(ctx, "seat_wake_aside_unrecorded", "seat", handle, "turn_id", at.Run,
-				"error", err.Error(), "detail", "the delivery is deferred and offered again: the run's "+
+				"error", err.Error(), "detail", "the delivery is offered again: the run's "+
 					"harness would otherwise keep it waiting to the end of its passes' own bound")
-			return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: the run's passes could "+
-				"not be told that a message waits on them: %s", handle, err))
+			return d.waitUnread(ctx, handle, evs, fmt.Errorf("engine: %s: the run's passes could "+
+				"not be told that a message waits on them: %w", handle, err))
 		}
 	}
 	return queue.Aside(at.Key, reason)
 }
 
-// beside is [Dispatcher.Beside]: below the cap, with a run of the seat holding
+// unreadReason is why a delivery waits under [sandbox.UnreadKey].
+const unreadReason = "what the seat's runs work on cannot be read yet"
+
+// waitUnread has evs wait until handle's runs can be read, why saying what was not, for a
+// gate of its own that the store's silence left undecided: deferred, each renewal of the seat
+// would spend one of their deliveries. Deferred all the same where nothing would hand them back.
+func (d *Dispatcher) waitUnread(ctx context.Context, handle string, evs []*events.Event, why error) queue.Result {
+	if d.AwaitRuns == nil || !d.AwaitRuns(ctx, handle, why) {
+		return queue.Defer(queue.DeferExecutorHolds, why.Error())
+	}
+	return d.waitAside(ctx, handle, evs, waitsUnread, unreadReason)
+}
+
+// waitsUnread is the answer of a delivery that waits for its seat's runs to be read. NOT TOLD
+// to its writer: it is the node's own wait, most often of a second.
+var waitsUnread = besideAnswer{Key: sandbox.UnreadKey, Again: true}
+
+// awaitRuns is [Dispatcher.AwaitRuns], through the coordinator current when it is asked.
+func (e *Engine) awaitRuns(ctx context.Context, handle string, why error) bool {
+	rt := e.sandbox.Load()
+	return rt != nil && rt.coordinator.AwaitRuns(ctx, handle, why)
+}
+
+// beside is [Dispatcher.Beside]: [Engine.besideRuns], and where what it reads did not answer,
+// the seat's mail waits until it does ([sandbox.Coordinator.AwaitRuns]). A delivery that
+// arrives meanwhile waits too, and asks nothing.
+func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error) {
+	rt := e.sandbox.Load()
+	if rt == nil {
+		return besideAnswer{}, nil
+	}
+	if rt.coordinator.AwaitsRuns(ctx, handle) {
+		return waitsUnread, nil
+	}
+	at, err := e.besideRuns(ctx, rt, handle, evs)
+	switch {
+	case err == nil:
+		rt.coordinator.RunsRead(ctx, handle)
+	case rt.coordinator.AwaitRuns(ctx, handle, err):
+		return waitsUnread, nil
+	}
+	return at, err
+}
+
+// besideRuns is what evs wait on: below the cap, with a run of the seat holding
 // it, whether evs wait on one of its runs, each wake routed to the run it
 // relates to on the way ([Engine.routeWake]); the key a run names is checked
 // still held last, since the listing may trail the coordinator and a run parked
 // on a person holds none. An event whose commit a box has yet to speak for is
 // asked about beside the inbox and waits aside for the answer ([Engine.askMakers]);
 // what came with it is routed at once.
-func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error) {
-	rt := e.sandbox.Load()
-	if rt == nil {
-		return besideAnswer{}, nil
-	}
+func (e *Engine) besideRuns(ctx context.Context, rt *sandboxRuntime, handle string,
+	evs []*events.Event) (besideAnswer, error) {
+
 	// A RUN PARKED ON ANOTHER RUN keeps its conversation busy too (ADR-0176),
 	// and so does a finishing one (ADR-2865).
 	if count := rt.coordinator.SeatCount(handle); count.Holding == 0 && count.Waiting == 0 {
