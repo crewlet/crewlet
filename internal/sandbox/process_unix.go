@@ -90,6 +90,9 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 			"environment of its own, which os/exec would fill with the engine's; "+
 			"it was not started", cmd.argv[0])
 	}
+	if cmd.missing != nil {
+		return nil, cmd.missing
+	}
 	proc := exec.Command(cmd.argv[0], cmd.argv[1:]...) //nolint:noctx // ctx is enforced below, on the GROUP
 	proc.Dir = cmd.cwd
 	proc.Env = hostbox.Environ(cmd.env)

@@ -226,7 +226,11 @@ func (r *NodeRemovals) sees(ctx context.Context, id string) (*nodeSight, error) 
 		return nil, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
 	}
 	fleet.declines = r.e.declinesRemovals(ctx)
-	return fleet.of(id, nil), nil
+	n := fleet.of(id, nil)
+	if n.lastOn, err = r.e.lastOn(ctx, id, r.e.Company().Seats()); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
+	}
+	return n, nil
 }
 
 // again is a removal that is under way, which ask may hurry, or have go without something. Who does either is who it is done for from there
@@ -341,12 +345,32 @@ func saysRead(row coord.NodePositions) bool {
 
 // goesWith is the nodes that count as gone where somebody asks for the removal of the one called id: itself, and all others that go.
 func goesWith(all []coord.NodeRemoval, id string) map[string]bool {
-	goes := map[string]bool{}
+	goes := removedBy(all)
+	goes[id] = true
+	return goes
+}
+
+// removedBy is whether each node that all is of goes or went, by its id: one that somebody has back doesn't.
+func removedBy(all []coord.NodeRemoval) map[string]bool {
+	goes := make(map[string]bool, len(all)+1)
 	for _, is := range all {
 		goes[is.Node] = is.Step != coord.RemovalReturns
 	}
-	goes[id] = true
 	return goes
+}
+
+// lastOn is the agents whose lease last named the node called id, by handle: who waits for it where no other is signed in for them
+// ([placement.Plan.Waits]).
+func (e *Engine) lastOn(ctx context.Context, id string, seats []placement.Seat) (map[string]bool, error) {
+	named, err := e.backends.Coord.PreferredNodes(ctx, coord.ClassSeat)
+	if err != nil {
+		return nil, fmt.Errorf("engine: read which node each agent was on: %w", err)
+	}
+	out := map[string]bool{}
+	for _, seat := range seats {
+		out[seat.Handle] = named[coord.SeatResource(seat.ID)] == id
+	}
+	return out, nil
 }
 
 // givesUp is is with what ask has the company do without from then on, which is the one loss that there is and nothing else, and refused what
@@ -454,22 +478,31 @@ func (n *nodeSight) never(goes map[string]bool) (whys []string) {
 	return whys
 }
 
-// bound are the agents of seats that nothing runs any more once the nodes of goes are gone, and that this one may run: by its id, or by
-// labels that no other has. Of one that holds no presence now nothing says the labels.
-func (n *nodeSight) bound(goes map[string]bool, seats []placement.Seat) (agents []words.Said) {
-	others := n.besides(goes)
+// bound are the agents of seats that the node serves best once those of goes are gone. stop are those that nothing runs any more then, and
+// that this one may run: by its id, or by labels or something of its machine's that no other has. refused are those that run on another
+// all the same, where nothing signs their models in: this one is signed in for them, or holds no presence now and they wait for it. Of such
+// a one nothing says more than that and its id.
+func (n *nodeSight) bound(goes map[string]bool, seats []placement.Seat) (stop, refused []words.Said) {
+	plan, here := placement.Over(seats, n.besides(goes)), placement.Plan{}
 	profile, there := n.profile()
+	if there {
+		here = placement.Over(seats, []placement.NodeProfile{profile})
+	}
 	for _, seat := range seats {
-		may := func(p placement.NodeProfile) bool { return p.PlacesSeats() && seat.Placement.Matches(p.ID, p.Labels) }
-		if (seat.Placement.Node == n.id || there && may(profile)) && !slices.ContainsFunc(others, may) {
-			agents = append(agents, words.Said(seat.Handle))
+		best := plan.Best(seat.Handle)
+		better := here.Best(seat.Handle) < best
+		switch agent := words.Said(seat.Handle); {
+		case best == placement.Unfit && (better || seat.Placement.Node == n.id):
+			stop = append(stop, agent)
+		case best == placement.Unsigned && (better || !there && n.lastOn[seat.Handle] && plan.Waits(seat, n.id)):
+			refused = append(refused, agent)
 		}
 	}
-	return agents
+	return stop, refused
 }
 
-// boundNamed is how many agents a check names that would stop with the node. Each may be given another placement, so it is a list to go
-// through, and a company may have hundreds.
+// boundNamed is how many agents a check names that would stop with the node, or be refused without it. Each may be given another placement,
+// so it is a list to go through, and a company may have hundreds.
 const boundNamed = 20
 
 // foreseen is what it comes to, for whoever is to know beforehand.
@@ -503,9 +536,15 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 			out.Warnings = append(out.Warnings, syncUnsaid(unsaid)+".")
 		}
 	}
-	if bound := n.bound(goes, seats); len(bound) > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work may run %s: give %s another placement first, or %s with "+
-			"this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"), oneOf(len(bound), "it stops", "they stop")))
+	stop, refused := n.bound(goes, seats)
+	if len(stop) > 0 {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work can run %s: give %s another placement first, or another "+
+			"node what %s, or %s with this one.", words.AndMore(stop, boundNamed), oneOf(len(stop), "it", "them"),
+			oneOf(len(stop), "it needs", "they need"), oneOf(len(stop), "it stops", "they stop")))
+	}
+	if len(refused) > 0 {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work is signed in for %s: sign one in first, or the turns %s "+
+			"without this one are refused.", words.AndMore(refused, boundNamed), oneOf(len(refused), "it takes", "they take")))
 	}
 	if !n.there() {
 		said := n.said()

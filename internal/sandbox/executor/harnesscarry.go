@@ -2585,7 +2585,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		content := f.Content
 		_, layered := row.Layered[f.Path]
 		if layered {
-			if f, content = r.lay(ctx, box, paths, row, &rec, f, paths.kept(delivered.files[f.Path]), runs); content == "" {
+			if f, content = r.lay(ctx, box, paths, req, row, &rec, f, paths.kept(delivered.files[f.Path]), runs); content == "" {
 				continue
 			}
 		}
@@ -2691,7 +2691,7 @@ func standingAt(ctx context.Context, box sandbox.Sandbox, places map[string]stri
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return nil, fmt.Errorf("executor: finding which of the seat's memory a repository keeps: %w", err)
+		return nil, fmt.Errorf("executor: finding which of the seat's files a box has: %w", err)
 	}
 	stand := map[string]bool{}
 	for name := range strings.SplitSeq(res.Stdout, "\x00") {
@@ -3484,6 +3484,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	formats := executorkeep.BuiltinFormats()
 	secrets := newScrubber(paths.scrubbed(scrub))
+	over := room != nil || ended // nothing is kept of a job that still runs, and its harness, at work there, is asked nothing
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
 		content := read.files[p]
 		if left, changed := theirs(p); left {
@@ -3508,7 +3509,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			continue
 		}
 		if _, layered := row.Layered[p]; layered {
-			if change := r.part(ctx, box, paths, row, rec, read.files, p, secrets, nameEntry); change != nil {
+			if change := r.part(ctx, box, paths, row, rec, over, read.files, p, secrets, nameEntry); change != nil {
 				take.Changes = append(take.Changes, *change)
 			}
 			continue
@@ -3570,7 +3571,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		}
 		take.Changes = append(take.Changes, change)
 	}
-	if room != nil || ended { // a job that still runs keeps none of them, and its harness is at work there
+	if over {
 		faults := r.faulty(ctx, box, paths, row, take.Changes)
 		take.Changes = slices.DeleteFunc(take.Changes, func(c executorkeep.FileChange) bool { return faults[c.Path] != "" })
 		for _, p := range slices.Sorted(maps.Keys(faults)) {

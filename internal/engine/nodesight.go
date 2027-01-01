@@ -58,7 +58,7 @@ type fleetSight struct {
 // fleetSight reads it, but for the streams, the data and whom the logs count: a node without the company's data goes by this too, and has
 // none of its logs.
 func (e *Engine) fleetSight(ctx context.Context) (*fleetSight, error) {
-	out := &fleetSight{self: e.profile, needed: e.roleNeeded, known: map[string]bool{}}
+	out := &fleetSight{self: e.itself(), needed: e.roleNeeded, known: map[string]bool{}}
 	var err error
 	if out.where, err = e.whereAll(ctx); err != nil {
 		return nil, err
@@ -192,6 +192,8 @@ type nodeSight struct {
 	id, peer string
 	// streams are those with a copy on the node and those that can't be read, the smallest first.
 	streams []seenStream
+	// lastOn is the agents that were on it last ([Engine.lastOn]), where whoever looks asked.
+	lastOn map[string]bool
 }
 
 // of is the node with the id. seen is how its streams came along so far, by name: one that can't be read now is as it was seen last.

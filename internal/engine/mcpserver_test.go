@@ -117,7 +117,7 @@ func TestMain(m *testing.M) {
 	}
 	// A launch of a real runner writes the note helper into its box, which a
 	// test binary finds only where helperbuild names it.
-	os.Exit(helperbuild.WithHelpers(func() int { return sandboxtest.WithBoxRoot(m.Run) }))
+	os.Exit(helperbuild.WithHelpers(func() int { return sandboxtest.WithHost(m.Run) }))
 }
 
 // runToolServer speaks newline-delimited JSON-RPC until stdin closes, or

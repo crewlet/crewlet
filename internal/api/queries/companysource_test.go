@@ -1,11 +1,14 @@
 package queries_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 )
 
 // companySource is the company seam over an AUTHORED document.
@@ -30,6 +33,24 @@ func companySource(t *testing.T, c *config.Company) func() (*config.Company, *or
 			t.Fatalf("this fixture's company does not build an org: %v", err)
 		}
 		return c, o
+	}
+}
+
+// seatSource is that company's agent seats as the engine gives them to placement, each needing of its
+// node what needs says, by its handle.
+func seatSource(t *testing.T, c *config.Company, needs map[string]placement.Needs) func() []placement.Seat {
+	t.Helper()
+	return func() []placement.Seat {
+		_, o := companySource(t, c)()
+		var out []placement.Seat
+		for role := range o.AllRoles() {
+			if id, agent := o.AgentIDFor(role); agent {
+				out = append(out, placement.Seat{ID: id, Handle: role.Handle(), Placement: role.Placement,
+					Needs: needs[role.Handle()]})
+			}
+		}
+		slices.SortFunc(out, func(a, b placement.Seat) int { return strings.Compare(a.Handle, b.Handle) })
+		return out
 	}
 }
 

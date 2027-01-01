@@ -193,9 +193,8 @@ const claudeFaultsWait = 20 * time.Second
 // which values those are only its own release knows, and `claude doctor` tells, all at once. That runs
 // none of the file's hooks or helper commands, and with no way out ends as soon in every box
 // (measured, 2.1.358). In a home of its own, since it writes there.
-func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switches string,
-	_, seats []executorkeep.Entry) ([]string, error) {
-	content := executorkeep.ClaudeSettings.Join(seats)
+func claudeFaults(ctx context.Context, box sandbox.Sandbox, ask layeredAsk) ([]string, error) {
+	paths, content := ask.paths, executorkeep.ClaudeSettings.Join(ask.seats)
 	q, home := shellword.Quote, paths.claudeFaultsHome()
 	room := clearLaunchFiles(paths.WorkDir(), home)
 	if err := execOK(ctx, box, room, "making room to ask Claude Code about the seat's settings"); err != nil {
@@ -204,10 +203,10 @@ func claudeFaults(ctx context.Context, box sandbox.Sandbox, paths Paths, switche
 	if err := box.WriteFile(ctx, home+"/settings.json", []byte(paths.laid(content))); err != nil {
 		return nil, fmt.Errorf("executor: writing the seat's settings to ask Claude Code about: %w", err)
 	}
-	ask := "PATH=" + q(paths.BinDir()) + `:"$PATH"; export PATH; ` + switches + "cd -- " + q(home) + " || exit 1\n" +
+	doctor := "PATH=" + q(paths.BinDir()) + `:"$PATH"; export PATH; ` + ask.switches + "cd -- " + q(home) + " || exit 1\n" +
 		"HOME=" + q(home) + " CLAUDE_CONFIG_DIR=" + q(home) + " CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 " +
 		noWayOut + "TERM=dumb NO_COLOR=1 claude doctor < /dev/null; ce=$?; cd /; (" + room + "); exit $ce"
-	res, err := box.Exec(ctx, shellword.Login(ask), sandbox.ExecOptions{TimeoutSec: claudeFaultsWait.Seconds()})
+	res, err := box.Exec(ctx, shellword.Login(doctor), sandbox.ExecOptions{TimeoutSec: claudeFaultsWait.Seconds()})
 	said, ready := shellword.LoginSaid(res.Stdout)
 	switch {
 	case err != nil:

@@ -62,6 +62,9 @@ type Signals struct {
 	// NotSignedIn is a sign-in known bad without a call: nothing signs it in,
 	// its login is missing or expired, or its credential's lifetime passed.
 	NotSignedIn bool
+	// Elsewhere is why the node can't run the job on it, in a person's words, ""
+	// where it can.
+	Elsewhere string
 	// LastServed and Full are the balancer's own ([Member]).
 	LastServed time.Time
 	Full       bool
@@ -79,6 +82,9 @@ func Read(s Signals, now time.Time) Member {
 		m.Known, fresh = true, nil
 	}
 	switch {
+	case s.Elsewhere != "":
+		// BEFORE ITS LIMIT, which a seat would be parked for and then not run on.
+		m.State, m.Why = Elsewhere, s.Elsewhere
 	case s.SitOut != nil && s.SitOut.Until.After(now):
 		m.State, m.Until, m.Why = Limit, s.SitOut.Until, reachedWhy(s.Kind, s.SitOut.Window, fresh)
 	case !s.Refused.IsZero() && !s.Refused.Before(s.Answered):
