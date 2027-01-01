@@ -458,8 +458,8 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 			l.lit = l.lit || w.filled().isPaint()
 		case "w:shadow", "w:emboss", "w:imprint", "w14:props3d":
 			l.lit = l.lit || isOn(value)
-		case "w:w": // how wide its letters are, in hundredths
-			if e.number("val", 100) <= 10 {
+		case "w:w": // how wide its letters are
+			if e.share("val", 100, 1) <= 0.1 {
 				l.size = new(0.0)
 			}
 		case "w:spacing", "w:trHeight": // lines and rows, which cut off what is higher where theirs is exact
@@ -587,9 +587,9 @@ func (w *officeText) filled() *color {
 		w.x.each(func(e *officeTag) {
 			switch e.name {
 			case "a:alpha":
-				c.a = e.number("val", 100_000) / 100_000
+				c.a = e.share("val", 100_000, 1)
 			case "w14:alpha": // how much is seen of what is behind it: a shadow has 60,000 here and 40,000 there
-				c.a = 1 - e.number("val", 0)/100_000
+				c.a = 1 - e.share("val", 100_000, 0)
 			default: // lighter, darker, and more like that
 				c.any, c.name = true, 0
 			}

@@ -184,6 +184,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a small word":                           {"a.docx", word(run(`<w:sz w:val="2"/>`), ""), word(run(`<w:sz w:val="12"/>`), ""), tiny},
 		"a small word as Arabic ones are":        {"a.docx", word(run(`<w:cs/><w:szCs w:val="2"/>`), ""), word(run(`<w:szCs w:val="2"/>`), ""), tiny},
 		"one that goes to the left":              {"a.docx", word(run(`<w:rtl/><w:sz w:val="24"/><w:szCs w:val="2"/>`), ""), word(run(`<w:rtl/><w:sz w:val="2"/><w:szCs w:val="24"/>`), ""), tiny},
+		"one that is narrow in percent":          {"a.docx", word(run(`<w:w w:val="1%"/>`), ""), word(run(`<w:w w:val="80%"/>`), ""), tiny},
 		"a narrow word":                          {"a.docx", word(run(`<w:w w:val="1"/>`), ""), word(run(`<w:w w:val="80"/>`), ""), tiny},
 		"a paragraph off the page":               {"a.docx", word(`<w:p><w:pPr><w:ind w:left="-20000"/></w:pPr>`+run("")[5:], ""), word(`<w:p><w:pPr><w:ind w:left="720"/></w:pPr>`+run("")[5:], ""), off},
 		"a deleted word":                         {"a.docx", word(`<w:p><w:del><w:r><w:delText>SECRET</w:delText></w:r></w:del></w:p>`, ""), word(`<w:p><w:ins><w:r><w:t>SECRET</w:t></w:r></w:ins></w:p>`, ""), gone},
@@ -239,6 +240,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"hollow letters with a shadow":   {"a.pptx", slides(shape("", `><a:grpFill/>`, "SECRET")), slides(shape("", `><a:noFill/>`+cast("outerShdw", "40000"), "SECRET")), clear},
 		"letters in a shade of white":    {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(white, ">"+strings.Replace(white, `"/>`, `"><a:lumMod val="50000"/></a:srgbClr>`, 1), "SECRET")), same},
 		"letters without ink on a slide": {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", ">"+blue, "SECRET")), clear},
+		"letters that do so in percent":  {"a.pptx", slides(shape("", ">"+glass("000000", "0%"), "SECRET")), slides(shape("", ">"+glass("000000", "90%"), "SECRET")), clear},
 		"letters that let all through":   {"a.pptx", slides(shape("", `><a:solidFill><a:srgbClr val="000000"><a:alpha val="0"/></a:srgbClr></a:solidFill>`, "SECRET")), slides(shape("", `><a:solidFill><a:srgbClr val="000000"><a:alpha val="90000"/></a:srgbClr></a:solidFill>`, "SECRET")), clear},
 	} {
 		t.Run(name, func(t *testing.T) {

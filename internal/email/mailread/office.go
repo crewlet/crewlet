@@ -517,10 +517,23 @@ func isOn(value string) bool { return value != "0" && value != "false" && value 
 // has is whether an attribute is there that switches something on.
 func (e *officeTag) has(name string) bool { return e.attr(name) != "" && isOn(e.attr(name)) }
 
-// number is an attribute as a number, or usual where it is none. What Go reads besides, NaN and
-// the infinite, no office file has.
-func (e *officeTag) number(name string, usual float64) float64 {
-	if n, err := strconv.ParseFloat(e.attr(name), 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+// number is an attribute as a number, or usual where it is none.
+func (e *officeTag) number(name string, usual float64) float64 { return numberOr(e.attr(name), usual) }
+
+// share is an attribute that says how much of a whole something is: in parts, of which the whole
+// has so many, or in percent, as the strict form of the format has it.
+func (e *officeTag) share(name string, parts, usual float64) float64 {
+	text, isPercent := strings.CutSuffix(e.attr(name), "%")
+	if isPercent {
+		parts = 100
+	}
+	return numberOr(text, usual*parts) / parts
+}
+
+// numberOr is a text as a number, or usual where it is none. What Go reads besides, NaN and the
+// infinite, no office file has.
+func numberOr(text string, usual float64) float64 {
+	if n, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		return n
 	}
 	return usual

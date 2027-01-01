@@ -247,7 +247,7 @@ func (w *officeText) fillOf(e *officeTag) *color {
 			}
 			w.x.each(func(e *officeTag) {
 				if e.name == "a:alphaModFix" {
-					c.a *= e.number("amt", 100_000) / 100_000
+					c.a *= e.share("amt", 100_000, 1)
 				}
 			})
 		})
