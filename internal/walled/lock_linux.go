@@ -26,7 +26,9 @@ import (
 func StartAgain(keep Keep, argv func(wall, dir string) []string) error {
 	// The thread that is held is the one that starts the binary again.
 	runtime.LockOSThread()
-	yield()
+	if !keep.Prompt {
+		yield()
+	}
 	if err := keepDescriptors(); err != nil {
 		return err
 	}
@@ -49,18 +51,18 @@ func StartAgain(keep Keep, argv func(wall, dir string) []string) error {
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("giving up new privileges: %w", err)
 	}
-	dir, err := giveUpRights(keep.Dir)
-	if err != nil {
+	var err error
+	if keep.Dir, err = giveUpRights(keep.Dir); err != nil {
 		return err
 	}
-	wall, err := landlock(dir, keep.Writes)
+	wall, err := landlock(keep)
 	if err != nil {
 		return err
 	}
 	if wall == "" && keep.Must {
 		return ErrNoLock
 	}
-	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall, dir)...), os.Environ())
+	err = unix.Exec(sandbox.SelfExe(), append([]string{os.Args[0]}, argv(wall, keep.Dir)...), os.Environ())
 	if errors.Is(err, unix.EACCES) {
 		self, _ := os.Readlink(sandbox.SelfExe())
 		err = fmt.Errorf("%w: %s has to be root's own, or executable for everybody (chmod a+x)", err, self)
@@ -128,9 +130,9 @@ func landlockVersion() (int, error) {
 }
 
 // landlock leaves this thread, and what it starts, no file but this binary with what
-// it is linked to and dir, no TCP, and no signal to a process outside. It returns what
-// it is called where a person reads it, or nothing on a kernel that has none.
-func landlock(dir string, writes bool) (string, error) {
+// it is linked to and those of keep, no TCP, and no signal to a process outside. It returns
+// what it is called where a person reads it, or nothing on a kernel that has none.
+func landlock(keep Keep) (string, error) {
 	version, err := landlockVersion()
 	if err != nil {
 		return "", nil //nolint:nilerr // the filter still stands ([GiveUp]), and the caller says whether it is enough
@@ -162,7 +164,7 @@ func landlock(dir string, writes bool) (string, error) {
 	}
 	defer func() { _ = unix.Close(int(set)) }()
 
-	left, err := granted(dir, writes, rules.Handled_access_fs)
+	left, err := granted(keep, rules.Handled_access_fs)
 	if err != nil {
 		return "", err
 	}
@@ -185,8 +187,9 @@ type rule struct {
 }
 
 // granted are all the rules there are: for this binary with what it is linked to, for what a
-// dynamic loader reads to find that, and for dir. The kernel knows the rights in known.
-func granted(dir string, writes bool, known uint64) ([]rule, error) {
+// dynamic loader reads to find that, and for what keep names. The kernel knows the rights in
+// known.
+func granted(keep Keep, known uint64) ([]rule, error) {
 	linked, err := executable()
 	if err != nil {
 		return nil, err
@@ -198,14 +201,28 @@ func granted(dir string, writes bool, known uint64) ([]rule, error) {
 	for _, file := range []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"} {
 		rules = append(rules, rule{path: file, access: unix.LANDLOCK_ACCESS_FS_READ_FILE, maybe: true})
 	}
+	for _, path := range keep.Reads {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(keep.Dir, path)
+		}
+		is, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		access := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE)
+		if is.IsDir() { // the kernel refuses a rule that names this right for a file
+			access |= unix.LANDLOCK_ACCESS_FS_READ_DIR
+		}
+		rules = append(rules, rule{path: path, access: access})
+	}
 	folder := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)
-	if writes {
+	if keep.Writes {
 		folder |= unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
 			unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_DIR |
 			known&unix.LANDLOCK_ACCESS_FS_TRUNCATE
 	}
-	if dir != "" {
-		rules = append(rules, rule{path: dir, access: folder})
+	if keep.Dir != "" {
+		rules = append(rules, rule{path: keep.Dir, access: folder})
 	}
 	return rules, nil
 }
@@ -225,8 +242,8 @@ func leave(set int, r rule) error {
 	return nil
 }
 
-// executable is this binary and the files it is linked to: its loader and the
-// libraries that one mapped.
+// executable is this binary and the files it is linked to: its loader, the libraries that
+// one mapped, and each that this process has loaded since.
 func executable() ([]string, error) {
 	maps, err := os.Open("/proc/self/maps")
 	if err != nil {

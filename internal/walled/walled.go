@@ -23,6 +23,16 @@ type Keep struct {
 	Dir    string
 	Writes bool
 
+	// Reads are more files and folders that it still reads, such as what a library asks a
+	// machine about itself. A relative one lies in Dir, and is named because it can be a link
+	// to a file elsewhere. One that is not there, or that this process cannot get at, is
+	// passed over.
+	Reads []string
+
+	// Prompt is whether a person waits for what it works out. It then weighs as much as its
+	// engine, to which every other yields ([Niceness]).
+	Prompt bool
+
 	// Must is whether there is no such process where the kernel has no Landlock. It
 	// otherwise goes on behind the filters alone.
 	Must bool

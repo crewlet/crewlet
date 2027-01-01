@@ -5,10 +5,10 @@
 // right for it and a machine no program beside the engine's.
 //
 // There are two kinds. One COMPUTES and does nothing else, as what runs the programs of
-// modules does (internal/module/host), which puts its walls up from [StartAgain],
-// [RefuseStarts] and [GiveUp]. One also TALKS, over connections that its engine took or
-// made and hands it. That kind is for email, which anybody can send, and this package has all
-// of it: [Start] is the engine's side, and [Run] the process's.
+// modules (internal/module/host) and what hears dictation (internal/speech) do. Each puts its
+// walls up from [StartAgain], [RefuseStarts] and [GiveUp]. One also TALKS, over connections
+// that its engine took or made and hands it. That kind is for email, which anybody can send,
+// and this package has all of it: [Start] is the engine's side, and [Run] the process's.
 //
 // # The walls
 //
@@ -18,8 +18,9 @@
 //     ends nothing else. But it runs as the engine's user, who can read the engine's
 //     files and its environment, where its secrets are.
 //   - LANDLOCK, on Linux from 5.13 where it is switched on. It leaves the process this
-//     binary, the libraries that is linked to, and at most one folder ([Keep]). From 6.7
-//     it also takes TCP, and from 6.12 signals to a process outside.
+//     binary, the libraries that it is linked to or has loaded, and the files and the folder
+//     that are named for it ([Keep]). From 6.7 it also takes TCP, and from 6.12 signals to a
+//     process outside.
 //   - SYSTEM CALL FILTERS, on every Linux. The first ([RefuseStarts]) takes sockets, of
 //     which Landlock knows one kind, starting programs, and getting into another namespace,
 //     since whoever makes one of users is root in it. The second ([GiveUp]) leaves the 33 calls
@@ -63,7 +64,7 @@
 // is said to be over, or to have broken off, so one that was cut is never read as whole.
 //
 // LANDLOCK IS REQUIRED HERE, where one that computes goes on behind its filters without it:
-// an admin chooses a module, and nobody chooses who writes an email.
+// an admin chooses a module, only a colleague dictates, and nobody chooses who writes an email.
 //
 // NO WALL STANDS BETWEEN THE JOBS OF ONE PROCESS. Whoever gets into one has the channels
 // and the connections of all, and what those before them left in its memory. Two

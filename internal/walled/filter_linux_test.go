@@ -2,6 +2,7 @@ package walled
 
 import (
 	"encoding/binary"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -182,8 +183,9 @@ func TestACallByAnotherNumber(t *testing.T) {
 	}
 }
 
-// LANDLOCK LEAVES A PROCESS THIS BINARY, ITS LIBRARIES AND ITS FOLDER, and what a loader reads
-// to find those. The filter behind it opens nothing, so of one more path only this case tells.
+// LANDLOCK LEAVES A PROCESS THIS BINARY, ITS LIBRARIES AND ITS FOLDER, what a loader reads to
+// find those, and what is named for it, where a link in its folder leads to included. The filter
+// behind it opens nothing, so of one more path only this case tells.
 func TestWhatLandlockLeaves(t *testing.T) {
 	const (
 		reads  = unix.LANDLOCK_ACCESS_FS_READ_FILE
@@ -194,17 +196,22 @@ func TestWhatLandlockLeaves(t *testing.T) {
 		cuts = unix.LANDLOCK_ACCESS_FS_TRUNCATE // from its third version on
 	)
 	loader := []string{"/etc/ld.so.cache", "/etc/ld.so.preload", "/etc/ld-musl-" + muslArch + ".path"}
+	own := t.TempDir()
+	linked := filepath.Join(own, "linked")
+	if err := os.Symlink("/proc/cpuinfo", linked); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
-		dir           string
-		writes        bool
+		keep          Keep
 		known, folder uint64
 	}{
 		{known: cuts},
-		{dir: "/own", known: cuts, folder: lists},
-		{dir: "/own", writes: true, known: cuts, folder: lists | writes | cuts},
-		{dir: "/own", writes: true, folder: lists | writes},
+		{keep: Keep{Dir: "/own"}, known: cuts, folder: lists},
+		{keep: Keep{Dir: "/own", Writes: true}, known: cuts, folder: lists | writes | cuts},
+		{keep: Keep{Dir: "/own", Writes: true}, folder: lists | writes},
+		{keep: Keep{Dir: own, Reads: []string{"/proc/cpuinfo", "/proc/self", "/is/not/there", "linked", "nor/is/this"}}, known: cuts, folder: lists},
 	} {
-		left, err := granted(c.dir, c.writes, c.known)
+		left, err := granted(c.keep, c.known)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,14 +225,26 @@ func TestWhatLandlockLeaves(t *testing.T) {
 				want.access, want.maybe = reads, true
 			case strings.Contains(filepath.Base(r.path), ".so"): // a library, or the loader
 				want.access = runs
-			case r.path == c.dir:
+			case r.path == c.keep.Dir:
 				want.access = c.folder
+			case r.path == "/proc/cpuinfo", r.path == linked:
+				want.access = reads
+			case r.path == "/proc/self":
+				want.access = lists
 			}
 			if r != want {
 				t.Errorf("%+v leaves a process %+v, want %+v", c, r, want)
 			}
 		}
-		if !self || c.dir != "" && left[len(left)-1].path != c.dir {
+		for _, path := range []string{"/proc/cpuinfo", "/proc/self", linked} {
+			if is := slices.ContainsFunc(left, func(r rule) bool { return r.path == path }); is != (c.keep.Reads != nil) {
+				t.Errorf("%+v leaves a process something of %s: %t", c, path, is)
+			}
+		}
+		if is := slices.ContainsFunc(left, func(r rule) bool { return r.path == c.keep.Dir }); is != (c.keep.Dir != "") {
+			t.Errorf("%+v leaves a process something of its folder: %t", c, is)
+		}
+		if !self {
 			t.Errorf("%+v leaves a process %+v", c, left)
 		}
 	}
