@@ -1245,6 +1245,26 @@ func (q *Queue) ListSubscriptions(_ context.Context, topicPattern string) ([]que
 	return out, nil
 }
 
+// MissingSubscriptions reports which of pairs this broker holds no subscription
+// for. A priority lane is part of its subscription here, so none is ever without.
+func (q *Queue) MissingSubscriptions(_ context.Context, pairs []queue.Subscription) ([]queue.Subscription, error) {
+	q.broker.mu.Lock()
+	defer q.broker.mu.Unlock()
+	if q.notStartedLocked() {
+		return nil, ErrNotStarted
+	}
+	if q.broker.down {
+		return nil, ErrBrokerDown
+	}
+	var missing []queue.Subscription
+	for _, pair := range pairs {
+		if _, there := q.broker.subs[subKey{topic: pair.Topic, group: pair.Group}]; !there {
+			missing = append(missing, pair)
+		}
+	}
+	return missing, nil
+}
+
 func compareSubscriptions(a, b queue.Subscription) int {
 	if c := strings.Compare(a.Topic, b.Topic); c != 0 {
 		return c

@@ -1339,6 +1339,13 @@ it under `executor` as a problem. Run the engine as a non-root user (the contain
 image already does). An OpenCode entry is not
 affected.
 
+### The engine's walled processes
+
+To [open emails](../concepts/email.md#what-opens-an-email), to run a module's program and to [hear dictation](dictation.md#how-it-works) the engine starts itself once more. On Linux such a process gives up files, connections, starting programs and any right of root's before it takes anything in. What is around the engine has to let it:
+
+- **A filter of system calls has to allow the calls that put the walls up**: `seccomp`, `landlock_create_ruleset`, `landlock_add_rule` and `landlock_restrict_self`, and `capset` where the engine has a right of root's. In a systemd unit, `SystemCallFilter=@system-service` holds them all from systemd 257 on. From 254 add `@sandbox`, and before that the first four by name.
+- **Where root runs the engine, what such a process reads has to be root's own or open to everybody**, since it has none of root's rights: the engine's binary (`chmod a+x`), and a dictation recognizer that [you prepared](dictation.md#where-the-recognizer-comes-from).
+
 ### Where a box writes
 
 A `direct` or `container` box is a directory under one **box root**: `providers.sandbox.local.state_dir`, else
@@ -2657,7 +2664,7 @@ Linux lets only root open a port below 1024, and other mail servers come to 25 a
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 ```
 
-The processes that [open emails](../concepts/email.md#what-opens-an-email) and run modules give that right up before they read a word. A unit that filters system calls (`SystemCallFilter`) has to allow `capset` for it. Where root runs the engine, they give up every right of root's, so the binary has to be root's own or executable for everybody (`chmod a+x`).
+[The engine's walled processes](#the-engines-walled-processes) give that right up before they take anything in.
 
 **In the firewall**, with the port it leads to in the node's file, `mail.port: 2525`:
 

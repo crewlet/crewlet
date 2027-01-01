@@ -61,7 +61,7 @@ const AdvisorFindings = "findings"
 
 // EmailCheck and EmailSecondCheck are the email targets a [RemovalAt] can name:
 // the model that reads every email, and the one that has to agree before an
-// email is refused.
+// email that comes in is refused.
 const (
 	EmailCheck       = "check"
 	EmailSecondCheck = "second_check"

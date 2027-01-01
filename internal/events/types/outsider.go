@@ -56,7 +56,7 @@ func InEmail(conversation string) bool { return strings.HasPrefix(conversation, 
 // in another app. The next turn on that is still for whom the item is, with their bound, and she
 // can be asked in it. But the sentence it reads there was made of an outsider's, so the work says
 // so wherever it goes ([WorkingFor.WordsOf]), until one of the company's people writes on it. While
-// it does it writes first to nobody outside, it joins no run without it, and what it says is no order.
+// it does it writes to nobody first, it joins no run without it, and what it says is no order.
 
 // WordsUntold is a [WorkingFor.WordsOf] where it can't be told whether an outsider's words are
 // in the work: read as if they were, the closed end.

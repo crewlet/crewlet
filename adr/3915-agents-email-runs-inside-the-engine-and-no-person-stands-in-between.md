@@ -28,7 +28,7 @@
   - `internal/agent/builtin.TestAnAnswerGoesOnlyToWhoWrote`
   - `internal/agent/builtin.TestTheBytesThatAreCheckedAreTheBytesThatLeave`
   - `internal/agent/builtin.TestAnAgentReadsOnlyWhatTheCheckLetThrough`
-  - `internal/agent/builtin.TestAnOutsidersWorkWritesFirstToNobodyOutside`
+  - `internal/agent/builtin.TestAnOutsidersWorkWritesToNobodyFirst`
   - `internal/agent/builtin.TestAnOrderGoesOnWhileTheAgentWorks`
   - `internal/agent/builtin.TestAFollowUpTakesTheOrderOfItsSchedulingTurnAlong`
   - `internal/agent/builtin.TestAColleagueSeesOnlyEmailTheyMaySee`
@@ -100,11 +100,11 @@ nobody answers. The address is a credential: Crewlet shows it to an administrato
 and to its agent alone. What came there names it, for whoever may read that
 agent's emails.
 
-An agent writes to somebody who has not written only in work of the company's
-own: for one of its people, an agent or a schedule, or by itself. Work for
-somebody outside says so through every hand it is passed on to, and writes to
-nobody but them. The company's own work that came with an outsider's words says
-that too, and begins no email until one of its people writes on it
+An agent writes to somebody first only in work of the company's own: for one of
+its people, an agent or a schedule, or by itself. Work for somebody outside says
+so through every hand it is passed on to, and writes to nobody but them. The
+company's own work that came with an outsider's words says that too, and begins no
+email until one of its people writes on it
 ([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). The
 check reads who asked for such an email and for what as the engine has it, and
 never as the agent says it: what the agent had said to them before, and what it
@@ -144,7 +144,7 @@ be made or doesn't arrive. A node that hasn't read the switch, the stop or the
 company's hold has no email.
 
 What this forbids: a way to an agent for a stranger's words, or out for an
-agent's, that skips the rules or the checks, an email to somebody new by the work
+agent's, that skips the rules or the checks, an email to anybody else by the work
 of somebody outside, a setting that turns off one of them alone, code of the
 engine's own process that opens a message, a check that has a tool or whose
 silence counts as a yes, and a read of an agent's past that shows a turn's words and

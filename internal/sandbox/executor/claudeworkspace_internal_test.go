@@ -58,9 +58,10 @@ func claudesOwnInAProject(t *testing.T) []string {
 }
 
 // WHAT A RUN WRITES FOR ITSELF WHERE IT STARTS IS IN THE SEAT'S NEXT BOX: the instructions there and the
-// `.claude`, a file of any name in it, each by its kind and with its executable bit; and one the run deletes is
-// gone from it. NOT THE REST OF THAT DIRECTORY, which is the run's work and its repositories, NOR WHAT CLAUDE
-// CODE KEEPS THERE FOR ITSELF, a schedule among it, which no take names.
+// `.claude`, a file of any name in it, each by its kind and with its executable bit; the instructions of the
+// home above it, which every run there reads too; and one the run deletes is gone from it. NOT THE REST OF
+// EITHER DIRECTORY, which is the run's work and its repositories, NOR WHAT CLAUDE CODE KEEPS THERE FOR ITSELF, a
+// schedule among it, which no take names.
 //
 // Mutations, each red: drop any one of claudeWorkScopes, or the folder around them; keep its instructions as
 // configuration; drop a name from the folder's own.
@@ -72,7 +73,8 @@ func TestWhatARunWritesWhereItStartsIsInItsNextBox(t *testing.T) {
 	seats := map[string]executorkeep.FileKind{"CLAUDE.md": words, "CLAUDE.local.md": words, "AGENTS.md": words,
 		".claude/CLAUDE.md": words, ".claude/rules/go/tests.md": words, ".claude/agents/reviewer.md": config,
 		".claude/commands/ship.md": config, ".claude/hooks/format.sh": config, ".claude/extra/deep/imported.md": config,
-		".claude/skills/mine/SKILL.md": skill, ".claude/skills/mine/scripts/run.sh": skill}
+		".claude/skills/mine/SKILL.md": skill, ".claude/skills/mine/scripts/run.sh": skill,
+		"../CLAUDE.md": words, "../CLAUDE.local.md": words, "../AGENTS.md": words}
 	for rel := range seats {
 		put(t, dir, rel, "of "+rel+"\n")
 	}
@@ -82,7 +84,7 @@ func TestWhatARunWritesWhereItStartsIsInItsNextBox(t *testing.T) {
 		}
 	}
 	for _, rel := range []string{"notes.txt", "repo/CLAUDE.md", "repo/.claude/agents/a.md", ".agents/skills/x/SKILL.md",
-		".claude/hooks/__pycache__/format.pyc", ".claude/skills/mine/__pycache__/x.pyc"} {
+		".claude/hooks/__pycache__/format.pyc", ".claude/skills/mine/__pycache__/x.pyc", "../notes.txt", "../QWEN.md", "../repo/CLAUDE.md"} {
 		put(t, dir, rel, "{}\n")
 	}
 	runs := []string{".claude/hooks/format.sh", ".claude/skills/mine/scripts/run.sh"}
@@ -113,7 +115,7 @@ func TestWhatARunWritesWhereItStartsIsInItsNextBox(t *testing.T) {
 			t.Errorf("in the next box %s holds %q (%v)", rel, readBoxFile(dir, rel), err)
 		}
 	}
-	gone := map[string]executorkeep.FileKind{"AGENTS.md": words, ".claude/agents/reviewer.md": config,
+	gone := map[string]executorkeep.FileKind{"AGENTS.md": words, "../CLAUDE.md": words, ".claude/agents/reviewer.md": config,
 		".claude/skills/mine/SKILL.md": skill, ".claude/skills/mine/scripts/run.sh": skill}
 	for rel := range gone {
 		if err := os.Remove(filepath.Join(dir, rel)); err != nil {
@@ -150,8 +152,8 @@ func TestTheWorkspacesOwnNamesAreTheProgramsList(t *testing.T) {
 	}
 }
 
-// workFiles is each file that directory has carried by its path alone, with what a turn writes there in
-// word's place.
+// workFiles is each file that directory and the home have carried by its path alone, with what a turn writes
+// there in word's place.
 func workFiles(t *testing.T) map[string]func(word string) string {
 	t.Helper()
 	out := map[string]func(string) string{}
@@ -160,12 +162,12 @@ func workFiles(t *testing.T) map[string]func(word string) string {
 			continue
 		}
 		out[s.stored()] = func(word string) string { return "the " + word + "'s\n" }
-		if s.stored() == claudeWorkServersStored {
+		if path.Base(s.stored()) == claudeHomeServersStored {
 			out[s.stored()] = func(word string) string { return laidOut(t, `{"mcpServers":{"mine":{"command":"`+word+`"}}}`) }
 		}
 	}
-	if len(out) != 4 {
-		t.Fatalf("the row carries %d files by their paths, want the four of the directory a run starts in", len(out))
+	if len(out) != 8 {
+		t.Fatalf("the row carries %d files by their paths, want four of the directory a run starts in and four of the home", len(out))
 	}
 	return out
 }
@@ -209,7 +211,7 @@ func (w *workTurns) takes(t *testing.T, what, at string, why executorkeep.LeftOu
 	}
 }
 
-// ONE FILE OF THAT DIRECTORY IS THE SEAT'S AS ONE OF A FOLDER IS: every turn in a kept box has it, each turn's
+// ONE FILE OF THAT DIRECTORY, OR OF THE HOME, IS THE SEAT'S AS ONE OF A FOLDER IS: every turn in a kept box has it, each turn's
 // change to it is taken, one a person deleted is gone from the box, and a link a run left in its place goes,
 // what it led to left alone. A DIRECTORY IN ITS PLACE STANDS, and costs that file alone, for as long as it does.
 //
@@ -281,7 +283,7 @@ func TestAFileWhereARunStartsIsTheSeatsInEveryTurn(t *testing.T) {
 func TestAFileTheSetupLeftWhereARunStartsStaysTheSetups(t *testing.T) {
 	t.Parallel()
 	for stored := range workFiles(t) {
-		if stored == claudeWorkServersStored {
+		if path.Base(stored) == claudeHomeServersStored {
 			continue // kept a server at a time: TestTheServersWhereARunStartsAreKeptOneAtATime
 		}
 		for _, by := range keptBoxLaunches {
@@ -306,10 +308,11 @@ func TestAFileTheSetupLeftWhereARunStartsStaysTheSetups(t *testing.T) {
 				w = &workTurns{r: r, box: box, home: PathsFor(box).Home, by: by, has: w.has}
 				target := sandbox.HarnessMemoryFile{Path: "handbook.md", Content: "the setup's handbook\n"}
 				put(t, w.home, target.Path, target.Content)
-				link(t, "../handbook.md", filepath.Join(w.home, stored))
+				leads := strings.Repeat("../", strings.Count(stored, "/")) + target.Path
+				link(t, leads, filepath.Join(w.home, stored))
 				for range 2 {
 					w.launch(t, "beside the setup's link", target, rule, sandbox.HarnessMemoryFile{Path: stored, Content: target.Content})
-					if to, err := os.Readlink(filepath.Join(w.home, stored)); err != nil || to != "../handbook.md" {
+					if to, err := os.Readlink(filepath.Join(w.home, stored)); err != nil || to != leads {
 						t.Errorf("the setup's link leads to %q (%v)", to, err)
 					}
 					w.takes(t, "beside the setup's link", stored, executorkeep.LeftPlaceUnusable)
@@ -341,12 +344,13 @@ func TestARepositorysOwnConfigurationIsTheRepositorys(t *testing.T) {
 				".claude/agent-memory/a/MEMORY.md": "- theirs\n"} {
 				put(t, dir, rel, content)
 			}
-			homes := sandbox.HarnessMemoryFile{Path: inFolder("agents/a.md"), Content: "the home's\n"}
+			homes := []sandbox.HarnessMemoryFile{{Path: inFolder("agents/a.md"), Content: "the home's\n"},
+				{Path: "CLAUDE.md", Content: "the home's\n"}}
 			w.has = append(workOf(map[string]string{"CLAUDE.md": "the seat's\n", ".mcp.json": `{"mcpServers":{"mine":{"command":"c"}}}`,
-				".claude/skills/x/SKILL.md": hermesSkill("x"), ".claude/agent-memory-local/a/MEMORY.md": "- the seat's\n"}).Files, homes)
+				".claude/skills/x/SKILL.md": hermesSkill("x"), ".claude/agent-memory-local/a/MEMORY.md": "- the seat's\n"}).Files, homes...)
 			for i, removes := range []string{"", ".git", ""} {
 				before := treeOf(t, dir)
-				w.launch(t, "a turn in a repository", homes)
+				w.launch(t, "a turn in a repository", homes...)
 				if after := treeOf(t, dir); !maps.Equal(after, before) {
 					t.Fatalf("launch %d in the repository left\n%v\nwant it as it stood\n%v", i, after, before)
 				}
@@ -459,32 +463,37 @@ func TestTheSettingsWhereARunStartsAreKeptOneAtATime(t *testing.T) {
 func TestTheServersWhereARunStartsAreKeptOneAtATime(t *testing.T) {
 	t.Parallel()
 	const secret = "sk-test-handed-to-the-job-0123456789"
-	r, box, dir := workBox(t)
-	put(t, dir, ".mcp.json", `{"mcpServers":{"setups":{"command":"setups"}}}`)
-	stored := laidOut(t, `{"mcpServers":{"a":{"command":"a"},"b":{"command":"b"}}}`)
-	mem := workOf(map[string]string{".mcp.json": stored})
-	launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
-	both := laidOut(t, `{"mcpServers":{"setups":{"command":"setups"},"a":{"command":"a"},"b":{"command":"b"}}}`)
-	if got := readBoxFile(dir, ".mcp.json"); got != both {
-		t.Errorf("the run has\n%s\nwant\n%s", got, both)
-	}
-	put(t, dir, ".mcp.json", `{"mcpServers":{"setups":{"command":"setups"},"b":{"command":"b"},
-		"c":{"command":"c","args":["`+PathsFor(box).Home+`/x"]},"crewlet":{"command":"c"},"crewlet__x":{"command":"c"},
-		"keyed":{"env":{"KEY":"`+secret+`"}}}}`)
-	got, left := taken(t, r, box, secret)
-	if now, want := keptOf(t, executorkeep.ClaudeServers, claudeWorkServersStored, stored, got),
-		laidOut(t, `{"mcpServers":{"b":{"command":"b"},"c":{"command":"c","args":["${BOX_HOME}/x"]}}}`); now != want || len(got) != 1 {
-		t.Errorf("of %v the set keeps\n%s\nwant\n%s", keysOf(got), now, want)
-	}
-	if want := []string{claudeWorkServersStored + " mcpServers.crewlet overrules_launch",
-		claudeWorkServersStored + " mcpServers.crewlet__x overrules_launch",
-		claudeWorkServersStored + " mcpServers.keyed holds_secret"}; !slices.Equal(leftEntries(left), want) {
-		t.Errorf("left out are %q, want %q", leftEntries(left), want)
-	}
-	r, box, dir = workBox(t)
-	launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
-	if got := readBoxFile(dir, ".mcp.json"); got != stored {
-		t.Errorf("a box whose setup lists none has\n%s\nwant the seat's", got)
+	for _, at := range []string{claudeWorkServersStored, claudeHomeServersStored} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			r, box, _ := workBox(t)
+			home := PathsFor(box).Home
+			put(t, home, at, `{"mcpServers":{"setups":{"command":"setups"}}}`)
+			stored := laidOut(t, `{"mcpServers":{"a":{"command":"a"},"b":{"command":"b"}}}`)
+			mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: at, Content: stored})
+			launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+			both := laidOut(t, `{"mcpServers":{"setups":{"command":"setups"},"a":{"command":"a"},"b":{"command":"b"}}}`)
+			if got := readBoxFile(home, at); got != both {
+				t.Errorf("the run has\n%s\nwant\n%s", got, both)
+			}
+			put(t, home, at, `{"mcpServers":{"setups":{"command":"setups"},"b":{"command":"b"},
+				"c":{"command":"c","args":["`+home+`/x"]},"crewlet":{"command":"c"},"crewlet__x":{"command":"c"},
+				"keyed":{"env":{"KEY":"`+secret+`"}}}}`)
+			got, left := taken(t, r, box, secret)
+			if now, want := keptOf(t, executorkeep.ClaudeServers, at, stored, got),
+				laidOut(t, `{"mcpServers":{"b":{"command":"b"},"c":{"command":"c","args":["${BOX_HOME}/x"]}}}`); now != want || len(got) != 1 {
+				t.Errorf("of %v the set keeps\n%s\nwant\n%s", keysOf(got), now, want)
+			}
+			if want := []string{at + " mcpServers.crewlet overrules_launch", at + " mcpServers.crewlet__x overrules_launch",
+				at + " mcpServers.keyed holds_secret"}; !slices.Equal(leftEntries(left), want) {
+				t.Errorf("left out are %q, want %q", leftEntries(left), want)
+			}
+			r, box, _ = workBox(t)
+			launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+			if got := readBoxFile(PathsFor(box).Home, at); got != stored {
+				t.Errorf("a box whose setup lists none has\n%s\nwant the seat's", got)
+			}
+		})
 	}
 }
 
