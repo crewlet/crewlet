@@ -74,7 +74,7 @@ script:
       Engineer on at Operator, and you approve its change when its card shows.
 expect:
   told:
-    - 'Now on step “Turn Site Reliability Engineer on at "Operator"”'
+    - 'Now on step "Turn Site Reliability Engineer on at \"Operator\""'
     - "Ask Crewlet prepares its change by itself"
     - "never tell the person to press a button for what you can do"
   says: [approve]

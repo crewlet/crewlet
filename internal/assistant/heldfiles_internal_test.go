@@ -29,7 +29,7 @@ func TestTheModelIsToldWhereAStepsDownloadedFileIs(t *testing.T) {
 		{PlanID: uuid.New(), Step: "hand-in", Where: wire.HeldInDownloads},
 		{PlanID: plan, Step: "elsewhere", Where: wire.HeldInDownloads},
 	})
-	for _, want := range []string{"“Hand the key to Crewlet”", "held by the Crewlet app for " +
+	for _, want := range []string{`"Hand the key to Crewlet"`, "held by the Crewlet app for " +
 		"that step until 2026-12-01T21:32:00Z", "saved a copy in their Downloads folder as it arrived"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the model was told %q, want %q in it", said, want)

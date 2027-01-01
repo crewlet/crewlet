@@ -176,7 +176,7 @@ func briefTitle(page *wire.PageContext) string {
 // short lines, so all of it fits where a table's rows would not.
 func briefSummary(b *wire.BriefCard) string {
 	var s strings.Builder
-	fmt.Fprintf(&s, "[brief of %s", oneLine(b.Scope.Title))
+	fmt.Fprintf(&s, "[brief of %s", quoted(b.Scope.Title))
 	if r := b.Scope.Record; r != nil {
 		fmt.Fprintf(&s, ", limited to %s %s", r.Kind, oneLine(r.ID))
 	}
