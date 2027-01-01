@@ -16,6 +16,9 @@ func inspect(int) (Process, bool, error) {
 	return Process{}, false, errors.ErrUnsupported
 }
 
+// bootID has none either.
+func bootID() (string, error) { return "", errors.ErrUnsupported }
+
 // groupLiving has no kernel record to read either, for the same reason: a
 // group reported as having no living member is one a caller may discard.
 func groupLiving(int) (bool, error) {

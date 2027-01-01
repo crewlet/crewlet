@@ -53,7 +53,6 @@ func bootUsageFleet(t *testing.T) *usageFleet {
 		b.Node.ID, b.Secrets = id, keys
 		b.Store.Path = filepath.Join(t.TempDir(), id, "crewlet.db")
 		b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
-		b.Coordination.Type = config.CoordinationEmbeddedKV
 		SeedStore(t, &b)
 		e, _ := bootNodeWith(t, &b, cfg, func(back *Backends) {
 			if id == "node-b" {

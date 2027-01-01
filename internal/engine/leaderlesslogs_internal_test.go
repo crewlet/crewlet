@@ -39,7 +39,6 @@ func onExternalBroker(t *testing.T) (*externaltest.Server, config.Bootstrap, *co
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
-	b.Coordination.Type = config.CoordinationEmbeddedKV
 	b.Node.ID = coverageNodeID
 	SeedStore(t, &b)
 	return srv, b, cfg

@@ -58,7 +58,6 @@ func TestWhatANodeRunsWithSaysWhatGivesIt(t *testing.T) {
 		"stream.store_dir":      {Value: "/srv/crewlet@prod/stream", From: FromFile},
 		"stream.type":           {Value: "embedded", From: FromDefault},
 		"stream.replicas":       {Value: int64(1), From: FromDefault},
-		"coordination.type":     {Value: "local", From: FromDefault},
 		"api.host":              {Value: DefaultAPIHost, From: FromDefault},
 		"api.port":              {Value: int64(8443), From: FromFile},
 		"api.external_url":      {Value: "https://crewlet.example.com", From: FromFile},
