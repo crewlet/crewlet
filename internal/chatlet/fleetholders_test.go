@@ -1943,7 +1943,7 @@ func TestNoFlagGoesPastWhatTheQuestionDoesNotName(t *testing.T) {
 }
 
 // ALL THAT GOES IS NAMED, not the last record of it: a's rows alone hold six records in a row that the log lost, and b's database
-// is replaced. Both answers say six, that many rooms are gone once b goes on, and the status says to stop a before the flag.
+// is replaced. Both answers say six, and that many rooms are gone once b goes on. The flag goes past a, which runs: each way loses something.
 //
 // Mutations: name the last record alone; send to the flag while a runs and holds more than is named.
 func TestAChoiceNamesAllThatGoes(t *testing.T) {
