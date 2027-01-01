@@ -759,6 +759,24 @@ func TestAnotherNodeMayRunASeatItWouldNotStartNow(t *testing.T) {
 
 // A presence row that names no node cannot be placed on, and one node's two rows
 // are one node.
+func TestASeatWhoseEveryNodeTakesNoneNowIsSaidWithThem(t *testing.T) {
+	t.Parallel()
+	seats := seatsWith(SeatPlacement{}, "ceo")
+	seats = append(seats, seatsWith(SeatPlacement{Node: "b"}, "pinned")...)
+	nodes := []NodeProfile{{ID: "b", Closed: true}, {ID: "a", Closed: true}}
+	said := func() string {
+		plan := Over(seats, nodes)
+		return fmt.Sprint(plan.Closed("ceo"), plan.Closed("pinned"), plan.Closed("nobody"))
+	}
+	if got := said(); got != "[a b] [b] []" {
+		t.Errorf("with both taking none now: %s, want [a b] [b] []", got)
+	}
+	nodes[1].Closed = false
+	if got := said(); got != "[] [b] []" {
+		t.Errorf("with node-a taking some: %s, want [] [b] []", got)
+	}
+}
+
 func TestComputeIgnoresAnonymousAndDuplicatePeers(t *testing.T) {
 	t.Parallel()
 

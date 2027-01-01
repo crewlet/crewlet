@@ -1460,23 +1460,27 @@ func (p *Provider) SandboxCredentialDocument() string {
 //
 // A subscription entry with neither a token nor a key sends none: its box
 // signs in with the login [Provider.SandboxCredentials] seeds.
-func (p *Provider) SandboxEnv() map[string]string {
+func (p *Provider) SandboxEnv() map[string]string { return SandboxEnvOf(p.profile, p.env, p.auth) }
+
+// SandboxEnvOf is [Provider.SandboxEnv] of an entry on profile whose env and sign-in are env and auth:
+// their values, or the texts a company document has in their place, which say the same on every node.
+func SandboxEnvOf(profile harnessprofile.Profile, entrys map[string]string, auth Auth) map[string]string {
 	// Read off [childEnv] like [Provider.signIn]: what the auth mode removes from
 	// the child it removes from the box, and what it sets (the credential,
 	// [harnessprofile.Profile.SubscriptionEnv]) it sets there. The rest is this
 	// host's and stays on it: the host allowlist, the isolation variables (a box
 	// points HOME and XDG at its own home) and the profile's fixed env and
 	// passthrough (a box is configured by its runner, internal/sandbox/executor).
-	env := childEnv(p.profile, &Checkout{}, p.env, p.auth)
-	names := slices.Collect(maps.Keys(p.env))
-	names = append(names, p.profile.TokenEnv, p.profile.APIKeyEnv)
-	names = append(names, slices.Collect(maps.Keys(p.profile.SubscriptionEnv))...)
+	env := childEnv(profile, &Checkout{}, entrys, auth)
+	names := slices.Collect(maps.Keys(entrys))
+	names = append(names, profile.TokenEnv, profile.APIKeyEnv)
+	names = append(names, slices.Collect(maps.Keys(profile.SubscriptionEnv))...)
 	// THE ZONE TRAVELS TOO ([childZone]): a run in a box reports its limit
 	// in its own zone, and the engine reads a reset the harness names without
 	// one in the zone it handed the run, never in whatever the box's image
 	// defaults to.
 	names = append(names, harnessprofile.ZoneVariable)
-	isolation := p.profile.IsolationVariables()
+	isolation := profile.IsolationVariables()
 	out := map[string]string{}
 	for _, name := range names {
 		if name == "" || slices.Contains(isolation, name) {

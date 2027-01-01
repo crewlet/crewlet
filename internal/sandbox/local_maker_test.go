@@ -5,6 +5,7 @@ package sandbox
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -322,6 +323,45 @@ func TestARuntimeThatDoesNotAnswerLosesNoBox(t *testing.T) {
 			if asked := held.listings(t) - before; asked != 1 {
 				t.Errorf("the runtime was asked %d times for one pass, want once", asked)
 			}
+		})
+	}
+}
+
+// A RUNTIME THAT THE ENGINE DOESN'T FIND MAKES NO BOX ANOTHER'S, whichever holds it: the box is handed
+// back, whatever is asked of it fails by what is missing, and it goes on once that is there again. A run
+// whose box can't be had is given up after a minute, and its container would work on.
+//
+// Mutations, each red: take the runtime that isn't there for docker; start its command all the same.
+func TestABoxWaitsForARuntimeThatIsNotFound(t *testing.T) {
+	for _, name := range []string{"docker", "podman"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			held := newBuildRuntime(t, name, root)
+			box := mustCreate(t, held.cell(root, nil), Spec{TurnID: "t-1", Placement: Container})
+			layout := layoutOf(t, box)
+			again := &Local{opts: LocalOptions{Placement: Container, Image: "img"}, root: root,
+				cli: containerCLI{late: &lateRuntime{}}}
+			asked := func(when string, want error) {
+				t.Helper()
+				reached, err := again.Connect(t.Context(), box.ID())
+				if err != nil {
+					t.Fatalf("%s, Connect = %v; want the box", when, err)
+				}
+				if _, err = reached.Exec(t.Context(), "true", ExecOptions{}); !errors.Is(err, want) {
+					t.Errorf("%s, Exec = %v; want %v", when, err, want)
+				}
+			}
+
+			t.Setenv("PATH", t.TempDir())
+			asked("with its runtime not found", exec.ErrNotFound)
+			if err := again.Kill(t.Context(), box.ID()); !errors.Is(err, exec.ErrNotFound) {
+				t.Errorf("Kill = %v; want what is missing", err)
+			}
+			if gone(layout) || !held.holds(layout) {
+				t.Errorf("the box is gone: %v, its container kept: %v; want both kept", gone(layout), held.holds(layout))
+			}
+			t.Setenv("PATH", held.dir)
+			asked("found again", nil)
 		})
 	}
 }

@@ -62,14 +62,16 @@ A node is given one seat at a time, and only one that would then fall to it: whe
 - while it takes none, is starting seats (`seats_starting`) or has a free one to take, because how full it is is about to change;
 - that it failed, for as long as that counts; and one it failed before that only where no other seat is worth moving;
 - while it has started nothing since it failed a seat another node may run (`seats_failing`), for as long as a failure counts;
-- for an hour after it let a free seat lie for its half minute, or until it takes one or restarts. Meanwhile a free seat falls to it only where no other node is left for it.
+- for an hour after it let a free seat lie for its half minute, or until it takes one or restarts.
+
+In the last two cases a free seat that wasn't its own falls to it only where no other node is left for it.
 
 **[`role.placement`](../guides/fleet.md#placement) and [what a node's machine has](../guides/fleet.md#what-an-agent-needs-of-its-node) say which nodes a seat may fall to at all.** Every seat that some live node placing seats (running seats, not withdrawn) can run falls to one: how full a node is only compares it with others and never stops it from taking a seat, so a satellite labelled for one pinned seat cannot fill up on seats others could run and leave that one unserved. A seat no such node can run is what `seats_unplaceable` reports.
 
 **What a machine is without** is on its node's row (`seats_lack`), and every node weighs a seat against every row alike:
 
-- **Without the cell or the harness** the seat's work runs in, a node is as one that the placement leaves out. It gives the seat up if it has it.
-- **Without a sign-in for its models**, a node is given the seat only where no live node has one. Even then a seat whose last node is away waits for that node (`seats_wait_for_a_sign_in`), since on any other every turn would be refused.
+- **Without the cell or the harness** the seat's work runs in, a node is as one that the placement leaves out. It gives the seat up if it has it. Of an [LLM fleet](llm-fleets.md) a node needs those of one member.
+- **Without a sign-in for its models**, a node is given the seat only where no live node has one. Even then a seat whose last node is away, or has lost what the work runs in, waits for that node (`seats_wait_for_a_sign_in`), since on any other every turn would be refused. Not for one that somebody [removed](../guides/fleet.md#removing-a-node).
 - **Without a program that one of its tool servers starts with**, a node is given the seat only where no node that may run it has them all.
 - A node that holds a seat and serves it worse than another would gives it to that one, whatever room either has, at the pace of any other move. `seat_given_away` says `for` what.
 - A node that has just started, or has just applied a revision, takes no seat until it has looked up what that company's seats need of it.

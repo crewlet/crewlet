@@ -68,7 +68,7 @@ func (e *Engine) seatLacks() []placement.Thing {
 }
 
 // lacksProbed reports whether this node lacks something that a probe finds, a cell or a program as a run's
-// shell has it: an agent waits for it, so it is asked for at each reading, as a program is.
+// shell has it: an agent may wait for it, so it is asked for at each reading, as a program is.
 func (e *Engine) lacksProbed() bool {
 	return slices.ContainsFunc(e.seatLacks(), func(t placement.Thing) bool {
 		return t.Kind() == placement.CellThing || t.Kind() == placement.BoxProgramThing
@@ -125,8 +125,9 @@ func (e *Engine) readLacks(ctx context.Context, c *Company) {
 	before := e.lacks.latest.Swap(&seatLacks{of: c, lacks: lacks})
 	if before == nil && len(missing) > 0 || before != nil && !slices.Equal(before.lacks, lacks) {
 		log.InfoContext(ctx, "node_lacks", "missing", missing,
-			"detail", "what the company's agents need that this node does not have: one whose work runs in it is "+
-				"not given to this node, and one whose model is not signed in here goes to a node where it is")
+			"detail", "what the company's agents work with that this node does not have: one whose work runs in "+
+				"nothing else is not given to this node, and one whose model is not signed in here goes to a node "+
+				"where it is")
 	}
 	e.nudgeAdmission()
 }

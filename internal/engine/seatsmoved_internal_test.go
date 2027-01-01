@@ -72,7 +72,7 @@ roles:
   - {name: Lead, handle: lead, llm: zulu}
   - {name: Dev, handle: dev, llm: zulu}
 `)
-	onCodex.needs = map[string]placement.Needs{"lead": {Runs: []placement.Thing{placement.ProgramThing.Named("codex")}}}
+	onCodex.needs = map[string]placement.Needs{"lead": workIn(placement.ProgramThing.Named("codex"))}
 	for _, c := range []struct {
 		name           string
 		previous, next *Company

@@ -659,9 +659,9 @@ that does is without [something its work needs](#what-an-agent-needs-of-its-node
 The engine will not widen a selector, so it logs `seats_unplaceable` with the handles
 and what is missing where, and leaves them.
 Expect this after a pinned node dies: the pin is a constraint, and a constraint
-has a cost. A pinned seat can also wait without that warning for a node that is
-live and not ready yet (catching up, `seat_claims_withheld`), which takes it once
-level.
+has a cost. A seat can also wait without that warning for a node that is live and
+takes none yet (catching up, `seat_claims_withheld`). Settings › Nodes names that
+node, which takes the seat once level.
 
 **A seat that stops matching is handed back.** Narrow a selector under a node
 holding the seat, or change that node's labels, and from the next sweep the node
@@ -686,18 +686,22 @@ on its row of [`GET /fleet`](../reference/api-endpoints.md#get-fleet):
 | A sign-in for its model | The entry's login, token or key is there, or a call on it has been answered | keeps the agent, and is given no other |
 | What its [tool servers](tools-and-mcp.md) start with | The program is on the engine's `PATH` | runs the agent without those tools, where no node that may run it has them |
 
+On an [LLM fleet](../concepts/llm-fleets.md) one member is enough: the agent goes to a
+node that can run it on any, and works there on those.
+
 **Installing it is all there is to do.** Within about half a minute the node takes the
 agents that need it, with nothing restarted. A node that loses something keeps its agents for two
 minutes, since a daemon or a harness may only be restarting. Then it gives each up once the
 turn it is in has ended.
 
 **Where no node has it, the agent waits.** Settings › Nodes lists it under **Not running
-anywhere**, with what each node it may run on is without, and after ten minutes the alarm
-[`llm_no_server`](../reference/alarms.md) names it.
+anywhere**, with what each node it may run on is without. Ten minutes without a cell or a
+harness for it raise the alarm [`llm_no_server`](../reference/alarms.md).
 
 **A missing sign-in stops no agent that runs**, since a harness can be signed in by a way
 that the engine doesn't see. An agent that no node is signed in for starts all the same,
-except where the node it was last on is away: it waits for that one.
+unless the node it was last on is away, or has lost the cell or the harness: then it waits
+for that one, until you sign its model in on another or [remove that node](#removing-a-node).
 
 **What can't be told for certain keeps no agent away**: a program whose name holds a
 `${VAR}`, the programs of a box whose [`sandbox.setup`](../concepts/code-sandbox.md) can
@@ -1131,7 +1135,10 @@ node had read and a log doesn't hold, until you re-anchor that log on it. To go 
 
 An agent that no other node can run stops with it: only this node meets its
 [placement](#placement), or [has what it needs](#what-an-agent-needs-of-its-node). The check
-names up to twenty: give each another placement first, or another node what it needs.
+names up to twenty: give each another placement first, or another node what it needs. It
+names those too whose model is signed in on no other: they go to one all the same, and every
+turn they take there without this node's sign-in is refused. Sign the model in on another
+first.
 
 Several nodes that run are removed one after another, and one that is down waits for none
 of them. To have another go first, have the one whose turn it is back, and remove it again
@@ -1341,8 +1348,8 @@ nodes.
   (`missing` says what each is without), or clear what made the only matching node
   withdraw (`seats_shed_unserviceable` on that node).
 - **`seats_wait_for_a_sign_in`**: a seat waits for the node it was last on, since no
-  live node is signed in for its model. Start that node again, or sign the model in
-  on another.
+  live node is signed in for its model. Start that node again, sign the model in on
+  another, or [remove the node](#removing-a-node) if it is gone for good.
 - **`node_lacks`**: what the company's agents need that this node is without, each
   time that changes. Nothing is wrong where another node has it.
 - **`seat_claims_blocked_by_older_protocol`**: an unfinished upgrade.

@@ -62,15 +62,17 @@
 // seats need ([NodeProfile.Lacks]), and a company says what each needs ([Needs]), the same to
 // every node. From the two comes how well a node serves a seat ([Fit]), which goes before how
 // full it is: a node that cannot run the seat's work holds it no longer, and a seat that
-// another serves better is given there, whatever room either has.
+// another serves better is given there, whatever room either has. Of a part of the work that
+// more than one model can do, as each member of an LLM fleet can, one is enough ([Way]).
 //
 // WHAT A ROW SAYS IS WHAT IS MISSING, never what is there: a row that says nothing is that of
 // a node which has not looked yet, and it is dealt seats like any other.
 //
 // A MISSING SIGN-IN KEEPS A SEAT FROM COMING, NOT FROM STAYING. Its turns would be refused, and
 // an agent that is refused twice stands still until a person resumes it, while one that waits
-// for its node goes on by itself ([Plan.Waits]). Where nobody is signed in there is nowhere
-// better, so it runs as it always did, and says what it is refused.
+// for its node goes on by itself ([Plan.Waits]), for as long as that is to come back: none waits
+// for a node that somebody removed. Where nobody is signed in there is nowhere better, so it runs
+// as it always did, and says what it is refused.
 //
 // # A seat is given away where that is worth an interrupted agent
 //
@@ -414,7 +416,8 @@ type NodeProfile struct {
 	Starting bool
 
 	// Failing says that the node lately failed to start seats that others may start, and has
-	// started none since ([Failures.Failing]): it takes those that fall to it and is given none.
+	// started none since ([Failures.Failing]): it takes its own back and those that no other
+	// would, and is given none.
 	Failing bool
 
 	// Room is what the node's machine has for its agents' runs. Zero where it
@@ -788,6 +791,15 @@ func (p Plan) Waits(seat Seat, last string) bool {
 	}
 	i := slices.IndexFunc(p.Nodes, func(n NodeProfile) bool { return n.ID == last })
 	return i < 0 || !slices.Contains(p.homes[seat.Handle], i) && seat.Placement.Matches(last, p.Nodes[i].Labels)
+}
+
+// Closed is the nodes that may take the seat where none of them takes any now
+// ([NodeProfile.Closed]), by id, and nothing where one does.
+func (p Plan) Closed(handle string) []string {
+	if slices.ContainsFunc(p.homes[handle], func(i int) bool { return !p.Nodes[i].Closed }) {
+		return nil
+	}
+	return p.Homes(handle)
 }
 
 // Placeable are the seats some live node placing seats may run, by handle.

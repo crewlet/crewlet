@@ -65,8 +65,10 @@ type nodeRemovalsDuty struct {
 	holder func(context.Context) (string, error)
 	free   seenFree
 
-	// tells is told of each change of a removal: what a server leaves of the streams' copies is another duty's to see to.
+	// tells is told of each change of a removal: what a server leaves of the streams' copies is another duty's to see to. And hears
+	// is given every removal at each look, which every node takes, whoever has the duty. Nil tells nobody.
 	tells func()
+	hears func([]coord.NodeRemoval)
 
 	records coord.NodeRemovals
 	hands   removalHands
@@ -88,8 +90,21 @@ func (e *Engine) startNodeRemovals(ctx context.Context) {
 		return
 	}
 	e.nodeRemovals = e.nodeRemovalsHere()
-	e.nodeRemovals.tells = e.fleetSettings.wake
+	e.nodeRemovals.tells, e.nodeRemovals.hears = e.fleetSettings.wake, e.hearsRemoved
 	e.nodeRemovals.start(ctx)
+}
+
+// hearsRemoved keeps who goes or went of all ([Engine.nodeRemoved]).
+func (e *Engine) hearsRemoved(all []coord.NodeRemoval) {
+	goes := removedBy(all)
+	e.removedNodes.Store(&goes)
+}
+
+// nodeRemoved reports whether somebody removed the node with that id, by what this one read last: no agent waits for it then
+// ([seat.Config.Removed]).
+func (e *Engine) nodeRemoved(id string) bool {
+	goes := e.removedNodes.Load()
+	return goes != nil && (*goes)[id]
 }
 
 // nodeRemovalsHere is this node's part in them, which doesn't look yet.
@@ -154,6 +169,9 @@ func (d *nodeRemovalsDuty) look(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		d.free.last = time.Time{}
 		return nodeRemovalsLook, err
+	}
+	if d.hears != nil {
+		d.hears(all)
 	}
 	held := false
 	if len(all) > 0 {

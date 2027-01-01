@@ -21,6 +21,15 @@ var (
 	aSignIn    = placement.SignInThing.Named("coder")
 )
 
+// inCell and signedBy are the needs of an agent whose work runs in thing, or whose one model thing signs in.
+func inCell(thing placement.Thing) placement.Needs {
+	return placement.Needs{Work: [][]placement.Way{{{In: []placement.Thing{thing}}}}}
+}
+
+func signedBy(thing placement.Thing) placement.Needs {
+	return placement.Needs{Work: [][]placement.Way{{{SignIn: thing}}}}
+}
+
 // needing is the named seats, each with what it needs.
 func needing(needs map[string]placement.Needs) func() []placement.Seat {
 	return func() []placement.Seat {
@@ -59,8 +68,8 @@ func TestANodeGivesUpWhatItsMachineCannotRun(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
 	seats := needing(map[string]placement.Needs{
-		"box":   {Runs: []placement.Thing{aContainer}},
-		"talks": {SignIns: [][]placement.Thing{{aSignIn}}},
+		"box":   inCell(aContainer),
+		"talks": signedBy(aSignIn),
 	})
 	var here, there machine
 	there.without(aContainer, aSignIn)
@@ -126,7 +135,7 @@ func TestAWaitingAgentIsNotLookedForOnEveryPass(t *testing.T) {
 	t.Cleanup(func() { log = was })
 	f := newFleet(t)
 	f.seedHint("talks", "node-c")
-	needs := map[string]placement.Needs{"ceo": {}, "talks": {SignIns: [][]placement.Thing{{aSignIn}}}}
+	needs := map[string]placement.Needs{"ceo": {}, "talks": signedBy(aSignIn)}
 	var here machine
 	here.without(aSignIn)
 	store := &readCounter{Backend: f.store}
@@ -152,6 +161,30 @@ func TestAWaitingAgentIsNotLookedForOnEveryPass(t *testing.T) {
 	wantStrings(t, a.Sweep(f.ctx).Claimed, []string{"talks"}, "claimed once its model needs no sign-in")
 }
 
+// NO AGENT WAITS FOR A NODE THAT SOMEBODY REMOVED, which is not to come back: it starts at the next pass,
+// and says what it is refused. One that was on another waits for that.
+//
+// Mutations, each red: go by the lease that names the removed node; take every node for a removed one; look for
+// nothing more once the agent waited.
+func TestNoAgentWaitsForARemovedNode(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t)
+	f.seedHint("talks", "node-c")
+	f.seedHint("thinks", "node-d")
+	needs := map[string]placement.Needs{"talks": signedBy(aSignIn), "thinks": signedBy(aSignIn)}
+	var here machine
+	here.without(aSignIn)
+	removed := ""
+	a := f.newHost("node-a", Config{Seats: needing(needs), Lacks: here.read,
+		Removed: func(node string) bool { return node == removed }})
+	for range 2 {
+		wantStrings(t, a.Sweep(f.ctx).Claimed, nil, "claimed while both nodes may come back")
+		f.beats(SweepInterval, a)
+	}
+	removed = "node-c"
+	wantStrings(t, a.Sweep(f.ctx).Claimed, []string{"talks"}, "claimed once node-c was removed")
+}
+
 // WHERE NOBODY CAN RUN AN AGENT, THE LOG SAYS WHAT WHICH NODE IS WITHOUT, of that agent alone: "no node
 // matches" would send whoever reads it to the placement, which is fine.
 //
@@ -169,7 +202,7 @@ func TestASeatNobodyCanRunIsSaidWithWhatIsMissing(t *testing.T) {
 	here.without(aContainer, codex)
 	f.present("node-b", time.Hour, placement.NodeProfile{Lacks: []placement.Thing{aContainer}})
 	a := f.newHost("node-a", Config{Lacks: here.read, Seats: needing(map[string]placement.Needs{
-		"box": {Runs: []placement.Thing{aContainer}}, "ceo": {Runs: []placement.Thing{codex}}})})
+		"box": inCell(aContainer), "ceo": inCell(codex)})})
 	wantStrings(t, a.Sweep(f.ctx).Claimed, nil, "claimed where one agent waits and the other is node-b's")
 	line := said.String()
 	if !strings.Contains(line, "msg=seats_unplaceable") ||

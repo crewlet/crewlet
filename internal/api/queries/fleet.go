@@ -263,7 +263,7 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 
 	out := map[string]any{
 		"nodes": nodeRows, "seats": seatRows, "duties": dutyRows,
-		"unplaceable":    s.unplaceable(ctx, wanted, profiles, seatRows),
+		"unplaceable":    s.unplaceable(ctx, wanted, profiles, seatRows, removals),
 		"unmanned_roles": unmannedRoles(nodeRows, s.currentCompany()),
 		"this_node":      s.NodeID,
 		// What the fleet is converging ON, so a lagging node reads as "3
@@ -577,14 +577,15 @@ func lacksOf(node placement.NodeProfile, seats []placement.Seat) []machineThing 
 //
 // The question a fleet view exists to answer and the one a list of leases
 // cannot: such a seat is not "unclaimed yet", and it stays so until somebody
-// changes the config, starts a node, or gives one what it is without.
+// changes the config, starts a node, or gives one what it is without. Or until a node takes
+// seats again, where each that could run it takes none now.
 //
 // THE PLAN THE SEAT HOSTS GO BY ([placement.Over]), over the same rows, so this view
-// and their seats_unplaceable name the same seats: a node whose roles this build
+// names every seat that their seats_unplaceable does: a node whose roles this build
 // cannot read counts as running every role, and one that has withdrawn from
 // placement as no home at all.
 func (s Sources) unplaceable(ctx context.Context, wanted []placement.Seat, nodes []placement.NodeProfile,
-	held []map[string]any) []map[string]any {
+	held []map[string]any, removals []engine.NodeRemovalView) []map[string]any {
 
 	claimed := make(map[string]bool, len(held))
 	for _, seat := range held {
@@ -594,26 +595,33 @@ func (s Sources) unplaceable(ctx context.Context, wanted []placement.Seat, nodes
 	var last map[string]string
 	out := []map[string]any{}
 	for _, seat := range wanted {
-		best := plan.Best(seat.Handle)
-		if claimed[seat.Handle] || best < placement.Unsigned {
-			// Unclaimed but placeable is a moment rather than a fault: a
-			// node could take it.
+		if claimed[seat.Handle] {
 			continue
 		}
-		row := map[string]any{"handle": seat.Handle, "placement": seat.Placement}
+		row, on := map[string]any{"handle": seat.Handle, "placement": seat.Placement}, ""
+		best, kept := plan.Best(seat.Handle), plan.KeptFrom(seat)
 		if best == placement.Unsigned {
 			if last == nil {
-				last = s.lastNodes(ctx)
+				last = s.lastNodes(ctx, removals)
 			}
-			// SIGNED IN NOWHERE, it waits for the node it was on.
-			on := last[coord.SeatResource(seat.ID)]
-			if !plan.Waits(seat, on) {
+			on = last[coord.SeatResource(seat.ID)]
+		}
+		if plan.Waits(seat, on) {
+			row["waits_for"] = on // SIGNED IN NOWHERE, it waits for the node it was on.
+		} else if best < placement.Unfit {
+			// Unclaimed but placeable is a moment rather than a fault: a
+			// node could take it, unless every one that could takes none.
+			closed := plan.Closed(seat.Handle)
+			if len(closed) == 0 {
 				continue
 			}
-			row["waits_for"] = on
+			row["closed"] = closed
+			for _, node := range closed { // A sign-in missing there would not keep it away.
+				delete(kept, node)
+			}
 		}
-		// WHAT KEEPS IT FROM EACH NODE IT MAY RUN ON, absent where its placement names none.
-		if missing := missingOn(plan.KeptFrom(seat)); len(missing) > 0 {
+		// WHAT KEEPS IT FROM EACH OTHER NODE IT MAY RUN ON, absent where its placement names none.
+		if missing := missingOn(kept); len(missing) > 0 {
 			row["missing"] = missing
 		}
 		out = append(out, row)
@@ -639,16 +647,22 @@ func missingOn(by map[string][]placement.Thing) []nodeMissing {
 	return out
 }
 
-// lastNodes is the node that each seat's lease last named, by its resource.
+// lastNodes is the node that each seat's lease last named, by its resource, less any that
+// somebody removed: no seat waits for one.
 //
 // DEGRADES: without it a seat that waits for its node reads as one that a node is
 // about to take, which the next answer puts right.
-func (s Sources) lastNodes(ctx context.Context) map[string]string {
+func (s Sources) lastNodes(ctx context.Context, removals []engine.NodeRemovalView) map[string]string {
 	last, err := s.Coord.PreferredNodes(ctx, coord.ClassSeat)
 	if err != nil {
 		log.Log(ctx, logging.UnreadLevel(ctx), "fleet_last_nodes_failed", "error", err)
 		return map[string]string{}
 	}
+	maps.DeleteFunc(last, func(_, node string) bool {
+		return slices.ContainsFunc(removals, func(r engine.NodeRemovalView) bool {
+			return r.Node == node && r.Step != coord.RemovalReturns
+		})
+	})
 	return last
 }
 

@@ -430,12 +430,26 @@ func TestARowFullOfFailuresCountsOneOfEverySeat(t *testing.T) {
 	}
 }
 
-// A NODE THAT SAYS IT FAILS STILL GETS ITS SEATS BACK, and those no other node takes: it may be
-// only one of them that does not start there, and nobody else has the others' caches. What it is
-// spared is a seat given away to it, or drawn to it from a node that held it last.
+// A SEAT GOES BACK TO WHERE IT WAS THOUGH A NODE THAT STARTS NOTHING WOULD SERVE IT BETTER: it gets no seat
+// of another's, and the agent's caches and kept boxes are where the seat was.
 //
-// Mutations: deal it none, or forget that its own were there, and they fall to n2; let a seat go
-// there for being less full, and n2's falls to n1.
+// Mutations, each red: rank a node that starts nothing by how well it would serve the seat.
+func TestASeatGoesBackBesideABetterNodeThatStartsNothing(t *testing.T) {
+	t.Parallel()
+	b := boardOf(3).holds("n1", 9).holds("n2", 10).lacks("n1", npx).lacks("n2", npx)
+	b.seat("free", 1)
+	b.needs("free", Needs{Tools: []Thing{npx}}).look.Last["free"] = "n2"
+	want(t, "while n3 starts what it tries", b.falls(), "free n3")
+	b.node("n3").Failing = true
+	want(t, "while it starts nothing", b.falls(), "free n2")
+}
+
+// A NODE THAT SAYS IT FAILS STILL GETS ITS SEATS BACK, and those no other node would start: it may
+// be only one of them that does not start there, and nobody else has the others' caches. What it is
+// spared is every other: a new one, one given away to it, or drawn to it from a node that held it last.
+//
+// Mutations, each red: deal it none; forget that its own were there; let a seat go there for being less
+// full, a new one among them; or none that the other one failed.
 func TestANodeThatFailsStillGetsItsSeatsBack(t *testing.T) {
 	t.Parallel()
 	b := boardOf(2).holds("n2", 9)
@@ -444,9 +458,10 @@ func TestANodeThatFailsStillGetsItsSeatsBack(t *testing.T) {
 	b.seat("n2s", 1)
 	b.seat("new", 1)
 	b.look.Last["n1s"], b.look.Last["n2s"] = "n1", "n2"
-	want(t, "n1 fails", b.falls(), "n1s n1", "n2s n2", "new n1")
+	b.fails("n2", b.seat("broken", 1), 1)
+	want(t, "n1 fails", b.falls(), "broken n1", "n1s n1", "n2s n2", "new n2")
 	b.node("n1").Failing = false
-	want(t, "n1 does not", b.falls(), "n1s n1", "n2s n1", "new n1")
+	want(t, "n1 does not", b.falls(), "broken n1", "n1s n1", "n2s n1", "new n1")
 
 	b = boardOf(2).holds("n1", 4).holds("n2", 3)
 	b.node("n1").Failing = true
@@ -1031,7 +1046,8 @@ func TestASeatWaitsLongerForANodeThatServesItBetter(t *testing.T) {
 // served worst first, to the node that serves it best, and one a pass, with nothing else.
 //
 // Mutations: give it only where that evens the fleet; give the first one in name; give it to the
-// emptiest that serves it better; give two; give it beside an evening move.
+// emptiest that serves it better; give two; give it beside an evening move; say that it goes for what
+// both are without, or for nothing.
 func TestASeatGoesWhereItIsServedBetter(t *testing.T) {
 	t.Parallel()
 	b := boardOf(3).holds("n1", 1, 1, 1).holds("n2", 20).holds("n3", 30)
@@ -1065,6 +1081,11 @@ func TestASeatGoesWhereItIsServedBetter(t *testing.T) {
 	if some := b.arrange(&Spread{Moves: 2}, "n1", 0).Give; len(some) != 1 || !slices.Equal(some[0].For, []Thing{signed, spare}) {
 		t.Errorf("to a node that is only signed in it gives %+v, want it for the sign-ins", some)
 	}
+
+	b = boardOf(2).holds("n1", 1).needs("n1-a", either).lacks("n1", docker, signed).lacks("n2", signed)
+	if other := b.arrange(&Spread{Moves: 2}, "n1", 0).Give; len(other) != 1 || !slices.Equal(other[0].For, []Thing{docker}) {
+		t.Errorf("to a node where its work goes the other way it gives %+v, want it for the container", other)
+	}
 }
 
 // IT IS GIVEN ONLY TO A NODE THAT WILL START IT NOW, as any seat is, and waits for that one rather
@@ -1084,8 +1105,7 @@ func TestASeatIsGivenOnlyWhereItIsServedBetterNow(t *testing.T) {
 	}{
 		{"both are ready", func(*board) {}, []string{"n1-a n3"}, true},
 		{"n3 takes none", func(b *board) { b.node("n3").Closed = true }, []string{"n1-a n2"}, true},
-		// Free, it would fall to n3 all the same: a node that fails still gets its seats back.
-		{"n3 starts nothing it tries", func(b *board) { b.node("n3").Failing = true }, nil, false},
+		{"n3 starts nothing it tries", func(b *board) { b.node("n3").Failing = true }, []string{"n1-a n2"}, true},
 		{"n3 lately failed it", func(b *board) { b.fails("n3", x, 1) }, []string{"n1-a n2"}, true},
 		{"n3 failed it long ago", func(b *board) { b.fails("n3", x, 0) }, []string{"n1-a n3"}, true},
 		{"n3 is starting others", func(b *board) { b.node("n3").Starting = true }, nil, true},
@@ -1107,10 +1127,10 @@ func TestASeatIsGivenOnlyWhereItIsServedBetterNow(t *testing.T) {
 // TO EVEN THE FLEET OUT A SEAT GOES ONLY TO A NODE THAT SERVES IT AS WELL: to one that serves it
 // worse, it would lose by it, and one that serves it better is given it whatever the levels are,
 // which holds up no other node's evening. While that one is busy it goes to no other for its room
-// either.
+// either; one that starts nothing it tries, which may be for long, holds nothing up.
 //
 // Mutations: even it out to one that serves it worse, or better; even it out beside a better one
-// that is busy.
+// that is busy; or not beside one that starts nothing.
 func TestASeatIsEvenedOutOnlyAmongNodesThatServeItAsWell(t *testing.T) {
 	t.Parallel()
 	full := func(needs Needs) *board {
@@ -1136,7 +1156,7 @@ func TestASeatIsEvenedOutOnlyAmongNodesThatServeItAsWell(t *testing.T) {
 	b.nodes = append(b.nodes, NodeProfile{ID: "n3", Room: b.node("n1").Room, Starting: true})
 	want(t, "n3 has it, and is starting others", b.given())
 	b.node("n3").Starting, b.node("n3").Failing = false, true
-	want(t, "n3 has it, and starts nothing it tries", b.given())
+	want(t, "n3 has it, and starts nothing it tries", b.given(), "n1-a n2")
 }
 
 // ── a whole fleet over time ──────────────────────────────────────────
@@ -1184,7 +1204,7 @@ type world struct {
 }
 
 // machine is what the nodes of a [world] may lack.
-var machine = []Thing{docker, claude, signed, spare, npx}
+var machine = []Thing{docker, direct, claude, codex, signed, spare, npx}
 
 // member is one node of a [world]: its row, its own [Spread], and the pass it is in
 // the middle of.
@@ -1238,7 +1258,8 @@ func (w *world) hire(handle string) {
 	case 3:
 		seat.Placement.Labels = map[string]string{"third": "0"}
 	}
-	seat.Needs = []Needs{{}, {}, coder, {Runs: []Thing{docker}}, {SignIns: [][]Thing{{signed}}}, {Tools: []Thing{npx}}}[w.rng.IntN(6)]
+	seat.Needs = []Needs{{}, {}, coder, either, calls, {Work: [][]Way{{{In: []Thing{docker}}}}},
+		{Work: [][]Way{{{SignIn: signed}}}}, {Tools: []Thing{npx}}}[w.rng.IntN(8)]
 	w.seats = append(w.seats, seat)
 	w.work(seat.ID)
 	if w.rng.IntN(12) == 0 {

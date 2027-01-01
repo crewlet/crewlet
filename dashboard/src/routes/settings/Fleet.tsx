@@ -88,7 +88,7 @@ import { downTag, GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 import { FleetSettingsView } from "./FleetSettings.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
-import { NodeLacksCard, unplaceableNotices } from "./NodeLacks.tsx";
+import { NodeLacksCard, strandedOf, unplaceableNotices } from "./NodeLacks.tsx";
 import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
 import {
   RemovalNote,
@@ -263,6 +263,7 @@ function FleetScreen() {
   // nothing says it runs the fleet's revision — and its row says it is silent
   // rather than behind.
   const behind = nodes.filter((n) => data && offRevision(data, n));
+  const stranded = strandedOf(data?.unplaceable).length;
 
   return (
     <>
@@ -290,8 +291,8 @@ function FleetScreen() {
             />
             <StatCard
               label="Unplaceable"
-              value={data?.unplaceable?.length ?? 0}
-              sub={data?.unplaceable?.length ? "no live node can run them" : "nothing is stranded"}
+              value={stranded}
+              sub={stranded > 0 ? "no live node can run them" : "nothing is stranded"}
             />
             <StatCard
               label="Behind on config"

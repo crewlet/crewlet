@@ -437,47 +437,73 @@ func TestFleetNamesTheSeatsNoNodeCanRun(t *testing.T) {
 // the answer names; where none is known, or that node is there, one of those there takes it, and it is named
 // by nobody.
 //
+// One whose every node takes none now is named with those, since nothing else would say why it stands still.
+//
 // Mutations, each red: judge a seat by its placement alone; say of a node what nobody needs of it, or who
 // needs it although its placement leaves the node out; leave out what the seat waits for, or wait for a node
-// that is there; say of a seat that somebody holds that it runs nowhere, or that a tool keeps one away.
+// that is there, or that somebody removed, or not for one that somebody has back; say of a seat that somebody
+// holds that it runs nowhere, or that a tool keeps one away; leave out one that only closed nodes could run, name
+// one that an open one could, or say what such a node is without.
 func TestTheFleetSaysWhatKeepsAnAgentFromEveryNode(t *testing.T) {
 	t.Parallel()
 	const noContainer, noClaude, noCodex = "cell:container", "sign-in:claude", "sign-in:codex"
-	works := placement.Needs{Runs: []placement.Thing{noContainer}, Tools: []placement.Thing{"program:npx"}}
-	thinks := placement.Needs{SignIns: [][]placement.Thing{{noClaude, noCodex}}}
+	works := placement.Needs{Work: [][]placement.Way{{{In: []placement.Thing{noContainer}}}}, Tools: []placement.Thing{"program:npx"}}
+	thinks := placement.Needs{Work: [][]placement.Way{{{SignIn: noClaude}, {SignIn: noCodex}}}, Tools: []placement.Thing{"program:uvx"}}
+	signedOut := map[string]any{"node-a": []any{map[string]any{"kind": "sign-in", "name": "claude", "seats": []any{"ceo"}},
+		map[string]any{"kind": "sign-in", "name": "codex", "seats": []any{"ceo"}}}}
+	gone := func(step coord.RemovalStep) []engine.NodeRemovalView {
+		return []engine.NodeRemovalView{{Node: "node-b", Step: step, At: pinned, Since: pinned}}
+	}
+	noSignIn := []any{map[string]any{"node": "node-a", "lacks": []any{map[string]any{"kind": "sign-in", "name": "claude"},
+		map[string]any{"kind": "sign-in", "name": "codex"}}}}
 	for _, tc := range []struct {
 		name  string
 		lacks map[string][]any // by node: every one that runs
+		bound string           // the node that the cto's placement names
 		held  string           // the agent that node-a holds
 		was   string           // the node that the ceo's lease last named
 		nodes map[string]any   // what each is without
 		out   []any
+
+		removed []engine.NodeRemovalView // who somebody removed
+		closed  []string                 // the nodes that take no agents now
 	}{
-		{"all of it is there", map[string][]any{"node-a": nil}, "", "node-b", nil, []any{}},
-		{"one node has it", map[string][]any{"node-a": {noContainer}, "node-b": {"program:npx"}}, "", "", map[string]any{
+		{name: "all of it is there", lacks: map[string][]any{"node-a": nil}, was: "node-b", out: []any{}},
+		{name: "the one that the agent is bound to has it", lacks: map[string][]any{"node-a": {noContainer}, "node-b": nil},
+			bound: "node-b", out: []any{}},
+		{name: "one node has it", lacks: map[string][]any{"node-a": {noContainer}, "node-b": {"program:npx"}}, nodes: map[string]any{
 			"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}},
-			"node-b": []any{map[string]any{"kind": "program", "name": "npx", "seats": []any{"cto"}}}}, []any{}},
-		{"no node has it", map[string][]any{"node-a": {noContainer}, "node-b": {noContainer, noClaude, "program:npx"}}, "", "", map[string]any{
-			"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}},
-			"node-b": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}},
-				map[string]any{"kind": "program", "name": "npx", "seats": []any{"cto"}}}}, []any{
-			map[string]any{"handle": "cto", "placement": map[string]any{}, "missing": []any{
-				map[string]any{"node": "node-a", "lacks": []any{map[string]any{"kind": "cell", "name": "container"}}},
-				map[string]any{"node": "node-b", "lacks": []any{map[string]any{"kind": "cell", "name": "container"}}}}}}},
-		{"no node has it, and one holds the agent", map[string][]any{"node-a": {noContainer}}, "cto", "", map[string]any{
-			"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}}}, []any{}},
-		{"no node is signed in, and the one it was on is away", map[string][]any{"node-a": {noClaude, noCodex}}, "", "node-b",
-			map[string]any{"node-a": []any{map[string]any{"kind": "sign-in", "name": "claude", "seats": []any{"ceo"}},
-				map[string]any{"kind": "sign-in", "name": "codex", "seats": []any{"ceo"}}}}, []any{
-				map[string]any{"handle": "ceo", "placement": map[string]any{}, "waits_for": "node-b", "missing": []any{
-					map[string]any{"node": "node-a", "lacks": []any{map[string]any{"kind": "sign-in", "name": "claude"},
-						map[string]any{"kind": "sign-in", "name": "codex"}}}}}}},
-		{"no node is signed in, and the one it was on is there", map[string][]any{"node-a": {noClaude, noCodex}}, "", "node-a",
-			map[string]any{"node-a": []any{map[string]any{"kind": "sign-in", "name": "claude", "seats": []any{"ceo"}},
-				map[string]any{"kind": "sign-in", "name": "codex", "seats": []any{"ceo"}}}}, []any{}},
-		{"no node is signed in, and it was on none", map[string][]any{"node-a": {noClaude, noCodex}}, "", "",
-			map[string]any{"node-a": []any{map[string]any{"kind": "sign-in", "name": "claude", "seats": []any{"ceo"}},
-				map[string]any{"kind": "sign-in", "name": "codex", "seats": []any{"ceo"}}}}, []any{}},
+			"node-b": []any{map[string]any{"kind": "program", "name": "npx", "seats": []any{"cto"}}}}, out: []any{}},
+		{name: "no node has it", lacks: map[string][]any{"node-a": {noContainer}, "node-b": {noContainer, noClaude, "program:npx"}},
+			nodes: map[string]any{
+				"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}},
+				"node-b": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}},
+					map[string]any{"kind": "program", "name": "npx", "seats": []any{"cto"}}}}, out: []any{
+				map[string]any{"handle": "cto", "placement": map[string]any{}, "missing": []any{
+					map[string]any{"node": "node-a", "lacks": []any{map[string]any{"kind": "cell", "name": "container"}}},
+					map[string]any{"node": "node-b", "lacks": []any{map[string]any{"kind": "cell", "name": "container"}}}}}}},
+		{name: "no node has it, and one holds the agent", lacks: map[string][]any{"node-a": {noContainer}}, held: "cto", nodes: map[string]any{
+			"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}}}, out: []any{}},
+		{name: "no node is signed in, and the one it was on is away", lacks: map[string][]any{"node-a": {noClaude, noCodex, "program:uvx"}},
+			was: "node-b", nodes: map[string]any{"node-a": []any{map[string]any{"kind": "sign-in", "name": "claude", "seats": []any{"ceo"}},
+				map[string]any{"kind": "sign-in", "name": "codex", "seats": []any{"ceo"}},
+				map[string]any{"kind": "program", "name": "uvx", "seats": []any{"ceo"}}}}, out: []any{
+				map[string]any{"handle": "ceo", "placement": map[string]any{}, "waits_for": "node-b", "missing": noSignIn}}},
+		{name: "no node is signed in, and the one it was on is there", lacks: map[string][]any{"node-a": {noClaude, noCodex}},
+			was: "node-a", nodes: signedOut, out: []any{}},
+		{name: "no node is signed in, and it was on none", lacks: map[string][]any{"node-a": {noClaude, noCodex}}, nodes: signedOut, out: []any{}},
+		{name: "no node is signed in, and somebody removed the one it was on", lacks: map[string][]any{"node-a": {noClaude, noCodex}},
+			was: "node-b", nodes: signedOut, out: []any{}, removed: gone(coord.RemovalOut)},
+		{name: "no node is signed in, and somebody has the one it was on back", lacks: map[string][]any{"node-a": {noClaude, noCodex}},
+			was: "node-b", nodes: signedOut, removed: gone(coord.RemovalReturns), out: []any{
+				map[string]any{"handle": "ceo", "placement": map[string]any{}, "waits_for": "node-b", "missing": noSignIn}}},
+		{name: "every node that has it takes none now", lacks: map[string][]any{"node-a": {noContainer}, "node-b": nil}, closed: []string{"node-b"},
+			nodes: map[string]any{"node-a": []any{map[string]any{"kind": "cell", "name": "container", "seats": []any{"cto"}}}}, out: []any{
+				map[string]any{"handle": "cto", "placement": map[string]any{}, "closed": []any{"node-b"}, "missing": []any{
+					map[string]any{"node": "node-a", "lacks": []any{map[string]any{"kind": "cell", "name": "container"}}}}}}},
+		{name: "no node is signed in, and the one that is there takes none now", lacks: map[string][]any{"node-a": {noClaude, noCodex}},
+			held: "cto", closed: []string{"node-a"}, nodes: signedOut, out: []any{
+				map[string]any{"handle": "ceo", "placement": map[string]any{}, "closed": []any{"node-a"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -493,9 +519,12 @@ func TestTheFleetSaysWhatKeepsAnAgentFromEveryNode(t *testing.T) {
 			}
 			for node, lacks := range tc.lacks {
 				claim(coord.NodeResource(node), node, coord.AcquireOptions{Meta: map[string]any{
-					"roles": []any{"seats"}, placement.LacksKey: lacks}})
+					"roles": []any{"seats"}, placement.LacksKey: lacks, placement.ClosedKey: slices.Contains(tc.closed, node)}})
 			}
 			cfg := company(t)
+			if tc.bound != "" {
+				cfg.Roles[1].Placement = &config.RolePlacement{Node: tc.bound}
+			}
 			if tc.held != "" {
 				claim(seatLease(t, cfg, tc.held), "node-a", coord.AcquireOptions{})
 			}
@@ -507,6 +536,7 @@ func TestTheFleetSaysWhatKeepsAnAgentFromEveryNode(t *testing.T) {
 			}
 			body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeID: "node-a",
 				Company: companySource(t, cfg), PlacementSeats: seatSource(t, cfg, map[string]placement.Needs{"cto": works, "ceo": thinks}),
+				NodeRemovals: removedNodes{removals: tc.removed},
 			}, "fleet", nil))
 			if got := body["unplaceable"]; !reflect.DeepEqual(got, tc.out) {
 				t.Errorf("run nowhere\n%v\nwant\n%v", got, tc.out)

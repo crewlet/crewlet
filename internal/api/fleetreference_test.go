@@ -63,10 +63,11 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 			AlarmsEvaluated: true,
 			Alarms:          []coord.AlarmMark{{Kind: "backup_age", Since: at.Add(-4 * time.Minute)}},
 		}.Meta(),
-		// AND A MACHINE WITHOUT WHAT TWO AGENTS NEED, which run nowhere.
-		placement.LacksKey: []any{"cell:container", "sign-in:claude"},
+		// AND A MACHINE WITHOUT WHAT TWO AGENTS NEED, which run nowhere, nor does a third
+		// while this node takes none.
+		placement.LacksKey: []any{"cell:container", "sign-in:claude"}, placement.ClosedKey: true,
 	})
-	waits := placement.Seat{ID: uuid.New(), Handle: "writer", Needs: placement.Needs{SignIns: [][]placement.Thing{{"sign-in:claude"}}}}
+	waits := placement.Seat{ID: uuid.New(), Handle: "writer", Needs: placement.Needs{Work: [][]placement.Way{{{SignIn: "sign-in:claude"}}}}}
 	was, _, err := backend.TryAcquire(t.Context(), coord.SeatResource(waits.ID),
 		coord.AcquireOptions{Owner: "laptop-1:3c1d", TTL: time.Minute, Preferred: "laptop-1"})
 	if err != nil || was == nil {
@@ -115,7 +116,8 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 		Coord: backend, Plane: plane, NodeStatuses: plane, SeatUses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
 		PlacementSeats: func() []placement.Seat {
 			return []placement.Seat{{ID: uuid.New(), Handle: "gpu-eng", Placement: placement.SeatPlacement{Labels: map[string]string{"gpu": "true"}}},
-				{ID: uuid.New(), Handle: "qa", Needs: placement.Needs{Runs: []placement.Thing{"cell:container"}}}, waits}
+				{ID: uuid.New(), Handle: "qa", Needs: placement.Needs{
+					Work: [][]placement.Way{{{In: []placement.Thing{"cell:container"}}}}}}, {ID: uuid.New(), Handle: "support"}, waits}
 		},
 		FleetNodes:   &fakeFleetNodes{away: []engine.AwayNode{wholeAwayNode(at)}},
 		NodeRemovals: &fakeNodeRemovals{removals: []engine.NodeRemovalView{wholeNodeRemoval(at)}},

@@ -9321,9 +9321,10 @@ the rule each node's `fleet_role_unmanned` warning reads). `unplaceable` lists
 the agents that no live node takes: `placement` is where each may run, and
 `missing` what keeps it from each live node that this names, absent where it names
 none. `waits_for` is the node that an agent was on and waits for, where no live node
-is signed in for its work. A lease table that could not be read answers `503` with a
-`Retry-After` rather than an empty fleet: a store blip is not evidence that "no node is
-live".
+is signed in for its work. `closed` is the live nodes that could run it where none of
+them takes an agent now, such as one that is still catching up. A lease table that
+could not be read answers `503` with a `Retry-After` rather than an empty fleet: a
+store blip is not evidence that "no node is live".
 
 Each seat row carries `acquired_at`: since when its node has held it, an RFC
 3339 UTC time on the coordination store's clock. It is stamped when the lease's
@@ -9490,6 +9491,7 @@ a cluster that does not answer.
     {"handle": "gpu-eng", "placement": {"labels": {"gpu": "true"}}},
     {"handle": "qa", "placement": {},
      "missing": [{"node": "core-1", "lacks": [{"kind": "cell", "name": "container"}]}]},
+    {"handle": "support", "placement": {}, "closed": ["core-1"]},
     {"handle": "writer", "placement": {}, "waits_for": "laptop-1",
      "missing": [{"node": "core-1", "lacks": [{"kind": "sign-in", "name": "claude"}]}]}
   ],

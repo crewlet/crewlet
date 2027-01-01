@@ -15,6 +15,7 @@ import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { FleetNode, FleetPlacement, MachineThing, UnplaceableSeat } from "~/protocol/index.ts";
 import type { RunnersAnswer } from "~/protocol/models.ts";
+import { either } from "./models/words.ts";
 
 /** That a machine is without a thing: the words before its name, those after it, and how the place follows. */
 interface Said {
@@ -76,19 +77,25 @@ function Lacking({ thing, on, first }: { thing: MachineThing; on?: ReactNode; fi
 
 const key = (t: MachineThing) => `${t.kind}:${t.name}`;
 
-/** The nodes by name, each its own page. */
-function Nodes({ ids }: { ids: readonly string[] }) {
+/** Those of `ids` that are named, and the words for how many more there are, if any. */
+function namedOf(ids: readonly string[]): { named: readonly string[]; more: string } {
   const named = ids.length > NAMED_NODES + 1 ? ids.slice(0, NAMED_NODES) : ids;
   const more = ids.length - named.length;
+  return { named, more: more > 0 ? plural(more, "more", "more") : "" };
+}
+
+/** The nodes by name, each its own page. */
+function Nodes({ ids }: { ids: readonly string[] }) {
+  const { named, more } = namedOf(ids);
   return named.map((id, i) => {
     const last = i === named.length - 1;
     return (
       <Fragment key={id}>
-        {i > 0 && (last && more === 0 ? " and " : ", ")}
+        {i > 0 && (last && !more ? " and " : ", ")}
         <a className="t-link" href={href(["settings", "nodes", id])}>
           {id}
         </a>
-        {last && more > 0 && ` and ${plural(more, "more", "more")}`}
+        {last && more && ` and ${more}`}
       </Fragment>
     );
   });
@@ -111,17 +118,29 @@ function KeptFrom({ missing }: { missing: NonNullable<UnplaceableSeat["missing"]
   ));
 }
 
+/** Those that no live node can run: not one that waits for a node to take agents again, which passes by itself. */
+export const strandedOf = (seats: readonly UnplaceableSeat[] = []) =>
+  seats.filter((s) => !s.closed);
+
+/** That it waits for a node, or that it can't be placed. */
+function standing({ waits_for: last, closed = [] }: UnplaceableSeat): string {
+  const { named, more } = namedOf(last ? [last] : closed);
+  return named.length > 0
+    ? `Waits for ${either(more ? [...named, more] : named)}`
+    : "Can’t be placed";
+}
+
 /**
  * The agents that no live node takes, as notices: what each waits for, or why it can't be placed. THOSE WITH
  * ONE REASON ARE ONE NOTICE, since one thing put on one node has them all run.
  */
 export function unplaceableNotices(seats: readonly UnplaceableSeat[]): NoticeEntry[] {
-  const why = ({ placement, missing, waits_for }: UnplaceableSeat) =>
-    JSON.stringify(missing?.length ? [missing, waits_for] : [placement]);
+  const why = ({ placement, missing, waits_for, closed }: UnplaceableSeat) =>
+    JSON.stringify(missing?.length || closed ? [missing, waits_for, closed] : [placement]);
   return seats.map((seat) => ({
     kind: `unplaceable ${why(seat)}`,
     subject: seat.handle,
-    title: seat.waits_for ? `Waits for ${seat.waits_for}` : "Can’t be placed",
+    title: standing(seat),
     detail: <WhyNowhere seat={seat} />,
     action: seats.every((other) => other === seat || why(other) !== why(seat)) ? (
       <a className="t-link" href={href(["company", "org", "seats", seat.handle])}>
@@ -133,7 +152,20 @@ export function unplaceableNotices(seats: readonly UnplaceableSeat[]): NoticeEnt
 
 /** The reason in a sentence, of one agent or several. */
 function WhyNowhere({ seat }: { seat: UnplaceableSeat }) {
-  const { placement, missing = [], waits_for: last } = seat;
+  const { placement, missing = [], waits_for: last, closed = [] } = seat;
+  if (closed.length > 0)
+    return (
+      <>
+        <Nodes ids={closed} /> could do the work, but {closed.length === 1 ? "takes" : "take"} no
+        agents right now
+        {missing.length > 0 && (
+          <>
+            ; <KeptFrom missing={missing} />
+          </>
+        )}
+        .
+      </>
+    );
   if (last)
     return (
       <>
@@ -190,11 +222,14 @@ function mend(thing: MachineThing, cell: string): ReactNode {
       return "Install it for the user that the engine runs as, in a directory on the engine’s PATH.";
     case "box-program":
       return "Install it for the user that the engine runs as.";
-    case "sign-in":
+    case "sign-in": // By a login, a key or a cloud's own, which its page knows.
       return (
         <>
-          Run <InlineCode>{`crewlet llm login ${thing.name}`}</InlineCode> there, or give the model
-          a token that every node reads.
+          Sign it in from{" "}
+          <a className="t-link" href={href(["settings", "models", thing.name])}>
+            its page
+          </a>
+          , which says how.
         </>
       );
   }

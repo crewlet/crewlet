@@ -80,8 +80,8 @@ func (p *Provider) Unready(ctx context.Context) error {
 //
 // AN ANSWER OUTDOES THE READING, which cannot see a credential kept where no
 // profile names it (a wrapper of the harness's program that signs it in). It
-// speaks for the sign-in as it was read then, so a login taken away since is
-// out, and until a call is refused ([Plans.vouch]).
+// speaks for the sign-in it was given on, so a login taken away since is out
+// ([Provider.answered]), and until a call is refused.
 func (p *Provider) SignedOut(ctx context.Context) error {
 	missing := p.missingSignIn(ctx)
 	if missing != nil && p.registry().vouched(p.key, p.signInRead()) {
@@ -91,9 +91,22 @@ func (p *Provider) SignedOut(ctx context.Context) error {
 }
 
 // signInRead is this entry's sign-in as far as the engine can read it: what it
-// is handed or where its login is kept ([Provider.SignInID]), and that login's
-// files.
-func (p *Provider) signInRead() string { return string(p.SignInID()) + " " + p.LoginStamp() }
+// is handed or where its login is kept ([Provider.SignInID]), and which files
+// there hold one. NOT WHAT THEY SAY, which a call writes anew: a token it
+// refreshed, a setting kept beside it.
+func (p *Provider) signInRead() string {
+	read := string(p.SignInID())
+	if p.ws == nil {
+		return read
+	}
+	for _, name := range p.ws.loginNames() {
+		held, err := os.ReadFile(p.ws.sharedPath(name)) //nolint:gosec // inside the state dir
+		if err == nil && p.profile.HoldsLogin(name, held) {
+			read += " " + name
+		}
+	}
+	return read
+}
 
 // KnownUnready is the verdict [Provider.Unready] holds now, resolving no
 // sign-in: what an LLM fleet's pick reads, which makes no call and waits on
@@ -124,7 +137,7 @@ func (p *Provider) remember(err error) {
 		stamp = p.LoginStamp()
 	}
 	if llm.KindOf(err) == llm.KindAuth {
-		p.registry().vouch(p.key, "")
+		p.registry().refused(p.key)
 	}
 	now := p.now()
 	plan := p.Plan()

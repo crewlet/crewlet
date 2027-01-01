@@ -20,6 +20,7 @@
 //     from [llm.LimitWarnAt] is [Near], anything else [Available]. A reading
 //     older than [llm.LimitStaleAfter] says nothing, so the member is
 //     available with its share unknown; a sit-out still holds to its reset.
+//     One the node can't run the job on is [Elsewhere] before any of these.
 //   - Its SHARE is percent, compared in whole points: a plan's is the higher
 //     of its session and weekly use, so plans of different sizes compare by
 //     percent. A key, cloud account or gateway has no spend cap the engine
@@ -48,8 +49,10 @@
 // which is limited (chain.Limited), and the seat parks with one probe at
 // the earliest instant any member has room. A signed-out member leaves
 // routing at once; it is walked only when nothing else is, so the seat meets
-// the sign-in failure a pinned seat would. An empty fleet has no walk: its
-// seats are held until a member joins.
+// the sign-in failure a pinned seat would. A member the node can't run the job
+// on is walked only when there is no other at all, and the work then fails by
+// what the node is without. An empty fleet has no walk: its seats are held until
+// a member joins.
 //
 // # Who has to agree
 //
@@ -100,10 +103,14 @@ const (
 	// SignedOut is a member whose sign-in the vendor refused more recently
 	// than it last answered: it leaves routing at once.
 	SignedOut State = "signedout"
+	// Elsewhere is a member this node can't run the job on, for want of a
+	// program or of the cell its boxes are made in: it takes the job's work on
+	// another node.
+	Elsewhere State = "elsewhere"
 )
 
 // States is the closed set, in the order a person reads them.
-var States = []State{Available, Near, Limit, SignedOut}
+var States = []State{Available, Near, Limit, SignedOut, Elsewhere}
 
 // Valid reports whether s is one of [States].
 func (s State) Valid() bool { return slices.Contains(States, s) }
@@ -272,7 +279,8 @@ func lowestKnown(members []Member) int {
 // Walk is the order a piece of work tries the members in: each pick with
 // the ones before it excluded, then the members at their limit, earliest
 // room first (unknown last), then, only where nothing else is, the signed-out
-// ones (see the package doc). Empty for a fleet with no members.
+// ones, and where there are none of those either, the ones this node can't run
+// (see the package doc). Empty for a fleet with no members.
 func (f Fleet) Walk(home string) []Choice {
 	var (
 		out      []Choice
@@ -301,12 +309,14 @@ func (f Fleet) Walk(home string) []Choice {
 	for _, m := range limited {
 		out = append(out, Choice{Member: m, Reason: ReasonLimitHandover})
 	}
-	if len(out) > 0 {
-		return out
-	}
-	for _, m := range f.Members {
-		if m.State == SignedOut {
-			out = append(out, Choice{Member: m, Reason: ReasonLimitHandover})
+	for _, last := range []State{SignedOut, Elsewhere} {
+		if len(out) > 0 {
+			break
+		}
+		for _, m := range f.Members {
+			if m.State == last {
+				out = append(out, Choice{Member: m, Reason: ReasonLimitHandover})
+			}
 		}
 	}
 	return out

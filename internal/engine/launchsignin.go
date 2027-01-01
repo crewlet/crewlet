@@ -290,20 +290,26 @@ func (e *Engine) agentSignInNow(ctx context.Context, c, now *Company, seat *org.
 }
 
 // signInLayers is what of layers, the ones handle's agent sets under c, says
-// where its harness's calls go or signs it in ([harnessprofile.SignIns]), less any
-// that hands a tool one of the agent's own vendor credentials, never a sign-in.
+// where its harness's calls go or signs it in ([harnessprofile.SignIns]).
 func signInLayers(c *Company, handle string, agent *harness.Provider,
 	layers map[string]declaredLayer) map[string]declaredLayer {
 
+	own := harnessLayers(c, handle, layers)
+	uses := readSignIns(agent, layerTexts(own))
+	names := append(uses.Addresses(), uses.Own()...)
+	maps.DeleteFunc(own, func(name string, _ declaredLayer) bool { return !slices.Contains(names, name) })
+	return own
+}
+
+// harnessLayers is layers less the facts the engine sets, and less any that hands
+// a tool one of the agent's own vendor credentials, never a sign-in.
+func harnessLayers(c *Company, handle string, layers map[string]declaredLayer) map[string]declaredLayer {
 	tools := map[string]string{}
 	if c.Config != nil {
 		tools = c.Config.SeatCredentialVariables(handle)
 	}
 	own := maps.Clone(layers)
 	maps.DeleteFunc(own, func(_ string, l declaredLayer) bool { return l.fact || namesAny(l.value, tools) })
-	uses := readSignIns(agent, layerTexts(own))
-	names := append(uses.Addresses(), uses.Own()...)
-	maps.DeleteFunc(own, func(name string, _ declaredLayer) bool { return !slices.Contains(names, name) })
 	return own
 }
 

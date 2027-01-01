@@ -40,7 +40,7 @@ func TestAgentsThatNoNodeCanRunAreFoundByWhatTheirModelsRunIn(t *testing.T) {
 	t.Parallel()
 	c := companyFor(t, unservedDoc)
 	e := epochEngine(c)
-	c.needs = e.seatNeeds(c)
+	atWorkOn(e, c)
 	seats, err := placement.ParseRoles([]string{"seats"})
 	if err != nil {
 		t.Fatal(err)

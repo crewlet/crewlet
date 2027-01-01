@@ -88,18 +88,21 @@ func FleetPlans(derive func(info string) []byte) *Plans {
 }
 
 // vouch records that a call of the entry key was answered on the sign-in read
-// as given, and, for "", that one was refused.
+// as given.
 func (r *Plans) vouch(key, read string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if read == "" {
-		delete(r.signedIn, key)
-		return
-	}
 	if r.signedIn == nil {
 		r.signedIn = map[string]string{}
 	}
 	r.signedIn[key] = read
+}
+
+// refused records that a call of the entry key was refused.
+func (r *Plans) refused(key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.signedIn, key)
 }
 
 // vouched reports whether the entry key's last answer was on the sign-in read as
@@ -107,7 +110,8 @@ func (r *Plans) vouch(key, read string) {
 func (r *Plans) vouched(key, read string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.signedIn[key] == read
+	on, answered := r.signedIn[key]
+	return answered && on == read
 }
 
 // For is the Plan of the sign-in id names, created on first use. The empty id

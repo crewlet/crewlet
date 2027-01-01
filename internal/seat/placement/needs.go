@@ -55,23 +55,52 @@ func (t Thing) Name() string {
 // Needs is what a seat's work needs of the machine it runs on. Worked out from the company
 // alone, so that every node weighs the seat alike. The zero value needs nothing.
 type Needs struct {
-	// Runs are the cells and programs its work runs in. A node without one of them cannot
-	// run it.
-	Runs []Thing
-
-	// SignIns are the sign-ins its models use, in groups of which a node needs one each: the
-	// entries that one of its calls may go on to, whichever of them answers. On a node without,
-	// every turn of that work is refused.
-	SignIns [][]Thing
+	// Work is each part of its work by the ways it can be done, of which a node needs one: on
+	// each member of an LLM fleet, or on a model and then on each that stands in for it. A part
+	// with no way to do it needs nothing.
+	Work [][]Way
 
 	// Tools are the programs its tool servers start with. It works without one, with fewer
 	// tools.
 	Tools []Thing
 }
 
+// Way is all that one way of doing a part of a seat's work needs.
+type Way struct {
+	// In is the cell and the programs it runs in. A node without one of them cannot do it so.
+	In []Thing
+
+	// SignIn is what signs its model in, "" where that is not the node's part. On a node
+	// without it, every turn done so is refused.
+	SignIn Thing
+}
+
 // Equal reports whether n and o are the same needs, as one company works them out twice.
 func (n Needs) Equal(o Needs) bool {
-	return slices.Equal(n.Runs, o.Runs) && slices.EqualFunc(n.SignIns, o.SignIns, slices.Equal) && slices.Equal(n.Tools, o.Tools)
+	same := func(a, b []Way) bool { return slices.EqualFunc(a, b, Way.Equal) }
+	return slices.EqualFunc(n.Work, o.Work, same) && slices.Equal(n.Tools, o.Tools)
+}
+
+// Equal reports whether w and o need the same.
+func (w Way) Equal(o Way) bool { return w.SignIn == o.SignIn && slices.Equal(w.In, o.In) }
+
+// KeptBy is what of In a machine without lacks has not got, nothing where it can do the work so.
+func (w Way) KeptBy(lacks []Thing) []Thing { return among(w.In, lacks) }
+
+// missing is all that a machine without lacks has not got of what the way needs.
+func (w Way) missing(lacks []Thing) []Thing {
+	return among(append(slices.Clone(w.In), w.SignIn), lacks)
+}
+
+// fit is how well a machine without lacks does the work so.
+func (w Way) fit(lacks []Thing) Fit {
+	switch {
+	case len(w.KeptBy(lacks)) > 0:
+		return Unfit
+	case slices.Contains(lacks, w.SignIn):
+		return Unsigned
+	}
+	return Whole
 }
 
 // Fit is how well a node serves a seat, the less the better.
@@ -84,13 +113,13 @@ const (
 	// Short is one without a program that a tool server of the seat's starts with.
 	Short
 
-	// Unsigned is one where nothing signs in a model the seat's work needs. It KEEPS a seat
-	// it holds, which may be nobody's to serve better, and takes one only where no node is
-	// signed in for it ([Plan.homes]).
+	// Unsigned is one where nothing signs in a model that a part of the seat's work could run on
+	// there. It KEEPS a seat it holds, which may be nobody's to serve better, and takes one only
+	// where no node is signed in for it ([Plan.homes]).
 	Unsigned
 
-	// Unfit is one that cannot run the seat: the seat's placement leaves it out, or it has
-	// not got a cell or a program the seat's work runs in.
+	// Unfit is one that cannot run the seat: the seat's placement leaves it out, or a part of its
+	// work runs there in none of the ways it can be done.
 	Unfit
 )
 
@@ -104,44 +133,98 @@ func (n NodeProfile) Fit(s Seat) Fit {
 	return s.Needs.fit(n.Lacks)
 }
 
-// fit is how well a machine without lacks meets the needs.
+// fit is how well a machine without lacks meets the needs: as well as the part of the work it
+// serves worst.
+//
+// A WAY COUNTS WHOLE. A machine with the program of one model and the sign-in of another can do
+// the work on neither.
 func (n Needs) fit(lacks []Thing) Fit {
-	switch {
-	case len(lacks) == 0:
+	if len(lacks) == 0 {
 		return Whole
-	case len(among(n.Runs, lacks)) > 0:
-		return Unfit
-	case len(n.unsigned(lacks)) > 0:
-		return Unsigned
-	case len(among(n.Tools, lacks)) > 0:
-		return Short
 	}
-	return Whole
+	fit := Whole
+	if len(among(n.Tools, lacks)) > 0 {
+		fit = Short
+	}
+	for _, part := range n.Work {
+		fit = max(fit, served(part, lacks))
+	}
+	return fit
 }
 
-// Missing is what of the needs a machine without lacks has not got, what matters most first:
-// every sign-in of a group it has none of, and none of a group it has one of.
+// served is how well a machine without lacks serves a part of the work: as the way that goes best
+// there.
+func served(part []Way, lacks []Thing) Fit {
+	if len(part) == 0 {
+		return Whole
+	}
+	best := Unfit
+	for _, w := range part {
+		best = min(best, w.fit(lacks))
+	}
+	return best
+}
+
+// nearest is the ways of a part that a machine without lacks comes closest to: of those that go best
+// there, none that misses all that another does and more. What one of them misses is enough to put there.
+func nearest(part []Way, lacks []Thing) []Way {
+	best := served(part, lacks)
+	return slices.DeleteFunc(slices.Clone(part), func(w Way) bool {
+		all := w.missing(lacks)
+		return w.fit(lacks) > best || slices.ContainsFunc(part, func(o Way) bool {
+			less := o.missing(lacks)
+			return len(less) < len(all) && len(among(less, all)) == len(less)
+		})
+	})
+}
+
+// Missing is what the seat misses on a machine without lacks, what matters most first: nothing of a
+// part of its work that goes there one way, and of any other what each of the ways that come closest
+// to it ([nearest]) does.
 func (n Needs) Missing(lacks []Thing) []Thing {
-	return inOrder(among(n.Runs, lacks), n.unsigned(lacks), among(n.Tools, lacks))
+	in, signIns := n.short(lacks)
+	return inOrder(in, signIns, among(n.Tools, lacks))
 }
 
-// KeptBy is the part of it that keeps the seat from that machine: what its work runs in, else the
-// sign-ins. What only leaves it short of a tool is none.
+// KeptBy is the part of it that keeps the seat from that machine: what its work runs in where a
+// part of it runs in no way there, else what keeps one from being signed in. What only leaves it
+// short of a tool is none.
 func (n Needs) KeptBy(lacks []Thing) []Thing {
-	if runs := among(n.Runs, lacks); len(runs) > 0 {
-		return inOrder(runs)
+	in, signIns := n.short(lacks)
+	if len(in) > 0 {
+		return inOrder(in)
 	}
-	return inOrder(n.unsigned(lacks))
+	return inOrder(signIns)
 }
 
-// unsigned is every sign-in of the groups that a machine without lacks has none of.
-func (n Needs) unsigned(lacks []Thing) (out []Thing) {
-	for _, group := range n.SignIns {
-		if !slices.ContainsFunc(group, func(t Thing) bool { return !slices.Contains(lacks, t) }) {
-			out = append(out, group...)
+// short is what the seat's work misses on a machine without lacks, of the ways that come closest to it:
+// of what they run in, and of what signs them in.
+func (n Needs) short(lacks []Thing) (in, signIns []Thing) {
+	for _, part := range n.Work {
+		for _, w := range nearest(part, lacks) {
+			in, signIns = append(in, w.KeptBy(lacks)...), append(signIns, among([]Thing{w.SignIn}, lacks)...)
 		}
 	}
-	return out
+	return in, signIns
+}
+
+// gains is what the seat works with on a machine without there that one without here has not got: of a
+// part of its work that goes better there, what the ways that go best there need, and its tools.
+func (n Needs) gains(here, there []Thing) []Thing {
+	var in, signIns []Thing
+	for _, part := range n.Work {
+		best := served(part, there)
+		if best >= served(part, here) {
+			continue
+		}
+		for _, w := range part {
+			if w.fit(there) == best {
+				in, signIns = append(in, w.KeptBy(here)...), append(signIns, among([]Thing{w.SignIn}, here)...)
+			}
+		}
+	}
+	tools := slices.DeleteFunc(among(n.Tools, here), func(t Thing) bool { return slices.Contains(there, t) })
+	return inOrder(in, signIns, tools)
 }
 
 // among is those of things that lacks names.
@@ -176,15 +259,22 @@ const MaxLacksBytes = 2 << 10
 // Lacking is what a machine lacks of what the seats need, as its row says it
 // ([NodeProfile.Lacks]). has is asked once of each thing.
 //
+// EVERY WAY'S, also where the work goes another: a row says what the machine is without, and what
+// comes of that for a seat is for whoever reads it ([Needs.Missing]).
+//
 // WHAT KEEPS A SEAT AWAY COMES FIRST, then the sign-ins, and then what only leaves a seat short of
 // a tool: a row has room for so many, and one that is cut counts as there.
 func Lacking(seats []Seat, has func(Thing) bool) []Thing {
-	var runs, signIns, tools []Thing
+	var in, signIns, tools []Thing
 	for _, s := range seats {
-		runs, tools = append(runs, s.Needs.Runs...), append(tools, s.Needs.Tools...)
-		signIns = append(signIns, slices.Concat(s.Needs.SignIns...)...)
+		tools = append(tools, s.Needs.Tools...)
+		for _, w := range slices.Concat(s.Needs.Work...) {
+			if in = append(in, w.In...); w.SignIn != "" {
+				signIns = append(signIns, w.SignIn)
+			}
+		}
 	}
-	out := slices.DeleteFunc(inOrder(runs, signIns, tools), has)
+	out := slices.DeleteFunc(inOrder(in, signIns, tools), has)
 	kept, bytes := 0, 0
 	for _, t := range out {
 		// As the store writes it, which can take six bytes for one.
