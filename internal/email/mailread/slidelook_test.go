@@ -288,6 +288,14 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 			inMaster("p:titleStyle")(d)
 			d.shapes = styled(d.shapes, `<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef>`)
 		}), same},
+		"in one whose layout has a style": {listed(title, "", inMaster("p:titleStyle")), listed(title, "", func(d *deck) {
+			inMaster("p:titleStyle")(d)
+			d.layout = tree("", styled(box(title, "", ""), `<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef>`))
+		}), same},
+		"in one whose master has a style": {listed(title, "", inMaster("p:titleStyle")), listed(title, "", func(d *deck) {
+			inMaster("p:titleStyle")(d)
+			replace(`</p:spTree>`, styled(box(title, "", ""), `<a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef>`)+`</p:spTree>`)(d)
+		}), same},
 		"in one that its layout does not have": {listed(title, "", inMaster("p:titleStyle")), listed(`<p:ph type="title" idx="5"/>`, "", inMaster("p:titleStyle")), same},
 		"nobody":                               {listed("", "", func(d *deck) { d.of, d.master = lists("p:defaultTextStyle", 1, inks(navy)), "" }), listed("", "", func(d *deck) { d.of, d.master = "", "" }), same},
 

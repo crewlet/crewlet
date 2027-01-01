@@ -354,12 +354,13 @@ func (s *slideLook) look(t *drawnThing, level int) (l officeLook) {
 		layout, master := s.takes(t)
 		list := map[string]string{"title": "titleStyle", "body": "bodyStyle"}[t.holder]
 		l = at(s.master.looks[cmp.Or(list, "otherStyle")])
+		isStyled := t.ink != nil // whether a style has a color too, of which nobody says if it counts for the letters
 		for _, from := range []*drawnThing{master, layout} {
 			if from != nil {
-				l = l.with(at(from.levels))
+				l, isStyled = l.with(at(from.levels)), isStyled || from.ink != nil
 			}
 		}
-		if layout == nil || t.ink != nil {
+		if layout == nil || isStyled {
 			l.ink = &pattern
 		}
 	}
