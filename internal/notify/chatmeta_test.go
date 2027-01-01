@@ -83,10 +83,10 @@ func TestEveryChatMetadataKeyHasAReader(t *testing.T) {
 			}))
 		}},
 		{notify.ChannelNameField, "ChatPrompt.Build, which names the room a person would name", func() bool {
-			return strings.Contains(build(fullMeta()), "**Channel:** eng (`c-42`)") &&
+			return strings.Contains(build(fullMeta()), "**Channel:** \"eng\" (`c-42`)") &&
 				!strings.Contains(build(meta(func(m map[string]string) {
 					m[notify.ChannelNameField] = ""
-				})), "**Channel:** eng")
+				})), "**Channel:** \"eng\"")
 		}},
 		{notify.MessageIDField, "ChatPrompt.Build, which gives the agent the id to act on", func() bool {
 			return !strings.Contains(build(meta(func(m map[string]string) {
@@ -104,7 +104,7 @@ func TestEveryChatMetadataKeyHasAReader(t *testing.T) {
 			}), "") == "c-42:m-99"
 		}},
 		{notify.UserField, "ChatPrompt.Build, which resolves the sender to a colleague", func() bool {
-			return strings.Contains(build(fullMeta()), "**From:** u-ana") &&
+			return strings.Contains(build(fullMeta()), "**From:** \"u-ana\"") &&
 				strings.Contains(build(meta(func(m map[string]string) {
 					m[notify.UserField] = ""
 				})), "**From:** unknown")

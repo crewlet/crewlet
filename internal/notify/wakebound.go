@@ -69,8 +69,8 @@ func wholeAt(n Inbound) string {
 	return at
 }
 
-// fieldOf is what stands in field of n's metadata, as a line of a prompt shows it.
-func fieldOf(n Inbound, field string) string { return oneLine(n.Metadata[field], types.MaxFactRunes) }
+// fieldOf is what stands in field of n's metadata, on one line.
+func fieldOf(n Inbound, field string) string { return OneLine(n.Fence, n.Metadata[field]) }
 
 // linkOf is the link to what n is about, among what it states or in its metadata,
 // and "" where it has none.
@@ -81,7 +81,7 @@ func linkOf(n Inbound) string {
 		}
 		for _, f := range stated.Facts {
 			if f.Label == linkLabel {
-				return f.Value
+				return OneLine(n.Fence, f.Value)
 			}
 		}
 	}

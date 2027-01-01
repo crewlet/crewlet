@@ -3,7 +3,6 @@ package alarmwake_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -414,8 +413,10 @@ func TestAPerEntryAlarmWakesPerEntryAndNamesIt(t *testing.T) {
 				"the MCP server `"+tr.Entry+"`, as node `node-a` judged it\n") {
 				t.Errorf("the prompt does not say it is the server %s's:\n%s", tr.Entry, body)
 			}
-			if told := fmt.Sprint(r.Happened); !strings.Contains(told, "{About "+tr.Entry+"} {Judged on node-a}") {
-				t.Errorf("a run at work is told %s, want what it is about and who judged it", told)
+			for label, value := range map[string]string{"About": tr.Entry, "Judged on": "node-a"} {
+				if !slices.Contains(r.Happened.Facts, types.NotificationFact{Label: label, Value: value}) {
+					t.Errorf("a run at work is told %+v, want %s as %q", r.Happened.Facts, label, value)
+				}
 			}
 			if want := "mcp_server_failing:" + tr.Entry; r.Origin.ID != want {
 				t.Errorf("the wake's origin is %q, want %q", r.Origin.ID, want)
