@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -146,6 +147,11 @@ const sinceMostSeconds = 24 * 60 * 60
 // default, and they connect concurrently, so one still pending past twice that
 // is stuck: the run starts without it, as OpenCode would, and says so on stderr.
 const openCodeMCPWait = 60 * time.Second
+
+// openCodeServerStart is how long OpenCode gives a server the engine sets no start limit
+// for ([sandbox.MCPServer.StartTimeout]) to connect, and again to list its tools:
+// OpenCode's own default for both (2.3.2, 2.7.0).
+const openCodeServerStart = 30 * time.Second
 
 // openCodeCallWait bounds one call a run's script makes to its own server
 // whose answer is small: the readiness `mcp.list`, `session.get`, the usage's
@@ -1738,18 +1744,17 @@ func openCodeReferable(path string) error {
 	return nil
 }
 
-// openCodeMCP translates the generic launch specs into OpenCode 2's schema,
-// every value a reference to a value file ([openCodeValueFiles]). THE ENGINE'S
-// OWN TOOLS ARE OFFERED DIRECTLY (`codemode: false`,
-// [sandbox.MCPServer.AlwaysLoaded]); every other server is left to Code Mode,
-// OpenCode's default, one `execute` tool searching the rest, each call still
-// its own MCP call the bridge decides and records. So submit_work and
-// ask_and_wait are `crewlet_<tool>` on every model. A REMOTE SERVER NEVER
-// STARTS OAUTH: a headless run has nobody to complete it, and the bridge's
-// token is in its URL path. EVERY SERVER IS ON ([OpenCode.WriteConfig]).
-// `timeout.execution`, in milliseconds, ONLY WHERE THE ENGINE SETS A WAIT
-// ([sandbox.MCPServer.CallTimeout]): OpenCode cancels a call past it whatever
-// progress flows, and unset waits twelve hours.
+// openCodeMCP translates the generic launch specs into OpenCode 2's schema, every value a
+// reference to a value file ([openCodeValueFiles]). THE ENGINE'S OWN TOOLS ARE OFFERED DIRECTLY
+// (`codemode: false`, [sandbox.MCPServer.AlwaysLoaded]); every other server is left to Code Mode,
+// OpenCode's default, one `execute` tool searching the rest, each call still its own MCP call the
+// bridge decides and records. So submit_work and ask_and_wait are `crewlet_<tool>` on every model.
+// A REMOTE SERVER NEVER STARTS OAUTH: a headless run has nobody to complete it, and the bridge's
+// token is in its URL path. EVERY SERVER IS ON ([OpenCode.WriteConfig]) AND STATES ITS OWN LIMITS,
+// in milliseconds: one unstated is the `mcp.timeout` of the box's own documents, where 1 ms cost a
+// run its tools ([openCodeServerStart]). `timeout.execution` only where the engine sets a wait
+// ([sandbox.MCPServer.CallTimeout]): OpenCode cancels a call past it whatever progress flows, and
+// unset waits twelve hours.
 func openCodeMCP(servers map[string]sandbox.MCPServer, values *openCodeValueFiles) map[string]any {
 	out := make(map[string]any, len(servers))
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
@@ -1758,16 +1763,12 @@ func openCodeMCP(servers map[string]sandbox.MCPServer, values *openCodeValueFile
 		if s.AlwaysLoaded {
 			entry["codemode"] = false
 		}
-		timeout := map[string]any{}
-		if ms := waitMillis(s.StartTimeout); ms > 0 {
-			timeout["startup"], timeout["catalog"] = ms, ms
-		}
+		start := waitMillis(cmp.Or(s.StartTimeout, openCodeServerStart))
+		timeout := map[string]any{"startup": start, "catalog": start}
 		if ms := waitMillis(s.CallTimeout); ms > 0 {
 			timeout["execution"] = ms
 		}
-		if len(timeout) > 0 {
-			entry["timeout"] = timeout
-		}
+		entry["timeout"] = timeout
 		if s.Transport == sandbox.TransportHTTP {
 			entry["type"] = "remote"
 			entry["url"] = values.ref(s.URL)
