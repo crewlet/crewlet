@@ -2948,6 +2948,11 @@ with `-discard`, the newest record it discarded, and with `-force`, every node
 whose rows it went past and every record it went on without. It also counts what evicted nodes wrote in the
 generations it skips.
 
+Without `-confirm` it says all that it would ask for. Where `-force` lets it through, that is
+everything the flag goes past: each node that holds more, or whose row in the positions register
+can't be read, and the records that are gone for good. Where no flag does, as while one of those nodes
+still runs, it says why, and prints no command.
+
 `-discard` is separate from `-force`: `-force` says the
 fleet cannot be asked who is most caught up, which says nothing about what a
 log holds, and forcing past an unreadable register must not discard writes on

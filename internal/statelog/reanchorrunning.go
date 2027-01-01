@@ -329,8 +329,8 @@ func (in ReanchorInputs) apart() error {
 	others, themselves := make([]string, len(in.Running)), true
 	for i, peer := range in.Running {
 		at := in.standing(peer.Node)
-		if at == nil {
-			return nil // nobody can say where it stands
+		if at == nil || slices.Contains(in.UnreadRows, peer.Node) {
+			return nil // nobody can say where it stands now
 		}
 		others[i], themselves = peer.Node, themselves && at.Evicts
 	}
@@ -523,13 +523,13 @@ func furthestOf(peers []GivenUp) string {
 	}).Node
 }
 
-// Passes is every peer that counts and whose rows hold what a reanchor from these would give up: it takes
-// this node's rows afterwards, whatever only its own held.
+// Passes is every peer that counts and whose rows hold what a reanchor from these would give up, or may, as where its row of the
+// register can't be read: it takes this node's rows afterwards, whatever only its own held.
 func (in ReanchorInputs) Passes() []string {
 	if !in.ClaimsIdentity {
 		return nil // every node re-anchors its own copy of such a log
 	}
-	past := in.pastAnyway()
+	past := append(in.pastAnyway(), in.UnreadRows...)
 	for _, peer := range in.Followed.holding() {
 		if !in.chosen(peer.Node) { // THE OPERATOR CHOOSES between its rows and these, though it runs
 			past = append(past, peer.Node)
@@ -598,7 +598,7 @@ func (in ReanchorInputs) pastRunning() error {
 			are[i] = words.Said(peer.Node + " " + peer.Away + ", so it still runs or comes back")
 		}
 		at := in.standing(peer.Node)
-		if (at == nil || at.Serves) && (slices.Contains(in.ReanchoredPeers, peer.Node) ||
+		if (at == nil || at.Serves) && !slices.Contains(in.UnreadRows, peer.Node) && (slices.Contains(in.ReanchoredPeers, peer.Node) ||
 			slices.ContainsFunc(in.fuller(), func(g GivenUp) bool { return g.Node == peer.Node })) {
 			gives = append(gives, peer.Node)
 		}

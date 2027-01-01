@@ -48,16 +48,13 @@ type fakeReanchorNode struct {
 	reanchorGone    bool
 	reanchorDiscard bool
 
-	// reanchorSplitting is why the status says no reanchor is taken here, and
+	// reanchorBarred is why the status says no reanchor is taken here, and
 	// report the retention report it is printed beside, unanswered when nil.
-	reanchorSplitting string
+	reanchorBarred string
 
-	// reanchorLacking is why the status says a reanchor takes -force on a log each
-	// node keeps its own copy of, and reanchorOwnCopy whether this is one.
-	reanchorLacking string
-
-	// reanchorElsewhere is why it says that another node comes first.
-	reanchorElsewhere string
+	// reanchorForcing is why the status says a reanchor takes -force, and
+	// reanchorOwnCopy whether each node keeps its own copy of the log.
+	reanchorForcing string
 
 	// reanchorLeavesOut is what it says of later records that build on a loss.
 	reanchorLeavesOut string
@@ -114,14 +111,11 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 			body["gone"] = map[string]any{"from": 31, "to": 35}
 			body["discarding"] = "its records from 31 to 35 are gone; re-run with the discard flag"
 		}
-		if n.reanchorSplitting != "" {
-			body["splitting"] = n.reanchorSplitting
+		if n.reanchorBarred != "" {
+			body["barred"] = n.reanchorBarred
 		}
-		if n.reanchorLacking != "" {
-			body["lacking"] = n.reanchorLacking
-		}
-		if n.reanchorElsewhere != "" {
-			body["read_elsewhere"] = n.reanchorElsewhere
+		if n.reanchorForcing != "" {
+			body["forcing"] = n.reanchorForcing
 		}
 		if n.reanchorLeavesOut != "" {
 			body["leaves_out"] = n.reanchorLeavesOut
@@ -313,14 +307,14 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 
 	// ONE THAT HAD READ FURTHER COMES FIRST, in the table and before the command, which then says what it is for.
 	node.report.Domains[0].LostRecords[1].Read, node.report.Domains[0].LostRecords[0].Furthest = 112, false
-	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
+	node.reanchorForcing = "node-b had read CREWLET_TRACKER_LOG up to 112."
 	node.reanchorLeavesOut = "Records that build on what is given up may be left out too"
 	node.reanchorGivesBack = "Go through who lost access lately"
 	said = prompt()
 	at := -1
-	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
+	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorForcing,
 		node.reanchorLeavesOut + ".\n", node.reanchorGivesBack + ".\n",
-		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
+		"Only if you accept that, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
 		next := strings.Index(said, want)
 		if next <= at {
 			t.Fatalf("the prompt doesn't show %q, or not in its place:\n%s", want, said)
@@ -341,8 +335,8 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	node.report.Domains[0].LostRecords = lost
 
 	// NO COMMAND WHERE NONE GETS THROUGH.
-	node.reanchorSplitting = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
-	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
+	node.reanchorBarred = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
+	if said := prompt(); !strings.Contains(said, node.reanchorBarred) || strings.Contains(said, "-confirm") {
 		t.Errorf("a reanchor that would split the fleet prints:\n%s", said)
 	}
 	// BUT WHAT ELSE GOES with the eviction that it asks for, and so where the case itself is refused.
@@ -376,8 +370,8 @@ func TestAReanchorOfALogEachNodeKeepsSaysWhereItGoesOn(t *testing.T) {
 		strings.Contains(said, "-force") {
 		t.Errorf("the prompt says:\n%s", said)
 	}
-	node.reanchorLacking = "CREWLET_USAGE_LOG no longer holds records this node's rows lack"
-	if said = prompt(); !strings.Contains(said, node.reanchorLacking) ||
+	node.reanchorForcing = "CREWLET_USAGE_LOG no longer holds records this node's rows lack"
+	if said = prompt(); !strings.Contains(said, node.reanchorForcing) ||
 		!strings.Contains(said, "-confirm 2031-04-02T03:00:00Z -force") {
 		t.Errorf("a reanchor that goes on without records prints:\n%s", said)
 	}

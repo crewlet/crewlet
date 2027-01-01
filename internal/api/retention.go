@@ -428,14 +428,11 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.Uncounted != "" {
 		answer["uncounted"] = view.Uncounted
 	}
-	if view.Splitting != "" {
-		answer["splitting"] = view.Splitting
+	if view.Forcing != "" {
+		answer["forcing"] = view.Forcing
 	}
-	if view.Lacking != "" {
-		answer["lacking"] = view.Lacking
-	}
-	if view.ReadElsewhere != "" {
-		answer["read_elsewhere"] = view.ReadElsewhere
+	if view.Barred != "" {
+		answer["barred"] = view.Barred
 	}
 	if view.LeavesOut != "" {
 		answer["leaves_out"] = view.LeavesOut

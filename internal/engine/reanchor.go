@@ -117,7 +117,7 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 		if err = e.replacedElsewhere(ctx, running, &in, time.Time{}); err != nil {
 			return Reanchored{}, err
 		}
-		e.runningPast(ctx, &in)
+		e.runningPast(ctx, &in, GateJudgeBudget)
 		if in.RunningUnread != nil && req.Force {
 			log.WarnContext(ctx, "retention_reanchor_forced_unjudged", "stream", req.Stream, "nodes", in.Passes(),
 				"by", req.By.Name, "operator", req.By.OperatorID, "error", in.RunningUnread.Error(),
@@ -193,14 +193,18 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanch
 	return done, nil
 }
 
+// statusJudgeBudget is how long a status that won't wait for minutes asks who still runs. TWO SECONDS: a store that answers does in
+// milliseconds, and the call it is part of has ten, five of them for the count. Cut short it says that nobody could tell.
+const statusJudgeBudget = 2 * time.Second
+
 // runningPast fills in which of the peers in would go past still run or come back, and whether who wrote what
 // a restored log holds beyond these rows does, as an eviction of each is judged ([Engine.nodeSeen]), within
-// its budget: the applier is halted meanwhile.
-func (e *Engine) runningPast(ctx context.Context, in *statelog.ReanchorInputs) {
+// budget: the applier is halted meanwhile.
+func (e *Engine) runningPast(ctx context.Context, in *statelog.ReanchorInputs, budget time.Duration) {
 	if e.backends == nil {
 		return
 	}
-	judge, cancel := context.WithTimeout(ctx, GateJudgeBudget)
+	judge, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	for _, node := range in.Passes() {
 		seen, err := e.nodeSeen(judge, node)
@@ -1150,22 +1154,13 @@ type ReanchorView struct {
 	// unknown, and without a Case and a Refusal nothing is. Empty once the count is whole.
 	Uncounted string
 
-	// Splitting says why a reanchor here would split the fleet, in the
-	// transition's own words: a peer's rows go on, not this node's
-	// ([statelog.ReanchorInputs.Splitting]). Empty when none do, and nothing the
-	// operator passes waives it, but for the force flag where it says so.
-	Splitting string
+	// Forcing is all that [ReanchorRequest.Force] goes past, in the transition's own words, where that flag lets a reanchor
+	// through that is refused without it. Empty where it isn't needed.
+	Forcing string
 
-	// Lacking says that records of the log are gone which this node's rows never
-	// held, so that a peer's snapshot is what repairs it, or the database this node
-	// had before, in the transition's own words ([statelog.ReanchorInputs.Lacking]). Empty when none are.
-	// [ReanchorRequest.Force] goes on without them.
-	Lacking string
-
-	// ReadElsewhere says that another node had read more of the log than anybody's rows are shown to hold, so that its
-	// snapshot comes first ([statelog.ReanchorInputs.ReadElsewhere]). Empty where none did.
-	// [ReanchorRequest.Force] goes on without it.
-	ReadElsewhere string
+	// Barred is why a reanchor here is refused whatever the operator passes, in the transition's own words, as where another
+	// node's rows are the ones to go on with. Empty where a flag lets it through, or none is needed ([statelog.ReanchorInputs.Asked]).
+	Barred string
 
 	// LeavesOut says, where the reanchor gives something up, that later records which build on it
 	// may be left out as well ([statelog.Runner.LeavesOut]). Empty where nothing is given up, or
@@ -1194,8 +1189,7 @@ type ReanchorView struct {
 //
 // It reads the transition's own inputs ([Engine.reanchorInputs]), fleet
 // included, since the abandoned case is a fact about the register and the log
-// together. The guards are not run (whether this node may is the transition's
-// answer), but for the one no flag waives ([ReanchorView.Splitting]). An
+// together. So are its guards, for what it would ask for ([statelog.ReanchorInputs.Asked]). An
 // unreadable stream is an error that is NOT [ErrUnknownStream]: the log exists and
 // the broker did not answer.
 func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorView, error) {
@@ -1224,9 +1218,19 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
 			return ReanchorView{}, fmt.Errorf("engine: read who re-anchored the other logs: %w", err)
 		}
+		budget := GateJudgeBudget
+		if within > 0 {
+			budget = statusJudgeBudget
+		}
+		e.runningPast(ctx, &in, budget)
 	}
+	forcing, barred := in.Asked()
 	if view.Case, view.Cursor, err = in.Case(); err != nil {
-		view.Refusal = toldOrError(in.Refused(err))
+		view.Refusal = toldOrError(barred)
+	} else if barred != nil {
+		view.Barred = toldOrError(barred)
+	} else if forcing != nil {
+		view.Forcing = toldOrError(forcing)
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Gone, view.Discarding = in.Unheld, in.Gone(), toldOrError(discarding)
@@ -1253,15 +1257,6 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 			"would lose isn't known in full. `crewlet retention reanchor -stream %s` counts to the end before it "+
 			"asks for a confirmation", stream, stream)
 	}
-	if lacking := in.Lacking(); lacking != nil {
-		view.Lacking = toldOrError(lacking)
-	}
-	if read := in.ReadElsewhere(); read != nil {
-		view.ReadElsewhere = toldOrError(read)
-	}
-	if splitting := in.Splitting(); splitting != nil {
-		view.Splitting = toldOrError(splitting)
-	}
 	back, _ := running.domain.(givesBack)
 	view.sayWhatElseGoes(in, running.runner.LeavesOut(), back)
 	return view, nil
@@ -1280,7 +1275,7 @@ func (v *ReanchorView) sayWhatElseGoes(in statelog.ReanchorInputs, leavesOut boo
 	if gone != nil {
 		first = fmt.Sprintf("%s lost its first records (%d to %d), so what they wrote is given up unless a node that "+
 			"holds it is left. ", in.Stream, gone.From, gone.To)
-	} else if v.Discarding+v.Lacking+v.ReadElsewhere == "" && (v.Splitting+v.Refusal == "" || !in.EvictingGivesUp()) {
+	} else if v.Discarding+v.Forcing == "" && (v.Barred+v.Refusal == "" || !in.EvictingGivesUp()) {
 		return
 	}
 	if leavesOut {

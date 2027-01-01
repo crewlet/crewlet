@@ -836,7 +836,7 @@ A log built again counts its generations from 1 again. A position from the delet
 A broker restored from an older copy can hold less than a node's rows do. If a peer re-anchored that log and is then gone for good, a node whose rows end past the log can neither adopt nor evict: it answers for records the log doesn't hold, so every write of its own is refused as `wrong_stream`. The refusal of its reanchor says what to do:
 
 1. **If another node that counts is up**, evict the peer there and re-run here. If the peer or another node of its generation is up, keep its rows instead: this node takes its snapshot.
-2. **If no other node is left**, stop the peer and run the reanchor here with `-force`, and with `-discard` too where the refusal then names records the peer wrote there. It goes past the peers that are missing when it runs, which may be more than the refusal named, and opens the generation after theirs.
+2. **If no other node is left**, stop the peer and run the reanchor here with `-force`, and with `-discard` too where the refusal then names records the peer wrote there. It goes past each peer the refusal names, and any that went missing since, and opens the generation after theirs.
 
 That gives up what only the peer's rows hold, and what was answered from them as `applied`. A peer that comes back later finds a newer generation than its own: it stops writing and takes this node's snapshot. It is never the other way round, and the two never both write. What this node's rows hold past the end of the restored log stays.
 
@@ -1225,7 +1225,7 @@ The walk vouches for a record through the operation ledger, which travels inside
 
 ```
 crewlet retention reanchor -stream CREWLET_TRACKER_LOG
-# prints the live stream's created_at and which case it is, and refuses
+# prints the live stream's created_at, which case it is and all that a flag would give up, and refuses
 
 crewlet retention reanchor -stream CREWLET_TRACKER_LOG -confirm 2031-04-02T03:00:00.418226517Z
 ```

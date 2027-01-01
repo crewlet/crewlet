@@ -38,11 +38,12 @@ func TestWhatElseGoesWithALossIsSaidBeforeItIsConfirmed(t *testing.T) {
 		"an empty database over such a log":         {in: from(time.Time{}, 5), said: true, begun: true},
 		"a log built again is whole":                {in: from(created.Add(-time.Hour), 1)},
 		"the rows' own log, which a trim shortened": {in: from(created, 5)},
-		"what evicting a peer gives up is counted":  {view: ReanchorView{Splitting: "evict it"}, in: evicting(3, false), said: true},
+		"what evicting a peer gives up is counted":  {view: ReanchorView{Barred: "evict it"}, in: evicting(3, false), said: true},
 		"nor is it counted yet":                     {view: ReanchorView{Refusal: "evict it"}, in: evicting(0, true), said: true},
-		"evicting a peer gives nothing up":          {view: ReanchorView{Splitting: "evict it"}, in: evicting(0, false)},
+		"evicting a peer gives nothing up":          {view: ReanchorView{Barred: "evict it"}, in: evicting(0, false)},
 		"nobody is sent to evict":                   {in: evicting(3, false)},
 		"something is asked about already":          {view: ReanchorView{Discarding: "it holds records"}, in: from(created, 1), said: true},
+		"and so where the force flag is needed":     {view: ReanchorView{Forcing: "node-b reached 12"}, in: from(created, 1), said: true},
 	} {
 		leaves, gives := tc.view, tc.view
 		leaves.sayWhatElseGoes(tc.in, true, nil)

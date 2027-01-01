@@ -104,12 +104,8 @@ func saidOfPeers(stream string, peers []PeerRead) string {
 	return strings.Join(said, ". ")
 }
 
-// ReadElsewhere is the refusal of going on past what a peer had read and may still hold a snapshot of, which the force
-// flag accepts; nil where there is none.
-func (in ReanchorInputs) ReadElsewhere() error { return in.withReadElsewhere(nil) }
-
-// withReadElsewhere is refusal, which may be nil and which the force flag accepts, and [ReanchorInputs.ReadElsewhere]:
-// ONE FLAG ACCEPTS BOTH, so one refusal says both.
+// withReadElsewhere is refusal, which may be nil and which the force flag accepts, and that a peer had read more and may still
+// hold a snapshot of it: ONE FLAG ACCEPTS BOTH, so one refusal says both.
 //
 // AND WHO MAY SERVE THE LOG ([ReanchorInputs.mayServeFirst]), whom it accepts going past as well.
 func (in ReanchorInputs) withReadElsewhere(refusal error) error {
@@ -162,7 +158,7 @@ func (in ReanchorInputs) lostAsWell() string {
 		saidOfPeers(in.Stream, peers), words.And(nodes), in.Stream)
 }
 
-// readGivenUp is what the peers of [ReanchorInputs.ReadElsewhere] had read, as a forced reanchor gives it up.
+// readGivenUp is what the peers of [ReanchorInputs.withReadElsewhere] had read, as a forced reanchor gives it up.
 func (in ReanchorInputs) readGivenUp() []GivenUp {
 	var out []GivenUp
 	for _, p := range in.readFurther(false) {

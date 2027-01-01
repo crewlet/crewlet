@@ -646,10 +646,33 @@ func (in ReanchorInputs) Splitting() error {
 	if adopt := in.adoption(); adopt != nil {
 		return adopt
 	}
-	if splitting := in.splitting(); splitting != nil {
-		return in.unfloored(in.withCameBack(in.evictingGivesUp(splitting)))
+	splitting := in.splitting()
+	if splitting == nil {
+		return nil
 	}
-	return nil
+	refusal := in.unfloored(in.withCameBack(in.evictingGivesUp(splitting)))
+	var told *Telling
+	if in.goesOn() || !errors.As(refusal, &told) { // [ReanchorInputs.forced] says it of every row that the flag goes past
+		return refusal
+	}
+	names := slices.Clone(in.ReanchoredPeers)
+	for _, peer := range in.FurtherOnDeleted {
+		names = append(names, peer.Node)
+	}
+	for _, other := range in.Elsewhere {
+		names = append(names, other.Peer)
+	}
+	return &Telling{Say: strings.TrimSuffix(told.Say, ".") + in.earlierReading(names), Err: told.Err}
+}
+
+// earlierReading is what follows a sentence on nodes where the rows of some can't be read now, "" where all can: it goes by what
+// those last said.
+func (in ReanchorInputs) earlierReading(nodes []string) string {
+	by := slices.DeleteFunc(slices.Clone(in.UnreadRows), func(node string) bool { return !slices.Contains(nodes, node) })
+	if len(by) == 0 {
+		return ""
+	}
+	return ". That goes by an earlier reading of the register: " + SayRowsUnread(by)
 }
 
 // Refused is refused, [ReanchorInputs.Case]'s, with what isn't known of the peers whose eviction it names.
@@ -1287,9 +1310,7 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 			}
 		}
 	}
-	if by := slices.DeleteFunc(slices.Clone(in.ReanchoredPeers), func(peer string) bool { return !slices.Contains(in.UnreadRows, peer) }); len(by) > 0 {
-		onward += ". That goes by an earlier reading of the register: " + SayRowsUnread(by)
-	}
+	onward += in.earlierReading(in.ReanchoredPeers)
 	// ROWS BELOW THE LOG'S FIRST RECORD are not promised what it may have removed, and those right below it not
 	// that they agree with it: only the trim's row can say that ([TrimWord]).
 	holds := "on the record the checkpoint names. It still holds every record the rows are missing"
@@ -1731,7 +1752,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
 		if in.goesOn() {
-			refusal = in.Followed.besides(in, in.besideUnread(refusal, in.surpassed()))
+			refusal = in.forced(which)
 		}
 		return ReanchorPlan{}, refusal
 	}
@@ -1742,29 +1763,8 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		// WHAT IT SKIPS comes after the peers: a live one's rows hold that, and lose none of it.
 		return ReanchorPlan{}, in.losing(discards)
 	}
-	if refusal := in.Lacking(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal), in.surpassed())
-	}
-	if in.ClaimsIdentity && !guard.Force {
-		if len(in.UnreadRows) > 0 {
-			var floor error
-			if in.FloorUnread != nil {
-				floor = in.unnumbered()
-			}
-			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(in.surpassed()), floor)
-		}
-		if !in.RegisterReadable {
-			return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, " +
-				"so whether this is the most caught-up node is unknown, and " +
-				"whatever it didn't apply is what the fleet loses. " + unasked + ". Re-run with " +
-				"the force flag if that's accepted")
-		}
-		if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil {
-			return ReanchorPlan{}, refusal
-		}
-		if in.FloorUnread != nil {
-			return ReanchorPlan{}, in.unnumbered()
-		}
+	if refusal := in.forced(which); refusal != nil && !guard.Force {
+		return ReanchorPlan{}, refusal
 	}
 	if in.lostRead() && !guard.Discard {
 		return ReanchorPlan{}, in.losing(nil)
@@ -1808,18 +1808,118 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	return plan, nil
 }
 
-// besideUnread is refusal, which the force flag accepts and which may be nil, with what that flag gives up besides where rows of
-// the register can't be read: what more says, and what only the nodes of those rows hold. ONE ANSWER NAMES EVERYBODY, or
-// whoever passed the flag for a row that can't be read would learn afterwards of a node whose row reads.
-func (in ReanchorInputs) besideUnread(refusal error, more ...error) error {
-	if len(in.UnreadRows) == 0 || !in.ClaimsIdentity {
-		return refusal
+// Asked is what stands before a reanchor of these facts once the discard flag is given, as an operator is told before they
+// run it. At most one is set.
+//
+//   - forcing is all that the force flag goes past ([ReanchorInputs.forced]), where that flag lets it through.
+//   - barred is why nothing does. Where [ReanchorInputs.Case] refuses, that is its answer.
+//
+// BY THE PERMISSION ITSELF, never by a list beside it: one that left somebody out printed a command that gave up their rows
+// without a word. in.Running has to be filled in, or a node that runs is taken for one that the flag goes past.
+func (in ReanchorInputs) Asked() (forcing, barred error) {
+	guard := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+	_, asked := in.permit(guard)
+	if asked == nil {
+		return nil, nil
 	}
-	for _, also := range more {
-		if said, told := Tell(also); told {
-			refusal = joined(refusal, said)
+	if _, _, err := in.Case(); err != nil || in.apart() != nil {
+		return nil, asked
+	}
+	guard.Force = true
+	stopped := in
+	stopped.Running = nil
+	if _, err := stopped.permit(guard); err != nil {
+		return nil, err
+	}
+	if _, err := in.permit(guard); err != nil {
+		nodes, run, it := make([]string, len(in.Running)), "runs", "it is"
+		for i, peer := range in.Running {
+			nodes[i] = peer.Node
+		}
+		if len(nodes) > 1 {
+			run, it = "run", "they are"
+		}
+		return nil, joined(asked, fmt.Sprintf("THE FORCE FLAG DOESN'T HELP WHILE %s %s or may come back: no flag goes past a node "+
+			"that runs. If %s to go for good, stop %s first and ask again", words.And(nodes), run, it, words.And(nodes)))
+	}
+	return in.unlooked(asked), nil
+}
+
+// forced is ALL that the force flag goes past in a reanchor from these facts in the case which, in one refusal; nil where it goes
+// past nothing. ONE ANSWER NAMES EVERYBODY, or whoever gave the flag for the first would learn of the others afterwards.
+func (in ReanchorInputs) forced(which ReanchorCase) error {
+	var refusal error
+	if which != ReanchorServed && in.goesOn() {
+		refusal = in.Splitting()
+	}
+	further := in.surpassed
+	if which == ReanchorReplaced {
+		further = func() error {
+			if !in.Followed.Unseen && !in.Followed.Asks() {
+				return nil // it gives nothing up there that a peer's rows could hold
+			}
+			return in.heldFurther()
 		}
 	}
+	if in.Followed != nil && !in.Followed.Unread {
+		if in.ClaimsIdentity {
+			refusal = andAlso(refusal, further())
+		}
+		if refusal == nil {
+			refusal = in.Lacking()
+		} else {
+			refusal = in.Followed.besides(in, refusal) // the same in fewer words
+		}
+	} else {
+		refusal = andAlso(refusal, in.Lacking())
+		if in.ClaimsIdentity {
+			refusal = andAlso(refusal, further())
+		}
+	}
+	if !in.ClaimsIdentity {
+		return refusal // every node re-anchors its own copy of such a log
+	}
+	refusal = in.withReadElsewhere(refusal)
+	if opens := which != ReanchorServed && (which != ReanchorReplaced || in.opensOver()); opens && in.FloorUnread != nil {
+		refusal = andAlso(refusal, in.unnumbered())
+	}
+	switch {
+	case len(in.UnreadRows) > 0:
+		return in.besideUnread(refusal)
+	case !in.RegisterReadable && (in.Followed == nil || !in.Followed.Unread):
+		return andAlso(refusal, in.registerUnread(which))
+	}
+	return refusal
+}
+
+// andAlso is refusal and also in one, each of which may be nil: the same flag accepts both.
+func andAlso(refusal, also error) error {
+	if refusal == nil {
+		return also
+	}
+	if said, told := Tell(also); told {
+		return joined(refusal, said)
+	}
+	return refusal
+}
+
+// registerUnread is the refusal while nobody's row of the register can be read.
+func (in ReanchorInputs) registerUnread(which ReanchorCase) error {
+	switch which {
+	case ReanchorServed:
+		return refuseReanchor("the positions register couldn't be read whole, so whether another node still holds that is " +
+			"unknown. Re-run in a minute, or with the force flag, which doesn't wait for it")
+	case ReanchorReplaced:
+		return refuseReanchor("the positions register couldn't be read, so whether another node stands in that generation is " +
+			"unknown, whose rows this node would take. " + unasked + ". Re-run in a minute, or with the force flag if none does")
+	}
+	return refuseReanchor("the positions register couldn't be read, so whether this is the most caught-up node is unknown, and " +
+		"whatever it didn't apply is what the fleet loses. " + unasked + ". Re-run with the force flag if that's accepted")
+}
+
+// besideUnread is refusal, which the force flag accepts and which may be nil, with what only the nodes hold whose rows of the
+// register can't be read.
+func (in ReanchorInputs) besideUnread(refusal error) error {
 	had, hold := "it", "it holds"
 	if len(in.UnreadRows) > 1 {
 		had, hold = "each of them", "they hold"
@@ -1857,17 +1957,11 @@ func (in ReanchorInputs) served() bool {
 // permitServed is [PermitReanchor] for the SERVED case. A PEER THAT MAY HOLD MORE COMES FIRST all the same: going on here
 // gives that up on this node. Nothing else a reanchor asks about is lost, since no record becomes void.
 func (in ReanchorInputs) permitServed(guard ReanchorGuard) (ReanchorPlan, error) {
-	if refusal := in.withReadElsewhere(in.surpassed()); !guard.Force {
-		if len(in.UnreadRows) > 0 {
-			return ReanchorPlan{}, in.losing(in.besideUnread(refusal))
+	if refusal := in.forced(ReanchorServed); refusal != nil && !guard.Force {
+		if !guard.Discard {
+			refusal = in.losing(refusal)
 		}
-		if refusal != nil {
-			return ReanchorPlan{}, refusal
-		}
-	}
-	if !in.RegisterReadable && !guard.Force {
-		return ReanchorPlan{}, in.losing(refuseReanchor("the positions register couldn't be read whole, so whether another node " +
-			"still holds that is unknown. Re-run in a minute, or with the force flag, which doesn't wait for it"))
+		return ReanchorPlan{}, refusal
 	}
 	if !guard.Discard {
 		return ReanchorPlan{}, in.losing(nil)
@@ -1948,24 +2042,7 @@ const unasked = "Nor is it known what this node had read, if its database was re
 // permitFollowing is [PermitReanchor] for the REPLACED case, once no peer that counts is as far:
 // what is lost for good is all there is to accept, since the generation is open already.
 func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, error) {
-	if (in.Followed.Unseen || in.Followed.Asks()) && !guard.Force {
-		// WHAT IT ASKS ABOUT may be in the rows of a peer that counts.
-		if refusal := in.heldFurther(); refusal != nil {
-			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(in.Followed.besides(in, refusal)))
-		}
-	}
-	if refusal := in.Lacking(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal))
-	}
-	if len(in.UnreadRows) > 0 && !guard.Force {
-		return ReanchorPlan{}, in.besideUnread(in.ReadElsewhere())
-	}
-	if !in.RegisterReadable && !guard.Force {
-		return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, so whether another node " +
-			"stands in that generation is unknown, whose rows this node would take. " + unasked + ". Re-run in a " +
-			"minute, or with the force flag if none does")
-	}
-	if refusal := in.ReadElsewhere(); refusal != nil && !guard.Force {
+	if refusal := in.forced(ReanchorReplaced); refusal != nil && !guard.Force {
 		return ReanchorPlan{}, refusal
 	}
 	if discards := in.Discarding(); discards != nil && !guard.Discard {
@@ -1990,9 +2067,6 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 			plan.Then = in.Abandoned
 		}
 		return plan, nil
-	}
-	if in.FloorUnread != nil && !guard.Force {
-		return ReanchorPlan{}, in.unnumbered()
 	}
 	plan.Opens, plan.Generation, plan.From = true, in.Next(), in.Followed.Generation
 	plan.Holders, plan.Evicted = in.Followed.everyHolder(), in.Followed.Evicted

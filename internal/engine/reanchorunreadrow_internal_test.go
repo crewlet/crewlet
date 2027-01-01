@@ -156,11 +156,13 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 	if err != nil || view.Case != statelog.ReanchorServed {
 		t.Fatalf("the status says %+v (%v), want case %s", view, err, statelog.ReanchorServed)
 	}
-	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt), Discard: true}
-	_, err = b.Reanchor(t.Context(), ask)
-	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-0's row in the positions register can't be read") ||
-		!strings.Contains(said, "serves the log as it is") {
-		t.Fatalf("without the force flag it says %v, want node-0's row and who serves the log", err)
+	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
+	for _, ask.Discard = range []bool{false, true} { // That flag accepts what goes by who serves the log, which isn't said again then.
+		_, err = b.Reanchor(t.Context(), ask)
+		if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-0's row in the positions register can't be read") ||
+			strings.Contains(said, "serves the log as it is") == ask.Discard {
+			t.Fatalf("without the force flag it says %v, discarding %t, want node-0's row, and who serves the log until that is accepted", err, ask.Discard)
+		}
 	}
 	ask.Force = true
 	plan, err := b.Reanchor(t.Context(), ask)
@@ -197,6 +199,8 @@ func goesPastX(t *testing.T, when string, e *Engine) {
 	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-x's row in the positions register can't be read") ||
 		!strings.Contains(said, "Start node-x") || !strings.Contains(said, "force flag") {
 		t.Fatalf("%s the reanchor says %v without the force flag, want node-x's row and what helps", when, err)
+	} else if view.Forcing != said || view.Barred != "" {
+		t.Errorf("%s the status says %q and %q, want what the reanchor says: %q", when, view.Forcing, view.Barred, said)
 	}
 	ask.Force = true
 	plan, err := e.Reanchor(t.Context(), ask)
@@ -326,7 +330,7 @@ func TestAReanchorSplitsFromNobodyWhoseUnreadRowWentOnWithAnotherLog(t *testing.
 
 	other := doclet.Domain{}.Stream().Name
 	view, err := p.e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
-	if err != nil || !strings.Contains(view.Splitting, "node-x") || !strings.Contains(view.Splitting, other) {
+	if err != nil || !strings.Contains(view.Barred, "node-x") || !strings.Contains(view.Barred, other) {
 		t.Errorf("the status says %+v (%v), want that node-x re-anchored %s", view, err, other)
 	}
 	for _, force := range []bool{false, true} {

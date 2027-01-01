@@ -22,6 +22,23 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
+// splitOf is what a reanchor of running's log here would split the fleet over, "" for nothing, read as the status reads it, WHICH SAYS IT
+// ONLY WHERE THERE IS SOMETHING TO RE-ANCHOR.
+func splitOf(t *testing.T, e *Engine, running *runningLog) string {
+	t.Helper()
+	in, err := e.reanchorInputs(t.Context(), running)
+	if err != nil {
+		t.Fatalf("read what a reanchor of %s goes by: %v", running.spec.Name, err)
+	}
+	if in.Elsewhere, err = e.reanchoredElsewhere(t.Context(), running); err != nil {
+		t.Fatalf("read who re-anchored the other logs: %v", err)
+	}
+	if split := in.Splitting(); split != nil {
+		return toldOrError(split)
+	}
+	return ""
+}
+
 // A LOG THAT NOTHING WAS WRITTEN TO ANSWERS FOR ITSELF, though a peer that re-anchored another one stands at its beginning:
 // that peer had read no record of it, so there is none to look for.
 //
@@ -44,9 +61,11 @@ func TestTheStatusOfAnEmptyLogIsReadBesideAPeerThatStandsAtItsBeginning(t *testi
 		}}); err != nil {
 		t.Fatalf("publish node-b's row: %v", err)
 	}
-	view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
-	if named := "node-b already re-anchored " + tracker.spec.Name; err != nil || !strings.Contains(view.Splitting, named) {
-		t.Errorf("the status of a log that is empty says %q (%v), want %q", view.Splitting, err, named)
+	if _, err := e.ReanchorStatus(t.Context(), pages.spec.Name); err != nil {
+		t.Errorf("the status of a log that is empty: %v", err)
+	}
+	if said, named := splitOf(t, e, pages), "node-b already re-anchored "+tracker.spec.Name; !strings.Contains(said, named) {
+		t.Errorf("of a log that is empty it says %q, want %q", said, named)
 	}
 }
 
@@ -85,11 +104,7 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 				t.Fatalf("publish %s's row: %v", peer, err)
 			}
 		}
-		view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
-		if err != nil {
-			t.Fatalf("ReanchorStatus: %v", err)
-		}
-		return view.Splitting
+		return splitOf(t, e, pages)
 	}
 	at := func(seq uint64) *coord.DomainPosition {
 		return &coord.DomainPosition{Seq: seq, AppliedThrough: seq, StreamCreatedAt: stats.CreatedAt}
@@ -259,13 +274,11 @@ func TestALogThatThisNodeNeverReadCountsOnceAPeerReanchoredIt(t *testing.T) {
 		{"node-b is evicted", func() { appendEvictionOf(t, s, tracker, "op-4", "node-b") }, false, false, false},
 	} {
 		step.do()
-		view, err := e.ReanchorStatus(t.Context(), pages.spec.Name)
-		if err != nil || strings.Contains(view.Splitting, named+tracker.spec.Name) != step.says ||
-			strings.Contains(view.Splitting, force) != step.past || !step.says && view.Splitting != "" ||
-			strings.Contains(view.Splitting, doubt) != step.blind || strings.Contains(view.Splitting, wait) != step.blind ||
-			strings.Contains(view.Splitting, "damaged") {
-			t.Errorf("once %s the status of the pages' log says %q (%v), want node-b named: %v, the force flag: %v, "+
-				"and the floor's doubt with what ends it: %v", step.what, view.Splitting, err, step.says, step.past, step.blind)
+		said := splitOf(t, e, pages)
+		if strings.Contains(said, named+tracker.spec.Name) != step.says || strings.Contains(said, force) != step.past || !step.says && said != "" ||
+			strings.Contains(said, doubt) != step.blind || strings.Contains(said, wait) != step.blind || strings.Contains(said, "damaged") {
+			t.Errorf("once %s it says %q of the pages' log, want node-b named: %v, the force flag: %v, "+
+				"and the floor's doubt with what ends it: %v", step.what, said, step.says, step.past, step.blind)
 		}
 	}
 	// NOR IS IT LEFT OUT WHERE THERE IS NOTHING TO RE-ANCHOR on the log asked about, a peer having done so: what says

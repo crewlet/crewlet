@@ -93,9 +93,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Cursor     uint64                `json:"cursor"`
 		Nothing    string                `json:"nothing_to_reanchor"`
 		Discarding string                `json:"discarding"`
-		Splitting  string                `json:"splitting"`
-		Lacking    string                `json:"lacking"`
-		Elsewhere  string                `json:"read_elsewhere"`
+		Forcing    string                `json:"forcing"`
+		Barred     string                `json:"barred"`
 		LeavesOut  string                `json:"leaves_out"`
 		GivesBack  string                `json:"gives_back"`
 		OwnCopy    bool                  `json:"own_copy"`
@@ -134,11 +133,11 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			whatElseGoes("\n%s.\n")
 			return errors.New("nothing to re-anchor")
 		}
-		if status.Splitting != "" {
+		if status.Barred != "" {
 			// NOR ONE NO FLAG LETS THROUGH.
-			fmt.Fprintf(stdout, "%s\n", status.Splitting)
+			fmt.Fprintf(stdout, "No flag lets this reanchor through: %s\n", status.Barred)
 			whatElseGoes("\n%s.\n")
-			return errors.New("another node's rows come first")
+			return errors.New("no flag lets this reanchor through")
 		}
 		if own := status.Snapshot; own != nil {
 			// BEFORE THE REANCHOR, which gives the numbers of what that snapshot holds out again.
@@ -159,19 +158,12 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			fmt.Fprintf(stdout, "%s\n\n", status.Discarding)
 			flags = " -discard"
 		}
-		if status.Lacking != "" {
-			// AND WHAT IT WOULD GO ON WITHOUT, for the same reason.
-			fmt.Fprintf(stdout, "%s\n\n", status.Lacking)
-			flags += " -force"
-		}
 		run := "Re-run with"
-		if status.Elsewhere != "" {
-			// THE OTHER NODE COMES FIRST, so the command that goes past it is not what to do next.
-			fmt.Fprintf(stdout, "%s\n\n", status.Elsewhere)
-			run = "Only to give that up, re-run with"
-			if status.Lacking == "" {
-				flags += " -force"
-			}
+		if status.Forcing != "" {
+			// AND WHOM IT WOULD GO PAST, for the same reason. What that says to do comes first, so the command is not what to do next.
+			fmt.Fprintf(stdout, "%s\n\n", status.Forcing)
+			flags += " -force"
+			run = "Only if you accept that, re-run with"
 		}
 		whatElseGoes("%s.\n\n")
 		fmt.Fprintf(stdout, "%s\n\n%s:\n  crewlet retention reanchor "+

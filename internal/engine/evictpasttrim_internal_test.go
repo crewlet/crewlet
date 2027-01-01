@@ -84,7 +84,7 @@ func evictsThePeerThatTrimmed(t *testing.T, takesBack bool) {
 		if err != nil || !res.Complete() {
 			t.Fatalf("B's readmission of A = %+v, %v, want every log to hold it", res, err)
 		}
-		// WHAT THE OPERATOR IS TOLD, on the log it is about: what other logs say ([ReanchorView.Splitting]) isn't
+		// WHAT THE OPERATOR IS TOLD, on the log it is about: what other logs say ([ReanchorView.Barred]) isn't
 		// sure to be there, since B's rows may hold nothing of one that A re-anchored too.
 		adopt := fmt.Sprintf("%q has re-anchored it past this node. Adopt its snapshot instead", d.a.Node.ID)
 		view, err := e.ReanchorStatus(t.Context(), running.spec.Name)
