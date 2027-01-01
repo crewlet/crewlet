@@ -16,6 +16,10 @@ type settingsCut struct {
 	// apart reports whether what stands at the names on the way down to it, of that kind, is cut: an
 	// object into its members and a list into its items, one of groups of hooks into the hooks of each.
 	apart func(kind jsontext.Kind, at ...string) bool
+
+	// ranked is a file of whose rules the last that fits decides, so an item of a list stands where the list
+	// says it last: a file of other rules keeps the first.
+	ranked bool
 }
 
 // settingsHooks is the object a settings file holds its hooks in, and a group of them its list.
@@ -28,14 +32,17 @@ const settingsDigestLen = 16
 // an item of a list, a hook's with what its group says of it, and by its name what is kept whole.
 func (c settingsCut) split(file *settingsValue) []Entry {
 	var out []Entry
-	said := map[string]bool{}
+	said := map[string]int{}
 	c.each(file, func(s settingAt) {
-		if !said[s.key] {
-			said[s.key] = true
-			out = append(out, Entry{Key: s.key, Text: strings.TrimSuffix(s.file.print(), "\n")})
+		if was, had := said[s.key]; had && !c.ranked {
+			return
+		} else if had {
+			out[was].Key = "" // no setting's
 		}
+		said[s.key] = len(out)
+		out = append(out, Entry{Key: s.key, Text: strings.TrimSuffix(s.file.print(), "\n")})
 	})
-	return out
+	return slices.DeleteFunc(out, func(e Entry) bool { return e.Key == "" })
 }
 
 // settingAt is one setting of a file: the key of its entry, the file it is by itself, and where it stands
@@ -384,6 +391,25 @@ func (v *settingsValue) sorted() string {
 	text := jsontext.Value(v.compact(nil))
 	_ = text.Canonicalize() // likewise
 	return string(text)
+}
+
+// arranged is v with every object's members in one order, but for what a member ranked names holds, whose
+// own order says something.
+func (v *settingsValue) arranged(ranked func(name string) bool) *settingsValue {
+	out := &settingsValue{kind: v.kind, text: v.text}
+	for _, name := range slices.Sorted(slices.Values(v.names)) {
+		held := v.member(name)
+		if !ranked(name) {
+			held = held.arranged(ranked)
+		}
+		out.set(name, held)
+	}
+	if v.kind == '[' {
+		for _, held := range v.values {
+			out.values = append(out.values, held.arranged(ranked))
+		}
+	}
+	return out
 }
 
 // compact is b with v after it, in no more bytes than it takes.

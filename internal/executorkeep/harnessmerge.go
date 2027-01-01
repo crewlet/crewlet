@@ -169,9 +169,10 @@ func BuiltinFormats() Formats {
 		ClaudeServers.Name(): ClaudeServers, ClaudeSettings.Name(): ClaudeSettings,
 		CodexConfig.Name(): CodexConfig, HermesMemoryEntries.Name(): HermesMemoryEntries,
 		HermesSkillUsage.Name(): HermesSkillUsage, MuseMemoryIndex.Name(): MuseMemoryIndex,
-		QwenExtensionState.Name(): QwenExtensionState, QwenMemoryIndex.Name(): QwenMemoryIndex,
-		QwenMemoryMeta.Name(): QwenMemoryMeta, QwenSettings.Name(): QwenSettings,
-		QwenSkillCurator.Name(): QwenSkillCurator, QwenWorkExtensions.Name(): QwenWorkExtensions}
+		OpenCodeSettings.Name(): OpenCodeSettings, QwenExtensionState.Name(): QwenExtensionState,
+		QwenMemoryIndex.Name(): QwenMemoryIndex, QwenMemoryMeta.Name(): QwenMemoryMeta,
+		QwenSettings.Name(): QwenSettings, QwenSkillCurator.Name(): QwenSkillCurator,
+		QwenWorkExtensions.Name(): QwenWorkExtensions}
 }
 
 // MergedEntry is one entry of a merged file: its key, and whether the turn
