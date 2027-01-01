@@ -1470,18 +1470,33 @@ func (r *record) leaves(member peerID, own, theirs map[string]streamCopy, anywhe
 	return streams
 }
 
-// lacksSome is whether member's copy of stream lacks messages, by the last look that could tell or
-// by what another one shows now: where this member's own stands still, nothing else compares them.
-//
-// A MAILBOX'S IN DOUBT MAY, though no count shows it, and is passed over WHILE ANOTHER ONE THAT IS WRITTEN IS IN NONE. After a crash
-// of them all each is, and nothing ends that where this member's own stands still and meets no other: what waits for it waits for good.
+// lacksSome is whether member's copy of stream is shown to lack messages, or is a mailbox's in doubt, which may lack some though no
+// count shows it. THAT ONE WAITS ONLY WHILE ANOTHER WOULD GET WHAT IT DOESN'T: one in no doubt that is there, is written and isn't
+// shown to lack any. AND FOR settledFor AT MOST since this member's own stands still, as for any that crashed: that one meets no other
+// any more, so nothing ends the doubt for certain, and what comes meanwhile is read by nobody.
 func (r *record) lacksSome(stream string, member peerID, now time.Time) bool {
 	c := r.said[member].copies[stream]
-	doubted := c.dropsOnAcks && r.doubtOf(stream, member) != doubtNone
+	short := r.shownShort(stream, member, now)
+	since, stands := r.still[stream]
+	if short || !c.dropsOnAcks || stands && now.Sub(since) >= settledFor || r.doubtOf(stream, member) == doubtNone {
+		return short
+	}
 	for other, said := range r.said {
-		switch is := said.copies[stream]; {
-		case r.away(other, now):
-		case judge(c, is).missing > 0, doubted && is.writes == writingOn && r.doubtOf(stream, other) == doubtNone:
+		is := said.copies[stream]
+		if is.writes == writingOn && is.group == c.group && slices.Contains(c.members, other) && !r.away(other, now) &&
+			r.doubtOf(stream, other) == doubtNone && !r.shownShort(stream, other, now) {
+			return true
+		}
+	}
+	return false
+}
+
+// shownShort is whether member's copy of stream lacks messages by the last look that could tell or
+// by what another one shows now: where this member's own stands still, nothing else compares them.
+func (r *record) shownShort(stream string, member peerID, now time.Time) bool {
+	c := r.said[member].copies[stream]
+	for other, said := range r.said {
+		if !r.away(other, now) && judge(c, said.copies[stream]).missing > 0 {
 			return true
 		}
 	}

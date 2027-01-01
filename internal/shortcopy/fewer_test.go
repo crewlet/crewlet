@@ -428,15 +428,18 @@ func TestACountBehindOneEntryShowsALossToo(t *testing.T) {
 }
 
 // WHERE EVERY COPY IS IN DOUBT, as after a crash of all, THE READERS GO ALL THE SAME, to one not found short: this member's own stands
-// still and meets none, so the doubt may never end, and their mail would wait for good. So too where the one in no doubt is away, or
-// stands still itself.
+// still and meets none, so the doubt may never end, and their mail would wait for good. So too where the one in no doubt wouldn't get
+// them: it is away, stands still itself, is of another group or not counted in this one, or lacks letters. And past settledFor.
 //
-// Mutation: pass every copy in doubt over; or wait for one in no doubt that is away, or that isn't written.
+// Mutation: pass every copy in doubt over; wait for one in no doubt that wouldn't get them; or wait for longer.
 func TestReadersWaitForNoDoubtThatMayNeverEnd(t *testing.T) {
 	t.Parallel()
 	whole, other := idOf("b"), idOf("c")
 	for name, tc := range map[string]struct {
-		crashed, away, still, short bool
+		crashed, away, still, short, fewer bool
+		// but changes b's and c's copy, and waited is for how long a's stands still.
+		but    func(b, c *streamCopy)
+		waited time.Duration
 		// named is who gets them by name, and chosen whether they go where the server chooses.
 		named  []peerID
 		chosen bool
@@ -446,13 +449,24 @@ func TestReadersWaitForNoDoubtThatMayNeverEnd(t *testing.T) {
 		"all crashed, and c's is short": {crashed: true, short: true, named: []peerID{whole}},
 		"b is away":                     {away: true, named: []peerID{other}, chosen: true},
 		"b's stands still too":          {still: true, named: []peerID{other}, chosen: true},
+		"b's shows fewer than c's":      {fewer: true, named: []peerID{other}},
+		"b's is of another group":       {but: func(b, _ *streamCopy) { b.group = "S-2" }, named: []peerID{other}, chosen: true},
+		"b isn't counted in the group":  {but: func(_, c *streamCopy) { c.members = ids("a", "c") }, named: []peerID{whole, other}, chosen: true},
+		"not for two minutes yet":       {waited: settledFor - time.Second, named: []peerID{whole}},
+		"for two minutes":               {waited: settledFor, named: []peerID{whole, other}, chosen: true},
 	} {
 		b := besideC(40)
 		r, now := b.record, b.began.Add(b.after)
 		r.runs[whole] = run{crashed: tc.crashed, began: b.began}
 		of, seen, lost := b.mailbox.at("b", b.after, 0), now, uint64(0)
+		if tc.fewer {
+			of = b.mailbox.at("b", b.after, 300)
+		}
 		if tc.still {
 			of = stopped(of)
+		}
+		if tc.waited > 0 {
+			r.still["S"] = now.Add(-tc.waited)
 		}
 		if tc.away {
 			seen = now.Add(-2 * freshFor)
@@ -460,8 +474,12 @@ func TestReadersWaitForNoDoubtThatMayNeverEnd(t *testing.T) {
 		if tc.short {
 			lost = 300
 		}
+		theirs := b.mailbox.at("c", b.after, lost)
+		if tc.but != nil {
+			tc.but(&of, &theirs)
+		}
 		r.hears(whole, "B1", copies(of, false), seen)
-		r.hears(other, "C1", copies(b.mailbox.at("c", b.after, lost), false), now)
+		r.hears(other, "C1", copies(theirs, false), now)
 		mine := copies(stopped(b.mailbox.at("a", b.after, 0)), true)
 		var named []peerID
 		for _, member := range []peerID{whole, other} {
