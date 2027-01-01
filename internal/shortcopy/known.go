@@ -71,6 +71,8 @@ type counts struct {
 type rosterThen struct {
 	Group   string   `json:"group"`
 	Members []peerID `json:"members"`
+	// Owed is [stoppedCopy.Owed].
+	Owed bool `json:"owed,omitempty"`
 }
 
 // stopList is what a clean stop leaves for the start after it.
@@ -100,6 +102,9 @@ type stoppedCopy struct {
 	Differs bool `json:"differs,omitempty"`
 	// Unmet is whether a leader in doubt may have cut it down, and it hadn't met the others since ([record.startsMet]).
 	Unmet bool `json:"unmet,omitempty"`
+	// Owed is whether another member's copy had still to meet this one, whose own had met all that were there before ([record.owes]). Only
+	// this member's next start goes by it, and it tells nobody: this copy is as good as it was.
+	Owed bool `json:"owed,omitempty"`
 
 	// lost is whether one of them is gone since, or shorter.
 	lost bool
@@ -133,14 +138,18 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	w.mu.Lock()
 	run := w.record.runs[w.record.self]
 	list.Run = run.server
-	w.record.startsMet(own, time.Now()) // One in doubt may have left the group since the last look.
+	for stream, c := range own { // One in doubt may have left the group since the last look, and another come.
+		w.record.comes(stream, c.members)
+	}
+	w.record.startsMet(own, time.Now())
 	for stream, c := range own {
 		if len(c.members) > 1 {
 			_, short := w.record.fullest(stream)
 			_, strayed := w.record.strayed[stream]
 			list.Copies[stream] = stoppedCopy{Group: c.group, Created: c.created, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
 				Unwritten: c.writes == writingStopped, Unproven: (run.crashed || short) && !w.record.proven(stream, c.members),
-				Differs: strayed || w.record.looksOn(stream), Unmet: w.record.mustMeet[stream] && !w.record.met[stream]}
+				Differs: strayed || w.record.looksOn(stream), Unmet: w.record.mustMeet[stream] && !w.record.met[stream],
+				Owed: w.record.owes(stream, c.members)}
 		}
 	}
 	w.mu.Unlock()

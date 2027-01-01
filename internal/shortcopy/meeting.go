@@ -182,6 +182,7 @@ func (r *record) startsMet(own map[string]streamCopy, now time.Time) {
 		if r.awaited[stream] == nil {
 			r.awaited[stream] = map[peerID]bool{}
 			if was := r.stopped[stream]; was.Group == mine.group {
+				r.mustMeet[stream] = was.Owed
 				for _, m := range was.Members {
 					r.awaited[stream][m] = true
 				}
@@ -285,10 +286,45 @@ func (r *record) trustsNone() {
 	}
 }
 
-// madeBesideDoubt is whether a copy of stream that is made now may lack something from the start: whoever is in doubt may be the one that
-// fills it.
-func (r *record) madeBesideDoubt(stream string) bool {
-	return slices.ContainsFunc(r.groups[stream], func(m peerID) bool { return r.doubtOf(stream, m) != doubtNone || r.shorter[pair{stream, m}].stands() })
+// comes notes who got a copy of stream since this member last knew its group, which counts members now. WHAT WAS KNOWN OF AN EARLIER COPY OF
+// THEIRS SAYS NOTHING OF THIS ONE. And it may lack something from the start where anybody was in doubt beside it, for that may be the one that
+// filled it, or beside one that came so itself and hasn't met this one yet. It is noted here, for by the first look at the new copy whoever that
+// was may be out of the group.
+func (r *record) comes(stream string, members []peerID) {
+	was := r.counts[stream]
+	if len(members) == 0 { // Its log doesn't run, so it can't name them.
+		return
+	}
+	r.counts[stream] = members
+	beside := slices.ContainsFunc(slices.Concat(was, members), func(m peerID) bool {
+		return r.doubtOf(stream, m) != doubtNone || r.shorter[pair{stream, m}].stands()
+	}) || r.owes(stream, slices.Concat(was, members))
+	for _, m := range members {
+		p := pair{stream, m}
+		if m == r.self {
+			continue
+		}
+		if len(was) > 0 && !slices.Contains(was, m) {
+			delete(r.full[stream], m)
+			delete(r.cut, p)
+			delete(r.lacked, p)
+			delete(r.glimpsed, p)
+			r.disproves(p)
+		}
+		if _, looked := r.full[stream][m]; beside && !looked {
+			r.besideDoubt[p] = true
+		}
+	}
+}
+
+// owes is whether the copy of one of members has still to meet this member's, whose own may have met all that were there before: it was made
+// beside one in doubt, or may have been cut down since. NOT FOR ONE THAT ONLY ONE LOOK FOUND WHOLE, as every copy is at first ([cut.once]).
+func (r *record) owes(stream string, members []peerID) bool {
+	return slices.ContainsFunc(members, func(m peerID) bool {
+		p := pair{stream, m}
+		is, doubt := r.cut[p]
+		return m != r.self && (r.besideDoubt[p] || doubt && !is.once)
+	})
 }
 
 // clear is whether nothing speaks against the copy p names: it counts as whole, or nobody was in doubt since this member started and it

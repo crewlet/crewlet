@@ -1,6 +1,9 @@
 package shortcopy
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +172,179 @@ func TestANewCopyThatCantBeComparedIsSaid(t *testing.T) {
 		}
 		if got := strings.Join(beside, " "); got != tc.beside || len(r.uncomparedSince(noon.Add(unclearFor-time.Second))) > 0 {
 			t.Errorf("%s: after ten minutes it is said that it can't be compared beside %q, want %q, and nothing before", name, got, tc.beside)
+		}
+	}
+}
+
+// WHO TAKES THE PLACE OF ONE IN DOUBT HAS TO MEET THIS MEMBER: b led as d's copy was filled, and then b left the group. However well this
+// member's own copy is known, d's may lack what b's did, and a removal goes by any member's word. So it is whole once the two have met, and
+// not by looks that tell nothing else, a clean restart in between or not.
+//
+// Mutations: forget the doubt once whoever was in it is out of the group; or that d had still to meet, once e has its place; take what was
+// known of an earlier copy of d's for a word on this one; have the stop's list not say who was in the group, that the copies had still to
+// meet, or that d's had; or keep d noted once the two have met.
+func TestACopyFilledBesideOneInDoubtHasToMeet(t *testing.T) {
+	t.Parallel()
+	b, c := idOf("b"), idOf("c")
+	for name, tc := range map[string]struct {
+		run   *run   // What b's next start says of the one before, nil where it goes on.
+		lacks uint64 // How many messages b's copy lacks from then on.
+		rests string // Whose copies met twice before d came.
+		met   bool   // Whether this one and c's are to have met by then.
+		whole bool
+	}{
+		"nobody was in doubt":               {whole: true},
+		"b was restarted cleanly":           {run: &run{}, whole: true},
+		"b came back from a crash":          {run: &run{crashed: true}},
+		"and this copy and c's met by then": {run: &run{crashed: true}, rests: "ac", met: true},
+		"and all three met":                 {run: &run{crashed: true}, rests: "abc", met: true, whole: true},
+		"b's hadn't met by its own word":    {run: &run{unmet: "S"}},
+		"and the other two had since":       {run: &run{unmet: "S"}, rests: "ac", met: true},
+		"b's copy was short":                {lacks: 10},
+		"and the two beside it had met":     {lacks: 10, rests: "ac"},
+	} {
+		for _, restart := range []string{"", "not, and d unseen until b was gone", "not, and d had a copy before", "not, and that one was proven", "not, and e took its place", "before d came", "after d came", "after e came"} {
+			r, at, asked, server, lacks, last := just(), noon, false, "1", uint64(0), "d"
+			look := func(leader string, term uint64, rests string, others ...string) {
+				at = at.Add(relookEvery)
+				in := func(member string) streamCopy {
+					is := with(underLead(mail(member, 990), term, leader), func(c *streamCopy) { c.members = ids(append([]string{"a"}, others...)...) })
+					if is.leader = idOf(leader); member == "b" {
+						is.msgs -= lacks
+					}
+					if strings.Contains(rests, member) {
+						return is
+					}
+					return atWork(is) // No look proves two.
+				}
+				for _, m := range others {
+					theirs, its := in(m), "1"
+					if theirs.leads = m == leader; m == "b" {
+						its = server
+					}
+					shows(r, in("a"), theirs, its, at)
+				}
+				if !slices.Contains(others, "d") { // Its server goes on, and says that it has no copy of S.
+					r.hears(idOf("d"), "1", map[string]streamCopy{}, at)
+				}
+				asked = asked || r.proving(idOf(last), at) || r.looking(at)
+			}
+			stops := func(others ...string) { // As [Watch.LeaveList] notes it, and the next start reads it.
+				members := ids(append([]string{"a"}, others...)...)
+				r.comes("S", members)
+				unmet, owed := r.mustMeet["S"] && !r.met["S"], r.owes("S", members)
+				if r = just(); unmet {
+					r.runs[r.self] = run{unmet: "S"}
+				}
+				r.stopped = map[string]rosterThen{"S": {Group: mail("a", 1).group, Members: members, Owed: owed}}
+			}
+			if proven := restart == "not, and that one was proven"; proven || restart == "not, and d had a copy before" {
+				rests := ""
+				if proven {
+					rests = "abcd"
+					r.unmeets("S") // So that all four meet.
+				}
+				for range 12 {
+					look("c", 1, rests, "b", "c", "d")
+				}
+				if got := r.metEnough("S", idOf("d")); got != proven || !r.surely("S", idOf("d")) {
+					t.Errorf("premise, %s, %q: d's copy of then was proven: %t, or isn't called whole", name, restart, got)
+				}
+			}
+			for range 3 { // Nobody is in doubt yet.
+				look("c", 1, "", "b", "c")
+			}
+			if lacks = tc.lacks; tc.run != nil {
+				server, r.runs[b] = "2", run{crashed: tc.run.crashed, unmet: tc.run.unmet, began: at}
+			}
+			look("b", 2, "", "b", "c")
+			for range 2 * lookEvery / relookEvery {
+				look("b", 2, tc.rests, "b", "c")
+			}
+			if got := r.metEnough("S", c) && r.metEnough("S", r.self); got != tc.met && restart != "not, and that one was proven" {
+				t.Errorf("premise, %s: this copy and c's met twice before d came: %t, want %t", name, got, tc.met)
+			}
+			switch restart {
+			case "not, and d unseen until b was gone":
+			case "before d came":
+				stops("b", "c")
+			default:
+				for range 3 { // While d's copy is filled the group counts all four.
+					look("b", 2, "", "b", "c", "d")
+				}
+			}
+			for range 3 {
+				look("c", 3, "", "c", "d")
+			}
+			switch restart {
+			case "after d came":
+				stops("c", "d")
+			case "not, and e took its place", "after e came": // Before d's copy met anybody's.
+				last = "e"
+				for range 3 {
+					look("c", 3, "", "c", "e")
+				}
+			}
+			if restart == "after e came" {
+				stops("c", "e")
+			}
+			asked = false
+			for range 3 {
+				look("c", 3, "", "c", last)
+			}
+			want := tc.whole && restart != "before d came" // b left before this run heard it then, and may have been in doubt.
+			if got := r.surely("S", idOf(last)); got != want || asked == want {
+				t.Errorf("%s, restarted %q: %s's copy is called whole: %t, and closer looks are asked for: %t; want %t and %t", name, restart, last, got, asked, want, !want)
+			}
+			for range 12 {
+				look("c", 3, "ac"+last, "c", last)
+			}
+			if noted := r.besideDoubt[pair{"S", idOf(last)}]; !r.surely("S", idOf(last)) || noted {
+				t.Errorf("%s, restarted %q: %s's copy met this one twice, and isn't called whole, or still noted as filled beside one in doubt: %t", name, restart, last, noted)
+			}
+		}
+	}
+}
+
+// THAT ONE HAS STILL TO MEET THIS MEMBER IS IN THE STOP'S LIST, by who came since the last look as well, and only the next start here goes by it: the others take this
+// member's own copy, which had met all that were there before, for as good as it was.
+//
+// Mutations: list only what the last look found, only who came, or every copy that one look alone found whole; or tell the others that this
+// member's copy hadn't met.
+func TestAStopSaysWhoHadStillToMeet(t *testing.T) {
+	t.Parallel()
+	b, c, d := pair{"S", idOf("b")}, pair{"S", idOf("c")}, idOf("d")
+	for name, tc := range map[string]struct {
+		is   func(r *record)
+		owed bool
+	}{
+		"nobody was in doubt":                          {},
+		"d was, as b's copy was filled":                {is: func(r *record) { r.runs[d] = run{server: "d1", crashed: true} }, owed: true},
+		"c's copy may have been cut down":              {is: func(r *record) { r.cut[c] = cut{} }, owed: true},
+		"b's copy is new, and one look found it whole": {is: func(r *record) { r.cut[b] = cut{once: true} }},
+	} {
+		dir, mine := t.TempDir(), mail("a", 990) // a, b and c have a copy now.
+		if err := os.MkdirAll(filepath.Join(streamDir(dir, "S"), blocksDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		w := &Watch{ns: ownCopy{&mine}, storeDir: dir, record: recordOf("a"), stopped: writesAll}
+		w.record.runs[w.record.self], w.record.runs[d] = run{server: "a1"}, run{server: "d1"}
+		w.record.met["S"], w.record.counts["S"] = true, ids("a", "c", "d")
+		if tc.is != nil {
+			tc.is(w.record)
+		}
+		if err := w.LeaveList()(); err != nil {
+			t.Fatal(err)
+		}
+		if last := BeforeStart(t.Context(), dir, "a", nil); !last.Clean || last.Unmet != "" {
+			t.Errorf("%s: the start tells the others %+v, want a clean stop and no copy that hadn't met", name, last)
+		}
+		next := &Watch{storeDir: dir, record: startedRecord("a")}
+		if err := next.recall(); err != nil {
+			t.Fatal(err)
+		}
+		if got := next.record.stopped["S"].Owed; got != tc.owed {
+			t.Errorf("%s: the next start has the copies meet: %t, want %t", name, got, tc.owed)
 		}
 	}
 }

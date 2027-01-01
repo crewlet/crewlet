@@ -841,6 +841,10 @@ type record struct {
 	cutOff time.Time
 	// met is the mailboxes whose copy here met every other one since its server started, or didn't have to ([record.unmet]).
 	met map[string]bool
+	// counts is the members that each stream's group had as this one last knew it, and besideDoubt whose copy may have been made from one in
+	// doubt ([record.comes]).
+	counts      map[string][]peerID
+	besideDoubt map[pair]bool
 	// led is who led each mailbox's log last ([record.newLeads]).
 	led map[string]*led
 	// glimpsed is the mailboxes' copies among those that only somebody's asking found short, in one second
@@ -1117,7 +1121,7 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{waits: map[peerID]waiting{}, servers: map[peerID]heardOf{}, undecided: map[pair]undecidedLook{}, giving: map[string]peerID{},
 		self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, noted: map[string]string{}, sole: map[string]time.Time{}, proofs: map[pair]map[peerID]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, fewer: map[versus]fewer{}, aging: map[versus]aging{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, mustMeet: map[string]bool{}, trusted: map[string]bool{}, awaited: map[string]map[peerID]bool{}, counted: map[peerID]map[string]streamCopy{}, differs: map[pair]difference{}, parted: map[pair]parting{}, likened: map[string]*likened{}, noMore: map[pair]bool{}, strayed: map[string]time.Time{}, shorter: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
-		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
+		groups: map[string][]peerID{}, counts: map[string][]peerID{}, besideDoubt: map[pair]bool{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, met: map[string]bool{}, led: map[string]*led{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
@@ -1148,6 +1152,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	}()
 	for stream, mine := range own {
 		r.groups[stream] = mine.members
+		r.comes(stream, mine.members)
 		theirs := others[stream]
 		p := pair{stream, theirs.member}
 		v := compare(mine, r.before[stream], theirs).asAsked(mine, r.ages(versus{pair{stream, r.self}, p.member}, r.before[stream], theirs), theirs)
@@ -1374,7 +1379,7 @@ func (r *record) weighs(p pair, c, fullest, before streamCopy, now time.Time) {
 	if _, noted := r.cut[pair{p.stream, fullest.member}]; is == copyLacking || is == copyWhole && looks.whole() && fullest.member != p.member && !noted && !r.mailbox(p) {
 		delete(r.cut, p)
 	}
-	if _, noted := r.cut[p]; is == copyWhole && was != copyWhole && !noted && r.mailbox(p) && (looked || !r.met[p.stream] || r.madeBesideDoubt(p.stream)) && !r.metEnough(p.stream, p.member) {
+	if _, noted := r.cut[p]; is == copyWhole && was != copyWhole && !noted && r.mailbox(p) && (looked || !r.met[p.stream] || r.besideDoubt[p]) && !r.metEnough(p.stream, p.member) {
 		r.cut[p] = cut{held: c, once: true}
 	}
 	if !doubt && r.mayBeCut(p) && v.level && v.sure() && fullest.member != p.member {
@@ -1523,6 +1528,10 @@ func (r *record) forget(own map[string]streamCopy) {
 	maps.DeleteFunc(r.glimpsed, func(p pair, _ bool) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.met, func(stream string, _ bool) bool { return gone(stream) })
 	maps.DeleteFunc(r.trusted, func(stream string, _ bool) bool { return gone(stream) })
+	maps.DeleteFunc(r.counts, func(stream string, _ []peerID) bool { return gone(stream) })
+	maps.DeleteFunc(r.besideDoubt, func(p pair, _ bool) bool {
+		return gone(p.stream) || !slices.Contains(r.counts[p.stream], p.member) || r.metEnough(p.stream, p.member) // It holds for that copy until it met one.
+	})
 	// NOT WHERE IT ISN'T LISTED FOR A LOOK, or it would come back trusted.
 	maps.DeleteFunc(r.mustMeet, func(stream string, _ bool) bool { return anew(stream) })
 	maps.DeleteFunc(r.awaited, func(stream string, _ map[peerID]bool) bool { return anew(stream) })
