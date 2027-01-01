@@ -410,7 +410,7 @@ func TestAMemberWhoseClusterIsOnlyNamedHasNoMetadataGroup(t *testing.T) {
 	if _, err := srv.MetaGroup(); !errors.Is(err, ErrNoMetaGroup) {
 		t.Errorf("a member whose cluster is only named answered %v, want ErrNoMetaGroup", err)
 	}
-	if err := srv.RemovePeer(t.Context(), raftpeer.IDOf("b")); !errors.Is(err, ErrNoMetaGroup) {
+	if err := srv.RemovePeer(t.Context(), raftpeer.IDOf("b"), nil); !errors.Is(err, ErrNoMetaGroup) {
 		t.Errorf("its removal answered %v, want ErrNoMetaGroup", err)
 	}
 }

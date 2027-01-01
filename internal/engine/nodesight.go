@@ -46,6 +46,8 @@ type fleetSight struct {
 	// each state log, once anybody asked for what one of the nodes has ([Engine.copiesOn]).
 	servers *brokerMembers
 	streams []jetstream.FleetStream
+	// heardBy is the servers as the one that leads them sees them, read with the streams.
+	heardBy jetstream.MetaGroup
 	data    []logHolders
 	// more is what those nodes had read that the logs don't hold, by id, read with data.
 	more map[string]readMore
@@ -142,9 +144,25 @@ func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string)
 	if !is || len(peers) == 0 {
 		return nil
 	}
-	streams, err := broker.FleetStreams(ctx)
+	all, err := removalsInOrder(ctx, e.backends.Fleet)
 	if err != nil {
 		return err
+	}
+	var heard sync.WaitGroup // Beside the look at the streams, which takes as long where it takes any time.
+	var unheard error
+	heard.Go(func() {
+		fleet.heardBy, unheard = e.FleetBroker().heard(ctx, func(group jetstream.MetaGroup) bool {
+			by := &fleetSight{heardBy: group}
+			return !slices.ContainsFunc(ids, func(id string) bool { return !by.of(id, nil).left(goesWith(all, id)).Decides() })
+		})
+	})
+	streams, err := broker.FleetStreams(ctx)
+	heard.Wait()
+	if err != nil && !errors.Is(unheard, jetstream.ErrNoMetaLeader) { // Which has the streams unread as well.
+		return err
+	}
+	if unheard != nil {
+		return fmt.Errorf("engine: ask which of the broker's servers run: %w", unheard)
 	}
 	servers, err := e.FleetBroker().membersUntil(ctx, streams, func(b *brokerMembers) bool {
 		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool {

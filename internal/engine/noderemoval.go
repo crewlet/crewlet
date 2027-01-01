@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/words"
@@ -374,24 +375,39 @@ func (n *nodeSight) givesUp(is coord.NodeRemoval, ask NodeRemovalAsk, goes map[s
 // sentence is clause, which begins with a word of our own, by itself.
 func sentence(clause string) string { return strings.ToUpper(clause[:1]) + clause[1:] + "." }
 
-// stay is the broker's servers without those of goes, and which of them run.
-func (n *nodeSight) stay(goes map[string]bool) (stay, up, down []words.Said) {
-	peers := map[string]bool{}
+// left is the broker's servers, by their leader's word, once the node is gone, and before it the others of goes.
+func (n *nodeSight) left(goes map[string]bool) jetstream.Left {
+	group := jetstream.MetaGroup{Peers: slices.Clone(n.heardBy.Peers)}
 	for node, is := range goes {
-		peers[raftpeer.IDOf(node)] = is
-	}
-	for _, p := range n.servers.peers {
-		if peers[p.Peer] {
-			continue
-		}
-		name := words.Said(n.servers.name(p))
-		if stay = append(stay, name); p.Offline {
-			down = append(down, name)
-		} else {
-			up = append(up, name)
+		if is && node != n.id {
+			group.Peers = slices.DeleteFunc(group.Peers, func(p jetstream.MetaPeer) bool { return p.Peer == raftpeer.IDOf(node) })
 		}
 	}
-	return stay, up, down
+	return group.LeftBy(n.peer)
+}
+
+// cantDecide is why the broker's servers could decide nothing without the one called goes, which leaves left, in a clause, "" where they
+// could. name is what each of them is called.
+func cantDecide(goes string, left jetstream.Left, name func(jetstream.MetaPeer) string) string {
+	down := peersNamed(left.Down, name)
+	switch {
+	case left.Decides():
+		return ""
+	case len(left.Stay) < 2:
+		return oneOf(len(left.Stay), "one node", "no node") + " would be left to keep the company's data, and it takes two at least: add " +
+			"another one first"
+	}
+	return fmt.Sprintf("too few of the broker's servers would run to decide anything without %s while %s %s down: start %s, or remove %s first",
+		goes, words.And(down), oneOf(len(down), "is", "are"), oneOf(len(down), "it", "them"), oneOf(len(down), "it", "them"))
+}
+
+// peersNamed is what each of peers is called.
+func peersNamed(peers []jetstream.MetaPeer, name func(jetstream.MetaPeer) string) []words.Said {
+	out := make([]words.Said, len(peers))
+	for i, p := range peers {
+		out[i] = words.Said(name(p))
+	}
+	return out
 }
 
 // never is what speaks against the node's removal however it is asked for, a clause on each: without the node nothing would go on that
@@ -399,21 +415,14 @@ func (n *nodeSight) stay(goes map[string]bool) (stay, up, down []words.Said) {
 func (n *nodeSight) never(goes map[string]bool) (whys []string) {
 	stays := n.besides(goes)
 	if _, member := n.voter(); member {
-		// MORE THAN HALF OF THE BROKER'S SERVERS HAVE TO RUN for it to decide anything, and it goes on counting this one until they have
-		// decided not to. One server that is to be one of several, and is left alone, decides nothing at all.
-		stay, up, down := n.stay(goes)
-		switch need := (len(stay)+1)/2 + 1; {
-		case len(stay) < 2:
-			whys = append(whys, fmt.Sprintf("%s would be left to keep the company's data, and it takes two at least: add another one first",
-				oneOf(len(stay), "one node", "no node")))
-		case len(up) < need:
-			whys = append(whys, fmt.Sprintf("too few of the broker's servers would run to decide anything without %s while %s %s down: start %s, "+
-				"or remove %s first", n.id, words.And(down), oneOf(len(down), "is", "are"), oneOf(len(down), "it", "them"), oneOf(len(down), "it", "them")))
+		left := n.left(goes)
+		if why := cantDecide(n.id, left, n.servers.name); why != "" {
+			whys = append(whys, why)
 		}
 		// THE STREAMS COME DOWN TO THE SERVERS THERE ARE ([fleetSettingsDuty.fits]), and a node that goes by more couldn't start again.
-		if rests, _ := n.needs.over(len(stay), goes); rests != nil {
+		if rests, _ := n.needs.over(len(left.Stay), goes); rests != nil {
 			whys = append(whys, fmt.Sprintf("each stream would be kept in %s, and %s: add another node first, or take `stream.sync` out of %s",
-				words.Count(len(stay), "copy", "copies"), rests.Why(), oneOr(rests.Nodes, "its file", "their files")))
+				words.Count(len(left.Stay), "copy", "copies"), rests.Why(), oneOr(rests.Nodes, "its file", "their files")))
 		}
 	} else if data := func(p placement.NodeProfile) bool { return p.HoldsData() }; n.keepsData() && !slices.ContainsFunc(stays, data) {
 		whys = append(whys, "no other node keeps the company's data")
@@ -464,7 +473,7 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 		out.Warnings = append(out.Warnings, unseen)
 	}
 	if _, member := n.voter(); member {
-		stay, _, _ := n.stay(goes)
+		stay := peersNamed(n.left(goes).Stay, n.servers.name)
 		if len(stay) == 2 {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("Only %s are left to keep the company's data then, and nothing can be changed while "+
 				"either is down.", words.And(stay)))

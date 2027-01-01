@@ -97,6 +97,7 @@ func RenderBrokerRefusal(err error) (FleetRefusal, bool) {
 		return refusedFor(status, code, err.Error(), hint), true
 	}
 	var live *engine.BrokerMemberLive
+	var needed *engine.VoterNeeded
 	switch {
 	case err == nil:
 		return FleetRefusal{}, false
@@ -104,11 +105,14 @@ func RenderBrokerRefusal(err error) (FleetRefusal, bool) {
 		return refuse(http.StatusConflict, httpjson.CodeMemberLive,
 			"stop the node first and remove it once its presence lease has lapsed; "+
 				"force it only for a member that is wedged but still renewing")
+	case errors.As(err, &needed):
+		return refusedFor(http.StatusConflict, httpjson.CodeVoterNeeded, needed.Why, "nothing was done, and force doesn't go past this: "+
+			"without a majority of its servers the broker could take none of them out or in any more"), true
 	case errors.Is(err, engine.ErrRemovalOutcomeUnknown):
 		return refuse(http.StatusGatewayTimeout, httpjson.CodeRemovalOutcomeUnknown,
 			"read GET /fleet/broker before asking again: the member carrying it may "+
 				"have committed the removal before it went silent, answered with nothing "+
-				"this node can believe, or lost its own view of the group")
+				"this node can believe, lost its own view of the group, or found that the others need the member by then")
 	case errors.Is(err, engine.ErrExternalBroker):
 		return refuse(http.StatusConflict, httpjson.CodeExternalBroker,
 			"change the membership with the external cluster's own tools")
@@ -121,10 +125,10 @@ func RenderBrokerRefusal(err error) (FleetRefusal, bool) {
 		return refuse(http.StatusConflict, httpjson.CodeMembershipChanging,
 			"ask again once the change in flight has been committed")
 	case errors.Is(err, jetstream.ErrNoMetaLeader):
-		return refuse(http.StatusServiceUnavailable, httpjson.CodeNoLeader,
-			"a group without a leader can change nothing about itself: bring enough "+
-				"members back for a quorum, then ask again. Read the group first, "+
-				"since a removal whose answer was lost may already have been committed")
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeNoLeader,
+			brokerUnled+", and until one does none of them can be taken out or in",
+			brokerLedAgain+". Read the group before you ask again, "+
+				"since a removal whose answer was lost may already have been committed"), true
 	case errors.Is(err, engine.ErrNoBrokerMember):
 		return refuse(http.StatusServiceUnavailable, httpjson.CodeNoBrokerMember,
 			"a removal is carried by a live member's system account: start one, or "+

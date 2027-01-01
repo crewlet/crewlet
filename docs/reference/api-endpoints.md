@@ -9900,6 +9900,7 @@ POST /fleet/readmit/{node}?confirm={node}
 | `404` | `node_unknown` | The fleet has no such node, and knows of none that it had |
 | `404` | `node_not_removed` | A readmission of a node that nobody removed |
 | `409` | `node_needed` | The others could not go on without it, or would lose something with it: `detail` says each reason |
+| `503` | `no_leader` | None of the broker's servers leads the others right now, so nobody can tell whether they can go on without it. Nothing was done. Start those that are down, as more than half of them have to run, and ask again. Where that can't be had back, [the company goes on on one server alone, or from a backup](../guides/fleet.md#a-member-that-is-gone-for-good) |
 | `503` | `unavailable` | Whether they can could not be told, or somebody else changed the removal each time it was to be kept: nothing was done. Or the store gave no answer, and `detail` says that it may have been kept: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
@@ -10241,11 +10242,12 @@ A removal is **refused while the voter's node holds a live presence lease as a m
 | `400` | `voter_invalid` | It is not a peer id |
 | `404` | `not_a_member` | The group counts no voter by that peer id: a typo, or a removal already made |
 | `409` | `member_live` | The voter's node holds a live presence lease as a member (or does not say), or is away; stop it first, or `force=true` |
+| `409` | `voter_needed` | The voter runs, and the others could decide nothing without it: too few of them run, or only one would be left. `detail` names those that are down, by the word of the one that leads the group, which was told that they stopped or hasn't heard them for ten seconds. Start them, or take them out first; `force=true` doesn't go past this |
 | `409` | `membership_changing` | Another membership change is still committing; ask again once it has |
 | `409` | `external_broker` | The fleet's broker is an external cluster, whose membership is its operator's |
-| `503` | `no_leader` | Nobody answered as leader for the whole wait. The request is retried every second, so an election alone does not end here: the group has lost quorum and can change nothing about itself. A removal whose answer was lost may still have committed, so read the group first |
+| `503` | `no_leader` | Nobody answered as leader for ten seconds at least, asked again and again. An election may take longer than that, so ask again. Where it stays so, the group has lost quorum and can change nothing about itself. A removal whose answer was lost may still have committed, so read the group first |
 | `503` | `no_member` | No live member could carry the removal: including when the only live member is the one being removed (it never carries its own), when no process of a member asked is there to take the request, and when every member asked can't open the key that the request is signed under (its warning `fleet_key_shut` names what its `secrets.keys` needs) |
-| `504` | `outcome_unknown` | The carrying member did not answer, answered with nothing this node can believe (not signed by the fleet, or not the answer to this request), or proposed the removal and then couldn't read its own view of the group to confirm it (its JetStream went off); it may have committed first, so read the group before asking again, and no other member proposes it meanwhile |
+| `504` | `outcome_unknown` | The carrying member did not answer, answered with nothing this node can believe (not signed by the fleet, or not the answer to this request), proposed the removal and then couldn't read its own view of the group to confirm it (its JetStream went off), or had no answer to its request and found then that the others need the member by now; it may have committed first, so read the group before asking again, and no other member proposes it meanwhile |
 | `500` | `broker_remove_failed` | Anything else; read the group before asking again |
 
 ### The fleet's time

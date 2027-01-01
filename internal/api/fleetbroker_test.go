@@ -155,6 +155,8 @@ func TestABrokerRemovalConfirmsAndNamesEachRefusal(t *testing.T) {
 		code   string
 	}{
 		{&engine.BrokerMemberLive{Node: "node-c"}, http.StatusConflict, "member_live"},
+		{&engine.VoterNeeded{Why: "one node would be left"}, http.StatusConflict, "voter_needed"},
+
 		{engine.ErrExternalBroker, http.StatusConflict, "external_broker"},
 		{jetstream.ErrNotAMetaPeer, http.StatusNotFound, "not_a_member"},
 		{jetstream.ErrMembershipChanging, http.StatusConflict, "membership_changing"},

@@ -40,7 +40,7 @@ type seenFleet struct {
 	tries   []string                        // whose engines failed, and start once more with their servers up already
 	hangs   []string                        // whose engines say nothing any more, while their servers answer
 	untold  []string                        // whose entries don't say what they do
-	unseen  []string                        // whose servers are down, which the others haven't seen yet
+	unseen  []string                        // whose servers are down, which all but their leader haven't seen yet
 	unheld  []string                        // that run, and whose presence hasn't landed
 	rowless []string                        // of the data nodes, that no log counts yet, since they wrote no row
 	heardOf []string                        // of which nothing is left but a record that isn't a row
@@ -158,6 +158,7 @@ func (f seenFleet) sight() *fleetSight {
 	}
 	group.Peers = slices.DeleteFunc(group.Peers, func(p jetstream.MetaPeer) bool { return slices.Contains(f.left, p.Name) })
 	out.servers = membersOf(group.Peers, says, f.streams)
+	out.heardBy = ledBy(group, slices.DeleteFunc(slices.Clone(f.unseen), func(node string) bool { return slices.Contains(f.hangs, node) })...)
 	return out
 }
 

@@ -222,9 +222,9 @@ type Config struct {
 	MayJoin func(ctx context.Context, js jetstream.JetStream) error
 
 	// MayStay, where it is set, is asked over js once the broker answers, whatever this client's part in it, and before the client makes
-	// anything there: an error is what its start fails with. group is the metadata group as this member sees it, whose others may need it by
-	// now ([MetaGroup.DecidesWithout]), and empty where the broker isn't a member of one.
-	MayStay func(ctx context.Context, js jetstream.JetStream, group MetaGroup) error
+	// anything there: an error is what its start fails with. heard asks for the metadata group as its leader sees it, whose others may need this
+	// member by now ([MetaGroup.DecidesWithout]), and says [ErrNoMetaGroup] where the broker isn't a member of one.
+	MayStay func(ctx context.Context, js jetstream.JetStream, heard func(context.Context) (MetaGroup, error)) error
 
 	// MaxDeliver overrides the delivery budget: the delivery at which the
 	// consume loop dead-letters a message a return spent. Zero uses the
@@ -600,11 +600,7 @@ func (q *Queue) mayStay(ctx context.Context) error {
 	if q.cfg.MayStay == nil {
 		return nil
 	}
-	group, err := q.embedded.group()
-	if err != nil && !errors.Is(err, ErrNoMetaGroup) {
-		return err
-	}
-	return q.cfg.MayStay(ctx, q.js, group)
+	return q.cfg.MayStay(ctx, q.js, q.embedded.heard)
 }
 
 // abandonOpen closes the connection of a queue whose open failed after the
