@@ -17,6 +17,8 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
 // fakeNodeRemovals is the seam nodes are removed and had back through: what it was asked, and what it refuses that with.
@@ -157,7 +159,9 @@ func TestEveryRefusalOfARemovalIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		{engine.ErrNodeUnknown, http.StatusNotFound, "node_unknown", "called node-b", types.AuditRefused, ""},
 		{engine.ErrNodeNotRemoved, http.StatusNotFound, "node_not_removed", "Nobody removed node-b.", types.AuditRefused, ""},
 		{fmt.Errorf("%w: %w", engine.ErrRemovalUnjudged, errors.New("no answer")), http.StatusServiceUnavailable, "unavailable",
-			"couldn't be told, so nothing was done", types.AuditRefused, ""},
+			"the others can do without node-b, so nothing was done", types.AuditRefused, ""},
+		{fmt.Errorf("%w: %w", engine.ErrRemovalUnread, coord.ErrUnavailable), http.StatusServiceUnavailable, "unavailable",
+			"Couldn't read whether node-b was removed, so nothing was done: ", types.AuditRefused, ""},
 		{engine.ErrRemovalMoved, http.StatusServiceUnavailable, "unavailable", "so nothing was done", types.AuditRefused, ""},
 		{fmt.Errorf("%w: %w", engine.ErrRemovalUnanswered, errors.New("no answer")), http.StatusServiceUnavailable, "unavailable",
 			"may have been kept all the same", types.AuditUnknown, ""},
@@ -196,6 +200,34 @@ func TestEveryRefusalOfARemovalIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			if record == nil || record.Outcome != tc.outcome || record.Refusal != refusal || record.Ordered != "node-b" {
 				t.Errorf("%s with %v is recorded as %+v, want it %s with %q", path, tc.err, audit.records, tc.outcome, refusal)
 			}
+		}
+	}
+}
+
+// ONLY WHERE THE FLEET'S STORE ITSELF GIVES NO ANSWER, and the broker counts the node, does a refused removal name the way that needs none, by the peer id that the command takes:
+// where anything else couldn't be told, taking the node's vote mends nothing.
+//
+// Mutation: name it always, or never.
+func TestARemovalThatNobodyCanJudgeNamesTheWayPastTheStore(t *testing.T) {
+	t.Parallel()
+	seam, b := &fakeNodeRemovals{}, closedPosture()
+	a := newApp(t, api.Options{Bootstrap: &b, NodeRemovals: seam})
+	peer := raftpeer.IDOf("node-b")
+	unled := fmt.Errorf("%w: %w", coord.ErrUnavailable, jetstream.ErrNoMetaLeader)
+	for err, names := range map[error]bool{fmt.Errorf("%w: %w", engine.ErrStillVotes, coord.ErrUnavailable): true,
+		coord.ErrUnavailable: false, errors.New("no answer"): false, unled: false} {
+		none := errors.Is(err, jetstream.ErrNoMetaLeader)
+		seam.refuse = fmt.Errorf("%w: %w", engine.ErrRemovalUnjudged, err)
+		_, body := removeBroker(t, a, "/fleet/remove/node-b?confirm=node-b")
+		hint, _ := body["hint"].(string)
+		if strings.Contains(hint, "crewlet fleet broker remove -peer "+peer+" -confirm "+peer+" -force") != names {
+			t.Errorf("with %v the hint is %q", err, hint)
+		}
+		// Without a leader no server can be taken out, so what helps is to start one.
+		detail, _ := body["detail"].(string)
+		if none != (body["error"] == "no_leader") || none != strings.Contains(hint, "gone for good, the guide on running a fleet says how to go on") ||
+			!strings.Contains(detail, "nothing was done") || none != strings.Contains(detail, "none of the broker's servers that answered leads the others right now") {
+			t.Errorf("with %v it is answered with %v", err, body)
 		}
 	}
 }

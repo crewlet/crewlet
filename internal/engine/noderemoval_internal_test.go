@@ -356,11 +356,12 @@ func TestARequestAboutARemovalSaysWhatKeptItFromItsAnswer(t *testing.T) {
 	for name, tc := range map[string]struct {
 		store removalStore
 		want  error
+		back  error // of a readmission, nil for want
 	}{
 		"nothing":                       {},
 		"it is written meanwhile":       {store: removalStore{moves: removalTries - 1}},
 		"it is written again and again": {store: removalStore{moves: removalTries}, want: ErrRemovalMoved},
-		"it can't be read":              {store: removalStore{unread: down}, want: ErrRemovalUnjudged},
+		"it can't be read":              {store: removalStore{unread: down}, want: ErrRemovalUnjudged, back: ErrRemovalUnread},
 		"nobody answers":                {store: removalStore{unanswered: down}, want: ErrRemovalUnanswered},
 	} {
 		for what, asks := range map[string]func(*NodeRemovals) error{
@@ -377,9 +378,12 @@ func TestARequestAboutARemovalSaysWhatKeptItFromItsAnswer(t *testing.T) {
 					asksFor(t, records, nil, goes)
 				}
 				records.moves, records.unread, records.unanswered = tc.store.moves, tc.store.unread, tc.store.unanswered
-				err := asks(e.NodeRemovals())
-				if !errors.Is(err, tc.want) {
-					t.Errorf("it ends with %v, want %v", err, tc.want)
+				err, want := asks(e.NodeRemovals()), tc.want
+				if what == "readmit" && tc.back != nil {
+					want = tc.back
+				}
+				if !errors.Is(err, want) {
+					t.Errorf("it ends with %v, want %v", err, want)
 				}
 				if fault := errors.Join(tc.store.unread, tc.store.unanswered); fault != nil && !errors.Is(err, down) {
 					t.Errorf("%v doesn't say why", err)
@@ -496,7 +500,10 @@ func TestARemovalNamesAStreamThatNobodyLeads(t *testing.T) {
 // WHETHER THE OTHERS COULD GO ON IS JUDGED BY WHOM THE BROKER'S LEADER HEARS, whatever the member that is asked thinks of them: that one calls a
 // server that was killed offline only minutes later. Without the leader's word nobody can judge it, and nothing is on record.
 //
-// Mutations: go by that member's own view; go on without the leader's word.
+// Where the store can't be read either, it says which of the two it is, since something else helps then.
+//
+// Mutations: go by that member's own view; go on without the leader's word; say nothing of the leader where the store is unread; say it
+// always, or where the servers only gave no answer; say of any node that the broker counts it.
 func TestARemovalGoesByWhomTheLeaderHears(t *testing.T) {
 	t.Parallel()
 	const goes = "node-c"
@@ -542,6 +549,18 @@ func TestARemovalGoesByWhomTheLeaderHears(t *testing.T) {
 	}
 	if _, found, err := records.NodeRemoval(t.Context(), goes); found || err != nil {
 		t.Errorf("and it is on record: %v, %v", found, err)
+	}
+	records.unread = fmt.Errorf("read the removals: %w", coord.ErrUnavailable)
+	for _, nobody := range []error{jetstream.ErrNoMetaLeader, nil} {
+		seen.ledAs(func() (jetstream.MetaGroup, error) { return led, nobody })
+		_, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, By: ada})
+		if !errors.Is(err, coord.ErrUnavailable) || errors.Is(err, jetstream.ErrNoMetaLeader) != (nobody != nil) ||
+			errors.Is(err, ErrStillVotes) != (nobody == nil) {
+			t.Errorf("while the store can't be read, and the broker's leader answers with %v, it ends with %v", nobody, err)
+		}
+	}
+	if _, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: "node-z", By: ada}); errors.Is(err, ErrStillVotes) {
+		t.Errorf("of a node that the broker doesn't count it says that its vote is in the way: %v", err)
 	}
 }
 

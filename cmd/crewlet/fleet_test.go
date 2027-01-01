@@ -28,6 +28,7 @@ type fakeBrokerNode struct {
 
 	mu      sync.Mutex
 	refuse  error
+	unread  string   // what a removal's answer says of it
 	removed []string // the path each removal was posted to
 	forced  []bool
 }
@@ -46,7 +47,7 @@ func newFakeBrokerNode(t *testing.T) *fakeBrokerNode {
 		case r.Method == http.MethodGet && r.URL.Path == "/fleet/broker":
 			_, _ = w.Write(n.answer)
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/fleet/broker/remove"):
-			done := engine.BrokerRemoved{By: "node-a",
+			done := engine.BrokerRemoved{By: "node-a", Unread: n.unread,
 				Group: &jetstream.MetaGroup{Cluster: "acme", Leader: "node-a",
 					Peers: []jetstream.MetaPeer{{Name: "node-a"}, {Name: "node-b"}}}}
 			switch {
@@ -195,7 +196,7 @@ func TestFleetBrokerRemoveConfirmsForcesOnlyOnAskAndRelaysRefusals(t *testing.T)
 	if err != nil {
 		t.Fatalf("remove: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(out, "(peer "+peer+") is no longer a voter") || !strings.Contains(out, "node-a's system account") {
+	if !strings.Contains(out, "Peer "+peer+" is no longer a voter") || !strings.Contains(out, "node-a's system account") {
 		t.Errorf("the removal's answer:\n%s", out)
 	}
 	if _, _, err := cli(t, "fleet", "broker", "remove", conf, "-peer", peer, "-confirm", peer, "-force"); err != nil {
@@ -203,6 +204,13 @@ func TestFleetBrokerRemoveConfirmsForcesOnlyOnAskAndRelaysRefusals(t *testing.T)
 	}
 	if len(node.forced) != 2 || node.forced[0] || !node.forced[1] {
 		t.Fatalf("forced %v, want only the second removal forced", node.forced)
+	}
+	if strings.Contains(out, "couldn't be read") {
+		t.Errorf("the answer says that something couldn't be read:\n%s", out)
+	}
+	node.unread = "Whether it still runs couldn't be read."
+	if out, _, err = cli(t, "fleet", "broker", "remove", conf, "-peer", peer, "-confirm", peer, "-force"); err != nil || !strings.Contains(out, node.unread) {
+		t.Errorf("an answer that it couldn't be read is printed as (%v):\n%s", err, out)
 	}
 	node.refuse = &engine.BrokerMemberLive{Node: "node-b"}
 	_, _, err = cli(t, "fleet", "broker", "remove", "-peer", peer, "-confirm", peer, conf)

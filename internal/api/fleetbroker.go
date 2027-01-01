@@ -98,6 +98,7 @@ func RenderBrokerRefusal(err error) (FleetRefusal, bool) {
 	}
 	var live *engine.BrokerMemberLive
 	var needed *engine.VoterNeeded
+	var unread *engine.PresenceUnread
 	switch {
 	case err == nil:
 		return FleetRefusal{}, false
@@ -105,6 +106,9 @@ func RenderBrokerRefusal(err error) (FleetRefusal, bool) {
 		return refuse(http.StatusConflict, httpjson.CodeMemberLive,
 			"stop the node first and remove it once its presence lease has lapsed; "+
 				"force it only for a member that is wedged but still renewing")
+	case errors.As(err, &unread):
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, unread.Says(), "nothing was done. Ask again in a moment, or "+
+			"force it if that node is gone for good"), true
 	case errors.As(err, &needed):
 		return refusedFor(http.StatusConflict, httpjson.CodeVoterNeeded, needed.Why, "nothing was done, and force doesn't go past this: "+
 			"without a majority of its servers the broker could take none of them out or in any more"), true

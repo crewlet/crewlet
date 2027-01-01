@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -103,13 +104,16 @@ const brokerReadWait = 5 * time.Second
 // waits above it.
 func BrokerReadWait() time.Duration { return brokerReadWait }
 
-// BrokerRemoveWait bounds a whole removal: one clustered metadata change's
-// commit budget ([jsprovision.Budget]) plus a fleet round trip back, bounded
-// as a read is ([brokerReadWait]). ONE DEADLINE FOR THE GESTURE, never one per
+// BrokerRemoveWait bounds a whole removal: whether the voter's node runs, read
+// within [brokerReadWait], or else what the broker's leader knows of that
+// ([jetstream.Server.Heard]), one clustered metadata change's commit budget
+// ([jsprovision.Budget]) and a fleet round trip back, bounded as a read is. ONE DEADLINE FOR THE GESTURE, never one per
 // member asked: one that cannot carry it says so at once and the next is asked
 // in what is left, and one that does not answer ends the gesture
 // ([ErrRemovalOutcomeUnknown]). The surfaces waiting on it wait longer still.
-func BrokerRemoveWait() time.Duration { return jsprovision.Budget(true) + brokerReadWait }
+func BrokerRemoveWait() time.Duration {
+	return jsprovision.Budget(true) + 2*brokerReadWait + jsprovision.ReAsk
+}
 
 // brokerMembership is what the engine asks of its own embedded broker. A
 // leaf's and a solo member's MetaGroup answer [jetstream.ErrNoMetaGroup], and
@@ -285,6 +289,8 @@ type BrokerRemoved struct {
 	// Group is the metadata group as that member reads it after the
 	// commit, absent if it could not be read.
 	Group *jetstream.MetaGroup `json:"group,omitempty"`
+	// Unread is that whether the voter's node runs couldn't be read, in a sentence or two, "" where it was: forced, the removal went on.
+	Unread string `json:"unread,omitempty"`
 }
 
 // ErrExternalBroker is a gesture on a fleet whose broker is an external
@@ -330,6 +336,24 @@ func (e *BrokerMemberLive) Error() string {
 	}
 	return "engine: " + e.Node + " " + is + ": stop it first, or remove it with force: a running " +
 		"member taken out of the metadata group stores and answers nothing until its next start"
+}
+
+// PresenceUnread is a removal refused because whether the voter's node runs couldn't be read: Err is why, and Hears is what the broker's own
+// servers know of it, in a sentence. Force goes past it, as the word of somebody who knows better.
+type PresenceUnread struct {
+	Voter, Hears string
+	Err          error
+}
+
+func (e *PresenceUnread) Error() string {
+	return "engine: whether " + e.Voter + " still runs couldn't be read: " + e.Err.Error()
+}
+
+func (e *PresenceUnread) Unwrap() error { return e.Err }
+
+// Says is it for a person, without the store's own words.
+func (e *PresenceUnread) Says() string {
+	return "Whether " + e.Voter + " still runs couldn't be read from the fleet's store. " + e.Hears
 }
 
 // VoterNeeded is a removal refused because those that would be left could decide nothing: Why, in a clause. NO FORCE GOES PAST IT, which is
@@ -684,6 +708,29 @@ func (e *Engine) removeHere(ctx context.Context, peer, node string, by iam.Actor
 		out.Group = &group
 	}
 	return out
+}
+
+// hears is what the broker knows of whether the voter of this peer id runs, in a sentence, for whoever can't read its presence.
+func (e *Engine) hears(ctx context.Context, peer string) string {
+	const out = "taken out, it stores and answers nothing until its next start."
+	var group jetstream.MetaGroup
+	if broker := e.backends.broker; broker != nil {
+		group, _ = broker.Heard(ctx) // Unread, it counts nobody.
+	}
+	i := slices.IndexFunc(group.Peers, func(p jetstream.MetaPeer) bool { return p.Peer == peer })
+	if i < 0 {
+		return "If it does and is " + out
+	}
+	p := group.Peers[i]
+	switch {
+	case p.Self:
+		return "It leads the broker's servers now: " + out
+	case p.Active == nil:
+		return "The broker's server that leads the others hasn't heard it since it took the lead."
+	case p.Runs():
+		return "The broker last heard it " + statelog.SpokenSpan(*p.Active) + " ago: " + out
+	}
+	return "The broker last heard it " + statelog.SpokenSpan(*p.Active) + " ago."
 }
 
 // heardUntil is the broker's group as its leader sees it, which ask asks for, once it is enough to go by. ASKED AGAIN WHERE IT ISN'T, for as
@@ -1208,9 +1255,21 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 	}
 	ctx, cancel := context.WithTimeout(ctx, BrokerRemoveWait())
 	defer cancel()
-	live, _, awayPeers, err := f.presentAndAway(ctx)
+	// IN A WAIT OF ITS OWN: the store that it is read from may be what has no leader for want of this very removal, and would use up all of
+	// the group's time.
+	reads, done := context.WithTimeout(ctx, brokerReadWait)
+	live, _, awayPeers, err := f.presentAndAway(reads)
+	done()
+	unread := ""
 	if err != nil {
-		return BrokerRemoved{}, err
+		said := &PresenceUnread{Voter: voterName(peer, node), Hears: f.e.hears(ctx, peer), Err: err}
+		if !req.Force {
+			return BrokerRemoved{}, said
+		}
+		log.WarnContext(ctx, "fleet_broker_presence_unread", "peer", peer, "node", node, "error", err.Error(),
+			"detail", "the removal goes on without knowing whether the voter's node runs, since it was forced")
+		// NOBODY ELSE CAN BE ASKED, since a member is asked as its presence names it.
+		live, unread = f.e.presentNodes(fleetWhere{}), said.Says()
 	}
 	for id, n := range live {
 		if raftpeer.IDOf(id) != peer {
@@ -1234,8 +1293,8 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 			}
 		}
 	}
-	done := func(reply brokerReply) BrokerRemoved {
-		return BrokerRemoved{Node: node, Peer: peer, By: reply.Node, Group: reply.Group}
+	removed := func(reply brokerReply) BrokerRemoved {
+		return BrokerRemoved{Node: node, Peer: peer, By: reply.Node, Group: reply.Group, Unread: unread}
 	}
 	// cannotCarry is an answer that says nothing about the group: no metadata
 	// group, an unknown operation, or a request it could not verify or was not
@@ -1253,7 +1312,7 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 		err := reply.errorOf()
 		switch {
 		case err == nil:
-			return done(reply), nil
+			return removed(reply), nil
 		case !cannotCarry(reply, err):
 			return BrokerRemoved{}, err
 		}
@@ -1285,7 +1344,11 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 			}
 			return BrokerRemoved{}, err
 		}
-		return done(reply), nil
+		return removed(reply), nil
+	}
+	if unread != "" && !local {
+		return BrokerRemoved{}, fmt.Errorf("%w: %s can't, and which other nodes are members couldn't be read from the fleet's store: ask one "+
+			"of them itself", ErrNoBrokerMember, f.e.id)
 	}
 	if len(why) > 0 {
 		return BrokerRemoved{}, fmt.Errorf("%w: %s", ErrNoBrokerMember, joinReasons(why))

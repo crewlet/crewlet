@@ -663,6 +663,80 @@ func (unreadAway) NodesAway(context.Context) (coord.NodesAway, error) {
 	return coord.NodesAway{}, errStoreDown
 }
 
+// A STORE THAT CAN'T BE READ STOPS NO FORCED REMOVAL, since it may be without a leader for want of that very one. It is carried by the node that is
+// asked, which can address no other then, and the answer and the refusal say what the broker itself knows of the voter. A node that can't carry
+// it says to ask a member, and a voter that the others need stays all the same.
+//
+// Mutations: refuse it forced too; go on unforced; say nothing of it in the answer; say a voter was heard that isn't, or that it runs while
+// only the broker's count says so; ask nobody and say so as if there were no member.
+func TestAForcedRemovalNeedsNoStore(t *testing.T) {
+	t.Parallel()
+	const goes = "node-c"
+	rig := func(t *testing.T, as jetstream.MetaPeer) (asked, leaf *Engine, a *fakeMember) {
+		fleet := newBrokerFleet(t)
+		a = &fakeMember{group: groupOf("node-a", "node-b", goes)}
+		a.group.Peers[2].Offline = as.Offline
+		led := ledBy(a.group)
+		led.Peers[2].Active = as.Active
+		if as.Leader {
+			for i := range led.Peers {
+				p := &led.Peers[i]
+				p.Self, p.Leader, p.Active = p.Name == goes, p.Name == goes, new(time.Second)
+			}
+		}
+		a.leads = func() (jetstream.MetaGroup, error) { return led, nil }
+		asked = fleet.node(t, member("node-a", placement.RoleData), a)
+		leaf = fleet.node(t, placement.NodeProfile{ID: "leaf-1", Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+		for _, e := range []*Engine{asked, leaf} {
+			e.backends.Fleet = unreadAway{fleet.record}
+		}
+		return asked, leaf, a
+	}
+	const unread = "couldn't be read from the fleet's store. "
+	for name, tc := range map[string]struct {
+		as   jetstream.MetaPeer
+		says string
+	}{
+		"heard a while ago":  {jetstream.MetaPeer{Offline: true, Active: new(9 * time.Minute)}, unread + "The broker last heard it 9m ago."},
+		"killed just now":    {jetstream.MetaPeer{Active: new(40 * time.Second)}, unread + "The broker last heard it 40s ago."},
+		"nobody knows when":  {jetstream.MetaPeer{Offline: true}, unread + "The broker's server that leads the others hasn't heard it since it took the lead."},
+		"heard all the time": {jetstream.MetaPeer{Active: new(time.Second)}, unread + "The broker last heard it 1s ago: taken out, it stores and answers nothing until its next start."},
+		"it is the leader":   {jetstream.MetaPeer{Leader: true}, unread + "It leads the broker's servers now: taken out, it stores and answers nothing until its next start."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked, _, a := rig(t, tc.as)
+			_, err := asked.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: goes})
+			said, is := errors.AsType[*PresenceUnread](err)
+			if !is || !errors.Is(err, errStoreDown) || !strings.HasSuffix(said.Says(), tc.says) || len(a.removed) > 0 {
+				t.Fatalf("unforced it ends with %v and has taken out %q, want it refused with %q", err, a.removed, tc.says)
+			}
+			done, err := asked.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: goes, Force: true})
+			if err != nil || done.By != "node-a" || !strings.HasSuffix(done.Unread, tc.says) || !slices.Equal(a.removed, []string{goes}) {
+				t.Errorf("forced it answers %+v (%v) and has taken out %q, want it to say %q", done, err, a.removed, tc.says)
+			}
+		})
+	}
+	_, leaf, a := rig(t, jetstream.MetaPeer{Offline: true})
+	_, err := leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: goes})
+	if said, is := errors.AsType[*PresenceUnread](err); !is ||
+		!strings.HasSuffix(said.Says(), unread+"If it does and is taken out, it stores and answers nothing until its next start.") {
+		t.Errorf("a node that is no member ends it unforced with %v", err)
+	}
+	_, err = leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: goes, Force: true})
+	if !errors.Is(err, ErrNoBrokerMember) || !strings.Contains(err.Error(), "leaf-1 can't, and which other nodes are members couldn't be read") ||
+		len(a.removed) > 0 {
+		t.Errorf("a node that is no member answers it forced with %v, having taken out %q", err, a.removed)
+	}
+	asked, _, a := rig(t, jetstream.MetaPeer{Offline: true})
+	if _, err = asked.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-b", Force: true}); len(a.removed) > 0 {
+		t.Errorf("a voter that the others need is taken out: %v", err)
+	}
+	if _, is := errors.AsType[*VoterNeeded](err); !is {
+		t.Errorf("a voter that the others need ends it with %v", err)
+	}
+}
+
 // A VOTER THAT RUNS STAYS WHERE THE OTHERS CAN'T DO WITHOUT IT, forced or not, and it says who is down: of three with one gone the two that
 // run would take the wrong one out, and then the one left could take out nothing more. The one that is gone goes at any time, and the running
 // one is refused after that too, since one alone decides nothing. The member that carries it judges, so whoever asks hears the same.

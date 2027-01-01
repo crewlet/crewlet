@@ -111,4 +111,6 @@ export interface BrokerRemoved {
   /** The member whose system account carried it. */
   by: string;
   group?: MetaGroup;
+  /** That whether its node runs couldn't be read, in sentences; absent where it was. */
+  unread?: string;
 }

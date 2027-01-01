@@ -384,7 +384,7 @@ is removed without `-force`: its broker never rejoins. The dead member is often
 the group's **leader**, and only a leader answers a membership change, so the
 removal asks again while the survivors elect another, and returns
 once the member carrying it no longer counts the dead one. The whole removal is
-bounded by one wait (two minutes and five seconds). Where nobody answers as
+bounded by one wait (two minutes and eleven seconds). Where nobody answers as
 leader for ten seconds before it is asked for, nothing is removed: ask again,
 and where it stays so the group is without quorum and cannot change its own
 membership, so bring enough members back first. A carrying member that goes
@@ -1080,7 +1080,13 @@ the node had read, or that nobody knows.
 
 **A stream that no server leads can't be read**, as when too many of the servers with a copy of
 it are down, and then nobody can tell whether the node has the only one. The check names each
-such stream, and a node that is down goes `-without-copies`.
+such stream, and a node that is down goes `-without-copies`. Where that is so of the fleet's own
+store, which a removal is kept in, every removal is refused. Take the node's server out of
+the broker first, through a node that is a member, whose refusal names the command:
+
+```sh
+crewlet fleet broker remove -peer 9iReXzcw -confirm 9iReXzcw -force
+```
 
 While none of the broker's servers leads the others, none can be taken out of it, and the refusal
 says so: start those that are down until more than half of them run, and ask again. Where they

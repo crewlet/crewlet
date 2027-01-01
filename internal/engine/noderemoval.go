@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -105,6 +106,12 @@ var (
 
 	// ErrRemovalUnjudged is a removal of which nobody could tell whether the others can do with it.
 	ErrRemovalUnjudged = errors.New("engine: whether the node can be removed couldn't be told")
+
+	// ErrStillVotes is that where the fleet's store gives no answer and the broker counts the node: taking its vote out needs no store.
+	ErrStillVotes = errors.New("engine: the broker counts the node still")
+
+	// ErrRemovalUnread is a node to have back of which nobody could read whether it was removed.
+	ErrRemovalUnread = errors.New("engine: whether the node was removed couldn't be read")
 )
 
 // RemovalRefused is a removal that the others could not do with.
@@ -140,8 +147,9 @@ func removalsInOrder(ctx context.Context, records coord.NodeRemovals) ([]coord.N
 
 // nodeRemovalWait is how long a request about a node's removal takes at most. The broker's servers say who they are within
 // [brokerReadWait], and what there is of the copies within [copiesWait]. The rest is the coordination store's: a few reads and a write,
-// which take milliseconds unless its leader has just gone and another one is elected.
-const nodeRemovalWait = copiesWait + 3*brokerReadWait
+// which take milliseconds unless its leader has just gone and another one is elected. Where it gives no answer, the broker's leader is asked
+// for one heartbeat more.
+const nodeRemovalWait = copiesWait + 3*brokerReadWait + jsprovision.ReAsk
 
 // NodeRemovalWait is it, for whoever waits for the answer.
 func NodeRemovalWait() time.Duration { return nodeRemovalWait }
@@ -162,9 +170,22 @@ func unlessMoved[T any](ask func() (T, error)) (out T, err error) {
 
 // Remove judges ask and has the fleet see to it. Refused it is a [*RemovalRefused] or one of the errors above.
 func (r *NodeRemovals) Remove(ctx context.Context, ask NodeRemovalAsk) (NodeRemovalSaid, error) {
-	ctx, cancel := context.WithTimeout(ctx, nodeRemovalWait)
+	most, done := context.WithTimeout(ctx, nodeRemovalWait)
+	defer done()
+	ctx, cancel := context.WithTimeout(most, nodeRemovalWait-jsprovision.ReAsk)
 	defer cancel()
-	return unlessMoved(func() (NodeRemovalSaid, error) { return r.remove(ctx, ask) })
+	said, err := unlessMoved(func() (NodeRemovalSaid, error) { return r.remove(ctx, ask) })
+	if broker := r.e.backends.broker; errors.Is(err, coord.ErrUnavailable) && broker != nil {
+		// THE STORE IS IN THE BROKER, so what helps is another thing where that has no leader either: no server can be taken out of it then.
+		group, unled := broker.Heard(most)
+		switch {
+		case errors.Is(unled, jetstream.ErrNoMetaLeader):
+			err = fmt.Errorf("%w: %w", err, unled)
+		case group.Counts(raftpeer.IDOf(ask.Node)):
+			err = fmt.Errorf("%w: %w", ErrStillVotes, err)
+		}
+	}
+	return said, err
 }
 
 func (r *NodeRemovals) remove(ctx context.Context, ask NodeRemovalAsk) (NodeRemovalSaid, error) {
@@ -253,7 +274,7 @@ func (r *NodeRemovals) readmit(ctx context.Context, node string, by iam.Actor) (
 	is, found, err := r.e.backends.Fleet.NodeRemoval(ctx, node)
 	switch {
 	case err != nil:
-		return NodeRemovalView{}, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
+		return NodeRemovalView{}, fmt.Errorf("%w: %w", ErrRemovalUnread, err)
 	case !found:
 		return NodeRemovalView{}, ErrNodeNotRemoved
 	case is.Step == coord.RemovalReturns:

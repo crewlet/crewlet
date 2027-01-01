@@ -35,15 +35,15 @@ export const BROKER_FINDING_KINDS = ["dead_member", "not_in_group", "unknown_kin
 /**
  * How long a removal's request may take before the dialog gives up on it.
  *
- * THREE MINUTES AND FIVE SECONDS, the command line's own wait and for its
+ * THREE MINUTES AND TEN SECONDS, the command line's own wait and for its
  * reason: the node bounds the whole removal by one deadline
- * (`engine.BrokerRemoveWait`, two minutes and five seconds) — the carrying
+ * (`engine.BrokerRemoveWait`, two minutes and eleven seconds) — the carrying
  * member's own commit budget and one round trip for its answer — and a minute
  * more covers the node listing the fleet and reaching the member. A dialog
  * that gave up first would report a removal the group went on to commit as
  * failed.
  */
-export const BROKER_REMOVE_TIMEOUT_MS = 185_000;
+export const BROKER_REMOVE_TIMEOUT_MS = 190_000;
 
 /** What a node can be told, `engine.NodeOps`: each is its route's own word. */
 export const NODE_OPS = ["restart", "drain", "stop", "start"] as const;

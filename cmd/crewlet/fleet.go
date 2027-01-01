@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -336,6 +337,8 @@ type brokerRemovedView struct {
 	Peer  string           `json:"peer"`
 	By    string           `json:"by"`
 	Group *brokerGroupView `json:"group"`
+	// Unread is that whether its node runs couldn't be read, in sentences, "" where it was.
+	Unread string `json:"unread"`
 }
 
 // fleetBrokerRemoveWait is how long `remove` waits for the node's answer.
@@ -355,8 +358,8 @@ func fleetBrokerRemove(environ config.Source, args []string, stdout, stderr io.W
 	client, err := nodeClientFor(environ, args, "fleet broker remove", stderr, func(fs *flag.FlagSet) {
 		fs.StringVar(&peer, "peer", "", "the voter, by the peer id that the listing shows")
 		fs.StringVar(&confirm, "confirm", "", "repeat the peer id: a voter that is taken out counts in no election any more")
-		fs.BoolVar(&force, "force", false, "take it out although its node says that it runs: only for a node that is stuck and "+
-			"says so still, since one that runs counts again some minutes after its next start")
+		fs.BoolVar(&force, "force", false, "take it out although its node says that it runs, or the fleet's store can't say: only for a "+
+			"node that is gone for good or stuck, since one that runs counts again some minutes after its next start")
 	})
 	if err != nil {
 		return err
@@ -383,13 +386,16 @@ func fleetBrokerRemove(environ config.Source, args []string, stdout, stderr io.W
 		return err
 	}
 	fmt.Fprintf(stdout, "%s is no longer a voter in the metadata group (removed through "+
-		"%s's system account).", findingSubject(answer.Node, answer.Peer), answer.By)
+		"%s's system account).", cmp.Or(answer.Node, "Peer "+answer.Peer), answer.By)
 	if g := answer.Group; g != nil {
 		names := make([]string, 0, len(g.Peers))
 		for _, p := range g.Peers {
 			names = append(names, orNameless(p.Name))
 		}
 		fmt.Fprintf(stdout, " It counts %d: %s.", len(names), strings.Join(names, ", "))
+	}
+	if answer.Unread != "" {
+		fmt.Fprint(stdout, "\n  "+answer.Unread)
 	}
 	fmt.Fprintln(stdout, "\n  A member that starts again under that name counts again some minutes later.")
 	return nil

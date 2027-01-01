@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
 // A NODE REMOVED FOR GOOD, AND ONE HAD BACK, through whichever node takes the request ([engine.NodeRemovals]); `crewlet fleet
@@ -158,12 +159,22 @@ func RenderRemovalRefusal(node string, err error) FleetRefusal {
 	case errors.Is(err, engine.ErrRemovalMoved):
 		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "how far the removal of "+node+" is changed each time "+
 			"it was to be kept, so nothing was done", "ask again in a moment")
+	case errors.Is(err, engine.ErrRemovalUnread):
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "couldn't read whether "+node+" was removed, so nothing was "+
+			"done: "+unreached(err), "ask again in a moment")
 	case errors.Is(err, engine.ErrRemovalUnjudged) && errors.Is(err, jetstream.ErrNoMetaLeader):
 		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeNoLeader, "couldn't tell whether the others can do without "+node+
 			", so nothing was done: "+brokerUnled, brokerLedAgain)
 	case errors.Is(err, engine.ErrRemovalUnjudged):
-		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "whether the others can do without "+node+
-			" couldn't be told, so nothing was done: "+unreached(err), "ask again in a moment")
+		hint := "ask again in a moment"
+		if errors.Is(err, engine.ErrStillVotes) {
+			// THE REMOVAL'S OWN RECORD IS IN THAT STORE, which may have no leader for want of a member that is gone: its vote can go without.
+			peer := raftpeer.IDOf(node)
+			hint += ". If it stays so and " + node + " is gone for good, take it out of the broker first: `crewlet fleet broker remove -peer " +
+				peer + " -confirm " + peer + " -force`"
+		}
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "couldn't tell whether the others can do without "+node+
+			", so nothing was done: "+unreached(err), hint)
 	}
 	return refusedFor(http.StatusInternalServerError, httpjson.CodeNodeOrderFailed, err.Error(), "look at this node's log")
 }
