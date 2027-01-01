@@ -109,7 +109,8 @@ func TestAHolderIsNamedWithTheStepThatFitsIt(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	record := HeldRecord{StreamCreatedAt: live, Seq: 4, StoredAt: live.Add(4 * time.Second)}
-	const start, readmit, later = "start it FIRST", "readmit b", "Re-run in a minute, before you give a flag"
+	const start, readmit, later = "start it FIRST", "readmit b", "it may hold more than its row in the positions register says. Re-run in a minute, before you give a " +
+		"flag: its row is newer then. If the answer is still this one, its row won't say more"
 	for name, tc := range map[string]struct {
 		evicted, runs, seen bool
 		says, never         []string

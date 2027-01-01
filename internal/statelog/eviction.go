@@ -739,13 +739,14 @@ func (e *ReadmissionRefusal) without() string {
 	return first + setAside(e.NodeID)
 }
 
-// further is who stands past the node's generation, in what it's refused for.
+// further is who went past the node's generation, in what it's refused for. NOT THAT IT STANDS THERE: who opened one can have come up
+// with a new database since.
 func (e *ReadmissionRefusal) further() string {
 	switch later := e.later(); {
 	case len(later) == 1:
-		return words.And(later) + " counts and stands past it"
+		return words.And(later) + " counts and went past it"
 	case len(later) > 1:
-		return words.And(later) + " count and stand past it"
+		return words.And(later) + " count and went past it"
 	case len(e.Bound.Hidden) > 0:
 		return fmt.Sprintf("whether %s stands past it can't be told: what it reported can't be read", words.Or(e.Bound.Hidden))
 	}
