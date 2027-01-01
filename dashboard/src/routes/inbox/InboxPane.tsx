@@ -79,6 +79,7 @@ import {
 } from "~/components/AnswerQuestions.tsx";
 import { HeldCallButtons } from "~/components/HeldCallButtons.tsx";
 import { HeldCommand } from "~/components/HeldCommand.tsx";
+import { exactFence } from "~/components/ExactText.tsx";
 import { runStanding } from "~/lib/runStanding.ts";
 import { PUT_OFF_CHOICES, putOffHolds, usePutOff } from "~/lib/putOff.ts";
 import type { McpHeldCall } from "~/contract/mcp.ts";
@@ -834,7 +835,12 @@ function AskPane({
         </ReadingPaneTitle>
         {context && (
           <ReadingPaneLead>
-            {renderMarkdown(context, { ...CHECKED_WORDS, scoped: true })}
+            {renderMarkdown(context, {
+              ...CHECKED_WORDS,
+              scoped: true,
+              // WHAT THE ANSWER APPROVES is drawn exactly, as its review draws it (`AskReview.tsx`).
+              ...(ask.act && { fence: exactFence }),
+            })}
           </ReadingPaneLead>
         )}
         {reasoning ? (
@@ -866,6 +872,9 @@ function AskPane({
             asker={frame.name}
             askedBy={ask.asked_by}
             question={ask.decision?.question}
+            act={ask.act}
+            body={ask.body}
+            shown={context !== "" && context === ask.body.trim()}
             options={options}
             recommended={decision?.recommended}
             open={open}

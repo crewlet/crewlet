@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 const (
@@ -39,7 +40,6 @@ type DrawAnswer struct {
 }
 
 func (d *DrawAnswer) judge(*module.Definition) error {
-	unseen := func(r rune) bool { return r != '\n' && r != '\t' && module.Unseen(r) }
 	switch {
 	case (d.Text == "") == (d.Refused == nil):
 		return errors.New("has neither a text nor why there is none, or both")
@@ -47,9 +47,9 @@ func (d *DrawAnswer) judge(*module.Definition) error {
 		return d.Refused.judge()
 	case len(d.Text) > maxDrawn:
 		return fmt.Errorf("has a text of %d bytes, and %d is the most", len(d.Text), maxDrawn)
-	case strings.ContainsFunc(d.Text, unseen):
-		// A PERSON RUNS IT ON SIGHT, so nothing in it may be out of sight.
-		return errors.New("has a text with a character nobody can see")
+	case unseen.ConcealsInCode(d.Text):
+		// A PERSON RUNS IT ON SIGHT, so nothing in it may be out of sight: the rule of a command that one approves.
+		return errors.New("has a text with a character nobody can see, or a blank that is no space")
 	}
 	return nil
 }

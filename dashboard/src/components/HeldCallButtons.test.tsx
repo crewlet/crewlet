@@ -28,6 +28,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** What the review shows of the call's arguments (`ExactText.tsx`). */
+const shown = () => document.querySelector(".exact-text")?.textContent;
+
 // AN OPERATE CALL IS ALLOWED ONCE ONLY AFTER IT IS READ WHOLE: it offers no
 // Always allow, its approvers are decided by the engine rather than held here,
 // and Allow once opens the whole call and answers with the digest it showed.
@@ -42,9 +45,39 @@ test("an operate call is allowed once only after it is read whole", async () => 
   expect(review?.disabled || review?.getAttribute("aria-disabled") === "true").toBe(false);
   fireEvent.click(review as HTMLButtonElement);
   await waitFor(() => expect(readHeldCall).toHaveBeenCalledWith("h1", expect.any(AbortSignal)));
-  await screen.findByText(/echo two/);
+  await waitFor(() => expect(shown()).toContain("echo two"));
   fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
   await waitFor(() => expect(answerHeldCall).toHaveBeenCalledWith("h1", "once", "ab".repeat(32)));
+});
+
+// NOTHING OF THE CALL IS HIDDEN FROM WHOEVER ALLOWS IT, so the review draws
+// exactly what the server is handed (`ExactText.tsx`). Mutation: draw the
+// arguments as any other text, and a sign that nobody sees is drawn as nothing.
+test("the review draws the call's arguments exactly", async () => {
+  const args = { host: "api-1", command: "sh -s", stdin: "echo on\u{200b}e\n\u{202e}echo two\n" };
+  vi.mocked(readHeldCall).mockResolvedValueOnce({
+    id: "h1",
+    server: "ssh",
+    tool: "ssh_operate",
+    seat: "sre",
+    turn_id: "t-1",
+    launch_id: "l-1",
+    question: "May sre run a command on api-1 as crewlet-ops?",
+    context: "",
+    arguments: args,
+    arguments_sha256: "ef".repeat(32),
+    card: null,
+  });
+  render(
+    <ToastProvider>
+      <HeldCallButtons id="h1" seat="sre" fixed approvers="ssh" act="ssh_operate" />
+    </ToastProvider>,
+  );
+  fireEvent.click(screen.getByText("Review and allow once").closest("button") as HTMLElement);
+  const dialog = await screen.findByRole("dialog", { name: "Review the call" });
+  await waitFor(() => expect(shown()).toBe(JSON.stringify(args, null, 2)));
+  const marks = [...dialog.querySelectorAll<HTMLElement>("[data-says]")];
+  expect(marks.map((mark) => mark.dataset.says)).toEqual(["\\u200b", "\\u202e"]);
 });
 
 // ANY OTHER HELD CALL KEEPS ITS THREE ANSWERS, held to the seat's rule.
@@ -118,5 +151,5 @@ test("a call the engine refused naming a wait is read again once it is out", asy
   await act(() => vi.advanceTimersByTimeAsync(1));
   await afterMicrotasks();
   expect(readHeldCall).toHaveBeenCalledTimes(2);
-  expect(screen.getByText(/echo two/)).toBeTruthy();
+  expect(shown()).toContain("echo two");
 });
