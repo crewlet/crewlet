@@ -147,7 +147,7 @@ func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 		}
 		if on := d.WentOn; on != nil {
 			entry.GivesUp = fmt.Sprintf("%s had gone on in generation %d of %s after an earlier eviction, by its row of %s, "+
-				"which can't be read now. What it wrote there since is given up with it", result.Node, on.At.Generation, d.Stream,
+				"which can't be read now. What it wrote there since is given up with it", result.Node, on.At.LastPlace().Generation, d.Stream,
 				on.Said.Format(time.RFC3339))
 		}
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose

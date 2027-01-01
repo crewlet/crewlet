@@ -233,6 +233,32 @@ func TestTheGateAnswerMatchesItsGoldenFile(t *testing.T) {
 	}
 }
 
+// A NODE WHOSE DATABASE CAN'T SAY WHERE ITS ROWS ARE WENT ON WHERE IT LAST STOOD, and the answer names that generation, never a 0.
+//
+// Mutation: name the generation of the row's own place.
+func TestTheGateAnswerNamesWhereADamagedNodeWentOn(t *testing.T) {
+	t.Parallel()
+	said := func(at coord.DomainPosition) (out []string) {
+		result := gateAnswerScenarios()["gives_up_went_on"]
+		for i := range result.Domains {
+			if on := result.Domains[i].WentOn; on != nil {
+				on.At = at
+			}
+		}
+		for _, d := range api.RenderGate(true, result).Domains {
+			if d.GivesUp != "" {
+				out = append(out, d.GivesUp)
+			}
+		}
+		return out
+	}
+	reads := said(coord.DomainPosition{Generation: 3})
+	damaged := said(coord.DomainPosition{Unplaced: true, Stood: coord.StoodIn{Generation: 3}})
+	if len(reads) != 1 || !strings.Contains(reads[0], "generation 3") || !slices.Equal(damaged, reads) {
+		t.Errorf("of a damaged node the answer says %q, want what it says of one whose row reads: %q", damaged, reads)
+	}
+}
+
 // AN UNKNOWN LOG CARRIES NO POSITION, AND A FINISHED ONE NO REMEDY.
 //
 // The golden pins the bytes; this names the two properties a reader of them is

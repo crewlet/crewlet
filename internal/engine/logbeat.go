@@ -202,7 +202,9 @@ func (s *stateLog) observePassed(ctx context.Context, running *runningLog, at st
 // the log from one whose history the log lost ([coord.DomainPosition.CheckpointStoredAt]).
 func positionOf(running *runningLog, stance statelog.Stance) coord.DomainPosition {
 	if stance.Unread != nil {
-		return coord.DomainPosition{Unplaced: true} // NOT THE LIVE STREAM either, on which a 0 would be its beginning
+		// NOT THE LIVE STREAM either, on which a 0 would be its beginning. What the node had read, and that the log diverged from its
+		// rows, the beat adds: neither is taken back by its damage.
+		return coord.DomainPosition{Unplaced: true}
 	}
 	pos := coord.DomainPosition{
 		Seq: stance.At.Seq, Generation: stance.At.Generation, AppliedThrough: stance.At.Seq,

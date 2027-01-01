@@ -772,7 +772,7 @@ func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
 // from a peer's snapshot until somebody was told of it. And a log that is made anew has lost only what this node's rows
 // lack, unless another node's went on in their place.
 //
-// Mutations: put the engine's own stop anew; give a passed node's rows up first; count every record of a deleted log, or
+// Mutations: judge a node by the zeros of a row without a place; put the engine's own stop anew; give a passed node's rows up first; count every record of a deleted log, or
 // one that a reanchor of further rows brings.
 func TestWhatALossOfEmailsSaysAndToWhom(t *testing.T) {
 	t.Parallel()
@@ -845,6 +845,8 @@ func TestWhatALossOfEmailsSaysAndToWhom(t *testing.T) {
 	b.reads("node-b", was)
 	b.reads("node-c", coord.DomainPosition{Generation: was.Generation + 1, StreamCreatedAt: made.CreatedAt})
 	b.leftAlone("the rows of another node, which had read as far, went on in the place of this one's")
+	b.reads("node-c", coord.DomainPosition{Unplaced: true, Stood: coord.StoodIn{StreamCreatedAt: made.CreatedAt, Generation: was.Generation + 1}})
+	b.leftAlone("and the database of that node can't say any more where its rows are")
 	b.reads("node-c", was)
 	// ONE THAT IS A REANCHOR FURTHER ON AN EARLIER LOG went on in nobody's place on this one.
 	b.reads("node-d", coord.DomainPosition{Generation: was.Generation + 3, StreamCreatedAt: made.CreatedAt.Add(-time.Hour)})

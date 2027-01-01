@@ -1245,7 +1245,7 @@ Two are about records gone from the start of the usage log that this node never 
 
 Three are the same restore seen from a node whose rows are the copy's age:
 
-- `statelog_log_truncated` (`ERROR`): the heartbeat found a peer whose rows hold records the log lost (past its end, reporting `log_diverged`, or at a checkpoint for which the log holds another record), naming it (`peer`, `peer_seq`, `last_seq`, `peer_diverged`); from then the node's writes of that domain refuse `log_truncated` while its reads go on. After a minute the node also raises the `log_truncated` [alarm](../reference/alarms.md).
+- `statelog_log_truncated` (`ERROR`): the heartbeat found a peer whose rows hold records the log lost (past its end, reporting `log_diverged`, or at a checkpoint for which the log holds another record), naming it (`peer`, `peer_seq`, `last_seq`, `peer_diverged`; with `peer_unplaced`, its database can't say where its rows are, and `peer_seq` is how far it had read); from then the node's writes of that domain refuse `log_truncated` while its reads go on. After a minute the node also raises the `log_truncated` [alarm](../reference/alarms.md).
 - `statelog_log_truncated_cleared` (`WARN`): that ending, once the peer has re-anchored, been rebuilt or been evicted.
 - `statelog_truncation_unread` (`WARN`): a beat could not establish it either way and leaves the verdict where it was, as does a `statelog_generations_unread` beat, which does not ask.
 

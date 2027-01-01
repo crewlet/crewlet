@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -390,7 +391,23 @@ func TestADamagedRowTakesOneLogAlone(t *testing.T) {
 	if err := back.Fleet.PutPositions(t.Context(), later); err != nil {
 		t.Fatal(err)
 	}
+	gauges := []string{metrics.StatelogAppliedThrough, metrics.StatelogDeferredCount}
+	for _, on := range []*runningLog{pages, identity} {
+		for _, name := range gauges {
+			n.s.metrics.Unset(name, metrics.Attrs{"domain": on.domain.Name()})
+		}
+	}
 	n.s.publishPositions(t.Context())
+	gauged := map[string]int{}
+	for _, g := range n.s.metrics.Read() {
+		if slices.Contains(gauges, g.Name) {
+			gauged[g.Attrs["domain"]]++
+		}
+	}
+	if gauged[pages.domain.Name()] != 0 || gauged[identity.domain.Name()] != len(gauges) {
+		t.Errorf("of the damaged log %d gauges say how far it is, and of the other %d, want none and %d: a place nobody knows is no 0",
+			gauged[pages.domain.Name()], gauged[identity.domain.Name()], len(gauges))
+	}
 	row, _, err := n.s.fleet.PositionsOf(t.Context(), n.s.nodeID)
 	if err != nil {
 		t.Fatal(err)

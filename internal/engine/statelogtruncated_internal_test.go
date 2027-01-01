@@ -236,6 +236,12 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 			Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): pos},
 		}}
 	}
+	// The same peer once its database can't say where its rows are: it still says what it had read.
+	damaged := func(seq uint64, stored time.Time) []coord.NodePositions {
+		return peer(0, func(p *coord.DomainPosition) {
+			*p = coord.DomainPosition{Unplaced: true, Stood: coord.StoodIn{StreamCreatedAt: keyed, Generation: at.Generation, Seq: seq, StoredAt: stored}}
+		})
+	}
 	for name, tc := range map[string]struct {
 		rows     []coord.NodePositions
 		first    uint64
@@ -244,7 +250,12 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		wants    bool
 		diverged bool
 	}{
-		"a peer past the log's end": {rows: peer(end+5, nil), last: end, wants: true},
+		"a damaged peer that had read past the log's end":        {rows: damaged(end+5, stored), last: end, wants: true},
+		"a damaged peer that had read a record the log holds":    {rows: damaged(end-1, stored), last: end},
+		"a damaged peer that had read what a trim took":          {rows: damaged(end+5, stored), first: end + 6, last: end + 7},
+		"a damaged peer that had read another record there":      {rows: damaged(end-1, stored.Add(time.Second)), last: end, wants: true, diverged: true},
+		"a damaged peer found before, on a record trimmed since": {rows: damaged(end+5, stored), first: end + 6, last: end + 7, standing: found(end + 5), wants: true},
+		"a peer past the log's end":                              {rows: peer(end+5, nil), last: end, wants: true},
 		"a peer past a stale member's end, on a record the log holds": {
 			rows: peer(end, nil), last: end - 1,
 		},
@@ -308,8 +319,9 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 			if (got != nil) != tc.wants {
 				t.Fatalf("truncation = %+v, want a finding: %v", got, tc.wants)
 			}
-			if got != nil && (got.Peer != "node-peer" || got.Diverged != tc.diverged) {
-				t.Fatalf("the finding is %+v, want node-peer, diverged %v", got, tc.diverged)
+			unplaced := tc.rows[0].Domains[worklet.Domain{}.Name()].Unplaced
+			if got != nil && (got.Peer != "node-peer" || got.Diverged != tc.diverged || got.Unplaced != unplaced) {
+				t.Fatalf("the finding is %+v, want node-peer, diverged %v, without a place %v", got, tc.diverged, unplaced)
 			}
 		})
 	}

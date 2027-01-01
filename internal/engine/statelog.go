@@ -5337,8 +5337,10 @@ func (s *stateLog) positionGauges(ctx context.Context, row coord.NodePositions,
 		name := running.domain.Name()
 		at := row.Domains[name]
 		attrs := metrics.Attrs{"domain": name}
-		s.metrics.Set(metrics.StatelogAppliedThrough, float64(at.AppliedThrough), attrs)
-		s.metrics.Set(metrics.StatelogDeferredCount, float64(at.Deferred), attrs)
+		if !at.Unplaced { // or a place that nobody knows would show as 0
+			s.metrics.Set(metrics.StatelogAppliedThrough, float64(at.AppliedThrough), attrs)
+			s.metrics.Set(metrics.StatelogDeferredCount, float64(at.Deferred), attrs)
+		}
 		s.metrics.Set(metrics.StatelogDrainRowsPerSecond, running.runner.Drain(), attrs)
 		// The commit rate beside it: rows/s is progress, commits/s the fsync
 		// rate a device's write budget is spent by.

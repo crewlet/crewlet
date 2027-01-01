@@ -91,7 +91,7 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 	found := map[string]*statelog.Truncation{}
 	for _, row := range in.register.judged() {
 		pos, runs := row.Domains[name]
-		pos = pos.Judged()
+		pos = pos.LastPlace().Judged() // its damage decides nothing of what its node had read
 		// THE SAME STREAM AND GENERATION ONLY: a sequence in another is in
 		// another number space and past nothing this log holds.
 		if !runs || row.NodeID == s.nodeID || pos.Generation != in.at.Generation ||
@@ -108,7 +108,9 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 			return nil, nil, err
 		}
 		if t != nil {
-			found[row.NodeID] = t
+			of := *t // never through the pointer, which may be the one the runner holds
+			of.Unplaced = pos.Unplaced
+			found[row.NodeID] = &of
 		} else if settled {
 			in.looks.settle(row.NodeID, row.At)
 		}
@@ -172,7 +174,7 @@ func (s *stateLog) observeTruncation(ctx context.Context, name string,
 	case established:
 		log.ErrorContext(ctx, "statelog_log_truncated",
 			"node", s.nodeID, "domain", name, "peer", t.Peer,
-			"peer_seq", t.Seq, "last_seq", t.Last, "peer_diverged", t.Diverged,
+			"peer_seq", t.Seq, "last_seq", t.Last, "peer_diverged", t.Diverged, "peer_unplaced", t.Unplaced,
 			"error", runner.Truncated().Error(),
 			"detail", "a peer's rows hold records this log lost — the broker was "+
 				"restored from a copy older than them — so this node refuses its "+

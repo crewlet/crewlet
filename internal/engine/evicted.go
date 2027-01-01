@@ -321,7 +321,7 @@ func (s *stateLog) fleetGenerationOf(ctx context.Context, domain statelog.Domain
 	}
 	for _, row := range register.last {
 		if at, runs := row.Domains[name]; runs {
-			stands(row.NodeID, at, byItsLastWord)
+			stands(row.NodeID, at.LastPlace(), byItsLastWord)
 		}
 	}
 	if published {

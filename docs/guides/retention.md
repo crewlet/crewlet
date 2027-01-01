@@ -476,8 +476,9 @@ for the slower of the two. The refusal names its reason, as reads do:
 - `log_truncated` when a **peer's** rows hold records the log lost: a broker
   restored from an older copy, with a peer whose rows are newer. This node's own
   rows are the log's history, so only its writes refuse, until the operator
-  decides which history the fleet keeps; an eviction is still written. See the
-  same section.
+  decides which history the fleet keeps; an eviction is still written. A peer
+  whose database can't say any more where its rows are counts by what it had
+  read, so its damage doesn't end this. See the same section.
 
 None is a conflict (which tells a caller somebody else is editing and to
 re-read); each is about this node, not the object. Reads make the same
