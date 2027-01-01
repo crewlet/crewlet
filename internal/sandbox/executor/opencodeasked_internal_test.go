@@ -19,8 +19,8 @@ import (
 // documents and the run's agent. What the box brings is in the stand-in's variables: docs,
 // a JSON array; plugins and before, a comma after each entry, and after, one before each;
 // agentless, where no agent build is left; looks, the empty answers before the plugins have
-// started, one by default; ends, the exit its server ends with at the first of them, said
-// what it says then.
+// started, one by default; ends, the exit its server ends with once it was asked for them,
+// which then never start, said what it says.
 const AskedOpenCode = `case "${OPENCODE_CONFIG_CONTENT-}" in *'"crewlet:the-rules-of-the-run"'*)
   asked="$HOME/.crewlet/opencode-point/asked"; echo "$*" >> "$asked"
   case "$*" in
@@ -32,7 +32,7 @@ const AskedOpenCode = `case "${OPENCODE_CONFIG_CONTENT-}" in *'"crewlet:the-rule
   [ "${OPENCODE_PASSWORD-}" = pw-asked ] || { echo 'the server rejected the password' >&2; exit 1; }
   case "$*" in
   'api --server http://127.0.0.1:4243 plugin.list')
-    if [ "$(grep -c plugin.list "$asked")" -le "${looks:-1}" ]; then echo '{"data":[]}'; else
+    if [ -n "${ends-}" ] || [ "$(grep -c plugin.list "$asked")" -le "${looks:-1}" ]; then echo '{"data":[]}'; else
       printf '{"data":[%s{"id":"opencode.tool.shell","source":{"type":"builtin"},"state":{"status":"active"}}]}' "${plugins-}"; fi ;;
   'api --server http://127.0.0.1:4243 config.get')
     own='{"type":"document","info":'"$OPENCODE_CONFIG_CONTENT"'}'
@@ -52,6 +52,16 @@ func bringingBox(t *testing.T, more string) sandbox.Sandbox {
 	box, paths := directBoxHere(t)
 	WriteHostProgram(t, paths.BinDir()+"/opencode", "#!/bin/sh\n"+more+"\n"+AskedOpenCode)
 	return box
+}
+
+// askedClock is a question's clock that moves eight seconds a call of the box's `opencode`, each a line of its
+// ~/calls. Where that server ends by itself it stands still: the end alone is waited for, however late a busy
+// machine comes to it.
+func askedClock(ends bool) string {
+	if ends {
+		return "echo 1000000"
+	}
+	return `echo $((1000000 + 8 * $(wc -l < "$HOME/calls")))`
 }
 
 // ONE SERVER ANSWERS WHAT A LAUNCH ASKS THE BOX'S OPENCODE, once its plugins have started,
@@ -185,7 +195,7 @@ plugins='{"id":"opencode.browser","source":{"type":"local","path":"/c/browser.ts
 				put(t, box.Home(), rel, body)
 			}
 			times := openCodeAskedTimes()
-			times.clock = `echo $((1000000 + 8 * $(wc -l < "$HOME/calls")))`
+			times.clock = askedClock(strings.Contains(c.standIn, "ends="))
 			if name == "the server never listens" { // it is asked nothing
 				times.clock = `echo >> "$HOME/calls"; ` + times.clock
 			}
