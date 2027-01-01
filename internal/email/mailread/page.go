@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/net/html"
 
+	"github.com/crewlet/crewlet/internal/pagetokens"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -174,7 +175,7 @@ func withoutFiles(page []byte) (rest []byte, left int) {
 func (p *page) read(source string) {
 	p.room = maxNodes / min(maxTags, 2*strings.Count(source, "<")+1)
 	p.styles.old = true // until it says otherwise
-	z := html.NewTokenizer(strings.NewReader(source))
+	z := pagetokens.New([]byte(source))
 	var raw *start // the element whose text comes next, where that is nothing but text
 	for {
 		z.AllowCDATA(len(p.open) > 0 && p.open[len(p.open)-1].space != "")
@@ -284,7 +285,7 @@ func (p *page) drawn() bool { return len(p.open) > 0 && p.open[len(p.open)-1].dr
 
 // start reads a start tag. It returns the element whose text comes next as nothing but
 // text, if it is one.
-func (p *page) start(z *html.Tokenizer, closed, full bool) (raw *start) {
+func (p *page) start(z *pagetokens.Tokenizer, closed, full bool) (raw *start) {
 	p.begun = true
 	word, more := z.TagName()
 	name := string(word)
