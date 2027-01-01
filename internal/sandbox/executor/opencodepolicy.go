@@ -311,7 +311,8 @@ var openCodeCallPolicies = []string{"tool.use", "experimental.tool.auto"}
 // (mcp.use), a call of either's or its model, or, under the run's own rules
 // (top and agent), its agent the `skill` permission for a seat skill, which
 // hides it, or a tool of the bridge, ranked without the run's agent rules,
-// which would otherwise override it (each measured on 2.3.2): naming the
+// which would otherwise override it (each measured on 2.3.2), or where it
+// switches that agent off or has a server of Crewlet's name: naming the
 // document and the rule.
 func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 	docs, resolved, top, agent := home.docs, home.rules(given.top), given.top, given.agent
@@ -354,25 +355,15 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 				r.Resource, skill, openCodeAgent, openCodeAgent))
 		}
 	}
-	// A DOCUMENT'S SWITCH OF THE RUN'S AGENT OR SERVER, which the run's own
-	// entry of that name replaces whole (measured on 2.3.2: the bridge and the
-	// agent ran under the home's `enabled: false` and `disable: true`), so the
-	// run would switch back on what a person switched off. The last document
+	// A DOCUMENT'S SWITCH OF THE RUN'S AGENT, which the run's own entry replaces
+	// whole (measured on 2.3.2: the agent ran under the home's `disable: true`), so
+	// the run would switch back on what a person switched off. The last document
 	// that sets it decides, as OpenCode merges them in config.get's order. What no
 	// document says, an agent file's switch among it, OpenCode's own answer does.
 	agentOff := ""
-	serverOff := map[string]string{}
 	for _, d := range docs {
-		if d.Type != "document" {
-			continue
-		}
 		if v := d.Info.Agents[openCodeAgent].Disabled; v != nil {
 			agentOff = map[bool]string{true: d.Path, false: ""}[*v]
-		}
-		for _, name := range crewletServers(given.servers) {
-			if v := d.Info.MCP.Servers[name].Disabled; v != nil {
-				serverOff[name] = map[bool]string{true: d.Path, false: ""}[*v]
-			}
 		}
 	}
 	if agentOff != "" {
@@ -386,12 +377,15 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 			"say) switches it off", openCodeAgent, openCodeAgent))
 	}
 	for _, name := range crewletServers(given.servers) {
-		if serverOff[name] != "" {
-			said = append(said, fmt.Sprintf("%s switches Crewlet's MCP server %s off (mcp.%s.enabled false)",
-				serverOff[name], name, name))
+		// A SERVER OF THAT NAME IS ANOTHER'S, or its switch: of each name OpenCode keeps the
+		// last document's alone, the run's over a person's, and /etc/opencode's over the run's,
+		// which then stood in for the bridge with `mcp.list` reading as ever (measured on 2.3.2).
+		for _, d := range docs {
+			if _, declared := d.Info.MCP.Servers[name]; declared {
+				said = append(said, fmt.Sprintf("%s has an MCP server %s of its own, the name of Crewlet's, which the "+
+					"run's tools go through, and OpenCode keeps one of each name", d.Path, name))
+			}
 		}
-	}
-	for _, name := range crewletServers(given.servers) {
 		deny("mcp.use", name, "Crewlet's MCP server "+name+", which the run's tools go through")
 		// A tool the bridge has not listed yet is held to by a name no rule
 		// spells, which only a pattern covering every tool of the server matches.
@@ -416,6 +410,6 @@ func openCodePolicy(home openCodeHome, given openCodeGiven) error {
 		return nil
 	}
 	return fmt.Errorf("executor: this box's OpenCode takes away what the run works by, and no run there would say "+
-		"what did: %s; remove that policy, permission rule or plugin, or allow after the deny what it denies",
+		"what did: %s; remove that policy, permission rule, plugin or server, or allow after the deny what it denies",
 		strings.Join(said, "; "))
 }

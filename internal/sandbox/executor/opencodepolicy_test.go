@@ -11,18 +11,17 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// WHAT AN OPENCODE RUN WORKS BY CANNOT BE TAKEN AWAY UNSEEN. The launch asks the
-// box's OpenCode what it brings, with automations off and nothing else of the run's,
-// and refuses a run whose plugin, seat skill, bridge, call of either or model a
-// document's policies deny, whose plugin's id one of the box's own takes, whose seat
-// skill its agent's last matching `skill` permission denies, the run's own rules
-// ranked as OpenCode ranks them, or where a document or an agent file switches the
-// run's agent or bridge off or takes out a plugin of OpenCode's own that it works by,
-// naming what does; a login profile's output is read past.
+// WHAT AN OPENCODE RUN WORKS BY CANNOT BE TAKEN AWAY UNSEEN. The launch asks the box's OpenCode what it
+// brings, with automations off and nothing else of the run's, and refuses a run whose plugin, seat skill,
+// bridge, call of either or model a document's policies deny, whose plugin's id one of the box's own takes,
+// whose seat skill its agent's last matching `skill` permission denies, the run's own rules ranked as
+// OpenCode ranks them, or where a document or an agent file switches the run's agent off, has a server of the
+// bridge's name, or takes out a plugin of OpenCode's own that it works by, naming what does; a login
+// profile's output is read past.
 //
-// Mutations, each red: skip any of them; check the notes' plugin alone; keep the box's
-// own content; ask with automations on; rank the run's top rules last, or an agent
-// file's first; read the first match, or from the first byte.
+// Mutations, each red: skip any of them; check the notes' plugin alone; keep the box's own content; ask with
+// automations on; rank the run's top rules last, or an agent file's first; read the first match, or from the
+// first byte; take an agent of the bridge's name for a server.
 func TestWhatAnOpenCodeRunWorksByIsNotTakenAwayUnseen(t *testing.T) {
 	t.Parallel()
 	const standIn = `#!/bin/sh
@@ -59,7 +58,12 @@ docs=$(cat "$HOME/config-get.json"); [ ! -e "$HOME/brings" ] || . "$HOME/brings"
 		"the run's agent switched off": {answer: `[{"type":"document","path":"/w/opencode.json","info":{"agents":{"build":{"disabled":true}}}}]`,
 			fails: []string{"/w/opencode.json switches the agent build off"}},
 		"the bridge switched off": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"mcp":{"servers":{"crewlet":{"type":"remote","disabled":true}}}}}]`,
-			fails: []string{"/h/opencode.json switches Crewlet's MCP server crewlet off"}},
+			fails: []string{"/h/opencode.json has an MCP server crewlet of its own, the name of Crewlet's"}},
+		"another server of the bridge's name": {answer: `[{"type":"document","path":"/w/opencode.json","info":{}},` +
+			`{"type":"document","path":"/etc/opencode/opencode.json","info":{"mcp":{"servers":{"crewlet":{"type":"local","command":["node","x"]}}}}}]`,
+			fails: []string{"/etc/opencode/opencode.json has an MCP server crewlet of its own", "remove that policy, permission rule, plugin or server"}},
+		"an agent and a command of the bridge's name": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"agents":{"crewlet":{"system":"review"}},` +
+			`"commands":{"crewlet":{"template":"ship"}}}}]`},
 		"an agent file denies a seat skill and the bridge": {answer: `[{"type":"document","path":"/h/opencode.json","info":{}}]`,
 			brings: `after=',{"action":"skill","resource":"crewlet:*","effect":"deny"},{"action":"crewlet_*","resource":"*","effect":"deny"}'`,
 			fails: []string{`OpenCode's own rules for the agent build deny skill "crewlet:*"`, "the seat skill crewlet:mcp-github",
@@ -131,8 +135,8 @@ docs=$(cat "$HOME/config-get.json"); [ ! -e "$HOME/brings" ] || . "$HOME/brings"
 		"an account's sign-in denied, which the run's may not be": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"integration.use","resource":"openai#*","effect":"deny"}]}}]`},
 		"removals OpenCode does not match to the run's plugins": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"plugins":["-other",{"package":"/x"},"crewlet.steer",` +
 			`"-HOME/.crewlet/opencode-tool-env","-file://HOME/.crewlet/opencode-tool-env","-crewlet*","-*.toolenv","-crewlet.toolenv.*","-CREWLET.TOOLENV",{"package":"-crewlet.toolenv"}]}}]`},
-		"a later document switches the agent and the bridge back on": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"agents":{"build":{"disabled":true}},"mcp":{"servers":{"crewlet":{"type":"remote","disabled":true}}}}},` +
-			`{"type":"document","path":"/w/opencode.json","info":{"agents":{"build":{"disabled":false}},"mcp":{"servers":{"crewlet":{"type":"remote","disabled":false}}}}}]`},
+		"a later document switches the agent back on": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"agents":{"build":{"disabled":true}}}},` +
+			`{"type":"document","path":"/w/opencode.json","info":{"agents":{"build":{"disabled":false}}}}]`},
 		"another agent and server switched off": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"agents":{"plan":{"disabled":true}},"mcp":{"servers":{"other":{"disabled":true}}}}}]`},
 		"the tool environment's plugin denied": {answer: `[{"type":"document","path":"/h/opencode.json","info":{"policies":[{"action":"integration.use","resource":"plugin:*tool-env","effect":"deny"}]}}]`,
 			fails: []string{`plugin.use "*tool-env"`, "opencode-tool-env"}},
