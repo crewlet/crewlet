@@ -511,9 +511,9 @@ func (r *record) refilled(stream string, own map[string]streamCopy, ends ends, n
 	return r.filled(stream, own, ends, now)
 }
 
-// wentElsewhere is whether another member got the new copy of stream, where the group counted was before: this one is out of it, every place in
-// it is taken, and whoever is new there answers that it has the copy. WHETHER THAT ONE IS WHOLE ISN'T THIS MEMBER'S TO SAY: of a
-// mailbox only the closer looks tell, and nobody asks for those without a copy of its own.
+// wentElsewhere is whether stream has all its copies without this member, where the group counted was before: every place is taken, by another
+// one in its stead or since there is one fewer to be, and whoever is new there answers that it has the copy. WHETHER THAT ONE IS WHOLE
+// ISN'T THIS MEMBER'S TO SAY: of a mailbox only the closer looks tell, and nobody asks for those without a copy of its own.
 func (r *record) wentElsewhere(stream string, was roster, own map[string]streamCopy, now time.Time) bool {
 	copies := r.copiesOf(stream, own, now)
 	leader, led := leading(copies)
@@ -1235,7 +1235,7 @@ func (m *mender) outcome(a *aside, state groupState, own map[string]streamCopy, 
 	log := logging.Get("shortcopy").With("stream", a.Stream, "took", now.Sub(a.At).Round(time.Second))
 	switch {
 	case moved:
-		log.Info("stream_copy_moved", "detail", "another member got the new copy, and says itself if that one is short. The old blocks stay here until every copy has been whole for three days")
+		log.Info("stream_copy_moved", "detail", "this member holds no copy of the stream any more, and every copy that the stream is to have is in place. Whoever holds one says itself if it is short. The old blocks stay here until every copy has been whole for three days")
 		return outcomeMoved
 	case state == groupWhole:
 		log.Info("stream_copy_refilled")
