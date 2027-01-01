@@ -291,7 +291,7 @@ func TestALeafWithNoMemberToReachNamesTheLink(t *testing.T) {
 	}
 	for _, want := range []string{"stream.leaf.urls", "made no link to any member",
 		"secrets.keys id \"jetstream-test\"", "broker_peer_refused",
-		"The last that it asked: dial tcp " + strings.TrimPrefix(cfg.LeafURLs[0], "nats-leaf://")} {
+		"When last asked: dial tcp " + strings.TrimPrefix(cfg.LeafURLs[0], "nats-leaf://")} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not say %q, so an operator is not told "+
 				"which setting reaches no member:\n%v", want, err)
