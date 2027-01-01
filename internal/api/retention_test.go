@@ -1252,12 +1252,14 @@ func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
 	}
 	plan := statelog.ReanchorPlan{Generation: 3, From: 2, Case: statelog.ReanchorReplaced, Opens: true,
 		Holders: []string{"node-b", "node-c"},
-		Lost:    statelog.HeldRecords{{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}},
-		Gone:    &statelog.GoneRecords{From: 3, To: 9}}
+		Lost: statelog.LostReadings{{HeldRecord: statelog.HeldRecord{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40},
+			Opened: 2, Asked: true}},
+		Gone: &statelog.GoneRecords{From: 3, To: 9}}
 	body := reanchor(plan)
 	lost, _ := body["lost"].([]any)
 	if gone, _ := body["gone"].(map[string]any); len(lost) != 1 ||
-		lost[0].(map[string]any)["seq"] != float64(40) || gone["to"] != float64(9) {
+		lost[0].(map[string]any)["seq"] != float64(40) || lost[0].(map[string]any)["opened"] != float64(2) ||
+		lost[0].(map[string]any)["asked"] != true || lost[0].(map[string]any)["untold"] != nil || gone["to"] != float64(9) {
 		t.Errorf("it answers %v, want record 40 as lost and 3 to 9 as gone", body)
 	}
 	holders, _ := body["holders"].([]any)

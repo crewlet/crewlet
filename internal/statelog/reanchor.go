@@ -1153,7 +1153,7 @@ type ReanchorPlan struct {
 	// read ([Followed.Lost]). BY WHAT THE LOG HOLDS WHEN IT RUNS: more can be gone by then than
 	// the refusal named that the operator answers with [ReanchorGuard.Force].
 	Gone *GoneRecords
-	Lost HeldRecords
+	Lost LostReadings
 
 	// Then is, for the REPLACED case, a later generation that only evicted nodes held, 0 for
 	// none: the applier stops at it, and a second reanchor goes past it.
@@ -1823,7 +1823,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
 	plan.NewestVoid, plan.VoidWriters = in.Skipped.NewestEvicted, in.Skipped.EvictedWriters
-	plan.Lost = recordsOf(in.Voids)
+	plan.Lost = in.voidsLost()
 	if guard.Force {
 		plan.GivenUp, plan.Unread = in.givenUp(), in.UnreadRows
 	}
@@ -1996,7 +1996,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	plan := ReanchorPlan{Generation: in.Followed.Generation, Case: ReanchorReplaced, Cursor: in.Followed.Cursor,
 		From: in.Followed.From, Discarded: newerOf(in.Skipped.Newest, in.BroughtBack().Newest),
 		OpenerGone: in.Skipped.OpenerGone, ReadBefore: in.ReadBefore}
-	plan.Lost = recordsOf(in.Voids)
+	plan.Lost = in.voidsLost()
 	if in.Followed.Trimmed {
 		plan.OpenerGone = max(plan.OpenerGone, in.Followed.Generation)
 	}
@@ -2056,7 +2056,7 @@ type GenerationFacts struct {
 
 	// Gone is [ReanchorPlan.Gone], and Lost [ReanchorPlan.Lost].
 	Gone *GoneRecords
-	Lost HeldRecords
+	Lost LostReadings
 
 	// GivenUp is [ReanchorPlan.GivenUp].
 	GivenUp []GivenUp

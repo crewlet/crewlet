@@ -25,11 +25,23 @@ type HeldRecord struct {
 	StoredAt        time.Time `json:"stored_at,omitzero"`
 }
 
-// HeldRecords is what more than one reanchor's rows had read up to.
-type HeldRecords []HeldRecord
+// LostReading is how far the rows had read that generation Opened was opened over, where the log lost that and the rows that go on
+// aren't shown to hold it.
+type LostReading struct {
+	HeldRecord
+	Opened uint32 `json:"opened"`
 
-// String names each of them, empty for none.
-func (hs HeldRecords) String() string {
+	// Asked is whether the operator was asked about it, and so passed the flag, and Untold that nobody can tell any more whether the
+	// rows that go on hold it.
+	Asked  bool `json:"asked,omitempty"`
+	Untold bool `json:"untold,omitempty"`
+}
+
+// LostReadings is that of more than one generation.
+type LostReadings []LostReading
+
+// String names the record of each, empty for none.
+func (hs LostReadings) String() string {
 	if len(hs) == 0 {
 		return ""
 	}
@@ -1154,13 +1166,13 @@ func (f *Followed) missing(in ReanchorInputs) string {
 	return missing
 }
 
-// lost is how far the rows of each reanchor in Lost had read.
-func (f *Followed) lost() HeldRecords {
-	held := make(HeldRecords, len(f.Lost))
+// lost is how far the rows of each reanchor in Lost had read, which nobody goes on without unasked ([Followed.asks]).
+func (f *Followed) lost() LostReadings {
+	lost := make(LostReadings, len(f.Lost))
 	for i, r := range f.Lost {
-		held[i] = r.Held
+		lost[i] = LostReading{HeldRecord: r.Held, Opened: r.Opened, Asked: true}
 	}
-	return held
+	return lost
 }
 
 // stands is f's reanchors as rows keep them, the newest first.

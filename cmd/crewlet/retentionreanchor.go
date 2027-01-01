@@ -207,11 +207,11 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 
 		Refused *statelog.RefusedWrites `json:"refused_behind"`
 
-		Then      uint32               `json:"then"`
-		Over      uint32               `json:"over"`
-		Holders   []string             `json:"holders"`
-		HoldsMore bool                 `json:"holds_more"`
-		Lost      statelog.HeldRecords `json:"lost"`
+		Then      uint32                `json:"then"`
+		Over      uint32                `json:"over"`
+		Holders   []string              `json:"holders"`
+		HoldsMore bool                  `json:"holds_more"`
+		Lost      statelog.LostReadings `json:"lost"`
 
 		KeptOut []statelog.EvictedThere `json:"evicted"`
 
@@ -328,9 +328,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "It opened the next generation because this node's rows hold records that the ones of "+
 			"generation %d never had. Nothing is lost by that.\n", answer.Over)
 	}
-	if len(answer.Lost) > 0 {
-		fmt.Fprintf(stdout, "The rows that generation %d was opened over had read up to %s. Neither the log nor "+
-			"this node's rows hold that, and it's given up, as you accepted.\n", answer.Over, answer.Lost)
+	for _, lost := range answer.Lost {
+		fmt.Fprintf(stdout, "The rows that generation %d was opened over had read up to %s. %s\n", lost.Opened, lost.HeldRecord, whatIsLost(lost))
 	}
 	if answer.Over > 0 {
 		who := fmt.Sprintf("another node comes back from generation %d", answer.Over)
@@ -432,6 +431,18 @@ func servesLog(nodes []string) string {
 		said[i] = words.Said(node)
 	}
 	return words.And(said) + " serve"
+}
+
+// whatIsLost is what became of a reading that the log lost: whether this node's rows have it, and who decided to go on.
+func whatIsLost(lost statelog.LostReading) string {
+	says := "Neither the log nor this node's rows hold that"
+	if lost.Untold {
+		says = "The log doesn't hold that, and nobody can tell any more whether this node's rows do"
+	}
+	if lost.Asked {
+		return says + ". You accepted going on without it."
+	}
+	return says + ". No other node that isn't evicted may still hold it, so nobody was asked."
 }
 
 // sayWritesWait says whose rows still keep every node from writing to stream, and how each is given up on one of serves.

@@ -1147,6 +1147,18 @@ func (n *fleetNode) writesUnread(z int) (op string) {
 	return rec.OpID
 }
 
+// readsAtTheEnd is a linearizable read of n's: a barrier on the log, which leaves no trace in the rows of whoever reads past it.
+func (n *fleetNode) readsAtTheEnd() {
+	w := n.w
+	body, err := chatlet.EncodeBarrier(statelog.Envelope{Kind: statelog.BarrierKind, Gen: n.stands().gen,
+		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}}})
+	w.must(err)
+	seq, _, err := w.log.Append(w.t.Context(), chatlet.Domain{}.Stream().SubjectPrefix+"."+statelog.BarrierKind, w.op(), nil, w.signer.Seal(body))
+	w.must(err)
+	w.say("  %s appends a read's barrier at %d", n.id, seq)
+	n.sync()
+}
+
 func (w *fleetWorld) op() string {
 	w.ops++
 	return statelog.NewOpID(w.log.clock, "gate-"+strconv.Itoa(w.ops))

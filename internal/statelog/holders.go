@@ -37,6 +37,11 @@ type LostRecord struct {
 	Records uint64
 	AtLeast bool
 	Holders []LostHolder
+
+	// Opened is the generation that was opened over it, 0 for a node's own rows. Of [ReanchorInputs.Voids], Untold is that nobody can
+	// tell any more whether these rows hold it, and Part that they lack it and may have some of what goes with it.
+	Opened       uint32
+	Untold, Part bool
 }
 
 // String is all that goes with it, NEVER THAT ONE RECORD ALONE where more do.
@@ -169,38 +174,45 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if err = count.each(ctx, lost, lines.of[newest].rows, in.Kept); err != nil {
 		return err
 	}
-	in.Voids = in.voids(lost)
-	return nil
+	in.Voids, err = in.voids(ctx, d, spec, db)
+	return err
 }
 
-// voids is [ReanchorInputs.Voids], those of Kept whose generation this reanchor goes past. lost is Kept's, in its order: what the newest
-// generation and each one it stands after were opened over. NOT WHAT ONE WAS THAT THE NEWEST LEFT: who opened it gave that up then.
-func (in ReanchorInputs) voids(lost []ReanchoredRows) (voids []LostRecord) {
+// voids is [ReanchorInputs.Voids], those of Kept whose generation this reanchor goes past, but for what db, these rows, holds itself.
+// NOT WHAT A GENERATION WAS OPENED OVER THAT THE NEWEST LEFT: who opened that one gave it up then.
+//
+// THESE ROWS NAME WHAT THEY WENT THROUGH ([RowsHold]), where another node's say only what they end at. So this one is never among
+// those that may hold it. Kept stays by the log and the register alone, so that two nodes asked don't send to one another.
+func (in ReanchorInputs) voids(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate) (voids []LostRecord, err error) {
 	if in.served() {
-		return nil
+		return nil, nil
 	}
-	if _, _, err := in.Case(); err != nil {
-		return nil // nothing is re-anchored, so nothing goes void
+	if _, _, caseErr := in.Case(); caseErr != nil {
+		return nil, nil //nolint:nilerr // Case's refusal is reported by Case, and nothing goes void
 	}
-	for i, r := range in.Kept {
+	for _, r := range in.Kept {
 		is := func(other LostRecord) bool { return other.Held.is(r.Held) }
-		if !in.goesPast(in.StreamCreatedAt, lost[i].Opened) || slices.ContainsFunc(voids, is) ||
-			in.Followed != nil && slices.ContainsFunc(in.Followed.Held, is) ||
-			slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return h.Node == in.Node && h.Proven }) {
+		if !in.goesPast(in.StreamCreatedAt, r.Opened) || slices.ContainsFunc(voids, is) ||
+			in.Followed != nil && slices.ContainsFunc(in.Followed.Held, is) {
 			continue
+		}
+		if own := slices.IndexFunc(r.Holders, func(h LostHolder) bool { return h.Node == in.Node }); own >= 0 {
+			ends := r.Holders[own].Held
+			held, holdErr := RowsHold(ctx, d, spec, db, GivenUp{Node: in.Node, Generation: r.Held.Generation, Seq: r.Held.Seq,
+				StoredAt: r.Held.StoredAt})
+			if holdErr != nil {
+				return nil, holdErr
+			}
+			if held == HeldThere {
+				continue
+			}
+			before := ends.Generation == r.Held.Generation && ends.Seq < r.Held.Seq && SameRecord(ends.StreamCreatedAt, r.Held.StreamCreatedAt)
+			r.Untold = held == HeldUntold && !before
+			r.Part, r.Holders = !r.Untold && r.Records != 1, slices.Delete(slices.Clone(r.Holders), own, own+1)
 		}
 		voids = append(voids, r)
 	}
-	return voids
-}
-
-// recordsOf is lost as an answer lists it.
-func recordsOf(lost []LostRecord) HeldRecords {
-	var held HeldRecords
-	for _, r := range lost {
-		held = append(held, r.Held)
-	}
-	return held
+	return voids, nil
 }
 
 // ownTail is the record that these rows end at where the log doesn't hold it, judged as any other that a log lost. A LOG THAT WAS
@@ -273,7 +285,7 @@ func lostRecords(ctx context.Context, lost []ReanchoredRows, register []Register
 
 	out := make([]LostRecord, len(lost))
 	for i, r := range lost {
-		out[i].Held = r.Held
+		out[i].Held, out[i].Opened = r.Held, r.Opened
 		for _, row := range register {
 			keeps, err := row.keeps(ctx, r, lines, standsOnLog)
 			if err != nil {

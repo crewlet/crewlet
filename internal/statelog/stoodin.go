@@ -156,24 +156,48 @@ func (in ReanchorInputs) asksRowless() bool { return in.KeyedTo.IsZero() && in.l
 // EVICTED NODES HAD IS VOID WITHOUT A QUESTION, as what they wrote is: evicting them was the decision. The plan lists it.
 func (in ReanchorInputs) voidsAsked() []LostRecord {
 	return slices.DeleteFunc(slices.Clone(in.Voids), func(r LostRecord) bool {
-		return !slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return !h.Evicted && h.Node != in.Node })
+		return !slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return !h.Evicted })
 	})
+}
+
+// voidsLost is [ReanchorInputs.Voids] as the answer lists them.
+func (in ReanchorInputs) voidsLost() (lost LostReadings) {
+	asked := in.voidsAsked()
+	for _, r := range in.Voids {
+		lost = append(lost, LostReading{HeldRecord: r.Held, Opened: r.Opened, Untold: r.Untold,
+			Asked: slices.ContainsFunc(asked, func(other LostRecord) bool { return other.Held.is(r.Held) })})
+	}
+	return lost
 }
 
 // voidsSaid is [ReanchorInputs.voidsAsked] for a sentence, record by record: who may still hold each, since one node seldom has all.
 func (in ReanchorInputs) voidsSaid() string {
-	asked := in.voidsAsked()
-	said := make([]string, len(asked))
-	for i, r := range asked {
+	var lack, untold []string
+	for _, r := range in.voidsAsked() {
 		nodes := make([]string, len(r.Holders))
 		for k, h := range r.Holders {
 			nodes[k] = h.Node
 		}
-		said[i] = r.String() + ", which " + words.And(nodes) + " may still hold"
+		said := r.String() + ", which " + words.And(nodes) + " may still hold"
+		switch {
+		case r.Untold:
+			untold = append(untold, said)
+			continue
+		case r.Part:
+			said += ", though these rows may have some of it"
+		}
+		lack = append(lack, said)
 	}
-	return fmt.Sprintf("this reanchor goes past generations of %s that were opened over more than the log and this node's rows hold: %s. "+
-		"Whoever takes this node's rows no longer has it. To keep it, go on with the rows of a node that holds it, not with these. "+
-		"Otherwise re-run with the discard flag", in.Stream, strings.Join(said, "; "))
+	says := "this reanchor goes past generations of " + in.Stream + " that were opened over more than the log still holds"
+	if len(lack) > 0 {
+		says += ". This node's rows lack " + strings.Join(lack, "; ") + ". Whoever takes this node's rows no longer has it. To keep it, " +
+			"go on with the rows of a node that holds it, not with these"
+	}
+	if len(untold) > 0 {
+		says += ". Nobody can tell any more whether this node's rows hold " + strings.Join(untold, "; ") + ". So keep a copy of this " +
+			"node's database and of theirs before either goes on"
+	}
+	return says + ". Otherwise re-run with the discard flag"
 }
 
 // losing is refusal, which may be nil, and what this node had read before its database was replaced ([ReadBefore]) and what the
