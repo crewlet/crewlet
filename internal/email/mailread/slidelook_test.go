@@ -258,6 +258,7 @@ func TestLettersInTheColorOfWhatIsBehindThemOnASlide(t *testing.T) {
 		"in one that is drawn":               {plain(box("", at(1, 1, 4, 4)+form+inks(navy), run(inks(navy)))), plain(box("", at(1, 1, 4, 4)+`<a:custGeom><a:pathLst/></a:custGeom>`+inks(navy), run(inks(navy)))), same},
 		"beside a dot of their color":        {plain(box("", strings.Replace(at(1, 1, 1, 1), `cy="514350"`, `cy="190000"`, 1)+form+inks(white), run(inks(white)))), plain(box("", strings.Replace(at(1, 1, 1, 1), `cy="514350"`, `cy="190000"`, 1)+form+inks(navy), run(inks(navy)))), same},
 		"beside a box that keeps no room":    {plain(box("", at(1, 1, 2, 2)+form+inks(navy), run(inks(navy)))), plain(strings.Replace(box("", at(1, 1, 2, 2)+form+inks(navy), run(inks(navy))), `<a:bodyPr/>`, `<a:bodyPr tIns="1000000"/>`, 1)), same},
+		"and that says so in millimeters":    {plain(box("", at(1, 1, 2, 2)+form+inks(navy), run(inks(navy)))), plain(strings.Replace(box("", at(1, 1, 2, 2)+form+inks(navy), run(inks(navy))), `<a:bodyPr/>`, `<a:bodyPr bIns="27.5mm"/>`, 1)), same},
 
 		// What else lies behind them:
 		"beside a picture":                  {plain(picture(at(6, 1, 2, 2)) + secret(white)), plain(picture(at(4, 1, 2, 2)) + secret(white)), same},

@@ -568,9 +568,9 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			}
 			*over = cmp.Or(w.shading(e), *over)
 		case "w:sz":
-			own.size = new(e.number("val", 20) / 2)
+			own.size = new(e.length("val", 2, 20) / 2)
 		case "w:szCs":
-			own.complexSize = new(e.number("val", 20) / 2)
+			own.complexSize = new(e.length("val", 2, 20) / 2)
 		case "w14:textFill":
 			own.fill = cmp.Or(w.wordFill(), &pattern)
 		case "w14:textOutline":
@@ -590,16 +590,16 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 		case "w:spacing":
 			// Lines of an exact height cut off what is higher. One below 0 is exact where it isn't said to be,
 			// and the reverse (testTdf125469_singleSpacing in LibreOffice's ooxmlexport21.cxx).
-			if line := e.number("line", 240); (e.attr("lineRule") == "exact") != (line < 0) && math.Abs(line) <= tinyPoints*20 {
+			if line := e.length("line", 20, 240); (e.attr("lineRule") == "exact") != (line < 0) && math.Abs(line) <= tinyPoints*20 {
 				own.way = SignNoRoom
 			}
 		case "w:trHeight": // of a row, which does so too
-			if e.attr("hRule") == "exact" && e.number("val", 240) <= tinyPoints*20 {
+			if e.attr("hRule") == "exact" && e.length("val", 20, 240) <= tinyPoints*20 {
 				own.way = SignNoRoom
 			}
 		case "w:ind", "w:framePr", "w:tblInd", "w:tblpPr":
-			for _, side := range strings.Fields(wordPlaces[e.name]) {
-				if math.Abs(e.number(side, 0)) >= farAway {
+			for _, side := range wordPlaces[e.name] {
+				if math.Abs(e.length(side, 20, 0)) >= farAway {
 					own.way = SignOffPage
 				}
 			}
@@ -685,8 +685,12 @@ func (w *officeText) wordFill() (fill *color) {
 var wordHighlights = colorTable("black 000000 blue 0000ff cyan 00ffff darkBlue 000080 darkCyan 008080 darkGray 808080 darkGreen 008000 " +
 	"darkMagenta 800080 darkRed 800000 darkYellow 808000 green 00ff00 lightGray c0c0c0 magenta ff00ff red ff0000 white ffffff yellow ffff00")
 
-// wordPlaces are the attributes that move a paragraph, a frame or a table.
-var wordPlaces = map[string]string{"w:ind": "left start firstLine hanging", "w:framePr": "x y", "w:tblInd": "w", "w:tblpPr": "tblpX tblpY"}
+// wordPlaces are the attributes that move a paragraph, a frame or a table. Those in characters say
+// hundredths of one, which are wider than a twentieth of a point.
+var wordPlaces = map[string][]string{
+	"w:ind":     strings.Fields("left start firstLine hanging leftChars startChars firstLineChars hangingChars"),
+	"w:framePr": {"x", "y"}, "w:tblInd": {"w"}, "w:tblpPr": {"tblpX", "tblpY"},
+}
 
 // drawnParagraph reads what is said of a paragraph in a drawing into l.
 func (w *officeText) drawnParagraph(e *officeTag, l *officeLook) {

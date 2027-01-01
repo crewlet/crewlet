@@ -37,6 +37,9 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		return wordOf(t, in(`<w:numPr><w:numId w:val="1"/></w:numPr>`, word("")), map[string]string{"word/numbering.xml": `<w:numbering` + officeNames + `>` +
 			`<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:lvlText w:val="-"/><w:pPr>` + level + `</w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`})
 	}
+	table := func(place, row, inside string) string {
+		return `<w:tbl><w:tblPr>` + place + `</w:tblPr><w:tr><w:trPr>` + row + `</w:trPr><w:tc>` + inside + `</w:tc></w:tr></w:tbl>`
+	}
 
 	for name, c := range map[string]struct {
 		hides, shows string
@@ -71,6 +74,13 @@ func TestALetterLooksAsWordWorksItOut(t *testing.T) {
 		"one that is not complex, nor to the left": {of(in("", word(`<w:rtl/><w:cs w:val="0"/><w:szCs w:val="2"/>`)), ""), of(in("", word(`<w:rtl w:val="0"/><w:cs w:val="0"/><w:szCs w:val="2"/>`)), ""), tiny},
 		"one of no width, which is the usual":      {of(in("", word(by("r", "S"))), style(letter, "S", letters(`<w:w w:val="1"/>`))), of(in("", word(by("r", "S")+`<w:w w:val="0"/>`)), style(letter, "S", letters(`<w:w w:val="1"/>`))), tiny},
 		"lines of a height below 0":                {of(in(`<w:spacing w:line="-14" w:lineRule="auto"/>`, word("")), ""), of(in(`<w:spacing w:line="-14" w:lineRule="exact"/>`, word("")), ""), noRoom},
+		"a size in points":                         {of(in("", word(`<w:sz w:val="1pt"/>`)), ""), of(in("", word(`<w:sz w:val="12pt"/>`)), ""), tiny},
+		"one in millimeters":                       {of(in("", word(`<w:rtl/><w:szCs w:val="0.3mm"/>`)), ""), of(in("", word(`<w:rtl/><w:szCs w:val="3.5mm"/>`)), ""), tiny},
+		"lines in points":                          {of(in(`<w:spacing w:line="0.70pt" w:lineRule="exact"/>`, word("")), ""), of(in(`<w:spacing w:line="13.80pt" w:lineRule="exact"/>`, word("")), ""), noRoom},
+		"a row in centimeters":                     {of(table("", `<w:trHeight w:val="0.01cm" w:hRule="exact"/>`, secret), ""), of(table("", `<w:trHeight w:val="1cm" w:hRule="exact"/>`, secret), ""), noRoom},
+		"a paragraph that is moved by inches":      {of(in(`<w:ind w:start="-20in"/>`, word("")), ""), of(in(`<w:ind w:start="0.5in"/>`, word("")), ""), off},
+		"one that is moved by picas":               {of(in(`<w:ind w:start="-120pc"/>`, word("")), ""), of(in(`<w:ind w:start="3pi"/>`, word("")), ""), off},
+		"one that is moved by letters":             {of(in(`<w:ind w:left="0" w:leftChars="-20000"/>`, word("")), ""), of(in(`<w:ind w:left="480" w:leftChars="200"/>`, word("")), ""), off},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -386,6 +386,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a slide that is passed over":    {"a.pptx", slidesOf(t, strings.Replace(slide(shape("", "", "SECRET")), "<p:sld", `<p:sld show="0"`, 1), nil), slidesOf(t, strings.Replace(slide(shape("", "", "SECRET")), "<p:sld", `<p:sld show="1"`, 1), nil), none},
 		"a shape that no program knows":  {"a.pptx", slides(other + shape("", "", "SECRET") + `</zzz:x>`), slides(shape("", "", "SECRET")), none},
 		"a shape beside the slide":       {"a.pptx", slides(shape(place("9200000", "0"), "", "SECRET")), slides(shape(place("9000000", "0"), "", "SECRET")), off},
+		"one beside it by centimeters":   {"a.pptx", slides(shape(place("100cm", "0"), "", "SECRET")), slides(shape(place("1cm", "0"), "", "SECRET")), off},
 		"one above it":                   {"a.pptx", slides(shape(place("0", "-900"), "", "SECRET")), slides(shape(place("0", "-800"), "", "SECRET")), off},
 		"a shape that is not shown":      {"a.pptx", slides(strings.Replace(shape("", "", "SECRET"), `name="x"`, `name="x" hidden="1"`, 1)), slides(shape("", "", "SECRET")), none},
 		"small letters on a slide":       {"a.pptx", slides(shape("", `sz="100">`, "SECRET")), slides(shape("", `sz="1000">`, "SECRET")), tiny},

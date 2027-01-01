@@ -82,7 +82,8 @@ func (w *officeText) thing(e *officeTag, in matrix) *drawnThing {
 			w.x.each(func(e *officeTag) {
 				switch e.name {
 				case "a:bodyPr":
-					free = point{e.number("lIns", side) + e.number("rIns", side), e.number("tIns", edge) + e.number("bIns", edge)}
+					inset := func(at string, usual float64) float64 { return e.length(at, 12_700, usual) }
+					free = point{inset("lIns", side) + inset("rIns", side), inset("tIns", edge) + inset("bIns", edge)}
 					w.x.each(func(e *officeTag) {
 						if e.name == "a:sp3d" && w.isBody(e) {
 							t.unsure, t.lights[otherLight] = true, &pattern
@@ -209,7 +210,7 @@ func (w *officeText) styled(e *officeTag) (fill *color, number int) {
 func (w *officeText) placed() (place rect, group matrix) {
 	at := map[string]point{}
 	w.x.each(func(e *officeTag) {
-		at[e.name] = point{e.number("x", e.number("cx", 0)), e.number("y", e.number("cy", 0))}
+		at[e.name] = point{e.length("x", 12_700, e.number("cx", 0)), e.length("y", 12_700, e.number("cy", 0))}
 	})
 	place, group = everywhere, unmoved
 	off, isPlaced := at["a:off"]

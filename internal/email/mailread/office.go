@@ -539,9 +539,28 @@ func (e *officeTag) share(name string, parts, usual float64) float64 {
 	return numberOr(text, usual*parts) / parts
 }
 
+// pointsIn is how many points a unit has in which an office file says how long something is (section
+// 22.9.2.15 of the format).
+var pointsIn = map[string]float64{"pt": 1, "pc": 12, "pi": 12, "in": 72, "cm": 72 / 2.54, "mm": 7.2 / 2.54}
+
+// length is an attribute that says how long something is, in parts of which a point has so many: as a
+// number of these, or with a unit of its own.
+func (e *officeTag) length(name string, parts, usual float64) float64 {
+	text := e.attr(name)
+	// Most end in a digit, and so have no unit.
+	if at := len(text) - 2; at > 0 && text[at+1] > '9' && pointsIn[text[at:]] > 0 {
+		parts *= pointsIn[text[at:]]
+		return numberOr(text[:at], usual/parts) * parts
+	}
+	return numberOr(text, usual)
+}
+
 // numberOr is a text as a number, or usual where it is none. What Go reads besides, NaN and the
 // infinite, no office file has.
 func numberOr(text string, usual float64) float64 {
+	if text == "" {
+		return usual
+	}
 	if n, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		return n
 	}
