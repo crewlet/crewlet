@@ -420,6 +420,12 @@ func (w *fleetWorld) flagsAreNamed(n *fleetNode, in statelog.ReanchorInputs, ref
 	}
 }
 
+// forcing is what n's operator is told that the force flag goes past, nil where it's asked for nothing or doesn't help.
+func (n *fleetNode) forcing(in statelog.ReanchorInputs) error {
+	forcing, _ := in.Asked()
+	return forcing
+}
+
 // toldBeforehand fails where n's operator isn't told what the verb says to these facts: what they're asked for the force flag over, or
 // that no flag helps. AND WHERE THE FLAG GOES PAST A NODE THAT NOTHING OF IT NAMES, by the plan it leads to.
 func (w *fleetWorld) toldBeforehand(n *fleetNode, in statelog.ReanchorInputs) {

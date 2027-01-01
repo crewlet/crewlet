@@ -1696,6 +1696,9 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	}
 	plan, err := statelog.Reanchor(ctx, deps, in, guard)
 	w.log.answers = 0
+	if said, told := statelog.Tell(n.forcing(in)); told && discard && !force && errors.Is(err, statelog.ErrReanchorRefused) && !strings.Contains(err.Error(), said) {
+		w.fails("%s refuses over %v, and its operator was told %s", n.id, err, said)
+	}
 	for _, rec := range w.log.recs[min(landed, len(w.log.recs)):] {
 		if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {
 			number, _ := strconv.ParseUint(gen, 10, 32)
