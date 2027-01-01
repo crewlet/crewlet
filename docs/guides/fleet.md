@@ -230,18 +230,23 @@ scale. **The logs survive what their copies do, not what the members do**: with
 five members and `stream.replicas: 3`, two stopped members can be two of one log's
 three, and that log takes no write until one is back. To survive any two lost,
 keep five copies (`crewlet fleet set stream.replicas=5 -wait`), which costs five
-times each byte in disk. A log without a leader doesn't keep a node from
-starting: the node serves nothing of it until it has one again. Five other
-streams do keep it from starting: `CREWLET_NOTIFICATIONS`, `CREWLET_CUSTODY`, and
-the coordination buckets `crewlet_statelog_positions`, `crewlet_sandbox_runs` and
-`crewlet_secrets`. While `crewlet_leases` has no leader, a node starts and takes
-no seats. Beside `CREWLET_AGENT` or `crewlet_config` without one a start takes
-minutes, beside `CREWLET_AGENT` more with every agent seat, so let it finish. No
-stream keeps more than five copies (JetStream's ceiling), so a sixth member holds
-no copy anybody asked for and only adds a voter every election and create waits
-on. `crewlet validate` warns about a peer list naming more than four other
-members, and so does every start of such a member, as `config_advisory`.
-**Beyond five, grow by adding leaves, not members.**
+times each byte in disk. No stream keeps more than five copies (JetStream's
+ceiling), so a sixth member holds no copy anybody asked for and only adds a voter
+every election and create waits on. `crewlet validate` warns about a peer list
+naming more than four other members, and so does every start of such a member, as
+`config_advisory`. **Beyond five, grow by adding leaves, not members.**
+
+**A node can start while a stream has no leader, except for a few.** Beside a log
+without one it serves nothing of that log until it has one again. Of the other
+streams, these matter to a start once nobody leads them any more:
+
+| Without a leader | A node that starts |
+|---|---|
+| `CREWLET_NOTIFICATIONS`, `CREWLET_CUSTODY`, `crewlet_config`, `crewlet_duties`, `crewlet_epochs`, `crewlet_statelog_positions` | ends with an error, within about two minutes. Start it again once the stream has a leader |
+| `crewlet_sandbox_runs` | ends with an error after more than five minutes. `/health` answers `503` until then, so a shorter startup probe ends it sooner |
+| `crewlet_secrets` | waits, and goes on by itself. Meanwhile `/health` answers `200` and `/ready` `503`, and each try logs `secret_store_unreadable` with `no company is built until the secret store answers` |
+| `crewlet_leases` | starts, and takes no seats |
+| `CREWLET_AGENT` | starts late, and later with every agent: after about six minutes with three, and more than 17 with twelve. Let it finish |
 
 **A member of a fleet persists.** A member that names a cluster, lists peers or
 opens a leaf listener holds the fleet's streams for every node reaching it
