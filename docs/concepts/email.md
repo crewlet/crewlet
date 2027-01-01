@@ -205,7 +205,7 @@ What the other side writes meanwhile starts a turn of its own, for them, and is 
 
 ## How an agent answers
 
-While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. Only the agent they wrote to can answer, and not one that a colleague asked for help with it. A turn that an email of somebody outside started writes to no other address, so nothing that they write sends an email to anybody else. A colleague's email can have the agent [write to others](#writing-first), as if they had asked in chat.
+While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. Only the agent they wrote to can answer, and not one that a colleague asked for help with it. A turn that an email of somebody outside started writes to no other address, and neither does any [other work that came with their words](#whose-words-came-with-the-work). A colleague's email can have the agent [write to others](#writing-first), as if they had asked in chat.
 
 The agent gives `send_email` the whole answer, and quotes the places it rests on where it read them outside Crewlet's tools. The check takes such a quote for the agent's word, which bears out no number, no link and no promise. What Crewlet knows itself it shows the check: what the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. What the agent read before its turn waited, as for a colleague's answer, it has to read again, since Crewlet has it no more.
 
@@ -268,7 +268,9 @@ An agent that answers an outsider also writes on the company's own work: it sets
 - **It stays with the turn's session** once that is over, until a turn for other work goes on there. A colleague's [meet](meets.md#calling-a-meet) goes on there only for work with the same outsider's words, unless that session is in the meet's own conversation.
 - **In an app of somebody else's**, such as Jira, Crewlet looks up what the agent that wrote there was working on. Another agent that hears of it may write first only where that was clean work. Crewlet knows of clean work only until it is over, and of work with an outsider's words for a week longer. Where it finds neither, or the app names nobody who acted, it can't tell, so the agent may not write first, and hears why. Where the app doesn't say when, all that the agent worked on in the days before counts, three at least and seven at most, since the app may tell of it that late.
 
-What an agent only reads isn't tracked: a page, a repository, a file, its own notes, an older email that it looks up, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
+What an agent only reads isn't tracked: a page, a repository, a file, its own notes, an item or a conversation that its work isn't about, an older email that it looks up, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
+
+**A schedule is an order, like a message of one of your people.** Where either says to write to whomever the open items name, the agent does, also to an address that somebody outside gave. If you don't mean that, say which items count, such as those that one of your people opened.
 
 ### When a first email doesn't leave
 
