@@ -357,13 +357,16 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 	createCtx, cancelCreate := context.WithTimeout(ctx, c.q.provisioning().Budget)
 	defer cancelCreate()
 	var cons jetstream.Consumer
-	var unread error
+	var unread, refused error
 	err := c.q.provisioning().Remake(createCtx, remove,
 		func(ctx context.Context) error {
 			c.q.noteConsumerProposal()
 			var e error
 			cons, e = c.q.js.CreateConsumer(ctx, c.stream, config)
 			if e = watch.heard(ctx, e); e != nil {
+				if _, answered := errors.AsType[*jetstream.APIError](e); answered {
+					refused = e
+				}
 				return e
 			}
 			// Within the create's budget, not the one request's term it was asked in.
@@ -377,6 +380,11 @@ func (c *DomainConsumer) Reset(ctx context.Context, after uint64) error {
 				"detail", "the cluster has not yet seen enough members to place "+
 					"this consumer; retrying until the provisioning deadline")
 		})
+	if refused != nil && errors.Is(err, context.DeadlineExceeded) {
+		// WHAT THE BROKER LAST ANSWERED IS THE REASON, where the time ran out with one more request on its way: somebody
+		// has to change what a refusal names, and a timeout names nothing.
+		err = fmt.Errorf("%w (the request after that wasn't answered in time: %w)", refused, err)
+	}
 	if err != nil {
 		return fmt.Errorf("jetstream: recreate the domain consumer %s on %s at "+
 			"%d: %w", c.name, c.stream, after, err)
