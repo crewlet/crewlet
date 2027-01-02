@@ -13,6 +13,7 @@
 //   {"op":"hold-sends"}                 sends wait, once reported, for…
 //   {"op":"release-sends","fail":F}     …this, failing where F is true
 //   {"op":"tasks","tasks":[...]}        the background work rpc.tasks.list answers from now on
+//   {"op":"extensions","extensions":[...]}  the extensions rpc.extensions.list answers from now on
 //
 // Reports, one JSON object a line on stdout: `joined` (the hooks registered),
 // `holding` (hold-sends applied), `send` (the options the extension passed),
@@ -27,6 +28,7 @@ let hooks = {}
 let held = null
 let kinds = null // null: a Copilot that does not answer what it holds
 let work = []
+let extensions = null // null: a Copilot that does not say which it runs
 let client = null // the client task registered
 
 const session = {
@@ -53,6 +55,12 @@ const session = {
     mcp: {
       async reload() {
         report({ op: "reload" })
+      },
+    },
+    extensions: {
+      async list() {
+        if (extensions === null) throw new Error("the probe holds no answer")
+        return { extensions }
       },
     },
     tasks: {
@@ -108,6 +116,7 @@ function listen() {
         if (command.op === "event") for (const h of handlers) h(command.event)
         if (command.op === "held") kinds = command.kinds
         if (command.op === "tasks") work = command.tasks
+        if (command.op === "extensions") extensions = command.extensions
         if (command.op === "hold-sends") {
           let open
           held = { promise: new Promise((resolve) => (open = resolve)), open: (pass) => open(pass) }

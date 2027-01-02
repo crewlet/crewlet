@@ -252,7 +252,7 @@ func (c *styleReader) pseudo(part *compound, s *selector, depth int) (known, ok 
 		t = c.next()
 	}
 	name := lowered(t.text)
-	among := func(names string) bool { return name != "" && strings.Contains(names, " "+name+" ") }
+	among := func(names string) bool { return isAmong(name, names) }
 	was := s.pseudo
 	switch {
 	case t.kind == tokenName && (among(oldPartNames) || twice && (among(partNames) || strings.HasPrefix(name, "-webkit-"))):
