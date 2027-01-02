@@ -388,7 +388,7 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	// UNTIL A BEAT JUDGES THEM it writes, and reads what it wrote, as the donor does.
 	writesIdentity(t, e, "before-the-first-beat")
 	s.recovering.Lock() // by another recovery, once the loop has read its checkpoint: a beat leaves its rows alone
-	s.judgesReadAgain(ctx, running)
+	s.judgesReadAgain(ctx, running, running.runner.Stance())
 	s.recovering.Unlock()
 	if !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("with no beat since the adoption the node asks %+v, want nothing judged yet", running.runner.LostRead())
@@ -409,11 +409,11 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	s.judgesReadAgain(onRead(ctx, starts), running)
+	s.judgesReadAgain(onRead(ctx, starts), running, running.runner.Stance())
 	if !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("a judgement that the applier's start overtook counts: the node asks %+v", running.runner.LostRead())
 	}
-	s.judgesReadAgain(ctx, running)
+	s.judgesReadAgain(ctx, running, running.runner.Stance())
 	if lost := running.runner.LostRead(); lost == nil || lost.Read.Seq != had.Seq || running.unjudged.Load() {
 		t.Fatalf("the beat after that asks about %+v, want the record at %d", lost, had.Seq)
 	}
@@ -464,7 +464,7 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			}
 			// One that never ticks in its place: it judges when it is asked to, and is held there until the test lets it.
 			ctx, stop := context.WithCancel(t.Context())
-			asked, judged, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			asked, judged, let, ended := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 			go func() {
 				defer close(ended)
 				first := true
@@ -481,13 +481,14 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 					}
 					select {
 					case judged <- struct{}{}:
+					case <-let: // the one that is asked for after a judgement that the loop's start overtook
 					case <-ctx.Done():
 						return
 					}
 					if lacks {
 						ctx = onRead(ctx, starts)
 					}
-					s.judgesReadAgain(ctx, running)
+					s.judgesReadAgain(ctx, running, running.runner.Stance())
 				})
 			}()
 			defer func() { stop(); <-ended }()
@@ -507,6 +508,7 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			waitUntil(t, 20*time.Second, "a beat asked for once the rows are replaced", func() bool {
 				select {
 				case <-judged:
+					close(let)
 					return true
 				default:
 					return false
@@ -522,7 +524,7 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 				t.Errorf("on rows that hold it, it asks %+v and refuses with %v", running.runner.LostRead(), err)
 			} else {
 				for _, on := range s.running() { // the beat of this test judges that one log alone
-					s.judgesReadAgain(ctx, on)
+					s.judgesReadAgain(ctx, on, on.runner.Stance())
 				}
 				snap := donatesTo(t, s, t.TempDir())
 				waitUntil(t, 20*time.Second, "a snapshot of the rows once they are judged", func() bool {
@@ -575,7 +577,7 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 		go func() { done <- e.rejoin(onRead(s.run, held), s) }()
 		<-joins
 	})
-	s.judgesReadAgain(onRead(ctx, swaps), running)
+	s.judgesReadAgain(onRead(ctx, swaps), running, running.runner.Stance())
 	began := running.unjudged.Load()
 	running.runner.GivesUpRead() // as where the rows before held it after all
 	close(goesOn)
@@ -586,7 +588,7 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 		t.Errorf("the rows of a swap that began within a judgement count as judged by it (before they are in: %v)", !began)
 	}
 	waitUntil(t, 20*time.Second, "the next beat to ask over the new rows", func() bool {
-		s.judgesReadAgain(ctx, running)
+		s.judgesReadAgain(ctx, running, running.runner.Stance())
 		lost := running.runner.LostRead()
 		return lost != nil && lost.Read.Seq == had.Seq && !running.unjudged.Load()
 	})
@@ -624,7 +626,7 @@ func TestASwapGoesBeforeABeatsNextJudgement(t *testing.T) {
 	held := sync.OnceFunc(func() { close(judging); <-goesOn })
 	go func() {
 		defer close(judged)
-		s.judgesReadAgain(onRead(ctx, held), running)
+		s.judgesReadAgain(onRead(ctx, held), running, running.runner.Stance())
 	}()
 	<-judging
 	go func() { done <- e.rejoin(s.run, s) }()
@@ -635,7 +637,7 @@ func TestASwapGoesBeforeABeatsNextJudgement(t *testing.T) {
 		}
 		return true
 	})
-	s.judgesReadAgain(ctx, other)
+	s.judgesReadAgain(ctx, other, other.runner.Stance())
 	left := other.unjudged.Load()
 	close(goesOn)
 	<-judged

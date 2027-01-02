@@ -129,7 +129,7 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	// restored between the loop's moments. One direct read a beat.
 	verified := s.verifyCheckpoint(ctx, name, running.runner) == nil
 	// AFTER THAT, so that no beat takes this question back before the other stands.
-	s.judgesReadAgain(ctx, running)
+	s.judgesReadAgain(ctx, running, look.stance)
 	if verified && !running.unjudged.Load() {
 		running.verified()
 	}
