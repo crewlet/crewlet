@@ -36,7 +36,9 @@ describe("a server that joins", () => {
     expect(machineWords({ ...MACHINE, system: "darwin", cores: 0, memory: 0, version: "" })).toBe(
       "macOS arm64",
     );
-    expect(machineWords({ ...MACHINE, system: "plan9", cores: 1 })).toMatch(/^plan9 arm64, 1 core,/);
+    expect(machineWords({ ...MACHINE, system: "plan9", cores: 1 })).toMatch(
+      /^plan9 arm64, 1 core,/,
+    );
   });
 
   // WHILE IT WAITS IT HAS NO NAME BUT ITS OWN: the one proposed is only that until somebody lets it in.
@@ -59,7 +61,7 @@ describe("a server that joins", () => {
     expect(new Set(said).size).toBe(JOIN_STEPS.length);
     expect(said).not.toContain("");
     expect(joinSentence(JOIN, now)).toBe(
-      "It asked to join 5m ago, from 203.0.113.7. Its own screen shows K7QF-2M9D.",
+      "It asked to join 5 minutes ago, from 203.0.113.7. Its own screen shows K7QF-2M9D.",
     );
     expect(joinSentence({ ...JOIN, step: "drifting" }, now)).toBe("");
   });

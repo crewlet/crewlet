@@ -148,8 +148,8 @@ function AddServerDialog({ onTold, onClose }: { onTold: () => void; onClose: () 
       ) : (
         <Text as="p" variant="body">
           You get a line to run there, as an ordinary user, once{" "}
-          <Docs href={GUIDE}>Crewlet is installed on it</Docs>. The server then asks to join, and you
-          let it in on this page.
+          <Docs href={GUIDE}>Crewlet is installed on it</Docs>. The server then asks to join, and
+          you let it in on this page.
         </Text>
       )}
     </Modal>
@@ -175,7 +175,9 @@ function LetInDialog({ join, onTold, onClose }: About) {
   const letIn = () =>
     write<NodeJoin>(
       () =>
-        rest.request("POST", `/fleet/joins/${pathSegment(join.id)}/approve`, { body: { node: id } }),
+        rest.request("POST", `/fleet/joins/${pathSegment(join.id)}/approve`, {
+          body: { node: id },
+        }),
       (is) => {
         toast.show({
           variant: "success",
@@ -234,7 +236,8 @@ function ending(join: NodeJoin): { verb: string; title: string; message: string;
     return {
       verb: "Forget",
       title: `Forget ${name}?`,
-      message: "It isn’t waited for any more. It keeps its settings, and can still start with them.",
+      message:
+        "It isn’t waited for any more. It keeps its settings, and can still start with them.",
       done: `${name} is forgotten`,
     };
   }
@@ -262,7 +265,9 @@ function EndDialog({ join, onTold, onClose }: About) {
         toast.show({
           variant: late ? "warning" : "success",
           title: late ? `${joinName(was)} had its settings already` : ending(was).done,
-          message: late ? "It can still start with them: change the company’s keys if it must not." : "",
+          ...(late && {
+            message: "It can still start with them: change the company’s keys if it must not.",
+          }),
         });
         onTold();
         onClose();
@@ -297,7 +302,7 @@ function Joining({ join, now, onTold }: { join: NodeJoin; now: number; onTold: (
   const about = { join, onTold, onClose: () => setAsking(null) };
   const who = authorLabel(join.by, join.operator_id, calledAuthor(join.by));
   return (
-    <List.Item>
+    <List.Item className="node-join">
       <span className="row gap-2 wrap">
         <span className="col" style={{ gap: 4, flex: "1 1 280px", minInlineSize: 0 }}>
           <span>{joinName(join)}</span>

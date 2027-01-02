@@ -9038,6 +9038,11 @@ a.decision-key:hover,
   --crewlet-selection-bar-top: auto;
   bottom: var(--spacing-4);
 }
+/* A SERVER THAT JOINS: its words take the row, so what is pressed stands at the
+   end of each on a wide screen, and under the words on a phone. */
+.node-join .crewlet-list__content {
+  flex: 1 1 auto;
+}
 .ceiling-status:empty {
   display: none;
 }

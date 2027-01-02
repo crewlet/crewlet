@@ -80,6 +80,9 @@ flowchart LR
 
 Three steps: say what the node is, say where the role belongs, start it.
 
+**For a stateless satellite, [one line from the dashboard](adding-a-server.md) does the first**, and writes
+this file for you. Set its `labels` [afterwards](node-settings.md), and go on with step 2.
+
 ### 1. Give the satellite a Tier A config
 
 Only the Tier A file lives on the satellite. The company (roles, prompts,

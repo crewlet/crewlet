@@ -182,14 +182,19 @@ func TestAServerSignsInToTheCompanysOwnBroker(t *testing.T) {
 	}
 
 	of.Stream.TLS.CA = put("roots.pem", strings.Repeat("r", nodejoin.MaxBesideBytes))
-	if _, err := settingsFor("box-1", of, wants); !errors.Is(err, ErrJoinNoSettings) || !strings.Contains(err.Error(), "stream.tls.ca") {
+	if _, err := settingsFor("box-1", of, wants); !makesNone(err, "stream.tls.ca") {
 		t.Errorf("with more than a machine can be given: %v", err)
 	}
 	of.Stream.TLS.CA = filepath.Join(dir, "gone.pem")
-	if _, err := settingsFor("box-1", of, wants); !errors.Is(err, ErrJoinNoSettings) || !errors.Is(err, fs.ErrNotExist) ||
-		!strings.Contains(err.Error(), "stream.tls.ca") {
+	if _, err := settingsFor("box-1", of, wants); !makesNone(err, "stream.tls.ca") || !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("with a file that isn't there: %v", err)
 	}
+}
+
+// makesNone reports whether err is that no settings can be made, for a reason that names what.
+func makesNone(err error, what string) bool {
+	none, is := errors.AsType[*NoJoinSettings](err)
+	return is && strings.Contains(none.Why.Error(), what)
 }
 
 // A SERVER READS THE COMPANY'S FILES WHERE THE OTHERS DO: a node whose own names another store refuses to start, and only the bucket's are
@@ -232,8 +237,7 @@ func TestNoFileIsMadeThatAServerCannotStartWith(t *testing.T) {
 	} {
 		b, want := *of, wants
 		c.change(&b, &want)
-		if settings, err := settingsFor("box-1", &b, want); !errors.Is(err, ErrJoinNoSettings) || !strings.Contains(err.Error(), c.says) ||
-			settings.File != "" {
+		if settings, err := settingsFor("box-1", &b, want); !makesNone(err, c.says) || settings.File != "" {
 			t.Errorf("with %s: %.60q, %v, want it refused and %q named", what, settings.File, err, c.says)
 		}
 	}

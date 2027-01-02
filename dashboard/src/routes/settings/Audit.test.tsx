@@ -846,7 +846,7 @@ test("a server that joins is a row about the node that it becomes", async () => 
           type: "node_join_acted",
           actor: "ada",
           failed: false,
-          summary: "ada let build-box join as node-d",
+          summary: "ada let a server join as node-d",
           tags: { node: "node-a", action: "approve", ordered_node: "node-d" },
         }),
         runtimeEvent({
