@@ -311,6 +311,11 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 		return all
 	}
 	steps := level(0, "decimal", "%1.", "") + level(1, "decimal", "%1.%2", "") + level(2, "lowerLetter", "(%3)", "")
+	// A list can go by a style, and the style have a list, or a list say that it is the style's.
+	const byStyle = `<w:abstractNum w:abstractNumId="7"><w:numStyleLink w:val="S"/></w:abstractNum>`
+	ofStyle := func(number, style, levels string) string {
+		return `<w:abstractNum w:abstractNumId="` + number + `"><w:styleLink w:val="` + style + `"/>` + levels + `</w:abstractNum>`
+	}
 	for name, c := range map[string]struct{ lists, body, want string }{
 		"numbers on three levels":        {one(steps) + own, items(0, 1, 1, 2, 2, 1, 2, 0, 1), "1. x\n1.1 x\n1.2 x\n(a) x\n(b) x\n1.3 x\n(a) x\n2. x\n2.1 x"},
 		"a level whose first is missing": {one(steps) + own, items(1, 0, 1), "1.1 x\n1. x\n1.1 x"},
@@ -336,6 +341,10 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 		"a box on an item": {one(steps) + own, strings.Replace(items(0, 0), `</w:r></w:p>`,
 			`</w:r><w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>y</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>`, 1), "1. x\ny\n\n2. x"},
 		"a list that is not there": {one(steps) + own, item(9, 0, "x") + item(0, 0, "x"), "- x\nx"},
+		"one that goes by a style": {byStyle + ofStyle("8", "S", steps) + ofStyle("9", "S", level(0, "decimal", "No. %1", "")) + own + `<w:num w:numId="2"><w:abstractNumId w:val="8"/></w:num>`,
+			item(1, 0, "x") + item(2, 0, "x") + item(1, 1, "x"), "1. x\n2. x\n2.1 x"},
+		"one whose style hides its labels": {byStyle + ofStyle("8", "S", level(0, "decimal", "%1.", "<w:rPr><w:vanish/></w:rPr>")) + own, items(0), "\u27e6hidden, not shown: 1.\u27e7\nx"},
+		"one whose style has none":         {byStyle + ofStyle("8", "T", steps) + own, items(0), "x"},
 		"an item whose end is white, and one behind it": {one(steps) + own, strings.Replace(items(0, 0), `</w:pPr>`, `<w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:pPr>`, 1),
 			"\u27e6hidden, in the color behind it: 1.\u27e7\nx\n2. x"},
 	} {
@@ -355,6 +364,16 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 	body := text("") + text(`<w:pPr><w:pStyle w:val="B"/></w:pPr>`) + text(`<w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr>`) + `<w:p/>` + text("")
 	if got, _ := textOfFile(t, "a.docx", wordOf(t, body, more)); got != "1. x\n1.1 x\nx\n2.\n3. x" {
 		t.Errorf("items by their style read as\n%s", got)
+	}
+	// What the style of a list names comes first, unless that is no other list.
+	named := `<w:num w:numId="2"><w:abstractNumId w:val="9"/></w:num>`
+	lists := byStyle + ofStyle("8", "S", steps) + ofStyle("9", "T", level(0, "decimal", "No. %1", ""))
+	for number, want := range map[string]string{"2": "No. 1 x", "1": "1. x", "3": "1. x"} {
+		of := styles(`<w:style w:type="numbering" w:styleId="S"><w:pPr><w:numPr><w:numId w:val="` + number + `"/></w:numPr></w:pPr></w:style>`)
+		of["word/numbering.xml"] = `<w:numbering` + officeNames + `>` + lists + named + own + `</w:numbering>`
+		if got, _ := textOfFile(t, "a.docx", wordOf(t, items(0), of)); got != want {
+			t.Errorf("an item of a list by a style with the list %s reads as\n%s", number, got)
+		}
 	}
 }
 

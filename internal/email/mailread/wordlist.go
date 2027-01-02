@@ -17,6 +17,7 @@ type wordKind struct {
 	levels [wordLevels]*wordLevel
 	counts [wordLevels]int  // the number of the last item on each
 	begun  [wordLevels]bool // whether there was one since the last item on a level before it
+	style  string           // the style whose kind it is instead, or nothing
 }
 
 // wordList is a list, and what it has instead of its kind.
@@ -41,7 +42,7 @@ type wordLevel struct {
 
 // readLists reads how the items of the lists are labeled.
 func (w *officeText) readLists(part string) {
-	kinds := map[string]*wordKind{}
+	kinds, ofStyles := map[string]*wordKind{}, map[string]*wordKind{}
 	w.o.read(part, func(x *officeXML) {
 		w.x = x
 		x.each(func(*officeTag) {
@@ -52,18 +53,23 @@ func (w *officeText) readLists(part string) {
 					kind := &wordKind{}
 					kinds[e.attr("abstractNumId")] = kind
 					x.each(func(e *officeTag) {
-						if e.name == "w:lvl" {
+						switch e.name {
+						case "w:lvl":
 							at := levelOf(e, "ilvl")
 							kind.levels[at] = w.levelAt(at)
+						case "w:numStyleLink":
+							kind.style = e.attr("val")
+						case "w:styleLink": // of two for one style the first is its kind
+							style := e.attr("val")
+							ofStyles[style] = cmp.Or(ofStyles[style], kind)
 						}
 					})
 				case "w:num":
-					list := &wordList{kind: &wordKind{}}
-					w.lists[e.attr("numId")] = list
+					id, list := e.attr("numId"), &wordList{kind: &wordKind{}}
 					x.each(func(e *officeTag) {
 						at := levelOf(e, "ilvl")
 						if e.name == "w:abstractNumId" {
-							list.kind = cmp.Or(kinds[e.attr("val")], list.kind)
+							list.kind = w.kindOf(cmp.Or(kinds[e.attr("val")], list.kind), ofStyles)
 							return
 						}
 						x.each(func(e *officeTag) {
@@ -75,10 +81,25 @@ func (w *officeText) readLists(part string) {
 							}
 						})
 					})
+					w.lists[id] = list
 				}
 			})
 		})
 	})
+}
+
+// kindOf is the kind of a list that says it is k. One can go by a style instead: it is the kind of the list
+// that the style names, or else the one that says it is the style's (sections 17.9.21 and 17.9.27 of the
+// format, and GetAbstractList in LibreOffice's NumberingManager.cxx).
+func (w *officeText) kindOf(k *wordKind, ofStyles map[string]*wordKind) *wordKind {
+	if k.style == "" || !w.r.seek(k.style) {
+		return k
+	}
+	named := w.style("numbering", k.style).list
+	if w.r.seek(named) && w.lists[named] != nil {
+		return w.lists[named].kind
+	}
+	return cmp.Or(ofStyles[k.style], k)
 }
 
 // levelOf is the level that an attribute names, counted from 0.
