@@ -9,11 +9,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -79,12 +81,12 @@ func (s *mutedMeets) only(ids ...uuid.UUID) {
 	}
 }
 
-// mutedRig is swe's run-1 joined in two meets ops called, its inbox dispatched, whose
+// mutedRig is swe's run-1 joined in three meets ops called, its inbox dispatched, whose
 // records go quiet and whose coordinator's alarms the case fires.
 type mutedRig struct {
 	*routerRig
 	meets *mutedMeets
-	in    [2]meet.Meet
+	in    [3]meet.Meet
 	looks *looks
 	// asides counts the meets' messages the dispatch had wait.
 	asides atomic.Int64
@@ -124,7 +126,9 @@ func newMutedRig(t *testing.T, on parkQueue) *mutedRig {
 	t.Helper()
 	ctx := t.Context()
 	q := &mutedRig{looks: &looks{}, routerRig: newRouterRigOn(t, on, "lead", "chat:C1")}
-	besideRigOf(t, q.routerRig, 2, func(_ *routerRig, o *sandbox.CoordinatorOptions) { o.After = q.looks.after })
+	besideRigOf(t, q.routerRig, 2, func(r *routerRig, o *sandbox.CoordinatorOptions) {
+		o.After, o.MailBack = q.looks.after, r.e.nudgeRouter
+	})
 	chart := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE"}, {Name: "Ops"}}}
 	q.e.epoch.current.Store(&Company{Org: chart})
 	q.e.notify.registry = notify.NewRegistry(chart)
@@ -394,6 +398,7 @@ func TestALaterMessageOfAWaitingMeetStaysBehindIt(t *testing.T) {
 func TestTheRouterKeepsALaterMessageOfAWaitingMeetBehindIt(t *testing.T) {
 	t.Parallel()
 	q := newMutedRig(t, unreadQueues["memory"](t))
+	q.nodeHoldsSwe(t)
 	m := q.in[0]
 	reads := &answersLate{parkQueue: q.q}
 	q.e.backends.Queue = reads
@@ -448,7 +453,7 @@ func TestAMeetIsHeardInOrderWithItsSeatsRouterAtWork(t *testing.T) {
 					q.startRun(t, "run-2", "chat:C7")
 					q.recount(t, "run-2")
 				}
-				end := q.route(t)
+				end := q.routed(t)
 				defer end()
 				q.meets.only()
 				second := q.says(t, m, 2, "start it again")
@@ -471,12 +476,14 @@ type seenReads struct {
 	parkQueue
 	mu   sync.Mutex
 	held map[uuid.UUID]bool
+	made int
 }
 
 func (q *seenReads) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
 	mail, err := q.parkQueue.Backlog(ctx, topic, group, limit)
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.made++
 	if q.held == nil {
 		q.held = map[uuid.UUID]bool{}
 	}
@@ -492,12 +499,77 @@ func (q *seenReads) saw(ev *events.Event) bool {
 	return q.held[ev.ID]
 }
 
+// A MEET'S WAIT NEVER GOES ROUND WITH THE SEAT'S ROUTER, which a hand-back wakes: over a minute the
+// router reads at its own pace while the store says nothing, and where it answers and only the
+// write is refused, each look's hand-back wakes it once a meet, and the looks still grow apart.
+//
+// Mutations, each red: wake the router at each look, whatever it was answered; or begin the looks'
+// growth anew at each.
+func TestASilentMeetAndItsSeatsRouterDoNotWakeEachOther(t *testing.T) {
+	t.Parallel()
+	for _, silent := range []string{partMeet, partRecord} {
+		for _, meets := range []int{1, 3} {
+			t.Run(silent+" silent for "+strconv.Itoa(meets), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					q := newMutedRig(t, unreadQueues["memory"](t))
+					q.nodeHoldsSwe(t)
+					q.looks.clock = func(wait time.Duration, run func()) func() bool {
+						return time.AfterFunc(wait, run).Stop
+					}
+					part, reads := q.silence(), &seenReads{parkQueue: q.q}
+					q.e.backends.Queue = reads
+					subscribeBeside(t, q.routerRig, q.routes)
+					defer q.routed(t)()
+					part.Store(silent)
+					var said []*events.Event
+					for _, m := range q.in[:meets] {
+						said = append(said, q.says(t, m, 1, "look at the canary"))
+					}
+					synctest.Wait()
+					if got := q.asides.Load(); got != int64(meets) {
+						t.Fatalf("premise: %d messages wait, want %d", got, meets)
+					}
+					before, looked := reads.count(), q.looks.count()
+					time.Sleep(time.Minute)
+					synctest.Wait()
+					read, looks := reads.count()-before, q.looks.count()-looked
+					// ONE A BACKSTOP, and where the looks hand back one a meet too, each of which
+					// may be tried again as a failed read is.
+					most := int(time.Minute/routeMeetBackstop) + 1
+					if silent == partRecord {
+						most = looks*meets + int(time.Minute/(routeRetryBase-routeRetryBase/5))
+					}
+					if looks < 4 || looks > 8 || read > most {
+						t.Errorf("over a minute the router read %d times and %d looks were armed, want at most %d "+
+							"reads and four to eight looks", read, looks, most)
+					}
+					part.Store("")
+					time.Sleep(time.Minute)
+					synctest.Wait()
+					for _, ev := range said {
+						if !q.hears(t, ev) {
+							t.Errorf("the run has not heard %s a minute after the store was back", ev.ID)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// count is how often the inbox was read.
+func (q *seenReads) count() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.made
+}
+
 // HOWEVER THE OLDER MESSAGE'S WAIT ENDS, THE LATER ONE GOES ON, on a held inbox too, which the
 // router alone reads: the older is handed back, at once or after the queue refused it; is
 // nowhere any more, retired meanwhile; its meet closes or is purged; or the seat is let go.
 //
-// Mutations, each red: keep a meet waiting once its mail was handed back, or past the seat's
-// release; or hold the later message for an older one that is settled.
+// Mutation: keep a meet waiting once its mail was handed back, and no later message goes on.
 func TestALaterMessageGoesOnHoweverTheWaitBeforeItEnds(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -521,6 +593,7 @@ func TestALaterMessageGoesOnHoweverTheWaitBeforeItEnds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			q := newMutedRig(t, unreadQueues["memory"](t))
+			q.nodeHoldsSwe(t)
 			m := q.in[0]
 			inbox := &answersLate{parkQueue: q.q}
 			q.e.backends.Queue = inbox
@@ -551,6 +624,67 @@ func TestALaterMessageGoesOnHoweverTheWaitBeforeItEnds(t *testing.T) {
 				t.Errorf("the run was handed %v, want %s and then %s", ids, first.ID, second.ID)
 			}
 		})
+	}
+}
+
+// A RUN THAT ENDS WHILE ITS MEET IS SILENT TAKES NOTHING OF ITS ORDER ALONG: its record stands until
+// its session is saved and it reads nothing more, so what waited for the meet is decided without it
+// once the store answers, the older message first. With a slot free each starts a turn; with none the
+// seat leaves the meet, and no message is left over.
+//
+// Mutations, each red: have the router decide the later message by itself; or give a message to a
+// run whose end is decided.
+func TestAMeetsMessagesKeepTheirOrderPastTheEndOfTheirRun(t *testing.T) {
+	t.Parallel()
+	for backend, open := range unreadQueues {
+		for _, full := range []bool{false, true} {
+			t.Run(backend+"/at the cap "+strconv.FormatBool(full), func(t *testing.T) {
+				t.Parallel()
+				q := newMutedRig(t, open(t))
+				q.nodeHoldsSwe(t)
+				m := q.in[0]
+				worked := &orderWorked{Completions: q.e.runSteers.completions}
+				q.e.runSteers.completions = worked
+				q.meets.only(m.ID)
+				ran := subscribeBeside(t, q.routerRig, q.routes)
+				first := q.says(t, m, 1, "stop the canary")
+				waitFor(t, "the first message to wait", func() bool { return q.asides.Load() == 1 })
+				if _, ok, err := q.store.DecideEnding(t.Context(), "run-1", sandbox.Decision{
+					License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}}); err != nil || !ok {
+					t.Fatalf("DecideEnding = %v, %v", ok, err)
+				}
+				if full {
+					q.startRun(t, "run-2", "chat:C7")
+					q.recount(t, "run-2")
+				}
+				q.meets.only()
+				second := q.says(t, m, 2, "start it again")
+				q.e.routeSeat(t.Context(), "swe", q.subject, q.group, q.e.seatRoute("swe"))
+				if q.e.meetSettled(t.Context(), "swe", second) || len(ran()) != 0 {
+					t.Fatalf("turns ran on %v or the second message was settled, the first still waiting", ran())
+				}
+				end := q.routed(t)
+				defer end()
+				q.looks.fire(t)
+				want := []string{first.ID.String(), second.ID.String()}
+				if !full {
+					waitFor(t, "a turn on each message", func() bool { return len(slices.Concat(ran()...)) >= len(want) })
+					if got := slices.Concat(ran()...); !slices.Equal(got, want) {
+						t.Errorf("turns ran on %v, want %v", got, want)
+					}
+				} else {
+					waitFor(t, "both messages to be settled", func() bool {
+						return q.e.meetSettled(t.Context(), "swe", first) && q.e.meetSettled(t.Context(), "swe", second)
+					})
+					if i, j := worked.at(first), worked.at(second); i > j {
+						t.Error("the second message was settled before the first")
+					}
+				}
+				if q.hears(t, first) || q.hears(t, second) {
+					t.Error("a run whose end is decided was given a message it never reads")
+				}
+			})
+		}
 	}
 }
 
@@ -597,6 +731,42 @@ func TestARouterLeavesNoMeetForASeatWithASlotFree(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// orderWorked is a completion ledger that notes the order its keys were recorded in.
+type orderWorked struct {
+	ledgerstore.Completions
+	mu   sync.Mutex
+	keys []string
+}
+
+func (l *orderWorked) Record(ctx context.Context, handle, key, turnID string, at time.Time) error {
+	l.mu.Lock()
+	l.keys = append(l.keys, key)
+	l.mu.Unlock()
+	return l.Completions.Record(ctx, handle, key, turnID, at)
+}
+
+// at is the place ev was recorded at, -1 for never.
+func (l *orderWorked) at(ev *events.Event) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.IndexFunc(l.keys, func(key string) bool { return slices.Contains(deliveryKeys(ev), key) })
+}
+
+// routed is [routerRig.route] with the router the engine's own, which it wakes.
+func (q *mutedRig) routed(t *testing.T) (end func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	router := &seatRouter{cancel: cancel, done: make(chan struct{}), nudge: make(chan struct{}, 1)}
+	q.e.wakeRouters.mu.Lock()
+	q.e.wakeRouters.running = map[string]*seatRouter{"swe": router}
+	q.e.wakeRouters.mu.Unlock()
+	go q.e.runRouter(ctx, "swe", router, nil)
+	return func() {
+		cancel()
+		<-router.done
 	}
 }
 
@@ -649,6 +819,7 @@ func (q *answersLate) Backlog(ctx context.Context, topic, group string, limit in
 func TestARecordThatAnswersMidReadKeepsItsMeetsOrder(t *testing.T) {
 	t.Parallel()
 	q := newMutedRig(t, unreadQueues["memory"](t))
+	q.nodeHoldsSwe(t)
 	listed := []sandbox.PendingRun{mustRow(t, q.store, "run-1")}
 	said := func(m meet.Meet, seq int) *events.Event {
 		return events.New(meetFor("swe", m.Message(seq, "ops", "ops-turn", nil, "go on", true, "")), events.TraceContext{})

@@ -585,6 +585,10 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "whether a meet's messages wait for what decides them to be read",
 		call: func(t *testing.T, rig *coordRig) { rig.coordinator.AwaitsMeet("swe", uuid.New()) },
 	}},
+	"WaitingMeets": {{
+		name: "which meets' messages a reader of the inbox can't see",
+		call: func(t *testing.T, rig *coordRig) { rig.coordinator.WaitingMeets("swe") },
+	}},
 	"MeetRead": {{
 		// IT ENDS NOTHING: a wait in memory is forgotten.
 		name: "a meet's message decided",

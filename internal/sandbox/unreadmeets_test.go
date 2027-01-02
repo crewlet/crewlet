@@ -202,9 +202,11 @@ func TestAMeetsMessageTheQueueKeptIsHandedBackNext(t *testing.T) {
 }
 
 // A MEET'S MESSAGE ON ITS WAY BACK IS STILL NOT ON THE INBOX, which a reader of that is told,
-// while a delivery that arrives meanwhile no longer joins the wait. Back there, nothing waits.
+// while a delivery that arrives meanwhile no longer joins the wait. Back there, nothing waits, and
+// the router of a held inbox is woken, which would else read it ten seconds later.
 //
-// Mutation: count the message as back once its record answered, or for good as on its way.
+// Mutations, each red: count the message as back once its record answered, or for good as on its
+// way; wake nobody, or before it is back.
 func TestAMessageOnItsWayBackStillWaitsForAReader(t *testing.T) {
 	t.Parallel()
 	rig, holds, meets := meetSeat(t, 2)
@@ -222,8 +224,17 @@ func TestAMessageOnItsWayBackStillWaitsForAReader(t *testing.T) {
 			t.Error("on its way back the message is not known to be missing, or later ones still join its wait")
 		}
 	}}
+	told := 0
+	c.mailBack = func(handle string) {
+		if told++; handle != "swe" || slices.Contains(c.WaitingMeets("swe"), keys[0]) {
+			t.Errorf("%s's router is woken with the message still out of its sight", handle)
+		}
+	}
 	meets[0].silent = false
 	rig.fireRetries()
+	if told != 1 {
+		t.Errorf("the seat's router was woken %d times for the message that is back, want once", told)
+	}
 	if got := c.WaitingMeets("swe"); !asked || !slices.Equal(got, keys[1:]) {
 		t.Errorf("once the first is back the meets that wait are %v, want %v", got, keys[1:])
 	}

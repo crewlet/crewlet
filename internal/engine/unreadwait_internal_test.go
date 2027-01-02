@@ -32,6 +32,9 @@ import (
 type looks struct {
 	mu    sync.Mutex
 	armed []*look
+	// clock arms each alarm instead, where set; made counts them either way.
+	clock func(time.Duration, func()) func() bool
+	made  int
 }
 
 type look struct {
@@ -42,9 +45,19 @@ type look struct {
 func (l *looks) after(wait time.Duration, run func()) func() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.made++; l.clock != nil {
+		return l.clock(wait, run)
+	}
 	a := &look{wait, run}
 	l.armed = append(l.armed, a)
 	return func() bool { return l.take(a) }
+}
+
+// count is how many alarms were armed so far.
+func (l *looks) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.made
 }
 
 func (l *looks) take(a *look) bool {

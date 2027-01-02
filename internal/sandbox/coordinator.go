@@ -631,6 +631,11 @@ type CoordinatorOptions struct {
 	// value. Nil tells nobody.
 	Busy func(handle string)
 
+	// MailBack is told that mail of the seat which waited for the store (unread.go) is on its
+	// inbox again: a router of a held inbox, which a hand-back wakes no other way, reads it now.
+	// Called outside the coordinator's lock. Nil tells nobody.
+	MailBack func(handle string)
+
 	// Hold holds a seat's inbox while one of its runs holds the seat or an
 	// answer it owes awaits its resume ([SeatHold]). Nil holds nothing (a test's
 	// coordinator).
@@ -963,6 +968,8 @@ type Coordinator struct {
 	readings ReadingTaker
 	// busy is [CoordinatorOptions.Busy].
 	busy func(handle string)
+	// mailBack is [CoordinatorOptions.MailBack].
+	mailBack func(handle string)
 	// node, boxes and nudge are [CoordinatorOptions.Node], Boxes and Nudge.
 	node  string
 	boxes BoxReader
@@ -1385,6 +1392,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		seatStart:          opts.SeatStart,
 		readings:           opts.Readings,
 		busy:               opts.Busy,
+		mailBack:           opts.MailBack,
 		node:               opts.Node,
 		incarnation:        cmp.Or(opts.Incarnation, opts.Node+":"+uuid.NewString()),
 		boxes:              opts.Boxes,

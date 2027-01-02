@@ -362,14 +362,18 @@ func (c *Coordinator) asked(at unreadWait, u *unread, q *question) bool {
 	if over || silent != nil {
 		return false
 	}
-	// ONLY ONCE IT WAITS AGAIN where the queue refuses it: a reader between the two would miss it.
-	defer c.returned(at, q.key)
 	if _, err := c.HandBack(c.life, at.handle, q.key); err != nil {
 		log.WarnContext(c.life, "sandbox_unread_wait_kept", "agent", at.handle, "key", q.key, "error", err.Error(),
 			"detail", "the mail stays aside and is handed back at the next try")
 		// A WAIT OF ITS OWN where a delivery decided meanwhile ended this one ([Coordinator.decided]).
 		c.await(c.life, at, q.key, q.ask, err)
+		// ONLY NOW THAT IT WAITS AGAIN: a reader between the two would miss it.
+		c.returned(at, q.key)
 		return false
+	}
+	c.returned(at, q.key)
+	if c.mailBack != nil {
+		c.mailBack(at.handle)
 	}
 	return true
 }
