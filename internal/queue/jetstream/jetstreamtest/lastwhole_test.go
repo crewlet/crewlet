@@ -174,70 +174,79 @@ func TestWhatAStreamWasEmptiedOfIsKeptOnNoMember(t *testing.T) {
 }
 
 // WHAT WAS KEPT IS READ AS THE GUIDE SAYS, with a server of its own, and that finds every letter the whole copy held as its member
-// went away. The short ones' readers are handed those that they have, and as the member is back its server removes them all: it
-// notes that at the end of the last block, which was kept under a second name, and a server that reads the note removes them too.
+// went away: stopped here, and crashed and cut off below. The short ones' readers are handed those that they have, and as the member
+// is back its server removes them all: it notes that at the end of the last block, which was kept under a second name, and a server
+// that reads the note removes them too.
 //
-// NOT PARALLEL, as the case above.
+// NOT PARALLEL, as the case above. A TEST FOR EACH WAY IT GOES, not a case each in one: CI deals tests over its runners, and no run
+// ends before its longest (`go doc ./internal/solo/partition`).
 //
 // Mutation: leave the last block a link to what the server goes on writing; or copy it as long as it got.
-func TestLettersAreReadFromWhatWasKept(t *testing.T) {
+func TestLettersAreReadFromWhatAStoppedMemberKept(t *testing.T) {
+	lettersAreReadFromWhatWasKept(t, 2, func(_ *testing.T, c *Cluster, member int) { c.StopMember(member) }, restarted)
+}
+
+// As the one above, of a member that crashed.
+func TestLettersAreReadFromWhatACrashedMemberKept(t *testing.T) {
+	lettersAreReadFromWhatWasKept(t, 1, crashes, restarted)
+}
+
+// As the one above, of a member that was cut off from the others, and ran on.
+func TestLettersAreReadFromWhatAMemberCutOffKept(t *testing.T) {
+	lettersAreReadFromWhatWasKept(t, 1, func(t *testing.T, c *Cluster, member int) { c.Partition(t, member) },
+		func(t *testing.T, c *Cluster, member int) { c.Heal(t, member) })
+}
+
+func restarted(t *testing.T, c *Cluster, member int) { c.restartServer(t, member) }
+
+// lettersAreReadFromWhatWasKept has the member with the whole copy go away and come back, the block numbered lost missing from the
+// others: the first, or one in the middle.
+func lettersAreReadFromWhatWasKept(t *testing.T, lost int, away, back func(t *testing.T, c *Cluster, member int)) {
 	const mail, whole, letters = "MAIL", 0, 200
-	for name, goes := range map[string]struct {
-		lost int // Which block the short ones lack: the first, or one in the middle.
-		away func(t *testing.T, c *Cluster)
-		back func(t *testing.T, c *Cluster)
-	}{
-		"stopped": {lost: 2, away: func(_ *testing.T, c *Cluster) { c.StopMember(whole) }, back: func(t *testing.T, c *Cluster) { c.restartServer(t, whole) }},
-		"crashed": {lost: 1, away: func(t *testing.T, c *Cluster) { crashes(t, c, whole) }, back: func(t *testing.T, c *Cluster) { c.restartServer(t, whole) }},
-		"cut off": {lost: 1, away: func(t *testing.T, c *Cluster) { c.Partition(t, whole) }, back: func(t *testing.T, c *Cluster) { c.Heal(t, whole) }},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := StartPartitionableCluster(t, 3, js.Config{SyncAlways: true})
-			_, api := memberAPI(t, c, whole)
-			mailboxOf(t, api, mail, []string{"r1", "r2"}, letters)
-			dir, store := lastWholeOf(t, c, whole, mail), c.Configs[whole].StoreDir
-			for _, short := range []int{2, 1} {
-				restartLosing(t, c, api, short, goes.lost, func(stream string) {
-					brokertest.LoseBlock(t, c.Configs[short].StoreDir, stream, goes.lost)
-				}, mail)
-			}
-			if got := sequencesIn(t, mail, dir); len(got) != letters {
-				t.Fatalf("premise: before anything is lost the set reads as %d letters, want %d", len(got), letters)
-			}
-			goes.away(t, c)
-			_, left := memberAPI(t, c, 1)
-			theirs, waits := waitingUnderOthers(t, left, mail, c.Configs[whole].ServerName, "r1", "r2")
-			if theirs == 0 || theirs == letters {
-				t.Fatalf("premise: the short copies hold %d letters of %d", theirs, letters)
-			}
-			for _, reader := range []string{"r1", "r2"} {
-				lettersFor(t, left, mail, reader, map[uint64]bool{}, waits[reader])
-			}
-			for range 200 { // More than 8 MiB, past which their logs no longer hold what the one away missed.
-				if _, err := left.Publish(t.Context(), mail+".r1", incompressible(64<<10)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			goes.back(t, c)
-			settle(t, c, left, whole, mail)
-			says := c.Client(t, whole)
-			eventually(t, 5*time.Minute, "every copy to be taken for whole, and the report to tell of what was set aside", func() bool {
-				return !says.LastWholeCopies().Goes.IsZero()
-			})
-			aside, err := filepath.Glob(filepath.Join(store, shortcopy.AsideDir, mail, "*"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			read := map[uint64]bool{}
-			for _, kept := range append([]string{dir}, aside...) {
-				maps.Copy(read, sequencesIn(t, mail, kept))
-			}
-			for seq := range uint64(letters) {
-				if !read[seq+1] {
-					t.Fatalf("of the letters that only this member had, number %d can't be read from %q, which show %d", seq+1, aside, len(read))
-				}
-			}
-		})
+	c := StartPartitionableCluster(t, 3, js.Config{SyncAlways: true})
+	_, api := memberAPI(t, c, whole)
+	mailboxOf(t, api, mail, []string{"r1", "r2"}, letters)
+	dir, store := lastWholeOf(t, c, whole, mail), c.Configs[whole].StoreDir
+	for _, short := range []int{2, 1} {
+		restartLosing(t, c, api, short, lost, func(stream string) {
+			brokertest.LoseBlock(t, c.Configs[short].StoreDir, stream, lost)
+		}, mail)
+	}
+	if got := sequencesIn(t, mail, dir); len(got) != letters {
+		t.Fatalf("premise: before anything is lost the set reads as %d letters, want %d", len(got), letters)
+	}
+	away(t, c, whole)
+	_, left := memberAPI(t, c, 1)
+	theirs, waits := waitingUnderOthers(t, left, mail, c.Configs[whole].ServerName, "r1", "r2")
+	if theirs == 0 || theirs == letters {
+		t.Fatalf("premise: the short copies hold %d letters of %d", theirs, letters)
+	}
+	for _, reader := range []string{"r1", "r2"} {
+		lettersFor(t, left, mail, reader, map[uint64]bool{}, waits[reader])
+	}
+	for range 200 { // More than 8 MiB, past which their logs no longer hold what the one away missed.
+		if _, err := left.Publish(t.Context(), mail+".r1", incompressible(64<<10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	back(t, c, whole)
+	settle(t, c, left, whole, mail)
+	says := c.Client(t, whole)
+	eventually(t, 5*time.Minute, "every copy to be taken for whole, and the report to tell of what was set aside", func() bool {
+		return !says.LastWholeCopies().Goes.IsZero()
+	})
+	aside, err := filepath.Glob(filepath.Join(store, shortcopy.AsideDir, mail, "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := map[uint64]bool{}
+	for _, kept := range append([]string{dir}, aside...) {
+		maps.Copy(read, sequencesIn(t, mail, kept))
+	}
+	for seq := range uint64(letters) {
+		if !read[seq+1] {
+			t.Fatalf("of the letters that only this member had, number %d can't be read from %q, which show %d", seq+1, aside, len(read))
+		}
 	}
 }
 
