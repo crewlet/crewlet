@@ -185,7 +185,7 @@
 //
 // Letters of an office file are seen by the line around them as well as by their ink, and by a
 // shadow or a glow that is larger than they are and has another color than what is behind it. A
-// relief shows them in any color.
+// relief shows them in any color. The words of old WordArt have its fill, its line and its shadow.
 //
 // Comments, the notes of a slide and what people wrote on a page have a remark of their own.
 //
@@ -213,11 +213,13 @@
 //
 // A word of a letter stands on a marker or its own shading, or else on that of its paragraph, of its
 // cell or of the page. Each of these can have it from a style, and can take away the one of its style,
-// which Word calls "No color". A word can turn off a shadow of its style as well, and Word turns it off
-// where the style of the paragraph and that of the word both turn it on. A style counts for what it is
-// made for alone: one of paragraphs says nothing of a word that names it.
+// which Word calls "No color". An ink that is left to the program goes by all of these but a marker,
+// and the style of a box can have one for its words. A word can turn off a shadow of its style as well,
+// and Word turns it off where the style of the paragraph and that of the word both turn it on. A style
+// counts for what it is made for alone: one of paragraphs says nothing of a word that names it.
 // The label of a list's item looks as the end of its paragraph does, but for a shading there, and has
-// over that what the list says. A box that floats has of its line only whether that is shown.
+// over that what the list says. A box that floats has of its line only whether that is shown, and goes
+// with the frame around it unless it says that it goes by the page.
 //
 // The title of a chart in a letter or a book stands on what fills it or the chart, unless somebody
 // moved it. Any other word of a chart can be a label on a bar as well as beside it, so its color
@@ -229,8 +231,9 @@
 //     masks, ways to mix colors, and layers that a rule switches; what other letters, dashed
 //     lines, tiles, or colors that don't run along a line lie over; a text in the color of the
 //     picture behind it. A cut to any other shape counts as one to the box around it
-//   - in a letter: a picture or a box over a text, or behind one in a box that floats, since where
-//     a text stands takes laying it out, and a text that is fitted to a width or raised out of its line
+//   - in a letter: a picture or a box over a text, or behind one in a box that floats, or in a group
+//     where another thing was drawn before it, since where a text stands takes laying it out, and a
+//     text that is fitted to a width or raised out of its line
 //   - on a slide: what lies over a text and is no box, is smaller than the text's own, or can
 //     let something through, as many kinds of pictures can. A turned thing counts as if it were
 //     not, and where things come and go none lies over another. The words that its layout and its
@@ -242,7 +245,8 @@
 //   - in every office file: the looks and the place of letters by the style of their table, where a
 //     wide cell puts those behind it, the looks of a cell by a condition, a theme that a slide or a
 //     chart brings with it, the shadows that the theme has for a shape, and of a drawing in the form
-//     of before 2010 its place, its size and each fill but a plain color
+//     of before 2010 how far away it lies, its size, a fill of several colors or with a picture, and
+//     an outline of its own
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //
@@ -294,10 +298,10 @@
 // style, the text of a cell. Every loop over what stands in one asks for its share, which was
 // measured, and ends where nothing is left. All of it is about a second.
 //
-// Of 170 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3.3
+// Of 184 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3.3
 // seconds (files with eleven thousand names each), and none needs a process of more than 290 MB,
-// the message in it (a page of nothing but short lines). Of the 87 with a document these are 2.7
-// seconds (formats of numbers with a million letters each) and 220 MB (a PDF of texts that do
-// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 1 January
-// 2027, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
+// the message in it (a page of nothing but short lines). Of the 95 with a document these are 2.7
+// seconds (formats of numbers with a million letters each) and 250 MB (a book of nothing but
+// looks of cells). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 2
+// January 2027, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
 package mailread
