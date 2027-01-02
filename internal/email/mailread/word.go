@@ -671,7 +671,9 @@ func (w *officeText) wordSays(of *officeTag, l *officeLook, passed string) (said
 			own.says.say(thin, share >= 0.01 && share <= 0.1)
 		case "w:spacing":
 			// Lines of an exact height cut off what is higher. One below 0 is exact where it isn't said to be,
-			// and the reverse (testTdf125469_singleSpacing in LibreOffice's ooxmlexport21.cxx).
+			// and the reverse (testTdf125469_singleSpacing in LibreOffice's ooxmlexport21.cxx). One without a
+			// rule is not exact, whatever its style says (section 17.3.1.33 of the format). LibreOffice takes
+			// the rule of the style there (DomainMapper.cxx).
 			if line := e.length("line", 20, math.NaN()); !math.IsNaN(line) {
 				own.says.say(lineHeight, (e.attr("lineRule") == "exact") != (line < 0) && math.Abs(line) <= tinyPoints*20)
 			}
