@@ -343,8 +343,10 @@ func colorOf(value []token, bare bool) (color, bool) {
 	return color{}, false
 }
 
-// isAmong is whether a word is one of words, which have a blank around each.
-func isAmong(word, words string) bool { return word != "" && strings.Contains(words, " "+word+" ") }
+// isAmong is whether a word is one of words, which have a blank around each. One with a blank in it is none.
+func isAmong(word, words string) bool {
+	return word != "" && !strings.Contains(word, " ") && strings.Contains(words, " "+word+" ")
+}
 
 // colorIn reads what stands in the brackets of a function that is a color: rgb or hsl, in
 // the notation with commas, in which all parts are of one kind, or in the one without (CSS

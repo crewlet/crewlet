@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -155,6 +156,9 @@ func TestWhosePeerSnapshotBringsWhatTheLogLost(t *testing.T) {
 		if got := running.gapNow().through; got != want {
 			t.Errorf("%s: the gap a peer applied ends at %d, want %d", name, got, want)
 		}
+		if bad, stands := running.runner.StandsAt(); stands == tc.found || stands && (bad.At.Seq != at.Seq+1 || bad.Through != last-1) {
+			t.Errorf("%s: the node stands at %+v for good = %v, want %v", name, bad, stands, !tc.found)
+		}
 	}
 }
 
@@ -258,6 +262,323 @@ func TestTheGapIsMeasuredAgainAsASnapshotIsAskedForAndInstalled(t *testing.T) {
 			t.Errorf("a snapshot at %d of a gap through %d is refused before the transfer = %v, after = %v; want %v",
 				seq, last-1, before, after, want)
 		}
+	}
+}
+
+// A NODE THAT STANDS AT RECORDS ITS LOG LOST STILL EVICTS FROM EVERY LOG: one gesture writes the healthy logs at once and asks on that
+// one, whose register says nothing of how far the node had read. Sent again with the record named, it ends on every log.
+//
+// THE TRIM LEAVES THE EVICTED NODE OUT FROM THEN ON, though this node's rows never come to the eviction, and still waits for this node.
+//
+// A GATE ABOUT ANOTHER NODE THAT NOBODY CAN READ changes nothing for it, and is what the log then says keeps that one counted.
+//
+// Mutations, each red: tell the runner nothing of the gap, don't pass on what was named, have the trim go by the rows, or don't say
+// what it couldn't read.
+func TestANodeWhoseLogLostRecordsEvictsOnEveryLog(t *testing.T) {
+	t.Parallel()
+	e, _, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, last := loseRecords(t, e, q, 2)
+	for range 2 {
+		s.publishPositions(t.Context())
+	}
+	gate, req := e.NodeGate(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator}
+	on := func(res GateResult) DomainGate {
+		t.Helper()
+		i := slices.IndexFunc(res.Domains, func(d DomainGate) bool { return d.Stream == running.spec.Name })
+		if i < 0 {
+			t.Fatalf("the gesture answers nothing for %s: %+v", running.spec.Name, res.Domains)
+		}
+		return res.Domains[i]
+	}
+	res, err := gate.Evict(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range res.Domains {
+		if d.Stream != running.spec.Name && !d.done() {
+			t.Errorf("%s: %q, %v, want it evicted there whatever the other log lost", d.Domain, d.Outcome, d.Err)
+		}
+	}
+	lost := at
+	lost.Seq++
+	var refused *statelog.Unavailable
+	if asked := on(res); !errors.As(asked.Err, &refused) || refused.Reason != statelog.ReasonNameRecord ||
+		len(refused.Name) != 1 || refused.Name[0].Seq != lost.Seq || !asked.Remedy().Offers(statelog.GateNameRecord) {
+		t.Fatalf("%s: %q, %v, want it to ask for the record at %d", running.domain.Name(), asked.Outcome, asked.Err, lost.Seq)
+	}
+	req.Past = refused.Name
+	if res, err = gate.Evict(t.Context(), req); err != nil || !res.Complete() {
+		t.Fatalf("with the record named the gesture ends as %+v, %v, want it on every log", res.Domains, err)
+	}
+	if d := on(res); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || d.StandsAt.Kind != statelog.BadMissing ||
+		d.StandsAt.Through != last-1 {
+		t.Errorf("%s: %q at %+v, want it pending above the records %d through %d", d.Domain, d.Outcome, d.StandsAt, lost.Seq, last-1)
+	}
+	counts := func() {
+		t.Helper()
+		tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, running, at.Generation, nil)
+		clock := coord.LogAt(time.Now().Add(2 * statelog.EvictionFenceWindow))
+		counted := statelog.CountedSet(clock, []statelog.NodePosition{{NodeID: s.nodeID, Seq: at.Seq}, {NodeID: "node-x", Seq: 1}}, nil, tombs)
+		if !read || len(counted) != 1 || counted[0].NodeID != s.nodeID || counted[0].Seq != at.Seq {
+			t.Errorf("the trim of %s counts %+v (the evictions read: %v), want this node alone, at %d", running.domain.Name(), counted, read, at.Seq)
+		}
+	}
+	counts()
+	unread, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+worklet.EvictionSubject("node-w").String(), "", nil,
+		[]byte("nobody signed this"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts()
+	running.evictionsSaid.mu.Lock()
+	said := slices.Clone(running.evictionsSaid.unread)
+	running.evictionsSaid.mu.Unlock()
+	if !slices.Equal(said, []uint64{unread}) {
+		t.Errorf("the log says that %v can't be read, want the one about node-w, at %d", said, unread)
+	}
+	req.Past = []statelog.Position{{Stream: "CREWLET_NO_SUCH_LOG", Seq: 1}}
+	if _, err := gate.Evict(t.Context(), req); !errors.Is(err, ErrInvalidGate) {
+		t.Errorf("a record of a log there isn't was taken: %v", err)
+	}
+}
+
+// haveWhatIsLost has nodes be the ones that applied what running's log lost past at, by their rows at the log's end, last, and holds the
+// heartbeat. comes is the beat's own look whether a snapshot of any of them is to bring that, which they stay known by until the next.
+func haveWhatIsLost(t *testing.T, s *stateLog, running *runningLog, at statelog.Position, last uint64, nodes ...string) (comes func() bool) {
+	t.Helper()
+	holdHeartbeat(t, s)
+	rows := make([]coord.NodePositions, len(nodes))
+	for i, node := range nodes {
+		rows[i] = coord.NodePositions{NodeID: node, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{running.domain.Name(): {
+			Seq: last, Generation: at.Generation, StreamCreatedAt: running.runner.KeyedTo()}}}
+		if err := s.fleet.PutPositions(t.Context(), rows[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() bool {
+		t.Helper()
+		stats, err := running.log.Stats(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, seq := range []uint64{at.Seq - 1, at.Seq} {
+			running.progress.observe(time.Now(), coord.DomainPosition{Seq: seq}, true)
+		}
+		brings, err := s.observeGap(t.Context(), running, running.runner.Stance(), stats, rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return brings
+	}
+}
+
+// THE ONE NODE THAT APPLIED WHAT THE LOG LOST ISN'T EVICTED UNASKED, its row in the register at the log's end: a snapshot of it would
+// have brought that, and nobody takes one after.
+//
+// Mutation: say only that a peer has the records, and not which.
+func TestTheOnlyNodeThatHasWhatTheLogLostIsNotEvictedUnasked(t *testing.T) {
+	t.Parallel()
+	e, _, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, last := loseRecords(t, e, q, 2)
+	comes := haveWhatIsLost(t, s, running, at, last, "node-x")
+	if !comes() {
+		t.Fatalf("no snapshot is to bring the records %d through %d, which node-x has applied", at.Seq+1, last-1)
+	}
+	req := GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator}
+	evict := func() DomainGate {
+		t.Helper()
+		res, err := e.NodeGate().Evict(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Domains[slices.IndexFunc(res.Domains, func(d DomainGate) bool { return d.Stream == running.spec.Name })]
+	}
+	var refused *statelog.Unavailable
+	if d := evict(); !errors.As(d.Err, &refused) || refused.Reason != statelog.ReasonNameRecord || len(refused.Name) != 1 ||
+		refused.Name[0].Seq != at.Seq+1 || !comes() {
+		t.Fatalf("evicting the only node that has the records ended as %q, %v, want it to ask for %d, with a snapshot still to come",
+			d.Outcome, d.Err, at.Seq+1)
+	}
+	req.Past = refused.Name
+	if d := evict(); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || comes() {
+		t.Errorf("with the record named it ended as %q at %+v, %v, want it pending there, with no snapshot to come", d.Outcome, d.StandsAt, d.Err)
+	}
+}
+
+// OF TWO NODES THAT APPLIED WHAT THE LOG LOST THE SECOND ISN'T EVICTED UNASKED EITHER, with no beat since the first one went: whom the log
+// has evicted by then brings nothing. One that was taken back counts again, so the other one goes without a question.
+//
+// Mutations, each red: go by whom the last beat named, before the eviction is written or in what it answers; leave out one that is back.
+func TestTheLastOfTwoThatHaveWhatTheLogLostIsNotEvictedUnasked(t *testing.T) {
+	t.Parallel()
+	for name, back := range map[string]bool{"one right after the other": false, "the first one is taken back in between": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _, q := bootRejoinNode(t)
+			s := e.core.Load().log
+			quietHeartbeat(s)
+			running, at, last := loseRecords(t, e, q, 2)
+			if comes := haveWhatIsLost(t, s, running, at, last, "node-x", "node-y"); !comes() {
+				t.Fatalf("no snapshot is to bring the records %d through %d, which both have applied", at.Seq+1, last-1)
+			}
+			gate := e.NodeGate()
+			on := func(does func(context.Context, GateRequest) (GateResult, error), node string, past ...statelog.Position) DomainGate {
+				t.Helper()
+				res, err := does(t.Context(), GateRequest{Node: node, OpID: statelog.NewOpID(time.Now(), "gate"), By: gateOperator, Past: past})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res.Domains[slices.IndexFunc(res.Domains, func(d DomainGate) bool { return d.Stream == running.spec.Name })]
+			}
+			if d := on(gate.Evict, "node-x"); d.Outcome != statelog.OutcomePending || d.StandsAt != nil {
+				t.Fatalf("evicting the first of the two ended as %q at %+v, %v, want it without a question", d.Outcome, d.StandsAt, d.Err)
+			}
+			if back {
+				if d := on(gate.Readmit, "node-x"); d.Outcome != statelog.OutcomePending {
+					t.Fatalf("taking it back ended as %q, %v", d.Outcome, d.Err)
+				}
+				if d := on(gate.Evict, "node-y"); d.Outcome != statelog.OutcomePending || d.StandsAt != nil {
+					t.Errorf("beside the one that is back the other's eviction ended as %q at %+v, %v, want it without a question", d.Outcome,
+						d.StandsAt, d.Err)
+				}
+				return
+			}
+			var refused *statelog.Unavailable
+			d := on(gate.Evict, "node-y")
+			if !errors.As(d.Err, &refused) || refused.Reason != statelog.ReasonNameRecord || len(refused.Name) != 1 ||
+				refused.Name[0].Seq != at.Seq+1 || !strings.Contains(refused.Detail, "node-y") || !strings.Contains(refused.Detail, "may be the only one") {
+				t.Fatalf("evicting the last one that has the records ended as %q, %v, want it to ask for %d and say so", d.Outcome, d.Err, at.Seq+1)
+			}
+			if d = on(gate.Evict, "node-y", refused.Name...); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || d.StandsAt.At.Seq != at.Seq+1 {
+				t.Errorf("with the record named it ended as %q at %+v, %v, want it to say that this node never gets there", d.Outcome, d.StandsAt, d.Err)
+			}
+		})
+	}
+}
+
+// A NODE THAT IS STUCK ON THE USAGE LOG ALONE SEES TO REMOVALS, which that log has no say in, so whoever asks for one is told nothing of it.
+// Stuck on one that counts nodes it leaves them to another, and says so.
+//
+// Mutation: go by every log that runs here.
+func TestOnlyALogThatCountsKeepsANodeFromARemoval(t *testing.T) {
+	t.Parallel()
+	for name, counts := range map[string]bool{usage.Domain{}.Name(): false, worklet.Domain{}.Name(): true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const goes = "node-x"
+			e, _, q := bootRejoinNode(t)
+			s := e.core.Load().log
+			running := s.Domain(name)
+			if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: goes, At: time.Now().UTC()}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := q.JetStream().Publish(t.Context(), running.spec.SubjectPrefix+".forged", []byte("nobody signed this")); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, time.Minute, "the node to stand at the record nobody signed", func() bool {
+				_, stands := running.runner.StandsAt()
+				return stands && (e.declinesRemovals(t.Context()).key != "") == counts
+			})
+			n, err := e.NodeRemovals().sees(t.Context(), goes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			warns := n.foreseen(map[string]bool{goes: true}, nil, time.Now()).Warnings
+			if says := slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "can't get past") }); says != counts {
+				t.Errorf("whoever asks for a removal is told %q, want a word of the record there: %t", warns, counts)
+			}
+		})
+	}
+}
+
+// A REMOVAL WRITES ITS EVICTION ONCE ON A LOG THAT ITS NODE IS STUCK ON, also once the broker no longer knows the operation, and is over
+// once that is on the log: the log says so, this node's rows never do. What it waits for until then is the whole command. HERE THE STUCK
+// NODE SEES TO IT, which it otherwise leaves to another, so that each look meets the record.
+//
+// Mutations: count whom the log has evicted by the rows; write over the operation's own record; say what it waits for without the record.
+func TestARemovalWritesItsEvictionOnceWhereItsNodeIsStuck(t *testing.T) {
+	t.Parallel()
+	const goes = "node-x"
+	e, _, q := bootRejoinNode(t)
+	e.stopNodeRemovals()
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, at, _ := loseRecords(t, e, q, 2)
+	if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: goes, At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{running.domain.Name(): {Seq: at.Seq, Generation: at.Generation,
+			StreamCreatedAt: running.runner.KeyedTo()}}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s.publishPositions(t.Context())
+	}
+	forgets := shortDuplicateWindow(t, q, running)
+	records := e.backends.Fleet
+	asksFor(t, records, func(is *coord.NodeRemoval) { is.Step = coord.RemovalLeaves }, goes)
+	d := e.nodeRemovalsHere()
+	d.declines, d.claim = nil, func(context.Context) (bool, error) { return true, nil }
+	looks := func() coord.NodeRemoval {
+		t.Helper()
+		if _, err := d.look(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return removalOf(t, records, goes)
+	}
+	is, lost := looks(), at
+	lost.Seq++
+	command := "`crewlet retention evict node-x -confirm node-x -op-id " + is.OpID + " -past " + lost.String() + "`"
+	if is.Step != coord.RemovalLeaves || !strings.Contains(is.Waits, command) {
+		t.Fatalf("at the record the removal stands as %q and waits for %q, want it to give %s", is.Step, is.Waits, command)
+	}
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: goes, OpID: is.OpID, By: gateOperator, Past: []statelog.Position{lost}})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the command ended as %+v, %v, want the eviction on every log", res.Domains, err)
+	}
+	for range 3 {
+		last := forgets()
+		if _, err := d.hands.gate(t.Context(), is, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, end, err := running.log.Bounds(t.Context()); err != nil || end != last {
+			t.Fatalf("sent again for the same operation the log ends at %d (%v), want nothing after %d", end, err, last)
+		}
+	}
+	if is = looks(); is.Step != coord.RemovalOut || is.Waits != "" {
+		t.Errorf("with the eviction on the log the removal stands as %q and waits for %q, want it over", is.Step, is.Waits)
+	}
+}
+
+// shortDuplicateWindow has the broker forget an operation on running's log at once. What it returns waits until every one sent by then is
+// forgotten, and says where the log ends: by one of its own, which the broker takes a second time.
+func shortDuplicateWindow(t *testing.T, q *jetstream.Queue, running *runningLog) (forgets func() (end uint64)) {
+	t.Helper()
+	stream, err := q.JetStream().Stream(t.Context(), running.spec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := stream.CachedInfo().Config
+	cfg.Duplicates = 100 * time.Millisecond
+	if _, err := q.JetStream().UpdateStream(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	return func() (end uint64) {
+		t.Helper()
+		id := statelog.NewOpID(time.Now(), "probe")
+		sends := func() bool {
+			ack, err := q.JetStream().Publish(t.Context(), running.spec.SubjectPrefix+".probe", []byte("probe"), natsjs.WithMsgID(id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			end = max(end, ack.Sequence)
+			return !ack.Duplicate
+		}
+		sends()
+		waitUntil(t, 20*time.Second, "the broker to forget an operation", sends)
+		return end
 	}
 }
 
@@ -398,6 +719,41 @@ func loseApplied(t *testing.T, e *Engine, q *jetstream.Queue, domain string) (*r
 		t.Fatalf("purge the record: %v", err)
 	}
 	return running, lost
+}
+
+// AN EVICTION THAT ONLY THESE ROWS HOLD STILL LEAVES ITS NODE OUT OF THE TRIM where this node asks what it had read: the log is asked
+// who is evicted then, and it lost the record that says so of this one.
+//
+// Mutation: take none of what the rows hold beside the log's word.
+func TestAnEvictionTheLogLostStandsWhileItsNodeAsks(t *testing.T) {
+	t.Parallel()
+	e, _, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	running, lost := loseApplied(t, e, q, doclet.Domain{}.Name())
+	holdHeartbeat(t, s)
+	out := func(when string) {
+		t.Helper()
+		tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, running, running.runner.Committed().Generation, nil)
+		var nodes []string
+		for _, tomb := range tombs {
+			nodes = append(nodes, tomb.NodeID)
+		}
+		slices.Sort(nodes)
+		if want := []string{"node-after", "node-before", "node-lost"}; !read || !slices.Equal(nodes, want) {
+			t.Errorf("%s the trim leaves %v out (the evictions read: %v), want %v", when, nodes, read, want)
+		}
+	}
+	out("before it asks")
+	at := running.runner.Stance()
+	if _, _, err := running.runner.ObserveRead(at, &statelog.LostRead{By: statelog.WitnessNode, Read: statelog.HeldRecord{
+		Generation: at.At.Generation, Seq: lost + 1000, StoredAt: time.Now().UTC()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := running.runner.StreamIdentity(); !errors.Is(err, statelog.ErrReadBefore) || !statelog.RowsFallShort(running.runner) {
+		t.Fatalf("the premise: the node asks what it had read, and has %v", err)
+	}
+	out("while it asks")
 }
 
 // A COPY COVERS WHAT ONLY THESE ROWS MAY HOLD, on every log and whatever the node adopts

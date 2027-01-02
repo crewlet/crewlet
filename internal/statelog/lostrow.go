@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -95,21 +94,8 @@ func (r *Runner) lacks(ctx context.Context, tx *sql.Tx, rec Record) (bool, error
 	if !builds || !r.reanchors.lostTo(rec.Gen, r.StreamCreatedAt()) {
 		return false, nil
 	}
-	needs, err := builder.BuildsOn(rec)
-	if err != nil {
-		return false, fmt.Errorf("statelog: read what the record at %s builds on: %w", rec.Position, err)
-	}
-	for _, row := range needs {
-		held, err := builder.HoldsRow(ctx, tx, row)
-		if err != nil {
-			return false, fmt.Errorf("statelog: read whether %s is held, for the record at %s: %w", row,
-				rec.Position, err)
-		}
-		if !held {
-			return true, nil
-		}
-	}
-	return false, nil
+	_, missing, err := missingRow(ctx, tx, builder, rec)
+	return missing, err
 }
 
 // noteLeftOut is [tables.nameLeftOut] in this process's memory, once its transaction committed.

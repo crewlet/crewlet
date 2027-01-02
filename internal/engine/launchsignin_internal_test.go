@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -209,6 +210,33 @@ func TestAnAgentThatSignsInItselfIsNeverGivenItsEntrysSignIn(t *testing.T) {
 	}
 }
 
+// GIT WORKS IN A RUN THAT ITS AGENT SIGNS IN: the settings that the model's entry
+// hands git stay whole beside the agent's own sign-in, where git refuses every
+// command over a count with an entry missing. Asked of the real git.
+//
+// Mutation: take the name of a setting for a credential of the entry's.
+func TestAnEntrysGitSettingsStayWholeBesideAnAgentsOwnSignIn(t *testing.T) {
+	t.Parallel()
+	entry, err := harness.New(harness.Config{Key: "plan", Harness: "claude-code", Model: "some-model",
+		StateDir: t.TempDir(), Timeout: time.Minute, Auth: harness.Auth{Mode: harness.AuthEnv},
+		Env: map[string]string{"ANTHROPIC_AUTH_TOKEN": "company-key", "GIT_CONFIG_COUNT": "1",
+			"GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_VALUE_0": "12"}})
+	if err != nil {
+		t.Fatalf("harness.New: %v", err)
+	}
+	run := newExecutorEnv(entry, runEnv{env: map[string]string{"ANTHROPIC_API_KEY": "agents-key"}})
+	var handed []string
+	for name, value := range run.env {
+		if strings.HasPrefix(name, "GIT_CONFIG_") {
+			handed = append(handed, name+"="+value)
+		}
+	}
+	out, said, err := gittest.NewClient(t).Env(handed...).Try(t, "", nil, "config", "--get", "core.abbrev")
+	if err != nil || strings.TrimSpace(out) != "12" {
+		t.Errorf("git, handed %q, answers %q (%v: %s), want 12", handed, out, err, said)
+	}
+}
+
 // NOTHING AN ENTRY SIGNS IN BY IS LEFT BESIDE AN AGENT'S OWN SIGN-IN at an
 // address of its own: every variable of the harness's table, headers and second
 // keys among them, the agent's there or absent.
@@ -288,7 +316,8 @@ func TestNothingAnEntrySignsInByIsLeftBesideAnAgentsOwn(t *testing.T) {
 // another service; judge an absent key whatever the model's provider; leave the login's
 // switch beside a key; take a shared key wherever a route of it is the agent's; count an
 // off switch, one whose keys are absent, or a header beside an absent key; let keys displace
-// a header where the entry skips signing; record a run as the entry's whose key was taken.
+// a header where the entry skips signing; record a run as the entry's whose key was taken;
+// take the name of a setting the entry hands git for a credential of its own.
 func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 	t.Parallel()
 	bedrock := map[string]string{"CLAUDE_CODE_USE_BEDROCK": "1", "AWS_BEARER_TOKEN_BEDROCK": "company-key"}
@@ -317,6 +346,16 @@ func TestWhatCountsAsAnAgentsOwnSignIn(t *testing.T) {
 	}{
 		"a region for a cloud's own tools": {harness: "claude-code", values: map[string]string{"ANTHROPIC_API_KEY": "agents-key"},
 			absent: []string{"AWS_REGION"}, want: map[string]string{"ANTHROPIC_API_KEY": "agents-key"}},
+		"an entry's settings for git": {harness: "claude-code", auth: harness.Auth{Mode: harness.AuthEnv},
+			entry: map[string]string{"ANTHROPIC_AUTH_TOKEN": "company-key", "GIT_CONFIG_COUNT": "1",
+				"GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_VALUE_0": "12"},
+			values: map[string]string{"ANTHROPIC_API_KEY": "agents-key"}, gone: []string{"ANTHROPIC_AUTH_TOKEN"},
+			want: map[string]string{"ANTHROPIC_API_KEY": "agents-key", "GIT_CONFIG_COUNT": "1",
+				"GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_VALUE_0": "12"}},
+		"settings for git of both, which sign no agent in": {harness: "hermes", entrys: true, login: true,
+			entry:  map[string]string{"OPENAI_API_KEY": "company-key", "GIT_CONFIG_KEY_0": "core.abbrev"},
+			values: map[string]string{"GIT_CONFIG_KEY_0": "core.editor"},
+			want:   map[string]string{"OPENAI_API_KEY": "company-key", "GIT_CONFIG_KEY_0": "core.editor"}},
 		"the same beside an entry on that cloud": {harness: "claude-code", entry: bedrock, auth: harness.Auth{Mode: harness.AuthEnv},
 			values: map[string]string{"ANTHROPIC_API_KEY": "agents-key", "AWS_ACCESS_KEY_ID": "tool"},
 			absent: []string{"AWS_REGION"}, want: map[string]string{"ANTHROPIC_API_KEY": "agents-key"},

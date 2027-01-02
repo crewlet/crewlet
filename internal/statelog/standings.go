@@ -158,7 +158,7 @@ func (s *Standings) evictedAfter(ctx context.Context, node string, r ReanchoredR
 // it was lost before that was written. Of a record that others read there meanwhile it says nothing. A later eviction of node stands
 // past that reanchor's record, and [Standings.evictedAfter] knows it by its place.
 func (s *Standings) unreadBy(ctx context.Context, node string, r ReanchoredRows) (bool, error) {
-	gates, err := s.ordered(ctx)
+	gates, err := s.known(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -210,11 +210,18 @@ func (s *Standings) EvictedAt(ctx context.Context, node string) (time.Time, erro
 }
 
 // InForce is the evictions in force on the log, where rows are what this node's hold: rows
-// themselves but where [Standings.word] takes the log's word over them.
-func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) ([]EvictionRow, error) {
+// themselves but where [Standings.word] takes the log's word over them, as of a gate they have yet to read. unread is
+// what hides where a node stands: it is in none of them, and counts.
+func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) (in []EvictionRow, unread UnreadGates, err error) {
+	if !s.gated {
+		return rows, nil, nil
+	}
 	gates, err := s.folded(ctx)
-	if err != nil || gates == nil {
-		return rows, err
+	if err == nil && gates == nil {
+		gates, err = s.known(ctx)
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	held, nodes := map[string]EvictionRow{}, map[string]bool{}
 	for _, row := range rows {
@@ -228,21 +235,27 @@ func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) ([]Eviction
 	for _, word := range gates.standing {
 		nodes[word.node] = true
 	}
-	var out []EvictionRow
+	for node := range gates.hides {
+		nodes[node] = true
+	}
 	for _, node := range slices.Sorted(maps.Keys(nodes)) {
+		if hide := gates.hides[node]; len(hide) > 0 {
+			unread = append(unread, hide...)
+			continue
+		}
 		word, found, err := s.word(ctx, node)
 		row, has := held[node]
 		switch {
 		case err != nil:
-			return nil, err
+			return nil, nil, err
 		case found && word.evicts:
-			out = append(out, EvictionRow{NodeID: node, At: word.at, By: word.by,
+			in = append(in, EvictionRow{NodeID: node, At: word.at, By: word.by,
 				From: uint64(Position{Stream: s.gates.stream, Generation: word.gen, Seq: word.seq}.Packed())})
 		case !found && has:
-			out = append(out, row)
+			in = append(in, row)
 		}
 	}
-	return out, nil
+	return in, unread.inOrder(), nil
 }
 
 // Rebuilt is what a log says of the generations opened on it and of the gates it
@@ -275,7 +288,7 @@ func (s *Standings) Rebuilt(ctx context.Context, node string) (Rebuilt, error) {
 			return Rebuilt{}, err
 		}
 	}
-	gates, err := s.ordered(ctx)
+	gates, err := s.about(ctx, node)
 	if err != nil {
 		return Rebuilt{}, err
 	}
@@ -298,7 +311,7 @@ func (s *Standings) Gated(ctx context.Context) ([]string, error) {
 	if !s.gated {
 		return nil, nil
 	}
-	gates, err := s.ordered(ctx)
+	gates, err := s.known(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +348,7 @@ func (s *Standings) folded(ctx context.Context) (*foldedGates, error) {
 				return nil, err
 			}
 			if unread {
-				gates, err := s.ordered(ctx)
+				gates, err := s.known(ctx)
 				if err != nil {
 					return nil, err
 				}
@@ -351,17 +364,26 @@ func (s *Standings) folded(ctx context.Context) (*foldedGates, error) {
 	if !s.over {
 		return nil, nil
 	}
-	return s.ordered(ctx)
+	return s.known(ctx)
 }
 
-// ordered is the log's gates in its order, read once.
-func (s *Standings) ordered(ctx context.Context) (*foldedGates, error) {
+// about is [Standings.known] for a question about node: an error where one they can't read hides where it stands.
+func (s *Standings) about(ctx context.Context, node string) (*foldedGates, error) {
+	gates, err := s.known(ctx)
+	if err == nil && len(gates.hides[node]) > 0 {
+		return nil, gates.hides[node].inOrder()
+	}
+	return gates, err
+}
+
+// known is the log's gates in its order, read once. Whom those it can't read hide is in its hides.
+func (s *Standings) known(ctx context.Context) (*foldedGates, error) {
 	if s.fold == nil {
 		var seed seedGates
 		if s.held && !s.rebuilt {
 			seed = s.seeds
 		}
-		fold, err := s.gates.fold(ctx, seed)
+		fold, err := s.gates.foldRead(ctx, seed)
 		if err != nil {
 			return nil, err
 		}
@@ -422,6 +444,9 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 		return standingRecord{}, false, nil
 	}
 	gates, err := s.folded(ctx)
+	if err == nil && gates != nil {
+		gates, err = s.about(ctx, node)
+	}
 	if err != nil {
 		return standingRecord{}, false, err
 	}
@@ -431,7 +456,7 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 	}
 	if !s.held {
 		// NO ROWS YET: the log's own order says it, what a reanchor carried onto it included.
-		if gates, err = s.ordered(ctx); err != nil {
+		if gates, err = s.about(ctx, node); err != nil {
 			return standingRecord{}, false, err
 		}
 		if word, said := gates.standing[s.gates.subject(node)]; said || gates.whole {
@@ -467,7 +492,7 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 			}
 			return gates.standing[subject], true, nil
 		}
-		if gates, err = s.ordered(ctx); err != nil {
+		if gates, err = s.about(ctx, node); err != nil {
 			return standingRecord{}, false, err
 		}
 		word, said := gates.standing[s.gates.subject(node)]

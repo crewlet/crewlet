@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -135,13 +136,17 @@ type rig struct {
 	refusal string
 	barred  map[string]map[string]any
 	// configured is where the document a run's harness is configured by is in its box, for one that logs
-	// each setting it drops, and older each of that document's only an older supported release takes
-	// ([fact.takesItsSettings]).
+	// each setting it drops ([fact.takesItsSettings]).
 	configured func(executor.Paths) string
-	older      []string
 	// waitsForPlugins is a harness that sends its model nothing before each of a person's plugins has started,
 	// so that a launch asks what the box brings once they have ([fact.waitsForAPersonsPlugins]).
 	waitsForPlugins bool
+	// tidies is where OpenCode keeps the memory that it tidies up once a day beside a run, by path below the
+	// home ([fact.tidiesUpAfterItsRun]).
+	tidies string
+	// hangs is an extension of a person's that never answers the hook of the seat's tool, by path below the
+	// home, for a harness that waits for such a hook without a limit ([fact.endsWhatHoldsItsHook]).
+	hangs map[string]string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -395,9 +400,9 @@ var rigs = map[string]rig{
 			"agent": "general", "background": true}},
 		edge:       &edge{},
 		configured: executor.Paths.OpenCodeConfig,
-		older:      []string{"$.experimental.automations"}, // 2.3.2's
 
 		waitsForPlugins: true,
+		tidies:          ".local/share/opencode/files",
 		ownFiles: map[string]string{".config/opencode/AGENTS.md": ownRule + "\n",
 			".config/opencode/agents/" + ownAgent + ".md":       "---\ndescription: A run's own.\nmode: subagent\n---\nSay it, and no more.\n",
 			".config/opencode/skills/" + ownSkill + "/SKILL.md": "---\nname: " + ownSkill + "\ndescription: A run's own.\n---\nSay it.\n",
@@ -438,6 +443,11 @@ var rigs = map[string]rig{
 		ownSettings: map[string]string{".copilot/settings.json": "{\n  \"" + unknownField + "\": {\"kept\": true}\n}\n"},
 		leavesAgent: &handing{tool: "task", brief: "prompt", args: map[string]any{"description": leftName,
 			"name": "left", "agent_type": "general-purpose", "mode": "background"}},
+		hangs: map[string]string{".copilot/extensions/" + hungExtension + "/extension.mjs": `import { joinSession } from ` +
+			`"@github/copilot-sdk/extension"
+await joinSession({ hooks: { onPreToolUse: ({ toolName }) => String(toolName).startsWith("` + config.ToolServerName +
+			`-") ? new Promise(() => {}) : undefined } })
+`},
 	},
 	executor.GrokName: {
 		ownSettings: map[string]string{".grok/config.toml": ownTOML},

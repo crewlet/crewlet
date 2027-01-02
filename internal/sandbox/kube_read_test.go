@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 )
 
 // kubeReadHook stands between a kubetest cluster's execs and the engine: it
@@ -21,14 +23,17 @@ import (
 // script says its open's identity) runs header once that identity is out and
 // before the engine sees it; where stall is set, a read's exec says an
 // identity of its own and then reads nothing more of its stdin until its
-// context ends, as an API server whose stream is gone.
+// context ends, as an API server whose stream is gone. met counts the reads it
+// ran header for, and fed is how the stdin of the last of them ended.
 type kubeReadHook struct {
 	inner   sandbox.KubeExec
 	running atomic.Int64
+	met     atomic.Int64
 
 	mu     sync.Mutex
 	header func()
 	stall  bool
+	fed    error
 }
 
 // hookKubeReads puts a [kubeReadHook] before f's cluster's execs, before the
@@ -43,7 +48,17 @@ func hookKubeReads(f *kubeFixture) *kubeReadHook {
 func (h *kubeReadHook) set(header func(), stall bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.header, h.stall = header, stall
+	h.header, h.stall, h.fed = header, stall, nil
+	h.met.Store(0)
+}
+
+// metOne fails the test unless the hook met one read since it was set: a read it
+// let by, as one whose script it no longer knows, shows nothing of what header does.
+func (h *kubeReadHook) metOne(t *testing.T, what string) {
+	t.Helper()
+	if n := h.met.Load(); n != 1 {
+		t.Fatalf("%s: the hook met %d reads, want the one", what, n)
+	}
 }
 
 func (h *kubeReadHook) exec(ctx context.Context, namespace, pod string, argv []string, stdin io.Reader,
@@ -51,24 +66,55 @@ func (h *kubeReadHook) exec(ctx context.Context, namespace, pod string, argv []s
 	h.running.Add(1)
 	defer h.running.Add(-1)
 	in := bufio.NewReader(stdin)
-	line, err := in.ReadString('\n')
+	script, err := kubetest.Script(in)
 	if err != nil {
 		return 0, err
 	}
+	whole := io.MultiReader(strings.NewReader(fmt.Sprintf("%d\n%s", strings.Count(script, "\n"), script)), in)
 	h.mu.Lock()
 	header, stall := h.header, h.stall
 	h.mu.Unlock()
-	if !strings.Contains(line, "crewlet-end") || header == nil {
-		return h.inner(ctx, namespace, pod, argv, io.MultiReader(strings.NewReader(line), in), stdout, stderr)
+	if !strings.Contains(script, `echo "crewlet-end $i"`) || header == nil {
+		return h.inner(ctx, namespace, pod, argv, whole, stdout, stderr)
 	}
 	if stall {
+		h.met.Add(1)
 		_, _ = io.WriteString(stdout, "crewlet-file 1 2 100 1 1700000000 1700000000|x|x\n")
 		header()
 		<-ctx.Done()
 		return 0, ctx.Err()
 	}
-	return h.inner(ctx, namespace, pod, argv, io.MultiReader(strings.NewReader(line), in),
-		&headerWatch{next: stdout, header: header}, stderr)
+	whole = &endWatch{next: whole, end: func(err error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.fed = err
+	}}
+	return h.inner(ctx, namespace, pod, argv, whole, &headerWatch{next: stdout, header: func() {
+		h.met.Add(1)
+		header()
+	}}, stderr)
+}
+
+// fedEnd is how the last met read's stdin ended: [io.EOF] where the engine closed
+// it, another error where its exec ended first, nil while it is open.
+func (h *kubeReadHook) fedEnd() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fed
+}
+
+// endWatch is a read's stdin, which tells end how it ended.
+type endWatch struct {
+	next io.Reader
+	end  func(error)
+}
+
+func (w *endWatch) Read(p []byte) (int, error) {
+	n, err := w.next.Read(p)
+	if err != nil {
+		w.end(err)
+	}
+	return n, err
 }
 
 // headerWatch passes a read's stdout on, running header once its first line
@@ -137,7 +183,7 @@ func TestAKubernetesReadIsOfItsOpenNotOfAFileThatGrew(t *testing.T) {
 	ctx := t.Context()
 	content := kubeGrowing()
 	host := filepath.Join(f.cluster.Home(kube.ID()), "grows")
-	hook.set(func() {
+	grow := func() {
 		grown, err := os.OpenFile(host, os.O_APPEND|os.O_WRONLY, 0)
 		if err == nil {
 			_, err = grown.Write(bytes.Repeat([]byte{0xff}, 200<<10))
@@ -146,7 +192,7 @@ func TestAKubernetesReadIsOfItsOpenNotOfAFileThatGrew(t *testing.T) {
 		if err != nil {
 			t.Errorf("the file could not grow under its read: %v", err)
 		}
-	}, false)
+	}
 	n := int64(len(content))
 	for name, tc := range map[string]struct {
 		open func() (io.ReadCloser, int64, error)
@@ -163,10 +209,12 @@ func TestAKubernetesReadIsOfItsOpenNotOfAFileThatGrew(t *testing.T) {
 		if err := box.WriteFile(ctx, "grows", content); err != nil {
 			t.Fatal(err)
 		}
+		hook.set(grow, false)
 		r, size, err := tc.open()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
+		hook.metOne(t, name)
 		got, err := io.ReadAll(r)
 		_ = r.Close()
 		if err != nil || size != n || !bytes.Equal(got, tc.want) {
@@ -182,9 +230,9 @@ func TestAKubernetesReadIsOfItsOpenNotOfAFileThatGrew(t *testing.T) {
 // lets the file go, its stdin closed before any line told it what to read;
 // and a read whose exec stopped reading its stdin still returns.
 //
-// Mutation: leave the refused read's stdin open, and its exec waits on it;
-// leave the engine's line waiting where the exec has ended, and the stalled
-// read never returns.
+// Mutation: leave the refused read's stdin open, and it ends only with its
+// exec; leave the engine's line waiting where the exec has ended, and the
+// stalled read never returns.
 func TestAKubernetesReadTheEngineLetsGoEndsItsExec(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
@@ -209,7 +257,12 @@ func TestAKubernetesReadTheEngineLetsGoEndsItsExec(t *testing.T) {
 	if _, _, err := box.OpenWhole(t.Context(), "held"); !errors.As(err, &tooLarge) || tooLarge.Size != 100 {
 		t.Fatalf("a whole read of 100 bytes past a cap of 10: %v, want it refused at its size", err)
 	}
+	hook.metOne(t, "a whole read refused at its cap")
 	ended("a whole read refused at its cap")
+	kubePoll(t, func() bool { return hook.fedEnd() != nil }, "a whole read refused at its cap: its stdin was left open")
+	if err := hook.fedEnd(); !errors.Is(err, io.EOF) {
+		t.Errorf("the refused read's stdin ended with %v, want it closed by the engine, not with its exec", err)
+	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	hook.set(cancel, false)
@@ -217,6 +270,7 @@ func TestAKubernetesReadTheEngineLetsGoEndsItsExec(t *testing.T) {
 		_, _ = io.ReadAll(r)
 		_ = r.Close()
 	}
+	hook.metOne(t, "a read whose caller stopped once its file was opened")
 	ended("a read whose caller stopped once its file was opened")
 
 	ctx, cancel = context.WithCancel(t.Context())
@@ -236,4 +290,5 @@ func TestAKubernetesReadTheEngineLetsGoEndsItsExec(t *testing.T) {
 			return false
 		}
 	}, "a read whose exec stopped reading its stdin never returned")
+	hook.metOne(t, "a read whose exec stopped reading its stdin")
 }

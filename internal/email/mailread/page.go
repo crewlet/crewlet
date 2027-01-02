@@ -448,10 +448,10 @@ func isClosed(name string) bool {
 // isRead is whether an attribute of an element can matter to what a person sees.
 func isRead(tag, name string) bool {
 	switch name {
-	case "action", "alt", "bgcolor", "class", "color", "data", "dir", "formaction", "height", "hidden", "href", "id", "label", "media",
+	case "action", "align", "alt", "bgcolor", "class", "color", "data", "dir", "formaction", "height", "hidden", "href", "id", "label", "media",
 		"open", "placeholder", "popover", "size", "start", "style", "text", "title", "type", "value", "width":
 		return true
-	case "link":
+	case "bottommargin", "leftmargin", "link", "marginheight", "marginwidth", "rightmargin", "topmargin":
 		return tag == "body"
 	}
 	return false
@@ -652,7 +652,7 @@ func newStart(name string, attributes []html.Attribute, styles *styles) *start {
 		case "href":
 			s.link = name == "a" || name == "area"
 		case "style":
-			styles.learn(a.Val)
+			styles.learn(a.Val, true)
 		}
 		s.old = append(s.old, oldStyle(name, a.Key, a.Val)...)
 	}
@@ -701,7 +701,7 @@ func (p *page) gather(tree *html.Node) {
 	}
 	in(tree)
 	for _, sheet := range sheets {
-		p.styles.learn(sheet) // before a rule asks for a variable
+		p.styles.learn(sheet, false) // before a rule asks for a variable
 	}
 	for _, sheet := range sheets {
 		p.styles.read(sheet)

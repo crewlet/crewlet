@@ -884,17 +884,17 @@ func (w *Writer) PurgeArtifactState(ctx context.Context, c Call, opID string, id
 }
 
 // EvictNode publishes a node's eviction from this log.
-func (w *Writer) EvictNode(ctx context.Context, by iam.Actor, opID, node string) (statelog.Result, error) {
-	return w.gateNode(ctx, by, opID, node, false)
+func (w *Writer) EvictNode(ctx context.Context, by iam.Actor, opID, node string, past ...statelog.Position) (statelog.Result, error) {
+	return w.gateNode(ctx, by, opID, node, false, past)
 }
 
 // ReadmitNode is the eviction's inverse commit.
-func (w *Writer) ReadmitNode(ctx context.Context, by iam.Actor, opID, node string) (statelog.Result, error) {
-	return w.gateNode(ctx, by, opID, node, true)
+func (w *Writer) ReadmitNode(ctx context.Context, by iam.Actor, opID, node string, past ...statelog.Position) (statelog.Result, error) {
+	return w.gateNode(ctx, by, opID, node, true, past)
 }
 
 // gateNode publishes one eviction record on the node's own subject.
-func (w *Writer) gateNode(ctx context.Context, by iam.Actor, opID, node string, readmit bool) (statelog.Result, error) {
+func (w *Writer) gateNode(ctx context.Context, by iam.Actor, opID, node string, readmit bool, past []statelog.Position) (statelog.Result, error) {
 	switch {
 	case node == "":
 		return statelog.Result{}, fmt.Errorf("%w: an eviction names no node", ErrInvalid)
@@ -909,7 +909,7 @@ func (w *Writer) gateNode(ctx context.Context, by iam.Actor, opID, node string, 
 	at := w.now()
 	return w.publisher.Publish(ctx, statelog.Request{
 		Subject: subject.framework(), Scope: ScopeSet{Subject: true}.Resolve(subject), OpID: opID,
-		Pattern: statelog.PatternArbitrated, NodeGate: true,
+		Pattern: statelog.PatternArbitrated, NodeGate: true, Past: past,
 		Standing: func(tx *sql.Tx, held statelog.Position) error {
 			row, found, err := standingIn(ctx, tx, node)
 			if err != nil {
@@ -920,7 +920,7 @@ func (w *Writer) gateNode(ctx context.Context, by iam.Actor, opID, node string, 
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decision(stamp, c, subject, OpEviction, opID, Eviction{
 				NodeID: node, EvictedBy: by.Name, EvictedAt: at,
-				Readmitted: readmit, Stands: stamp.Stands(readmit),
+				Readmitted: readmit, Stands: stamp.Stands(readmit), Past: stamp.Past(),
 			})
 		},
 	})

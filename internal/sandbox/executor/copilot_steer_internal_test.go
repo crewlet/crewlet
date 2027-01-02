@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -133,6 +134,8 @@ func startCopilotProbe(t *testing.T, settings copilotExtensionSettings, env ...s
 	if settings.GraceMs == 0 {
 		settings.GraceMs = sandbox.JobStopGrace.Milliseconds()
 	}
+	settings.HookMs = cmp.Or(settings.HookMs, copilotHookWait.Milliseconds())
+	settings.SettleMs = cmp.Or(settings.SettleMs, copilotHookSettle.Milliseconds())
 	source, err := copilotExtension(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +153,7 @@ func startCopilotProbe(t *testing.T, settings copilotExtensionSettings, env ...s
 		filepath.Join(dir, "ext", "copilot_hold.mjs"): string(copilotHoldScript),
 		filepath.Join(dir, "ext", holdClientFile):     string(holdClient),
 		filepath.Join(dir, "ext", copilotServersFile): string(copilotServersScript),
+		filepath.Join(dir, "ext", copilotHooksFile):   string(copilotHooksScript),
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)

@@ -4,7 +4,8 @@
 // other MCP server off the bridge's names, and holds it open while the engine
 // is asked what becomes of work still running (copilot_hold.mjs, beside it).
 // The servers of the checkout the run started in it holds to the config its
-// seat trusts (copilot_servers.mjs, beside it too).
+// seat trusts (copilot_servers.mjs), and another extension that never answers a
+// hook it ends (copilot_hooks.mjs), both beside it too.
 //
 // The engine embeds this file (copilotsteer.go) and writes it with the run's
 // own settings in place of the `config` placeholder below: the notes route, the
@@ -146,6 +147,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { joinSession } from "@microsoft/copilot-sdk/extension"
 
 import { holding } from "./copilot_hold.mjs"
+import { watchingHooks } from "./copilot_hooks.mjs"
 import { holdingServers } from "./copilot_servers.mjs"
 import { toldSteps } from "./hold_client.mjs"
 
@@ -290,6 +292,8 @@ async function arm({
   unheld,
   hold: holdConfig,
   servers: serversConfig,
+  hookMs,
+  settleMs,
 }) {
   // kept is what an earlier process of this launch left (A RESTART RESUMES THE
   // RUN, above): the requests counted, the cursor, and the inbox ids sent; or
@@ -486,10 +490,29 @@ async function arm({
   // for a start that was not trusted; made once the session is joined.
   let servers = null
 
+  // waits ends another extension that never answers a hook, made once the session
+  // is joined; atWork counts the hooks this one is answering.
+  let waits = null
+  let atWork = 0
+  const counted = (hooks) =>
+    Object.fromEntries(
+      Object.entries(hooks).map(([name, hook]) => [
+        name,
+        async (input) => {
+          atWork++
+          try {
+            return await hook(input)
+          } finally {
+            atWork--
+          }
+        },
+      ]),
+    )
+
   // handNested is the listing of the checkouts cloned since the last of the main
   // agent's tools (A CHECKOUT CLONED DURING THE RUN, above), "" for none.
-  const handNested = (input) => {
-    if (!handing || mainAgent(input) === false || aborting) return ""
+  const handNested = () => {
+    if (!handing) return ""
     let listing
     try {
       listing = execFileSync(helper, ["-adapter", "copilot-nested", "-config", nested], {
@@ -651,7 +674,7 @@ async function arm({
   // soon as the session is joined.
   let rested = false // the main agent has been idle
   const session = await joinSession({
-    hooks: {
+    hooks: counted({
       onSessionStart: async (input) => {
         source = input?.source ?? null
         // THE RUN'S MARK that this extension ran in the session, which the
@@ -690,8 +713,8 @@ async function arm({
       onPostToolUse: async (input) => {
         await capAfterTool(input)
         await servers?.settled()
-        const held = mainAgent(input) === false || aborting ? "" : (servers?.line() ?? "")
-        return withTold(input, [handNested(input), held])
+        if (mainAgent(input) === false || aborting) return
+        return withTold(input, [handNested(), servers?.line() ?? "", waits?.line() ?? ""])
       },
       onPostToolUseFailure: async (input) => {
         await capAfterTool(input)
@@ -706,10 +729,18 @@ async function arm({
         if (polling && !life.signal.aborted && !spent()) await ask(life.signal, stopAskMs)
         await hold?.stopping()
       },
-    },
+    }),
+  })
+  waits = watchingHooks({
+    session,
+    waitMs: hookMs,
+    settleMs,
+    busy: () => atWork > 0,
+    warn: (line) => quietly(session.log(line, { level: "warning" })),
   })
   session.on((event) => {
     if (event === null || typeof event !== "object") return
+    waits.heard(event)
     if (event.type === "assistant.message") answered = true
     if (event.type === "subagent.started" && typeof event.agentId === "string") {
       agents.set(event.agentId, named(event.data?.agentName))

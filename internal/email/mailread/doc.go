@@ -72,14 +72,18 @@
 // ([SignUnknownSet]). Which text is hidden is worked out from the styles, those of the elements and
 // those of the sheets in the page, weighed and inherited as CSS has it, with conditions, layers,
 // variables and rules in rules, and from old attributes such as bgcolor. The words that a style
-// writes are read as well. Hidden is
+// writes are read as well, also those before an item of a list, and so are those in a field. Hidden is
 //
 //   - what is not shown, by its style, by the attribute hidden, or because it stands in an
 //     element that no mail program shows or that somebody has to open first ([SignNotShown])
 //   - what has no ink ([SignTransparent]), letters of at most two pixels ([SignTiny]), and
 //     letters in the color behind them, or nearly ([SignSameColor])
-//   - what stands in a box without width or height that cuts off the rest, or is clipped
-//     away ([SignNoRoom]), and what was moved off the page ([SignOffPage]).
+//   - what stands in a box without width or height that cuts off the rest, or outside of one that
+//     does, what is clipped away, and letters that lie on each other ([SignNoRoom])
+//   - what was moved off the page, also by the margin of a box before it ([SignOffPage]).
+//
+// Where a text begins and ends is guessed, and it is called hidden only where none of it can show. So
+// one that a browser hides by a few pixels is missed, and one of which a few letters show is seen.
 //
 // It stands in the copy where a person reads past it, with how it was hidden. That proves
 // nothing by itself: newsletters hide the line that a list of messages is to show.
@@ -91,14 +95,23 @@
 //     for what stands beside an element, by :not, :is or :nth-child. So is what stands in
 //     @container, @scope or @starting-style, in a condition about something that this package
 //     does not know, or in a sheet that is loaded, also from an address that holds it
-//   - a variable that a page sets to several things, and words that a style takes from an
-//     attribute
+//   - a variable that a page sets to several things, what a page declares or asks itself
+//     (@property, @function, attr(), if()), and functions in a length that are newer than clamp()
 //   - colors in newer notations than hsl(), filters but for opacity and blur, masks, blending,
-//     animations, shadows, and letters that are pushed together or turned to show their back
+//     animations, shadows, strokes, paths and perspective, and letters that are turned to show
+//     their back
 //   - the character set that a browser guesses from the letters of a page that names none
-//   - whatever takes laying out the page: text behind another box or beside a gradient that
-//     does not reach it, and a box that is cut off halfway, turned away, or cut to a shape that
-//     its words are not in.
+//   - words that a style writes by quotes, counters or text-overflow, and the looks of the first
+//     line and the first letter of a text
+//   - whatever takes laying out the page: text behind another box or beside a gradient that does not
+//     reach it, below the end of a box that cuts it off, beside a box that floats, in the middle of one
+//     that doesn't say how wide it is, or in a later cell of a table, a grid or a row; what stands from
+//     top to bottom; and a box that is turned away, made larger than the page, cut to a shape that its
+//     words are not in, or without height because all in it has a place of its own.
+//
+// Called hidden is also what a person could find: a text a page or more to the right, one in a box
+// that is placed beside the box without room around it, and one that something higher on its line
+// moves back to the page.
 //
 // The choices of a closed list count as seen. So does what a browser leaves out beside a
 // <frameset>, beside a <template> that is shown in its place, and in a column that a <col>
@@ -172,7 +185,7 @@
 //
 // Letters of an office file are seen by the line around them as well as by their ink, and by a
 // shadow or a glow that is larger than they are and has another color than what is behind it. A
-// relief shows them in any color.
+// relief shows them in any color. The words of old WordArt have its fill, its line and its shadow.
 //
 // Comments, the notes of a slide and what people wrote on a page have a remark of their own.
 //
@@ -200,10 +213,13 @@
 //
 // A word of a letter stands on a marker or its own shading, or else on that of its paragraph, of its
 // cell or of the page. Each of these can have it from a style, and can take away the one of its style,
-// which Word calls "No color". A word can turn off a shadow of its style as well, and Word turns it off
-// where the style of the paragraph and that of the word both turn it on.
+// which Word calls "No color". An ink that is left to the program goes by all of these but a marker,
+// and the style of a box can have one for its words. A word can turn off a shadow of its style as well,
+// and Word turns it off where the style of the paragraph and that of the word both turn it on. A style
+// counts for what it is made for alone: one of paragraphs says nothing of a word that names it.
 // The label of a list's item looks as the end of its paragraph does, but for a shading there, and has
-// over that what the list says.
+// over that what the list says. A box that floats has of its line only whether that is shown, and goes
+// with the frame around it unless it says that it goes by the page.
 //
 // The title of a chart in a letter or a book stands on what fills it or the chart, unless somebody
 // moved it. Any other word of a chart can be a label on a bar as well as beside it, so its color
@@ -215,18 +231,22 @@
 //     masks, ways to mix colors, and layers that a rule switches; what other letters, dashed
 //     lines, tiles, or colors that don't run along a line lie over; a text in the color of the
 //     picture behind it. A cut to any other shape counts as one to the box around it
-//   - in a letter: a picture or a box over a text, since where a text stands takes laying it out
+//   - in a letter: a picture or a box over a text, or behind one in a box that floats, or in a group
+//     where another thing was drawn before it, since where a text stands takes laying it out, and a
+//     text that is fitted to a width or raised out of its line
 //   - on a slide: what lies over a text and is no box, is smaller than the text's own, or can
 //     let something through, as many kinds of pictures can. A turned thing counts as if it were
 //     not, and where things come and go none lies over another. The words that its layout and its
 //     master put on it are not read, and the color of its charts' titles says nothing
-//   - behind the letters of a slide: a picture, a gradient, a pattern, the cells of a table, and
-//     whatever is not their own shape. Letters on any of these count as seen, and so do those on
-//     the ground of a slide where things come and go
+//   - behind the letters of a slide: the cells of a table, and whatever is not their own shape. They
+//     count as seen there, and so do those on the ground of a slide where things come and go
+//   - behind letters in any drawing: a picture, several colors, and an outline around a part of it.
+//     On these they count as seen. One around nothing, as a line has, fills nothing behind them
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
-//   - in every office file: the looks of letters by the style of their table and of a cell by a
-//     condition, a theme that a slide or a chart brings with it, the shadows that the theme has
-//     for a shape, and the styles of drawings in the form of before 2010
+//   - in every office file: the looks and the place of letters by the style of their table, where a
+//     wide cell puts those behind it, the looks of a cell by a condition, a theme that a slide or a
+//     chart brings with it, the shadows that the theme has for a shape, and of a drawing in the form
+//     of before 2010 how far away it lies and its size
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //
@@ -278,10 +298,10 @@
 // style, the text of a cell. Every loop over what stands in one asks for its share, which was
 // measured, and ends where nothing is left. All of it is about a second.
 //
-// Of 170 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3.3
+// Of 184 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3.3
 // seconds (files with eleven thousand names each), and none needs a process of more than 290 MB,
-// the message in it (a page of nothing but short lines). Of the 87 with a document these are 2.7
-// seconds (formats of numbers with a million letters each) and 220 MB (a PDF of texts that do
-// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 1 January
-// 2027, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
+// the message in it (a page of nothing but short lines). Of the 95 with a document these are 2.7
+// seconds (formats of numbers with a million letters each) and 250 MB (a book of nothing but
+// looks of cells). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 2
+// January 2027, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
 package mailread

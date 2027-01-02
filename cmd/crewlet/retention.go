@@ -836,12 +836,21 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	node, rest := splitSubject(args)
 	var confirm, opID *string
 	var force *bool
+	var past []string
 	client, err := nodeClientFor(environ, rest, "retention "+verb, stderr, func(fs *flag.FlagSet) {
 		confirm = fs.String("confirm", "",
 			"repeat the node id, because this changes whether that machine's records apply")
 		opID = opIDFlag(fs,
 			"the operation id an earlier run of this gesture answered with, to "+
 				"finish it on the logs it did not reach; empty starts a new one")
+		fs.Func("past", "a record that an earlier run named and this node can't read or get past, as "+
+			"<stream>@<generation>:<sequence>, to have it decided without that record; repeat it for more", func(at string) error {
+			if _, err := statelog.ParsePosition(at); err != nil {
+				return err
+			}
+			past = append(past, at)
+			return nil
+		})
 		if evict {
 			force = fs.Bool("force", false,
 				"evict a node that still shows as live or away (one that won't "+
@@ -891,6 +900,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	if forced {
 		again += " -force"
 	}
+	for _, at := range past {
+		again += " -past " + at
+	}
 
 	// THE WATERMARK BEFORE AND AFTER, so an operator sees what the gesture
 	// did rather than being told it succeeded. The trim floor is what an
@@ -902,6 +914,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	if forced {
 		query.Set("force", "true")
 	}
+	query["past"] = past
 	path := fmt.Sprintf("/worklet/retention/%s/%s?%s", verb, url.PathEscape(node),
 		query.Encode())
 	// PATIENTLY, for the reason [nodeClient.patiently] names: how long a
@@ -994,7 +1007,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		})
 		for _, line := range gateAdvice(d.Actions, gateAdviceContext{
 			again: again, forced: forced, readmit: !evict, node: node,
-			stream: d.Stream, perLog: true}) {
+			stream: d.Stream, past: d.Past, perLog: true}) {
 			fmt.Fprintf(stdout, "    %s\n", line)
 		}
 	}
@@ -1005,8 +1018,8 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		// that is about to.
 		how := "the gate takes effect as each data node reaches it."
 		if waits {
-			// NEVER THAT IT FINISHES BY ITSELF: this node's applier is stopped on
-			// such a log until somebody re-anchors it.
+			// NEVER THAT IT FINISHES BY ITSELF: this node's applier stands on
+			// such a log until somebody does what the line says.
 			how = "where its line above says what it waits for, this node applies it only " +
 				"after that. On any other the gate takes effect as each data node reaches it."
 		}
@@ -1104,6 +1117,9 @@ type gateDomain struct {
 	Reason string `json:"reason"`
 	Error  string `json:"error"`
 
+	// Past is each record to name with -past, beside the action that says so.
+	Past []string `json:"past"`
+
 	// Actions and Hint are the node's own judgement of a log the gesture
 	// did not finish: what to do, as values this command renders as its
 	// own flags ([gateAdvice]), and the sentence saying why in no
@@ -1128,6 +1144,7 @@ type gateAdviceContext struct {
 	readmit bool
 	node    string
 	stream  string
+	past    []string
 
 	// refusal is the code of the refusal the actions came with — empty
 	// for a log's line under a 200 — because one action names a
@@ -1181,6 +1198,8 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 		case statelog.GateMoreRoom:
 			out = append(out, "give "+c.stream+" more room with `crewlet fleet set`, then "+
 				"run this again with "+c.again)
+		case statelog.GateNameRecord:
+			out = append(out, "to go past it, run this again with "+c.again+" -past "+strings.Join(c.past, " -past "))
 		case statelog.GateWait:
 			if line := waitAdvice(c.refusal); line != "" {
 				out = append(out, line)

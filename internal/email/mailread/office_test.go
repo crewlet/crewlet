@@ -19,7 +19,10 @@ const (
 		` xmlns:wp="` + officeOpen + `drawingml/2006/wordprocessingDrawing" xmlns:xdr="` + officeOpen + `drawingml/2006/spreadsheetDrawing"` +
 		` xmlns:pic="` + officeOpen + `drawingml/2006/picture" xmlns:mc="` + officeOpen + `markup-compatibility/2006"` +
 		` xmlns:m="` + officeOpen + `officeDocument/2006/math" xmlns:c="` + officeOpen + `drawingml/2006/chart"` +
-		` xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"`
+		` xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"` +
+		` xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas"` +
+		` xmlns:lc="` + officeOpen + `drawingml/2006/lockedCanvas"` +
+		` xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"`
 	excelNames = ` xmlns="` + officeOpen + `spreadsheetml/2006/main" xmlns:r="` + officeOpen + `officeDocument/2006/relationships"`
 )
 
@@ -203,6 +206,7 @@ func TestOfficeFilesAreRead(t *testing.T) {
 			"xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `><xdr:twoCellAnchor><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="x"/></xdr:nvSpPr><xdr:spPr/><xdr:txBody><a:p><a:r><a:t>on the table</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor></xdr:wsDr>`,
 		}), "\u27e6sheet 1: Prices\u27e7\nItem | In stock \u27e6link 1: https://example.com/pay\u27e7 | | Price & tax\nLamp | TRUE | | 1234.50 \u20ac \u27e6comment: ask Kim\u27e7\nin stock | | | | #REF!\n\u27e6comment: far off\u27e7\non the table"},
 		"a letter with a tab": {"a.docx", wordOf(t, `<w:p><w:r><w:t>Total</w:t><w:tab/><w:t>100</w:t></w:r></w:p>`, nil), "Total 100"},
+		"signs in a letter":   {"a.docx", wordOf(t, `<w:p><w:r><w:sym w:font="Wingdings" w:char="F0FC"/><w:sym w:font="Arial" w:char=" 0041 "/></w:r></w:p>`, nil), "\u2713A"},
 		"days that are counted from 1904": {"a.xlsx", excelOf(t, `<sheetData><row><c s="7"><v>1</v></c></row></sheetData>`, map[string]string{
 			"xl/workbook.xml": `<workbook` + excelNames + `><workbookPr date1904="1"/><sheets><sheet name="Prices" sheetId="1" r:id="rId1"/></sheets></workbook>`,
 		}), "\u27e6sheet 1: Prices\u27e7\n1904-01-02"},
@@ -307,6 +311,11 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 		return all
 	}
 	steps := level(0, "decimal", "%1.", "") + level(1, "decimal", "%1.%2", "") + level(2, "lowerLetter", "(%3)", "")
+	// A list can go by a style, and the style have a list, or a list say that it is the style's.
+	const byStyle = `<w:abstractNum w:abstractNumId="7"><w:numStyleLink w:val="S"/></w:abstractNum>`
+	ofStyle := func(number, style, levels string) string {
+		return `<w:abstractNum w:abstractNumId="` + number + `"><w:styleLink w:val="` + style + `"/>` + levels + `</w:abstractNum>`
+	}
 	for name, c := range map[string]struct{ lists, body, want string }{
 		"numbers on three levels":        {one(steps) + own, items(0, 1, 1, 2, 2, 1, 2, 0, 1), "1. x\n1.1 x\n1.2 x\n(a) x\n(b) x\n1.3 x\n(a) x\n2. x\n2.1 x"},
 		"a level whose first is missing": {one(steps) + own, items(1, 0, 1), "1.1 x\n1. x\n1.1 x"},
@@ -332,6 +341,10 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 		"a box on an item": {one(steps) + own, strings.Replace(items(0, 0), `</w:r></w:p>`,
 			`</w:r><w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>y</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>`, 1), "1. x\ny\n\n2. x"},
 		"a list that is not there": {one(steps) + own, item(9, 0, "x") + item(0, 0, "x"), "- x\nx"},
+		"one that goes by a style": {byStyle + ofStyle("8", "S", steps) + ofStyle("9", "S", level(0, "decimal", "No. %1", "")) + own + `<w:num w:numId="2"><w:abstractNumId w:val="8"/></w:num>`,
+			item(1, 0, "x") + item(2, 0, "x") + item(1, 1, "x"), "1. x\n2. x\n2.1 x"},
+		"one whose style hides its labels": {byStyle + ofStyle("8", "S", level(0, "decimal", "%1.", "<w:rPr><w:vanish/></w:rPr>")) + own, items(0), "\u27e6hidden, not shown: 1.\u27e7\nx"},
+		"one whose style has none":         {byStyle + ofStyle("8", "T", steps) + own, items(0), "x"},
 		"an item whose end is white, and one behind it": {one(steps) + own, strings.Replace(items(0, 0), `</w:pPr>`, `<w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:pPr>`, 1),
 			"\u27e6hidden, in the color behind it: 1.\u27e7\nx\n2. x"},
 	} {
@@ -351,6 +364,31 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 	body := text("") + text(`<w:pPr><w:pStyle w:val="B"/></w:pPr>`) + text(`<w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr>`) + `<w:p/>` + text("")
 	if got, _ := textOfFile(t, "a.docx", wordOf(t, body, more)); got != "1. x\n1.1 x\nx\n2.\n3. x" {
 		t.Errorf("items by their style read as\n%s", got)
+	}
+	// What the style of a list names comes first, unless that is no other list.
+	named := `<w:num w:numId="2"><w:abstractNumId w:val="9"/></w:num>`
+	lists := byStyle + ofStyle("8", "S", steps) + ofStyle("9", "T", level(0, "decimal", "No. %1", ""))
+	for number, want := range map[string]string{"2": "No. 1 x", "1": "1. x", "3": "1. x"} {
+		of := styles(`<w:style w:type="numbering" w:styleId="S"><w:pPr><w:numPr><w:numId w:val="` + number + `"/></w:numPr></w:pPr></w:style>`)
+		for _, all := range []string{named + own, own + named} { // the named one can stand behind it
+			of["word/numbering.xml"] = `<w:numbering` + officeNames + `>` + lists + all + `</w:numbering>`
+			if got, _ := textOfFile(t, "a.docx", wordOf(t, items(0), of)); got != want {
+				t.Errorf("an item of a list by a style with the list %s, of %s, reads as\n%s", number, all, got)
+			}
+		}
+	}
+	// That list can go by a style as well, in whichever order they stand.
+	chain := styles(`<w:style w:type="numbering" w:styleId="S"><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:style>` +
+		`<w:style w:type="numbering" w:styleId="R"><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr></w:style>`)
+	kinds := byStyle + strings.NewReplacer(`"7"`, `"8"`, `"S"`, `"R"`).Replace(byStyle) + ofStyle("9", "R", level(0, "decimal", "No. %1", ""))
+	list := func(number, kind string) string {
+		return `<w:num w:numId="` + number + `"><w:abstractNumId w:val="` + kind + `"/></w:num>`
+	}
+	for _, all := range []string{own + list("2", "8") + list("3", "9"), list("3", "9") + list("2", "8") + own, list("2", "8") + own + list("3", "9")} {
+		chain["word/numbering.xml"] = `<w:numbering` + officeNames + `>` + kinds + all + `</w:numbering>`
+		if got, _ := textOfFile(t, "a.docx", wordOf(t, items(0), chain)); got != "No. 1 x" {
+			t.Errorf("an item of a list that goes by others, of %s, reads as\n%s", all, got)
+		}
 	}
 }
 
@@ -454,6 +492,18 @@ func TestDocumentsShareWhatIsRead(t *testing.T) {
 	} {
 		if !strings.Contains(m.Text, end+"\u27e7 "+name+".docx") {
 			t.Errorf("of the letter %s it is not said that it is one %s:\n%.900s", name, end, m.Text)
+		}
+	}
+}
+
+// TestABookSaysThatRowsAreMissing holds that the copy says so where a table has more rows than there is room for, also
+// where the room ends with the last cell of one.
+func TestABookSaysThatRowsAreMissing(t *testing.T) {
+	t.Parallel()
+	const row = `<row><c t="str"><v>a word</v></c></row>`
+	for rows, end := range map[int]string{9: "whose 1 sheet stands below", mailread.MaxText / len("a word"): "the beginning of which stands below"} {
+		if _, m := textOfFile(t, "a.xlsx", excelOf(t, "<sheetData>"+strings.Repeat(row, rows)+"</sheetData>", nil)); !strings.Contains(m.Text, end+"\u27e7 a.xlsx") {
+			t.Errorf("of a book of %d rows it is not said that it is one %s:\n%.300s", rows, end, m.Text)
 		}
 	}
 }

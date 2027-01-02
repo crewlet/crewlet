@@ -72,6 +72,7 @@ func TestAnEndingFinishedAfterTheGiveBackLeavesTheBox(t *testing.T) {
 				if err := rig.recoverSeat(t.Context(), "node-a:2", rigLease.Epoch+1); err != nil {
 					t.Fatalf("the seat's recovery: %v", err)
 				}
+				rig.fireRetries() // the run holds its conversation until its end is recorded
 			},
 		},
 	} {

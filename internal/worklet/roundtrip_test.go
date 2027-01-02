@@ -511,6 +511,8 @@ func (w *testWaiter) Reached() statelog.Position { return w.Committed() }
 
 // StreamIdentity is always the live stream: this harness never rebuilds its
 // log.
+func (*testWaiter) StandsAt() (statelog.BadRecord, bool) { return statelog.BadRecord{}, false }
+
 func (w *testWaiter) StreamIdentity() error { return nil }
 func (w *testWaiter) Truncated() error      { return nil }
 

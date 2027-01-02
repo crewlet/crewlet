@@ -492,16 +492,14 @@ func sweepDeps(t testing.TB, estate store.ReplicatedHandle, log *sweepLog) state
 const noBound = time.Hour
 
 // sweep counts the anchors deps' copy holds below floor and appends the
-// records they call for, as the engine's trim does: counting under a context
-// bounded by budget (the deadline every log's sweep shares) and appending
-// within budget.
+// records they call for within budget. The count has the test's own context: on a
+// busy runner it alone can outlast the short budget a case is about, and a count
+// cut short is an error, not the stop the case looks for.
 func sweep(t testing.TB, deps statelog.SweepDeps, floor statelog.Position,
 	budget time.Duration) (statelog.Swept, error) {
 
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), budget)
-	plan, err := statelog.PlanSweep(ctx, deps, floor)
-	cancel()
+	plan, err := statelog.PlanSweep(t.Context(), deps, floor)
 	if err != nil {
 		return statelog.Swept{}, err
 	}
@@ -790,8 +788,14 @@ func TestEveryWaitASweepMakesIsBounded(t *testing.T) {
 			seedManyAnchors(t, estate, probeStream, 0, 2*statelog.AnchorsPerTrimmedRecord)
 			log := &sweepLog{}
 			deps := sweepDeps(t, estate, log)
-			if _, err := sweep(t, deps,
-				statelog.Position{Stream: probeStream, Generation: 1, Seq: 1}, budget); err != nil {
+			ctx, cancel := context.WithTimeout(t.Context(), budget)
+			defer cancel()
+			plan, err := statelog.PlanSweep(ctx, deps,
+				statelog.Position{Stream: probeStream, Generation: 1, Seq: 1})
+			if err != nil {
+				t.Fatalf("the count: %v", err)
+			}
+			if _, err = plan.Sweep(t.Context(), budget); err != nil {
 				t.Fatalf("the sweep: %v", err)
 			}
 			waits := log.runner.waits()
@@ -897,16 +901,18 @@ func TestASweepAppendsNoRecordPastItsBudget(t *testing.T) {
 // A RECORD WHOSE ADMISSION IS STILL WAITING WHEN THE BUDGET RUNS OUT IS NOT
 // APPENDED, and the sweep stops with no error: the admission waits on this
 // node's other appends, and how long the sweep may wait on anything is the
-// budget's to decide.
+// budget's to decide. The count before it took longer than the budget, as it may
+// on a busy node, and that is none of the budget's.
 func TestASweepWhoseAdmissionOutlastsItsBudgetStops(t *testing.T) {
 	t.Parallel()
+	const budget = 50 * time.Millisecond
 	estate := sweepEstate(t)
 	seedManyAnchors(t, estate, probeStream, 0, 2*statelog.AnchorsPerTrimmedRecord)
-	log := &sweepLog{}
+	log := &sweepLog{held: 4, runner: &sweepRunner{slow: 2 * budget}}
 	deps := sweepDeps(t, estate, log)
 	deps.Admission = waitingAdmission{}
 	swept, err := sweep(t, deps,
-		statelog.Position{Stream: probeStream, Generation: 1, Seq: 1}, 50*time.Millisecond)
+		statelog.Position{Stream: probeStream, Generation: 1, Seq: 1}, budget)
 	if err != nil || swept.Records != 0 || !swept.Remain || len(log.made()) != 0 {
 		t.Fatalf("a sweep whose admission outlasted its budget = %+v, %v, appending "+
 			"%d — want nothing appended, no error and more remaining", swept, err,

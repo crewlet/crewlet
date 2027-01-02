@@ -29,7 +29,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	if !gated {
 		return says, nil, false, d.rowsStand(ctx, back, aloneThere(in.FirstSeq, false))
 	}
-	gates, err := g.fold(ctx, nil)
+	gates, err := g.fold(ctx)
 	if err != nil {
 		return says, nil, false, unreadStanding(err, d, spec.Name)
 	}
@@ -263,7 +263,7 @@ func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan Rean
 	if !gated {
 		return nil, nil, nil
 	}
-	gates, err := g.fold(ctx, nil)
+	gates, err := g.fold(ctx)
 	if err != nil {
 		return nil, nil, stoppedReanchor(err, "%s's generation %d is open at sequence %d, and whether this node was "+
 			"evicted meanwhile couldn't be read. Nothing else is committed; re-run the reanchor",

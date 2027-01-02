@@ -136,11 +136,68 @@ func TestAProfileMayNotPassThroughACredential(t *testing.T) {
 	}
 }
 
+// THE NAME OF A GIT SETTING IS NO CREDENTIAL, AND A LOGIN IN IT IS, wherever a
+// profile sets variables, which are stored and shown unredacted: in an address,
+// as a user name alone, and where the address does not parse. passthrough_env
+// holds no value to judge.
+//
+// Mutations, each red: judge one of the places by the name; read the value as an
+// address or as text alone.
+func TestALoginInTheNameOfAGitSettingIsRefused(t *testing.T) {
+	t.Parallel()
+	const name = "GIT_CONFIG_KEY_0"
+	places := map[string]func(p *Profile, value string){
+		"env":              func(p *Profile, v string) { p.Env = map[string]string{name: v} },
+		"isolation_env":    func(p *Profile, v string) { p.IsolationEnv = map[string]string{name: v} },
+		"subscription_env": func(p *Profile, v string) { p.SubscriptionEnv = map[string]string{name: v} },
+		"mcp.env":          func(p *Profile, v string) { p.MCP = &MCP{Env: map[string]string{name: v}} },
+	}
+	for value, login := range map[string]bool{
+		"core.abbrev": false,
+		"http.https://git.example.com/.sslVerify":                      false,
+		"url.https://user:made-up-password@git.example.com/.insteadOf": true,
+		"url.https://made-up-user-name@git.example.com/.insteadOf":     true,
+		"url.https://user:made-up%password@git.example.com/.insteadOf": true,
+	} {
+		for place, set := range places {
+			p, ok := Builtin("claude-code")
+			if !ok {
+				t.Fatal("no built-in claude-code profile")
+			}
+			set(&p, value)
+			err := p.ValidateCredentials("claude-code")
+			said := err != nil && strings.Contains(err.Error(), place+" ") && strings.Contains(err.Error(), "a login in it")
+			if (err != nil) != login || said != login {
+				t.Errorf("%s with %q: err = %v, want it refused for its login: %v", place, value, err, login)
+			}
+		}
+		var bad []string
+		(&Profile{}).validateFence("model_read.fence", map[string]string{name: value},
+			func(format string, args ...any) { bad = append(bad, format) })
+		if (len(bad) > 0) != login {
+			t.Errorf("a fence with %q: refused %v, want %v", value, len(bad) > 0, login)
+		}
+		_, err := Load("claude-code", map[string]any{"effort": map[string]any{
+			"env": map[string]any{"VENDOR_EFFORT": "{effort}", name: value}, "levels": []any{"high"}}})
+		if said := err != nil && strings.Contains(err.Error(), "effort.env sets "+name); said != login {
+			t.Errorf("effort.env with %q: err = %v, want it refused for its login: %v", value, err, login)
+		}
+	}
+	p, err := Load("claude-code", map[string]any{"passthrough_env": []any{name}})
+	if err == nil {
+		err = p.ValidateCredentials("claude-code")
+	}
+	if err != nil {
+		t.Errorf("passthrough_env naming %s is refused: %v", name, err)
+	}
+}
+
 // THE PREDICATE READS WHOLE NAME COMPONENTS. It decides whether an entry is
 // signed in, which keys travel into a coding box and which profile entries are
 // refused, so a loose match is wrong three ways: as substrings it read
 // HERMES_MAX_TOKENS as a key — the doctor then called an entry with no key
-// healthy — and refused Claude Code's own CLAUDE_CODE_MAX_OUTPUT_TOKENS.
+// healthy — and refused Claude Code's own CLAUDE_CODE_MAX_OUTPUT_TOKENS. The
+// variable git reads a setting's name from is none, and only that one.
 func TestACredentialNameIsJudgedByItsWholeComponents(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]bool{
@@ -161,6 +218,11 @@ func TestACredentialNameIsJudgedByItsWholeComponents(t *testing.T) {
 		"HTTPS_PROXY":                    false,
 		"MONKEY_PATH":                    false,
 		"AUTHOR_NAME":                    false,
+		"GIT_CONFIG_KEY_0":               false,
+		"GIT_CONFIG_KEY_12":              false,
+		"GIT_CONFIG_KEY_":                true,
+		"GIT_CONFIG_KEY_FILE":            true,
+		"MY_GIT_CONFIG_KEY_0":            true,
 	} {
 		if got := IsCredentialName(name); got != want {
 			t.Errorf("IsCredentialName(%q) = %v, want %v", name, got, want)

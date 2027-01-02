@@ -15,6 +15,12 @@
 // engine's CI (`make listed-modules`), where a [Refusal] is a change that would
 // stop a module companies have, seen before it is merged.
 //
+// # Who opens packages has no key
+//
+// Most packages are strangers'. So a store makes its list in two halves: [Build], which
+// reads packages and can take over what the last list says of them, and [Unsigned] with
+// [Seal], which open none and hold the list to the store's own folder.
+//
 // # The signature is over the list, and the list names every digest
 //
 // Whoever serves the file, or a copy of it, can keep it back and can hand out
@@ -41,6 +47,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 )
 
@@ -167,7 +174,12 @@ func Seal(index *Index, key ed25519.PrivateKey) ([]byte, error) {
 		return nil, err
 	}
 	signature := base64.StdEncoding.EncodeToString(ed25519.Sign(key, signed(list)))
-	return append([]byte(heading+" "+signature+"\n"), list...), nil
+	file := append([]byte(heading+" "+signature+"\n"), list...)
+	// Published, it would stand in place of a list that engines can read.
+	if len(file) > pack.MaxArchive {
+		return nil, fmt.Errorf("the list is %d KB, and %d KB is the most an engine fetches", len(file)>>10, pack.MaxArchive>>10)
+	}
+	return file, nil
 }
 
 // digestShape is compiled at its first use, never in every start of the binary.

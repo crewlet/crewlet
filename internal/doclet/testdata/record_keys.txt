@@ -36,6 +36,7 @@ doclet.CreatePayload.watchers
 doclet.Eviction.evicted_at
 doclet.Eviction.evicted_by
 doclet.Eviction.node_id
+doclet.Eviction.past
 doclet.Eviction.readmitted
 doclet.Eviction.stands
 doclet.Generation.by
@@ -130,6 +131,11 @@ op restore
 op retitle
 op tombstone
 op trimmed
+statelog.BadKind forged
+statelog.BadKind missing
+statelog.BadKind row_missing
+statelog.BadKind unknown_key
+statelog.BadKind unreadable
 statelog.CarriedEviction.at
 statelog.CarriedEviction.by
 statelog.CarriedEviction.lost
@@ -140,6 +146,9 @@ statelog.DecidedGates.back
 statelog.DecidedGates.evicted
 statelog.DecidedGates.since
 statelog.DecidedGates.through
+statelog.GatePast.at
+statelog.GatePast.kind
+statelog.GatePast.named
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
