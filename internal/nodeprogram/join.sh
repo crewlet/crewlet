@@ -90,14 +90,14 @@ main() {
 	done
 
 	if [ "$(id -u)" -eq 0 ]; then
-		# APART FROM THE DATA, since SELinux lets systemd start no program that lies under /var, and one under /opt once it has its label.
+		# APART FROM THE DATA, since SELinux lets systemd start no program that lies under /var. ROOT MAKES THESE TWO ALONE, which lie in
+		# directories of its own: for one further down the user crewlet may have put a link by now, to have root give it what that names.
 		dir=/var/lib/crewlet bin=/opt/crewlet/bin
 		if ! id crewlet >/dev/null 2>&1; then
 			useradd --comment Crewlet --home-dir "$dir" --no-create-home --user-group --shell /bin/sh crewlet
 		fi
 		install -d -o crewlet -g crewlet -m 750 "$dir"
-		install -d -o crewlet -g crewlet -m 755 "${bin%/*}" "$bin"
-		if command -v restorecon >/dev/null; then restorecon "${bin%/*}" "$bin"; fi
+		install -d -o crewlet -g crewlet -m 755 "${bin%/*}"
 		home=$(getent passwd crewlet | cut -d : -f 6)
 		mine() { runuser -u crewlet -- env HOME="$home" "$@"; }
 		ctl() { systemctl "$@"; }
@@ -120,6 +120,8 @@ main() {
 
 	changed=no
 	mine mkdir -p "$bin"
+	# The label by which SELinux knows a directory of programs. What comes in there gets it too.
+	if [ "$(id -u)" -eq 0 ] && command -v restorecon >/dev/null; then restorecon "$bin"; fi
 	while read -r name is; do
 		program "$name" "$is" </dev/null
 	done <<PROGRAMS

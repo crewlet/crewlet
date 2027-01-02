@@ -363,7 +363,7 @@ func sameLines(got, want string) bool {
 // systemd: what belongs to that user is an agent's to change, and root would run it.
 //
 // Mutations, each red: get a program as root; join as root; run the unit without a user; make the user again each time; leave the programs with
-// the data; leave them without their label.
+// the data; leave them without their label; make their directory as root, which follows a link that the user put there.
 func TestAsRootCrewletGetsAUserOfItsOwn(t *testing.T) {
 	t.Parallel()
 	each(t, func(t *testing.T, s *newServer) {
@@ -373,19 +373,23 @@ func TestAsRootCrewletGetsAUserOfItsOwn(t *testing.T) {
 		if !well {
 			t.Fatalf("it ended with:\n%s", said)
 		}
-		asRoot := slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return strings.HasPrefix(c, "as crewlet: ") })
-		asRoot = slices.DeleteFunc(asRoot, func(c string) bool { return strings.HasPrefix(c, "runuser -u crewlet -- env HOME=/var/lib/crewlet ") })
-		if want := []string{
+		asRoot := func(calls []string) []string {
+			return slices.DeleteFunc(slices.Clone(calls), func(c string) bool {
+				return strings.HasPrefix(c, "as crewlet: ") || strings.HasPrefix(c, "runuser -u crewlet -- env HOME=/var/lib/crewlet ")
+			})
+		}
+		want := []string{
 			"useradd --comment Crewlet --home-dir /var/lib/crewlet --no-create-home --user-group --shell /bin/sh crewlet",
 			"install -d -o crewlet -g crewlet -m 750 /var/lib/crewlet",
-			"install -d -o crewlet -g crewlet -m 755 /opt/crewlet /opt/crewlet/bin",
-			"restorecon /opt/crewlet /opt/crewlet/bin",
+			"install -d -o crewlet -g crewlet -m 755 /opt/crewlet",
 			"getent passwd crewlet",
+			"restorecon /opt/crewlet/bin",
 			"systemctl daemon-reload",
 			"systemctl enable --quiet crewlet.service",
 			"systemctl restart crewlet.service",
-		}; !slices.Equal(asRoot, want) {
-			t.Errorf("as root it asked\n%s\nwant\n%s", strings.Join(asRoot, "\n"), strings.Join(want, "\n"))
+		}
+		if got := asRoot(calls); !slices.Equal(got, want) {
+			t.Errorf("as root it asked\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 		if join := "as crewlet: crewlet join " + address + " " + code + " -dir /var/lib/crewlet -installed"; !slices.Contains(calls, join) {
 			t.Errorf("it asked\n%s\nwant among it %s", strings.Join(calls, "\n"), join)
@@ -404,8 +408,9 @@ func TestAsRootCrewletGetsAUserOfItsOwn(t *testing.T) {
 			}
 		}
 
-		if said, calls, well = s.runs(t, code); !well || slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "useradd") }) {
-			t.Errorf("run again it ended well: %t, asked\n%s\nand said\n%s", well, strings.Join(calls, "\n"), said)
+		want = append(want[1:len(want)-1:len(want)-1], "systemctl start crewlet.service")
+		if said, calls, well = s.runs(t, code); !well || !slices.Equal(asRoot(calls), want) {
+			t.Errorf("run again it ended well: %t, asked as root\n%s\nand said\n%s", well, strings.Join(asRoot(calls), "\n"), said)
 		}
 	})
 }

@@ -268,6 +268,8 @@ func TestEveryRefusalOfAJoinIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		{engine.ErrJoinKeysInVault, http.StatusConflict, "join_keys_in_vault", types.AuditRefused, ""},
 		{&engine.NoJoinSettings{Why: errors.New("stream.url names this machine alone")}, http.StatusConflict, "join_no_settings", types.AuditRefused,
 			"No settings can be made for another server here: stream.url names this machine alone."},
+		{&engine.JoinMemoryShort{Has: 4<<30 - 1, Needs: 7<<30 + 1}, http.StatusConflict, "join_memory_short", types.AuditRefused,
+			"This company's agents need 7.1 GiB of memory on a server, and this one has 3.9 GiB."},
 		{engine.ErrJoinTooMany, http.StatusConflict, "join_too_many", types.AuditRefused, ""},
 		{fmt.Errorf("%w: %w", engine.ErrJoinUnanswered, errors.New("no leader")), http.StatusServiceUnavailable, "unavailable", types.AuditUnknown,
 			"The store gave no answer to it, so it may have been kept all the same."},
