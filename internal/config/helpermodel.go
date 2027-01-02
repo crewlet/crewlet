@@ -175,8 +175,9 @@ const helperRefusal = "This model runs with tools of its own that Crewlet cannot
 	"so it cannot run Ask Crewlet, the Advisor or a check of email."
 
 // helperRunProblem says why the run a helper makes of entry would leave its
-// model a tool of its own, or "": judged on the argv that run carries
-// ([harnessprofile.Profile.ToolsOffProblem]), never on the profile's claim.
+// model a tool of its own, or "": judged on the argv, the files and the
+// environment that run is given ([harnessprofile.Profile.ToolsOffProblem]), never
+// on the profile's claim.
 func helperRunProblem(entry *LLMProvider) string {
 	own, err := harnessprofile.Load(entry.HarnessName(), entry.Overrides)
 	if err != nil {
@@ -194,24 +195,26 @@ func helperRunProblem(entry *LLMProvider) string {
 		return fmt.Sprintf("keeps its own local tools %s (%s)", localToolsWord(profile.LocalTools),
 			strings.TrimSpace(profile.LocalToolsNote))
 	}
-	if problem := profile.ToolsOffProblem(); problem != "" {
+	if problem := profile.ToolsOffProblem(entry.Env); problem != "" {
 		return "is not shown to run with no tool of its own: " + problem
 	}
-	// THE HELPER'S RUN SHARES THE ENTRY'S HOME, sign-in and settings files, so
-	// a denial that only a settings file of its own makes cannot hold there.
-	if !slices.Equal(profile.SeedFiles, own.SeedFiles) || !slices.Equal(mcpSeeds(profile), mcpSeeds(own)) {
-		return "turns its web tools off only through settings files of its own, which a run " +
+	// THE HELPER'S RUN SHARES THE ENTRY'S HOME, its sign-in and the settings files
+	// in it, so a denial that a file there makes cannot hold. One in the call's own
+	// directory is that call's alone.
+	if !slices.Equal(homeSeeds(profile), homeSeeds(own)) {
+		return "turns its web tools off only through settings files of its own in the home, which a run " +
 			"sharing the entry's sign-in cannot keep apart"
 	}
 	return ""
 }
 
-// mcpSeeds is the settings files a profile's run with tools writes.
-func mcpSeeds(p harnessprofile.Profile) []harnessprofile.SeedFile {
-	if p.MCP == nil {
-		return nil
+// homeSeeds is the settings files that a profile's calls share, those of a seat's home.
+func homeSeeds(p harnessprofile.Profile) []harnessprofile.SeedFile {
+	seeds := slices.Clone(p.SeedFiles)
+	if p.MCP != nil {
+		seeds = append(seeds, p.MCP.Seed...)
 	}
-	return p.MCP.Seed
+	return slices.DeleteFunc(seeds, func(f harnessprofile.SeedFile) bool { return f.Scope() != harnessprofile.SeedHome })
 }
 
 // HelperKeys are the providers.llm entries that the helpers of jobs run on, every helper's

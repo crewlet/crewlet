@@ -501,7 +501,7 @@ func TestARecountOlderThanOneWrittenBeforeItReadsAgain(t *testing.T) {
 	stale.arm(func() {
 		// ANOTHER NODE ENDS THE RUN, record and all, in the store alone...
 		decided, ok, err := rig.pending.DecideEnding(ctx, "t1",
-			ending{whileIn: Active, launch: EveryLaunch}.decision())
+			ending{whileIn: Active, launch: EveryLaunch}.decision(nil))
 		if err != nil || !ok {
 			t.Errorf("the premise: another node's ending = %v, %v", ok, err)
 			return

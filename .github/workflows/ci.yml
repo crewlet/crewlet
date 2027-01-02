@@ -166,7 +166,13 @@ jobs:
       # -vet=off` (the Makefile's GOTESTRUN says why): `go vet ./...` runs every
       # analyzer `go test` would, and more, over the same packages and their
       # _test.go files. Drop this step and nothing in CI vets at all.
-      - run: go vet ./...
+      #
+      # TWO PACKAGES AT A TIME. `internal/engine` compiled with its tests takes
+      # some 10 GB by itself, and vet compiles it after any change that it
+      # imports. Beside three more, as many as the runner has processors, the
+      # step took 15.8 of its 16 GB and 2.8 GB of swap, and runners were lost.
+      # Two at a time peak at 12 GB, and were done sooner (379 s for 409 s).
+      - run: go vet -p 2 ./...
       # THE GATES OVER THE SOURCE TREE, the suite's third part, which no shard
       # runs (`go doc ./internal/solo/treegate`): here because the steps above
       # compiled the module they type. Run also where vet or the build was red,

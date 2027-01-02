@@ -276,7 +276,7 @@ func TestAFailedLaunchGivesItsSeatBack(t *testing.T) {
 				if err != nil {
 					t.Fatalf("Launch: %v", err)
 				}
-				if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{},
+				if _, err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, Fence{}, time.Time{},
 					types.ExecutorFailureSuspensionUnrecorded, "the conversation could not be written"); err != nil {
 					t.Fatalf("FailRun: %v", err)
 				}

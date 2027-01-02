@@ -3973,14 +3973,15 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err
 	// most needs the turn closed (phase events already put the seat into
 	// `working`). After what its auxiliary calls cost, and charged to the work
 	// item after the record of its end exists ([Engine.endSegment]). Before the
-	// park is written: that write opens the run to everything that can END the
-	// parked turn (its collection, a loss, a person's stop), and each end must be
-	// newer than the park. Published after, a stop landing in between is dated
-	// before the park and readers taking the newest record leave the turn parked
-	// for good. The runner holds the parked state until the frame unwinds, which
-	// this does not.
+	// park is written, and its instant written WITH it ([segmentCharge.dated]):
+	// that write opens the run to everything that can END the parked turn (its
+	// collection, a loss, a person's stop), and each end decided from then on is
+	// dated after the instant on the row ([sandbox.AfterPark]). The order of the
+	// writes alone does not do it: another clock dates the end, and readers
+	// taking the newest record would leave the turn parked for good. The runner
+	// holds the parked state until the frame unwinds, which this does not.
 	tel.goesBack = goesBack(ctx, req, res, err)
-	e.endSegment(ctx, tel, spend, res, err, charge)
+	charge.dated = e.endSegment(ctx, tel, spend, res, err, charge)
 	endedAtPark := false
 	if res.Suspended {
 		// Its answer is what the indicator follows, not `res.Suspended`: intent

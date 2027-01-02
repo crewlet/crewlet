@@ -103,5 +103,5 @@ test("everythingHelpers takes a helper with no model or one on a model gone, nev
   expect(at(null, null)).toEqual({ assistant: true, advisor: true });
   expect(at("default", "gone")).toEqual({ assistant: false, advisor: true });
   expect(at("gone", "default-host")).toEqual({ assistant: true, advisor: false });
-  expect(at(null, null, "opencode")).toEqual({ assistant: false, advisor: false });
+  expect(at(null, null, "codex")).toEqual({ assistant: false, advisor: false });
 });

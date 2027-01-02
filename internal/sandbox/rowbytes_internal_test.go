@@ -1271,7 +1271,7 @@ func worstRow(t *testing.T) PendingRun {
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
 		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, RoundSteps: roundSteps,
 		Meets: runMeets, Hold: hold,
-		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
+		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Dated: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
 			Collected: true, InputTokens: math.MaxInt, OutputTokens: math.MaxInt, CacheReadTokens: math.MaxInt,
@@ -1315,8 +1315,8 @@ func worstRow(t *testing.T) PendingRun {
 		BoxRoom: BoxRoom{Memory: math.MaxInt64, CPU: math.MaxInt64}, RoomWaitSince: worstAt,
 		Relaunch: &RunRelaunch{Launch: uuid.NewString(), Continues: true, Box: plain(128)},
 		// WHEN ITS TURN PARKED AND WHEN ITS OWNER TOOK IT OVER, which busy
-		// time counts its park from.
-		ParkedAt: worstAt, ClaimedAt: worstAt,
+		// time counts its park from, and the instant its end is dated after.
+		ParkedAt: worstAt, ClaimedAt: worstAt, ParkDated: worstAt,
 		Lost: &JobLoss{Cause: LossCause(plain(32)), Node: plain(64), At: worstAt}, RoundLosses: math.MaxInt,
 		Round: uuid.NewString(), AnsweredJob: uuid.NewString(),
 		HeldFor: Condition(plain(32)), HeldUntil: deadlineAt(worstAt), Holds: math.MaxUint64,

@@ -121,6 +121,7 @@ func reaper(ctx context.Context, t *testing.T, rig *coordRig, store PendingStore
 	next.waiterRig = rig.waiterRig
 	next.coordinator.pending = store
 	next.coordinator.queue = rig.queue
+	next.coordinator.mint = rig.minted
 	owner := "node-" + string(rune('a'+epoch))
 	if prepare != nil {
 		prepare(next)

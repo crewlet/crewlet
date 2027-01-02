@@ -2,8 +2,10 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,7 +73,15 @@ func TestAStopEndsTheRunningExecutorAndClosesItsTurnAsStopped(t *testing.T) {
 	var (
 		stops, losses, turnStops int
 		lastEnd, lastStopped     bool
+		onRecord                 strings.Builder
 	)
+	// WHAT IS MISSING AND WHAT IS THERE, in the order the store gives a turn's
+	// records: an end dated before the park it closes shows here and nowhere else.
+	missing := func() string {
+		return fmt.Sprintf("the run's stop %d times, the turn's %d, the last turn_completed an end: %v, "+
+			"the last agent_turn_completed stopped: %v; the turn's record:%s\n%s",
+			stops, turnStops, lastEnd, lastStopped, onRecord.String(), n.diagnose())
+	}
 	waitFor(t, "the turn's stop on the record", func() bool {
 		evs, _, err := n.engine.Backends().Store.Events().Turn(t.Context(), running.TurnID, 0, time.Now())
 		if err != nil {
@@ -79,6 +89,7 @@ func TestAStopEndsTheRunningExecutorAndClosesItsTurnAsStopped(t *testing.T) {
 		}
 		stops, losses, turnStops = 0, 0, 0
 		lastEnd, lastStopped = false, false
+		onRecord.Reset()
 		for _, ev := range evs {
 			var rec struct {
 				Suspended bool   `json:"suspended"`
@@ -87,6 +98,8 @@ func TestAStopEndsTheRunningExecutorAndClosesItsTurnAsStopped(t *testing.T) {
 				StoppedBy string `json:"stopped_by"`
 			}
 			_ = json.Unmarshal(ev.Payload, &rec)
+			fmt.Fprintf(&onRecord, "\n  %s %s suspended=%v stopped=%v failed=%v",
+				ev.Time.UTC().Format(time.RFC3339Nano), ev.Type, rec.Suspended, rec.Stopped, rec.Failed)
 			switch ev.Type {
 			case "executor_stopped":
 				if rec.StoppedBy == "e2e" {
@@ -105,7 +118,7 @@ func TestAStopEndsTheRunningExecutorAndClosesItsTurnAsStopped(t *testing.T) {
 			}
 		}
 		return stops > 0 && turnStops > 0 && lastEnd && lastStopped
-	}, n.diagnose)
+	}, missing)
 	if losses != 0 {
 		t.Fatalf("the stopped run was announced as lost %d times", losses)
 	}

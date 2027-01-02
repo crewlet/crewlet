@@ -80,7 +80,7 @@ func HelperEligible() []string {
 	var out []string
 	for _, name := range WebDeniable() {
 		p, err := Load(name, map[string]any{"web_tools": string(WebToolsDenied)})
-		if err == nil && p.ToolsOffProblem() == "" {
+		if err == nil && p.ToolsOffProblem(nil) == "" {
 			out = append(out, name)
 		}
 	}
@@ -269,12 +269,11 @@ func (p Profile) Clone() Profile {
 	out.HostTools = p.HostTools.clone()
 	out.HostSettings = p.HostSettings.clone()
 	if p.ToolsOff != nil {
-		args := make([][]string, len(p.ToolsOff.Args))
-		for i, run := range p.ToolsOff.Args {
-			args[i] = slices.Clone(run)
-		}
-		out.ToolsOff = &ToolsOff{Args: args, Refuses: slices.Clone(p.ToolsOff.Refuses),
-			Note: p.ToolsOff.Note}
+		off := *p.ToolsOff
+		off.Args, off.TextArgs = cloneRuns(off.Args), cloneRuns(off.TextArgs)
+		off.Refuses, off.RefusesEnv = slices.Clone(off.Refuses), slices.Clone(off.RefusesEnv)
+		off.Policy = off.Policy.clone()
+		out.ToolsOff = &off
 	}
 	out.Boxed = p.Boxed.clone()
 	if p.HomeDaemon != nil {
@@ -303,6 +302,15 @@ func clonePaths(in []Path) []Path {
 	out := make([]Path, len(in))
 	for i, p := range in {
 		out[i] = slices.Clone(p)
+	}
+	return out
+}
+
+// cloneRuns deep-copies argument runs; nil stays nil.
+func cloneRuns(in [][]string) [][]string {
+	out := slices.Clone(in)
+	for i, run := range out {
+		out[i] = slices.Clone(run)
 	}
 	return out
 }
@@ -390,17 +398,24 @@ func read(name string, overrides map[string]any) (Profile, error) {
 // when the profile's web_denial replaces that same field. Applied as written,
 // the denial wins and the operator's edit never runs; applied the other way,
 // the edit wins and the denial never runs. Neither is what was written, so
-// the operator is told which field to edit instead.
+// the operator is told which field to edit instead. An entry that writes both
+// has said what each run uses, a seat's and a helper's.
 func (p *Profile) webOverrideConflicts(overrides map[string]any) []string {
 	if p.EffectiveWebTools() != WebToolsDenied || p.WebDenial == nil {
 		return nil
 	}
+	denial, _ := overrides["web_denial"].(map[string]any)
+	discarded := func(field string) bool {
+		_, set := overrides[field]
+		_, both := denial[field]
+		return set && !both
+	}
 	var bad []string
-	if _, set := overrides["complete_args"]; set && p.WebDenial.CompleteArgs != nil {
+	if discarded("complete_args") && p.WebDenial.CompleteArgs != nil {
 		bad = append(bad, "complete_args is overridden, but web_tools is denied and "+
 			"web_denial.complete_args replaces it; override web_denial.complete_args instead")
 	}
-	if _, set := overrides["seed_files"]; set && p.WebDenial.SeedFiles != nil {
+	if discarded("seed_files") && p.WebDenial.SeedFiles != nil {
 		bad = append(bad, "seed_files is overridden, but web_tools is denied and "+
 			"web_denial.seed_files replaces it; override web_denial.seed_files instead")
 	}
@@ -408,7 +423,7 @@ func (p *Profile) webOverrideConflicts(overrides map[string]any) []string {
 		field    string
 		replaced bool
 	}{{"system_prompt", p.WebDenial.SystemPrompt != nil}, {"append_system_prompt", p.WebDenial.AppendSystemPrompt != nil}} {
-		if _, set := overrides[c.field]; set && c.replaced {
+		if discarded(c.field) && c.replaced {
 			bad = append(bad, c.field+" is overridden, but web_tools is denied and web_denial."+c.field+
 				" replaces it; override web_denial."+c.field+" instead")
 		}

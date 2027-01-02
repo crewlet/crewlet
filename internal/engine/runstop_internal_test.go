@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -16,7 +17,9 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -174,6 +177,164 @@ func TestAStopEndsTheSeatsParkedRunAndClosesItsTurnAsStopped(t *testing.T) {
 	}
 }
 
+// parkMint is an event mint whose lead on this machine's clock a case sets, as a
+// measured one leads the fleet's time by its error ([newEventMint]).
+type parkMint struct{ lead atomic.Int64 }
+
+func (m *parkMint) mint() fleettime.Started {
+	return fleettime.New(func() time.Time { return time.Now().Add(time.Duration(m.lead.Load())) }, nil).Started()
+}
+
+// parksAhead is a spending engine whose mint leads this machine's clock by lead.
+func parksAhead(t *testing.T, lead time.Duration) (*Engine, *memory.Queue, *parkMint) {
+	t.Helper()
+	m := &parkMint{}
+	m.lead.Store(int64(lead))
+	e, _ := spendingEngine(t, memory.Contract(queue.WithMint(m.mint)))
+	e.mint = m.mint
+	return e, e.backends.Queue.(*memory.Queue), m
+}
+
+// A TURN'S END IS NEWER THAN ITS PARK ON THE RECORD, whose readers take a turn's
+// newest record by its instant: however far the mint that dated the park leads the
+// clock of whoever ends the turn, a person's stop, a resume that finishes it or a
+// park the run's record refused.
+//
+// Mutation: date the ending off the store's clock, or leave out the park's instant
+// on the row, in the resume or in the refused park's ending, or take the second of
+// the park's two records for the newer → red.
+func TestATurnsEndIsNewerThanItsPark(t *testing.T) {
+	t.Parallel()
+	stops := func(t *testing.T, e *Engine, _ *runRig) {
+		pause := janeStops()
+		e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+		stopFinished(t, e, "run-1")
+	}
+	finishes := func(t *testing.T, _ *Engine, rig *runRig) { rig.toItsEnd(t, "run-1") }
+	for name, tc := range map[string]struct {
+		parked, ended time.Duration
+		ends          func(t *testing.T, e *Engine, rig *runRig)
+		lost          bool // the mint's lead is lost between the park's two records
+	}{
+		"stopped, the mint on this machine's clock":      {0, 0, stops, false},
+		"stopped, the mint ahead of it":                  {5 * time.Second, 5 * time.Second, stops, false},
+		"stopped by a node whose mint is behind":         {5 * time.Second, 0, stops, false},
+		"stopped, the lead lost between its records":     {5 * time.Second, 0, stops, true},
+		"finished, the mint ahead of it":                 {5 * time.Second, 5 * time.Second, finishes, false},
+		"finished by a node whose mint is behind by far": {time.Hour, 0, finishes, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, q, mint := parksAhead(t, tc.parked)
+			if tc.lost {
+				e.backends.Queue = &parkingQueue{q, func(string) { mint.lead.Store(0) }}
+			}
+			rig := rigRuns(t, e, halfwayPlay)
+			parkOnRun(t, e)
+			mint.lead.Store(int64(tc.ended))
+			tc.ends(t, e, rig)
+			endedAfterItsPark(t, recordsOf(q, "run-1"))
+		})
+	}
+}
+
+// endedAfterItsPark asserts the newest record of each kind got holds is an end.
+func endedAfterItsPark(t *testing.T, got stopRecords) {
+	t.Helper()
+	if len(got.ends) < 2 || len(got.completions) < 2 {
+		t.Fatalf("the turn has %d turn_completed and %d agent_turn_completed, want its park's and its end's",
+			len(got.ends), len(got.completions))
+	}
+	if newest := newestOf(got.ends); newest.Data.(*types.TurnCompleted).Suspended {
+		t.Errorf("the newest turn_completed is the park's, at %s, and the end's is at %s: the turn reads "+
+			"parked for good", newest.Timestamp, got.ends[len(got.ends)-1].Timestamp)
+	}
+	if newest := newestOf(got.completions); newest.Data.(*types.AgentTurnCompleted).Suspended {
+		t.Errorf("the newest agent_turn_completed is the park's, at %s, and the end's is at %s: the turn "+
+			"reads parked for good", newest.Timestamp, got.completions[len(got.completions)-1].Timestamp)
+	}
+}
+
+// A RESUMED SEGMENT THAT BREAKS HANDS ITS PARK ON: its completion says that the turn is
+// parked still, so the run's record takes that completion's instant as the claim is given
+// back, and whatever ends the turn next is dated after it.
+//
+// Mutation: tell the coordinator nothing of it, and the record keeps the first park's.
+func TestAResumedSegmentThatBreaksHandsItsParkOn(t *testing.T) {
+	t.Parallel()
+	e, q, mint := parksAhead(t, 0)
+	rig := rigRuns(t, e, halfwayPlay)
+	parkOnRun(t, e)
+	first := rig.row(t, "run-1").ParkDated
+	model := &signedOut{}
+	model.out.Store(true)
+	withModels(t, e, model)
+	mint.lead.Store(int64(time.Hour))
+	if err := rig.collect(t, "run-1"); err != nil {
+		t.Logf("the broken resume's delivery answered %v", err)
+	}
+
+	got := recordsOf(q, "run-1")
+	park := newestOf(append(got.ends, got.completions...)).Timestamp
+	if done, ok := newestOf(got.ends).Data.(*types.TurnCompleted); len(got.ends) != 2 || !ok || !done.Suspended {
+		t.Fatalf("the premise: the turn has %d turn_completed, the newest %+v; want the broken segment's, parked",
+			len(got.ends), done)
+	}
+	if row := rig.row(t, "run-1"); !row.ParkDated.Equal(park) {
+		t.Errorf("the run's record dates the park %s, want the broken segment's %s (the first was %s)",
+			row.ParkDated, park, first)
+	}
+}
+
+// parkRefused is a run store no parked state fits, telling when it is asked.
+type parkRefused struct {
+	sandbox.PendingStore
+	asked func()
+}
+
+func (s parkRefused) MarkSuspended(context.Context, string, sandbox.Suspension) (bool, error) {
+	s.asked()
+	return false, sandbox.ErrStateTooLarge
+}
+
+// A RUN LOST AT ITS PARK IS LOST AFTER IT: the turn's completion says it parked, the
+// run's record does not take the park, and the loss that ends the turn is the newer
+// of the two, though the mint steps behind between them.
+func TestARunLostAtItsParkIsLostAfterIt(t *testing.T) {
+	t.Parallel()
+	e, q, mint := parksAhead(t, 5*time.Second)
+	rigRunsOn(t, e, parkRefused{PendingStore: sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime),
+		asked: func() { mint.lead.Store(0) }}, halfwayPlay)
+	_, _ = e.runTurn(t.Context(), Request{
+		Handle: "swe", WorkKey: "wk-1", RunID: "run-1", WorkSince: time.Now().UTC(),
+		Events: []*events.Event{taskWake("task-9", "ENG-9")},
+	})
+	stopFinished(t, e, "run-1")
+
+	got := recordsOf(q, "run-1")
+	if len(got.runLosses) == 0 || len(got.ends) == 0 {
+		t.Fatalf("the turn has %d executor_failed and %d turn_completed, want its loss and its park",
+			len(got.runLosses), len(got.ends))
+	}
+	park, loss := got.ends[0], got.runLosses[0]
+	if !park.Data.(*types.TurnCompleted).Suspended {
+		t.Fatal("the premise: the turn's completion does not say it parked")
+	}
+	if !loss.Timestamp.After(park.Timestamp) { //fixedwait:stated the instants the two records carry
+		t.Errorf("the loss is dated %s, not after the park it ends, %s: the turn reads parked for good",
+			loss.Timestamp, park.Timestamp)
+	}
+}
+
+// newestOf is the newest of evs as the event store orders a turn's records: by
+// instant, then by id.
+func newestOf(evs []*events.Event) *events.Event {
+	return slices.MaxFunc(evs, func(a, b *events.Event) int {
+		//fixedwait:stated the instants the records carry
+		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.ID.String(), b.ID.String()))
+	})
+}
+
 // A STOP THAT LANDS WHILE A JOB'S COLLECTION IS OUT ENDS THE JOB, however it
 // reached the seat, where the job was given up out of reach and goes back to work:
 // its box not answering its collection, or answering with the job at work.
@@ -286,7 +447,8 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 	rig := rigRuns(t, e, halfwayPlay)
 	parkOnRun(t, e)
 	row := rig.row(t, "run-1")
-	row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC().Add(-time.Minute), Reclaim: true}
+	row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC().Add(-time.Minute),
+		Dated: time.Now().UTC().Add(-time.Second), Reclaim: true}
 	row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true, InputTokens: 4000, OutputTokens: 600}
 	before := len(q.History())
 	var mu sync.Mutex
@@ -324,14 +486,51 @@ func TestAStoppedTurnsCloseIsTheSameRecordsEveryTime(t *testing.T) {
 			t.Fatalf("two closes published %s as two events (%s@%s, %s@%s), want one", typ,
 				got[0].ID, got[0].Timestamp, got[1].ID, got[1].Timestamp)
 		}
-		if !got[0].Timestamp.Equal(row.Ending.At.UTC()) {
-			t.Fatalf("%s is dated %s, want the instant the ending was decided, %s", typ,
-				got[0].Timestamp, row.Ending.At)
+		if !got[0].Timestamp.Equal(row.Ending.Dated) {
+			t.Fatalf("%s is dated %s, want the instant the ending's records are dated at, %s", typ,
+				got[0].Timestamp, row.Ending.Dated)
 		}
 	}
 	turns, ops := served.recorded()
 	if len(turns) != 3 || ops[1] != ops[2] {
 		t.Fatalf("two closes charged the task as %v, want the one segment twice under one operation", ops)
+	}
+}
+
+// A STOPPED TURN'S WAIT ON A PERSON IS COUNTED ON ONE CLOCK, its owner's: from the
+// question to when that node decided the stop, and never to the instant the stop's
+// records are dated at, which is the fleet's time and lies apart from it by all that
+// node's clock is off.
+//
+// Mutation: count the wait to the records' instant → red on both.
+func TestAStoppedWaitIsCountedOnTheNodesOwnClock(t *testing.T) {
+	t.Parallel()
+	for name, skew := range map[string]time.Duration{"a fast node": 20 * time.Minute, "a slow node": -20 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := spendingEngine(t)
+			rig := rigRuns(t, e, halfwayPlay)
+			parkOnRun(t, e)
+			row := rig.row(t, "run-1")
+			decided := time.Now().UTC()
+			row.Status, row.ParkedAt, row.ClaimedAt = sandbox.StatusAwaiting, decided.Add(-10*time.Minute), time.Time{}
+			row.AskedAt = decided.Add(-5 * time.Minute)
+			row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: decided, Dated: decided.Add(-skew), Reclaim: true}
+			row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true}
+			if _, err := e.closeStoppedTurn(t.Context(), row, sandbox.RunCalls{}); err != nil {
+				t.Fatalf("closeStoppedTurn: %v", err)
+			}
+
+			got := recordsOf(e.backends.Queue.(*memory.Queue), "run-1")
+			last := got.ends[len(got.ends)-1]
+			want := types.TurnPark{Since: row.ParkedAt, PersonFrom: row.AskedAt, PersonTo: decided}
+			if park := last.Data.(*types.TurnCompleted).Park; park == nil || *park != want {
+				t.Errorf("the stop counts the park as %+v, want %+v", park, want)
+			}
+			if !last.Timestamp.Equal(row.Ending.Dated) {
+				t.Errorf("the stop is dated %s, want %s", last.Timestamp, row.Ending.Dated)
+			}
+		})
 	}
 }
 
@@ -370,7 +569,7 @@ func TestAStoppedTurnIsChargedToTheOneItemItsRunWrote(t *testing.T) {
 			if row.ExecuteState, err = execstate.Encode(state); err != nil {
 				t.Fatal(err)
 			}
-			row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC(), Reclaim: true}
+			row.Ending = &sandbox.RecordedEnding{ID: "ending-1", At: time.Now().UTC(), Dated: time.Now().UTC(), Reclaim: true}
 			row.Stop = &sandbox.RunStop{By: "jane", ByKind: "human", Collected: true, InputTokens: 4000, OutputTokens: 600}
 			if _, err := e.closeStoppedTurn(t.Context(), row, tc.calls(t)); err != nil {
 				t.Fatalf("closeStoppedTurn: %v", err)

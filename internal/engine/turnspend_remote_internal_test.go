@@ -162,11 +162,11 @@ func (s *servedEstate) For(context.Context, string) (estate.Backend, bool) {
 // spendingEngine is an engine WITHOUT the data role running one seat on the
 // Worklet, whose writes are served by one data node over the estate. Its seat's
 // executor launches on [runnerKey]; the case rigs what plays the run.
-func spendingEngine(t *testing.T) (*Engine, *servedWriter) {
+func spendingEngine(t *testing.T, opts ...memory.Option) (*Engine, *servedWriter) {
 	t.Helper()
 	broker := memory.NewBroker()
 	start := func() *memory.Queue {
-		q := broker.Client()
+		q := broker.Client(opts...)
 		if err := q.Start(t.Context()); err != nil {
 			t.Fatalf("start: %v", err)
 		}

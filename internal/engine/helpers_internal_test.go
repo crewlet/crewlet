@@ -68,9 +68,9 @@ assistant:
 		t.Fatalf("Ask Crewlet's model has no helper's run: %v", c.Helpers)
 	}
 	profile := helper.Profile()
-	if profile.EffectiveWebTools() != harnessprofile.WebToolsDenied || profile.ToolsOffProblem() != "" {
+	if profile.EffectiveWebTools() != harnessprofile.WebToolsDenied || profile.ToolsOffProblem(nil) != "" {
 		t.Errorf("the helper's run keeps a tool of its own: web %s, %s", profile.EffectiveWebTools(),
-			profile.ToolsOffProblem())
+			profile.ToolsOffProblem(nil))
 	}
 	if slices.Contains(profile.CompleteArgs, "WebFetch,WebSearch") {
 		t.Errorf("the helper's argv allows the web: %q", profile.CompleteArgs)
