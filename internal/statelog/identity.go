@@ -412,11 +412,17 @@ func SameRecord(a, b time.Time) bool {
 	return a.Truncate(identityResolution).Equal(b.Truncate(identityResolution))
 }
 
-// passedGeneration is what established that the log moved past this applier's
-// rows' generation: the checkpoint the rows stand at, the generation the log is
-// on, the node whose record showed it (empty where the positions register did),
-// and who holds that generation — which is what decides the remedy.
+// passedGeneration is a verdict that the log moved past this applier's rows' generation: what was judged, and what this node's asks for a
+// snapshot came to since. APART, since the second changes while the first is judged again, and says nothing of it
+// ([Runner.RecheckPassed]).
 type passedGeneration struct {
+	passedJudged
+	passedAsks
+}
+
+// passedJudged is what established it: the checkpoint the rows stand at, the generation the log is on, the node whose record showed it
+// (empty where the positions register did), and who holds that generation — which is what decides the remedy.
+type passedJudged struct {
 	at     Position
 	fleet  uint32
 	writer string
@@ -431,6 +437,13 @@ type passedGeneration struct {
 	// said is the peer whose row shows it and can't be read now, zero where that isn't so.
 	said PeerSaid
 
+	// vanished is a writer that opened the generation and is gone, with nobody in
+	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
+	vanished bool
+}
+
+// passedAsks is what this node's asks for a snapshot came to.
+type passedAsks struct {
 	// waits is why this node's last ask for a snapshot brings none until somebody
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
 	waits StopCause
@@ -446,10 +459,6 @@ type passedGeneration struct {
 
 	// noRows is whether, over those, this node's own rows can't be chosen ([KeepsNoRows]).
 	noRows bool
-
-	// vanished is a writer that opened the generation and is gone, with nobody in
-	// the register standing at it, so this node never asks ([Runner.RecheckPassed]).
-	vanished bool
 
 	// unasked and unread are this node's failures to find out whether a snapshot is
 	// coming: asks of the fleet that ended before anybody answered
