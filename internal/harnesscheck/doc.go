@@ -72,7 +72,8 @@
 // automation under them though a person turned them on, that it has a person's settings as a
 // launch judges them, that a launch reads what a box brings past a person's slow plugin, and
 // that the daily tidy-up of its memory, begun beside a run, is let finish after it, on the run's
-// model and charge and with nothing else of the run's.
+// model and charge and with nothing else of the run's; and, of Copilot, that an extension of a
+// person's which never answers a hook is ended by the run's own, and the run goes on.
 // What a runner reads of its harness's own code is held by a run that says it went without
 // nothing: each says what it did without on its error stream, a name gone from that code
 // among it.

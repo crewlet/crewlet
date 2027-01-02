@@ -298,6 +298,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if c.rig.tidies != "" {
 		c.fact(t, "tidy-up", func(f *fact) { f.tidiesUpAfterItsRun(t) })
 	}
+	if c.rig.hangs != nil {
+		c.fact(t, "hung-hook", func(f *fact) { f.endsWhatHoldsItsHook(t) })
+	}
 	if c.rig.promptHooks != "" {
 		c.fact(t, "kept-by-a-hook", func(f *fact) { f.namesWhatAHookKept(t) })
 	}
