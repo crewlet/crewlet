@@ -971,7 +971,7 @@ One `turn_id` moves through four stages, and the records say which:
 | **context** | `agent_turn_started` published, no phase open yet — the prefetch is reading its thread and knowledge |
 | **phases** | an `agent_phase_started` open, `agent_turn_progress` frames streaming |
 | **parked** | the newest `agent_turn_completed` / `turn_completed` carries `suspended: true` — the segment ended on its executor's detached run, and the same `turn_id` completes again when the run is collected |
-| **done** | a completion **without** `suspended`, or an `executor_failed` for the run a parked turn was waiting on: nothing resumes a turn whose run failed (a run whose job was lost with its host resumes its turn, to carry the round on). A turn whose seat moves to another node as it parks is ended by the node that was parking it, `failed`, with `will_retry` where its messages go to the seat's next holder |
+| **done** | a completion **without** `suspended`, or an `executor_failed` for the run a parked turn was waiting on: nothing resumes a turn whose run failed (a run whose job was lost with its host resumes its turn, to carry the round on). A turn whose park is refused because its seat moved to another node is ended by the node that was parking it, `failed`, with `will_retry` where its messages go to the seat's next holder |
 
 The turns list (`GET /turns`) reads the stages this way: the newest end makes a
 turn `complete` or `parked`, never both, and an end is a completion or a lost

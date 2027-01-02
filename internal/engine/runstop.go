@@ -100,9 +100,10 @@ func (e *Engine) closeStoppedAtPark(ctx context.Context, tel turnTelemetry, park
 // this park was recorded, and its loss, the older of the two, would leave the
 // turn parked for good.
 //
-// ONLY A PARK KNOWN NEVER TO HAVE LANDED, which a refused lease says and an
-// unanswered write does not: a park that did land is the next holder's to
-// resume, and the turn then ends there.
+// ONLY A PARK KNOWN NEVER TO HAVE LANDED, which a lease refused at the park's
+// first write says and an unanswered write does not: a park that did land is the
+// next holder's to resume, and the turn then ends there. So for the two frames
+// alone, never for a park's later try ([sandbox.Park.Late]).
 func (e *Engine) closeMovedAtPark(ctx context.Context, tel turnTelemetry, parked segmentCharge,
 	moved error, goesBack bool,
 ) {
