@@ -176,6 +176,7 @@ type Fleet struct {
 	pauses      map[uuid.UUID]coord.SeatPause
 	positions   map[string]coord.NodePositions
 	removals    map[string]coord.NodeRemoval
+	joins       map[string]coord.NodeJoin
 	stamps      map[string]coord.CaptureStampRecord
 	recordReads map[string]coord.RecordReads
 	clocks      map[string]coord.NodeClock
