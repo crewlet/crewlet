@@ -184,6 +184,16 @@ test.each([false, true])("a log that asks for a record shows the command, forced
   expect(finishable({ opId: result.op_id, force: false, answer: result })).toBe(true);
 });
 
+// A LOG CAN SAY BOTH: what the eviction gives up there, and at which record this node waits with it.
+// Mutation: show one of the two alone.
+test("a log that gives something up and waits at a record says both", () => {
+  const result = answer("pending_at_bad_record_gives_up");
+  render(<GateOutcome result={result} evict />);
+  expect(screen.getByText(result.domains[1]!.gives_up!)).toBeTruthy();
+  expect(screen.getByText(result.domains[1]!.hint!)).toBeTruthy();
+  expect(screen.queryByText(/still applying here/)).toBeNull();
+});
+
 // A SUPERSEDED OPERATION CAN NEVER BE FINISHED, so nothing offers to.
 test("a superseded operation offers no finish and says it needs another remedy", () => {
   const result = answer("superseded");

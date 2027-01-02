@@ -57,26 +57,18 @@ func TestAnEvictionsAnswerSaysWhatTheLogsLostAndGoesWithTheNode(t *testing.T) {
 	}
 }
 
-// WHAT A GENERATION WAS OPENED OVER AND THE LOG LOST GOES WITH WHO OPENED IT, on that log alone: its rows had read past the end of a
-// restored log, and these never did. Nothing of it goes with another node.
-//
-// Mutations: build the gate without it; say it of every node; say it of every log.
-func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
-	t.Parallel()
-	e, _ := aRunningNode(t)
-	s := e.core.Load().log
-	quietHeartbeat(s)
-	mustEvict(t, e, "a tracker write", "op-1", "node-x")
-	running := s.Domain(worklet.Domain{}.Name())
+// wentOnOver has node have opened running's next generation over rows up to held, which the log lost, and this node have applied that.
+func wentOnOver(t *testing.T, running *runningLog, node string) (held statelog.HeldRecord) {
+	t.Helper()
 	waitApplied(t, running)
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	from := running.runner.Committed().Generation
-	held := statelog.HeldRecord{StreamCreatedAt: stats.CreatedAt, Generation: from, Seq: stats.LastSeq + 3, StoredAt: time.Now().UTC().Add(-time.Hour)}
+	held = statelog.HeldRecord{StreamCreatedAt: stats.CreatedAt, Generation: from, Seq: stats.LastSeq + 3, StoredAt: time.Now().UTC().Add(-time.Hour)}
 	record, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
-		Generation: from + 1, Case: statelog.ReanchorRestored, By: "ops-1", Writer: "node-b", At: time.Now().UTC(),
+		Generation: from + 1, Case: statelog.ReanchorRestored, By: "ops-1", Writer: node, At: time.Now().UTC(),
 		Rows: []statelog.ReanchoredRows{{Opened: from + 1, From: from, Restored: true, Held: held, Lacked: stats.LastSeq + 1}},
 		Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt, KeyedTo: stats.CreatedAt,
 			Generation: from, Through: []uint32{from}},
@@ -88,9 +80,25 @@ func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
 		running.signer.Seal(record.Payload)); err != nil {
 		t.Fatal(err)
 	}
+	waitUntil(t, 20*time.Second, "this node to follow the generation", func() bool { return running.runner.Committed().Generation > from })
+	return held
+}
+
+// WHAT A GENERATION WAS OPENED OVER AND THE LOG LOST GOES WITH WHO OPENED IT, on that log alone: its rows had read past the end of a
+// restored log, and these never did. Nothing of it goes with another node.
+//
+// Mutations: build the gate without it; say it of every node; say it of every log.
+func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	mustEvict(t, e, "a tracker write", "op-1", "node-x")
+	running := s.Domain(worklet.Domain{}.Name())
+	held := wentOnOver(t, running, "node-b")
 	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-b", At: time.Now().UTC(),
-		Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: from + 1, Seq: stats.LastSeq + 1,
-			AppliedThrough: stats.LastSeq + 1, StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+		Domains: map[string]coord.DomainPosition{running.domain.Name(): {Generation: held.Generation + 1, Seq: held.Seq - 2,
+			AppliedThrough: held.Seq - 2, StreamCreatedAt: held.StreamCreatedAt}}}); err != nil {
 		t.Fatal(err)
 	}
 	for node, goes := range map[string]bool{"node-b": true, "node-c": false} {
@@ -102,6 +110,55 @@ func TestWhatOnlyItsOpenerHadReadGoesWithIt(t *testing.T) {
 		if !goes && len(lost) > 0 || goes && (len(lost) != 1 || len(on) != 1 || on[0].Held.Seq != held.Seq) {
 			t.Errorf("with %s goes %+v, want record %d of the tracker's log alone: %v", node, lost, held.Seq, goes)
 		}
+	}
+}
+
+// AN EVICTION THAT ASKS FIRST GIVES NOTHING UP ON THAT LOG until it's written there, and then says it all: node-b alone applied what the log
+// lost from between two records, where this node waits, and alone has what it opened the generation over. The other logs take the eviction
+// both times and lost nothing.
+//
+// Mutations: say what goes of a log that refused; leave it out where this node waits at a record; ask once more over a record that was named.
+func TestAnEvictionThatAsksFirstGivesUpOnlyWhatItTakes(t *testing.T) {
+	t.Parallel()
+	e, _, q := bootRejoinNode(t)
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	mustEvict(t, e, "a tracker write", "op-1", "node-x")
+	held := wentOnOver(t, s.Domain(worklet.Domain{}.Name()), "node-b")
+	running, at, last := loseRecords(t, e, q, 2)
+	if comes := haveWhatIsLost(t, s, running, at, last, "node-b"); !comes() {
+		t.Fatalf("no snapshot is to bring the records %d through %d, which node-b has applied", at.Seq+1, last-1)
+	}
+	req := GateRequest{Node: "node-b", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator}
+	evict := func() (on DomainGate) {
+		t.Helper()
+		res, err := e.NodeGate().Evict(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range res.Domains {
+			if d.Stream == running.spec.Name {
+				on = d
+			} else if !d.done() || len(d.Lost) > 0 || d.LostUnread {
+				t.Errorf("on %s it ended as %q, %v, and gives up %+v (unread: %v), want it written and nothing", d.Domain, d.Outcome, d.Err, d.Lost, d.LostUnread)
+			}
+		}
+		return on
+	}
+	d := evict()
+	refused, asks := errors.AsType[*statelog.Unavailable](d.Err)
+	if !asks || refused.Reason != statelog.ReasonNameRecord || len(refused.Name) != 1 || refused.Name[0].Seq != at.Seq+1 {
+		t.Fatalf("the eviction ended as %q, %v, want it to ask for %d", d.Outcome, d.Err, at.Seq+1)
+	}
+	if len(d.Lost) > 0 || d.LostUnread || d.GivesUp != nil {
+		t.Errorf("a log that refused the eviction gives up %+v and %v (unread: %v), want nothing", d.Lost, d.GivesUp, d.LostUnread)
+	}
+	req.Past = refused.Name
+	if d = evict(); d.Outcome != statelog.OutcomePending || d.StandsAt == nil || d.StandsAt.At.Seq != at.Seq+1 {
+		t.Errorf("with the record named it ended as %q at %+v, %v, want it pending, and this node waiting at %d", d.Outcome, d.StandsAt, d.Err, at.Seq+1)
+	}
+	if len(d.Lost) != 1 || d.Lost[0].Held.Seq != held.Seq || d.LostUnread {
+		t.Errorf("once written it gives up %+v (unread: %v), want what the generation was opened over, up to %d", d.Lost, d.LostUnread, held.Seq)
 	}
 }
 
