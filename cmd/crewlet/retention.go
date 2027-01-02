@@ -940,13 +940,8 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 	// THE COMMAND THAT FINISHES THIS GESTURE, with the flags that decide it:
 	// -force carried, because a retry without it is judged again against
 	// the very lease the operator overrode, and refused.
-	again := "-op-id " + gesture
-	if forced {
-		again += " -force"
-	}
-	for _, at := range past {
-		again += " -past " + at
-	}
+	flags := gestureFlags{op: gesture, forced: forced, past: past}
+	again := flags.naming(nil)
 
 	// THE WATERMARK BEFORE AND AFTER, so an operator sees what the gesture
 	// did rather than being told it succeeded. The trim floor is what an
@@ -989,8 +984,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		if errors.As(err, &refused) {
 			refused = refused.asJudgement()
 			advice := gateAdvice(refused.Actions, gateAdviceContext{
-				again: again, forced: forced, readmit: !evict, node: node,
-				refusal: refused.Code})
+				flags: flags, readmit: !evict, node: node, refusal: refused.Code})
 			if len(advice) > 0 {
 				return fmt.Errorf("%w\n  %s", refused, strings.Join(advice, "\n  "))
 			}
@@ -1050,7 +1044,7 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 			return statelog.GateAction(a).KeepsOperation()
 		})
 		for _, line := range gateAdvice(d.Actions, gateAdviceContext{
-			again: again, forced: forced, readmit: !evict, node: node,
+			flags: flags, readmit: !evict, node: node,
 			stream: d.Stream, past: d.Past, perLog: true}) {
 			fmt.Fprintf(stdout, "    %s\n", line)
 		}
@@ -1179,12 +1173,33 @@ type gatePosition struct {
 	Seq        uint64 `json:"seq"`
 }
 
+// gestureFlags is what decides a gesture as this command's flags: whoever runs it again has to give each of them again.
+type gestureFlags struct {
+	op     string
+	forced bool
+	past   []string
+}
+
+// naming is the flags with each of more named too, every record once: a log's answer lists those it was told of as well.
+func (f gestureFlags) naming(more []string) string {
+	out := "-op-id " + f.op
+	if f.forced {
+		out += " -force"
+	}
+	named := map[string]bool{}
+	for _, at := range slices.Concat(f.past, more) {
+		if !named[at] {
+			named[at], out = true, out+" -past "+at
+		}
+	}
+	return out
+}
+
 // gateAdviceContext is what [gateAdvice] needs to spell an action as a
-// command: the flags that finish this gesture, whether it was forced or is a
-// readmission, and — for one log's line — which log.
+// command: the flags that finish this gesture, whether it is a readmission,
+// and — for one log's line — which log and the records to name on it.
 type gateAdviceContext struct {
-	again   string
-	forced  bool
+	flags   gestureFlags
 	readmit bool
 	node    string
 	stream  string
@@ -1214,18 +1229,19 @@ type gateAdviceContext struct {
 // flags. An action this build does not know renders nothing, and the node's
 // sentence above it still says what it is.
 func gateAdvice(actions []string, c gateAdviceContext) []string {
+	again := c.flags.naming(c.past)
 	var out []string
 	for _, a := range actions {
 		switch statelog.GateAction(a) {
 		case statelog.GateRetrySameOp:
 			if !c.perLog {
-				out = append(out, "run it again with "+c.again)
+				out = append(out, "run it again with "+again)
 			}
 		case statelog.GateNewGesture:
 			out = append(out, "run it again without -op-id, so it takes a fresh one")
 		case statelog.GateForce:
 			switch {
-			case c.forced:
+			case c.flags.forced:
 			case c.readmit:
 				out = append(out, "or, to keep what only "+c.node+"'s rows hold, readmit it with -force and "+
 					"re-anchor there: `crewlet retention reanchor` on "+c.node+" says what that gives up")
@@ -1235,15 +1251,15 @@ func gateAdvice(actions []string, c gateAdviceContext) []string {
 			}
 		case statelog.GateOtherNode:
 			out = append(out, "run it through another node the fleet still counts: "+
-				"-api <that node> "+c.again)
+				"-api <that node> "+again)
 		case statelog.GateReanchor:
 			out = append(out, "crewlet retention reanchor -stream "+c.stream+
-				", then run this again with "+c.again)
+				", then run this again with "+again)
 		case statelog.GateMoreRoom:
 			out = append(out, "give "+c.stream+" more room with `crewlet fleet set`, then "+
-				"run this again with "+c.again)
+				"run this again with "+again)
 		case statelog.GateNameRecord:
-			out = append(out, "to go past it, run this again with "+c.again+" -past "+strings.Join(c.past, " -past "))
+			out = append(out, "to go past it, run this again with "+again)
 		case statelog.GateWait:
 			if line := waitAdvice(c.refusal); line != "" {
 				out = append(out, line)

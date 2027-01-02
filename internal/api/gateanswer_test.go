@@ -97,6 +97,12 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 			Stream: logs[1].Stream().Name, Peer: "node-4", At: coord.DomainPosition{Generation: 1},
 			Said: time.Date(2026, 9, 21, 12, 0, 5, 0, time.UTC)}})
 	wentOn.ReadKnown = &engine.ReadKnown{Unread: true}
+	below := func(n uint64) statelog.Position {
+		return statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - n}
+	}
+	aboutItself := &statelog.Unavailable{Reason: statelog.ReasonEvictionUnknown,
+		Detail: "An unread record is about node-1, this node itself. Do the same on another data node",
+		Name:   []statelog.Position{below(2), below(1)}, Cause: statelog.UnreadGates{{At: below(1), Node: "node-1", Err: statelog.ErrRecordUnverified}}}
 	return map[string]engine.GateResult{
 		"applied": result(engine.DomainGate{
 			Outcome: statelog.OutcomeApplied, Position: at}),
@@ -108,11 +114,11 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 		"name_record": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),
 			&statelog.Unavailable{Reason: statelog.ReasonNameRecord,
 				Detail: "this node can't read two records that say who is evicted",
-				Name: []statelog.Position{{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 2},
-					{Stream: at.Stream, Generation: at.Generation, Seq: at.Seq - 1}}})}),
-		"gives_up":         givesUp,
-		"gives_up_went_on": wentOn,
-		"unknown":          result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
+				Name:   []statelog.Position{below(2), below(1)}})}),
+		"name_record_elsewhere": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(), aboutItself)}),
+		"gives_up":              givesUp,
+		"gives_up_went_on":      wentOn,
+		"unknown":               result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
 		"unvouched": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown,
 			Unvouched: true}),
 		"log_full": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),

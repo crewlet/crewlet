@@ -554,7 +554,8 @@ type Unavailable struct {
 	Position Position
 	OpID     string
 
-	// Name is each record a [ReasonNameRecord] asks somebody to name.
+	// Name is each record a [ReasonNameRecord] asks somebody to name, or that has to be named on the other node where an unread one
+	// is about this one ([ReasonEvictionUnknown] over [UnreadGates]).
 	Name []Position
 
 	// MayHold is that one of them is asked for because the node to evict may be the only one that gets the log past it.

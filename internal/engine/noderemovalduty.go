@@ -545,9 +545,9 @@ func (d *nodeRemovalsDuty) gate(ctx context.Context, is coord.NodeRemoval, evict
 			if gate.Node != "" && (gate.Node != is.Node || !evict) { // one to be evicted is down
 				about[words.Said(gate.Node)] = true
 			}
-			if len(refused.Name) == 0 { // this node can't run it ([statelog.Publisher] asks it for no name), and the next one is asked for them
-				past, about[words.Said(d.node)] = append(past, gate.At), true
-			}
+		}
+		if refused.Reason == statelog.ReasonEvictionUnknown && len(unreadOf(refused)) > 0 { // one of them is about this node
+			about[words.Said(d.node)] = true
 		}
 	}
 	for _, on := range result.Domains {

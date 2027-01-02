@@ -306,8 +306,9 @@ func TestWhatARemovalWaitsForIsOnItsRecord(t *testing.T) {
 				"node-c -confirm node-c -op-id <op> -past CREWLET_CHAT_LOG@0:9 -past CREWLET_IAM_LOG@0:4` on a data node, and the removal goes " +
 				"on by itself. look at it"},
 		"a record is about the one that evicted the node that sees to it": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{
-			Domain: "chatlet", Err: &statelog.Unavailable{Reason: statelog.ReasonEvictionUnknown, Detail: "not here", Cause: statelog.UnreadGates{{
-				At: statelog.Position{Stream: "CREWLET_CHAT_LOG", Seq: 9}, Node: "node-b"}}}})}, step: coord.RemovalLeaves,
+			Domain: "chatlet", Err: &statelog.Unavailable{Reason: statelog.ReasonEvictionUnknown, Detail: "not here",
+				Name: []statelog.Position{{Stream: "CREWLET_CHAT_LOG", Seq: 9}}, Cause: statelog.UnreadGates{{
+					At: statelog.Position{Stream: "CREWLET_CHAT_LOG", Seq: 9}, Node: "node-b"}}}})}, step: coord.RemovalLeaves,
 			want: "the chatlet log asks for a record to be looked at first. To go past it, run `crewlet retention evict node-c -confirm node-c " +
 				"-op-id <op> -past CREWLET_CHAT_LOG@0:9` on a data node other than node-a or node-b, and the removal goes on by itself. not here"},
 		"a record that it asks for is about a node": {fleet: removalFleet{seenFleet: counted, gates: says(taken, asksAbout("node-b", goes, ""))},
@@ -343,8 +344,9 @@ func TestWhatARemovalWaitsForIsOnItsRecord(t *testing.T) {
 		"and another node that is asked can't tell either": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",
 			Err: &statelog.Unavailable{Reason: statelog.ReasonNameRecord, Uncounted: true}})}, step: coord.RemovalLeaves, renewed: true},
 		"a record is about the node that sees to it": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "chatlet",
-			Err: &statelog.Unavailable{Reason: statelog.ReasonEvictionUnknown, Detail: "not here", Cause: statelog.UnreadGates{{
-				At: statelog.Position{Stream: "CREWLET_CHAT_LOG", Seq: 9}, Node: "node-a"}}}})}, step: coord.RemovalLeaves,
+			Err: &statelog.Unavailable{Reason: statelog.ReasonEvictionUnknown, Detail: "not here",
+				Name: []statelog.Position{{Stream: "CREWLET_CHAT_LOG", Seq: 9}}, Cause: statelog.UnreadGates{{
+					At: statelog.Position{Stream: "CREWLET_CHAT_LOG", Seq: 9}, Node: "node-a"}}}})}, step: coord.RemovalLeaves,
 			want: "the chatlet log asks for a record to be looked at first. To go past it, run `crewlet retention evict node-c -confirm node-c " +
 				"-op-id <op> -past CREWLET_CHAT_LOG@0:9` on a data node other than node-a, and the removal goes on by itself. not here"},
 		"an operation that can't finish": {fleet: removalFleet{seenFleet: counted, gates: says(taken, DomainGate{Domain: "iam", Err: &statelog.Unavailable{

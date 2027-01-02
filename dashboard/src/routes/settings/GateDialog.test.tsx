@@ -184,6 +184,20 @@ test.each([false, true])("a log that asks for a record shows the command, forced
   expect(finishable({ opId: result.op_id, force: false, answer: result })).toBe(true);
 });
 
+// SO IT IS WHERE ANOTHER NODE HAS TO NAME THEM: that one's dialog has no control for it either.
+//
+// Mutation: say only to open this dialog there.
+test("a log whose records another node has to name shows the command for that node", () => {
+  const result = answer("name_record_elsewhere");
+  render(<GateOutcome result={result} evict />);
+  const past = result.domains[1]!.past!;
+  expect(past).toHaveLength(2);
+  expect(screen.getByText(/^On another node the fleet still counts, run/).textContent).toContain(
+    `crewlet retention evict node-4 -confirm node-4 -op-id ${result.op_id} -past ${past[0]} -past ${past[1]}`,
+  );
+  expect(screen.queryByText(/^Open this dashboard on a node/)).toBeNull();
+});
+
 // A SUPERSEDED OPERATION CAN NEVER BE FINISHED, so nothing offers to.
 test("a superseded operation offers no finish and says it needs another remedy", () => {
   const result = answer("superseded");

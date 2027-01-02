@@ -647,7 +647,9 @@ export function GateOutcome({
                   {actionWords(a, {
                     stream: d.stream,
                     opId: result.op_id,
-                    past: `crewlet retention ${result.evicted ? "evict" : "readmit"} ${result.node} -confirm ${result.node} -op-id ${result.op_id}${force ? " -force" : ""}${(d.past ?? []).map((at) => ` -past ${at}`).join("")}`,
+                    past: d.past?.length
+                      ? `crewlet retention ${result.evicted ? "evict" : "readmit"} ${result.node} -confirm ${result.node} -op-id ${result.op_id}${force ? " -force" : ""}${d.past.map((at) => ` -past ${at}`).join("")}`
+                      : "",
                   })}
                 </span>
               ))}
@@ -734,6 +736,8 @@ function actionWords(
         ? "Force the readmission, to keep what only its rows hold."
         : "Force the eviction, if you know the node is gone.";
     case "other_node":
+      // A RECORD TO NAME IS A COMMAND there too: the dialog has no control for it on any node.
+      if (past) return `On another node the fleet still counts, run \`${past}\`.`;
       return `Open this dashboard on a node the fleet still counts and finish it there with the same operation id${
         opId ? ` (${opId})` : ""
       }.`;

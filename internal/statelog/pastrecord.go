@@ -223,7 +223,8 @@ func (p *Publisher) gatesFor(ctx context.Context, req Request, mayHold string) (
 }
 
 // hiddenItself refuses req because a record nobody here can read hides this node. ANOTHER MAY READ IT, and count what this one writes: that
-// one can write the same itself. WHERE TO GO COMES FIRST: what shows this may cut it. Its cause is every record that the gesture has to name there.
+// one can write the same itself. WHERE TO GO COMES FIRST: what shows this may cut it. Its names are every record that the gesture has to
+// name there: the one this node stands at too, where the node to evict may be what gets the log past it, since that one may stand there as well.
 func (p *Publisher) hiddenItself(req Request, gates foldedGates, mayHold string, uncounted bool) *Unavailable {
 	by := gates.hides[p.nodeID][0]
 	about := p.nodeID + ", this node itself"
@@ -235,19 +236,21 @@ func (p *Publisher) hiddenItself(req Request, gates foldedGates, mayHold string,
 		under = ", under a fresh operation id, since the log holds this one's record already"
 	}
 	unread := gates.hiding()
+	name := make([]Position, len(unread), len(unread)+1)
 	for i := range unread {
 		unread[i].At.Generation = p.generation()
+		name[i] = unread[i].At
 	}
 	by.At.Generation = p.generation()
 	said := fmt.Sprintf("An unread record on %s is about %s, so nobody can tell from here whether what this node writes counts. Do the same "+
 		"on another data node%s. Where there is none, put the missing key back, or start another data node first", p.stream, about, under)
 	if mayHold != "" {
 		bad, _ := p.identity.StandsAt()
-		said += ". This" + p.standsSaid(req, bad, mayHold)
+		name, said = append(name, bad.At), said+". This"+p.standsSaid(req, bad, mayHold)
 	}
 	said += fmt.Sprintf(". The unread record is %s", by)
-	return &Unavailable{Reason: ReasonEvictionUnknown, Detail: said, Position: by.At, MayHold: mayHold != "", Uncounted: uncounted,
-		OpID: req.OpID, Cause: unread}
+	return &Unavailable{Reason: ReasonEvictionUnknown, Detail: said, Position: by.At, Name: p.named(req, name...), MayHold: mayHold != "",
+		Uncounted: uncounted, OpID: req.OpID, Cause: unread}
 }
 
 // namesUnread refuses req over gate records nobody here can read, until somebody names them. mayHold is what [Publisher.mayHold]

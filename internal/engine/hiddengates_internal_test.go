@@ -58,6 +58,22 @@ func readsAsFarAs(t *testing.T, e *Engine, node string) {
 	}
 }
 
+// hadRead has the register say that node had read e's tracker log up to at.
+func hadRead(t *testing.T, e *Engine, node string, at statelog.Position) {
+	t.Helper()
+	s := e.core.Load().log
+	row, found, err := s.fleet.PositionsOf(t.Context(), node)
+	if err != nil || !found {
+		t.Fatalf("the row of %s: %t, %v", node, found, err)
+	}
+	on := row.Domains[worklet.Domain{}.Name()]
+	on.Seq, on.Stood.Seq = at.Seq, 0
+	row.Domains[worklet.Domain{}.Name()] = on
+	if err := s.fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // evictedEverywhere is a node that has node-x evicted on each log, by its rows.
 func evictedEverywhere(t *testing.T, node string) *Engine {
 	t.Helper()
@@ -234,15 +250,27 @@ func TestARemovalBesideAnOpenerNobodyCanReadSaysThatNothingEndsIt(t *testing.T) 
 
 // A NODE THAT SUCH A RECORD IS ABOUT SEES TO A REMOVAL AS FAR AS IT CAN AND SENDS WHOEVER HAS TO DO THE REST TO ANOTHER NODE: it writes every
 // other log, nothing to that one whatever is named, and the command it gave ends it on the next node, under the same operation. WHERE IT IS
-// THE ONLY DATA NODE one started empty is that next node. The same for a node somebody has back.
+// THE ONLY DATA NODE one started empty is that next node. The same for a node somebody has back. WHERE ITS LOG STANDS AT ANOTHER RECORD,
+// past which the node to remove had read, the command names that one too: the next node stands there as well.
 //
-// Mutations, each red: give the command for any data node; let it write that log once the record is named.
+// Mutations, each red: give the command for any data node; let it write that log once the record is named; leave out the record it stands at.
 func TestANodeThatAnUnreadRecordIsAboutSendsTheRestToAnother(t *testing.T) {
 	t.Parallel()
 	const goes, next = "node-x", "node-d"
-	for verb, step := range map[string]coord.RemovalStep{"evict": coord.RemovalLeaves, "readmit": coord.RemovalReturns} {
-		t.Run(verb, func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		step  coord.RemovalStep
+		below bool // it stands at another record, below the one about itself
+	}{
+		"evict":                     {step: coord.RemovalLeaves},
+		"evict, and another record": {step: coord.RemovalLeaves, below: true},
+		"readmit":                   {step: coord.RemovalReturns},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			step, verb := tc.step, "evict"
+			if step == coord.RemovalReturns {
+				verb = "readmit"
+			}
 			quiet := func(e *Engine) {
 				e.stopNodeRemovals()
 				quietHeartbeat(e.core.Load().log)
@@ -262,7 +290,15 @@ func TestANodeThatAnUnreadRecordIsAboutSendsTheRestToAnother(t *testing.T) {
 				readsAsFarAs(t, e, goes)
 				presentAsDataNode(t, e, goes)
 			}
+			var names []statelog.Position
+			if tc.below {
+				names = append(names, forgesGate(t, e, statelog.Subject{Kind: "forged"}))
+			}
 			gate := forgesGate(t, e, worklet.EvictionSubject(e.id))
+			names = append(names, gate)
+			if tc.below {
+				hadRead(t, e, goes, gate)
+			}
 			asksFor(t, e.backends.Fleet, func(is *coord.NodeRemoval) { is.Step = step }, goes)
 			_, looks := seesToRemovals(t, e, goes)
 			var is coord.NodeRemoval
@@ -272,8 +308,11 @@ func TestANodeThatAnUnreadRecordIsAboutSendsTheRestToAnother(t *testing.T) {
 				is, found = looks()
 				if op == "" {
 					op = is.OpID
-					command = fmt.Sprintf("`crewlet retention %s %s -confirm %s -op-id %s -past %s` on a data node other than %s", verb, goes, goes,
-						op, gate, e.id)
+					past := ""
+					for _, at := range names {
+						past += " -past " + at.String()
+					}
+					command = fmt.Sprintf("`crewlet retention %s %s -confirm %s -op-id %s%s` on a data node other than %s", verb, goes, goes, op, past, e.id)
 				}
 				if !found || is.OpID != op || !strings.Contains(is.Waits, command) {
 					t.Fatalf("after look %d it stands as %q under %s and waits for %q, want %q", look+1, is.Step, is.OpID, is.Waits, command)
@@ -286,9 +325,12 @@ func TestANodeThatAnUnreadRecordIsAboutSendsTheRestToAnother(t *testing.T) {
 				if verb == "readmit" {
 					gesture = e.NodeGate().Readmit
 				}
-				res, err := gesture(t.Context(), GateRequest{Node: goes, OpID: op, By: gateOperator, Past: []statelog.Position{gate}})
+				res, err := gesture(t.Context(), GateRequest{Node: goes, OpID: op, By: gateOperator, Past: names})
 				if err != nil {
 					t.Fatalf("%s by hand on %s: %v", verb, e.id, err)
+				}
+				if refused, is := errors.AsType[*statelog.Unavailable](trackerGate(t, res).Err); is && refused.Reason == statelog.ReasonNameRecord {
+					t.Fatalf("the command run on %s names %v, and the log asks for %v", e.id, names, refused.Name)
 				}
 				return res
 			}
