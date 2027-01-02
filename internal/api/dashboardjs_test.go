@@ -689,7 +689,7 @@ var priceForms = []priceForm{
 }
 
 // priceExemptions is every span the bundle scan admits although a price form
-// matches inside it, each one of the two carve-outs rule 19 of
+// matches inside it, each but the first one of the two carve-outs rule 19 of
 // docs/reference/dashboard-design.md makes: the design system's sheet model
 // (@crewlethq/ui SheetModel) drawing an artifact sheet's own cells in the
 // format the author declared, and the design system's Money drawing a growth
@@ -701,8 +701,9 @@ var priceForms = []priceForm{
 // the sheet model that changes the construct's shape turns the gate red for a
 // reader to look at again rather than passing it.
 var priceExemptions = []*regexp.Regexp{
-	// The hash a built file's name ends in, eight characters of its content's:
-	// three of them may spell a code (`BrandPreview-535f-GBP.js`).
+	// The hash a built file's name ends in, eight base64url characters: three of
+	// them may spell a code (`BrandPreview-535f-GBP.js`). NOT before any word:
+	// `cost_usd` is eight characters too.
 	regexp.MustCompile(`-[\w-]{8}\.(?:js|css)\b`),
 	// A number column formatted in the currency its schema declares: the code
 	// is the column's own `currency`, chosen by its `numberStyle`.
@@ -860,6 +861,7 @@ func TestThePriceScanReadsWhatTheMinifierWrites(t *testing.T) {
 		{"a display option outside Money's props", "f({micros:e,currencyDisplay:`code`})", "passes Intl a currency option"},
 		// A file's name admits only itself.
 		{"a code beside a file's name", `var c=["assets/BrandPreview-535f-GBP.js","GBP"]`, "names a currency by its code"},
+		{"a price field taken away", "var d=n-cost_usd.total", "names the engine's price field"},
 		{"a code in a name without a hash", `import"./price-GBP.js"`, "names a currency by its code"},
 		{"a short run of codes", "var c=`USD EUR GBP JPY`.split(` `);", "names a currency by its code"},
 	} {
@@ -893,7 +895,7 @@ func TestThePriceScanReadsWhatTheMinifierWrites(t *testing.T) {
 		{"Money's formatter", "s=new Intl.NumberFormat(n,{style:`currency`,currency:a,currencyDisplay:r.currencyDisplay??`symbol`,signDisplay:r.signDisplay??`auto`})"},
 		{"Money's ISO table", "Zt=new Set(`" + strings.Repeat("AED ", 60) + "EUR GBP USD " + strings.Repeat("ZAR ", 60) + "ZWL`.split(` `))"},
 		// A chunk's name, whose hash happened to spell a code.
-		{"a file's hash", `import{t as n}from"./BrandPreview-535f-GBP.js";e(["assets/BrandPreview-535f-GBP.js"])`},
+		{"a file's hash", `import{t as n}from"./BrandPreview-535f-GBP.js";e(["assets/BrandPreview-535f-GBP.css"])`},
 		{"an account's currency as data", "t.push({account:e.id,currency:e.currency,per_change:n})"},
 	} {
 		t.Run("leaves "+tc.name, func(t *testing.T) {
