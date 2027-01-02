@@ -7,17 +7,18 @@ permissions:
   contents: read
 jobs:
   groups:
-    name: groups ${{ matrix.n }}
-    runs-on: ubuntu-24.04
+    name: groups ${{ matrix.os }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        os:
+        - ubuntu-24.04
+        - ubuntu-latest
         n:
         - 1
         - 2
-        - 3
-        - 4
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
@@ -161,18 +162,6 @@ jobs:
     - name: mark CACHES
       run: |
         t=$(( $(date +%s%3N) - T0 )); echo "CACHES_AT=$t" >> "$GITHUB_ENV"
-    - name: install what building git needs
-      if: steps.git.outputs.cache-hit != 'true'
-      timeout-minutes: 15
-      run: |
-        "$APT_UPDATE"
-        sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev
-    - name: Chromium's own sandbox, allowed its user namespaces
-      run: |-
-        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-    - name: the pinned gits, Chromiums, floor Node and Playwright tree
-      run: |-
-        make git chromium node playwright-tree
     - name: measured
       run: |
         t=$(( $(date +%s%3N) - T0 ))
@@ -180,13 +169,16 @@ jobs:
         echo "SMALL at $SMALL_AT ms"
         echo "CACHES at $CACHES_AT ms"
         go version; node --version; command -v node gawk mksh busybox original-awk; du -sm "$GOCACHE" "$GOMODCACHE" | tr "\n" " "; ls $HOME/.cache/crewlet; env | grep -c "^CREWLET_"
-  serial:
-    name: serial ${{ matrix.n }}
-    runs-on: ubuntu-24.04
+  back:
+    name: back ${{ matrix.os }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        os:
+        - ubuntu-24.04
+        - ubuntu-latest
         n:
         - 1
         - 2
@@ -197,46 +189,33 @@ jobs:
     - name: start
       run: |
         echo "T0=$(date +%s%3N)" >> "$GITHUB_ENV"; grep -m1 "model name" /proc/cpuinfo
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      with:
-        go-version-file: go.mod
-        cache: false
-    - name: locate the Go caches, and mark when this job began using them
-      run: |
-        touch "$RUNNER_TEMP/gocache-epoch"
-        aged="$(TZ=UTC0 date -v-2H +%Y%m%d%H%M.%S 2>/dev/null || TZ=UTC0 date -d '-2 hours' +%Y%m%d%H%M.%S)"
-        echo "GOCACHE_AGED=$aged" >> "$GITHUB_ENV"
-        gocache="$(go env GOCACHE)"
-        gomodcache="$(go env GOMODCACHE)"
-        echo "GOCACHE=$gocache" >> "$GITHUB_ENV"
-        echo "GOMODCACHE=$gomodcache" >> "$GITHUB_ENV"
     - name: let the restores run ahead of the disk
       run: |-
         sudo sysctl -w vm.dirty_ratio=80
-    - name: restore the module cache
-      id: gomod
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ env.GOMODCACHE }}
-        key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-    - name: restore the suite's build cache
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ env.GOCACHE }}
-        key: gobuild-${{ runner.os }}-suitebuild-0-${{ github.sha }}
-        restore-keys: 'gobuild-${{ runner.os }}-suitebuild-0-
-
-          '
     - name: name the pinned gits' cache directory and OS release
       run: |
         echo "CREWLET_GIT_CACHE=$HOME/.cache/crewlet/git" >> "$GITHUB_ENV"
         echo "CREWLET_GIT_CACHE_OS=${ImageOS:?the runner image sets no ImageOS}" >> "$GITHUB_ENV"
-    - name: restore the pinned gits main built
-      id: git
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ env.CREWLET_GIT_CACHE }}
-        key: git-${{ runner.os }}-${{ runner.arch }}-${{ env.CREWLET_GIT_CACHE_OS }}-${{ hashFiles('scripts/git-pin.env', 'scripts/git.sh') }}
+    - name: name the pinned Chromiums' cache directory, and read what names their builds
+      id: chromium-key
+      run: |
+        echo "CREWLET_CHROMIUM_CACHE=$HOME/.cache/crewlet/chromium" >> "$GITHUB_ENV"
+        echo "layout=$(sed -n 's/^layout=\([0-9][0-9]*\)$/\1/p' scripts/chromium.sh)" >> "$GITHUB_OUTPUT"
+        echo "pins=$(grep '^CHROMIUM_' scripts/chromium-pin.env | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+    - name: name the sshd test images' cache directory
+      run: |-
+        echo "CREWLET_SSHDTEST_CACHE=$HOME/.cache/crewlet/sshdtest" >> "$GITHUB_ENV"
+    - name: name the floor Node's cache directory, and read what names its build
+      id: node-key
+      run: |
+        echo "CREWLET_NODE_CACHE=$HOME/.cache/crewlet/node" >> "$GITHUB_ENV"
+        echo "layout=$(sed -n 's/^layout=\([0-9][0-9]*\)$/\1/p' scripts/node.sh)" >> "$GITHUB_OUTPUT"
+        echo "pins=$(grep '^NODE_FLOOR_' scripts/node-pin.env | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
+    - name: name the Playwright tree's cache directory, and read what names it
+      id: playwright-tree-key
+      run: |
+        echo "CREWLET_PLAYWRIGHT_TREE_CACHE=$HOME/.cache/crewlet/playwright-tree" >> "$GITHUB_ENV"
+        echo "layout=$(sed -n 's/^layout=\([0-9][0-9]*\)$/\1/p' scripts/playwright-tree.sh)" >> "$GITHUB_OUTPUT"
     - name: point apt at Ubuntu's own archive alone
       run: |
         src="$RUNNER_TEMP/apt-ubuntu"
@@ -267,12 +246,6 @@ jobs:
         EOF
         chmod +x "$RUNNER_TEMP/apt-update"
         echo "APT_UPDATE=$RUNNER_TEMP/apt-update" >> "$GITHUB_ENV"
-    - name: install what building git needs
-      if: steps.git.outputs.cache-hit != 'true'
-      timeout-minutes: 15
-      run: |
-        "$APT_UPDATE"
-        sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev
     - name: install every awk and shell a box may run
       timeout-minutes: 15
       run: |
@@ -284,61 +257,81 @@ jobs:
           "$APT_UPDATE"
           sudo apt-get install -y --no-install-recommends $missing
         fi
-    - name: name the pinned Chromiums' cache directory, and read what names their builds
-      id: chromium-key
+      id: awks
+      background: true
+    - parallel:
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: latest
+      - name: restore the pinned gits main built
+        id: git
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.CREWLET_GIT_CACHE }}
+          key: git-${{ runner.os }}-${{ runner.arch }}-${{ env.CREWLET_GIT_CACHE_OS }}-${{ hashFiles('scripts/git-pin.env', 'scripts/git.sh') }}
+      - name: restore the pinned Chromiums main fetched
+        id: chromium
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.CREWLET_CHROMIUM_CACHE }}
+          key: chromium-${{ runner.os }}-${{ runner.arch }}-l${{ steps.chromium-key.outputs.layout }}.${{ steps.chromium-key.outputs.pins }}
+      - name: restore the sshd test images main built
+        id: sshdtest
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.CREWLET_SSHDTEST_CACHE }}
+          key: sshdtest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/ssh/sshdtest/sshdtest.go', 'internal/imagetest/imagetest.go') }}
+      - name: restore the floor Node main fetched
+        id: node
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.CREWLET_NODE_CACHE }}
+          key: node-${{ runner.os }}-${{ runner.arch }}-l${{ steps.node-key.outputs.layout }}.${{ steps.node-key.outputs.pins }}
+      - name: restore the Playwright tree main installed
+        id: playwright-tree
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.CREWLET_PLAYWRIGHT_TREE_CACHE }}
+          key: playwright-tree-${{ runner.os }}-l${{ steps.playwright-tree-key.outputs.layout }}.${{ hashFiles('internal/browser/boxhelper/tree/package.json', 'internal/browser/boxhelper/tree/package-lock.json', 'internal/browser/boxhelper/tree/installed.sha256') }}
+    - name: mark SMALL
       run: |
-        echo "CREWLET_CHROMIUM_CACHE=$HOME/.cache/crewlet/chromium" >> "$GITHUB_ENV"
-        echo "layout=$(sed -n 's/^layout=\([0-9][0-9]*\)$/\1/p' scripts/chromium.sh)" >> "$GITHUB_OUTPUT"
-        echo "pins=$(grep '^CHROMIUM_' scripts/chromium-pin.env | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
-    - name: restore the pinned Chromiums main fetched
-      id: chromium
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ env.CREWLET_CHROMIUM_CACHE }}
-        key: chromium-${{ runner.os }}-${{ runner.arch }}-l${{ steps.chromium-key.outputs.layout }}.${{ steps.chromium-key.outputs.pins }}
-    - name: name the sshd test images' cache directory
-      run: |-
-        echo "CREWLET_SSHDTEST_CACHE=$HOME/.cache/crewlet/sshdtest" >> "$GITHUB_ENV"
-    - name: restore the sshd test images main built
-      id: sshdtest
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ env.CREWLET_SSHDTEST_CACHE }}
-        key: sshdtest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/ssh/sshdtest/sshdtest.go', 'internal/imagetest/imagetest.go') }}
-    - name: name the floor Node's cache directory, and read what names its build
-      id: node-key
+        t=$(( $(date +%s%3N) - T0 )); echo "SMALL_AT=$t" >> "$GITHUB_ENV"
+    - name: locate the Go caches, and mark when this job began using them
       run: |
-        echo "CREWLET_NODE_CACHE=$HOME/.cache/crewlet/node" >> "$GITHUB_ENV"
-        echo "layout=$(sed -n 's/^layout=\([0-9][0-9]*\)$/\1/p' scripts/node.sh)" >> "$GITHUB_OUTPUT"
-        echo "pins=$(grep '^NODE_FLOOR_' scripts/node-pin.env | sha256sum | cut -c1-64)" >> "$GITHUB_OUTPUT"
-    - name: restore the floor Node main fetched
-      id: node
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ env.CREWLET_NODE_CACHE }}
-        key: node-${{ runner.os }}-${{ runner.arch }}-l${{ steps.node-key.outputs.layout }}.${{ steps.node-key.outputs.pins }}
-    - name: name the Playwright tree's cache directory, and read what names it
-      id: playwright-tree-key
+        touch "$RUNNER_TEMP/gocache-epoch"
+        aged="$(TZ=UTC0 date -v-2H +%Y%m%d%H%M.%S 2>/dev/null || TZ=UTC0 date -d '-2 hours' +%Y%m%d%H%M.%S)"
+        echo "GOCACHE_AGED=$aged" >> "$GITHUB_ENV"
+        gocache="$(go env GOCACHE)"
+        gomodcache="$(go env GOMODCACHE)"
+        echo "GOCACHE=$gocache" >> "$GITHUB_ENV"
+        echo "GOMODCACHE=$gomodcache" >> "$GITHUB_ENV"
+    - parallel:
+      - name: restore the module cache
+        id: gomod
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.GOMODCACHE }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      - name: restore the suite's build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-suitebuild-0-${{ github.sha }}
+          restore-keys: 'gobuild-${{ runner.os }}-suitebuild-0-
+
+            '
+    - name: mark CACHES
       run: |
-        echo "CREWLET_PLAYWRIGHT_TREE_CACHE=$HOME/.cache/crewlet/playwright-tree" >> "$GITHUB_ENV"
-        echo "layout=$(sed -n 's/^layout=\([0-9][0-9]*\)$/\1/p' scripts/playwright-tree.sh)" >> "$GITHUB_OUTPUT"
-    - name: restore the Playwright tree main installed
-      id: playwright-tree
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: ${{ env.CREWLET_PLAYWRIGHT_TREE_CACHE }}
-        key: playwright-tree-${{ runner.os }}-l${{ steps.playwright-tree-key.outputs.layout }}.${{ hashFiles('internal/browser/boxhelper/tree/package.json', 'internal/browser/boxhelper/tree/package-lock.json', 'internal/browser/boxhelper/tree/installed.sha256') }}
-    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      with:
-        node-version: latest
-    - name: Chromium's own sandbox, allowed its user namespaces
-      run: |-
-        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-    - name: the pinned gits, Chromiums, floor Node and Playwright tree
-      run: |-
-        make git chromium node playwright-tree
+        t=$(( $(date +%s%3N) - T0 )); echo "CACHES_AT=$t" >> "$GITHUB_ENV"
+    - wait: awks
     - name: measured
       run: |
         t=$(( $(date +%s%3N) - T0 ))
-        printf "SETUP serial %d.%01d s\n" $((t/1000)) $((t%1000/100))
+        printf "SETUP back %d.%01d s\n" $((t/1000)) $((t%1000/100))
+        echo "SMALL at $SMALL_AT ms"
+        echo "CACHES at $CACHES_AT ms"
         go version; node --version; command -v node gawk mksh busybox original-awk; du -sm "$GOCACHE" "$GOMODCACHE" | tr "\n" " "; ls $HOME/.cache/crewlet; env | grep -c "^CREWLET_"
