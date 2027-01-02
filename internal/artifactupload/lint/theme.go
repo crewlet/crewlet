@@ -9,6 +9,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/pagetokens"
 )
 
 // Theme is what one page or stylesheet does about its reader's appearance:
@@ -81,7 +82,7 @@ func ThemeOf(text []byte, isHTML bool) Theme {
 		t.Kit = cssKitLinks(text, 0)
 		return t
 	}
-	z := html.NewTokenizer(bytes.NewReader(text))
+	z := pagetokens.New(text)
 	line, inStyle := 1, false
 	for {
 		tt := z.Next()

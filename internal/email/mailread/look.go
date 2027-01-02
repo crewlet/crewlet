@@ -460,7 +460,7 @@ func (w *walk) letters(e *start, s *sets, l, up *look) {
 	if s[cssBidi].is("bidi-override", "isolate-override") {
 		l.turned = l.left
 	}
-	l.list = e.tag == "select" || l.list && e.tag != "option" && e.tag != "optgroup"
+	l.list = e.tag == "select" || l.list && e.tag != "option"
 }
 
 // colors reads what the letters of an element are drawn with, and what is behind them. A

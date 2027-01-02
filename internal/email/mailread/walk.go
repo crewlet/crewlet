@@ -24,11 +24,9 @@ type step struct {
 	sets sets
 }
 
-// showPage writes on s what a person sees of a page. named is whether its header says its
-// character set, which counts for more than what the page itself says.
-func (s *sheet) showPage(source string, named bool) {
+// showPage writes on s what a person sees of a page.
+func (s *sheet) showPage(source string) {
 	p := newPage(s.r)
-	p.named = named
 	p.read(source)
 	tree, err := p.tree()
 	switch {

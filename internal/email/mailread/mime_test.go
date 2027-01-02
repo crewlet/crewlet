@@ -34,6 +34,7 @@ func textOf(t *testing.T, m mailread.Message) string {
 func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 	t.Parallel()
 	mixed := "Content-Type: multipart/mixed; boundary=b"
+	far := "<!--" + strings.Repeat("x", 1_024) + "-->" // as much as browsers look through before they read a page
 	cases := []struct {
 		name    string
 		message []byte
@@ -238,6 +239,51 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "gr\u00fcn",
 		},
 		{
+			name:    "a page that says its set far behind its first words",
+			message: lines("Content-Type: text/html", "", "<p>\xcf\xf0\xe8\xe2\xe5\xf2"+far+"<meta charset=windows-1251><p>\xcf\xf0\xe8\xe2\xe5\xf2"),
+			text:    "\u041f\u0440\u0438\u0432\u0435\u0442\n\n\u041f\u0440\u0438\u0432\u0435\u0442", signs: []mailread.SignKind{mailread.SignUnknownSet},
+		},
+		{
+			name:    "a page that says a set that no browser knows, and far behind one that they know",
+			message: lines("Content-Type: text/html", "", "<meta charset=utf-7>"+far+"<meta charset=windows-1251><p>\xcf\xf0\xe8\xe2\xe5\xf2"),
+			text:    "\u041f\u0440\u0438\u0432\u0435\u0442", signs: []mailread.SignKind{mailread.SignUnknownSet},
+		},
+		{
+			name:    "a page that says its set, and another far behind",
+			message: lines("Content-Type: text/html", "", "<meta charset=windows-1251>"+far+"<meta charset=koi8-r><p>\xcf\xf0\xe8\xe2\xe5\xf2"),
+			text:    "\u041f\u0440\u0438\u0432\u0435\u0442", signs: []mailread.SignKind{mailread.SignUnknownSet},
+		},
+		{
+			name:    "a page that says its set far behind a header that says another",
+			message: lines("Content-Type: text/html; charset=utf-8", "", far+"<meta charset=windows-1251><p>gr\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a page with a mark of the byte order that says another set",
+			message: lines("Content-Type: text/html", "", "\xef\xbb\xbf<meta charset=windows-1251><p>gr\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a page that says far behind a set it can't be in",
+			message: lines("Content-Type: text/html", "", far+"<meta charset=utf-16be><p>gr\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a page that says an old set, with text in UTF-8", // whose letters a browser garbles
+			message: lines("Content-Type: text/html", "", "<meta charset=iso-8859-1><p>gr\u00fcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a page that says a set without letters",
+			message: lines("Content-Type: text/html", "", "<meta charset=x-user-defined><p>gr\xfcn"),
+			text:    "gr\u00fcn",
+		},
+		{
+			name:    "a page that says a set of which browsers show nothing",
+			message: lines("Content-Type: text/html", "", far+"<meta charset=hz-gb-2312><p>gr\u00fcn"),
+			text:    "gr\u00fcn", signs: []mailread.SignKind{mailread.SignUnknownSet},
+		},
+		{
 			name:    "a mark of the byte order counts for more than the set",
 			message: lines("Content-Type: text/plain; charset=windows-1252", "", "\xef\xbb\xbfgr\u00fcn"),
 			text:    "gr\u00fcn",
@@ -267,14 +313,69 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 	}
 }
 
-// TestAPageInASetThatNobodyKnowsIsCountedOnce holds that the checks are told how many texts are
-// in such a set, and which one, and not how often a page says so.
-func TestAPageInASetThatNobodyKnowsIsCountedOnce(t *testing.T) {
+// TestInWhichSetAPageIsRead holds that a page is read in the set that browsers read it in
+// ([pagecharset.Find]), and that the checks are told once of each that another program may read in
+// another one.
+func TestInWhichSetAPageIsRead(t *testing.T) {
 	t.Parallel()
-	page := []string{"--b", "Content-Type: text/html", "", `<meta http-equiv=content-type content="charset; charset=utf-7; x"><meta charset=x-nonsense><p>one`}
-	m := mailread.Read(lines(slices.Concat([]string{"Content-Type: multipart/mixed; boundary=b", ""}, page, page, []string{"--b--"})...))
-	if s := signOf(m, mailread.SignUnknownSet); s.Count != 2 || s.Example != "utf-7" {
-		t.Errorf("two pages that say it twice give the sign %+v", s)
+	const none = "no sign"
+	far := "<style>/*" + strings.Repeat("x", 1_024) + "*/</style>"
+	for name, c := range map[string]struct{ header, page, text, sign string }{
+		"the one that it says far behind":                                   {"", far + "<meta charset=koi8-r><p>gr\xfcn", "gr\u042dn", none},
+		"the one that its header says":                                      {"; charset=koi8-r", "<meta charset=big5><p>gr\xfcn", "gr\u042dn", none},
+		"one that only mail programs know":                                  {"; charset=ibm437", "<p>gr\x81n", "gr\u00fcn", "ibm437"},
+		"the one that it says, below a header that only mail programs know": {"; charset=ibm437", "<meta charset=koi8-r><p>gr\xfcn", "gr\u042dn", "ibm437"},
+		"the one that it says, below a header that nobody knows":            {"; charset=unknown-8bit", "<meta charset=koi8-r><p>gr\xfcn", "gr\u042dn", "unknown-8bit"},
+		"the one of its XML declaration":                                    {"", `<?xml version="1.0" encoding="koi8-r"?><p>gr` + "\xfcn", "gr\u042dn", none},
+		"the one of its mark, below a header that says another":             {"; charset=koi8-r", "\xef\xbb\xbf<p>gr\u00fcn", "gr\u00fcn", "koi8-r"},
+
+		"one that names two":                  {"", "<meta charset=koi8-r><meta charset=big5><p>gr\xfcn", "gr\u042dn", "big5"},
+		"one that names two, in ASCII":        {"", "<meta charset=koi8-r><meta charset=big5><p>green", "green", none},
+		"one that names it too late":          {"", "<p>" + strings.Repeat("x", 1_024) + "<br><meta charset=koi8-r>gr\xfcn", strings.Repeat("x", 1_024) + "\ngr\u042dn", ""},
+		"one that names none":                 {"", "<p>gr\xfcn", "gr\u00fcn", ""},
+		"one that names none, in UTF-8":       {"", "<p>gr\u00fcn", "gr\u00fcn", none},
+		"one in ASCII by its header, and not": {"; charset=us-ascii", "<p>gr\u00fcn", "gr\u00fcn", none},
+		"one that says ten names":             {"", strings.Repeat("<meta charset=utf-7>", 9) + "<meta charset=x-none><p>green", "green", "utf-7"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := mailread.Read(lines("Content-Type: text/html"+c.header, "", c.page))
+			if got := textOf(t, m); got != c.text {
+				t.Errorf("it reads as %q, and not as %q", got, c.text)
+			}
+			sign := none
+			if s := signOf(m, mailread.SignUnknownSet); s.Count > 0 {
+				sign = s.Example
+			}
+			if s := signOf(m, mailread.SignUnknownSet); sign != c.sign || s.Count > 1 {
+				t.Errorf("it gives the sign %+v, and not %q once", s, c.sign)
+			}
+		})
+	}
+}
+
+// TestALongWordIsNoFileWhereItIsText holds that what is taken out of a page for a file in base64
+// changes neither where its set is looked for nor the letter beside it, and that nothing is taken out
+// in a set in which signs of ASCII are letters.
+func TestALongWordIsNoFileWhereItIsText(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("A", 9_000)
+	for name, c := range map[string]struct{ page, text, hidden string }{
+		"a set is named too late behind it": {"<p title='data:image/png;base64," + long + "'>a</p><meta charset=koi8-r>gr\u00fcn", "a\n\ngr\u00fcn", ""},
+		// Without it the next letter would take the backslash, and the style would go on behind the quote.
+		"its first sign is half a letter": {"<meta charset=shift_jis><style>p{content:'\x81" + long + "\x81\\'}b{display:none}/*'}*/</style><p>a<b>b</b>", "", "b"},
+		"it is a text in iso-2022-jp":     {"<meta charset=iso-2022-jp><p>\x1b$B" + strings.Repeat("FK", 4_500) + "\x1b(B", strings.Repeat("\u6a61", 4_500), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := mailread.Read(lines("Content-Type: text/html", "", c.page))
+			if got := textOf(t, m); got != c.text && c.text != "" {
+				t.Errorf("it reads as %.200q, and not as %.200q", got, c.text)
+			}
+			if got := signOf(m, mailread.SignNotShown).Example; got != c.hidden {
+				t.Errorf("it hides %q, and not %q", got, c.hidden)
+			}
+		})
 	}
 }
 
