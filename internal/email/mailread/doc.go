@@ -67,10 +67,12 @@
 //
 // A page is read as Chromium shows it in a window of 1,000 by 700 pixels, in light colors,
 // without scripts and without loading anything: for a picture stands what the writer says that
-// it shows, and a page in a frame is only named. Which text is hidden is worked out from the
-// styles, those of the elements and those of the sheets in the page, weighed and inherited as
-// CSS has it, with conditions, layers, variables and rules in rules, and from old attributes
-// such as bgcolor. The words that a style writes are read as well. Hidden is
+// it shows, and a page in a frame is only named. It is in the character set that browsers find
+// (internal/pagecharset), and where another program may find another one that is a sign
+// ([SignUnknownSet]). Which text is hidden is worked out from the styles, those of the elements and
+// those of the sheets in the page, weighed and inherited as CSS has it, with conditions, layers,
+// variables and rules in rules, and from old attributes such as bgcolor. The words that a style
+// writes are read as well. Hidden is
 //
 //   - what is not shown, by its style, by the attribute hidden, or because it stands in an
 //     element that no mail program shows or that somebody has to open first ([SignNotShown])
@@ -93,6 +95,7 @@
 //     attribute
 //   - colors in newer notations than hsl(), filters but for opacity and blur, masks, blending,
 //     animations, shadows, and letters that are pushed together or turned to show their back
+//   - the character set that a browser guesses from the letters of a page that names none
 //   - whatever takes laying out the page: text behind another box or beside a gradient that
 //     does not reach it, and a box that is cut off halfway, turned away, or cut to a shape that
 //     its words are not in.
@@ -191,6 +194,21 @@
 // white letters there are what everybody reads. A model is told of each mark, so one that is wrong
 // costs more than one that is missing.
 //
+// A color is known however an office file says it: in digits, by its light or its hue, or by its name
+// in the theme, in the format or in Windows, with every step that makes another one of it, such as
+// lighter by a fifth. A step that is not known here leaves it unknown, and no mark goes by it.
+//
+// A word of a letter stands on a marker or its own shading, or else on that of its paragraph, of its
+// cell or of the page. Each of these can have it from a style, and can take away the one of its style,
+// which Word calls "No color". A word can turn off a shadow of its style as well, and Word turns it off
+// where the style of the paragraph and that of the word both turn it on.
+// The label of a list's item looks as the end of its paragraph does, but for a shading there, and has
+// over that what the list says.
+//
+// The title of a chart in a letter or a book stands on what fills it or the chart, unless somebody
+// moved it. Any other word of a chart can be a label on a bar as well as beside it, so its color
+// says nothing. Nor does that of a diagram's words, unless their shape says what fills it.
+//
 // PASSED OVER, beside what holds for a page, are
 //
 //   - in a PDF: text that is drawn as lines or stands in a picture, which is not read at all;
@@ -201,20 +219,22 @@
 //   - on a slide: what lies over a text and is no box, is smaller than the text's own, or can
 //     let something through, as many kinds of pictures can. A turned thing counts as if it were
 //     not, and where things come and go none lies over another. The words that its layout and its
-//     master put on it are not read
+//     master put on it are not read, and the color of its charts' titles says nothing
 //   - behind the letters of a slide: a picture, a gradient, a pattern, the cells of a table, and
 //     whatever is not their own shape. Letters on any of these count as seen, and so do those on
 //     the ground of a slide where things come and go
 //   - over the cells of a book: charts, groups, and what names only the cell that it begins at
 //   - in every office file: the looks of letters by the style of their table and of a cell by a
-//     condition, shades of a color and those that are given by their hue or by parts of light,
-//     the shadows that the theme has for a shape, and the styles of drawings in the form of
-//     before 2010
+//     condition, a theme that a slide or a chart brings with it, the shadows that the theme has
+//     for a shape, and the styles of drawings in the form of before 2010
 //   - in all of them: a font that draws a letter as another one, or as nothing. Only one that is
 //     not in the file is found ([SignOtherLetters]).
 //
 // What stands in a file and no program shows on a page is not in the copy at all: its
 // properties, names that it uses inside, its scripts.
+//
+// Of a chart the copy has the words that somebody typed: its titles, labels, and the boxes drawn
+// into it. Its numbers and what it takes from cells, as the names of its bars, are not in it.
 //
 // The reader of PDFs is our own, because the one that could be had is too slow here. It is
 // Chrome's, as WebAssembly: it adds 7 MB to the engine, takes 0.6 seconds and 200 MB to start,
@@ -258,10 +278,10 @@
 // style, the text of a cell. Every loop over what stands in one asks for its share, which was
 // measured, and ends where nothing is left. All of it is about a second.
 //
-// Of 164 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3
+// Of 170 messages of up to 25 MB, each built to be the worst of its kind, the slowest takes 3.3
 // seconds (files with eleven thousand names each), and none needs a process of more than 290 MB,
-// the message in it (a page of nothing but short lines). Of the 83 with a document these are 2.1
+// the message in it (a page of nothing but short lines). Of the 87 with a document these are 2.7
 // seconds (formats of numbers with a million letters each) and 220 MB (a PDF of texts that do
-// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 31 December
-// 2026, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
+// not end). "go test -bench WorstMessages -benchtime 1x" measures both. These are of 1 January
+// 2027, linux/amd64, Go 1.27.5, each in a process of its own on four busy processors.
 package mailread

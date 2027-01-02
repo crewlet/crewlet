@@ -3,6 +3,7 @@ package statelog
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/words"
@@ -28,6 +29,9 @@ type LostRows struct {
 	// Count is how many are lost where the log still holds others between From and To,
 	// zero where all of them are.
 	Count uint64
+
+	// SinceEvicted is that this node is evicted, and that nothing shows its eviction to cover the newest of them ([Standings.EvictedForGood]).
+	SinceEvicted bool
 
 	// Untold is that nothing says how far the rows go, which leaves the rest zero: they may hold
 	// records that the log lost, and nobody can tell.
@@ -71,6 +75,28 @@ func UnreadSaid(streams []string) string {
 		said[i] = words.Said(stream)
 	}
 	return ". Whether this node's rows also hold records that " + words.And(said) + " lost couldn't be read yet"
+}
+
+// evictedAlready is WHAT ENDS IT for a node whose eviction doesn't cover all it holds, after the words that say so: told to evict it,
+// somebody who sees that it is would do nothing.
+const evictedAlready = ". This node is evicted already, but nothing shows that this covers all it has read. To give that up, evict it once more"
+
+// afterReadingOn follows every text that sends an evicted node to a snapshot and is said elsewhere, where nobody can tell what it has read
+// since: it takes none over that by itself, and only its own alarm says so.
+const afterReadingOn = "If it takes none, since it had read on after its eviction, its alarm `log_stopped` says so: evict it once more then"
+
+// unlessKept follows an answer that has this node take a peer's snapshot without going into what its own rows hold: the join keeps out
+// one that would give up what nobody decided about, an evicted node's too where it had read on.
+const unlessKept = "Where this node's rows hold what that snapshot lacks, and nobody gave that up, it takes none until you decide, and its " +
+	"alarm `log_stopped` says so"
+
+// BesidesSaid is what follows [LostRowsSaid] of kept: [UnreadSaid] of unread, and [evictedAlready] of a node that is.
+func BesidesSaid(kept []LostRows, unread []string) string {
+	said := UnreadSaid(unread)
+	if slices.ContainsFunc(kept, func(l LostRows) bool { return l.SinceEvicted }) {
+		said += evictedAlready
+	}
+	return said
 }
 
 // RowsTheLogLost is what the rows at checkpoint cp hold of its log that the log,

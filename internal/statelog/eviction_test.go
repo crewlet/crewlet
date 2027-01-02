@@ -470,10 +470,10 @@ func TestAReadmissionIsForcedPastAGenerationAlone(t *testing.T) {
 				evicts != (tc.counts["node-1"] <= 2 && (tc.pagesLost || tc.counts["node-1"] < 2)) {
 				t.Errorf("%s: the remedy sends to an eviction %v: %s", name, evicts, remedy.Detail)
 			}
-			for _, says := range []string{"take the snapshot", "readmit it then", "gives up what only its own rows hold",
+			for _, says := range []string{"take the snapshot", "readmit it then", "had read on after its eviction", "gives up what only its own rows hold",
 				"force the readmission", "isn't trimmed"} {
-				if tc.pagesLost && (says == "gives up what only its own rows hold" || says == "isn't trimmed") {
-					continue // it says the price of that one
+				if tc.pagesLost && (says == "gives up what only its own rows hold" || says == "isn't trimmed" || says == "had read on after its eviction") {
+					continue // it says the price of that one, and sets the rows aside
 				}
 				if refusal.Alone() && says != "force the readmission" {
 					continue // and of this one

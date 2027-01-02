@@ -418,7 +418,7 @@ func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 	}
 	in.FirstSeq = 1
 	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||
-		!strings.Contains(err.Error(), "this node opened generation 2 itself") || !strings.Contains(err.Error(), "or evict a peer") {
+		!strings.Contains(err.Error(), "this node opened generation 2 itself") || !strings.Contains(err.Error(), "Or evict a peer") {
 		t.Errorf("beside a peer that re-anchored it, Case = %v, want its snapshot named, whose generation it is, and an eviction", err)
 	}
 }

@@ -145,13 +145,14 @@ func (n *lostRead) manifestsSay(t *testing.T, domain statelog.Domain, change fun
 	}
 }
 
-// readEarlier is [lostRead.keptEarlier], and the same in the register that runs, where the restore left it no row.
+// readEarlier is [lostRead.keptEarlier], and the same in the register that runs, where the restore left it no row. WHERE THE NODE STANDS
+// is the record its rows hold, by that one's own instant: an eviction names the place.
 func (n *lostRead) readEarlier(t *testing.T, runs *Engine, domain statelog.Domain, by time.Duration) {
 	t.Helper()
 	ctx, own := t.Context(), n.keptEarlier(t, domain, by)
 	if err := runs.backends.Fleet.PutPositions(ctx, coord.NodePositions{NodeID: n.node.Node.ID, At: own.Stood.StoredAt,
 		Domains: map[string]coord.DomainPosition{domain.Name(): {StreamCreatedAt: own.Stood.StreamCreatedAt,
-			Generation: own.Stood.Generation, Seq: own.Stood.Seq, CheckpointStoredAt: own.Stood.StoredAt,
+			Generation: own.Stood.Generation, Seq: own.Stood.Seq, CheckpointStoredAt: own.Stood.StoredAt.Add(by),
 			Stood: own.Stood}}}); err != nil {
 		t.Fatal(err)
 	}

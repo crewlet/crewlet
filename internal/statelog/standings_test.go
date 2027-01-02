@@ -824,8 +824,8 @@ func TestRowsOfNoKnownPlaceAreJudgedByTheLogsWord(t *testing.T) {
 				t.Fatal("premise: the rows say where they stand")
 			}
 			s := statelog.StandingsByLog(d, specOf(d), log, estate.Reader())
-			if evicted, err := s.EvictedForGood(t.Context(), "node-b"); err != nil || evicted != c.evicted {
-				t.Errorf("node-b's rows are given up: %v (%v), want %v", evicted, err, c.evicted)
+			if gave, stands, err := s.EvictedPast(t.Context(), "node-b", time.Time{}, time.Time{}); err != nil || gave != c.evicted || stands != c.evicted {
+				t.Errorf("node-b's rows are given up: %v, and an eviction stands: %v (%v), want %v of both", gave, stands, err, c.evicted)
 			}
 			gone, err := s.Gone(t.Context(), "node-b", statelog.Register{
 				Stands: func(context.Context, string) (statelog.PeerStands, error) { return statelog.PeerStands{}, nil }}, 0)

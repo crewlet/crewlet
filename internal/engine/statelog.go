@@ -75,6 +75,9 @@ type domainHost interface {
 	DomainStreamCeiling(ctx context.Context, stream string) (int64, bool, error)
 	DomainLog(ctx context.Context, stream string) (*jetstream.DomainLog, error)
 	DomainConsumer(ctx context.Context, stream, nodeID string, after uint64) (*jetstream.DomainConsumer, error)
+
+	// UnplacedDomainConsumer is the reader of a log that nobody leads, which its loop opens.
+	UnplacedDomainConsumer(stream, nodeID string) (*jetstream.DomainConsumer, error)
 }
 
 // runningLog is one domain's log as this node runs it, with everything it
@@ -924,6 +927,17 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		}
 		started = append(started, running)
 	}
+	var later []string
+	for _, running := range started {
+		if !running.consumer.Placed() {
+			later = append(later, running.domain.Name())
+		}
+	}
+	if len(later) > 0 {
+		log.InfoContext(ctx, "statelog_readers_later", "domains", later, "detail", "as this node started, nobody led "+
+			"these logs or its readers of them, or too few members could keep those; each is opened once that is "+
+			"over. Until then the node applies nothing of its log, and serves nothing of one that nobody leads")
+	}
 	// The set, once and before any loop that reads it ([stateLog.logs]).
 	s.logs = newLogSet(started)
 	// The state log's own context, never the boot call's: [stateLog.Stop]
@@ -942,6 +956,63 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	e.startSnapshots(ctx, boot, s)
 	log.InfoContext(ctx, "statelog_started", "node", nodeID, "domains", s.held().order)
 	return s, nil
+}
+
+// whileLed runs ask, a question of a start to the leader of the log on, for as long as the log has one: unled is that it
+// went meanwhile, which ends ask with no answer.
+//
+// BY WHAT A MEMBER SAYS, asked beside it as the start asked first, and not by ask's own end. A question that nobody leads
+// the log for is refused or met with silence, and asked again either way for a time of its own: half a minute, and minutes
+// more where a large record may be crossing a link. All logs share one budget, so the next ones would pay for it.
+func whileLed(ctx context.Context, on memberStats, ask func(context.Context) error) (unled bool, err error) {
+	asking, end := context.WithCancel(ctx)
+	defer end()
+	var gone atomic.Bool
+	var watch sync.WaitGroup
+	watch.Go(func() {
+		again := time.NewTicker(jsprovision.ReAsk)
+		defer again.Stop()
+		for {
+			select {
+			case <-asking.Done():
+				return
+			case <-again.C:
+			}
+			if stats, unsaid := on.AnyStats(asking); unsaid == nil && !stats.Led {
+				gone.Store(true)
+				end()
+				return
+			}
+		}
+	})
+	err = ask(asking)
+	end()
+	watch.Wait()
+	if err != nil && ctx.Err() == nil && (gone.Load() || jsprovision.Leaderless(err)) {
+		return true, nil
+	}
+	return false, err
+}
+
+// memberStats is a log of which any member says what it knows ([jetstream.DomainLog.AnyStats]).
+type memberStats interface {
+	AnyStats(ctx context.Context) (jetstream.LogStats, error)
+}
+
+// unheldAtCheckpoint has a start hold v's rows against the log on at their checkpoint, and answers whether nobody did: the
+// log lost its leader meanwhile, or nobody answered, over a connection found down too. err is ctx's end alone.
+//
+// AN ERROR THAT THE LEADER ANSWERED HOLDS NOTHING BACK: a record whose file it can't read ([jsapi.ErrUnread], which may
+// carry the deadline it was asked again until) is answered so at every beat too, and the log would never be served again.
+// Nor does a pass that broke off ([jsapi.ErrPassLost]), which its leader may refuse every time.
+// The loop still applies nothing past the checkpoint before it is verified.
+func (s *stateLog) unheldAtCheckpoint(ctx context.Context, domain string, on memberStats, v checkpointVerifier) (unheld bool, err error) {
+	unheld, err = whileLed(ctx, on, func(asking context.Context) error { return s.verifyCheckpoint(asking, domain, v) })
+	if ctx.Err() != nil {
+		return true, ctx.Err()
+	}
+	unanswered := jsprovision.Unanswered(ctx, err) || jsprovision.Reconnecting(err)
+	return unheld || unanswered && !errors.Is(err, jsapi.ErrUnread), nil
 }
 
 // startLog builds one domain's log on the stream [stateLog.provision] opened
@@ -1275,8 +1346,19 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	}
 	at := checkpoint.At
 	// The consumer ceiling, shared by every domain, so a wedged metadata
-	// group cannot spend a full per-create budget per domain.
-	consumer, err := host.DomainConsumer(provisionCtx, spec.Name, s.nodeID, at.Seq)
+	// group cannot spend a full per-create budget per domain. A log that
+	// nobody leads has no reader to ask for yet: its loop opens it.
+	var consumer *jetstream.DomainConsumer
+	unled := !stats.Led
+	if !unled {
+		unled, err = whileLed(provisionCtx, appendTo, func(asking context.Context) (openErr error) {
+			consumer, openErr = host.DomainConsumer(asking, spec.Name, s.nodeID, at.Seq)
+			return openErr
+		})
+	}
+	if unled {
+		consumer, err = host.UnplacedDomainConsumer(spec.Name, s.nodeID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("engine: open %s's consumer: %w", domain.Name(), err)
 	}
@@ -1347,29 +1429,21 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		return nil, fmt.Errorf("engine: build %s's applier: %w", domain.Name(), err)
 	}
 	unread := place.Unread
+	unheld := unled || unread != nil
 	// And the record these rows lack, which the first verdict may ask for before
 	// the loop has loaded it.
 	if err = runner.RefreshDeferred(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("engine: read what %s's rows lack: %w", domain.Name(), err)
 		}
-		unread = cmp.Or(unread, err)
+		unread, unheld = cmp.Or(unread, err), true
 	}
 	switch {
 	case unread != nil:
 		// NOTHING IS JUDGED ON NO PLACE: the beat does it once the loop has read the row. Nor is anything asked of what
 		// this node had read ([stateLog.asksUnheard]): a row that can't be read is still one that it wrote.
 		runner.Unplaced(ctx, unread)
-	case !stats.Led:
-		// BY A LEADER'S WORD ALONE, all three below: a member's own copy may end before
-		// these rows and prove nothing by it, and asking on for a leader would hold the start
-		// up for a lookup's time at each log. Without one all three are left to the first
-		// heartbeat that hears one, and until then these rows stay as they are and serve nothing
-		// ([runningLog.unverified]). What no later start could find is written down now.
-		if err = s.asksUnheard(provisionCtx, domain, at); err != nil {
-			return nil, err
-		}
-	default:
+	case !unled:
 		// Where the log ends, against the checkpoint the loop will load, at boot
 		// before any write reaches the publisher: a broker restored from an older
 		// copy is met at boot and keeps its stream's creation instant, so the
@@ -1379,8 +1453,14 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		s.observeEnd(ctx, domain.Name(), runner, runner.Stance(), stats.LastSeq)
 		// Whether this node had read more than both hold. FIRST, under the consumers' ceiling: what verifies the
 		// checkpoint below it can outlast that.
-		if err = s.judgeRead(provisionCtx, domain, runner, appendTo, s.knownReads(domain)); err != nil {
+		unheld, err = whileLed(provisionCtx, appendTo, func(asking context.Context) error {
+			return s.judgeRead(asking, domain, runner, appendTo, s.knownReads(domain))
+		})
+		if err != nil {
 			return nil, err
+		}
+		if unheld {
+			break
 		}
 		// And whether the log still holds, at that checkpoint, the record the row
 		// names: a restored broker written past this node's rows ends at or past
@@ -1388,7 +1468,19 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		// which also recalls a divergence recorded before a restart. An unreadable
 		// log or estate is warned of and left to the loop, which will not apply
 		// past the checkpoint before answering it.
-		s.verifyCheckpoint(ctx, domain.Name(), runner)
+		if unheld, err = s.unheldAtCheckpoint(ctx, domain.Name(), appendTo, runner); err != nil {
+			return nil, fmt.Errorf("engine: verify %s's checkpoint: %w", domain.Name(), err)
+		}
+	}
+	if unheld && unread == nil {
+		// BY A LEADER'S WORD ALONE, all three above: a member's own copy may end before
+		// these rows and prove nothing by it, and asking on for a leader would hold the start
+		// up for a lookup's time at each log. Without one all three are left to the first
+		// heartbeat that hears one, and until then these rows stay as they are and serve nothing
+		// ([runningLog.unverified]). What no later start could find is written down now.
+		if err = s.asksUnheard(provisionCtx, domain, at); err != nil {
+			return nil, err
+		}
 	}
 
 	reserve, err := reserveFor(domain, spec, appendTo)
@@ -1410,7 +1502,6 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		log: appendTo, consumer: consumer, evicted: evicted, reserve: reserve,
 		verifier: verifier, signer: signer,
 	}
-	unheld := !stats.Led || unread != nil
 	running.unverified.Store(unheld)
 	running.unjudged.Store(unheld) // Nor what it had read ([stateLog.judgesReadAgain]).
 	if unheld {
@@ -2275,8 +2366,8 @@ type checkpointVerifier interface {
 // it established one, and apart from it a failure to read the log or to record
 // the verdict. A divergence whose record failed is held all the same, and no
 // later verification establishes it again, so a line skipped here is never
-// written. Boot and the heartbeat share it. verified is whether it found either way.
-func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkpointVerifier) (verified bool) {
+// written. Boot and the heartbeat share it. Its error is why it found neither.
+func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkpointVerifier) error {
 	established, err := v.VerifyCheckpoint(ctx)
 	if established != nil {
 		s.logDiverged(ctx, domain, established)
@@ -2290,7 +2381,7 @@ func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkp
 				"node's database; the applier asks again before it applies "+
 				"past the checkpoint, and so does every heartbeat")
 	}
-	return err == nil
+	return err
 }
 
 // logDiverged names the one transition a divergence has: established. Never
@@ -3534,6 +3625,9 @@ type joinNeed struct {
 	// gave no answer to the first, so kept may lack what they lost.
 	kept   []statelog.LostRows
 	unread []string
+
+	// sinceEvicted is the logs, by domain, whose newest record this node's own eviction doesn't cover.
+	sinceEvicted []string
 
 	// untold is the one of kept, if any, that nobody has to decide about: what shows that the
 	// log of emails lost records, until email is stopped for it ([stateLog.emailRowsUntold]).

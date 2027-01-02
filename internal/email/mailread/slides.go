@@ -11,6 +11,7 @@ import (
 // their layouts and their masters put on them are not read.
 func (o *officeFile) showSlides(s *sheet) (whole string) {
 	w := &officeText{sheet: s, o: o, uses: o.uses}
+	o.shades = make([][]colorStep, 1)
 	d := &slideDeck{officeText: w, size: everywhere, parts: map[string]*slidePart{}, themes: map[string]*officeTheme{}, theme: o.uses.first("theme")}
 	var slides []string
 	o.read(o.main, func(x *officeXML) {

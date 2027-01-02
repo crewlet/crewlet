@@ -14,6 +14,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/pagetokens"
 )
 
 // NonceAttr is what the linter writes into every script element, straight
@@ -152,7 +153,7 @@ func (l *linter) warn(line int, code Code, format string, args ...any) {
 // rule rewrites. It answers how many source bytes the tokens covered, which
 // must be all of them.
 func (l *linter) rewrite(src []byte) ([]byte, int, error) {
-	z := html.NewTokenizer(bytes.NewReader(src))
+	z := pagetokens.New(src)
 	var out bytes.Buffer
 	out.Grow(len(src) + 64)
 	l.line = 1
@@ -434,7 +435,7 @@ func verify(out []byte, want int) error {
 	if n := bytes.Count(out, []byte(artifacts.NoncePlaceholder)); n != want {
 		return fmt.Errorf("the placeholder occurs %d times for %d scripts", n, want)
 	}
-	z := html.NewTokenizer(bytes.NewReader(out))
+	z := pagetokens.New(out)
 	got := 0
 	inMap := false
 	for {
@@ -602,7 +603,7 @@ func Stored(path string, text []byte, opts Options) (artifacts.ScriptPolicy, err
 // whose map points at a copy needs the copy in the version beside it.
 func htmlLocalRefs(text []byte) []string {
 	var out []string
-	z := html.NewTokenizer(bytes.NewReader(text))
+	z := pagetokens.New(text)
 	inStyle, inMap := false, false
 	for {
 		switch z.Next() {
@@ -647,7 +648,7 @@ func htmlLocalRefs(text []byte) []string {
 // are not text.
 func Text(text []byte, limit int) string {
 	var b strings.Builder
-	z := html.NewTokenizer(bytes.NewReader(text))
+	z := pagetokens.New(text)
 	skip := 0
 	for b.Len() < limit {
 		switch z.Next() {

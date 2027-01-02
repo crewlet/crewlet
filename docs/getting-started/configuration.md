@@ -702,8 +702,10 @@ stream:
                                     #   embedded cluster at most its members —
                                     #   this node and `cluster.peers` — so >1
                                     #   without peers is refused: this node has
-                                    #   nothing to replicate to. It is the
-                                    #   BROKER's copies of its streams and
+                                    #   nothing to replicate to. 3 survive one
+                                    #   member lost, however many there are; to
+                                    #   survive two takes 5, on 5 members. It is
+                                    #   the BROKER's copies of its streams and
                                     #   buckets — the company's files among
                                     #   them under the default `nats` object
                                     #   store (`store.objects`). What a new or

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -410,6 +411,67 @@ func TestANodeWhoseGenerationARestoreTookGoesOnWithItsRows(t *testing.T) {
 			}
 		})
 	}
+}
+
+// AN EVICTED HOLDER THAT ONLY THE LOG SHOWS IS JUDGED AS ANY OTHER, AND ITS READMISSION IS NAMED. B opens a generation over what the
+// log lost, C takes its snapshot and writes, and B evicts C. A restore takes that eviction from the log, and B's next reanchor brings it
+// along, which doesn't show whether it came before the loss. A would make void what both hold, and the register has lost C's row.
+//
+// Mutation: judge the readmission of the evicted nodes of the register alone, and A is told a command that nobody judged.
+//
+// internal/chatlet's TestAnEvictedHolderWithoutARowIsNamedItsWay follows that command.
+func TestAnEvictedHolderWithoutARowIsJudgedAsAnyOther(t *testing.T) {
+	t.Parallel()
+	g := openGenerationBack(t)
+	a, b, c, tracker := g.d.a, g.d.b, g.c, worklet.Domain{}.Name()
+	ownA, ownB := g.d.left(), b
+	ownB.Stream = ownA.Stream
+	restoreBroker(t, ownA.Stream.StoreDir, &ownA) // each writes a tail on a log of its own, which the other never reads
+	for id, node := range map[string]*config.Bootstrap{"t-only-a": &ownA, "t-only-b": &ownB} {
+		g.run(t, node, func(e *Engine) {
+			waitUntil(t, 20*time.Second, node.Node.ID+" to admit seats before the restore", hydrated(t, e))
+			g.opens(t, e, id, "accepted before the restore, on "+node.Node.ID)
+		})
+	}
+	var offered func(*Backends)
+	g.run(t, &b, func(e *Engine) {
+		reanchorWhatItIsAheadOn(t, e)
+		offered = snapshotOf(t, e, b.Node.ID)
+	})
+	c.Store.Path = filepath.Join(t.TempDir(), "empty", filepath.Base(c.Store.Path))
+	e, back := adoptsAtBoot(t, &c, g.d.cfg, offered)
+	waitUntil(t, 60*time.Second, "C to admit seats on B's snapshot", hydrated(t, e))
+	g.opens(t, e, "t-by-c", "written by C in B's generation")
+	stopNode(e, back)
+	before := filepath.Join(brokertest.TempDir(t), "before-the-eviction")
+	copyStoppedBroker(t, before, c.Stream.StoreDir)
+	g.run(t, &b, func(e *Engine) {
+		waitUntil(t, 60*time.Second, "B to admit seats", hydrated(t, e))
+		g.evicts(t, e, c.Node.ID)
+	})
+	restoreBroker(t, before, &a, &b)
+	g.run(t, &b, func(e *Engine) {
+		// THIS LOG ALONE: each other one lost C's eviction too, and A is asked about none of them.
+		if _, err := g.reanchors(t, e, e.core.Load().log.Domain(tracker), false, true); err != nil {
+			t.Fatalf("B's reanchor of the log that lost C's eviction: %s", toldOrError(err))
+		}
+	})
+	g.run(t, &a, func(e *Engine) {
+		bucket, err := jetStreamOf(t, e.backends).KeyValue(t.Context(), "crewlet_statelog_positions")
+		if err == nil {
+			err = bucket.Purge(t.Context(), coord.PositionKey(c.Node.ID))
+		}
+		if err != nil {
+			t.Fatalf("take C's row from the register: %v", err)
+		}
+		_, err = g.reanchors(t, e, e.core.Load().log.Domain(tracker), false, false)
+		said := toldOrError(err)
+		t.Logf("A is told: %s", said)
+		if err == nil || !strings.Contains(said, `"node-c" is evicted, but nothing shows that this covers all it has read`) ||
+			!strings.Contains(said, "readmit it FIRST (`crewlet retention readmit node-c -confirm node-c`).") {
+			t.Error("A isn't asked about what C may hold, or not told the readmission of C as its rule takes it")
+		}
+	})
 }
 
 const onlyOnC, sinceOnA = "accepted before the restore, on C alone", "written since, in A's generation"

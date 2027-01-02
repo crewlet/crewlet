@@ -435,7 +435,7 @@ type passedGeneration struct {
 	coming time.Time
 
 	// kept is what [StopUndecided] waits over, as an operator reads it
-	// ([Runner.SnapshotKeptOut]), and besides which logs could not be asked. Said
+	// ([Runner.SnapshotKeptOut]), and besides what follows it ([BesidesSaid]). Said
 	// already, so two verdicts stay comparable.
 	kept, besides string
 

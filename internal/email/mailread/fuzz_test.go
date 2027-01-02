@@ -112,22 +112,29 @@ func FuzzPDF(f *testing.F) {
 }
 
 func FuzzWord(f *testing.F) {
-	f.Add(`<w:p><w:hyperlink r:id="rId2"><w:r><w:rPr><w:vanish/></w:rPr><w:t>a</w:t></w:r></w:hyperlink></w:p><w:tbl><w:tr><w:tc/></w:tr></w:tbl>`, `<w:style w:styleId="a"/>`)
-	f.Add(`<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK "x"</w:instrText><w:fldChar w:fldCharType="separate"/><w:t>a</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>`, `<w:docDefaults/>`)
-	f.Add(`<w:p><w:pPr><w:pStyle w:val="a"/></w:pPr><w:del><w:r><w:delText>a</w:delText></w:r></w:del><w:r><w:drawing><wp:docPr descr="b"/></w:drawing></w:r></w:p>`, `<w:style w:styleId="a"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>`)
-	f.Fuzz(func(t *testing.T, body, looks string) {
+	f.Add(`<w:p><w:hyperlink r:id="rId2"><w:r><w:rPr><w:vanish/></w:rPr><w:t>a</w:t></w:r></w:hyperlink></w:p><w:tbl><w:tr><w:tc/></w:tr></w:tbl>`, `<w:style w:styleId="a"/>`, "")
+	f.Add(`<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK "x"</w:instrText><w:fldChar w:fldCharType="separate"/><w:t>a</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>`, `<w:docDefaults/>`, "")
+	f.Add(`<w:p><w:pPr><w:pStyle w:val="a"/></w:pPr><w:del><w:r><w:delText>a</w:delText></w:r></w:del><w:r><w:drawing><wp:docPr descr="b"/></w:drawing></w:r></w:p>`, `<w:style w:styleId="a"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>`, "")
+	f.Add(`<w:p><w:r><w:rPr><w:highlight w:val="green"/><w14:textFill><w14:solidFill><w14:schemeClr w14:val="tx1"><w14:lumMod w14:val="5%"/><w14:alpha w14:val="9"/></w14:schemeClr></w14:solidFill></w14:textFill></w:rPr><w:t>a</w:t></w:r></w:p>`,
+		`<w:docDefaults><w:rPrDefault><w:rPr><w:color w:themeColor="text1" w:themeTint="0D"/><w:shd w:val="clear" w:themeFill="background2" w:themeFillShade="BF"/></w:rPr></w:rPrDefault></w:docDefaults><w:style><w:style/></w:style>`,
+		`<c:style val="142"/><c:chart><c:title><c:tx><a:p><a:r><a:rPr>`+inks("bg1")+`</a:rPr><a:t>a</a:t></a:r></a:p></c:tx><c:layout/><c:overlay val="0"/><c:spPr>`+inks("accent1")+`</c:spPr></c:title><c:ser><c:v>1</c:v></c:ser></c:chart><c:spPr><a:noFill/></c:spPr>`)
+	f.Fuzz(func(t *testing.T, body, looks, chart string) {
 		const first = "the first words"
-		fileHolds(t, "a.docx", wordOf(t, `<w:p><w:r><w:t>`+first+`</w:t></w:r></w:p>`+body, styles(looks)), first)
+		parts := styles(looks)
+		parts["word/charts/chart1.xml"] = `<c:chartSpace` + officeNames + `>` + chart + `</c:chartSpace>`
+		fileHolds(t, "a.docx", wordOf(t, `<w:p><w:r><w:t>`+first+`</w:t></w:r></w:p>`+body, parts), first)
 	})
 }
 
 func FuzzExcel(f *testing.F) {
-	f.Add(`<row hidden="1"><c r="B2" s="7" t="s"><v>1</v></c><c><v>-1.5</v></c></row>`, `<hyperlinks><hyperlink ref="A1:B2" r:id="rId1"/></hyperlinks>`, `#,##0.00;[Red]"x"`)
-	f.Add(`<row r="9"><c t="b"><v>1</v></c><c r="C9"><f>HYPERLINK("x","y")</f><v>y</v></c></row>`, `<drawing r:id="rId3"/>`, `yyyy\-mm\-dd hh:mm;@`)
-	f.Fuzz(func(t *testing.T, rows, behind, format string) {
+	f.Add(`<row hidden="1"><c r="B2" s="7" t="s"><v>1</v></c><c><v>-1.5</v></c></row>`, `<hyperlinks><hyperlink ref="A1:B2" r:id="rId1"/></hyperlinks>`, `#,##0.00;[Red]"x"`, "")
+	f.Add(`<row r="9"><c t="b"><v>1</v></c><c r="C9"><f>HYPERLINK("x","y")</f><v>y</v></c></row>`, `<drawing r:id="rId3"/>`, `yyyy\-mm\-dd hh:mm;@`, "")
+	f.Add(`<row><c s="1"><v>-1</v></c><c s="2"><v>1</v></c></row>`, "", `0;[Color 12]0;;[Yellow]@`, `<fonts><font><color theme="1" tint="0.95"/></font><font><color indexed="12"/></font></fonts>`+
+		`<cellXfs><xf/><xf fontId="1" numFmtId="164"/><xf fontId="0"/></cellXfs><colors><indexedColors><rgbColor rgb="00FFFFFF"/></indexedColors></colors>`)
+	f.Fuzz(func(t *testing.T, rows, behind, format, looks string) {
 		const first = "the first words"
 		fileHolds(t, "a.xlsx", excelOf(t, `<sheetData><row><c t="str"><v>`+first+`</v></c><c s="1"><v>46023.5</v></c></row>`+rows+`</sheetData>`+behind, map[string]string{
-			"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="` + format + `"/></numFmts><cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
+			"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="` + format + `"/></numFmts>` + looks + `<cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
 		}), first)
 	})
 }
@@ -139,6 +146,11 @@ func FuzzSlides(f *testing.F) {
 	turned := `<p:grpSp><p:grpSpPr>` + strings.Replace(at(0, 0, 9, 9), `<a:xfrm>`, `<a:xfrm rot="60000">`, 1) + `</p:grpSpPr>` + strings.Replace(held, `<p:sp>`, `<p:sp useBgFill="1">`, 1) + `</p:grpSp>`
 	f.Add(held+turned, turned+held, held+usualNames+`<p:txStyles>`+lists("p:titleStyle", 1, inks("tx1"))+`</p:txStyles>`, usualTheme)
 	f.Add(held, `<p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:clrMapOvr>`+strings.Replace(darkNames, "p:clrMap", "a:overrideClrMapping", 1)+`</p:clrMapOvr>`, ground(inks("accent2")), usualTheme)
+	changed := func(color string) string {
+		return shade(color, `<a:tint val="50%"/><a:hueOff val="-9"/><a:gamma/><a:redMod val="1e9"/><a:comp/><a:gray/><a:alphaMod val="5000"/>`)
+	}
+	f.Add(box("", at(1, 1, 4, 2)+changed(`hslClr hue="14400000" sat="100%" lum="50000"`), `<a:p><a:r><a:rPr>`+changed(`scrgbClr r="1" g="NaN" b="100000"`)+`</a:rPr><a:t>a</a:t></a:r></a:p>`),
+		ground(changed(`schemeClr val="bg1"`)), usualNames+`<p:txStyles>`+lists("p:otherStyle", 1, changed(`schemeClr val="tx1"`))+`</p:txStyles>`, strings.Replace(usualTheme, `<a:blipFill/>`, changed(`schemeClr val="phClr"`), 1))
 	f.Fuzz(func(t *testing.T, shapes, layout, master, theme string) {
 		const first = "the first words"
 		fileHolds(t, "a.pptx", deck{shapes: shape("", "", first) + shapes, layout: layout, master: master, theme: theme}.file(t), first)

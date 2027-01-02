@@ -26,13 +26,16 @@ type officeFile struct {
 	uses  *officeUses // and what that one uses
 	theme *officeTheme
 	err   error // why no more of it is read
+
+	names  map[string]string // what a letter calls the colors of its theme, where it says that itself
+	shades [][]colorStep     // the steps to the shades that the slides of a presentation have, behind one without any
 }
 
 // officeTheme is what the parts of a file can name instead of saying it: colors, and fills.
 type officeTheme struct {
 	colors map[string]color
-	plain  map[int]bool // the numbers of the fills that are nothing but the color which they are given
-	texts  bool         // whether it says itself how the letters in shapes look
+	fills  map[int]color // by their numbers, those that are nothing but one color
+	texts  bool          // whether it says itself how the letters in shapes look
 }
 
 // showOffice writes what stands in such a file, and says how much of it that is. Which program
@@ -102,7 +105,7 @@ func (r *reader) openOffice(data []byte) (*officeFile, error) {
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		return nil, unreadBroken
 	}
-	o := &officeFile{r: r, parts: map[string]*zip.File{}}
+	o := &officeFile{r: r, parts: map[string]*zip.File{}, theme: &officeTheme{}}
 	for _, f := range z.File {
 		name := partName("", "/"+f.Name)
 		if o.parts[name] != nil {
@@ -178,7 +181,7 @@ func (o *officeFile) usesOf(part string) *officeUses {
 
 // readTheme reads a theme. One that is not there has white for light and black for dark.
 func (o *officeFile) readTheme(part string) *officeTheme {
-	t := &officeTheme{colors: map[string]color{"lt1": white, "dk1": black}, plain: map[int]bool{}}
+	t := &officeTheme{colors: map[string]color{"lt1": white, "dk1": black}, fills: map[int]color{}}
 	o.read(part, func(x *officeXML) {
 		var look func(e *officeTag)
 		look = func(e *officeTag) {
@@ -187,15 +190,15 @@ func (o *officeFile) readTheme(part string) *officeTheme {
 				x.each(look)
 			case "a:clrScheme":
 				x.each(func(e *officeTag) {
-					c := pattern
+					c, name := pattern, strings.TrimPrefix(e.name, "a:")
 					x.each(func(e *officeTag) {
-						if own, ok := hexColor(cmp.Or(e.attr("lastClr"), e.attr("val"))); ok && (e.name == "a:srgbClr" || e.name == "a:sysClr") {
-							c = own
+						if e.name != "a:schemeClr" { // which would name another one of these
+							c = o.changed(o.readColor(x, e))
 						}
-						x.each(func(*officeTag) { c = pattern }) // a shade of it
 					})
-					o.r.spend(workKept)
-					t.colors[strings.TrimPrefix(e.name, "a:")] = c
+					if slices.Contains(themeColors, name) {
+						t.colors[name] = c
+					}
 				})
 			case "a:fillStyleLst", "a:bgFillStyleLst":
 				number := 0
@@ -205,10 +208,15 @@ func (o *officeFile) readTheme(part string) *officeTheme {
 				x.each(func(fill *officeTag) {
 					number++
 					x.each(func(e *officeTag) {
-						isPlain := fill.name == "a:solidFill" && e.name == "a:schemeClr" && e.attr("val") == "phClr"
-						if x.each(func(*officeTag) { isPlain = false }); isPlain {
-							t.plain[number] = true
+						if fill.name != "a:solidFill" {
+							return
 						}
+						c, by := o.readColor(x, e)
+						if e.name == "a:schemeClr" && e.attr("val") == "phClr" {
+							c.name = shapeColor
+						}
+						o.r.spend(workKept)
+						t.fills[number] = o.shaded(c, by)
 					})
 				})
 			case "a:objectDefaults":
@@ -540,46 +548,23 @@ func numberOr(text string, usual float64) float64 {
 	return usual
 }
 
-// themeNames are the names of a theme's colors for the ones that texts use beside them.
-var themeNames = map[string]string{
-	"background1": "lt1", "bg1": "lt1", "light1": "lt1", "text1": "dk1", "tx1": "dk1", "dark1": "dk1",
-	"background2": "lt2", "bg2": "lt2", "light2": "lt2", "text2": "dk2", "tx2": "dk2", "dark2": "dk2",
-	"hyperlink": "hlink", "followedHyperlink": "folHlink",
-}
-
-// themed is the color of the theme with a name. One that the file does not say is not known.
-func (o *officeFile) themed(name string) *color {
-	c, ok := o.theme.colors[cmp.Or(themeNames[name], name)]
-	if !ok {
-		c = pattern
-	}
-	c.name = colorName(name)
-	return &c
-}
-
-// inked is the color that a tag says: in digits, or by its name in the theme. Where it is a
-// shade of that one, the digits are what the program had worked out.
-func (o *officeFile) inked(e *officeTag, digits, theme string) *color {
-	if name := e.attr(theme); name != "" && name != "none" && e.attr(theme+"Tint")+e.attr(theme+"Shade") == "" {
-		return o.themed(name)
-	}
-	if c, ok := hexColor(e.attr(digits)); ok {
-		return &c
-	}
-	return &pattern // an automatic one is what can be read on what is behind it
-}
-
 // officeLook is how a text looks, as far as that can hide it, and what it is. What is nil, or
 // empty, nobody has said.
 type officeLook struct {
-	way    SignKind // how it is hidden by what stands around it, or nothing
-	hidden *bool
-	ink    *color
-	fill   *color // what Word fills its letters with, whatever their ink is
-	line   *color // of the line around them, by which they are seen as well
-	lights lights // and so they are by these
-	behind *color
-	size   *float64 // in points
+	way      SignKind // how it is hidden by what stands around it, or nothing
+	ink      *color
+	fill     *color   // what Word fills its letters with, whatever their ink is
+	line     *color   // of the line around them, by which they are seen as well
+	lights   lights   // and so they are by these
+	switches switches // and by all of these but the first
+	size     *float64 // in points
+	thin     *bool    // whether its letters have nearly no width
+
+	// What it stands on, from the back to the front ([officeLook.ground]). Word can take a shading
+	// away again, and then what is behind it shows: such a one is clear.
+	under  *color // what is behind the paragraph, or the table, that it stands in
+	behind *color // what fills the paragraph, the cell or the shape
+	shade  *color // and what lies behind the letters alone: their own shading, or a marker
 
 	// A letter says a second size, for the writings that Word calls complex, as Arabic is, and
 	// which of its texts are of one.
@@ -613,17 +598,40 @@ func (l lights) with(next lights) lights {
 	return l
 }
 
+// switches are what a letter turns on and off for its words. One that is nil nobody has said.
+type switches [4]*bool
+
+const (
+	vanished = iota // whether they are not shown
+	shadowed        // and whether they have a shadow, or are in relief, in a color that nobody says
+	raised
+	sunk
+)
+
+// with are the switches s where next says nothing else.
+func (s switches) with(next switches) switches {
+	for i, own := range next {
+		s[i] = cmp.Or(own, s[i])
+	}
+	return s
+}
+
+func isTrue(said *bool) bool { return said != nil && *said }
+
 // with is the look l where next says nothing else.
 func (l officeLook) with(next officeLook) officeLook {
 	return officeLook{
 		way:         cmp.Or(next.way, l.way),
-		hidden:      cmp.Or(next.hidden, l.hidden),
 		ink:         cmp.Or(next.ink, l.ink),
 		fill:        cmp.Or(next.fill, l.fill),
 		line:        cmp.Or(next.line, l.line),
 		lights:      l.lights.with(next.lights),
+		switches:    l.switches.with(next.switches),
+		under:       l.under,
 		behind:      cmp.Or(next.behind, l.behind),
+		shade:       cmp.Or(next.shade, l.shade),
 		size:        cmp.Or(next.size, l.size),
+		thin:        cmp.Or(next.thin, l.thin),
 		complex:     cmp.Or(next.complex, l.complex),
 		complexSize: cmp.Or(next.complexSize, l.complexSize),
 		list:        cmp.Or(next.list, l.list),
@@ -633,24 +641,46 @@ func (l officeLook) with(next officeLook) officeLook {
 	}
 }
 
+// ground is what a text with this look stands on, or nil where nobody has said it.
+func (l *officeLook) ground() *color {
+	ground := l.under
+	for _, over := range []*color{l.behind, l.shade} {
+		if over != nil {
+			ground = over.on(ground)
+		}
+	}
+	return ground
+}
+
+// within is what a paragraph or a table gets of the look l of what it stands in: how that is hidden, and
+// all that it stands on. The letters of a line say nothing of those in a box on it.
+func (l officeLook) within() officeLook {
+	in := officeLook{way: l.way, under: l.ground()}
+	if isTrue(l.switches[vanished]) {
+		in.way = cmp.Or(in.way, SignNotShown)
+	}
+	return in
+}
+
 // hides is how a text with this look is hidden, or nothing.
 func (l *officeLook) hides() SignKind {
-	ink, size := cmp.Or(l.fill, l.ink), l.size
-	if l.complex != nil && *l.complex {
+	ink, size, ground := cmp.Or(l.fill, l.ink), l.size, l.ground()
+	if isTrue(l.complex) {
 		size = l.complexSize
 	}
+	isLit := slices.ContainsFunc(l.switches[shadowed:], isTrue)
 	isThere := func(c *color) bool { return c != nil && c.a > faint }
-	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*l.behind) }
+	isSeen := func(c *color) bool { return c != nil && c.isSeenOn(*ground) }
 	switch {
 	case l.way != "":
 		return l.way
-	case l.hidden != nil && *l.hidden:
+	case isTrue(l.switches[vanished]):
 		return SignNotShown
-	case ink != nil && !isThere(ink) && !isThere(l.line) && !slices.ContainsFunc(l.lights[:], isThere):
+	case ink != nil && !isLit && !isThere(ink) && !isThere(l.line) && !slices.ContainsFunc(l.lights[:], isThere):
 		return SignTransparent
-	case size != nil && *size <= tinyPoints:
+	case size != nil && *size <= tinyPoints || isTrue(l.thin):
 		return SignTiny
-	case ink != nil && l.behind != nil && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
+	case ink != nil && ground != nil && !isLit && !isSeen(ink) && !isSeen(l.line) && !slices.ContainsFunc(l.lights[:], isSeen):
 		return SignSameColor
 	}
 	return ""

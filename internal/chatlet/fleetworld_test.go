@@ -1137,8 +1137,7 @@ func (n *fleetNode) readmissible(ctx context.Context, node string, force bool) (
 		if slices.Contains(w.damaged, id) {
 			continue
 		}
-		register = append(register, coord.NodePositions{NodeID: id, Domains: map[string]coord.DomainPosition{
-			d.Name(): {Generation: at.gen, Seq: at.seq, StreamCreatedAt: at.created, Stood: at.stood}}})
+		register = append(register, coord.NodePositions{NodeID: id, Domains: map[string]coord.DomainPosition{d.Name(): at.row()}})
 	}
 	if err := bound.Counts(n.id, register, w.damaged, func(nodes []string) (map[string]bool, error) {
 		return n.evictedOn(ctx, nodes...)
@@ -1946,7 +1945,7 @@ func (n *fleetNode) alone() (found []string) {
 	if found, _ = e.goesOnAlone(n.id); len(found) > 0 || !e.up() {
 		return found
 	}
-	if err := e.readmitsAsTold(n); err != nil {
+	if err := e.readmitsAsTold(n); err != nil && !n.isSetAside(e, err) {
 		return []string{fmt.Sprintf("DEAD END: %s is evicted and e can't readmit it: %v", n.id, err)}
 	}
 	for range 3 {
@@ -1955,6 +1954,19 @@ func (n *fleetNode) alone() (found []string) {
 	}
 	found, _ = n.goesOnAlone(e.id)
 	return found
+}
+
+// isSetAside is whether by readmits n once its operator has done what by's refusal names: to keep n's database aside and let n take
+// by's snapshot. SO IT IS WHERE BY WENT PAST N, which no flag undoes: what only n's rows held is in the copy alone.
+func (n *fleetNode) isSetAside(by *fleetNode, refusal error) bool {
+	refused, is := errors.AsType[*statelog.ReadmissionRefusal](refusal)
+	if !is || !strings.Contains(refused.Remedy().Detail, "move its replicated database") {
+		return false
+	}
+	n.w.say("  %s's DATABASE IS SET ASIDE, and it takes %s's snapshot", n.id, by.id)
+	n.adopts(by)
+	n.sync()
+	return by.readmitsAsTold(n) == nil
 }
 
 // isReadmitted is what the operator of n does, left alone and evicted by one evicted itself, who is told

@@ -75,7 +75,8 @@ func TestEveryScriptCarriesTheNoncePlaceholder(t *testing.T) {
 <SCRIPT>let a = 1 < 2;</SCRIPT>
 <script src=app.js></script>
 <script type="module" src="./m.js"/></script>
-<script nonce="mine">b()</script>`
+<script nonce="mine">b()</script>
+<script>/* <!-- a < b <script></script> <a href="javascript:x()"> */</script>`
 	page, err := lint.HTML("index.html", []byte(src), opts(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +85,8 @@ func TestEveryScriptCarriesTheNoncePlaceholder(t *testing.T) {
 <SCRIPT` + nonce + `>let a = 1 < 2;</SCRIPT>
 <script` + nonce + ` src=app.js></script>
 <script` + nonce + ` type="module" src="./m.js"/></script>
-<script` + nonce + ` nonce="mine">b()</script>`
+<script` + nonce + ` nonce="mine">b()</script>
+<script` + nonce + `>/* <!-- a < b <script></script> <a href="javascript:x()"> */</script>`
 	if string(page.Text) != want {
 		t.Fatalf("the page reads\n%s\nwant\n%s", page.Text, want)
 	}

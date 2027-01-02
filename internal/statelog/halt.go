@@ -318,7 +318,7 @@ type Halt struct {
 	At    Position
 
 	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over, and Besides
-	// what is said of the logs that could not be asked ([UnreadSaid]).
+	// what is said of the logs that could not be asked, and of a node evicted already ([BesidesSaid]).
 	Kept, Besides string
 
 	// KeepsNoRows is whether those rows can't be chosen as they are ([KeepsNoRows]).

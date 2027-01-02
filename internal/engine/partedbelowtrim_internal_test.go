@@ -135,7 +135,7 @@ func TestANodeRightBelowATrimIsHeldToWhatItTook(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read the log: %v", err)
 			}
-			lost, err := s.lostRows(t.Context(), running.domain, running.log, stats, cp)
+			lost, err := s.lostRows(t.Context(), running.domain, running.log, stats, placedRows{cp: cp, found: true})
 			if err != nil || (lost != nil) != parted {
 				t.Errorf("an adoption would lose %+v of these rows (%v), want something: %v", lost, err, parted)
 			}
