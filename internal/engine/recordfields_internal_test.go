@@ -263,6 +263,7 @@ var fieldsRead = map[string][]string{
 		"Snapshot.Flow: notify.snapshot.flow",
 		"Snapshot.LeftUnassigned: notify.snapshot.left_unassigned",
 		"Snapshot.MentionedAgents: notify.snapshot.mentioned_agents",
+		"Snapshot.PrevAssigneeWoken: notify.snapshot.prev_assignee_woken",
 		"Snapshot.ThreadAwaiting: notify.snapshot.thread_awaiting",
 		"Snapshot.ThreadOwing: notify.snapshot.thread_owing",
 		"Snapshot.TitleFromOutside: notify.snapshot.title_from_outside",

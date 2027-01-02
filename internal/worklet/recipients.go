@@ -216,10 +216,14 @@ func candidatesBut(n *Notify, left func(Reason) bool) []routing.Candidate[Reason
 	if task {
 		add(n.Snapshot.Assignee, ReasonAssignee, n.assigneeAddressed(handedOff, finishedEdge))
 	}
-	if handedOff && n.Snapshot.LeftUnassigned {
+	switch {
+	case !handedOff:
+	case n.Snapshot.PrevAssigneeWoken:
+		b.AddWaking(n.Snapshot.PrevAssignee, ReasonUnassigned, false, true)
+	case n.Snapshot.LeftUnassigned:
 		// Not the work's owner any more, so no audience for the fallback.
 		b.InboxOnly(n.Snapshot.PrevAssignee, ReasonUnassigned)
-	} else if handedOff {
+	default:
 		add(n.Snapshot.PrevAssignee, ReasonUnassigned, false)
 	}
 	switch {
@@ -519,9 +523,10 @@ func (n *Notify) fallsBack() bool {
 
 // ownership is n with who owns the task once a change actor made is done.
 // [Snapshot.LeftUnassigned]: the change took the assignee away and named none.
-// [Snapshot.ByOwner]: actor holds the task, as assignee or collaborator, never
-// as reporter, and only the lead's fallback would hear it; never on a move into
-// another project, which brings the work to a lead who never heard of it.
+// [Snapshot.PrevAssigneeWoken]: whoever it took the task from would be woken by it
+// had they never held it, as its reporter, a collaborator or the lead it falls back
+// to; the notice that they lost it takes their handle first, and would leave them
+// without that turn. [Snapshot.ByOwner]: [Notify.keptByOwner].
 func (n *Notify) ownership(actor string) *Notify {
 	if n == nil {
 		return nil
@@ -529,13 +534,30 @@ func (n *Notify) ownership(actor string) *Notify {
 	out := *n
 	s := &out.Snapshot
 	s.LeftUnassigned = s.Assignee == "" && n.moved("assignee")
-	holds := actor != "" && (s.Assignee == actor || slices.Contains(s.Collaborators, actor))
-	s.ByOwner = false
-	if holds && n.Kind != ChangeMoved {
-		heard := Heard(Candidates(&out), nil, actor)
-		s.ByOwner = len(heard) == 1 && heard[0].FallbackOnly
+	s.PrevAssigneeWoken, s.ByOwner = false, false
+	if s.LeftUnassigned && s.PrevAssignee != "" {
+		never := out
+		never.Snapshot.PrevAssignee = ""
+		never.Snapshot.ByOwner = never.keptByOwner(actor)
+		s.PrevAssigneeWoken = slices.ContainsFunc(Route(Candidates(&never), nil, actor),
+			func(c routing.Candidate[Reason]) bool { return c.Handle == s.PrevAssignee })
 	}
+	s.ByOwner = out.keptByOwner(actor)
 	return &out
+}
+
+// keptByOwner is [Snapshot.ByOwner] for a change actor made: actor holds the task, as
+// assignee or collaborator, never as reporter, and only the lead's fallback would hear
+// it; never on a move into another project, which brings the work to a lead who never
+// heard of it.
+func (n *Notify) keptByOwner(actor string) bool {
+	s := n.Snapshot
+	if actor == "" || n.Kind == ChangeMoved ||
+		s.Assignee != actor && !slices.Contains(s.Collaborators, actor) {
+		return false
+	}
+	heard := Heard(Candidates(n), nil, actor)
+	return len(heard) == 1 && heard[0].FallbackOnly
 }
 
 // Route is the post-filter — who is actually woken — with the tracker's one
