@@ -370,9 +370,24 @@ func TestTheItemsOfAListHaveTheirLabels(t *testing.T) {
 	lists := byStyle + ofStyle("8", "S", steps) + ofStyle("9", "T", level(0, "decimal", "No. %1", ""))
 	for number, want := range map[string]string{"2": "No. 1 x", "1": "1. x", "3": "1. x"} {
 		of := styles(`<w:style w:type="numbering" w:styleId="S"><w:pPr><w:numPr><w:numId w:val="` + number + `"/></w:numPr></w:pPr></w:style>`)
-		of["word/numbering.xml"] = `<w:numbering` + officeNames + `>` + lists + named + own + `</w:numbering>`
-		if got, _ := textOfFile(t, "a.docx", wordOf(t, items(0), of)); got != want {
-			t.Errorf("an item of a list by a style with the list %s reads as\n%s", number, got)
+		for _, all := range []string{named + own, own + named} { // the named one can stand behind it
+			of["word/numbering.xml"] = `<w:numbering` + officeNames + `>` + lists + all + `</w:numbering>`
+			if got, _ := textOfFile(t, "a.docx", wordOf(t, items(0), of)); got != want {
+				t.Errorf("an item of a list by a style with the list %s, of %s, reads as\n%s", number, all, got)
+			}
+		}
+	}
+	// That list can go by a style as well, in whichever order they stand.
+	chain := styles(`<w:style w:type="numbering" w:styleId="S"><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:style>` +
+		`<w:style w:type="numbering" w:styleId="R"><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr></w:style>`)
+	kinds := byStyle + strings.NewReplacer(`"7"`, `"8"`, `"S"`, `"R"`).Replace(byStyle) + ofStyle("9", "R", level(0, "decimal", "No. %1", ""))
+	list := func(number, kind string) string {
+		return `<w:num w:numId="` + number + `"><w:abstractNumId w:val="` + kind + `"/></w:num>`
+	}
+	for _, all := range []string{own + list("2", "8") + list("3", "9"), list("3", "9") + list("2", "8") + own, list("2", "8") + own + list("3", "9")} {
+		chain["word/numbering.xml"] = `<w:numbering` + officeNames + `>` + kinds + all + `</w:numbering>`
+		if got, _ := textOfFile(t, "a.docx", wordOf(t, items(0), chain)); got != "No. 1 x" {
+			t.Errorf("an item of a list that goes by others, of %s, reads as\n%s", all, got)
 		}
 	}
 }

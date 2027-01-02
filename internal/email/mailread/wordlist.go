@@ -42,7 +42,7 @@ type wordLevel struct {
 
 // readLists reads how the items of the lists are labeled.
 func (w *officeText) readLists(part string) {
-	kinds, ofStyles := map[string]*wordKind{}, map[string]*wordKind{}
+	kinds, ofStyles, lists := map[string]*wordKind{}, map[string]*wordKind{}, []*wordList(nil)
 	w.o.read(part, func(x *officeXML) {
 		w.x = x
 		x.each(func(*officeTag) {
@@ -69,7 +69,7 @@ func (w *officeText) readLists(part string) {
 					x.each(func(e *officeTag) {
 						at := levelOf(e, "ilvl")
 						if e.name == "w:abstractNumId" {
-							list.kind = w.kindOf(cmp.Or(kinds[e.attr("val")], list.kind), ofStyles)
+							list.kind = cmp.Or(kinds[e.attr("val")], list.kind)
 							return
 						}
 						x.each(func(e *officeTag) {
@@ -81,25 +81,32 @@ func (w *officeText) readLists(part string) {
 							}
 						})
 					})
-					w.lists[id] = list
+					w.lists[id], lists = list, append(lists, list)
 				}
 			})
 		})
 	})
+	for _, list := range lists { // which can go by one behind it
+		list.kind = w.kindOf(list.kind, ofStyles)
+	}
 }
 
 // kindOf is the kind of a list that says it is k. One can go by a style instead: it is the kind of the list
 // that the style names, or else the one that says it is the style's (sections 17.9.21 and 17.9.27 of the
 // format, and GetAbstractList in LibreOffice's NumberingManager.cxx).
 func (w *officeText) kindOf(k *wordKind, ofStyles map[string]*wordKind) *wordKind {
-	if k.style == "" || !w.r.seek(k.style) {
-		return k
+	for range maxOfficeStyles {
+		if k.style == "" || !w.r.seek(k.style) {
+			break
+		}
+		next := ofStyles[k.style]
+		name := w.style("numbering", k.style).list
+		if named := w.lists[name]; w.r.seek(name) && named != nil && named.kind != k {
+			next = named.kind
+		}
+		k = cmp.Or(next, k)
 	}
-	named := w.style("numbering", k.style).list
-	if w.r.seek(named) && w.lists[named] != nil {
-		return w.lists[named].kind
-	}
-	return cmp.Or(ofStyles[k.style], k)
+	return k
 }
 
 // levelOf is the level that an attribute names, counted from 0.
