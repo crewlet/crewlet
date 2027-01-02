@@ -2,6 +2,7 @@ package mailread
 
 import (
 	"cmp"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -9,21 +10,26 @@ import (
 // oldLook is how a drawing in the form of before 2010 looks (VML, in part 4 of ECMA-376). What it doesn't say
 // itself it has from the form that it names, one by one, and else from the format.
 type oldLook struct {
-	isForm          bool    // whether it is a form for others
-	number          int     // of its form, or -1 where nobody says it
-	own, path       oldArea // those of an outline that is drawn point by point: its own, and whoever's it is
-	area            oldArea // how much of what its words stand on is its fill
-	filled, mayFill bool    // whether it is filled, and whether its outline lets it be
-	lined           bool    // whether it has a line around it
-	paints          [oldPaints]oldPaint
-	kind            string // of its fill, where that is not one color
-	between         *color // what a run of colors goes through between its ends, where it says more of that
-	picture         bool   // whether its fill names a picture that is in the file,
-	covered         bool   // and whether it shows one itself, which then lies behind its words
+	isForm            bool    // whether it is a form for others
+	number            int     // of its form, or -1 where nobody says it
+	own, path         oldArea // those of an outline that is drawn point by point: its own, and whoever's it is
+	area              oldArea // how much of what its words stand on is its fill
+	filled, mayFill   bool    // whether it is filled, and whether its outline lets it be
+	lined, mayLine    bool    // the same of the line around it,
+	written, mayWrite bool    // and of words that it shows itself, as WordArt does
+	shadowed          bool    // whether these have a shadow,
+	beside, turned    bool    // and whether that lies beside them, or is larger or slanted
+	isBody, isDeep    bool    // and whether they are a body, of which one sees other sides as well
+	paints            [oldPaints]oldPaint
+	kind              string // of its fill, where that is not one color
+	between           *color // what a run of colors goes through between its ends, where it says more of that
+	picture           bool   // whether its fill names a picture that is in the file,
+	covered           bool   // and whether it shows one itself, which then lies behind its words
+	words             string // that it shows itself, which no other drawing has from it
 }
 
 // plainOld is how one looks that says nothing.
-var plainOld = oldLook{number: -1, filled: true, mayFill: true, lined: true, paints: [oldPaints]oldPaint{
+var plainOld = oldLook{number: -1, filled: true, mayFill: true, lined: true, mayLine: true, beside: true, isDeep: true, paints: [oldPaints]oldPaint{
 	oldFill: {own: white, covers: 1}, oldFill2: {own: white, covers: 1}, oldLine: {own: black, covers: 1},
 	oldLine2: {own: white, covers: 1}, oldShadow: {own: color{r: 0.5, g: 0.5, b: 0.5, a: 1}, covers: 1},
 }}
@@ -86,6 +92,24 @@ func (l *oldLook) read(r *reader, in string, e *officeTag) {
 			l.between = oldRun(r, a.Value)
 		case "stroked", "v:stroke on":
 			l.lined = isOn
+		case "v:path strokeok":
+			l.mayLine = isOn
+		case "v:textpath on":
+			l.written = isOn
+		case "v:path textpathok":
+			l.mayWrite = isOn
+		case "v:textpath string":
+			l.words = a.Value
+		case "v:shadow on":
+			l.shadowed = isOn
+		case "v:shadow offset":
+			l.beside = isLong(a.Value)
+		case "v:shadow matrix":
+			l.turned = isTurned(a.Value)
+		case "o:extrusion on":
+			l.isBody = isOn
+		case "o:extrusion backdepth":
+			l.isDeep = isLong(a.Value)
 		case "path", "v:path v":
 			if a.Value != "" {
 				l.path = someArea
@@ -103,8 +127,36 @@ func (l *oldLook) read(r *reader, in string, e *officeTag) {
 	}
 }
 
-// formed gives it the form with a number.
-func (l *oldLook) formed(number string) { l.number = max(0, int(numberOr(number, 0))) }
+// formed gives it the form with a number, which for some is WordArt.
+func (l *oldLook) formed(number string) {
+	l.number = max(0, int(numberOr(number, 0)))
+	l.written = areaOf(l.number) == along
+	l.mayWrite = l.written
+}
+
+// isLong is whether one of some lengths is enough to give letters an edge ([leastEdge]). A pixel is nearly a point,
+// and so is a hundredth of a word.
+func isLong(lengths string) bool {
+	for text := range strings.SplitSeq(lengths, ",") {
+		if math.Abs(lengthIn(oldUnits.Replace(strings.TrimSpace(text)), 12_700, 0)) >= leastEdge {
+			return true
+		}
+	}
+	return false
+}
+
+var oldUnits = strings.NewReplacer("px", "pt", "%", "pt")
+
+// isTurned is whether a matrix, of which the first four numbers say that, makes a shadow larger or slants it.
+func isTurned(matrix string) bool {
+	usual := []float64{1, 0, 0, 1}
+	for i, text := range strings.SplitN(matrix, ",", 5) {
+		if i < 4 && math.Abs(fractionOf(text, usual[i])-usual[i]) > 0.05 {
+			return true
+		}
+	}
+	return false
+}
 
 // fill is what fills the drawing where it lies on behind, or a clear color where nothing does. What a picture shows
 // is not known, and neither is a run of colors, but for one that looks the same from end to end.
@@ -200,16 +252,49 @@ func (w *officeText) oldShape(e *officeTag, l *officeLook) {
 	if visibility == "hidden" {
 		l.way = SignNotShown
 	}
-	look := w.oldLook(e)
-	l.behind = look.ground(l.ground())
+	look, was := w.oldLook(e), l.ground()
+	l.behind = look.ground(was)
 	if look.isForm {
 		l.way = SignNotShown // for it is not shown itself
 		if id := e.attr("id"); id != "" {
 			if w.forms == nil {
 				w.forms = map[string]oldLook{}
 			}
-			w.forms[id] = look
+			form := look
+			form.words = ""
+			w.forms[id] = form
 		}
 	}
+	w.oldWords(&look, officeLook{way: l.way, behind: was})
 	w.inside(l)
+}
+
+// oldWords writes the words that a drawing shows itself, as WordArt does. They stand on what is behind it, and its
+// fill, its line and its shadow are theirs. Whether it shows them it says, and its outline (sections 19.1.2.23 and 19.1.2.14).
+func (w *officeText) oldWords(look *oldLook, l officeLook) {
+	if look.words == "" {
+		return
+	}
+	l.ink, l.line = look.fill(l.behind), &color{}
+	if look.lined && look.mayLine {
+		l.line = new(look.paint(oldLine))
+	}
+	if look.shadowed && (look.beside || look.turned) {
+		l.lights[outerShadow] = new(look.paint(oldShadow))
+	}
+	if look.isBody && look.isDeep {
+		l.lights[otherLight] = &pattern
+	}
+	if !look.written || !look.mayWrite {
+		l.way = cmp.Or(l.way, SignNotShown)
+	}
+	way := l.hides()
+	w.newline()
+	for line := range strings.FieldsFuncSeq(look.words, func(c rune) bool { return c == '\n' || c == '\r' }) {
+		if w.isFull() || !w.r.spend(workKept) {
+			return
+		}
+		w.say(line, way)
+		w.newline()
+	}
 }

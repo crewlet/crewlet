@@ -4,6 +4,8 @@ import (
 	"maps"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/email/mailread"
 )
 
 // What the drawings of before 2010 (VML) in these tests stand on and are filled with, each in the digits of a color.
@@ -263,6 +265,73 @@ func TestAnOldDrawingFillsAPageThatHasAColor(t *testing.T) {
 			}
 			checkStandsOn(t, c.on, `<w:background `+c.color+`>`+fill+`</w:background>`+secret, map[string]string{
 				"word/settings.xml": `<w:settings` + officeNames + `><w:displayBackgroundShape/></w:settings>`})
+		})
+	}
+}
+
+// TestOldWordArtIsReadAsItLooks holds of the words that a drawing of before 2010 shows itself by which rules one
+// knows how they look. Of each row nobody sees them in the first drawing, and everybody does in the second.
+func TestOldWordArtIsReadAsItLooks(t *testing.T) {
+	t.Parallel()
+	const (
+		none = mailread.SignNotShown
+		same = mailread.SignSameColor
+		lost = `fillcolor="#00B050" ` // in the color behind it
+		bare = lost + `stroked="f"`
+		says = `<v:textpath string="SECRET"/>`
+		on   = `<v:textpath on="t" string="SECRET"/>`
+		can  = `<v:path textpathok="t"/>`
+	)
+	drawn := func(name, about, inside string) string {
+		return `<v:` + name + ` ` + about + `>` + inside + `</v:` + name + `>`
+	}
+	art := func(about, inside string) string { return drawn("shape", `o:spt="136" `+about, says+inside) }
+	formed := func(form, inside string) string {
+		return `<v:shapetype id="form" ` + form + `</v:shapetype>` + drawn("shape", `type="#form"`, inside)
+	}
+
+	for name, c := range map[string]struct {
+		hides, shows string
+		way          mailread.SignKind
+	}{
+		"one in the color behind it":         {art(bare, ""), art(`fillcolor="blue" stroked="f"`, ""), same},
+		"one that its line shows":            {art(bare, ""), art(lost, ""), same},
+		"one whose line has that color":      {art(lost+`strokecolor="#00B050"`, ""), art(lost+`strokecolor="blue"`, ""), same},
+		"one whose line is off":              {art(lost, `<v:stroke on="f"/>`), art(lost, `<v:stroke on="t"/>`), same},
+		"one whose outline has none":         {art(lost, `<v:path strokeok="f"/>`), art(lost, `<v:path strokeok="t"/>`), same},
+		"one whose line lets all through":    {art(lost, `<v:stroke opacity="0"/>`), art(lost, `<v:stroke opacity="1"/>`), same},
+		"one that its shadow shows":          {art(bare, `<v:shadow color="black"/>`), art(bare, `<v:shadow color="black" on="t"/>`), same},
+		"one whose shadow has that color":    {art(bare, `<v:shadow color="#00B050" on="t"/>`), art(bare, `<v:shadow on="t"/>`), same},
+		"one whose shadow lies under it":     {art(bare, `<v:shadow color="black" on="t" offset="0,0"/>`), art(bare, `<v:shadow color="black" on="t" offset="0, -2px"/>`), same},
+		"one whose shadow is too near":       {art(bare, `<v:shadow color="black" on="t" offset=".1pt,.1%"/>`), art(bare, `<v:shadow color="black" on="t" offset=".1pt,5%"/>`), same},
+		"one whose shadow says no unit":      {art(bare, `<v:shadow color="black" on="t" offset="99,99"/>`), art(bare, `<v:shadow color="black" on="t" offset="99,25400"/>`), same},
+		"one whose shadow is where it is":    {art(bare, `<v:shadow color="black" on="t" offset="0,0" matrix="1,0,0,65536f,.00001"/>`), art(bare, `<v:shadow color="black" on="t" offset="0,0" matrix="1.2,,,1.2"/>`), same},
+		"one whose shadow is not slanted":    {art(bare, `<v:shadow color="black" on="t" offset="0,0" matrix=",,,,"/>`), art(bare, `<v:shadow color="black" on="t" offset="0,0" matrix=",-56756f"/>`), same},
+		"one whose shadow lets all through":  {art(bare, `<v:shadow color="black" on="t" opacity="0"/>`), art(bare, `<v:shadow color="black" on="t" opacity=".5"/>`), same},
+		"one that is a body":                 {art(bare, `<o:extrusion on="f"/>`), art(bare, `<o:extrusion on="t"/>`), same},
+		"one that is a flat one":             {art(bare, `<o:extrusion on="t" backdepth="0"/>`), art(bare, `<o:extrusion on="t" backdepth="9pt"/>`), same},
+		"one that has no fill and no line":   {art(`filled="f" stroked="f"`, ""), art(`filled="f"`, ""), mailread.SignTransparent},
+		"one that lets all through":          {art(`stroked="f"`, `<v:fill opacity="1%"/>`), art(`stroked="f"`, `<v:fill opacity="50%"/>`), mailread.SignTransparent},
+		"one that runs to another color":     {art(bare, `<v:fill type="gradient" color2="#00B050"/>`), art(bare, `<v:fill type="gradient" color2="blue"/>`), same},
+		"a fill that its line is named for":  {art(`fillcolor="#00B050" strokecolor="fill"`, ""), art(`fillcolor="blue" strokecolor="fill"`, ""), same},
+		"one in that of a fill that is off":  {art(lost+`filled="f" strokecolor="fill"`, ""), art(`fillcolor="blue" filled="f" strokecolor="fill"`, ""), same},
+		"one in the color of its fill":       {art(lost+`strokecolor="fillThenLine"`, ""), art(lost+`filled="f" strokecolor="fillThenLine"`, ""), same},
+		"one that is off":                    {drawn("shape", `o:spt="136"`, can+`<v:textpath on="f" string="SECRET"/>`), drawn("shape", `o:spt="136"`, can+on), none},
+		"one that says not that it is on":    {drawn("rect", "", can+says), drawn("rect", "", can+on), none},
+		"one whose outline takes no words":   {drawn("rect", "", on), drawn("rect", "", on+can), none},
+		"one whose outline takes none of it": {art("", `<v:path textpathok="f"/>`), art("", can), none},
+		"one that its form switches on":      {formed(`>`+can, says), formed(`><v:textpath on="t"/>`+can, says), none},
+		"one that its form switches off":     {formed(`o:spt="136"><v:textpath on="f"/>`, says), formed(`o:spt="136">`, says), none},
+		"one by the number of its form":      {formed(`o:spt="32">`, says), formed(`o:spt="31">`, says), none},
+		"one that is not shown":              {art(`style="visibility:hidden"`, ""), art(`style="visibility:visible"`, ""), none},
+
+		// Of each thing that a style says the last counts.
+		"one that is shown, and then not":   {art(`style="visibility:visible;visibility:hidden"`, ""), art(`style="visibility:hidden; visibility : visible"`, ""), none},
+		"one that is not, and then nothing": {art(`style="visibility:hidden;visibility:;width:9pt"`, ""), art(`style="visibility:inherit;visibility:"`, ""), none},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checkMarked(t, "a.docx", wordOf(t, inLetter(c.hides), nil), wordOf(t, inLetter(c.shows), nil), c.way)
 		})
 	}
 }

@@ -605,7 +605,11 @@ var pointsIn = map[string]float64{"pt": 1, "pc": 12, "pi": 12, "in": 72, "cm": 7
 // length is an attribute that says how long something is, in parts of which a point has so many: as a
 // number of these, or with a unit of its own.
 func (e *officeTag) length(name string, parts, usual float64) float64 {
-	text := e.attr(name)
+	return lengthIn(e.attr(name), parts, usual)
+}
+
+// lengthIn is that of a text which says it.
+func lengthIn(text string, parts, usual float64) float64 {
 	// Most end in a digit, and so have no unit.
 	if at := len(text) - 2; at > 0 && text[at+1] > '9' && pointsIn[text[at:]] > 0 {
 		parts *= pointsIn[text[at:]]
