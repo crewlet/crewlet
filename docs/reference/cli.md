@@ -2104,6 +2104,8 @@ Warning: Only node-a and node-b are left to keep the company's data then, and no
 crewlet: nothing was done yet: run this again with -confirm node-c
 ```
 
+A removal evicts the node too, and doesn't name what a log lost and only this node's rows still hold. Ask for that first with [`crewlet retention evict <node>`](#crewlet-retention-evict--readmit), which evicts nothing without `-confirm`, also with the `-force` that a node which still runs takes.
+
 | Flag | |
 |---|---|
 | `-confirm <node>` | The node id again: remove it |
