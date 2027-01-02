@@ -201,6 +201,72 @@ func TestAMeetsMessageTheQueueKeptIsHandedBackNext(t *testing.T) {
 	}
 }
 
+// A MEET'S MESSAGE ON ITS WAY BACK IS STILL NOT ON THE INBOX, which a reader of that is told,
+// while a delivery that arrives meanwhile no longer joins the wait. Back there, nothing waits.
+//
+// Mutation: count the message as back once its record answered, or for good as on its way.
+func TestAMessageOnItsWayBackStillWaitsForAReader(t *testing.T) {
+	t.Parallel()
+	rig, holds, meets := meetSeat(t, 2)
+	c, keys := rig.coordinator, []string{}
+	for _, m := range meets {
+		keys = append(keys, UnreadMeetKey(m.id))
+	}
+	if got := c.WaitingMeets("swe"); !slices.Equal(got, keys) {
+		t.Fatalf("the meets that wait are %v, want %v", got, keys)
+	}
+	asked := false
+	c.hold = &failingReadmit{holdSpy: holds, meanwhile: func() {
+		asked = true
+		if !slices.Contains(c.WaitingMeets("swe"), keys[0]) || c.AwaitsMeet("swe", meets[0].id) {
+			t.Error("on its way back the message is not known to be missing, or later ones still join its wait")
+		}
+	}}
+	meets[0].silent = false
+	rig.fireRetries()
+	if got := c.WaitingMeets("swe"); !asked || !slices.Equal(got, keys[1:]) {
+		t.Errorf("once the first is back the meets that wait are %v, want %v", got, keys[1:])
+	}
+}
+
+// NOR IS IT LOST SIGHT OF WHERE THE QUEUE REFUSES IT, though another message of its meet was
+// decided meanwhile, which ends the wait: it is on its way back until it waits again.
+//
+// Mutations, each red: count it as back once the queue answered; or keep it with the wait alone.
+func TestAMessageTheQueueKeptIsNeverOutOfSight(t *testing.T) {
+	t.Parallel()
+	rig, holds, meets := meetSeat(t, 1)
+	c, key := rig.coordinator, UnreadMeetKey(meets[0].id)
+	refused, looked := false, 0
+	sees := func(when string) {
+		looked++
+		if !slices.Contains(c.WaitingMeets("swe"), key) {
+			t.Errorf("%s the message is known to wait nowhere", when)
+		}
+	}
+	c.hold = &failingReadmit{holdSpy: holds, fails: true, meanwhile: func() {
+		c.MeetRead(t.Context(), "swe", meets[0].id)
+		sees("once another of its meet was decided")
+		refused = true
+	}}
+	c.lease = func(string) (Fence, bool) {
+		if refused {
+			refused = false
+			sees("as it begins to wait again")
+		}
+		return Fence{}, true
+	}
+	meets[0].silent = false
+	rig.fireRetries()
+	if looked != 2 {
+		t.Fatalf("the case looked %d times, want while the message was on its way and as it waits again", looked)
+	}
+	sees("after the look")
+	if len(c.returning) != 0 {
+		t.Errorf("%v is on its way back for good", c.returning)
+	}
+}
+
 // A MEET WHOSE MAIL DECIDED NOTHING FOR IT ENDS NO LATER WAIT'S BEGINNING: answered and not asked
 // for again it is forgotten, by the look of another meet that goes on, or by the next silence once
 // its answer is old, which is then asked about a second later as any new one is.

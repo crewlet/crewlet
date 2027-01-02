@@ -397,10 +397,17 @@ func (e *Engine) meetSeatOf(ctx context.Context, handle, key string, msg *types.
 //
 // WHERE NO RUN HOLDS THE SEAT it may well have the room, and the dispatcher reads its inbox:
 // a message that carries a run parked in its meet on is decided here, and no other.
+//
+// NO MESSAGE IS DECIDED AHEAD OF AN OLDER ONE OF ITS MEET that is not decided yet: one that waits
+// aside, which mail never holds, as memo or the coordinator has it, or one left undecided here.
 func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox.PendingRun,
-	mail []*events.Event) (rest []*events.Event, answered bool) {
+	mail []*events.Event, memo *routeMemo) (rest []*events.Event, answered bool) {
 
 	rest, answered = mail[:0:0], true
+	behind := append(e.waitingMeets(handle), memo.waiting...)
+	undecided := func(msg *types.MeetMessage) {
+		behind, answered = append(behind, sandbox.UnreadMeetKey(msg.MeetID)), false
+	}
 	for _, ev := range mail {
 		msg, ok := meetWake(ev)
 		if !ok {
@@ -410,9 +417,15 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 		if e.meetSettled(ctx, handle, ev) {
 			continue
 		}
+		if slices.Contains(behind, sandbox.UnreadMeetKey(msg.MeetID)) {
+			answered = false
+			continue
+		}
 		m, err := e.meetOf(ctx, handle, ev, msg)
 		if err != nil {
-			answered = answered && errors.Is(err, meet.ErrNoMeet)
+			if !errors.Is(err, meet.ErrNoMeet) {
+				undecided(msg)
+			}
 			continue
 		}
 		key, ok := meetKeyFor(ctx, handle, msg, m)
@@ -426,10 +439,18 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
 		})
 		if e.actOnMeet(ctx, s, ev, msg, m, v) == meetSilent {
-			answered = false
+			undecided(msg)
 		}
 	}
 	return rest, answered
+}
+
+// waitingMeets is [sandbox.Coordinator.WaitingMeets], through the coordinator current when asked.
+func (e *Engine) waitingMeets(handle string) []string {
+	if rt := e.sandbox.Load(); rt != nil {
+		return rt.coordinator.WaitingMeets(handle)
+	}
+	return nil
 }
 
 // dispatchMeet decides a delivery of one meet's message on the inbox as it

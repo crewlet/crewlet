@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,14 +30,24 @@ type mutedMeets struct {
 	quiet map[uuid.UUID]bool
 	// garbled has every record there and not to be decoded.
 	garbled bool
+	// purged has no record there.
+	purged bool
+	// once has a quiet record answer from its second read on.
+	once bool
 }
 
 func (s *mutedMeets) Meet(ctx context.Context, id uuid.UUID) (coord.Meet, bool, error) {
 	s.mu.Lock()
-	quiet, garbled := s.quiet[id], s.garbled
+	quiet, garbled, purged := s.quiet[id], s.garbled, s.purged
+	if s.once {
+		delete(s.quiet, id)
+	}
 	s.mu.Unlock()
 	if garbled {
 		return coord.Meet{}, false, fmt.Errorf("%w: %w", coord.ErrUnavailable, coord.ErrMeetUnreadable)
+	}
+	if purged {
+		return coord.Meet{}, false, nil
 	}
 	if quiet {
 		return coord.Meet{}, false, errors.New("the fleet's store is unreachable")
@@ -49,6 +60,13 @@ func (s *mutedMeets) garble() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.garbled = true
+}
+
+// purge has no record there any more.
+func (s *mutedMeets) purge() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.purged = true
 }
 
 // only has the meets named stay quiet, and every other answer.
@@ -363,6 +381,240 @@ func TestALaterMessageOfAWaitingMeetStaysBehindIt(t *testing.T) {
 	ids := q.idsOn(t, "run-1")
 	if slices.Index(ids, first.ID.String()) > slices.Index(ids, second.ID.String()) {
 		t.Errorf("the run was handed %v, want %s before %s", ids, first.ID, second.ID)
+	}
+}
+
+// THE SEAT'S ROUTER KEEPS THAT ORDER TOO, off an inbox that is held: what waits aside is in no
+// read of it, so the router sees the later message alone. Nor does it decide that one while the
+// first is on its way back, which the read then misses; and once both are there, the run is
+// handed them in their order.
+//
+// Mutations, each red: decide the later message by itself; ask what waits after the read alone;
+// or count the first as back from its answer on.
+func TestTheRouterKeepsALaterMessageOfAWaitingMeetBehindIt(t *testing.T) {
+	t.Parallel()
+	q := newMutedRig(t, unreadQueues["memory"](t))
+	m := q.in[0]
+	reads := &answersLate{parkQueue: q.q}
+	q.e.backends.Queue = reads
+	q.meets.only(m.ID)
+	subscribeBeside(t, q.routerRig, q.routes)
+	first := q.says(t, m, 1, "stop the canary")
+	q.waits(t)
+	q.holdsInbox(t)
+	q.meets.only()
+	second := q.says(t, m, 2, "start it again")
+	route := func() {
+		t.Helper()
+		q.e.routeSeat(t.Context(), "swe", q.subject, q.group, q.e.seatRoute("swe"))
+	}
+	if route(); q.hears(t, second) {
+		t.Fatal("the run was handed the second message with the first still waiting")
+	}
+	// HANDED BACK AS THE ROUTER READS: its read was made before, its decision after.
+	reads.then = func() { q.looks.fire(t) }
+	if route(); q.hears(t, second) && !q.hears(t, first) {
+		t.Fatal("the run was handed the second message, the first back on the inbox since the read")
+	}
+	route()
+	ids := q.idsOn(t, "run-1")
+	if i, j := slices.Index(ids, first.ID.String()), slices.Index(ids, second.ID.String()); i < 0 || j < i {
+		t.Errorf("the run was handed %v, want %s and then %s", ids, first.ID, second.ID)
+	}
+}
+
+// A MEET IS HEARD IN ORDER WITH ITS SEAT'S ROUTER AT WORK, woken by each letter as the
+// dispatcher is: a message waits aside, the store answers again, the next comes, and the look
+// hands the first back while the router decides what it read. Below the cap the dispatcher
+// reads the same inbox, at it the router alone.
+//
+// Mutation: have the router decide the later message by itself, and the run hears it first.
+func TestAMeetIsHeardInOrderWithItsSeatsRouterAtWork(t *testing.T) {
+	t.Parallel()
+	for backend, open := range unreadQueues {
+		for _, full := range []bool{false, true} {
+			t.Run(backend+"/at the cap "+strconv.FormatBool(full), func(t *testing.T) {
+				t.Parallel()
+				q := newMutedRig(t, open(t))
+				q.nodeHoldsSwe(t)
+				m := q.in[0]
+				reads := &seenReads{parkQueue: q.q}
+				q.e.backends.Queue = reads
+				q.meets.only(m.ID)
+				subscribeBeside(t, q.routerRig, q.routes)
+				first := q.says(t, m, 1, "stop the canary")
+				waitFor(t, "the first message to wait", func() bool { return q.asides.Load() == 1 })
+				if full {
+					q.startRun(t, "run-2", "chat:C7")
+					q.recount(t, "run-2")
+				}
+				end := q.route(t)
+				defer end()
+				q.meets.only()
+				second := q.says(t, m, 2, "start it again")
+				waitFor(t, "the second message to be read, or to wait too", func() bool {
+					return reads.saw(second) || q.asides.Load() > 1
+				})
+				q.looks.fire(t)
+				eventually(t, "both messages to reach the run", func() bool { return q.hears(t, first) && q.hears(t, second) })
+				ids := q.idsOn(t, "run-1")
+				if slices.Index(ids, first.ID.String()) > slices.Index(ids, second.ID.String()) {
+					t.Errorf("the run was handed %v, want %s before %s", ids, first.ID, second.ID)
+				}
+			})
+		}
+	}
+}
+
+// seenReads is a queue that notes which letters its backlogs held.
+type seenReads struct {
+	parkQueue
+	mu   sync.Mutex
+	held map[uuid.UUID]bool
+}
+
+func (q *seenReads) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
+	mail, err := q.parkQueue.Backlog(ctx, topic, group, limit)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.held == nil {
+		q.held = map[uuid.UUID]bool{}
+	}
+	for _, ev := range mail {
+		q.held[ev.ID] = true
+	}
+	return mail, err
+}
+
+func (q *seenReads) saw(ev *events.Event) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.held[ev.ID]
+}
+
+// HOWEVER THE OLDER MESSAGE'S WAIT ENDS, THE LATER ONE GOES ON, on a held inbox too, which the
+// router alone reads: the older is handed back, at once or after the queue refused it; is
+// nowhere any more, retired meanwhile; its meet closes or is purged; or the seat is let go.
+//
+// Mutations, each red: keep a meet waiting once its mail was handed back, or past the seat's
+// release; or hold the later message for an older one that is settled.
+func TestALaterMessageGoesOnHoweverTheWaitBeforeItEnds(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ends func(*testing.T, *mutedRig, *answersLate)
+		// both is that the run hears the two, in their order.
+		both bool
+	}{
+		"handed back": {ends: func(*testing.T, *mutedRig, *answersLate) {}, both: true},
+		"handed back once the queue takes it": {
+			ends: func(_ *testing.T, _ *mutedRig, q *answersLate) { q.refuses = 2 }, both: true},
+		"nowhere any more": {ends: func(_ *testing.T, _ *mutedRig, q *answersLate) { q.lost = true }},
+		"its meet closed":  {ends: func(t *testing.T, q *mutedRig, _ *answersLate) { q.closes(t, q.in[0]) }},
+		"its meet purged":  {ends: func(_ *testing.T, q *mutedRig, _ *answersLate) { q.meets.purge() }},
+		"its seat let go": {ends: func(t *testing.T, q *mutedRig, _ *answersLate) {
+			q.e.sandbox.Load().coordinator.ReleaseSeat("swe")
+			if _, err := q.q.Detach(t.Context(), q.subject, q.group); err != nil {
+				t.Errorf("Detach: %v", err)
+			}
+		}, both: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := newMutedRig(t, unreadQueues["memory"](t))
+			m := q.in[0]
+			inbox := &answersLate{parkQueue: q.q}
+			q.e.backends.Queue = inbox
+			q.meets.only(m.ID)
+			subscribeBeside(t, q.routerRig, q.routes)
+			first := q.says(t, m, 1, "stop the canary")
+			q.waits(t)
+			q.holdsInbox(t)
+			q.meets.only()
+			second := q.says(t, m, 2, "start it again")
+			route := func() {
+				q.e.routeSeat(t.Context(), "swe", q.subject, q.group, q.e.seatRoute("swe"))
+			}
+			if route(); q.e.meetSettled(t.Context(), "swe", second) {
+				t.Fatal("the second message was decided with the first still waiting")
+			}
+			tc.ends(t, q, inbox)
+			for range 4 {
+				q.looks.pass()
+				route()
+			}
+			if !q.e.meetSettled(t.Context(), "swe", second) {
+				t.Fatalf("the second message is still undecided, behind %v", q.e.waitingMeets("swe"))
+			}
+			ids := q.idsOn(t, "run-1")
+			i, j := slices.Index(ids, first.ID.String()), slices.Index(ids, second.ID.String())
+			if tc.both && (i < 0 || j < i) {
+				t.Errorf("the run was handed %v, want %s and then %s", ids, first.ID, second.ID)
+			}
+		})
+	}
+}
+
+// holdsInbox holds swe's inbox, as its cap does: its router alone reads it then.
+func (q *mutedRig) holdsInbox(t *testing.T) {
+	t.Helper()
+	at, err := q.q.Attachment(t.Context(), q.subject, q.group)
+	if err == nil {
+		err = q.q.PauseTopic(t.Context(), q.subject, q.group, at, "the case's")
+	}
+	if err != nil {
+		t.Fatalf("holding the inbox: %v", err)
+	}
+}
+
+// answersLate is a queue whose next backlog is answered once then has run, that refuses so many
+// hand-backs, and that has nothing left to hand back where lost.
+type answersLate struct {
+	parkQueue
+	then    func()
+	refuses int
+	lost    bool
+}
+
+func (q *answersLate) Readmit(ctx context.Context, topic, group, key string, but ...uuid.UUID) (int, error) {
+	if q.refuses > 0 {
+		q.refuses--
+		return 0, errors.New("the queue refused")
+	}
+	if q.lost {
+		return 0, nil
+	}
+	return q.parkQueue.Readmit(ctx, topic, group, key, but...)
+}
+
+func (q *answersLate) Backlog(ctx context.Context, topic, group string, limit int) ([]*events.Event, error) {
+	mail, err := q.parkQueue.Backlog(ctx, topic, group, limit)
+	if then := q.then; then != nil {
+		q.then = nil
+		then()
+	}
+	return mail, err
+}
+
+// A RECORD THAT ANSWERS IN THE MIDDLE OF A READ turns no order round: the first message is left
+// undecided, and the second of its meet with it. Another meet's is decided.
+//
+// Mutation: leave the first alone undecided, and the run hears the second before it.
+func TestARecordThatAnswersMidReadKeepsItsMeetsOrder(t *testing.T) {
+	t.Parallel()
+	q := newMutedRig(t, unreadQueues["memory"](t))
+	listed := []sandbox.PendingRun{mustRow(t, q.store, "run-1")}
+	said := func(m meet.Meet, seq int) *events.Event {
+		return events.New(meetFor("swe", m.Message(seq, "ops", "ops-turn", nil, "go on", true, "")), events.TraceContext{})
+	}
+	first, second, other := said(q.in[0], 1), said(q.in[0], 2), said(q.in[1], 1)
+	q.meets.only(q.in[0].ID)
+	q.meets.once = true
+	if _, answered := q.e.routeMeets(t.Context(), "swe", listed, []*events.Event{first, second, other},
+		newRouteMemo()); answered {
+		t.Error("the read counts as answered with a message undecided")
+	}
+	if q.hears(t, first) || q.hears(t, second) || !q.hears(t, other) {
+		t.Errorf("the run was handed %v, want the other meet's %s alone", q.idsOn(t, "run-1"), other.ID)
 	}
 }
 

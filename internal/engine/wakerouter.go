@@ -1218,6 +1218,7 @@ func (e *Engine) readSeat(ctx context.Context, handle, subject, group string, me
 	if e.dispatch != nil && e.dispatch.Running(handle) {
 		return routeRead{}, nil
 	}
+	memo.waiting = e.waitingMeets(handle)
 	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
@@ -1309,7 +1310,7 @@ func (e *Engine) routeForMeets(ctx context.Context, handle string, listed []sand
 
 	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
 	// listing: it never waits on the held inbox (meetroute.go).
-	rest, ok = e.routeMeets(ctx, handle, listed, mail)
+	rest, ok = e.routeMeets(ctx, handle, listed, mail, memo)
 	if slices.ContainsFunc(listed, waitsInMeet) && e.startsBeside(handle) {
 		ok = e.carryParked(ctx, handle, listed, rest, memo) && ok
 	}
@@ -1836,6 +1837,9 @@ type routeMemo struct {
 	again map[string]bool
 	// further is how far past the inbox's oldest letters was read ([Engine.readFurther]).
 	further furtherRead
+	// waiting is the meets whose messages waited aside as the read under way began: one handed
+	// back since may be missing from what it read ([Engine.routeMeets]).
+	waiting []string
 	// garbled is the last letter logged as one that doesn't decode, by mailbox.
 	garbled map[string]uint64
 }

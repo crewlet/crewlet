@@ -1109,6 +1109,9 @@ type Coordinator struct {
 	freed map[string][]freedKey
 	// unread is each wait of a seat's mail for the store to answer (unread.go). Under mu.
 	unread map[unreadWait]*unread
+	// returning is the keys whose mail is on its way back from such a wait, and in no mailbox
+	// yet, whatever becomes of the wait meanwhile ([Coordinator.WaitingMeets]). Under mu.
+	returning map[unreadWait][]string
 
 	// moves counts what this node has done to each seat's runs that a recount
 	// from the store must not be read across (every [Coordinator.adjustLocked]
@@ -1425,6 +1428,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		marksFailed:  map[string]int{},
 		marksPutOff:  map[string]time.Time{},
 		unread:       map[unreadWait]*unread{},
+		returning:    map[unreadWait][]string{},
 		moves:        map[string]uint64{},
 		attempts:     map[answerKey]map[string]answerBudget{},
 		retries:      map[string]*answerRetry{},

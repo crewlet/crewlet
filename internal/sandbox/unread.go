@@ -168,6 +168,37 @@ func (c *Coordinator) AwaitsMeet(handle string, meet uuid.UUID) bool {
 	return q != nil && q.waiting
 }
 
+// WaitingMeets is the keys ([UnreadMeetKey]) of the meets with messages to handle that wait so, or
+// that are on their way back to its inbox: what a reader of the inbox can't see there, and so
+// must not decide a later message of theirs ahead of.
+func (c *Coordinator) WaitingMeets(handle string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var keys []string
+	at := unreadWait{handle, unreadMeets}
+	if u := c.unread[at]; u != nil {
+		for _, q := range u.about {
+			if q.waiting {
+				keys = append(keys, q.key)
+			}
+		}
+	}
+	return append(keys, c.returning[at]...)
+}
+
+// returned says the mail under key, which c.returning names, is on its inbox or waits again.
+func (c *Coordinator) returned(at unreadWait, key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	keys := c.returning[at]
+	if i := slices.Index(keys, key); i >= 0 {
+		keys = slices.Delete(keys, i, i+1)
+	}
+	if c.returning[at] = keys; len(keys) == 0 {
+		delete(c.returning, at)
+	}
+}
+
 // MeetRead says a message of meet's to handle was decided: a later silence of its begins anew.
 func (c *Coordinator) MeetRead(ctx context.Context, handle string, meet uuid.UUID) {
 	c.decided(ctx, unreadWait{handle, unreadMeets}, UnreadMeetKey(meet))
@@ -324,12 +355,15 @@ func (c *Coordinator) asked(at unreadWait, u *unread, q *question) bool {
 			c.askLaterLocked(at, u)
 		} else {
 			u.answered = c.now()
+			c.returning[at] = append(c.returning[at], q.key)
 		}
 	}
 	c.mu.Unlock()
 	if over || silent != nil {
 		return false
 	}
+	// ONLY ONCE IT WAITS AGAIN where the queue refuses it: a reader between the two would miss it.
+	defer c.returned(at, q.key)
 	if _, err := c.HandBack(c.life, at.handle, q.key); err != nil {
 		log.WarnContext(c.life, "sandbox_unread_wait_kept", "agent", at.handle, "key", q.key, "error", err.Error(),
 			"detail", "the mail stays aside and is handed back at the next try")
