@@ -943,6 +943,13 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		// A LEAF'S CONNECT CROSSES ITS LINK behind the member's INFO: see
 		// [leafHandshakeTerm].
 		opts.LeafNode.AuthTimeout = leafHandshakeTerm.Seconds()
+		if !cfg.LinksInClear {
+			// BEFORE ANYTHING IS SAID, where nats-server would send its INFO in
+			// clear first.
+			opts.LeafNode.TLSHandshakeFirst = true
+			opts.LeafNode.TLSConfig = cfg.FleetAuth.identity.Link(leafProtocol, auth.strangers(ListenerLeaf))
+			opts.LeafNode.TLSTimeout = leafHandshakeTerm.Seconds()
+		}
 	}
 	var scratch string
 	if opts.StoreDir == "" {
@@ -981,6 +988,13 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		// credentials, which a route learned by gossip takes (v2.15.1).
 		username, password := cfg.FleetAuth.routeUser()
 		opts.Cluster.Username, opts.Cluster.Password = username, password
+		// A cluster that is only named opens and dials nothing, and may have no key.
+		if !cfg.LinksInClear && !cfg.FleetAuth.IsZero() {
+			// One configuration for the routes it takes and those it dials, whose
+			// handshake is the first thing on either (route.go createRoute, v2.15.4).
+			opts.Cluster.TLSConfig = cfg.FleetAuth.identity.Link(routeProtocol, auth.strangers(ListenerRoute))
+			opts.Cluster.TLSTimeout = leafHandshakeTerm.Seconds()
+		}
 		routes, err := routeURLs(cfg.ClusterURLs, username, password)
 		if err != nil {
 			removeScratch(scratch)
@@ -1141,7 +1155,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// off (a line per protocol message); Debug is [Config.Debug], not the log
 	// level. The logger is also how a Fatalf ends the waits below ([Death]).
 	removed := &atomic.Bool{}
-	ns.SetLoggerV2(newNATSLogger(cfg, death, removed), cfg.Debug, false, false)
+	ns.SetLoggerV2(newNATSLogger(cfg, auth, death, removed), cfg.Debug, false, false)
 	// Read off the options before Start, which writes the ports it bound back
 	// into them from its goroutine. A death is judged against the listeners.
 	listeners := listenerSpecs{
@@ -1949,8 +1963,8 @@ func memberAddresses(urls []string) ([]memberAddress, error) {
 // account would evict the first on every connect (leafnode.go
 // addLeafNodeConnection, v2.15.4: same leaf, cluster and remote account). An
 // nkey, never a credential in the URL (Tier A refuses one): CONNECT signs the
-// member's nonce, where a userinfo would cross in clear. The member's first
-// INFO is waited for [leafHandshakeTerm].
+// member's nonce, and hands the member no secret. The member's first INFO is
+// waited for [leafHandshakeTerm].
 func leafRemotes(cfg Config) ([]*server.RemoteLeafOpts, error) {
 	data, leases := &server.RemoteLeafOpts{}, &server.RemoteLeafOpts{LocalAccount: LeaseAccount, RequestIsolation: true}
 	for _, r := range []*server.RemoteLeafOpts{data, leases} {
@@ -1959,6 +1973,10 @@ func leafRemotes(cfg Config) ([]*server.RemoteLeafOpts, error) {
 			return nil, err
 		}
 		r.Nkey, r.FirstInfoTimeout, r.NoRandomize = cfg.FleetAuth.leafSeed(), leafHandshakeTerm, cfg.LeafURLsInOrder
+		if !cfg.LinksInClear {
+			r.TLSConfig, r.TLSHandshakeFirst = cfg.FleetAuth.identity.Link(leafProtocol, nil), true
+			r.TLSTimeout = leafHandshakeTerm.Seconds()
+		}
 		for _, m := range members {
 			r.URLs = append(r.URLs, m.dial)
 			// A MEMBER TELLS A LEAF WHERE THE OTHERS LISTEN, and the leaf dials
@@ -1970,9 +1988,18 @@ func leafRemotes(cfg Config) ([]*server.RemoteLeafOpts, error) {
 	return []*server.RemoteLeafOpts{data, leases}, nil
 }
 
-// leafHandshakeTerm bounds a leaf link's handshake at both ends: the leaf's
-// wait for the member's first INFO (FirstInfoTimeout) and the member's for the
-// leaf's CONNECT (its leaf listener's AuthTimeout).
+// routeProtocol and leafProtocol are what the TLS of a route and of a leaf
+// link is for ([nodetls.Identity.Link]), so that a connection made for the one
+// listener is good for no other.
+const (
+	routeProtocol = "crewlet-route/1"
+	leafProtocol  = "crewlet-leaf/1"
+)
+
+// leafHandshakeTerm bounds a leaf link's handshake at both ends: its TLS, which
+// a route's has the same time for, the leaf's wait for the member's first INFO
+// (FirstInfoTimeout) and the member's for the leaf's CONNECT (its leaf
+// listener's AuthTimeout), each on its own.
 //
 // A request's term ([jsapi.RequestTerm]): the handshake is two round trips,
 // the leaf's wait spans three crossings and the member's four (v2.15.2), and

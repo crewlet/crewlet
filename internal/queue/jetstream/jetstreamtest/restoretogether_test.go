@@ -246,7 +246,7 @@ func TestARestoreDoesNotTakeTheLeadersWord(t *testing.T) {
 			}
 		}
 	})
-	c := StartPartitionableCluster(t, servers, js.Config{}) // For its ports and keys, and for the ways between them.
+	c := StartReadCluster(t, servers, js.Config{}) // For its ports and keys, and for the ways between them.
 	brokers := restoreMembers(t, c)
 	var strayed []func() int
 	for from := range servers {

@@ -23,7 +23,7 @@ var testRing = runtoken.OneKey("jetstream-test", "the jetstream package's test f
 // a member with a route or leaf listener, or a leaf, directly: jetstreamtest's
 // harness has its own, but this package cannot import it.
 var testFleetAuth = sync.OnceValue(func() FleetAuth {
-	auth, err := FleetAuthFrom(testRing)
+	auth, err := FleetAuthFrom(testRing, "test")
 	if err != nil {
 		panic(err)
 	}
@@ -44,7 +44,7 @@ func authFor(t *testing.T, cfg Config) *brokerAuth {
 // fleetAuthOf is a FleetAuth over keys, failing the test on a refusal.
 func fleetAuthOf(t *testing.T, m runtoken.Material) FleetAuth {
 	t.Helper()
-	auth, err := FleetAuthFrom(m)
+	auth, err := FleetAuthFrom(m, "test")
 	if err != nil {
 		t.Fatalf("derive fleet credentials: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestEachListenerDerivesItsOwnCredentialPerKey(t *testing.T) {
 	// A RING THAT CANNOT PRESENT ANYTHING IS REFUSED, and an empty one is the
 	// zero value.
 	if _, err := FleetAuthFrom(runtoken.Material{ActiveID: "k9",
-		Keys: []runtoken.KeyMaterial{k1}}); !errors.Is(err, runtoken.ErrNoKeyring) {
+		Keys: []runtoken.KeyMaterial{k1}}, "test"); !errors.Is(err, runtoken.ErrNoKeyring) {
 		t.Errorf("a ring whose active id names no key answered %v, want ErrNoKeyring", err)
 	}
 	if zero := fleetAuthOf(t, runtoken.Material{}); !zero.IsZero() {

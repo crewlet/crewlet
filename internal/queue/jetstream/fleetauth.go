@@ -10,6 +10,7 @@ import (
 
 	"github.com/nats-io/nkeys"
 
+	"github.com/crewlet/crewlet/internal/nodetls"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -28,14 +29,12 @@ const (
 )
 
 // FleetAuth is what this node's broker presents and accepts on its fleet
-// listeners: one credential per key of the Tier A keyring under each
-// listener's domain.
+// listeners: a credential per key of the Tier A keyring under each listener's
+// domain, and the certificates it proves itself by. ONE VALUE FOR BOTH: with
+// the first alone it would present them in clear, and to anybody.
 //
 // EVERY KEY IS ACCEPTED AND THE ACTIVE ONE PRESENTED (internal/runtoken's
-// package doc), so the keyring's rotation runbook moves the broker with no
-// step of its own.
-//
-// The zero value (no keyring: a test's solo member) refuses to open or dial a
+// package doc). The zero value (no keyring: a test's solo member) refuses to open or dial a
 // fleet listener ([ErrNoFleetKeys]); Tier A gives every node a ring. IT HOLDS
 // SECRETS AND PRINTS NONE: [FleetAuth.LogValue] and [FleetAuth.String] name
 // key ids only.
@@ -47,6 +46,7 @@ type FleetAuth struct {
 	operators   map[string]string   // operator public nkey → the key id it derives from
 	activeID    string              // the configured id every presented credential derives from
 	ids         []string            // every configured id, in the keyring's order
+	identity    *nodetls.Identity
 }
 
 // routeKey is one key's route credential: the configured id it derives from,
@@ -64,8 +64,8 @@ var ErrNoFleetKeys = errors.New("jetstream: this broker opens or joins a fleet "
 	"listener, and every one is authenticated with a key derived from " +
 	"secrets.keys — none was given")
 
-// FleetAuthFrom derives a node's fleet credentials from its keyring —
-// config.Secrets.BrokerMaterial().
+// FleetAuthFrom derives the fleet credentials of the node called so from its
+// keyring — config.Secrets.BrokerMaterial().
 //
 // A Material with no keys is the zero FleetAuth. One whose active id names
 // none of its keys cannot present anything, and is refused wrapping
@@ -76,7 +76,7 @@ var ErrNoFleetKeys = errors.New("jetstream: this broker opens or joins a fleet "
 // [runtoken.KeyTag]; a second derivation would be a second spelling of the
 // rule one rotation runbook governs. The material arrives resolved (Tier A expands its document
 // before decoding), so two nodes spelling one key differently agree.
-func FleetAuthFrom(m runtoken.Material) (FleetAuth, error) {
+func FleetAuthFrom(m runtoken.Material, node string) (FleetAuth, error) {
 	if len(m.Keys) == 0 {
 		return FleetAuth{}, nil
 	}
@@ -110,8 +110,16 @@ func FleetAuthFrom(m runtoken.Material) (FleetAuth, error) {
 			a.routeActive, a.leafActive = username, leafPublic
 		}
 	}
+	var err error
+	if a.identity, err = nodetls.New(m, node); err != nil {
+		return FleetAuth{}, fmt.Errorf("jetstream: this node's certificate: %w", err)
+	}
 	return a, nil
 }
+
+// Identity is what the node proves itself with to another of its company, nil
+// without a key.
+func (a FleetAuth) Identity() *nodetls.Identity { return a.identity }
 
 // OperatorCredential is the active key's operator nkey: the seed `crewlet
 // fleet broker credential` writes for the nats tool, its public key, and the

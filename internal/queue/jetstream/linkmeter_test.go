@@ -59,7 +59,7 @@ type meterFleet struct {
 func newMeterFleet(t *testing.T, open func(testing.TB, string) *linktest.Link) meterFleet {
 	t.Helper()
 	link := open(t, "")
-	cfg := testTimings(Config{FleetAuth: testFleetAuth()})
+	cfg := testTimings(Config{FleetAuth: testFleetAuth(), LinksInClear: true})
 	memberCfg := cfg
 	memberCfg.ServerName = "member"
 	memberCfg.LeafHost, memberCfg.LeafPort, memberCfg.LeafAdvertise = "127.0.0.1", AnyPort, link.Addr()

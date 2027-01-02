@@ -33,9 +33,9 @@ const channelName = "estate"
 // deadline plus this by its own clock; the work runs on the request's wait
 // ([request.BudgetMS]), never on the deadline. A copy inside the window is a
 // replay the guard refuses at the process that took it. After a restart it
-// names the node's earlier boot ([request.To]), so it is not addressed. A
-// read's answer crosses the broker in clear, as the domain's state-log records
-// do.
+// names the node's earlier boot ([request.To]), so it is not addressed. Whatever
+// the broker admits can read a read's answer, as it can the domain's state-log
+// records.
 const clockAllowance = 2 * objstore.AssumedClockSkew
 
 // Envelopes signs and verifies the estate's envelopes for one node: the

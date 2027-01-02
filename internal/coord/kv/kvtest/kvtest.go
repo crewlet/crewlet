@@ -83,14 +83,14 @@ func SlowLeaf(t testing.TB, rate int64) Across {
 	// directory of the case's (brokertest).
 	member, err := js.StartServer(t.Context(), js.Config{ServerName: "member",
 		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, LeafAdvertise: link.Addr(), StoreDir: brokertest.TempDir(t),
-		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: fleetAuth()})
+		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: fleetAuth(), LinksInClear: true})
 	if err != nil {
 		t.Fatalf("start a member serving leaves: %v", err)
 	}
 	t.Cleanup(member.Shutdown)
 	link.To(fmt.Sprintf("127.0.0.1:%d", member.LeafPort()))
 	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: "leaf",
-		LeafURLs: []string{"nats-leaf://" + link.Addr()}, FleetAuth: fleetAuth()})
+		LeafURLs: []string{"nats-leaf://" + link.Addr()}, FleetAuth: fleetAuth(), LinksInClear: true})
 	if err != nil {
 		t.Fatalf("start the leaf: %v", err)
 	}
@@ -185,7 +185,7 @@ func (a Across) Holds(t testing.TB, turnID string) (coord.Record, bool) {
 // placeholder, never a key anybody deploys.
 var fleetAuth = sync.OnceValue(func() js.FleetAuth {
 	auth, err := js.FleetAuthFrom(runtoken.OneKey("kvtest-leaf",
-		"the slow leaf cases' placeholder key material"))
+		"the slow leaf cases' placeholder key material"), "kvtest-leaf")
 	if err != nil {
 		panic(err)
 	}

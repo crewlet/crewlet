@@ -756,7 +756,7 @@ func routeAddress(raw string) (string, bool) {
 //
 // REFUSED IN A FLEET URL: credentials are DERIVED from secrets.keys (ADR-0094), so
 // a written one is overwritten, and a leaf link presenting an nkey would also send
-// the userinfo in clear.
+// the userinfo.
 //
 // ANY `@` IS ONE, read off the text, not a parse: `ops:s3cret@node-b:6222` parses
 // as scheme `ops` with no userinfo, and others do not parse, which would fall
@@ -1597,12 +1597,11 @@ type StreamCluster struct {
 	// Host is the interface the route listener binds. Empty binds every one.
 	//
 	// The listener admits only a member presenting a route credential derived from
-	// a key of secrets.keys (ADR-0094), and that credential crosses the network IN
-	// CLEAR once per connection (NATS routes carry a password or a certificate,
-	// never a signature), as does every byte after it: the whole event history and
-	// every lease. On a host with a public interface, empty publishes both. Set it
-	// to the private address the peers reach.
-	Host string `yaml:"host,omitempty" json:"host,omitempty" desc:"Interface the route listener binds. Empty binds every interface. The listener admits only members presenting a key derived from secrets.keys; a route's credential and every byte after it cross the network in clear, so bind it to the private network the peers are on."`
+	// a key of secrets.keys, inside TLS that this member proves itself by first
+	// (ADR-0094), so nobody on the way reads or changes what crosses. WHOEVER
+	// REACHES IT CAN STILL KNOCK: on a host with a public interface, empty lets
+	// anybody. Set it to the private address the peers reach.
+	Host string `yaml:"host,omitempty" json:"host,omitempty" desc:"Interface the route listener binds. Empty binds every interface. The listener admits only members presenting a key derived from secrets.keys, and its links are encrypted, but whoever reaches it can knock: bind it to the private network the peers are on."`
 
 	// Advertise is the address peers should dial for this member when it differs
 	// from what it binds (a mapped container port, a NAT, a load balancer).
@@ -1632,15 +1631,13 @@ type StreamLeaf struct {
 	// opens none, and a leaf joins over the member's API all the same.
 	//
 	// It admits only a leaf whose link presents the nkey derived from a key of
-	// secrets.keys and signs this member's nonce with it (ADR-0094), so no secret
-	// crosses the network. What crosses after, everything the leaf's clients ask of
-	// the fleet, is in clear, as the route port's is: both belong on the operator's
-	// own network.
+	// secrets.keys and signs this member's nonce with it, inside TLS that the
+	// member proves itself by first (ADR-0094).
 	Port int `yaml:"port,omitempty" json:"port,omitempty" js:"min=0;max=65535" desc:"A member's leaf listener, for leaves that reach this port; those that reach its dashboard need none. Admits only a leaf whose key is derived from secrets.keys. A member with one is in a fleet, so it needs stream.store_dir."`
 
 	// Host is the interface the leaf listener binds, empty for every one: the
-	// exposure [StreamCluster.Host] names. A link is authenticated, never encrypted.
-	Host string `yaml:"host,omitempty" json:"host,omitempty" desc:"Interface the leaf listener binds. Empty binds every interface. A leaf's link is authenticated, not encrypted, so bind it to the private network the leaves are on."`
+	// exposure [StreamCluster.Host] names.
+	Host string `yaml:"host,omitempty" json:"host,omitempty" desc:"Interface the leaf listener binds. Empty binds every interface. The listener admits only leaves presenting a key derived from secrets.keys, and their links are encrypted, but whoever reaches it can knock: bind it to the network the leaves are on."`
 
 	// Advertise is the address leaves should dial for this member when it
 	// differs from what it binds.
@@ -1691,8 +1688,7 @@ func (l *StreamLeaf) validate(path Path, s *Stream, external bool) error {
 				p.add(entry, ErrConflict,
 					"carries a credential, and a fleet's credentials are derived "+
 						"from secrets.keys: remove the user:pass@, because the link presents "+
-						"this node's own key, and a userinfo would be sent beside it "+
-						"in clear")
+						"this node's own key, and a userinfo would be sent beside it")
 				continue
 			}
 			raw = strings.TrimSpace(raw)
